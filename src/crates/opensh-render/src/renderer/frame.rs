@@ -264,7 +264,10 @@ impl Renderer {
         let ocean = !indoor
             && self
                 .ocean
-                .prepare(device, queue, &camera, &frame.lighting, glow);
+                .prepare(device, queue, &camera, &frame.lighting, glow, {
+                    // The overcast deck's share of the sky (its cover × the overcast texture's).
+                    weather_uniforms.clouds[0] * weather_uniforms.clouds[3]
+                });
         // The sea's grids of this frame's time, blended on the GPU (only when it is drawn).
         if ocean {
             self.ocean

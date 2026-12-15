@@ -86,6 +86,15 @@ boat its own model slot (other boats of the class keep the class's equipment). E
 taken from the model follows the tower: the gun rigs, the periscope and aerial masts, the
 station cameras (bridge, UZO, flak; `StationEyes::of`) and the bridge crew's sockets.
 
+**Tower emblem** (`UnitOptions::emblem`, `model::is_emblem_slot`): every tower of the three
+sets carries a texture-less material `cfg#E01` (grey, on two quads, one each side, their
+UVs spanning 0..1; `notes/formats/dat/unit-assembly.md`, "Emblem slots"). With an emblem
+(the career's `BoatFit::emblem`, `PlayerFit::emblem`, part of the slot key; the museum's
+boats the first flotilla's badge) the slot takes the picture, cut out by its alpha and
+clamped; without one its faces are left out (every other boat). The packs' textured
+`cfg#E02` front emblems keep their picture, cut out by its alpha (GWX's is fully
+transparent). Stock's Type XXI, its tower part of the hull model, has no slot.
+
 The boat's radar sets join the fit (in a single mission too, whenever the simulation fitted
 a radar): the main set and OAE's fixed forward set beside a rotating one
 (`RadarState::radar`, `front_radar`, `simulation/sensors.md`) hang on the tower's radar

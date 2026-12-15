@@ -117,6 +117,8 @@ pub struct PatrolStreamer {
     world_seen: usize,
     /// World messages already taken by [`Self::take_news`].
     news_seen: usize,
+    /// The other boats' sinkings already given to the career run (its aces table).
+    kills_seen: usize,
     seed: u64,
 }
 
@@ -186,6 +188,10 @@ impl PatrolStreamer {
         }
         let mut radio = false;
         if let Some(run) = self.career.as_mut() {
+            if self.kills_seen != self.world.attacks.kills.len() {
+                self.kills_seen = self.world.attacks.kills.len();
+                run.set_other_boats(self.world.attacks.tally());
+            }
             run.note_hits(state, events);
             run.set_port(self.world.port(), self.world.port_foreign());
             radio = run
@@ -292,6 +298,7 @@ impl PatrolStreamer {
         self.world.load(s, "world")?;
         self.world_seen = self.world.log.len();
         self.news_seen = self.world.log.len();
+        self.kills_seen = 0;
         let n: usize = parse_key(s, "groups.n")?;
         self.groups.clear();
         for i in 0..n {
@@ -851,6 +858,7 @@ pub fn patrol_scenario_with(
         world: world::WorldRun::new(vfs, &campaign_arc, seed, "en", rules),
         world_seen: 0,
         news_seen: 0,
+        kills_seen: 0,
         seed,
     };
     streamer.update(&mut scenario.state);

@@ -18,6 +18,7 @@ pub mod awards;
 pub mod barracks;
 mod campaign;
 pub mod career;
+pub mod emblems;
 pub mod flotilla;
 pub mod grid;
 pub mod import;

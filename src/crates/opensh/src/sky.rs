@@ -30,12 +30,13 @@ use opensh_vfs::Vfs;
 use crate::session::MissionInfo;
 
 /// The fill light on outdoor models (`Lighting::ambient_fill`): the ambient on a hull side
-/// turned away from the sun at least 0.5 of the direct sun's irradiance. Observed by an agent
+/// turned away from the sun at least 0.4 of the direct sun's irradiance. Observed by an agent
 /// playing the original stock game (2026-12-13, `notes/observed/presentation/daylight.md`):
 /// a hull side turned away from the morning sun is only a little darker than the lit
 /// side (sRGB about 101–115 against 114–121), where the physical sky alone leaves it at
-/// about a third. *Our fit* with [`OBJECT_SUN`] to the daylight comparison.
-pub const OUTDOOR_FILL: f32 = 0.5;
+/// about a third. *Our fit* with [`OBJECT_SUN`] to the daylight comparison, under the
+/// display exposure that shows the data's sky as stored (`opensh_render::exposure`).
+pub const OUTDOOR_FILL: f32 = 0.4;
 
 /// The share of the direct sun on outdoor models (`Lighting::object_sun`, [`object_sun`];
 /// the sky, the sea and the land keep the full sun) with the sun [`LOW_SUN_RANGE`]`.1` or
@@ -44,15 +45,17 @@ pub const OUTDOOR_FILL: f32 = 0.5;
 /// original's sunlit hull shows about its paint's colour at every hour from 05 to 19
 /// (sRGB about 115–126) and its shaded side about 0.85 of that, a flat light, where the
 /// physical sun on our hulls (exposed for the same sky and sea) gave 150–172 with the sun
-/// 15–40° up, abeam.
-pub const OBJECT_SUN: f32 = 0.25;
+/// 15–40° up, abeam. Fitted under the display exposure that shows the data's sky as stored.
+pub const OBJECT_SUN: f32 = 0.5;
 
 /// The share of the direct sun on outdoor models with the sun [`LOW_SUN_RANGE`]`.0` or less
 /// above the horizon. *Our fit*: there the fill is at its floor (the physical sun is weak),
 /// so the original's lit hull at 05:00 and 19:00 (117, 97, 78 and 122, 107, 88 at a sun 6°
 /// and 9.5° up) needs more of the sun than by day; the tables' sunlight also stays bright
-/// down to 2° while their ambient light falls (`notes/formats/env.md`).
-pub const LOW_SUN_OBJECT_SUN: f32 = 0.6;
+/// down to 2° while their ambient light falls (`notes/formats/env.md`). More than the full
+/// sun: under the display exposure (the data's sky as stored) a low sun's physical light
+/// leaves the lit side dark.
+pub const LOW_SUN_OBJECT_SUN: f32 = 1.6;
 
 /// Sun elevations (degrees) over which [`object_sun`] goes from [`LOW_SUN_OBJECT_SUN`] to
 /// [`OBJECT_SUN`].
@@ -753,8 +756,8 @@ mod tests {
         let mid = object_sun(12.5);
         assert!((mid - 0.5 * (OBJECT_SUN + LOW_SUN_OBJECT_SUN)).abs() < 1e-6);
         assert!(object_sun(11.0) > object_sun(14.0));
-        // A flat light: the fill on a shaded side is above the direct sun on a lit one.
-        const { assert!(OUTDOOR_FILL > OBJECT_SUN) };
+        // A flat light: the fill on a shaded side is near the direct sun on a lit one.
+        const { assert!(OUTDOOR_FILL >= 0.75 * OBJECT_SUN) };
     }
 
     #[test]

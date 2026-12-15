@@ -28,6 +28,7 @@ mod mission;
 mod mission_script;
 mod periscope;
 mod physics;
+mod pings;
 mod pressure;
 mod ram;
 mod real_academy;

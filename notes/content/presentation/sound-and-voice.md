@@ -219,6 +219,9 @@ and bomb "shake/scream/breathe" cues, many `Particles.*`, a `Land` group, `7DD_E
 | `DEFEAT` (loop) | 2 | 1 | 2 |
 | `JOY` | 3 | 1 | 1 |
 
+The data names no trigger for any state; `JOY` is read by its name (OpenSH plays it in
+harbour after a patrol and when the mission is accomplished, *ours*). OAE's eight states all name
+`Empty.ogg`, which OAE does not ship (silence); GWX's `JOY` is `Happy_Times_4`.
 Extra stock files outside the states: `Menu_Master LOOP` (main menu) and `Credits_Master LOOP`
 (credits); 34 `.ogg` stereo 44.1 kHz, 0.84 h, 68 MB. OAE reduces the playlist to one track
 (`Menu_Master LOOP` only is shipped, a 22.05 kHz file). GWX adds `Going_Down`, `Happy_Times_1..4`,
@@ -235,8 +238,14 @@ Per-boat engine sounds are the `Submarine.UB9.*` and (OAE) `7DD_Engine`/`9DD_Eng
 
 ## Open questions
 - Whether `K`/`P`/`S` really are calm/pressured/silent and what chooses them.
-- Which officer's `VoiceIdx` (crew configs: officers `Type=2` carry 1..5, ratings 0) speaks for
-  which role; the configs name no role per officer.
+- Which officer's `VoiceIdx` speaks for which role; the configs name no role per officer.
+  Every named man of the 36 rosters of each set carries one (1..6, every rank: 1 861 men, none
+  0; checked 2026-12-15). OpenSH's reading
+  (2026-12-15): the man at the role's post, the officers by their post `Index` (5 watch
+  officer, 3 / 13 / 8 chief engineer, navigator, weapons officer, `../rules/crew.md`) and
+  the radio room's two men (radio man, sound man). Stock VIIC tier 1 so gives voices 1, 1,
+  3, 4 and 5, 6; OAE 6, 1, 3, 2 and 5, 6; GWX 6, 4, 3, 2 and 5, 6 (real-data test
+  `real_sound_events_officers_speak_in_their_roster_voices`).
 - What `Torpedo_in_the_water` (`WeO`) announces: our own torpedo running (OpenSH's reading) or
   an incoming one; the user's observation of the original would settle it.
 - How the original plays a message's `Priority`/`Timeout`: answered in part by the observer

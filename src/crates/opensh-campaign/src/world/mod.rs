@@ -179,8 +179,14 @@ pub mod text_ids {
     pub const PACK_WEATHER: u32 = 4887;
     /// Packs: the pack cannot reach the convoy (every boat lost on the way).
     pub const PACK_UNREACHABLE: u32 = 4888;
+    /// Packs: enemy reinforcements join the convoy tomorrow, the holder attacks tonight
+    /// (the packs' comment: the pack cannot reach the area for massive enemy activity).
+    pub const PACK_REINFORCEMENTS: u32 = 4889;
     /// Packs: the pack disbanded (the contact lapsed or is gone before the attack).
     pub const PACK_DISBANDED: u32 = 4890;
+    /// Packs: strong enemy activity around the convoy, attack alone (the packs' comment:
+    /// massive enemy activity).
+    pub const PACK_ENEMY_ACTIVITY: u32 = 4891;
     /// Packs: no report of the convoy for too long, the pack lost it.
     pub const PACK_CONTACT_LOST: u32 = 4892;
     /// Packs: headquarters did not get the last message ("Error in transmission! Repeat

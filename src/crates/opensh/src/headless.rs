@@ -985,6 +985,9 @@ struct HudShot {
     list: opensh_ui::draw::DrawList,
     /// The attack map's scale bar (`MapState::attack_scale_bar`), once a map is drawn.
     attack_scale: Option<(f64, f64)>,
+    /// The TDC's target on the attack map (`MapState::attack_target_on_screen`), once
+    /// the chart is drawn.
+    attack_target: Option<(f64, f64, f64)>,
 }
 
 impl HudShot {
@@ -1025,6 +1028,7 @@ impl HudShot {
             orders,
             list: Default::default(),
             attack_scale: None,
+            attack_target: None,
         };
         shot.draw(args, session, snap, view, false);
         // The station was taken at the start of the run: its title has been up as long
@@ -1088,6 +1092,7 @@ impl HudShot {
             radio: &opensh_ui::hud::SharedList::default(),
             guns: &guns,
             attack_scale: self.attack_scale,
+            attack_target: self.attack_target,
         });
         let time = snap.tick.seconds();
         let eyepiece = crate::eyepiece::EyepieceInput::of(self.station, snap.player.as_ref(), time);
@@ -1153,8 +1158,15 @@ impl HudShot {
                     .and_then(|p| opensh_sim::tdc::plot::attack_plot(&session.state, p)),
             );
             let _ = map.update(snap);
-            map.draw(snap, &session.info, w, h, None)
-                .map(|(img, _)| img)
+            let img = map
+                .draw(snap, &session.info, w, h, None)
+                .map(|(img, _)| img);
+            // The page's target symbol needs the drawn chart: the HUD again with it.
+            self.attack_target = map.attack_target_on_screen();
+            if self.attack_target.is_some() {
+                self.draw(args, session, snap, view, night);
+            }
+            img
         } else if self.station == Station::Crew
             && let Some(p) = snap.player.as_ref()
             && p.crew.is_none()

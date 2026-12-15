@@ -80,6 +80,37 @@ impl Career {
     }
 }
 
+/// Another boat of the player's side and what it sank over the career (the patrols'
+/// abstract and simulated attacks, `world::BoatAttacks`): it joins the aces list.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct OtherBoat {
+    /// The unit's name, as the layers give it.
+    pub name: String,
+    /// Ships sunk.
+    pub ships: u32,
+    /// Tonnage sunk.
+    pub tonnage: f64,
+}
+
+impl Career {
+    /// Adds a patrol's tally of the other boats (`name`, ships, tonnage) to the career's.
+    pub fn add_other_boats<'a>(&mut self, tally: impl IntoIterator<Item = (&'a str, u32, f64)>) {
+        for (name, ships, tonnage) in tally {
+            match self.other_boats.iter_mut().find(|b| b.name == name) {
+                Some(b) => {
+                    b.ships += ships;
+                    b.tonnage += tonnage;
+                }
+                None => self.other_boats.push(OtherBoat {
+                    name: name.to_string(),
+                    ships,
+                    tonnage,
+                }),
+            }
+        }
+    }
+}
+
 /// One ace's dated tonnage.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ace {
@@ -162,6 +193,18 @@ impl Aces {
     /// The standings at `t`, the captain (`player`, `tonnage`) among them, most tonnage
     /// first (aces with nothing yet are left out).
     pub fn standings(&self, t: CampaignTime, player: &str, tonnage: f64) -> Vec<AceLine> {
+        self.standings_with(t, player, tonnage, &[])
+    }
+
+    /// [`Self::standings`] with the other boats of the career's patrols among them (their
+    /// tonnage so far; *ours*: the data's list has only its aces).
+    pub fn standings_with(
+        &self,
+        t: CampaignTime,
+        player: &str,
+        tonnage: f64,
+        others: &[OtherBoat],
+    ) -> Vec<AceLine> {
         let date = t.date_code();
         let mut lines: Vec<AceLine> = self
             .aces
@@ -171,6 +214,11 @@ impl Aces {
                 tonnage: a.tonnage_at(date),
                 player: false,
             })
+            .chain(others.iter().map(|b| AceLine {
+                name: b.name.clone(),
+                tonnage: b.tonnage,
+                player: false,
+            }))
             .filter(|l| l.tonnage > 0.0)
             .collect();
         lines.push(AceLine {
@@ -225,5 +273,25 @@ mod tests {
             vec![("Ace A", 6000.0), ("Me", 3000.0)]
         );
         assert!(s[1].player);
+        // The other boats of the career's patrols join the list by their tonnage.
+        let mut c = data().new_career("K", 0, 0, Vec::new(), 1).unwrap();
+        c.add_other_boats([("Type VIIC#35", 2, 7000.0), ("Type IXB#2", 1, 0.0)]);
+        c.add_other_boats([("Type VIIC#35", 1, 1500.0)]);
+        assert_eq!(c.other_boats.len(), 2);
+        assert_eq!(
+            (c.other_boats[0].ships, c.other_boats[0].tonnage),
+            (3, 8500.0)
+        );
+        let s = aces.standings_with(t, "Me", 3000.0, &c.other_boats);
+        assert_eq!(
+            s.iter()
+                .map(|l| (l.name.as_str(), l.tonnage, l.player))
+                .collect::<Vec<_>>(),
+            vec![
+                ("Type VIIC#35", 8500.0, false),
+                ("Ace A", 6000.0, false),
+                ("Me", 3000.0, true)
+            ]
+        );
     }
 }

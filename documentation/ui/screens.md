@@ -135,7 +135,7 @@ removes the file; Import (OpenSH's own, in the hidden View Captain's Log's place
 and imports the chosen one through the desk, selects it and shows what was not carried
 over: `campaign/career-import.md`)). NEW CAREER → `NewCareer` (`Page career main`: year and flotilla
 selectors from `data/Cfg/Flotilla.cfg`, their history texts (strings 260+ and 270+); the
-name box, difficulty and map markers hidden); Start draws the first grid
+name box and difficulty hidden; the chart's markers below); Start draws the first grid
 (`CareerStart::draw_grid`, from the first row of the month's pool) and replaces the page
 with the office of the unsaved new career (`SavedCareer::new_career`, captain = the
 profile's name). `CareerOffice` (`career menu`: calendar date and weekday, the captain's
@@ -145,7 +145,8 @@ logs`: Patrol → `PatrolHistory` (`Page_patrolHist`: patrols list and the repor
 strings 140/141/143; every set's page has only these, its backdrop and the back
 button: no chart, markers or routes); Career, Transfer, PersonalFiles, UboatAcces, Awards → the career
 pages below), Options → `SettingsMenu` (`Page settings menu`: Video, Sound), Return →
-the main menu (`Nav::Root`), UBoat → `Dockyard`, Crew → `BarracksPage`; without a save
+the main menu (`Nav::Root`), UBoat → `Dockyard`, Crew → `BarracksPage`; the office's and the desk's hotspots show their `ToolTipText` beside
+the pointer, below; without a save
 path or a desk the pages are shown as laid out).
 `PatrolStartPage` (`Page Campaign`: the orders text from template string 46 — boat type,
 departure point in degrees and minutes, heading, grid, base — realism and Change Realism;
@@ -173,7 +174,10 @@ text) and carries out BUY, the barracks orders and TRANSFER, writing the save. S
   position `M01`, `A01`, `A02`, `S01..S03` the items `M1`, `A01`, `A01_1`, `37`, `37_1`,
   `37_2` take the entry of the tower file's section whose `GunIdx` is the fitted gun, its
   first material, crop and place; none for an empty position or a gun the tower picture
-  carries, the XXI's; the silhouette items `<name>s` stay hidden; `notes/content/presentation/menu-assets.md`).
+  carries, the XXI's; the silhouette items `<name>s` stay hidden; `notes/content/presentation/menu-assets.md`)
+  and the emblem (`EMblema`: the chosen emblem row's picture while it is chosen, else the
+  boat's, at the tower file's `[CT] PozEmblem` read as its top-left, the item's 20×20 size;
+  hidden without one or without the tower file; `career_desk::emblem_place`).
   On the U-boat tab `List` shows the boats the player has or can buy (observed: only the
   flotilla's boat), the own boat chosen; the header `RdType` `Type<version>` with the small
   picture `RdPict` (`Typ<n>_2`), the data sheet in `RdScroll` (the menu string from 850
@@ -267,6 +271,29 @@ weights, `missions::list_single_missions(vfs, lang)`), then
 `ui.draw(&pages, viewport, &state, &overrides)` with a `UiState` updated from game state
 (`set_text`, `set_angle` from `dials`, `set_value`, `set_visible`) and the returned
 `UiEvent`s mapped to orders.
+
+**New-career chart.** `NewCareer::show_markers` marks the chosen year's bases on the page's
+chart: per base (in the flotillas' order) a circle (the eight bitmaps named `Fl1`) centred on
+the base's departure point, the base's name (`Base1..8`, its string, a space before it) to the
+circle's right; per flotilla based there a row ending 6 canvas units left of the circle: the
+boat silhouette (`Sub1..8`) and the short name (`Fl1..8`, string 1100 + the flotilla:
+"1st", the packs' "7th/13th"). The chosen flotilla's circle and labels take the circle's
+third state colour (orange), the others the labels' own (white). Rows sharing width move up
+off the row below (`spread_rows`, *ours*). Bases off the page are left out. The projection
+(`ChartProjection`, `CareerDesk::chart`) is the profile's `[CAREER CHART]` `Lon=x0,dx`,
+`Lat=y0,dy` (canvas units of the page): x = x0 + dx·lon, y = y0 + dy·lat; the data has none.
+Stock: least squares on the five circles of the observed 1939 and 1940 charts against the
+flotillas' departure points (x = 709.1 + 20.98·lon, y = 2504.0 − 39.80·lat; residuals up to
+14 px across and down at Brest, about 9 px RMS; Mercator rows fit worse; an affine fit is
+closer at the five bases but puts Norway off the drawn coast). OAE's satellite chart: eight
+coast points (11 px RMS). GWX's grid chart: its drawn 0° meridian and the BF square (its A
+and C rows up to 30 px off that scale). The packs' charts are not observed.
+
+**Pointer tooltips.** A screen whose `cursor_tooltips` is true (the office, the logs desk)
+draws the hovered item's `ToolTipText` (`Ui::cursor_tooltip`): a near-black box with a 1 px
+grey frame and light grey text in the HUD's tooltip font (`Tip text`'s), its top-left corner
+23 × 8 canvas units right of and below the pointer, kept on the screen (observed look and
+offset: `notes/observed/career/career-menus.md`).
 
 Window demo: `cargo run --release -p opensh-ui --example frontend -- --data ../assets/stock`
 (prints the actions). Real-data flow test, 15 screenshots per data set in

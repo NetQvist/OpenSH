@@ -76,6 +76,8 @@ impl Report {
             | Self::SpottedUs
             | Self::RadarDetected
             | Self::TransferNotPossible
+            | Self::Medic
+            | Self::MenDown
             | Self::UnderAttack => WeaponsOfficer,
             Self::Spotted { .. }
             | Self::AircraftAttacking
@@ -171,6 +173,8 @@ impl Report {
                 | Self::TorpedoCircling
                 | Self::Hedgehog
                 | Self::Equipment { .. }
+                | Self::Medic
+                | Self::MenDown
         )
     }
 
@@ -183,6 +187,8 @@ impl Report {
             // The receiver reports each rise; a minute between (`sensors::warning`).
             Self::RadarSignals { .. } => 60,
             Self::StarShell | Self::Hedgehog | Self::FloodingUncontrolled => 30,
+            // Every further casualty within a minute is the same call.
+            Self::Medic | Self::MenDown => 60,
             _ => 10,
         }
     }
@@ -262,6 +268,8 @@ impl Report {
             | Self::NearestVisual(_) => Contacts,
             Self::HullDamaged
             | Self::TakingDamage
+            | Self::Medic
+            | Self::MenDown
             | Self::Flooding(..)
             | Self::FloodingIn(..)
             | Self::CompartmentDestroyed(..)

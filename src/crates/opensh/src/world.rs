@@ -1094,6 +1094,7 @@ impl World {
         let mut options = self.options.clone();
         if let Some(fit) = self.fit_of(unit) {
             options.fitted = fit.links.clone();
+            options.emblem = fit.emblem.clone();
         } else {
             options.deck_cargo = unit.deck_cargo.as_deref().map(str::to_string);
         }

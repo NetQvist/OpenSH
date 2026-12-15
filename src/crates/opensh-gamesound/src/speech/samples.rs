@@ -239,6 +239,8 @@ impl Report {
             Self::EnemyEngaging,
             Self::Ramming,
             Self::SpottedUs,
+            Self::Medic,
+            Self::MenDown,
             Self::RadarDetected,
             Self::UnderAttack,
             Self::IncomingTorpedo,

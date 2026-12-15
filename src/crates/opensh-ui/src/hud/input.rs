@@ -135,11 +135,12 @@ impl Hud {
             return true;
         }
         if let Some(dial) = self.dial_at(ui, x, y) {
-            // The two-position switches (salvo, pistol): a press throws the switch over
-            // (read as a drag, a press on the lever gave the lever's own position back).
+            // The two-position switches (salvo, pistol, the input switch): a press throws
+            // the switch over (read as a drag, a press on the lever gave the lever's own
+            // position back).
             if matches!(
                 self.dials[dial].kind,
-                super::DialKind::SalvoMode | super::DialKind::Pistol
+                super::DialKind::SalvoMode | super::DialKind::Pistol | super::DialKind::InputSwitch
             ) {
                 let on = self.dial_current(dial) >= 0.5;
                 self.dial_command(dial, if on { 0.0 } else { 1.0 });

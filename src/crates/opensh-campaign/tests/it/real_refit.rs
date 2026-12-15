@@ -269,3 +269,48 @@ fn real_refit_renown_account_and_the_way_home() {
         );
     });
 }
+
+/// The emblems of every set: personal pictures in `SubEmblems`, every flotilla's badge
+/// that the data ships, and a new career is offered its own flotilla's badge (when shipped)
+/// and the personal ones (refused until a patrol sank a ship).
+#[test]
+#[ignore]
+fn real_refit_emblems_are_offered() {
+    par_sets(|label, vfs| {
+        let data = CareerData::load(vfs);
+        let cat = &data.catalogue;
+        let personal = cat.emblems.iter().filter(|e| e.flotilla.is_none()).count();
+        let badges = cat.emblems.iter().filter(|e| e.flotilla.is_some()).count();
+        println!("{label}: {personal} personal emblems, {badges} flotilla badges");
+        assert!(personal >= 30, "{label}: {personal} personal emblems");
+        assert!(badges >= 5, "{label}: {badges} badges");
+        for e in &cat.emblems {
+            assert!(vfs.entry(&e.path).is_some(), "{label}: {}", e.path);
+            assert!(!e.name.is_empty(), "{label}: {}", e.path);
+        }
+        let c = data
+            .new_career("K", 0, 0, Vec::new(), 1)
+            .expect("a new career");
+        let offers = data.offers(&c);
+        let emblem = |i: &Item| matches!(i, Item::Emblem(_));
+        let rows: Vec<_> = offers.iter().filter(|o| emblem(&o.item)).collect();
+        assert!(rows.len() > personal, "{label}: {} emblem rows", rows.len());
+        for o in &rows {
+            let Item::Emblem(i) = o.item else {
+                unreachable!()
+            };
+            let e = cat.emblem(i).unwrap();
+            match e.flotilla {
+                Some(f) => {
+                    assert_eq!(f, c.flotilla, "{label}: another flotilla's badge");
+                    assert!(o.status.is_ok(), "{label}: own badge refused");
+                }
+                None => assert_eq!(
+                    o.status,
+                    Err(opensh_campaign::refit::Refusal::NoEmblemRight),
+                    "{label}"
+                ),
+            }
+        }
+    });
+}

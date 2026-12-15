@@ -1086,8 +1086,9 @@ const FILL_FLOOR: f32 = 1.4;
 /// The fill floor's growth as the sun goes down (per unit of [`Lighting::ambient_fill`],
 /// full with the sun 12° below the horizon): the original's night hull stays readable
 /// against the sea (sRGB about 5, 8, 11 on a 7, 13, 17 sea), where our moonless sky light
-/// alone leaves it black.
-const NIGHT_FILL_FLOOR: f32 = 5.6;
+/// alone leaves it black; at 21:00 and 03:00 (sun about 10° below) its hull is 9–10, which
+/// a larger floor overshot under the display exposure.
+const NIGHT_FILL_FLOOR: f32 = 3.5;
 
 /// The fill floor's growth with the cloud cover (per unit of [`Lighting::ambient_fill`], full
 /// under a full deck). *Our fit*: the original's overcast hull is nearly as bright as its sky
@@ -1100,8 +1101,11 @@ const OVERCAST_FILL_FLOOR: f32 = 2.1;
 /// (`notes/observed/presentation/daylight.md`, "Sixth round"): its dry overcast noon tower is
 /// 46-49 and hull 74-87, ours 65 and 92-97; its rain hulls are brighter than its dry overcast
 /// ones (the rain's mist lights them), rain 2 tower 59-63 against ours 51. At a low sun
-/// (19:00 overcast, ours already darker than the original's) none.
-const OVERCAST_FILL_SCALE: (f32, f32) = (0.5, 1.5);
+/// (19:00 overcast, ours already darker than the original's) none. Under the display
+/// exposure (the data's sky as stored, `crate::exposure::display_exposure`) the noon hulls
+/// need more fill, not less: dry overcast hull 74–82 in the original, ours 37 at a scale
+/// of 1 and 53 at 2.
+const OVERCAST_FILL_SCALE: (f32, f32) = (2.0, 2.0);
 
 /// Sine of the sun's height over which the overcast fits ([`OVERCAST_FILL_SCALE`],
 /// [`OVERCAST_SKY_SEEN`]) come in: none below 15°, all from 35°.
@@ -1114,6 +1118,8 @@ const OVERCAST_SUN: (f32, f32) = (0.26, 0.57);
 /// 84, 97, 107 over a sea like ours, where ours was 130, 141, 150; with rain its share goes
 /// with the intensity (the rain's mist is the horizon there: rain 2 and the storm already
 /// matched); at a low sun (19:00 overcast, ours darker than the original's) and in fog none.
+/// Only for the model sky: the data's sky picture is shown as stored (its overcast band
+/// is the tables' fog colour, the original's 84, 97, 107), so the renderer clears it there.
 const OVERCAST_SKY_SEEN: f32 = 0.45;
 
 /// The fill's least ambient on a vertical surface relative to the horizon sky's light
@@ -1191,8 +1197,10 @@ fn overcast_shares(w: &Weather, sun_y: f32) -> (f32, f32) {
 /// the horizon at the comparison's fitted position) the original's hull is a warm brown
 /// (31, 22, 15) as bright as a third of the sea's light, where ours was near black; at
 /// 21:00 (6.9° below) and 20:00 (1° above) ours already matched (observed by an agent
-/// playing the original stock game, `notes/observed/presentation/daylight.md`).
-const DAWN_FILL_FLOOR: f32 = 5.6;
+/// playing the original stock game, `notes/observed/presentation/daylight.md`). Refitted
+/// under the display exposure (the data's sky as stored), where 5.6 lit the 04:00 hull at
+/// 45, 32, 27.
+const DAWN_FILL_FLOOR: f32 = 3.0;
 
 /// How close the sun's height `sun_y` (sine of its elevation) is to the band just below the
 /// horizon where hulls take the dawn fill ([`DAWN_FILL_FLOOR`]): 1 from 3° to 1° below, 0
@@ -1219,7 +1227,10 @@ pub(crate) fn night_share(sun_y: f32) -> f32 {
 /// is blue down to a pale band about 1° high and the sea stays dark teal up to a crisp
 /// horizon; the full 20 km haze whitened the lowest 3° of sky and the sea within a few km.
 /// The simulation's visibility is unchanged (the haze is mostly beyond what it decides).
-pub const HAZE_DRAWN_SHARE: f32 = 0.15;
+/// Now all of it: the sky is the data's picture (not fogged; its band is the tables' fog
+/// colour) and the original's far sea fades into that band (its sea 5 pixels below the
+/// horizon at 08:00 141, 154, 165; ours 96, 115, 132 at 0.15 and 126, 138, 150 at 1).
+pub const HAZE_DRAWN_SHARE: f32 = 1.0;
 
 /// The fog extinction (1/m over the clear air's) the passes draw for the shared one `fog`:
 /// all of it less the part of the clear day's haze that is not drawn ([`HAZE_DRAWN_SHARE`]),

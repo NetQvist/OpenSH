@@ -33,6 +33,7 @@ use super::own;
 use super::{Action, Dialog, FrontEndData, Nav, Screen, ScreenCtx};
 use crate::format::{Arg, format};
 use crate::state::UiEvent;
+use crate::tree::Rect;
 
 /// Menu strings of the career pages.
 pub mod strings {
@@ -60,6 +61,105 @@ pub mod strings {
     pub const CHANGE_REALISM: u32 = 1968;
     /// Realism %d%%.
     pub const REALISM_FMT: u32 = 1969;
+    /// The short name of flotilla 0 on the new-career chart (`1st`; the others follow,
+    /// OAE and GWX `7th/13th` and the like).
+    pub const FLOTILLA_SHORT: u32 = 1100;
+}
+
+/// The new-career chart's projection (`Page career main`'s chart picture): a base at
+/// `lon`, `lat` degrees lies at canvas `x = lon.0 + lon.1 * lon`, `y = lat.0 + lat.1 *
+/// lat` of the page (the profile's `[CAREER CHART]`, fitted per set: stock to the observed
+/// markers, the packs to their charts' grid or coasts; `documentation/ui/screens.md`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChartProjection {
+    /// Canvas x at longitude 0 and per degree east.
+    pub lon: (f32, f32),
+    /// Canvas y at latitude 0 and per degree north (negative: north is up).
+    pub lat: (f32, f32),
+}
+
+impl ChartProjection {
+    /// Canvas position of `lon`, `lat` (degrees).
+    pub fn place(&self, lon: f64, lat: f64) -> (f32, f32) {
+        (
+            self.lon.0 + self.lon.1 * lon as f32,
+            self.lat.0 + self.lat.1 * lat as f32,
+        )
+    }
+}
+
+/// The chart's marker items (`Page career main`): the base circles (bitmaps named `Fl1`),
+/// the base labels `Base1..8`, the flotilla labels `Fl1..8` (buttons) and the boat
+/// silhouettes `Sub1..8`.
+#[derive(Debug, Default, Clone)]
+struct ChartMarkers {
+    circles: Vec<ItemId>,
+    bases: Vec<ItemId>,
+    flotillas: Vec<ItemId>,
+    subs: Vec<ItemId>,
+}
+
+impl ChartMarkers {
+    fn bind(cx: &ScreenCtx<'_>) -> ChartMarkers {
+        let kind = |id: ItemId| cx.ui.tree.node(id).map(|n| cx.ui.tree.layout.items[n].kind);
+        let named = |prefix: &str, want: ItemKind| -> Vec<ItemId> {
+            (1..=8)
+                .filter_map(|k| {
+                    cx.items_named(&format!("{prefix}{k}"))
+                        .find(|&id| kind(id) == Some(want))
+                })
+                .collect()
+        };
+        ChartMarkers {
+            circles: cx
+                .items_named("Fl1")
+                .filter(|&id| kind(id) == Some(ItemKind::BitmapArray))
+                .collect(),
+            bases: named("Base", ItemKind::Button),
+            flotillas: named("Fl", ItemKind::Button),
+            subs: named("Sub", ItemKind::BitmapArray),
+        }
+    }
+
+    fn all(&self) -> impl Iterator<Item = ItemId> + '_ {
+        self.circles
+            .iter()
+            .chain(&self.bases)
+            .chain(&self.flotillas)
+            .chain(&self.subs)
+            .copied()
+    }
+}
+
+/// A flotilla's row beside its base on the chart: the boat silhouette, then the short
+/// name, ending left of the base circle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChartRow {
+    /// The base's circle centre (canvas).
+    pub at: (f32, f32),
+    /// The row's vertical centre (canvas), moved off other rows.
+    pub y: f32,
+    /// The row's left and right edges (canvas).
+    pub x: (f32, f32),
+}
+
+/// Spreads the flotilla rows vertically so that none overlaps another (rows of `height`
+/// canvas units, sharing some of their width): from the lowest row up, each row above is
+/// moved up until it clears the one below (*ours*, fitted to the observed 1939 and 1940
+/// charts: Kiel's 7th above Wilhelmshaven's 1st, Brest's and Lorient's rows above St.
+/// Nazaire's).
+pub fn spread_rows(rows: &mut [ChartRow], height: f32) {
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by(|&a, &b| rows[b].y.total_cmp(&rows[a].y));
+    for (k, &i) in order.iter().enumerate() {
+        for &j in &order[..k] {
+            let (a, b) = (rows[i], rows[j]);
+            let shared = a.x.0 < b.x.1 && b.x.0 < a.x.1;
+            if shared && b.y - a.y < height {
+                rows[i].y = b.y - height;
+            }
+        }
+    }
 }
 
 /// Stock ids of the new-career page.
@@ -359,7 +459,9 @@ impl Screen for CareerMenu {
     }
 }
 
-/// NEW CAREER: starting year and flotilla with their texts, Start.
+/// NEW CAREER: starting year and flotilla with their texts, Start; the chart marks the
+/// year's flotillas at their bases (observed: base circles with names, each flotilla's
+/// short name and a boat; the chosen flotilla's base in orange).
 #[derive(Debug, Default)]
 pub struct NewCareer {
     starts: Vec<CareerStart>,
@@ -368,6 +470,9 @@ pub struct NewCareer {
     /// Starts of the chosen year (indexes into `starts`).
     shown: Vec<usize>,
     flotilla: usize,
+    /// The chart's projection (the desk's; `None`: no markers).
+    chart: Option<ChartProjection>,
+    markers: ChartMarkers,
 }
 
 impl NewCareer {
@@ -433,6 +538,179 @@ impl NewCareer {
         if let Some(i) = info {
             cx.state.set_scroll(i, 0);
         }
+        self.show_markers(cx);
+    }
+
+    /// Marks the year's bases and flotillas on the chart ([`ChartProjection`]): a circle
+    /// centred on the base's departure point with the base's name to its right, and per
+    /// flotilla based there a row ending left of the circle: the boat silhouette and the
+    /// flotilla's short name (string 1100 + flotilla). The chosen flotilla's base circle,
+    /// base name and short name take the circle's third state colour (orange), the other
+    /// labels their own third state colour (white).
+    fn show_markers(&self, cx: &mut ScreenCtx<'_>) {
+        let m = self.markers.clone();
+        for id in m.all() {
+            cx.state.set_visible(id, false);
+        }
+        let Some(chart) = self.chart else {
+            return;
+        };
+        let rect_of = |cx: &ScreenCtx<'_>, id: ItemId| {
+            cx.ui.tree.node(id).and_then(|n| cx.ui.tree.nodes[n].rect)
+        };
+        let canvas = cx
+            .pages
+            .first()
+            .and_then(|&p| {
+                cx.ui
+                    .tree
+                    .subtree(p)
+                    .into_iter()
+                    .filter_map(|n| cx.ui.tree.nodes[n].rect)
+                    .map(|r| (r.x + r.w, r.y + r.h))
+                    .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
+            })
+            .unwrap_or((1024.0, 768.0));
+        // The year's bases in the flotillas' order, each with its flotillas.
+        // (base string, base name, chart position, the flotillas' places in `shown`).
+        type Base = (u32, String, (f32, f32), Vec<usize>);
+        let mut bases: Vec<Base> = Vec::new();
+        for (k, &i) in self.shown.iter().enumerate() {
+            let s = &self.starts[i];
+            match bases
+                .iter_mut()
+                .find(|b| b.0 == s.base_string && b.1 == s.base_name)
+            {
+                Some(b) => b.3.push(k),
+                None => {
+                    let (lon, lat) = s.departure_degrees();
+                    bases.push((
+                        s.base_string,
+                        s.base_name.clone(),
+                        chart.place(lon, lat),
+                        vec![k],
+                    ));
+                }
+            }
+        }
+        let chosen = self.flotilla;
+        // An item's third state colour: the circles' orange (the chosen base), the
+        // labels' white (observed: the other bases and flotillas in white).
+        let orange = |cx: &ScreenCtx<'_>, id: ItemId| {
+            cx.ui
+                .tree
+                .node(id)
+                .and_then(|n| cx.ui.tree.layout.items[n].states_colors)
+                .map(|c| c[2].to_bytes())
+        };
+        let selected = m.circles.first().and_then(|&c| orange(cx, c));
+        let mut rows: Vec<ChartRow> = Vec::new();
+        let mut slot = 0usize;
+        for (b, (string, name, at, flotillas)) in bases.iter().enumerate() {
+            let on_chart = at.0 >= 0.0 && at.1 >= 0.0 && at.0 <= canvas.0 && at.1 <= canvas.1;
+            let (Some(&circle), Some(&label)) = (m.circles.get(b), m.bases.get(b)) else {
+                break;
+            };
+            if !on_chart {
+                continue;
+            }
+            let here = flotillas.contains(&chosen);
+            let c = rect_of(cx, circle).unwrap_or(Rect::new(0.0, 0.0, 18.0, 18.0));
+            cx.state.set_canvas_rect(
+                circle,
+                Some(Rect::new(at.0 - c.w / 2.0, at.1 - c.h / 2.0, c.w, c.h)),
+            );
+            cx.state.set_visible(circle, true);
+            cx.state.set_tint(circle, selected.filter(|_| here));
+            // A space before the name keeps it off the box's edge (observed inset).
+            let text = format!(" {}", name_of(cx, *string, name));
+            let font = font_of(cx, label);
+            let w = cx.ui.text_width(font, &text) + LABEL_PAD;
+            let l = rect_of(cx, label).unwrap_or(Rect::new(0.0, 0.0, 200.0, 20.0));
+            cx.state.set_canvas_rect(
+                label,
+                Some(Rect::new(at.0 + c.w / 2.0 + 2.0, at.1 - l.h / 2.0, w, l.h)),
+            );
+            cx.state.set_text(label, text);
+            let colour = if here { selected } else { orange(cx, label) };
+            cx.state.set_text_highlight(label, colour.map(|s| (0, s)));
+            cx.state.set_visible(label, true);
+            for &k in flotillas {
+                let (Some(&fl), Some(&sub)) = (m.flotillas.get(slot), m.subs.get(slot)) else {
+                    break;
+                };
+                slot += 1;
+                let flotilla = self.starts[self.shown[k]].flotilla as u32;
+                let short = format!(" {}", cx.string(strings::FLOTILLA_SHORT + flotilla));
+                let fw = cx.ui.text_width(font_of(cx, fl), &short) + LABEL_PAD;
+                let boat = rect_of(cx, sub).unwrap_or(Rect::new(0.0, 0.0, 127.0, 36.0));
+                let right = at.0 - c.w / 2.0 - ROW_GAP;
+                let row = ChartRow {
+                    at: *at,
+                    y: at.1,
+                    x: (right - fw - boat.w, right),
+                };
+                cx.state.set_text(fl, short);
+                let colour = if k == chosen {
+                    selected
+                } else {
+                    orange(cx, fl)
+                };
+                cx.state.set_text_highlight(fl, colour.map(|s| (0, s)));
+                rows.push(row);
+            }
+        }
+        let mut placed = rows;
+        let height = m
+            .subs
+            .first()
+            .and_then(|&s| rect_of(cx, s))
+            .map_or(36.0, |r| r.h);
+        spread_rows(&mut placed, height);
+        for (i, row) in placed.iter().enumerate() {
+            let (Some(&fl), Some(&sub)) = (m.flotillas.get(i), m.subs.get(i)) else {
+                break;
+            };
+            let f = rect_of(cx, fl).unwrap_or(Rect::new(0.0, 0.0, 200.0, 30.0));
+            let boat = rect_of(cx, sub).unwrap_or(Rect::new(0.0, 0.0, 127.0, 36.0));
+            let fh = f.h.min(LABEL_HEIGHT);
+            let fx = row.x.0 + boat.w;
+            cx.state
+                .set_canvas_rect(fl, Some(Rect::new(fx, row.y - fh / 2.0, row.x.1 - fx, fh)));
+            cx.state.set_canvas_rect(
+                sub,
+                Some(Rect::new(row.x.0, row.y - boat.h / 2.0, boat.w, boat.h)),
+            );
+            cx.state.set_visible(fl, true);
+            cx.state.set_visible(sub, true);
+        }
+    }
+}
+
+/// Space inside a chart label's box after its text (the text starts with a space; canvas
+/// units; observed boxes a few pixels wider than their names).
+const LABEL_PAD: f32 = 3.0;
+/// Gap between a flotilla's short name and its base circle (canvas units; observed 0–17,
+/// ours).
+const ROW_GAP: f32 = 6.0;
+/// Height of a flotilla's name box (canvas units; observed about 18, the layout's 30 is
+/// the button's).
+const LABEL_HEIGHT: f32 = 18.0;
+
+fn font_of(cx: &ScreenCtx<'_>, id: ItemId) -> u32 {
+    cx.ui
+        .tree
+        .node(id)
+        .and_then(|n| cx.ui.tree.layout.items[n].font)
+        .unwrap_or(1)
+}
+
+fn name_of(cx: &ScreenCtx<'_>, string: u32, name: &str) -> String {
+    let s = cx.string(string);
+    if s.trim().is_empty() {
+        name.to_string()
+    } else {
+        s
     }
 }
 
@@ -462,21 +740,10 @@ impl Screen for NewCareer {
             let i = cx.item_by_text(t, Some(ItemKind::Button));
             cx.show(i, false);
         }
-        // Base labels, flotilla labels and markers on the chart are placed by the original
-        // at run time; not drawn (ours).
-        for n in [
-            "Base1", "Base2", "Base3", "Base4", "Base5", "Base6", "Base7", "Base8",
-        ]
-        .into_iter()
-        .chain(["Fl1", "Fl2", "Fl3", "Fl4", "Fl5", "Fl6", "Fl7", "Fl8"])
-        .chain([
-            "Sub1", "Sub2", "Sub3", "Sub4", "Sub5", "Sub6", "Sub7", "Sub8",
-        ]) {
-            let ids: Vec<_> = cx.items_named(n).collect();
-            for id in ids {
-                cx.state.set_visible(id, false);
-            }
-        }
+        // The chart's markers are placed at run time from the bases' positions
+        // ([`Self::show_markers`]).
+        self.markers = ChartMarkers::bind(cx);
+        self.chart = career_desk(cx.data).and_then(|d| d.chart());
         self.starts = career_desk(cx.data).map(|d| d.starts()).unwrap_or_default();
         self.years = self.starts.iter().map(|s| s.year).collect();
         self.years.sort_unstable();
@@ -816,6 +1083,10 @@ impl Screen for CareerOffice {
         "career office"
     }
 
+    fn cursor_tooltips(&self) -> bool {
+        true
+    }
+
     fn pages(&self) -> Vec<&'static str> {
         vec!["career menu"]
     }
@@ -932,6 +1203,10 @@ pub struct LogsDesk {
 impl Screen for LogsDesk {
     fn name(&self) -> &'static str {
         "logs"
+    }
+
+    fn cursor_tooltips(&self) -> bool {
+        true
     }
 
     fn pages(&self) -> Vec<&'static str> {
@@ -1416,6 +1691,33 @@ impl Screen for LoadCareerPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chart_projection_places_a_base_by_its_degrees() {
+        let p = ChartProjection {
+            lon: (700.0, 20.0),
+            lat: (2500.0, -40.0),
+        };
+        assert_eq!(p.place(10.0, 54.0), (900.0, 340.0));
+        assert_eq!(p.place(-5.0, 48.0), (600.0, 580.0));
+    }
+
+    #[test]
+    fn chart_rows_sharing_width_move_up_off_the_row_below() {
+        let row = |y: f32, x: (f32, f32)| ChartRow { at: (x.1, y), y, x };
+        // Brest, Lorient, St. Nazaire close together; a far row keeps its place.
+        let mut rows = [
+            row(565.0, (430.0, 590.0)),
+            row(605.0, (470.0, 630.0)),
+            row(634.0, (495.0, 655.0)),
+            row(600.0, (100.0, 200.0)),
+        ];
+        spread_rows(&mut rows, 36.0);
+        assert_eq!(rows[2].y, 634.0, "the lowest stays");
+        assert_eq!(rows[1].y, 598.0);
+        assert_eq!(rows[0].y, 562.0);
+        assert_eq!(rows[3].y, 600.0, "no shared width: unmoved");
+    }
 
     fn start() -> CareerStart {
         CareerStart {

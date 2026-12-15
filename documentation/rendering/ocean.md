@@ -128,8 +128,8 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     model (`atmosphere.wgsl`, 8 steps) with its elevation scaled by 0.5
     (`REFLECTION_FLATTEN`): the original's sea carries its pale horizon colour, not the
     deep blue of the upper sky (observed in screenshots of the original, `notes/observed/presentation/environment.md`, "Sea surface"; the flattening is our fit). With the data's sky
-    the reflected sky is instead the dome's reflection picture (`reflex_*`) along the
-    unflattened mirror ray (`sky.md`, "Sky from the data"). Hulls, buildings and the coast replace it where the
+    the reflected sky is instead the dome's reflection picture (`reflex_*`) along the same
+    flattened ray (`sky.md`, "Sky from the data"). Hulls, buildings and the coast replace it where the
     reflection pass's picture shows them (`reflections.md`);
   - the reflected sky is averaged over a cone around the reflected ray, half-angle
     `√2·α` (`REFLECTION_CONE`: slope s.d. `α/√2` of the glint's roughness, doubled by the
@@ -230,7 +230,9 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   then leaves the night sea brighter than its sky, as observed) and scales them by `π·L_horizon/E` of the frame's clear-sky light
   (`ocean::body_scale`: the sky 1.5° above the horizon, 4 azimuths, over the sun and sky
   irradiance, both with the weather's direction-less glow added, the night sky and the
-  twilight glow, `weather::twilight_glow`; cached per lighting and glow), so a body of that reflectance shows the colour's
+  twilight glow, `weather::twilight_glow`; under the overcast deck the scale goes to 1 with
+  the deck's share, the deck being the even horizon light; cached per lighting, glow and
+  deck), so a body of that reflectance shows the colour's
   brightness relative to the horizon, as the data's colours do, at every sun height and
   exposure. Default: the original's noon sea as observed in screenshots of the original, `notes/observed/presentation/environment.md` (36,55,61 steep, horizon
   165,177,187; dark 18,33,36 a guess), reflectance 0.02 straight down, 0.9 at grazing,

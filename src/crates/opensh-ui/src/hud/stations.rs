@@ -780,7 +780,10 @@ impl AttackMap {
         }
         AttackMap {
             rows,
-            target: find::id(tree, page, "Target"),
+            // The page's own `Target` (OAE names a compass part under a group so too).
+            target: find::child(tree, page, "Target")
+                .map(|n| tree.layout.items[n].id)
+                .or_else(|| find::id(tree, page, "Target")),
             scale_bar,
             scale_text,
         }
@@ -804,8 +807,13 @@ impl AttackMap {
             }
         }
         if let Some(t) = self.target {
-            // The target symbol is turned by the game's attack plot; not drawn yet.
-            state.set_visible(t, false);
+            // The TDC's target: the rose's 0 mark along its believed course (Likely: the
+            // picture's marks 0..345 read as the angle off the target's bow); placed on
+            // the chart at each draw (`Hud::place_attack_target`).
+            state.set_visible(t, model.attack_target.is_some());
+            if let Some(a) = model.attack_target {
+                state.set_angle(t, a.course);
+            }
         }
         // The scale bar: one map unit long, its metres centred over it (observed `100 m`
         // over a 50 px bar at the start; the layout's text is only the unit, string 2027).
@@ -1467,6 +1475,11 @@ impl StationView {
             }
         }
         v
+    }
+
+    /// The attack map's target symbol (`Target`), if the station has the page.
+    pub(crate) fn attack_target_item(&self) -> Option<ItemId> {
+        self.attack_map.as_ref().and_then(|a| a.target)
     }
 
     pub fn update(&self, ui: &Ui, state: &mut UiState, model: &HudModel, ps: &PageState) {

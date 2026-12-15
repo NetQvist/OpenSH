@@ -222,6 +222,7 @@ mod tests {
             refusal: None,
             away: away.to_vec(),
             labels: Vec::new(),
+            voices: [None; 6],
         })
     }
 

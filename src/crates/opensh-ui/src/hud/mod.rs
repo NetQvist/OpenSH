@@ -57,11 +57,11 @@ use opensh_formats::menu::ItemId;
 
 pub use map_tool::MapTool;
 pub use model::{
-    AttackCommand, AttackModel, CompartmentModel, CrewModel, DamageClock, DamageCommand,
-    DamageCompartmentModel, DamageModel, DamageSystemModel, GunPanel, HudCommand, HudModel,
-    HydrophoneNotes, LogLine, Officer, OrdersModel, PageCommand, PatternModel, RecognitionEntry,
-    RecognitionModel, SharedList, StadimeterModel, Station, TargetCard, TdcModel, TdcSetting,
-    Telegraph, TubeLamp, TubeModel, WeaponsModel, WeaponsTube,
+    AttackCommand, AttackModel, AttackTarget, CompartmentModel, CrewModel, DamageClock,
+    DamageCommand, DamageCompartmentModel, DamageModel, DamageSystemModel, GunPanel, HudCommand,
+    HudModel, HydrophoneNotes, LogLine, Officer, OrdersModel, PageCommand, PatternModel,
+    RecognitionEntry, RecognitionModel, SharedList, StadimeterModel, Station, TargetCard, TdcModel,
+    TdcSetting, Telegraph, TubeLamp, TubeModel, WeaponsModel, WeaponsTube,
 };
 pub use model::{
     LOOK_DEAD, LOOK_EMPTY, LOOK_HIGHLIGHT, LOOK_OFFICER, LOOK_SAILOR, LOOK_WOUNDED, crew_look,
@@ -659,6 +659,7 @@ impl Hud {
             })
             .collect();
         self.viewport = Some(viewport);
+        self.place_attack_target(ui, viewport);
         let mut list = ui.draw(&self.pages, viewport, &self.state, &Default::default());
         // The burial question's message box on top, centred (as the front end's).
         if self.bury_question
@@ -683,6 +684,32 @@ impl Hud {
         self.instrument_overlay(ui, &list.placed, &mut list.cmds);
         self.dial_entry_overlay(ui, &mut list.cmds);
         list
+    }
+
+    /// Puts the attack map's target symbol centred on the TDC's target (screen pixels of
+    /// the model) at the layout's size; the turn is set by the page's update.
+    fn place_attack_target(&mut self, ui: &Ui, viewport: Viewport) {
+        let Some(view) = self.stations.get(&self.model.station) else {
+            return;
+        };
+        let (Some(id), Some(t)) = (view.attack_target_item(), self.model.attack_target) else {
+            return;
+        };
+        let tree = &ui.tree;
+        let Some(node) = tree.node(id) else { return };
+        let Some(r) = tree.nodes[node].rect else {
+            return;
+        };
+        let mut page = node;
+        while let Some(p) = tree.nodes[page].parent {
+            page = p;
+        }
+        let placement = crate::placement::PagePlacement::new(tree, page, viewport, &HashMap::new());
+        let (cx, cy) = placement.to_canvas(t.x, t.y, placement.anchor_of(tree, node));
+        self.state.set_canvas_rect(
+            id,
+            Some(Rect::new(cx - r.w * 0.5, cy - r.h * 0.5, r.w, r.h)),
+        );
     }
 
     /// An officer's portrait button in the bottom bar.

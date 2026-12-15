@@ -6,3 +6,4 @@ mod real_messages;
 mod real_report_queue;
 mod real_sound;
 mod real_sound_beds;
+mod real_sound_events;

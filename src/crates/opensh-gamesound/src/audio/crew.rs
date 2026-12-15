@@ -67,7 +67,8 @@ impl GameAudio {
         &self.crew.speaker
     }
 
-    /// The voice set of each officer.
+    /// The voice set of each officer whose post the crew does not give a voice
+    /// (`CrewView::voices`; the reports use the crew's voices where it does).
     pub fn set_voice_cast(&mut self, cast: VoiceCast) {
         self.crew.cast = cast;
     }
@@ -83,6 +84,12 @@ impl GameAudio {
         let silent = snap.player.as_ref().is_some_and(|p| p.silent_running);
         let surfaced = snap.player.as_ref().is_none_or(|p| p.surfaced);
         let listening = self.listening.unwrap_or(Listening::Interior);
+        // Each officer speaks in the voice of the man at his post (the roster's).
+        let cast = snap
+            .player
+            .as_ref()
+            .and_then(|p| p.crew.as_ref())
+            .map_or(self.crew.cast, |c| self.crew.cast.with_crew(c));
         for (tick, r) in reports {
             let pressed = r.is_alarm()
                 || self
@@ -105,13 +112,9 @@ impl GameAudio {
             } else {
                 speech::channel(role, listening, surfaced)
             };
-            let Some(request) = r.request(
-                &self.crew.speech,
-                &self.crew.messages,
-                &self.crew.cast,
-                mood,
-                channel,
-            ) else {
+            let Some(request) =
+                r.request(&self.crew.speech, &self.crew.messages, &cast, mood, channel)
+            else {
                 continue;
             };
             tracing::debug!(t = self.run.time, "voice {:?}", request.files);

@@ -294,24 +294,43 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             stirred: &stirred,
         };
         sonar_pass(&h, &cfg, acoustic, decoys, &l, shealth, ears, &mut taken);
-        // "Enemy is pinging us": the player hears an active sonar in range.
-        let sset = active_sonar(acoustic, o, okeel);
-        if let (Some(set), Some(p)) = (sset, player)
+        // The active sonar's pings, one per the data's sonar detection time; each one the
+        // player's boat hears is a `PingHeard`, and "Enemy is pinging us" is reported with
+        // a heard ping at most every `PING_REPORT_INTERVAL`.
+        let Some(heard) = active_sonar(acoustic, o, okeel).map(|s| s.max_range * PING_HEARD_FACTOR)
+        else {
+            acoustic.last_ping[o] = None;
+            continue;
+        };
+        if !ping_due(acoustic.last_ping[o], tick, cfg.sonar.detection_time) {
+            continue;
+        }
+        acoustic.last_ping[o] = Some(tick);
+        if let Some(p) = player
             && p != observer
             && hostile(state.units[o].side, state.units[p.index()].side)
             && let Some((pb, ..)) = h.targets[p.index()]
-            && horizontal_hypot(pb.position - ob.position) <= set.max_range * PING_HEARD_FACTOR
-            && acoustic.last_pinged[p.index()]
-                .is_none_or(|t| (tick.0 - t.0) as f64 * DT >= PING_REPORT_INTERVAL)
+            && horizontal_hypot(pb.position - ob.position) <= heard
         {
-            acoustic.last_pinged[p.index()] = Some(tick);
             events.push(SimEvent {
                 tick,
-                kind: SimEventKind::Pinged {
+                kind: SimEventKind::PingHeard {
                     by: observer,
                     target: p,
                 },
             });
+            if acoustic.last_pinged[p.index()]
+                .is_none_or(|t| (tick.0 - t.0) as f64 * DT >= PING_REPORT_INTERVAL)
+            {
+                acoustic.last_pinged[p.index()] = Some(tick);
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::Pinged {
+                        by: observer,
+                        target: p,
+                    },
+                });
+            }
         }
     }
     for &(observer, decoy) in &taken {

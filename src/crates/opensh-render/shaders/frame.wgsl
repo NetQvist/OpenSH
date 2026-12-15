@@ -226,7 +226,33 @@ fn ds_dome(layer: f32, view: vec3<f32>) -> vec4<f32> {
     let phi = atan2(s, c) * ds.grid.z;
     let uv = vec2<f32>(0.5) + r * vec2<f32>(cos(phi), sin(phi));
     let pic = mix(ds_tile(layer, ds.tiles.x, uv), ds_tile(layer, ds.tiles.y, uv), ds.tiles.z);
-    return vec4<f32>(pic.rgb * ds.sun.z, pic.a);
+    // The picture's colours are display colours: drawn through the tonemap's curve undone,
+    // scaled so the haze band's luminance keeps its radiance, they show as stored at the
+    // exposure that shows the band so (src/data_sky.rs `display_exposure`).
+    // The sea's reflection is undone up to DS_REFLECTION_TOP only: its painted glitter,
+    // undone in full, outshone everything.
+    var shown = pic.rgb;
+    if layer > 0.5 {
+        shown = min(shown, vec3<f32>(DS_REFLECTION_TOP));
+    }
+    let band = dot(ds.band_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)) / max(ds.sun.z, 1e-30);
+    let norm = band / max(ds_tone_inverse(vec3<f32>(band)).x, 1e-12);
+    return vec4<f32>(ds_tone_inverse(shown) * norm * ds.sun.z, pic.a);
+}
+
+// Brightest display value (linear) of the sea's reflection picture that is undone through the
+// tonemap's curve (`ds_dome`). *Our fit*.
+const DS_REFLECTION_TOP: f32 = 0.6;
+
+// The grey input of the tonemap's filmic curve (tonemap.wgsl `rrt_odt_fit`) that shows as
+// the linear display value `y`, per channel (src/exposure.rs `tone_curve_inverse`).
+fn ds_tone_inverse(y: vec3<f32>) -> vec3<f32> {
+    let yy = clamp(y, vec3<f32>(0.0), vec3<f32>(0.98));
+    let qa = yy * 0.983729 - 1.0;
+    let qb = yy * 0.432951 - 0.0245786;
+    let qc = yy * 0.238081;
+    let disc = max(qb * qb - 4.0 * qa * qc, vec3<f32>(0.0));
+    return max((-qb - sqrt(disc)) / (2.0 * qa), vec3<f32>(0.0));
 }
 
 // Sun visibility in [0, 1] at `world_pos` with geometric normal `n` (towards the sun side

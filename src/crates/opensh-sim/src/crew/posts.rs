@@ -116,6 +116,12 @@ impl Crew {
         }
     }
 
+    /// The voice of each post's man (his roster `VoiceIdx`), in [`Post::ALL`] order: the
+    /// voice the post's reports are said in (`None`: nobody there, or no voice given).
+    pub fn post_voices(&self) -> [Option<u8>; 6] {
+        Post::ALL.map(|p| self.post_holder(p).map(|m| m.voice).filter(|v| *v > 0))
+    }
+
     /// Whether a post is held: its officer is alive and in the post's compartment. An
     /// officer's post the roster gives nobody counts as held (rosters without posts keep
     /// every order). Submerged the watch officer has gone below with the bridge watch and

@@ -449,6 +449,7 @@ mod tests {
             refusal: None,
             away: Vec::new(),
             labels: Vec::new(),
+            voices: [None; 6],
         }
     }
 

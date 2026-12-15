@@ -500,3 +500,54 @@ fn the_sound_man_pauses_while_the_player_listens() {
     log.extend(&[event(30, contact)], Some(&s));
     assert_eq!(log.len(), 2);
 }
+
+/// A crew of `hurt` wounded men and `well` healthy ones, every other view field empty.
+fn crew(well: usize, hurt: usize) -> opensh_sim::crew::CrewView {
+    use opensh_sim::crew::{Compartment, CrewMemberView, CrewType, CrewView, Health};
+    let man = |health| CrewMemberView {
+        name: String::new(),
+        crew_type: CrewType::Sailor,
+        grade: 0,
+        qualifications: Vec::new(),
+        morale: 1.0,
+        fatigue: 0.0,
+        health,
+        compartment: Some(Compartment::BowQuarters),
+    };
+    CrewView {
+        compartments: Vec::new(),
+        members: (0..well)
+            .map(|_| man(Health::Healthy))
+            .chain((0..hurt).map(|_| man(Health::Wounded)))
+            .collect(),
+        ashore: 0,
+        refusal: None,
+        away: Vec::new(),
+        labels: Vec::new(),
+        voices: [None; 6],
+    }
+}
+
+#[test]
+fn a_new_casualty_calls_the_medic_and_men_down() {
+    let mut log = test_log();
+    let at = |tick: u64, well: usize, hurt: usize| {
+        let mut p = player(EngineOrder::Stop, None, 0.0);
+        p.crew = Some(crew(well, hurt));
+        snap(tick, p, 0.0, vec![])
+    };
+    // A mission loaded with a man hurt: nothing said.
+    log.observe(&at(0, 4, 1));
+    assert!(log.take_spoken().is_empty());
+    log.observe(&at(20, 3, 2));
+    let spoken: Vec<_> = log.take_spoken().into_iter().map(|(_, r)| r).collect();
+    assert_eq!(spoken, [Report::Medic, Report::MenDown]);
+    assert_eq!(texts(&log, 2), ["WE: #590", "WE: #591"]);
+    // The man dies: no new casualty. Another one within the minute: the same calls wait.
+    log.observe(&at(40, 3, 2));
+    log.observe(&at(60, 2, 3));
+    assert!(log.take_spoken().is_empty());
+    // A minute on, the next casualty is called again.
+    log.observe(&at(20 * 70, 1, 4));
+    assert_eq!(log.take_spoken().len(), 2);
+}

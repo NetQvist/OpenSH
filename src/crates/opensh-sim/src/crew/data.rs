@@ -450,6 +450,7 @@ pub fn parse_roster(ini: &Ini, rules: &CrewRules) -> Vec<RosterEntry> {
         let mut member = CrewMember::new(name, crew_type, grade, &rank);
         member.roster_slot = slot;
         member.post = int("Index", 0).clamp(0, 255) as u8;
+        member.voice = int("VoiceIdx", 0).clamp(0, 255) as u8;
         let n_qual = int("NrQual", 0).clamp(0, 3);
         for i in 0..n_qual {
             if let Some(q) = s
@@ -578,7 +579,8 @@ mod tests {
         let r = parse_roster(
             &ini("[CREW_MEMBER_1]\nName=\nNrComp=-1\n\
                  [CREW_MEMBER_0]\nName=A\nNrComp=3\nType=1\nGrad=0\nNrQual=1\n\
-                 Qualification0=5\nQualification1=2\nMorale=0.9\nHitPoints=9\nIndex=4\n"),
+                 Qualification0=5\nQualification1=2\nMorale=0.9\nHitPoints=9\nIndex=4\n\
+                 VoiceIdx=3\n"),
             &rules,
         );
         assert_eq!(r.len(), 1);
@@ -587,7 +589,7 @@ mod tests {
         assert_eq!(m.crew_type, CrewType::PettyOfficer);
         assert!(m.has(super::super::Qualification::Machinist));
         assert!(!m.has(super::super::Qualification::FlakGunner));
-        assert_eq!((m.morale, m.hit_points, m.post), (0.5, 9.0, 4));
+        assert_eq!((m.morale, m.hit_points, m.post, m.voice), (0.5, 9.0, 4, 3));
     }
 
     #[test]

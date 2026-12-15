@@ -53,6 +53,7 @@ impl Run {
             radio: &Default::default(),
             guns: &[],
             attack_scale: None,
+            attack_target: None,
         });
         self.ghud.frame(model, W, H);
     }

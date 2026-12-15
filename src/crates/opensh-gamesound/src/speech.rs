@@ -14,8 +14,8 @@
 //! - priority and timeout ([`Report::request`]): from the message of the officer's message
 //!   file that offers the utterance's first phrase, else our defaults.
 //!
-//! Which recording is used: one voice set per officer ([`VoiceCast`], our choice; the crew
-//! configs' `VoiceIdx` is not read yet), the mood letter from the situation ([`Mood`]:
+//! Which recording is used: one voice set per officer ([`VoiceCast`]: the voice of the man
+//! at the officer's post, the crew configs' `VoiceIdx`; our cast where none is given), the mood letter from the situation ([`Mood`]:
 //! `K` calm, `P` under attack, `S` silent running; meaning Likely), falling back to the other
 //! moods and then the other voice sets when a phrase is missing. A voice from another
 //! compartment comes over the intercom ([`channel`]).
@@ -23,7 +23,7 @@
 use opensh_audio::speaker::{Channel, SpeechRequest};
 use opensh_audio::{MessageTable, SHARED_SET, SpeechIndex};
 use opensh_sim::EngineOrder;
-use opensh_sim::crew::CrewRefusal;
+use opensh_sim::crew::{CrewRefusal, CrewView, Post};
 use opensh_sim::damage::BoatSystem;
 use opensh_sim::sensors::acoustic::{ContactClass, RangeClass, SoundContactView};
 use opensh_sim::sensors::periscope::{Scope, StopReason};
@@ -54,6 +54,8 @@ mod text {
     pub const SPOTTED_US: u32 = 596;
     /// The boat has been detected.
     pub const DETECTED: u32 = 601;
+    /// The call for the medic (591 is `id::MEN_DOWN`).
+    pub const MEDIC: u32 = 590;
     /// An enemy ship firing on the boat.
     pub const ENEMY_ENGAGING: u32 = 599;
     /// The boat under attack.
@@ -184,6 +186,19 @@ impl Role {
     pub fn speaker(self) -> u32 {
         self as u32
     }
+
+    /// The officer's post in the boat (`opensh_sim::crew::posts`): the man holding it says
+    /// the role's reports.
+    pub fn post(self) -> Post {
+        match self {
+            Self::ChiefEngineer => Post::Helm,
+            Self::Navigator => Post::Navigation,
+            Self::RadioMan => Post::Radio,
+            Self::SoundMan => Post::Sonar,
+            Self::WatchOfficer => Post::Watch,
+            Self::WeaponsOfficer => Post::Weapons,
+        }
+    }
 }
 
 /// Which voice set (numbered speech folder) each officer uses.
@@ -194,7 +209,8 @@ pub struct VoiceCast {
 }
 
 impl Default for VoiceCast {
-    /// Six different voices (our choice; sets 1-6 are the ones the stock crew configs use).
+    /// Six different voices for a crew whose rosters give none (our choice; sets 1-6 are
+    /// the ones the stock crew configs use).
     fn default() -> Self {
         Self {
             sets: [1, 5, 6, 3, 4, 2],
@@ -203,6 +219,19 @@ impl Default for VoiceCast {
 }
 
 impl VoiceCast {
+    /// The cast of a crew (`CrewView::voices`): each officer the voice of the man at his
+    /// post (the roster's `VoiceIdx`, *data*), else this cast's set for the role.
+    pub fn with_crew(self, crew: &CrewView) -> Self {
+        let mut sets = self.sets;
+        for (i, role) in Role::ALL.into_iter().enumerate() {
+            let post = Post::ALL.iter().position(|p| *p == role.post());
+            if let Some(v) = post.and_then(|p| crew.voices[p]) {
+                sets[i] = u32::from(v);
+            }
+        }
+        Self { sets }
+    }
+
     /// The voice set of `role`.
     pub fn set(&self, role: Role) -> u32 {
         self.sets[role as usize]
@@ -558,6 +587,12 @@ pub enum Report {
     Ramming,
     /// An enemy unit gained contact on the boat.
     SpottedUs,
+    /// A man of the crew wounded or killed: the call for the medic (string 590; the
+    /// weapons officer's file's message 7, `Meediiiiiic`).
+    Medic,
+    /// A man of the crew wounded or killed: "Men down on the deck!" (string 591; the
+    /// weapons officer's file's message 6).
+    MenDown,
     /// The boat detected (string 601; OAE words it as a possibility;
     /// the weapons officer's voice line): the enemy noticed the boat's radar
     /// (`SimEventKind::RadarIntercepted`; *our choice* to tell the player).

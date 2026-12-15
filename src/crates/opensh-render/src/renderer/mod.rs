@@ -395,6 +395,9 @@ pub struct Renderer {
     /// The camera of the last prepared frame is below the sea surface (its exposure takes
     /// [`crate::ocean::UNDERWATER_EXPOSURE_EV`]).
     camera_under_water: bool,
+    /// The exposure of the last prepared frame that shows the data sky's colours as stored
+    /// (`DataSkyState::display_exposure`); `None` without the data sky or indoors.
+    display_exposure: Option<f32>,
     /// Linear clamp sampler for the bloom passes and the tonemap's bloom lookup.
     linear_clamp: wgpu::Sampler,
     instance_buffer: wgpu::Buffer,
@@ -599,6 +602,7 @@ impl Renderer {
             bloom_pass,
             exposure_pass,
             camera_under_water: false,
+            display_exposure: None,
             tonemap,
             compose,
             graphics,

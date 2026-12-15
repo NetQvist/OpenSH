@@ -100,6 +100,14 @@ const ASPECT_TERM: (f64, f64) = (0.3, 1.3);
 /// A pinging sonar is heard by a boat within this multiple of the set's maximum range.
 /// *Guess.*
 pub const PING_HEARD_FACTOR: f64 = 1.5;
+/// Whether an active sonar that last pinged at `last` (`None`: not yet) pings again at
+/// `tick`: one ping per `interval` seconds, the first at once. The interval is the data's
+/// sonar `Detection time` (`Sim.cfg` `[Sonar]`: stock 20 s, OAE 12 s, GWX 10 s), *our
+/// reading*: the only timing the data gives the active sonar (no set has a sweep period).
+pub fn ping_due(last: Option<Tick>, tick: Tick, interval: f64) -> bool {
+    last.is_none_or(|t| tick.0.saturating_sub(t.0) as f64 * DT >= interval.max(DT) - 1e-9)
+}
+
 /// Shortest interval between two "Enemy is pinging us" reports (s). *Weak observation*:
 /// repeated after about 3 game minutes in an old third-party video
 /// (`notes/observed/reference/video1-message-log.md`); to be re-observed.
@@ -241,6 +249,9 @@ pub struct AcousticState {
     /// Depth-charge explosions (position, tick) that still disturb the water.
     disturbances: Vec<(DVec3, Tick)>,
     last_pinged: Vec<Option<Tick>>,
+    /// Per unit: its active sonar's last ping (`None` while it does not ping): one ping
+    /// every [`AcousticFamily::detection_time`] ([`ping_due`]).
+    last_ping: Vec<Option<Tick>>,
     /// Last report of (listener, target): description and tick.
     reports: BTreeMap<(u32, u32), (SpeedClass, bool, RangeClass, Tick)>,
     /// Manual pings on (pinger, target).
@@ -259,6 +270,7 @@ impl AcousticState {
         self.hydro.push_row();
         self.sonar.push_row();
         self.last_pinged.push(None);
+        self.last_ping.push(None);
     }
 
     /// Replaces a unit's hydrophone and sonar (e.g. the dated sets of its `.sns`).

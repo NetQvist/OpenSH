@@ -84,6 +84,10 @@ pub enum TdcCommand {
     /// Take the bearing from the optic (manual: the input switch); off = the bearing is set
     /// by hand and dead-reckoned.
     OpticInput(bool),
+    /// The input switch (`Toggle_TDC_autoupdate`, the TDC page's `Autoupdate` switch, the
+    /// packs' type 56 dial: "0-auto or 1-manuel"): manual (true) stops the auto-update and
+    /// the optic input, so the dials hold what the player sets; auto (false) turns both on.
+    ManualInput(bool),
     /// Lock on a held contact, or unlock. The TDC then follows the contact's bearing only.
     Lock(Option<UnitId>),
     /// The crew's estimate of a held contact (the attack card's tick): the TDC takes its
@@ -409,6 +413,10 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         TdcCommand::TargetCourse(c) if finite(c) => tdc.target_course = c.rem_euclid(TAU),
         TdcCommand::AutoUpdate(on) => tdc.auto_update = on,
         TdcCommand::OpticInput(on) => tdc.optic_input = on,
+        TdcCommand::ManualInput(manual) => {
+            tdc.auto_update = !manual;
+            tdc.optic_input = !manual;
+        }
         TdcCommand::Lock(target) => {
             if lock_ok {
                 tdc.lock = target;

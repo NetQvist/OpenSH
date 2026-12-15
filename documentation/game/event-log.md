@@ -29,7 +29,8 @@ crush depth (515), the battery passing 30/20/10 % (4420, *our steps*) and empty 
 rig/secure for silent running (1003/1004), crew refusals (the refusal strings); WE tube
 ready (659), "We've been spotted" when an enemy gains contact on the boat (596), "We're under
 attack" when shells hit it (602), "Enemy ship is ramming us" on a collision with an enemy ship
-(606); SO "Enemy ship engaging us" when a warship fires at the boat (599). Reports: WO sightings of ships, submarines and aircraft
+(606), "Meediiiiiic!!!" then "Men down on the deck!" when a man of the crew is newly
+wounded or killed (590/591, `game/sound.md` "Casualty calls"); SO "Enemy ship engaging us" when a warship fires at the boat (599). Reports: WO sightings of ships, submarines and aircraft
 ("Ship spotted, sir! Bearing 045! Medium range!", 810–812; the range class comes from the contact
 range limits in `Contacts.cfg` `[ContactRange]`, defaults 1000/3000/20000 m), "Enemy aircraft
 engaging us" (600), "Firing at will" / "Holding fire" for gun orders (1054+, with the
@@ -57,9 +58,10 @@ group radius our choice)*; neither line has a data string, and stock has no voic
 the torpedo line (text only there). Ranges the officers report in metres (the sound man's
 sonar echo) are rounded by the data set's `ReportRules::range_steps` (profile `[REPORTS]
 RangeSteps`; both packs 50 m to 500 m, 100 m to 2 km, 200 m to 4 km, 500 m to 9 km,
-1000 m to 12 km, 2000 m beyond; stock to the metre; given to `EventLog::new` from `SetRules::reports`). The docking and "follow
-the escort" lines (WO; texts 4612-4615 of the menu strings; no trigger is defined in data) await the harbour flow
-(follow-up). The escorts' and convoys' own decisions (an escort called in or giving up, a convoy's
+1000 m to 12 km, 2000 m beyond; stock to the metre; given to `EventLog::new` from `SetRules::reports`). The docking line
+(WO, 4615) comes with the supply prompt (`campaign/living-world.md`, "Resupply"); the "follow
+the escort" lines (4612-4614) stay unused: they answer the escort-to-base request, which no
+set's layout gives a button. The escorts' and convoys' own decisions (an escort called in or giving up, a convoy's
 emergency turn, scatter, stragglers) are nobody aboard's knowledge: debug log only; CE "Hull damaged, sir!" for the player's boat. Order echoes come from
 the crew's acknowledgements (`SimEventKind::OrderAcknowledged`, after the crew's delay): CE
 "Ahead full", "Set speed 8 knots!" (4426), "New course 045 degrees!" (4428), "Hard to port" /
@@ -68,7 +70,7 @@ boat", "Periscope depth", "Snorkel depth" (1033), "New depth 25 meters!" (4427),
 dive", "Rising/Lowering snorkel!" (4415/4416); only from the acknowledgements (the snapshot
 shows an order at once, the crew answers seconds later: echoing both said the first order
 twice). "Current depth 11 meters" when an ordered depth is reached, "Current depth 20 meters" each time the keel passes a multiple of 10 m on the way down or up, and the depth at once when a depth order is for where she already is (maintain depth; as recorded in the original, `notes/observed/handling/diving.md`). Identical lines are not repeated within 10 s (60 s for pinging,
-engaging, under attack and spotted; 30 s for star shells, hedgehogs and uncontrolled
+engaging, under attack, spotted and the casualty calls; 30 s for star shells, hedgehogs and uncontrolled
 flooding).
 
 A ship of another unit lost: "Enemy Unit Destroyed" / "Friendly Unit Destroyed" / "Neutral

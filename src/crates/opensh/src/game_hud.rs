@@ -90,6 +90,9 @@ pub struct HudContext<'a> {
     pub guns: &'a [opensh_sim::guns::StationView],
     /// The attack map's scale bar (layout pixels, metres; `MapState::attack_scale_bar`).
     pub attack_scale: Option<(f64, f64)>,
+    /// The TDC's target on the attack map (screen x, y, course in degrees;
+    /// `MapState::attack_target_on_screen`).
+    pub attack_target: Option<(f64, f64, f64)>,
 }
 
 fn degrees(radians: f64) -> f32 {
@@ -465,6 +468,13 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
         .collect();
     m.selected_tube = usize::from(p.tdc.map_or(c.fire.tube, |t| t.tdc.tube));
     m.attack_scale = c.attack_scale.map(|(px, m)| (px as f32, m as f32));
+    m.attack_target = c
+        .attack_target
+        .map(|(x, y, course)| opensh_ui::hud::AttackTarget {
+            x: x as f32,
+            y: y as f32,
+            course: course as f32,
+        });
     m.torpedoes_running = snap
         .units
         .iter()
@@ -1031,7 +1041,7 @@ pub fn ops(cmd: &HudCommand) -> Vec<HudOp> {
             TdcSetting::SalvoPreset(n) => attack(AttackAction::SalvoPreset(n)),
             TdcSetting::Tube(t) => attack(AttackAction::Tube(t)),
             TdcSetting::Spread(deg) => attack(AttackAction::SetSpread(f64::from(deg).to_radians())),
-            TdcSetting::AutoUpdate(on) => tdc(TdcCommand::AutoUpdate(on)),
+            TdcSetting::AutoUpdate(on) => tdc(TdcCommand::ManualInput(!on)),
         },
     }
 }

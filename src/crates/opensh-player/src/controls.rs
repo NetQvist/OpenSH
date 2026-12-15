@@ -119,8 +119,9 @@ pub enum Action {
     Gun(GunAction),
     /// A weapons-page order: the "Auto Loading" switch, moving a torpedo.
     Weapons(opensh_sim::weapons::WeaponsCommand),
-    /// The TDC's auto update on (`Some(true)`), off, or toggled (`None`; the data's
-    /// `Toggle_TDC_autoupdate`, the TDC page's switch).
+    /// The TDC's input switch: auto (`Some(true)`: auto-update and the optic input on),
+    /// manual, or toggled (`None`; the data's `Toggle_TDC_autoupdate`, the TDC page's
+    /// switch; sent as `TdcCommand::ManualInput`).
     TdcAutoUpdate(Option<bool>),
     /// Raise (true) or take in a deck fitting: the radio aerial, the hatches, the flag,
     /// the crew on deck (the packs' officer keys; `opensh_sim::fittings`).
@@ -337,8 +338,9 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
         },
         Action::Tdc(c) => Command::Tdc(c),
         Action::TdcAutoUpdate(set) => {
+            // The input switch: auto-update and the optic input together.
             let on = at.player.tdc.as_ref().is_some_and(|t| t.tdc.auto_update);
-            Command::Tdc(TdcCommand::AutoUpdate(set.unwrap_or(!on)))
+            Command::Tdc(TdcCommand::ManualInput(!set.unwrap_or(!on)))
         }
         Action::Fitting(fitting, up) => Command::Fitting { fitting, up },
         Action::Weapons(c) => Command::Weapons(c),

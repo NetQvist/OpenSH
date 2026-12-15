@@ -407,3 +407,48 @@ fn outer_zones_read_as_their_locations() {
             .contains("Flak Gun damaged")
     );
 }
+
+#[test]
+fn officers_speak_in_the_voices_of_the_men_at_their_posts() {
+    let crew = |voices| CrewView {
+        compartments: Vec::new(),
+        members: Vec::new(),
+        ashore: 0,
+        refusal: None,
+        away: Vec::new(),
+        labels: Vec::new(),
+        voices,
+    };
+    let ours = VoiceCast::default();
+    // `Post::ALL` order: watch, helm, navigation, weapons, radio, sonar.
+    let cast = ours.with_crew(&crew([Some(6), Some(1), Some(3), Some(2), None, Some(9)]));
+    assert_eq!(cast.set(Role::WatchOfficer), 6);
+    assert_eq!(cast.set(Role::ChiefEngineer), 1);
+    assert_eq!(cast.set(Role::Navigator), 3);
+    assert_eq!(cast.set(Role::WeaponsOfficer), 2);
+    assert_eq!(cast.set(Role::SoundMan), 9);
+    // No man (or no voice) at the radio: our cast's set.
+    assert_eq!(cast.set(Role::RadioMan), ours.set(Role::RadioMan));
+    assert_eq!(ours.with_crew(&crew([None; 6])), ours);
+    // The watch officer's report in his own voice, set 4 here.
+    let idx = index();
+    let spotted = Report::Spotted {
+        kind: Sighting::Ship,
+        bearing: 5,
+        range: RangeClass::Long,
+    }
+    .utterance()
+    .unwrap();
+    let cast = ours.with_crew(&crew([Some(4), None, None, None, None, None]));
+    assert!(resolve(&idx, &cast, &spotted, Mood::Calm).unwrap()[0].contains("/4/WaO_K_"));
+}
+
+#[test]
+fn casualty_calls_are_the_weapons_officers_message_lines() {
+    let medic = Report::Medic.utterance().unwrap();
+    let down = Report::MenDown.utterance().unwrap();
+    assert_eq!(medic.role, Role::WeaponsOfficer);
+    assert_eq!(medic.first_phrase(), Some("Meediiiiiic"));
+    assert_eq!(down.first_phrase(), Some("Men_down_on_the_deck"));
+    assert!(Report::Medic.is_alarm() && Report::MenDown.is_alarm());
+}

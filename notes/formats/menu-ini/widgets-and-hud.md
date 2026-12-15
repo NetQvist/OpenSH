@@ -51,7 +51,16 @@ Split by topic from the menu layout note; status, provenance, file counts and op
 - **Dial types** (`Dials.cfg` `Type`): 0 depth, 1 speed, 4 throttle, 5 rudder, 12 compass,
   13/14/40/41 chronometer hands, 15–33 TDC settings, 34 fuel, 35 compressed air, 36
   battery, 39 CO2, 42 notepad angle on bow. The mods keep the codes and add dials (OAE 140,
-  GWX 152 in all), so binding by type works across sets. Likely.
+  GWX 152 in all), so binding by type works across sets. Likely. The packs' type 56 is the
+  TDC input switch (`Cmd=Toggle_TDC_autoupdate`, OAE's comment `RealVal=0,1; 0-auto or
+  1-manuel`) on the TDC, periscope and UZO pages; further type-56 entries with another
+  command (`radar_toggle_sweep_focus`) share its needle and are holders. Stock has no such
+  dial: its TDC page's check box `Autoupdate` (tooltip 2247 "Manual input on/off") is the
+  switch. Read from the files, 2026-12-15.
+- **Attack map `Target`** (`Page attack map`, child `Target` 0x32000003): `maptarget.tga`
+  (512², a bearing rose 0..345° round a centre, alpha), `Color` alpha 0x80, 479 px in the
+  layout; OAE also has an earlier compass item named `Target;Neuer Eintrag … Kompass` with a
+  duplicate id. What it marks: Unknown (read from the files, 2026-12-15).
 - **Interior page** (group `Page interior`, id 0x33000000; the key table's `Hydrophone_view`
   names it as its `Page`, with string 3722 "HYDROPHONE"): one child `Bloc notes` (a notepad
   at 738,767, 286×286, picture `notes.tga`) with `Type` (string 1999 "TYPE:"), `Type val`,

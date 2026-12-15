@@ -124,6 +124,14 @@ about −14°) gives **48° N, about 17° W** (residuals within 2°; 50° N 20°
 `AmbientLightColor` by sun height too (warm brown at −2.4°, grey at −9.5°, blue at night).
 Likely, not confirmed: the original's mission position was not recorded.
 
+Refit (2026-12-15) with the tables' `FogColor` band and the sky picture's tiles together
+(the band and the dome picture of each hour, below): 03:00 about −10.2°, 04:00 about −3°,
+05:00 +5.5°, 19:00 about +7.5°, 20:00 about −2°, 21:00 −9.4°, 22:00 −15° or lower gives
+**about 46° N, 15.5° W** (residuals under 0.5°). The comparison renders there since. The
+original's views "south" at 03:00 and 21:00 are its north view again (the two north/south
+differences equal the north/other-view ones: 2.7 against 2.3 and 4.0 against 3.6 sRGB), as
+at 04, 06 and 07 h; those south views are left out of the comparison.
+
 ## OpenSH comparison
 
 Our renders of the same scene (headless, a zone-time mission at 50° N 20° W, the external camera
@@ -347,6 +355,39 @@ blue. Unchanged: overcast, rain and storm (the deck covers the sky). Further: 03
 original seems to reach its night picture sooner than our sun clock (the twilight against
 the clock above). A step to the lower key's picture instead of the blend fits 22:00 and
 19:00 but makes 03:00 black (2, 3, 4): not taken.
+
+### Display colours (our reading, 2026-12-15)
+
+The data's sky picture of each hour, premultiplied by its alpha over black and taken as
+display colours (sRGB as stored), equals the original's sky 50 px above the horizon at
+almost every observed hour, and its horizon band is the tables' `FogColor` exactly
+(overcast 19:00: 86, 93, 105, the weather-2 row between 15° and 2°): the original shows the
+data's colours as they are, with no exposure of its own. Ours now exposes each frame so the
+band comes out as stored and draws the picture through the inverse tone curve
+(`documentation/rendering/lighting.md`, "Exposure"); the light on hulls, the fill floors
+and the overcast fill were fitted again under it (fill share 0.4, object sun 0.5, low sun
+1.6, night floor 3.5, dawn floor 3, overcast fill scale 2), the clear haze drawn whole, the
+reflection picture looked up flattened, the sea body under the deck scaled to the deck.
+Renders at 46° N 15.5° W (original · before → after; observed by an agent playing the
+original stock game; the comparison's renders local only, `tools/local/daylight/`):
+
+| Case | Region | Original | Before → after |
+|---|---|---|---|
+| Clear 03:00 north | sky 50 px up | 37, 50, 63 | 19, 35, 50 → 35, 50, 63 |
+| Clear 04:00 north | sky / hull | 50, 63, 81 / 31, 22, 15 | 33, 49, 71 / 34, 23, 19 → 51, 63, 80 / 28, 21, 21 |
+| Clear 06:00 north | sky / sea 30 px down | 145, 160, 173 / 109, 125, 135 | 165, 176, 186 / 77, 101, 116 → 151, 163, 173 / 83, 101, 114 |
+| Clear 12:00 north | sky / hull | 152, 171, 189 / 112, 116, 108 | 193, 203, 210 / 101, 117, 114 → 172, 185, 198 / 88, 99, 96 |
+| Clear 19:00 south | sky / hull | 94, 105, 119 / 122, 107, 88 | 151, 161, 174 / 93, 76, 63 → 110, 118, 129 / 111, 93, 76 |
+| Clear 21:00 north | sky / hull | 86, 108, 120 / 9, 9, 9 | 65, 91, 105 / 10, 10, 10 → 93, 116, 129 / 18, 19, 20 |
+| Clear 22:00 north | sky | 4, 5, 6 | 3, 4, 8 → 2, 3, 5 |
+| Overcast noon | sky / hull | 84, 97, 107 / 74, 82, 78 | 75, 81, 92 / 68, 73, 76 → 89, 97, 107 / 53, 52, 53 |
+| Overcast 19:00 | sky / hull | 86, 93, 105 / 31, 30, 31 | 40, 41, 47 / 15, 14, 14 → 90, 94, 104 / 34, 32, 32 |
+
+Mean absolute difference over all cases, sky 50 px up: day 19.6 → 4.4, twilight 25.3 →
+20.6, weather 13.5 → 4.9; all regions 12.9 → 11.4. Worse: the twilight sea (21:00 far sea
+45, 68, 83 against 36, 47, 54; before 20, 33, 42), the day sea near the horizon away from
+the sun (sea 30 px down by day 26.6 against 20.9 before), the towers' lit sides by day
+(about 70–90 against 115–121), the overcast and rain hulls (53 and 42–58 against 74–84).
 
 ## Open questions
 - The mission's exact position (to settle zone time against local mean time).

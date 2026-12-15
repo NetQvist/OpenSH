@@ -225,6 +225,7 @@ words!(
         TargetCourse(v),
         AutoUpdate(on),
         OpticInput(on),
+        ManualInput(on),
         Lock(u),
         Estimate(u),
         Reset,

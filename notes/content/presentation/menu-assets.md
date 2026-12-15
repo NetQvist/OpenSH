@@ -175,7 +175,10 @@ academy course and language) live under `NavalAcademy/` (see [../world/missions-
 Read from the files (all three sets identical in keys and places), Likely, 2026-12-14. `<n>` is
 the conning tower's `[CONING_TYPE<n>]` index (13 towers). `[CT]`: the tower picture over the
 boat of `Page Uboat` (`Pos` x, y-up top, w, h on the 768 canvas; `Mat 0..2` with crops, the
-comments name 1 focused and 2 selected), `PozEmblem` (the emblem's place). `[M01]`, `[A01]`,
+comments name 1 focused and 2 selected), `PozEmblem` (the emblem's place: x, y-up on the
+same canvas; tower 0 `509,594` lies on the tower picture `484,637,65,76`, so read as the
+emblem's top-left, Likely; the page's `EMblema` item, 0x7000024 at 551,632, 20×20,
+`Materials=1` with no picture, takes it, as does `Page barracks`' 0x67000024). `[M01]`, `[A01]`,
 `[A02]`, `[S01]`..`[S03]`: the gun positions, each `Nb` entries `k` with `GunIdx<k>` (an
 `[AMMO_TYPE]` index), `Pos<k>`, `Materials<k>` = 4 and `Mat<k> 0..3` / `Crop<k> 0..3` (three
 states from `damage/Guns.tga` / `Guns2.tga`, negative widths mirrored, and the fourth "for

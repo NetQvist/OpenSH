@@ -8,16 +8,18 @@
 //! the two tension moods).
 //!
 //! The rules (*ours* where not stated): Defeat once the player's boat is lost; Victory when
-//! a ship the player's torpedoes hit sinks, for the config's minimum play time (the one
-//! event that has no lasting state); Battle while a torpedo runs; under threat (depth
-//! charges sinking near the boat, the boat detected by an enemy, a hostile warship among
-//! the contacts) High tension below [`TENSION_DEPTH`] or with charges in the water, else
-//! Tension; Begin in harbour; else Normal. Pure and deterministic: times are simulation
-//! seconds.
+//! a ship the player's torpedoes hit sinks, for the config's minimum play time; Joy (the
+//! config's `JOY` state, by its name the happy one) for that time when the mission is
+//! accomplished; Battle while a torpedo runs; under threat (depth charges sinking near the
+//! boat, the boat detected by an enemy, a hostile warship among the contacts) High tension
+//! below [`TENSION_DEPTH`] or with charges in the water, else Tension; in harbour Joy once
+//! the boat has come back from sea, else Begin (the patrol's start); else Normal. Pure and
+//! deterministic: times are simulation seconds.
 
 use std::collections::HashSet;
 
 use opensh_audio::music::Situation;
+use opensh_sim::mission::script::MissionStatus;
 use opensh_sim::{ShipCategory, Side, SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
 
 /// Keel depth below which a threat is High tension rather than Tension (m; the observer,
@@ -32,7 +34,11 @@ pub const DEFAULT_VICTORY_HOLD: f64 = 20.0;
 #[derive(Debug, Clone)]
 pub struct MusicDirector {
     victory_until: f64,
-    /// How long Victory stays after a sinking (the music config's `MinDuration`).
+    /// Joy for the mission accomplished until this time.
+    joy_until: f64,
+    /// The boat has been out of harbour (a later harbour is the return: Joy).
+    been_at_sea: bool,
+    /// How long Victory and the mission's Joy stay after a sinking (the music config's `MinDuration`).
     victory_hold: f64,
     defeat: bool,
     /// Units the player's torpedoes hit (a later sinking is the player's).
@@ -55,6 +61,8 @@ impl MusicDirector {
     pub fn new(victory_hold: f64) -> Self {
         Self {
             victory_until: f64::NEG_INFINITY,
+            joy_until: f64::NEG_INFINITY,
+            been_at_sea: false,
             victory_hold: victory_hold.max(0.0),
             defeat: false,
             hit_by_player: HashSet::new(),
@@ -74,6 +82,9 @@ impl MusicDirector {
                 SimEventKind::Sunk { unit } if self.hit_by_player.contains(unit) => {
                     self.victory_until = t + self.victory_hold;
                 }
+                SimEventKind::MissionStatusChanged {
+                    status: MissionStatus::Accomplished,
+                } => self.joy_until = t + self.victory_hold,
                 SimEventKind::TorpedoHit {
                     torpedo, target, ..
                 }
@@ -91,12 +102,18 @@ impl MusicDirector {
     pub fn situation(&mut self, snap: &Snapshot, time: f64) -> Situation {
         let view = snap.player.as_ref();
         let player = view.and_then(|p| snap.units.get(p.id.index()));
+        if view.is_some_and(|p| !p.fittings.in_harbour) {
+            self.been_at_sea = true;
+        }
         if self.defeat || player.is_some_and(|u| !u.alive) {
             self.defeat = true;
             return Situation::Defeat;
         }
         if time < self.victory_until {
             return Situation::Victory;
+        }
+        if time < self.joy_until {
+            return Situation::Joy;
         }
         if snap
             .units
@@ -125,7 +142,11 @@ impl MusicDirector {
             return Situation::Tension;
         }
         if view.fittings.in_harbour {
-            return Situation::Begin;
+            return if self.been_at_sea {
+                Situation::Joy
+            } else {
+                Situation::Begin
+            };
         }
         Situation::Normal
     }
@@ -180,6 +201,34 @@ mod tests {
 
     fn player(s: &mut Snapshot) -> &mut PlayerView {
         s.player.as_mut().unwrap()
+    }
+
+    #[test]
+    fn back_in_harbour_is_joy() {
+        let mut s = snap();
+        let mut d = MusicDirector::default();
+        player(&mut s).fittings.in_harbour = true;
+        assert_eq!(d.situation(&s, 0.0), Situation::Begin, "the patrol's start");
+        player(&mut s).fittings.in_harbour = false;
+        assert_eq!(d.situation(&s, 10.0), Situation::Normal);
+        player(&mut s).fittings.in_harbour = true;
+        assert_eq!(d.situation(&s, 5000.0), Situation::Joy, "home again");
+        // A threat in port still comes first.
+        player(&mut s).detection_time = Some(0.0);
+        assert_eq!(d.situation(&s, 5001.0), Situation::Tension);
+    }
+
+    #[test]
+    fn mission_accomplished_is_joy_for_the_hold() {
+        let s = snap();
+        let mut d = MusicDirector::new(20.0);
+        let done = |status| SimEventKind::MissionStatusChanged { status };
+        d.on_events(&[at(100.0, done(MissionStatus::Failed))], &s);
+        assert_eq!(d.situation(&s, 101.0), Situation::Normal);
+        d.on_events(&[at(200.0, done(MissionStatus::Accomplished))], &s);
+        assert_eq!(d.situation(&s, 201.0), Situation::Joy);
+        assert_eq!(d.situation(&s, 219.0), Situation::Joy);
+        assert_eq!(d.situation(&s, 221.0), Situation::Normal);
     }
 
     #[test]

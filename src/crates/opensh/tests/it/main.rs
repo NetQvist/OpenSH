@@ -31,6 +31,7 @@ mod real_masts;
 mod real_menu;
 mod real_mission_boats;
 mod real_muzzles;
+mod real_office;
 mod real_officer_reports;
 mod real_officers;
 mod real_profile_tuning;

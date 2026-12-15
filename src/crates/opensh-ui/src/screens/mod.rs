@@ -186,6 +186,36 @@ pub struct FrontEndData {
     pub museum_view: Option<museum::MuseumView>,
 }
 
+/// The hovered item's tooltip beside the `pointer` ([`Screen::cursor_tooltips`]).
+fn cursor_tooltip(
+    ui: &mut Ui,
+    placed: &[Placed],
+    hovered: Option<ItemId>,
+    pointer: Option<(f32, f32)>,
+    viewport: Viewport,
+    out: &mut Vec<crate::draw::DrawCmd>,
+) {
+    let (Some(id), Some(at)) = (hovered, pointer) else {
+        return;
+    };
+    let Some(p) = placed
+        .iter()
+        .rev()
+        .find(|p| ui.tree.layout.items[p.node].id == id)
+    else {
+        return;
+    };
+    let Some(tip) = ui.tree.layout.items[p.node].tooltip_text else {
+        return;
+    };
+    let text = ui.menu_string(tip);
+    if text.trim().is_empty() {
+        return;
+    }
+    let scale = p.scale;
+    ui.cursor_tooltip(&text, at, scale, (viewport.width, viewport.height), out);
+}
+
 /// A modal message box (the layout's `Page message` group: title, text and up to four
 /// buttons on a paper sheet; observed "Are you sure?" with Yes/No).
 #[derive(Debug, Clone, PartialEq)]
@@ -312,6 +342,12 @@ pub trait Screen: std::fmt::Debug {
     /// The hovered item changed (for help texts).
     fn hover(&mut self, _cx: &mut ScreenCtx<'_>, _item: Option<ItemId>) {}
 
+    /// The hovered item's `ToolTipText` shows beside the pointer
+    /// ([`crate::Ui::cursor_tooltip`]; observed on the office's hotspots).
+    fn cursor_tooltips(&self) -> bool {
+        false
+    }
+
     /// The answer to a message box: the button index.
     fn dialog(&mut self, _cx: &mut ScreenCtx<'_>, _tag: &'static str, _button: usize) -> Nav {
         Nav::Stay
@@ -386,6 +422,8 @@ pub struct ScreenStack {
     dialog: Option<(Dialog, UiState)>,
     placed: Vec<Placed>,
     hovered: Option<ItemId>,
+    /// The pointer's last position (screen pixels), for tooltips.
+    pointer: Option<(f32, f32)>,
     /// Data the screens edit.
     pub data: FrontEndData,
 }
@@ -398,6 +436,7 @@ impl ScreenStack {
             dialog: None,
             placed: Vec::new(),
             hovered: None,
+            pointer: None,
             data,
         };
         let mut actions = Vec::new();
@@ -583,6 +622,9 @@ impl ScreenStack {
             Input::PointerUp { x, y } => Some((PointerPhase::Up, x, y)),
             _ => None,
         };
+        if let Some((_, x, y)) = pointer {
+            self.pointer = Some((x, y));
+        }
         if let Some((phase, x, y)) = pointer {
             let event = PointerEvent {
                 phase,
@@ -719,6 +761,16 @@ impl ScreenStack {
             &top.state,
             &Default::default(),
         );
+        if self.dialog.is_none() && top.screen.cursor_tooltips() {
+            cursor_tooltip(
+                ui,
+                &list.placed,
+                top.state.hovered,
+                self.pointer,
+                viewport,
+                &mut list.cmds,
+            );
+        }
         if let Some((_, st)) = &self.dialog {
             let mut d = ui.draw(&pages[top.pages.len()..], viewport, st, &Default::default());
             centre_dialog(ui, &mut d, viewport);

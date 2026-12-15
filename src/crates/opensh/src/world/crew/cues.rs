@@ -726,6 +726,7 @@ mod tests {
             refusal: None,
             away: Vec::new(),
             labels: Vec::new(),
+            voices: [None; 6],
         };
         let m = moods(&crew);
         assert_eq!(men(&crew), [(2, 2), (1, 0)]);

@@ -141,6 +141,9 @@ pub struct BoatFit {
     pub guns: BTreeMap<GunPos, u32>,
     /// Equipment of each slot: the item's `en_menu.txt` string id.
     pub equipment: BTreeMap<Slot, u32>,
+    /// The tower emblem (`[SPECIAL2]`): the picture's virtual path
+    /// (`data/Emblems/SubEmblems/...tga`), drawn on the tower's `cfg#E01` faces; `None`: none.
+    pub emblem: Option<String>,
 }
 
 impl BoatFit {
@@ -187,6 +190,7 @@ impl BoatFit {
                 .into_iter()
                 .filter_map(|s| Some((s, value(s.key())?)))
                 .collect(),
+            emblem: None,
         }
     }
 

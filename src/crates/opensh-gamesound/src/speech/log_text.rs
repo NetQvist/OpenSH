@@ -241,6 +241,8 @@ impl Report {
             Self::NoDamage { .. } => m.text(text::NO_DAMAGE).into(),
             Self::HullDamaged => m.text(id::HULL_DAMAGED).into(),
             Self::TakingDamage => m.text(id::TAKING_DAMAGE).into(),
+            Self::Medic => m.text(text::MEDIC).into(),
+            Self::MenDown => m.text(id::MEN_DOWN).into(),
             Self::Flooding(level) => m.text(id::FLOODING + u32::from(level.min(2))).into(),
             // The location's name (`636 + id`) where the hull compartment has one, so the
             // leak and the flooding level of one place read the same (and are said once).

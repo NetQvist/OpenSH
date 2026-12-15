@@ -568,6 +568,10 @@ pub struct HudModel {
     /// The attack map's scale bar: its length in layout pixels and the metres it spans
     /// (`None`: the layout's bar and text unchanged).
     pub attack_scale: Option<(f32, f32)>,
+    /// The attack map's target symbol (`Target`, `maptarget.tga`): where the TDC believes
+    /// its target is (screen pixels of the game's chart) and its believed course (degrees
+    /// clockwise from north); `None`: no target data, the symbol hidden.
+    pub attack_target: Option<AttackTarget>,
     /// The TDC, for boats with one.
     pub tdc: Option<TdcModel>,
     /// The optics' target card (empty: dashes).
@@ -666,6 +670,7 @@ impl Default for HudModel {
             selected_tube: 0,
             torpedoes_running: 0,
             attack_scale: None,
+            attack_target: None,
             tdc: None,
             card: TargetCard::default(),
             weapons: None,
@@ -746,6 +751,17 @@ pub enum AttackCommand {
     /// Pattern angle (degrees as on the dial, −180..180; `TdcCommand::PatternAngle` takes
     /// its size, the side is Unknown).
     PatternAngle(f32),
+}
+
+/// The TDC's believed target on the attack map ([`HudModel::attack_target`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct AttackTarget {
+    /// Screen x (pixels).
+    pub x: f32,
+    /// Screen y (pixels, top-down).
+    pub y: f32,
+    /// Believed course (degrees clockwise from north): the symbol's 0 mark points along it.
+    pub course: f32,
 }
 
 /// A TDC dial or switch the player set (values in the dial's units).

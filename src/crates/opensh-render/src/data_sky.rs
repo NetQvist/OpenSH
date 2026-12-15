@@ -194,6 +194,22 @@ impl DataSkyState {
     }
 }
 
+impl DataSkyState {
+    /// The exposure that shows the haze band (the tables' `FogColor`) as stored, drawn at
+    /// the horizon luminance `horizon` ([`horizon_scale`]): the data's colours are display
+    /// colours, so the frame is exposed to put them on the screen as they are
+    /// (`documentation/rendering/lighting.md`, "Exposure"). `None` without pictures or look.
+    pub fn display_exposure(&self, horizon: f32) -> Option<f32> {
+        let look = self.look?;
+        self.grid?;
+        let display = luma(srgb_to_linear(look.band_color));
+        crate::exposure::display_exposure(
+            display,
+            horizon_scale(horizon, look.band_color) * display,
+        )
+    }
+}
+
 /// Where the data sky's pictures sit in the one texture the frame binds (the sky picture,
 /// the sea's reflection picture and the sun disc share a binding): layers of the
 /// picture's size stacked from the top, the picture first.
@@ -390,6 +406,36 @@ mod tests {
         assert_eq!(u.band[1][3], 0.0);
         // No sun or halo texture: neither is drawn.
         assert_eq!((u.sun[0], u.sun[1]), (0.0, 0.0));
+    }
+
+    /// The band's stored colour comes out on the screen at every hour: the exposure puts
+    /// the band's drawn radiance through the tone curve back to its display luminance
+    /// (the bands of the daylight comparison's fixed hours: clear noon, 21:00 dusk,
+    /// overcast 19:00 and the night).
+    #[test]
+    fn display_exposure_shows_the_band_as_stored() {
+        let mut s = DataSkyState::default();
+        assert_eq!(s.display_exposure(1.0), None);
+        s.set_images(Some(&images()));
+        for (band, horizon) in [
+            ([208u8, 226, 239], 3.0e3),
+            ([49, 62, 82], 4.0),
+            ([86, 93, 105], 60.0),
+            ([4, 5, 6], 1.0e-3),
+        ] {
+            s.look = Some(SkyLook {
+                band_color: Vec3::from_array(band.map(|c| f32::from(c) / 255.0)),
+                ..look()
+            });
+            let x = s.display_exposure(horizon).unwrap();
+            let u = s.uniforms(horizon, 1.0);
+            let drawn = luma(Vec3::from_slice(&u.band_color[..3]));
+            let shown = crate::exposure::tone_curve(x * drawn);
+            let stored = luma(srgb_to_linear(s.look.unwrap().band_color));
+            assert!((shown - stored).abs() < 2e-3 * stored.max(0.05), "{band:?}");
+        }
+        s.set_images(None);
+        assert_eq!(s.display_exposure(1.0), None);
     }
 
     #[test]

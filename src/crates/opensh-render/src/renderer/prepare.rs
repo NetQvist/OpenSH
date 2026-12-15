@@ -447,6 +447,16 @@ impl Renderer {
             self.data_sky
                 .uniforms(self.weather.sky_horizon, weather.cloud_map2[2])
         };
+        self.display_exposure = if v.indoor {
+            None
+        } else {
+            self.data_sky.display_exposure(self.weather.sky_horizon)
+        };
+        if self.display_exposure.is_some() {
+            // The data's sky is shown as stored: no overcast dimming of the sky pass
+            // (`weather::OVERCAST_SKY_SEEN` is the model sky's).
+            frame_uniforms.weather.stars_y[3] = 0.0;
+        }
         self.glare.prepare(
             queue,
             frame_uniforms.data_sky.tiles[3] > 0.5 && frame_uniforms.data_sky.sun[1] > 0.0,
@@ -546,6 +556,13 @@ impl Renderer {
             .as_ref()
             .and_then(|i| i.exposure)
             .filter(|_| main);
+        // Under the data's sky the metered fits on top (`Lighting::exposure`) give way to the
+        // exposure that shows the data's colours as stored.
+        let exposure = if self.display_exposure.is_some() && !self.camera_under_water {
+            1.0
+        } else {
+            exposure
+        };
         let mut exposure = exposure * fixed.unwrap_or(1.0);
         // A secondary view under water (the event camera after a torpedo) has no metering
         // of its own and borrows the main view's, usually above water: lift it so the water
@@ -559,6 +576,14 @@ impl Renderer {
             // Under water the water shows its fog colour whatever the daylight (the
             // original's look; documentation/rendering/under-water.md, "Exposure").
             let mut settings = self.exposure;
+            if let Some(display) = self.display_exposure.filter(|_| !self.camera_under_water) {
+                // Above water under the data's sky: the exposure that shows its colours as
+                // stored, whatever the view (documentation/rendering/lighting.md,
+                // "Exposure"), approached at the adaptation speeds.
+                settings.adaptation_strength = 0.0;
+                settings.compensation_ev = display.log2();
+                settings.horizon_ceiling_ev = None;
+            }
             if self.camera_under_water {
                 settings.adaptation_strength = 1.0;
                 settings.compensation_ev = crate::ocean::UNDERWATER_EXPOSURE_EV;

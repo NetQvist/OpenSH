@@ -371,6 +371,20 @@ impl MapState {
         self.attack_zoom / self.attack_layout_scale()
     }
 
+    /// The TDC's believed target on the attack map, for the page's target symbol: its
+    /// screen point (pixels of the last drawn chart) and believed course (compass degrees);
+    /// `None` without target data or before the chart was drawn.
+    pub fn attack_target_on_screen(&self) -> Option<(f64, f64, f64)> {
+        let t = self.plot.as_ref()?.target?;
+        if self.size.x <= 0.0 || self.size.y <= 0.0 || self.own.is_none() {
+            return None;
+        }
+        let s = self
+            .camera(MapScreen::Attack)
+            .to_screen(t.position, self.size);
+        Some((s.x, s.y, t.course.to_degrees().rem_euclid(360.0)))
+    }
+
     /// The attack map's scale bar: its length in layout pixels (one map unit,
     /// `PixPerUnit`) and the metres it spans (observed "100 m" at the start).
     pub fn attack_scale_bar(&self) -> (f64, f64) {

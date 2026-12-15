@@ -695,6 +695,11 @@ pub struct ModelBuilder<'a> {
     texture_variant: u32,
     /// Resolve no textures ([`crate::UnitOptions::geometry_only`]).
     geometry_only: bool,
+    /// The tower emblem's picture (virtual path) for the emblem slots ([`is_emblem_slot`]);
+    /// `None`: their faces are not drawn.
+    emblem: Option<String>,
+    /// An emblem slot was met without an emblem: its faces are left out.
+    bare_emblem_slot: bool,
     /// Take no bump maps (`_B` files) as light maps ([`Self::place_node`]).
     no_bump_light_maps: bool,
     /// The first file added (the unit's own model) and its textured materials by stored
@@ -735,6 +740,8 @@ impl<'a> ModelBuilder<'a> {
             sources: HashMap::new(),
             texture_variant: 1,
             geometry_only: false,
+            emblem: None,
+            bare_emblem_slot: false,
             no_bump_light_maps: false,
             host: None,
             host_slots: Vec::new(),
@@ -753,6 +760,38 @@ impl<'a> ModelBuilder<'a> {
     /// Builds geometry only: no textures are resolved.
     pub fn set_geometry_only(&mut self, on: bool) {
         self.geometry_only = on;
+    }
+
+    /// The tower emblem (`UnitOptions::emblem`): its picture on the emblem slots' faces.
+    pub fn set_emblem(&mut self, picture: Option<String>) {
+        self.emblem = picture;
+    }
+
+    /// The material of an emblem slot: the emblem's picture (cut out by its alpha, the
+    /// quad's UVs spanning it), or, without one, a material whose faces are left out.
+    fn emblem_material(&mut self, name: &str, m: &opensh_formats::scene::Material) -> usize {
+        let picture = self
+            .emblem
+            .clone()
+            .filter(|_| !self.geometry_only)
+            .and_then(|path| {
+                let (dir, file) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
+                // Resolved as a file beside a model in the emblem's folder.
+                let host = format!("{dir}/emblem.dat");
+                self.cache.textures.resolve(self.vfs, file, &host, None)
+            });
+        let asset = MaterialAsset {
+            name: name.to_string(),
+            base_color: Vec4::ONE,
+            alpha: AlphaMode::Mask(0.5),
+            clamp: true,
+            texture_flags: m.texture_flags,
+            base_texture: picture,
+            ..MaterialAsset::fallback()
+        };
+        self.bare_emblem_slot |= asset.base_texture.is_none();
+        self.model.materials.push(asset);
+        self.model.materials.len() - 1
     }
 
     /// The VFS used.
@@ -1248,7 +1287,18 @@ impl<'a> ModelBuilder<'a> {
             }
             None => (slots, fallback),
         };
-        let built = Arc::new(build_mesh(mesh, &slots, fallback, light_channel));
+        let mut built = build_mesh(mesh, &slots, fallback, light_channel);
+        // An emblem slot without an emblem: its faces are not drawn (the slot's material
+        // and its variants: they keep its name).
+        if self.bare_emblem_slot {
+            let materials = &self.model.materials;
+            built.submeshes.retain(|s| {
+                materials
+                    .get(s.material)
+                    .is_none_or(|m| !(m.base_texture.is_none() && is_emblem_slot(&m.name)))
+            });
+        }
+        let built = Arc::new(built);
         // A morphing mesh (`MeshAnimation`, `SynchroMesh`) keeps what its tracks decode
         // against.
         if scene
@@ -1396,6 +1446,11 @@ impl<'a> ModelBuilder<'a> {
         // A texture record with an empty file name (mod paint-scheme slots, `notes/formats/dat/unit-assembly.md`,
         // "Paint-scheme textures") names no texture: the slot is filled from the host or the unit folder.
         let texture = m.texture.as_ref().filter(|t| !t.name.trim().is_empty());
+        if texture.is_none() && is_emblem_slot(name) {
+            let i = self.emblem_material(name, m);
+            self.materials.insert(key, i);
+            return i;
+        }
         if texture.is_none()
             && !is_host
             && let Some(i) = self.host_slot(name, m.diffuse)
@@ -1462,7 +1517,9 @@ impl<'a> ModelBuilder<'a> {
         let asset = MaterialAsset {
             name: name.to_string(),
             base_color,
-            alpha: if base_texture.is_some() && m.alpha_cutout() {
+            // An emblem picture (the packs' `cfg#E02` front emblems) is cut out by its
+            // alpha too: GWX's shipped one is fully transparent.
+            alpha: if base_texture.is_some() && (m.alpha_cutout() || is_emblem_slot(name)) {
                 AlphaMode::Mask(0.5)
             } else {
                 AlphaMode::Opaque
@@ -1504,6 +1561,17 @@ impl<'a> ModelBuilder<'a> {
             .or_else(|| self.host_slots.iter().find(|h| h.diffuse == diffuse))
             .map(|h| h.material)
     }
+}
+
+/// True for a tower's emblem slot: a texture-less material `cfg#E<nn>` (every tower of
+/// every set has `cfg#E01` on two quads, one each side, their UVs spanning 0..1; the
+/// packs' textured `cfg#E02` are fixed pictures; `notes/formats/dat/unit-assembly.md`,
+/// "Emblem slots").
+pub fn is_emblem_slot(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    lower
+        .strip_prefix("cfg#e")
+        .is_some_and(|rest| rest.len() >= 2 && rest.bytes().take(2).all(|b| b.is_ascii_digit()))
 }
 
 /// Material-name prefix of paint-scheme materials (`notes/formats/dat/unit-assembly.md`, "Paint-scheme textures").
@@ -1881,6 +1949,15 @@ mod tests {
                 "fixture face not outward in original rule"
             );
         }
+    }
+
+    #[test]
+    fn emblem_slots_are_the_cfg_e_materials() {
+        assert!(is_emblem_slot("cfg#E01"));
+        assert!(is_emblem_slot("CFG#e02 "));
+        assert!(!is_emblem_slot("cfg#E"));
+        assert!(!is_emblem_slot("cfg#H01_NSS_Uboat21_High"));
+        assert!(!is_emblem_slot("emblem"));
     }
 
     #[test]

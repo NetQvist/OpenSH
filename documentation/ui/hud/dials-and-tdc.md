@@ -17,8 +17,13 @@ a tube whose torpedo runs a pattern (`AttackModel.pattern_tubes`) shows its `Fat
 button above the lamp (`Fat and Lut` group); pressing it selects the tube and swaps
 `Torp settings` for `FaT/LuT settings` (straight run 0–12 500 m, second gyro angle,
 leg 0–1600 m, pattern angle: the data's dial ranges), pressing again swaps back. The
-two-position switches, salvo (type 15) and pistol (19), flip on a press anywhere on them
-(`TdcSetting::Salvo` / `Magnetic`), not by the pointer angle. Salvo mode shows the
+two-position switches, salvo (type 15), pistol (19) and the packs' TDC input switch (56,
+`Toggle_TDC_autoupdate`; type-56 dials with another command are its needle's holders and
+not bound), flip on a press anywhere on them (`TdcSetting::Salvo` / `Magnetic` /
+`AutoUpdate` → `TdcCommand::ManualInput`), not by the pointer angle; stock's input switch is
+the `Autoupdate` check box. The TDC page's target-data dials (bearing, range, AOB, target
+speed) turn and take typed values only with the input switch on manual; on auto they show
+the TDC's tracked data (`HudDials::manual_input`; our reading, `simulation/tdc.md`). Salvo mode shows the
 `Tubes salvo sel` knob instead of `Tubes single sel` (the one beside it: GWX has a second
 `Tubes single sel` in its FaT/LuT settings); the salvo knob (type 32, positions 1..8) picks
 the boat's `[Salvo]` preset (`TdcSetting::SalvoPreset(n)` → `AttackAction::SalvoPreset`:

@@ -5,6 +5,31 @@
 use super::*;
 
 impl EventLog {
+    /// A man of the crew newly wounded or killed (more men hurt than at the last look):
+    /// the call for the medic, then "Men down on the deck!" (the weapons officer's file's
+    /// messages 7 and 6). The observer saw both called together after the boat ran
+    /// aground with many men hurt (`notes/observed/handling/sea-floor.md`); calling them
+    /// with each new casualty, not again within a minute, is *ours*. The first look only
+    /// counts (a mission loaded with men hurt says nothing).
+    fn observe_casualties(&mut self, p: &opensh_sim::snapshot::PlayerView, tick: Tick) {
+        let Some(crew) = p.crew.as_ref() else {
+            return;
+        };
+        let hurt = crew
+            .members
+            .iter()
+            .filter(|m| m.health != opensh_sim::crew::Health::Healthy)
+            .count();
+        if self
+            .casualties
+            .replace(hurt)
+            .is_some_and(|before| hurt > before)
+        {
+            self.report(tick, Report::Medic);
+            self.report(tick, Report::MenDown);
+        }
+    }
+
     /// No orders seen yet (the first [`observe`](Self::observe) only sets the baseline).
     pub fn needs_baseline(&self) -> bool {
         self.seen.is_none()
@@ -24,6 +49,7 @@ impl EventLog {
         let Some(p) = snapshot.player.as_ref() else {
             return;
         };
+        self.observe_casualties(p, snapshot.tick);
         let now = Seen {
             telegraph: p.telegraph,
             course: p.ordered_course,

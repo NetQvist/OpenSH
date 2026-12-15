@@ -18,12 +18,19 @@ p. 40: AOB corrected automatically as the optic moves; p. 43: other ships of a c
 the same course get a correct AOB). `Reset` clears range, speed and AOB and the lock;
 torpedo settings stay.
 
-**Auto-update** (default on; the data's command `Toggle_TDC_autoupdate`, OAE Ctrl+T, and the
-TDC page's switch: `TdcCommand::AutoUpdate`; `game/controls.md`): each tick the
+**Auto-update** (default on; `TdcCommand::AutoUpdate`): each tick the
 believed relative position (bearing, range) moves by (target velocity − own velocity) × DT
 and the range follows. With the **optic input** on (default; manual: the TDC normally takes
 its data from the optic) the bearing is the optic's; off, it is dead-reckoned too. *(Our
 model; the manual only says the AOB is corrected.)*
+
+**Input switch** (`TdcCommand::ManualInput`; the data's command `Toggle_TDC_autoupdate`, OAE
+Ctrl+T, the stock TDC page's `Autoupdate` check box, tooltip "Manual input on/off", and the
+packs' type-56 switch dial, OAE "0-auto or 1-manuel"; `game/controls.md`,
+`ui/hud/dials-and-tdc.md`): **manual** turns auto-update and optic input off, so the
+target data hold what the player sets on the TDC page's dials; **auto** turns both on
+again. *(The manual: switching it lets the player adjust the data on the TDC page; that
+those dials turn only in manual is our reading, `open-values.md`.)*
 
 **Lock.** `Lock(target)` is accepted for a held sensor contact only and drops when the
 contact is lost or dies. While locked, the bearing follows the target; range, course and
@@ -106,4 +113,3 @@ failure rates per year with the data's G7a and G7e (impact, 4 m, 200 shots each)
 bands; the magnetic pistol at 8.5 m under a 7 m draught fails 100 % while torpedoes run
 1.8 m deep, 10–14 % after.
 
-**Open:** the input switch's manual mode UI; the attack map's target symbol.

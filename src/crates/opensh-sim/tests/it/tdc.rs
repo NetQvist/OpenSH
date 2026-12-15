@@ -559,3 +559,44 @@ fn the_depth_dial_starts_at_the_carried_torpedoes_depth() {
         opensh_sim::tdc::DEFAULT_DEPTH
     );
 }
+
+#[test]
+fn the_input_switch_holds_the_entered_data_in_manual_and_tracks_in_auto() {
+    // Both boats moving: in manual the TDC's range stays what was entered; back on auto
+    // it dead-reckons again with the optic input on.
+    let (mut state, boat, ship) = scenario(
+        4.0 * KNOT,
+        DVec3::new(1500.0, 0.0, -2500.0),
+        1.5 * PI,
+        7.0 * KNOT,
+    );
+    let mut orders = vec![tdc(boat, TdcCommand::ManualInput(true))];
+    orders.extend(enter_truth(&state, boat, ship));
+    let mut events = Vec::new();
+    step(&mut state, &orders, &mut events);
+    let entered = Snapshot::capture(&state).player.unwrap().tdc.unwrap().tdc;
+    assert!(!entered.auto_update && !entered.optic_input);
+    for _ in 0..30 * 20 {
+        step(&mut state, &[], &mut events);
+    }
+    let held = Snapshot::capture(&state).player.unwrap().tdc.unwrap().tdc;
+    assert_eq!(held.range, entered.range);
+    assert_eq!(held.bearing, entered.bearing);
+    step(
+        &mut state,
+        &[tdc(boat, TdcCommand::ManualInput(false))],
+        &mut events,
+    );
+    for _ in 0..30 * 20 {
+        step(&mut state, &[], &mut events);
+    }
+    let tracked = Snapshot::capture(&state).player.unwrap().tdc.unwrap().tdc;
+    assert!(tracked.auto_update && tracked.optic_input);
+    let (_, range, _, _) = truth(&state, boat, ship);
+    assert!(
+        (tracked.range - range).abs() < (held.range - range).abs(),
+        "{} vs {range} (held {})",
+        tracked.range,
+        held.range
+    );
+}

@@ -74,6 +74,9 @@ grid (our inference: the smallest square-tile grid holding it). The sun-side lob
 sun at the tiles' +u side: Our reading: the engine turns the dome so +u faces the sun.
 Pictures, stock Atlantic tile 4 at 10° up: 182, 199, 209 towards the sun, 120, 141, 156
 away from it.
+The picture's colours are display colours: premultiplied by its alpha over black they
+equal the original's sky at almost every observed hour, and its horizon band is the
+tables' `FogColor` (Likely; `../observed/presentation/daylight.md`, "Display colours").
 
 ## Cloud layers
 

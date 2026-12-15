@@ -743,6 +743,126 @@ fn real_ui_hud_tdc_salvo_switch() {
     });
 }
 
+/// The TDC's input switch (manual p. 19): on auto the target-data dials follow the
+/// optics and a press on them does nothing; the switch (the stock `Autoupdate` check box,
+/// the packs' type 56 dial) throws it to manual, and the dials then set the TDC (all sets).
+#[test]
+#[ignore]
+fn real_ui_hud_tdc_input_switch_manual_mode() {
+    use opensh_ui::hud::TdcSetting;
+    /// Hovers an item until its slide-out panel is open; its screen rectangle then.
+    fn reveal(run: &mut Run, id: opensh_formats::menu::ItemId) -> Rect {
+        for _ in 0..2 {
+            let r = run.hud.item_rect(&run.ui, id).expect("item drawn");
+            run.input(Input::PointerMoved {
+                x: (r.x + r.w * 0.5).clamp(1.0, W as f32 - 2.0),
+                y: (r.y + r.h * 0.5).clamp(1.0, H as f32 - 2.0),
+            });
+            run.hud.tick(10.0);
+            run.draw();
+        }
+        run.hud.item_rect(&run.ui, id).expect("item drawn")
+    }
+    fn press_range(run: &mut Run) -> Vec<HudCommand> {
+        let range = *run
+            .hud
+            .dial_needles(&run.ui, DialKind::Range)
+            .first()
+            .unwrap_or_else(|| panic!("[{}] range dial on the TDC page", run.label));
+        reveal(run, range);
+        let def = run.hud.dial_def(range).unwrap().clone();
+        let (x, y) = run.dial_point(range, def.angle(3000.0));
+        run.click_at(x, y);
+        run.take()
+    }
+    par_runs(|mut run| {
+        let label = run.label;
+        let mut a = attack();
+        a.station = Station::AttackMap;
+        if let Some(t) = a.tdc.as_mut() {
+            t.auto_update = true;
+        }
+        run.hud.update(&run.ui, a.clone());
+        run.draw();
+        let got = press_range(&mut run);
+        assert!(
+            !got.iter()
+                .any(|c| matches!(c, HudCommand::Tdc(TdcSetting::Range(_)))),
+            "[{label}] auto: the range dial is not turned: {got:?}"
+        );
+        run.shot(&a, "tdc-input-auto");
+        // The switch, as the set draws it: the packs' dial (a press on its face; the
+        // needle is the strip of positions), else the stock check box.
+        let dials = run.hud.dial_needles(&run.ui, DialKind::InputSwitch);
+        if let Some(&switch) = dials.first() {
+            let face = run.hud.dial_def(switch).unwrap().dial;
+            let r = reveal(&mut run, face);
+            run.click_at(r.x + r.w * 0.5, r.y + r.h * 0.5);
+        } else {
+            assert!(run.click_named("Autoupdate"), "[{label}] input switch");
+        }
+        let got = run.take();
+        assert!(
+            got.contains(&HudCommand::Tdc(TdcSetting::AutoUpdate(false))),
+            "[{label}] switch to manual: {got:?}"
+        );
+        if let Some(t) = a.tdc.as_mut() {
+            t.auto_update = false;
+        }
+        run.hud.update(&run.ui, a.clone());
+        run.draw();
+        let got = press_range(&mut run);
+        assert!(
+            got.iter()
+                .any(|c| matches!(c, HudCommand::Tdc(TdcSetting::Range(_)))),
+            "[{label}] manual: the range dial sets the TDC: {got:?}"
+        );
+        run.shot(&a, "tdc-input-manual");
+        println!("[{label}] input switch ok ({} switch dials)", dials.len());
+    });
+}
+
+/// The attack map's target symbol (`Target`, `maptarget.tga`): hidden without target data;
+/// with it, centred on the TDC's target at the layout's size and turned to its course
+/// (all sets).
+#[test]
+#[ignore]
+fn real_ui_hud_attack_map_target_symbol() {
+    par_runs(|mut run| {
+        let label = run.label;
+        let mut a = attack();
+        a.station = Station::AttackMap;
+        run.hud.update(&run.ui, a.clone());
+        run.draw();
+        // By its id: the packs' HUD page has another item of that name.
+        let id = opensh_formats::menu::ItemId(0x3200_0003);
+        let Some(node) = run.ui.tree.node(id) else {
+            println!("[{label}] no target symbol on the attack map");
+            return;
+        };
+        assert_eq!(
+            run.ui.tree.layout.items[node].name.as_deref(),
+            Some("Target")
+        );
+        assert!(run.hud.item_rect(&run.ui, id).is_none(), "[{label}] hidden");
+        let (x, y) = (W as f32 * 0.55, H as f32 * 0.4);
+        a.attack_target = Some(opensh_ui::hud::AttackTarget { x, y, course: 60.0 });
+        run.hud.update(&run.ui, a.clone());
+        run.draw();
+        let r = run.hud.item_rect(&run.ui, id).expect("target symbol drawn");
+        assert!(
+            (r.x + r.w * 0.5 - x).abs() < 2.0 && (r.y + r.h * 0.5 - y).abs() < 2.0,
+            "[{label}] centred on the target: {r:?}"
+        );
+        assert!(
+            r.w > 100.0 && (r.w - r.h).abs() < 1.0,
+            "[{label}] size {r:?}"
+        );
+        run.shot(&a, "target-symbol");
+        println!("[{label}] target symbol at {r:?}");
+    });
+}
+
 /// Close-ups of the quick-control dials at 4096x3072 (for checking needle angles against
 /// the dial faces): one per telegraph step and one per instrument pair.
 #[test]

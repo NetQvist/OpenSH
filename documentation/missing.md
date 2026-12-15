@@ -20,40 +20,19 @@ Constants that observation could confirm, by priority: `open-values.md`.
    lamp glow, the clear cloud layer and the `CloudsColor` tint, the sky's `reflex_*` picture
    on the sea, the generator reader, the impact shake and blur and the storm's droplet keys
    are read. M; `opensh-app`, `opensh-render`.
-2. **Tower emblems** (`notes/content/rules/boats.md` `SPECIAL2`, `notes/content/rules/flotillas.md`
-   `Emblem<F>`, `notes/content/presentation/menu-assets.md` `PozEmblem`): the dockyard's
-   `Specials` tab offers nothing; no emblem is chosen, saved or drawn on the tower. The
-   manual ties emblem rights to patrol performance, not renown (our rule needed). M;
-   `opensh-campaign`, `opensh-ui`, `opensh-render`, `opensh-save`.
-3. **TDC input switch, manual mode** (`simulation/tdc.md`, "Open"): the switch's manual
-   mode has no interface; the attack map has no target symbol. S–M; `opensh-ui`, `opensh-map`,
-   `opensh`.
-4. **Career requests at sea from the interface** (`campaign/living-world.md`, "Not modelled
-   yet"): the requests reach the simulation as orders but have no buttons of their own; the
-   aces list lacks the other boats' tonnage. S–M; `opensh-ui`, `opensh-campaign`.
-5. **Career office and new-career chart** (`game/open-points.md`; career observation):
-   the office's hotspot labels (CREW, OPTIONS, MISSION, LOGS, UBOAT, RETURN TO MENU, TRANSFER
-   on the telephone) are not drawn; the bases and flotillas are not marked on the new-career
-   chart (the chart's projection is not known: fit it to the observed screens). S–M;
-   `opensh-ui`, `opensh-campaign`.
 6. **Daylight look against the observed series** (`notes/observed/presentation/daylight.md`,
-   "Open"): the 21:00 sky is pinkish where the original's is blue, 22:00 too bright, the
-   04:00 hull grey where the original's is warm, the overcast 19:00 sky too dark; the night
-   sea's hue and the 18:00 glitter near the camera. M (tuning); `opensh-render`.
-7. **Escort pings one by one** (`game/open-points.md`): the simulation reports `Pinged` at
-   most every 180 s per boat, so the ping sound plays only that often; each ping needs its own
-   event (the report stays rate-limited). S; `opensh-sim`, `opensh-gamesound`.
-8. **Voices per officer** (`game/open-points.md` "Sound"): the crew configs' voice index per
-   officer is not read (the cast stays `VoiceCast::default`); the `_hyd` hydrophone versions
-   are not used. S; `opensh-gamesound`, `opensh`.
+   "Open"): the sky is the data's picture as stored at every hour; the sea is not yet: at
+   twilight brighter and bluer than the original's, by day darker near the horizon away
+   from the sun and its glitter into the sun weaker; the night sea's hue; the towers' lit
+   sides darker than the original's by day; the overcast hulls darker. M (tuning);
+   `opensh-render`.
 9. **Mission keys not applied** (`simulation/missions.md`): `CfgDate` (AI fits follow the
    mission date), report intervals and random groups; land units other than sites and the
    ordnance types are skipped. M; `opensh-sim`, `opensh-campaign`.
-10. **Campaign world lines and rules unused** (`campaign/living-world.md`,
-    `campaign/air-patrols.md`): "Re-supply operation on going!" (4609), the harbour escort lines
-    (4612–4614), the pack lines 4889 and 4891 have no rule; more aircraft for a large target
-    (the air strike file's step 3.4); air patrols ignore weather other than fog. S each;
-    `opensh-campaign`, `opensh-sim`.
+10. **Campaign air rules** (`campaign/air-patrols.md`): more aircraft for a large target (the
+    air strike file's step 3.4); air patrols ignore weather other than fog. S each;
+    `opensh-campaign`, `opensh-sim`. (The lines 4609 and 4612–4614 stay unused for want of a
+    rule or a button: `campaign/living-world.md`, "Resupply".)
 11. **Credits and help from the data** (`game/languages.md`, `ui/placement.md`): the credits
     page is blank (`credits.crd` not decoded); F1 shows OpenSH's own controls list, not the
     sets' help files (`data/Menu/<lang>_help.txt`); the academy manual logs are not read. S–M;
@@ -62,11 +41,6 @@ Constants that observation could confirm, by priority: `open-values.md`.
     nothing; a hit site shows no damage or fire. S; `opensh-sim`, `opensh-render`.
 13. **Aircraft torpedoes** (`simulation/aircraft.md`): the aircraft's own torpedo loadouts
     are not read (GWX's torpedo bomber with a homing torpedo). S; `opensh-sim`.
-14. **Crew calls after a casualty** (seafloor observation: "Medic!" and "Men down on the
-   deck!" about 100 s after running aground): no documented line or sound in OpenSH. S;
-   `opensh-gamesound`, `opensh`.
-15. **Music "Joy"** (`game/sound.md` "Music", `game/open-points.md`): the back-in-port
-    situation is never chosen. S; `opensh-gamesound`.
 16. **Survivors** (`simulation/hazards.md`): ships take lifeboats aboard only in passing (none
     steers for them); men in the water are never picked up (the data gives them no
     swimming); the lifeboat crew files' men are not seated, so the rowing boat is drawn empty.

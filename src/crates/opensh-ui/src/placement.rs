@@ -335,6 +335,24 @@ impl PagePlacement {
         Anchor::CENTER
     }
 
+    /// Maps a screen point back to canvas pixels of a node moved by `anchor` (the inverse
+    /// of [`PagePlacement::to_screen`]).
+    pub fn to_canvas(&self, x: f32, y: f32, anchor: Anchor) -> (f32, f32) {
+        let s = self.scale.max(1e-6);
+        if let Some((ox, oy)) = self.origin {
+            return ((x - ox) / s, (y - oy) / s);
+        }
+        let back = |p: f32, total: f32, screen: f32, a: Align| match a {
+            Align::Start => p / s,
+            Align::End => total - (screen - p) / s,
+            Align::Center => (p - (screen - total * s) * 0.5) / s,
+        };
+        (
+            back(x, self.canvas.width, self.viewport.width, anchor.x),
+            back(y, self.canvas.height, self.viewport.height, anchor.y),
+        )
+    }
+
     /// Maps a canvas rectangle of `node` to the screen.
     pub fn to_screen(&self, rect: &Rect, anchor: Anchor) -> Rect {
         let s = self.scale;

@@ -74,6 +74,26 @@ over the small desk).
 - Navigation map (c25): the German Bight; the boat at the Wilhelmshaven marker, Hamburg to
   the east; squares AN95–AN98 labelled around it.
 
+## The chart's markers and the hotspot tooltips (measured on the shots)
+Pixel positions on the 1024×768 shots (measured 2026-12-15).
+- Base circles (white rings, about 18 px): c04/c06 (1939) Kiel centre about (919, 348),
+  Wilhelmshaven (882, 367); c05 (1940) Brest (602, 564.5), Lorient (644.5, 604.5),
+  St. Nazaire (669.3, 633.8). The chosen flotilla's circle, base name and flotilla label are
+  orange; the others white.
+- Each base name sits right of its circle (its box's left edge about 11 px from the circle's
+  centre), on a dark grey box a few pixels wider than the name, vertically centred on the
+  circle. Each flotilla's label ("1st", "7th") sits left of the circle with the boat
+  silhouette further left; where two bases lie close the rows are shifted apart (Kiel's row
+  up above Wilhelmshaven's; St. Nazaire's row down below Lorient's).
+- (Our note) Fitting an equirectangular chart to the five circles against the flotillas'
+  departure points in `Flotilla.cfg`: x = 709.1 + 20.98·lon, y = 2504.0 − 39.80·lat, residuals
+  up to 14 px (Brest), about 8 px RMS across and 9 px down. The chart art's own graticule
+  labels do not agree with the markers in x.
+- Tooltip (c14, the telephone): "TRANSFER" in light grey (about 165) on a black box with a
+  1 px grey frame (about 156), 63 × 21 px. The user's 19-23-45 screenshot (`career-menus.md`)
+  shows "MISSION" in the same box, its top-left corner about 22 px right of and 7 px below the
+  pointer's tip (in 1024 units), about 53 × 21 px.
+
 ## What follows for OpenSH (our note)
 - **The first patrol's grid is drawn.** Two new 1939 careers of the 1st Flotilla got AN47
   (2026-12-11) and AN16 (here): the first and the last of the five grids of the September
@@ -94,5 +114,5 @@ over the small desk).
 ## Open questions
 - How the departure time is chosen; whether later patrols draw from other rows (by date,
   boat range or patrol number).
-- The chart's projection for the base markers of the set-up page.
+- The chart's projection of the packs' set-up pages (not observed; fitted to their art).
 - What CONTINUE CAREER looks like once a career exists.

@@ -238,6 +238,9 @@ pub struct CrewMember {
     pub post: u8,
     /// Roster slot number (`[CREW_MEMBER_n]`).
     pub roster_slot: u32,
+    /// His voice: the roster's `VoiceIdx`, the numbered speech folder his reports are said
+    /// in (0: none given).
+    pub voice: u8,
     /// His fatigue ceiling lies this far below the rank's `FatigueMax` (decorations:
     /// `Basic.cfg [MEDALS_CREW] DecreaseFatigueMax` per medal, *data*).
     pub fatigue_ceiling_cut: f64,
@@ -267,6 +270,7 @@ impl CrewMember {
             compartment: None,
             post: 0,
             roster_slot: 0,
+            voice: 0,
             fatigue_ceiling_cut: 0.0,
             fatigue_immune: false,
             compartment_boost: 0.0,
@@ -930,6 +934,9 @@ pub struct CrewView {
     /// Compartments the boat lists without places (shown by their title alone;
     /// [`data::BoatLayout::labels`]).
     pub labels: Vec<Compartment>,
+    /// The voice of each post's man ([`Crew::post_holder`], his roster `VoiceIdx`), in
+    /// [`Post::ALL`] order (`None`: nobody, or no voice given).
+    pub voices: [Option<u8>; 6],
 }
 
 /// One compartment on the F7 screen.
@@ -1037,5 +1044,6 @@ pub fn view(state: &SimState, unit: UnitId) -> Option<CrewView> {
             .filter(|p| !crew.at_post(*p))
             .collect(),
         labels: crew.layout.labels.clone(),
+        voices: crew.post_voices(),
     })
 }

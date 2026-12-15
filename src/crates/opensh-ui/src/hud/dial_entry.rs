@@ -214,6 +214,7 @@ impl Hud {
             let cmd = d.def.command.split(',').next().unwrap_or("").trim();
             cmd.eq_ignore_ascii_case(command)
                 && typeable_by_command(d.kind)
+                && (self.manual_input() || !d.kind.is_target_data())
                 && (self.item_rect(ui, d.def.needle).is_some()
                     || self.item_rect(ui, d.def.dial).is_some())
         });

@@ -70,7 +70,9 @@ recognition entry's display name), drawn as `2942m`, `46Port`, `8Kts`. Its tick 
 dead-reckoned by the TDC's auto-update. Manual: the card shows the notepad and the tick
 sends the notepad (below); `Estimate` is refused. The gyro-angle counter shows the TDC's
 solution and so changes when the card is sent. The weapons officer's "target nearest"
-orders lock and send. No realism setting for the tick was found in the data.
+orders lock and send. No realism setting for the tick was found in the data. With the TDC's
+input switch on manual (`simulation/tdc.md`, "Input switch") the TDC page's bearing, range,
+AOB and speed dials take the player's values and the TDC holds them.
 
 **Recognition manual** (`N`, "Manual"). One page per ship class of the data: the Sea units
 whose folder holds a silhouette `<Folder>_sil.tga` (`UnitEntry::in_recognition_manual`;

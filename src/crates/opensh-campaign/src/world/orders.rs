@@ -28,6 +28,13 @@
 //!   to transmit hourly, 4867..4880) and loses it without reports; heavy weather slows the
 //!   boats; a pack that waits too long gives up; headquarters' pack messages may come late
 //!   or be lost, and so may the player's report ("Error in transmission!", 4836).
+//! - the packs' lines 4889..4892 under their authors' comment "Wolfpack cannot reach
+//!   operation area due to massive enemy activity" (the packs' `en_menu.txt`, *data*): a
+//!   pack that loses at least [`PackRules::enemy_activity_share`] of its boats on the way
+//!   (but not all) gives up on "strong enemy activity around convoy" (4891); one whose last
+//!   boat is due more than [`PackRules::reinforce_after_min`] away on a night at the
+//!   contact gives up on "enemy reinforcements will join convoy tomorrow" (4889): the
+//!   holder attacks that night. The triggers are ours.
 //!
 //! Stock has neither (the observer, 2026-12-14: no intercept orders, no wolfpack gathering,
 //! assembly or attack messages): the game switches them by the profile's
@@ -90,6 +97,14 @@ pub struct PackRules {
     /// Packs gather only on contacts with no land this close (map metres). *Guess*;
     /// documents: "only in the open Atlantic, not near land".
     pub open_sea_m: f64,
+    /// A pack that loses at least this share of its boats on the way, some still coming,
+    /// gives up when the first loss is known: "strong enemy activity around convoy" (4891,
+    /// the packs' comment "massive enemy activity"). *Guess*: half.
+    pub enemy_activity_share: f64,
+    /// On a night at the contact, a pack whose last boat is due more than this many
+    /// minutes away gives up: "enemy reinforcements will join convoy tomorrow, attack
+    /// tonight" (4889). *Guess*: a day ("tomorrow").
+    pub reinforce_after_min: f64,
 }
 
 impl Default for PackRules {
@@ -103,6 +118,8 @@ impl Default for PackRules {
             late_max_min: 30.0,
             lost_share: 0.05,
             open_sea_m: 150_000.0,
+            enemy_activity_share: 0.5,
+            reinforce_after_min: 1440.0,
         }
     }
 }
@@ -597,6 +614,18 @@ impl WorldOrders {
         if order.pack.gathering() {
             let live: Vec<&PackBoat> = order.pack.boats.iter().filter(|b| !b.lost).collect();
             let last_due = order.pack.boats.iter().map(|b| b.arrives).max();
+            let total = order.pack.boats.len();
+            let lost = total - live.len();
+            // The first loss is known when that boat would have come.
+            let first_loss = order
+                .pack
+                .boats
+                .iter()
+                .filter(|b| b.lost)
+                .map(|b| b.arrives)
+                .min();
+            let last_live = live.iter().map(|b| b.arrives).max();
+            let night = crate::air::is_night(t, WorldPos(order.last_known).to_geo());
             let give_up = if live.is_empty() {
                 // Every boat sunk on the way: known when the last would have come.
                 last_due
@@ -604,6 +633,14 @@ impl WorldOrders {
                     .then_some(text_ids::PACK_UNREACHABLE)
             } else if t.minutes_since(order.last_report) as f64 > rules.contact_lost_min {
                 Some(text_ids::PACK_CONTACT_LOST)
+            } else if lost as f64 >= rules.enemy_activity_share * total as f64
+                && first_loss.is_some_and(|d| d <= t)
+            {
+                Some(text_ids::PACK_ENEMY_ACTIVITY)
+            } else if night
+                && last_live.is_some_and(|d| d.minutes_since(t) as f64 > rules.reinforce_after_min)
+            {
+                Some(text_ids::PACK_REINFORCEMENTS)
             } else if t.minutes_since(order.issued) as f64 > rules.wait_max_min {
                 Some(if weather.fog_level >= ATTACK_FOG_LEVEL {
                     text_ids::PACK_FOG
@@ -620,7 +657,7 @@ impl WorldOrders {
                 radio.push(texts.get(id).unwrap_or_default());
             } else if live.iter().all(|b| b.arrives <= t)
                 && weather.fog_level < ATTACK_FOG_LEVEL
-                && crate::air::is_night(t, WorldPos(order.last_known).to_geo())
+                && night
             {
                 order.pack.assembled = true;
                 radio.push(line(texts, text_ids::PACK_ASSEMBLED, seed, n * 4 + 2));
@@ -666,7 +703,7 @@ mod tests {
     /// The pack lines in our own words (the packs' ids); other lines show their id.
     fn pack_texts() -> WorldTexts {
         WorldTexts::from_table(StringTable::parse(
-            b"[STRINGS]\n4863=Alone.\n4867=Hold on.\n4871=Keep sending.\n4879=Boats coming.\n4881=Gathered.\n4885=No fuel.\n4886=Fog.\n4887=Storm.\n4888=Unreachable.\n4890=Disbanded.\n4892=Contact lost.\n",
+            b"[STRINGS]\n4863=Alone.\n4867=Hold on.\n4871=Keep sending.\n4879=Boats coming.\n4881=Gathered.\n4885=No fuel.\n4886=Fog.\n4887=Storm.\n4888=Unreachable.\n4889=Reinforcements.\n4890=Disbanded.\n4891=Enemy activity.\n4892=Contact lost.\n",
         ))
     }
 
@@ -894,6 +931,68 @@ mod tests {
         // The year's shares: few before 1943, more after.
         let d = PackRules::default();
         assert!(d.loss_in(1941) < d.loss_in(1943) && d.loss_in(1943) < d.loss_in(1944));
+    }
+
+    #[test]
+    fn a_pack_losing_half_its_boats_reports_enemy_activity() {
+        let t0 = CampaignTime::from_codes(19430601, 1200).unwrap();
+        let boat = GeoPos::new(0.0, 50.0, 0.0);
+        let texts = pack_texts();
+        let r = report(t0, 10.0, ContactKind::Convoy);
+        let mut o = reliable();
+        o.rules.contact_lost_min = f64::INFINITY;
+        let friends = [
+            friend_at(&r, "U-98", 22_224.0),
+            friend_at(&r, "U-99", 44_448.0),
+        ];
+        o.on_report(&r, boat, &friends, &texts);
+        // The nearer boat (one hour away) is sunk on the way, the other comes.
+        o.orders[0].pack.boats[0].lost = true;
+        let p = r.position;
+        let far = WorldPos::from_geo(boat).offset(glam::DVec3::new(0.0, 0.0, -100_000.0));
+        assert!(
+            pack_lines(&o.update(t0.plus_minutes(30.0), far, |_| Some(p), fog(0), &texts))
+                .is_empty()
+        );
+        let ev = o.update(t0.plus_minutes(61.0), far, |_| Some(p), fog(0), &texts);
+        assert_eq!(pack_lines(&ev), vec!["Enemy activity.".to_string()]);
+        assert!(o.orders[0].pack.failed && o.orders[0].open());
+        // A smaller loss keeps the pack together.
+        let mut o = reliable();
+        o.rules.contact_lost_min = f64::INFINITY;
+        o.rules.enemy_activity_share = 0.75;
+        o.on_report(&r, boat, &friends, &texts);
+        o.orders[0].pack.boats[0].lost = true;
+        let ev = o.update(t0.plus_minutes(61.0), far, |_| Some(p), fog(0), &texts);
+        assert!(pack_lines(&ev).is_empty());
+        assert!(o.orders[0].pack.gathering());
+    }
+
+    #[test]
+    fn a_pack_due_after_tomorrow_leaves_the_holder_to_attack_tonight() {
+        // 22:00 in June at 50 N, 0 E: dark at the contact.
+        let t0 = CampaignTime::from_codes(19420601, 2200).unwrap();
+        let boat = GeoPos::new(0.0, 50.0, 0.0);
+        let texts = pack_texts();
+        let r = report(t0, 10.0, ContactKind::Convoy);
+        let mut o = reliable();
+        o.rules.contact_lost_min = f64::INFINITY;
+        // 300 km at 12 kn: about 13.5 h; "tomorrow" set to 10 h for the test.
+        o.rules.reinforce_after_min = 600.0;
+        o.on_report(&r, boat, &[friend_at(&r, "U-99", 300_000.0)], &texts);
+        let p = r.position;
+        let far = WorldPos::from_geo(boat).offset(glam::DVec3::new(0.0, 0.0, -100_000.0));
+        let ev = o.update(t0.plus_minutes(10.0), far, |_| Some(p), fog(0), &texts);
+        assert_eq!(pack_lines(&ev), vec!["Reinforcements.".to_string()]);
+        // By day the pack keeps gathering.
+        let t1 = CampaignTime::from_codes(19420601, 1200).unwrap();
+        let r = report(t1, 10.0, ContactKind::Convoy);
+        let mut o = reliable();
+        o.rules.contact_lost_min = f64::INFINITY;
+        o.rules.reinforce_after_min = 600.0;
+        o.on_report(&r, boat, &[friend_at(&r, "U-99", 300_000.0)], &texts);
+        let ev = o.update(t1.plus_minutes(10.0), far, |_| Some(p), fog(0), &texts);
+        assert!(pack_lines(&ev).is_empty());
     }
 
     #[test]

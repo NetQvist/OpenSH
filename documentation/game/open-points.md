@@ -2,11 +2,10 @@
 
 ## Open points
 
-- Enemy pings: the sim emits `Pinged` at most every 180 s per boat (a report, not each
-  ping), so the ping sound plays only that often; each ping needs a per-ping event (sim).
 - Offline mixes with music are not sample-exact (stream pumps run on threads); a
   synchronous pump for the offline backend would fix it (audio).
-- Music: Joy (back in port) and how the original picks situations.
+- Music: how the original picks situations (Joy's back-in-harbour and mission-accomplished
+  rules are ours).
 - Front end: texture quality is stored but changes nothing (`game/settings.md`: vertical
   sync, particle density, full screen and the window resolution apply); the voice
   and keyboard languages are stored only; texts already on screen change language when
@@ -20,10 +19,9 @@
   camera, full screen and particle density stay live; no start-up
   logo screen (`Intro.tga`) and no intro video; multiplayer is a
   stub; the museum's scene has no smoke, wakes or crew; career: the barracks' compartment pictures and awards mode, the personnel files'
-  layout (`missing.md`); the
-  base/flotilla markers on the new-career chart hidden (the chart's projection is not
-  known); the departure hour is ours (08:00); the office's hotspot labels (tooltips) are
-  not drawn; a new career is saved only when its first patrol starts; academy: no tutorial video, the
+  layout (`missing.md`); the new-career chart's projection is fitted per set (stock to the
+  observed markers, within 14 px; the packs' charts unobserved: `ui/screens.md`); the
+  departure hour is ours (08:00); a new career is saved only when its first patrol starts; academy: no tutorial video, the
   which middle level starts Average is ours; loading pictures of the mod packs are drawn by the stock
   frame position.
 - Interiors: the 3D objects' tooltips show in the HUD's strip (*ours*), no
@@ -45,11 +43,10 @@
   one rate for all of a unit's shafts. Smoke does not follow the engine state, only speed.
 - Sonar ping is sent without knowing whether the boat has active sonar (no field in
   `PlayerView`); the simulation decides.
-- Sound: the escort's
-  pings are heard only when the simulation reports "pinging us" (every 180 s), not each
-  ping; no periscope/bridge up-down sounds (the table has none outside the 2D menu
-  sounds); the crew configs' voice index per officer is not read (the cast stays
-  `VoiceCast::default`); the original's mood
+- Sound: the escort's ping interval is our reading of the data's sonar detection time
+  (not observed); no periscope/bridge up-down sounds (the table has none outside the 2D menu
+  sounds); a career crew's men carry no voice (the barracks keep no `VoiceIdx`: our cast
+  speaks); the original's mood
   selection, mix levels and attention rules for sound are not known; sound positions use
   the unit's reference point, not the `SoundSource` node; the `.dsd` reader lives in the game crate (move to `opensh-assets`
   when a second crate needs it).

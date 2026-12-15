@@ -38,6 +38,9 @@ pub struct DockRow {
     pub refusal: Option<Said>,
     /// Lines of the data sheet (dates, days in the yard, ...).
     pub sheet: Vec<String>,
+    /// A picture of the item shown over the boat while it is chosen (an emblem's virtual
+    /// path).
+    pub picture: Option<String>,
 }
 
 /// A category of a dockyard tab (a gun position, an equipment kind).
@@ -63,6 +66,8 @@ pub struct DockyardView {
     pub tabs: [Vec<DockCategory>; 6],
     /// The fitted conning tower (`[CONING_TYPE<i>]`, its picture `conning_barracks_<i>`).
     pub tower: Option<u32>,
+    /// The boat's emblem (picture path), drawn on the tower picture at its `PozEmblem`.
+    pub emblem: Option<String>,
     /// The fitted guns: (position key `M01`.., `[AMMO_TYPE<i>]` index); their pictures
     /// over the boat come from the tower's file.
     pub guns: Vec<(String, u32)>,
@@ -333,6 +338,11 @@ impl Said {
 pub trait CareerDesk: Send + Sync {
     /// The selectable career starts of the data set (`Flotilla.cfg`), in file order.
     fn starts(&self) -> Vec<CareerStart>;
+    /// The new-career chart's projection (the profile's `[CAREER CHART]`; `None`: no
+    /// markers on the chart).
+    fn chart(&self) -> Option<super::career::ChartProjection> {
+        None
+    }
     /// The career saves in `dir` the running data can read, newest first.
     fn saved_careers(&self, dir: &Path) -> Vec<SavedCareer>;
     /// The career saved at `path` (`None`: missing, damaged, newer or of other data).
@@ -526,6 +536,16 @@ pub fn tower_picture_in(vfs: &opensh_vfs::Vfs, tower: u32) -> Option<TowerPictur
     section_picture(tower_file(vfs, tower)?.section("CT")?, "")
 }
 
+/// Where tower `tower`'s picture carries the emblem: `PozEmblem` of its file's `[CT]`
+/// (x, y-up on the 768 canvas; read as the emblem's top-left corner like the files'
+/// `Pos`, Likely: it centres the emblem on the towers' pictures).
+pub fn emblem_place(vfs: &opensh_vfs::Vfs, tower: u32) -> Option<(f32, f32)> {
+    let file = tower_file(vfs, tower)?;
+    let v = file.section("CT")?.get("PozEmblem")?;
+    let (x, y) = v.split_once(',')?;
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+}
+
 /// Every picture the towers' files name (`conning_barracks_<i>.cfg` from 0 up to the
 /// first missing), for preloading the pages that draw them.
 pub fn tower_picture_paths(vfs: &opensh_vfs::Vfs) -> Vec<String> {
@@ -688,6 +708,30 @@ impl Dockyard {
                 cx.state.set_canvas_rect(id, Some(rect));
             }
         }
+        // The emblem on the tower picture (`EMblema`, at the tower's `PozEmblem`): the chosen
+        // emblem row's picture while it is chosen, else the boat's.
+        let emblem = cx.item_named("EMblema");
+        let picture = self
+            .selected()
+            .and_then(|r| r.picture.clone())
+            .or_else(|| v.emblem.clone());
+        let place = v.tower.and_then(|t| emblem_place(&cx.ui.vfs, t));
+        let size = emblem
+            .and_then(|id| cx.ui.tree.node(id))
+            .and_then(|n| cx.ui.tree.nodes[n].rect.map(|r| (n, r)));
+        let drawn = match (emblem, picture, place, size) {
+            (Some(id), Some(path), Some((x, y)), Some((node, r))) => {
+                cx.state.set_image(id, Some(path));
+                cx.state.set_image_crop(id, None);
+                cx.state
+                    .set_canvas_rect(id, Some(Rect::new(x, 768.0 - y, r.w, r.h)));
+                // The layout lists it before the tower picture: on top of it.
+                cx.state.raise(node);
+                true
+            }
+            _ => false,
+        };
+        cx.show(emblem, drawn);
         let boats = self.tab == BOAT_TAB;
         let names: Vec<String> = self
             .rows()

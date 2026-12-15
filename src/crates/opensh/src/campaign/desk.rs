@@ -51,6 +51,7 @@ pub struct GameDesk {
     vfs: Vfs,
     profile: SaveProfile,
     data: Mutex<Option<Arc<CareerData>>>,
+    chart: Option<opensh_ui::screens::career::ChartProjection>,
 }
 
 impl std::fmt::Debug for GameDesk {
@@ -62,11 +63,13 @@ impl std::fmt::Debug for GameDesk {
 impl GameDesk {
     /// A desk over the data roots of `vfs`, saving with the running `profile`.
     pub fn new(vfs: &Vfs, profile: opensh_app::profile::ProfileId) -> anyhow::Result<GameDesk> {
+        let chart = chart_projection(&opensh_app::profile::ProfileSettings::built_in(profile));
         let profile = super::career::save_profile(vfs, profile);
         Ok(GameDesk {
             vfs: Vfs::shared(vfs.roots().iter().cloned())?,
             profile,
             data: Mutex::new(None),
+            chart,
         })
     }
 
@@ -208,6 +211,16 @@ pub fn dockyard(data: &CareerData, c: &Career) -> DockyardView {
                 let cs = o.map(|o| o.category_string());
                 (tab, category(&mut tabs[tab], cs, String::new()))
             }
+            // The emblems under `[SPECIAL2]`'s name (string 1302: "Side Emblem", GWX
+            // "Conning Tower Emblem").
+            Item::Emblem(e) => {
+                if let Some(o) = cat.emblem(e) {
+                    row.name = o.name.clone();
+                    row.picture = Some(o.path.clone());
+                }
+                let cs = opensh_campaign::refit::category_string("SPECIAL2");
+                (5, category(&mut tabs[5], cs, String::new()))
+            }
         };
         tabs[tab][k].rows.push(row);
     }
@@ -216,6 +229,7 @@ pub fn dockyard(data: &CareerData, c: &Career) -> DockyardView {
         picture: PICTURE_OF_TYPE.get(c.boat.0).copied().unwrap_or(1),
         tabs,
         tower: c.fit.tower,
+        emblem: c.fit.emblem.clone(),
         guns: c
             .fit
             .guns
@@ -350,6 +364,12 @@ fn item_word(data: &CareerData, key: &str) -> Word {
             );
         }
         Some(Item::Torpedo(t)) => return Word::Title(TORPEDO_CARD_STRING + t as u32),
+        Some(Item::Emblem(e)) => {
+            return Word::Text(
+                cat.emblem(e)
+                    .map_or_else(|| key.to_string(), |o| o.name.clone()),
+            );
+        }
         None => None,
     };
     string.map_or_else(|| Word::Text(key.to_string()), |s| Word::Str(s, Vec::new()))
@@ -482,7 +502,7 @@ pub fn logs(data: &CareerData, c: &Career) -> LogsView {
         decorations: (0..7).map(held).collect(),
         aces: data
             .aces
-            .standings(c.date, &c.captain, tonnage)
+            .standings_with(c.date, &c.captain, tonnage, &c.other_boats)
             .into_iter()
             .map(|a| (a.name, a.tonnage))
             .collect(),
@@ -491,9 +511,30 @@ pub fn logs(data: &CareerData, c: &Career) -> LogsView {
     }
 }
 
+/// The new-career chart's projection of a profile: `[CAREER CHART]` `Lon=<x at 0°>,<per
+/// degree east>` and `Lat=<y at 0°>,<per degree north>` in the page's canvas units (the
+/// data has no answer: fitted per set, `documentation/ui/screens.md`); `None` without them.
+pub fn chart_projection(
+    settings: &opensh_app::profile::ProfileSettings,
+) -> Option<opensh_ui::screens::career::ChartProjection> {
+    let pair = |key: &str| -> Option<(f32, f32)> {
+        let v = settings.get("CAREER CHART", key)?.value;
+        let (a, b) = v.split_once(',')?;
+        Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+    };
+    Some(opensh_ui::screens::career::ChartProjection {
+        lon: pair("Lon")?,
+        lat: pair("Lat")?,
+    })
+}
+
 impl CareerDesk for GameDesk {
     fn starts(&self) -> Vec<CareerStart> {
         super::listing::load_starts(&self.vfs)
+    }
+
+    fn chart(&self) -> Option<opensh_ui::screens::career::ChartProjection> {
+        self.chart
     }
 
     fn saved_careers(&self, dir: &Path) -> Vec<SavedCareer> {
@@ -612,5 +653,29 @@ impl CareerDesk for GameDesk {
             path.display()
         );
         Ok((path, report.lines()))
+    }
+}
+
+#[cfg(test)]
+mod chart_tests {
+    use opensh_app::profile::{ProfileId, ProfileSettings};
+
+    #[test]
+    fn every_profile_carries_its_chart_projection() {
+        for id in [ProfileId::Stock, ProfileId::Oae, ProfileId::Gwx] {
+            let p = super::chart_projection(&ProfileSettings::built_in(id))
+                .unwrap_or_else(|| panic!("{id:?}: [CAREER CHART]"));
+            assert!(
+                p.lon.1 > 0.0 && p.lat.1 < 0.0,
+                "{id:?}: east right, north up"
+            );
+        }
+        let stock = super::chart_projection(&ProfileSettings::built_in(ProfileId::Stock)).unwrap();
+        // Kiel's departure point near the observed circle (919, 348).
+        let (x, y) = stock.place(10.3, 54.2);
+        assert!(
+            (x - 919.0).abs() < 15.0 && (y - 348.0).abs() < 15.0,
+            "{x} {y}"
+        );
     }
 }

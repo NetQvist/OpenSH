@@ -135,3 +135,88 @@ fn real_officers_every_menu_order_works() {
         );
     }
 }
+
+/// The career requests at sea reach the interface through the data's own buttons
+/// (`documentation/game/hud.md`, "Requests from the radio room"): the radio man's report
+/// menu sends contact and patrol reports in every set; its 2905 button is stock's "Report
+/// contacts" and the packs' "Abandon"; GWX adds `&Request_New_grid`, OAE asks for a new
+/// grid only by its fixed key (the profile's `[KEYS] Fixed`). The radio man's "Request"
+/// button (2901) is hidden by the data in every set (`Color` alpha 0) and no item carries
+/// the request strings 2910–2913 (air reconnaissance, air strike, supply, escort to base):
+/// those requests have no button, and OpenSH adds none.
+#[test]
+#[ignore]
+fn real_officers_career_requests_have_the_datas_buttons() {
+    use opensh::campaign::career::PatrolRequest as R;
+    use opensh_campaign::career::requests::CareerSwitches;
+    use opensh_campaign::world::WorldTexts;
+    for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
+        let Some(vfs) = vfs(var) else {
+            continue;
+        };
+        let layout = MenuLayout::parse(
+            &vfs.read("data/Menu/menu_1024_768.ini")
+                .expect("the HUD layout"),
+        );
+        let requests: Vec<R> = officer_orders(&layout)
+            .into_iter()
+            .filter(|(o, _)| *o == Officer::Radio)
+            .flat_map(|(officer, order)| {
+                game_hud::ops(&HudCommand::OfficerOrder { officer, order })
+            })
+            .filter_map(|op| match op {
+                HudOp::Game(GameOp::Request { request, .. }) => Some(request),
+                _ => None,
+            })
+            .collect();
+        let switches = CareerSwitches::from_texts(&WorldTexts::load(&vfs, "en"));
+        let id = opensh_app::profile::detect(&vfs).id;
+        let fixed = opensh_app::profile::ProfileSettings::built_in(id)
+            .get("KEYS", "Fixed")
+            .map(|r| r.value.to_string())
+            .unwrap_or_default();
+        for r in [R::ContactReport, R::StatusReport, R::AbandonShip] {
+            assert!(requests.contains(&r), "{var}: {r:?} has a button");
+        }
+        // A new grid: a button (GWX) or the profile's fixed key (OAE); stock offers none.
+        let grid_button = requests.contains(&R::NewGrid);
+        let grid_key = fixed.contains("Request_New_grid");
+        assert_eq!(
+            switches.grid_change,
+            grid_button || grid_key,
+            "{var}: grid change offered {} / button {grid_button} / key {grid_key}",
+            switches.grid_change
+        );
+        // The 2905 button abandons the boat only where the set has the lines.
+        let label = layout
+            .items
+            .iter()
+            .find(|it| it.tooltip_text == Some(2905))
+            .and_then(|it| it.name.clone())
+            .unwrap_or_default();
+        println!(
+            "{var}: requests {requests:?}, 2905 = {label:?}, abandon {}, grid change {} (button {grid_button}, key {grid_key})",
+            switches.abandon_ship, switches.grid_change
+        );
+        // The hidden Request button and the requests without a button.
+        let request = layout
+            .items
+            .iter()
+            .find(|it| it.name.as_deref().map(str::trim) == Some("RO Request"))
+            .unwrap_or_else(|| panic!("{var}: RO Request"));
+        assert_eq!(
+            request.color.map(|c| c.to_bytes()[3]),
+            Some(0),
+            "{var}: the data hides the Request button"
+        );
+        for s in 2910..=2913 {
+            assert!(
+                !layout
+                    .items
+                    .iter()
+                    .any(|it| it.text == Some(s) || it.tooltip_text == Some(s)),
+                "{var}: string {s} on an item"
+            );
+        }
+    }
+}

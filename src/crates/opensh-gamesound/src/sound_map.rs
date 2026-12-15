@@ -185,8 +185,9 @@ pub fn event_cues(event: &SimEvent, snap: &Snapshot, ctx: &CueContext) -> Vec<Cu
         SimEventKind::Leak { unit, .. } if ctx.is_player(*unit) => {
             vec![Cue::inside("Interior.PipeBreak", ctx.in_hull()).after(0.6)]
         }
-        // The escort's ping; through the hull ("coat") when submerged.
-        SimEventKind::Pinged { target, .. } if ctx.is_player(*target) => {
+        // Each escort ping the boat hears (`PingHeard`, one per ping; the `Pinged` report
+        // is silent here); through the hull ("coat") when submerged.
+        SimEventKind::PingHeard { target, .. } if ctx.is_player(*target) => {
             let submerged = ctx.player.is_some_and(|(_, p)| p.y < -2.0);
             let mut cues = vec![Cue::inside("Sonar.Ping", None)];
             if submerged {
@@ -1109,7 +1110,7 @@ mod tests {
             integrity: 0.5,
         });
         assert!(event_cues(&other, &s, &c).is_empty());
-        let ping = ev(SimEventKind::Pinged {
+        let ping = ev(SimEventKind::PingHeard {
             by: UnitId(1),
             target: UnitId(0),
         });
@@ -1117,6 +1118,12 @@ mod tests {
             names(&event_cues(&ping, &s, &c)),
             ["Sonar.Ping", "Sonar.Ping_Coat"]
         );
+        // The report makes no sound of its own (the ping that comes with it does).
+        let report = ev(SimEventKind::Pinged {
+            by: UnitId(1),
+            target: UnitId(0),
+        });
+        assert!(event_cues(&report, &s, &c).is_empty());
     }
 
     #[test]

@@ -309,6 +309,7 @@ fn fit_of(s: &Section) -> BoatFit {
             .into_iter()
             .filter_map(|sl| Some((sl, idx(&format!("{}Upg", sl.key())).filter(|&v| v > 0)?)))
             .collect(),
+        emblem: None,
     }
 }
 
@@ -600,6 +601,7 @@ pub fn import(
         barracks: Barracks::default(),
         decorations,
         log: Vec::new(),
+        other_boats: Vec::new(),
     };
     c.log_at(started, LogEvent::Started);
     for p in c.patrols.clone() {

@@ -71,6 +71,9 @@ pub struct UnitOptions {
     /// Deck cargo: the library root node (a `Sea/CargoDef.cfg` `LinkName`, [`crate::cargo`])
     /// to mount on every deck-cargo node of the model (`Cargo_Parent_…`). `None`: no cargo.
     pub deck_cargo: Option<String>,
+    /// The tower emblem's picture (virtual path) on the towers' emblem slots
+    /// ([`crate::model::is_emblem_slot`]); `None`: those faces are not drawn.
+    pub emblem: Option<String>,
 }
 
 /// One usable `[Equipment N]` entry.
@@ -236,6 +239,7 @@ pub fn load_unit(
     let mut b = ModelBuilder::new(vfs, cache);
     b.set_texture_variant(options.texture_variant.unwrap_or(1));
     b.set_geometry_only(options.geometry_only);
+    b.set_emblem(options.emblem.clone());
     let lift = waterline_lift(&*b.scene(dat_path)?);
     b.add_file(dat_path, Mat4::from_translation(Vec3::NEG_Y * lift))?;
     let stem = dat_path.rsplit_once('.').map_or(dat_path, |(s, _)| s);

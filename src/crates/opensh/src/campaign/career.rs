@@ -241,6 +241,9 @@ pub struct CareerRun {
     port: Option<String>,
     /// That port is a foreign one.
     port_foreign: bool,
+    /// The other boats' tonnage table of the patrol (from the world,
+    /// [`Self::set_other_boats`]), added to the career's at the end (the aces list).
+    other_boats: Vec<opensh_campaign::world::BoatTally>,
 }
 
 impl CareerRun {
@@ -298,6 +301,7 @@ impl CareerRun {
             grid_change: GridChange::default(),
             abandon: Abandon::default(),
             port: None,
+            other_boats: Vec::new(),
             port_foreign: false,
         })
     }
@@ -810,6 +814,11 @@ impl CareerRun {
             .collect()
     }
 
+    /// The other boats' tonnage table of the patrol so far (`world::BoatAttacks::tally`).
+    pub fn set_other_boats(&mut self, tally: Vec<opensh_campaign::world::BoatTally>) {
+        self.other_boats = tally;
+    }
+
     /// Ends the patrol now (back in base, or `lost`): report, refit, next orders, save.
     pub fn end(&mut self, t: CampaignTime, hull: f64, lost: bool) {
         self.end_as(t, hull, lost, None);
@@ -827,6 +836,12 @@ impl CareerRun {
         if !lost && !self.crew_health.is_empty() {
             self.career.crew_returned(&self.crew_health);
         }
+        // The other boats' sinkings join the career's aces list.
+        self.career.add_other_boats(
+            self.other_boats
+                .iter()
+                .map(|b| (b.boat.as_str(), b.ships, b.tonnage)),
+        );
         let record = self
             .data
             .finish_patrol(&mut self.career, &self.tracker, t, hull, lost);

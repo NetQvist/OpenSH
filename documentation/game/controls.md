@@ -52,8 +52,8 @@ Ctrl+K, Shift+K), `Report_depth_under_keel` / GWX's `Get_depth_under_sub_keel` (
 `Send_weather_report`, GWX's `WP_Solution_to_target` (Ctrl+L), and the packs'
 `Time_compr_normal` (Enter: time compression ×1), the packs' `Rise_whole_obs_periscope` /
 `Lower_whole_obs_periscope` (Shift+O / Ctrl+O: the observation periscope all the way up or
-down), `Toggle_TDC_autoupdate` (OAE Ctrl+T; stock and GWX have no key: the TDC page's auto
-update switch toggled, `Action::TdcAutoUpdate`), GWX's `Request_New_grid` (no key in its
+down), `Toggle_TDC_autoupdate` (OAE Ctrl+T; stock and GWX have no key: the TDC page's input
+switch, `Action::TdcAutoUpdate` → `TdcCommand::ManualInput`, `simulation/tdc.md`), GWX's `Request_New_grid` (no key in its
 file, Shift+M commented out; OAE's Shift+M, below). **The packs' fixed keys** (keys the
 packs' patched game handles outside their keyboard files; the profile's `[KEYS] Fixed`, put
 on the command where the file gives it no key, so the controls page lists them and

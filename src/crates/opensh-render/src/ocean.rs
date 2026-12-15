@@ -537,8 +537,17 @@ pub(crate) fn detail_offset(camera: DVec2, patch_size: f64, resolution: u32) -> 
 /// radiance the weather adds to the whole sky (night glow, twilight glow, moonlit air,
 /// `weather::twilight_glow`): it lights the horizon and the water alike, so through twilight
 /// and at night the body keeps its colour relative to the horizon instead of rising to the
-/// clamp (the night sea read brighter than its sky).
-pub(crate) fn body_scale(lighting: &crate::scene::Lighting, glow: glam::Vec3) -> f32 {
+/// clamp (the night sea read brighter than its sky). Under an overcast deck (`deck`, its
+/// share of the sky) the horizon is the deck's own even light, whose radiance is the
+/// irradiance it gives over π: the scale goes to 1 with the deck's share (the clear sky's
+/// ratio at a low sun made the sea under the deck several times as bright as its sky).
+pub(crate) fn body_scale(lighting: &crate::scene::Lighting, glow: glam::Vec3, deck: f32) -> f32 {
+    let deck = deck.clamp(0.0, 1.0);
+    clear_body_scale(lighting, glow) * (1.0 - deck) + deck
+}
+
+/// [`body_scale`] under a clear sky.
+fn clear_body_scale(lighting: &crate::scene::Lighting, glow: glam::Vec3) -> f32 {
     use std::f32::consts::PI;
     let l = lighting.direction_to_sun;
     let e = lighting.sun_color * l.y.max(0.0) + PI * (lighting.sky_color + glow);
@@ -1127,16 +1136,18 @@ mod tests {
         use crate::scene::{Background, Lighting};
         use crate::sky::{SkyDesc, sun_direction};
         let noon = Lighting::daylight(sun_direction(160.0, 60.0), SkyDesc::default());
-        let k = body_scale(&noon, glam::Vec3::ZERO);
+        let k = body_scale(&noon, glam::Vec3::ZERO, 0.0);
         assert!(k > 0.05 && k < 2.0, "{k}");
         // Low sun: less light on the water relative to the horizon.
         let low = Lighting::daylight(sun_direction(160.0, 5.0), SkyDesc::default());
-        assert!(body_scale(&low, glam::Vec3::ZERO) > k);
+        assert!(body_scale(&low, glam::Vec3::ZERO, 0.0) > k);
         let flat = Lighting {
             background: Background::Color(glam::Vec3::ONE),
             ..noon
         };
-        assert!(body_scale(&flat, glam::Vec3::ZERO).is_finite());
+        assert!(body_scale(&flat, glam::Vec3::ZERO, 0.0).is_finite());
+        // Under a full deck the horizon is the deck's even light: the scale is 1.
+        assert!((body_scale(&low, glam::Vec3::ZERO, 1.0) - 1.0).abs() < 1e-6);
     }
 
     #[test]

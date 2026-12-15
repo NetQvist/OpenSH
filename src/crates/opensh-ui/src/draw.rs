@@ -398,6 +398,20 @@ impl TextStyle {
     }
 }
 
+/// The front end's pointer tooltip ([`Ui::cursor_tooltip`]), measured on the observed
+/// office screens (`notes/observed/career/career-menus.md`): the box's top-left corner from
+/// the pointer's tip (canvas units of a 1024x768 page), the text's padding inside the box,
+/// and the colours (a 1 px grey frame, a near-opaque black box, light grey text).
+pub const TOOLTIP_OFFSET: (f32, f32) = (23.0, 8.0);
+/// Padding of the tooltip's text (canvas units).
+pub const TOOLTIP_PADDING: (f32, f32) = (4.0, 3.0);
+/// The tooltip's frame colour (observed 156 grey).
+pub const TOOLTIP_FRAME: [u8; 4] = [156, 156, 156, 255];
+/// The tooltip's box (observed black, the background faintly through it).
+pub const TOOLTIP_FILL: [u8; 4] = [0, 0, 0, 217];
+/// The tooltip's text (observed 165 grey).
+pub const TOOLTIP_TEXT: [u8; 4] = [165, 164, 163, 255];
+
 /// Emits glyph quads for `text` inside `rect` (screen pixels); returns the number of
 /// lines after wrapping.
 pub fn layout_text(
@@ -702,6 +716,69 @@ impl Ui {
             .map(crate::format::first_alternative)
             .filter(|s| !s.trim().is_empty())
             .map(str::to_string)
+    }
+
+    /// Width of `text` on one line in font `font_id`, in the font's pixels (canvas units);
+    /// 0 when the layout has no such font.
+    pub fn text_width(&mut self, font_id: u32, text: &str) -> f32 {
+        let codes = cp1252(text);
+        self.fonts
+            .load(&self.vfs, &self.tree.layout, &mut self.textures, font_id)
+            .map_or(0.0, |f| f.line_width(&codes))
+    }
+
+    /// The font of the HUD's tooltip line (`Tip text`, the data's tooltip font), else
+    /// font 1.
+    pub fn tooltip_font(&self) -> u32 {
+        (0..self.tree.layout.items.len())
+            .find(|&n| {
+                self.tree.layout.items[n]
+                    .name
+                    .as_deref()
+                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("Tip text"))
+            })
+            .and_then(|n| self.tree.layout.items[n].font)
+            .unwrap_or(1)
+    }
+
+    /// A tooltip beside the pointer as the front end's hotspots show theirs (observed: the
+    /// office's MISSION and the desk's TRANSFER, `notes/observed/career/career-menus.md`):
+    /// a dark box with a thin grey frame and the label in the tooltip font, its top-left
+    /// corner `TOOLTIP_OFFSET` canvas units right of and below the pointer at `at` (screen
+    /// pixels); `scale` is canvas → screen. Kept inside `screen` (w, h).
+    pub fn cursor_tooltip(
+        &mut self,
+        text: &str,
+        at: (f32, f32),
+        scale: f32,
+        screen: (f32, f32),
+        out: &mut Vec<DrawCmd>,
+    ) {
+        let font = self.tooltip_font();
+        let codes = cp1252(text);
+        let Some(f) = self
+            .fonts
+            .load(&self.vfs, &self.tree.layout, &mut self.textures, font)
+        else {
+            return;
+        };
+        let (pad_x, pad_y) = TOOLTIP_PADDING;
+        let w = (f.line_width(&codes) + 2.0 * pad_x) * scale;
+        let h = (f.line_height + 2.0 * pad_y) * scale;
+        let x = (at.0 + TOOLTIP_OFFSET.0 * scale).min(screen.0 - w).max(0.0);
+        let y = (at.1 + TOOLTIP_OFFSET.1 * scale).min(screen.1 - h).max(0.0);
+        let frame = Rect::new(x, y, w, h);
+        let line = scale.max(1.0);
+        out.push(DrawCmd::Fill {
+            dst: frame,
+            color: TOOLTIP_FRAME,
+        });
+        out.push(DrawCmd::Fill {
+            dst: Rect::new(x + line, y + line, w - 2.0 * line, h - 2.0 * line),
+            color: TOOLTIP_FILL,
+        });
+        let style = TextStyle::new(0x5, scale, TOOLTIP_TEXT);
+        layout_text(f, text, frame, &style, out);
     }
 
     /// Draws `text` with the item's font.

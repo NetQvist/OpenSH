@@ -45,5 +45,12 @@ Gaps: the slide-out reading (collapsed by default, open on hover) is from the st
 stations column and map strip observed in screenshots of the original
 (`notes/observed/ui/hud.md`, `notes/observed/ui/stations.md`); for the mods' panels it is
 Likely (nothing else in the layout toggles them); the OAE navigation map's pull-out handles
-are not bound. The attack-map target symbol (`maptarget.tga`, a translucent 479 px plate,
-meaning Unknown) is not bound beyond visibility.
+are not bound.
+
+The attack map's `Target` item (`maptarget.tga`: a translucent bearing rose, 0–345° marks
+round a centre, 479 px in the layout; bound as the page's direct child, OAE also names a
+compass item `Target;…`) marks the TDC's believed target: centred on the target's position
+on the map (`MapState::attack_target_on_screen`, `HudModel.attack_target`, placed back on
+the canvas through `PagePlacement::to_canvas`), its 0 mark turned to the target's course,
+hidden without a TDC target (Likely, `open-values.md`; the data does not say what it
+shows).

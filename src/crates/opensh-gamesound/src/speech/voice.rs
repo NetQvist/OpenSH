@@ -221,6 +221,8 @@ impl Report {
         Some(match *self {
             Self::HullDamaged => vec![P("Hull_damaged_sir")],
             Self::TakingDamage => vec![P("We're_taking_damage_sir")],
+            Self::Medic => vec![P("Meediiiiiic")],
+            Self::MenDown => vec![P("Men_down_on_the_deck")],
             Self::Flooding(level) => vec![P(match level {
                 0 => "We_have_flooding_sir",
                 1 => "We_have_heavy_flooding_sir",

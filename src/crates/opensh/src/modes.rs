@@ -165,6 +165,17 @@ type ModelRequest = (String, u32);
 /// The loader's answer: the request and its scene (or why it failed).
 type ModelReply = (ModelRequest, anyhow::Result<SceneDesc>);
 
+/// The emblem the museum's boats carry on their towers: the first flotilla's badge
+/// (`Flotilla.cfg` `Emblem0`; *ours*, `documentation/open-values.md`: the museum has no
+/// career), else the first personal emblem.
+fn museum_emblem(vfs: &Vfs) -> Option<String> {
+    let all = opensh_campaign::emblems::load(vfs);
+    all.iter()
+        .find(|e| e.flotilla == Some(0))
+        .or_else(|| all.first())
+        .map(|e| e.path.clone())
+}
+
 /// Loads the museum's scene ([`SceneStart`]: a mod pack's unit catalogue takes seconds)
 /// on a thread of its own ([`ScenePreload`], usually started with the main menu) and the
 /// models (a large one about a second) on a [`LoadWorker`]; the newest model request
@@ -196,6 +207,7 @@ impl ModelLoader {
                 let (vfs, cache) = state.as_mut().expect("opened above");
                 let options = UnitOptions {
                     date: Some(request.1),
+                    emblem: museum_emblem(vfs),
                     ..UnitOptions::default()
                 };
                 load_unit_scene(vfs, cache, &request.0, &options)
@@ -290,6 +302,7 @@ impl MuseumView {
         // No loader thread: blocking.
         let options = UnitOptions {
             date: Some(request.1),
+            emblem: museum_emblem(vfs),
             ..UnitOptions::default()
         };
         let scene = load_unit_scene(vfs, &mut AssetCache::new(), &request.0, &options)

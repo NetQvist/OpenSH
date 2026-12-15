@@ -218,12 +218,12 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   positions and default guns, `Renown`), the mount choices of each gun position (`[M01]`,
   `[A01]`.., `[S01]`..; `DaysSpent`), guns (`[AMMO_TYPE<i>]`), torpedo types
   (`[TORPEDO_TYPE<i>]`, prototype dates; named by the first line of their weapons card,
-  menu string `TORPEDO_CARD_STRING` 622 + type) and systems (`[EQUIP0..6]`, `[SPECIAL0..1]`:
+  menu string `TORPEDO_CARD_STRING` 622 + type), systems (`[EQUIP0..6]`, `[SPECIAL0..1]`:
   `NameIdx`, `Year`/`Month`, the boats `Sub<k><j>`/`Vers<k><j>`, `Renown`, `Name`,
-  `SpeedBoost`, `Energy`, `DaysSpent`). `CareerData::offers(career)` lists everything with
+  `SpeedBoost`, `Energy`, `DaysSpent`) and emblems (below). `CareerData::offers(career)` lists everything with
   its price now, whether it is fitted and why it is refused (`refit::Refusal`: not yet,
   does not fit, already fitted 1780, downgrade 1967, not enough renown 48, no room, not a
-  boat of the flotilla). The page draws the fitted tower and guns over the boat from the
+  boat of the flotilla, no right to the emblem). The page draws the fitted tower and guns over the boat from the
   tower's `conning_barracks_<tower>.cfg` (`ui/screens.md`, "Career pages"). `CareerData::buy(career, item)` changes the fit, the load or the
   boat, takes the renown, adds the item's days in the yard to the stay (the departure
   moves by them, "Time in base") and writes the captain's log. A new boat takes its year's standard fit, its
@@ -231,6 +231,18 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   resets the guns to its defaults. A torpedo type replaces one torpedo of the most numerous
   other type (*ours*). Boats are offered only of the types the flotilla sails by the date
   (*ours*: its dated entries).
+- **Emblems** (`emblems`, `Item::Emblem`; `notes/content/rules/boats.md` `[SPECIAL2]`): the
+  `Specials` tab's category `[SPECIAL2]` (menu string 1302, "Side Emblem", GWX "Conning
+  Tower Emblem") lists the own flotilla's badge (`Flotilla.cfg` `Emblem<F>`, when the file
+  exists: OAE lacks two) and then the personal emblems (every `.tga` directly in
+  `data/Emblems/SubEmblems`, named by the file); other flotillas' badges are not offered.
+  The badge is open from the start, a personal emblem from the first patrol that sank an
+  enemy or neutral ship (`Refusal::NoEmblemRight` before; *ours*, `open-values.md`). Price
+  `[SPECIAL2] Renown0`, days `DaysSpent` (0 in every set). The choice is the fit's
+  `BoatFit::emblem` (saved as `[fit] Emblem=<path>`) and stays with a new boat (*ours*). It
+  is drawn on the tower's emblem slot in the world (the player's boat, `world::fitted`), in
+  the museum (the first flotilla's badge, *ours*) and over the dockyard's tower picture
+  (`rendering/moving-parts.md`, `ui/screens.md`).
 - **Barracks** (`barracks`; the page in `ui/screens.md`, "Career pages"): the career's men (`Crewman`: name from the data's rosters
   `crew_config_<type>_<tier>.cfg`, grade, experience, patrols, qualifications 0..8, medals,
   compartment, wounded), the recruits and the pending promotions and medals (`Tokens`).
@@ -269,7 +281,10 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   (`opensh/src/campaign/outfit.rs` `career_crew`).
 - **Awards** (`awards`): the captain's decorations by `[PLAYER_RENOWN] MedalScore0..6`
   (`Career::decorate`, logged), and the aces list (`Aces`, `data/Cfg/UboatAces.cfg`:
-  `standings(date, captain, tonnage)` puts the captain among them by tonnage to the date).
+  `standings(date, captain, tonnage)` puts the captain among them by tonnage to the date;
+  `standings_with` adds the other boats of the living world, `Career::other_boats`, their
+  ships and tonnage summed over the patrols from `WorldAttacks::tally` at each patrol's end,
+  *ours*).
 - **Office** (`office`): transfers (`transfer_targets`: every other flotilla;
   `check_transfer`, the observer, 2026-12-14, the same rule in every set, no random
   refusal): after the war's end (`WAR_END`) "Transfer not possible!" 721; likewise when
@@ -309,11 +324,12 @@ done: `Start`, `End`, `Grid`, `Base`, `Boat`, `Objectives` (two 0/1 values), `Re
 `Hull` (0..1), and `Kill<k>=time|class|name|merchant/warship|side|tonnage|renown`. A
 newer format, a damaged or cut-off file and a save of other data are refused.
 `[career]` also holds `RefitDays`, `Arrived`, `FlotillaSince` and `Planned` (the stay in
-base). `[fit]` holds `Tower`, the gun positions and the slot keys; `[barracks]` `Tier`,
+base). `[fit]` holds `Tower`, the gun positions, the slot keys and `Emblem` (the picture's
+path, when one is chosen); `[barracks]` `Tier`,
 `NextId`, `Promotions`, `Medals` (`<code>x<n>`); `[man <id>]` and `[recruit <id>]` each
 man (`Name`, `Grade`, `Experience`, `Patrols`, `Qualifications`, `Medals`, `Compartment`,
 `Wounded`, `WoundedAt`, `HpBonus`, `MoraleBonus`, `FatigueBonus`, `QualifiedAt`, `Head`); `[awards]`
-`Decoration<k>=index|time`; `[log]` `Entry<k>=time|kind|fields`. A save without them
+`Decoration<k>=index|time`; `[other boats]` `Boat<k>=name|ships|tonnage`; `[log]` `Entry<k>=time|kind|fields`. A save without them
 (older development files) gets the year's standard fit, a crew and recruits on load
 (`CareerData::complete`). A save
 resumes at the start of the next patrol; a career patrol in progress is kept in a patrol save

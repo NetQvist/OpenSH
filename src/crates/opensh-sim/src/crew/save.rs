@@ -191,6 +191,7 @@ impl CrewMember {
             compartment: None,
             post: 0,
             roster_slot: 0,
+            voice: 0,
             fatigue_ceiling_cut: 0.0,
             fatigue_immune: false,
             compartment_boost: 0.0,
@@ -213,6 +214,8 @@ persist_struct!(CrewMember {
     compartment [option Compartment::Bridge],
     post,
     roster_slot,
+    // Saves before the voices were read lack it (none then).
+    voice [if_saved],
     // Saves before the decoration rules lack these (none then).
     fatigue_ceiling_cut [if_saved],
     fatigue_immune [if_saved],

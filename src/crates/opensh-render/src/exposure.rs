@@ -166,6 +166,33 @@ pub fn meter_ceiling_log2(horizon: f32, glitter: f32, s: &ExposureSettings) -> O
         .then(|| horizon.log2() + ev + CEILING_FADE_EV * (1.0 - glitter.clamp(0.0, 1.0)))
 }
 
+/// The tonemap's filmic curve on a grey input (`tonemap.wgsl` `rrt_odt_fit`: the fit's
+/// matrices keep greys grey), linear in, linear display out.
+pub fn tone_curve(v: f32) -> f32 {
+    let v = v.max(0.0);
+    v * (v + 0.024_578_6) / (v * (0.983_729 * v + 0.432_951) + 0.238_081)
+}
+
+/// The grey input of [`tone_curve`] that shows as the linear display value `y` (`y` at
+/// most 0.98, below the curve's white).
+pub fn tone_curve_inverse(y: f32) -> f32 {
+    // y (b v² + c v + d) = v² + a v, solved for the positive root.
+    let (a, b, c, d) = (0.024_578_6, 0.983_729, 0.432_951, 0.238_081);
+    let y = y.clamp(0.0, 0.98);
+    let qa = y * b - 1.0;
+    let qb = y * c - a;
+    let qc = y * d;
+    let disc = (qb * qb - 4.0 * qa * qc).max(0.0);
+    ((-qb - disc.sqrt()) / (2.0 * qa)).max(0.0)
+}
+
+/// The exposure multiplier that shows a colour of display luminance `display` (linear,
+/// `0..1`: a data colour, which is a display colour) drawn at radiance luminance `radiance`
+/// as stored, through the tonemap's curve; `None` for a radiance of 0 or less.
+pub fn display_exposure(display: f32, radiance: f32) -> Option<f32> {
+    (radiance > 0.0 && radiance.is_finite()).then(|| tone_curve_inverse(display) / radiance)
+}
+
 /// Relative luminance of linear Rec. 709 RGB.
 pub fn luminance(rgb: [f32; 3]) -> f32 {
     0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
@@ -269,6 +296,18 @@ mod tests {
         for b in 1..HISTOGRAM_BINS {
             assert_eq!(histogram_bin(bin_log2(b).exp2()), b, "bin {b}");
         }
+    }
+
+    #[test]
+    fn the_tone_curve_inverts() {
+        for y in [0.0005, 0.01, 0.1, 0.38, 0.6, 0.9] {
+            let v = tone_curve_inverse(y);
+            assert!((tone_curve(v) - y).abs() < 1e-4 * y.max(0.01), "{y} {v}");
+        }
+        // A data colour drawn at radiance r shows as stored at exposure x: x r → y.
+        let x = display_exposure(0.38, 0.02).unwrap();
+        assert!((tone_curve(x * 0.02) - 0.38).abs() < 1e-4);
+        assert_eq!(display_exposure(0.38, 0.0), None);
     }
 
     #[test]

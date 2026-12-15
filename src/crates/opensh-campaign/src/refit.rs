@@ -8,7 +8,8 @@
 //! `[S01]`..) and the guns' dates (`[AMMO_TYPE<i>]`), torpedo types with their supply and
 //! prototype dates and price (`[TORPEDO_TYPE<i>]`), and the systems (`[EQUIP0..6]`,
 //! `[SPECIAL0..1]`: string id, date, boats, price, model name, speed or energy factor, days
-//! in the yard).
+//! in the yard), and the tower emblems (`[SPECIAL2]`'s price and days, the pictures of
+//! `crate::emblems`).
 //!
 //! A purchase ([`Catalogue::buy`]) changes the career's [`BoatFit`] (the same description
 //! the simulation reads, `opensh_sim::fit`), its torpedo load or its boat, takes the price
@@ -33,13 +34,14 @@ pub const GUN_CATEGORY_STRINGS: [u32; 3] = [1211, 1212, 1213];
 pub const SNORKEL_STRING: u32 = 1262;
 
 /// The menu string of an equipment section's category (`[EQUIP0]` engine upgrade 1250 ..
-/// `[EQUIP6]` sonar decoys 1256; `[SPECIAL0]` 1300, `[SPECIAL1]` 1301).
+/// `[EQUIP6]` sonar decoys 1256; `[SPECIAL0]` 1300, `[SPECIAL1]` 1301, `[SPECIAL2]` the
+/// emblems 1302).
 pub fn category_string(section: &str) -> Option<u32> {
     let n = |p: &str| section.strip_prefix(p)?.parse::<u32>().ok();
     if let Some(i) = n("EQUIP") {
         return (i <= 6).then_some(1250 + i);
     }
-    n("SPECIAL").filter(|i| *i <= 1).map(|i| 1300 + i)
+    n("SPECIAL").filter(|i| *i <= 2).map(|i| 1300 + i)
 }
 
 /// A boat that can be bought.
@@ -183,6 +185,8 @@ pub enum Item {
     Torpedo(usize),
     /// A system: its string id.
     Equip(u32),
+    /// A tower emblem: its index in [`Catalogue::emblems`].
+    Emblem(u16),
 }
 
 /// Why a purchase is refused.
@@ -212,6 +216,8 @@ pub enum Refusal {
     NoRoom,
     /// A boat type the flotilla does not sail (`office`).
     NotInFlotilla,
+    /// An emblem the captain has no right to (`crate::emblems::may_carry`).
+    NoEmblemRight,
 }
 
 impl Refusal {
@@ -239,6 +245,7 @@ impl std::fmt::Display for Refusal {
             Refusal::NotEnoughRenown { price } => write!(f, "not enough renown ({price:.0})"),
             Refusal::NoRoom => write!(f, "no torpedo of the free load left to replace"),
             Refusal::NotInFlotilla => write!(f, "not a boat of the flotilla"),
+            Refusal::NoEmblemRight => write!(f, "no right to this emblem yet"),
         }
     }
 }
@@ -273,6 +280,11 @@ pub struct Catalogue {
     pub equipment: Vec<EquipOffer>,
     /// Days in the yard per refit kind: `Z01` (tower), `M01`.. (guns).
     pub days: Vec<(String, u32)>,
+    /// Tower emblems (`crate::emblems`; the files, so only [`Catalogue::load`] fills it).
+    pub emblems: Vec<crate::emblems::EmblemOffer>,
+    /// `[SPECIAL2]` (emblems): price (`Renown0`) and days in the yard (`DaysSpent`).
+    pub emblem_price: f64,
+    pub emblem_days: u32,
 }
 
 fn int(s: &Section, key: &str) -> Option<i64> {
@@ -391,6 +403,10 @@ impl Catalogue {
                 price: s.num("Renown").unwrap_or(0.0),
             });
         }
+        if let Some(s) = basic.section("SPECIAL2") {
+            c.emblem_price = s.num("Renown0").unwrap_or(0.0).max(0.0);
+            c.emblem_days = int(s, "DaysSpent").unwrap_or(0).max(0) as u32;
+        }
         for (prefix, count) in [("EQUIP", 7), ("SPECIAL", 2)] {
             for n in 0..count {
                 let name = format!("{prefix}{n}");
@@ -404,13 +420,15 @@ impl Catalogue {
 
     /// Reads `Basic.cfg` of a data set (empty when missing).
     pub fn load(vfs: &opensh_vfs::Vfs) -> Catalogue {
-        match vfs.read(crate::career::BASIC_CFG) {
+        let mut c = match vfs.read(crate::career::BASIC_CFG) {
             Ok(b) => Catalogue::parse(&Ini::parse(&b, opensh_formats::ini::Comments::Inline)),
             Err(e) => {
                 tracing::warn!(%e, "dockyard catalogue not read");
                 Catalogue::default()
             }
-        }
+        };
+        c.emblems = crate::emblems::load(vfs);
+        c
     }
 
     /// Days in the yard of a refit kind (`Z01`, `M01`..), 0 when the data has none.
@@ -446,6 +464,19 @@ impl Catalogue {
         self.equipment.iter().find(|e| e.string == string)
     }
 
+    /// An emblem by index.
+    pub fn emblem(&self, index: u16) -> Option<&crate::emblems::EmblemOffer> {
+        self.emblems.get(usize::from(index))
+    }
+
+    /// The index of the emblem whose picture is `path` (any case).
+    pub fn emblem_index(&self, path: &str) -> Option<u16> {
+        self.emblems
+            .iter()
+            .position(|e| e.path.eq_ignore_ascii_case(path))
+            .and_then(|i| u16::try_from(i).ok())
+    }
+
     /// The mount choices of a position.
     pub fn mounts_of(&self, pos: GunPos) -> &[u32] {
         self.mounts
@@ -476,15 +507,42 @@ impl Catalogue {
                 .filter(|e| e.fits(career.boat))
                 .map(|e| Item::Equip(e.string)),
         );
+        // The own flotilla's badge first, then the personal emblems (another flotilla's
+        // badge is not offered).
+        let emblems = |badge: bool| {
+            self.emblems
+                .iter()
+                .enumerate()
+                .filter(move |(_, e)| match e.flotilla {
+                    Some(f) => badge && f == career.flotilla,
+                    None => !badge,
+                })
+                .filter_map(|(i, _)| u16::try_from(i).ok().map(Item::Emblem))
+        };
+        items.extend(emblems(true).chain(emblems(false)));
         items
             .into_iter()
             .map(|item| Offer {
                 item,
                 price: self.price(career, item),
-                fitted: fitted(career, item),
+                fitted: self.is_fitted(career, item),
                 status: self.check(career, rules, item),
             })
             .collect()
+    }
+
+    /// [`fitted`], with the emblems (which need the catalogue's pictures).
+    pub fn is_fitted(&self, career: &Career, item: Item) -> bool {
+        match item {
+            Item::Emblem(e) => self.emblem(e).is_some_and(|o| {
+                career
+                    .fit
+                    .emblem
+                    .as_deref()
+                    .is_some_and(|p| p.eq_ignore_ascii_case(&o.path))
+            }),
+            _ => fitted(career, item),
+        }
     }
 
     /// The price of an item for `career` now.
@@ -496,6 +554,7 @@ impl Catalogue {
             Item::Gun(_, g) => self.gun(g).map_or(0.0, |o| o.price),
             Item::Torpedo(t) => self.torpedo(t).map_or(0.0, |o| o.price),
             Item::Equip(s) => self.equip(s).map_or(0.0, |o| o.price),
+            Item::Emblem(_) => self.emblem_price,
         }
     }
 
@@ -570,6 +629,20 @@ impl Catalogue {
                 }
                 not_yet(o.from)?;
             }
+            Item::Emblem(e) => {
+                let o = self.emblem(e).ok_or(Refusal::Unknown)?;
+                if career
+                    .fit
+                    .emblem
+                    .as_deref()
+                    .is_some_and(|p| p.eq_ignore_ascii_case(&o.path))
+                {
+                    return Err(Refusal::AlreadyFitted);
+                }
+                if !crate::emblems::may_carry(career, o) {
+                    return Err(Refusal::NoEmblemRight);
+                }
+            }
         }
         let price = self.price(career, item);
         if price > 0.0 && career.renown < price {
@@ -606,9 +679,12 @@ impl Catalogue {
             Item::Boat(b) => {
                 career.boat = b;
                 career.boat_name = rules.boat_name(b);
+                // A new boat restarts the fit; the captain's emblem goes with him (*ours*).
+                let emblem = career.fit.emblem.take();
                 career.fit = basic
                     .and_then(|ini| BoatFit::year_default(ini, b, year))
                     .unwrap_or_default();
+                career.fit.emblem = emblem;
                 career.torpedoes = rules.default_load(b, year);
                 if let Some(t) = rules.boats.get(b.0) {
                     career.crew = t.crew_max;
@@ -651,6 +727,10 @@ impl Catalogue {
                 }
                 o.days
             }
+            Item::Emblem(e) => {
+                career.fit.emblem = self.emblem(e).map(|o| o.path.clone());
+                self.emblem_days
+            }
         };
         career.renown -= price;
         career.refit_days += days;
@@ -664,7 +744,7 @@ impl Catalogue {
 }
 
 /// A short, data-neutral description of an item for the log (`boat 1,1`, `tower 6`,
-/// `gun A01 6`, `torpedo 5`, `equip 1275`).
+/// `gun A01 6`, `torpedo 5`, `equip 1275`, `emblem 3`).
 pub fn describe(item: Item) -> String {
     match item {
         Item::Boat((t, v)) => format!("boat {t},{v}"),
@@ -672,6 +752,7 @@ pub fn describe(item: Item) -> String {
         Item::Gun(p, g) => format!("gun {} {g}", p.key()),
         Item::Torpedo(t) => format!("torpedo {t}"),
         Item::Equip(s) => format!("equip {s}"),
+        Item::Emblem(e) => format!("emblem {e}"),
     }
 }
 
@@ -689,6 +770,7 @@ pub fn parse_item(text: &str) -> Option<Item> {
         "gun" => Item::Gun(GunPos::from_key(a)?, w.next()?.parse().ok()?),
         "torpedo" => Item::Torpedo(a.parse().ok()?),
         "equip" => Item::Equip(a.parse().ok()?),
+        "emblem" => Item::Emblem(a.parse().ok()?),
         _ => return None,
     })
 }
@@ -708,6 +790,8 @@ pub fn fitted(career: &Career, item: Item) -> bool {
         Item::Gun(p, g) => career.fit.guns.get(&p) == Some(&g),
         Item::Torpedo(t) => career.torpedoes.iter().any(|(k, n)| *k == t && *n > 0),
         Item::Equip(s) => career.fit.equipment.values().any(|v| *v == s),
+        // Needs the catalogue: [`Catalogue::is_fitted`].
+        Item::Emblem(_) => false,
     }
 }
 
@@ -1016,5 +1100,72 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(c.refit_days, 28);
         assert_eq!(c.date, CampaignTime::parse("1940-06-29T08:00").unwrap());
+    }
+
+    /// The emblems: the own flotilla's badge at once, another's never, the personal ones
+    /// after a patrol that sank a ship; a chosen emblem stays with a new boat.
+    #[test]
+    fn emblems_follow_the_flotilla_and_the_patrols() {
+        use crate::career::{Kill, KillSide, PatrolRecord};
+        use crate::emblems::EmblemOffer;
+        let (mut cat, ini) = yard();
+        let e = |p: &str, f| EmblemOffer {
+            path: format!("data/Emblems/SubEmblems/{p}.tga"),
+            name: p.to_string(),
+            flotilla: f,
+        };
+        cat.emblems = vec![
+            e("Hahn", None),
+            e("Flotillas/1st", Some(0)),
+            e("Flotillas/7th", Some(1)),
+        ];
+        cat.emblem_days = 1;
+        let (mut c, rules) = viic("1941-06-01T08:00", 3500.0);
+        c.flotilla = 0;
+        let offered: Vec<Item> = cat.offers(&c, &rules).iter().map(|o| o.item).collect();
+        assert!(offered.contains(&Item::Emblem(0)) && offered.contains(&Item::Emblem(1)));
+        assert!(
+            !offered.contains(&Item::Emblem(2)),
+            "another flotilla's badge"
+        );
+        assert_eq!(
+            cat.check(&c, &rules, Item::Emblem(0)),
+            Err(Refusal::NoEmblemRight)
+        );
+        assert_eq!(cat.check(&c, &rules, Item::Emblem(1)), Ok(()));
+        cat.buy(&mut c, &rules, Some(&ini), Item::Emblem(1))
+            .unwrap();
+        assert_eq!(c.fit.emblem.as_deref(), Some(cat.emblems[1].path.as_str()));
+        assert!(cat.is_fitted(&c, Item::Emblem(1)));
+        assert_eq!(
+            cat.check(&c, &rules, Item::Emblem(1)),
+            Err(Refusal::AlreadyFitted)
+        );
+        // A patrol with an own-side ship sunk gives no right; an enemy one does.
+        let sunk = |side| PatrolRecord {
+            kills: vec![Kill {
+                side,
+                ..Kill::default()
+            }],
+            ..PatrolRecord::default()
+        };
+        c.patrols.push(sunk(KillSide::Axis));
+        assert_eq!(
+            cat.check(&c, &rules, Item::Emblem(0)),
+            Err(Refusal::NoEmblemRight)
+        );
+        c.patrols.push(sunk(KillSide::Allied));
+        assert_eq!(cat.check(&c, &rules, Item::Emblem(0)), Ok(()));
+        assert_eq!(
+            parse_item(&describe(Item::Emblem(2))),
+            Some(Item::Emblem(2))
+        );
+        // A new boat keeps the emblem.
+        let (mut c, rules) = viic("1940-06-01T08:00", 3500.0);
+        c.boat = (0, 0);
+        c.fit.emblem = Some("x.tga".into());
+        cat.buy(&mut c, &rules, Some(&ini), Item::Boat((1, 1)))
+            .unwrap();
+        assert_eq!(c.fit.emblem.as_deref(), Some("x.tga"));
     }
 }

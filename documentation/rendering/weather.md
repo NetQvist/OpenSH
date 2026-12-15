@@ -101,10 +101,9 @@ during the mission) belong to the simulation; the renderer only draws the curren
   forward lobe around the sun, so fog takes the horizon's colour (observed in screenshots of the original,
   `notes/observed/presentation/storm.md`). Applied to geometry, terrain, the ocean (whose reflected sky is
   already fogged), particles (premultiplied) and the sky (rays out to 200 km).
-  Drawn, not shared: only 15 % of the clear day's haze (fog level 0, `HAZE_DRAWN_SHARE`,
-  `weather::drawn_fog_extinction`; thicker fog keeps the rest of its extinction), so the
-  clear sky is blue down to a pale band about 1° high and the sea reaches the horizon (the
-  full 20 km haze whitened the lowest 3° of sky and the sea within a few km); and the fog
+  The clear day's haze is drawn whole (`HAZE_DRAWN_SHARE` 1, `weather::drawn_fog_extinction`):
+  the sky is the data's picture, not fogged, and the original's far sea fades into its band
+  (with the model's sky a share below 1 keeps the sky blue down to the band); and the fog
   layer's depth times `d / (d + R)` (`R` in `fog2.w`), so the near view keeps its contrast.
   The clear day's haze has `R` = 0.3 × its visibility (`FOG_NEAR_SHARE`); from fog level 1
   on `R` = 3 × the visibility `V` (`FOG_NEAR_RANGE`) and the extinction is raised by
@@ -154,9 +153,11 @@ during the mission) belong to the simulation; the renderer only draws the curren
   `OVERCAST_SUN`) the sky pass alone (not the reflection, not the light passed down) draws a
   dry overcast sky at 0.45 (`OVERCAST_SKY_SEEN`, in `stars_y.w`; its share falls with the
   precipitation's intensity and with fog, `fog_share`): the original's overcast noon sky is
-  84, 97, 107 over a sea like ours, where ours was 130, 141, 150; its rain 2 and storm skies
-  already matched (*our fit*, `notes/observed/presentation/daylight.md`, "Sixth round"). The
-  object fill under the same deck is scaled likewise (`lighting.md`, "Fill light").
+  84, 97, 107 over a sea like ours, where ours was 130, 141, 150 (*our fit*,
+  `notes/observed/presentation/daylight.md`, "Sixth round"). Only with the model's sky: the
+  data's sky is shown as stored (its overcast band the tables' `FogColor`, the original's
+  sky), so the renderer clears `stars_y.w` there. The object fill under the deck has its
+  own scale (`lighting.md`, "Fill light").
 - **Haze towards the sun**: the fog's sun forward-scattering (Henyey–Greenstein 0.6) is drawn
   only in fog (times `fog_share`): the clear day's haze is as bright towards the sun as away
   from it, as the original's horizon is (the tables' `FogColor`, 166, 176, 187 both ways at
@@ -219,11 +220,11 @@ during the mission) belong to the simulation; the renderer only draws the curren
 | `MOON_LIGHT_RATIO`, `NIGHT_SKY_RATIO`, `STAR_RATIO` | 4·10⁻⁴; (1.4, 1.6, 2.0)·10⁻⁵; 4·10⁻⁷ | art direction tuned on observed screenshots of the original below at the auto-exposure limit of the time (`max_ev` 8; now 10, `lighting.md`); moon and blue lowered after the daylight comparison and the night bridge (the original shows no moonlit scene, near-grey night skies) |
 | `TWILIGHT_AT_4`, `TWILIGHT_FALL_PER_DEG`, `TWILIGHT_END_DEG` | 1.5·10⁻³, 1.35, −12.5…−10° | art direction (daylight comparison) |
 | `TWILIGHT_SKY_GAIN` | 5 (sun 6.5–7.7° down) | our fit (daylight comparison, 21:00) |
-| `HAZE_DRAWN_SHARE`, `FOG_NEAR_SHARE` | 0.15, 0.3 | our fits (daylight comparison) |
+| `HAZE_DRAWN_SHARE`, `FOG_NEAR_SHARE` | 1, 0.3 | our fits (daylight comparison) |
 | `FOG_NEAR_RANGE` | 3 × the visibility | our fit (fog profile) |
 | `HAZE_OVER_HORIZON` | 1 | our fit (daylight comparison, fog) |
 | `OVERCAST_DECK_RADIANCE`, `OVERCAST_EXPOSURE` | 1.2, 0.75 | art direction (daylight comparison) |
-| `OVERCAST_SKY_SEEN`, `OVERCAST_SUN` | 0.45; sun 15° → 35° | our fit (daylight comparison, overcast noon) |
+| `OVERCAST_SKY_SEEN`, `OVERCAST_SUN` | 0.45 (model sky only); sun 15° → 35° | our fit (daylight comparison, overcast noon) |
 | `MOON_SUN_RATIO` | 2.1·10⁻⁶ | physics |
 
 ### Cost

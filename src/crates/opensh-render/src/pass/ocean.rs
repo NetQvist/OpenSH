@@ -127,7 +127,7 @@ pub(crate) struct OceanPass {
     /// Whether the map in use holds hulls (so clearing it is written once).
     hull_map_written: bool,
     /// [`body_scale`] for the last lighting it was computed for.
-    body_scale: Option<(Lighting, glam::Vec3, f32)>,
+    body_scale: Option<(Lighting, glam::Vec3, f32, f32)>,
     motion: SeaMotion,
     /// The field's height scale by position (the weather's fronts; uniform by default).
     sea_scale: std::sync::Arc<opensh_core::sea_scale::SeaScale>,
@@ -689,6 +689,7 @@ impl OceanPass {
         camera: &Camera,
         lighting: &Lighting,
         glow: glam::Vec3,
+        deck: f32,
     ) -> bool {
         let Some(state) = self.state else {
             return false;
@@ -716,10 +717,10 @@ impl OceanPass {
             state.origin + DVec2::new(f64::from(camera.position.x), f64::from(camera.position.z));
         let n = state.resolution;
         let k = match self.body_scale {
-            Some((l, g, k)) if l == *lighting && g == glow => k,
+            Some((l, g, d, k)) if l == *lighting && g == glow && d.to_bits() == deck.to_bits() => k,
             _ => {
-                let k = body_scale(lighting, glow);
-                self.body_scale = Some((*lighting, glow, k));
+                let k = body_scale(lighting, glow, deck);
+                self.body_scale = Some((*lighting, glow, deck, k));
                 k
             }
         };

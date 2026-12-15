@@ -154,6 +154,8 @@ pub struct EventLog {
     visibility: Option<f64>,
     /// The crew order refusal last seen.
     refusal: Option<opensh_sim::crew::CrewRefusal>,
+    /// Men of the crew wounded or dead at the last look (`None` before the first).
+    casualties: Option<usize>,
     /// Reports added since the last [`EventLog::take_spoken`] that have a voice form.
     spoken: VecDeque<(Tick, Report)>,
     /// The data set's report rules.

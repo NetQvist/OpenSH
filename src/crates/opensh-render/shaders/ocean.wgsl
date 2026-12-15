@@ -277,8 +277,9 @@ const DETAIL_SCALE: f32 = 0.77;
 // fine pattern of bright dashes at grazing angles (fitted to the original's sea).
 const NORMAL_BIAS: f32 = 1.0;
 // Elevation scale of the reflected sky ray (1 = a mirror); fitted to the original's grey
-// sea under a blue sky. Not used with the data's reflection picture (`data_sky_reflected`),
-// which is that grey sea's sky itself.
+// sea under a blue sky, and with the data's reflection picture (`data_sky_reflected`) to
+// the original's sea brightening towards the horizon (08:00 away from the sun, 5 pixels
+// below it 141, 154, 165; ours 96, 115, 132 as a mirror, 129, 141, 153 at 0.5).
 const REFLECTION_FLATTEN: f32 = 0.5;
 // Share of the reflected sky taken from above the haze band at the horizon, per unit of the
 // twilight glow's extra gain (src/weather.rs twilight_sky_gain, full gain 5: all of it).
@@ -1456,13 +1457,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // sea into a hard, pixel-sharp cloud/gap mask (grey and dark blotches, and dotted
     // white lines at grazing views).
     let cone = REFLECTION_CONE * sqrt(a2) + 2.0 * normal_spread;
-    // The data's reflection picture is the sky as the sea shows it (greyer and darker
-    // upwards): looked up along the mirror ray, without our flattening.
-    var flatten = REFLECTION_FLATTEN;
-    if frame.data_sky.tiles.w > 0.5 && frame.data_sky.halo_color.w > 0.5 {
-        flatten = 1.0;
-    }
-    let sky_r = sky_radiance(normalize(vec3<f32>(r.x, r.y * flatten, r.z)), cone);
+    // The data's reflection picture (the sky as the sea shows it) is looked up flattened
+    // too: the original's sea brightens towards the horizon like that.
+    let sky_r = sky_radiance(normalize(vec3<f32>(r.x, r.y * REFLECTION_FLATTEN, r.z)), cone);
     // Hulls, buildings and the coast in front of the sky (the reflection pass's picture),
     // the sky where it shows none.
     var mirrored = sky_r;

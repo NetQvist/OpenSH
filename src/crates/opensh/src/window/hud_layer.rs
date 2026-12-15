@@ -99,6 +99,7 @@ impl Game {
             radio: &self.hud.radio,
             guns: &self.scene.combat_view.stations,
             attack_scale: Some(self.map.attack_scale_bar()),
+            attack_target: self.map.attack_target_on_screen(),
         });
         model.hydrophone = self.hydrophone_manned().then(|| self.hydrophone.notes());
         model

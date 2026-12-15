@@ -1,7 +1,7 @@
 //! Patrol-save of the hydrophone and sonar tables (ADR 0021; `crate::save`).
 //!
 //! Saved: whether each sonar is pinging and each boat running silent, the hydrophone and
-//! sonar tracks, the water disturbances, the last ping ticks, the sound reports, the
+//! sonar tracks, the water disturbances, the last ping and ping-report ticks, the sound reports, the
 //! manual pings and what the player's hydrophone hears this tick (`heard`; a save without
 //! it loads as nothing heard).
 //!
@@ -55,6 +55,7 @@ impl Persist for AcousticState {
         }
         self.pings.save(s, &k("pings"));
         self.heard.save(s, &k("heard"));
+        self.last_ping.save(s, &k("last_ping"));
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
@@ -87,6 +88,11 @@ impl Persist for AcousticState {
         if s.get(&join(&k("heard"), "n")).is_some() {
             self.heard.load(s, &k("heard"))?;
         }
+        // Saves before the pings were timed: each pinging sonar pings again at once.
+        self.last_ping = vec![None; self.last_pinged.len()];
+        if s.get(&join(&k("last_ping"), "n")).is_some() {
+            self.last_ping.load(s, &k("last_ping"))?;
+        }
         Ok(())
     }
 }
@@ -112,6 +118,7 @@ mod tests {
         a.sonar = vec![Vec::new(), vec![Track::default(), t]].into();
         a.disturbances = vec![(DVec3::new(5.0, -30.0, 9.0), Tick(100))];
         a.last_pinged = vec![None, Some(Tick(42))];
+        a.last_ping = vec![Some(Tick(40)), None];
         a.reports
             .insert((1, 0), (SpeedClass::Fast, true, RangeClass::Long, Tick(8)));
         a.reports.insert(

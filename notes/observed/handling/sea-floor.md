@@ -49,12 +49,14 @@ Ahead flank from rest, crash dive (`C`) 25 s later; time from `C`.
 
 Heading for a beach at 10 kn: 4 kn at the impact, 1 kn for 25 s, the gauge 4, 3, 2, 1 m (the
 bow lifts onto the sand); new damage reported every few seconds; 27 % hull integrity about
-110 s after the impact, crew casualties; "U-Boat destroyed by collision." 130-140 s after it.
+110 s after the impact, crew casualties (many men marked wounded on the damage page); about
+100 s after the impact the crew calls "Medic!" and "Men down on the deck!"; "U-Boat
+destroyed by collision." 130-140 s after it.
 
 ## OpenSH use
 `src/crates/opensh-sim/src/seabed.rs` (`SUB_CHARGE`, `FRICTION_TIME`, `POUND_INTERVAL`,
 `POUND_SHARE`), `damage/hits.rs` (`seabed_hit`), `physics/dive.rs` (`DIVE_TANK_DESCENT`:
 the slow dive's rate below periscope depth), the gamesound reports
-(`opensh-gamesound/src/events/reports.rs`); test `real_handling_response_sea_floor`
+(`opensh-gamesound/src/events/reports.rs`; the casualty calls in `events/observe.rs`); test `real_handling_response_sea_floor`
 (`src/crates/opensh-sim/tests/it/real_handling_response.rs`);
 `documentation/simulation/sea-floor.md`.

@@ -4,7 +4,8 @@
 //! entries. The model of the player's boat loads in its own slot (other boats of the class
 //! keep the class's equipment); everything taken from the model follows the tower: the
 //! gun mounts, the periscope and aerial masts, the station cameras (bridge, UZO, flak) and
-//! the bridge crew's sockets. Without a fit (a single mission) the boat keeps the
+//! the bridge crew's sockets, and the career's tower emblem on the tower's emblem faces
+//! (`cfg#E01`; other boats leave those faces out). Without a fit (a single mission) the boat keeps the
 //! mission's dated tower.
 //!
 //! The boat's radar sets (the simulation's fit, `opensh_sim::sensors::radar`: the bought
@@ -29,6 +30,8 @@ pub struct PlayerFit {
     pub id: UnitId,
     /// Entries replacing the `.eqp`'s (`opensh_sim::fit::BoatFit::model_links`).
     pub links: Vec<EquipmentEntry>,
+    /// The career's tower emblem (`BoatFit::emblem`), drawn on the tower's emblem faces.
+    pub emblem: Option<String>,
 }
 
 impl PlayerFit {
@@ -58,7 +61,8 @@ impl PlayerFit {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
-        (!links.is_empty()).then_some(PlayerFit { id, links })
+        let emblem = state.fit.as_ref().and_then(|f| f.emblem.clone());
+        (!links.is_empty() || emblem.is_some()).then_some(PlayerFit { id, links, emblem })
     }
 
     /// The model slot key of the fitted boat of model `path` (its own slot, so other boats
@@ -67,6 +71,9 @@ impl PlayerFit {
         let mut key = format!("{path}#fit");
         for e in &self.links {
             key.push_str(&format!(";{}={}", e.node, e.link));
+        }
+        if let Some(e) = &self.emblem {
+            key.push_str(&format!(";emblem={e}"));
         }
         key
     }
@@ -253,10 +260,20 @@ mod tests {
                 node: "Z01".into(),
                 link: "data/objects/Turm7c_4_hd".into(),
             }],
+            emblem: None,
         };
         assert_eq!(
             fit.key("data/Submarine/X/X.dat"),
             "data/Submarine/X/X.dat#fit;Z01=data/objects/Turm7c_4_hd"
+        );
+        // The emblem has its own slot.
+        let with = PlayerFit {
+            emblem: Some("data/Emblems/SubEmblems/Hahn.tga".into()),
+            ..fit
+        };
+        assert!(
+            with.key("x.dat")
+                .ends_with(";emblem=data/Emblems/SubEmblems/Hahn.tga")
         );
     }
 }

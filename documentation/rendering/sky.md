@@ -72,7 +72,13 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
   `sky_horizon`; with no weather the clear sky 1.5° up and the night glows) and the
   picture in proportion
   (`data_sky::horizon_scale`; the band colour's luminance floored at 2·10⁻³ for the night
-  tables' near-black). So exposure, fog and the sea's reflection keep their calibration.
+  tables' near-black). So fog and the sea's reflection keep their calibration. The frame
+  is then exposed to show the band as stored (`lighting.md`, "Exposure", display
+  exposure), and the picture goes through the inverse of the tone curve
+  (`frame.wgsl` `ds_tone_inverse`, scaled so the band's luminance is unchanged): every
+  texel of the picture premultiplied by its alpha over black comes out on the screen as
+  stored. That is the original's sky at every observed hour, its horizon band the tables'
+  `FogColor` (`notes/observed/presentation/daylight.md`).
 - **Sun**: the sky scene's `Sun` quad and texture (`sun_b.tga`'s alpha) at
   `atan(half edge × SunRelativeSize / SunRadius)` by sun altitude (stock 1.42° half-size by
   day, 2.37° at 4°; OAE 0.34° by day, 0.92° at the horizon; GWX 0.83°), in `SunColor` at
@@ -87,9 +93,12 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
   front of the sun takes it away whole; the disc itself is hidden per pixel.
 - **The sea's reflection** (`SkyImages::reflection`, the dome material's `specular` map
   `reflex_*`, `notes/formats/env.md`): the sea's reflected sky (`ocean.wgsl`
-  `data_sky_reflected`) is that picture along the mirror ray (no `REFLECTION_FLATTEN`: the
-  picture already is the sea's greyer sky), mapped over the dome as the sky picture is (same
-  tiles by sun height, same turn to the sun, same brightness scale), its alpha over the
+  `data_sky_reflected`) is that picture along the ray flattened as for the model's sky
+  (`REFLECTION_FLATTEN` 0.5: the original's sea brightens towards the horizon), mapped
+  over the dome as the sky picture is (same tiles by sun height, same turn to the sun,
+  same brightness scale, the same inverse tone curve with its display value capped at
+  0.6, `DS_REFLECTION_TOP`, so the painted glitter is not lifted far above the sky), its
+  alpha over the
   night sky's glow, with the haze band, the cloud deck and the fog as the sky pass draws
   them; the water's own reflectance and the sun's glint stay (`ocean.md`). The picture is
   dark looking straight up and carries painted sun glitter on its sun side, so the sea

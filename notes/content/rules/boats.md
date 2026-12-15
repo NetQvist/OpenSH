@@ -241,7 +241,7 @@ install). Special fields: `SpeedBoost` (diesel), `Energy` (battery capacity fact
 | `EQUIP6` | sonar decoys | 5 models, 1942-03 .. 1945-01; cost 250 / 350 / 450 / 550 / 650 |
 | `SPECIAL0` | anti-sonar coating | 1941-08, 1000; improved 1944-02, 2000 |
 | `SPECIAL1` | anti-radar coating | 1944-01, 1500 |
-| `SPECIAL2` | emblems | cost 0 (manual: emblem rights depend on patrol performance, not renown) |
+| `SPECIAL2` | emblems | `DaysSpent=0`, `Nb=1`, `Renown0=0`, `Name0=` empty in all three sets: no pictures, dates or rights (manual: emblem rights depend on patrol performance, not renown); menu string 1302 "Side Emblem" (GWX "Conning Tower Emblem"), 1306–1308 "Emblem 1/2/3", 1607/1642 "Current Emblem: " |
 
 Observed in the observer's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`): U-boat > Equipment tab for the IIA in 1939 lists only **Batteries** and
 **Hydrophones** (and no radar/sonar/engine items). Data: IIA (type 0) can fit batteries and

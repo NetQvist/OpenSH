@@ -66,8 +66,8 @@ enum Command {
         #[arg(long)]
         dir: Option<String>,
     },
-    /// Dump a scene file's mesh as CSV: per face corner the position and UV (channel 1),
-    /// for reading a mesh's mapping (e.g. a sky dome's).
+    /// Dump a scene file's mesh as CSV: per face corner the position, UV (channel 1) and
+    /// the face's material name, for reading a mesh's mapping (e.g. a sky dome's).
     Mesh {
         /// Virtual path.
         path: String,
@@ -484,13 +484,28 @@ fn mesh_csv(vfs: &Vfs, path: &str, index: usize) -> Result<()> {
     let Some(mesh) = scene.meshes.get(index) else {
         bail!("{path}: no mesh {index} ({} meshes)", scene.meshes.len());
     };
-    println!("face,corner,vertex,x,y,z,u,v");
+    // The face's material by name, through the node that carries the mesh.
+    let slots = scene
+        .nodes
+        .iter()
+        .find(|n| n.mesh == mesh.id)
+        .map(|n| n.materials.clone())
+        .unwrap_or_default();
+    let material = |i: u8| {
+        slots
+            .get(usize::from(i))
+            .and_then(|&id| scene.name(id))
+            .unwrap_or("")
+            .to_string()
+    };
+    println!("face,corner,vertex,x,y,z,u,v,material");
     for (f, face) in mesh.faces.iter().enumerate() {
+        let name = material(face.material);
         for k in 0..3 {
             let p = mesh.positions[usize::from(face.positions[k])];
             let uv = mesh.uvs[usize::from(face.uvs[k])];
             println!(
-                "{f},{k},{},{},{},{},{},{}",
+                "{f},{k},{},{},{},{},{},{},{name}",
                 face.positions[k], p[0], p[1], p[2], uv[0], uv[1]
             );
         }

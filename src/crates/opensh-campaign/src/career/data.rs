@@ -50,7 +50,10 @@ impl CareerData {
             flotillas: FlotillaTable::load(vfs),
             rules: CareerRules::parse(&basic),
             berths: load_berths(vfs),
-            catalogue: Catalogue::parse(&basic),
+            catalogue: Catalogue {
+                emblems: crate::emblems::load(vfs),
+                ..Catalogue::parse(&basic)
+            },
             rosters: Rosters::load(vfs, &crew.crew),
             crew,
             medal_scores: medal_scores(&basic),
@@ -229,6 +232,7 @@ impl CareerData {
             barracks: Barracks::default(),
             decorations: Vec::new(),
             log: Vec::new(),
+            other_boats: Vec::new(),
         };
         c.log(LogEvent::Started);
         self.complete(&mut c);

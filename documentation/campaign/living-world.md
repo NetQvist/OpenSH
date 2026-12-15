@@ -122,8 +122,17 @@ numbers are ours, `open-values.md`; deterministic from the seed, `Purpose::PackL
   (`WorldOrders::report_lost`): headquarters answers "Error in transmission! Repeat last
   message!" (4836) after the usual reply delay, nothing follows, and it does not count
   against the least interval between reports.
-- Not used: 4889 (reinforcements) and 4891 (strong enemy activity) have no rule; the data's
-  lines speak of no meeting grid, so the pack gathers at the contact, not at a grid.
+- *Losses and reinforcements* (packs only; their authors file 4889–4892 under "Wolfpack
+  cannot reach operation area due to massive enemy activity"): a pack that has lost half its
+  boats or more (`enemy_activity_share`, *guess*) once the first loss is due gives up with
+  "Strong enemy activity" (4891); a pack whose last boat is due more than a day away
+  (`reinforce_after_min`, *guess*: "tomorrow") on a night at the contact gives up with
+  "Enemy reinforcements will join convoy tomorrow. Don't wait for others, attack tonight."
+  (4889), and the boats there attack alone. The order of
+  the checks: no boat left (4888), contact lost (4892), losses (4891), reinforcements (4889),
+  the 48 h wait (4885–4887). The triggers are ours (the data gives only the lines).
+- The data's lines speak of no meeting grid, so the pack gathers at the contact, not at a
+  grid.
 
 **The player's contact report** (`PatrolRequest::ContactReport`, the radio room's "Send
 contact report", 2906): the group in play nearest the boat within the long contact range is
@@ -170,7 +179,12 @@ sea (2 km, ours) but not alongside, the crew says "We should move beside to supp
 supply takes 30 minutes (`SUPPLY_MINUTES`, ours). Moving off, diving or the enemy detecting
 the boat breaks it off: "Re-supply operation interrupted!" (4610), nothing handed over, a new
 prompt once she lies beside again; else "Re-supply operation completed!" (4611) and the
-goods. The data's 4609 ("on going") and the escort lines 4612–4614 are not used yet.
+goods. Two groups of lines stay unused, for want of a rule in any set's data or the mods'
+notes: "Re-supply operation on going!" (4609) would repeat a state the crew already announces
+(4608 at the start, 4610/4611 at the end) with no cue for when; the harbour escort lines
+(4612–4614) answer the "Escort to base" request (2913), which no set's layout gives a button
+(the radio man's "Request" button, 2901, is hidden by the data in every set) and the manual
+offers only near a German base.
 While docked at a home base or a foreign port (`DockKind::ends_patrol`; `WorldRun::port`,
 the board's `port`) the interface may post `PatrolRequest::EndAtPort`: the patrol then
 ends there as at home (the observer, 2026-12-14: at any friendly base open on the date; the
@@ -241,5 +255,12 @@ with `BoatKillReports`) and is the player's only if the player also hit it (`ope
 in the bubble come into play 6 km from it, heading for it (`WorldRun::spawn_pack`, class from
 the last report scan). The AI torpedoes running and the ships they struck are not saved.
 
-Not modelled yet: the interface's buttons for the requests (they go to the simulation thread with the orders:
-`careers.md`, "Requests and outcomes at sea"); the other boats' tonnage on the aces list.
+The requests reach the interface through the data's own buttons (`game/hud.md`, "Requests
+from the radio room"; `careers.md`, "Requests and outcomes at sea"): the radio man's report
+menu sends contact (2906) and patrol (2908) reports in every set; its 2905 button reads
+"Report contacts" in stock (the nearest contact heard) and "Abandon" in the packs; GWX's `&Request_New_grid` and OAE's fixed Shift+M (the profile's `[KEYS]
+Fixed`) ask for a new grid; the dock prompt ends a patrol at a port. The requests 2910–2913
+(air reconnaissance, air strike, supply, escort to base) have no item in any set and OpenSH
+adds none. The other boats' kills (`WorldAttacks::tally`) go into the career at the patrol's
+end (`Career::other_boats`, saved) and stand on the aces list beside the data's aces and the
+player (`Aces::standings_with`).

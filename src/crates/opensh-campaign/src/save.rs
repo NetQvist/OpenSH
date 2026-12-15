@@ -13,7 +13,9 @@
 //!   `Radar`.. with string ids);
 //! - `[barracks]` (tier, next id, promotions and medals to hand out), `[man <id>]` per crewman
 //!   and `[recruit <id>]` per man in base;
-//! - `[awards]` (`Decoration<k>=index|time`) and `[log]` (`Entry<k>=time|kind|fields`).
+//! - `[awards]` (`Decoration<k>=index|time`) and `[log]` (`Entry<k>=time|kind|fields`);
+//! - `[other boats]` (`Boat<k>=name|ships|tonnage`): the other boats' sinkings over the
+//!   career, for the aces list (absent when there are none).
 //!
 //! The parts after `[patrol <n>]` are optional: a career without them gets the year's
 //! default fit and a starting crew from the data (`CareerData::complete`).
@@ -173,6 +175,15 @@ pub fn to_doc(c: &Career) -> SaveDoc {
     for (k, e) in c.log.iter().enumerate() {
         l.set(&format!("Entry{k}"), log_line(e));
     }
+    if !c.other_boats.is_empty() {
+        let o = doc.section_mut("other boats");
+        for (k, b) in c.other_boats.iter().enumerate() {
+            o.set(
+                &format!("Boat{k}"),
+                format!("{}|{}|{}", b.name, b.ships, b.tonnage),
+            );
+        }
+    }
     doc
 }
 
@@ -186,11 +197,18 @@ fn fit_to_doc(f: &BoatFit, s: &mut DocSection) {
     for (slot, v) in &f.equipment {
         s.set(slot.key(), v);
     }
+    if let Some(e) = &f.emblem {
+        s.set("Emblem", e);
+    }
 }
 
 fn fit_from_doc(s: &DocSection) -> BoatFit {
     let mut f = BoatFit {
         tower: s.parse_opt("Tower").ok().flatten(),
+        emblem: s
+            .get("Emblem")
+            .map(|e| e.trim().to_string())
+            .filter(|e| !e.is_empty()),
         ..BoatFit::default()
     };
     for (k, v) in s.entries() {
@@ -600,6 +618,24 @@ pub fn from_doc(doc: &SaveDoc) -> Result<Career, SaveError> {
                     .collect()
             })
             .unwrap_or_default(),
+        other_boats: doc
+            .section("other boats")
+            .map(|s| {
+                (0..10_000)
+                    .map_while(|k| s.get(&format!("Boat{k}")))
+                    .filter_map(|v| {
+                        let mut p = v.rsplitn(3, '|');
+                        let tonnage = p.next()?.trim().parse().ok()?;
+                        let ships = p.next()?.trim().parse().ok()?;
+                        Some(crate::awards::OtherBoat {
+                            name: p.next()?.to_string(),
+                            ships,
+                            tonnage,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
         captain: c.get("Captain").unwrap_or("").to_string(),
         flotilla: c.parse("Flotilla")?,
         flotilla_string: or(c, "FlotillaString", 0),
@@ -724,6 +760,7 @@ Crew=4,10,30
         c.fit.guns.insert(GunPos::M01, 1);
         c.fit.equipment.insert(Slot::Snorkel, 1262);
         c.fit.equipment.insert(Slot::Radar, 1277);
+        c.fit.emblem = Some("data/Emblems/SubEmblems/Die Steigende Sonne .tga".into());
         c.refit_days = 12;
         let man = |id: u32, name: &str| Crewman {
             id,
@@ -769,10 +806,12 @@ Crew=4,10,30
                 price: 400.0,
             },
         );
+        c.add_other_boats([("Type VIIC/41#35", 2, 9000.5)]);
         let back = from_text(&to_text(&c, &stock()), &stock()).unwrap();
         assert_eq!(back.fit, c.fit);
         assert_eq!(back.barracks, c.barracks);
         assert_eq!(back.decorations, c.decorations);
+        assert_eq!(back.other_boats, c.other_boats);
         assert_eq!(back.log, c.log);
         assert_eq!(back, c);
     }

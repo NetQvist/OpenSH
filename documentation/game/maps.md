@@ -191,7 +191,8 @@ a cross and `gyro +NN  run M:SS` (GYRO LIMIT / OUT OF RANGE); the boat's running
 show the path still ahead of them dashed green. Without a plot (no tube) the solution is a
 red line from the boat to the hit point. The tube list at the top left names each tube's
 torpedo by its weapons card (`T I (G7a)`, the menu strings from 622 on; the class without
-one).
+one). The original HUD's attack-map page draws its `Target` rose (`maptarget.tga`) centred on
+the TDC's target, turned to its course (`ui/hud/map-and-sheets.md`).
 
 **Tools** (both maps). The original page's buttons (`Buttons` group of the page; tooltips
 2242-2256) are resolved once when the page binds (`opensh_ui::hud::MapTool::from_layout_name`)

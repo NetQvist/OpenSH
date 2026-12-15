@@ -84,11 +84,24 @@ pub enum DialKind {
     PatternLeg,
     /// 23 `DIAL_TORP_PATTERN_ANGLE`: pattern angle (degrees).
     PatternAngle,
+    /// 56 the TDC's input switch (the packs' `Toggle_TDC_autoupdate` dial on the TDC,
+    /// periscope and UZO pages; `RealVal=0,1`, OAE's comment "0-auto or 1-manuel").
+    InputSwitch,
     /// Unknown types: not driven.
     Other,
 }
 
 impl DialKind {
+    /// The TDC page's target-data dials (bearing, range, angle on bow, target speed): the
+    /// player turns them only with the input switch on manual (manual p. 19: the TDC
+    /// normally takes its data from the optics; the switch lets the player set it here).
+    pub fn is_target_data(self) -> bool {
+        matches!(
+            self,
+            DialKind::Bearing | DialKind::Range | DialKind::AngleOnBow | DialKind::TargetSpeed
+        )
+    }
+
     /// The kind of a dial `Type`.
     pub fn of(kind: i64) -> DialKind {
         match kind {
@@ -125,6 +138,7 @@ impl DialKind {
             40 => DialKind::RunSec,
             41 => DialKind::RunMin,
             42 => DialKind::NotepadAob,
+            56 => DialKind::InputSwitch,
             _ => DialKind::Other,
         }
     }
@@ -210,8 +224,16 @@ pub(super) fn bind(ui: &Ui) -> Vec<BoundDial> {
         .filter_map(|def| {
             let needle = tree.node(def.needle)?;
             let group = tree.nodes[needle].parent;
+            let kind = DialKind::of(def.kind);
+            // The packs pair each switch with a "holder" of the same type and needle but
+            // another command (`radar_toggle_sweep_focus`): only the switch is bound.
+            if kind == DialKind::InputSwitch
+                && !def.command.eq_ignore_ascii_case("toggle_tdc_autoupdate")
+            {
+                return None;
+            }
             Some(BoundDial {
-                kind: DialKind::of(def.kind),
+                kind,
                 group,
                 needle_rect: tree.nodes[needle].rect,
                 group_rect: group.and_then(|g| tree.nodes[g].rect),
@@ -229,12 +251,19 @@ impl Hud {
                 return None;
             }
             let id = ui.tree.layout.items[p.node].id;
+            let manual = self.manual_input();
             self.dials.iter().position(|d| {
                 !d.def.command.is_empty()
                     && d.kind != DialKind::Other
+                    && (manual || !d.kind.is_target_data())
                     && (d.def.dial == id || d.def.needle == id)
             })
         })
+    }
+
+    /// The TDC's input switch is on manual: the target-data dials can be turned.
+    pub(super) fn manual_input(&self) -> bool {
+        self.model.tdc.as_ref().is_some_and(|t| !t.auto_update)
     }
 
     /// Pointer direction from a dial's centre (degrees clockwise from up).
@@ -358,6 +387,7 @@ impl Hud {
                 HudCommand::Tdc(TdcSetting::SalvoPreset(v.round().clamp(1.0, 8.0) as u8))
             }
             DialKind::Spread => HudCommand::Tdc(TdcSetting::Spread(v)),
+            DialKind::InputSwitch => HudCommand::Tdc(TdcSetting::AutoUpdate(v < 0.5)),
             _ => return,
         };
         self.commands.push(c);
@@ -440,6 +470,7 @@ fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
         DialKind::Tube => (Some(m.selected_tube as f32 + 1.0), None),
         DialKind::SalvoTube => (tdc.map(|t| f32::from(t.salvo_preset.unwrap_or(1))), None),
         DialKind::Spread => (tdc.map(|t| t.spread), None),
+        DialKind::InputSwitch => (tdc.map(|t| if t.auto_update { 0.0 } else { 1.0 }), None),
         DialKind::Fuel => (m.fuel, None),
         // A share of the capacity on the dial's own scale (`RealVal`, kg/cm²: stock and
         // OAE 0–200, GWX 0–205).
