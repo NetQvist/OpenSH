@@ -561,6 +561,20 @@ impl Row {
         }
     }
 
+    /// Whether the crew compartment `at` is destroyed or flooded to `share` of its capacity
+    /// (false for rooms outside the pressure hull, absent rooms and ships).
+    pub(crate) fn ruined(&self, at: crate::crew::Compartment, share: f64) -> bool {
+        if self.hull.is_none_or(|h| !h.submarine) {
+            return false;
+        }
+        let Some(c) =
+            equipment::hull_index(at).filter(|&c| c < self.capacity.len() && self.present(c))
+        else {
+            return false;
+        };
+        self.destroyed[c] || self.flooded[c] >= share * self.capacity[c]
+    }
+
     /// Whether boat compartment `c` exists on this boat (ships: every compartment).
     pub(crate) fn present(&self, c: usize) -> bool {
         self.spans.is_empty() || self.spans.get(c).is_some_and(Option::is_some)
@@ -885,6 +899,33 @@ mod tests {
             "{hold} {}",
             h.reserve
         );
+    }
+
+    #[test]
+    fn ruined_rooms_are_destroyed_or_nearly_full_of_water() {
+        use crate::crew::Compartment;
+        let dims = HullProfile {
+            length: 67.0,
+            beam: 6.2,
+            draft: 4.8,
+            height: 9.6,
+            displacement: 760.0,
+        };
+        let mut row = Row::new(Some(Hull::new(dims, None)), None);
+        let at = Compartment::CommandRoom;
+        let c = equipment::hull_index(at).unwrap();
+        let share = crate::crew::arrange::SKIPPED_FLOODING;
+        assert!(!row.ruined(at, share));
+        row.flooded[c] = 0.5 * row.capacity[c];
+        assert!(!row.ruined(at, share), "half flooded still gets men");
+        row.flooded[c] = 0.95 * row.capacity[c];
+        assert!(!row.ruined(at, share));
+        row.flooded[c] = 0.995 * row.capacity[c];
+        assert!(row.ruined(at, share));
+        row.flooded[c] = 0.0;
+        row.destroyed[c] = true;
+        assert!(row.ruined(at, share));
+        assert!(!row.ruined(Compartment::Bridge, share));
     }
 
     #[test]

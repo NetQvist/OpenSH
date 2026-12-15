@@ -204,6 +204,7 @@ pub struct UiState {
     highlight: HashMap<ItemId, (usize, [u8; 4])>,
     tints: HashMap<ItemId, [u8; 4]>,
     tabs: HashMap<ItemId, f32>,
+    tabs_second: HashMap<ItemId, f32>,
     ticker: f32,
     dragging: Option<ItemId>,
 }
@@ -540,6 +541,20 @@ impl UiState {
             Some(p) => self.tabs.insert(id, p),
             None => self.tabs.remove(&id),
         };
+    }
+
+    /// Sets the second column of a text item (the line's second run of TABs; the damage
+    /// page's time column); `None` clears it.
+    pub fn set_text_tab_second(&mut self, id: ItemId, px: Option<f32>) {
+        match px {
+            Some(p) => self.tabs_second.insert(id, p),
+            None => self.tabs_second.remove(&id),
+        };
+    }
+
+    /// The second column of a text item, if set.
+    pub fn text_tab_second(&self, id: ItemId) -> Option<f32> {
+        self.tabs_second.get(&id).copied()
     }
 
     /// The tab stops of a text item, if set.

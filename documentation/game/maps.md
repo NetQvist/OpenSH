@@ -180,12 +180,16 @@ course, sir!", or "No course plotted, sir!"). Wording: string table ids 4712, 47
 `notes/observed/ui/stations.md`): the chart paper (`StrTactMap.tga`, its faint texture and
 printed header) over the whole page under the deep sea's tint (`DEEP_TINT`: plain teal),
 centred on the boat (a pan offset is kept), no grid; the own boat a dark grey cigar to scale
-(at least 10 px), with no track behind it; while no target is locked the torpedo's course as a
-thin green line from the boat out along the set gyro angle (gyro turn, then the run to the end
-of the torpedo speed setting's range as the attack plot's path runs it; a salvo draws one line
-per tube, fanned by the spread angle) with the torpedo's run time (`mm:ss`, path length over
-the setting's speed) at its end; with a target locked the solution's lines take its place
-(`overlays.rs` `course_lines`); each running torpedo a short olive dash along its course (the
+(at least 10 px), with no track behind it; once the TDC has a valid firing solution for the
+tube (the plot's `ShotPlot.valid`; not tied to a lock) the torpedo's course as a thin green line
+from the boat out along the set gyro angle (gyro turn, then the run to the end of the torpedo
+speed setting's range as the attack plot's path runs it; a salvo draws one line per tube,
+fanned by the spread angle). A plain torpedo's line carries its run time (`mm:ss`, path length
+over the tube's torpedo speed) at its end; a pattern runner's (the data's pattern guidance)
+shows its pattern legs (straight run, first turn, legs back and forth) and no clock
+(`overlays.rs` `course_lines`). Under the manual-targeting realism option a lock gives only a
+bearing, so nothing is drawn until range, angle on the bow and speed are entered; that follows
+from the solution being invalid until then (unverified in a run); each running torpedo a short olive dash along its course (the
 data's `Units/Torp.tga`, 2 × 15 layout px), with no track behind it; contacts as symbols. The zoom is in metres per layout pixel of the page (`Maps.cfg`
 `[Map1]`: starts at `InitialZoom` 2, Tab steps through `ZoomLevels` 1-2-5-10-20, the wheel
 zooms freely, `MapState::attack_zoom`); the page's `Scale` bar is one map unit long

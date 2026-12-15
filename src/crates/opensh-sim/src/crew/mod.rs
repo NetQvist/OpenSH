@@ -12,7 +12,7 @@
 //! - [`data`]: rules, boat layout and roster loading.
 //! - [`model`]: effect sums, fatigue, moves.
 
-mod arrange;
+pub mod arrange;
 pub mod data;
 pub mod model;
 pub mod posts;
@@ -460,7 +460,8 @@ pub enum CrewRefusal {
     DeckGunRoughSea,
     /// The sea is too rough for the flak (713; the order to man it).
     FlakRoughSea,
-    /// Bridge watch and gun crews at once (507).
+    /// Bridge watch and gun crews at once (507); no longer given: by hand the original
+    /// allows both (the observer, 2026-12-15).
     WatchAndGuns,
     /// A burial while submerged (405).
     BuryWhileSubmerged,
@@ -888,6 +889,15 @@ pub fn apply_command(
         return result;
     }
     let env = model::Env::of(state, unit);
+    // An arrangement skips a room practically destroyed or full of water (silently).
+    if let CrewCommand::Arrange(a) = command {
+        let skip = arrange::ruined_rooms(state, unit);
+        if let Some(crew) = state.crew.get_mut(unit) {
+            crew.arrange(a, &env, &skip);
+            crew.last_refusal = None;
+        }
+        return Ok(());
+    }
     // Men are not sent into a destroyed or flooded compartment (`damage::repair::blocked`).
     let into = match command {
         CrewCommand::Man(c) | CrewCommand::Station(c) => Some(c),

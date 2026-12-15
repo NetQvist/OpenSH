@@ -283,7 +283,7 @@ mod tests {
             repair_time: None,
             estimate: None,
             flood_time: None,
-            pump_time: None,
+            recovery_time: None,
             team: false,
         };
         p.damage.as_mut().unwrap().locations = vec![casing];

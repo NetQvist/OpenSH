@@ -689,7 +689,7 @@ pub fn damage_model(
                 flood_time: l.flood_time.map(|t| t as f32),
                 destroyed: l.destroyed,
                 state: l.level as u8,
-                pump_time: l.pump_time.map(|t| t as f32),
+                recovery_time: l.recovery_time.map(|t| t as f32),
             })
             .collect(),
         systems: d

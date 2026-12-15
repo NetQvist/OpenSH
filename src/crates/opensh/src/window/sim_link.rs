@@ -74,6 +74,10 @@ impl SimLink {
     /// Pause on, pause off (the pause keys and button).
     pub(super) fn toggle_pause(&mut self) {
         self.paused = !self.paused;
+        if !self.paused {
+            // Unpausing returns to real time, not the factor before (the observer).
+            self.set_compression(1);
+        }
         self.pause(self.paused);
     }
 

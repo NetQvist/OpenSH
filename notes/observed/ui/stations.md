@@ -295,24 +295,26 @@ looks like stock).
 Status: Likely (the observer's account).
 - The green line is the torpedo's course, not the boat's track: from the boat along the set
   gyro angle, swinging as the solution changes; in salvo mode the end points fan out. The
-  `00:30` is the torpedo's running time to the line's end (minutes:seconds), shown only with
-  no target locked (with a target locked, the intercept lines instead). The olive marks are
-  the boat's torpedoes in the water, each pointing the way it runs.
-- With a target locked (the observer, 2026-12-15): the torpedo's whole path is drawn (out
-  of the tube, a short arc onto the gyro course, straight on to where it meets the target,
-  that leg laid off from the range on the target, not the torpedo's full run); a line along
-  the target's course runs past the meeting point so the two tracks cross; the `00:30`
-  clock goes. In salvo (S, more than one tube) the fan of tube end points shows instead,
-  lock or no lock. No setting turns these lines on or off: they show whenever the selected
-  tube has a locked target and the tubes on that side can bear. Not sure: whether a lock
-  under the manual-targeting realism option ties the target to the tube the same way (if
-  not, the clock and no meeting lines despite the lock); to check in a run.
+  `00:30` is the torpedo's running time to the line's end (minutes:seconds). The olive
+  marks are the boat's torpedoes in the water, each pointing the way it runs.
+- Corrected the same day (the observer withdrew the "intercept lines on lock" account): the
+  extra lines are the search pattern of a pattern-running torpedo loaded in the selected
+  tube (its straight run, the first turn, the legs back and forth), shown with or without a
+  lock as long as such a torpedo is in the tube; with an ordinary torpedo, the plain green
+  course line and the `00:30` clock. The whole drawing, green line included, appears only
+  once the computer has a firing solution for that end of the boat: with manual targeting
+  off a lock fills in the solution and the line shows at once; with manual targeting on a
+  lock gives only a bearing, and nothing is drawn until range, angle on the bow and speed
+  are entered by hand.
 - T/S is single shot against salvo (texts 2750 `T;torpedo`, 2751 `S;salvo`; the switch is
   `[Dial7]` `Name=Salvo_mode`, `RealVal=0,1`, in `data/Menu/cfg/Dials.cfg`). At S the tube
   dial's caption becomes TUBES SELECTION and picks the tubes that fire together; the spread
   dial fans them out. Torpedo speed is the separate S/M/F switch.
-- The small dark-red button by the gyro angle: not placed. On the TDC page a small square
-  plate at the right end of the gyro label does nothing when clicked and may be it.
+- The small dark-red button by the gyro angle is almost certainly the round Autoupdate knob
+  on the TDC page: a check box with a green ring in one state and a red ring in the other
+  (which is which not known), tooltip text 2247 ("Manual input on/off" stock, "Auto update
+  TDC on/off" OAE); it switches between feeding the computer by hand and updating it from
+  the lock. The observer's crop of it in both states (local only, not in git).
 
 ## Open questions
 - Tool buttons of the navigation map and attack map (hidden strips): names, icons, order.

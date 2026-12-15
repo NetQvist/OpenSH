@@ -238,6 +238,12 @@ pub fn clock_text(seconds: f32) -> String {
     }
 }
 
+/// A flooding recovery time: `m:ss sec` (minutes unbounded).
+pub fn recovery_text(seconds: f32) -> String {
+    let s = seconds.max(0.0).round() as u64;
+    format!("{}:{:02} sec", s / 60, s % 60)
+}
+
 /// A repair estimate's text: `hh:mm` of whole hours, rounded up (at least one hour) when
 /// the data set shows estimates in hours (`DamageModel::estimate_hours`), else
 /// [`clock_text`].
@@ -301,6 +307,7 @@ impl DamagePage {
             let low = u32::from(k) + 1;
             if let Some(id) = exists(COMPARTMENT_BASE | low) {
                 d.compartments.insert(k, id);
+                hot.insert(id, Hot::DamageSelect(k));
             }
             if let Some(id) = exists(ICON_BASE | low) {
                 d.icons.insert(k, id);
@@ -359,6 +366,7 @@ impl DamagePage {
     ) {
         if let Some((d, _)) = desc {
             state.set_text_tab(d, None);
+            state.set_text_tab_second(d, None);
         }
         let Some(m) = model.damage.as_ref() else {
             for id in self.all_items() {
@@ -440,6 +448,7 @@ impl DamagePage {
             state.set_canvas_rect(d, Some(r));
             state.set_text(d, description_text(&rows));
             state.set_text_tab(d, Some(r.w * COLUMN_SHARE));
+            state.set_text_tab_second(d, Some(r.w * COLUMN_SHARE * 2.0));
         }
         // The hammer only while the team works somewhere (the original shows none on an
         // undamaged boat nor with the team left to itself: the observer's crew screens,
@@ -517,7 +526,8 @@ impl DamagePage {
             }
         };
         let mut out = Vec::new();
-        for c in &m.compartments {
+        // Only the rooms inside the hull (radio room to stern torpedo room) have clocks.
+        for c in m.compartments.iter().filter(|c| (1..=8).contains(&c.id)) {
             for (flooding, time, rects) in [
                 (false, c.repair_time, &layout.repair_clocks),
                 (true, c.flood_time, &layout.flood_clocks),
@@ -578,7 +588,7 @@ pub struct DescriptionRow {
 pub struct Description {
     pub header: [String; 3],
     pub rows: Vec<DescriptionRow>,
-    /// "Flooding Recovery" and the pump-out time (`None`: no time known).
+    /// "Flooding Recovery" and the crew's time to clear the water (`None`: no time known).
     pub recovery: Option<(String, Option<String>)>,
 }
 
@@ -630,7 +640,7 @@ pub fn description_rows(m: &DamageModel, k: u8, text: &dyn Fn(u32) -> String) ->
     }
     let recovery = comp
         .filter(|c| c.flooding > 0.005 || c.flood_time.is_some())
-        .map(|c| (text(RECOVERY_STRING), c.pump_time.map(clock_text)));
+        .map(|c| (text(RECOVERY_STRING), c.recovery_time.map(recovery_text)));
     Description {
         header: [
             text(HEADER_COMPARTMENT),
@@ -655,7 +665,7 @@ pub fn description_text(d: &Description) -> String {
         lines.push(format!("{}\t{status}\t{time}", r.name));
     }
     if let Some((label, time)) = &d.recovery {
-        // A space between the tabs keeps them two stops (one run is one stop).
+        // A space between the tabs keeps them two runs (one run is one column).
         lines.push(format!("{label}\t \t{}", time.as_deref().unwrap_or("")));
     }
     lines.join("|")
@@ -749,7 +759,7 @@ Crop 0=0,0,0.1,0.1\n\n[CLK_DAM0] ; radio room\nPos=600,600,20,12\n\n\
                 state: 4,
                 repair_time: Some(7200.0),
                 flooding: 0.3,
-                pump_time: Some(90.0),
+                recovery_time: Some(750.0),
                 ..Default::default()
             }],
             systems: vec![
@@ -826,9 +836,9 @@ Crop 0=0,0,0.1,0.1\n\n[CLK_DAM0] ; radio room\nPos=600,600,20,12\n\n\
         let d = description_rows(&m, 2, &strings);
         assert_eq!(
             d.recovery,
-            Some(("s720".to_string(), Some("01:30".to_string())))
+            Some(("s720".to_string(), Some("12:30 sec".to_string())))
         );
-        assert!(description_text(&d).ends_with("s720\t \t01:30"));
+        assert!(description_text(&d).ends_with("s720\t \t12:30 sec"));
         m.compartments[0].flooding = 0.0;
         assert_eq!(description_rows(&m, 2, &strings).recovery, None);
         // A location with no entry is a plain, normal one.

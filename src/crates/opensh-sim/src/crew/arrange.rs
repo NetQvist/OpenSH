@@ -28,6 +28,19 @@ pub enum Arrangement {
     SurfaceAntiAir,
 }
 
+/// Flooding share from which an arrangement leaves a room alone ("practically full of
+/// water": the observer, 2026-12-15, about 99 %; a badly hurt or half-flooded room still
+/// gets men). Not the repair work's limit (`damage::repair::INACCESSIBLE_FLOODING`).
+pub const SKIPPED_FLOODING: f64 = 0.99;
+
+/// The rooms an arrangement skips: destroyed, or flooded to [`SKIPPED_FLOODING`].
+pub(super) fn ruined_rooms(
+    state: &crate::state::SimState,
+    unit: crate::state::UnitId,
+) -> Vec<Compartment> {
+    state.damage.ruined_rooms(unit, SKIPPED_FLOODING)
+}
+
 /// When a room is wanted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum When {
@@ -125,7 +138,6 @@ impl Arrangement {
             },
             Arrangement::SurfaceAttack => Plan {
                 fill: &[
-                    (C::Bridge, Always),
                     (C::CommandRoom, Always),
                     (C::RadioRoom, Always),
                     (C::BowTorpedo, Always),
@@ -133,39 +145,17 @@ impl Arrangement {
                     (C::DieselEngines, Always),
                 ],
                 from: &[C::ElectricEngines, C::SternTorpedo],
-                rest: &[],
+                rest: &[C::Bridge],
             },
             Arrangement::SurfaceCruise => Plan {
-                fill: &[
-                    (C::Bridge, Always),
-                    (C::DieselEngines, Always),
-                    (C::CommandRoom, Always),
-                    (C::RadioRoom, Always),
-                ],
+                fill: &[(C::Bridge, Always)],
                 from: &[],
-                rest: &[
-                    C::DeckGun,
-                    C::Flak,
-                    C::BowTorpedo,
-                    C::SternTorpedo,
-                    C::DamageControl,
-                    C::ElectricEngines,
-                ],
+                rest: &[C::DeckGun, C::Flak],
             },
             Arrangement::SurfaceAntiAir => Plan {
-                fill: &[
-                    (C::Flak, Always),
-                    (C::DeckGun, Always),
-                    (C::Bridge, Always),
-                    (C::DieselEngines, Always),
-                ],
-                from: &[
-                    C::BowTorpedo,
-                    C::SternTorpedo,
-                    C::ElectricEngines,
-                    C::DamageControl,
-                ],
-                rest: &[],
+                fill: &[(C::Flak, Always)],
+                from: &[],
+                rest: &[C::Bridge],
             },
         }
     }
@@ -175,7 +165,7 @@ impl Crew {
     /// Carries out an arrangement: an arrangement of the other state does nothing (no
     /// message); rooms the boat lacks are skipped; the guns are skipped in a sea too rough
     /// to man them.
-    pub(super) fn arrange(&mut self, a: Arrangement, env: &Env) {
+    pub(super) fn arrange(&mut self, a: Arrangement, env: &Env, skip: &[Compartment]) {
         if !a.available(env.surfaced) {
             return;
         }
@@ -185,6 +175,7 @@ impl Crew {
             .iter()
             .filter(|(c, when)| {
                 self.layout.has(*c)
+                    && !skip.contains(c)
                     && match when {
                         When::Always => true,
                         When::Surfaced => env.surfaced,
@@ -304,7 +295,7 @@ mod tests {
     fn damage_control_mans_team_control_and_sound_at_any_time() {
         for surfaced in [false, true] {
             let mut c = crew(true);
-            c.arrange(Arrangement::DamageControl, &env(surfaced));
+            c.arrange(Arrangement::DamageControl, &env(surfaced), &[]);
             assert_eq!(men(&c, C::DamageControl), 11);
             assert!(men(&c, C::CommandRoom) > 0 && men(&c, C::RadioRoom) > 0);
             let engine = if surfaced {
@@ -322,7 +313,7 @@ mod tests {
         let mut c = crew(true);
         c.members[0].compartment = Some(C::Bridge);
         c.recount();
-        c.arrange(Arrangement::SubmergedAttack, &env(false));
+        c.arrange(Arrangement::SubmergedAttack, &env(false), &[]);
         for room in ALL_ROOMS.into_iter().chain([C::SternTorpedo]) {
             assert!(men(&c, room) > 0, "{room:?}");
         }
@@ -344,7 +335,7 @@ mod tests {
             c.members[k].compartment = Some(room);
         }
         c.recount();
-        c.arrange(Arrangement::SubmergedCruise, &env(false));
+        c.arrange(Arrangement::SubmergedCruise, &env(false), &[]);
         for room in [
             C::BowTorpedo,
             C::SternTorpedo,
@@ -363,14 +354,14 @@ mod tests {
     }
 
     #[test]
-    fn surface_attack_mans_watch_guns_and_bow_room_from_the_idle_rooms() {
+    fn surface_attack_mans_the_gun_and_empties_the_bridge() {
         let mut c = crew(true);
         c.members[0].compartment = Some(C::ElectricEngines);
         c.members[1].compartment = Some(C::SternTorpedo);
+        c.members[2].compartment = Some(C::Bridge);
         c.recount();
-        c.arrange(Arrangement::SurfaceAttack, &env(true));
+        c.arrange(Arrangement::SurfaceAttack, &env(true), &[]);
         for room in [
-            C::Bridge,
             C::CommandRoom,
             C::RadioRoom,
             C::BowTorpedo,
@@ -379,50 +370,51 @@ mod tests {
         ] {
             assert!(men(&c, room) > 0, "{room:?}");
         }
+        assert_eq!(men(&c, C::Bridge), 0);
     }
 
     #[test]
-    fn surface_cruise_keeps_a_light_watch_and_rests_the_rest() {
+    fn surface_cruise_mans_the_bridge_and_pulls_the_guns() {
         let mut c = crew(true);
-        for (k, room) in [C::DeckGun, C::Flak, C::BowTorpedo, C::DamageControl]
-            .into_iter()
-            .enumerate()
-        {
+        for (k, room) in [C::DeckGun, C::Flak].into_iter().enumerate() {
             c.members[k].compartment = Some(room);
         }
         c.recount();
-        c.arrange(Arrangement::SurfaceCruise, &env(true));
-        for room in [C::DeckGun, C::Flak, C::BowTorpedo, C::DamageControl] {
-            assert_eq!(men(&c, room), 0, "{room:?}");
-        }
-        for room in [C::Bridge, C::DieselEngines, C::CommandRoom] {
-            assert!(men(&c, room) > 0, "{room:?}");
-        }
+        c.arrange(Arrangement::SurfaceCruise, &env(true), &[]);
+        assert_eq!(men(&c, C::DeckGun) + men(&c, C::Flak), 0);
+        assert!(men(&c, C::Bridge) > 0);
     }
 
     #[test]
-    fn anti_air_mans_the_guns_first_and_skips_them_in_rough_water() {
+    fn anti_air_mans_the_flak_and_empties_the_bridge() {
         let mut c = crew(true);
-        c.arrange(Arrangement::SurfaceAntiAir, &env(true));
-        assert!(men(&c, C::Flak) > 0 && men(&c, C::DeckGun) > 0 && men(&c, C::Bridge) > 0);
+        c.members[0].compartment = Some(C::Bridge);
+        c.recount();
+        c.arrange(Arrangement::SurfaceAntiAir, &env(true), &[]);
+        assert!(men(&c, C::Flak) > 0);
+        assert_eq!(men(&c, C::Bridge), 0);
+        assert_eq!(men(&c, C::DeckGun), 0);
         let mut c = crew(true);
         let rough = Env {
             guns_rough: true,
             ..env(true)
         };
-        c.arrange(Arrangement::SurfaceAntiAir, &rough);
-        assert_eq!(men(&c, C::Flak) + men(&c, C::DeckGun), 0);
-        assert!(men(&c, C::Bridge) > 0);
+        c.arrange(Arrangement::SurfaceAntiAir, &rough, &[]);
+        assert_eq!(men(&c, C::Flak), 0);
     }
 
     #[test]
-    fn missing_rooms_are_skipped() {
+    fn missing_and_destroyed_rooms_are_skipped() {
         let mut c = crew(false);
-        c.arrange(Arrangement::SurfaceAttack, &env(true));
+        c.arrange(Arrangement::SurfaceAttack, &env(true), &[]);
         assert_eq!(men(&c, C::SternTorpedo) + men(&c, C::DeckGun), 0);
-        assert!(men(&c, C::Bridge) > 0 && men(&c, C::BowTorpedo) > 0);
-        c.arrange(Arrangement::SurfaceAntiAir, &env(true));
+        assert!(men(&c, C::BowTorpedo) > 0);
+        c.arrange(Arrangement::SurfaceAntiAir, &env(true), &[]);
         assert_eq!(men(&c, C::Flak), 0);
+        let mut c = crew(true);
+        c.arrange(Arrangement::SubmergedAttack, &env(false), &[C::BowTorpedo]);
+        assert_eq!(men(&c, C::BowTorpedo), 0);
+        assert!(men(&c, C::SternTorpedo) > 0);
     }
 
     #[test]
@@ -431,7 +423,7 @@ mod tests {
         c.members[0].crew_type = CrewType::Officer;
         c.members[0].compartment = Some(C::Bridge);
         c.recount();
-        c.arrange(Arrangement::DamageControl, &env(true));
+        c.arrange(Arrangement::DamageControl, &env(true), &[]);
         assert_eq!(c.members[0].compartment, Some(C::Bridge));
     }
 }

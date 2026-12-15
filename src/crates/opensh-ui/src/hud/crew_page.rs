@@ -149,8 +149,18 @@ impl Hud {
     pub(super) fn crew_title_hover(&mut self, ui: &Ui, x: f32, y: f32) -> Option<ItemId> {
         let (k, id) = self.crew_title_at(ui, x, y)?;
         self.page_state.crew_info = Some(k);
-        self.page_state.damage_sel = None;
         Some(id)
+    }
+
+    /// The damage page's location id of the crew model's compartment `k` (by its name
+    /// against the location strings), if it has one.
+    fn damage_location_of(&self, ui: &Ui, k: usize) -> Option<u8> {
+        let name = self.model.crew.as_ref()?.compartments.get(k)?.name.trim();
+        (0..=10u8).find(|&i| {
+            ui.menu_string(super::damage::LOCATION_STRING + u32::from(i))
+                .trim()
+                .eq_ignore_ascii_case(name)
+        })
     }
 
     /// A press on a compartment title: the second within [`DOUBLE_CLICK_SECONDS`] mans
@@ -161,6 +171,10 @@ impl Hud {
             return false;
         };
         self.page_state.crew_info = Some(k);
+        // The tick box also picks the location for the damage page's detail.
+        if let Some(loc) = self.damage_location_of(ui, k) {
+            self.page_state.damage_sel = Some(loc);
+        }
         let double = self
             .crew_title_click
             .is_some_and(|(last, at)| last == k && self.clock - at <= DOUBLE_CLICK_SECONDS);

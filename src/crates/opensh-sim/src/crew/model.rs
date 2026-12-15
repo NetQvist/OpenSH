@@ -211,6 +211,13 @@ impl Crew {
         if let Some(m) = self.members.get_mut(usize::from(member)) {
             m.compartment = Some(c);
         }
+        // Bridge and guns can be manned together by hand: a watch put on the bridge while
+        // the guns are manned is not the "guns just manned" move (it would send it below).
+        if c == Compartment::Bridge
+            && self.living_in(Compartment::DeckGun) + self.living_in(Compartment::Flak) > 0
+        {
+            self.guns_manned = true;
+        }
         self.recompute();
     }
 
@@ -352,11 +359,6 @@ impl Crew {
         }
         if to.is_gun() && env.guns_rough {
             return Err(CrewRefusal::RoughWater);
-        }
-        if to == Compartment::Bridge
-            && (self.living_in(Compartment::DeckGun) + self.living_in(Compartment::Flak)) > 0
-        {
-            return Err(CrewRefusal::WatchAndGuns);
         }
         if self.free(to) == 0 {
             return Err(if to.is_quarters() {
@@ -519,7 +521,7 @@ impl Crew {
                 Ok(())
             }
             CrewCommand::Arrange(a) => {
-                self.arrange(a, env);
+                self.arrange(a, env, &[]);
                 Ok(())
             }
             // Handled by `crew::apply_command` (damage control); nothing to do on the crew.

@@ -35,6 +35,11 @@ pub const HEAVY_DAMAGE: f64 = 0.7;
 /// Seconds per whole item of the damage beyond [`HEAVY_DAMAGE`] (the observer's 2½ min at
 /// 95 %: 105 s + 0.25 × 180 s = 150 s).
 pub const HEAVY_PACE: f64 = 180.0;
+/// Water one fresh, full crew clears from its own room per second at work speed 1 (m³/s;
+/// *ours*: no data value and the observer's times give no volumes; a tenth-flooded room
+/// reads about two minutes).
+pub const RECOVERY_RATE: f64 = 0.03;
+
 /// Repair times are this many times longer with the realism switch "Realistic repair
 /// time" (the observer, 2026-12-12: it halves the speed; off on Easy, on in the Normal, Hard
 /// and Realistic presets). Stock default of `tuning::Tuning::realistic_repair_factor`.
@@ -272,9 +277,9 @@ pub struct LocationView {
     pub estimate: Option<f64>,
     /// Seconds until it is full of water at the current inflow (`None`: not flooding).
     pub flood_time: Option<f64>,
-    /// Seconds the bilge pumps need to empty the water in it at their output now (`None`:
-    /// dry, or the pumps put nothing overboard).
-    pub pump_time: Option<f64>,
+    /// The page's "Flooding Recovery" time: seconds for its crew to clear the water in it
+    /// at the current work speed ([`RECOVERY_RATE`]; `None`: dry or nobody can work).
+    pub recovery_time: Option<f64>,
     /// The team works here.
     pub team: bool,
 }
@@ -810,7 +815,6 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
     let leak_time = |leak: f64, p: f64| {
         (p > 0.0).then(|| (leak / LEAK_STOPPED).ln().max(0.0) * LEAK_REPAIR_TIME / p)
     };
-    let pumps = pump_capacity(env.keel, state.damage.system_health(id, BoatSystem::Pumps));
     let locations = locations(row)
         .into_iter()
         .map(|place| {
@@ -867,8 +871,12 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
                 let c = hull_index.unwrap_or(0);
                 (row.capacity[c] - row.flooded[c]).max(0.0) / inflow
             });
-            let pump_time = hull_index.and_then(|c| {
-                (row.flooded[c] > 0.0 && pumps > 0.0).then(|| row.flooded[c] / pumps)
+            // The men in the room clear the water at the repairs' work speed (the
+            // observer's account: no depth term, the water still coming in not allowed
+            // for, realistic repair time doubling it).
+            let recovery_time = hull_index.and_then(|c| {
+                (row.flooded[c] > 0.0 && speed > 0.0)
+                    .then(|| row.flooded[c] / (RECOVERY_RATE * speed) * env.slow)
             });
             LocationView {
                 location: place,
@@ -885,7 +893,7 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
                 repair_time,
                 estimate: repair_time.map(|t| shown_estimate(t, env.estimate_step)),
                 flood_time,
-                pump_time,
+                recovery_time,
                 team: team_here,
             }
         })

@@ -25,9 +25,6 @@ const ORANGE: [u8; 4] = [0xE2, 0x65, 0x22, 0xFF];
 #[derive(Debug, Default)]
 pub(super) struct Items {
     pub officers: Vec<(Officer, ItemId, Option<ItemId>)>,
-    /// The chief engineer's second slot: (Maneuvers, Dive modes) buttons at one place
-    /// ([`dive_slot`]); one shows at a time ([`dive_modes_shown`]).
-    pub dive_slot: Option<(ItemId, ItemId)>,
     /// The stations column's station buttons.
     pub station_buttons: Vec<(ItemId, Station)>,
     pub popups: Vec<ItemId>,
@@ -180,13 +177,6 @@ impl Hud {
             st.set_selected(button, on);
             show(st, menu, on);
         }
-        if let Some((maneuvers, dive)) = it.dive_slot {
-            let dive_on = dive_modes_shown(model);
-            st.set_visible(maneuvers, !dive_on);
-            st.set_visible(dive, dive_on);
-            // The layout parks the twin transparent: drawn at full colour when shown.
-            st.set_tint(dive, dive_on.then_some([255; 4]));
-        }
         for &p in &it.popups {
             st.set_visible(p, self.popup == Some(p));
         }
@@ -300,8 +290,8 @@ impl Hud {
             || format("%02d", &[Arg::Int(minute)]),
             false,
         );
-        let x = model.compression;
-        let red = compression_red(model.compression_at_max);
+        let x = if model.paused { 0 } else { model.compression };
+        let red = compression_red(model.compression_at_max && !model.paused);
         for item in [it.x_green, it.x_red] {
             readout(st, shown, item, u64::from(x), || x.to_string(), false);
         }
@@ -490,9 +480,6 @@ fn bind_officers(tree: &UiTree, page: NodeIndex, hot: &mut HashMap<ItemId, Hot>,
         if let Some(m) = menu {
             for (c, cid, _) in find::children(tree, m) {
                 bind_menu_button(tree, page, c, cid, hot, &mut it.hidden);
-            }
-            if let Some(slot) = dive_slot(tree, m, hot) {
-                it.dive_slot = Some(slot);
             }
         }
         hot.insert(id, Hot::Officer(o));
@@ -843,40 +830,9 @@ fn bind_menu_button(
     }
 }
 
-/// The chief engineer's "or" slot: the layout's transparent "Dive modes" button (string
-/// 2802) shares its place with the "Maneuvers" button (2803) and has no order row of its
-/// own in any set. The pair is returned and the twin made to open the Maneuvers row.
-fn dive_slot(
-    tree: &UiTree,
-    menu: NodeIndex,
-    hot: &mut HashMap<ItemId, Hot>,
-) -> Option<(ItemId, ItemId)> {
-    let kids = find::children(tree, menu);
-    let (twin, twin_id, _) = kids.iter().find(|&&(n, _, _)| {
-        find::transparent(tree, n)
-            && find::name(tree, n)
-                .to_ascii_lowercase()
-                .ends_with("dive modes")
-    })?;
-    let place = tree.nodes[*twin].rect?;
-    let (_, sib_id, _) = kids.iter().find(|&&(n, _, _)| {
-        n != *twin && !find::transparent(tree, n) && tree.nodes[n].rect == Some(place)
-    })?;
-    let row = hot.get(sib_id).cloned()?;
-    hot.insert(*twin_id, row);
-    Some((*sib_id, *twin_id))
-}
-
-/// Which of the slot's two icons shows: "Dive modes" while the boat is surfaced (the bridge
-/// can be manned), "Maneuvers" submerged (*ours*, the observer names the switch, not the
-/// sides).
-fn dive_modes_shown(model: &HudModel) -> bool {
-    !model.unavailable.contains(&Station::Bridge)
-}
-
 /// The time compression readout is green while the factor can still go up and in the
 /// layout's second colour (the data's red item, orange to the observer) at the highest
-/// allowed. Paused shows the factor as it is (*ours*; the original's is unknown).
+/// allowed. Paused shows 0 in green (the observer: 0 is never the top factor).
 fn compression_red(at_max: bool) -> bool {
     at_max
 }
@@ -884,14 +840,6 @@ fn compression_red(at_max: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn dive_modes_icon_follows_the_state() {
-        let mut m = HudModel::default();
-        assert!(dive_modes_shown(&m));
-        m.unavailable.push(Station::Bridge);
-        assert!(!dive_modes_shown(&m));
-    }
 
     #[test]
     fn stealth_level_holds_for_half_a_second() {

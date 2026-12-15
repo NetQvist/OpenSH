@@ -33,8 +33,15 @@ time, the two submerged ones only dived, the three surface ones only surfaced; o
 wrong state does nothing and is not a refusal (`last_refusal` stays). `Arrangement::plan` is
 one table per arrangement: rooms to man (most needed first, some only surfaced or dived),
 rooms to draw men from (the quarters always are) and rooms emptied to the quarters first.
-Rooms the boat lacks are skipped (`BoatLayout::has`), so are outside rooms dived and the guns
-in a sea too rough for them (`Env::guns_rough`). A room is manned until it works at Normal
+No arrangement mans the bridge and a gun together (Surface Attack and Anti-Air empty the
+bridge, Surface Cruise empties the guns). Rooms the boat lacks are skipped
+(`BoatLayout::has`), so are outside rooms dived, the guns in a sea too rough for them
+(`Env::guns_rough`) and rooms destroyed or flooded to `arrange::SKIPPED_FLOODING` (0.99, the
+observer's "practically full"; not the repair work's `INACCESSIBLE_FLOODING`; found by
+`DamageState::ruined_rooms`, passed in by `apply_command`); the skip is silent. By hand bridge,
+deck gun and flak can be manned together (`CrewRefusal::WatchAndGuns` is no longer given; a
+watch put on the bridge while the guns are manned stays). Remaining refusals: destroyed
+room, flooded room, gun not accessible, full room. A room is manned until it works at Normal
 (the damage-control team: every place), each man the best for it by `best_man` (qualification,
 effect, lower fatigue) among the allowed sources; rooms being manned are never drawn from; the
 bridge officer stays on the bridge. The rooms are our reading of the observer's account

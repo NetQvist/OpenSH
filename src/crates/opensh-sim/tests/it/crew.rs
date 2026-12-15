@@ -356,11 +356,6 @@ fn manning_the_guns_sends_the_watch_below_and_back() {
     let watch = c(&w).members_in(Compartment::Bridge);
     crew::apply_command(&mut w.state, w.boat, CrewCommand::Man(Compartment::DeckGun)).unwrap();
     assert_eq!(c(&w).status(Compartment::DeckGun).men, 3);
-    // Not both: watch and guns.
-    assert_eq!(
-        crew::apply_command(&mut w.state, w.boat, CrewCommand::Man(Compartment::Bridge)),
-        Err(CrewRefusal::WatchAndGuns)
-    );
     run(&mut w, 1);
     assert_eq!(c(&w).status(Compartment::Bridge).men, 0);
     crew::apply_command(
@@ -371,6 +366,17 @@ fn manning_the_guns_sends_the_watch_below_and_back() {
     .unwrap();
     run(&mut w, 1);
     assert_eq!(c(&w).members_in(Compartment::Bridge), watch);
+}
+
+#[test]
+fn bridge_and_guns_can_be_manned_together_by_hand() {
+    let mut w = world();
+    crew::apply_command(&mut w.state, w.boat, CrewCommand::Man(Compartment::DeckGun)).unwrap();
+    run(&mut w, 1);
+    crew::apply_command(&mut w.state, w.boat, CrewCommand::Man(Compartment::Bridge)).unwrap();
+    run(&mut w, 2);
+    assert!(c(&w).status(Compartment::Bridge).men > 0);
+    assert_eq!(c(&w).status(Compartment::DeckGun).men, 3);
 }
 
 #[test]
@@ -560,9 +566,12 @@ fn crew_orders_go_through_the_order_stream() {
     step(&mut w.state, &[man], &mut Vec::new());
     assert_eq!(c(&w).status(Compartment::DeckGun).men, 3);
     // A refused order is recorded on the crew, not an error.
-    let bridge = order(CrewCommand::Man(Compartment::Bridge));
-    step(&mut w.state, &[bridge], &mut Vec::new());
-    assert_eq!(c(&w).last_refusal(), Some(CrewRefusal::WatchAndGuns));
+    let again = order(CrewCommand::Man(Compartment::Bridge));
+    step(&mut w.state, &[again], &mut Vec::new());
+    assert_eq!(c(&w).last_refusal(), None);
+    let sub = order(CrewCommand::Man(Compartment::BowQuarters));
+    step(&mut w.state, &[sub], &mut Vec::new());
+    assert_eq!(c(&w).last_refusal(), Some(CrewRefusal::AlreadyInQuarters));
 }
 
 /// A world with the data's thresholds for the top stations (bridge 5, casing 3, flak 1

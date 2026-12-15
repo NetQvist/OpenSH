@@ -982,9 +982,9 @@ pub struct DamageCompartmentModel {
     pub destroyed: bool,
     /// The damage level's index 0..5 (strings 550 Normal .. 555 Critical).
     pub state: u8,
-    /// Seconds the bilge pumps need to empty it (the description's flooding recovery
-    /// line); `None`: no time shown.
-    pub pump_time: Option<f32>,
+    /// Seconds its crew needs to clear the water in it (the description's flooding
+    /// recovery line); `None`: no time shown.
+    pub recovery_time: Option<f32>,
 }
 
 /// One damaged piece of equipment.

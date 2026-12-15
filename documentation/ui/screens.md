@@ -327,7 +327,8 @@ Help text markup (`draw::layout_text`, any text item): `` `C0xRRGGBBAA` `` colou
 after it (as the layout's colours), `` `C0x0` `` back to the item's colour; a backtick that
 starts no tag is dropped (GWX's German file lacks one). With a tab length set on the item
 (`UiState::set_text_tab`: the help file's header number, 120 stock, 210 OAE, 250 GWX canvas
-px) a run of TABs moves to the next multiple of it (one stop per run, Likely: OAE writes up
-to four TABs before the same column). Real-data test `real_ui_help::real_ui_help_pages`
+px) a run of TABs puts the pen at that column from the line's start (the observer: a fixed
+column, not an advance; TABs in a row land on one column, as OAE's doubled and tripled ones;
+text already past it is overdrawn by the next word drawn back at the column). Real-data test `real_ui_help::real_ui_help_pages`
 (every set, English and German: sections, labels, clicks, Close), stills
 `tools/local/credits/<set>-<lang>-help-<n>.png`.

@@ -235,8 +235,10 @@ Status: Likely (the observer's account; the stealth meter corrected the same day
   green at 1× and red when sped up.
 - Two depth dials swapped by the small button: `[Dial23]` the shallow one (`RealVal=0,25`,
   for periscope work), `[Dial24]` the deep one (`RealVal=0,260`).
-- Surfaced against submerged: the Chief Engineer's second icon switches between "Dive
-  modes" and "Maneuvers"; the snorkel orders only make sense at the right depth; nothing
+- Surfaced against submerged: the Chief Engineer's second icon is always "Maneuvers" in
+  stock (corrected the same day): "Dive modes" sits at the same `Pos=27,-1,26,26` with
+  `Color=0xFFFFFF00`, fully transparent, and no order panel behind it, a leftover; nothing
+  shows it in either state. The snorkel orders only make sense at the right depth; nothing
   greys out by itself. Three invisible buttons labelled "None" under the helmsman's orders
   do nothing (leftovers).
 
@@ -250,6 +252,11 @@ Status: Likely; keys behind the page not tested.
   the first line sets the column width: 120 stock, 210 OAE, 250 GWX.
 - The game does not pause behind it; the boat keeps going, and the speed, time-compression
   and station keys probably keep working (the page itself takes no keys).
+- A TAB in a help line puts the next character at a fixed column from the start of the line,
+  the first line's number (120 / 210 / 250), not an advance by that amount: two or three
+  TABs in a row land on the same column, as wide as one; text already wider than the column
+  has the next word drawn back at the column, overlapping it (OAE has 58 lines with double
+  or triple TABs, lined up as if single).
 
 ## Time panel and stations strip (the observer, 2026-12-15)
 Status: Likely (the observer's account).
@@ -257,7 +264,9 @@ Status: Likely (the observer's account).
   (1, 8, 32 ...): green while it can still go up, orange once at the top. The P button is
   the `Pause_game` command (`[Cmd3]` of the commands file, `MnID=0x3F010009`, the button's
   id; Backspace too): it toggles pause, and the world stops (ships, clock, the boat) and the
-  sound goes quiet; no banner or dimming known. The readout while paused is not seen.
+  sound goes quiet; no banner or dimming known. While paused the readout shows 0 in green (stock colours: `X times val green`
+  `Color=0x329632FE`, `X times val red` `0xD26400FE`, orange only at the top factor);
+  unpausing goes back to 1x, not to the factor before the pause.
 - The stations strip opens only while the mouse is over it (no click or key) and slides
   back at once when the pointer leaves, in a fraction of a second. How far it tucks away:
   `HorizSlide=-30` stock, `-54` OAE, `-24` GWX (the page layout's "Group shortcuts").

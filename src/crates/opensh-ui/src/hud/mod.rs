@@ -165,6 +165,8 @@ pub(crate) enum Hot {
     /// Damage page: a location of the small repair silhouette (crew compartment id; a
     /// click on the team's current order sets it back to automatic).
     RepairTeam(u8),
+    /// A location's picture on the damage page: selects it (no order).
+    DamageSelect(u8),
     /// The contact dialog ([`spotting`]).
     Spotting(spotting::SpottingHot),
     /// Weapons screen: a torpedo slot (opens its card).

@@ -399,6 +399,9 @@ pub struct TextStyle {
     /// (the help page's key column, [`crate::state::UiState::set_text_tab`]); `None`: a TAB
     /// is a code like any other.
     pub tab: Option<f32>,
+    /// A second column for the line's second run of TABs (the damage page's time column);
+    /// `None`: every run goes to `tab`.
+    pub tab_second: Option<f32>,
 }
 
 impl TextStyle {
@@ -413,6 +416,7 @@ impl TextStyle {
             shift_x: 0.0,
             highlight: None,
             tab: None,
+            tab_second: None,
         }
     }
 }
@@ -462,7 +466,7 @@ pub fn layout_text(
         {
             break;
         }
-        let (glyphs, width) = place_line(font, codes, style.tab);
+        let (glyphs, width) = place_line(font, codes, style.tab, style.tab_second);
         let x0 = rect.x + (rect.w - width * scale) * ha + style.shift_x;
         for (at, c, colour) in glyphs {
             if let Some(g) = font.glyph(c) {
@@ -501,11 +505,17 @@ type PlacedGlyph = (f32, u8, Option<[u8; 4]>);
 /// The glyphs of one line with their pen positions (font pixels from the line's start) and
 /// colours (`None`: the text's own), and the line's width. Colour tags ([`colour_tag`])
 /// draw nothing; a backtick that starts no tag is dropped (GWX's German help file misses
-/// one; ours). With `tab`, a run of TABs moves the pen to the next multiple of it (OAE's
-/// lines put up to four TABs before the same column, Likely: one stop per run).
-fn place_line(font: &BitmapFont, codes: &[u8], tab: Option<f32>) -> (Vec<PlacedGlyph>, f32) {
+/// one; ours). With `tab`, a run of TABs puts the pen at the column `tab` from the line's
+/// start (the observer: a fixed column, not an advance; consecutive TABs land on the same
+/// column; text already past it is overdrawn by the next word, drawn back at the column).
+fn place_line(
+    font: &BitmapFont,
+    codes: &[u8],
+    tab: Option<f32>,
+    second: Option<f32>,
+) -> (Vec<PlacedGlyph>, f32) {
     let mut out = Vec::with_capacity(codes.len());
-    let (mut pen, mut colour, mut i) = (0.0f32, None, 0);
+    let (mut pen, mut colour, mut i, mut runs) = (0.0f32, None, 0, 0);
     while i < codes.len() {
         let c = codes[i];
         if c == b'`' {
@@ -524,7 +534,9 @@ fn place_line(font: &BitmapFont, codes: &[u8], tab: Option<f32>) -> (Vec<PlacedG
             while codes.get(i) == Some(&b'\t') {
                 i += 1;
             }
-            pen = ((pen / t).floor() + 1.0) * t;
+            // The second run goes to its own column where there is one.
+            pen = if runs == 1 { second.unwrap_or(t) } else { t };
+            runs += 1;
             continue;
         }
         out.push((pen, c, colour));
@@ -1190,6 +1202,7 @@ impl Ui {
                 }
                 style.highlight = state.text_highlight(id);
                 style.tab = state.text_tab(id);
+                style.tab_second = state.text_tab_second(id);
                 self.draw_text(f, &text, rect, &style, out);
             }
         }
@@ -1493,6 +1506,36 @@ mod tests {
         );
         assert_eq!(wrap_lines(&font, "A A A", 12.0, false).len(), 1);
         assert_eq!(text_lines("a€|b"), vec![vec![b'a', 0x80], vec![b'b']]);
+    }
+
+    #[test]
+    fn tabs_put_the_pen_at_a_fixed_column() {
+        let glyphs = vec![Glyph {
+            code: b'A',
+            x: 0,
+            y: 0,
+            width: 4,
+            height: 6,
+        }];
+        let font = BitmapFont::new(&Font { flag: 0, glyphs }, TextureId(0), 8, 8);
+        let at = |text: &[u8]| -> Vec<f32> {
+            place_line(&font, text, Some(20.0), None)
+                .0
+                .iter()
+                .map(|g| g.0)
+                .collect()
+        };
+        assert_eq!(at(b"A\tA"), vec![0.0, 20.0]);
+        assert_eq!(at(b"A\t\t\tA"), vec![0.0, 20.0]);
+        // Text already past the column: the next word is drawn back at it.
+        assert_eq!(at(b"AAAAAAA\tA")[7], 20.0);
+        // With a second column the line's second run goes there (the damage page).
+        let two: Vec<f32> = place_line(&font, b"A\tA\tA", Some(20.0), Some(50.0))
+            .0
+            .iter()
+            .map(|g| g.0)
+            .collect();
+        assert_eq!(two, vec![0.0, 20.0, 50.0]);
     }
 
     #[test]

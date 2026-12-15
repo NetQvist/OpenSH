@@ -211,7 +211,7 @@ IXC (1941), IXD2 (1943), XXI (1945). Kept locally outside the repo. Measured fro
   playing the original stock game, 2026-12-12).
 
 ## The six arrangement squares: what they do (the observer, 2026-12-15)
-Status: Likely (the observer's account; the two surface cruise modes least sure).
+Status: Likely (the observer's account, corrected the same day for the surface squares).
 - A click rearranges the whole crew at once: men leave the rooms that matter least for the
   situation for the rooms that need them, the best-suited men first; the portraits jump
   between boxes. Nothing else changes: fatigue runs at the same rate, no speech, no sound;
@@ -226,9 +226,19 @@ Status: Likely (the observer's account; the two surface cruise modes least sure)
 | Damage Control | control room, damage team, sound room; diesels surfaced or motors submerged; the bridge when surfaced | quarters, torpedo rooms, guns |
 | Submerged Attack | control room, sound room, motor room, both torpedo rooms, damage team | diesels, bridge, guns |
 | Submerged Cruise | only control room, sound room and motor room stay manned; the rest to the bunks | torpedo rooms, damage team, diesels, deck |
-| Surface Attack | bridge watch first, then control room, sound room, bow torpedo room, deck gun, diesels | motor room, stern torpedo room |
-| Surface Cruise | a lighter watch; more men resting (least sure) | – |
-| Surface Anti-Air Cruise | gun crews first, flak favoured (least sure) | – |
+| Surface Attack | control room, sound room, bow torpedo room, deck gun, diesels | bridge, motor room, stern torpedo room |
+| Surface Cruise | the bridge; more men resting | guns |
+| Surface Anti-Air Cruise | the flak | bridge |
+
+- Corrected the same day: no square mans the bridge and a gun together (Surface Attack and
+  Anti-Air take men off the bridge for the deck gun or the flak; Surface Cruise mans the
+  bridge and pulls the gun crews). A square skips a room only when it is practically
+  destroyed or full of water (about 99 %), quietly; a badly hurt or half-flooded room still
+  gets men.
+- By hand the original allows the bridge, deck gun and flak manned at once. A drag is
+  refused for a destroyed room (text 416 "Compartment destroyed!"), a gun out of reach
+  ("Location not accessible!"), a room nearly full of water, and a full room. A
+  double-click on the bridge's name mans it by sending the gun crews up (the guns empty).
 
 - The six names are menu texts 423–428, worded alike in the three sets; the buttons are in
   the crew page's block of the stock page layout (`data/Menu/menu_1024_768.ini`).

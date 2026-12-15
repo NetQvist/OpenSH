@@ -3,6 +3,18 @@
 use super::*;
 
 impl DamageState {
+    /// The crew compartments of a unit that are destroyed or flooded to `share` of their
+    /// capacity (`Row::ruined`).
+    pub(crate) fn ruined_rooms(&self, id: UnitId, share: f64) -> Vec<crate::crew::Compartment> {
+        let Some(row) = self.rows.get(id.index()) else {
+            return Vec::new();
+        };
+        crate::crew::Compartment::ALL
+            .into_iter()
+            .filter(|&c| row.ruined(c, share))
+            .collect()
+    }
+
     /// Adds the row of a new unit.
     pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass) {
         let hull = HullProfile::for_class(class).map(|dims| {

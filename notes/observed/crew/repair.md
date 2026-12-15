@@ -30,6 +30,23 @@ Status: Likely (the observer's account).
   room takes water. "Critical" and "Destroyed" print in red, the rest in the normal colour.
   The time shows only when there is a crew to do the work.
 - No change to a part's picture on hover known (a highlight or a colour by damage).
+- Picking a compartment (the observer, 2026-12-15, second answer): a click on its picture on
+  the boat drawing, its repair icon or its tick box; hovering does nothing. The detail stays
+  and updates live; a second click on the same repair icon clears it. Submerged, picking the
+  bridge, deck gun or flak by its repair icon gives "Cannot repair this compartment while
+  submerged!" (text 109).
+- Per-compartment clocks exist: each damaged room inside the hull (radio room to stern
+  torpedo room; not bridge, deck gun or flak) has a small repair clock with its icon, and a
+  flooding clock with its icon while water comes in, just above and below the room's
+  picture, placed by `data/Menu/cfg/game/damage_<n>.cfg` (stock `damage_0.cfg`, radio room:
+  `[CLK_DAM0] Pos=507,498,20,12`, `[ICON_DAM0] Pos=508,517,20,32`, `[CLK_FL0]
+  Pos=508,552,20,12`, `[ICON_FL0] Pos=507,573,20,32`). The flood clock counts down to the
+  room being full, not dry. "No clock" meant the damage-team box only.
+- The Flooding Recovery time follows the men in the room, not the pumps: about the water in
+  the room over the rate its crew works it; a better-manned room clears faster; "Realistic
+  repair time" slows it to about half. Printed as minutes and seconds followed by " sec".
+  It ticks down steadily once the leak stops; depth does not change the rate, but water
+  still coming in is not allowed for, so while a deep leak runs the time creeps up.
 - The "Realistic repair time" realism option lengthens repairs. The packs' own repair
   option multiplies the shown time by about 60 (minutes in stock become hours).
 

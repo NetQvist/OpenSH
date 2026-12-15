@@ -2,6 +2,7 @@
 //! tracks, the plotted course, the TDC's solution and the player's boat.
 
 use glam::DVec2;
+use opensh_sim::weapons::GuidanceKind;
 use opensh_sim::{Snapshot, UnitKind};
 
 use super::contacts::{KnownContact, group};
@@ -301,27 +302,33 @@ impl MapState {
         }
     }
 
-    /// The attack map as observed: the torpedo's course as a thin green line from the boat
-    /// out along the set gyro angle (one line per tube of a salvo, fanned by the spread
-    /// angle), with the torpedo's run time (`mm:ss`) at its end while no target is locked
-    /// ([`course_lines`]); with a target locked the solution's lines take its place. Each
-    /// running torpedo is a short olive dash along its course (the map's `Torp.tga` symbol,
-    /// 2 × 15 layout pixels), no track behind it.
+    /// The attack map as observed: once the TDC has a valid firing solution for the tube,
+    /// the torpedo's course as a thin green line from the boat out along the set gyro angle
+    /// (one line per tube of a salvo, fanned by the spread angle). A plain torpedo's line
+    /// carries its run time (`mm:ss`) at its end; a pattern runner's ([`course_lines`])
+    /// shows its pattern legs and no clock. Each running torpedo is a short olive dash
+    /// along its course (the map's `Torp.tga` symbol, 2 × 15 layout pixels), no track
+    /// behind it.
     fn draw_attack_tracks(&self, c: &mut Canvas, p: &Plot, snap: &Snapshot) {
-        let tdc = snap.player.as_ref().and_then(|pl| pl.tdc.as_ref());
-        let locked = tdc.is_some_and(|t| t.tdc.lock.is_some());
-        let speed = tdc.and_then(|t| t.torpedo_speed).unwrap_or(0.0);
-        if let Some(plot) = self.plot.as_ref().filter(|_| !locked) {
-            for line in course_lines(plot, speed) {
+        let tubes = snap.player.as_ref().map(|pl| &pl.tubes[..]).unwrap_or(&[]);
+        if let Some(plot) = self.plot.as_ref() {
+            let info = |tube: u8| {
+                let t = tubes.iter().find(|t| t.index == tube);
+                TubeInfo {
+                    pattern: t.is_some_and(|t| {
+                        matches!(t.guidance, Some(GuidanceKind::Fat | GuidanceKind::Lut))
+                    }),
+                    speed: t.and_then(|t| t.torpedo_speed).unwrap_or(0.0),
+                }
+            };
+            for line in course_lines(plot, info) {
                 let pts: Vec<DVec2> = line
                     .points
                     .iter()
                     .map(|q| p.cam.to_screen(*q, p.size))
                     .collect();
                 c.polyline(&pts, 1.0, ATTACK_TRACK);
-                if let (true, Some(end), Some(t)) =
-                    (run_time_shown(locked), pts.last(), line.run_time)
-                {
+                if let (Some(end), Some(t)) = (pts.last(), line.run_time) {
                     c.label(
                         end.x as i32 + 6,
                         end.y as i32 - 4,
@@ -732,29 +739,35 @@ pub(super) struct CourseLine {
     pub run_time: Option<f64>,
 }
 
-/// The course lines of the TDC's firing tubes (one for a single shot, one per tube of a
-/// salvo, fanned by the spread) with the run time at the torpedo speed `speed` (m/s; the
-/// data's setting). The length is the setting's range as the plot's path runs it.
+/// What the course line needs of a tube's torpedo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct TubeInfo {
+    /// A pattern runner (the data's pattern guidance): legs shown, no clock.
+    pub pattern: bool,
+    /// Running speed at the speed setting (m/s; 0 = unknown).
+    pub speed: f64,
+}
+
+/// The course lines of the TDC's firing tubes that have a valid solution (one for a single
+/// shot, one per tube of a salvo, fanned by the spread). The length is the setting's range
+/// as the plot's path runs it (a pattern runner's path includes its legs); the run time is
+/// the length over the tube's torpedo speed, none for a pattern runner.
 pub(super) fn course_lines(
     plot: &opensh_sim::tdc::plot::AttackPlot,
-    speed: f64,
+    tube: impl Fn(u8) -> TubeInfo,
 ) -> Vec<CourseLine> {
     plot.shots
         .iter()
-        .filter(|s| s.path.len() >= 2)
+        .filter(|s| s.valid && s.path.len() >= 2)
         .map(|s| {
+            let info = tube(s.tube);
             let length: f64 = s.path.windows(2).map(|w| w[0].distance(w[1])).sum();
             CourseLine {
                 points: s.path.clone(),
-                run_time: (speed > 0.0).then(|| length / speed),
+                run_time: (!info.pattern && info.speed > 0.0).then(|| length / info.speed),
             }
         })
         .collect()
-}
-
-/// Whether the run time is written at the line's end: only while no target is locked.
-pub(super) fn run_time_shown(locked: bool) -> bool {
-    !locked
 }
 
 #[cfg(test)]
@@ -804,7 +817,7 @@ mod tests {
             &Default::default(),
             None,
         );
-        let lines = course_lines(&plot(vec![shot(path, 0.0)]), 20.0);
+        let lines = course_lines(&plot(vec![shot(path, 0.0)]), plain(20.0));
         assert_eq!(lines.len(), 1);
         let end = *lines[0].points.last().unwrap();
         // East of a boat heading north, after a short gyro turn.
@@ -823,7 +836,7 @@ mod tests {
                 shot(fan(0.0), 0.0),
                 shot(fan(spread), spread),
             ]),
-            15.0,
+            plain(15.0),
         );
         assert_eq!(lines.len(), 3);
         assert!(lines[0].points[1].x < lines[1].points[1].x);
@@ -837,14 +850,32 @@ mod tests {
             shot(vec![DVec2::ZERO], 0.0),
             shot(vec![DVec2::ZERO, DVec2::Y * 100.0], 0.0),
         ]);
-        let lines = course_lines(&p, 0.0);
+        let lines = course_lines(&p, plain(0.0));
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].run_time, None);
     }
 
     #[test]
-    fn the_run_time_shows_only_unlocked() {
-        assert!(run_time_shown(false));
-        assert!(!run_time_shown(true));
+    fn a_pattern_runner_has_no_clock_and_an_invalid_shot_no_line() {
+        let path = vec![DVec2::ZERO, DVec2::Y * 3000.0];
+        let mut bad = shot(path.clone(), 0.0);
+        bad.valid = false;
+        let p = plot(vec![shot(path, 0.0), bad]);
+        let pattern = |_| TubeInfo {
+            pattern: true,
+            speed: 15.0,
+        };
+        let lines = course_lines(&p, pattern);
+        assert_eq!(lines.len(), 1, "only the valid solution's line");
+        assert_eq!(lines[0].run_time, None);
+        let lines = course_lines(&p, plain(15.0));
+        assert!((lines[0].run_time.unwrap() - 200.0).abs() < 1e-9);
+    }
+
+    fn plain(speed: f64) -> impl Fn(u8) -> TubeInfo {
+        move |_| TubeInfo {
+            pattern: false,
+            speed,
+        }
     }
 }

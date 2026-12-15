@@ -26,7 +26,7 @@
   pointer; in base they are hidden (observed on the barracks page). A click on an
   enabled square emits `PageCommand::ArrangeCrew(string id)` (`Hud::crew_preset_press`,
   `hud/crew_page.rs`), which the game turns into `CrewCommand::Arrange`
-  (`simulation/crew.md`, "Arrangements"); a greyed square's click does nothing and gives no
+  (`simulation/crew.md`, "Arrangements"; no square mans the bridge and a gun together); a greyed square's click does nothing and gives no
   message. `Hud::crew_presets` (tests). The
   team's silhouette panel (`MatFlags=0x0`) is drawn opaque (`assets::mark_material_blends`,
   `documentation/ui/pipeline.md`). The team's title shows the layout's hammer badge
@@ -107,18 +107,28 @@
   boat's fit, else the first), the silhouette `BitmapArray` by boat type, and the team's target text
   (location string 636 + id and its repair time, or string 504 without a team).
   The description area (the crew page's panel below the row, `Crew::description_place`):
-  a click on a repair icon selects its location (`PageState::damage_sel`; hovering a
-  compartment title on the crew page clears it) and the panel lists, in tab columns
+  a click on a location's picture on the drawing (`Hot::DamageSelect`), on its repair
+  icon (also sends the team; a second click on the same icon clears the detail) or on its
+  tick box (the crew page's title, matched to the location by name) selects it
+  (`PageState::damage_sel`). Hovering does not pick: hovering a compartment title still
+  lights it, and its crew description shows only while nothing is selected (the damage
+  detail wins the panel). Submerged, the icon of the bridge, deck gun or flak gives text
+  109 as a message (`hud_layer::damage_command`). The panel updates live and the panel lists, in tab columns
   headed "Comp. and Subsystems" (44), "Status" (42) and "hh/mm" (43), the location (state
   by its damage level, strings 550..555, 559 when destroyed), each damaged part of that
   location (name 451 + slot, state 557..559) and, while it takes water, "Flooding
-  Recovery" (720) with the pumps' time to empty it (`hud::damage::description_rows`,
+  Recovery" (720) with the crew's time to clear the water, `m:ss sec`
+  (`LocationView::recovery_time`: water in the room over `RECOVERY_RATE` (*ours*,
+  0.03 m³/s at work speed 1) times the room crew's repair work speed, times the
+  realistic-repair factor; no depth term, inflow not allowed for; `hud::damage::recovery_text`;
+  `hud::damage::description_rows`,
   `description_text`). "Critical" and "Destroyed" are tagged red (the hull ring's red);
   a time shows only when the boat has a team and the sim has a rate to work at
   (`DamageCompartmentModel::repair_time`, `DamageSystemModel::repair_time`, estimates
-  as `hh:mm` in the packs). The columns' tab stop is 0.4 of the panel's width *(guess)*.
+  as `hh:mm` in the packs). The columns sit at 0.4 and 0.8 of the panel's width *(guess)*: `set_text_tab` for the status, `set_text_tab_second` for the time (a line's second run of TABs; the help page's one fixed column is unchanged).
   The data's templates 502/503 (the hover description with `%s` slots) are not used.
-  `damage_clocks` gives the screen rectangles of `[CLK_DAMk]` / `[CLK_FLk]` with `mm:ss`
+  `damage_clocks` gives the screen rectangles of `[CLK_DAMk]` / `[CLK_FLk]` (only the rooms
+  inside the hull, ids 1..8; the flooding clock counts down to the room being full) with `mm:ss`
   texts (the layout has no text items for them; the game draws them). Repair estimates in
   the packs (`DamageModel::estimate_hours`, from `Tuning::repair_estimate_step`) read whole
   hours rounded up as `hh:mm` ("01:00" even for a short job; `hud::damage::estimate_text`);

@@ -367,8 +367,14 @@ impl Hud {
                     self.page_commands.push(PageCommand::TorpedoCard(card));
                 }
             }
-            Hot::RepairTeam(k) => {
+            Hot::DamageSelect(k) => {
                 self.page_state.damage_sel = Some(k);
+                self.page_state.crew_info = None;
+            }
+            Hot::RepairTeam(k) => {
+                // A second click on the same icon clears the detail.
+                let sel = self.page_state.damage_sel;
+                self.page_state.damage_sel = (sel != Some(k)).then_some(k);
                 self.page_state.crew_info = None;
                 let order = self.model.damage.as_ref().and_then(|d| d.team_order);
                 let target = (order != Some(k)).then_some(k);
