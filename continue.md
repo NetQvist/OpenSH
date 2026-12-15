@@ -33,10 +33,12 @@ Hand-off note, 2026-12-16. Not part of the documentation; update or remove it as
 - **Career soak** (`opensh::stress_soak stress_soak_career_patrol`, real data):
   - The observer decided: a combat loss is a valid outcome (`ended=lost_in_combat`, cause
     printed); only engine faults fail. Stock 1940, 1942 and 1943 (seed 1) pass.
-  - OAE 1943:1 fails: two save round trips (sim guns: a unit's mounts have 4 rows, the
-    scenario 2), and the heap grows +5.5 MB per simulated day in the second half (new).
-    It was also lost to shell fire at 93 h while in phase InBase near Brest, after the
-    report said "Return": a boat in port being shot looks wrong; look into it.
+  - OAE 1943:1 passes (lost in combat to a destroyer 175 km off Brest; "InBase" after a
+    loss is the soak's label, not a docking). Its save round trips are fixed (joining
+    traffic keeps its fit date). The heap still grows +4.0 MB per simulated day (was 5.5),
+    just under the soak's limit: the rows of units in play are as wide as all units ever
+    streamed in (about 20 KB per streamed unit); fixing that needs sparse track rows or
+    reused unit slots (`documentation/simulation/core.md`, "Long patrols").
   - Not finished (cut at 90 min wall on a loaded machine, no fault seen): OAE and GWX 1940
     and 1942. GWX 1943 never ran. Run them one or two at a time.
   - Side finding: the pumps keep running with a flat battery.
