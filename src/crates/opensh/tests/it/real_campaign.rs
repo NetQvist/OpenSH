@@ -12,7 +12,7 @@ fn patrol(root: &std::path::Path, seed: u64) -> (String, opensh::campaign::Strea
     let vfs = open_vfs(&[root.to_path_buf()]).unwrap();
     let start = PatrolStart::parse("1941-06-01T12:00", "47.5N,5W", "SSTypeVIIC", 200.0).unwrap();
     let t = std::time::Instant::now();
-    let (scenario, streamer) = patrol_scenario(&vfs, &start, seed).unwrap();
+    let (scenario, streamer) = patrol_scenario(&vfs, &start, seed, Default::default()).unwrap();
     println!("patrol built in {:.2?}", t.elapsed());
     let mut session = Session::new(scenario).unwrap();
     session.patrol = Some(streamer);
@@ -62,7 +62,7 @@ fn real_campaign_groups_leave() {
     };
     let vfs = open_vfs(&[root]).unwrap();
     let start = PatrolStart::parse("1941-06-01T12:00", "49.0N,5.1W", "SSTypeVIIC", 20.0).unwrap();
-    let (scenario, streamer) = patrol_scenario(&vfs, &start, 1).unwrap();
+    let (scenario, streamer) = patrol_scenario(&vfs, &start, 1, Default::default()).unwrap();
     let mut session = Session::new(scenario).unwrap();
     session.patrol = Some(streamer);
     session.run(&[], 1800 * 20, |_| 0.0);

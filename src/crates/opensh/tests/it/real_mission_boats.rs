@@ -135,8 +135,14 @@ fn real_mission_boats_menu_shows_the_choices() {
         return;
     };
     let model = realism_model(&vfs);
-    let mut front =
-        FrontEnd::open(vfs.roots(), opensh::config::defaults(&model), model, false).unwrap();
+    let mut front = FrontEnd::open(
+        vfs.roots(),
+        opensh::config::defaults(&model),
+        model,
+        false,
+        opensh::profile::SetRules::detect(&vfs).profile,
+    )
+    .unwrap();
     let xxi = front
         .stack
         .data

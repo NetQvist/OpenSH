@@ -139,10 +139,10 @@ pub(crate) struct FrameUniforms {
     /// The water volume's optics (`frame.wgsl`, "Water"; [`crate::UnderwaterLook`]):
     /// extinction `c`, scattering `b`, daylight falloff `K_d`, per metre (rgb).
     pub water_optics: [[f32; 4]; 3],
-    /// World anchoring of the procedural patterns on and under the sea (`frame.wgsl`,
-    /// `anchor`): the render origin's world `(x, z)` modulo [`CAUSTIC_PERIOD_M`] (xy) and
-    /// modulo [`RIPPLE_PERIOD_M`] (zw), so the patterns stay in the world when the origin
-    /// moves with the focused unit or the free camera.
+    /// World anchoring of the procedural patterns on the sea (`frame.wgsl`, `anchor`):
+    /// xy unused (0), the render origin's world `(x, z)` modulo [`RIPPLE_PERIOD_M`] (zw),
+    /// so the rain rings stay in the world when the origin moves with the focused unit or
+    /// the free camera.
     pub anchor: [f32; 4],
     /// The sky from the data (`data_sky`; all zero: the atmosphere model's sky).
     pub data_sky: crate::data_sky::DataSkyUniforms,
@@ -150,19 +150,14 @@ pub(crate) struct FrameUniforms {
     pub marks: crate::hull_marks::HullMarkUniforms,
 }
 
-/// Period (m) of the caustic network (`forward.wgsl`, `caustics`): 50 × 256 cells of
-/// 1.6 m, whole periods of both layers' 256-cell noise (the turned layer's 3-4-5 rotation
-/// and 1.3 scale map it to 52 × 39 of its own periods).
-pub const CAUSTIC_PERIOD_M: f64 = 20_480.0;
 /// Period (m) of the rain rings on the sea (`weather.wgsl`, `wx_rain_ripples`): 1850 cells
 /// of 0.55 m and 2750 of 0.37 m.
 pub const RIPPLE_PERIOD_M: f64 = 1_017.5;
 
 /// The frame's [`FrameUniforms::anchor`] for a render origin at world `(x, z)`.
 pub(crate) fn pattern_anchor(origin: glam::DVec2) -> [f32; 4] {
-    let c = origin.rem_euclid(glam::DVec2::splat(CAUSTIC_PERIOD_M));
     let r = origin.rem_euclid(glam::DVec2::splat(RIPPLE_PERIOD_M));
-    [c.x as f32, c.y as f32, r.x as f32, r.y as f32]
+    [0.0, 0.0, r.x as f32, r.y as f32]
 }
 
 fn water_optics(look: &crate::UnderwaterLook) -> [[f32; 4]; 3] {
@@ -309,6 +304,11 @@ pub(crate) struct MaterialUniforms {
     /// animated textures' tile (`crate::texanim`), the identity otherwise.
     pub uv0: [f32; 4],
     pub uv1: [f32; 4],
+    /// The data's `Caustics` placement: `ScaleX`, `ScaleY`, `ScaleZ`, `OffsetY`.
+    pub caustics: [f32; 4],
+    /// The caustics picture's frame as a tile transform (scale xy, offset zw; `crate::texanim`);
+    /// all zero for a material without caustics.
+    pub caustic_tile: [f32; 4],
 }
 
 /// `Params` uniform in `tonemap.wgsl`.
@@ -491,7 +491,7 @@ mod tests {
             std::mem::size_of::<CascadeUniforms>() as u64,
             CASCADE_STRIDE
         );
-        assert_eq!(std::mem::size_of::<MaterialUniforms>(), 80);
+        assert_eq!(std::mem::size_of::<MaterialUniforms>(), 112);
         assert_eq!(std::mem::size_of::<TonemapUniforms>(), 96);
         assert_eq!(std::mem::size_of::<ExposureUniforms>(), 48);
         assert_eq!(std::mem::size_of::<OceanUniforms>(), 1040);

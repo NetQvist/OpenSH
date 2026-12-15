@@ -430,6 +430,8 @@ pub struct MissionSky {
     /// (`documentation/rendering/storm.md`, "Lightning"); handed to the renderer once.
     storm: Option<opensh_app::storm::StormLook>,
     storm_applied: bool,
+    /// The data's caustics picture, handed to the renderer at the next [`Self::apply`].
+    caustics: Option<opensh_render::TextureData>,
     /// The lightning schedule's seed (from the mission's start and place).
     storm_seed: u64,
     /// The clock up to which thunder was started ([`MissionSky::thunders`]).
@@ -457,6 +459,7 @@ impl MissionSky {
             moon_light: 1.0,
             storm: None,
             storm_applied: false,
+            caustics: None,
             storm_seed: storm_seed(&info),
             thunder_clock: std::cell::Cell::new(None),
         }
@@ -476,6 +479,7 @@ impl MissionSky {
             .inspect_err(|e| tracing::warn!("sky from the data: {e:#}"))
             .ok();
         self.storm = opensh_app::storm::StormLook::load(vfs);
+        self.caustics = opensh_app::caustics::load(vfs);
         self
     }
 
@@ -605,6 +609,9 @@ impl MissionSky {
     /// weather to it).
     pub fn apply(&mut self, renderer: &mut Renderer, seconds: f64, origin: DVec3) -> Lighting {
         renderer.set_material_clock(seconds);
+        if let Some(picture) = self.caustics.take() {
+            opensh_app::caustics::apply(renderer, &picture);
+        }
         let at = self.world_origin + origin;
         renderer.set_weather(Some(&Weather {
             time_s: seconds,

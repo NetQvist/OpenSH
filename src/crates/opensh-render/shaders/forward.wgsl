@@ -31,6 +31,10 @@ struct Material {
     // texture's tile (src/texanim.rs), the identity otherwise.
     uv0: vec4<f32>,
     uv1: vec4<f32>,
+    // The data's `Caustics` placement (ScaleX, ScaleY, ScaleZ, OffsetY) and the caustics
+    // picture's frame as a tile transform (scale xy, offset zw; all zero: no caustics).
+    caustics: vec4<f32>,
+    caustic_tile: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var base_tex: texture_2d<f32>;
@@ -59,6 +63,8 @@ struct VsOut {
     @location(1) normal: vec3<f32>,
     @location(2) uv0: vec2<f32>,
     @location(3) uv1: vec2<f32>,
+    // The vertex in the drawing node's own frame (the caustics' placement).
+    @location(4) local_pos: vec3<f32>,
 };
 
 @vertex
@@ -72,6 +78,7 @@ fn vs_main(in: VsIn) -> VsOut {
     out.normal = normal_matrix * in.normal;
     out.uv0 = in.uv0 * material.uv0.xy + material.uv0.zw;
     out.uv1 = in.uv1 * material.uv1.xy + material.uv1.zw;
+    out.local_pos = in.position;
     return out;
 }
 
@@ -155,67 +162,43 @@ fn water_hemisphere(n_y: f32) -> vec3<f32> {
 }
 
 // ---- Sunlight under water: Fresnel and caustics ------------------------------------------
-// (documentation/rendering/under-water.md, "Caustics"). A procedural caustic network (two
-// drifting layers of ridged value noise, the common real-time stand-in for the focused
-// light of the waves; no texture), laid along the refracted sun from the point of the
-// surface the light came through. Mean 1, so the light's average stays. Anchored to the
-// world (frame.anchor.xy, gpu.rs `pattern_anchor`): the noise repeats every
-// CAUSTIC_PERIOD cells, so the origin's world position reduced by the pattern's period
-// leaves it where it is.
+// (documentation/rendering/under-water.md, "Caustics"). The data's caustics picture
+// (frame binding 15, data/Misc/caustics.tga: four frames stacked as bands, each a pattern
+// at its top fading to an even grey at its bottom) on the materials of the nodes that carry
+// the data's `Caustics` controller (material.caustics), its frame stepped at the
+// controller's FPS (material.caustic_tile, src/texanim.rs). Placed along the node's own
+// axes (our reading of the controller's names): across the band by
+// ScaleX * x + ScaleZ * z, down it by OffsetY + ScaleY * y, so the pattern sits round the
+// node's waterline and fades below it.
+@group(0) @binding(15) var caustics_tex: texture_2d<f32>;
 
-// Cells after which the caustic noise repeats (gpu.rs `CAUSTIC_PERIOD_M`: 50 periods of
-// the first layer, 52 x 39 of the turned one).
-const CAUSTIC_PERIOD: i32 = 256;
-
-fn caustic_hash(cell: vec2<i32>) -> f32 {
-    let i = ((cell % CAUSTIC_PERIOD) + CAUSTIC_PERIOD) % CAUSTIC_PERIOD;
-    var x = u32(i.x) * 1664525u + u32(i.y) * 1013904223u;
-    x = (x ^ (x >> 16u)) * 0x7feb352du;
-    x = (x ^ (x >> 15u)) * 0x846ca68bu;
-    x = x ^ (x >> 16u);
-    return f32(x) * (1.0 / 4294967296.0);
-}
-
-fn caustic_noise(q: vec2<f32>) -> f32 {
-    let i = vec2<i32>(floor(q));
-    let f = q - floor(q);
-    let u = f * f * (3.0 - 2.0 * f);
-    let a = caustic_hash(i);
-    let b = caustic_hash(i + vec2<i32>(1, 0));
-    let c = caustic_hash(i + vec2<i32>(0, 1));
-    let d = caustic_hash(i + vec2<i32>(1, 1));
-    return a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y;
-}
-
-// Caustic cell size (m) and drift (m/s); the second layer is turned and 1.3 times finer.
-const CAUSTIC_CELL: f32 = 1.6;
-const CAUSTIC_DRIFT: f32 = 0.25;
-// Mean of the two ridged layers to the 4th power (measured over 200 000 samples).
-const CAUSTIC_MEAN: f32 = 0.604;
-// Strength just under the surface, and the depth (m) over which it fades (the network
-// blurs as the light spreads).
-const CAUSTIC_STRENGTH: f32 = 0.5;
+// A frame's band is eight times as wide as tall (512 x 64 texels): `u` runs along it in
+// eighths so its texels come out square when ScaleZ and |ScaleY| match (our choice).
+const CAUSTIC_BAND_ASPECT: f32 = 8.0;
+// The depth (m) over which the pattern fades (the light spreads; ours).
 const CAUSTIC_FADE: f32 = 14.0;
 // Share of the caustics' contrast in the diffuse light from the window.
 const CAUSTIC_AMBIENT: f32 = 0.5;
 
-// Caustic brightness (mean 1) at world point `p` under water, and its strength (0..1).
-fn caustics(p: vec3<f32>) -> vec2<f32> {
-    let up = -water_sun_dir();
-    let depth = water_depth(p.y);
-    let s = (p.xz + frame.anchor.xy + up.xz / max(up.y, 0.2) * depth) / CAUSTIC_CELL;
-    let t = frame.weather.precip.w * CAUSTIC_DRIFT / CAUSTIC_CELL;
-    let r1 = 1.0 - abs(2.0 * caustic_noise(s + vec2<f32>(t, 0.7 * t)) - 1.0);
-    let s2 = vec2<f32>(0.8 * s.x + 0.6 * s.y + 37.0, -0.6 * s.x + 0.8 * s.y + 11.0) * 1.3;
-    let r2 = 1.0 - abs(2.0 * caustic_noise(s2 - vec2<f32>(0.6 * t, t)) - 1.0);
-    let r1s = r1 * r1;
-    let r2s = r2 * r2;
-    let pattern = (r1s * r1s + r2s * r2s) / CAUSTIC_MEAN;
+// Caustic brightness at world point `p` under water (`local`: the point in the node's
+// frame), the picture's grey doubled (mid-grey 1, a modulate-2x reading), and its strength
+// (0..1). No caustics on materials without the controller.
+fn caustics(p: vec3<f32>, local: vec3<f32>) -> vec2<f32> {
+    let tile = material.caustic_tile;
+    if tile.y <= 0.0 {
+        return vec2<f32>(1.0, 0.0);
+    }
+    let c = material.caustics;
+    let u = (c.x * local.x + c.z * local.z) / CAUSTIC_BAND_ASPECT;
+    // Down the band, kept half a texel inside the frame so the next frame never bleeds in.
+    let inset = 0.5 / max(f32(textureDimensions(caustics_tex).y) * tile.y, 1.0);
+    let v = clamp(c.w + c.y * local.y, inset, 1.0 - inset);
+    let grey = textureSampleLevel(caustics_tex, cloud_samp, vec2<f32>(u, v * tile.y + tile.w), 0.0).r;
     // Strongest under a clear sky with the sun up; gone under overcast and by night.
     let sun_up = max(frame.sun_dir.y, 0.0);
-    let strength = CAUSTIC_STRENGTH * frame.weather.cloud_map2.z * smoothstep(0.0, 0.08, sun_up)
-        * exp(-depth / CAUSTIC_FADE);
-    return vec2<f32>(pattern, strength);
+    let strength = frame.weather.cloud_map2.z * smoothstep(0.0, 0.08, sun_up)
+        * exp(-water_depth(p.y) / CAUSTIC_FADE);
+    return vec2<f32>(2.0 * grey, strength);
 }
 
 // Share of the transmitted sun that still shines as a beam under the surface: the waves
@@ -494,7 +477,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let l = normalize(mix(frame.sun_dir.xyz, -water_sun_dir(), under));
     var caustic = vec2<f32>(1.0, 0.0);
     if under > 0.0 {
-        caustic = caustics(in.world_pos);
+        caustic = caustics(in.world_pos, in.local_pos);
     }
     let sun_in_water = mix(1.0, water_sun(caustic), under);
     let h = normalize(l + v);

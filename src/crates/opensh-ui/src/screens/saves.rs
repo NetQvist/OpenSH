@@ -10,10 +10,9 @@
 //! headline (`debrief::Leaving`, `documentation/game/patrols.md`, "Leaving a mission").
 //!
 //! The game does the saving and loading ([`Action::SaveGame`], [`Action::LoadGame`]); the
-//! saves are the `*.patrol` files of [`saves_dir`].
+//! saves are the `*.patrol` files of [`super::FrontEndData::saves_dir`].
 
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
 
 use opensh_formats::menu::ItemKind;
 
@@ -50,20 +49,6 @@ pub mod strings {
 
 /// File extension of patrol saves (as the game writes them).
 pub const EXTENSION: &str = "patrol";
-
-static SAVES_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
-
-/// Sets the folder of patrol saves (the game, from its settings path).
-pub fn set_saves_dir(dir: Option<PathBuf>) {
-    if let Ok(mut d) = SAVES_DIR.write() {
-        *d = dir;
-    }
-}
-
-/// The folder of patrol saves, if any.
-pub fn saves_dir() -> Option<PathBuf> {
-    SAVES_DIR.read().ok().and_then(|d| d.clone())
-}
 
 /// One save in the folder.
 #[derive(Debug, Clone, PartialEq)]
@@ -122,7 +107,12 @@ impl PauseMenu {
         if !open {
             return;
         }
-        self.saves = saves_dir().map(|d| list_saves(&d)).unwrap_or_default();
+        self.saves = cx
+            .data
+            .saves_dir
+            .as_deref()
+            .map(list_saves)
+            .unwrap_or_default();
         let rows = self.saves.iter().map(|s| s.name.clone()).collect();
         if let Some(list) = cx.item_named("NameList") {
             cx.state.set_rows(list, rows);
@@ -270,7 +260,12 @@ pub struct LoadSaves {
 
 impl LoadSaves {
     fn list(&mut self, cx: &mut ScreenCtx<'_>) {
-        self.saves = saves_dir().map(|d| list_saves(&d)).unwrap_or_default();
+        self.saves = cx
+            .data
+            .saves_dir
+            .as_deref()
+            .map(list_saves)
+            .unwrap_or_default();
         self.selected = self.selected.min(self.saves.len().saturating_sub(1));
         let rows = if self.saves.is_empty() {
             vec![cx.string(strings::NOTHING)]

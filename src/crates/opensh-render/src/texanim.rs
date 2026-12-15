@@ -7,15 +7,36 @@
 //! frame and rewrites only those 16 bytes; with no animated material nothing runs.
 
 use glam::Vec4;
-use opensh_assets::texanim::{IDENTITY, TexUnit, TextureAnimation};
+use opensh_assets::texanim::{TexUnit, TextureAnimation};
 
 use crate::MaterialHandle;
+
+/// Which tile transform of a material's uniforms an animation steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Slot {
+    /// The base texture's (`uv0`).
+    Base,
+    /// The light map's (`uv1`).
+    Second,
+    /// The caustics picture's frame (`caustic_tile`; `opensh_assets::caustics`).
+    Caustics,
+}
+
+impl From<TexUnit> for Slot {
+    fn from(unit: TexUnit) -> Self {
+        match unit {
+            TexUnit::Base => Slot::Base,
+            TexUnit::Second => Slot::Second,
+        }
+    }
+}
 
 /// One animated material.
 #[derive(Debug)]
 struct Entry {
     material: MaterialHandle,
     animation: TextureAnimation,
+    slot: Slot,
     /// The transform in the material's uniforms.
     written: Vec4,
 }
@@ -29,12 +50,20 @@ pub(crate) struct AnimatedMaterials {
 }
 
 impl AnimatedMaterials {
-    /// Registers an uploaded material; its uniforms start at the identity transform.
-    pub fn add(&mut self, material: MaterialHandle, animation: TextureAnimation) {
+    /// Registers an uploaded material whose `slot` follows `animation`; its uniforms
+    /// start at `written`.
+    pub fn add(
+        &mut self,
+        material: MaterialHandle,
+        animation: TextureAnimation,
+        slot: Slot,
+        written: Vec4,
+    ) {
         self.entries.push(Entry {
             material,
             animation,
-            written: IDENTITY,
+            slot,
+            written,
         });
     }
 
@@ -58,13 +87,13 @@ impl AnimatedMaterials {
         self.entries.len()
     }
 
-    /// Calls `write(material, unit, transform)` for every material whose tile changed
+    /// Calls `write(material, slot, transform)` for every material whose tile changed
     /// since the last call.
-    pub fn update(&mut self, mut write: impl FnMut(MaterialHandle, TexUnit, Vec4)) {
+    pub fn update(&mut self, mut write: impl FnMut(MaterialHandle, Slot, Vec4)) {
         for e in &mut self.entries {
             let t = e.animation.uv_transform(self.clock);
             if t != e.written {
-                write(e.material, e.animation.unit, t);
+                write(e.material, e.slot, t);
                 e.written = t;
             }
         }
@@ -75,7 +104,7 @@ impl AnimatedMaterials {
 mod tests {
     use super::*;
     use crate::handle::Slots;
-    use opensh_assets::texanim::PlayMode;
+    use opensh_assets::texanim::{IDENTITY, PlayMode};
 
     fn flag() -> TextureAnimation {
         TextureAnimation {
@@ -94,7 +123,7 @@ mod tests {
         let mut slots: Slots<crate::renderer::MaterialKind, ()> = Slots::default();
         let h = slots.insert(());
         let mut a = AnimatedMaterials::default();
-        a.add(h, flag());
+        a.add(h, flag(), Slot::Base, IDENTITY);
         let mut writes = Vec::new();
         for t in [0.1, 0.2, 0.3, 1.1, 1.2, 2.5] {
             a.set_clock(t);
@@ -102,9 +131,39 @@ mod tests {
         }
         let offsets: Vec<[f32; 2]> = writes.iter().map(|w| [w.2.z, w.2.w]).collect();
         assert_eq!(offsets, [[0.0, 0.0], [0.5, 0.0], [0.0, 0.5]]);
-        assert!(writes.iter().all(|w| w.0 == h && w.1 == TexUnit::Base));
+        assert!(writes.iter().all(|w| w.0 == h && w.1 == Slot::Base));
         a.remove(h);
         assert_eq!(a.len(), 0);
+    }
+
+    /// A caustics flip-book steps its frame band at the controller's rate, starting from
+    /// the first frame written at upload.
+    #[test]
+    fn caustics_step_their_frames() {
+        let mut slots: Slots<crate::renderer::MaterialKind, ()> = Slots::default();
+        let h = slots.insert(());
+        let c = opensh_assets::caustics::Caustics {
+            scale: [0.0, -0.5, 1.0],
+            offset_y: 0.5,
+            fps: 16.0,
+        };
+        let book = c.flip_book();
+        let mut a = AnimatedMaterials::default();
+        a.add(h, book, Slot::Caustics, book.uv_transform(0.0));
+        let mut writes = Vec::new();
+        for t in [0.01, 0.07, 0.13, 0.2, 0.26] {
+            a.set_clock(t);
+            a.update(|m, s, x| writes.push((m, s, x.w)));
+        }
+        assert_eq!(
+            writes,
+            [
+                (h, Slot::Caustics, 0.25),
+                (h, Slot::Caustics, 0.5),
+                (h, Slot::Caustics, 0.75),
+                (h, Slot::Caustics, 0.0)
+            ]
+        );
     }
 
     #[test]

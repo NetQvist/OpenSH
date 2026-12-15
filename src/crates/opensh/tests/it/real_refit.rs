@@ -11,11 +11,11 @@ use std::path::{Path, PathBuf};
 use opensh::campaign::career::{read_save, save_profile, write_save};
 use opensh::campaign::desk;
 use opensh::menu::{FrontEnd, Launch, START_CAREER, parse_script, realism_model, run_script};
+use opensh::profile::SetRules;
 use opensh::session::{Session, open_vfs};
 use opensh_campaign::career::CareerData;
 use opensh_campaign::refit::{Item, Slot, parse_item};
 use opensh_testkit::stock_root;
-use opensh_ui::screens::career::set_careers_dir;
 
 const SIZE: (u32, u32) = (1600, 900);
 
@@ -28,21 +28,25 @@ fn careers_folder() -> PathBuf {
     }
 }
 
-fn front(root: &Path) -> FrontEnd {
+fn front(root: &Path, careers: &Path) -> FrontEnd {
     let vfs = open_vfs(&[root.to_path_buf()]).unwrap();
     let model = realism_model(&vfs);
-    FrontEnd::open(
+    let mut fe = FrontEnd::open(
         &[root.to_path_buf()],
         opensh::config::defaults(&model),
         model,
         false,
+        SetRules::detect(&vfs).profile,
     )
-    .unwrap()
+    .unwrap();
+    fe.stack.data.careers_dir = Some(careers.to_path_buf());
+    fe
 }
 
 /// Runs a launched patrol a few seconds and ends it in base 20 days after it left.
-fn sail(launch: Launch, vfs: &opensh_vfs::Vfs) -> opensh_sim::SimState {
-    let loaded = launch.load(vfs, 1).unwrap();
+fn sail(launch: Launch, vfs: &opensh_vfs::Vfs, careers: &Path) -> opensh_sim::SimState {
+    let rules = SetRules::detect(vfs);
+    let loaded = launch.load(vfs, &rules, Some(careers), 1).unwrap();
     let state = loaded.scenario.state.clone();
     let mut session = Session::new(loaded.scenario).unwrap();
     session.patrol = loaded.patrol;
@@ -64,13 +68,12 @@ fn real_refit_two_patrols_buy_and_fit() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let dir = careers_folder();
-    set_careers_dir(Some(dir.clone()));
     let vfs = open_vfs(std::slice::from_ref(&root)).unwrap();
-    let profile = save_profile(&vfs);
+    let profile = save_profile(&vfs, SetRules::detect(&vfs).profile);
     let data = CareerData::load(&vfs);
 
     // First patrol.
-    let mut fe = front(&root);
+    let mut fe = front(&root, &dir);
     let out = run_script(
         &mut fe,
         &parse_script(START_CAREER).unwrap(),
@@ -81,7 +84,7 @@ fn real_refit_two_patrols_buy_and_fit() {
     let Some(Launch::Career(l1)) = out.launch else {
         panic!("no career launch: {:?}", out.actions);
     };
-    let first = sail(Launch::Career(l1), &vfs);
+    let first = sail(Launch::Career(l1), &vfs, &dir);
     let save = {
         let mut saves: Vec<PathBuf> = std::fs::read_dir(&dir)
             .unwrap()
@@ -150,7 +153,7 @@ fn real_refit_two_patrols_buy_and_fit() {
     let Some(Launch::Career(l2)) = out.launch else {
         panic!("the office starts the next patrol: {:?}", out.actions);
     };
-    let second = sail(Launch::Career(l2), &vfs);
+    let second = sail(Launch::Career(l2), &vfs, &dir);
     let fit = second.fit.as_ref().expect("the career's fit on the boat");
     assert!(Slot::ALL.iter().any(|s| fit.get(*s) == Some(bought)));
     assert_eq!(

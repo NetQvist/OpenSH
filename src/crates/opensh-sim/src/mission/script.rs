@@ -96,7 +96,7 @@ impl Importance {
 }
 
 /// State of an objective (menu strings 579..581: Incomplete, Complete, Failed).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ObjectiveStatus {
     /// Not done yet.
     #[default]
@@ -108,7 +108,7 @@ pub enum ObjectiveStatus {
 }
 
 /// The mission's state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum MissionStatus {
     /// Running, primary objectives open.
     #[default]
@@ -122,7 +122,7 @@ pub enum MissionStatus {
 }
 
 /// Why the mission ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EndReason {
     /// The player's boat was lost.
     BoatLost,
@@ -186,7 +186,7 @@ pub struct MissionMessage {
 }
 
 /// Crew health counts (Mission Summary: "23 healthy, 0 wounded, 0 dead").
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct CrewCount {
     /// Healthy men.
     pub healthy: u32,

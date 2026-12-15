@@ -212,6 +212,90 @@ fn gpu_ui_matches_cpu_raster() {
     assert_eq!(renderer.last_frame_stats().ui_draw_calls, 0);
 }
 
+/// Four mirrored quarter pieces of an opaque picture (the stock binoculars' frame) meeting
+/// on whole pixels, magnified by a fractional scale, cover their seams on the GPU as on
+/// the CPU: the background shows nowhere along the shared edges (before, the CPU showed
+/// 1-px seams there; the pieces now snap to whole pixels and keep sub-texel crops whole).
+#[test]
+fn gpu_mirrored_pieces_meet_without_a_seam() {
+    let Some(mut renderer) = common::renderer() else {
+        return;
+    };
+    let mut store = TextureStore::default();
+    let px: Vec<u8> = (0..32 * 32)
+        .flat_map(|i| [(i % 32 * 8) as u8, (i / 32 * 8) as u8, 90, 255])
+        .collect();
+    let tex = store.insert(Texture::from_rgba("quarter", 32, 32, px));
+    let (w, h) = (120u32, 100u32);
+    // Seams at x 57 and y 45 (whole pixels after snapping); 32 texels over 45 px.
+    let piece = |src: Rect, dst: Rect| DrawCmd::Image {
+        texture: tex,
+        src,
+        dst,
+        tint: [255; 4],
+        clip: None,
+    };
+    let list = DrawList {
+        cmds: vec![
+            piece(
+                Rect::new(0.0, 0.0, 32.0, 32.0),
+                Rect::new(12.0, 0.0, 45.0, 45.0),
+            ),
+            piece(
+                Rect::new(32.0, 0.0, -32.0, 32.0),
+                Rect::new(57.0, 0.0, 45.0, 45.0),
+            ),
+            piece(
+                Rect::new(0.0, 32.0, 32.0, -32.0),
+                Rect::new(12.0, 45.0, 45.0, 52.0),
+            ),
+            piece(
+                Rect::new(32.0, 32.0, -32.0, -32.0),
+                Rect::new(57.0, 45.0, 45.0, 52.0),
+            ),
+        ],
+        ..DrawList::default()
+    };
+    let background = [255, 0, 255];
+    let cpu = raster::rasterize(&list, &store, w, h, [255, 0, 255, 255]);
+    let mut gpu_ui = GpuUi::default();
+    let gpu = render_image(
+        &mut renderer,
+        &mut gpu_ui,
+        &list,
+        &store,
+        (w, h),
+        background,
+    )
+    .expect("gpu render");
+    for (name, img) in [("cpu", &cpu), ("gpu", &gpu)] {
+        let px = |x: u32, y: u32| {
+            let k = ((y * w + x) * 4) as usize;
+            [img.pixels[k], img.pixels[k + 1], img.pixels[k + 2]]
+        };
+        // The picture's blue is 90 everywhere; the background's shows as more.
+        let magenta = |[_, _, b]: [u8; 3]| b > 120;
+        for y in 1..96 {
+            for x in [55, 56, 57, 58] {
+                assert!(
+                    !magenta(px(x, y)),
+                    "{name}: seam at {x},{y}: {:?}",
+                    px(x, y)
+                );
+            }
+        }
+        for x in 13..101 {
+            for y in [43, 44, 45, 46] {
+                assert!(
+                    !magenta(px(x, y)),
+                    "{name}: seam at {x},{y}: {:?}",
+                    px(x, y)
+                );
+            }
+        }
+    }
+}
+
 /// An odd-sized sheet (odd edges at every level) of hashed colours and alphas, with fully
 /// transparent and opaque runs.
 fn odd_sheet() -> Texture {

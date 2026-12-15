@@ -8,6 +8,7 @@ use opensh::menu::{
     FrontEnd, Launch, START_ACADEMY, START_CAREER, START_FIRST_MISSION, load_launch, parse_script,
     realism_model,
 };
+use opensh::profile::SetRules;
 use opensh::session::{Session, open_vfs};
 use opensh_sim::realism::Realism;
 use opensh_testkit::stock_root;
@@ -27,7 +28,14 @@ fn real_menu_starts_first_single_mission() {
     let vfs = open_vfs(std::slice::from_ref(&root)).unwrap();
     let model = realism_model(&vfs);
     let settings = opensh::config::defaults(&model);
-    let mut front = FrontEnd::open(&[root], settings.clone(), model, false).unwrap();
+    let mut front = FrontEnd::open(
+        &[root],
+        settings.clone(),
+        model,
+        false,
+        SetRules::detect(&vfs).profile,
+    )
+    .unwrap();
     let first = front
         .stack
         .data
@@ -74,8 +82,14 @@ fn real_menu_starts_academy_course() {
     };
     let vfs = open_vfs(std::slice::from_ref(&root)).unwrap();
     let model = realism_model(&vfs);
-    let mut front =
-        FrontEnd::open(&[root], opensh::config::defaults(&model), model, false).unwrap();
+    let mut front = FrontEnd::open(
+        &[root],
+        opensh::config::defaults(&model),
+        model,
+        false,
+        SetRules::detect(&vfs).profile,
+    )
+    .unwrap();
     let steps = parse_script(START_ACADEMY).unwrap();
     let out = opensh::menu::run_script(&mut front, &steps, SIZE, |_, _| Ok(())).unwrap();
     let Some(launch) = out.launch else {
@@ -87,7 +101,7 @@ fn real_menu_starts_academy_course() {
         .to_ascii_lowercase();
     assert!(path.starts_with("data/navalacademy/navigation/"), "{path}");
     println!("academy: {}", launch.describe());
-    let loaded = launch.load(&vfs, 1).unwrap();
+    let loaded = launch.load(&vfs, &SetRules::detect(&vfs), None, 1).unwrap();
     assert!(loaded.scenario.state.player().is_some());
     let mut session = Session::new(loaded.scenario).unwrap();
     session.run(&[], 5 * 20, |_| 0.0);
@@ -106,8 +120,14 @@ fn real_menu_starts_career_patrol() {
     };
     let vfs = open_vfs(std::slice::from_ref(&root)).unwrap();
     let model = realism_model(&vfs);
-    let mut front =
-        FrontEnd::open(&[root], opensh::config::defaults(&model), model, false).unwrap();
+    let mut front = FrontEnd::open(
+        &[root],
+        opensh::config::defaults(&model),
+        model,
+        false,
+        SetRules::detect(&vfs).profile,
+    )
+    .unwrap();
     let steps = parse_script(START_CAREER).unwrap();
     let out = opensh::menu::run_script(&mut front, &steps, SIZE, |_, _| Ok(())).unwrap();
     let Some(Launch::Career(career)) = out.launch.clone() else {
@@ -120,8 +140,9 @@ fn real_menu_starts_career_patrol() {
     );
     assert!(s.year >= 1939 && s.class.starts_with("SSType"));
     let data = opensh_campaign::career::CareerData::load(&vfs);
-    let profile = opensh::campaign::career::save_profile(&vfs);
-    let (c, _) = opensh::menu::career_of(&data, &career, 1, &profile).unwrap();
+    let rules = SetRules::detect(&vfs);
+    let profile = opensh::campaign::career::save_profile(&vfs, rules.profile);
+    let (c, _) = opensh::menu::career_of(&data, &career, 1, &profile, None).unwrap();
     let patrol = opensh::menu::patrol_of(&c, &data).unwrap();
     // The patrol starts in harbour: at the base's naval base unit (observed at a quay).
     let berth = data.berth(&s.base_name).expect("the base's berth");
@@ -130,7 +151,9 @@ fn real_menu_starts_career_patrol() {
         "harbour start {:.4}N {:.4}E heading {:.0}",
         patrol.at.lat, patrol.at.lon, patrol.heading_deg
     );
-    let loaded = Launch::Career(career.clone()).load(&vfs, 1).unwrap();
+    let loaded = Launch::Career(career.clone())
+        .load(&vfs, &rules, None, 1)
+        .unwrap();
     assert!(loaded.patrol.is_some());
     let state = &loaded.scenario.state;
     let player = state.player().expect("the boat loaded");
@@ -159,8 +182,14 @@ fn real_menu_in_game_resume_and_quit() {
     };
     let vfs = open_vfs(std::slice::from_ref(&root)).unwrap();
     let model = realism_model(&vfs);
-    let mut front =
-        FrontEnd::open(&[root], opensh::config::defaults(&model), model, false).unwrap();
+    let mut front = FrontEnd::open(
+        &[root],
+        opensh::config::defaults(&model),
+        model,
+        false,
+        SetRules::detect(&vfs).profile,
+    )
+    .unwrap();
     // No game: GO TO GAME is hidden.
     assert!(
         front
@@ -189,7 +218,14 @@ fn real_menu_settings_survive_the_file() {
     let vfs = open_vfs(std::slice::from_ref(&root)).unwrap();
     let model = realism_model(&vfs);
     let defaults = opensh::config::defaults(&model);
-    let mut front = FrontEnd::open(&[root], defaults.clone(), model.clone(), false).unwrap();
+    let mut front = FrontEnd::open(
+        &[root],
+        defaults.clone(),
+        model.clone(),
+        false,
+        SetRules::detect(&vfs).profile,
+    )
+    .unwrap();
     let steps = parse_script("click:7; click:957; click:1932; click:958").unwrap();
     let out = opensh::menu::run_script(&mut front, &steps, SIZE, |_, _| Ok(())).unwrap();
     let changed = out

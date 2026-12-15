@@ -45,8 +45,8 @@ vehicles or parked aircraft (the land layers' classes, searched: bunkers, AA pla
 searchlights, bases and those structures).
 
 **Per-set switches** (the profile's `[CAMPAIGN WORLD]`, `[REPORTS] ContactReportInterval`,
-`[RESUPPLY] PackTanker`: `world::WorldRules`, set by the game at start-up,
-`opensh::campaign::world::set_world_rules`). Stock has no intercept orders, no wolfpack
+`[RESUPPLY] PackTanker`: `world::WorldRules`, read when the data is opened
+(`opensh::profile::SetRules::world`) and given to the patrol's `WorldRun`). Stock has no intercept orders, no wolfpack
 gathering, assembly or attack messages, no reports of other boats' sinkings and no
 grid-change request (the observer, 2026-12-14; the grid change is off where the set lacks its
 strings 2919–2925). The packs keep what their documents and data support: intercept orders
@@ -209,5 +209,5 @@ with `BoatKillReports`) and is the player's only if the player also hit it (`ope
 in the bubble come into play 6 km from it, heading for it (`WorldRun::spawn_pack`, class from
 the last report scan). The AI torpedoes running and the ships they struck are not saved.
 
-Not modelled yet: the interface's buttons for the requests (the board takes them:
+Not modelled yet: the interface's buttons for the requests (they go to the simulation thread with the orders:
 `careers.md`, "Requests and outcomes at sea"); the other boats' tonnage on the aces list.

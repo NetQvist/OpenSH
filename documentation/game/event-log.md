@@ -57,7 +57,7 @@ group radius our choice)*; neither line has a data string, and stock has no voic
 the torpedo line (text only there). Ranges the officers report in metres (the sound man's
 sonar echo) are rounded by the data set's `ReportRules::range_steps` (profile `[REPORTS]
 RangeSteps`; both packs 50 m to 500 m, 100 m to 2 km, 200 m to 4 km, 500 m to 9 km,
-1000 m to 12 km, 2000 m beyond; stock to the metre; `set_report_rules` at data opening). The docking and "follow
+1000 m to 12 km, 2000 m beyond; stock to the metre; given to `EventLog::new` from `SetRules::reports`). The docking and "follow
 the escort" lines (WO; texts 4612-4615 of the menu strings; no trigger is defined in data) await the harbour flow
 (follow-up). The escorts' and convoys' own decisions (an escort called in or giving up, a convoy's
 emergency turn, scatter, stragglers) are nobody aboard's knowledge: debug log only; CE "Hull damaged, sir!" for the player's boat. Order echoes come from

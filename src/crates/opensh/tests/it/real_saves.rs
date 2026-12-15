@@ -37,7 +37,7 @@ fn run(state: &mut SimState, patrol: Option<&mut PatrolStreamer>, seconds: u64) 
         events.clear();
         step(state, &o, &mut events);
         if let Some(p) = patrol.as_deref_mut() {
-            p.after_tick(state, &events);
+            p.after_tick(state, &events, &[]);
         }
     }
 }
@@ -57,7 +57,9 @@ fn check(
     let text = saves::compose(&source, "", &body, &profile);
     let file = saves::parse(&text, &profile).unwrap_or_else(|e| panic!("{label}: {e}"));
     assert_eq!(file.source, source);
-    let mut loaded = saves::rebuild(vfs, &file).unwrap_or_else(|e| panic!("{label}: {e:#}"));
+    let rules = opensh::profile::SetRules::detect(vfs);
+    let mut loaded =
+        saves::rebuild(vfs, &rules, None, &file).unwrap_or_else(|e| panic!("{label}: {e:#}"));
     let b = &mut loaded.scenario.state;
     let diff = opensh_sim::save::differences(state, b);
     assert!(
@@ -96,7 +98,8 @@ fn real_saves_campaign_patrol_resumes_identically() {
     par_sets(|set, vfs| {
         let start =
             PatrolStart::parse("1941-06-01T12:00", "47.5N,5W", "SSTypeVIIC", 200.0).unwrap();
-        let (scenario, patrol) = opensh::campaign::patrol_scenario(vfs, &start, 9).unwrap();
+        let world = opensh::profile::SetRules::detect(vfs).world;
+        let (scenario, patrol) = opensh::campaign::patrol_scenario(vfs, &start, 9, world).unwrap();
         let (mut state, mut patrol) = (scenario.state, Some(patrol));
         run(&mut state, patrol.as_mut(), 1200);
         check(

@@ -320,6 +320,8 @@ pub struct Renderer {
     /// The data's cloud transition mask ([`Self::set_cloud_transition`]; 1×1 white
     /// without), in the frame group.
     cloud_wipe: wgpu::TextureView,
+    /// The data's caustics picture (`set_caustics_texture`; flat mid-grey until set).
+    caustics_texture: wgpu::TextureView,
     cloud_sampler: wgpu::Sampler,
     /// Lightning, rain splashes and the lens's drops (`crate::storm`).
     storm: crate::storm::StormState,
@@ -495,6 +497,16 @@ impl Renderer {
                 color_space: ColorSpace::Linear,
             },
         );
+        let caustics_texture = Self::upload_data_texture_view(
+            &ctx,
+            &TextureData {
+                label: "caustics (none)".into(),
+                width: 1,
+                height: 1,
+                pixels: vec![128, 128, 128, 255],
+                color_space: ColorSpace::Linear,
+            },
+        );
         // A flat drop map (no shift, no water) until the data's is set.
         let storm = crate::storm::StormState::new(
             Self::upload_data_texture_view(
@@ -526,7 +538,7 @@ impl Renderer {
             &frame_buffer,
             &shadow,
             &sky_luts,
-            (&cloud_view, &cloud_wipe, &cloud_sampler),
+            (&cloud_view, &cloud_wipe, &caustics_texture, &cloud_sampler),
             (&sky_textures, &mark_textures),
         );
         let reflection_frame_bind_group = Self::frame_bind_group(
@@ -535,7 +547,7 @@ impl Renderer {
             reflection.frame_buffer(),
             &shadow,
             &sky_luts,
-            (&cloud_view, &cloud_wipe, &cloud_sampler),
+            (&cloud_view, &cloud_wipe, &caustics_texture, &cloud_sampler),
             (&sky_textures, &mark_textures),
         );
         let instance_buffer = Self::create_instance_buffer(device, 256);
@@ -569,6 +581,7 @@ impl Renderer {
             weather: WeatherState::default(),
             cloud_map: cloud_view,
             cloud_wipe,
+            caustics_texture,
             cloud_sampler,
             storm,
             sky_textures,

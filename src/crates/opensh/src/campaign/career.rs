@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
-use opensh_app::profile::{self, ProfileId};
+use opensh_app::profile::ProfileId;
 use opensh_assets::pennants::PennantKind;
 use opensh_campaign::career::patrol_ids;
 use opensh_campaign::career::requests::{
@@ -70,29 +70,10 @@ pub fn new_save_path(dir: &Path, career: &Career) -> PathBuf {
     p
 }
 
-/// The profile the game runs, set once the data is opened ([`set_running_profile`]).
-static RUNNING_PROFILE: std::sync::RwLock<Option<ProfileId>> = std::sync::RwLock::new(None);
-
-/// Records the profile the game runs (`crate::profile::GameProfile`; `--profile`,
-/// `OPENSH_PROFILE` or detected), for the saves' [`save_profile`].
-pub fn set_running_profile(id: ProfileId) {
-    if let Ok(mut p) = RUNNING_PROFILE.write() {
-        *p = Some(id);
-    }
-}
-
-/// The data a save is made with and must match on load: the running profile (else
-/// `OPENSH_PROFILE`, else detected from `vfs`) and the folder names of the layers above
-/// the base root (names only, never paths).
-pub fn save_profile(vfs: &Vfs) -> SaveProfile {
-    let id = RUNNING_PROFILE
-        .read()
-        .ok()
-        .and_then(|p| *p)
-        .unwrap_or_else(|| {
-            let env = std::env::var(profile::PROFILE_VAR).ok();
-            profile::choose(vfs, env.as_deref()).id
-        });
+/// The data a save is made with and must match on load: the running profile
+/// (`crate::profile::SetRules::profile`) and the folder names of the layers above the base
+/// root (names only, never paths).
+pub fn save_profile(vfs: &Vfs, id: ProfileId) -> SaveProfile {
     SaveProfile {
         id: id.as_str().to_string(),
         layers: vfs
@@ -176,8 +157,6 @@ pub struct PatrolBoard {
     pub switches: CareerSwitches,
     /// The patrol's kills as victory pennants (kind, tonnage), in order.
     pub pennants: Vec<(PennantKind, f64)>,
-    /// Requests not yet taken by the patrol.
-    pub requests: Vec<PatrolRequest>,
     /// Counts changes (pollers compare it).
     pub revision: u64,
     /// The orders page's words: the heading (the grid) and an objective done / not done
@@ -347,14 +326,6 @@ impl CareerRun {
                 b.revision += 1;
             }
         }
-    }
-
-    /// The requests the interface posted since the last call.
-    pub fn take_requests(&mut self) -> Vec<PatrolRequest> {
-        self.board
-            .lock()
-            .map(|mut b| std::mem::take(&mut b.requests))
-            .unwrap_or_default()
     }
 
     fn radio(&mut self, t: CampaignTime, line: String) {
@@ -901,6 +872,8 @@ pub struct BoardReader {
     end_seen: bool,
     /// The port the dock prompt was last shown for.
     port_seen: Option<String>,
+    /// Where requests go ([`Self::send_requests_to`]).
+    requests: Option<std::sync::mpsc::Sender<crate::sim_thread::SimControl>>,
 }
 
 impl BoardReader {
@@ -912,6 +885,7 @@ impl BoardReader {
             radio_seen: 0,
             end_seen: false,
             port_seen: None,
+            requests: None,
         }
     }
 
@@ -932,11 +906,20 @@ impl BoardReader {
         }
     }
 
-    /// Posts a request to the patrol (radio room, dock prompt); the patrol takes it at its
-    /// next check.
+    /// Sends the requests to the simulation thread (`crate::sim_thread::SimThread::sender`).
+    pub fn send_requests_to(&mut self, to: std::sync::mpsc::Sender<crate::sim_thread::SimControl>) {
+        self.requests = Some(to);
+    }
+
+    /// Posts a request to the patrol (radio room, dock prompt): it goes to the simulation
+    /// thread with the orders and is carried out after the next tick (ignored before
+    /// [`Self::send_requests_to`]).
     pub fn request(&self, req: PatrolRequest) {
-        if let Ok(mut b) = self.board.lock() {
-            b.requests.push(req);
+        match &self.requests {
+            Some(tx) => {
+                let _ = tx.send(crate::sim_thread::SimControl::Patrol(req));
+            }
+            None => tracing::warn!(?req, "career request without a simulation"),
         }
     }
 

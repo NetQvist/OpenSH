@@ -50,7 +50,7 @@ const SUPPLY_STEPS: [u32; 3] = [50, 25, 10];
 const SMOKE_CHECK_SECONDS: f64 = 30.0;
 
 /// The officers' report rules a data set brings (the profile's `[REPORTS]`,
-/// [`set_report_rules`]); `Default` is stock: ranges as measured, no smoke report.
+/// given to [`EventLog::new`]); `Default` is stock: ranges as measured, no smoke report.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ReportRules {
     /// Ranges reported in metres are rounded to the step of the first row whose bound
@@ -97,25 +97,6 @@ impl ReportRules {
             m.round() as u32
         }
     }
-}
-
-/// The report rules every new [`EventLog`] takes (the data set's, once
-/// [`set_report_rules`] ran; stock before).
-static REPORT_RULES: std::sync::RwLock<Option<ReportRules>> = std::sync::RwLock::new(None);
-
-/// Uses `rules` for every event log made from now on (once per data set opened).
-pub fn set_report_rules(rules: ReportRules) {
-    if let Ok(mut r) = REPORT_RULES.write() {
-        *r = Some(rules);
-    }
-}
-
-fn report_rules() -> ReportRules {
-    REPORT_RULES
-        .read()
-        .ok()
-        .and_then(|r| r.clone())
-        .unwrap_or_default()
 }
 
 /// A supply the captain asks the chief engineer about ([`EventLog::engineer_report`]; the
@@ -321,16 +302,17 @@ fn passed_step(warned: &mut Option<u32>, share: f64, steps: &[u32]) -> Option<(u
 }
 
 impl EventLog {
-    /// A log with the data's message text.
-    pub fn new(messages: Messages) -> Self {
+    /// A log with the data's message text and the data set's report rules (the profile's
+    /// `[REPORTS]`; `ReportRules::default()` is stock's).
+    pub fn new(messages: Messages, rules: ReportRules) -> Self {
         Self {
             messages,
-            rules: report_rules(),
+            rules,
             ..Self::default()
         }
     }
 
-    /// Replaces the report rules (tests; the game sets them with [`set_report_rules`]).
+    /// Replaces the report rules.
     pub fn set_rules(&mut self, rules: ReportRules) {
         self.rules = rules;
     }

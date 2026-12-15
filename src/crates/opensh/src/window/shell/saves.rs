@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Longest wait for the simulation's capture (it answers between two batches).
+const SAVE_ANSWER: Duration = Duration::from_secs(5);
+
 impl Shell {
     /// Saves the running game as `name` in the saves folder (`crate::saves`); the result
     /// goes to the game's message log (the data's saved / save-failed
@@ -45,22 +48,32 @@ impl Shell {
             .ok_or_else(|| "no settings folder to keep saves in".to_string())?;
         let game = self
             .game
-            .as_ref()
+            .as_mut()
             .ok_or_else(|| "no game running".to_string())?;
         let t = Instant::now();
         let (tx, rx) = mpsc::channel();
+        // The thread carries out the orders it holds, publishes up to the captured tick
+        // and holds still until `captured` is released (`crate::sim_thread::Captured`).
         game.link.sim.send(SimControl::Capture {
             anywhere: self.args.save_anywhere,
             reply: tx,
         });
-        let mut body = rx
-            .recv_timeout(Duration::from_secs(10))
+        let captured = rx
+            .recv_timeout(SAVE_ANSWER)
             .map_err(|_| "the simulation did not answer".to_string())?
             .map_err(|e| e.to_string())?;
         crate::bench::time("save capture", t.elapsed());
         let t = Instant::now();
+        // The game's part (hull marks, map, log) from the same tick.
+        game.drain(self.sound.as_mut());
+        let shown = game.link.latest().map(|s| s.tick);
+        if shown != Some(captured.tick) {
+            tracing::warn!(?shown, captured = ?captured.tick, "save: game part at another tick");
+        }
+        // The game's state only changes at the next drain: the simulation may go on.
+        let mut body = captured.release();
         game.save_parts(&mut body);
-        let profile = crate::campaign::career::save_profile(&self.vfs);
+        let profile = crate::campaign::career::save_profile(&self.vfs, self.rules.profile);
         let text = crate::saves::compose(&source, "", &body, &profile);
         crate::bench::time("save compose", t.elapsed());
         let path = crate::saves::save_path(&dir, name);
@@ -82,7 +95,7 @@ impl Shell {
     pub(in crate::window) fn load_saved(&mut self, path: &std::path::Path) {
         /// The load error (menu string).
         const LOAD_ERROR: u32 = 3026;
-        let profile = crate::campaign::career::save_profile(&self.vfs);
+        let profile = crate::campaign::career::save_profile(&self.vfs, self.rules.profile);
         let file =
             match crate::bench::timed("save file read", || crate::saves::read(path, &profile)) {
                 Ok(f) => f,

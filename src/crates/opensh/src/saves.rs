@@ -251,9 +251,11 @@ fn saved_career(doc: &SaveDoc) -> Result<opensh_campaign::career::Career, SaveEr
 
 /// Rebuilds a career patrol from its save: the saved career's patrol from its orders,
 /// with its outfit, and the career run on it (its career file found by name in the
-/// careers folder).
+/// careers folder `careers_dir`).
 fn career_scenario(
     vfs: &Vfs,
+    rules: &crate::profile::SetRules,
+    careers_dir: Option<&Path>,
     doc: &SaveDoc,
     seed: u64,
 ) -> Result<(opensh_sim::mission::Scenario, PatrolStreamer)> {
@@ -263,18 +265,22 @@ fn career_scenario(
     let data = std::sync::Arc::new(CareerData::load(vfs));
     let start = crate::menu::patrol_of(&career, &data)?;
     let outfit = crate::campaign::outfit::Outfit::of(&career);
-    let (scenario, mut patrol) =
-        crate::campaign::patrol_scenario_with(vfs, &start, seed, Some((&data, &outfit)))?;
+    let (scenario, mut patrol) = crate::campaign::patrol_scenario_with(
+        vfs,
+        &start,
+        seed,
+        rules.world,
+        Some((&data, &outfit)),
+    )?;
     let file = run.get("File").unwrap_or_default();
-    let path = (!file.is_empty())
-        .then(opensh_ui::screens::career::careers_dir)
-        .flatten()
+    let path = careers_dir
+        .filter(|_| !file.is_empty())
         .map(|d| d.join(file));
     let lang = match run.get("Lang").unwrap_or_default() {
         "" => "en",
         l => l,
     };
-    let profile = crate::campaign::career::save_profile(vfs);
+    let profile = crate::campaign::career::save_profile(vfs, rules.profile);
     let run = crate::campaign::career::CareerRun::new(vfs, data, career, path, profile, lang)
         .ok_or_else(|| anyhow!("the saved career has no orders"))?;
     patrol.attach_career(run);
@@ -337,8 +343,14 @@ pub fn write(path: &Path, text: &str) -> Result<()> {
 }
 
 /// Rebuilds the save's scenario and restores it: the game starts from this as from a
-/// freshly loaded scenario.
-pub fn rebuild(vfs: &Vfs, file: &PatrolFile) -> Result<Loaded> {
+/// freshly loaded scenario (with the data set's values; a career's file is found in
+/// `careers_dir`).
+pub fn rebuild(
+    vfs: &Vfs,
+    rules: &crate::profile::SetRules,
+    careers_dir: Option<&Path>,
+    file: &PatrolFile,
+) -> Result<Loaded> {
     let (mut scenario, mut patrol, own_weather) = match &file.source {
         Source::Mission(path, boat) => (
             crate::session::load_scenario_as(vfs, Some(path), "slice", file.seed, boat.as_ref())?,
@@ -351,11 +363,11 @@ pub fn rebuild(vfs: &Vfs, file: &PatrolFile) -> Result<Loaded> {
             false,
         ),
         Source::Campaign(start) => {
-            let (s, p) = crate::campaign::patrol_scenario(vfs, start, file.seed)?;
+            let (s, p) = crate::campaign::patrol_scenario(vfs, start, file.seed, rules.world)?;
             (s, Some(p), true)
         }
         Source::Career => {
-            let (s, p) = career_scenario(vfs, &file.doc, file.seed)?;
+            let (s, p) = career_scenario(vfs, rules, careers_dir, &file.doc, file.seed)?;
             (s, Some(p), true)
         }
     };
@@ -394,10 +406,15 @@ pub fn rebuild(vfs: &Vfs, file: &PatrolFile) -> Result<Loaded> {
 }
 
 /// Reads and rebuilds a save file (the loader thread).
-pub fn load(vfs: &Vfs, path: &Path) -> Result<Loaded> {
-    let profile = crate::campaign::career::save_profile(vfs);
+pub fn load(
+    vfs: &Vfs,
+    rules: &crate::profile::SetRules,
+    careers_dir: Option<&Path>,
+    path: &Path,
+) -> Result<Loaded> {
+    let profile = crate::campaign::career::save_profile(vfs, rules.profile);
     let file = read(path, &profile)?;
-    rebuild(vfs, &file).map_err(|e| anyhow!("{e:#}"))
+    rebuild(vfs, rules, careers_dir, &file).map_err(|e| anyhow!("{e:#}"))
 }
 
 opensh_save::persist_struct!(crate::map::tools::Fix { pos, time });
@@ -571,6 +588,8 @@ opensh_save::persist_struct!(crate::view::View {
     outside_fov, stabilize,
     // Held keys and per-frame state.
     free_fwd, free_rise, ship_fit_pending, remote_shot,
+    // The data set's, held by the game.
+    optics, cameras,
 ]);
 
 /// Writes the message log, the radio messages page and the captain's log (`[game log]`).
@@ -602,7 +621,8 @@ pub fn load_log(
     use opensh_save::Persist;
     let mut lines: Vec<(opensh_sim::Tick, String)> = Vec::new();
     lines.load(s, "lines")?;
-    let mut fresh = opensh_gamesound::events::EventLog::new(log.messages().clone());
+    let mut fresh =
+        opensh_gamesound::events::EventLog::new(log.messages().clone(), log.rules().clone());
     if let Some(v) = log.visibility() {
         fresh.set_visibility(v);
     }

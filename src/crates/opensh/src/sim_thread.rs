@@ -1,23 +1,37 @@
 //! The simulation thread (ADR 0010, 0016).
 //!
 //! It owns the [`SimState`], runs fixed 1/20 s ticks at 20 Hz × time compression, takes
-//! orders and settings from a channel and publishes the newest [`Snapshot`] plus the
-//! events since the previous one on another. The main thread never touches the state.
+//! orders, career requests and settings from a channel and hands the newest [`Snapshot`]
+//! plus the events since the previous hand-over to the main thread through a [`Mailbox`].
+//! The main thread never touches the state.
 //!
 //! Pacing: the number of ticks due is computed from the wall time since an anchor (reset on
 //! every compression or pause change), so ticks never drift. One batch runs at most
 //! [`MAX_TICKS_PER_BATCH`] ticks; if the thread falls further behind, the backlog is dropped
 //! (the effective compression shown to the player drops) instead of stalling. Between
 //! batches the thread sleeps on the order channel, so orders apply at the next tick.
+//!
+//! Publishing: one mailbox holds at most one [`Published`]. A batch publishes only when the
+//! frame took the last one (so at most at the display rate: a snapshot, the combat tables
+//! and, when the mission script changed, the debriefing are built per frame, not per
+//! batch); until then the batch's events wait on the thread. A pause, compression or
+//! attention change publishes at once: an untaken publish is then merged into the new one
+//! (events appended in order, the rest replaced), so every event reaches the frame exactly
+//! once. When the frame takes nothing (a minimised window) the waiting events are capped at
+//! [`MAX_WAITING_EVENTS`]: past that the thread runs no ticks (it still answers orders,
+//! saves and quit) until the frame takes the mailbox, so memory stays bounded.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use opensh_sim::mission::debrief::Debriefing;
-use opensh_sim::{Order, SimEvent, SimState, Snapshot, TICKS_PER_SECOND, step};
+use opensh_sim::{Command, Order, SimEvent, SimState, Snapshot, TICKS_PER_SECOND, Tick, step};
+
+use crate::campaign::career::PatrolRequest;
 
 /// Selectable time compression levels (the original's range is ×1 to ×1024,
 /// `notes/manual/player-interface.md`).
@@ -28,15 +42,46 @@ pub const MAX_TICKS_PER_BATCH: u64 = 2048;
 const MIN_BATCH_INTERVAL: Duration = Duration::from_millis(4);
 /// Averaging window of the effective compression.
 const RATE_WINDOW: Duration = Duration::from_millis(500);
+/// Most events waiting for the frame before the thread stops running ticks (module docs).
+pub const MAX_WAITING_EVENTS: usize = 1 << 16;
+/// How long the thread waits for the frame between checks while the events wait.
+const WAITING_POLL: Duration = Duration::from_millis(20);
+/// Longest the thread holds still after a capture while the main thread saves its part.
+const CAPTURE_HOLD: Duration = Duration::from_secs(5);
+
+/// A captured save body ([`SimControl::Capture`]). The thread runs no tick while this is
+/// held (up to [`CAPTURE_HOLD`]): the main thread takes the mailbox, which then ends at
+/// [`Self::tick`], and adds its part of the save from the same tick; dropping it lets the
+/// simulation go on.
+#[derive(Debug)]
+pub struct Captured {
+    /// The save's simulation and patrol sections.
+    pub doc: opensh_save::SaveDoc,
+    /// The tick captured: the mailbox's last publish is at this tick.
+    pub tick: Tick,
+    /// Holds the thread; dropped when the save is composed.
+    hold: Sender<()>,
+}
+
+impl Captured {
+    /// Lets the simulation go on (as dropping it does).
+    pub fn release(self) -> opensh_save::SaveDoc {
+        drop(self.hold);
+        self.doc
+    }
+}
 
 /// The answer to [`SimControl::Capture`]: the save's body, or why it was refused.
-pub type CaptureResult = Result<opensh_save::SaveDoc, crate::saves::Refused>;
+pub type CaptureResult = Result<Captured, crate::saves::Refused>;
 
 /// Messages to the simulation thread.
 #[derive(Debug, Clone)]
 pub enum SimControl {
     /// Give an order at the next tick.
     Order(Order),
+    /// A career patrol request (radio room, dock prompt), carried out after the next tick
+    /// in order with the orders (`crate::campaign::PatrolStreamer::after_tick`).
+    Patrol(PatrolRequest),
     /// Set the time compression (ticks run at 20 Hz × this).
     Compression(u32),
     /// Pause (`true`) or resume.
@@ -45,7 +90,9 @@ pub enum SimControl {
     /// simulation's own).
     Limits(crate::profile::CompressionLimits),
     /// Capture a patrol save of the state between two ticks (`crate::saves::capture`);
-    /// refused in danger unless `anywhere`.
+    /// refused in danger unless `anywhere`. Orders and requests already received are
+    /// carried out first (one tick), so none is lost to the save; everything up to the
+    /// captured tick is published before the answer ([`Captured`]).
     Capture {
         /// Save even in danger.
         anywhere: bool,
@@ -61,12 +108,13 @@ pub enum SimControl {
 pub struct Published {
     /// The state after the last tick of the batch.
     pub snapshot: Arc<Snapshot>,
-    /// Events of every tick since the previous publish.
+    /// Events of every tick since the previous publish taken, oldest first.
     pub events: Vec<SimEvent>,
     /// The guns and aircraft tables at the same tick (`crate::combat`).
     pub combat: Arc<crate::combat::CombatView>,
-    /// The mission's debriefing at the same tick (`None` without a mission script; career
-    /// patrols have their own report).
+    /// The mission's debriefing, when the script changed since the last one sent (`None`
+    /// otherwise, and without a mission script; career patrols have their own report). Its
+    /// time played may be older than the snapshot ([`Debriefing::at`]).
     pub mission: Option<Arc<Debriefing>>,
     /// An enemy has the player's boat detected (`opensh_sim::attention::player_detected`):
     /// leaving the mission now is a surrender.
@@ -77,6 +125,74 @@ pub struct Published {
     pub effective: f64,
     /// Paused.
     pub paused: bool,
+}
+
+impl Published {
+    /// Folds an older publish the frame has not taken into this one: its events go first,
+    /// its gun reports stay, its debriefing stays unless this one has a newer one.
+    fn absorb(&mut self, older: Published) {
+        let mut events = older.events;
+        events.append(&mut self.events);
+        self.events = events;
+        if !older.combat.gun_reports.is_empty() || !older.combat.calibres.is_empty() {
+            let combat = Arc::make_mut(&mut self.combat);
+            for r in &older.combat.gun_reports {
+                if !combat.gun_reports.iter().any(|n| n.0 == r.0) {
+                    combat.gun_reports.push(r.clone());
+                }
+            }
+            for c in &older.combat.calibres {
+                if !combat.calibres.iter().any(|n| n.0 == c.0) {
+                    combat.calibres.push(*c);
+                }
+            }
+        }
+        if self.mission.is_none() {
+            self.mission = older.mission;
+        }
+    }
+}
+
+/// The hand-over slot between the simulation thread and the frame: the newest publish
+/// not yet taken (module docs).
+#[derive(Debug, Default)]
+pub struct Mailbox {
+    slot: Mutex<Option<Published>>,
+    /// Publishes put in so far.
+    puts: AtomicU64,
+}
+
+impl Mailbox {
+    /// Puts `p` in, merged with a publish still there.
+    pub fn put(&self, mut p: Published) {
+        self.puts.fetch_add(1, Ordering::Relaxed);
+        let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(older) = slot.take() {
+            p.absorb(older);
+        }
+        *slot = Some(p);
+    }
+
+    /// Takes the publish, if any.
+    pub fn take(&self) -> Option<Published> {
+        self.slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    /// Publishes put in so far (merged ones included).
+    pub fn puts(&self) -> u64 {
+        self.puts.load(Ordering::Relaxed)
+    }
+
+    /// Nothing waits for the frame.
+    pub fn is_empty(&self) -> bool {
+        self.slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none()
+    }
 }
 
 /// Ticks due by wall time.
@@ -118,7 +234,7 @@ impl Pacer {
 #[derive(Debug)]
 pub struct SimThread {
     tx: Sender<SimControl>,
-    rx: Receiver<Published>,
+    mailbox: Arc<Mailbox>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -132,21 +248,27 @@ impl SimThread {
         patrol: Option<crate::campaign::PatrolStreamer>,
     ) -> Result<Self> {
         let (tx, control_rx) = mpsc::channel();
-        let (publish_tx, rx) = mpsc::channel();
+        let mailbox = Arc::new(Mailbox::default());
+        let publish = mailbox.clone();
         let handle = std::thread::Builder::new()
             .name("simulation".into())
             .spawn(move || {
                 let _tag = crate::memory::scope(crate::memory::Tag::SIM);
-                let mut runner = Runner::new(state, compression, paused, control_rx, publish_tx);
+                let mut runner = Runner::new(state, compression, paused, control_rx, publish);
                 runner.patrol = patrol;
                 runner.run()
             })
             .context("starting the simulation thread")?;
         Ok(Self {
             tx,
-            rx,
+            mailbox,
             handle: Some(handle),
         })
+    }
+
+    /// A sender of messages to the thread (the career board posts its requests with it).
+    pub fn sender(&self) -> Sender<SimControl> {
+        self.tx.clone()
     }
 
     /// Sends a message (ignored if the thread has stopped).
@@ -156,9 +278,9 @@ impl SimThread {
         }
     }
 
-    /// Everything published since the last call, oldest first.
-    pub fn drain(&self) -> Vec<Published> {
-        self.rx.try_iter().collect()
+    /// Everything published since the last call, merged into one (`None`: nothing new).
+    pub fn drain(&self) -> Option<Published> {
+        self.mailbox.take()
     }
 }
 
@@ -179,11 +301,23 @@ struct Runner {
     paused: bool,
     pacer: Pacer,
     orders: Vec<Order>,
+    /// Career requests for the next tick, in arrival order.
+    requests: Vec<PatrolRequest>,
+    /// Events since the last publish.
     events: Vec<SimEvent>,
     /// The units' shared names and models between publishes.
     snapshots: opensh_sim::snapshot::SnapshotCache,
     control: Receiver<SimControl>,
-    publish: Sender<Published>,
+    publish: Arc<Mailbox>,
+    /// Publish at the next chance even if the frame has not taken the last one (pause,
+    /// compression).
+    urgent: bool,
+    /// Ticks ran since the last publish.
+    unpublished: bool,
+    /// [`Debriefing::revision`] of the last debriefing sent.
+    mission_revision: Option<u64>,
+    /// The fatigue hold last ordered ([`Command::HoldFatigue`]).
+    fatigue_ordered: bool,
     rate_window: (Instant, u64),
     effective: f64,
     quit: bool,
@@ -199,20 +333,26 @@ impl Runner {
         compression: u32,
         paused: bool,
         control: Receiver<SimControl>,
-        publish: Sender<Published>,
+        publish: Arc<Mailbox>,
     ) -> Self {
         let now = Instant::now();
         let tick = state.tick.0;
+        let fatigue_ordered = state.crew.fatigue_held;
         Self {
             state,
             compression: compression.max(1),
             paused,
             pacer: Pacer::new(now, tick, compression),
             orders: Vec::new(),
+            requests: Vec::new(),
             events: Vec::new(),
             snapshots: Default::default(),
             control,
             publish,
+            urgent: false,
+            unpublished: false,
+            mission_revision: None,
+            fatigue_ordered,
             rate_window: (now, tick),
             effective: 0.0,
             quit: false,
@@ -226,48 +366,131 @@ impl Runner {
         let before = (self.compression, self.paused);
         match message {
             SimControl::Order(o) => self.orders.push(o),
+            SimControl::Patrol(r) => self.requests.push(r),
             SimControl::Compression(c) => self.compression = c.clamp(1, 1 << 20),
             SimControl::Pause(p) => self.paused = p,
             SimControl::Limits(l) => self.limits = l,
-            SimControl::Capture { anywhere, reply } => {
-                let doc = crate::saves::capture(&self.state, self.patrol.as_ref(), anywhere);
-                let _ = reply.send(doc);
-            }
+            SimControl::Capture { anywhere, reply } => self.capture(anywhere, &reply),
             SimControl::Quit => self.quit = true,
         }
-        // The data set's fatigue rule follows the compression (GWX: none above ×32).
-        self.state.crew.fatigue_held = self.limits.fatigue_held(self.compression);
         if before != (self.compression, self.paused) {
-            let now = Instant::now();
-            self.pacer = Pacer::new(now, self.state.tick.0, self.compression);
-            self.rate_window = (now, self.state.tick.0);
+            self.reanchor();
             self.effective = if self.paused {
                 0.0
             } else {
                 f64::from(self.compression)
             };
-            // Paused: publish once so the HUD shows it.
-            self.send_snapshot();
+            // Paused: publish so the HUD shows it.
+            self.urgent = true;
         }
+    }
+
+    /// Restarts the pacing and the rate window now.
+    fn reanchor(&mut self) {
+        let now = Instant::now();
+        self.pacer = Pacer::new(now, self.state.tick.0, self.compression);
+        self.rate_window = (now, self.state.tick.0);
+    }
+
+    /// [`SimControl::Capture`]: pending orders first, everything published, then the
+    /// capture; the thread holds still while the main thread saves its part.
+    fn capture(&mut self, anywhere: bool, reply: &Sender<CaptureResult>) {
+        if !self.orders.is_empty() || !self.requests.is_empty() {
+            self.tick();
+        }
+        self.send_snapshot();
+        let (hold, held) = mpsc::channel();
+        let tick = self.state.tick;
+        let result = crate::saves::capture(&self.state, self.patrol.as_ref(), anywhere)
+            .map(|doc| Captured { doc, tick, hold });
+        if reply.send(result).is_ok() {
+            // Returns when the main thread drops the capture (or never had one).
+            let _ = held.recv_timeout(CAPTURE_HOLD);
+        }
+        self.reanchor();
     }
 
     fn send_snapshot(&mut self) {
         let perf = crate::perf::sim_clock();
         let events = std::mem::take(&mut self.events);
+        // The debriefing clones the texts: only when the script changed.
+        let revision = Debriefing::revision(&self.state);
+        let mission = if revision == self.mission_revision {
+            None
+        } else {
+            self.mission_revision = revision;
+            Debriefing::of(&self.state, None).map(Arc::new)
+        };
         let published = Published {
             snapshot: Arc::new(Snapshot::capture_with(&self.state, &mut self.snapshots)),
             combat: Arc::new(crate::combat::CombatView::capture(&self.state, &events)),
-            mission: Debriefing::of(&self.state, None).map(Arc::new),
+            mission,
             player_detected: opensh_sim::attention::player_detected(&self.state),
             events,
             compression: self.compression,
             effective: self.effective,
             paused: self.paused,
         };
-        if self.publish.send(published).is_err() {
-            self.quit = true;
-        }
+        self.publish.put(published);
+        self.urgent = false;
+        self.unpublished = false;
         crate::perf::sim_snapshot(perf);
+    }
+
+    /// Orders the fatigue hold the data set's rule asks for at this compression (GWX:
+    /// none above ×32), when it changes: the simulation never reads the compression.
+    fn order_fatigue(&mut self) {
+        let held = self.limits.fatigue_held(self.compression);
+        if held == self.fatigue_ordered {
+            return;
+        }
+        let Some(unit) = self.state.player() else {
+            return;
+        };
+        self.orders.push(Order {
+            unit,
+            command: Command::HoldFatigue(held),
+        });
+        self.fatigue_ordered = held;
+    }
+
+    /// Runs one tick with the orders and requests received; true when something needed
+    /// attention and the compression dropped (the batch ends).
+    fn tick(&mut self) -> bool {
+        self.order_fatigue();
+        let orders = std::mem::take(&mut self.orders);
+        let requests = std::mem::take(&mut self.requests);
+        let first = self.events.len();
+        step(&mut self.state, &orders, &mut self.events);
+        self.unpublished = true;
+        let radio = self
+            .patrol
+            .as_mut()
+            .is_some_and(|p| p.after_tick(&mut self.state, &self.events[first..], &requests));
+        // A headquarters message slows time where the data set says so.
+        let radio_cap = self.limits.radio_message.filter(|_| radio);
+        // Land close by, an enemy hunting the boat (reads the state only).
+        let watch_cap = self.watch.check(&self.state, &self.limits);
+        // Something needs attention: drop to the compression it allows (the change
+        // re-anchors the pacing and publishes at once).
+        if let Some(m) = self
+            .limits
+            .limit(&self.events[first..], &self.state, self.compression)
+            .into_iter()
+            .chain(radio_cap)
+            .chain(watch_cap)
+            .min()
+            .filter(|&m| m < self.compression)
+        {
+            self.handle(SimControl::Compression(m));
+            return true;
+        }
+        false
+    }
+
+    /// The frame has not taken the mailbox and too many events wait (module docs).
+    fn waiting(&self) -> bool {
+        self.events.len() >= MAX_WAITING_EVENTS && !self.publish.is_empty()
     }
 
     fn run(mut self) {
@@ -283,11 +506,24 @@ impl Runner {
             if self.quit {
                 return;
             }
+            if self.urgent {
+                self.send_snapshot();
+            }
             if self.paused {
                 match self.control.recv() {
                     Ok(m) => self.handle(m),
                     Err(_) => return,
                 }
+                continue;
+            }
+            if self.waiting() {
+                match self.control.recv_timeout(WAITING_POLL) {
+                    Ok(m) => self.handle(m),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+                // The time spent waiting is not made up.
+                self.reanchor();
                 continue;
             }
             let now = Instant::now();
@@ -296,29 +532,7 @@ impl Runner {
             let n = behind.min(MAX_TICKS_PER_BATCH);
             let (perf, first_tick) = (crate::perf::sim_clock(), self.state.tick.0);
             for _ in 0..n {
-                let orders = std::mem::take(&mut self.orders);
-                let first = self.events.len();
-                step(&mut self.state, &orders, &mut self.events);
-                let radio = self
-                    .patrol
-                    .as_mut()
-                    .is_some_and(|p| p.after_tick(&mut self.state, &self.events[first..]));
-                // A headquarters message slows time where the data set says so.
-                let radio_cap = self.limits.radio_message.filter(|_| radio);
-                // Land close by, an enemy hunting the boat (reads the state only).
-                let watch_cap = self.watch.check(&self.state, &self.limits);
-                // Something needs attention: drop to the compression it allows and end the
-                // batch (the change re-anchors the pacing and publishes at once).
-                if let Some(m) = self
-                    .limits
-                    .limit(&self.events[first..], &self.state, self.compression)
-                    .into_iter()
-                    .chain(radio_cap)
-                    .chain(watch_cap)
-                    .min()
-                    .filter(|&m| m < self.compression)
-                {
-                    self.handle(SimControl::Compression(m));
+                if self.tick() || self.events.len() >= MAX_WAITING_EVENTS {
                     break;
                 }
             }
@@ -336,6 +550,10 @@ impl Runner {
                         / elapsed.as_secs_f64();
                     self.rate_window = (now, self.state.tick.0);
                 }
+            }
+            // At most one publish per frame: only once the frame took the last one, or at
+            // once after an attention drop.
+            if self.urgent || (self.unpublished && self.publish.is_empty()) {
                 self.send_snapshot();
             }
             let next = self.pacer.when(self.state.tick.0 + 1);
@@ -395,13 +613,206 @@ mod tests {
         assert_eq!(step_compression(32, false), 16);
     }
 
+    fn numbered(from: u64, n: u64) -> Published {
+        let state = SimState::new(1);
+        Published {
+            snapshot: Arc::new(Snapshot::capture(&state)),
+            events: (from..from + n)
+                .map(|i| SimEvent {
+                    tick: Tick(i),
+                    kind: opensh_sim::SimEventKind::TorpedoRanOut {
+                        torpedo: opensh_sim::UnitId(i as u32),
+                    },
+                })
+                .collect(),
+            combat: Arc::default(),
+            mission: None,
+            player_detected: false,
+            compression: 1,
+            effective: 1.0,
+            paused: false,
+        }
+    }
+
+    #[test]
+    fn mailbox_passes_every_event_once_in_order() {
+        let mailbox = Arc::new(Mailbox::default());
+        let total = 20_000u64;
+        let producer = {
+            let mailbox = mailbox.clone();
+            std::thread::spawn(move || {
+                let mut next = 0;
+                let mut burst = 1;
+                while next < total {
+                    let n = burst.min(total - next);
+                    mailbox.put(numbered(next, n));
+                    next += n;
+                    burst = burst * 7 % 97 + 1;
+                    if next % 3 == 0 {
+                        std::thread::yield_now();
+                    }
+                }
+            })
+        };
+        let mut seen = Vec::new();
+        let mut takes = 0;
+        while seen.len() < total as usize {
+            if let Some(p) = mailbox.take() {
+                takes += 1;
+                assert_eq!(p.snapshot.tick, Tick(0));
+                seen.extend(p.events.iter().map(|e| e.tick.0));
+            }
+            std::thread::yield_now();
+        }
+        producer.join().unwrap();
+        assert!(mailbox.take().is_none());
+        assert_eq!(seen, (0..total).collect::<Vec<_>>());
+        assert!(takes <= mailbox.puts());
+    }
+
+    #[test]
+    fn merging_keeps_the_newest_debriefing_and_gun_reports() {
+        let mut older = numbered(0, 2);
+        older.mission = Some(Arc::new(Debriefing {
+            title: "t".into(),
+            status: Default::default(),
+            end: None,
+            elapsed: 0.0,
+            objectives: Vec::new(),
+            kills: Vec::new(),
+            kill_awards: Vec::new(),
+            tonnage_sunk: Default::default(),
+            units_lost: Default::default(),
+            crew_start: Default::default(),
+            crew_end: Default::default(),
+            renown: 0.0,
+        }));
+        let gun = (opensh_sim::UnitId(3), 1);
+        Arc::make_mut(&mut older.combat)
+            .gun_reports
+            .push((gun, Default::default()));
+        let mut newer = numbered(2, 1);
+        newer.absorb(older);
+        assert_eq!(newer.events.len(), 3);
+        assert!(newer.mission.is_some());
+        assert_eq!(newer.combat.gun_reports.len(), 1);
+        assert_eq!(newer.combat.gun_reports[0].0, gun);
+    }
+
+    #[test]
+    fn an_untaken_mailbox_stays_one_publish() {
+        let sim = SimThread::spawn(SimState::new(1), 1024, false, None).unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        // The thread ran ticks but put nothing more in after the first publish.
+        assert_eq!(sim.mailbox.puts(), 1);
+        let first = sim.drain().unwrap();
+        let start = Instant::now();
+        let mut later = first.snapshot.tick;
+        while later == first.snapshot.tick && start.elapsed() < Duration::from_secs(2) {
+            if let Some(p) = sim.drain() {
+                later = p.snapshot.tick;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        assert!(later.0 > 1000, "ticks ran while untaken: {later:?}");
+    }
+
+    #[test]
+    fn waiting_events_stop_the_ticks_until_taken() {
+        let (_tx, rx) = mpsc::channel();
+        let mailbox = Arc::new(Mailbox::default());
+        let mut r = Runner::new(SimState::new(1), 1, false, rx, mailbox.clone());
+        r.send_snapshot();
+        r.events = numbered(0, MAX_WAITING_EVENTS as u64).events;
+        assert!(r.waiting());
+        assert!(mailbox.take().is_some());
+        assert!(!r.waiting());
+        r.send_snapshot();
+        assert_eq!(mailbox.take().unwrap().events.len(), MAX_WAITING_EVENTS);
+    }
+
+    #[test]
+    fn a_capture_is_at_the_tick_the_mailbox_ends() {
+        let sim = SimThread::spawn(SimState::new(1), 64, false, None).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let (tx, rx) = mpsc::channel();
+        sim.send(SimControl::Capture {
+            anywhere: true,
+            reply: tx,
+        });
+        let captured = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(sim.drain().unwrap().snapshot.tick, captured.tick);
+        // Held: no tick runs until released.
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(sim.drain().is_none());
+        let tick = captured.tick;
+        let _doc = captured.release();
+        let start = Instant::now();
+        let mut later = tick;
+        while later == tick && start.elapsed() < Duration::from_secs(2) {
+            if let Some(p) = sim.drain() {
+                later = p.snapshot.tick;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(later > tick);
+    }
+
+    #[test]
+    fn fatigue_hold_is_ordered_when_the_compression_crosses_the_rule() {
+        let (_tx, rx) = mpsc::channel();
+        let mut state = SimState::new(1);
+        let class = state.add_class(opensh_sim::UnitClass {
+            name: "Boat".into(),
+            model: "boat.dat".into(),
+            params: opensh_sim::state::ClassParams::Submarine(Default::default()),
+        });
+        state.spawn(
+            "boat",
+            opensh_sim::UnitKind::Submarine,
+            opensh_sim::Side::Axis,
+            class,
+            true,
+            Default::default(),
+        );
+        let mut r = Runner::new(state, 1, false, rx, Arc::default());
+        r.limits.fatigue_max = Some(32);
+        r.tick();
+        assert!(!r.state.crew.fatigue_held);
+        r.handle(SimControl::Compression(64));
+        r.tick();
+        assert!(r.state.crew.fatigue_held);
+        r.handle(SimControl::Compression(8));
+        r.tick();
+        assert!(!r.state.crew.fatigue_held);
+    }
+
+    #[test]
+    fn career_requests_go_with_the_orders() {
+        let board = Arc::new(Mutex::new(crate::campaign::career::PatrolBoard::default()));
+        let mut reader = crate::campaign::career::BoardReader::new(board);
+        let (tx, rx) = mpsc::channel();
+        reader.send_requests_to(tx);
+        reader.request(PatrolRequest::WeatherReport);
+        let Ok(SimControl::Patrol(r)) = rx.try_recv() else {
+            panic!("no request sent");
+        };
+        assert_eq!(r, PatrolRequest::WeatherReport);
+        let (_tx, control) = mpsc::channel();
+        let mut runner = Runner::new(SimState::new(1), 1, false, control, Arc::default());
+        runner.handle(SimControl::Patrol(r));
+        assert_eq!(runner.requests, [r]);
+        runner.tick();
+        assert!(runner.requests.is_empty());
+    }
+
     #[test]
     fn thread_publishes_and_stops() {
         let sim = SimThread::spawn(SimState::new(1), 1024, false, None).unwrap();
         let start = Instant::now();
         let mut last = 0;
         while start.elapsed() < Duration::from_secs(2) && last < 200 {
-            for p in sim.drain() {
+            if let Some(p) = sim.drain() {
                 last = p.snapshot.tick.0;
             }
             std::thread::sleep(Duration::from_millis(5));

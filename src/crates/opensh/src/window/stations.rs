@@ -230,12 +230,7 @@ impl Game {
             None
         } else {
             let player = self.link.player_id();
-            let scene = &mut self.scene;
-            let sea = scene.sea.latest();
-            let height = |x: f64, z: f64| sea.map_or(0.0, |s| s.height(glam::DVec2::new(x, z)));
-            scene
-                .remote_cam
-                .shot(time, poses, &scene.combat_view, player, &height)
+            self.scene.remote_shot(player, poses, time)
         };
         match shot {
             Some(s) => self.view.remote_shot = Some(s),

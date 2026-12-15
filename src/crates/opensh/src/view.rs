@@ -17,8 +17,10 @@ use opensh_render::camera::{DEFAULT_FOV_Y, Orbit};
 use opensh_sim::UnitId;
 use opensh_sim::sensors::periscope::Scope;
 
-use crate::periscope::{self, Optic};
-use crate::station_eye::{self, StationCamera, StationEyes};
+use std::sync::Arc;
+
+use crate::periscope::{self, Optic, OpticSet};
+use crate::station_eye::{self, StationCamera, StationCameras, StationEyes};
 use opensh_gamesound::audio::Ears;
 use opensh_gamesound::sound_map::{self, Vantage};
 use opensh_sim::pose::UnitPose;
@@ -241,7 +243,7 @@ pub struct Aim {
 }
 
 /// Camera state.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct View {
     /// Active camera.
     pub mode: ViewMode,
@@ -327,6 +329,12 @@ pub struct View {
     /// The remote camera's shot this frame (eye, look-at point; mission frame), set from
     /// `crate::remote_cam::RemoteCam::shot` before the frame; `None`: the external orbit.
     pub remote_shot: Option<(DVec3, DVec3)>,
+    /// The data set's optics (`crate::profile::SetRules::optics`; stock until the game sets
+    /// its data's).
+    pub optics: Arc<OpticSet>,
+    /// The data set's surfaced station cameras (`crate::profile::SetRules::cameras`; stock
+    /// until the game sets its data's).
+    pub cameras: Arc<StationCameras>,
 }
 
 /// Free camera movement held this frame (each −1, 0 or 1) and the speed factor.
@@ -381,6 +389,8 @@ impl Default for View {
             outside_fov: DEFAULT_FOV_Y,
             stabilize: true,
             remote_shot: None,
+            optics: Arc::new(OpticSet::default()),
+            cameras: Arc::new(station_eye::STOCK_CAMERAS),
         }
     }
 }
@@ -469,8 +479,8 @@ impl View {
     }
 
     /// The optic looked through, if any.
-    pub fn optic(&self) -> Option<&'static Optic> {
-        periscope::optic_of(self.mode, self.zoomed)
+    pub fn optic(&self) -> Option<&Optic> {
+        periscope::optic_of(&self.optics, self.mode, self.zoomed)
     }
 
     /// An aiming view: an optic (periscope, UZO, binoculars) or a gun's sight, the views
@@ -488,8 +498,8 @@ impl View {
     }
 
     /// The library camera of a gun view (the deck gun's sight when zoomed), if at a gun.
-    pub fn gun_camera(&self) -> Option<&'static StationCamera> {
-        let c = station_eye::cameras();
+    pub fn gun_camera(&self) -> Option<&StationCamera> {
+        let c = &*self.cameras;
         match self.mode {
             ViewMode::DeckGun if self.deck_sight() => Some(&c.deck_sight),
             ViewMode::DeckGun => Some(&c.deck_gun),
@@ -512,15 +522,15 @@ impl View {
     }
 
     /// The camera of the bridge view (not zoomed: the binoculars are an optic).
-    fn bridge_camera(&self) -> Option<&'static StationCamera> {
-        (self.mode == ViewMode::Bridge && !self.zoomed).then(|| &station_eye::cameras().bridge)
+    fn bridge_camera(&self) -> Option<&StationCamera> {
+        (self.mode == ViewMode::Bridge && !self.zoomed).then(|| &self.cameras.bridge)
     }
 
     /// The zoom levels of the active gun camera (1 when none).
     pub fn gun_zoom_steps(&self) -> usize {
         match self.mode {
             ViewMode::DeckGun => {
-                let c = station_eye::cameras();
+                let c = &self.cameras;
                 // The open view's level, then the sight's levels above the first.
                 1 + c.deck_sight.zoom_levels.len().saturating_sub(1)
             }
@@ -535,7 +545,7 @@ impl View {
 
     /// The ship camera's zoom (its library camera's level at [`View::ship_zoom`]).
     pub fn ship_magnification(&self) -> f32 {
-        station_eye::cameras().ship.zoom(self.ship_zoom)
+        self.cameras.ship.zoom(self.ship_zoom)
     }
 
     /// The ship camera's vertical field: the outside cameras' field narrowed by its zoom.
@@ -561,7 +571,7 @@ impl View {
         match self.mode {
             ViewMode::External | ViewMode::Free => {}
             ViewMode::Ship => {
-                let n = station_eye::cameras().ship.zoom_levels.len();
+                let n = self.cameras.ship.zoom_levels.len();
                 self.ship_zoom = step(self.ship_zoom, n);
             }
             ViewMode::DeckGun | ViewMode::Flak => {
@@ -578,7 +588,7 @@ impl View {
     pub fn cycle_zoom(&mut self) {
         match self.mode {
             ViewMode::Ship => {
-                let n = station_eye::cameras().ship.zoom_levels.len().max(1);
+                let n = self.cameras.ship.zoom_levels.len().max(1);
                 self.ship_zoom = (self.ship_zoom + 1) % n;
             }
             ViewMode::DeckGun | ViewMode::Flak => self.cycle_gun_zoom(),
@@ -664,7 +674,7 @@ impl View {
         if self.mode == ViewMode::Free {
             return;
         }
-        let mut from = *self;
+        let mut from = self.clone();
         if from.mode.first_person() || from.mode == ViewMode::Ship {
             from.mode = ViewMode::External;
         }
@@ -1624,13 +1634,13 @@ mod tests {
             views.push(v);
         }
         // The binoculars and a zoomed periscope too.
-        let mut zoomed = views[4];
+        let mut zoomed = views[4].clone();
         zoomed.zoomed = true;
         views.push(zoomed);
         for v in views {
             let (b0, p0) = look_of(&v);
             let turn = |dx: f32, dy: f32| {
-                let mut w = v;
+                let mut w = v.clone();
                 w.drag(dx, dy);
                 let (b, p) = look_of(&w);
                 // Signed bearing change in (−π, π].

@@ -94,6 +94,7 @@ pub(in crate::window) mod mission_reset_tests {
         let tuning = crate::profile::load_tuning(&vfs, &profile.settings, &limits);
         let realism = crate::menu::realism_model(&vfs);
         let settings = crate::config::load_for(None, &realism, &profile.settings, &vfs);
+        let rules = crate::profile::SetRules::of(&vfs, &profile);
         let output = Output::Offline {
             path: None,
             sample_rate: 22_050,
@@ -135,6 +136,8 @@ pub(in crate::window) mod mission_reset_tests {
             orders: None,
             limits,
             tuning,
+            rules,
+            careers_dir: None,
             perf: crate::perf::Perf::new(false, None).unwrap(),
             source: None,
             pending_game: None,
@@ -152,7 +155,7 @@ pub(in crate::window) mod mission_reset_tests {
     pub(in crate::window) fn start(shell: &mut Shell, scenario: &str) {
         let mut args = shell.args.clone();
         args.scenario = Some(scenario.into());
-        let loaded = load_from_args(&shell.vfs, &args).unwrap();
+        let loaded = load_from_args(&shell.vfs, &shell.rules, &args).unwrap();
         shell.start_loading(None, Some(loaded)).unwrap();
         let deadline = Instant::now() + Duration::from_secs(300);
         while shell.mode == Mode::Loading {
@@ -225,7 +228,7 @@ pub(in crate::window) mod mission_reset_tests {
             station: g.station(),
             external_station: g.hud.external_station,
             page: g.hud.page,
-            view: g.view,
+            view: g.view.clone(),
             help: g.hud.help,
             map_open: g.map.is_open(),
             drawings: g.map.drawings.len(),

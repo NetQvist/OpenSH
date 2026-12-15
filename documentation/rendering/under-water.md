@@ -132,22 +132,37 @@ from the data ("From the data").
   side gold at full strength) and `WATER_SUN_DIRECT` 0.3, the share left as a beam (the
   waves spread the rest; at full strength the dived boat's deck and upper hull close up
   showed white, the original's a soft grey).
-- **Caustics** (`forward.wgsl`, `caustics`): the original's hull is dappled with light and
-  dark patches. A procedural caustic network, the usual real-time stand-in for the light
-  the waves focus (as in many games' water shaders; no texture, no extra pass): two layers
-  of ridged value noise (`1 − |2n − 1|`, to the 4th power), the second turned and 1.3 times
-  finer, drifting at 0.25 m/s, cells 1.6 m (`CAUSTIC_CELL`), laid along the refracted sun
-  from the surface point the light came through, normalised to mean 1 (`CAUSTIC_MEAN`
-  0.604, measured over 200 000 samples). Strength 0.5 (was 0.85: bright white streaks where
-  the original's are soft) just under the surface fading over
-  14 m (`CAUSTIC_STRENGTH`, `CAUSTIC_FADE`), times the cloud deck's sun transmittance and
-  the sun's height (none at night or under overcast). They modulate the direct sun in full
-  and the window's diffuse light at half (`CAUSTIC_AMBIENT`), so they also show on the
-  sides the steep refracted sun barely reaches. The pattern is anchored to the world: its
-  noise repeats every 256 cells (20,480 m for both layers, `CAUSTIC_PERIOD_M`), and the
-  frame's `anchor` carries the render origin's world position reduced by that period
-  (`gpu::pattern_anchor`), so the network stays on the seabed and hulls when the origin
-  follows the focused unit or the free camera.
+- **Caustics** (`forward.wgsl`, `caustics`): the data's caustics on the nodes that carry
+  the `Caustics` controller (`opensh_assets::caustics`; 211 / 643 / 571 in stock / OAE /
+  GWX, on hull, tower, weapon and sensor meshes; `notes/formats/controllers/dat-water.md`).
+  The picture is `data/Misc/caustics.tga` (512 × 256 grey: four alike 512 × 64 frames
+  stacked, each a light network at its top fading to an even grey at its bottom), set with
+  `Renderer::set_caustics_texture` (frame binding 15; the game's `MissionSky` and the
+  viewer hand it over from the data, `opensh_app::caustics`). Each material of such a node
+  is a variant with `MaterialAsset::caustics` (`ModelBuilder::caustic_material`), carried by
+  `MaterialDesc::caustics` into the material uniforms (`caustics`: `ScaleX`, `ScaleY`,
+  `ScaleZ`, `OffsetY`; `caustic_tile`: the frame's band). The frames loop at the
+  controller's `FPS` (16 on almost all) as a 1 × 4 flip-book of the texture animation code
+  (`Caustics::flip_book`; `texanim::AnimatedMaterials` rewrites `caustic_tile` when the
+  frame changes, on the simulation clock). Placement, *our reading* of the names (no
+  description in our sources): along the node's own axes, across the band
+  `u = (ScaleX·x + ScaleZ·z) / 8` (the band is 8 times as wide as tall; ours), down it
+  `v = OffsetY + ScaleY·y`, clamped to the band (half a texel in, so the next frame never
+  bleeds in). With the data's values (`ScaleY` −0.3 … −1, `OffsetY` 0.4 … 0.6 on hulls;
+  torpedoes −7 and 0.8, `ScaleZ` 3) the network sits round the node's waterline and fades to
+  the even grey a metre or two below it. The grey modulates the light at twice its value
+  (mid-grey leaves it as it is; *our reading*, the usual "modulate 2x"): the direct sun in
+  full and the window's diffuse light at half (`CAUSTIC_AMBIENT`), times the cloud deck's
+  sun transmittance and the sun's height (none at night or under overcast) and fading over
+  14 m of depth (`CAUSTIC_FADE`, ours). Materials without the controller get none.
+  Before, OpenSH drew its own procedural network (two layers of drifting ridged noise,
+  anchored to the world) on every surface under water. Comparison (game headless, the dived
+  VIIC: side, astern and looking up at 08:00 and noon; local, not tracked):
+  `tools/local/caustics/sheet_before_after.png`. Tests: `gpu_render_caustics_follow_the_data`
+  (no pattern without the controller, the picture's columns across a plate with it, the
+  next frame a sixteenth of a second later), `real_texanim_caustics_from_the_data` (the
+  picture is a 1 × 4 sheet; the sensors library builds materials with caustics in every
+  set).
 - **Not yet**: sun shafts (god rays), wakes fogged under water, the waterline meniscus,
   the underside of whitecaps and wake foam, the original's band of dark specks along the
   waterline.

@@ -210,15 +210,22 @@ impl Renderer {
             AlphaMode::Blend => (PassKind::Blend, 0.0),
         };
         let identity = opensh_assets::texanim::IDENTITY.to_array();
+        let caustic_book = m.caustics.map(|c| (c, c.flip_book()));
         let uniforms = MaterialUniforms {
             base_color: m.base_color_factor.to_array(),
             params: [m.roughness, m.metallic, cutoff, 0.0],
             emissive: m.emissive.extend(0.0).to_array(),
             uv0: identity,
             uv1: identity,
+            caustics: caustic_book.map_or([0.0; 4], |(c, _)| {
+                [c.scale[0], c.scale[1], c.scale[2], c.offset_y]
+            }),
+            caustic_tile: caustic_book.map_or([0.0; 4], |(_, b)| {
+                b.uv_transform(self.animated.clock()).to_array()
+            }),
         };
         // Only animated materials rewrite their uniforms.
-        let usage = if m.animation.is_some() {
+        let usage = if m.animation.is_some() || caustic_book.is_some_and(|(c, _)| c.fps > 0.0) {
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST
         } else {
             wgpu::BufferUsages::UNIFORM
@@ -240,7 +247,18 @@ impl Renderer {
             textures,
         });
         if let Some(a) = m.animation {
-            self.animated.add(h, a);
+            self.animated
+                .add(h, a, a.unit.into(), opensh_assets::texanim::IDENTITY);
+        }
+        if let Some((c, book)) = caustic_book
+            && c.fps > 0.0
+        {
+            self.animated.add(
+                h,
+                book,
+                crate::texanim::Slot::Caustics,
+                glam::Vec4::from_array(uniforms.caustic_tile),
+            );
         }
         Ok(h)
     }
@@ -257,7 +275,8 @@ impl Renderer {
         self.animated.clock()
     }
 
-    /// Materials with an animated texture.
+    /// Animated transforms registered: animated textures and running caustics (a material
+    /// with both counts twice).
     pub fn animated_material_count(&self) -> usize {
         self.animated.len()
     }
@@ -270,11 +289,10 @@ impl Renderer {
                 return;
             };
             let offset = match unit {
-                opensh_assets::texanim::TexUnit::Base => {
-                    std::mem::offset_of!(MaterialUniforms, uv0)
-                }
-                opensh_assets::texanim::TexUnit::Second => {
-                    std::mem::offset_of!(MaterialUniforms, uv1)
+                crate::texanim::Slot::Base => std::mem::offset_of!(MaterialUniforms, uv0),
+                crate::texanim::Slot::Second => std::mem::offset_of!(MaterialUniforms, uv1),
+                crate::texanim::Slot::Caustics => {
+                    std::mem::offset_of!(MaterialUniforms, caustic_tile)
                 }
             };
             queue.write_buffer(

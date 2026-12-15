@@ -13,6 +13,7 @@
 //!   string 3710, library camera 10), `cfg#A02…` (3711, camera 11), any other (the heavy
 //!   flak positions: "FLAK GUN", 3709). F11 cycles through them.
 
+use std::borrow::Cow;
 use std::f64::consts::TAU;
 
 use glam::Vec3;
@@ -214,14 +215,14 @@ fn seat_of(model: &Model, node: usize) -> FlakSeat {
 }
 
 /// One library camera of a surfaced station.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct StationCamera {
     /// `CameraParams.AngularAngle` (degrees; the horizontal field at 4:3, unlike the rooms'
     /// vertical one: the original's unzoomed bridge and deck gun frames match this reading,
     /// `notes/formats/interior.md`, "Cameras"; Likely).
     pub field_deg: f64,
     /// `Optical.ZoomLevels` (1 = no optic).
-    pub zoom_levels: &'static [f32],
+    pub zoom_levels: Cow<'static, [f32]>,
     /// Elevation limits (degrees; `RestrictedRotation.Elevation` or the pitch
     /// `AxisRotation`).
     pub pitch_deg: (f64, f64),
@@ -253,8 +254,9 @@ impl StationCamera {
     }
 }
 
-/// The surfaced stations' library cameras of a data set.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The surfaced stations' library cameras of a data set (read once per data set,
+/// [`read_cameras`]; each view holds the set of its data, [`crate::view::View::cameras`]).
+#[derive(Debug, Clone, PartialEq)]
 pub struct StationCameras {
     /// The bridge (`_Dummy_Cam_ConningDeck`, camera 5).
     pub bridge: StationCamera,
@@ -276,59 +278,41 @@ pub struct StationCameras {
 pub const STOCK_CAMERAS: StationCameras = StationCameras {
     bridge: StationCamera {
         field_deg: 75.0,
-        zoom_levels: &[1.0],
+        zoom_levels: Cow::Borrowed(&[1.0]),
         pitch_deg: (-30.0, 90.0),
         near: 0.1,
     },
     deck_gun: StationCamera {
         field_deg: 75.0,
-        zoom_levels: &[1.0, 2.0, 4.0],
+        zoom_levels: Cow::Borrowed(&[1.0, 2.0, 4.0]),
         pitch_deg: (-10.0, 70.0),
         near: 0.1,
     },
     deck_sight: StationCamera {
         field_deg: 75.0,
-        zoom_levels: &[1.0, 2.0, 4.0],
+        zoom_levels: Cow::Borrowed(&[1.0, 2.0, 4.0]),
         pitch_deg: (-10.0, 70.0),
         near: 0.1,
     },
     flak: StationCamera {
         field_deg: 75.0,
-        zoom_levels: &[1.0, 2.0],
+        zoom_levels: Cow::Borrowed(&[1.0, 2.0]),
         pitch_deg: (-10.0, 60.0),
         near: 0.1,
     },
     heavy_flak: StationCamera {
         field_deg: 75.0,
-        zoom_levels: &[1.0, 2.0, 4.0],
+        zoom_levels: Cow::Borrowed(&[1.0, 2.0, 4.0]),
         pitch_deg: (-10.0, 70.0),
         near: 0.1,
     },
     ship: StationCamera {
         field_deg: 75.0,
-        zoom_levels: &[1.0],
+        zoom_levels: Cow::Borrowed(&[1.0]),
         pitch_deg: (-90.0, 90.0),
         near: 0.1,
     },
 };
-
-static CAMERAS: std::sync::RwLock<&'static StationCameras> = std::sync::RwLock::new(&STOCK_CAMERAS);
-
-/// Uses `set` from now on (once per data set opened; kept for the rest of the process).
-pub fn set_cameras(set: StationCameras) {
-    if *cameras() == set {
-        return;
-    }
-    let leaked: &'static StationCameras = Box::leak(Box::new(set));
-    if let Ok(mut c) = CAMERAS.write() {
-        *c = leaked;
-    }
-}
-
-/// The station cameras in use.
-pub fn cameras() -> &'static StationCameras {
-    CAMERAS.read().map_or(&STOCK_CAMERAS, |c| *c)
-}
 
 /// The surfaced stations' cameras of the data set's camera library, each over its stock
 /// value; the stock values where the library lacks them.
@@ -400,7 +384,7 @@ fn apply_library(scene: &Scene, name: &str, cam: &mut StationCamera) {
         cam.field_deg = f64::from(a);
     }
     if let Some(z) = zoom {
-        cam.zoom_levels = Box::leak(z.into_boxed_slice());
+        cam.zoom_levels = z.into();
     }
     if let Some(p) = pitch {
         cam.pitch_deg = p;

@@ -18,6 +18,17 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-15 — a layout group drawn although its frame covers it
+- What happened: the stock periscopes' and the UZO's lens rims were darker and wider than
+  the original's; the HUD test's see-through threshold had been lowered to 12 to pass.
+- Cause: every visible item of the page was drawn, so the day surround (`Black`, `Filter`)
+  shaded the lens under the frame's own soft rim a second time. Lowering the test threshold
+  hid it.
+- Fix: the surround of a page with its own frame picture is placed but not drawn; the test
+  checks the rim against `1 - alpha` of the frame.
+- Prevention: when a look test needs a looser bound, measure the pixels against the data's
+  texels first (`notes/observed/ui/ui-blending.md`).
+
 ### 2026-12-15 — a shader edit failed only at pipeline creation
 - What happened: `shadow.wgsl` got a second vertex entry that called the first one, then a
   helper named `cast`; both builds compiled and the viewer died at start-up with "shadow.wgsl

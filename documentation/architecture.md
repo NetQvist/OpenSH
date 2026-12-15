@@ -66,10 +66,18 @@ Design principles:
   library crate (`instructions/code-conventions.md`).
 - Faithful gameplay and data, improved visuals (`decisions/0009-modern-renderer.md`).
 - Multithreaded: job system, separate simulation/render/audio threads, fixed-step
-  deterministic simulation handing immutable snapshots to the renderer, multi-rate
+  deterministic simulation handing immutable snapshots to the renderer (the newest one plus
+  every event since, through a one-slot mailbox at most at the display rate; orders, career
+  requests and game rules go in as tick-applied orders; `game/threads.md`), multi-rate
   simulation for robust high time compression (`decisions/0010-multithreaded-engine.md`).
 - Nothing requires a window: render, audio and simulation have headless paths, and every
   visual tool can render deterministically to PNG for screenshot checks.
+- No process globals for per-set values: the data set's values the game passes down (the
+  profile, the living world's switches, the report rules, the optics and station cameras)
+  are chosen once when the data is opened (`opensh::profile::SetRules`) and held by their
+  owners (the world run, the event log, the view); the folders and the career desk are the
+  front end's data (`FrontEndData`). Stock and the packs can run in one process (the
+  real-data tests) without seeing each other's values.
 
 ## Memory
 
@@ -296,7 +304,8 @@ sinking and combat trackers, crews, interiors, the camera and station, time comp
 the event camera, the 3D world and land on the GPU. Nothing mission-scoped lives outside
 `Game`, so nothing survives by accident. `Game` owns its parts by concern: `SimLink`
 (`sim_link.rs`: simulation thread, interpolator, time compression, `--script`), `Scene3d`
-(`scene.rs`: world, land, sky, sea, effects, ships, combat, crews, interiors, event camera),
+(`scene.rs`: world, land, sky, sea, effects, ships, combat, crews, interiors, event camera;
+the headless still drives the same scene, `game/rendering.md`, "One frame-assembly path"),
 `HudLayer` (`hud_layer.rs`, `hud_ops.rs`: the HUD, its pages and logs) and `Input`
 (`input.rs`, `keys.rs`: keys and pointer; a key press runs through the stage table
 `KEY_STAGES`). `frame.rs` draws a frame, `stations.rs` switches stations, `lifecycle.rs`

@@ -55,8 +55,8 @@ struct Frame {
     // The water volume's optics (src/ocean.rs `UnderwaterLook`), per metre, rgb: [0]
     // extinction c, [1] scattering b, [2] daylight falloff K_d.
     water_optics: array<vec4<f32>, 3>,
-    // World anchoring of procedural patterns (gpu.rs `pattern_anchor`): the render origin's
-    // world (x, z) modulo the caustics' period (xy) and the rain rings' period (zw).
+    // World anchoring of procedural patterns (gpu.rs `pattern_anchor`): xy unused, the
+    // render origin's world (x, z) modulo the rain rings' period (zw).
     anchor: vec4<f32>,
     // The sky from the data (src/data_sky.rs `DataSkyUniforms`; tiles.w 0 = off).
     data_sky: DataSky,

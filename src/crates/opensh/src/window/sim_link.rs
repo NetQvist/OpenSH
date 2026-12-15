@@ -372,7 +372,7 @@ impl Game {
         // reports pause (`EventLog::set_player_listening`).
         let listening = self.hydrophone_manned();
         self.log.set_player_listening(listening);
-        for p in self.link.sim.drain() {
+        if let Some(p) = self.link.sim.drain() {
             let gate = crate::spotting::GunGate::of(&p.snapshot, &p.combat);
             spotted.extend(self.spotting.on_events(&p.events, &p.snapshot, gate));
             self.log.observe(&p.snapshot);
@@ -419,7 +419,7 @@ impl Game {
                     self.scene.sea_state = sea;
                 }
                 self.scene.sky.follow(w);
-                if let Some(sound) = sound.as_deref_mut() {
+                if let Some(sound) = sound {
                     let (wind, precip) = crate::sky::sound_weather(w);
                     sound.set_weather(wind, precip);
                 }

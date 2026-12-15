@@ -7,7 +7,7 @@
 //!   two sets around it blended: on the GPU for the drawn sea (only frames that draw it),
 //!   per sample for the heights ([`SeaGrids::sample_reference`]).
 //! - **Headless**: [`evaluate`] runs synchronously at the exact time, so screenshots are
-//!   deterministic.
+//!   deterministic; the game's still shows those grids through [`SeaWorker::fixed`].
 //!
 //! Used by the viewer. The game's `sea.rs` carries the same worker next to its weather
 //! mapping; it can switch to this module (candidate, not done yet).
@@ -537,6 +537,27 @@ impl SeaWorker {
         })
     }
 
+    /// A worker without a thread holding `grids` only (a still: the game's headless
+    /// screenshot evaluates its sea synchronously with [`evaluate`] and shows it through the
+    /// same scene as the window): [`SeaWorker::present`] and [`SeaWorker::latest`] give
+    /// those grids, nothing is ever asked for.
+    pub fn fixed(grids: SeaGrids) -> Self {
+        // The sender is dropped at once: polling finds the channel closed and stops asking.
+        let (_, results) = mpsc::channel();
+        Self {
+            requests: None,
+            results,
+            thread: None,
+            epoch: Instant::now(),
+            pacer: SeaPacer::default(),
+            sets: VecDeque::from([grids]),
+            shown: None,
+            spare: Vec::new(),
+            uploader: None,
+            scale: Arc::default(),
+        }
+    }
+
     /// Prepares the following sets for the GPU with `uploader` (the renderer's
     /// [`Renderer::ocean_uploader`]; `None`: not at all, the render thread then prepares
     /// the grids it shows).
@@ -876,6 +897,30 @@ mod tests {
         assert!(!w.pacer.busy());
         w.update(sea, 13.0);
         assert!(w.pacer.busy());
+    }
+
+    #[test]
+    fn fixed_worker_shows_its_grids_and_asks_for_nothing() {
+        let mut params = OceanParams::new(SeaState::default());
+        for c in &mut params.cascades {
+            c.resolution = 16;
+        }
+        let field = WaveField::new(params, 7).unwrap();
+        let grids = SeaGrids::new(
+            4.0,
+            SeaState::default(),
+            field.evaluate(4.0, 1),
+            Duration::ZERO,
+        );
+        let mut w = SeaWorker::fixed(grids);
+        assert_eq!(w.latest().map(|g| g.time), Some(4.0));
+        // Any shown time gives the one set (nothing to blend, nothing asked for).
+        assert!(!w.present(SeaState::default(), 9.0, 1.0));
+        assert_eq!(
+            w.latest().map(|g| (g.time, g.is_blend())),
+            Some((4.0, false))
+        );
+        assert!(!w.pacer.busy());
     }
 
     #[test]

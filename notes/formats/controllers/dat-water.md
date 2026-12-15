@@ -10,6 +10,18 @@ Split by topic from the controller-classes note; status, provenance, file counts
 alike frames, so `FPS` reads as the flip-book's frame rate (Likely; survey in
 [dat-rendering.md](dat-rendering.md), "Texture animation in the data").
 
+Placements (the data, 2026-12-15, OpenSH survey `real_texanim_survey`; `ScaleX ScaleY
+ScaleZ` / `OffsetY`): every body sits on a node with a mesh (stock 211 of 211; OAE and GWX
+all but 3). Hull and superstructure meshes `0 −0.3…−1 1` / `0.4…0.6` (stock: `0 −1 1` /
+0.4 on 94, `0 −0.8 1` / 0.43 on 52, `0 −0.5 1` / 0.5 on 33), the separate conning-tower models
+`0 1 1` / 0.4, torpedoes and bombs `0 −7 3` / 0.8, the anti-submarine net `0.5 −0.2 1` /
+−0.4 at `FPS` 5, the naval mine (and the packs' barrage balloon) `1 −0.9 1` / 1.5 at 12.
+Each frame of the picture is a light network at its top fading to an even grey (about 100
+of 255) at its bottom, mean 128. *Our reading* (not checked against the original): the
+picture is laid along the node's axes, `ScaleY` and `OffsetY` placing the band down the
+height (negative: the network at the top, the waterline side) and `ScaleX` / `ScaleZ`
+running it across (`documentation/rendering/under-water.md`, "Caustics").
+
 1425 bodies.
 
 | Property | Type | Values |

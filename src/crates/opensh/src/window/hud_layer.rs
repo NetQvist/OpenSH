@@ -585,7 +585,7 @@ impl Game {
         let mut chart_loading = false;
         let image = if self.map.is_open() {
             // The map covers the 3D view; the HUD (without the optics' reticle) on top.
-            let mut view = self.view;
+            let mut view = self.view.clone();
             view.mode = ViewMode::External;
             let (hud_w, hud_h) = crate::map::hud_size(self.size.width, self.size.height);
             let hud_image = hud::draw(

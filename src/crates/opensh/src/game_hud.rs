@@ -1312,15 +1312,11 @@ pub fn replaces_pages(station: Station, crew_bound: bool) -> bool {
     station == Station::Crew && !crew_bound
 }
 
-/// The optic's radius as a fraction of the screen height for a view opening (the
-/// camera's field of view follows, `periscope::fov_y`).
+/// The optic's radius as a fraction of the screen height for a view opening: the circle
+/// its field fills (`ViewArea::field`; the camera's field of view follows,
+/// `periscope::fov_y`).
 pub fn optic_radius_of(area: &ViewArea, height: u32) -> f64 {
-    let r = if area.circular {
-        area.rect.w.min(area.rect.h) / 2.0
-    } else {
-        area.rect.h / 2.0
-    };
-    f64::from(r) / f64::from(height.max(1))
+    f64::from(area.field) / f64::from(height.max(1))
 }
 
 /// Turns `camera` so that its view direction shows at the centre of `area` instead of

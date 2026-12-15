@@ -60,23 +60,6 @@ const STRIKE_RADIUS_M: f64 = 120.0;
 /// A pack boat brought into the bubble starts this far from its convoy (m). *Guess*.
 const PACK_SPAWN_M: f64 = 6000.0;
 
-/// The living world's per-set switches of the running profile ([`set_world_rules`]; stock's
-/// until set).
-static WORLD_RULES: std::sync::RwLock<Option<world::WorldRules>> = std::sync::RwLock::new(None);
-
-/// Sets the living world's switches from the profile (`crate::profile::world_rules`):
-/// intercept orders, wolfpacks, the other boats' kill reports, the least interval between
-/// the player's contact reports, fog grounding the air bases, the U-tanker rules.
-pub fn set_world_rules(rules: world::WorldRules) {
-    if let Ok(mut v) = WORLD_RULES.write() {
-        *v = Some(rules);
-    }
-}
-
-fn world_rules() -> world::WorldRules {
-    WORLD_RULES.read().ok().and_then(|v| *v).unwrap_or_default()
-}
-
 /// Minutes until headquarters answers the player's contact report ("Contact report
 /// received. Good work!", 4196), least and most (rolled). *Ours*, from the observer's
 /// estimate (2026-12-14): "within a few minutes".
@@ -189,12 +172,20 @@ impl std::fmt::Debug for WorldRun {
 }
 
 impl WorldRun {
-    /// The world of a patrol with `seed`, messages in `lang`.
-    pub fn new(vfs: &Vfs, campaign: &Campaign, seed: u64, lang: &str) -> Self {
+    /// The world of a patrol with `seed`, messages in `lang`, under the data set's switches
+    /// (`crate::profile::SetRules::world`): intercept orders, wolfpacks, the other boats'
+    /// kill reports, the least interval between the player's contact reports, fog grounding
+    /// the air bases, the U-tanker rules.
+    pub fn new(
+        vfs: &Vfs,
+        campaign: &Campaign,
+        seed: u64,
+        lang: &str,
+        rules: world::WorldRules,
+    ) -> Self {
         let contacts = world::RadioContacts::load(vfs);
         let mut reports = ContactReports::new(seed);
         reports.contacts = contacts;
-        let rules = world_rules();
         let mut orders = WorldOrders::new(seed);
         orders.contacts = contacts;
         orders.intercept = rules.intercept_orders;
@@ -239,6 +230,11 @@ impl WorldRun {
             next_report: 0.0,
             seed,
         }
+    }
+
+    /// The data set's switches this world runs under.
+    pub fn rules(&self) -> &world::WorldRules {
+        &self.world_rules
     }
 
     /// The home base or foreign port the boat is docked at, if any.

@@ -750,8 +750,8 @@ pub const WOUNDED_EFFECT: f64 = 0.5;
 #[derive(Debug, Clone, Default)]
 pub struct CrewState {
     rows: Vec<Option<Box<Crew>>>,
-    /// Fatigue neither builds nor recovers (set by the game above a data set's time
-    /// compression, the GWX rule; not saved: the game sets it again).
+    /// Fatigue neither builds nor recovers ([`crate::Command::HoldFatigue`]: the game
+    /// orders it above a data set's time compression, the GWX rule). Saved.
     pub fatigue_held: bool,
 }
 

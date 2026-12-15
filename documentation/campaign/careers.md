@@ -105,8 +105,8 @@ One mechanism for all three sets; each set offers what its data carries
 switch for these (`notes/formats/patch-settings.md`: only `Val1`..`Val24`), so the strings decide:
 the grid-change answers 2920–2925 and the abandon lines 2905 / 4809 are in OAE and GWX, not
 stock; the tonnage replies 4838.. in the packs. The
-interface posts `PatrolRequest`s on the board (`BoardReader::request`: the radio man's menu and the dock prompt, `game/hud.md`); the
-game's `CareerRun::request` carries them out. Rules from the register's OAE description
+interface sends `PatrolRequest`s to the simulation thread with the orders (`BoardReader::request` → `SimControl::Patrol`: the radio man's menu and the dock prompt, `game/hud.md`); after the tick they arrive for, the
+game's `CareerRun::request` carries them out (`PatrolStreamer::after_tick`). Rules from the register's OAE description
 (ADR 0020, `notes/content/mods/oae-behaviour.md`, S); shares *guesses* (`open-values.md`).
 The board (`PatrolBoard`, posted at least once per simulated second) holds the radio log as
 a shared `Arc` slice, copied from the patrol's log only when a message arrived.

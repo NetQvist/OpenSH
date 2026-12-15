@@ -243,7 +243,7 @@ fn real_keys_zoom_and_view_commands() {
             m.resolve(K::Semicolon, false, false, false),
             Resolved::Orders(vec![Action::Snorkel(Some(true))])
         );
-        assert_eq!(read_cameras(&vfs).ship.zoom_levels, &[1.0]);
+        assert_eq!(*read_cameras(&vfs).ship.zoom_levels, [1.0]);
         let rest = unimplemented(&vfs, &a);
         eprintln!("stock: {} not implemented: {rest:?}", rest.len());
     }
@@ -258,12 +258,12 @@ fn real_keys_zoom_and_view_commands() {
             Resolved::Op(KeyOp::Zoom(-1))
         );
         // The pack's ship camera zooms in four steps.
-        assert_eq!(read_cameras(&vfs).ship.zoom_levels, &[1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(*read_cameras(&vfs).ship.zoom_levels, [1.0, 2.0, 3.0, 4.0]);
         let rest = unimplemented(&vfs, &a);
         eprintln!("oae: {} not implemented: {rest:?}", rest.len());
     }
     if let Some((vfs, a)) = vfs("OPENSH_DATA_GWX") {
-        assert_eq!(read_cameras(&vfs).ship.zoom_levels, &[1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(*read_cameras(&vfs).ship.zoom_levels, [1.0, 2.0, 3.0, 4.0]);
         let rest = unimplemented(&vfs, &a);
         eprintln!("gwx: {} not implemented: {rest:?}", rest.len());
     }

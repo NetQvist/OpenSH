@@ -130,6 +130,34 @@ impl Debriefing {
         })
     }
 
+    /// A fingerprint of what [`Self::of`] reads apart from the clock: the objectives
+    /// shown and their states, the kills, the mission's state and end, the crews at the
+    /// start and now. A publisher rebuilds the debriefing only when it changes (building
+    /// one clones the texts); [`Self::elapsed`] of a running mission is then older than
+    /// the state, see [`Self::at`]. `None` without a script. No allocation.
+    pub fn revision(state: &SimState) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let s = state.mission.as_deref()?;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for o in &s.objectives {
+            (o.shown, o.status).hash(&mut h);
+        }
+        s.kills.len().hash(&mut h);
+        (s.status, s.ended, s.crew_start).hash(&mut h);
+        CrewCount::of(state, state.player()).hash(&mut h);
+        Some(h.finish())
+    }
+
+    /// This debriefing with the time played up to `now` if the mission still runs (a
+    /// debriefing kept since [`Self::revision`] last changed).
+    pub fn at(&self, now: crate::time::Tick) -> Debriefing {
+        let mut d = self.clone();
+        if d.end.is_none() {
+            d.elapsed = now.seconds();
+        }
+        d
+    }
+
     /// Tons the player sank.
     pub fn player_tonnage(&self) -> f64 {
         self.kills.iter().fold(0.0, |sum, k| sum + k.tonnage)

@@ -24,7 +24,6 @@
 //! area, [`VIEW_ITEM`]).
 
 use std::collections::BTreeMap;
-use std::sync::RwLock;
 
 use opensh_formats::ini::{Comments, Ini};
 use opensh_formats::menu::ItemId;
@@ -470,20 +469,6 @@ pub struct MuseumView {
     pub category: Category,
 }
 
-static VIEW: RwLock<Option<MuseumView>> = RwLock::new(None);
-
-/// What the museum's 3D view shows now (`None`: nothing chosen, or the museum is not
-/// open). The game draws it while the museum is the current screen.
-pub fn view() -> Option<MuseumView> {
-    VIEW.read().ok().and_then(|v| v.clone())
-}
-
-fn set_view(v: Option<MuseumView>) {
-    if let Ok(mut w) = VIEW.write() {
-        *w = v;
-    }
-}
-
 /// The museum screen.
 #[derive(Debug, Default)]
 pub struct Museum {
@@ -591,11 +576,11 @@ impl Museum {
         if let Some(i) = id {
             cx.state.set_scroll(i, 0);
         }
-        set_view(self.class().zip(self.category()).map(|(k, c)| MuseumView {
+        cx.data.museum_view = self.class().zip(self.category()).map(|(k, c)| MuseumView {
             model: k.model.clone(),
             date: version_date(k.years.get(self.year).copied().unwrap_or(YEARS.0), k.dates),
             category: c.category,
-        }));
+        });
     }
 }
 
@@ -643,8 +628,8 @@ impl Screen for Museum {
         Nav::Stay
     }
 
-    fn back(&mut self, _cx: &mut ScreenCtx<'_>) -> Nav {
-        set_view(None);
+    fn back(&mut self, cx: &mut ScreenCtx<'_>) -> Nav {
+        cx.data.museum_view = None;
         Nav::Pop
     }
 }

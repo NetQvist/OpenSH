@@ -20,7 +20,7 @@ fn real_weather_patrol_changes_within_the_data_limits() {
         let settings = ProfileSettings::built_in(p.id);
         let tuning = load_tuning(vfs, &settings, &CompressionLimits::load(vfs, &settings));
         let start = PatrolStart::parse("1942-12-01T12:00", "57N,25W", "SSTypeVIIC", 20.0).unwrap();
-        let (scenario, _) = patrol_scenario(vfs, &start, 7).unwrap();
+        let (scenario, _) = patrol_scenario(vfs, &start, 7, Default::default()).unwrap();
         let w = scenario
             .state
             .weather

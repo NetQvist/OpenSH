@@ -17,9 +17,7 @@ use opensh_ui::Ui;
 use opensh_ui::draw::DrawList;
 use opensh_ui::missions::list_single_missions;
 use opensh_ui::placement::Viewport;
-use opensh_ui::screens::career::{
-    CareerLaunch, CareerOffice, PatrolHistory, careers_dir, read_saved, set_careers_dir,
-};
+use opensh_ui::screens::career::{CareerLaunch, CareerOffice, PatrolHistory, read_saved};
 use opensh_ui::screens::debrief::{Debrief, DebriefModel, ObjectiveState};
 use opensh_ui::screens::frontend::MainMenu;
 use opensh_ui::screens::{Action, FrontEndData, Input, MissionLaunch, ScreenStack};
@@ -28,6 +26,7 @@ use opensh_ui::state::Key;
 use opensh_ui::tree::CanvasPolicy;
 use opensh_vfs::Vfs;
 
+use crate::profile::SetRules;
 use crate::session::{Loaded, load_scenario_as};
 
 /// The realism presets and weights of the data (`GameplaySettings.cfg`; stock values when
@@ -133,6 +132,7 @@ pub fn career_of(
     launch: &CareerLaunch,
     seed: u64,
     profile: &opensh_campaign::save::SaveProfile,
+    careers_dir: Option<&Path>,
 ) -> Result<(Career, Option<PathBuf>)> {
     let realism = launch.realism.to_vec();
     if let Some(path) = &launch.career {
@@ -142,7 +142,7 @@ pub fn career_of(
         return Ok((c, Some(path.clone())));
     }
     let c = new_career(data, &launch.start, &launch.captain, realism, seed)?;
-    let path = careers_dir().map(|d| crate::campaign::career::new_save_path(&d, &c));
+    let path = careers_dir.map(|d| crate::campaign::career::new_save_path(d, &c));
     if let Some(p) = &path {
         crate::campaign::career::write_save(p, &c, profile)?;
     }
@@ -200,11 +200,18 @@ pub fn patrol_of(career: &Career, data: &CareerData) -> Result<crate::campaign::
 }
 
 /// Loads a career launch: the career (new or saved), the campaign patrol of its next
-/// orders from the base with the realism switches, and the career run on the patrol.
-pub fn load_career(vfs: &Vfs, launch: &CareerLaunch, seed: u64) -> Result<Loaded> {
+/// orders from the base with the realism switches, and the career run on the patrol; a new
+/// career is saved in `careers_dir`.
+pub fn load_career(
+    vfs: &Vfs,
+    rules: &SetRules,
+    careers_dir: Option<&Path>,
+    launch: &CareerLaunch,
+    seed: u64,
+) -> Result<Loaded> {
     let data = Arc::new(CareerData::load(vfs));
-    let profile = crate::campaign::career::save_profile(vfs);
-    let (career, path) = career_of(&data, launch, seed, &profile)?;
+    let profile = crate::campaign::career::save_profile(vfs, rules.profile);
+    let (career, path) = career_of(&data, launch, seed, &profile, careers_dir)?;
     let start = patrol_of(&career, &data)?;
     tracing::info!(
         "career: flotilla {} entry {}, {} ({}) from {} at {:.3}N {:.3}E heading {:.0}, {}",
@@ -219,8 +226,13 @@ pub fn load_career(vfs: &Vfs, launch: &CareerLaunch, seed: u64) -> Result<Loaded
         start.time
     );
     let outfit = crate::campaign::outfit::Outfit::of(&career);
-    let (mut scenario, mut patrol) =
-        crate::campaign::patrol_scenario_with(vfs, &start, seed, Some((&data, &outfit)))?;
+    let (mut scenario, mut patrol) = crate::campaign::patrol_scenario_with(
+        vfs,
+        &start,
+        seed,
+        rules.world,
+        Some((&data, &outfit)),
+    )?;
     scenario
         .state
         .set_realism(Realism::from_flags(launch.realism));
@@ -316,12 +328,18 @@ impl Launch {
         }
     }
 
-    /// Loads the scenario.
-    pub fn load(&self, vfs: &Vfs, seed: u64) -> Result<Loaded> {
+    /// Loads the scenario with the data set's values; careers are kept in `careers_dir`.
+    pub fn load(
+        &self,
+        vfs: &Vfs,
+        rules: &SetRules,
+        careers_dir: Option<&Path>,
+        seed: u64,
+    ) -> Result<Loaded> {
         match self {
             Launch::Mission(l) => load_launch(vfs, l, seed),
-            Launch::Career(l) => load_career(vfs, l, seed),
-            Launch::Saved(path, _) => crate::saves::load(vfs, path),
+            Launch::Career(l) => load_career(vfs, rules, careers_dir, l, seed),
+            Launch::Saved(path, _) => crate::saves::load(vfs, rules, careers_dir, path),
         }
     }
 }
@@ -361,23 +379,28 @@ pub struct FrontEnd {
 
 impl FrontEnd {
     /// Loads the interface for `roots` in the settings' text language and opens the main
-    /// menu (with GO TO GAME when `game_running`).
+    /// menu (with GO TO GAME when `game_running`); the career desk saves with the running
+    /// `profile` (`crate::profile::SetRules::profile`).
     pub fn open(
         roots: &[PathBuf],
         settings: Settings,
         realism: RealismModel,
         game_running: bool,
+        profile: opensh_app::profile::ProfileId,
     ) -> Result<FrontEnd> {
         let vfs = Vfs::shared(roots.iter().cloned()).context("opening data roots")?;
-        // The window sets the careers folder from its settings path; scripted runs and
-        // tests get one only from `OPENSH_CONFIG` (never the user's own folder by default).
-        if careers_dir().is_none() && std::env::var_os("OPENSH_CONFIG").is_some() {
-            set_careers_dir(crate::campaign::career::careers_dir(None));
-        }
-        match crate::campaign::desk::GameDesk::new(&vfs) {
-            Ok(d) => opensh_ui::screens::career_desk::set_career_desk(Some(std::sync::Arc::new(d))),
-            Err(e) => tracing::warn!("career desk: {e:#}"),
-        }
+        // The window sets the careers and saves folders from its settings path
+        // ([`FrontEndData::careers_dir`]); scripted runs and tests get a careers folder only
+        // from `OPENSH_CONFIG` (never the user's own folder by default).
+        let careers_dir = std::env::var_os("OPENSH_CONFIG")
+            .and_then(|_| crate::campaign::career::careers_dir(None));
+        let career_desk = match crate::campaign::desk::GameDesk::new(&vfs, profile) {
+            Ok(d) => Some(opensh_ui::screens::career_desk::DeskRef::new(d)),
+            Err(e) => {
+                tracing::warn!("career desk: {e:#}");
+                None
+            }
+        };
         let lang = settings.languages.text.clone();
         let missions = list_single_missions(&vfs, &lang);
         let boats = opensh_ui::missions::list_boats(&vfs);
@@ -398,6 +421,10 @@ impl FrontEnd {
             keys: Vec::new(),
             display: Default::default(),
             mod_options: Default::default(),
+            careers_dir,
+            saves_dir: None,
+            career_desk,
+            museum_view: None,
         };
         let stack = ScreenStack::new(&mut ui, data, Box::new(MainMenu));
         Ok(FrontEnd {
@@ -472,7 +499,7 @@ impl FrontEnd {
     /// selected), whose Back opens the office (`Page career menu`, Back to the main menu).
     /// Without a save (no careers folder) the main menu.
     pub fn after_patrol(&mut self, save: Option<&Path>) {
-        let career = save.and_then(read_saved);
+        let career = save.and_then(|p| read_saved(&self.stack.data, p));
         let mut data = std::mem::take(&mut self.stack.data);
         data.game_running = false;
         let root: Box<dyn opensh_ui::screens::Screen> = match career {

@@ -71,7 +71,7 @@ mod input;
 mod keys;
 mod lifecycle;
 mod officer_keys;
-mod scene;
+pub(crate) mod scene;
 mod shell;
 mod sim_link;
 mod stations;

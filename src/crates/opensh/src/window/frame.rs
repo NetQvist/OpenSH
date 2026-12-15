@@ -124,11 +124,7 @@ impl Game {
         } else if self.hud.due(now) {
             self.draw_text_hud(renderer, vfs, &snap, frame.bearing, now);
         }
-        let blur = self.link.latest().map_or(0.0, |s| {
-            crate::periscope::scene_blur(&self.view, &s, size.height as f32)
-        });
-        renderer.set_scene_blur(blur);
-        renderer.set_world_hidden(world_hidden);
+        super::scene::set_view_filters(renderer, &self.view, &snap, size.height, world_hidden);
         let input = SceneInput {
             snap: &snap,
             poses: &poses,
@@ -200,17 +196,7 @@ impl Game {
     /// The periscope camera's height, and the optic's eye at its scope's drawn head
     /// (`World::mast_head`).
     fn place_periscope_eye(&mut self, snap: &Snapshot) {
-        if let Some(p) = &snap.player {
-            self.view.stabilize = !p.realism.no_stabilize_view;
-            self.view.periscope_height = crate::session::periscope_camera_height(p, self.view.mode);
-            // The optic looks from its scope's drawn head (`World::mast_head`).
-            let scope = crate::session::periscope_scope(self.view.mode);
-            self.view.periscope_eye = snap
-                .units
-                .get(p.id.index())
-                .and_then(|u| self.scene.world.mast_head(u, scope))
-                .map(|h| h.as_dvec3());
-        }
+        self.scene.place_periscope_eye(&mut self.view, snap);
     }
 
     /// Logs the memory now (`label`) with the details behind it

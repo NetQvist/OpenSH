@@ -9,7 +9,10 @@ fn test_log() -> EventLog {
         1035=dive dive\n2719=goals\n4191=radio\n4215=all done\n4400=rudder %s left\n\
         4420=battery %d%%\n4421=battery flat\n4426=speed %s\n4427=to %s m\n\
         4428=heading %s\n810=ship %s, %s\n";
-    EventLog::new(Messages::from_table(StringTable::parse(TABLE)))
+    EventLog::new(
+        Messages::from_table(StringTable::parse(TABLE)),
+        ReportRules::default(),
+    )
 }
 use opensh_sim::sensors::ContactView;
 use opensh_sim::snapshot::PlayerView;

@@ -617,7 +617,8 @@ pub struct AirPatrols {
     /// observer (2026-12-14) knows none: in fog aircraft fly but often do not find the boat).
     pub grounding_fog_level: Option<i64>,
     /// Where the player's last contact report placed the enemy: the friendly bases' sessions
-    /// search there while the friendly side's increase lasts (not saved).
+    /// search there while the friendly side's increase lasts (saved; older saves load
+    /// without it).
     pub friendly_target: Option<WorldPos>,
     /// Launches decided, waiting for their take-off ([`TAKEOFF_DELAY_MIN`]; saved, so a
     /// loaded patrol launches them as the saved one would).
@@ -629,7 +630,8 @@ opensh_save::persist_struct!(AirPatrols {
     last,
     increase,
     pending [if_saved "n"],
-} [skip: fog_level, grounding_fog_level, friendly_target]);
+    friendly_target [if_saved],
+} [skip: fog_level, grounding_fog_level]);
 
 /// A launch waiting for its take-off as saved: what [`AirLaunch::to_mis_group`] and the
 /// game use. The base keeps its name, class, origin, side, place and rating; its window
@@ -940,6 +942,39 @@ mod tests {
         b.load(doc.section("w").unwrap(), "air").unwrap();
         assert_eq!(b.pending, a.pending);
         assert_eq!(b.seed, 7);
+    }
+
+    #[test]
+    fn friendly_target_round_trips_and_old_saves_load() {
+        use opensh_save::Persist;
+        let mut a = AirPatrols::new(3);
+        a.friendly_target = Some(WorldPos(glam::DVec3::new(1250.5, 0.0, -48_000.25)));
+        let mut doc = opensh_save::SaveDoc::default();
+        a.save(doc.section_mut("w"), "air");
+        let mut b = AirPatrols::new(0);
+        b.load(doc.section("w").unwrap(), "air").unwrap();
+        assert_eq!(b.friendly_target, a.friendly_target);
+        // None round-trips as none.
+        let mut doc = opensh_save::SaveDoc::default();
+        AirPatrols::new(3).save(doc.section_mut("w"), "air");
+        b.load(doc.section("w").unwrap(), "air").unwrap();
+        assert_eq!(b.friendly_target, None);
+        // A save made before the target was saved loads with none.
+        let mut old = opensh_save::SaveDoc::default();
+        let s = old.section_mut("w");
+        for (k, v) in doc.section("w").unwrap().entries() {
+            if k != "air.friendly_target" {
+                s.set(k, v);
+            }
+        }
+        let mut c = AirPatrols::new(0);
+        c.friendly_target = Some(WorldPos::ORIGIN);
+        c.load(old.section("w").unwrap(), "air").unwrap();
+        assert_eq!(
+            c.friendly_target,
+            Some(WorldPos::ORIGIN),
+            "kept when not saved"
+        );
     }
 
     const CFG: &str = "[AirStrikeSettings]\r\n; comment\r\nMaximum Aircraft Range=1500\t;[>0] km\r\n\

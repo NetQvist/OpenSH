@@ -61,6 +61,10 @@ pub struct ViewArea {
     /// The opening is a circle inscribed in `rect` (periscopes); else the whole rectangle
     /// (UZO lens pair, binoculars).
     pub circular: bool,
+    /// Radius (screen pixels) of the circle the optic's field fills: half the opening's
+    /// height, or half its width for a round lens cut flat at the top and bottom (the
+    /// mods' observation periscopes, whose reticle marks fit the width).
+    pub field: f32,
 }
 
 /// The items of an optics page (periscopes, UZO, binoculars).
@@ -72,6 +76,10 @@ pub(crate) struct Optic {
     /// The periscope lever's handle (frames: level, up, down).
     lever: Option<ItemId>,
     day: Option<ItemId>,
+    /// The day surround's pictures on a page that draws its own frame (stock periscopes:
+    /// `Black` under `Periscope.tga`; UZO: `Filter` under `uzo.tga`): kept placed for the
+    /// opening but not drawn, as the observed lens rims are the frame's alone.
+    veiled: Vec<ItemId>,
     night: Option<ItemId>,
     zoom: Option<ItemId>,
     notepad_modes: Vec<ItemId>,
@@ -104,9 +112,9 @@ pub(crate) struct Optic {
     edges: [Option<ItemId>; 4],
     viewport: Option<ItemId>,
     circular: bool,
-    /// The page's full-screen `Background` and the see-through hole in its art (fraction
-    /// of the item, circular): the mods draw the optics frame as one picture.
-    hole: Option<(ItemId, Rect, bool)>,
+    /// The page's full-screen `Background` and the see-through hole in its art: the mods
+    /// draw the optics frame as one picture.
+    hole: Option<(ItemId, Hole)>,
     /// The reticle bitmap (OAE): its square is the lens, the last fallback.
     reticle: Option<ItemId>,
 }
@@ -246,6 +254,22 @@ impl Optic {
                 edge(&["Bottom", "Background bottom"]),
             ];
             o.circular = find::node(tree, d, "TopLeft").is_some();
+            // A frame picture of the page's own over the surround (`MatFlags` alpha on
+            // both): the observed rim is `1 - alpha` of the frame alone (stock attack
+            // periscope, `notes/observed/ui/ui-blending.md`; the UZO likewise), so the
+            // surround's own soft rim would darken it a second time.
+            let framed = find::children(tree, page).into_iter().any(|(n, _, name)| {
+                name == "background"
+                    && n != d
+                    && tree.layout.items[n].materials.iter().any(Option::is_some)
+            });
+            if framed {
+                o.veiled = find::children(tree, d)
+                    .into_iter()
+                    .filter(|(n, _, _)| tree.layout.items[*n].materials.iter().any(Option::is_some))
+                    .map(|(_, id, _)| id)
+                    .collect();
+            }
         }
         o.viewport = f("Viewport");
         o.reticle = f("Reticule");
@@ -262,10 +286,7 @@ impl Optic {
             .into_iter()
             .chain(day.map(|d| (d, tree.layout.items[d].id)))
             .chain(day.and_then(background))
-            .find_map(|(n, id)| {
-                let (r, circ) = hole_of(vfs, tree, n)?;
-                Some((id, r, circ))
-            });
+            .find_map(|(n, id)| Some((id, hole_of(vfs, tree, n)?)));
         if let Some(sol) = find::node(tree, page, "Solution") {
             for mode in ["Range", "Angle on bow", "Speed"] {
                 // The notepad's measuring sheets: direct children groups of `Solution`.
@@ -417,6 +438,9 @@ impl Optic {
         if let (Some(day), Some(night)) = (self.day, self.night) {
             state.set_visible(day, !model.night);
             state.set_visible(night, model.night);
+        }
+        for &p in &self.veiled {
+            state.set_tint(p, Some(CLEAR));
         }
         if let Some(z) = self.zoom {
             state.set_text(z, format!("X{}", trim_float(model.zoom)));
@@ -1562,6 +1586,7 @@ impl StationView {
             return Some(ViewArea {
                 rect: r,
                 circular: false,
+                field: r.h / 2.0,
             });
         }
         // The page's own extent: the background, else the union of what was drawn.
@@ -1581,30 +1606,69 @@ impl StationView {
         if let (Some(l), Some(r), Some(t), Some(b)) = (l, r, t, b) {
             let rect = Rect::new(l.right(), t.bottom(), r.x - l.right(), b.y - t.bottom());
             if inside(rect) {
+                let field = if o.circular {
+                    rect.w.min(rect.h)
+                } else {
+                    rect.h
+                } / 2.0;
                 return Some(ViewArea {
                     rect,
                     circular: o.circular,
+                    field,
                 });
             }
         }
-        if let (Some((_, f, circular)), Some(p)) = (o.hole, page) {
+        if let (Some((_, h)), Some(p)) = (o.hole, page) {
+            let f = h.rect;
+            let rect = Rect::new(p.x + f.x * p.w, p.y + f.y * p.h, f.w * p.w, f.h * p.h);
+            let field = match h.shape {
+                HoleShape::Round => rect.w.min(rect.h),
+                HoleShape::FlatCut => rect.w,
+                HoleShape::Other => rect.h,
+            } / 2.0;
             return Some(ViewArea {
-                rect: Rect::new(p.x + f.x * p.w, p.y + f.y * p.h, f.w * p.w, f.h * p.h),
-                circular,
+                rect,
+                circular: h.shape == HoleShape::Round,
+                field,
             });
         }
         o.reticle.and_then(rect_of).map(|rect| ViewArea {
             rect,
             circular: true,
+            field: rect.w.min(rect.h) / 2.0,
         })
     }
 }
 
+/// A tint that draws nothing (the item stays placed).
+const CLEAR: [u8; 4] = [0, 0, 0, 0];
+
+/// The see-through hole of a frame picture.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Hole {
+    /// Its box, as a fraction of the item.
+    rect: Rect,
+    shape: HoleShape,
+}
+
+/// The outline of a frame picture's hole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HoleShape {
+    /// A circle (its box about square).
+    Round,
+    /// A circle cut flat at the top and bottom: its box is wider than tall and its top and
+    /// bottom rows are long chords about the middle (OAE's and GWX's observation
+    /// periscopes). The circle's diameter is the box's width.
+    FlatCut,
+    /// Anything else (two lenses side by side, a rectangle).
+    Other,
+}
+
 /// The largest see-through region (alpha below 192: GWX tints its periscope lens with a
 /// half-transparent dark glass, alpha 129) of an item's first material,
-/// as a fraction of the item, and whether it is round (fills about π/4 of its box). Found
-/// on a coarse grid (4 texels), so good to a few pixels.
-fn hole_of(vfs: &opensh_vfs::Vfs, tree: &UiTree, node: NodeIndex) -> Option<(Rect, bool)> {
+/// as a fraction of the item, and its shape ([`HoleShape`]). Found on a coarse grid (4
+/// texels), so good to a few pixels.
+fn hole_of(vfs: &opensh_vfs::Vfs, tree: &UiTree, node: NodeIndex) -> Option<Hole> {
     let mat = tree.layout.items[node].materials.first()?.as_ref()?;
     let file = crate::assets::material_file(&mat.path);
     let bytes = vfs.read(&opensh_vfs::normalise(file)).ok()?;
@@ -1629,13 +1693,14 @@ fn hole_of(vfs: &opensh_vfs::Vfs, tree: &UiTree, node: NodeIndex) -> Option<(Rec
             img.rgba.get(k + 3).is_some_and(|&a| a < 192)
         })
         .collect();
-    let mut seen = vec![false; gw * gh];
-    let mut best: Option<(usize, [usize; 4])> = None;
+    // The region of each cell (`usize::MAX`: not clear or not reached yet).
+    let mut region = vec![usize::MAX; gw * gh];
+    let mut best: Option<(usize, usize, [usize; 4])> = None;
     for start in 0..gw * gh {
-        if !clear[start] || seen[start] {
+        if !clear[start] || region[start] != usize::MAX {
             continue;
         }
-        seen[start] = true;
+        region[start] = start;
         let (mut count, mut bb) = (0, [gw, gh, 0, 0]);
         let mut stack = vec![start];
         while let Some(i) = stack.pop() {
@@ -1643,8 +1708,8 @@ fn hole_of(vfs: &opensh_vfs::Vfs, tree: &UiTree, node: NodeIndex) -> Option<(Rec
             count += 1;
             bb = [bb[0].min(x), bb[1].min(y), bb[2].max(x), bb[3].max(y)];
             let mut push = |j: usize| {
-                if clear[j] && !seen[j] {
-                    seen[j] = true;
+                if clear[j] && region[j] == usize::MAX {
+                    region[j] = start;
                     stack.push(j);
                 }
             };
@@ -1662,10 +1727,10 @@ fn hole_of(vfs: &opensh_vfs::Vfs, tree: &UiTree, node: NodeIndex) -> Option<(Rec
             }
         }
         if best.is_none_or(|b| count > b.0) {
-            best = Some((count, bb));
+            best = Some((count, start, bb));
         }
     }
-    let (count, [bx0, by0, bx1, by1]) = best?;
+    let (count, label, [bx0, by0, bx1, by1]) = best?;
     let (bw, bh) = (bx1 - bx0 + 1, by1 - by0 + 1);
     // Too small to be the lens (stray clear texels).
     if count * 20 < gw * gh {
@@ -1676,15 +1741,35 @@ fn hole_of(vfs: &opensh_vfs::Vfs, tree: &UiTree, node: NodeIndex) -> Option<(Rec
     // two lenses side by side are not one circle.
     let (iw, ih) = tree.nodes[node].rect.map_or((cw, ch), |r| (r.w, r.h));
     let square = (bw as f32 / gw as f32 * iw) / (bh as f32 / gh as f32 * ih).max(1.0);
-    Some((
-        Rect::new(
+    // A flat cut: the top and bottom rows of the hole are each one long chord centred in
+    // the box (thin reticle lines aside); two lenses side by side leave two short runs.
+    let chord = |y: usize| {
+        let cells: Vec<usize> = (bx0..=bx1)
+            .filter(|&x| region[y * gw + x] == label)
+            .collect();
+        let (Some(&a), Some(&b)) = (cells.first(), cells.last()) else {
+            return false;
+        };
+        let span = b - a + 1;
+        let centred = (a + b).abs_diff(bx0 + bx1) * 10 <= bw * 2;
+        span * 10 >= bw * 3 && cells.len() * 10 >= span * 8 && centred
+    };
+    let shape = if fill < 0.86 && (0.85..1.0 / 0.85).contains(&square) {
+        HoleShape::Round
+    } else if square >= 1.0 / 0.85 && chord(by0) && chord(by1) {
+        HoleShape::FlatCut
+    } else {
+        HoleShape::Other
+    };
+    Some(Hole {
+        rect: Rect::new(
             bx0 as f32 / gw as f32,
             by0 as f32 / gh as f32,
             bw as f32 / gw as f32,
             bh as f32 / gh as f32,
         ),
-        fill < 0.86 && (0.85..1.0 / 0.85).contains(&square),
-    ))
+        shape,
+    })
 }
 
 #[cfg(test)]

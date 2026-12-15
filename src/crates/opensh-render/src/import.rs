@@ -173,6 +173,7 @@ impl SceneImporter {
             alpha_mode,
             emissive: m.emissive,
             animation: m.animation,
+            caustics: m.caustics,
             ..MaterialDesc::default()
         })
     }

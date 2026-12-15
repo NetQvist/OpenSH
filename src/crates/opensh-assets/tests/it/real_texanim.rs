@@ -37,6 +37,9 @@ struct Survey {
     caustics: usize,
     /// `Caustics.FPS` (rounded) → controllers.
     caustic_rates: BTreeMap<u32, usize>,
+    /// `Caustics` placement (`ScaleX ScaleY OffsetY ScaleZ`) → controllers and a file.
+    caustic_places: BTreeMap<String, (usize, String)>,
+    caustic_targets: BTreeMap<&'static str, usize>,
 }
 
 #[test]
@@ -74,6 +77,21 @@ fn real_texanim_survey() {
                     if let Some(fps) = fps {
                         *s.caustic_rates.entry(fps.round() as u32).or_default() += 1;
                     }
+                    let on_mesh = scene.node(c.target).is_some_and(|n| !n.mesh.is_none());
+                    *s.caustic_targets
+                        .entry(if on_mesh {
+                            "mesh node"
+                        } else if scene.node(c.target).is_some() {
+                            "other node"
+                        } else {
+                            "not a node"
+                        })
+                        .or_default() += 1;
+                    if let Some(p) = opensh_assets::caustics::Caustics::from_controller(c) {
+                        let key = format!("{:?} {} {:?}", p.scale, p.offset_y, p.fps);
+                        let e = s.caustic_places.entry(key).or_insert((0, e.path.clone()));
+                        e.0 += 1;
+                    }
                 }
             }
         }
@@ -91,6 +109,10 @@ fn real_texanim_survey() {
             s.caustics,
             s.caustic_rates
         );
+        println!("  {set} caustics targets {:?}", s.caustic_targets);
+        for (k, (n, file)) in &s.caustic_places {
+            println!("  {set} caustics {k}: {n} (e.g. {file})");
+        }
         let expected = match *set {
             "stock" => 0,
             "oae" => 2,
@@ -166,6 +188,49 @@ fn real_texanim_flags_stay_still() {
             animations.len(),
             flag.width,
             flag.height
+        );
+    });
+}
+
+/// The data's caustics (`documentation/rendering/under-water.md`, "Caustics"): the picture
+/// is a 1 × 4 flip-book whose frames pass the sheet check, and the sensors library, whose
+/// meshes carry `Caustics`, builds materials that carry the controller's placement.
+#[test]
+#[ignore = "real data (OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX)"]
+fn real_texanim_caustics_from_the_data() {
+    use opensh_assets::caustics::{self, Caustics};
+    const LIBRARY: &str = "data/Library/Sensors.dat";
+    par_sets(|set, vfs| {
+        let bytes = vfs.read(caustics::TEXTURE).expect("caustics picture");
+        let image = opensh_formats::tga::decode(&bytes).expect("caustics picture decodes");
+        assert_eq!((image.width, image.height), (512, 256), "{set}");
+        let picture = opensh_assets::textures::TextureAsset {
+            name: caustics::TEXTURE.into(),
+            width: image.width,
+            height: image.height,
+            rgba: image.rgba,
+        };
+        let any = Caustics {
+            scale: [0.0, -1.0, 1.0],
+            offset_y: 0.4,
+            fps: 16.0,
+        };
+        assert!(
+            any.flip_book().is_sheet(&picture),
+            "{set}: four alike frames"
+        );
+        let mut cache = AssetCache::new();
+        let mut b = ModelBuilder::new(vfs, &mut cache);
+        b.add_file(LIBRARY, Mat4::IDENTITY)
+            .expect("sensors library builds");
+        let model = b.finish();
+        let lit: Vec<Caustics> = model.materials.iter().filter_map(|m| m.caustics).collect();
+        assert!(!lit.is_empty(), "{set}: materials with caustics");
+        assert!(lit.iter().all(|c| c.fps > 0.0), "{set}: {lit:?}");
+        println!(
+            "{set}: {} of {} materials with caustics",
+            lit.len(),
+            model.materials.len()
         );
     });
 }

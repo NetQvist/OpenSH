@@ -16,6 +16,9 @@ const LOAD_BUDGET: Duration = Duration::from_millis(40);
 /// Share of the loading bar for reading the mission (the rest is the models; ours).
 const SCENARIO_SHARE: f32 = 0.2;
 
+/// How often a minimised game takes the simulation's news.
+const MINIMISED_DRAIN: Duration = Duration::from_millis(100);
+
 /// What the window shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::window) enum Mode {
@@ -89,6 +92,10 @@ pub(in crate::window) struct Shell {
     pub(in crate::window) limits: crate::profile::CompressionLimits,
     /// The data set's simulation tuning (`crate::profile::load_tuning`).
     pub(in crate::window) tuning: opensh_sim::tuning::Tuning,
+    /// The data set's values passed down to the game (`crate::profile::SetRules`).
+    pub(in crate::window) rules: crate::profile::SetRules,
+    /// Where careers are kept (`careers` next to the settings file; `None`: no folder).
+    pub(in crate::window) careers_dir: Option<std::path::PathBuf>,
     /// The performance overlay and log (`crate::perf`).
     pub(in crate::window) perf: crate::perf::Perf,
     /// What the running game is rebuilt from when saved (`None`: it cannot be saved).
@@ -152,10 +159,13 @@ impl Shell {
                     self.settings.clone(),
                     self.realism.clone(),
                     self.game.is_some(),
+                    self.rules.profile,
                 )?;
                 f.stack.data.keys = self.key_map().rows();
                 f.stack.data.display = self.display_caps();
                 f.stack.data.mod_options = self.mod_options.clone();
+                f.stack.data.careers_dir = self.careers_dir.clone();
+                f.stack.data.saves_dir = crate::saves::saves_dir(self.config.as_deref());
                 f
             }
         };
@@ -218,8 +228,7 @@ impl Shell {
     /// The player left the mission (the debriefing's Exit To Menu, also after the boat's
     /// loss): the game ends; its debriefing goes to the log.
     pub(in crate::window) fn end_mission(&mut self) {
-        if let Some(d) = self.game.as_ref().and_then(|g| g.mission.as_deref()) {
-            let mut d = d.clone();
+        if let Some(mut d) = self.game.as_ref().and_then(|g| g.debriefing()) {
             d.end = d.end.or(Some(opensh_sim::mission::script::EndReason::Quit));
             tracing::info!("mission ended:\n{}", d.to_text());
             // An academy exam: scored and kept on the profile's certificate.
@@ -446,6 +455,7 @@ impl Shell {
         };
         let _ = front.handle(Input::Tick(dt));
         let mut list = front.draw(w, h);
+        let shown = front.stack.data.museum_view.clone();
         // The museum's model under its page (`crate::modes`).
         let museum = (front.stack.current() == "museum" && front.loading.is_none())
             .then(|| {
@@ -486,7 +496,7 @@ impl Shell {
         let view = museum.and_then(|rect| {
             let aspect = rect.w / rect.h.max(1.0);
             self.modes
-                .museum_view(&mut self.renderer, &self.vfs, aspect, None)
+                .museum_view(&mut self.renderer, &self.vfs, shown, aspect, None)
                 .map(|v| (v, rect))
         });
         match view {
@@ -668,6 +678,18 @@ impl ApplicationHandler for Shell {
                 return;
             }
             event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
+            return;
+        }
+        // Nor does a running game: its news is still taken (log, effects and sound keep in
+        // step; the simulation's mailbox and waiting events stay small,
+        // `crate::sim_thread`).
+        if self.mode == Mode::Game && (self.size.width == 0 || self.size.height == 0) {
+            if let Some(g) = self.game.as_mut() {
+                g.drain(self.sound.as_mut());
+            }
+            event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(
+                Instant::now() + MINIMISED_DRAIN,
+            ));
             return;
         }
         self.pace_frames(event_loop);
@@ -854,12 +876,10 @@ pub fn run(args: &Args) -> Result<()> {
     println!("data profile: {}", profile.profile.name);
     let realism = crate::menu::realism_model(&vfs);
     let config = crate::config::path(args.config.as_deref());
-    opensh_ui::screens::career::set_careers_dir(
-        config
-            .as_deref()
-            .and_then(|p| crate::campaign::career::careers_dir(Some(p))),
-    );
-    opensh_ui::screens::saves::set_saves_dir(crate::saves::saves_dir(config.as_deref()));
+    let rules = crate::profile::SetRules::of(&vfs, &profile);
+    let careers_dir = config
+        .as_deref()
+        .and_then(|p| crate::campaign::career::careers_dir(Some(p)));
     let settings = crate::config::load_for(config.as_deref(), &realism, &profile.settings, &vfs);
     crate::bench::mark("settings read");
     let in_menu = args.starts_in_menu();
@@ -878,8 +898,9 @@ pub fn run(args: &Args) -> Result<()> {
         });
         let ready = (!in_menu).then(|| {
             s.spawn(|| {
-                let r =
-                    crate::memory::with_tag(crate::memory::Tag::SIM, || load_from_args(&vfs, args));
+                let r = crate::memory::with_tag(crate::memory::Tag::SIM, || {
+                    load_from_args(&vfs, &rules, args)
+                });
                 crate::bench::mark("scenario read");
                 r
             })
@@ -957,6 +978,8 @@ pub fn run(args: &Args) -> Result<()> {
         orders: None,
         limits,
         tuning,
+        rules,
+        careers_dir,
         perf: crate::perf::Perf::new(args.perf_overlay, args.perf_log.as_deref())?,
         source: None,
         pending_game: None,

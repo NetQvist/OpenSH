@@ -158,6 +158,17 @@ pub struct FrontEndData {
     pub display: graphics::DisplayCaps,
     /// The data set's optional mods for the mod options page ([`mod_options`]).
     pub mod_options: mod_options::ModOptionsData,
+    /// Where the game keeps career saves (`None`: no folder, saved careers are not offered).
+    pub careers_dir: Option<std::path::PathBuf>,
+    /// The folder of patrol saves (`None`: nothing to load or save).
+    pub saves_dir: Option<std::path::PathBuf>,
+    /// The game's career desk ([`career_desk::CareerDesk`]; `None`: the career pages show
+    /// nothing saved).
+    pub career_desk: Option<career_desk::DeskRef>,
+    /// What the museum's 3D view shows now (`None`: nothing chosen, or the museum is not
+    /// open; [`museum::MuseumView`]). The game draws it while the museum is the current
+    /// screen.
+    pub museum_view: Option<museum::MuseumView>,
 }
 
 /// A modal message box (the layout's `Page message` group: title, text and up to four

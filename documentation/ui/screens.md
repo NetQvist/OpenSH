@@ -112,7 +112,7 @@ Merchants, U-Boats, Aircraft, strings 1437/1436/1435/1438, in that order), Class
 cruisers, as observed; then by name; `museum::type_rank`), Versions (Year) (`ListVersions`, 1939–1945 inside
 the class's dates) and Info (`InfoScroll`, the unit's museum log in the text language,
 else English). Choosing a row resets the columns to its right. The screen publishes the
-chosen model, equipment date and category (`museum::view()`); the game draws it under the
+chosen model, equipment date and category (`FrontEndData::museum_view`); the game draws it under the
 page in the `Capture mouse` area (`museum::view_item()`; `museum::cut_hole` opens the
 page's opaque backdrop there and drops that item's translucent quad). Opens on the first
 row of each column (observed: American, Warships, Bogue Escort Carrier; the mods: Albania).
@@ -146,15 +146,15 @@ Start → `StartCareer(CareerLaunch{start, realism, career, captain})`; a new ca
 save path yet). The interface reads no campaign file itself: the starts (`CareerStart`:
 year, month, boat class `SSType<version>` from `Basic.cfg`, base, departure point in
 mission metres, heading, the pool's first row and its first grid, renown) and the saved
-careers (`SavedCareer`, `saved_careers()` from the folder `set_careers_dir` names,
-`read_saved(path)`) come from the game's `CareerDesk` (`starts`, `saved_careers`,
+careers (`SavedCareer`, `saved_careers(data)` from the folder `FrontEndData::careers_dir`
+names, `read_saved(data, path)`) come from the game's `CareerDesk` (`starts`, `saved_careers`,
 `saved_career`; `opensh::campaign::listing` builds them from `opensh-campaign`'s
 `FlotillaTable`, `CareerRules` and the save framework's checked load). Without a desk
 there are no starts and no saved careers.
 
 **Career pages** (`screens::career_desk`). The interface does not depend on
-`opensh-campaign` (the same layer): the game registers a `CareerDesk`
-(`set_career_desk`) that reads the save, answers with plain view models
+`opensh-campaign` (the same layer): the game hands the front end a `CareerDesk`
+(`FrontEndData::career_desk`) that reads the save, answers with plain view models
 (`DockyardView`, `BarracksView`, `LogsView`; answers as `Said`: the data's menu string or
 text) and carries out BUY, the barracks orders and TRANSFER, writing the save. Stills:
 `tools/local/game/career/` (`--menu-script`, the save of the `real_refit` test).

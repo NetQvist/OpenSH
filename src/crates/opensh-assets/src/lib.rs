@@ -8,6 +8,7 @@
 
 pub mod aerials;
 pub mod anim;
+pub mod caustics;
 pub mod crew;
 pub mod deck_crew;
 pub mod doors;

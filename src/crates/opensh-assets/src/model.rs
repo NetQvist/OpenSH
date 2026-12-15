@@ -65,6 +65,8 @@ pub struct MaterialAsset {
     /// Flip-book over a sheet of tiles (`AnimatedTexture` on the node drawing it); `None`
     /// for the still materials (all but a few).
     pub animation: Option<TextureAnimation>,
+    /// The under-water light pattern (`Caustics` on the node drawing it).
+    pub caustics: Option<crate::caustics::Caustics>,
 }
 
 impl MaterialAsset {
@@ -81,6 +83,7 @@ impl MaterialAsset {
             emissive: Vec3::ZERO,
             texture_flags: 0,
             animation: None,
+            caustics: None,
         }
     }
 }
@@ -677,6 +680,8 @@ pub struct ModelBuilder<'a> {
     unmapped: HashMap<usize, usize>,
     /// (material, animation) → the material's animated variant.
     animated: Vec<(usize, TextureAnimation, usize)>,
+    /// (material, caustics) → the material's variant with the under-water light.
+    caustic: Vec<(usize, crate::caustics::Caustics, usize)>,
 }
 
 /// A textured material of the host model, for texture-less equipment materials.
@@ -707,6 +712,7 @@ impl<'a> ModelBuilder<'a> {
             host_slots: Vec::new(),
             unmapped: HashMap::new(),
             animated: Vec::new(),
+            caustic: Vec::new(),
         }
     }
 
@@ -1173,6 +1179,19 @@ impl<'a> ModelBuilder<'a> {
             }
             None => (slots, fallback),
         };
+        // A node with `Caustics` shows the under-water light on its materials.
+        let caustics = scene
+            .controllers_of(node.id)
+            .find_map(crate::caustics::Caustics::from_controller);
+        let (slots, fallback) = match caustics {
+            Some(c) => {
+                let slots: Vec<usize> =
+                    slots.iter().map(|&i| self.caustic_material(i, c)).collect();
+                let fallback = if slots.len() == 1 { slots[0] } else { fallback };
+                (slots, fallback)
+            }
+            None => (slots, fallback),
+        };
         let built = Arc::new(build_mesh(mesh, &slots, fallback, light_channel));
         // A morphing mesh (`MeshAnimation`, `SynchroMesh`) keeps what its tracks decode
         // against.
@@ -1249,6 +1268,23 @@ impl<'a> ModelBuilder<'a> {
         self.model.materials.push(variant);
         let i = self.model.materials.len() - 1;
         self.animated.push((index, animation, i));
+        i
+    }
+
+    /// The variant of material `index` lit by the under-water light pattern `caustics`.
+    fn caustic_material(&mut self, index: usize, caustics: crate::caustics::Caustics) -> usize {
+        if let Some(&(_, _, i)) = self
+            .caustic
+            .iter()
+            .find(|(m, c, _)| *m == index && *c == caustics)
+        {
+            return i;
+        }
+        let mut variant = self.model.materials[index].clone();
+        variant.caustics = Some(caustics);
+        self.model.materials.push(variant);
+        let i = self.model.materials.len() - 1;
+        self.caustic.push((index, caustics, i));
         i
     }
 
@@ -1343,6 +1379,7 @@ impl<'a> ModelBuilder<'a> {
             emissive: Vec3::ZERO,
             texture_flags: m.texture_flags,
             animation: None,
+            caustics: None,
         };
         let textured = asset.base_texture.is_some();
         self.model.materials.push(asset);

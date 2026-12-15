@@ -105,7 +105,8 @@ fn real_memory_campaign_patrol_stays_within_budget() {
         let vfs = open_vfs(&[root]).unwrap();
         let start =
             PatrolStart::parse("1941-06-01T12:00", "54.2N,7.5E", "SSTypeVIIC", 200.0).unwrap();
-        let (mut scenario, streamer) = patrol_scenario(&vfs, &start, 1).unwrap();
+        let (mut scenario, streamer) =
+            patrol_scenario(&vfs, &start, 1, Default::default()).unwrap();
         let floor = opensh::land::LandData::open(&vfs);
         opensh::seabed::install(&mut scenario.state, floor.as_ref());
         let mut session = Session::new(scenario).unwrap();

@@ -86,6 +86,13 @@ provided what is shown is rebuilt from the game's state when it is seen.
 - Concurrency (ADR 0010): immutable data shared by `Arc`, work split into independent jobs,
   no locks on hot paths; anything stateful has a single observer thread; no global mutable
   state. Results must not depend on thread count.
+- No process globals for per-set or per-session values (the profile, its rules, the optics,
+  folders, the career desk): they are chosen once when the data is opened
+  (`opensh::profile::SetRules`) and passed down to the owner that uses them (the world run,
+  the event log, the view, the front end's data). The real-data tests open stock and the
+  packs at once in one process; a global would let them see each other's values. Caches
+  keyed by data set (`opensh_assets::shared`, `textures::data_key`) and process
+  diagnostics (bench, perf, memory counters) are fine.
 - Every long-lived cache is capped by bytes, not counts (`lru::ByteLru`).
 - Per-frame models are handed over by value (`Hud::update(ui, model)`), not cloned; parts
   that rarely change are shared between frames (`SharedList`: a pointer plus a revision)

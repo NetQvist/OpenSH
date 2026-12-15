@@ -745,6 +745,109 @@ fn underwater_plate_contrast(below: bool) -> (f32, f32) {
     (lo, hi)
 }
 
+/// A white plate facing the camera 8 m under a calm sea at noon, with or without the data's
+/// `Caustics` on its material, at material clock `t`; the luminance along its middle row.
+/// The caustics picture: four 8 × 8 frames stacked, each with one bright column in four
+/// at its top (moved one column a frame) over an even grey bottom half.
+fn caustic_plate_row(caustics: bool, t: f64) -> Vec<f32> {
+    let Some(mut r) = renderer() else {
+        return vec![1.0];
+    };
+    r.set_bloom_settings(BloomSettings::OFF);
+    r.set_exposure_settings(ExposureSettings::MANUAL);
+    let grids = ocean_grids(0.5);
+    r.set_ocean(Some(&ocean_frame(&grids, 0.5))).unwrap();
+    let mut pixels = Vec::new();
+    for y in 0..32u32 {
+        for x in 0..8u32 {
+            let (frame, row) = (y / 8, y % 8);
+            let v = if row >= 4 {
+                128
+            } else if (x + frame) % 4 == 0 {
+                255
+            } else {
+                64
+            };
+            pixels.extend([v, v, v, 255]);
+        }
+    }
+    r.set_caustics_texture(&TextureData {
+        label: "caustics".into(),
+        width: 8,
+        height: 32,
+        pixels,
+        color_space: ColorSpace::Linear,
+    })
+    .unwrap();
+    r.set_material_clock(t);
+    let mut s = sea_scene();
+    let tex = s.add_texture(TextureData {
+        label: "white".into(),
+        width: 1,
+        height: 1,
+        pixels: vec![200, 200, 200, 255],
+        color_space: ColorSpace::Srgb,
+    });
+    let mesh = s.add_mesh(quad(
+        Vec3::new(0.0, -8.0, 0.0),
+        Vec3::X * 6.0,
+        Vec3::Y * 2.0,
+        1.0,
+    ));
+    // Across the plate `u` = x / 8 (1.5 frame widths: six bright columns); down it, v
+    // 0.05 at its top (y -6) to 0.45 at its bottom (y -10): the frames' upper halves.
+    let mat = s.add_material(MaterialDesc {
+        base_color_texture: Some(TextureRef::repeat(tex)),
+        roughness: 0.9,
+        double_sided: true,
+        caustics: caustics.then_some(opensh_assets::caustics::Caustics {
+            scale: [1.0, -0.1, 0.0],
+            offset_y: -0.55,
+            fps: 16.0,
+        }),
+        ..Default::default()
+    });
+    s.add_instance(mesh, mat, Mat4::IDENTITY);
+    let scene = r.upload_scene(&s).unwrap();
+    let cam = Camera::look_at(
+        Vec3::new(0.0, -8.0, 9.0),
+        Vec3::new(0.0, -8.0, 0.0),
+        DEFAULT_FOV_Y,
+        0.5,
+        10_000.0,
+    );
+    let img = r.render_image(&scene.frame(cam), 160, 90).unwrap();
+    (30..130).map(|x| luminance(img.pixel(x, 45))).collect()
+}
+
+#[test]
+fn gpu_render_caustics_follow_the_data() {
+    let spread = |row: &[f32]| {
+        let lo = row.iter().copied().fold(f32::INFINITY, f32::min);
+        let hi = row.iter().copied().fold(0.0, f32::max);
+        (lo, hi)
+    };
+    // Without the controller the plate is even.
+    let (lo, hi) = spread(&caustic_plate_row(false, 0.0));
+    assert!(hi - lo < 0.05 * hi.max(1.0), "plain: {lo}..{hi}");
+    // With it, the picture's bright columns cross the plate.
+    let first = caustic_plate_row(true, 0.0);
+    let (lo, hi) = spread(&first);
+    assert!(hi - lo > 0.15 * hi.max(1.0), "caustics: {lo}..{hi}");
+    // A sixteenth of a second later the next frame shows: the columns moved.
+    let next = caustic_plate_row(true, 1.5 / 16.0);
+    let moved = first
+        .iter()
+        .zip(&next)
+        .filter(|(a, b)| (*a - *b).abs() > 0.05 * a.max(1.0))
+        .count();
+    assert!(
+        moved * 4 > first.len(),
+        "only {moved} of {} pixels changed",
+        first.len()
+    );
+}
+
 #[test]
 fn gpu_render_underwater_hull_keeps_texture_in_rain() {
     // The observer's report (2026-12-14): under water in light rain and overcast the dived

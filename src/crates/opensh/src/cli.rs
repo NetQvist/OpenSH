@@ -350,8 +350,11 @@ impl Args {
     }
 }
 
-/// The start camera the flags ask for.
-pub fn start_view(args: &Args) -> anyhow::Result<crate::view::View> {
+/// The start camera the flags ask for, with the data set's optics and station cameras.
+pub fn start_view(
+    args: &Args,
+    rules: &crate::profile::SetRules,
+) -> anyhow::Result<crate::view::View> {
     use crate::view::{View, ViewMode};
     let mode = ViewMode::parse(&args.view).ok_or_else(|| {
         anyhow::anyhow!(
@@ -367,6 +370,8 @@ pub fn start_view(args: &Args) -> anyhow::Result<crate::view::View> {
         look: args.look.to_radians().rem_euclid(std::f64::consts::TAU),
         zoomed: args.zoom,
         focus: args.focus.map(opensh_sim::UnitId),
+        optics: std::sync::Arc::clone(&rules.optics),
+        cameras: std::sync::Arc::clone(&rules.cameras),
         ..View::default()
     })
 }

@@ -8,13 +8,27 @@
   the day surround when it is a picture (OAE binoculars: `Bkgr`), else a `Background`
   inside it (GWX binoculars), else the reticle. The hole is `circular` only when its box is
   about square (OAE's two binocular lenses side by side are not one circle: no circular
-  mask cuts them). Render the 3D view there (scissor or a circular mask); everything else
-  of the page is opaque art. The game aims the camera at the opening's centre and fits the
-  field to its height (`optic_radius_of`); before, the mods' binocular pages gave no
+  mask cuts them). A hole wider than tall whose top and bottom rows are each one long
+  chord about the middle is a round lens cut flat (OAE's and GWX's observation
+  periscopes; `HoleShape::FlatCut`). Render the 3D view there (scissor or a circular mask);
+  everything else of the page is opaque art. `ViewArea::field` is the radius of the circle
+  the optic's field fills: half the opening's height, half the smaller side of a circle,
+  half the width of a flat-cut lens (GWX's "10°" reticle marks fit the width within 6 %,
+  the height 28 % off). The game aims the camera at the opening's centre and fits the field
+  to that circle (`optic_radius_of`); before, the flat-cut lenses took the height and
+  showed the view about 30 % magnified; before that, the mods' binocular pages gave no
   opening and the view was aimed at the screen centre with the default radius (GWX's lens
   sits left of centre, so its baked-in reticle did not mark the look).
   `real_ui_hud_binoculars_show_their_view` (all sets, 2492 × 1319 and 1920 × 1080, day and
   night): the opening is found and the view shows through it.
+- The day surround (`Black`: `redmask.tga` quarters tinted black at alpha 100; the UZO's
+  `Filter`: `Binocular.tga` pieces at alpha 140; GWX's `Dark Mask`) of a page that has its
+  own frame picture (`Background`: stock `Periscope.tga`, `uzo.tga`; the mods' frames) is
+  placed but not drawn (tinted clear): the original's lens rims are the frame's alone
+  (`notes/observed/ui/ui-blending.md`). Drawn, its soft edge darkened the rim a second time
+  (0.38 of the view where the frame gives 0.59). The binoculars' `Bkgr` pieces are the
+  frame itself and are drawn. `real_ui_hud_optics_keep_their_view_clear` checks the stock
+  periscopes' rim against `1 - alpha` of `Periscope.tga` along a row through the lens.
 - Engine-drawn parts over the layout (`StationView::engine_overlay`, called from
   `draw_except`): on the stock UZO page (`Background` = `uzo.tga`) the reticle (put under
   the frame's picture so the frame cuts it), the `Compass` strip scrolled to
@@ -66,7 +80,8 @@
     a periscope cover: GWX's UZO `Cover` is a picture on its panel, always shown.
     `real_ui_hud_optics_keep_their_view_clear` (all sets, attack/observation periscope, UZO,
     binoculars at 2492 × 1319): closing the cover changes only pixels where the open view
-    shows through, and the open view shows through round its opening.
+    shows through (also faintly, under a frame's soft rim), the open view shows through
+    round its opening, and the field's radius follows the lens.
   - The stock reticle (pages on `Periscope.tga` with the `DegHL` labels and no `Reticule`
     picture): cross-hair through (362, 340), a ruler at y 122 with ticks down every 14.3 px
     (long 10 px at ±10, short 6 px, −11..11) and one at x 144 with ticks to the right

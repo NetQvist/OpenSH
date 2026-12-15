@@ -27,7 +27,7 @@ fn session(root: &PathBuf, path: &str) -> Option<(Session, opensh_vfs::Vfs)> {
         return None;
     }
     let mut s = Session::new(load_scenario(&vfs, Some(path), "slice", 3).unwrap()).unwrap();
-    s.log = EventLog::new(Messages::load(&vfs, "en"));
+    s.log = EventLog::new(Messages::load(&vfs, "en"), Default::default());
     s.log.observe(&Snapshot::capture(&s.state));
     Some((s, vfs))
 }
@@ -152,9 +152,11 @@ fn real_debrief_battleship_win() {
     );
 
     // The page on the stock layout.
-    let realism = realism_model(&open_vfs(std::slice::from_ref(&root)).unwrap());
+    let stock = open_vfs(std::slice::from_ref(&root)).unwrap();
+    let realism = realism_model(&stock);
     let settings = opensh::config::defaults(&realism);
-    let mut front = FrontEnd::open(&[root], settings, realism, false).unwrap();
+    let profile = opensh::profile::SetRules::detect(&stock).profile;
+    let mut front = FrontEnd::open(&[root], settings, realism, false, profile).unwrap();
     front.debrief(m.clone());
     let _ = front.draw(1600, 900);
     assert_eq!(front.stack.current(), "debriefing");

@@ -60,9 +60,9 @@ impl std::fmt::Debug for GameDesk {
 }
 
 impl GameDesk {
-    /// A desk over the data roots of `vfs`.
-    pub fn new(vfs: &Vfs) -> anyhow::Result<GameDesk> {
-        let profile = super::career::save_profile(vfs);
+    /// A desk over the data roots of `vfs`, saving with the running `profile`.
+    pub fn new(vfs: &Vfs, profile: opensh_app::profile::ProfileId) -> anyhow::Result<GameDesk> {
+        let profile = super::career::save_profile(vfs, profile);
         Ok(GameDesk {
             vfs: Vfs::shared(vfs.roots().iter().cloned())?,
             profile,

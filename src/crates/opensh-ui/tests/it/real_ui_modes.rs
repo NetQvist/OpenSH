@@ -192,7 +192,7 @@ fn real_ui_modes_certificate_and_museum_page() {
             assert!(!l.rows.is_empty(), "{label}: list {id:#x}");
         }
         let info = st.text(ItemId(0x0C00_0021)).unwrap_or("");
-        let view = museum::view().expect("a model to show");
+        let view = stack.data.museum_view.clone().expect("a model to show");
         println!(
             "{label}: museum opens on {view:?}; info {} chars",
             info.len()

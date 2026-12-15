@@ -470,7 +470,8 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
         | Command::LaunchDecoy
         | Command::Fitting { .. }
         | Command::Report(_)
-        | Command::Debug(_) => {}
+        | Command::Debug(_)
+        | Command::HoldFatigue(_) => {}
     }
 }
 

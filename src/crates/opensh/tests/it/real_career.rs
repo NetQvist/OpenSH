@@ -12,11 +12,12 @@ use std::path::{Path, PathBuf};
 
 use opensh::campaign::career::{PatrolBoard, SharedBoard, read_save, save_profile};
 use opensh::menu::{FrontEnd, Launch, START_CAREER, parse_script, realism_model, run_script};
+use opensh::profile::SetRules;
 use opensh::session::{Session, open_vfs};
 use opensh_campaign::career::PatrolPhase;
 use opensh_core::coords::{GeoPos, WorldPos};
 use opensh_testkit::stock_root;
-use opensh_ui::screens::career::{read_saved, set_careers_dir};
+use opensh_ui::screens::career::read_saved;
 
 const SIZE: (u32, u32) = (1600, 900);
 
@@ -44,16 +45,19 @@ fn careers_folder() -> PathBuf {
     }
 }
 
-fn front(root: &Path) -> FrontEnd {
+fn front(root: &Path, careers: &Path) -> FrontEnd {
     let vfs = open_vfs(&[root.to_path_buf()]).unwrap();
     let model = realism_model(&vfs);
-    FrontEnd::open(
+    let mut fe = FrontEnd::open(
         &[root.to_path_buf()],
         opensh::config::defaults(&model),
         model,
         false,
+        SetRules::detect(&vfs).profile,
     )
-    .unwrap()
+    .unwrap();
+    fe.stack.data.careers_dir = Some(careers.to_path_buf());
+    fe
 }
 
 #[test]
@@ -67,12 +71,12 @@ fn real_career_patrol_cycle() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let dir = careers_folder();
-    set_careers_dir(Some(dir.clone()));
     println!("careers folder {}", dir.display());
     let vfs = open_vfs(std::slice::from_ref(&root)).unwrap();
+    let rules = SetRules::detect(&vfs);
 
     // New career from the menus.
-    let mut fe = front(&root);
+    let mut fe = front(&root, &dir);
     let out = run_script(
         &mut fe,
         &parse_script(START_CAREER).unwrap(),
@@ -83,7 +87,7 @@ fn real_career_patrol_cycle() {
     let Some(launch @ Launch::Career(_)) = out.launch else {
         panic!("no career launch: {:?}", out.actions);
     };
-    let loaded = launch.load(&vfs, 1).unwrap();
+    let loaded = launch.load(&vfs, &rules, Some(&dir), 1).unwrap();
     let mut patrol = loaded.patrol.expect("patrol");
     let run = patrol.career().expect("career run");
     let save = run.save_path().expect("saved at the start").to_path_buf();
@@ -129,7 +133,7 @@ fn real_career_patrol_cycle() {
     // Stock and OAE reward the patrol's objectives with renown; GWX's `Basic.cfg` gives them
     // none, and no ship is sunk here, so only "not negative" holds for every set.
     assert!(end.record.renown >= 0.0);
-    let career = read_save(&save, &save_profile(&vfs)).unwrap();
+    let career = read_save(&save, &save_profile(&vfs, rules.profile)).unwrap();
     assert_eq!(career.patrols.len(), 1);
     let next = career.orders.clone().expect("next orders");
     assert_eq!(next.number, 2);
@@ -154,13 +158,15 @@ fn real_career_patrol_cycle() {
         panic!("the office starts the next patrol: {:?}", out.actions);
     };
     assert_eq!(l2.career.as_deref(), Some(save.as_path()));
-    let loaded = Launch::Career(l2).load(&vfs, 1).unwrap();
+    let loaded = Launch::Career(l2)
+        .load(&vfs, &rules, Some(&dir), 1)
+        .unwrap();
     let run = loaded.patrol.as_ref().unwrap().career().unwrap();
     assert_eq!(run.tracker.orders.number, 2);
     assert_eq!(run.career.patrols.len(), 1);
 
     // CONTINUE and SAVED CAREER find it.
-    let mut fe = front(&root);
+    let mut fe = front(&root, &dir);
     let out = run_script(
         &mut fe,
         &parse_script("click:3; click:212; click:899").unwrap(),
@@ -169,7 +175,7 @@ fn real_career_patrol_cycle() {
     )
     .unwrap();
     assert_eq!(fe.stack.current(), "career office", "{:?}", out.actions);
-    let mut fe = front(&root);
+    let mut fe = front(&root, &dir);
     run_script(
         &mut fe,
         &parse_script("click:3; click:212; click:901; click:1716").unwrap(),
@@ -178,7 +184,8 @@ fn real_career_patrol_cycle() {
     )
     .unwrap();
     assert_eq!(fe.stack.current(), "career office");
-    let saved = read_saved(&save).expect("the saved career, read by the game's desk");
+    let saved =
+        read_saved(&fe.stack.data, &save).expect("the saved career, read by the game's desk");
     assert_eq!(saved.patrols.len(), 1);
     if std::env::var_os("OPENSH_CONFIG").is_none() {
         let _ = std::fs::remove_dir_all(&dir);

@@ -75,6 +75,9 @@ pub fn step_probed<P: StepProbe>(
         guns::apply_order(state, *order, events);
         crate::fittings::apply_order(state, *order, events);
         crate::debug::apply_order(state, *order);
+        if let Command::HoldFatigue(held) = order.command {
+            state.crew.fatigue_held = held;
+        }
         if let Command::Crew(command) = order.command {
             // A refusal is recorded on the crew (`Crew::last_refusal()`), not an error.
             let _ = crew::apply_command(state, order.unit, command);

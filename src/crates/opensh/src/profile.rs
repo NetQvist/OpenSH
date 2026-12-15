@@ -11,7 +11,9 @@ use std::path::Path;
 use anyhow::Result;
 use opensh_app::mod_options::Catalogue;
 use opensh_app::patch_settings::{PATCH_SETTINGS_FILE, PatchSettings};
-use opensh_app::profile::{self, GlobalTuning, Profile, ProfileSettings, Resolved, Source};
+use opensh_app::profile::{
+    self, GlobalTuning, Profile, ProfileId, ProfileSettings, Resolved, Source,
+};
 use opensh_formats::controllers::{self, ControllerBody, Value};
 use opensh_formats::scene::Scene;
 use opensh_sim::sensors::factors::{
@@ -286,6 +288,43 @@ impl CompressionLimits {
             _ => sim,
         }
         .max(1)
+    }
+}
+
+/// The running data set's per-set values, chosen once when the data is opened
+/// ([`crate::session::open_data`]) and handed down to their owners: the world run, the event
+/// log, the views, the saves. Never kept in process globals (ADR 0010): two data sets open
+/// in one process (the real-data tests) each see their own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetRules {
+    /// The profile the game runs (saves are made with it and must match on load).
+    pub profile: ProfileId,
+    /// The living world's switches ([`world_rules`]).
+    pub world: opensh_campaign::world::WorldRules,
+    /// The officers' report rules ([`report_rules`]).
+    pub reports: opensh_gamesound::events::ReportRules,
+    /// The optics ([`read_optics`]).
+    pub optics: std::sync::Arc<OpticSet>,
+    /// The surfaced stations' cameras ([`crate::station_eye::read_cameras`]).
+    pub cameras: std::sync::Arc<crate::station_eye::StationCameras>,
+}
+
+impl SetRules {
+    /// The values of the data in `vfs` under the chosen `profile`.
+    pub fn of(vfs: &Vfs, profile: &GameProfile) -> SetRules {
+        SetRules {
+            profile: profile.profile.id,
+            world: world_rules(&profile.settings),
+            reports: report_rules(&profile.settings),
+            optics: std::sync::Arc::new(read_optics(vfs)),
+            cameras: std::sync::Arc::new(crate::station_eye::read_cameras(vfs)),
+        }
+    }
+
+    /// The values of the data in `vfs` under the profile `OPENSH_PROFILE` names, else the
+    /// one detected (no settings file): for runs and tests that open data on their own.
+    pub fn detect(vfs: &Vfs) -> SetRules {
+        SetRules::of(vfs, &GameProfile::choose(vfs, None, None))
     }
 }
 
@@ -973,7 +1012,7 @@ pub fn read_optics(vfs: &Vfs) -> OpticSet {
     for (name, optic) in OPTIC_NODES.iter().zip(slots) {
         let (zoom, angle) = optic_values(&scene, name);
         if let Some(z) = zoom.filter(|z| !z.is_empty()) {
-            optic.zoom_levels = Box::leak(z.into_boxed_slice());
+            optic.zoom_levels = z.into();
         }
         if let Some(a) = angle {
             optic.field_deg = f64::from(a);

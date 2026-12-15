@@ -7,9 +7,10 @@ Code: `opensh_assets::texanim` (decoding, tile at a time, the sheet check),
 `opensh_render` `texanim.rs` (the animated materials and their clock).
 
 Status: **v1** — the flip-book works for units, rooms and stations alike (every model goes
-through `ModelBuilder`). The data's only uses, the packs' flag library, stay still: their
-textures are single pictures, not sheets (below). Nothing in stock animates a texture this
-way.
+through `ModelBuilder`). The data's only `AnimatedTexture` uses, the packs' flag library,
+stay still: their textures are single pictures, not sheets (below). The caustics picture
+plays as a 1 × 4 flip-book at each `Caustics` controller's `FPS` (below, and
+`under-water.md`, "Caustics").
 
 ## Data to material
 
@@ -55,7 +56,11 @@ case to check them against.
   to the vertex stage.
 - `Renderer::add_material` registers a material with an animation in
   `texanim::AnimatedMaterials` (its uniform buffer gets `COPY_DST`; still materials do
-  not); `remove_material` forgets it.
+  not); `remove_material` forgets it. Each entry names the transform it steps
+  (`texanim::Slot`: `uv0`, `uv1` or `caustic_tile`, the caustics picture's frame band of a
+  material with `MaterialDesc::caustics`, `Caustics::flip_book`: 1 × 4 tiles, looping at
+  the controller's `FPS`; caustics with `FPS` 0 are written once and not registered).
+  `animated_material_count()` counts both kinds.
 - `Renderer::set_material_clock(seconds)` sets the clock. Each frame (`encode_frame`)
   `write_texture_animations` rewrites the 16 bytes of the materials whose tile changed
   since the last frame, no allocation; with no animated material the loop is empty.
@@ -73,13 +78,12 @@ case to check them against.
 - `gpu_texanim`: a 2 × 2 colour sheet shows red, green, blue, white, red at 0.5 … 4.5 s and
   goes back with the clock; a still material is not tracked.
 - `real_texanim` (opensh-assets): the survey per set (counts and decoding, the `Caustics`
-  frame rates) and the packs' flags built still.
+  frame rates and placements) and the packs' flags built still; the caustics picture is a
+  1 × 4 sheet and the sensors library builds materials with caustics.
+- `opensh-render` unit test `caustics_step_their_frames`; `gpu_render_caustics_follow_the_data`.
 
 ## Not done
 
-- **Caustics** (`Caustics`, hundreds of nodes in every set) are a flip-book of the data's
-  caustics texture at the controller's `FPS`; OpenSH draws its own procedural caustics
-  (`under-water.md`, "Caustics"). Using the data's sheet and rates is open.
 - State-driven texture changes are not clock animations and stay with their systems:
   `TextureChanger` (cracked glass in the rooms, `interiors.md`), `SelfColor` (indicator
   lamps), `CityLights` (lit windows at night).

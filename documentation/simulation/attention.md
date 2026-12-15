@@ -45,8 +45,9 @@ packs 128, toggled by Shift+N, the packs' fixed key on `Toggle_minimum_compressi
 contact dialog from dropping compression below it while compression is at it or above,
 which is only on the navigation map; the contact dialog's rule (`DialogLaterCap`,
 `DialogResetHours`, OAE: `game/hud.md` "Contact dialog"); and the GWX fatigue rule
-(`FatigueUpTo3DRender`: above the data's `3DRender`, ×32, the thread sets
-`CrewState::fatigue_held` and fatigue neither builds nor recovers, "Crew"). That last rule
+(`FatigueUpTo3DRender`: above the data's `3DRender`, ×32, the thread orders
+`Command::HoldFatigue` when the compression crosses it, which sets the saved
+`CrewState::fatigue_held`; fatigue then neither builds nor recovers, "Crew"). That last rule
 makes a run depend on its compression, by the data set's design.
 To measure in the original: which events drop compression, to which level, and whether the
 level is held while the situation lasts. Tests: `tests/attention.rs`.

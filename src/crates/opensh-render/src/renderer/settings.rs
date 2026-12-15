@@ -24,7 +24,12 @@ impl Renderer {
             &self.frame_buffer,
             &self.shadow,
             &self.sky_luts,
-            (&self.cloud_map, &self.cloud_wipe, &self.cloud_sampler),
+            (
+                &self.cloud_map,
+                &self.cloud_wipe,
+                &self.caustics_texture,
+                &self.cloud_sampler,
+            ),
             (&self.sky_textures, &self.mark_textures),
         );
         self.reflection_frame_bind_group = Self::frame_bind_group(
@@ -33,7 +38,12 @@ impl Renderer {
             self.reflection.frame_buffer(),
             &self.shadow,
             &self.sky_luts,
-            (&self.cloud_map, &self.cloud_wipe, &self.cloud_sampler),
+            (
+                &self.cloud_map,
+                &self.cloud_wipe,
+                &self.caustics_texture,
+                &self.cloud_sampler,
+            ),
             (&self.sky_textures, &self.mark_textures),
         );
     }
@@ -44,7 +54,12 @@ impl Renderer {
         frame_buffer: &wgpu::Buffer,
         shadow: &ShadowPass,
         sky: &SkyLuts,
-        (clouds, wipe, cloud_sampler): (&wgpu::TextureView, &wgpu::TextureView, &wgpu::Sampler),
+        (clouds, wipe, caustics, cloud_sampler): (
+            &wgpu::TextureView,
+            &wgpu::TextureView,
+            &wgpu::TextureView,
+            &wgpu::Sampler,
+        ),
         (data_sky, marks): (&SkyTextures, &MarkTextures),
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -110,6 +125,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 14,
                     resource: wgpu::BindingResource::TextureView(wipe),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 15,
+                    resource: wgpu::BindingResource::TextureView(caustics),
                 },
             ],
         })
@@ -308,6 +327,17 @@ impl Renderer {
     pub fn set_cloud_map(&mut self, map: &TextureData) -> Result<(), RenderError> {
         map.validate()?;
         self.cloud_map = Self::upload_data_texture_view(&self.ctx, map);
+        self.rebuild_frame_bind_group();
+        Ok(())
+    }
+
+    /// Sets the data's caustics picture (`data/Misc/caustics.tga`, a 1 × 4 flip-book;
+    /// `documentation/rendering/under-water.md`, "Caustics"), drawn on the materials that
+    /// carry the data's `Caustics` ([`crate::MaterialDesc::caustics`]). Until set, a flat
+    /// mid-grey leaves them as they are.
+    pub fn set_caustics_texture(&mut self, picture: &TextureData) -> Result<(), RenderError> {
+        picture.validate()?;
+        self.caustics_texture = Self::upload_data_texture_view(&self.ctx, picture);
         self.rebuild_frame_bind_group();
         Ok(())
     }

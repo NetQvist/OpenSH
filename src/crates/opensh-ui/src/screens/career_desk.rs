@@ -3,18 +3,18 @@
 //! `Page_Awards`, `Page_UboatAces`, `Page_PersFiles`, `Page_Transfer`).
 //!
 //! The interface does not know the career's rules or files (`opensh-campaign` is beside
-//! it, not below): the game registers a [`CareerDesk`] ([`set_career_desk`]) that lists
+//! it, not below): the game registers a [`CareerDesk`] ([`super::FrontEndData::career_desk`]) that lists
 //! the career starts and the saved careers, reads a career save, answers with plain view
 //! models and carries out the player's choices (buy, enlist, transfer), writing the save.
 //! Without a desk the pages are shown as laid out, with no starts and no saved careers.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use opensh_formats::menu::{ItemId, ItemKind};
 
 use super::career::{CareerStart, SavedCareer};
-use super::{Action, Nav, PointerEvent, PointerPhase, Screen, ScreenCtx};
+use super::{Action, FrontEndData, Nav, PointerEvent, PointerPhase, Screen, ScreenCtx};
 use crate::format::{Arg, format};
 use crate::hud::model::{CompartmentModel, CrewModel, crew_look};
 use crate::hud::pages::Crew;
@@ -362,18 +362,26 @@ pub trait CareerDesk: Send + Sync {
     fn transfer(&self, career: &Path, flotilla: usize) -> Result<Said, Said>;
 }
 
-static DESK: RwLock<Option<Arc<dyn CareerDesk>>> = RwLock::new(None);
+/// The game's career desk as the front end holds it ([`super::FrontEndData::career_desk`]).
+#[derive(Clone)]
+pub struct DeskRef(pub Arc<dyn CareerDesk>);
 
-/// Registers the game's career desk.
-pub fn set_career_desk(desk: Option<Arc<dyn CareerDesk>>) {
-    if let Ok(mut d) = DESK.write() {
-        *d = desk;
+impl std::fmt::Debug for DeskRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DeskRef")
     }
 }
 
-/// The registered career desk.
-pub fn career_desk() -> Option<Arc<dyn CareerDesk>> {
-    DESK.read().ok().and_then(|d| d.clone())
+impl DeskRef {
+    /// Wraps the game's desk.
+    pub fn new(desk: impl CareerDesk + 'static) -> DeskRef {
+        DeskRef(Arc::new(desk))
+    }
+}
+
+/// The game's career desk the front end holds, if any.
+pub fn career_desk(data: &FrontEndData) -> Option<Arc<dyn CareerDesk>> {
+    data.career_desk.as_ref().map(|d| Arc::clone(&d.0))
 }
 
 /// Menu strings of the career pages (the data's `menu` text).
@@ -577,8 +585,8 @@ impl Dockyard {
         }
     }
 
-    fn reload(&mut self) {
-        if let Some(v) = career_desk().and_then(|d| d.dockyard(&self.career)) {
+    fn reload(&mut self, data: &FrontEndData) {
+        if let Some(v) = career_desk(data).and_then(|d| d.dockyard(&self.career)) {
             self.view = v;
         }
     }
@@ -774,10 +782,10 @@ impl Screen for Dockyard {
     }
 
     fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
-        if career_desk().is_none() {
+        if career_desk(cx.data).is_none() {
             cx.emit(Action::NotAvailable("uboat"));
         }
-        self.reload();
+        self.reload(cx.data);
         self.default_row();
         self.show(cx);
     }
@@ -798,13 +806,13 @@ impl Screen for Dockyard {
                     let Some(r) = self.selected().cloned() else {
                         return Nav::Stay;
                     };
-                    let Some(desk) = career_desk() else {
+                    let Some(desk) = career_desk(cx.data) else {
                         return Nav::Stay;
                     };
                     if let Err(s) = desk.buy(&self.career, &r.key) {
                         return refuse(cx, &s);
                     }
-                    self.reload();
+                    self.reload(cx.data);
                     self.show(cx);
                 }
             }
@@ -1111,7 +1119,7 @@ impl BarracksPage {
     }
 
     fn reload(&mut self, cx: &ScreenCtx<'_>) {
-        if let Some(v) = career_desk().and_then(|d| d.barracks(&self.career)) {
+        if let Some(v) = career_desk(cx.data).and_then(|d| d.barracks(&self.career)) {
             self.view = v;
         }
         self.build_model(cx);
@@ -1651,7 +1659,7 @@ impl BarracksPage {
     }
 
     fn order(&mut self, cx: &mut ScreenCtx<'_>, order: CrewOrder) -> Nav {
-        let Some(desk) = career_desk() else {
+        let Some(desk) = career_desk(cx.data) else {
             return Nav::Stay;
         };
         if let Err(s) = desk.crew(&self.career, order) {
@@ -1709,7 +1717,7 @@ impl Screen for BarracksPage {
     }
 
     fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
-        if career_desk().is_none() {
+        if career_desk(cx.data).is_none() {
             cx.emit(Action::NotAvailable("barracks"));
         }
         self.crew = cx.pages.first().map(|&p| Crew::bind(cx.ui, p));
@@ -2171,7 +2179,7 @@ impl Screen for LogPageScreen {
     }
 
     fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
-        match career_desk().and_then(|d| d.logs(&self.career)) {
+        match career_desk(cx.data).and_then(|d| d.logs(&self.career)) {
             Some(v) => self.view = v,
             None => cx.emit(Action::NotAvailable(self.name())),
         }
@@ -2203,7 +2211,7 @@ impl Screen for LogPageScreen {
                     }
                 } else if cx.is_named(id, "Transfer")
                     && let Some(f) = self.view.flotillas.get(self.page).cloned()
-                    && let Some(desk) = career_desk()
+                    && let Some(desk) = career_desk(cx.data)
                 {
                     let s = match desk.transfer(&self.career, f.index) {
                         Ok(s) | Err(s) => s,

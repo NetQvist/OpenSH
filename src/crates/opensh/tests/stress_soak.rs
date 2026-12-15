@@ -42,7 +42,7 @@ use opensh_gamesound::events::EventLog;
 use opensh_gamesound::messages::Messages;
 use opensh_memtrack::{Tracking, mb, report};
 use opensh_sim::{Side, SimState, Snapshot, TICKS_PER_SECOND, UnitKind};
-use opensh_ui::screens::career::{CareerLaunch, CareerStart, set_careers_dir};
+use opensh_ui::screens::career::{CareerLaunch, CareerStart};
 use opensh_vfs::Vfs;
 
 #[global_allocator]
@@ -1059,7 +1059,10 @@ fn session_of(
     let mut session = Session::new(scenario).unwrap();
     session.state.weapons.config.date = Some(session.info.date_yyyymmdd());
     session.patrol = loaded.patrol;
-    session.log = EventLog::new(Messages::load(vfs, "en"));
+    session.log = EventLog::new(
+        Messages::load(vfs, "en"),
+        opensh::profile::report_rules(&profile.settings),
+    );
     session.log.set_visibility(visibility);
     session.attack.book = RecognitionBook::load(vfs, "en");
     session.attack.messages = session.log.messages().clone();
@@ -1145,12 +1148,21 @@ fn round_trip(
     home: GeoPos,
     start_at: (f64, f64),
 ) -> Result<Vec<String>, String> {
-    let save_profile = opensh::campaign::career::save_profile(vfs);
+    let rules = opensh::profile::SetRules::of(vfs, profile);
+    let save_profile = opensh::campaign::career::save_profile(vfs, rules.profile);
+    let careers = session
+        .patrol
+        .as_ref()
+        .and_then(|p| p.career())
+        .and_then(|r| r.save_path())
+        .and_then(Path::parent)
+        .map(Path::to_path_buf);
     let body = saves::capture(&session.state, session.patrol.as_ref(), true)
         .map_err(|e| format!("capture: {e}"))?;
     let text = saves::compose(&Source::Career, "soak", &body, &save_profile);
     let file = saves::parse(&text, &save_profile).map_err(|e| format!("parse: {e}"))?;
-    let loaded = saves::rebuild(vfs, &file).map_err(|e| format!("rebuild: {e:#}"))?;
+    let loaded = saves::rebuild(vfs, &rules, careers.as_deref(), &file)
+        .map_err(|e| format!("rebuild: {e:#}"))?;
     let mut other = session_of(vfs, profile, land, loaded);
     // The restored game goes on from the save: the weather and the sea as saved.
     let mut copy = pilot.clone();
@@ -1334,8 +1346,8 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
         std::process::id()
     ));
     let _ = std::fs::create_dir_all(&tmp);
-    set_careers_dir(Some(tmp.join("careers")));
-    let _ = std::fs::create_dir_all(tmp.join("careers"));
+    let careers = tmp.join("careers");
+    let _ = std::fs::create_dir_all(&careers);
     // The game's data opening (profile, world rules, optics), with a settings file of its
     // own (none: the defaults), never the user's.
     let args = opensh::cli::Args::try_parse_from([
@@ -1347,6 +1359,7 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
     ])
     .unwrap();
     let (vfs, profile) = opensh::session::open_data(&args).unwrap();
+    let rules = opensh::profile::SetRules::of(&vfs, &profile);
     let heap_base = report().total;
 
     // A new career at the year's first flotilla entry, launched as the menus launch it.
@@ -1367,7 +1380,7 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
     });
     let t_load = Instant::now();
     let mut loaded = launch
-        .load(&vfs, spec.seed)
+        .load(&vfs, &rules, Some(&careers), spec.seed)
         .expect("the career patrol loads");
     let land = opensh::land::LandData::open(&vfs);
     let run = loaded
@@ -1938,6 +1951,7 @@ fn pages(sum: &mut Summary, root: &Path, save: &Path, vfs: &Vfs, seed: u64) {
         opensh::config::defaults(&model),
         model,
         false,
+        opensh::profile::SetRules::detect(vfs).profile,
     ) {
         Ok(f) => f,
         Err(e) => {
@@ -1945,6 +1959,8 @@ fn pages(sum: &mut Summary, root: &Path, save: &Path, vfs: &Vfs, seed: u64) {
             return;
         }
     };
+    let careers = save.parent().map(Path::to_path_buf);
+    fe.stack.data.careers_dir.clone_from(&careers);
     fe.after_patrol(Some(save));
     let first = fe.stack.current().to_string();
     let _ = fe.draw(SIZE.0, SIZE.1);
@@ -1957,18 +1973,25 @@ fn pages(sum: &mut Summary, root: &Path, save: &Path, vfs: &Vfs, seed: u64) {
     let _ = fe.draw(SIZE.0, SIZE.1);
     match out {
         Ok(out) => match out.launch {
-            Some(l @ Launch::Career(_)) => match l.load(vfs, seed) {
-                Ok(next) => {
-                    let n = next
-                        .patrol
-                        .as_ref()
-                        .and_then(|p| p.career())
-                        .map(|r| (r.tracker.orders.number, r.tracker.orders.grid.clone()));
-                    sum.lines
-                        .push(format!("pages: {first} → office → next patrol {n:?} loads"));
+            Some(l @ Launch::Career(_)) => {
+                match l.load(
+                    vfs,
+                    &opensh::profile::SetRules::detect(vfs),
+                    careers.as_deref(),
+                    seed,
+                ) {
+                    Ok(next) => {
+                        let n = next
+                            .patrol
+                            .as_ref()
+                            .and_then(|p| p.career())
+                            .map(|r| (r.tracker.orders.number, r.tracker.orders.grid.clone()));
+                        sum.lines
+                            .push(format!("pages: {first} → office → next patrol {n:?} loads"));
+                    }
+                    Err(e) => sum.problems.push(format!("PAGES: the next patrol: {e:#}")),
                 }
-                Err(e) => sum.problems.push(format!("PAGES: the next patrol: {e:#}")),
-            },
+            }
             other => sum.problems.push(format!(
                 "PAGES: from {first} no next patrol ({:?}; actions {:?})",
                 other.map(|l| l.describe()),

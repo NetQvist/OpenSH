@@ -13,7 +13,7 @@ use opensh_ui::hud::{
 };
 use opensh_ui::placement::Viewport;
 use opensh_ui::screens::Input;
-use opensh_ui::tree::CanvasPolicy;
+use opensh_ui::tree::{CanvasPolicy, Rect};
 use opensh_ui::{Ui, raster};
 
 const W: u32 = 1920;
@@ -825,7 +825,6 @@ fn crop(
 fn real_ui_hud_spotting_dialog() {
     use opensh_ui::draw::DrawCmd;
     use opensh_ui::hud::{SpottedKind, SpottingAnswer, SpottingChoice};
-    use opensh_ui::tree::Rect;
 
     let inside = |r: Rect, o: Rect| {
         r.x >= o.x - 1.0
@@ -1066,7 +1065,6 @@ fn real_ui_hud_top_strip() {
     use opensh_ui::draw::DrawCmd;
     use opensh_ui::hud::TITLE_SECONDS;
     use opensh_ui::placement::{PageMode, PagePlacement};
-    use opensh_ui::tree::Rect;
     use std::collections::HashMap;
 
     par_runs(|run| {
@@ -1681,7 +1679,11 @@ fn real_ui_hud_optics_keep_their_view_clear() {
             };
             // The view shows where the magenta clear colour does (maybe tinted by glass, or
             // faint under the soft rim of the lens: the interface blends in gamma space).
-            let see_through = |[r, g, b]: [u8; 3]| r > 12 && b > 12 && g < r / 2;
+            let see_through = |[r, g, b]: [u8; 3]| r > 40 && b > 40 && g < r / 2;
+            // The view dimmed by a frame's soft rim (gamma-space blend: OAE's and GWX's rims
+            // fall to a few percent of the view over a few pixels): the clear colour's hue
+            // at any brightness. Art is not magenta.
+            let dimmed_view = |[r, g, b]: [u8; 3]| r > 0 && g < r / 2 && r.abs_diff(b) <= r / 8 + 2;
             // The closed cover changes only what the open view shows through.
             let (mut changed, mut art) = (0u32, 0u32);
             for y in (0..SH).step_by(3) {
@@ -1689,7 +1691,7 @@ fn real_ui_hud_optics_keep_their_view_clear() {
                     let (a, b) = (px(&shut, x, y), px(&open, x, y));
                     if a.iter().zip(b).any(|(p, q)| p.abs_diff(q) > 8) {
                         changed += 1;
-                        if !see_through(b) {
+                        if !see_through(b) && !dimmed_view(b) {
                             art += 1;
                         }
                     }
@@ -1703,6 +1705,25 @@ fn real_ui_hud_optics_keep_their_view_clear() {
                 art * 50 <= changed.max(50),
                 "[{label}] {station:?}: the closed cover hides {art} pixels of art ({changed} changed)"
             );
+            // The field fills the lens's circle: its width on the periscopes (OAE's and
+            // GWX's observation lenses are cut flat at the top and bottom), else the height.
+            let periscope = matches!(station, Station::AttackPeriscope | Station::ObsPeriscope);
+            let field = if view.circular {
+                v.w.min(v.h)
+            } else if periscope {
+                v.w
+            } else {
+                v.h
+            } / 2.0;
+            assert!(
+                (view.field - field).abs() < 2.0,
+                "[{label}] {station:?}: field radius {} for {v:?} (circular {})",
+                view.field,
+                view.circular
+            );
+            if label == "stock" && periscope {
+                rim_is_the_frames(&run.ui, &open, v);
+            }
             // Open, the view shows through (the magenta clear colour, maybe tinted by glass).
             for (state, img) in [("surfaced", &open), ("default", &default)] {
                 let (cx, cy) = (v.x + v.w * 0.5, v.y + v.h * 0.5);
@@ -1721,6 +1742,47 @@ fn real_ui_hud_optics_keep_their_view_clear() {
             }
         }
     });
+}
+
+/// The stock periscope's soft lens rim, measured over the magenta clear colour along a
+/// row through the lens, is `1 - alpha` of the frame picture there (gamma-space blend; as
+/// observed, `notes/observed/ui/ui-blending.md`): the frame alone shades it. With the
+/// `Black` surround drawn too, it read 0.38 where the frame gives 0.59.
+fn rim_is_the_frames(ui: &Ui, img: &opensh_render::RgbaImage, view: Rect) {
+    let bytes = ui
+        .vfs
+        .read(&opensh_vfs::normalise("data/menu/gui/Periscope.tga"))
+        .expect("frame picture");
+    let frame = opensh_formats::tga::decode(&bytes).expect("frame decodes");
+    // The 1024 × 768 canvas centred on the screen, scaled by the height.
+    let (sw, sh) = (img.width as f32, img.height as f32);
+    let s = sh / 768.0;
+    let ox = (sw - 1024.0 * s) / 2.0;
+    let r = view.w / 2.0;
+    let y = view.y + view.h / 2.0 + 0.15 * r;
+    let (mut checked, mut off) = (0, Vec::new());
+    for i in 0..(0.4 * r) as u32 {
+        let x = view.x + i as f32 + 0.5;
+        let (tx, ty) = (((x - ox) / s) as usize, (y / s) as usize);
+        let a = frame.rgba[(ty * frame.width as usize + tx) * 4 + 3];
+        if !(40..=200).contains(&a) {
+            continue;
+        }
+        let k = ((y as u32 * img.width + x as u32) * 4) as usize;
+        let got = f32::from(img.pixels[k]) / 255.0;
+        let want = 1.0 - f32::from(a) / 255.0;
+        checked += 1;
+        if (got - want).abs() > 0.06 {
+            off.push((x as u32, a, got, want));
+        }
+    }
+    assert!(checked >= 20, "rim: {checked} points");
+    assert!(
+        off.len() * 5 <= checked,
+        "rim: {} of {checked} points off 1 - alpha: {:?}",
+        off.len(),
+        &off[..off.len().min(8)]
+    );
 }
 
 /// The binocular page of every set shows the view through its lens (the observer's window,

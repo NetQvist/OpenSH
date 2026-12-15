@@ -88,6 +88,21 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   left of centre, a ranging reticle (marks every 8/16° to 32/16°) and a range table
   printed beside it (2026-12-15, the data). Neither has a `RedLight` group (no night
   lighting on the binoculars in any set).
+- **Day surround and frame** (the data, 2026-12-15): the stock periscopes' `Black` pieces
+  are `redmask.tga` (284 × 284, white, alpha falling to 0 over about 80 texels inside the
+  quarter circle) tinted `0x64` (black at alpha 100), `RedLight` the same tinted
+  `0x96000050` (red at alpha 80); the UZO's `Filter` pieces are `Binocular.tga` tinted
+  `0x8C` (black at alpha 140); GWX keeps a full-screen `Dark Mask` (`0x64`) in its `Black`
+  groups. All lie under the page's own `Background` frame (`Periscope.tga`, `uzo.tga`,
+  the mods' frames), whose lens has its own soft rim; the original's rims match that frame
+  alone (`notes/observed/ui/ui-blending.md`), so by day the surround does not shade the
+  lens (*our reading*, Likely; what it is for is not observed). On the binoculars the
+  `Bkgr` pieces (`Binocular.tga` tinted `0xFF`) are the frame.
+- **Flat-cut lenses** (the data, 2026-12-15): OAE's and GWX's observation periscope frames
+  have a round lens cut flat at the top and bottom (OAE about 1008 × 780 texels of its
+  1920 × 1080 frame, GWX 864 × 660; the top and bottom edges are chords of 608 and 560
+  texels, as a circle of the lens's width cut at that height gives). The attack periscopes'
+  and OAE's UZO lenses are whole circles.
 - **Periscope cover** (`Cover` group: `Top cover`, a fade, over `Bottom cover`, black;
   2026-12-15, the data): stock and OAE list it first on the attack and observation pages,
   before the frame; GWX lists it after the torpedo panel, at 65,62 with sheets 1500 px wide

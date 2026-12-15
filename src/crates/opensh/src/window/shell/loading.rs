@@ -63,14 +63,19 @@ impl Shell {
             (Some(launch), None) => {
                 let roots = self.vfs.roots().to_vec();
                 let seed = self.args.seed;
+                let rules = self.rules.clone();
+                let careers_dir = self.careers_dir.clone();
                 let (tx, rx) = mpsc::channel();
                 std::thread::Builder::new()
                     .name("mission load".into())
                     .spawn(move || {
                         let _tag = crate::memory::scope(crate::memory::Tag::SIM);
-                        let loaded = Vfs::shared(roots)
-                            .context("opening data roots")
-                            .and_then(|vfs| launch.load(&vfs, seed));
+                        let loaded =
+                            Vfs::shared(roots)
+                                .context("opening data roots")
+                                .and_then(|vfs| {
+                                    launch.load(&vfs, &rules, careers_dir.as_deref(), seed)
+                                });
                         let _ = tx.send(loaded);
                     })
                     .context("starting the mission loader")?;
@@ -201,6 +206,7 @@ impl Shell {
                 let game = Game::new(
                     &mut self.renderer,
                     &self.vfs,
+                    &self.rules,
                     &self.args,
                     loaded,
                     land,

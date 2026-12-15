@@ -2,6 +2,19 @@
 
 ## Rendering
 
+- **One frame-assembly path** (`window/scene.rs`, `Scene3d`): the window's frame
+  (`window/frame.rs`) and the headless still (`headless.rs`, `--screenshot`) build the 3D
+  frame with the same calls (`advance`, `lay_guns`, `build`, `update_event_cam`,
+  `set_view_filters`, `compose`), so a still shows what the game shows. The still runs
+  them once with a fixed clock: the frame at the simulation's final time, no wall time
+  (guns laid at once, lens drops and propellers run from the mission's start), every model,
+  land site and weapon and the land around the eye loaded before the frame (the window
+  streams them), its sea evaluated synchronously and held by `SeaWorker::fixed`, the
+  session's effects, sinking ships, hull marks and gunfire moved into the scene. Only the
+  HUD differs: the still draws the original HUD once (`HudShot`) or the text HUD
+  (`--overlay-hud`); the window keeps its HUD layer. `--flash-age` (`Scene3d::flash_age`)
+  is the still's one extra input. The still logs what each part holds
+  (`Scene3d::log_parts`).
 - **Models** (`world.rs`): each distinct unit model (`UnitView::model`) is assembled once with
   `opensh_assets::load_unit` (equipment for the mission date) and uploaded; every live
   unit is one set of instances at its pose. A unit whose model fails to load is drawn as a
@@ -241,7 +254,8 @@
     At most 8 sets are held; buffers are recycled. Before the first frame the window waits
     up to 5 s for the first grids. The viewer keeps `SeaWorker::update` (newest grids).
   - Headless: `sea::evaluate` synchronously at the exact final tick, so screenshots are
-    deterministic.
+    deterministic; the scene shows it through `SeaWorker::fixed` (no thread, nothing
+    asked for), scaled by position as the snapshot says.
   - Every frame `Renderer::set_ocean` gets the grids with `origin` = the render frame's
     mission-frame `(x, z)` origin in `f64` and `sea_level = −origin.y` (ADR 0013, 0014; the
     mission frame's `(x, z)` stand in for world coordinates). It is skipped when grids and

@@ -438,6 +438,17 @@ persist_glam!(glam::DVec2, 2, f64, [x, y]);
 persist_glam!(glam::DVec3, 3, f64, [x, y, z]);
 persist_glam!(glam::Vec2, 2, f32, [x, y]);
 persist_glam!(glam::Vec3, 3, f32, [x, y, z]);
+
+/// A map position: its metres on one line, as [`glam::DVec3`].
+impl Persist for opensh_core::coords::WorldPos {
+    const LEAF: bool = true;
+    fn save(&self, s: &mut DocSection, key: &str) {
+        self.0.save(s, key);
+    }
+    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
+        self.0.load(s, key)
+    }
+}
 persist_glam!(glam::DQuat, 4, f64, [x, y, z, w]);
 persist_glam!(glam::Quat, 4, f32, [x, y, z, w]);
 

@@ -104,8 +104,7 @@
 ## Soak
 
 `tests/stress_soak.rs` (`stress_soak_career_patrol`, `#[ignore]`; a binary of its own: it
-installs the tracking allocator and sets the set's process-wide rules, so one run per
-process) plays a new career's first patrol headless: the career launched as the menus
+installs the tracking allocator, so one run per process) plays a new career's first patrol headless: the career launched as the menus
 launch it (the first flotilla entry of the year, `OPENSH_SOAK_RUN=<set>:<year>:<seed>`),
 the scenario made ready as the headless runs and the window do (weather, sea, sea floor,
 tuning, message log), then a scripted captain giving `--script` orders every 10 simulated

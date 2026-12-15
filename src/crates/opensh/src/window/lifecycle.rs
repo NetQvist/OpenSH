@@ -146,6 +146,7 @@ impl Game {
     pub(super) fn new(
         renderer: &mut Renderer,
         vfs: &Vfs,
+        rules: &crate::profile::SetRules,
         args: &Args,
         loaded: Loaded,
         land: Option<Arc<LandData>>,
@@ -185,7 +186,7 @@ impl Game {
         }
         // Dated torpedo failures follow the mission's (or the patrol's) date.
         scenario.state.weapons.config.date = Some(info.date_yyyymmdd());
-        let mut view = start_view(args)?;
+        let mut view = start_view(args, rules)?;
         if let Some(p) = Snapshot::capture(&scenario.state).player {
             view.periscope_height = crate::session::periscope_camera_height(&p, view.mode);
         }
@@ -219,6 +220,10 @@ impl Game {
         probe.at("player fit");
         let player_course = std::mem::take(&mut scenario.state.player_course);
         let sim = SimThread::spawn(scenario.state, compression, true, loaded.patrol)?;
+        let board = board.map(|mut b| {
+            b.send_requests_to(sim.sender());
+            b
+        });
         probe.at("simulation thread");
         let (messages, book, mut map) = texts
             .join()
@@ -226,7 +231,7 @@ impl Game {
         probe.at("messages, recognition manual and map");
         map.seed_course(&player_course);
         map.goal = board.as_ref().and_then(|b| b.goal());
-        let mut log = EventLog::new(messages);
+        let mut log = EventLog::new(messages, rules.reports.clone());
         log.set_visibility(visibility);
         let mut world = crate::memory::with_tag(crate::memory::Tag::MODELS, || {
             World::new(renderer, info.date_yyyymmdd())
@@ -564,7 +569,7 @@ impl Game {
             if let Some(station) = saves::saved_station(s) {
                 self.set_station(station);
             }
-            let mut view = self.view;
+            let mut view = self.view.clone();
             match saves::load_view(&mut view, s) {
                 Ok(()) => self.view = view,
                 Err(e) => tracing::warn!("view of the save not restored: {e}"),
@@ -575,7 +580,17 @@ impl Game {
 
     /// The debriefing page's model as the mission stands (`None` without a script).
     pub(super) fn mission_summary(&self) -> Option<opensh_ui::screens::debrief::DebriefModel> {
-        self.mission.as_deref().map(crate::menu::debrief_model)
+        self.debriefing().as_ref().map(crate::menu::debrief_model)
+    }
+
+    /// The mission's debriefing with the time played up to the shown tick (the simulation
+    /// sends one only when the script changes, `crate::sim_thread::Published::mission`).
+    pub(super) fn debriefing(&self) -> Option<opensh_sim::mission::debrief::Debriefing> {
+        let d = self.mission.as_deref()?;
+        Some(match self.link.latest() {
+            Some(s) => d.at(s.tick),
+            None => d.clone(),
+        })
     }
 
     /// The debriefing to open now: the boat was lost [`LOST_DEBRIEF_DELAY`] ago (once).

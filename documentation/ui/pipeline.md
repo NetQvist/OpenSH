@@ -30,7 +30,10 @@ pointer events to `UiState::pointer_moved/pressed/released` with `DrawList::plac
 - `Crop` is (u, v, w, h) in texture fractions, origin top-left; negative w/h mirror.
   `Display=0` draws 1:1 from (u, v) for the item's size (the crop size is a placeholder);
   other modes stretch the crop over the item. Crops running off the texture are cut, not
-  stretched.
+  stretched, unless by less than a texel: that is the crop's rounding (the stock
+  binoculars' quarter pieces `0.00195313, 0, 1, 1` of 256 texels), read as the edge, and
+  the piece keeps its whole item (cut, it fell 1.7 px short of its mirrored twin at
+  2492 × 1319 and left a seam).
 - Textures: a 32-bit TGA whose header declares no alpha bits still uses its fourth byte
   as alpha (`assets::decode_tga`; GWX `BarBkgrTransp.tga` and OAE `BkgrDepthRudder.tga`, all
   texels alpha 0, are the transparent backings of the dial bar; read as opaque they drew
@@ -74,7 +77,14 @@ their 1920x1080 HUD with no wide item, and on 768 lines OAE's frame runs off the
   can use an edge-directed or a sharp-bilinear filter instead, and crisp text:
   `documentation/rendering/ui-scaling.md`; the CPU raster always draws Catmull-Rom).
 - Sampling never reads outside the quad's crop (no bleeding between sprite cells); quad
-  edges are anti-aliased by pixel coverage.
+  edges are anti-aliased by pixel coverage. Unturned pictures of the layout are placed on
+  whole screen pixels (`draw::snap_to_pixels`), as the original's lay at its native
+  resolution: pieces that meet on the canvas meet on screen at any scale (with fractional
+  edges both covered part of the shared pixel and the clear colour showed through a 1-px
+  seam: the stock binoculars at 1920 × 1080 and 2492 × 1319, CPU and GPU alike). Turned
+  quads and fills keep fractional edges.
+- An item tinted fully transparent at run time (`UiState::set_tint` with alpha 0) draws
+  nothing but stays placed (its rectangle still counts, e.g. for an optic's opening).
 - Bitmap fonts: the atlas glyph rectangles (clamped to the atlas) drawn like any other
   sprite. Metrics not in the files: line height = tallest glyph; advance = the glyph
   rectangle's width, no letter spacing (fitted to the original's station titles:

@@ -303,6 +303,10 @@ pub struct MaterialDesc<T> {
     /// Flip-book over a sheet of tiles, stepped by the world clock
     /// ([`crate::Renderer::set_material_clock`]; `documentation/rendering/texture-animation.md`).
     pub animation: Option<opensh_assets::TextureAnimation>,
+    /// The data's under-water light pattern on this material (`Caustics`; the picture
+    /// is [`crate::Renderer::set_caustics_texture`]; `documentation/rendering/under-water.md`,
+    /// "Caustics").
+    pub caustics: Option<opensh_assets::caustics::Caustics>,
 }
 
 impl<T> Default for MaterialDesc<T> {
@@ -318,6 +322,7 @@ impl<T> Default for MaterialDesc<T> {
             double_sided: false,
             emissive: Vec3::ZERO,
             animation: None,
+            caustics: None,
         }
     }
 }
@@ -348,6 +353,7 @@ impl<T> MaterialDesc<T> {
             double_sided: self.double_sided,
             emissive: self.emissive,
             animation: self.animation,
+            caustics: self.caustics,
         })
     }
 }

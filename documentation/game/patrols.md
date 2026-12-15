@@ -65,9 +65,10 @@ re-equipped boat, the torpedo load and the next orders. The window shows the obj
 the orders page (`BoardReader` → `OrdersModel`), and the signals on the radio page and in
 the message log. When the patrol ends it goes back to the menus with the report.
 `board.goal` (the grid square) is marked on the navigation map (`BoardReader::goal`).
-Requests from the interface go on the board (`BoardReader::request`, `PatrolRequest`: a new
-grid, abandon ship, ending the patrol at the port docked at, a contact report);
-the streamer hands them to the run or the world at the next tick (`campaign/careers.md`,
+Requests from the interface go to the simulation thread with the orders
+(`BoardReader::request` → `SimControl::Patrol`, `PatrolRequest`: a new grid, abandon ship,
+ending the patrol at the port docked at, a contact report); the streamer hands them to the
+run or the world after the next tick (`game/threads.md`) (`campaign/careers.md`,
 "Requests and outcomes at sea"; the radio man's menu and the dock prompt post them,
 `game/hud.md`). Surrender is no request but a way of leaving (below, "Leaving a mission").
 

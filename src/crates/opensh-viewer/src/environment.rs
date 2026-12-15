@@ -124,6 +124,9 @@ pub fn apply(
     }
     if let Some(vfs) = opensh_app::data::try_open_vfs(&args.data)? {
         opensh_app::clouds::apply(&vfs, renderer)?;
+        if let Some(picture) = opensh_app::caustics::load(&vfs) {
+            opensh_app::caustics::apply(renderer, &picture);
+        }
         match opensh_app::sea::WaterTables::load(&vfs, opensh_world::SeaRegion::Atlantic) {
             Ok(tables) => {
                 let look = tables.look(

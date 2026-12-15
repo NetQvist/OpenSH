@@ -135,6 +135,11 @@ pub enum Command {
     /// A debug order from the game's debug panel: weather held, clock moved (`debug`).
     /// Addressed to the player's boat; acts on the whole scenario.
     Debug(crate::debug::DebugCommand),
+    /// Hold every crew's fatigue (true: it neither builds nor recovers) or let it run
+    /// again (`crew::CrewState::fatigue_held`). The game sends it where its data set's rule
+    /// says (GWX: above ×32 time compression); the simulation itself never reads the
+    /// compression. Addressed to the player's boat; acts on every crew.
+    HoldFatigue(bool),
 }
 
 /// A command addressed to a unit.

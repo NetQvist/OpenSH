@@ -24,14 +24,13 @@
 //! aces and career history pages are shown as laid out (stubs).
 
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
 
 use opensh_formats::menu::ItemKind;
 
 use super::career_desk::career_desk;
 use super::frontend::{MainMenu, Realism, Sound, Stub, Video, profile_line, profile_text, text_of};
 use super::own;
-use super::{Action, Dialog, Nav, Screen, ScreenCtx};
+use super::{Action, Dialog, FrontEndData, Nav, Screen, ScreenCtx};
 use crate::format::{Arg, format};
 use crate::state::UiEvent;
 
@@ -321,8 +320,8 @@ impl Screen for Profiles {
 pub struct CareerMenu;
 
 impl CareerMenu {
-    fn to_continue() -> Option<SavedCareer> {
-        saved_careers().into_iter().find(|c| c.next.is_some())
+    fn to_continue(data: &FrontEndData) -> Option<SavedCareer> {
+        saved_careers(data).into_iter().find(|c| c.next.is_some())
     }
 }
 
@@ -338,7 +337,7 @@ impl Screen for CareerMenu {
     fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
         profile_line(cx);
         let continue_ = cx.item_by_text(strings::CONTINUE, Some(ItemKind::Button));
-        cx.show(continue_, Self::to_continue().is_some());
+        cx.show(continue_, Self::to_continue(cx.data).is_some());
     }
 
     fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
@@ -347,7 +346,7 @@ impl Screen for CareerMenu {
         };
         match text_of(cx, *id) {
             Some(strings::NEW) => Nav::Push(Box::new(NewCareer::default())),
-            Some(strings::CONTINUE) => match Self::to_continue() {
+            Some(strings::CONTINUE) => match Self::to_continue(cx.data) {
                 Some(c) => Nav::Push(Box::new(CareerOffice::new(c, false))),
                 None => {
                     cx.emit(Action::NotAvailable("continue: no saved career"));
@@ -478,7 +477,7 @@ impl Screen for NewCareer {
                 cx.state.set_visible(id, false);
             }
         }
-        self.starts = career_desk().map(|d| d.starts()).unwrap_or_default();
+        self.starts = career_desk(cx.data).map(|d| d.starts()).unwrap_or_default();
         self.years = self.starts.iter().map(|s| s.year).collect();
         self.years.sort_unstable();
         self.years.dedup();
@@ -523,11 +522,17 @@ impl Screen for NewCareer {
                         start.draw_grid(seed);
                         start.renown += super::academy::career_bonus(cx);
                         let captain = cx.data.settings.profile.name.clone();
-                        let saved = careers_dir().zip(career_desk()).and_then(|(dir, desk)| {
-                            let realism = cx.data.settings.realism;
-                            let path = desk.new_career(&dir, &start, &captain, &realism, seed)?;
-                            desk.saved_career(&path)
-                        });
+                        let saved = cx
+                            .data
+                            .careers_dir
+                            .clone()
+                            .zip(career_desk(cx.data))
+                            .and_then(|(dir, desk)| {
+                                let realism = cx.data.settings.realism;
+                                let path =
+                                    desk.new_career(&dir, &start, &captain, &realism, seed)?;
+                                desk.saved_career(&path)
+                            });
                         let career =
                             saved.unwrap_or_else(|| SavedCareer::new_career(start, captain));
                         Nav::Replace(Box::new(CareerOffice::new(career, false)))
@@ -628,34 +633,19 @@ impl Screen for PatrolStartPage {
 // ---------------------------------------------------------------------------------------
 // Saved careers and the office.
 
-/// Where the game keeps career saves (set by the game at start-up; `None`: no folder, saved
-/// careers are not offered).
-static CAREERS_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
-
-/// Sets the careers folder.
-pub fn set_careers_dir(dir: Option<PathBuf>) {
-    if let Ok(mut d) = CAREERS_DIR.write() {
-        *d = dir;
-    }
-}
-
-/// The careers folder, if set.
-pub fn careers_dir() -> Option<PathBuf> {
-    CAREERS_DIR.read().ok().and_then(|d| d.clone())
-}
-
 /// The saved careers in the careers folder, newest first (read by the game's
 /// [`CareerDesk`](super::career_desk::CareerDesk); none without a folder or a desk).
-pub fn saved_careers() -> Vec<SavedCareer> {
-    careers_dir()
-        .zip(career_desk())
+pub fn saved_careers(data: &FrontEndData) -> Vec<SavedCareer> {
+    data.careers_dir
+        .clone()
+        .zip(career_desk(data))
         .map(|(dir, desk)| desk.saved_careers(&dir))
         .unwrap_or_default()
 }
 
 /// The career saved at `path`, read by the game's desk.
-pub fn read_saved(path: &Path) -> Option<SavedCareer> {
-    career_desk()?.saved_career(path)
+pub fn read_saved(data: &FrontEndData, path: &Path) -> Option<SavedCareer> {
+    career_desk(data)?.saved_career(path)
 }
 
 /// Menu strings of the office and the history pages.
@@ -833,7 +823,7 @@ impl Screen for CareerOffice {
     fn enter(&mut self, cx: &mut ScreenCtx<'_>, again: bool) {
         if again
             && let Some(path) = self.career.saved_path()
-            && let Some(c) = read_saved(path)
+            && let Some(c) = read_saved(cx.data, path)
         {
             self.career = c;
         }
@@ -1165,7 +1155,7 @@ pub struct LoadCareerPage {
 
 impl LoadCareerPage {
     fn list(&mut self, cx: &mut ScreenCtx<'_>) {
-        self.saves = saved_careers();
+        self.saves = saved_careers(cx.data);
         self.selected = self.selected.min(self.saves.len().saturating_sub(1));
         let rows = self.saves.iter().map(|c| c.line(cx)).collect();
         if let Some(list) = cx.item_named("ListCareer") {

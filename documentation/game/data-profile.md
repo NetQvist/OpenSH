@@ -14,7 +14,7 @@ file next to the settings file. From the data set:
   attention event), `3DRender` above which only the navigation map runs (*Likely*;
   default 32), `Maximum` (default 1024). The simulation thread applies them
   (`SimControl::Limits`).
-- Optics (`read_optics`, `periscope::set_optics`): zoom levels and field angle of the attack
+- Optics (`read_optics`, held by each view, `View::optics`): zoom levels and field angle of the attack
   and observation periscopes, the UZO and the binoculars from `data/Library/Cameras.dat`
   (`Optical.ZoomLevels`, `CameraParams.AngularAngle` of the `_Dummy_Cam_*` nodes); the
   stock values where a node has none.

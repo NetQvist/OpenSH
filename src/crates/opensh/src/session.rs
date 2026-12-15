@@ -103,7 +103,8 @@ pub fn open_vfs(roots: &[PathBuf]) -> Result<Vfs> {
 /// Opens the data the flags name: `--data` and `--mod` layers (else `OPENSH_DATA` and
 /// `OPENSH_MODS`), then chooses the profile (`--profile`, else `OPENSH_PROFILE`, else
 /// detected), lays the optional mods the settings file chooses on top
-/// ([`crate::profile::GameProfile::apply_mod_options`]) and applies the data set's optics ([`crate::profile::read_optics`]).
+/// ([`crate::profile::GameProfile::apply_mod_options`]). The data set's values the game
+/// passes down are [`crate::profile::SetRules::of`] these.
 pub fn open_data(args: &crate::cli::Args) -> Result<(Vfs, crate::profile::GameProfile)> {
     let mut vfs = opensh_app::data::open_layers(&args.data, &args.mods)?;
     let settings_file = crate::config::path(args.config.as_deref());
@@ -113,11 +114,6 @@ pub fn open_data(args: &crate::cli::Args) -> Result<(Vfs, crate::profile::GamePr
         settings_file.as_deref(),
     );
     profile.apply_mod_options(&mut vfs, settings_file.as_deref())?;
-    crate::campaign::career::set_running_profile(profile.profile.id);
-    crate::periscope::set_optics(crate::profile::read_optics(&vfs));
-    opensh_gamesound::events::set_report_rules(crate::profile::report_rules(&profile.settings));
-    crate::campaign::world::set_world_rules(crate::profile::world_rules(&profile.settings));
-    crate::station_eye::set_cameras(crate::station_eye::read_cameras(&vfs));
     Ok((vfs, profile))
 }
 
@@ -258,12 +254,17 @@ pub fn start_at_hour(scenario: &mut Scenario, h: u32) {
 }
 
 /// The scenario the flags ask for: a campaign patrol (`--campaign`), a mission file
-/// (`--mission`) or a built-in scenario (`--scenario`).
-pub fn load_from_args(vfs: &Vfs, args: &crate::cli::Args) -> Result<Loaded> {
+/// (`--mission`) or a built-in scenario (`--scenario`), with the data set's values.
+pub fn load_from_args(
+    vfs: &Vfs,
+    rules: &crate::profile::SetRules,
+    args: &crate::cli::Args,
+) -> Result<Loaded> {
     if args.campaign {
         let start =
             crate::campaign::PatrolStart::parse(&args.date, &args.at, &args.boat, args.radius_km)?;
-        let (scenario, patrol) = crate::campaign::patrol_scenario(vfs, &start, args.seed)?;
+        let (scenario, patrol) =
+            crate::campaign::patrol_scenario(vfs, &start, args.seed, rules.world)?;
         return Ok(Loaded {
             scenario,
             own_weather: true,
@@ -448,7 +449,7 @@ impl Session {
             orders.extend(raise);
             step(&mut self.state, &orders, &mut tick_events);
             if let Some(p) = self.patrol.as_mut() {
-                p.after_tick(&mut self.state, &tick_events);
+                p.after_tick(&mut self.state, &tick_events, &[]);
                 for line in p.take_news() {
                     self.log.push(self.state.tick, line);
                 }

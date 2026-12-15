@@ -93,9 +93,8 @@ Career files of older development builds (no `[save]` header, `Format` inside `[
 no end marker) are not upgraded: they are refused with "this career save is from an older
 development build and cannot be loaded". They were development files only.
 
-**The game** (`opensh::campaign::career`): `save_profile(vfs)` is the profile the game runs
-(`set_running_profile`, called when the data is opened; else `OPENSH_PROFILE` or detection)
-plus the layer names; `write_save` and `read_save` take it. A career started on one data set
+**The game** (`opensh::campaign::career`): `save_profile(vfs, id)` is the profile the game
+runs (`SetRules::profile`, chosen when the data is opened) plus the layer names; `write_save` and `read_save` take it. A career started on one data set
 and continued on another is refused with the message above.
 
 ## Patrol saves (mid-patrol and quick saves)
@@ -219,7 +218,7 @@ fields it leaves to the rebuild):
 | `sea`, `seabed` | the sea model's keys and state (rebuilt if it changed); the floor samples and grounding |
 | `avoid`, `ram`, `collisions` | collision avoidance, ramming runs, contacts in progress |
 | `weapons`, `tdc` | torpedoes in the tubes and in the reload racks, reloads part-way, torpedoes running, the TDC's inputs, lock and solution |
-| `sensors`, `crew` | environment and sky clock, every observer's visual, hydrophone and sonar tracks, masts, radar, warning receiver, decoys and the enemy's radar intercepts; every man's fatigue, morale, health, post and the watch |
+| `sensors`, `crew` | environment and sky clock, every observer's visual, hydrophone and sonar tracks, masts, radar, warning receiver, decoys and the enemy's radar intercepts; every man's fatigue, morale, health, post and the watch; whether fatigue is held (`crew.fatigue_held`; missing in older saves: not held) |
 | `weather` | the weather now, the change under way, its timer and the forced changes still to come (the weather does not jump on reload) |
 | `ai`, `convoy`, `air`, `fire`, `mission` | helmsmen's routes and alerts, convoys and their stations, aircraft and falling stores, the air bases and the date of the latest fit (a patrol adds them as groups stream in), fires and burning oil, the mission script's triggers, objectives and dormant groups |
 | `damage`, `guns`, `asw` | hull and equipment damage, repairs part-way, flooding; guns, reloads and shells; escorts' hunts, depth charges in the water |
@@ -233,7 +232,8 @@ or `present=` (none).
 The game adds `[game map]` (the maps' marks, rulers, circles, protractor and speed tools and
 the plotted course) and `[game campaign]` (a campaign patrol's streaming: the groups present
 and their units, the next update; under `world.*` the living world: the air sessions'
-probability and last session and the launches waiting for take-off, the aircraft in play, the contact reports' slots, the orders
+probability and last session, the launches waiting for take-off and where the friendly
+bases search after the player's contact report (`friendly_target`), the aircraft in play, the contact reports' slots, the orders
 and their packs, the resupply state with the last U-tanker supply, the other boats'
 attacks (`attacks`: their kills, the ships gone by group, each boat's last attack and count),
 the port docked at, the pack boats brought into play, its message log and counts,
@@ -310,6 +310,15 @@ reaction clocks, campaign streaming, the career run) implement `Persist` the sam
 (`opensh/src/saves.rs`, sections `[game <name>]`; the window's parts through
 `Game::save_parts` / `load_parts` in `window/lifecycle.rs`, the simulation thread's in
 `saves::capture`).
+
+**One tick for both halves.** The window asks the simulation thread for its part
+(`SimControl::Capture`). The thread first carries out the orders and career requests it
+holds (one tick, so none is lost to the save), publishes everything up to that tick, captures
+and answers with the tick (`sim_thread::Captured`), then runs no tick until the window lets
+it go. The window takes the mailbox (which then ends at the captured tick), lets the
+thread go and adds its parts (hull marks, map, log) from the same tick
+(`window/shell/saves.rs`); it waits at most 5 s for the answer, which comes between two
+batches.
 
 ### When saving is allowed
 

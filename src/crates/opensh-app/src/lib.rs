@@ -21,6 +21,7 @@
 //! - [`sinking`]: hull halves, debris models and particle sprites for sinking ships.
 //! - [`combat_sprites`]: the data textures for the gunfire spray and glow sprites.
 
+pub mod caustics;
 pub mod clouds;
 pub mod coast;
 pub mod combat_sprites;

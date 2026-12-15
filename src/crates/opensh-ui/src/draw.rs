@@ -183,6 +183,23 @@ fn clip_source(src: Rect, dst: Rect, tw: f32, th: f32) -> Option<(Rect, Rect)> {
         } else {
             (s0 + sw, s0)
         };
+        // A span past an edge by less than a texel is the crop's rounding (the stock
+        // binoculars' quarter pieces crop `0.00195313, 0, 1, 1` of a 256-texel picture):
+        // it reads the edge texels and keeps its whole destination. Cut, the piece fell
+        // short of its mirrored twin and left a seam between them.
+        let (lo, hi) = (
+            if (-1.0..0.0).contains(&lo) { 0.0 } else { lo },
+            if hi > limit && hi < limit + 1.0 {
+                limit
+            } else {
+                hi
+            },
+        );
+        let (s0, sw) = if sw > 0.0 {
+            (lo, hi - lo)
+        } else {
+            (hi, lo - hi)
+        };
         let (c0, c1) = (lo.max(0.0), hi.min(limit));
         if c1 <= c0 {
             return None;
@@ -204,6 +221,22 @@ fn clip_source(src: Rect, dst: Rect, tw: f32, th: f32) -> Option<(Rect, Rect)> {
             (fy1 - fy0) * dst.h,
         ),
     ))
+}
+
+/// A picture's destination with its edges on whole screen pixels, as the original's
+/// pictures lay at its native resolution: pieces that meet on the canvas (the stock
+/// binoculars' quarters, sliced frames) then meet on screen at any scale. With
+/// fractional edges each covered part of the shared pixel and the two partial
+/// coverages let the background show through a 1-px seam. Kept as it is when it would
+/// round to nothing.
+fn snap_to_pixels(dst: Rect) -> Rect {
+    let (x0, y0) = (dst.x.round(), dst.y.round());
+    let (x1, y1) = ((dst.x + dst.w).round(), (dst.y + dst.h).round());
+    if x1 > x0 && y1 > y0 {
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    } else {
+        dst
+    }
 }
 
 /// Splits a 1:1 source that starts inside the texture and runs off its right or bottom
@@ -738,6 +771,7 @@ impl Ui {
                 || (display == Display::NoStretch && tiny && w >= 1.0 && h >= 1.0));
         let image = |texture, src: Rect, dst: Rect, out: &mut Vec<DrawCmd>| {
             if let Some((src, dst)) = clip_source(src, dst, tw, th) {
+                let dst = snap_to_pixels(dst);
                 out.push(DrawCmd::Image {
                     texture,
                     src,
@@ -935,6 +969,10 @@ impl Ui {
                     };
                     self.draw_bitmap(node, slot, rect, scale, angle, out);
                     if let Some(t) = state.tint(id) {
+                        // A clear tint draws nothing; the item stays placed.
+                        if t[3] == 0 {
+                            out.truncate(first);
+                        }
                         for c in &mut out[first..] {
                             if let DrawCmd::Image { tint, .. } | DrawCmd::Rotated { tint, .. } = c {
                                 *tint = t;
@@ -1295,6 +1333,37 @@ mod tests {
         .unwrap();
         assert_eq!(s, Rect::new(128.0, 0.0, -128.0, 8.0));
         assert_eq!(d, Rect::new(0.0, 0.0, 64.0, 8.0));
+    }
+
+    /// The stock binoculars' quarter pieces: a crop half a texel past the picture's edge
+    /// (`0.00195313, 0, 1, 1` of 256 texels) keeps its whole destination, so it meets its
+    /// mirrored twin (`1, 0, -1, 1`); a crop past the edge by more is still cut.
+    #[test]
+    fn sub_texel_overrun_is_the_edge() {
+        let dst = Rect::new(366.7, 0.0, 879.3, 573.6);
+        let (s, d) = clip_source(Rect::new(0.5, 0.0, 256.0, 256.0), dst, 256.0, 256.0).unwrap();
+        assert_eq!(s, Rect::new(0.5, 0.0, 255.5, 256.0));
+        assert_eq!(d, dst);
+        let (s, d) = clip_source(Rect::new(256.0, 0.0, -256.5, 256.0), dst, 256.0, 256.0).unwrap();
+        assert_eq!(s, Rect::new(256.0, 0.0, -256.0, 256.0));
+        assert_eq!(d, dst);
+        let (_, d) = clip_source(Rect::new(8.0, 0.0, 256.0, 256.0), dst, 256.0, 256.0).unwrap();
+        assert!(d.w < dst.w - 20.0, "{d:?}");
+    }
+
+    /// Pieces that meet on the canvas meet on screen: both sides of a fractional shared
+    /// edge round to the same pixel.
+    #[test]
+    fn pictures_snap_to_whole_pixels() {
+        let left = snap_to_pixels(Rect::new(366.7, 0.0, 879.3, 573.6));
+        let right = snap_to_pixels(Rect::new(1246.0, 0.0, 879.3, 573.6));
+        let below = snap_to_pixels(Rect::new(366.7, 573.6, 879.3, 659.5));
+        assert_eq!(left, Rect::new(367.0, 0.0, 879.0, 574.0));
+        assert_eq!(left.x + left.w, right.x);
+        assert_eq!(left.y + left.h, below.y);
+        // Too small to round to a pixel: kept.
+        let dot = Rect::new(10.2, 10.2, 0.2, 0.2);
+        assert_eq!(snap_to_pixels(dot), dot);
     }
 
     #[test]

@@ -34,6 +34,10 @@ fn out(name: &str) -> String {
 fn session(root: &PathBuf, scenario: &str, seed: u64, script: &str, seconds: f64) -> Session {
     let vfs = open_vfs(std::slice::from_ref(root)).unwrap();
     let mut s = Session::new(load_scenario(&vfs, None, scenario, seed).unwrap()).unwrap();
+    s.log = opensh_gamesound::events::EventLog::new(
+        opensh_gamesound::messages::Messages::load(&vfs, "en"),
+        Default::default(),
+    );
     let ticks = (seconds * f64::from(TICKS_PER_SECOND)).round() as u64;
     s.run(&script::parse(script).unwrap(), ticks, |_| 0.0);
     s

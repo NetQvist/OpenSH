@@ -142,21 +142,22 @@ impl PatrolStreamer {
             .map(|(n, ids)| (n.as_str(), ids.as_slice()))
     }
 
-    /// Call after every tick with the tick's `events`: follows the other boats'
-    /// torpedoes, runs a streaming update when one is due, takes the interface's requests,
-    /// notes the player's hits, then the career check. True when a headquarters radio
-    /// message came in.
-    pub fn after_tick(&mut self, state: &mut SimState, events: &[SimEvent]) -> bool {
+    /// Call after every tick with the tick's `events` and the interface's `requests`
+    /// given with the tick's orders (`crate::sim_thread::SimControl::Patrol`): follows the
+    /// other boats' torpedoes, runs a streaming update when one is due, carries out the
+    /// requests, notes the player's hits, then the career check. True when a headquarters
+    /// radio message came in.
+    pub fn after_tick(
+        &mut self,
+        state: &mut SimState,
+        events: &[SimEvent],
+        requests: &[career::PatrolRequest],
+    ) -> bool {
         self.world.track_torpedoes(state);
         if state.tick.seconds() >= self.next_update {
             self.update(state);
         }
-        let requests = self
-            .career
-            .as_mut()
-            .map(career::CareerRun::take_requests)
-            .unwrap_or_default();
-        for r in requests {
+        for &r in requests {
             if r == career::PatrolRequest::ContactReport {
                 self.contact_report(state);
             } else if r == career::PatrolRequest::NearestContact {
@@ -677,13 +678,15 @@ fn player_unit(start: &PatrolStart) -> MisUnit {
 }
 
 /// Loads the campaign and builds the patrol: the boat alone, then the first streaming
-/// update places the traffic around it.
+/// update places the traffic around it; the living world under the data set's switches
+/// (`crate::profile::SetRules::world`).
 pub fn patrol_scenario(
     vfs: &Vfs,
     start: &PatrolStart,
     seed: u64,
+    rules: opensh_campaign::world::WorldRules,
 ) -> Result<(Scenario, PatrolStreamer)> {
-    patrol_scenario_with(vfs, start, seed, None)
+    patrol_scenario_with(vfs, start, seed, rules, None)
 }
 
 /// [`patrol_scenario`] with a career's outfit: its torpedo load replaces the year's in the
@@ -693,6 +696,7 @@ pub fn patrol_scenario_with(
     vfs: &Vfs,
     start: &PatrolStart,
     seed: u64,
+    rules: opensh_campaign::world::WorldRules,
     career: Option<(&opensh_campaign::career::CareerData, &outfit::Outfit)>,
 ) -> Result<(Scenario, PatrolStreamer)> {
     let campaign = crate::memory::with_tag(crate::memory::Tag::CAMPAIGN, || Campaign::load(vfs))
@@ -778,7 +782,7 @@ pub fn patrol_scenario_with(
         groups: BTreeMap::new(),
         stats: StreamStats::default(),
         career: None,
-        world: world::WorldRun::new(vfs, &campaign_arc, seed, "en"),
+        world: world::WorldRun::new(vfs, &campaign_arc, seed, "en", rules),
         world_seen: 0,
         news_seen: 0,
         seed,

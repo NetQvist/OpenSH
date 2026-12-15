@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Confirmed (measured on screenshots) for the two cases below; the rule for the whole interface is *our reading*, Likely |
-| **Provenance** | The observer's crew screens of the eight stock boats (2026-12-15, 1024 × 768); the stock attack periscope raised at periscope depth, observed by an agent playing the original stock game (2026-12-13, 1024 × 768). Measured 2026-12-15 against the data's texels. |
+| **Status** | Confirmed (measured on screenshots) for the cases below; the rule for the whole interface is *our reading*, Likely |
+| **Provenance** | The observer's crew screens of the eight stock boats (2026-12-15, 1024 × 768); the stock attack periscope raised at periscope depth, observed by an agent playing the original stock game (2026-12-13, 1024 × 768); the stock UZO with a target locked, the same (2026-12-12). Measured 2026-12-15 against the data's texels. |
 
 ## Half-black swatches
 The crew page's boxes and panels are the data's `bb00.tga` (2 × 2 black texels, alpha 127)
@@ -19,6 +19,21 @@ screenshot's brightness as a share of the lens centre's equals `1 - alpha` of th
 there: 0.41 at alpha 153, 0.58 at 105, 0.71 at 72, 0.79 at 53, 0.84 at 41, 0.88 at 31
 (predicted 0.40, 0.59, 0.72, 0.79, 0.84, 0.88). Again a gamma-space blend; in linear light
 the rim would be about twice as wide and light.
+
+The page's day surround (`Black`: `redmask.tga` quarters, white texels whose alpha falls
+from 255 to 0 between about 295 and 212 px from the lens centre, tinted black at alpha 100)
+lies under the same rim. Drawn over the lens it would darken the rim further: 0.21, 0.35,
+0.49, 0.61, 0.70 at the frame alphas 172, 118, 77, 55, 42 instead of the measured 0.33,
+0.54, 0.70, 0.78, 0.84. The original does not darken the lens with it by day.
+
+## The UZO lens rim
+The same on the stock UZO page with a torpedo locked (an agent playing the original stock
+game, 2026-12-12, 1024 × 768), along y 190 through the sky of the left lens,
+as a share of the sky at x 330: 0.39, 0.62, 0.76, 0.85, 0.91 at x 118–150 where the frame
+`uzo.tga` gives `1 - alpha` 0.34, 0.55, 0.68, 0.76, 0.81 (a little brighter: the frame's
+lens texels are not fully clear, alpha 13–25, so the reference point is dimmed too). With
+the `Filter` surround (`Binocular.tga` pieces tinted black at alpha 140) over it, 0.15,
+0.26, 0.36, 0.45, 0.56. The frame alone shades the rim here too.
 
 ## Pictures without the alpha bit
 The damage team's silhouette panel (`Repar*.tga`, `MatFlags=0x0`): its texels around the

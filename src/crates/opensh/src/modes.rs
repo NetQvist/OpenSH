@@ -481,7 +481,8 @@ impl MuseumView {
 }
 
 impl Modes {
-    /// The museum's view for what the museum screen shows now (`None`: nothing to draw):
+    /// The museum's view for `shown`, what the museum screen shows now
+    /// (`opensh_ui::screens::FrontEndData::museum_view`; `None`: nothing to draw):
     /// the scene loaded at the first frame, the model asked for when the choice changed
     /// (`wait`: blocks up to that long for it, headless stills); `aspect` of the view area
     /// frames it.
@@ -489,10 +490,11 @@ impl Modes {
         &mut self,
         renderer: &mut Renderer,
         vfs: &Vfs,
+        shown: Option<museum::MuseumView>,
         aspect: f32,
         wait: Option<Duration>,
     ) -> Option<&mut MuseumView> {
-        let Some(shown) = museum::view() else {
+        let Some(shown) = shown else {
             if let Some(v) = self.museum.take() {
                 v.release(renderer);
             }
@@ -537,18 +539,20 @@ impl Modes {
         gpu.set_over(renderer, &list, &front.ui.textures, w, h, None)?;
         let aspect = rect.w / rect.h.max(1.0);
         let vfs = &front.ui.vfs;
-        let image = match self.museum_view(renderer, vfs, aspect, Some(Duration::from_secs(30))) {
-            Some(v) => {
-                // A still: let the exposure settle on the scene.
-                for _ in 0..8 {
+        let shown = front.stack.data.museum_view.clone();
+        let image =
+            match self.museum_view(renderer, vfs, shown, aspect, Some(Duration::from_secs(30))) {
+                Some(v) => {
+                    // A still: let the exposure settle on the scene.
+                    for _ in 0..8 {
+                        let frame = v.frame(renderer, vfs, rect, (w, h), 0.0);
+                        renderer.render_image(&frame, w, h)?;
+                    }
                     let frame = v.frame(renderer, vfs, rect, (w, h), 0.0);
-                    renderer.render_image(&frame, w, h)?;
+                    renderer.render_image(&frame, w, h)?
                 }
-                let frame = v.frame(renderer, vfs, rect, (w, h), 0.0);
-                renderer.render_image(&frame, w, h)?
-            }
-            None => renderer.render_image(&opensh_render::ui2d::blank_frame(), w, h)?,
-        };
+                None => renderer.render_image(&opensh_render::ui2d::blank_frame(), w, h)?,
+            };
         Ok(image)
     }
 

@@ -510,6 +510,46 @@ fn deterministic() {
 }
 
 #[test]
+fn held_fatigue_is_an_order_and_replays() {
+    let play = || {
+        let mut w = world();
+        let mut events = Vec::new();
+        let worker = |w: &World| {
+            let crew = c(w);
+            crew.members[usize::from(crew.members_in(Compartment::CommandRoom)[0])].fatigue
+        };
+        let mut at_hold = 0.0;
+        for t in 0..1600u32 {
+            let held = match t {
+                200 => Some(true),
+                800 => Some(false),
+                _ => None,
+            };
+            let orders: Vec<Order> = held
+                .map(|h| Order {
+                    unit: w.boat,
+                    command: Command::HoldFatigue(h),
+                })
+                .into_iter()
+                .collect();
+            step(&mut w.state, &orders, &mut events);
+            if t == 200 {
+                assert!(w.state.crew.fatigue_held);
+                at_hold = worker(&w);
+            }
+            if t == 799 {
+                assert_eq!(worker(&w), at_hold, "held fatigue moved");
+            }
+        }
+        assert!(!w.state.crew.fatigue_held);
+        assert!(worker(&w) > at_hold, "fatigue runs again");
+        let fatigue: Vec<f64> = c(&w).members.iter().map(|m| m.fatigue).collect();
+        (Snapshot::capture(&w.state), fatigue)
+    };
+    assert_eq!(play(), play());
+}
+
+#[test]
 fn crew_orders_go_through_the_order_stream() {
     let mut w = world();
     let order = |command| Order {

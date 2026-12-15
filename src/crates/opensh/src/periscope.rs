@@ -6,8 +6,8 @@
 //! - **Optics**: zoom levels and field angle come from the data set's camera library
 //!   (`data/Library/Cameras.dat`: `Optical.ZoomLevels` and `CameraParams.AngularAngle` of the
 //!   optic camera nodes; `notes/formats/controllers/dat-cameras.md`, `Optical`), read at start
-//!   ([`crate::profile::read_optics`], set with [`set_optics`]); the stock values below are
-//!   the fallback.
+//!   ([`crate::profile::read_optics`], held by each view, [`crate::view::View::optics`]); the
+//!   stock values below are the fallback.
 //! - **Geometry** (ADR 0008): the optic circle is centred and sized by the screen height
 //!   ([`OPTIC_RADIUS`]); the field across its diameter is the data's angle divided by the
 //!   magnification (Likely: the original's optic viewport is square at 4:3 and the angle
@@ -16,6 +16,8 @@
 //! - **Drawing**: the reticle with the manual's graduations, a relative-bearing scale, the
 //!   bearing readout, the lock marker and the stadimeter line on the overlay canvas, then
 //!   the mask around the optic straight into the finished image ([`apply_mask`]).
+
+use std::borrow::Cow;
 
 use crate::text_ids as tx;
 use opensh_gamesound::messages::Messages;
@@ -73,12 +75,12 @@ pub enum Reticle {
 }
 
 /// One optic.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Optic {
     /// Display name.
     pub name: &'static str,
     /// Magnifications, low to high (data `Optical.ZoomLevels`).
-    pub zoom_levels: &'static [f32],
+    pub zoom_levels: Cow<'static, [f32]>,
     /// Field angle at 1× in degrees (data `CameraParams.AngularAngle`).
     pub field_deg: f64,
     /// Reticle.
@@ -92,7 +94,7 @@ pub struct Optic {
 /// The attack periscope (stock data: zoom 1.5× / 6×, angle 57.265°).
 pub const ATTACK_PERISCOPE: Optic = Optic {
     name: "attack periscope",
-    zoom_levels: &[1.5, 6.0],
+    zoom_levels: Cow::Borrowed(&[1.5, 6.0]),
     field_deg: 57.265,
     reticle: Reticle::Periscope,
     binocular: false,
@@ -101,7 +103,7 @@ pub const ATTACK_PERISCOPE: Optic = Optic {
 /// The observation periscope (stock data: zoom 1× / 4×, angle 57.265°).
 pub const OBSERVATION_PERISCOPE: Optic = Optic {
     name: "observation periscope",
-    zoom_levels: &[1.0, 4.0],
+    zoom_levels: Cow::Borrowed(&[1.0, 4.0]),
     field_deg: 57.265,
     reticle: Reticle::Periscope,
     binocular: false,
@@ -110,7 +112,7 @@ pub const OBSERVATION_PERISCOPE: Optic = Optic {
 /// The UZO on the bridge (stock data: zoom 7×, angle 57.265°).
 pub const UZO: Optic = Optic {
     name: "UZO",
-    zoom_levels: &[7.0],
+    zoom_levels: Cow::Borrowed(&[7.0]),
     field_deg: 57.265,
     reticle: Reticle::Uzo,
     binocular: true,
@@ -119,7 +121,7 @@ pub const UZO: Optic = Optic {
 /// The bridge binoculars (stock data: zoom 7×, angle 91.8°).
 pub const BINOCULARS: Optic = Optic {
     name: "binoculars",
-    zoom_levels: &[7.0],
+    zoom_levels: Cow::Borrowed(&[7.0]),
     field_deg: 91.8,
     reticle: Reticle::Cross,
     binocular: true,
@@ -154,8 +156,9 @@ impl Optic {
     }
 }
 
-/// The four optics of a data set.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The four optics of a data set (read once per data set, [`crate::profile::read_optics`];
+/// each view holds the set of its data, [`crate::view::View::optics`]).
+#[derive(Debug, Clone, PartialEq)]
 pub struct OpticSet {
     /// Attack periscope.
     pub attack: Optic,
@@ -179,37 +182,8 @@ impl Default for OpticSet {
     }
 }
 
-static STOCK_OPTICS: OpticSet = OpticSet {
-    attack: ATTACK_PERISCOPE,
-    observation: OBSERVATION_PERISCOPE,
-    uzo: UZO,
-    binoculars: BINOCULARS,
-};
-
-/// The optics in use (the data set's, once [`set_optics`] ran; the stock values before).
-static OPTICS: std::sync::RwLock<&'static OpticSet> = std::sync::RwLock::new(&STOCK_OPTICS);
-
-/// Uses `set` for every optic from now on (once per data set opened; the set is kept for
-/// the rest of the process).
-pub fn set_optics(set: OpticSet) {
-    let current = optics();
-    if *current == set {
-        return;
-    }
-    let leaked: &'static OpticSet = Box::leak(Box::new(set));
-    if let Ok(mut o) = OPTICS.write() {
-        *o = leaked;
-    }
-}
-
-/// The optics in use.
-pub fn optics() -> &'static OpticSet {
-    OPTICS.read().map_or(&STOCK_OPTICS, |o| *o)
-}
-
-/// The optic of a view, if it looks through one.
-pub fn optic_of(mode: ViewMode, zoomed: bool) -> Option<&'static Optic> {
-    let set = optics();
+/// The optic of a view in `set`, if it looks through one.
+pub fn optic_of(set: &OpticSet, mode: ViewMode, zoomed: bool) -> Option<&Optic> {
     match mode {
         ViewMode::Periscope => Some(&set.attack),
         ViewMode::ObsPeriscope => Some(&set.observation),

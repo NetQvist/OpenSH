@@ -4,7 +4,7 @@
 //! patrols, morale, fatigue, health, hit points, place, post, roster slot), the men ashore,
 //! the cached compartment status, the surfaced flag, the gun and repair flags, the men's
 //! movement lists (watch below, engine moved), the torpedoes and hits the crew has seen,
-//! the last refusal and the full-strength sums.
+//! the last refusal and the full-strength sums; whether fatigue is held.
 //!
 //! Left out: the rules and the boat's layout (read from the data when the crew is made).
 //! A saved crew needs the rebuilt scenario to have a crew for that unit as well (the
@@ -236,8 +236,12 @@ persist_struct!(Crew {
     full,
 } [skip: rules, layout]);
 
+/// Key of [`CrewState::fatigue_held`].
+const FATIGUE_HELD: &str = "fatigue_held";
+
 impl Persist for CrewState {
     fn save(&self, s: &mut DocSection, key: &str) {
+        self.fatigue_held.save(s, &join(key, FATIGUE_HELD));
         let rows = join(key, "rows");
         s.set(&join(&rows, "n"), self.rows.len());
         for (i, row) in self.rows.iter().enumerate() {
@@ -255,6 +259,12 @@ impl Persist for CrewState {
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
+        // Saves from before the flag was kept: not held (the game orders it again).
+        let held = join(key, FATIGUE_HELD);
+        self.fatigue_held = false;
+        if s.get(&held).is_some() {
+            self.fatigue_held.load(s, &held)?;
+        }
         let rows = join(key, "rows");
         let n: usize = parse_key(s, &join(&rows, "n"))?;
         if n != self.rows.len() {
@@ -329,6 +339,22 @@ mod tests {
         let mut state_b = CrewState::default();
         state_b.rows = vec![None, Some(Box::new(crew(1)))];
         assert_eq!(round_trip(&state_a, &mut state_b).unwrap(), None);
+    }
+
+    #[test]
+    fn held_fatigue_round_trips_and_defaults_to_running() {
+        let mut a = CrewState::default();
+        a.fatigue_held = true;
+        let mut s = DocSection::new("t");
+        a.save(&mut s, "crew");
+        let mut b = CrewState::default();
+        b.load(&s, "crew").unwrap();
+        assert!(b.fatigue_held);
+        // A save from before the flag was kept.
+        let mut old = DocSection::new("t");
+        old.set("crew.rows.n", 0);
+        b.load(&old, "crew").unwrap();
+        assert!(!b.fatigue_held);
     }
 
     #[test]
