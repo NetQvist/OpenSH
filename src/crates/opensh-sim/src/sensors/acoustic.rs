@@ -273,6 +273,16 @@ impl AcousticState {
         self.last_ping.push(None);
     }
 
+    /// A unit taken out of the scenario: its tracks and the reports and pings that name it
+    /// are dropped ([`SensorState::release`]).
+    pub(super) fn release(&mut self, id: UnitId) {
+        let i = id.index();
+        self.hydro.release_row(i);
+        self.sonar.release_row(i);
+        self.reports.retain(|&(a, b), _| a != id.0 && b != id.0);
+        self.pings.retain(|&(a, b), _| a != id.0 && b != id.0);
+    }
+
     /// Replaces a unit's hydrophone and sonar (e.g. the dated sets of its `.sns`).
     pub fn set_sets(
         &mut self,

@@ -151,6 +151,22 @@ lost unchanged (1289/96).
     million legs, 5.4 s, about 20 ms an update). `Campaign::spawns_in` keeps the
     placements of the last two times asked (`campaign/layers.md`, "Streaming").
 
+  - *Removed units' rows* (OAE 1943 seed 1, a career patrol of 3.9 days: the soak reported
+    `MEMORY`, +5.5 MB a simulated day in the second half): the simulation's share of the
+    growth was about two thirds (sensors the most). A unit taken out of the scenario kept
+    its three sensor track rows (visual, hydrophone, sonar: a row as wide as the units there
+    were when it last looked, some 100 bytes a track), its entries in the sound-report and
+    ping maps and, for an aircraft, its stores, route and radar tracks.
+    `SimState::release_unit` (called by `mission::remove_units` and when an aircraft lands)
+    frees them (`SensorState::release`, `AirState::release`); the rows and ids stay, and so
+    does a row's saved width. After: no `MEMORY` problem, the heap follows the units in play
+    (hour 24: 72.8 → 69.4 MB, hour 42 with 9 units in play 67.9 MB), +4.0 MB a day in the
+    second half (the patrol ended in a loss in a busy last day), heap per unit in play 0.69
+    → 1.04 MB first to last quarter (the limit is 1.5×). What still grows is linear: the
+    rows of the units in play are as wide as the units ever streamed in (about 20 KB per unit
+    ever streamed in with a convoy's worth in play). The presentation's trackers (effects,
+    ships, marks, combat), the event log and the world's log were measured and stay flat.
+
   Before → after, the two builds run side by side under the bench lock on a machine
   shared with other agents' work (four soaks at once), two rounds; tick = the step and the
   streaming (µs); reached = the compression the game reaches asking for ×1024 (the drops

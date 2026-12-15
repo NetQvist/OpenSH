@@ -436,6 +436,17 @@ impl SimState {
         self.refresh_live();
     }
 
+    /// Frees what the subsystems keep per unit for a unit taken out of the scenario
+    /// (`mission::remove_units`, a landed aircraft): its sensor tracks and its aircraft
+    /// row's stores, route and radar. Ids are never reused and every table keeps its row,
+    /// so what a removed unit holds would stay for the rest of the patrol (a long patrol
+    /// grew its heap with every unit it ever streamed in; `documentation/simulation/core.md`,
+    /// "Long patrols"). Not for a unit a script may bring back.
+    pub fn release_unit(&mut self, id: UnitId) {
+        self.sensors.release(id);
+        self.air.release(id);
+    }
+
     /// Takes the units not removed again ([`SimState::live_ids`]): after a removed unit
     /// was brought back during a tick (every tick and [`SimState::refresh_player`] do
     /// this first).

@@ -156,7 +156,9 @@ the end state's save text (two builds' runs compared);
 a loss reported with the damage's loss mode and the events of the tick of the boat's last
 damage (its cause): a loss within two hours of damage that came with enemy action (a torpedo,
 depth charge, bomb, shell or mine hit, or a ramming by a hostile hull) is a valid outcome
-(`ended` = `lost_in_combat`, the cause printed, not a problem); a loss without such damage
+(`ended` = `lost_in_combat`, the cause printed with the last shooting unit's name, class, side
+and range, not a problem; the patrol phase then reads InBase because ending a patrol, lost
+or not, sets it: it does not mean the boat docked); a loss without such damage
 (`ended` = `lost`) is a problem, like every engine fault (panic, save round-trip difference,
 a stuck boat, an impossible state);
 every `warn!`/`error!` grouped and classified (missing text, missing data, failed load,

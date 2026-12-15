@@ -293,6 +293,17 @@ impl AirState {
         self.rows.push(row);
     }
 
+    /// An aircraft taken out of the scenario (landed or streamed out): its stores, route
+    /// and radar tracks are freed, the row stays (`SimState::release_unit`).
+    pub fn release(&mut self, id: UnitId) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            r.stores = Vec::new();
+            r.route.waypoints = Vec::new();
+            r.radar_tracks = Vec::new();
+            r.radar = None;
+        }
+    }
+
     /// The view of an aircraft.
     pub fn view(&self, id: UnitId) -> Option<AircraftView> {
         let r = self.rows.get(id.index()).filter(|r| r.aircraft)?;
@@ -1483,6 +1494,7 @@ fn land(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>, ditched: b
     state.air.rows[i].mode = AirMode::Landed;
     state.units[i].alive = false;
     state.units[i].removed = true;
+    state.release_unit(id);
     events.push(SimEvent {
         tick: state.tick,
         kind: SimEventKind::AircraftLanded { unit: id, ditched },
@@ -1512,5 +1524,43 @@ fn fall(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
             tick: state.tick,
             kind: SimEventKind::AircraftCrashed { unit: id, position },
         });
+    }
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+
+    #[test]
+    fn a_released_aircraft_row_drops_its_stores_route_and_radar_tracks() {
+        let mut air = AirState::default();
+        let mut row = Row {
+            aircraft: true,
+            mode: AirMode::Landed,
+            ..Row::default()
+        };
+        row.stores = vec![StoreParams::stock_air_depth_charge(); 4];
+        row.route.waypoints = vec![
+            AirWaypoint {
+                position: DVec3::ZERO,
+                speed: None,
+                jump: None
+            };
+            8
+        ];
+        row.radar_tracks = vec![RadarTrack {
+            target: UnitId(1),
+            progress: 1.0,
+            held: true,
+            last_seen: Tick(0),
+        }];
+        air.rows.push(row);
+        air.release(UnitId(0));
+        let r = &air.rows[0];
+        assert!(r.aircraft && r.mode == AirMode::Landed);
+        assert_eq!(r.stores.capacity() + r.radar_tracks.capacity(), 0);
+        assert_eq!(r.route.waypoints.capacity(), 0);
+        // A row that does not exist: nothing happens.
+        air.release(UnitId(5));
     }
 }

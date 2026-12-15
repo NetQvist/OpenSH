@@ -1192,6 +1192,14 @@ pub fn spawn_group(
         &mut |name| catalog.load(vfs, name),
         &mut |name| submarine_fit(vfs, name, year),
     );
+    // A unit without a `CfgDate` carries the fit of the date it joined on; a save restores it
+    // into a scenario of the patrol's start date, so the date goes into the unit (saved).
+    for &id in &ids {
+        let u = &mut state.units[id.index()];
+        if !u.player && u.fit_date.is_none() {
+            u.fit_date = Some(date);
+        }
+    }
     if state.guns.library.is_none() || state.air.library.is_none() {
         let (guns, air) = catalog.combat_libraries(vfs);
         state.guns.library.get_or_insert(guns);
@@ -1229,6 +1237,7 @@ pub fn remove_units(state: &mut SimState, ids: &[UnitId]) {
         {
             u.alive = false;
             u.removed = true;
+            state.release_unit(*id);
         }
     }
 }

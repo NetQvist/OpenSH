@@ -418,6 +418,15 @@ impl SensorState {
         self.decoys.on_spawn(class);
     }
 
+    /// A unit taken out of the scenario (`mission::remove_units`, a landed aircraft): the
+    /// tracks it held are freed. Units are never removed from the tables, so a patrol that
+    /// streams units in and out grew these rows with the square of the units it had ever
+    /// streamed in (`documentation/simulation/core.md`, "Long patrols").
+    pub fn release(&mut self, id: UnitId) {
+        self.tracks.release_row(id.index());
+        self.acoustic.release(id);
+    }
+
     /// The contacts an observer currently holds, in target order, with bearing and range
     /// from the observer's position to the target's last known position.
     pub fn contacts_of(&self, observer: UnitId) -> Vec<ContactView> {

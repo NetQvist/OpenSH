@@ -1726,6 +1726,7 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
     let mut sinkings: Vec<String> = Vec::new();
     // The boat's last events other than its damage reports, for the cause of a loss.
     let mut boat_events: Vec<String> = Vec::new();
+    let mut last_shooter: Option<String> = None;
     // The boat's last damage and what happened in its tick (the cause of a loss).
     let mut last_hit: Option<String> = None;
     // The boat's last damage that came with enemy action: (time s, the enemy events of its tick).
@@ -1871,6 +1872,24 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
                 )
             {
                 boat_events.push(text.chars().take(200).collect());
+                // Who shoots at the boat: the other unit named, with its group's name.
+                if let Some(&who) = ids.iter().find(|&&i| Some(i) != boat)
+                    && matches!(e.kind, K::ShellHit { .. })
+                    && let Some(u) = session.state.units.get(who as usize)
+                {
+                    let (bx, bz) = (
+                        session.state.bodies[boat.unwrap_or(0) as usize].position,
+                        session.state.bodies[who as usize].position,
+                    );
+                    last_shooter = Some(format!(
+                        "unit {who} `{}` class {} kind {:?} side {:?} {:.1} km from the boat",
+                        u.name,
+                        session.state.classes[u.class.0 as usize].name,
+                        u.kind,
+                        u.side,
+                        ((bx.x - bz.x).powi(2) + (bx.z - bz.z).powi(2)).sqrt() / 1000.0
+                    ));
+                }
                 if boat_events.len() > 10 {
                     boat_events.remove(0);
                 }
@@ -2345,6 +2364,9 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
                 }
                 sum.lines
                     .push(format!("boat's last events: {}", boat_events.join(" / ")));
+                if let Some(w) = &last_shooter {
+                    sum.lines.push(format!("last shooter: {w}"));
+                }
             }
             if let Some(save) = &save_file
                 && end.career_over.is_none()

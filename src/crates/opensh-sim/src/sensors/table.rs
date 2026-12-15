@@ -93,6 +93,17 @@ impl TrackTable {
         self.widths.push(0);
     }
 
+    /// Frees the tracks of `observer`, a unit taken out of the scenario: nobody reads them
+    /// again (the row keeps its logical width, so the save's shape does not change).
+    pub(super) fn release_row(&mut self, observer: usize) {
+        if let Some(row) = self.rows.get_mut(observer) {
+            *row = Vec::new();
+        }
+        if let Some(busy) = self.busy.get_mut(observer) {
+            *busy = IdSet::default();
+        }
+    }
+
     /// The row of `observer`.
     pub(super) fn row(&self, observer: usize) -> Option<&[Track]> {
         self.rows.get(observer).map(Vec::as_slice)
@@ -285,6 +296,26 @@ mod tests {
                 assert_eq!(a.iter().collect::<Vec<_>>(), b.iter().collect::<Vec<_>>());
             }
         }
+    }
+
+    #[test]
+    fn a_released_row_is_freed_and_keeps_its_width() {
+        let mut table = TrackTable::default();
+        for _ in 0..3 {
+            table.push_row();
+        }
+        table.ensure(1, 64);
+        table.track_mut(1, 40).held = true;
+        table.release_row(1);
+        assert_eq!(table.pass(1, 0, false).0.len(), 0);
+        assert!(table.pass(1, 0, false).1.iter().next().is_none());
+        assert_eq!(table.widths[1], 64);
+        assert_eq!(table.rows[1].capacity(), 0);
+        // A write after the release (a pass over a removed observer) grows it again.
+        table.track_mut(1, 2).held = true;
+        assert_eq!(table.rows[1].len(), 3);
+        // Out of range: nothing happens.
+        table.release_row(9);
     }
 
     #[test]

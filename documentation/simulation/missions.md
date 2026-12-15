@@ -86,7 +86,9 @@ two 7-digit typos) is none. The player's boat keeps the mission's date (its fit 
 the boat list, "The player's boat"). The group's `EvolveFromEntryDate` repeats its units'
 own in every group of the three sets, so the units' keys decide. Saved (`fit_date` per
 unit). Campaign traffic is fitted for the campaign date (its layers' `CfgDate` picks the
-class version only, `campaign/living-world.md`). Not per unit: a submarine's torpedo fit
+class version only, `campaign/living-world.md`); `spawn_group` stamps that date into every
+new AI unit without a `CfgDate`, so a save restored into a scenario of the patrol's start date
+rebuilds the same fits (guns, depth charges, aircraft racks). Not per unit: a submarine's torpedo fit
 (the mission's year) and the drawn model, assembled for the mission date.
 
 In the data most AI units carry an earlier date (`real_missions_fit_dates_and_air_groups`,
