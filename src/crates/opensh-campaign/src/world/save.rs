@@ -6,7 +6,7 @@
 use opensh_save::{persist_enum, persist_newtype, persist_struct};
 
 use super::attacks::{BoatAttacks, SunkShip};
-use super::orders::{InterceptOrder, Pack, PackBoat, WorldOrders};
+use super::orders::{InterceptOrder, Pack, PackBoat, RadioLine, WorldOrders};
 use super::reports::{ContactKind, ContactReports};
 use super::resupply::ResupplyState;
 use crate::time::CampaignTime;
@@ -18,8 +18,9 @@ persist_enum!(ContactKind {
     Ships as "ships",
 });
 persist_struct!(ContactReports { seed, slots, made } [skip: contacts]);
-persist_struct!(PackBoat { name, arrives });
-persist_struct!(Pack { boats, assembled });
+persist_struct!(PackBoat { name, arrives, lost [if_saved] });
+persist_struct!(Pack { boats, assembled, failed [if_saved] });
+persist_struct!(RadioLine { due, text });
 persist_struct!(InterceptOrder {
     group,
     issued,
@@ -30,8 +31,16 @@ persist_struct!(InterceptOrder {
     done,
     failed,
     pack,
+    last_report [if_saved],
+    player_holds [if_saved],
+    updated [if_saved],
 });
-persist_struct!(WorldOrders { seed, orders } [skip: contacts, intercept, packs]);
+persist_struct!(WorldOrders {
+    seed,
+    orders,
+    pending [if_saved "n"],
+    sent [if_saved],
+} [skip: contacts, intercept, packs, rules, sea]);
 persist_struct!(SunkShip {
     boat,
     group,
@@ -91,10 +100,20 @@ mod tests {
                     boats: vec![PackBoat {
                         name: "U-99".into(),
                         arrives: t,
+                        lost: true,
                     }],
                     assembled: true,
+                    failed: true,
                 },
+                last_report: t,
+                player_holds: true,
+                updated: t.plus_minutes(5.0),
             }],
+            pending: vec![RadioLine {
+                due: t.plus_minutes(12.0),
+                text: "Pack is on the way.".into(),
+            }],
+            sent: 3,
             ..Default::default()
         };
         round_trip(&o);

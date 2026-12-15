@@ -31,7 +31,7 @@ has none:
 - *The wake strips from the data* (`Wake::hull_strip`, `HullStrip`; the game reads every
   `ShipWake` of a ship or boat class from its model's `.val` and the `.val` of the parts its
   `.eqp` mounts from `data/Objects`, a boat's conning tower, `opensh_app::wake_strip::read_unit`,
-  `opensh::effects::HullStrips`: the classes with units at the start while loading, any
+  `opensh_present::effects::HullStrips`: the classes with units at the start while loading, any
   other class once, when its first unit is seen, `EffectsTracker::stream_hull_strips`;
   `None`: the size rules below). The data's widths and speeds are in units of 10 m and
   10 m/s (`opensh_core::units::WAKE_DATA_UNIT`; our reading, `notes/formats/val.md`,
@@ -229,7 +229,7 @@ has none:
 - *Trail curve* (`wake::curve_trail`, every wake kind: ships, the boat, submerged hulls,
   torpedo tracks). The game samples each unit's position every 5 s of simulation time and,
   while it turns, whenever its heading has changed by 6° (at most every 0.25 s;
-  `opensh::effects`, `TRAIL_TURN_STEP`), so a hard-over boat gets a sample every 2 s and a
+  `opensh_present::effects`, `TRAIL_TURN_STEP`), so a hard-over boat gets a sample every 2 s and a
   torpedo's gyro turn one every 6° of its arc; up to 128 samples a unit reach the renderer.
   1. *Spline*: a cubic Hermite curve through the stern points `P_i` with Bessel tangents
      `m_i = normalize((d_i·c_(i−1) + d_(i−1)·c_i) / (d_(i−1) + d_i))` (`c` the unit chords,
@@ -263,7 +263,7 @@ has none:
      distance across it give the streak noise's (along, across) frame, so the streaks run
      along an arc and stay with the water as the hull runs on (laid along the hull's heading,
      they ran across an arc and swam as the hull turned).
-- *Mast feathers* (`opensh::effects`, `mast_heads`; `opensh_assets::masts::waterline_masts`,
+- *Mast feathers* (`opensh_present::effects`, `mast_heads`; `opensh_assets::masts::waterline_masts`,
   kept in `HullShape::masts`): every mast of a boat's model that can cut the water leaves
   its own feather while its head is above the sea and the hull (tower included) is under:
   a narrow hull wake 2 m long whose stem is 0.1 m behind the head, as wide as the mast's own

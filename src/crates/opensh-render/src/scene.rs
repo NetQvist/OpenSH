@@ -307,6 +307,16 @@ pub struct MaterialDesc<T> {
     /// is [`crate::Renderer::set_caustics_texture`]; `documentation/rendering/under-water.md`,
     /// "Caustics").
     pub caustics: Option<opensh_assets::caustics::Caustics>,
+    /// Offset of the base texture's UVs (texture widths; a still tile of an atlas: the
+    /// cracked gauge glass, `documentation/rendering/state-materials.md`).
+    pub uv_offset: Vec2,
+    /// The emissive colour is the material's own: not tinted by
+    /// [`crate::InteriorFrame::glow`] (an indicator bulb's colour).
+    pub emissive_untinted: bool,
+    /// The light map is a picture of lit windows (`CityLights`): it is not multiplied onto
+    /// the diffuse light but added, glowing as the daylight fades
+    /// (`documentation/rendering/state-materials.md`).
+    pub city_lights: Option<opensh_assets::statetex::CityLights>,
 }
 
 impl<T> Default for MaterialDesc<T> {
@@ -323,6 +333,9 @@ impl<T> Default for MaterialDesc<T> {
             emissive: Vec3::ZERO,
             animation: None,
             caustics: None,
+            uv_offset: Vec2::ZERO,
+            emissive_untinted: false,
+            city_lights: None,
         }
     }
 }
@@ -354,6 +367,9 @@ impl<T> MaterialDesc<T> {
             emissive: self.emissive,
             animation: self.animation,
             caustics: self.caustics,
+            uv_offset: self.uv_offset,
+            emissive_untinted: self.emissive_untinted,
+            city_lights: self.city_lights,
         })
     }
 }

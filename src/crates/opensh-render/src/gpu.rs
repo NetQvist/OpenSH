@@ -309,6 +309,10 @@ pub(crate) struct MaterialUniforms {
     /// The caustics picture's frame as a tile transform (scale xy, offset zw; `crate::texanim`);
     /// all zero for a material without caustics.
     pub caustic_tile: [f32; 4],
+    /// Lit windows (`CityLights`, `documentation/rendering/state-materials.md`): x the
+    /// daylight level at which they are fully on, y the level from which they are off,
+    /// z 1 for such a material (0: the light map is an ordinary one), w unused.
+    pub city: [f32; 4],
 }
 
 /// `Params` uniform in `tonemap.wgsl`.
@@ -491,7 +495,7 @@ mod tests {
             std::mem::size_of::<CascadeUniforms>() as u64,
             CASCADE_STRIDE
         );
-        assert_eq!(std::mem::size_of::<MaterialUniforms>(), 112);
+        assert_eq!(std::mem::size_of::<MaterialUniforms>(), 128);
         assert_eq!(std::mem::size_of::<TonemapUniforms>(), 96);
         assert_eq!(std::mem::size_of::<ExposureUniforms>(), 48);
         assert_eq!(std::mem::size_of::<OceanUniforms>(), 1040);

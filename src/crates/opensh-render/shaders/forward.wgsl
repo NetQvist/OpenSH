@@ -25,7 +25,8 @@ struct Material {
     base_color: vec4<f32>,
     // x: roughness, y: metallic, z: alpha cutoff, w: unused.
     params: vec4<f32>,
-    // rgb: emissive colour (times the base colour, unlit; tinted by frame.interior[0]).
+    // rgb: emissive colour (times the base colour, unlit; tinted by frame.interior[0]
+    // unless w is 1: an indicator bulb's own colour).
     emissive: vec4<f32>,
     // UV scale (xy) and offset (zw) of the base texture and the light map: an animated
     // texture's tile (src/texanim.rs), the identity otherwise.
@@ -35,6 +36,10 @@ struct Material {
     // picture's frame as a tile transform (scale xy, offset zw; all zero: no caustics).
     caustics: vec4<f32>,
     caustic_tile: vec4<f32>,
+    // Lit windows (`CityLights`, src/import.rs; documentation/rendering/state-materials.md):
+    // x the daylight level at which they are fully on, y the level from which they are
+    // off, z 1: the light map is the windows' picture, added as a glow, not multiplied.
+    city: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var base_tex: texture_2d<f32>;
@@ -362,6 +367,12 @@ fn fire_light(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, diffuse_color: vec3<f32>
 // original stock game, notes/observed/presentation/daylight.md, "Night bridge").
 const NIGHT_FILL_TINT: vec3<f32> = vec3<f32>(0.55, 1.07, 1.61);
 
+// Strength of lit windows' glow on their picture as stored (`CityLights`; our choice):
+// at the auto-exposure of a harbour at night the windows come out about as the original's
+// (163, 168, 138 on screen; notes/observed/presentation/environment.md, "Lighting on
+// models"; documentation/rendering/state-materials.md).
+const CITY_GLOW: f32 = 0.003;
+
 // How far into the night the sun is: 0 at the horizon, 1 from 12° below it.
 fn night_share() -> f32 {
     return smoothstep(0.0, 1.0, clamp(-frame.sun_dir.y / 0.2079, 0.0, 1.0));
@@ -435,6 +446,20 @@ fn detail_normal(n: vec3<f32>, uv: vec2<f32>, d: Detail) -> vec3<f32> {
     return normalize(mix(n, bumped, d.weight));
 }
 
+// How much a `CityLights` material's windows glow (0..1): fully at the data's night level
+// of daylight and below, not at its day level and above, linear between. The daylight is
+// the sine of the sun's elevation (0 under the horizon; our reading,
+// opensh_assets::statetex::CityLights::on_at).
+fn city_lights_on() -> f32 {
+    let lo = min(material.city.x, material.city.y);
+    let hi = max(material.city.x, material.city.y);
+    let daylight = max(frame.sun_dir.y, 0.0);
+    if hi - lo < 1e-6 {
+        return select(0.0, 1.0, daylight <= hi);
+    }
+    return clamp(1.0 - (daylight - lo) / (hi - lo), 0.0, 1.0);
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // The LOD bias (frame.camera_forward.w) is negative when upscaling: the textures keep
@@ -445,7 +470,13 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Light maps are atlases of small baked patches on black: their mip levels would bleed
     // the black gaps into the patches (dark seams and darkened parts at a distance), and
     // the baked light is smooth anyway, so they are sampled at full resolution.
-    let light_map = textureSampleLevel(light_tex, light_samp, in.uv1, 0.0).rgb;
+    var light_map = textureSampleLevel(light_tex, light_samp, in.uv1, 0.0).rgb;
+    // Lit windows: the map is their picture, a glow of its own instead of a light map.
+    var city_glow = vec3<f32>(0.0);
+    if material.city.z > 0.5 {
+        city_glow = light_map * city_lights_on();
+        light_map = vec3<f32>(1.0);
+    }
     var coverage = 1.0;
     if ALPHA_MODE == 1u {
         let cutoff = material.params.z;
@@ -572,7 +603,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         ambient += base.rgb * (1.0 - metallic) * frame.interior[2].z * sky_fill;
     }
 
-    var color = direct + ambient + material.emissive.rgb * base.rgb * frame.interior[0].rgb;
+    let glow_tint = mix(frame.interior[0].rgb, vec3<f32>(1.0), material.emissive.w);
+    var color = direct + ambient + material.emissive.rgb * base.rgb * glow_tint
+        + city_glow * CITY_GLOW;
     if frame.interior[0].w > 0.5 {
         // Interior room fog (src/interior.rs), linear in the distance from the eye.
         let d = distance(in.world_pos, frame.camera_pos.xyz);

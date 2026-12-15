@@ -33,7 +33,9 @@ use crate::spawn::GroupKey;
 pub use attacks::{AttackRules, BoatAttack, BoatAttacks, BoatTally, PackAttacker, SunkShip};
 pub use land::site_specs;
 pub(crate) use orders::line as roll_line;
-pub use orders::{InterceptOrder, OrderEvent, Pack, WorldOrders};
+pub use orders::{
+    AtBoat, InterceptOrder, OpenSea, OrderEvent, Pack, PackRules, RadioLine, WorldOrders,
+};
 pub use reports::{
     ContactKind, ContactReport, ContactReports, ContactSize, ContactSizes, FriendlyBoat,
     RadioContacts, ReportScan, Reporter, nearest_contact_line, nearest_radio_contact,
@@ -161,8 +163,27 @@ pub mod text_ids {
     pub const FIRST_REPORT: std::ops::RangeInclusive<u32> = 4867..=4870;
     /// Packs: the pack has assembled (4881..=4884).
     pub const PACK_ASSEMBLED: std::ops::RangeInclusive<u32> = 4881..=4884;
-    /// Packs: the pack cannot come (4885..=4888).
-    pub const PACK_FAILED: std::ops::RangeInclusive<u32> = 4885..=4888;
+    /// Packs: headquarters' answers to the contact holder's later reports, hold contact
+    /// and transmit hourly (4871..=4878).
+    pub const HOLD_CONTACT: std::ops::RangeInclusive<u32> = 4871..=4878;
+    /// Packs: the pack is on the way, to a boat that did not report the contact itself
+    /// (4879..=4880).
+    pub const PACK_COMING: std::ops::RangeInclusive<u32> = 4879..=4880;
+    /// Packs: the pack gives up after waiting too long ("low on fuel").
+    pub const PACK_LOW_FUEL: u32 = 4885;
+    /// Packs: the pack gives up in fog ("local fog", solo attack).
+    pub const PACK_FOG: u32 = 4886;
+    /// Packs: the pack gives up in heavy weather ("weather expected to deteriorate").
+    pub const PACK_WEATHER: u32 = 4887;
+    /// Packs: the pack cannot reach the convoy (every boat lost on the way).
+    pub const PACK_UNREACHABLE: u32 = 4888;
+    /// Packs: the pack disbanded (the contact lapsed or is gone before the attack).
+    pub const PACK_DISBANDED: u32 = 4890;
+    /// Packs: no report of the convoy for too long, the pack lost it.
+    pub const PACK_CONTACT_LOST: u32 = 4892;
+    /// Packs: headquarters did not get the last message ("Error in transmission! Repeat
+    /// last message!").
+    pub const TRANSMISSION_ERROR: u32 = 4836;
     /// Stock: the nearest radio contact's bearing and range in km (the packs use the
     /// id for their abandon-boat warning).
     pub const NEAREST_CONTACT: u32 = 4809;

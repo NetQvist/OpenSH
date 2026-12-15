@@ -392,6 +392,8 @@ impl Session {
             tick_events.clear();
             let raise = self.raise_station_scope(&orders, false);
             orders.extend(raise);
+            // The ticks read no data (`documentation/game/threads.md`).
+            let watch = opensh_vfs::stats::watch_thread();
             step(&mut self.state, &orders, &mut tick_events);
             if let Some(p) = self.patrol.as_mut() {
                 p.after_tick(&mut self.state, &tick_events, &[]);
@@ -399,6 +401,7 @@ impl Session {
                     self.log.push(self.state.tick, line);
                 }
             }
+            drop(watch);
             // Orders are echoed and arrivals noticed from snapshots: after every order and
             // once per second.
             let look = !orders.is_empty()

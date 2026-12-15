@@ -54,6 +54,14 @@
   these). Unit tests of `map::style`,
   `map::grid`, `map::contacts`, `map::font` and the tiles in `map::terrain`; the map's own in
   `opensh-map/src/tests.rs`.
+- Player data unit tests (`opensh-player`: `controls`, `messages`, `view`): actions to
+  commands against the instruments (telegraph steps, tube cycling, the TDC's fire orders, the
+  room switches), message filling and value comments, the view modes' names and listening
+  places.
+- Presentation unit tests (`opensh-present`: `effects`, `sinking`, `hull_marks`, `combat`,
+  `station_eye`, `shape`, `clicks`, `launch`): wakes, bursts and trails from events, sinking
+  ships, hull marks and their save, gunfire and aircraft, the stations' eyes, launches kept
+  for their life.
 - Sound unit tests (`opensh-gamesound`: `sound_map`, `speech`, `unit_sounds`, `audio`, `events`): event →
   sound mapping (depth charges by distance, depth and place; torpedo, damage, ping cues),
   listening places, curves and creak bands, dive/surface cues, utterances and their file
@@ -89,7 +97,9 @@
   of the page in `tools/local/misboats/`.
 - `tests/it/real_campaign.rs` (`#[ignore]`, stock): a 10-minute patrol off Brest streams
   traffic in (11 updates, 2 groups) and is identical for the same seed; a 20 km patrol
-  next to a fast boat sees it leave and removed. `campaign::tests`: `--at`/`--date`
+  next to a fast boat sees it leave and removed; six hours at full speed off the Western
+  Approaches read no file on the ticking thread (`threads.md`, "Data on the simulation
+  thread"). `campaign::tests`: `--at`/`--date`
   parsing and the player unit.
 - HUD: `game_hud::tests` (role split, telegraph mapping, HUD commands → actions, stations
   ↔ cameras, camera aim onto the opening, the mask). `tests/it/real_hud.rs` (`#[ignore]`,

@@ -368,6 +368,22 @@ pub struct InteriorView {
     crew_cues: CrewCues,
     /// The lamps' glow sprites: (instance index, lamp index).
     halos: Vec<(usize, usize)>,
+    /// The instances of the switched parts (`Interior::switches`: indicator bulbs, gauge
+    /// glass).
+    switched: Vec<SwitchedInstance>,
+}
+
+/// An instance of a part whose material follows a state of the boat.
+#[derive(Debug, Clone)]
+struct SwitchedInstance {
+    /// Index into the instances.
+    instance: usize,
+    /// Index into `Interior::switches`.
+    switch: usize,
+    /// Per state, the scene material drawn.
+    materials: Vec<usize>,
+    /// The same, uploaded ([`InteriorView::bind`]); empty before.
+    handles: Vec<crate::MaterialHandle>,
 }
 
 impl InteriorView {
@@ -379,10 +395,11 @@ impl InteriorView {
 
     /// Like [`InteriorView::new`], with crew figures standing at the room's sockets
     /// (`opensh_assets::crew::CrewKit::crew_for` on the room's model). After the upload,
-    /// pass the uploaded scene to [`InteriorView::bind_crew`]. A figure is hidden from the
+    /// pass the uploaded scene to [`InteriorView::bind`]. A figure is hidden from the
     /// cameras the room's `HideObj` lists give its socket (the player's own station).
     pub fn with_crew(mut interior: Interior, crew: CrewSet) -> (Self, SceneDesc) {
         let mut importer = SceneImporter::new();
+        // The room's materials come first: scene material `i` is the model's material `i`.
         let instances = importer.add_model(&interior.model, Mat4::IDENTITY);
         let first_crew_material = importer.material_count();
         let crew_instances = CrewInstances::add(&mut importer, &crew);
@@ -400,6 +417,7 @@ impl InteriorView {
         let mut scene = importer.finish();
         light_crew_like_room(&mut scene, first_crew_material, &interior_light);
         let halos = add_halos(&mut scene, interior.lamps.len());
+        let switched = switched_instances(&interior, &instances, &scene);
         // The room's images went into `scene` (for the GPU); nothing reads the decoded
         // copies afterwards, so the room does not keep them (`documentation/architecture.md`,
         // "Memory").
@@ -419,6 +437,7 @@ impl InteriorView {
                 timeline: CrewTimeline::default(),
                 crew_cues: CrewCues::default(),
                 halos,
+                switched,
             },
             scene,
         )
@@ -434,9 +453,20 @@ impl InteriorView {
         &self.crew
     }
 
-    /// Takes the uploaded scene's meshes for the crew's bodies and faces.
-    pub fn bind_crew(&mut self, uploaded: &crate::UploadedScene) {
+    /// Takes the uploaded scene's handles: the meshes of the crew's bodies and faces, the
+    /// materials of the switched parts' states (call once after the upload).
+    pub fn bind(&mut self, uploaded: &crate::UploadedScene) {
         self.crew_instances.bind(&uploaded.meshes);
+        for s in &mut self.switched {
+            s.handles = s
+                .materials
+                .iter()
+                .filter_map(|&m| uploaded.materials.get(m).copied())
+                .collect();
+            if s.handles.len() != s.materials.len() {
+                s.handles.clear();
+            }
+        }
     }
 
     /// Records the game at game time `time`, every frame whether the room is shown or
@@ -461,6 +491,21 @@ impl InteriorView {
     /// the frame is drawn). Returns the number of meshes written.
     pub fn flush_crew(&mut self, renderer: &mut crate::Renderer) -> usize {
         self.crew_instances.flush(&self.crew, renderer)
+    }
+
+    /// Draws the switched parts (bulbs, gauge glass) with their state's material.
+    fn switch_materials(&self, state: &InteriorState, instances: &mut [DrawInstance]) {
+        for s in &self.switched {
+            let (Some(switch), Some(d)) = (
+                self.interior.switches.get(s.switch),
+                instances.get_mut(s.instance),
+            ) else {
+                continue;
+            };
+            if let Some(&h) = s.handles.get(switch.state(state)) {
+                d.material = h;
+            }
+        }
     }
 
     /// Takes the voice lines the crew's graphs said (`PlayPhrase`: the planesman's cheer),
@@ -527,6 +572,7 @@ impl InteriorView {
         self.instances
             .update(self.pose.part_transforms(&self.interior.model), instances);
         self.place_crew(input.camera, world, instances);
+        self.switch_materials(input.state, instances);
         // Glows turn their face to the eye.
         let parts = self.pose.world();
         for &(p, normal) in &self.billboards {
@@ -706,6 +752,43 @@ fn room_light_level(model: &opensh_assets::Model) -> Vec3 {
 /// The crew has no light maps: their materials (from `first` on) are scaled to the room's
 /// baked light level so the men are lit like the walls round them, not by the full
 /// ambient (`documentation/rendering/interiors.md`, "Light").
+/// The instances of the room's switched parts and, per state, the scene material each draws
+/// with (its own where the state leaves it).
+fn switched_instances(
+    interior: &Interior,
+    instances: &ModelInstances,
+    scene: &SceneDesc,
+) -> Vec<SwitchedInstance> {
+    let mut out = Vec::new();
+    for (k, sw) in interior.switches.iter().enumerate() {
+        let Some(range) = instances.parts.get(sw.part) else {
+            continue;
+        };
+        for i in range.clone() {
+            let Some(base) = scene.instances.get(i).map(|d| d.material) else {
+                continue;
+            };
+            let materials = sw
+                .states
+                .iter()
+                .map(|pairs| {
+                    pairs
+                        .iter()
+                        .find(|(b, _)| *b == base)
+                        .map_or(base, |&(_, v)| v)
+                })
+                .collect();
+            out.push(SwitchedInstance {
+                instance: i,
+                switch: k,
+                materials,
+                handles: Vec::new(),
+            });
+        }
+    }
+    out
+}
+
 fn light_crew_like_room(scene: &mut SceneDesc, first: usize, level: &Vec3) {
     // Grey (the maps' warm tint would turn the uniforms brown), and four times the mean:
     // the men stand in the lit middle of the room (matched to the original's crew,
@@ -870,6 +953,7 @@ mod tests {
             free_camera: None,
             clickables: Vec::new(),
             fittings: Vec::new(),
+            switches: Vec::new(),
         };
         let figures = (1..=2)
             .map(|n| {
@@ -891,6 +975,99 @@ mod tests {
             })
             .collect();
         (view, instances)
+    }
+
+    /// A bulb part draws with the material of its state once bound: its own before, the
+    /// state's colour after, the first colour for an unset variable.
+    #[test]
+    fn switched_parts_draw_their_state() {
+        use opensh_assets::model::{MaterialAsset, MeshAsset, Model, ModelNode, Part, Submesh};
+        use opensh_assets::{MaterialSwitch, SwitchDrive};
+        let mesh = std::sync::Arc::new(MeshAsset {
+            positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
+            normals: vec![Vec3::Z; 3],
+            uv0: vec![Vec2::ZERO; 3],
+            uv1: None,
+            indices: vec![0, 1, 2],
+            submeshes: vec![Submesh {
+                material: 0,
+                first_index: 0,
+                index_count: 3,
+            }],
+            bounds: (Vec3::ZERO, Vec3::ONE),
+        });
+        let model = Model {
+            nodes: vec![ModelNode {
+                name: "Bec_torp1".into(),
+                parent: None,
+                local: Mat4::IDENTITY,
+            }],
+            parts: vec![Part {
+                name: "Bec_torp1".into(),
+                node: 0,
+                transform: Mat4::IDENTITY,
+                mesh,
+            }],
+            materials: vec![MaterialAsset::fallback(); 4],
+            ..Model::default()
+        };
+        let interior = Interior {
+            boat: "7".into(),
+            room: opensh_assets::Room::Command,
+            model,
+            origin: Vec3::ZERO,
+            eyes: vec![eye(None, None)],
+            dials: Vec::new(),
+            pendulums: Vec::new(),
+            lamps: Vec::new(),
+            billboards: Vec::new(),
+            light: opensh_assets::interior::RoomLight::default(),
+            fog: None,
+            flicker: Vec::new(),
+            hidden: Vec::new(),
+            free_camera: None,
+            clickables: Vec::new(),
+            fittings: Vec::new(),
+            switches: vec![MaterialSwitch {
+                part: 0,
+                drive: SwitchDrive::Lamp(2),
+                states: vec![vec![(0, 1)], vec![(0, 2)], vec![(0, 3)]],
+            }],
+        };
+        let (mut view, scene) = InteriorView::new(interior);
+        let mut meshes = crate::handle::Slots::<crate::MeshKind, ()>::default();
+        let mut slots = crate::handle::Slots::<crate::MaterialKind, ()>::default();
+        let materials: Vec<_> = scene.materials.iter().map(|_| slots.insert(())).collect();
+        let mut instances: Vec<DrawInstance> = scene
+            .instances
+            .iter()
+            .map(|d| DrawInstance {
+                mesh: meshes.insert(()),
+                material: materials[d.material],
+                transform: Mat4::IDENTITY,
+            })
+            .collect();
+        assert_eq!(instances.len(), 1);
+        let mut state = InteriorState::default();
+        // Not bound yet: left alone.
+        view.switch_materials(&state, &mut instances);
+        assert_eq!(instances[0].material, materials[0]);
+        view.bind(&crate::UploadedScene {
+            meshes: Vec::new(),
+            textures: Vec::new(),
+            materials: materials.clone(),
+            instances: instances.clone(),
+            lighting: scene.lighting,
+            bounds: crate::bounds::Aabb::EMPTY,
+        });
+        view.switch_materials(&state, &mut instances);
+        assert_eq!(instances[0].material, materials[1]);
+        state.lamps.insert(2, 2);
+        view.switch_materials(&state, &mut instances);
+        assert_eq!(instances[0].material, materials[3]);
+        state.lamps.insert(2, 1);
+        view.switch_materials(&state, &mut instances);
+        assert_eq!(instances[0].material, materials[2]);
     }
 
     /// Frame `i` of a run: game time, the cues (the alarm from 4 s, an order at 6.4 s) and

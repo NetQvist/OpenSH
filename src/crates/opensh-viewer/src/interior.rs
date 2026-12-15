@@ -31,6 +31,8 @@ fn demo_state(args: &Args) -> InteriorState {
         fuel: 0.7,
         under_keel_m: 120.0,
         clock_hours: 10.25,
+        lamps: args.lamp.iter().copied().collect(),
+        glass_cracked: args.cracked_glass,
         ..InteriorState::default()
     }
 }
@@ -124,7 +126,7 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     );
     let t1 = Instant::now();
     let uploaded = renderer.upload_scene(&scene)?;
-    view.bind_crew(&uploaded);
+    view.bind(&uploaded);
     let upload = t1.elapsed();
 
     let mut camera = InteriorCamera::new(eye);

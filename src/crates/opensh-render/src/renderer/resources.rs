@@ -214,8 +214,11 @@ impl Renderer {
         let uniforms = MaterialUniforms {
             base_color: m.base_color_factor.to_array(),
             params: [m.roughness, m.metallic, cutoff, 0.0],
-            emissive: m.emissive.extend(0.0).to_array(),
-            uv0: identity,
+            emissive: m
+                .emissive
+                .extend(if m.emissive_untinted { 1.0 } else { 0.0 })
+                .to_array(),
+            uv0: [1.0, 1.0, m.uv_offset.x, m.uv_offset.y],
             uv1: identity,
             caustics: caustic_book.map_or([0.0; 4], |(c, _)| {
                 [c.scale[0], c.scale[1], c.scale[2], c.offset_y]
@@ -223,6 +226,9 @@ impl Renderer {
             caustic_tile: caustic_book.map_or([0.0; 4], |(_, b)| {
                 b.uv_transform(self.animated.clock()).to_array()
             }),
+            city: m
+                .city_lights
+                .map_or([0.0; 4], |c| [c.night, c.day, 1.0, 0.0]),
         };
         // Only animated materials rewrite their uniforms.
         let usage = if m.animation.is_some() || caustic_book.is_some_and(|(c, _)| c.fps > 0.0) {

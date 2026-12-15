@@ -41,7 +41,9 @@ A `wait` comes first (the menu shown, or a direct start loaded). The lines:
 - `bench-io <label>`: the data access since the last line (`opensh_vfs::stats`): root
   indexes (each `Vfs::new` walks the data folders) and their time, files read and their
   megabytes, files read more than once and the megabytes read again; `bench-reread`
-  lists the files read most often again. Load-independent: use it for decisions.
+  lists the files read most often again; `sim_reads`, the reads on the simulation thread
+  since the start (`threads.md`, "Data on the simulation thread": 0). Load-independent:
+  use it for decisions.
 - `bench-mem <label>`: private bytes, GPU memory, and in a `memtrack` build the heap, its
   peak since the last line, every subsystem (`architecture.md`, "Memory") and each
   subsystem's own peak since the last line (`peak_<subsystem>`, each at its own moment).
@@ -353,6 +355,34 @@ differ, as between two A runs). Five load → menu cycles (`cycles`, B): the hea
 each load is 276.1 / 279.5 MB (stock), 328.3 / 361.8–362.6 (OAE), 327.3 / 328.6–329.2
 (GWX), flat as before: nothing leaks.
 
+### Light unit files, a patrol's classes read ahead
+
+A = the code before, B = after: the units' files the readers share from the scenario's
+read to "game made" are parsed light (`opensh_assets::shared::light`: nodes, names,
+controllers and the meshes' bounds; no geometry or embedded textures; the model build
+parses its own), and a campaign patrol reads the classes it may spawn on a worker
+(`threads.md`, "Data on the simulation thread"; `sim_reads` 0 in every B run).
+Interleaved A B A B under the lock, warm cache; median of 2 runs (ms, MB; first load /
+the save loaded):
+
+| | stock A → B | OAE A → B | GWX A → B |
+|---|---|---|---|
+| mission: scenes peak | 135 → 127 / 133 → 126 | 388 → 370 / 354 → 340 | 476 → 400 / 468 → 362 |
+| mission: heap peak | 510 → 512 / 499 → 503 | 1038 → 1058 / 959 → 985 (±21) | 1051 → 1054 / 999 → 983 |
+| mission: read again | 66 → 69 / 40 → 40 | 959 → 856 (±86) / 209 → 164 (±46) | 388 → 365 / 245 → 245 |
+| mission: playable | 617 → 578 / 557 → 647 (±62) | 1740 → 3749 (one run of 5.8 s) / 1591 → 1439 | 2226 → 1835 / 2212 → 2142 |
+| career: scenes peak | 147 → 128 / 156 → 129 | 340 → 304 / 351 → 307 | 512 → 406 / 566 → 378 |
+| career: heap peak | 491 → 486 / 475 → 477 | 1019 → 1018 / 1028 → 1032 | 1664 → 1684 / 1680 → 1639 |
+| career: data read / of it again | 523 / 191 → 526 / 183 | 3495 / 1586 → 3585 / 1676 | 4292 / 1699 → 4333 / 1740 |
+| career: playable | 1135 → 1161 / 1136 → 1109 | 3201 → 3253 / 2759 → 2751 | 3511 → 3440 / 3698 → 3664 |
+| career: heap after 300 frames | 416 → 416 | 531 → 535 | 682 → 687 |
+
+The scenes' peak fell 8–106 MB with nothing read again; the heap's peak is set at
+another moment (the models' build, the HUD's textures), so it stays. The career load
+reads 40–90 MB more (the read-ahead: every class's `.cfg`, the first classes' files)
+and the patrol holds 4–5 MB more. Wall times are within the spread. Saves and a
+four-hour headless patrol's state (stock, GWX) are the same in A and B.
+
 ## Ranked findings
 
 Cost × how often, largest first. "Loaded machine" marks numbers taken before the
@@ -378,11 +408,6 @@ the GPU's spare HUD pages and the decoded sounds stay by design (`loading.md`).
 
 ## Proposals (not done)
 
-1. **The units' scenes held for the scenario's read**: the GWX single mission's scenes
-   peak rose 348 → 483 MB while the units' files are shared (from the scenario's read to
-   the game made); the readers keep the whole parsed `.dat` though most need only node
-   names and placements (the keel the hull sections' meshes). A light parse (names,
-   nodes, the meshes' bounds) would share them for less.
-2. **The model build's peak**: the unit models' builds (400–450 MB) and their textures
+1. **The model build's peak**: the unit models' builds (400–450 MB) and their textures
    (210 MB) are now the largest part of the load's peak; fewer builds at once would lower
    it at the cost of the models' time (a cap on the uploads waiting did not help, above).

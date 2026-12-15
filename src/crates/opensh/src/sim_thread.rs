@@ -531,6 +531,9 @@ impl Runner {
     }
 
     fn run(mut self) {
+        // From the mission's start the thread reads no data (`threads.md`, "Data on the
+        // simulation thread"): a read is flagged.
+        let _watch = opensh_vfs::stats::watch_thread();
         self.send_snapshot();
         while !self.quit {
             loop {

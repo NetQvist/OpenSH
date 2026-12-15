@@ -77,3 +77,39 @@ fn real_campaign_groups_leave() {
     assert_eq!(present, 1 + stats.units_spawned - stats.units_removed);
     assert!(snap.units.iter().any(|u| u.removed));
 }
+
+/// Hours of patrol among the traffic read no data on the ticking thread: the classes the
+/// campaign streams in, the aircraft, the other boats were read before the ticks or on a
+/// worker (`documentation/game/threads.md`, "Data on the simulation thread").
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_campaign_ticks_read_no_files() {
+    let Some(root) = stock_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let vfs = open_vfs(&[root]).unwrap();
+    // Off the Western Approaches in the busy months: convoys, escorts, aircraft.
+    let start = PatrolStart::parse("1941-06-01T12:00", "49.0N,8.0W", "SSTypeVIIC", 200.0).unwrap();
+    let (scenario, streamer) = patrol_scenario(&vfs, &start, 3, Default::default()).unwrap();
+    let mut session = Session::new(scenario).unwrap();
+    session.patrol = Some(streamer);
+    let script = opensh::script::parse("t=0:telegraph full").unwrap();
+    let t = std::time::Instant::now();
+    session.run(&script, 6 * 3600 * 20, |_| 0.0);
+    let patrol = session.patrol.as_ref().unwrap();
+    let stats = patrol.stats();
+    let (reads, files) = opensh_vfs::stats::thread_watched_reads();
+    let (classes, bytes) = patrol.read_ahead_held();
+    println!(
+        "6 h in {:.2?}: {stats:?}; {reads} reads on the ticking thread; {classes} classes \
+         read ahead ({:.1} MB of files)",
+        t.elapsed(),
+        bytes as f64 / 1e6
+    );
+    for f in &files {
+        println!("  read: {f}");
+    }
+    assert!(stats.groups_entered >= 3, "{stats:?}");
+    assert_eq!(reads, 0, "files read on the ticking thread: {files:?}");
+}

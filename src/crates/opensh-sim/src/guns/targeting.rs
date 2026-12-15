@@ -150,7 +150,11 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
             let open = if !player_side && kind == UnitKind::Ship {
                 ai.aa.max_fire_range
             } else {
-                FLAK_OPEN_FIRE.min(row.engage[s].unwrap_or(f64::INFINITY))
+                state
+                    .guns
+                    .crew
+                    .flak_selection
+                    .min(row.engage[s].unwrap_or(f64::INFINITY))
             };
             let air = candidates()
                 .filter(|t| state.units[t.index()].kind == UnitKind::Aircraft)
@@ -168,7 +172,7 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
             }
             (Wanted::SurfacedBoat, ai.aa.max_fire_range)
         }
-        (GunRole::Surface, true) => (Wanted::Ship, DECK_OPEN_FIRE),
+        (GunRole::Surface, true) => (Wanted::Ship, state.guns.crew.deck_selection),
         (GunRole::Surface, false) => (Wanted::SurfacedBoat, ai.cannons.max_fire_range),
     };
     // The AI's open-fire distance is its only limit (the observer, 2026-12-13: the weapon's

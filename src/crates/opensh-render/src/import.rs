@@ -174,6 +174,9 @@ impl SceneImporter {
             emissive: m.emissive,
             animation: m.animation,
             caustics: m.caustics,
+            uv_offset: m.uv_offset,
+            emissive_untinted: m.emissive_untinted,
+            city_lights: m.city_lights,
             ..MaterialDesc::default()
         })
     }

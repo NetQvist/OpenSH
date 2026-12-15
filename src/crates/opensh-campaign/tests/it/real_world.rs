@@ -349,8 +349,15 @@ fn real_world_reports_and_orders() {
                 // The reported group stays where it was reported (out of the boat's sight):
                 // an order stands until it lapses.
                 let last = orders.open().map(|o| WorldPos(o.last_known));
-                for e in orders.update(t, WorldPos::from_geo(at), |_| last, 0, &texts) {
-                    if matches!(e, opensh_campaign::world::OrderEvent::Pack(_)) {
+                let assembled: Vec<String> = opensh_campaign::world::text_ids::PACK_ASSEMBLED
+                    .filter_map(|i| texts.get(i))
+                    .collect();
+                let calm = Default::default();
+                for e in orders.update(t, WorldPos::from_geo(at), |_| last, calm, &texts) {
+                    // Headquarters' other pack lines may come late; the attack order only
+                    // in the dark.
+                    if matches!(&e, opensh_campaign::world::OrderEvent::Pack(s) if assembled.contains(s))
+                    {
                         let o = orders.orders.last().unwrap();
                         assert!(
                             opensh_campaign::air::is_night(t, WorldPos(o.last_known).to_geo()),
@@ -510,4 +517,38 @@ fn real_world_stock_tanker_refill() {
         );
         assert_eq!(state.damage.integrity(id), hull);
     });
+}
+
+/// The packs' wolfpack lines are each pack's (stock has none), and the open-sea rule reads
+/// the set's world relief: the open Atlantic is open, the Bay of Biscay coast is not.
+#[test]
+#[ignore]
+fn real_world_pack_rules() {
+    use opensh_campaign::world::{OpenSea, PackRules, text_ids};
+    for (label, vfs) in opensh_testkit::data_sets() {
+        let texts = WorldTexts::load(&vfs, "en");
+        let ids = [
+            text_ids::PACK_LOW_FUEL,
+            text_ids::PACK_FOG,
+            text_ids::PACK_WEATHER,
+            text_ids::PACK_UNREACHABLE,
+            text_ids::PACK_DISBANDED,
+            text_ids::PACK_CONTACT_LOST,
+            text_ids::TRANSMISSION_ERROR,
+        ];
+        let lines = text_ids::HOLD_CONTACT
+            .chain(text_ids::PACK_COMING)
+            .chain(ids);
+        let have = lines.clone().filter(|&i| texts.has(i)).count();
+        if label == "stock" {
+            assert_eq!(have, 0, "{label}: no pack lines");
+        } else {
+            assert_eq!(have, lines.count(), "{label}: every pack line");
+        }
+        let sea = OpenSea::load(&vfs);
+        let r = PackRules::default().open_sea_m;
+        let at = |lon: f64, lat: f64| WorldPos::from_geo(GeoPos::new(lon, lat, 0.0));
+        assert!(sea.is_open(at(-30.0, 50.0), r), "{label}: mid-Atlantic");
+        assert!(!sea.is_open(at(-5.0, 47.5), r), "{label}: off Brest");
+    }
 }

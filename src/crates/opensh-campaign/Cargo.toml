@@ -14,13 +14,13 @@ opensh-formats.workspace = true
 opensh-save.workspace = true
 opensh-sim.workspace = true
 opensh-vfs.workspace = true
+opensh-world.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 clap.workspace = true
 opensh-testkit.workspace = true
-opensh-world.workspace = true
 
 [lints]
 workspace = true

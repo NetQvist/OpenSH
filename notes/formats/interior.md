@@ -45,7 +45,7 @@ brightness, then the room fog from near to far in its stored colour
 Lamps: `Halo_01..` (with `RayTracedHalo`, `ParticleGenerator`, `LookAt`, `Fog`; a glow
 effect, not drawn as a mesh) mark where lamps are; `Halo_m_01..` are small quads with
 `LookAt` (glows that turn to the eye); `sticlelampi`/`Sticle_lampi_*` are the untextured
-white lamp glass. `Bec_*` indicator bulbs have `SelfColor`.
+white lamp glass. `Bec_*` indicator bulbs have `SelfColor` ([controllers/state-materials.md](controllers/state-materials.md)).
 
 ## Materials
 Texture flags (dat/README.md): bit 0 = the texture has alpha; bits 8–11 a blend field. Interior glass
@@ -121,7 +121,7 @@ modelled needle and matches it.
 | 62 | radio-room dials by command: `Sonar_rotate` −180..180, `Change_hydrophone_volume` `DispVal` −150..150 over `RealVal` −1..1, `Radar_rotate` | various |
 
 `TextureChanger` on `GL_*` glass shifts the texture by 0.5 (a cracked-glass atlas; damage,
-Likely). Not used yet.
+Likely; [controllers/state-materials.md](controllers/state-materials.md)).
 
 ## Hanging items (`.sim`, `obj_Pendulum`)
 Food hanging from the ceiling (`banana_*`, `salam_*`, ...): origin at the top, the mesh hangs

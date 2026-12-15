@@ -59,10 +59,9 @@ pub mod pennants;
 pub mod surfaces;
 pub mod weapons;
 
+pub use opensh_present::shape::{HullShape, TORPEDO_HALF, pose_transform, uzo_bounds};
 pub use weapons::{WeaponKind, WeaponPose, weapon_poses};
 
-/// Torpedo placeholder half extents (metres): about 7 m long, 0.53 m across.
-pub const TORPEDO_HALF: Vec3 = Vec3::new(0.27, 0.27, 3.6);
 /// Placeholder for a unit whose model failed to load.
 const FALLBACK_HALF: Vec3 = Vec3::new(4.0, 4.0, 35.0);
 /// Depth charge placeholder: a drum about 0.5 m across and 0.7 m long (*our estimate* for
@@ -81,112 +80,6 @@ pub const AIRCRAFT_PROP_TURNS: f64 = 22.0;
 /// Shaft turns per minute per knot of a running torpedo. *Guess* (about 1,500 rpm at
 /// 44 kn; the data gives no shaft speed).
 pub const TORPEDO_RPM_PER_KNOT: f64 = 34.0;
-
-/// Object → render transform of a pose for a frame with `origin`.
-pub fn pose_transform(pose: &UnitPose, origin: DVec3) -> Mat4 {
-    Mat4::from_rotation_translation(
-        pose_rotation(pose.heading, pose.pitch, pose.roll),
-        (pose.position - origin).as_vec3(),
-    )
-}
-
-/// What effects and cameras need of a unit model (model space, metres; engine frame: bow
-/// towards −Z, waterline at y = 0 for ships).
-#[derive(Debug, Clone, PartialEq)]
-pub struct HullShape {
-    /// Waterplane centre (x, z of the bounds centre, y = 0).
-    pub centre: Vec3,
-    /// Overall length (z extent).
-    pub length: f32,
-    /// Beam (x extent).
-    pub beam: f32,
-    /// Highest point (masts included).
-    pub top: f32,
-    /// Lowest point (the keel of a ship, below the waterline).
-    pub bottom: f32,
-    /// Funnel smoke outlets (the `obj_Funnel` nodes of the unit's `.sim`); empty = none.
-    pub funnels: Vec<Vec3>,
-    /// The UZO mount (`DMY_UZO` node), if the model has one.
-    pub uzo: Option<Vec3>,
-    /// The bridge watch position (`…Watch…` mount point), if the model has one.
-    pub watch: Option<Vec3>,
-    /// The surfaced stations' eyes (bridge, deck gun, flak; [`crate::station_eye`]).
-    pub stations: crate::station_eye::StationEyes,
-    /// Clickable objects that switch to a station (the tower's UZO;
-    /// [`crate::bridge_pick`]).
-    pub clicks: Vec<crate::bridge_pick::ClickBox>,
-    /// The masts that can cut the water, each leaving its own feather
-    /// ([`opensh_assets::masts::waterline_masts`]); empty = none in the model.
-    pub masts: Vec<opensh_assets::masts::WaterlineMast>,
-}
-
-impl HullShape {
-    /// From a box (placeholders): no funnels, no eye points.
-    pub fn from_half_extents(half: Vec3) -> Self {
-        Self {
-            centre: Vec3::ZERO,
-            length: 2.0 * half.z,
-            beam: 2.0 * half.x,
-            top: half.y,
-            bottom: -half.y,
-            funnels: Vec::new(),
-            uzo: None,
-            watch: None,
-            stations: Default::default(),
-            clicks: Vec::new(),
-            masts: Vec::new(),
-        }
-    }
-
-    /// From a built model.
-    pub fn of(model: &Model) -> Self {
-        let (min, max) = model
-            .bounds()
-            .unwrap_or((Vec3::splat(-1.0), Vec3::splat(1.0)));
-        let mount = |pred: &dyn Fn(&str) -> bool| {
-            model
-                .mount_points
-                .iter()
-                .find(|m| pred(&m.name.to_ascii_lowercase()))
-                .map(|m| m.transform.w_axis.truncate())
-        };
-        Self {
-            centre: Vec3::new(0.5 * (min.x + max.x), 0.0, 0.5 * (min.z + max.z)),
-            length: (max.z - min.z).max(1.0),
-            beam: (max.x - min.x).max(0.5),
-            top: max.y,
-            bottom: min.y,
-            funnels: model.funnels().iter().map(|f| f.outlet).collect(),
-            uzo: uzo_eye(model).or_else(|| mount(&|n| n == "dmy_uzo")),
-            watch: mount(&|n| n.starts_with("dmy") && n.contains("watch")),
-            stations: crate::station_eye::StationEyes::of(model),
-            clicks: crate::bridge_pick::click_boxes(model),
-            masts: opensh_assets::masts::waterline_masts(model),
-        }
-    }
-}
-
-/// Where the eye looks through the UZO: just above the top of the UZO's geometry
-/// ([`uzo_bounds`]) and a little aft of it, so the instrument itself stays out of view.
-/// *Our placement.*
-fn uzo_eye(model: &Model) -> Option<Vec3> {
-    uzo_bounds(model).map(|(min, max)| Vec3::new(0.5 * (min.x + max.x), max.y + 0.1, max.z + 0.3))
-}
-
-/// The UZO's geometry bounds (model space): of the drawn node named `…uzo…` (not its
-/// shadow or reflection helpers) that reaches highest.
-pub fn uzo_bounds(model: &Model) -> Option<(Vec3, Vec3)> {
-    model
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| {
-            let name = n.name.to_ascii_lowercase();
-            name.contains("uzo") && !name.starts_with("shd_") && !name.starts_with("reflect_")
-        })
-        .filter_map(|(i, _)| model.subtree_bounds(i))
-        .max_by(|a, b| a.1.y.total_cmp(&b.1.y))
-}
 
 /// A propeller of a model: its instances in the uploaded scene and the hub and shaft it
 /// turns about.
@@ -2032,27 +1925,6 @@ mod tests {
         assert!(up.y > 0.1, "bow up: {up}");
         let starboard = pose_rotation(0.0, 0.0, 10f64.to_radians()) * Vec3::X;
         assert!(starboard.y < -0.1, "starboard down: {starboard}");
-    }
-
-    #[test]
-    fn transforms_are_origin_relative() {
-        let pose = UnitPose {
-            id: UnitId(0),
-            position: DVec3::new(2.0e7 + 0.25, 0.0, 0.0),
-            heading: 0.0,
-            pitch: 0.0,
-            roll: 0.0,
-        };
-        let m = pose_transform(&pose, DVec3::new(2.0e7, 0.0, 0.0));
-        assert_eq!(m.w_axis.x, 0.25);
-        let bow = pose_point(
-            &UnitPose {
-                heading: 90f64.to_radians(),
-                ..pose
-            },
-            Vec3::new(0.0, 0.0, -10.0),
-        );
-        assert!((bow - pose.position - DVec3::new(10.0, 0.0, 0.0)).length() < 1e-5);
     }
 
     #[test]

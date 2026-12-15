@@ -84,6 +84,5 @@ case to check them against.
 
 ## Not done
 
-- State-driven texture changes are not clock animations and stay with their systems:
-  `TextureChanger` (cracked glass in the rooms, `interiors.md`), `SelfColor` (indicator
-  lamps), `CityLights` (lit windows at night).
+- State-driven texture changes are not clock animations: `TextureChanger`, `SelfColor` and
+  `CityLights` are in `state-materials.md`.

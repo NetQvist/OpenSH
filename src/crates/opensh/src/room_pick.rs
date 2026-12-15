@@ -114,17 +114,10 @@ pub fn target_of_command(command: &str) -> Option<Target> {
     if let Some(c) = eye_point_of_command(&name) {
         return Some(Camera(c));
     }
+    if let Some(s) = crate::bridge_pick::station_of_command(&name) {
+        return Some(S(s));
+    }
     Some(match name.replace('_', " ").as_str() {
-        "uzo camera" => S(Station::Uzo),
-        "navigation map" => S(Station::NavigationMap),
-        "attack map" => S(Station::AttackMap),
-        "crew control" => S(Station::Crew),
-        "captain log" | "captains log" => S(Station::CaptainsLog),
-        "obs periscope camera" => S(Station::ObsPeriscope),
-        "periscope camera" => S(Station::AttackPeriscope),
-        "conning deck camera" => S(Station::Bridge),
-        "interior fore camera" => S(Station::CommandRoom),
-        "interior radio camera" => S(Station::RadioRoom),
         "radar view" => Camera(23),
         "recognition manual" => Target::RecognitionManual,
         "maneuver officer" => O(Officer::ChiefEngineer),

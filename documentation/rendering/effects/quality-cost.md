@@ -59,7 +59,7 @@ from the data (`EffectsTracker::set_torpedo_classes`, steam types only). Trails 
 time); a stopped unit or one no longer reported frees its trail; a spent torpedo's
 (hit, ran out, sank) is kept as a `Bubbles` wake with speed 0 at its end point, fading,
 and freed `TORPEDO_TRAIL_LIFETIME` (90 s, *open value*) after the end
-(`opensh::effects`, `a_spent_torpedo_trail_fades_and_is_freed`). `SimEventKind::TorpedoHit` → `WaterColumn` at the hit position (on the surface) plus
+(`opensh_present::effects`, `a_spent_torpedo_trail_fades_and_is_freed`). `SimEventKind::TorpedoHit` → `WaterColumn` at the hit position (on the surface) plus
 an `Explosion` a few metres up; `Explosion { strength }` → `Explosion` (or `WaterColumn` when
 below the surface), strength normalised to a torpedo warhead; the effect is kept with its
 start tick and `age = (now − start)` until `duration()`. Funnel `SmokeEmitter`s per ship with

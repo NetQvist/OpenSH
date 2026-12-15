@@ -2,7 +2,7 @@
 
 use crate::text_ids as tx;
 use glam::DVec2;
-use opensh_gamesound::messages::Messages;
+use opensh_player::messages::Messages;
 use opensh_sim::Command;
 use opensh_sim::tdc::TdcCommand;
 use opensh_ui::hud::MapTool;

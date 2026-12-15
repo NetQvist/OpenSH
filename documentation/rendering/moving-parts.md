@@ -198,7 +198,7 @@ renderer.set_launches(Some(&LaunchFrame { launches: &[LaunchVisual {
 }] }));
 ```
 
-- **Game side** (`opensh/src/launch.rs`): `record` keeps each `TorpedoFired` event (the
+- **Game side** (`opensh/src/launch.rs`, the record in `opensh-present/src/launch.rs`): `record` keeps each `TorpedoFired` event (the
   effects tracker, for 9 s); `visuals` places each at its tube's mouth on the shooter's model
   (`World::tube_mouth`) in the render frame, along the tube's axis raised by `LAUNCH_RISE`
   (6°). The simulation launches the torpedo at once from the bow at its running speed;

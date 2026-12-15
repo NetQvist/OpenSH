@@ -43,8 +43,11 @@ pub fn io(label: &str) {
         .unwrap_or_default();
     let repeats = opensh_vfs::stats::repeats();
     let again: u64 = repeats.iter().map(|(_, n, b)| u64::from(n - 1) * b).sum();
+    // Reads on the simulation thread since the process started (`threads.md`, "Data on
+    // the simulation thread"): 0 expected.
+    let (sim_reads, _) = opensh_vfs::stats::watched_reads();
     println!(
-        "bench-io {label}: indexes={} index_ms={:.1} reads={} read_mb={:.1} reread_files={} reread_mb={:.1}",
+        "bench-io {label}: indexes={} index_ms={:.1} reads={} read_mb={:.1} reread_files={} reread_mb={:.1} sim_reads={sim_reads}",
         now.indexes - last.indexes,
         (now.index_time - last.index_time).as_secs_f64() * 1e3,
         now.reads - last.reads,

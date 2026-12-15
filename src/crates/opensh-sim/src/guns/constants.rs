@@ -45,13 +45,6 @@ pub fn mount_health(state: &SimState, id: UnitId, mi: usize) -> f64 {
 /// known ([`guns_too_rough`]): at or above this WMO sea state (the crew rule's
 /// `crew::model::ROUGH_SEA_STATE`; manual: guns only in good weather).
 pub const GUN_SEA_LIMIT: f64 = crate::crew::model::ROUGH_SEA_STATE;
-/// Range at which a boat's deck gun opens fire at will (m). *Guess* (historical gun
-/// actions were fought at 1–5 km).
-pub const DECK_OPEN_FIRE: f64 = 5000.0;
-/// Range at which the player's flak opens fire on aircraft at will (m). *Guess* (20 mm
-/// effective about 2 km). AI ships' flak opens fire at `[AI AA guns] Max fire range`
-/// instead (the observer, 2026-12-13, `notes/observed/combat/flak.md`).
-pub const FLAK_OPEN_FIRE: f64 = 2500.0;
 /// Laying time on a new target, on top of training the mount (s). *Guess.*
 pub const LAY_TIME: f64 = 5.0;
 /// First-round range error as a share of the range (σ; the range estimated by eye or
@@ -128,7 +121,8 @@ pub fn tower_half_span(k: f64) -> f64 {
 /// Visible share of a ship's highest point that shells can hit (as `sensors`' silhouette).
 pub const SHIP_TARGET_HEIGHT: f64 = 0.4;
 /// The engagement ranges of the stock manual's officer orders (m): deck gun short / medium /
-/// long (`notes/manual/officer-orders.md`).
+/// long (`notes/manual/officer-orders.md`). The interface names the orders by these; the
+/// ranges set are the data's (`CrewAI.cfg`, [`super::CrewGunnery::engage_range`]).
 pub const DECK_ENGAGE_RANGES: [f64; 3] = [1000.0, 3000.0, 8000.0];
 /// The same for the flak: short / medium / long (m; the manual).
 pub const FLAK_ENGAGE_RANGES: [f64; 3] = [500.0, 1000.0, 2000.0];

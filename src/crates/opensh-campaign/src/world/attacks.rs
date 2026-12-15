@@ -343,12 +343,12 @@ impl BoatAttacks {
 pub fn pack_at(orders: &super::WorldOrders, t: CampaignTime) -> Vec<PackAttacker> {
     orders
         .open()
-        .filter(|o| o.pack.assembled)
+        .filter(|o| o.pack.assembled && !o.pack.failed)
         .map(|o| {
             o.pack
                 .boats
                 .iter()
-                .filter(|b| b.arrives <= t)
+                .filter(|b| b.arrives <= t && !b.lost)
                 .map(|b| PackAttacker {
                     name: b.name.clone(),
                     group: o.group,

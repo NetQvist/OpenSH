@@ -1,0 +1,24 @@
+[package]
+name = "opensh-present"
+description = "Layer 4: the presentation of simulation state: wakes and bursts, sinking ships, hull marks, gunfire and aircraft, the units' hull shapes and station eyes."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+opensh-app.workspace = true
+opensh-assets.workspace = true
+opensh-core.workspace = true
+opensh-formats.workspace = true
+opensh-player.workspace = true
+opensh-render.workspace = true
+opensh-save.workspace = true
+opensh-sim.workspace = true
+opensh-ui.workspace = true
+opensh-vfs.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

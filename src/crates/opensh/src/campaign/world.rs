@@ -79,6 +79,15 @@ pub fn fog_level(state: &SimState) -> i64 {
         .map_or(0, |c| opensh_sim::weather::levels_of(&c).fog)
 }
 
+/// The wind speed (m/s) of the weather at the player's boat; 0 without a dynamic weather.
+pub fn wind_speed(state: &SimState) -> f64 {
+    let Some(player) = state.player() else {
+        return 0.0;
+    };
+    opensh_sim::weather::conditions_at(state, state.bodies[player.index()].position)
+        .map_or(0.0, |c| c.wind_speed)
+}
+
 /// A torpedo an AI U-boat fired, followed until it ends.
 #[derive(Debug, Clone, Copy)]
 struct AiTorpedo {
@@ -144,13 +153,18 @@ pub struct WorldRun {
     last_shot: HashMap<UnitId, f64>,
     /// The fog level at the boat at the last update ([`fog_level`]).
     fog: i64,
+    /// The wind at the boat at the last update ([`wind_speed`]; the packs' storm rule).
+    wind: f64,
     /// An enemy had the boat detected at the last update (the air strike increase comes
     /// once per detection).
     detected: bool,
     /// When the player's last contact report went out.
     last_player_report: Option<CampaignTime>,
-    /// When headquarters answers the player's last contact report (4196).
+    /// When headquarters answers the player's last contact report.
     report_reply: Option<CampaignTime>,
+    /// The line of that answer: the acknowledgement (4196) or, in the packs, "Error in
+    /// transmission!" for a lost report (4836).
+    reply_id: u32,
     /// Where the patrol started, and whether the boat has left it ([`LEFT_START_M`]).
     start_at: Option<WorldPos>,
     left_start: bool,
@@ -190,6 +204,10 @@ impl WorldRun {
         orders.contacts = contacts;
         orders.intercept = rules.intercept_orders;
         orders.packs = rules.wolfpacks;
+        if rules.wolfpacks {
+            // The open-sea rule of the packs' wolfpacks (`Map1`'s land mask).
+            orders.sea = world::OpenSea::load(vfs);
+        }
         let mut patrols = AirPatrols::new(seed);
         patrols.grounding_fog_level = rules.grounding_fog_level;
         let mut attacks = BoatAttacks::new(seed);
@@ -220,9 +238,11 @@ impl WorldRun {
             struck: Vec::new(),
             last_shot: HashMap::new(),
             fog: 0,
+            wind: 0.0,
             detected: false,
             last_player_report: None,
             report_reply: None,
+            reply_id: world::text_ids::REPORT_ACKNOWLEDGED,
             start_at: None,
             left_start: false,
             world_rules: rules,
@@ -230,6 +250,32 @@ impl WorldRun {
             next_report: 0.0,
             seed,
         }
+    }
+
+    /// The classes the world itself may spawn beside the campaign's traffic on `date`
+    /// (`YYYYMMDD`): the anti-submarine aircraft of the air bases' and carriers' squadrons
+    /// of the day (the only ones the air cover sends) and the friendly boats of the last
+    /// report scan (the pack boats). A patrol reads them ahead (`super::prefetch`).
+    pub fn spawn_classes(&self, date: u32) -> BTreeSet<&str> {
+        let cover = &self.cover;
+        let carriers = cover.carriers.values().flat_map(|lists| {
+            lists
+                .iter()
+                .filter(|g| g.start <= date && date <= g.end)
+                .map(|g| g.squadrons.as_slice())
+        });
+        let mut out: BTreeSet<&str> = cover
+            .bases
+            .iter()
+            .map(|b| b.squadrons_on(date))
+            .chain(carriers)
+            .flatten()
+            .filter_map(|s| cover.types.get(&s.class.to_ascii_lowercase()))
+            .filter(|t| t.anti_submarine)
+            .map(|t| t.class.as_str())
+            .collect();
+        out.extend(self.friends.iter().map(|f| f.class.as_str()));
+        out
     }
 
     /// The data set's switches this world runs under.
@@ -315,6 +361,7 @@ impl WorldRun {
         let now = state.tick.seconds();
         let boat = WorldPos::from_geo(centre);
         self.fog = fog_level(state);
+        self.wind = wind_speed(state);
         // The enemy detecting the boat raises its air strike probability (*data*:
         // `AirStrike.cfg` `Enemy Air Strike Probability Increase on Player Detection`),
         // once per detection.
@@ -325,7 +372,7 @@ impl WorldRun {
         self.detected = detected;
         if self.report_reply.is_some_and(|due| t >= due) {
             self.report_reply = None;
-            let line = self.texts.text(world::text_ids::REPORT_ACKNOWLEDGED);
+            let line = self.texts.text(self.reply_id);
             self.say(t, super::career::hq_line(&self.texts, &line));
         }
         self.air(state, vfs, catalog, t, boat, radius_m);
@@ -407,21 +454,32 @@ impl WorldRun {
             self.say(t, line);
             return;
         };
-        self.last_player_report = Some(t);
         self.patrols.radio_message_sent(&self.cover, PLAYER_SIDE);
-        self.patrols
-            .contact_report_sent(&self.cover, PLAYER_SIDE, report.position);
         let message = report.player_text(&self.texts);
         self.say(t, message);
         let sent = self.texts.text(world::text_ids::REPORT_SENT);
         self.say(t, sent);
+        let (lo, hi) = REPORT_REPLY_MIN;
+        let k = (t.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ self.seed;
+        let share = (k >> 11) as f64 / (1u64 << 53) as f64;
+        let reply_at = t.plus_minutes(lo + share * (hi - lo));
+        // The packs: a report may be lost; headquarters asks for it again (4836), and it
+        // does not count against the least interval.
+        if self.orders.report_lost(t) {
+            self.reply_id = world::text_ids::TRANSMISSION_ERROR;
+            self.report_reply = Some(reply_at);
+            return;
+        }
+        self.last_player_report = Some(t);
+        self.patrols
+            .contact_report_sent(&self.cover, PLAYER_SIDE, report.position);
         let friends = self.friends.clone();
-        let events = self.orders.on_report(report, centre, &friends, &self.texts);
+        let events = self
+            .orders
+            .on_player_report(report, centre, &friends, &self.texts);
         if events.is_empty() {
-            let (lo, hi) = REPORT_REPLY_MIN;
-            let k = (t.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ self.seed;
-            let share = (k >> 11) as f64 / (1u64 << 53) as f64;
-            self.report_reply = Some(t.plus_minutes(lo + share * (hi - lo)));
+            self.reply_id = world::text_ids::REPORT_ACKNOWLEDGED;
+            self.report_reply = Some(reply_at);
         }
         for e in events {
             self.order_event(t, e);
@@ -669,15 +727,24 @@ impl WorldRun {
         let boat = WorldPos::from_geo(centre);
         let events = self
             .orders
-            .update(t, boat, &group_at, self.fog, &self.texts);
+            .update(t, boat, &group_at, self.weather(), &self.texts);
         for e in events {
             self.order_event(t, e);
+        }
+    }
+
+    /// The weather at the boat as the pack's rules read it.
+    fn weather(&self) -> world::AtBoat {
+        world::AtBoat {
+            fog_level: self.fog,
+            wind: self.wind,
         }
     }
 
     fn order_event(&mut self, t: CampaignTime, e: world::OrderEvent) {
         use world::OrderEvent;
         let text = match e {
+            OrderEvent::Answered => return,
             OrderEvent::Issued(s) => {
                 self.stats.orders += 1;
                 s
@@ -942,6 +1009,7 @@ impl WorldRun {
         self.last_player_report
             .save(s, &join(key, "last_player_report"));
         self.report_reply.save(s, &join(key, "report_reply"));
+        self.reply_id.save(s, &join(key, "reply_id"));
         self.left_start.save(s, &join(key, "left_start"));
         let ids: Vec<(u32, f64)> = self.aircraft.iter().map(|(id, d)| (id.0, *d)).collect();
         ids.save(s, &join(key, "aircraft"));
@@ -978,6 +1046,7 @@ impl WorldRun {
             .last_player_report
             .load(s, &join(key, "last_player_report"));
         let _ = self.report_reply.load(s, &join(key, "report_reply"));
+        let _ = self.reply_id.load(s, &join(key, "reply_id"));
         let _ = self.left_start.load(s, &join(key, "left_start"));
         let mut ids: Vec<(u32, f64)> = Vec::new();
         ids.load(s, &join(key, "aircraft"))?;

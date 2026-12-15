@@ -11,65 +11,12 @@ use crate::text_ids as tx;
 use opensh_gamesound::messages::Messages;
 use opensh_sim::guns::{
     AimPoint, AirPriority, AmmoKind, DECK_ENGAGE_RANGES, FLAK_ENGAGE_RANGES, FireMode, GunCommand,
-    GunLay, GunStation, StationView,
+    GunStation, StationView,
 };
 use opensh_sim::{Command, Snapshot, UnitId};
 use opensh_ui::hud::GunPanel;
 
-/// A gun order before it is resolved against the stations and contacts.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum GunAction {
-    /// Man the station (`Some(true)`), send its crew below (`Some(false)`), or toggle.
-    Man(GunStation, Option<bool>),
-    /// Fire at will or hold fire.
-    Mode(GunStation, FireMode),
-    /// Toggle between fire at will and hold fire.
-    ToggleMode(GunStation),
-    /// Use this ammunition.
-    Ammo(GunStation, AmmoKind),
-    /// Cycle through the ammunition the station has.
-    NextAmmo(GunStation),
-    /// Lay the guns at this range (m, the page's range dial), or back to the crew's own
-    /// estimate.
-    Range(GunStation, Option<f64>),
-    /// Engage the TDC's locked contact (else the contact nearest the view bearing).
-    Target(GunStation),
-    /// Clear the ordered target.
-    ClearTarget(GunStation),
-    /// Fire at will only within this range (m; the watch officer's "short / medium / long
-    /// range"), or the crew's own open-fire range.
-    Engage(GunStation, Option<f64>),
-    /// Where the deck gun's crew aims (the watch officer's "aim for ...").
-    Aim(GunStation, AimPoint),
-    /// Which aircraft the flak takes first (the watch officer's flak orders).
-    AirTargets(AirPriority),
-    /// The player lays a mount of the station himself (`crate::gun_hand`), or gives it back
-    /// to the crew (`None`).
-    Lay(GunStation, Option<GunLay>),
-    /// The player pulls the trigger of the mount he lays (the data's `Fire_gun`).
-    Fire(GunStation),
-}
-
-impl GunAction {
-    /// The station the order is for.
-    pub fn station(self) -> GunStation {
-        match self {
-            Self::Man(s, _)
-            | Self::Mode(s, _)
-            | Self::ToggleMode(s)
-            | Self::Ammo(s, _)
-            | Self::NextAmmo(s)
-            | Self::Range(s, _)
-            | Self::Target(s)
-            | Self::ClearTarget(s)
-            | Self::Engage(s, _)
-            | Self::Aim(s, _)
-            | Self::Lay(s, _)
-            | Self::Fire(s) => s,
-            Self::AirTargets(_) => GunStation::Flak,
-        }
-    }
-}
+pub use opensh_player::guns::GunAction;
 
 /// Parses a station name (`deck`, `flak`).
 pub fn parse_station(s: &str) -> Option<GunStation> {

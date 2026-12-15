@@ -70,7 +70,7 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   wide; none in a calm sea, the water's height unchanged; unit test
   `waves_wash_a_white_rim_along_a_stopped_hull`). The game measures it from the sea: the
   spread of the sea's height at six points beside the hull (bow, middle and stern, each
-  side), `0.8 · smoothstep(0.3, 2 m)` (`opensh::effects::waterline_wash`, *our fit*:
+  side), `0.8 · smoothstep(0.3, 2 m)` (`opensh_present::effects::waterline_wash`, *our fit*:
   observed in the original stock game, two boats stopped in a 10 m/s wind show a faint
   rim of disturbed water at the waterline, in a storm some white water round the hull;
   `notes/observed/presentation/wake.md`), a function of the sea at the game's time.
@@ -120,7 +120,7 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   wake's. The wake's particles sit on the full-detail height.
 - **Particles over the deformed sea.** The hull wash, the propeller wash and the draining
   water sit on the sea plus the map's height.
-- **Game.** `opensh/src/effects.rs` (`EffectsTracker`): every live ship (deck 4 m, never
+- **Game.** `opensh-present/src/effects.rs` (`EffectsTracker`): every live ship (deck 4 m, never
   crossing) and every boat with its reference point less than 15 m down; the deck is
   0.3 × beam above the reference point (*our choice*, the models carry no deck node); the
   vertical speed is smoothed over about 2 s and the crossing is timed from the snapshots.

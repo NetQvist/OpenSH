@@ -36,6 +36,7 @@ that names a data key are data.
 | `sensor-factors.md` | The data sets' extra sensor factors (enemy sensors by year, near the surface, shallow water, thermal layers, moonlight) and the `RealisticSensors` switch. | touching those factors or what realistic sensors changes. |
 | `missions.md` | Missions: loading, mission script, slice scenario. | changing mission loading or scripted goals. |
 | `ai.md` | AI: behaviour, collision avoidance, ramming. | changing ship AI. |
+| `ai-behaviours.md` | Every AI behaviour against the data, the observations and its tests (escort search, depth charges, zig-zag, flight, scatter, aircraft, gunnery, the boat's gun crews, crew skill, packs). | checking whether an AI behaviour is data-driven, observed or tested. |
 | `aircraft.md` | Aircraft in the sim, their homing torpedoes. | touching air patrols or attacks in the sim. |
 | `fittings.md` | Deck fittings the packs' keys work: radio aerial (radio reception and sending), hatches, flag, crew on deck; their graphs' other triggers (reports, hits, guns, telegraph orders) and the deck crew's wave. | touching those keys, the triggers or what the radio needs to receive and send. |
 | `guns.md` | Guns: deck and AA guns, AI gunnery, shell damage. | changing gunfire. |

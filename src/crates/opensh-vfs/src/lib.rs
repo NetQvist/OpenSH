@@ -81,6 +81,55 @@ pub struct Provenance<'a> {
 pub struct Vfs {
     roots: Vec<PathBuf>,
     index: Arc<Index>,
+    /// Files read ahead for this view ([`Vfs::with_preread`]).
+    preread: Option<Arc<Preread>>,
+}
+
+/// Files read ahead on a worker for a thread that must not read the disk (the
+/// simulation thread: `documentation/game/threads.md`, "Data on the simulation thread"):
+/// a [`Vfs`] made [`Vfs::with_preread`] answers a read of a file held here from memory.
+/// The bytes are the file's, so a reader gets the same result either way.
+#[derive(Debug, Default)]
+pub struct Preread {
+    files: Mutex<HashMap<String, Arc<[u8]>>>,
+}
+
+impl Preread {
+    /// Reads `path` through `vfs` (on the caller's thread) and holds its bytes; false if
+    /// it does not read.
+    pub fn read(&self, vfs: &Vfs, path: &str) -> bool {
+        let key = normalise(path);
+        if self.lock().contains_key(&key) {
+            return true;
+        }
+        match vfs.read(path) {
+            Ok(bytes) => {
+                self.lock().insert(key, bytes.into());
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// The held bytes of `path`.
+    pub fn get(&self, path: &str) -> Option<Arc<[u8]>> {
+        self.lock().get(&normalise(path)).cloned()
+    }
+
+    /// Lets go of `path`.
+    pub fn forget(&self, path: &str) {
+        self.lock().remove(&normalise(path));
+    }
+
+    /// The files and bytes held.
+    pub fn size(&self) -> (usize, usize) {
+        let files = self.lock();
+        (files.len(), files.values().map(|b| b.len()).sum())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<[u8]>>> {
+        self.files.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// The files of a root list (shared between the [`Vfs`]es of the same roots).
@@ -130,7 +179,11 @@ impl Vfs {
             .find(|(r, _)| *r == roots)
             .and_then(|(_, w)| w.upgrade())
         {
-            return Ok(Self { roots, index });
+            return Ok(Self {
+                roots,
+                index,
+                preread: None,
+            });
         }
         // Walked under the lock: a second caller of the same roots waits for this walk.
         let vfs = Self::new(roots.iter().cloned())?;
@@ -171,6 +224,15 @@ impl Vfs {
         tracing::debug!("indexed {count} files in data root {}", root.display());
         self.roots.push(root);
         Ok(())
+    }
+
+    /// This view, answering the reads of the files `preread` holds from memory (not
+    /// counted in [`stats`]: they were counted when read ahead).
+    pub fn with_preread(&self, preread: Arc<Preread>) -> Self {
+        Self {
+            preread: Some(preread),
+            ..self.clone()
+        }
     }
 
     /// The data roots in overlay order.
@@ -234,6 +296,9 @@ impl Vfs {
 
     /// Reads a whole file.
     pub fn read(&self, path: &str) -> Result<Vec<u8>, VfsError> {
+        if let Some(bytes) = self.preread.as_ref().and_then(|p| p.get(path)) {
+            return Ok(bytes.to_vec());
+        }
         let entry = self
             .entry(path)
             .ok_or_else(|| VfsError::NotFound(path.to_string()))?;
@@ -362,6 +427,82 @@ pub mod stats {
         v
     }
 
+    // The simulation thread's reads (`documentation/game/threads.md`, "Data on the
+    // simulation thread"): once the mission runs, the thread that ticks it reads no file;
+    // what it can spawn was read before or is read on a worker. A read on a watched
+    // thread is counted and named (a warning per file, the call stack with
+    // `OPENSH_VFS_TRACE`).
+
+    thread_local! {
+        static WATCHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// This thread's watched reads: their number and the files.
+        static THREAD_READS: std::cell::RefCell<(u64, Vec<String>)> =
+            const { std::cell::RefCell::new((0, Vec::new())) };
+    }
+    static WATCHED_READS: AtomicU64 = AtomicU64::new(0);
+    static WATCHED_BYTES: AtomicU64 = AtomicU64::new(0);
+    static WATCHED_FILES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    /// While alive, the current thread is watched ([`watch_thread`]).
+    #[derive(Debug)]
+    #[must_use = "the thread is watched only while the guard lives"]
+    pub struct Watch {
+        was: bool,
+        // Not `Send`: it marks the thread that made it.
+        _thread: std::marker::PhantomData<*const ()>,
+    }
+
+    impl Drop for Watch {
+        fn drop(&mut self) {
+            WATCHED.set(self.was);
+        }
+    }
+
+    /// From now until the guard ends, every read on the current thread is flagged: the
+    /// simulation thread once the mission runs (and a headless run's ticks).
+    pub fn watch_thread() -> Watch {
+        Watch {
+            was: WATCHED.replace(true),
+            _thread: std::marker::PhantomData,
+        }
+    }
+
+    /// True while the current thread is watched.
+    pub fn thread_watched() -> bool {
+        WATCHED.get()
+    }
+
+    /// Reads on watched threads since the process started: their number and bytes.
+    pub fn watched_reads() -> (u64, u64) {
+        (
+            WATCHED_READS.load(Ordering::Relaxed),
+            WATCHED_BYTES.load(Ordering::Relaxed),
+        )
+    }
+
+    /// The current thread's watched reads so far: their number and the files (each once,
+    /// in the order first read).
+    pub fn thread_watched_reads() -> (u64, Vec<String>) {
+        THREAD_READS.with_borrow(Clone::clone)
+    }
+
+    #[cold]
+    fn watched_read(path: &str, bytes: usize) {
+        WATCHED_READS.fetch_add(1, Ordering::Relaxed);
+        WATCHED_BYTES.fetch_add(bytes as u64, Ordering::Relaxed);
+        THREAD_READS.with_borrow_mut(|(n, files)| {
+            *n += 1;
+            if !files.iter().any(|f| f == path) {
+                files.push(path.to_string());
+            }
+        });
+        let mut files = WATCHED_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        if !files.iter().any(|f| f == path) {
+            files.push(path.to_string());
+            tracing::warn!("data read on the simulation thread: {path} ({bytes} bytes)");
+        }
+    }
+
     pub(super) fn indexed(d: Duration) {
         INDEXES.fetch_add(1, Ordering::Relaxed);
         INDEX_NS.fetch_add(d.as_nanos() as u64, Ordering::Relaxed);
@@ -370,6 +511,9 @@ pub mod stats {
     pub(super) fn read(path: &str, bytes: usize) {
         READS.fetch_add(1, Ordering::Relaxed);
         READ_BYTES.fetch_add(bytes as u64, Ordering::Relaxed);
+        if WATCHED.get() {
+            watched_read(path, bytes);
+        }
         if PER_FILE.load(Ordering::Relaxed) {
             // `OPENSH_VFS_TRACE=<part of a path>`: who reads it (a stack per read).
             if let Some(t) = std::env::var_os("OPENSH_VFS_TRACE")
@@ -584,5 +728,29 @@ mod tests {
     fn missing_root_is_an_error() {
         let root = temp_root("missing").join("nope");
         assert!(matches!(Vfs::new([&root]), Err(VfsError::NotADirectory(_))));
+    }
+
+    #[test]
+    fn preread_files_answer_without_a_read_and_watched_reads_are_flagged() {
+        let root = temp_root("preread");
+        put(&root, "data/Sea/Ship/Ship.sim", "sim");
+        put(&root, "data/Sea/Ship/Ship.cfg", "cfg");
+        let vfs = Vfs::new([&root]).unwrap();
+        let preread = Arc::new(Preread::default());
+        assert!(preread.read(&vfs, "data/sea/ship/ship.sim"));
+        assert!(!preread.read(&vfs, "data/sea/ship/none.sim"));
+        let held = vfs.with_preread(Arc::clone(&preread));
+        // The thread is watched: the held file comes from memory, the other is flagged.
+        let watch = stats::watch_thread();
+        assert_eq!(held.read("Data/Sea/Ship/Ship.sim").unwrap(), b"sim");
+        assert_eq!(stats::thread_watched_reads().0, 0);
+        assert_eq!(held.read("data/Sea/Ship/Ship.cfg").unwrap(), b"cfg");
+        drop(watch);
+        assert!(!stats::thread_watched());
+        let (n, files) = stats::thread_watched_reads();
+        assert_eq!((n, files), (1, vec!["data/Sea/Ship/Ship.cfg".to_string()]));
+        preread.forget("data/sea/ship/ship.sim");
+        assert_eq!(preread.size(), (0, 0));
+        assert_eq!(held.read("data/Sea/Ship/Ship.sim").unwrap(), b"sim");
     }
 }

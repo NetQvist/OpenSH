@@ -255,7 +255,7 @@ impl StationCamera {
 }
 
 /// The surfaced stations' library cameras of a data set (read once per data set,
-/// [`read_cameras`]; each view holds the set of its data, [`crate::view::View::cameras`]).
+/// [`read_cameras`]; each view holds the set of its data, the game's `opensh::view::View::cameras`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct StationCameras {
     /// The bridge (`_Dummy_Cam_ConningDeck`, camera 5).

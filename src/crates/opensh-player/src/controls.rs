@@ -8,7 +8,10 @@
 
 use std::f64::consts::TAU;
 
-use opensh_gamesound::messages::Messages;
+use crate::attack::AttackAction;
+use crate::guns::GunAction;
+use crate::messages::Messages;
+use opensh_core::units::MS_TO_KNOTS;
 use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::sensors::radar::{RadarCommand, RadarMode};
 use opensh_sim::snapshot::PlayerView;
@@ -89,8 +92,8 @@ pub enum Action {
     /// A crew order (F7 screen).
     Crew(opensh_sim::crew::CrewCommand),
     /// An attack-station action (notepad, lock, TDC, recognition manual); applied by
-    /// [`crate::tdc_panel::AttackUi::apply`], not by [`to_command`].
-    Attack(crate::tdc_panel::AttackAction),
+    /// the game's attack station (`opensh::tdc_panel::AttackUi::apply`), not by [`to_command`].
+    Attack(AttackAction),
     /// Hold an exact speed in knots (the HUD's speed dial).
     Speed(f64),
     /// Raise (true) or lower the snorkel; `None` toggles.
@@ -112,8 +115,8 @@ pub enum Action {
     /// dial); hand-set, so the optic input is switched off.
     TdcRelativeBearing(f64),
     /// A gun order; resolved against the gun stations and contacts by
-    /// [`crate::guns_ui::command`], not by [`to_command`].
-    Gun(crate::guns_ui::GunAction),
+    /// the game's gun stations (`opensh::guns_ui::command`), not by [`to_command`].
+    Gun(GunAction),
     /// A weapons-page order: the "Auto Loading" switch, moving a torpedo.
     Weapons(opensh_sim::weapons::WeaponsCommand),
     /// The TDC's auto update on (`Some(true)`), off, or toggled (`None`; the data's
@@ -197,6 +200,8 @@ impl FireControl {
         self.speed = ((self.speed as usize + 1) % count.max(1)) as u8;
     }
 }
+
+opensh_save::persist_struct!(FireControl { tube, depth, speed });
 
 /// What a command is relative to: the player's boat as the instruments show it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -312,7 +317,7 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
         }
         Action::LaunchDecoy => Command::LaunchDecoy,
         Action::Crew(c) => Command::Crew(c),
-        Action::Speed(knots) => Command::Speed(knots / crate::session::MS_TO_KNOTS),
+        Action::Speed(knots) => Command::Speed(knots / MS_TO_KNOTS),
         Action::Snorkel(set) => Command::Snorkel(set.unwrap_or(!at.player.snorkel_ordered)),
         Action::Periscope { scope, step } => Command::Periscope {
             scope,

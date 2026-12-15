@@ -24,6 +24,7 @@ pub mod model;
 pub mod morph;
 pub mod pennants;
 pub mod shared;
+pub mod statetex;
 pub mod surfaces;
 pub mod texanim;
 pub mod textures;
@@ -38,7 +39,7 @@ pub use doors::{
 };
 pub use interior::{
     Clickable, Dial, DialMotion, DialRole, Eye, HullAttitude, Interior, InteriorPose,
-    InteriorState, Room,
+    InteriorState, MaterialSwitch, Room, SwitchDrive,
 };
 pub use model::{
     AlphaMode, AssetCache, Extensible, FEW_MODELS_CACHE_BYTES, Focusable, Funnel, MaterialAsset,

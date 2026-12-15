@@ -82,7 +82,7 @@
   the aircraft is alive (port engines, `_L0…`, the other way); the data's drawn blur quads
   (`fake_helix…`) stay as they are, and each propeller also gets a renderer `PropDisc`
   (hub, shaft axis, radius from the node's bounds).
-- **Effects** (`effects.rs`, renderer `effects` API, `rendering/effects/README.md`): built every frame from
+- **Effects** (`effects.rs` in `opensh-present`, renderer `effects` API, `rendering/effects/README.md`): built every frame from
   the interpolated poses and the sim events (`EffectsTracker`, owned by the session):
   - wakes: a hull wake (bow wave, stern wake, Kelvin arms; scaled by speed and the unit's
     length and beam from the snapshot, else the model's bounds) for ships and for a boat
@@ -182,7 +182,7 @@
     the sea and hulls (the renderer's fire light).
   Window: wind from the sea state; headless: the same, built at the final tick (the log
   line "effects: N wakes, N bursts, N smoke sources").
-- **Sinking ships** (`sinking.rs`, renderer `set_ships`, `rendering/sinking.md` "Sinking ships"):
+- **Sinking ships** (`sinking.rs` in `opensh-present`, renderer `set_ships`, `rendering/sinking.md` "Sinking ships"):
   `SinkTracker` (owned by the session and by the window's game) records the first damage
   (`Damaged`) and the loss (`Sunk`, or a unit seen dead in a snapshot) of every ship and
   submarine; every frame `ShipsInput` builds a `ShipVisual` for each damaged or sinking one:
@@ -203,7 +203,7 @@
   onto the waves. The data's smoke, flame and bubble sprites are set once
   (`opensh_app::sinking::data_sprites`). The headless log prints "ships: N damaged or
   sinking (N broken), N debris pieces".
-- **Gunfire and air combat** (`combat.rs`, renderer `set_combat`, `rendering/gunfire.md` "Gunfire
+- **Gunfire and air combat** (`combat.rs` in `opensh-present`, renderer `set_combat`, `rendering/gunfire.md` "Gunfire
   and air combat"): the snapshot has no guns or aircraft state, so the sim thread (and the
   headless session) also publishes a `CombatView` (`Published::combat`, captured from the
   `SimState` with the batch): the player's gun stations (`guns::station_views`), deck
@@ -351,7 +351,7 @@
     `Tab` or the wheel step the zoom. The eye rides with the boat's pose (the view tilts with part of it, above)
     and with the gun: the gun looked from trains and elevates to the view (at its own
     speed and limits) and its camera dummy moves with it (`rendering/moving-parts.md`, "Gun mounts").
-  - eyes from the boat's model (`HullShape::of`, `station_eye.rs`, `View::set_eyes`): the
+  - eyes from the boat's model (`HullShape::of`, `station_eye.rs` in `opensh-present`, `View::set_eyes`): the
     bridge eye at the conning-deck dummy (`Dummy_…conning_deck…`) moved 0.3 m to port
     (*fitted to the observation in the original stock game*: the UZO straight ahead, `BRIDGE_EYE_FIT`), else 1.6 m
     above the watch mount point (`DMY_…Watch…`); the deck gun at its `DMY_…Deck_Gun…_Camera`

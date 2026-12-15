@@ -87,7 +87,7 @@ way and calls `EventLog::observe` for every published snapshot.
 
 Code holds string ids only, never message text (`opensh_formats::lines::LineTable`, loaded
 for a text language by `opensh_assets::language::load_lines`, used by
-`opensh_gamesound::messages::Messages`, `opensh_campaign::world::WorldTexts` and the shell's
+`opensh_player::messages::Messages`, `opensh_campaign::world::WorldTexts` and the shell's
 menu lines). A line resolves in order:
 
 1. **The set's own string** in the text language (`data/Menu/<lang>_menu.txt`, through the
@@ -104,7 +104,7 @@ menu lines). A line resolves in order:
    our English table: a missing German line is the English one. A set without German texts
    shows the English own lines. Code names the ids
    (`messages::own`, `world::text_ids::OWN_*`, `requests::text_ids::OWN_*`, and for UI text
-   `opensh::text_ids`, `screens::own`).
+   `opensh_player::text_ids`, `screens::own`).
 3. **Nothing**: a line another set has but this one lacks (the packs' own lines in stock) is
    not shown and not said; the feature may still run. A line no table has is logged once per
    table (`warn`); debug builds and tests (`Messages::showing_ids`) show its bare id `#<id>`.
@@ -118,7 +118,7 @@ otherwise the text is an own line. OpenSH's own options (graphics, controls, mod
 are own lines. The F1 list is one own line per row, key and action split by a tab (a section
 title has an empty key); the sets' help text has no ids. Where a pack-only line has an own
 stand-in, the code takes the set's line if it has one (`Messages::has`), else the own one (the
-new-grid request). The code names the UI ids in `opensh::text_ids`,
+new-grid request). The code names the UI ids in `opensh_player::text_ids`,
 `opensh_ui::screens::own` (own lines of the menu screens; `Ui::menu_string` falls back to the
 own table) and `opensh_campaign::career::patrol_ids`.
 

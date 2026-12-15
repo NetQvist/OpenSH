@@ -28,7 +28,7 @@ torpedo taking half the hull, 10 m opaque from 90 %. A class without a complete 
 gets no marks; a texture its set lacks (GWX names two `_small` files it does not have) is a
 transparent layer, so those marks do not show.
 
-## Hits and damage (`opensh::hull_marks`)
+## Hits and damage (`opensh_present::hull_marks`)
 
 `MarkTracker` notes every `ShellHit`, `TorpedoHit`, `HomingTorpedoHit` and `LandShellHit` on
 a ship or boat: the event's mission-frame point in the unit's model frame (its pose in the
@@ -101,7 +101,7 @@ texture layers resampled), `gpu_hull_marks::gpu_hull_marks_darken_the_struck_sid
 (a mark darkens its side where it is, not the other side, nothing away from it, gone when
 cleared), `visual_damage::tests::marks_grow_with_the_damage`,
 `real_hull_marks::*` (the stock merchant's controller and textures; every class of the
-three sets), `opensh::hull_marks::tests` (hits placed in the model frame where they struck
+three sets), `opensh_present::hull_marks::tests` (hits placed in the model frame where they struck
 and their damage, marks growing as hits land beside them, the save round trip).
 
 ## Images

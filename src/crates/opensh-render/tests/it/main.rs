@@ -16,6 +16,7 @@ mod gpu_reflection;
 mod gpu_render;
 mod gpu_screws;
 mod gpu_secondary;
+mod gpu_state_materials;
 mod gpu_temporal;
 mod gpu_terrain;
 mod gpu_texanim;

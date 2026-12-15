@@ -27,7 +27,9 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
 ```
 
 - `InteriorState`: depth, speed, revolutions, rudder, planes, course, telegraphs (the data's
-  steps 0..10), battery, air, CO2, fuel, water under the keel, clock, tube switches; `by_type`
+  steps 0..10), battery, air, CO2, fuel, water under the keel, clock, tube switches, the
+  indicator bulbs' states and cracked glass (`lamps`, `glass_cracked`;
+  `state-materials.md`); `by_type`
   and `by_name` set any other dial (torpedo computer). `Dial::display_for` maps a value as
   the data says (clamped, or wrapped for full-turn dials).
 - Hull: the room turns about its origin (the first fixed eye) with roll (positive heels to
@@ -103,11 +105,12 @@ merged command rooms 730 draw calls, 550k–620k triangles, 2 ms per frame. Load
 
 Viewer: `--interior <type> [--room cr|ct|rr] [--night] [--eye <index or name>]
 [--look-yaw deg] [--look-pitch deg] [--zoom f] [--roll deg] [--hull-pitch deg] [--depth m]
---screenshot <file>` (headless only).
+[--lamp variable=state …] [--cracked-glass] --screenshot <file>` (headless only; bulbs and
+glass: `state-materials.md`).
 
 Crew: `InteriorView::with_crew(room, crew)` (a `CrewSet` from
 `CrewKit::crew_for(vfs, cache, &room.model, &roster, |s| s.station.interior())`) puts a
-figure at every station socket of the room; after the upload `view.bind_crew(&uploaded)`.
+figure at every station socket of the room; after the upload `view.bind(&uploaded)` (also binds the switched parts' materials).
 `record(time, cues, hull)`, every frame for every loaded room shown or not
 (`opensh::interior::Interiors::record`), records what the crew reacts to (`CrewCues`: the
 boat's state, orders, shocks, who speaks, the living men per compartment) and the hull's
@@ -149,6 +152,6 @@ from other materials, while the folder holds 256×256 copies (gauge legends were
 
 Not yet: the data's own glow particles (`ParticleGenerator` on `Halo_*`; OpenSH draws its
 own sprite), flicker on damage (`Interior::flicker_level`
-gives the level; pass it as `light_level`), cracked glass (`TextureChanger`), the camera
+gives the level; pass it as `light_level`), the camera
 sway, free cameras for the radio room and conning tower (the
 keyboard file binds no key to them).

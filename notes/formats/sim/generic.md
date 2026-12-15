@@ -44,7 +44,7 @@ On compartment (room box) nodes. `Categories[].Objects` lists 8-byte ids of effe
 
 #### `SelfColor`
 
-`Variable` (0..11) and `ColorsList[]` of (`Red`, `Green`, `Blue`, `Alpha` as four i32, values 0 or 255, `Strength` 1.0). Likely recolours a node's self-illumination by a simulation variable (our note).
+`Variable` (0..11) and `ColorsList[]` of (`Red`, `Green`, `Blue`, `Alpha` as four i32, values 0 or 255, `Strength` 1.0). The bulb glows in the colour its variable's state picks (Likely; variables, nodes and readings: [../controllers/state-materials.md](../controllers/state-materials.md)).
 
 258 bodies.
 
@@ -82,7 +82,7 @@ One property `SensorType` (1 or 2); interior sensor-station nodes (Likely).
 
 #### `TextureChanger`
 
-`Channel` (always 0), `OffsetX`, `OffsetY` (always 0.5). Selects a texture-atlas offset (name only, Likely).
+`Channel` (always 0), `OffsetX`, `OffsetY` (always 0.5). Moves the gauge glass's texture to the shattered disc of its 2 × 2 sheet (Likely; [../controllers/state-materials.md](../controllers/state-materials.md)).
 
 147 bodies.
 

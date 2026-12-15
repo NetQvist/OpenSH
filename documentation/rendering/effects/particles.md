@@ -85,7 +85,7 @@ view are left out before they are lit, see "Lighting"):
   4 s, gone by `FLASH_GONE` 8 s. A camera, not the world: the binoculars or a periscope
   trained on the flash 560 m off turn white (about 2.8 stops), the bridge's wide view
   hardly changes (about 0.1), another camera looking away not at all; indoors none. The
-  game starts one with the last secondary blast of a break (`opensh::effects`,
+  game starts one with the last secondary blast of a break (`opensh_present::effects`,
   `BREAK_FLASH`: 3.2 s after the break, about 5 s after the hit). *Our fit* to the hit
   observed in the original stock game ("White-out"): 5 to 10 s after the impact the
   binocular view was overexposed (the sea 96 → 228 in sRGB, the hull's paint 70 → 155, the

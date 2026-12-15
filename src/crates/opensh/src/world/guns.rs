@@ -19,15 +19,14 @@
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 use std::ops::Range;
-use std::sync::Arc;
 
 use glam::{DVec3, Mat4, Vec3};
 use opensh_assets::Model;
 use opensh_render::DrawInstance;
-use opensh_sim::guns::{GunParams, GunRole};
+use opensh_sim::guns::GunParams;
 use opensh_sim::land::LandSiteView;
 use opensh_sim::snapshot::UnitView;
-use opensh_sim::{SimState, UnitId, UnitKind};
+use opensh_sim::{UnitId, UnitKind};
 
 use super::World;
 use crate::combat::Shooter;
@@ -265,82 +264,7 @@ pub struct Lay {
     pub elevation: f64,
 }
 
-/// A simulation gun mount and its target (every unit's mounts, in mount order), captured
-/// with the combat view (`crate::combat::CombatView`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct MountTarget {
-    /// The unit carrying it.
-    pub unit: UnitId,
-    /// The gun (its name matches the model's turret; its range table gives the elevation).
-    pub gun: Arc<GunParams>,
-    /// The unit it is laid on, if any.
-    pub target: Option<UnitId>,
-}
-
-/// Every unit's mounts with their targets.
-pub fn mount_targets(state: &SimState) -> Vec<MountTarget> {
-    state
-        .ids()
-        .flat_map(|id| {
-            state.guns.mounts(id).iter().map(move |m| MountTarget {
-                unit: id,
-                gun: m.gun.clone(),
-                target: m.target(),
-            })
-        })
-        .collect()
-}
-
-/// A land site's gun and its target (every site's guns, in gun order), captured with the
-/// combat view: the simulation keeps a site's guns by name only, so the gun is the
-/// library's of that name (a stand-in of its role and name without one).
-#[derive(Debug, Clone, PartialEq)]
-pub struct SiteMount {
-    /// The site (index in `LandState::sites`).
-    pub site: u32,
-    /// The gun (its name matches the model's turret; its range table gives the elevation).
-    pub gun: Arc<GunParams>,
-    /// The boat it fires at, if any.
-    pub target: Option<UnitId>,
-}
-
-/// Every land site's guns with their targets (the site's).
-pub fn site_mounts(state: &SimState) -> Vec<SiteMount> {
-    let lib = state.guns.library.as_deref();
-    state
-        .land
-        .active()
-        .flat_map(|(i, s)| {
-            let target = s.target.filter(|_| s.in_action()).map(UnitId);
-            s.guns.iter().map(move |g| {
-                let gun = lib
-                    .and_then(|l| l.guns.get(&g.name.to_ascii_lowercase()))
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        let stand_in = if g.anti_aircraft {
-                            GunParams::stand_in_flak()
-                        } else {
-                            GunParams::stand_in_deck_gun()
-                        };
-                        Arc::new(GunParams {
-                            name: g.name.clone(),
-                            role: if g.anti_aircraft {
-                                GunRole::AntiAircraft
-                            } else {
-                                GunRole::Surface
-                            },
-                            ..stand_in
-                        })
-                    });
-                SiteMount {
-                    site: i as u32,
-                    gun,
-                    target,
-                }
-            })
-        })
-        .collect()
-}
+pub use opensh_present::combat::{MountTarget, SiteMount, mount_targets, site_mounts};
 
 /// The pose a land site's model and guns stand at: on its ground, turned to its heading,
 /// level (as `crate::land::sites::site_transform`).
@@ -734,6 +658,7 @@ mod tests {
     use super::*;
     use opensh_assets::{ModelNode, Turret};
     use std::f64::consts::PI;
+    use std::sync::Arc;
 
     fn node(name: &str, parent: Option<usize>, local: Mat4) -> ModelNode {
         ModelNode {

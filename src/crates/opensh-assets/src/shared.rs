@@ -241,19 +241,56 @@ pub fn scene(vfs: &Vfs, path: &str) -> Result<Arc<Scene>, AssetError> {
 /// simulation `.sim`) of `vfs`'s data set, read and parsed once for its readers in a
 /// load (the guns, fire zones, keel, armour and collision hulls, wash strips, spray,
 /// visual damage): as [`scene`], but a hold keeps it only until
-/// [`Hold::let_units_go`].
+/// [`Hold::let_units_go`], and it is [`light`]: what those readers look at (nodes,
+/// names, controllers, the meshes' bounds), without the geometry and the embedded
+/// textures, which only the model build needs (it parses the file itself).
 pub fn unit_scene(vfs: &Vfs, path: &str) -> Result<Arc<Scene>, AssetError> {
     UNIT_SCENES.get_or_try(&scene_key(vfs, path), || {
-        crate::model::parse_scene(vfs, path)
+        crate::model::parse_scene(vfs, path).map(light)
     })
 }
 
-/// The scene file `path` of `vfs`'s data set if someone holds it parsed ([`scene`],
-/// [`unit_scene`]), without reading it: an [`crate::AssetCache`] takes a file another
-/// reader holds instead of parsing it again.
+/// `scene` without what the units' readers ([`unit_scene`]) never look at: each mesh
+/// keeps its id and, for its positions, the two corners of its box (the lowest and the
+/// highest x, y and z: a reader of the extents sees the same values); faces, texture
+/// coordinates, normals, vertex colours and embedded texture bytes go. Ids, names,
+/// nodes, instances, controllers, materials and texture names stay, so every lookup
+/// finds what it found in the full scene.
+pub fn light(mut scene: Scene) -> Scene {
+    for m in &mut scene.meshes {
+        if let Some(&first) = m.positions.first() {
+            let (lo, hi) = m.positions.iter().fold((first, first), |(lo, hi), p| {
+                (
+                    std::array::from_fn(|i| lo[i].min(p[i])),
+                    std::array::from_fn(|i| hi[i].max(p[i])),
+                )
+            });
+            m.positions = vec![lo, hi];
+        }
+        m.faces = Vec::new();
+        m.uvs = Vec::new();
+        m.uv_channels = Vec::new();
+        m.normals = None;
+    }
+    for t in scene
+        .materials
+        .iter_mut()
+        .filter_map(|m| m.texture.as_mut())
+        .chain(scene.texture_maps.iter_mut().map(|t| &mut t.texture))
+    {
+        t.embedded = None;
+    }
+    for n in &mut scene.nodes {
+        n.vertex_colors = Vec::new();
+    }
+    scene
+}
+
+/// The scene file `path` of `vfs`'s data set if someone holds it parsed whole
+/// ([`scene`]; not the [`light`] unit files), without reading it: an
+/// [`crate::AssetCache`] takes a file another reader holds instead of parsing it again.
 pub fn live_scene(vfs: &Vfs, path: &str) -> Option<Arc<Scene>> {
-    let key = scene_key(vfs, path);
-    UNIT_SCENES.get(&key).or_else(|| SCENES.get(&key))
+    SCENES.get(&scene_key(vfs, path))
 }
 
 /// The scenes of [`scene`].
@@ -272,6 +309,45 @@ fn scene_key(vfs: &Vfs, path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_light_scene_keeps_the_bounds_and_drops_the_geometry() {
+        use opensh_formats::container::ObjectId;
+        use opensh_formats::scene::{Material, Mesh, TextureRef};
+        let mut scene = Scene::default();
+        scene.meshes.push(Mesh {
+            id: ObjectId(1),
+            unknown8: 0,
+            positions: vec![[1.0, -2.0, 3.0], [-4.0, 5.0, 0.5], [0.0, 0.0, 9.0]],
+            faces: Vec::new(),
+            uvs: vec![[0.0, 0.0]; 3],
+            uv_channels: Vec::new(),
+            normals: Some(vec![[0.0, 1.0, 0.0]; 3]),
+        });
+        scene.materials.push(Material {
+            id: ObjectId(2),
+            opacity: 100,
+            diffuse: [0; 3],
+            unknown12: 0,
+            specular: [0; 3],
+            specular_level: 0,
+            glossiness: 0,
+            unknown18: 0,
+            texture_flags: 0,
+            texture: Some(TextureRef {
+                name: "hull.tga".into(),
+                file_size: 64,
+                hash: 0,
+                embedded: Some(vec![0; 64]),
+            }),
+        });
+        let light = light(scene);
+        let m = &light.meshes[0];
+        assert_eq!(m.positions, vec![[-4.0, -2.0, 0.5], [1.0, 5.0, 9.0]]);
+        assert!(m.uvs.is_empty() && m.normals.is_none());
+        let t = light.materials[0].texture.as_ref().unwrap();
+        assert_eq!((t.name.as_str(), t.embedded.is_none()), ("hull.tga", true));
+    }
 
     // One test: the holds are process-wide, so tests that take them must not overlap.
     #[test]

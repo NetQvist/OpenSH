@@ -59,8 +59,8 @@ fn real_messages_every_report_resolves_or_is_silent_in_its_set() {
 /// line id (the bases of id ranges included), but for the exceptions named in the test.
 const TEXT_ID_SOURCES: [(&str, &str); 5] = [
     (
-        "opensh::text_ids",
-        include_str!("../../../opensh/src/text_ids.rs"),
+        "opensh_player::text_ids",
+        include_str!("../../../opensh-player/src/text_ids.rs"),
     ),
     (
         "opensh_ui::screens::own",

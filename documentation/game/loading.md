@@ -103,9 +103,10 @@ for a cache, the library files that readers parse for a few values (the sensor
 libraries, the anti-submarine and hazard libraries: `opensh_assets::shared::scene`), each
 unit class's model, damage-zone, look and simulation files (`.dat`, `.zon`, `.val`,
 `.sim`), which the scenario's readers (guns, fire zones, keel, armour and collision
-hulls), the prelude's (wash strips, spray, visual damage) and the model build
-(`AssetCache::scene` takes a file another reader parsed, `shared::live_scene`) parse
-once, and one read of the library for the readers that look for a few controller
+hulls) and the prelude's (wash strips, spray, visual damage) parse once, light (nodes,
+names, controllers, the meshes' bounds: `shared::unit_scene`; the model build parses the
+whole file itself, and `AssetCache::scene` takes only whole files another reader parsed,
+`shared::live_scene`), and one read of the library for the readers that look for a few controller
 classes in every library file (the gun, anti-submarine and air libraries, the
 electronics' missing sets, the state-graph index: `opensh_assets::library_scan`). The
 shell holds them (`opensh_assets::shared::hold`) from the load's start until no worker

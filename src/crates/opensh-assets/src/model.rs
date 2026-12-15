@@ -67,6 +67,15 @@ pub struct MaterialAsset {
     pub animation: Option<TextureAnimation>,
     /// The under-water light pattern (`Caustics` on the node drawing it).
     pub caustics: Option<crate::caustics::Caustics>,
+    /// Offset of the base texture's UVs (texture widths): the changed state of a
+    /// `TextureChanger` (cracked gauge glass; `crate::statetex`); zero otherwise.
+    pub uv_offset: Vec2,
+    /// The emissive colour is the material's own (an indicator bulb's `SelfColor`), not
+    /// tinted by the room's light.
+    pub emissive_untinted: bool,
+    /// The light map is a picture of lit windows shown when the daylight is low
+    /// (`CityLights`; `crate::statetex`), not a light map multiplied onto the base colour.
+    pub city_lights: Option<crate::statetex::CityLights>,
 }
 
 impl MaterialAsset {
@@ -84,6 +93,9 @@ impl MaterialAsset {
             texture_flags: 0,
             animation: None,
             caustics: None,
+            uv_offset: Vec2::ZERO,
+            emissive_untinted: false,
+            city_lights: None,
         }
     }
 }
@@ -696,6 +708,8 @@ pub struct ModelBuilder<'a> {
     animated: Vec<(usize, TextureAnimation, usize)>,
     /// (material, caustics) → the material's variant with the under-water light.
     caustic: Vec<(usize, crate::caustics::Caustics, usize)>,
+    /// (material, city lights) → the material's variant with lit windows.
+    city: Vec<(usize, crate::statetex::CityLights, usize)>,
 }
 
 /// A textured material of the host model, for texture-less equipment materials.
@@ -727,6 +741,7 @@ impl<'a> ModelBuilder<'a> {
             unmapped: HashMap::new(),
             animated: Vec::new(),
             caustic: Vec::new(),
+            city: Vec::new(),
         }
     }
 
@@ -1193,6 +1208,19 @@ impl<'a> ModelBuilder<'a> {
             }
             None => (slots, fallback),
         };
+        // A node with `CityLightsR` (OAE's city blocks) lights the windows of its
+        // light-mapped materials.
+        let city = scene
+            .controllers_of(node.id)
+            .find_map(crate::statetex::CityLights::from_controller);
+        let (slots, fallback) = match city {
+            Some(c) => {
+                let slots: Vec<usize> = slots.iter().map(|&i| self.city_material(i, c)).collect();
+                let fallback = if slots.len() == 1 { slots[0] } else { fallback };
+                (slots, fallback)
+            }
+            None => (slots, fallback),
+        };
         // A node with `Caustics` shows the under-water light on its materials.
         let caustics = scene
             .controllers_of(node.id)
@@ -1230,6 +1258,16 @@ impl<'a> ModelBuilder<'a> {
         let Some(light_map) = self.model.materials[index].light_map.clone() else {
             return index;
         };
+        // Lit windows that cannot be placed are left out; they light nothing by day.
+        if self.model.materials[index].city_lights.is_some() {
+            let mut variant = self.model.materials[index].clone();
+            variant.light_map = None;
+            variant.city_lights = None;
+            self.model.materials.push(variant);
+            let i = self.model.materials.len() - 1;
+            self.unmapped.insert(index, i);
+            return i;
+        }
         let placed = scene
             .texture_maps_of(id)
             .find(|t| t.kind.eq_ignore_ascii_case("selfillu"))
@@ -1282,6 +1320,24 @@ impl<'a> ModelBuilder<'a> {
         self.model.materials.push(variant);
         let i = self.model.materials.len() - 1;
         self.animated.push((index, animation, i));
+        i
+    }
+
+    /// The variant of material `index` whose light map shows lit windows (`city`); `index`
+    /// itself without a light map or when it already does.
+    fn city_material(&mut self, index: usize, city: crate::statetex::CityLights) -> usize {
+        let m = &self.model.materials[index];
+        if m.light_map.is_none() || m.city_lights == Some(city) {
+            return index;
+        }
+        if let Some(&(_, _, i)) = self.city.iter().find(|(m, c, _)| *m == index && *c == city) {
+            return i;
+        }
+        let mut variant = self.model.materials[index].clone();
+        variant.city_lights = Some(city);
+        self.model.materials.push(variant);
+        let i = self.model.materials.len() - 1;
+        self.city.push((index, city, i));
         i
     }
 
@@ -1378,6 +1434,17 @@ impl<'a> ModelBuilder<'a> {
             let c = |v: u8| srgb_to_linear(v as f32 / 255.0);
             Vec4::new(c(m.diffuse[0]), c(m.diffuse[1]), c(m.diffuse[2]), 1.0)
         };
+        // `CityLights` on the material or on its self-illumination map: the map is a
+        // picture of lit windows (`crate::statetex`).
+        let city_lights = light_map.as_ref().and_then(|_| {
+            std::iter::once(id)
+                .chain(scene.texture_maps_of(id).map(|t| t.id))
+                .find_map(|target| {
+                    scene
+                        .controllers_of(target)
+                        .find_map(crate::statetex::CityLights::from_controller)
+                })
+        });
         let asset = MaterialAsset {
             name: name.to_string(),
             base_color,
@@ -1394,6 +1461,9 @@ impl<'a> ModelBuilder<'a> {
             texture_flags: m.texture_flags,
             animation: None,
             caustics: None,
+            uv_offset: Vec2::ZERO,
+            emissive_untinted: false,
+            city_lights,
         };
         let textured = asset.base_texture.is_some();
         self.model.materials.push(asset);

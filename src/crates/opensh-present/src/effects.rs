@@ -35,8 +35,8 @@ use opensh_sim::snapshot::UnitView;
 use opensh_sim::state::{ClassParams, SimState, UnitClass};
 use opensh_sim::{SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
 
-use crate::sea::SeaGrids;
-use crate::world::{HullShape, TORPEDO_HALF};
+use crate::shape::{HullShape, TORPEDO_HALF};
+use opensh_app::sea::SeaGrids;
 use opensh_app::ship_spray::BowSpray;
 use opensh_sim::pose::UnitPose;
 use opensh_sim::pose::pose_point;
@@ -181,7 +181,7 @@ struct HullTrack {
 }
 
 /// Deck height above the sea level (m) of a boat whose reference point is at `y`.
-pub(crate) fn deck_height(beam: f64, y: f64) -> f64 {
+pub fn deck_height(beam: f64, y: f64) -> f64 {
     FREEBOARD_PER_BEAM * beam + y
 }
 

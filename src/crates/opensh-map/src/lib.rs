@@ -28,7 +28,8 @@
 //! [`tools`] the plotting tools, [`view`] map geometry, [`terrain`] the chart's land and
 //! relief, [`grid`] the naval grid, [`contacts`] the crew's contacts, [`style`] `Maps.cfg`
 //! and the map art, [`font`] the bitmap fonts, [`draw`] the 2D raster, [`text_ids`] the
-//! ids of the lines the maps show (the game's `opensh::map` is this crate).
+//! ids of the lines the maps show (`opensh_player::text_ids`; the game's `opensh::map` is this
+//! crate).
 
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
@@ -51,7 +52,7 @@ pub mod style;
 mod symbols;
 pub mod terrain;
 mod text;
-pub mod text_ids;
+pub use opensh_player::text_ids;
 pub mod tools;
 pub mod view;
 
@@ -83,7 +84,7 @@ use self::style::{MapArt, MapSettings};
 use self::terrain::Chart;
 use self::tools::{Drawing, Measurement, ToolState};
 use self::view::{MapCamera, MapFrame};
-use opensh_gamesound::messages::Messages;
+use opensh_player::messages::Messages;
 
 /// Which map is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

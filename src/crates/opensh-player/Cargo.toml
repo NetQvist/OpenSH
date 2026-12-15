@@ -1,0 +1,18 @@
+[package]
+name = "opensh-player"
+description = "Layer 3: the player's side as plain data: the lines shown (messages, text ids), the player's actions and orders, the view modes; no audio, window or renderer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+opensh-assets.workspace = true
+opensh-core.workspace = true
+opensh-formats.workspace = true
+opensh-save.workspace = true
+opensh-sim.workspace = true
+opensh-vfs.workspace = true
+
+[lints]
+workspace = true

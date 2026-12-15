@@ -79,7 +79,7 @@ mission's own come with the mission loader.
   anti-submarine net, sir!" (`NetCaught`), both alarms; the watch officer's "Survivors in
   the water, sir!" (`Survivors`) for a sinking the boat saw.
 - *Sound and effects*: a mine goes off with the depth-charge explosion cue and its bursts
-  under water (`sound_map.rs` in `opensh-gamesound`, the game's `effects.rs`; the data has no mine sound); a net contact plays
+  under water (`sound_map.rs` in `opensh-gamesound`, `effects.rs` in `opensh-present`; the data has no mine sound); a net contact plays
   the data's `Collisions.AntiSubmarineNet_int` inside the boat, `_ext` outside. Each
   lifeboat within its sound's radius (30 m) plays the sound source of the lifeboat
   library's sound file (`LifeBoat&Debris.dsd`: the packs' lifeboat loop) at that file's

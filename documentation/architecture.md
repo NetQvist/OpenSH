@@ -9,13 +9,16 @@ above the highest layer it depends on):
 ```
  layer 5   opensh  (bin + lib: the game, window loop, headless runner)     opensh-viewer (bin)
               |  depends on every crate below except opensh-inspect, opensh-testkit
- layer 4   opensh-map
-              (campaign, gamesound, ui, sim, render, world, save, core, formats, memtrack, vfs)
- layer 3   opensh-campaign      opensh-gamesound      opensh-ui        opensh-app
-              (sim, save, assets, (sim, audio, assets,  (assets, core,   (assets, core, formats, memtrack,
-               core, formats,      core, formats, vfs)   formats,         ocean, render, vfs, world)
-               vfs)                                      memtrack,
-                                                         render, vfs)
+ layer 4   opensh-map                 opensh-gamesound          opensh-present
+              (campaign, player, ui,     (player, sim, audio,      (app, player, ui, sim, render,
+               sim, render, world,        assets, core, formats,    assets, save, core, formats,
+               save, core, formats,       vfs)                      vfs)
+               memtrack, vfs)
+ layer 3   opensh-campaign      opensh-player        opensh-ui        opensh-app
+              (sim, save, assets, (sim, save, assets,  (assets, core,   (assets, core, formats, memtrack,
+               core, formats,      core, formats, vfs)  formats,         ocean, render, vfs, world)
+               vfs)                                     memtrack,
+                                                        render, vfs)
  layer 2   opensh-sim                              opensh-render
               (assets, core, formats,                 (assets, core)
                ocean, save, vfs)
@@ -31,7 +34,9 @@ The window event loop and the headless scripted runner live in `opensh` (`window
 `headless.rs`), not in a shared crate: `opensh-app` is the shell the game and the viewer
 share (logging, data roots, profiles, sea, terrain and harbour setup), not a loop.
 `opensh-ui` depends on the renderer but not on the simulation; `opensh-app` and the renderer
-do not know the simulation or the campaign.
+do not know the simulation or the campaign. `opensh-player` holds the game's plain data that
+the game's library crates share (message text, text ids, the player's actions, view modes)
+without the sound engine, so the maps and the presentation do not pull audio in.
 
 | Crate | Kind | Status |
 |-------|------|--------|
@@ -46,9 +51,11 @@ do not know the simulation or the campaign.
 | `opensh-render` | lib, layer 2 | wgpu renderer v1 (`documentation/rendering/README.md`): engine-neutral `SceneDesc`, generational handles, HDR forward pass (Lambert + GGX sun, hemispheric ambient, light maps, alpha-to-coverage masks), MSAA 4x, ACES tonemap, reverse-Z; headless `render_image` and window surfaces; Vulkan first |
 | `opensh-sim` | lib, layer 2 | deterministic fixed-step simulation (ADR 0013, 0016; `simulation/README.md`): `SimState` tables, 20 Hz ticks, orders → AI → physics → weapons → damage → sensors, events and snapshots; unit classes from `.sim`/`.cfg`, `.mis` missions, AI helmsmen; `pose` (`UnitPose`, the shown pose of a unit, and its rotation) and `orders` (hard over, periscope depth) and `mission_info` (`MissionInfo`: a scenario's start by the mission clock, the frame's origin) shared by the game and its library crates; pairwise queries (sensors, collisions, avoidance) through a spatial broad phase (`broad`), the visual passes on several threads for many units (`simulation/core.md`, "Performance") |
 | `opensh-campaign` | lib, layer 3 | campaign world (`campaign/README.md`): the three campaign layers, random/scripted/land groups placed and dead-reckoned at a time and area (deterministic by seed), streaming in and out around the player, as the sim's mission types; depends on `opensh-sim` |
-| `opensh-gamesound` | lib, layer 3 | the game's sound and speech (ADR 0023, `game/sound.md`): `audio` (`GameAudio`: output, listener `Ears`, unit loops, event one-shots, beds, creaks, voice lines, music), `sound_map` (what plays when; `Vantage` → listening place), `unit_sounds` (a model's `.dsd` sound sources), `speech` (the crew's reports as text and voice), `music` (the situation), `events` (the event log), `messages` (the data's officer strings); knows no camera, window or renderer: the game hands in the `Ears` and the shown poses |
+| `opensh-gamesound` | lib, layer 4 | the game's sound and speech (ADR 0023, `game/sound.md`): `audio` (`GameAudio`: output, listener `Ears`, unit loops, event one-shots, beds, creaks, voice lines, music), `sound_map` (what plays when; `Vantage` → listening place, `Vantage` and `GunReport` from `opensh-player`), `unit_sounds` (a model's `.dsd` sound sources), `speech` (the crew's reports as text and voice), `music` (the situation), `events` (the event log), `messages` (the data's officer strings; `opensh_player::messages` re-exported); knows no camera, window or renderer: the game hands in the `Ears` and the shown poses |
 | `opensh-ui` | lib, layer 3 | 2D interface from the original layout file (`ui/README.md`): item tree with per-page canvas (1024x768 / 1920x1080), ADR 0008 placement (centred screen pages, anchored HUD pieces), textures with mips and bitmap fonts, renderer-neutral draw list, CPU rasterizer (linear premultiplied, trilinear/bicubic), hover/click state and hit-testing; headless `page` example |
-| `opensh-map` | lib, layer 4 | the navigation and attack maps (`game/maps.md`): `MapState` (cameras, course, drawings, tracks, contacts, the navigator, the land sites' designation), the CPU raster (`draw::Canvas`), the original's bitmap fonts drawn scaled (`font`), the chart from `opensh_world` (`terrain`), the naval grid (`grid`), `Maps.cfg` and the map art (`style`), the plotting tools (`tools`), the ids of its lines (`text_ids`, re-exported by the game's `text_ids`); turns a snapshot into the map image; the game's `opensh::map` is this crate |
+| `opensh-map` | lib, layer 4 | the navigation and attack maps (`game/maps.md`): `MapState` (cameras, course, drawings, tracks, contacts, the navigator, the land sites' designation), the CPU raster (`draw::Canvas`), the original's bitmap fonts drawn scaled (`font`), the chart from `opensh_world` (`terrain`), the naval grid (`grid`), `Maps.cfg` and the map art (`style`), the plotting tools (`tools`), the ids of its lines (`text_ids`: `opensh_player::text_ids` re-exported); turns a snapshot into the map image; the game's `opensh::map` is this crate |
+| `opensh-player` | lib, layer 3 | the game's plain data below the game and its library crates, without audio, window or renderer: `messages` (`Messages`: the officers' message text and the contact range classes from the data), `text_ids` (ids of the lines the game and the maps show), `controls` (`Action`, fire control, actions → simulation commands, the F1 list), `attack` (`AttackAction`, `NoteField`), `guns` (`GunAction`, `GunReport`), `view` (`ViewMode`, `Vantage`); the game re-exports `controls` and `text_ids` at their old paths |
+| `opensh-present` | lib, layer 4 | the presentation of simulation state for the renderer (`game/rendering.md`): `shape` (`HullShape`, `pose_transform`), `station_eye` (the surfaced stations' eyes and library cameras), `clicks` (a model's clickable station objects), `effects` (wakes, torpedo tracks, bursts, smoke), `launch` (the launches the effects keep), `sinking` (damaged and sinking ships), `hull_marks` (hull damage marks, saved), `combat` (the gun and air tables per publish, flashes, tracers, bursts, crashes); knows no window, audio or game loop; the game re-exports these modules at their old paths (`opensh::effects`, …) |
 | `opensh-app` | lib, layer 3 | shared application shell: logging setup, data roots and mod layers (`--data` / `OPENSH_DATA`, `--mod` / `OPENSH_MODS`), data profiles (`profile`: stock/OAE/GWX detection, per-profile settings from `profiles/<id>.ini` plus the user's override; ADR 0019), key bindings (`keys`: the data's keyboard command files, the pack keys, the `keys.ini` overrides read and written; what a command does stays in the game's `keymap`), screenshot writing (PNG/JPG), unit-to-scene import, renderer options from flags, F1 controls panel and overlay colours, the sea (wave grids on a worker thread or synchronous), the land in a frame (`coast`: ground textures, `TerrainStream` with an upload cap), harbours (`harbour`: `HarbourKit`, `TerrainGround`) and the data's cloud textures (`clouds`); used by the viewer and the game |
 | `opensh-viewer` | bin | orbit and first-person cameras, F1 controls list, model search and swap; demo or data scene, headless `--screenshot` (PNG/JPG) or a winit window with orbit camera; plays model animation clips (`P`, `,`/`.`, `--anim`, `--anim-time`); the model at sea with wake, funnel smoke, fire and torpedo hits (`--ocean`, `--wake`, `--smoke`, `--fire`, `--hit`) |
 | `opensh-inspect` | bin | `files`, `ini`, `records`, `scene`, `morphs` (every morph track with its target, keys and frame size), `tga` (`--png` writes the decoded image) subcommands over the VFS; `crop` enlarges part of a screenshot (observation work, no data root) |
@@ -66,7 +73,8 @@ Design principles:
   OpenSH ships no original content.
 - `main.rs` files only parse and dispatch; the game crate holds wiring and per-frame
   orchestration; whatever turns simulation state into pictures, sound or text belongs in a
-  library crate (`instructions/code-conventions.md`).
+  library crate (`opensh-present`, `opensh-gamesound`, `opensh-map`;
+  `instructions/code-conventions.md`).
 - Faithful gameplay and data, improved visuals (`decisions/0009-modern-renderer.md`).
 - Multithreaded: job system, separate simulation/render/audio threads, fixed-step
   deterministic simulation handing immutable snapshots to the renderer (the newest one plus

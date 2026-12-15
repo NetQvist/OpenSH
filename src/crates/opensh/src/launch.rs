@@ -18,7 +18,6 @@ use glam::{DVec3, Vec3};
 use opensh_render::LaunchVisual;
 use opensh_render::launch::{LAUNCH_LIFE, launch_direction, travel};
 use opensh_sim::snapshot::UnitView;
-use opensh_sim::{SimEvent, SimEventKind, UnitId};
 
 use crate::world::{TORPEDO_HALF, World};
 use opensh_sim::pose::UnitPose;
@@ -31,41 +30,7 @@ pub const BLEND_START: f64 = 1.5;
 /// See [`BLEND_START`].
 pub const BLEND_END: f64 = 2.5;
 
-/// One torpedo fired.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Launch {
-    /// The boat that fired.
-    pub shooter: UnitId,
-    /// The torpedo.
-    pub torpedo: UnitId,
-    /// The tube.
-    pub tube: u8,
-    /// Simulation time of the shot (s).
-    pub time: f64,
-}
-
-/// Keeps the launches of `events` in `launches` and drops those older than
-/// [`LAUNCH_LIFE`] seconds.
-pub fn record(launches: &mut Vec<Launch>, events: &[SimEvent]) {
-    for e in events {
-        if let SimEventKind::TorpedoFired {
-            shooter,
-            torpedo,
-            tube,
-        } = e.kind
-        {
-            launches.push(Launch {
-                shooter,
-                torpedo,
-                tube,
-                time: e.tick.seconds(),
-            });
-        }
-    }
-    if let Some(now) = events.last().map(|e| e.tick.seconds()) {
-        launches.retain(|l| now - l.time < f64::from(LAUNCH_LIFE));
-    }
-}
+pub use opensh_present::launch::{Launch, record};
 
 /// A launch's tube in the mission frame: mouth and launch direction, the boat's velocity.
 struct Tube {
@@ -174,29 +139,9 @@ use opensh_core::angle::wrap_pi_shifted as wrap;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opensh_sim::Tick;
 
     #[test]
-    fn launches_are_kept_for_their_life() {
-        let fired = |tick: u64, torpedo: u32| SimEvent {
-            tick: Tick(tick),
-            kind: SimEventKind::TorpedoFired {
-                shooter: UnitId(0),
-                torpedo: UnitId(torpedo),
-                tube: 1,
-            },
-        };
-        let mut l = Vec::new();
-        record(&mut l, &[fired(10, 5)]);
-        assert_eq!(l.len(), 1);
-        assert_eq!(l[0].tube, 1);
-        assert_eq!(l[0].time, Tick(10).seconds());
-        // Much later: the old one is dropped, the new one kept.
-        let later =
-            10 + (f64::from(LAUNCH_LIFE + 1.0) * f64::from(opensh_sim::TICKS_PER_SECOND)) as u64;
-        record(&mut l, &[fired(later, 6)]);
-        assert_eq!(l.len(), 1);
-        assert_eq!(l[0].torpedo, UnitId(6));
+    fn launch_paths_wrap_and_blend_smoothly() {
         assert!((wrap(3.5 * std::f64::consts::PI) + 0.5 * std::f64::consts::PI).abs() < 1e-9);
         assert!((smooth(0.5) - 0.5).abs() < 1e-12);
     }

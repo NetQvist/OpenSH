@@ -2,7 +2,7 @@
 //! `documentation/rendering/sinking.md`, "Sinking ships"): every frame each ship that is damaged,
 //! burning or sinking becomes a `ShipVisual` for `Renderer::set_ships` (waterline foam, boil,
 //! bubbles, fires and their light, oil, wet hull, debris), and a broken ship's hull halves
-//! are posed by the world (`crate::world`).
+//! are posed by the game's world (`opensh::world`).
 //!
 //! The pose is the simulation's (it carries the flooding trim and list and the sinking
 //! motion); the times come from the events (`Damaged`, `Sunk`) or, for a ship already
@@ -21,7 +21,7 @@ use opensh_sim::fire::FireKind;
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::{SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
 
-use crate::world::{HullShape, pose_transform};
+use crate::shape::{HullShape, pose_transform};
 use opensh_sim::pose::UnitPose;
 
 /// A sunk hull deeper than this with no fire left is no longer handed to the renderer

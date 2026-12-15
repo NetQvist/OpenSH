@@ -28,7 +28,7 @@ pub(super) fn angle_minutes(deg: f64, ns: [char; 2]) -> String {
 
 pub(super) fn measurement_text(
     m: Measurement,
-    words: &opensh_gamesound::messages::Messages,
+    words: &opensh_player::messages::Messages,
 ) -> String {
     use crate::text_ids as tx;
     match m {

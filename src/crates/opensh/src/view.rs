@@ -22,7 +22,7 @@ use std::sync::Arc;
 use crate::periscope::{self, Optic, OpticSet};
 use crate::station_eye::{self, StationCamera, StationCameras, StationEyes};
 use opensh_gamesound::audio::Ears;
-use opensh_gamesound::sound_map::{self, Vantage};
+use opensh_gamesound::sound_map;
 use opensh_sim::pose::UnitPose;
 
 /// Bridge eye height above the boat's reference point (at sea level when surfaced) in
@@ -119,115 +119,7 @@ pub fn free_ramp_distance(t: f64) -> f64 {
     }
 }
 
-/// Which camera is active.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ViewMode {
-    /// Orbit around the focused unit.
-    External,
-    /// On the bridge of the player's boat (zoomed: the binoculars).
-    Bridge,
-    /// Through the attack periscope of the player's boat.
-    Periscope,
-    /// Through the observation periscope.
-    ObsPeriscope,
-    /// Through the UZO on the bridge.
-    Uzo,
-    /// At the deck gun (F10): behind the breech, its sight when zoomed.
-    DeckGun,
-    /// At a flak gun (F11; which one: [`View::flak_index`]).
-    Flak,
-    /// The free camera: flies through the scene (arrows, Home/End, mouse look).
-    Free,
-    /// The ship camera (F12, then `,`): fixed on the player's boat, moving with it;
-    /// a drag swings it round and over the boat, Home moves it away.
-    Ship,
-    /// The remote camera (the data's `Remote_camera`): rides behind one of the player's
-    /// weapons in flight (`crate::remote_cam`); its shot is [`View::remote_shot`].
-    Remote,
-}
-
-impl ViewMode {
-    /// Parses `external`, `bridge`, `periscope` (or `attack`), `observation` (or
-    /// `obs-periscope`), `uzo`, `deck-gun`, `flak`, `free` or `ship`.
-    pub fn parse(s: &str) -> Option<Self> {
-        match s.to_ascii_lowercase().as_str() {
-            "external" => Some(Self::External),
-            "bridge" => Some(Self::Bridge),
-            "periscope" | "attack" => Some(Self::Periscope),
-            "observation" | "obs-periscope" => Some(Self::ObsPeriscope),
-            "uzo" => Some(Self::Uzo),
-            "deck-gun" | "deckgun" => Some(Self::DeckGun),
-            "flak" | "flak-gun" => Some(Self::Flak),
-            "free" | "free-camera" => Some(Self::Free),
-            "ship" | "ship-camera" => Some(Self::Ship),
-            "remote" | "remote-camera" => Some(Self::Remote),
-            _ => None,
-        }
-    }
-
-    /// The line naming the view on the HUD (the data's camera names, the orbit and the free
-    /// camera both `EXTERNAL VIEW` as in [`View::title_string`]; OpenSH's own for the remote
-    /// camera).
-    pub fn text_id(self) -> u32 {
-        use crate::text_ids as t;
-        match self {
-            Self::External => t::EXTERNAL_VIEW,
-            Self::Bridge => t::BRIDGE_VIEW,
-            Self::Periscope => t::ATTACK_PERISCOPE_VIEW,
-            Self::ObsPeriscope => t::OBS_PERISCOPE_VIEW,
-            Self::Uzo => t::UZO_VIEW,
-            Self::DeckGun => t::DECK_GUN_VIEW,
-            Self::Flak => t::FLAK_VIEW,
-            Self::Free => t::EXTERNAL_VIEW,
-            Self::Ship => t::SHIP_CAMERA_VIEW,
-            Self::Remote => t::REMOTE_CAMERA,
-        }
-    }
-
-    /// A first-person view from the player's boat.
-    pub fn first_person(self) -> bool {
-        !matches!(
-            self,
-            Self::External | Self::Free | Self::Ship | Self::Remote
-        )
-    }
-
-    /// Looks through a periscope (eye at the periscope head; the own boat is drawn).
-    pub fn periscope(self) -> bool {
-        matches!(self, Self::Periscope | Self::ObsPeriscope)
-    }
-
-    /// The periscope this view looks through, if it is one.
-    pub fn scope(self) -> Option<Scope> {
-        match self {
-            Self::Periscope => Some(Scope::Attack),
-            Self::ObsPeriscope => Some(Scope::Observation),
-            _ => None,
-        }
-    }
-
-    /// At a gun (deck gun or flak).
-    pub fn gun(self) -> bool {
-        matches!(self, Self::DeckGun | Self::Flak)
-    }
-
-    /// Where this camera hears from: inside the hull at a periscope or when a station
-    /// screen covers the view (`station_open`: maps, crew screen, recognition manual, the
-    /// 2D pages such as the briefing, or one of the boat's rooms), on deck at the bridge,
-    /// UZO and guns, else outside.
-    pub fn vantage(self, station_open: bool) -> Vantage {
-        if station_open || self.periscope() {
-            Vantage::Station
-        } else if matches!(
-            self,
-            Self::External | Self::Free | Self::Ship | Self::Remote
-        ) {
-            Vantage::Outside
-        } else {
-            Vantage::Deck
-        }
-    }
-}
+pub use opensh_player::view::ViewMode;
 
 /// Where an optic was left: its train relative to the bow, its elevation and its power.
 /// Each periscope keeps its own ([`View::scope_aims`]): the two are separate instruments,
@@ -1672,8 +1564,6 @@ mod tests {
         assert_eq!(free.title_string(), Some(3701));
         assert_eq!(ship.title_string(), Some(3714));
         assert_eq!(View::default().title_string(), None);
-        assert_eq!(ViewMode::parse("ship"), Some(ViewMode::Ship));
-        assert_eq!(ViewMode::Ship.text_id(), crate::text_ids::SHIP_CAMERA_VIEW);
     }
 
     #[test]

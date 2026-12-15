@@ -47,6 +47,37 @@
 - **Headless** runs (`headless.rs`, `session.rs`) step the same `opensh_sim::step` directly
   on the calling thread: deterministic for a given seed and script.
 
+## Data on the simulation thread
+
+Once the mission runs, the thread that ticks it reads no data file: a read there stalls
+every tick behind the disk and a parse. `opensh_vfs::stats::watch_thread` marks the
+simulation thread for its whole run and a headless run's ticks (`step` and the patrol's
+`after_tick`); a `Vfs::read` on a marked thread is counted and named (a warning per file,
+`stats::watched_reads`, per thread `stats::thread_watched_reads`; `OPENSH_VFS_TRACE` gives
+its call stack). The simulation itself holds no `Vfs`; only a campaign patrol reads during
+ticks: the traffic it streams in, the air cover's aircraft, the pack boats, the other
+boats' kills (a class's tonnage) all load their classes' files (`.cfg`, `.sim`, `.eqp`,
+`.sns`, `.zon`, `.dat`: about 300 reads in six hours off the Western Approaches, stock).
+
+They are read ahead (`campaign::prefetch::ClassPrefetch`): a worker of the patrol reads
+every catalogued class's `.cfg` at the start, and after every streaming update the
+streamer asks it for the classes the next update may spawn: the campaign's groups within
+1.25 × the leave radius at the next update's time, the anti-submarine aircraft of the
+day's squadrons of the air bases and carriers (the only ones the air cover sends), the
+last report scan's friendly boats and the player's class. The worker reads each class's
+unit-folder files into a `Vfs` `Preread` (the model `.dat` only for a submarine class not
+loaded yet, whose load reads the whole model) and parses its `.dat`, `.zon` and `.sim` as the units'
+readers share them (`opensh_assets::shared::unit_scene`), keeping them alive. The patrol's
+`Vfs` answers reads of the held files from memory. A streaming update first waits until
+every class asked for is read (at ×1 the worker is done a minute early; at high
+compression the wait is what the read would have cost the thread). Classes not asked for
+in 60 updates (a game hour) are let go. A restored patrol asks at once
+(`saves.rs`). Deterministic: the bytes and parsed files are the data's, so a spawn gets
+the same unit whether its class was read ahead or (a miss, flagged) on the thread.
+Held in that run: 31 classes, 0.7 MB of files plus every `.cfg` and the parsed unit files.
+`real_campaign_ticks_read_no_files` runs that patrol and checks that nothing is read on
+the ticking thread.
+
 Time compression levels: ×1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 (the original's range,
 `notes/manual/player-interface.md`). As in the original, values above ×32 can be set only
 while the navigation map (F5) is open; leaving it drops a higher compression to ×32 (window

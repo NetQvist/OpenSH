@@ -18,6 +18,7 @@ pub mod career;
 pub mod desk;
 pub mod listing;
 pub mod outfit;
+pub mod prefetch;
 pub mod world;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +35,9 @@ use opensh_vfs::Vfs;
 
 /// Simulation seconds between two streaming updates (one game minute; our choice).
 pub const STREAM_INTERVAL: f64 = 60.0;
+/// The read-ahead looks this much beyond the leave radius (`prefetch`; our choice: a
+/// quarter more, 60 km at the usual 200 km radius, far more than a minute's way).
+const READ_AHEAD_MARGIN: f64 = 1.25;
 /// Mission `Type` code given to the player's boat (submarines are 200..299; the class
 /// decides the rest).
 const PLAYER_TYPE_CODE: i64 = 200;
@@ -97,8 +101,10 @@ pub struct StreamStats {
 pub struct PatrolStreamer {
     campaign: Arc<Campaign>,
     streamer: Streamer,
+    /// The data, its spawned classes' files read ahead (`prefetch`).
     vfs: Vfs,
     catalog: UnitCatalog,
+    prefetch: prefetch::ClassPrefetch,
     start: PatrolStart,
     next_update: f64,
     groups: BTreeMap<GroupKey, (String, Vec<UnitId>)>,
@@ -311,8 +317,65 @@ impl PatrolStreamer {
         Ok(())
     }
 
+    /// Asks the read-ahead worker for the classes the next streaming update may spawn
+    /// around the boat (`prefetch`): after every update, and once a saved patrol is
+    /// restored.
+    pub fn read_ahead(&self, state: &SimState) {
+        let Some(player) = state.player() else {
+            return;
+        };
+        let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+        let centre = origin
+            .offset(state.bodies[player.index()].position)
+            .wrapped()
+            .to_geo();
+        let next = self.time_at(self.next_update.max(state.tick.seconds()));
+        // Groups enter within the radius and stay to the leave factor; a margin for the
+        // boat's and the groups' way until the next update. (The other boats' reports
+        // reach farther, but read only the classes' `.cfg`s, all read ahead at the start.)
+        let reach = self.start.radius_m * opensh_campaign::LEAVE_FACTOR * READ_AHEAD_MARGIN;
+        let mut classes: BTreeSet<String> = self
+            .world
+            .spawn_classes(next.date_code())
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        classes.insert(state.class_of(player).name.clone());
+        for g in self.campaign.spawns_in(
+            next,
+            &opensh_campaign::Area::around(centre, reach),
+            self.seed,
+        ) {
+            classes.extend(g.units.into_iter().map(|u| u.class));
+        }
+        // A class the scenario has loaded is not loaded again (only its units' files are
+        // read): its whole model is not needed.
+        let loaded: BTreeSet<String> = state
+            .classes
+            .iter()
+            .map(|c| c.name.to_ascii_lowercase())
+            .collect();
+        self.prefetch.request(
+            classes
+                .iter()
+                .map(|c| (c.as_str(), !loaded.contains(&c.to_ascii_lowercase()))),
+        );
+    }
+
+    /// The read-ahead's classes held and the bytes of their held files.
+    pub fn read_ahead_held(&self) -> (usize, usize) {
+        self.prefetch.held()
+    }
+
     /// One streaming update around the player's boat now.
     pub fn update(&mut self, state: &mut SimState) {
+        // The classes asked for after the last update are in memory (`prefetch`).
+        self.prefetch.wait();
+        self.update_now(state);
+        self.read_ahead(state);
+    }
+
+    fn update_now(&mut self, state: &mut SimState) {
         let now = state.tick.seconds();
         self.next_update = now + STREAM_INTERVAL;
         let Some(player) = state.player() else {
@@ -772,11 +835,16 @@ pub fn patrol_scenario_with(
         anyhow::bail!("campaign boat class `{}` did not load", start.boat);
     }
     let campaign_arc = Arc::new(campaign);
+    let prefetch = prefetch::ClassPrefetch::new(
+        &Vfs::shared(vfs.roots().iter().cloned()).context("opening data roots")?,
+        &catalog,
+    );
     let mut streamer = PatrolStreamer {
         campaign: Arc::clone(&campaign_arc),
         streamer: Streamer::new(start.radius_m, seed),
-        vfs: Vfs::shared(vfs.roots().iter().cloned()).context("opening data roots")?,
+        vfs: prefetch.vfs().clone(),
         catalog,
+        prefetch,
         start: start.clone(),
         next_update: 0.0,
         groups: BTreeMap::new(),

@@ -643,7 +643,7 @@ impl Interiors {
             mut view,
             ..
         } = b;
-        view.bind_crew(&uploaded);
+        view.bind(&uploaded);
         let instances = uploaded.instances.clone();
         let clicks = crate::room_pick::room_clicks(view.interior());
         self.rooms.push(Loaded {
@@ -928,8 +928,69 @@ pub fn gauges(p: &PlayerView, boat: Option<&UnitView>, clock_hours: f64) -> Inte
         under_keel_m: p.depth_under_keel.map_or(500.0, |d| d.max(0.0) as f32),
         clock_hours: clock_hours.rem_euclid(24.0) as f32,
         tube_switches: switches,
+        lamps: lamp_states(p),
+        glass_cracked: glass_cracked(p),
         ..InteriorState::default()
     }
+}
+
+/// The indicator bulbs' states (`SelfColor`, `opensh_assets::statetex::lamp_variable`;
+/// what drives each is our reading, `notes/formats/controllers/state-materials.md`):
+/// - a tube's lamp: 0 (its first colour, white) empty, 1 (red) reloading, 2 (green)
+///   loaded, as the attack panels' tube lamps show reloading red and loaded green;
+/// - the pattern-torpedo lamp: 1 (green) when the selected tube holds a FaT or LuT;
+/// - the telegraph lamps: 1 when that engine runs astern;
+/// - the battery lamps: 1 while the electric motors draw on the battery;
+/// - the torpedo computer's automatic update: 1 off, 2 on (0 without a computer).
+pub fn lamp_states(p: &PlayerView) -> std::collections::HashMap<i32, usize> {
+    use opensh_assets::statetex::lamp_variable as v;
+    use opensh_sim::weapons::GuidanceKind;
+    let mut lamps = std::collections::HashMap::new();
+    for t in &p.tubes {
+        let i = usize::from(t.index);
+        if i >= v::TUBES {
+            continue;
+        }
+        let state = if t.reload_seconds > 0.0 {
+            1
+        } else if t.loaded.is_some() {
+            2
+        } else {
+            0
+        };
+        lamps.insert(v::TUBE_FIRST + i as i32, state);
+    }
+    let selected = p
+        .tdc
+        .as_ref()
+        .and_then(|tdc| p.tubes.iter().find(|t| t.index == tdc.tdc.tube));
+    let pattern =
+        selected.is_some_and(|t| matches!(t.guidance, Some(GuidanceKind::Fat | GuidanceKind::Lut)));
+    lamps.insert(v::PATTERN_TORPEDO, usize::from(pattern));
+    let astern = usize::from(astern(p.answered_telegraph));
+    lamps.insert(v::TELEGRAPH_PORT, astern);
+    lamps.insert(v::TELEGRAPH_STARBOARD, astern);
+    let drawing = usize::from(!p.on_diesels && p.shaft_share > 0.0);
+    lamps.insert(v::BATTERY_FIRST, drawing);
+    lamps.insert(v::BATTERY_FIRST + 1, drawing);
+    let auto = p
+        .tdc
+        .as_ref()
+        .map_or(0, |t| if t.tdc.auto_update { 2 } else { 1 });
+    lamps.insert(v::AUTO_UPDATE, auto);
+    lamps
+}
+
+/// The gauge glass of the rooms is cracked (`TextureChanger`) while the command room is
+/// heavily damaged or worse (the damage page's level; our reading).
+pub fn glass_cracked(p: &PlayerView) -> bool {
+    use opensh_sim::crew::Compartment;
+    use opensh_sim::damage::DamageLevel;
+    p.damage.as_ref().is_some_and(|d| {
+        d.locations
+            .iter()
+            .any(|l| l.location == Compartment::CommandRoom && l.level >= DamageLevel::Heavy)
+    })
 }
 
 /// The rooms' hatches (the hatch order, `opensh_sim::fittings`): open, and the simulation
@@ -1067,5 +1128,50 @@ mod tests {
         assert_eq!(g.telegraph, [9.0, 9.0]);
         assert!((g.clock_hours - 1.5).abs() < 1e-6);
         assert_eq!(telegraph_step(EngineOrder::Stop), 5.0);
+    }
+
+    /// The bulbs follow the tubes, the telegraph, the battery and the torpedo computer; the
+    /// glass cracks with a heavily damaged command room.
+    #[test]
+    fn lamps_follow_the_boat() {
+        use opensh_assets::statetex::lamp_variable as v;
+        use opensh_sim::weapons::TubeView;
+        let tube = |index, loaded: bool, reload_seconds| TubeView {
+            index,
+            loaded: loaded.then(|| "G7e".to_string()),
+            reload_seconds,
+            ..TubeView::default()
+        };
+        let p = PlayerView {
+            tubes: vec![
+                tube(0, true, 0.0),
+                tube(1, false, 30.0),
+                tube(2, false, 0.0),
+            ],
+            answered_telegraph: EngineOrder::HalfAstern,
+            on_diesels: false,
+            shaft_share: 0.4,
+            ..PlayerView::default()
+        };
+        let lamps = lamp_states(&p);
+        assert_eq!(lamps[&v::TUBE_FIRST], 2);
+        assert_eq!(lamps[&(v::TUBE_FIRST + 1)], 1);
+        assert_eq!(lamps[&(v::TUBE_FIRST + 2)], 0);
+        assert!(!lamps.contains_key(&(v::TUBE_FIRST + 3)));
+        assert_eq!(lamps[&v::TELEGRAPH_PORT], 1);
+        assert_eq!(lamps[&v::BATTERY_FIRST], 1);
+        assert_eq!(lamps[&v::AUTO_UPDATE], 0);
+        assert_eq!(lamps[&v::PATTERN_TORPEDO], 0);
+        assert!(!glass_cracked(&p));
+        let ahead = PlayerView {
+            answered_telegraph: EngineOrder::Full,
+            on_diesels: true,
+            ..p
+        };
+        let lamps = lamp_states(&ahead);
+        assert_eq!(
+            (lamps[&v::TELEGRAPH_STARBOARD], lamps[&v::BATTERY_FIRST]),
+            (0, 0)
+        );
     }
 }

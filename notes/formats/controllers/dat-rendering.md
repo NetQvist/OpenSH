@@ -58,7 +58,8 @@ there are no video textures. Moving dials are node rotations (`.sim` `Dial`), th
 `.cam` `RadarView`, flags and pennants wave by vertex morphs, smoke and heat are particles.
 **State-driven** texture changes (not clocked): `TextureChanger` (`.sim`, 50 / 50 / 47,
 cracked-glass offset 0.5), `SelfColor` (`.sim`, indicator colours by a simulation
-variable), `CityLights` / `CityLightsR` (night and day intensity on lit-window materials).
+variable), `CityLights` / `CityLightsR` (night and day intensity on lit-window materials);
+survey and readings in [state-materials.md](state-materials.md).
 Light flicker (`LightEffect`, the kind-0 scalar tracks) acts on light nodes, not on
 materials.
 

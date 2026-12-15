@@ -342,6 +342,12 @@ pub struct InteriorState {
     /// (the room's hatch clips play over that time; [`Interior::fittings`]); `None`: shut
     /// as modelled.
     pub hatches: Option<(bool, f64)>,
+    /// The indicator bulbs' states by the data's `SelfColor.Variable`
+    /// ([`crate::statetex::lamp_variable`]): the index of the colour shown. A variable not
+    /// set shows its first colour.
+    pub lamps: HashMap<i32, usize>,
+    /// The gauge glass is cracked (`TextureChanger`: the glass texture's other tile).
+    pub glass_cracked: bool,
 }
 
 /// A dial command as [`InteriorState::by_command`] keys it: lower case, `_` for spaces.
@@ -582,7 +588,48 @@ pub struct Interior {
     /// Moving fittings of the room (the hatches; [`crate::fittings`]), posed by
     /// [`InteriorState::hatches`].
     pub fittings: Vec<crate::fittings::FittingRig>,
+    /// Parts drawn with other materials by a state of the boat: the indicator bulbs
+    /// (`SelfColor`) and the gauge glass (`TextureChanger`); [`MaterialSwitch`].
+    pub switches: Vec<MaterialSwitch>,
 }
+
+/// What sets a [`MaterialSwitch`]'s state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitchDrive {
+    /// An indicator bulb: [`InteriorState::lamps`] for the data's `Variable`.
+    Lamp(i32),
+    /// Gauge glass: state 1 while [`InteriorState::glass_cracked`].
+    Glass,
+}
+
+/// A part whose materials change with a state of the boat (`crate::statetex`). Each of the
+/// part's materials has a variant per state; the part's mesh names the materials.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaterialSwitch {
+    /// Index into [`Model::parts`].
+    pub part: usize,
+    /// What picks the state.
+    pub drive: SwitchDrive,
+    /// Per state, `(material, variant)`: each material of the part's mesh and the one it is
+    /// drawn with in that state (indices into [`Model::materials`]).
+    pub states: Vec<Vec<(usize, usize)>>,
+}
+
+impl MaterialSwitch {
+    /// The state `state` picks (the last one past the end).
+    pub fn state(&self, state: &InteriorState) -> usize {
+        let s = match self.drive {
+            SwitchDrive::Lamp(v) => state.lamps.get(&v).copied().unwrap_or(0),
+            SwitchDrive::Glass => usize::from(state.glass_cracked),
+        };
+        s.min(self.states.len().saturating_sub(1))
+    }
+}
+
+/// Glow of an indicator bulb: its `SelfColor` colour times this, times the base texture
+/// (our choice, matched by eye in the headless stills: a lit bulb reads at the room's
+/// default exposure).
+pub const BULB_GLOW: f32 = 3.0;
 
 impl Interior {
     /// Loads a room of a boat type through `cache`.
@@ -682,6 +729,9 @@ impl Interior {
         // Dials and pendulums (`.sim`).
         let mut dials = Vec::new();
         let mut pendulums = Vec::new();
+        // Indicator bulbs and gauge glass (`crate::statetex`).
+        let mut bulbs: Vec<(usize, crate::statetex::SelfColor)> = Vec::new();
+        let mut glass: Vec<(usize, crate::statetex::TextureChange)> = Vec::new();
         if let Some(sim) = optional_scene(vfs, builder.cache(), &room_path(boat, room, "sim")) {
             for c in &sim.controllers {
                 let Some(node) = node_of(c.target) else {
@@ -706,6 +756,16 @@ impl Interior {
                             .unwrap_or(0.2)
                             .max(0.05);
                         pendulums.push(Pendulum { node, length_m });
+                    }
+                    crate::statetex::SELF_COLOR_CLASS => {
+                        if let Some(b) = crate::statetex::SelfColor::from_controller(c) {
+                            bulbs.push((node, b));
+                        }
+                    }
+                    crate::statetex::TEXTURE_CHANGER_CLASS => {
+                        if let Some(g) = crate::statetex::TextureChange::from_controller(c) {
+                            glass.push((node, g));
+                        }
                     }
                     _ => {}
                 }
@@ -772,6 +832,7 @@ impl Interior {
             .map(|(i, _)| i)
             .collect();
         mark_materials(&mut model, &billboards);
+        let switches = material_switches(&mut model, &bulbs, &glass);
         // The first fixed eye (the room's main view; mods' merged rooms are long, so the
         // bounds centre can be far from it), else the centre of the geometry.
         let origin = eyes
@@ -811,6 +872,7 @@ impl Interior {
             room,
             free_camera,
             fittings,
+            switches,
             model,
             origin,
             eyes,
@@ -1382,6 +1444,96 @@ fn mark_materials(model: &mut Model, billboards: &[usize]) {
     }
 }
 
+/// The switched parts of the room: per part of a bulb's node a variant of each of its
+/// materials per colour (glowing in it, untinted by the room light), per part of a glass
+/// node an intact and a cracked one (the base texture moved by the controller's offset).
+/// Variants are shared between parts of the same material and look.
+fn material_switches(
+    model: &mut Model,
+    bulbs: &[(usize, crate::statetex::SelfColor)],
+    glass: &[(usize, crate::statetex::TextureChange)],
+) -> Vec<MaterialSwitch> {
+    let mut made: Vec<(usize, [u32; 3], [u32; 2], usize)> = Vec::new();
+    // A bulb's colour (black: off), or `None` (glass).
+    let mut variant = |model: &mut Model, base: usize, glow: Option<Vec3>, offset: Vec2| -> usize {
+        let key = (
+            glow.unwrap_or(Vec3::NEG_ONE).to_array().map(f32::to_bits),
+            offset.to_array().map(f32::to_bits),
+        );
+        if let Some(&(_, _, _, i)) = made
+            .iter()
+            .find(|(b, g, o, _)| *b == base && (*g, *o) == key)
+        {
+            return i;
+        }
+        let mut m = model.materials[base].clone();
+        if let Some(glow) = glow {
+            m.emissive = glow;
+            m.emissive_untinted = true;
+        }
+        m.uv_offset = offset;
+        model.materials.push(m);
+        let i = model.materials.len() - 1;
+        made.push((base, key.0, key.1, i));
+        i
+    };
+    let materials_of = |model: &Model, part: usize| -> Vec<usize> {
+        let mut v: Vec<usize> = model.parts[part]
+            .mesh
+            .submeshes
+            .iter()
+            .map(|s| s.material)
+            .filter(|&m| m < model.materials.len())
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    let parts_of = |model: &Model, node: usize| -> Vec<usize> {
+        (0..model.parts.len())
+            .filter(|&p| model.parts[p].node == node)
+            .collect()
+    };
+    let mut switches = Vec::new();
+    for (node, bulb) in bulbs {
+        for part in parts_of(model, *node) {
+            let bases = materials_of(model, part);
+            let states = bulb
+                .colors
+                .iter()
+                .map(|c| {
+                    let glow = c.glow() * BULB_GLOW;
+                    bases
+                        .iter()
+                        .map(|&b| (b, variant(model, b, Some(glow), Vec2::ZERO)))
+                        .collect()
+                })
+                .collect();
+            switches.push(MaterialSwitch {
+                part,
+                drive: SwitchDrive::Lamp(bulb.variable),
+                states,
+            });
+        }
+    }
+    for (node, change) in glass {
+        for part in parts_of(model, *node) {
+            let bases = materials_of(model, part);
+            let intact = bases.iter().map(|&b| (b, b)).collect();
+            let cracked = bases
+                .iter()
+                .map(|&b| (b, variant(model, b, None, change.offset)))
+                .collect();
+            switches.push(MaterialSwitch {
+                part,
+                drive: SwitchDrive::Glass,
+                states: vec![intact, cracked],
+            });
+        }
+    }
+    switches
+}
+
 /// Emissive strength of light glows (relative to the room light; our choice).
 const GLOW_EMISSIVE: f32 = 2.0;
 /// Emissive strength of lamp glass (our choice).
@@ -1577,7 +1729,72 @@ mod tests {
             free_camera: None,
             clickables: Vec::new(),
             fittings: Vec::new(),
+            switches: Vec::new(),
         }
+    }
+
+    /// A bulb part and a glass part sharing the wall's material: each gets variants per
+    /// state (shared between parts of the same look), the wall's material stays as it is,
+    /// and the state picks them.
+    #[test]
+    fn switched_parts_get_a_variant_per_state() {
+        use crate::model::{MaterialAsset, MeshAsset, Part, Submesh};
+        let mesh = std::sync::Arc::new(MeshAsset {
+            submeshes: vec![Submesh {
+                material: 0,
+                first_index: 0,
+                index_count: 3,
+            }],
+            ..MeshAsset::default()
+        });
+        let part = |node| Part {
+            name: String::new(),
+            node,
+            transform: Mat4::IDENTITY,
+            mesh: mesh.clone(),
+        };
+        let mut model = Model {
+            materials: vec![MaterialAsset::fallback()],
+            parts: vec![part(0), part(1), part(2), part(3)],
+            ..Model::default()
+        };
+        let bulb = |n| {
+            crate::statetex::SelfColor::from_controller(&crate::statetex::tests::bulb(1, n))
+                .unwrap()
+        };
+        let change =
+            crate::statetex::TextureChange::from_controller(&crate::statetex::tests::glass(1))
+                .unwrap();
+        let switches = material_switches(&mut model, &[(1, bulb(0)), (2, bulb(4))], &[(3, change)]);
+        assert_eq!(switches.len(), 3);
+        // Three colours, shared by both bulbs; one cracked glass.
+        assert_eq!(model.materials.len(), 1 + 3 + 1);
+        assert_eq!(model.materials[0], MaterialAsset::fallback());
+        let (b0, b1, g) = (&switches[0], &switches[1], &switches[2]);
+        assert_eq!((b0.part, b0.drive), (1, SwitchDrive::Lamp(0)));
+        assert_eq!(b1.drive, SwitchDrive::Lamp(4));
+        assert_eq!(b0.states, b1.states);
+        let red = &model.materials[b0.states[1][0].1];
+        assert_eq!(red.emissive, Vec3::X * BULB_GLOW);
+        assert!(red.emissive_untinted);
+        assert_eq!(g.states[0], vec![(0, 0)]);
+        assert_eq!(
+            model.materials[g.states[1][0].1].uv_offset,
+            Vec2::splat(0.5)
+        );
+
+        let mut state = InteriorState::default();
+        assert_eq!(
+            (b0.state(&state), b1.state(&state), g.state(&state)),
+            (0, 0, 0)
+        );
+        state.lamps.insert(0, 2);
+        state.lamps.insert(4, 7);
+        state.glass_cracked = true;
+        assert_eq!(
+            (b0.state(&state), b1.state(&state), g.state(&state)),
+            (2, 2, 1)
+        );
     }
 
     #[test]

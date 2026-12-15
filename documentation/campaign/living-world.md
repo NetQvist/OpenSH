@@ -12,7 +12,7 @@ the places, units and texts; the numbers marked *guess* are in `open-values.md`.
 | Switches | `world::WorldRules`: the profile's per-set switches (below). |
 | Texts | `world::WorldTexts::load(vfs, lang)`: the menu string table's lines for reports, orders, packs and docking (`world::text_ids`; a line missing in a set falls back to ours). `fill(text, args)` fills its `%s`/`%d`/`%1.0f`. |
 | Reports | `world::reports::ContactReports::new(seed)`, `update(&campaign, t, boat, player_side) -> ReportScan { reports, friends }`. |
-| Orders | `world::orders::WorldOrders::new(seed)`, `on_report(&report, boat, &friends, &texts)`, `update(t, boat, group_at, &texts)` → `OrderEvent`s; `objectives()` for the patrol's objective list. |
+| Orders | `world::orders::WorldOrders::new(seed)`, `on_report(&report, boat, &friends, &texts)`, `on_player_report(..)`, `report_lost(t)`, `update(t, boat, group_at, AtBoat { fog_level, wind }, &texts)` → `OrderEvent`s (due pack lines first); `rules: PackRules`, `sea: OpenSea`; `objectives()` for the patrol's objective list. |
 | Resupply | `world::resupply::supply_points(&groups, side, origin)`, `ResupplyState` (`beside`, `start_operation`, `operation_step`, `ask_beside`, `tanker_check`, `take_tanker`, `take_port`), `ResupplyRules` (`pack()`), `dock_prompt`. |
 | Land | `world::land::site_specs(&group, origin)` → `opensh_sim::land::LandSiteSpec`s with the layer's heading (`simulation/land-defences.md`, "Land defences"). |
 | Other boats | `world::attacks::BoatAttacks::new(seed)`, `scan(&groups, t, &friends, &pack, in_bubble, side, tonnage) -> Vec<BoatAttack>`, `strip(&group)`, `mark_gone`, `record`, `tally()`; `pack_at(&orders, t)`. |
@@ -93,12 +93,44 @@ boat is there, headquarters waits for the dark at the convoy (sun 6° under the 
 no fog at the boat (`ATTACK_FOG_LEVEL`; documents: "dark and no fog"), then says "Pack has
 assembled" and the boats attack ("Other boats attacking").
 
+**The packs' other wolfpack rules** (`world::PackRules`; the documents give the rules, the
+numbers are ours, `open-values.md`; deterministic from the seed, `Purpose::PackLoss` /
+`PackRadio`, and saved with the orders):
+- *Open sea*: a pack gathers only on a contact with no land within 150 km
+  (`open_sea_m`), read from the set's `Map1` relief (`world::OpenSea`, loaded only where the
+  profile switches packs on); else headquarters' attack-alone line.
+- *The contact holder*: the first answer goes to the reporter: to the player "Maintain
+  contact. Homing signals every hour" and the like (4867–4870), to a contact another reported
+  "Pack is on the way" (4879–4880). The player's later reports of the group while the pack
+  gathers get "Continue hourly transmission" lines (4871–4878; `on_player_report`) instead
+  of the plain acknowledgement. Any report of the group (the player's, a shadowing boat's,
+  headquarters' own) keeps the pack on it; none for 3 h (`contact_lost_min`) and it loses
+  the convoy: "Contact to pack lost. Attack alone!" (4892).
+- *Losses on the way*: each pack boat is sunk on the way with 5 % before 1943, 25 % in 1943,
+  40 % from 1944 (`loss_share`; documents: "from 1943 more lost"); a lost boat never
+  arrives; when every boat is lost, at the last one's arrival time: "Pack unable to reach
+  operation area. Attack alone!" (4888).
+- *Weather*: in wind of 13.9 m/s or more at the boat (`storm_wind`) the boats under way make
+  half their way (`storm_progress`; documents: "higher wind, more late arrivals"). A pack not
+  assembled 48 h after the order (`wait_max_min`) gives up: in fog "Pack reports local fog"
+  (4886), in a storm "Weather expected to deteriorate" (4887), else "Pack is low on fuel"
+  (4885). The contact lapsing or gone while the pack gathers: "Pack has disbanded" (4890).
+  A pack that gave up does not attack; the order stands for the boat alone.
+- *Late and lost messages*: each headquarters pack line comes 0–30 min late
+  (`late_max_min`) and is lost with 5 % (`lost_share`); queued in `WorldOrders::pending`
+  (saved). A player's contact report is lost with the same share
+  (`WorldOrders::report_lost`): headquarters answers "Error in transmission! Repeat last
+  message!" (4836) after the usual reply delay, nothing follows, and it does not count
+  against the least interval between reports.
+- Not used: 4889 (reinforcements) and 4891 (strong enemy activity) have no rule; the data's
+  lines speak of no meeting grid, so the pack gathers at the contact, not at a grid.
+
 **The player's contact report** (`PatrolRequest::ContactReport`, the radio room's "Send
 contact report", 2906): the group in play nearest the boat within the long contact range is
 reported. The message goes out in the data's words, "Contact Reported. %s %s , %s , Course
 %s, Speed %d KTS!" (4195; the observer, 2026-12-14: the player's message), then "Report sent!"
-(4811). In the packs the order and pack rules follow; otherwise (stock, or a single ship)
-headquarters answers 1–5 minutes later (`REPORT_REPLY_MIN`, ours from the observer's "within a
+(4811). In the packs the order and pack rules follow (with the contact holder's replies and
+lost reports above); otherwise (stock, or a single ship) headquarters answers 1–5 minutes later (`REPORT_REPLY_MIN`, ours from the observer's "within a
 few minutes") with "Contact report received. Good work!" (4196; the packs' own wording of
 4196). It goes out only surfaced (kept until a recording shows otherwise: the observer is not
 sure) and, in the packs, not sooner than the profile's `[REPORTS] ContactReportInterval`

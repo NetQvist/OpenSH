@@ -44,6 +44,11 @@ pub(crate) enum Purpose {
     GridRequest = 17,
     /// What becomes of the crew of an abandoned boat.
     Abandon = 18,
+    /// Whether a pack boat is sunk on its way to the convoy.
+    PackLoss = 19,
+    /// Whether a headquarters pack message or the player's report is lost, and how late a
+    /// pack message comes.
+    PackRadio = 20,
 }
 
 /// A stream of draws keyed by a seed and identity words.

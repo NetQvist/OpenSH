@@ -18,7 +18,7 @@
 //! | [`session`] | Data roots and mod layers, scenario loading, mission info, the scripted tick loop |
 //! | [`profile`] | The data set's profile: time-compression limits, the optics from the camera library |
 //! | [`sim_thread`] | The simulation thread: pacing, time compression, snapshots |
-//! | [`controls`] | Player actions → simulation commands, fire control, key list |
+//! | [`controls`] | `opensh_player::controls` re-exported: player actions → simulation commands, fire control, key list |
 //! | [`keymap`] | Key bindings from the data set's keyboard command file |
 //! | [`officer_gate`] | Which officer orders are carried out now, refusals by post |
 //! | [`script`] | The `--script` order syntax |
@@ -27,13 +27,13 @@
 //! | [`remote_cam`] | The remote camera riding behind the player's weapons in flight |
 //! | [`game_hud`] | The original's HUD and station pages bound to the game (the default) |
 //! | [`spotting`] | When the contact dialog opens and what its answers do |
-//! | [`text_ids`] | Ids of the lines the game crate shows (the data's, else our own) |
+//! | [`text_ids`] | `opensh_player::text_ids` re-exported: ids of the lines the game and the maps show (the data's, else our own) |
 //! | [`hud`] | The interim text HUD and help drawn with the overlay canvas (`--overlay-hud`) |
 //! | [`interior`] | The boat's rooms: the station's room and eye point, mouse look, the gauges from the boat |
 //! | [`view`] | External, bridge, gun, periscope and UZO cameras (camera-relative `f64` origin) |
 //! | [`bridge_pick`] | Clicking the tower's instruments in the bridge view (the UZO): pick by ray, the data's hover cursor |
 //! | [`room_pick`] | Clicking the rooms' objects (maps, periscopes, officers, the next room, tube and radar switches): targets and tooltips from the data, pick by ray |
-//! | [`station_eye`] | The bridge, deck gun and flak eyes from the boat model and the camera library |
+//! | [`station_eye`] | `opensh_present::station_eye` re-exported: the bridge, deck gun and flak eyes from the boat model and the camera library |
 //! | [`preload`] | What the stations show, loaded behind the mission's loading screen |
 //! | [`periscope`] | Optics (zoom levels from the data), reticle, bearing scale, lock pick, stadimeter maths, optic mask |
 //! | [`eyepiece`] | The periscope eyepiece while the scope rises and goes down: height marker, cover, bubbles, water on the lens |
@@ -44,12 +44,12 @@
 //! | [`recognition_ui`] | Recognition manual: ship pages with silhouettes from the data |
 //! | [`world`] | Unit models, hull shapes, propellers, placeholders, draw lists |
 //! | [`land`] | Terrain tiles streamed around the eye, harbour areas built on a worker |
-//! | [`effects`] | Wakes, torpedo tracks, bursts and funnel smoke from the simulation |
-//! | [`sinking`] | Damaged, burning and sinking ships for the renderer (broken hulls, debris, oil) |
-//! | [`hull_marks`] | Hull damage marks where shells and torpedoes struck |
+//! | [`effects`] | `opensh_present::effects` re-exported: wakes, torpedo tracks, bursts and funnel smoke from the simulation |
+//! | [`sinking`] | `opensh_present::sinking` re-exported: damaged, burning and sinking ships for the renderer (broken hulls, debris, oil) |
+//! | [`hull_marks`] | `opensh_present::hull_marks` re-exported: hull damage marks where shells and torpedoes struck |
 //! | [`launch`] | Torpedo launches: what is drawn while a torpedo leaves its tube |
 //! | [`hazards`] | The campaign's minefields and nets in a patrol; mines, nets, lifeboats and men in the water drawn |
-//! | [`combat`] | Guns and aircraft: the sim's gun and air tables per publish, flashes, tracers, bursts, stores, crashes |
+//! | [`combat`] | `opensh_present::combat` re-exported: guns and aircraft: the sim's gun and air tables per publish, flashes, tracers, bursts, stores, crashes |
 //! | [`guns_ui`] | The gun stations: orders, the gun page, gun messages |
 //! | [`gun_hand`] | The player's hand on a gun: laying and firing it himself |
 //! | [`crew_ui`] | Crew and damage screen (F7) |
@@ -72,13 +72,13 @@ pub mod bench;
 pub mod bridge_pick;
 pub mod campaign;
 pub mod cli;
-pub mod combat;
+pub use opensh_present::combat;
 pub mod compression_watch;
 pub mod config;
-pub mod controls;
+pub use opensh_player::controls;
 pub mod crew_ui;
 pub mod debug_weather;
-pub mod effects;
+pub use opensh_present::effects;
 pub mod event_cam;
 pub mod eyepiece;
 pub mod game_hud;
@@ -88,7 +88,7 @@ pub mod guns_ui;
 pub mod hazards;
 pub mod headless;
 pub mod hud;
-pub mod hull_marks;
+pub use opensh_present::hull_marks;
 pub mod hydrophone;
 pub mod interior;
 pub mod interp;
@@ -116,13 +116,13 @@ pub mod sea;
 pub mod seabed;
 pub mod session;
 pub mod sim_thread;
-pub mod sinking;
+pub use opensh_present::sinking;
 pub mod sky;
 pub mod sonar_watch;
 pub mod spotting;
-pub mod station_eye;
+pub use opensh_present::station_eye;
 pub mod tdc_panel;
-pub mod text_ids;
+pub use opensh_player::text_ids;
 pub mod view;
 pub mod window;
 pub mod world;

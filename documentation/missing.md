@@ -46,9 +46,8 @@ never from how the packs patch the original program.
   tactics are our own; the friendly aircraft a contact report brings only search (the
   simulation's aircraft attack no ships); more aircraft for a large target, the data's
   "Re-supply operation on going!" (4609) and the harbour escort lines (4612–4614) are not
-  used; of the packs' documented wolfpack rules, late or lost headquarters messages, pack
-  boats lost on the way from 1943, the open-ocean limit and wind delays are missing; no
-  observation of the original's campaign world yet.
+  used; the packs' documented wolfpack rules work with numbers of our own (the pack
+  lines 4889 and 4891 have no rule); no observation of the original's campaign world yet.
 - **Hazards and aftermath:** ships take lifeboats aboard only in passing (our rule, slow
   ships of the sunk ship's side within reach; none steers for them), and men in the water are
   never picked up (they float and drift with their debris; the data gives them no swimming).

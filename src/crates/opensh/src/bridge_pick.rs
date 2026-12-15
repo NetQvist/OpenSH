@@ -5,11 +5,8 @@
 //! `Menu/MouseCurs/Mouse.cfg`). `documentation/game/controls.md`, "Mouse".
 
 use glam::{Mat4, Vec3};
-use opensh_assets::Model;
 use opensh_formats::ini::{Comments, Ini};
-use opensh_render::Aabb;
 use opensh_sim::pose::UnitPose;
-use opensh_ui::hud::Station;
 use opensh_vfs::Vfs;
 
 use crate::view::ViewFrame;
@@ -18,56 +15,7 @@ use crate::view::ViewFrame;
 /// view (*our choice*).
 pub const CLICK_SLOP: f64 = 4.0;
 
-/// A clickable object of a unit model that switches to a station.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ClickBox {
-    /// The station a click switches to.
-    pub station: Station,
-    /// The object's geometry bounds (model space, at rest).
-    pub bounds: Aabb,
-    /// The tooltip's string id (`Menu/<lang>_menu.txt`, 2166 "UZO"; 0: none).
-    pub tooltip: u32,
-}
-
-/// The station a clickable object's data command switches to (the tower's `UZO camera`:
-/// the UZO; [`crate::room_pick::target_of_command`]).
-pub fn station_of_command(command: &str) -> Option<Station> {
-    match crate::room_pick::target_of_command(command)? {
-        crate::room_pick::Target::Station(s) => Some(s),
-        _ => None,
-    }
-}
-
-/// The model's clickable objects that switch to a station and have geometry (the tower's
-/// `Watch officer` sockets are mesh-less and have none). A model with a drawn UZO but no
-/// clickable one in its data (OAE's type IIB towers have no `.cam`; a target missing from
-/// its tower file) gets the UZO's own bounds ([`crate::world::uzo_bounds`]; *ours*, for
-/// the observer's "click the UZO" on every boat).
-pub fn click_boxes(model: &Model) -> Vec<ClickBox> {
-    let mut boxes: Vec<ClickBox> = model
-        .focusables
-        .iter()
-        .filter_map(|f| {
-            let station = station_of_command(&f.command)?;
-            let (min, max) = model.subtree_bounds(f.node)?;
-            Some(ClickBox {
-                station,
-                bounds: Aabb::new(min, max),
-                tooltip: u32::try_from(f.tooltip).unwrap_or(0),
-            })
-        })
-        .collect();
-    if !boxes.iter().any(|b| b.station == Station::Uzo)
-        && let Some((min, max)) = crate::world::uzo_bounds(model)
-    {
-        boxes.push(ClickBox {
-            station: Station::Uzo,
-            bounds: Aabb::new(min, max),
-            tooltip: 0,
-        });
-    }
-    boxes
-}
+pub use opensh_present::clicks::{ClickBox, click_boxes, station_of_command};
 
 /// The nearest click box under the mouse at `cursor` (window pixels) in a window of
 /// `size`, for the view `frame` and the boat's `pose` (the hull's current pose: the boxes
@@ -145,8 +93,9 @@ mod tests {
     use super::*;
     use crate::view::ViewMode;
     use glam::DVec3;
-    use opensh_render::Camera;
+    use opensh_render::{Aabb, Camera};
     use opensh_sim::UnitId;
+    use opensh_ui::hud::Station;
 
     /// A boat heading east, rolled a little, with a UZO box on its tower; the eye 3 m aft
     /// of the box looking along the hull.
@@ -197,12 +146,5 @@ mod tests {
         // Off to the side: nothing.
         assert_eq!(pick(&boxes, &frame, &pose, (40.0, 300.0), (800, 600)), None);
         assert_eq!(pick(&[], &frame, &pose, (400.0, 300.0), (800, 600)), None);
-    }
-
-    #[test]
-    fn the_uzo_command_names_the_uzo_station() {
-        assert_eq!(station_of_command("UZO camera"), Some(Station::Uzo));
-        assert_eq!(station_of_command("Watch officer"), None);
-        assert_eq!(station_of_command(""), None);
     }
 }

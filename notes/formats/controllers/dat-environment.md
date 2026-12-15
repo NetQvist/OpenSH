@@ -5,6 +5,7 @@ Split by topic from the controller-classes note; status, provenance, file counts
 #### `CityLights`
 
 `NightIntensity`, `DayIntensity`; 28 of 29 targets are materials. `CityLightsR` same fields.
+Targets, the window pictures and the reading of the two levels: [state-materials.md](state-materials.md).
 
 29 bodies.
 

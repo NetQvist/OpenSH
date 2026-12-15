@@ -323,6 +323,45 @@ fn engage(
 /// distance (stock also at 1.5 km: main guns only), the boat making 6 kn. Ships fire only at
 /// what their lookouts hold, so the same runs with the boat stopped are printed, not
 /// asserted (the fire range is an upper limit).
+/// The boat's crews' range bands and selection ranges are each set's `CrewAI.cfg`.
+#[test]
+#[ignore]
+fn real_gunfire_crew_ranges_from_data() {
+    use opensh_sim::guns::{CrewGunnery, DECK_ENGAGE_RANGES, GunStation};
+    for (label, vfs) in data_sets() {
+        let g = CrewGunnery::load(&vfs);
+        let (deck, flak, sel) = match label {
+            "stock" => (
+                [1000.0, 3000.0, 5000.0],
+                [500.0, 1000.0, 1500.0],
+                (8000.0, 2000.0),
+            ),
+            "oae" => (
+                [2000.0, 4000.0, 9000.0],
+                [1000.0, 2000.0, 3000.0],
+                (10_000.0, 4000.0),
+            ),
+            _ => (
+                [1500.0, 5000.0, 10_000.0],
+                [1000.0, 3000.0, 4000.0],
+                (15_000.0, 6000.0),
+            ),
+        };
+        assert_eq!(g.deck_bands, deck, "{label} cannon ranges");
+        assert_eq!(g.flak_bands, flak, "{label} AA ranges");
+        assert_eq!(
+            (g.deck_selection, g.flak_selection),
+            sel,
+            "{label} selection"
+        );
+        assert_eq!(
+            g.engage_range(GunStation::Deck, DECK_ENGAGE_RANGES[2]),
+            sel.0,
+            "{label} long range order: the selection range"
+        );
+    }
+}
+
 #[test]
 #[ignore]
 fn real_gunfire_open_fire_distances() {

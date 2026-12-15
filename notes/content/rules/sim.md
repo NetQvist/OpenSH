@@ -62,7 +62,9 @@ flak Short 500 m, Medium 1000 m, Long "maximum 2000 m". **Agrees**: short and me
 `range 1` and `range 2` for both gun kinds, and the manual's "maximum" equals the *Selection Range*
 (8000 / 2000). **Differs / open**: the third limit in the data (5000 / 1500) is not the manual's
 long range; the long order evidently means "up to the selection range" and `range 3` is used for
-something else (Unknown; maybe accuracy bands).
+something else (Unknown; maybe accuracy bands). OpenSH reads the orders so in every set:
+short / medium `range 1 / 2`, long and firing at will the selection range
+(`documentation/simulation/guns.md`, "Crew orders").
 
 ## AirStrike.cfg (stock)
 

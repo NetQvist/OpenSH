@@ -13,6 +13,7 @@ opensh-assets.workspace = true
 opensh-audio.workspace = true
 opensh-core.workspace = true
 opensh-formats.workspace = true
+opensh-player.workspace = true
 opensh-sim.workspace = true
 opensh-vfs.workspace = true
 tracing.workspace = true

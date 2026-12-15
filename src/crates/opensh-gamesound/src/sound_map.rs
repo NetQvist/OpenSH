@@ -269,14 +269,8 @@ pub fn mount_source(unit: UnitId, mount: u8) -> u64 {
     (u64::from(unit.0) << 8) | u64::from(mount)
 }
 
-/// What the game knows of a gun that fired (the game's combat view collects them per publish).
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct GunReport {
-    /// The gun's muzzle effect (`opensh_sim::guns::GunParams::muzzle_effect`, *data*).
-    pub effect: Option<String>,
-    /// Bore, metres.
-    pub calibre: f32,
-}
+/// What the game knows of a gun that fired (`opensh_player::guns::GunReport`).
+pub use opensh_player::guns::GunReport;
 
 /// The sound table's reports of the particle effects: effect node name (`$Gun_muzzle_flash`)
 /// → table name (`Particles.P09_$Gun_muzzle_flash`). The table names its effect sounds
@@ -363,17 +357,9 @@ pub fn charge_cue(position: DVec3, ctx: &CueContext) -> Cue {
     }
 }
 
-/// Where the camera is, as far as sound goes (the game maps its view modes to this).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Vantage {
-    /// Inside the hull at a station: a periscope, or a station screen covering the view
-    /// (maps, TDC, crew screen).
-    Station,
-    /// On the boat's deck: the bridge, the UZO, the guns.
-    Deck,
-    /// An outside camera (external, free, ship camera).
-    Outside,
-}
+/// Where the camera is, as far as sound goes (the game's view modes map to this:
+/// `opensh_player::view::ViewMode::vantage`).
+pub use opensh_player::view::Vantage;
 
 /// Where the listener is: inside the hull at a station, on the deck, or an outside camera
 /// above or below the water (`eye_y`: camera height in metres, sea level 0).

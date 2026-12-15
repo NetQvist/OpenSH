@@ -9,6 +9,7 @@
 //! it is over.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use glam::{DVec2, DVec3, Vec3};
 use opensh_core::angle::heading_vector;
@@ -22,7 +23,7 @@ use opensh_sim::guns::{self, GunParams, GunRole, StationView};
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::{SimEvent, SimEventKind, SimState, Snapshot, UnitId, UnitKind};
 
-use crate::sea::SeaGrids;
+use opensh_app::sea::SeaGrids;
 use opensh_sim::pose::UnitPose;
 use opensh_sim::pose::pose_rotation;
 
@@ -141,16 +142,16 @@ pub struct CombatView {
     pub calibres: Vec<((Shooter, u8), f32)>,
     /// Muzzle effect and bore of the mounts that fired in those events (the sound picks
     /// each gun's report by them, `opensh_gamesound::audio::GameAudio::observe_guns`).
-    pub gun_reports: Vec<((UnitId, u8), opensh_gamesound::sound_map::GunReport)>,
+    pub gun_reports: Vec<((UnitId, u8), opensh_player::guns::GunReport)>,
     /// The attack map's plot of the player's shots and running torpedoes
     /// (`opensh_sim::tdc::plot`; needs the simulation state, so it is captured here).
     pub attack: Option<opensh_sim::tdc::plot::AttackPlot>,
     /// Star shells burning (`opensh_sim::asw::AswState::flares`).
     pub flares: Vec<FlareView>,
     /// Every unit's gun mounts and their targets (the models' guns train on them).
-    pub mount_targets: Vec<crate::world::guns::MountTarget>,
+    pub mount_targets: Vec<MountTarget>,
     /// Every land site's guns and their targets.
-    pub site_mounts: Vec<crate::world::guns::SiteMount>,
+    pub site_mounts: Vec<SiteMount>,
     /// Searchlights burning, ships' and shore (`opensh_sim::searchlight::beams`).
     pub searchlights: Vec<opensh_sim::searchlight::BeamView>,
 }
@@ -299,8 +300,7 @@ impl CombatView {
                 _ => None,
             })
             .collect();
-        let mut gun_reports: Vec<((UnitId, u8), opensh_gamesound::sound_map::GunReport)> =
-            Vec::new();
+        let mut gun_reports: Vec<((UnitId, u8), opensh_player::guns::GunReport)> = Vec::new();
         for e in events {
             if let SimEventKind::GunFired { unit, mount: m, .. } = e.kind
                 && !gun_reports.iter().any(|(k, _)| *k == (unit, m))
@@ -308,7 +308,7 @@ impl CombatView {
             {
                 gun_reports.push((
                     (unit, m),
-                    opensh_gamesound::sound_map::GunReport {
+                    opensh_player::guns::GunReport {
                         effect: g.gun.muzzle_effect.clone(),
                         calibre: calibre_of(&g.gun),
                     },
@@ -321,8 +321,8 @@ impl CombatView {
             shells,
             stores,
             aircraft: state.air.views(),
-            mount_targets: crate::world::guns::mount_targets(state),
-            site_mounts: crate::world::guns::site_mounts(state),
+            mount_targets: mount_targets(state),
+            site_mounts: site_mounts(state),
             searchlights: opensh_sim::searchlight::beams(state),
             calibres,
             gun_reports,
@@ -942,6 +942,83 @@ pub fn light_by_flares(lighting: &mut opensh_render::Lighting, view: &CombatView
     let lit = FLARE_COLOUR * FLARE_AMBIENT * k;
     lighting.sky_color = lighting.sky_color.max(lit);
     lighting.ground_color = lighting.ground_color.max(lit * 0.6);
+}
+
+/// A simulation gun mount and its target (every unit's mounts, in mount order), captured
+/// with the combat view ([`CombatView`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MountTarget {
+    /// The unit carrying it.
+    pub unit: UnitId,
+    /// The gun (its name matches the model's turret; its range table gives the elevation).
+    pub gun: Arc<GunParams>,
+    /// The unit it is laid on, if any.
+    pub target: Option<UnitId>,
+}
+
+/// Every unit's mounts with their targets.
+pub fn mount_targets(state: &SimState) -> Vec<MountTarget> {
+    state
+        .ids()
+        .flat_map(|id| {
+            state.guns.mounts(id).iter().map(move |m| MountTarget {
+                unit: id,
+                gun: m.gun.clone(),
+                target: m.target(),
+            })
+        })
+        .collect()
+}
+
+/// A land site's gun and its target (every site's guns, in gun order), captured with the
+/// combat view: the simulation keeps a site's guns by name only, so the gun is the
+/// library's of that name (a stand-in of its role and name without one).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SiteMount {
+    /// The site (index in `LandState::sites`).
+    pub site: u32,
+    /// The gun (its name matches the model's turret; its range table gives the elevation).
+    pub gun: Arc<GunParams>,
+    /// The boat it fires at, if any.
+    pub target: Option<UnitId>,
+}
+
+/// Every land site's guns with their targets (the site's).
+pub fn site_mounts(state: &SimState) -> Vec<SiteMount> {
+    let lib = state.guns.library.as_deref();
+    state
+        .land
+        .active()
+        .flat_map(|(i, s)| {
+            let target = s.target.filter(|_| s.in_action()).map(UnitId);
+            s.guns.iter().map(move |g| {
+                let gun = lib
+                    .and_then(|l| l.guns.get(&g.name.to_ascii_lowercase()))
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        let stand_in = if g.anti_aircraft {
+                            GunParams::stand_in_flak()
+                        } else {
+                            GunParams::stand_in_deck_gun()
+                        };
+                        Arc::new(GunParams {
+                            name: g.name.clone(),
+                            role: if g.anti_aircraft {
+                                GunRole::AntiAircraft
+                            } else {
+                                GunRole::Surface
+                            },
+                            ..stand_in
+                        })
+                    });
+                SiteMount {
+                    site: i as u32,
+                    gun,
+                    target,
+                }
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

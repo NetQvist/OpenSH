@@ -24,8 +24,8 @@ use opensh_sim::snapshot::UnitView;
 use opensh_sim::{SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
 use opensh_vfs::Vfs;
 
+use crate::shape::{HullShape, pose_transform};
 use crate::sinking::ShipsBuffers;
-use crate::world::{HullShape, pose_transform};
 
 /// Most hits kept per unit; a further hit adds its damage to the nearest one on its side.
 pub const MAX_HITS: usize = 48;

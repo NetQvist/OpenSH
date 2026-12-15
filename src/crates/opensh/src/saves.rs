@@ -389,6 +389,10 @@ pub fn rebuild(
     if let Some(run) = patrol.as_mut().and_then(PatrolStreamer::career_mut) {
         run.load_state(file.doc.require(CAREER_SECTION)?)?;
     }
+    // The classes around the restored boat, read ahead for the first update.
+    if let Some(p) = &patrol {
+        p.read_ahead(&scenario.state);
+    }
     if !file.title.is_empty() {
         scenario.title = file.title.clone();
     }
@@ -532,20 +536,7 @@ pub fn load_map(
     Ok(())
 }
 
-opensh_save::persist_struct!(crate::controls::FireControl { tube, depth, speed });
-opensh_save::persist_enum!(crate::view::ViewMode {
-    External,
-    Bridge,
-    Periscope,
-    ObsPeriscope,
-    Uzo,
-    DeckGun,
-    Flak,
-    Free,
-    Ship,
-    // Loaded with nothing in flight it gives way to the external camera.
-    Remote,
-});
+// `FireControl` and `ViewMode` persist in `opensh_player` (their crate).
 opensh_save::persist_struct!(crate::view::Aim {
     look,
     look_pitch,

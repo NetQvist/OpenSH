@@ -882,9 +882,8 @@ pub(crate) struct GunPage {
     range: Option<ItemId>,
 }
 
-/// Top of the deck gun's range scale (m): the deck gun's open-fire range
-/// (`opensh_sim::guns::DECK_OPEN_FIRE`, a guess); our choice, the original's scale is not
-/// observed.
+/// Top of the deck gun's range scale (m): our choice, the original's scale is not observed
+/// (the crews' own ranges are the data's, `opensh_sim::guns::CrewGunnery`).
 const RANGE_SCALE_MAX: f32 = 5000.0;
 /// The range scale's colours: ticks light grey, the laid range orange (the layout's
 /// highlight orange).

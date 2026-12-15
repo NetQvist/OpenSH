@@ -21,6 +21,7 @@
 
 pub mod ballistics;
 mod constants;
+pub mod crew_ai;
 pub mod data;
 mod firing;
 pub mod fitted;
@@ -42,6 +43,7 @@ pub use data::{AmmoDamage, AmmoKind, GunLibrary, GunParams, GunRole};
 pub use manning::{StormLimit, deck_too_rough, guns_too_rough, storm_limit};
 
 pub use constants::*;
+pub use crew_ai::CrewGunnery;
 pub use firing::*;
 pub use hand::{GunLay, MountPose, TRIGGER_HOLD, train_towards};
 pub(crate) use shells::ShellScratch;
@@ -151,8 +153,10 @@ pub enum GunCommand {
         range: Option<f64>,
     },
     /// Fire at will only within this range (m): the watch officer's "short / medium / long
-    /// range" orders; `None`: back to the station's default open-fire range
-    /// ([`DECK_OPEN_FIRE`] / [`FLAK_OPEN_FIRE`]).
+    /// range" orders (a value of the manual's ladder [`DECK_ENGAGE_RANGES`] /
+    /// [`FLAK_ENGAGE_RANGES`] is its band, the data's `CrewAI.cfg` range,
+    /// [`CrewGunnery::engage_range`]); `None`: back to the station's default open-fire range
+    /// ([`CrewGunnery`]'s selection ranges).
     Engage {
         /// Which station.
         station: GunStation,
@@ -411,6 +415,9 @@ pub struct GunState {
     pub library: Option<Arc<GunLibrary>>,
     /// How AI guns lay and fire (`Sim.cfg`; stock values until [`equip`] reads the data).
     pub ai: AiGunnery,
+    /// The boat's crews' range rules (`CrewAI.cfg`; stock values until [`equip`] reads
+    /// the data).
+    pub crew: CrewGunnery,
 }
 
 /// One class of AI guns (`Sim.cfg` `[AI Cannons]` or `[AI AA guns]`; *data*,
@@ -660,6 +667,7 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
 pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
     if state.guns.library.is_none() {
         state.guns.ai = AiGunnery::load(vfs);
+        state.guns.crew = CrewGunnery::load(vfs);
     }
     let lib = state
         .guns
@@ -768,8 +776,10 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
             }
         }
         GunCommand::Engage { station, range } => {
+            let crew = state.guns.crew;
             if let Some(r) = state.guns.rows.get_mut(id.index()) {
-                r.engage[station.index()] = range.map(|m| m.clamp(0.0, 20_000.0));
+                r.engage[station.index()] =
+                    range.map(|m| crew.engage_range(station, m).clamp(0.0, 20_000.0));
             }
         }
         GunCommand::Aim { station, aim } => {

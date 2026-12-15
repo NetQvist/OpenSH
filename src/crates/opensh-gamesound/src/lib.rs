@@ -12,14 +12,14 @@
 //! | [`speech`] | The crew's reports as text and voice |
 //! | [`music`] | The music situation |
 //! | [`events`] | The event log: simulation events to reports and log lines |
-//! | [`messages`] | Officer message strings from the data |
+//! | [`messages`] | Officer message strings from the data (`opensh_player::messages` re-exported) |
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod ambience;
 pub mod audio;
 pub mod events;
 pub mod gramophone;
-pub mod messages;
+pub use opensh_player::messages;
 pub mod music;
 pub mod sound_map;
 pub mod speech;

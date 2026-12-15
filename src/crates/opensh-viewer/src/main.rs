@@ -311,6 +311,13 @@ pub struct Args {
     /// Interior view: depth shown on the gauges, metres.
     #[arg(long, default_value_t = 4.0)]
     depth: f32,
+    /// Interior view: an indicator bulb's state, `variable=state` (the data's `SelfColor`
+    /// variable and the index of its colour; repeatable; `documentation/rendering/state-materials.md`).
+    #[arg(long, value_parser = parse_lamp)]
+    lamp: Vec<(i32, usize)>,
+    /// Interior view: the gauge glass cracked (`TextureChanger`).
+    #[arg(long)]
+    cracked_glass: bool,
     /// Crew figures at their stations (`documentation/rendering/animation.md`, "Crew figures"): in a
     /// room (`--interior`) every station; on a boat (`--unit`) the bridge watch and the gun
     /// crews. The men come from the type's first roster.
@@ -688,4 +695,15 @@ fn main() -> Result<()> {
             window::run(&args, renderer, loaded, library)
         }
     }
+}
+
+/// `variable=state` for `--lamp`.
+fn parse_lamp(s: &str) -> Result<(i32, usize), String> {
+    let (v, st) = s
+        .split_once('=')
+        .ok_or_else(|| format!("{s}: variable=state"))?;
+    Ok((
+        v.trim().parse().map_err(|e| format!("{v}: {e}"))?,
+        st.trim().parse().map_err(|e| format!("{st}: {e}"))?,
+    ))
 }
