@@ -88,6 +88,20 @@ Wrapper: embedded `CameraParams` (see controllers/dat-cameras.md) plus `InstaceO
 
 `UseInitialLocalPos`, `InitialLocalPos` (small offsets within about 0.7).
 
+In the gun library's `.cam` (`data/Library/GUNS_SUB.cam`) each targets a gun's camera dummy
+(`DMY_…_Camera`, `…_ZoomCamera`; the same node also carries the `CamUserData`).
+`InitialLocalPos` is a position in the dummy's parent frame in the node translations' units
+(original units, 10 m): where it is not used it equals the dummy's stored translation or is
+zero. Stock: used for the 2 cm single, twin, shielded single and twin (stored (0.058, −0.009,
+−0.100), placed (0.045, 0.016, −0.026..−0.036): 0.25 m higher and about 0.7 m further
+forward, at the ring sight), the quad and the 3.7 cm guns (within 0.01 of the stored
+place) and the 10.5 cm sight; not for the 8.8 cm deck gun's two cameras or the 10.5 cm gun
+camera. *Likely*: the original puts the dummy at `InitialLocalPos` when `UseInitialLocalPos`
+is set (the stock flak view, `../observed/ui/stations.md` "Surfaced bridge, deck gun and
+flak", shows the ring sight at the screen centre with the barrel low on the left, as the
+placed dummy gives and the stored one does not). Byte inspection of the three sets'
+library `.cam`/`.dat` pairs, 2026-12-15; OAE stores the placed x and y in the `.dat` already.
+
 245 bodies.
 
 | Property | Type | Values |

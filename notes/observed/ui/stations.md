@@ -352,7 +352,10 @@ Type VIIC surfaced and stopped in calm weather; positions are screen pixels.
   the deck's right edge at x 688 on y 640 (OpenSH 690). So the deck stations' 75° is the
   horizontal field of a 4:3 screen, not the vertical one of the rooms
   ([../../formats/interior.md](../../formats/interior.md), "Cameras"). The flak view could
-  not be compared (OpenSH's eye stands elsewhere).
+  not be compared at first (OpenSH's eye stood elsewhere); compared 2026-12-15 with the
+  eye at its `.cam` place ([../../formats/cam.md](../../formats/cam.md), `EditObjPos`):
+  the ring sight between the shield plates at the centre, the barrel from the lower left
+  away along the view, as observed.
 
 ## UZO with a target (2026-12-12)
 

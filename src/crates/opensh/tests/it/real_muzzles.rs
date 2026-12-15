@@ -8,7 +8,9 @@
 //! fires has one muzzle per barrel of the simulation's gun (`Fire.Muzzles`); each lies ahead
 //! of the elevating node along the bore by a barrel's length (0.3–25 m), within 2.5 m of the
 //! bore axis, at the far end of the gun's geometry along the bore; posed over the mount's arc
-//! and up to its highest elevation the bore points where it was laid, and the barrels fire in
+//! and up to its highest elevation the bore and the barrel's own geometry point where it was
+//! laid (within a degree), every station eye on the gun sees the muzzle ahead, every camera
+//! dummy the gun library's `.cam` places (`EditObjPos`) stands there, and the barrels fire in
 //! turn. Each simulation mount (`GunLibrary::unit_guns`, the fit's position order) maps to a
 //! rig of its gun (`world::guns::mount_rig`), the fitted ones to the rig on their own
 //! position. Mounts without a muzzle are listed.
@@ -26,6 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
+use opensh::station_eye::{StationEye, StationEyes};
 use opensh::world::guns::{GunRig, MountTarget, SiteMount, mount_rig, site_rig};
 use opensh_assets::unit::EquipmentEntry;
 use opensh_assets::{AssetCache, Model, UnitOptions, load_unit};
@@ -93,6 +96,14 @@ struct Tally {
     fitted: usize,
     /// Fitted mounts checked against their positions.
     fitted_mounts: usize,
+    /// The gun library's camera dummies placed by their `.cam` `EditObjPos` ((the gun's
+    /// root name, the dummy's name) → the place in the parent's frame, engine metres).
+    cam_places: BTreeMap<(String, String), Vec3>,
+    /// Barrels whose geometry's axis was checked against the lay, station eyes checked
+    /// along their gun, camera dummies checked at their `.cam` places.
+    barrels: usize,
+    eyes: usize,
+    placed_eyes: usize,
 }
 
 impl Tally {
@@ -121,6 +132,113 @@ impl Tally {
     }
 }
 
+/// The muzzle seen from a station eye lies at most this far off the view's centre (°): the
+/// eye stands behind and beside the breech, the barrel ahead (*our bound*: the stock 2 cm's
+/// eye sees its muzzle about 9° off, the 8.8 cm's 25°; half the 75° view is 37.5°).
+const EYE_TO_MUZZLE_MAX: f64 = 30.0;
+
+/// The axis of a long thin point cloud (a barrel; unit), if it is one: its largest spread at
+/// least four times the next (twice as long as wide). The rough axis (the largest spread)
+/// is refined through the middles of the cross-sections at both ends (the outer fifths),
+/// so a sight or a cylinder beside the tube does not tilt it.
+fn long_axis(points: &[Vec3]) -> Option<Vec3> {
+    if points.len() < 2 {
+        return None;
+    }
+    let n = points.len() as f64;
+    let c = points
+        .iter()
+        .fold(glam::DVec3::ZERO, |a, p| a + p.as_dvec3())
+        / n;
+    let mut cov = glam::DMat3::ZERO;
+    for p in points {
+        let d = p.as_dvec3() - c;
+        cov += glam::DMat3::from_cols(d * d.x, d * d.y, d * d.z);
+    }
+    let power = |m: glam::DMat3| {
+        let mut v = glam::DVec3::new(0.577, 0.578, 0.579);
+        for _ in 0..200 {
+            v = (m * v).normalize_or_zero();
+        }
+        (v, v.dot(m * v))
+    };
+    let (v1, l1) = power(cov);
+    let (_, l2) = power(cov - glam::DMat3::from_cols(v1 * v1.x, v1 * v1.y, v1 * v1.z) * l1);
+    if !(l1 > 0.0 && l1 >= 4.0 * l2.max(0.0)) {
+        return None;
+    }
+    let a = v1.as_vec3();
+    let (u, v) = (
+        a.any_orthonormal_vector(),
+        a.cross(a.any_orthonormal_vector()),
+    );
+    let along: Vec<f32> = points.iter().map(|p| p.dot(a)).collect();
+    let (lo, hi) = along
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(l, h), &x| (l.min(x), h.max(x)));
+    let middle = |from: f32, to: f32| {
+        let (mut ul, mut uh, mut vl, mut vh) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        for (p, _) in points
+            .iter()
+            .zip(&along)
+            .filter(|(_, t)| (from..=to).contains(*t))
+        {
+            (ul, uh) = (ul.min(p.dot(u)), uh.max(p.dot(u)));
+            (vl, vh) = (vl.min(p.dot(v)), vh.max(p.dot(v)));
+        }
+        u * (ul + uh) * 0.5 + v * (vl + vh) * 0.5 + a * (from + to) * 0.5
+    };
+    let fifth = 0.2 * (hi - lo);
+    (middle(hi - fifth, hi) - middle(lo, lo + fifth)).try_normalize()
+}
+
+/// The gun library's camera dummies whose `.cam` `EditObjPos` places them
+/// (`UseInitialLocalPos`): (the library root above it, its name) → the place (engine
+/// metres, parent's frame). A gun of another library file (GWX's AI guns) is another root.
+fn cam_places(vfs: &Vfs) -> BTreeMap<(String, String), Vec3> {
+    use opensh_formats::controllers::{self, Value};
+    use opensh_formats::scene::Scene;
+    let mut out = BTreeMap::new();
+    for e in vfs.files_in("data/Library") {
+        if e.extension() != "cam" || e.size == 0 {
+            continue;
+        }
+        let dat = format!("{}.dat", e.path.trim_end_matches(".cam"));
+        let (Ok(cam), Ok(dat)) = (vfs.read(&e.path), vfs.read(&dat)) else {
+            continue;
+        };
+        let (Ok(cam), Ok(dat)) = (Scene::parse(&cam), Scene::parse(&dat)) else {
+            continue;
+        };
+        for c in cam.controllers.iter().filter(|c| c.class == "EditObjPos") {
+            let Some(name) = dat.name(c.target) else {
+                continue;
+            };
+            let mut root = dat.node(c.target);
+            while let Some(p) = root.and_then(|n| dat.node(n.parent)) {
+                root = Some(p);
+            }
+            let Some(root) = root.and_then(|n| dat.name(n.id)) else {
+                continue;
+            };
+            let Ok(body) = controllers::decode(c) else {
+                continue;
+            };
+            let Some(t) = body.tree() else { continue };
+            if t.get("UseInitialLocalPos").and_then(Value::as_bool) == Some(true)
+                && let Some(at) = t.get("InitialLocalPos").and_then(Value::as_vec3)
+                && name.to_ascii_lowercase().contains("camera")
+            {
+                out.insert(
+                    (root.to_string(), name.to_string()),
+                    opensh_assets::frame::point(at),
+                );
+            }
+        }
+    }
+    out
+}
+
 /// The simulation's gun of a turret: the library's, else the unit's own (`.sim`).
 fn gun_of(lib: &GunLibrary, own: &[Arc<GunParams>], name: &str) -> Option<Arc<GunParams>> {
     lib.guns
@@ -145,6 +263,31 @@ fn check_model(
     t: &mut Tally,
 ) {
     let rigs = GunRig::of(m, &[]);
+    let eyes = StationEyes::of(m);
+    let eyes: Vec<StationEye> = [eyes.deck_gun, eyes.deck_sight]
+        .into_iter()
+        .flatten()
+        .chain(eyes.flak_eyes().map(|f| f.eye))
+        .collect();
+    // A camera dummy the `.cam` places stands there (`EditObjPos`).
+    for turret in &m.turrets {
+        let root = m.nodes[turret.root].name.clone();
+        for e in eyes.iter().filter(|e| m.is_descendant(e.node, turret.root)) {
+            let n = &m.nodes[e.node];
+            let Some(want) = t.cam_places.get(&(root.clone(), n.name.clone())) else {
+                continue;
+            };
+            t.placed_eyes += 1;
+            let at = n.local.w_axis.truncate();
+            if at.distance(*want) > 1e-3 {
+                t.problem(
+                    &n.name,
+                    "camera off its .cam place",
+                    format!("{what}: {at} for {want}"),
+                );
+            }
+        }
+    }
     for (turret, rig) in m.turrets.iter().zip(&rigs) {
         t.mounts += 1;
         let library = lib.guns.contains_key(&turret.name.to_ascii_lowercase());
@@ -247,6 +390,46 @@ fn check_model(
             .normalize_or_zero();
         let turned_over = up.y < 30f32.to_radians().cos();
         let to_train = node_world(m, turret.train).inverse();
+        // The barrel's own axis: the long axis of the `Fire.barrel` node's geometry (a
+        // separate barrel node only, and only a long thin one), towards the muzzle.
+        let barrel_axis = (turret.fire != aim)
+            .then(|| {
+                let points: Vec<Vec3> = m
+                    .parts
+                    .iter()
+                    .filter(|p| m.is_descendant(p.node, turret.fire))
+                    .flat_map(|p| {
+                        p.mesh
+                            .positions
+                            .iter()
+                            .map(|v| p.transform.transform_point3(*v))
+                    })
+                    .collect();
+                long_axis(&points)
+            })
+            .flatten()
+            .map(|a| if a.dot(fwd) < 0.0 { -a } else { a });
+        if let Some(a) = barrel_axis {
+            t.barrels += 1;
+            // A mod barrel modelled a little off its node's axis (the node, as the data
+            // names it, lays the gun; GWX and OAE ship guns up to 1.5°): listed.
+            let skew = a.angle_between(fwd).to_degrees();
+            if skew > 1.0 {
+                t.note(
+                    name,
+                    "barrel modelled off its node's axis",
+                    format!("{what}: {skew:.2}°"),
+                );
+            }
+        }
+        let barrel_axis = barrel_axis.filter(|a| a.angle_between(fwd) <= 1f32.to_radians());
+        // The station eyes riding on this gun.
+        let gun_eyes: Vec<StationEye> = eyes
+            .iter()
+            .filter(|e| m.is_descendant(e.node, turret.train))
+            .copied()
+            .collect();
+        t.eyes += gun_eyes.len();
         // Posed: the bore points where it is laid, inside the arc and the limits; the
         // barrels fire in turn.
         // Past the vertical the bearing turns over: the highest elevation checked is 89°.
@@ -283,6 +466,51 @@ fn check_model(
                     continue;
                 };
                 let (b, e) = bearing_elevation(dir);
+                let (train_turn, barrel_turn) = rig.transforms(lay);
+                // The barrel's geometry points along the bore (within a degree), so it
+                // points where it is laid as the bore does.
+                if let Some(axis) = barrel_axis {
+                    let off = f64::from(barrel_turn.transform_vector3(axis).angle_between(dir));
+                    if off > 1f64.to_radians() && !air && !off_axis && !turned_over {
+                        t.problem(
+                            name,
+                            "barrel geometry off the bore",
+                            format!(
+                                "{what}: {:.2}° at {:.0}°/{:.1}°",
+                                off.to_degrees(),
+                                bearing.to_degrees(),
+                                elevation.to_degrees()
+                            ),
+                        );
+                    }
+                }
+                // A station eye on the gun looks along it: laid where the view looks (the
+                // eye's rest bearing turned by the look, level plus the look's pitch), the
+                // muzzle lies ahead of the eye within the view.
+                if !top {
+                    for eye in &gun_eyes {
+                        let turn = match turret.barrel {
+                            Some(b) if m.is_descendant(eye.node, b) => barrel_turn,
+                            _ => train_turn,
+                        };
+                        let at = turn.transform_point3(eye.position);
+                        let (muzzle, _) = rig.muzzle(lay, 0).unwrap_or_default();
+                        let to = muzzle - at;
+                        let off = f64::from(to.angle_between(want));
+                        if off > EYE_TO_MUZZLE_MAX.to_radians() {
+                            t.problem(
+                                name,
+                                "station eye not looking along the barrel",
+                                format!(
+                                    "{what}: muzzle {:.0}° off the view at {:.0}°/{:.1}°",
+                                    off.to_degrees(),
+                                    bearing.to_degrees(),
+                                    elevation.to_degrees()
+                                ),
+                            );
+                        }
+                    }
+                }
                 let err = if top {
                     (elevation - 5f64.to_radians() - e).max(0.0)
                 } else if elevation.abs() < 1.5 {
@@ -384,7 +612,10 @@ fn under_position(m: &Model, node: usize, pos: &str) -> bool {
 fn check_set(set: &str, vfs: &Vfs) -> Tally {
     let lib = GunLibrary::load(vfs);
     let mut cache = AssetCache::new();
-    let mut t = Tally::default();
+    let mut t = Tally {
+        cam_places: cam_places(vfs),
+        ..Tally::default()
+    };
     let paths = unit_paths(vfs);
     for path in &paths {
         let class = path.rsplit('/').next().unwrap_or(path);
@@ -539,6 +770,11 @@ fn real_muzzles_every_gun_fires_from_its_barrels() {
             t.fitted_mounts,
             t.fallback.len(),
             t.problems.len()
+        );
+        println!(
+            "  {set}: {} barrels checked along the lay, {} station eyes along their guns, {} \
+             camera dummies at their .cam places",
+            t.barrels, t.eyes, t.placed_eyes
         );
         for (gun, (n, e)) in &t.fallback {
             println!("  {set} fallback {gun} x{n} (e.g. {e})");

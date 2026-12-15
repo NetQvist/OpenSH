@@ -239,6 +239,7 @@ pub fn load_unit(
     add_own_turrets(&mut b, dat_path, &format!("{stem}.sim"));
     add_extensibles(&mut b, dat_path);
     add_focusables(&mut b, dat_path);
+    add_camera_positions(&mut b, dat_path, 0);
     add_fitting_placements(&mut b, dat_path);
     let eqp_path = format!("{stem}.eqp");
     if !vfs.exists(&eqp_path) {
@@ -469,16 +470,20 @@ fn mount_link(b: &mut ModelBuilder<'_>, link: &str, mount: usize) -> Result<(), 
         } else {
             format!("{link}.dat")
         };
+        let first = b.model().nodes.len();
         b.mount_file(&path, mount).map_err(|e| e.to_string())?;
         add_extensibles(b, &path);
         add_focusables(b, &path);
+        add_camera_positions(b, &path, first);
         return Ok(());
     }
     let index = library(b);
     match index.find(link).cloned() {
         Some((path, node)) => {
+            let first = b.model().nodes.len();
             b.mount_node(&path, node, mount)
                 .map_err(|e| e.to_string())?;
+            add_camera_positions(b, &path, first);
             add_library_turret(b, &path, node);
             add_extensibles(b, &path);
             Ok(())
@@ -560,6 +565,37 @@ fn add_extensibles(b: &mut ModelBuilder<'_>, path: &str) {
             ext_time,
             snorkel,
         });
+    }
+}
+
+/// Places the camera dummies of the same-stem `.cam` of `path` (if present) whose
+/// `EditObjPos` sets `UseInitialLocalPos`: the node, added from `path` as model node
+/// `first` or later, stands at `InitialLocalPos` (original units, in its parent's frame)
+/// instead of its modelled place (the gun stations' eyes: the stock 2 cm and 3.7 cm flak
+/// cameras sit at their sights; `notes/formats/cam.md`, `EditObjPos`).
+fn add_camera_positions(b: &mut ModelBuilder<'_>, path: &str, first: usize) {
+    let stem = path.rsplit_once('.').map_or(path, |(s, _)| s);
+    let cam = format!("{stem}.cam");
+    if b.vfs().entry(&cam).is_none_or(|e| e.size == 0) {
+        return;
+    }
+    let Ok(scene) = b.scene(&cam) else {
+        return;
+    };
+    for c in scene.controllers.iter().filter(|c| c.class == "EditObjPos") {
+        let Some(node) = b.node_from(path, c.target).filter(|&n| n >= first) else {
+            continue;
+        };
+        let Ok(body) = controllers::decode(c) else {
+            tracing::debug!("{cam}: undecodable {}", c.class);
+            continue;
+        };
+        let Some(t) = body.tree() else { continue };
+        let used = t.get("UseInitialLocalPos").and_then(Value::as_bool) == Some(true);
+        let at = t.get("InitialLocalPos").and_then(Value::as_vec3);
+        if let (true, Some(at)) = (used, at) {
+            b.set_translation(node, crate::frame::point(at));
+        }
     }
 }
 

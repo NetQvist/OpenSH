@@ -913,6 +913,38 @@ impl<'a> ModelBuilder<'a> {
         self.model.turrets.push(turret);
     }
 
+    /// Moves node `node` to `translation` (engine frame, in its parent's frame) with its
+    /// subtree: the rest transforms, mount points and parts below it follow (`unit` module,
+    /// a `.cam` `EditObjPos`).
+    pub(crate) fn set_translation(&mut self, node: usize, translation: Vec3) {
+        let Some(n) = self.model.nodes.get_mut(node) else {
+            return;
+        };
+        n.local.w_axis = translation.extend(1.0);
+        // Pre-order: the subtree is the run of descendants after the node.
+        let end = (node + 1..self.model.nodes.len())
+            .find(|&i| !self.model.is_descendant(i, node))
+            .unwrap_or(self.model.nodes.len());
+        for i in node..end {
+            let local = self.model.nodes[i].local;
+            self.worlds[i] = match self.model.nodes[i].parent {
+                Some(p) => self.worlds[p] * local,
+                None => local,
+            };
+        }
+        let worlds = &self.worlds;
+        for m in &mut self.model.mount_points {
+            if (node..end).contains(&m.node) {
+                m.transform = worlds[m.node];
+            }
+        }
+        for p in &mut self.model.parts {
+            if (node..end).contains(&p.node) {
+                p.transform = worlds[p.node];
+            }
+        }
+    }
+
     /// The finished model, with its animation clips bound.
     pub fn finish(mut self) -> Model {
         let mut seen = std::collections::HashSet::new();

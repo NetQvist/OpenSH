@@ -347,7 +347,13 @@
     (main, `A01`, `A02`, title strings 3709–3711) from the `cfg#…` node above it; the UZO eye 0.1 m above the top of the
     model's UZO geometry (nodes named `…uzo…`) and 0.3 m aft of it, else 1 m above the
     `DMY_UZO` mount. Both rotate with the boat's pose, so the own bow is in view. Without
-    a model the fixed heights above apply. Offsets are our estimates.
+    a model the fixed heights above apply. Offsets are our estimates. A gun's camera dummy
+    stands where the gun's `.cam` places it (`EditObjPos` with `UseInitialLocalPos`, read
+    when the gun is mounted, `opensh_assets::unit`): the stock 2 cm guns' eye at the ring
+    sight, 0.25 m higher and 0.7 m nearer the shield than the dummy is modelled, so the
+    barrel runs away from the eye on its left, as in the original (the 3.7 cm and quad
+    eyes move by a centimetre; the deck gun's eye stays as modelled, the 10.5 cm sight's
+    moves).
   - station cameras (`station_eye::read_cameras`, `data/Library/Cameras.dat`, the camera
     nodes `_Dummy_Cam_ConningDeck`, `_DeckGun`, `_DeckGunZoom`, `_AA20mmPortGun`,
     `_AA37mmGun`): `CameraParams.AngularAngle` is the horizontal field at 4:3 (stock 75°;

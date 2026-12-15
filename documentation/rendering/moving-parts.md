@@ -26,7 +26,8 @@ model loads.
   `pivot · R_x(elevation) · pivot⁻¹` (the per-node path of the propellers; nothing is added
   to `DrawInstance` or the frame). A ship broken in two keeps its guns at rest.
 - **Cameras**: `World::posed_station_eyes` moves the station eyes whose dummies hang under a
-  moving node with it (the gun cameras are children of the gun's body), so the eye rides
+  moving node with it (the gun cameras are children of the gun's body, placed by the gun's
+  `.cam` `EditObjPos`: `game/rendering.md`, "Cameras"), so the eye rides
   the gun as it trains and elevates; the view direction stays the station's rest bearing
   plus the look, level, as observed in the original stock game (`notes/observed/ui/stations.md`, surfaced bridge, deck gun and flak).
 - **Muzzles**: each `Turret` carries its muzzles at rest (`Turret::muzzles`, model space),
@@ -46,7 +47,12 @@ model loads.
   (`rendering/gunfire.md`, "Game hook"); a simulation mount with no gun in the model (an
   `.eqp` entry whose mount point the model lacks) keeps the simulation's firing point.
   `real_muzzles_every_gun_fires_from_its_barrels` (`opensh` tests) sweeps every gun of every
-  unit of the three sets and every fitted tower with each kit gun.
+  unit of the three sets and every fitted tower with each kit gun: laid over its arc and
+  elevations, the bore and the barrel's own geometry (its long axis through the middles of
+  its end sections) point where laid within a degree, every station eye on a gun sees its
+  muzzle ahead within 30° of the view's centre, and every camera dummy a gun's `.cam` places
+  stands there. A few pack ship guns' barrels are modelled up to about 2° off their node's axis
+  (listed; the node lays them).
 - **Land sites**: shore batteries and flak sites carry the same rigs
   (`rendering/land-sites.md`): their model is assembled as a unit's with the site's
   `Loadout`, `SiteModels` keeps its `GunRig`s, `GunAims::update` lays them on the boat the
