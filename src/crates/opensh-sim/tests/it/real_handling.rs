@@ -297,13 +297,16 @@ fn real_handling_ship_rudder_values() {
                 *values.entry(key).or_default() += 1;
             }
         }
-        for ((pf, drag), n) in values {
+        for (&(pf, drag), n) in &values {
             println!(
                 "{label:5} ships: prop_fact {:7.3}, drag {:5.3}: {n}",
                 pf as f64 / 1000.0,
                 drag as f64 / 1000.0
             );
         }
+        // Most ships of every set carry `prop_fact` 0.05 and `drag` 0.03.
+        let commonest = values.iter().max_by_key(|(_, n)| **n).map(|(k, _)| *k);
+        assert_eq!(commonest, Some((50, 30)), "{label}: {values:?}");
     }
 }
 

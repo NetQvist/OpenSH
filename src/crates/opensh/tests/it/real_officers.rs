@@ -5,7 +5,6 @@
 //! (relative roots against `src/`). Run with `python tools/test.py area officers`.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 
 use opensh::game_hud::{self, GameOp, HudOp};
 use opensh_formats::menu::{ItemKind, MenuLayout};
@@ -13,16 +12,9 @@ use opensh_ui::hud::{HudCommand, Officer};
 use opensh_vfs::Vfs;
 
 fn vfs(var: &str) -> Option<Vfs> {
-    let Some(root) = std::env::var_os(var).map(PathBuf::from) else {
+    let Some(root) = opensh_testkit::data_root(var) else {
         eprintln!("skipped: {var} not set");
         return None;
-    };
-    let root = if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
     };
     Some(Vfs::new([root]).expect("data root readable"))
 }

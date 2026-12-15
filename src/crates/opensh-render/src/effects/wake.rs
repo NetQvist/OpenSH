@@ -965,17 +965,26 @@ pub(crate) struct WashScratch {
     track: SeaTrack,
 }
 
+/// What the wash of every hull shares in one frame ([`wash`]).
+#[derive(Clone, Copy)]
+pub(crate) struct WashFrame<'a> {
+    /// Effects time (s).
+    pub(crate) time: f64,
+    /// Particle density (the graphics setting).
+    pub(crate) density: f32,
+    /// The spray's tint (the wake's colour, at most white).
+    pub(crate) tint: Vec3,
+    /// The sea surface height at (x, z).
+    pub(crate) surface: &'a dyn Fn(f32, f32) -> f32,
+}
+
 /// The spray at the stems of the surface hulls under way as particle groups added to `out`,
 /// one per hull (the nearest [`MAX_WASH_HULLS`] within [`WASH_RANGE`]; see [`hull_wash`]),
-/// tinted `tint` (the wake's colour, at most white).
-#[allow(clippy::too_many_arguments)]
+/// tinted by the frame's `tint`.
 pub(crate) fn wash(
     wakes: &[OwnedWake],
-    time: f64,
-    density: f32,
-    tint: Vec3,
+    frame: WashFrame<'_>,
     camera: Vec3,
-    surface: &dyn Fn(f32, f32) -> f32,
     out: &mut ParticleGroups,
     scratch: &mut WashScratch,
 ) {
@@ -1000,17 +1009,7 @@ pub(crate) fn wash(
     near.truncate(MAX_WASH_HULLS);
     for &(i, _) in near.iter() {
         let group = out.start();
-        hull_wash(
-            &wakes[i],
-            i as u32,
-            time,
-            density,
-            tint,
-            surface,
-            group,
-            &mut scratch.track,
-            None,
-        );
+        hull_wash(&wakes[i], i as u32, frame, group, &mut scratch.track, None);
         out.finish();
     }
 }
@@ -1025,16 +1024,13 @@ fn wash_groups(
     surface: &dyn Fn(f32, f32) -> f32,
 ) -> Vec<Vec<Particle>> {
     let mut out = ParticleGroups::default();
-    wash(
-        wakes,
+    let frame = WashFrame {
         time,
         density,
-        Vec3::ONE,
-        camera,
+        tint: Vec3::ONE,
         surface,
-        &mut out,
-        &mut WashScratch::default(),
-    );
+    };
+    wash(wakes, frame, camera, &mut out, &mut WashScratch::default());
     out.as_slice().to_vec()
 }
 
@@ -1058,18 +1054,20 @@ fn half_breadth(w: &OwnedWake, x: f32) -> f32 {
 /// `1.2 U²/2g`, at most half the beam) and the bow bursts when the stem meets a crest. The
 /// white water along the hull is the sea's own foam and the raised water of the hull map,
 /// laid on the surface, not particles. Stateless (emission slots).
-#[allow(clippy::too_many_arguments)]
 fn hull_wash(
     w: &OwnedWake,
     index: u32,
-    time: f64,
-    density: f32,
-    tint: Vec3,
-    surface: &dyn Fn(f32, f32) -> f32,
+    frame: WashFrame<'_>,
     out: &mut Vec<Particle>,
     track: &mut SeaTrack,
     mut keys: Option<&mut Vec<u64>>,
 ) {
+    let WashFrame {
+        time,
+        density,
+        tint,
+        surface,
+    } = frame;
     // Each puff's identity (kind, slot), for following it from frame to frame (tests).
     let mut emit = |key: u64, p: Particle| {
         out.push(p);
@@ -1126,9 +1124,7 @@ fn hull_wash(
         p.rotation = TAU * r(5);
         emit(5 << 32 | u64::from(k), p);
     }
-    bow_bursts(
-        w, seed, time, rate, strength, tint, surface, track, &mut emit,
-    );
+    bow_bursts(w, seed, frame, rate, strength, track, &mut emit);
 }
 
 /// Seconds a bow burst's droplets live at most for a hull without bow spray generators in
@@ -1215,18 +1211,22 @@ impl SeaTrack {
 /// little in its life): the water climbing the stem (`U ×` the slope of the sea ahead of
 /// it) and the sea's rise there above the hull's mean waterline, so bursts come with the
 /// sea, not on a timer, and never pop.
-#[allow(clippy::too_many_arguments)]
+/// `rate` is the frame's particle density (at least 0.1), `strength` the hull wash's.
 fn bow_bursts(
     w: &OwnedWake,
     seed: u32,
-    time: f64,
+    frame: WashFrame<'_>,
     rate: f32,
     strength: f32,
-    tint: Vec3,
-    surface: &dyn Fn(f32, f32) -> f32,
     track: &mut SeaTrack,
     emit: &mut dyn FnMut(u64, Particle),
 ) {
+    let WashFrame {
+        time,
+        tint,
+        surface,
+        ..
+    } = frame;
     let v = w.speed;
     let l = w.length;
     if v < 0.5 {
@@ -1592,7 +1592,7 @@ mod tests {
                 visibility: 0.05,
                 strip: None,
             },
-            ..t.clone()
+            ..t
         };
         assert!(trail_intensity(&electric, 10.0, 20.0, TURN) < 0.1);
     }
@@ -2230,17 +2230,13 @@ mod tests {
         let bursts = |surface: &dyn Fn(f32, f32) -> f32| {
             let (mut ps, mut keys) = (Vec::new(), Vec::new());
             let mut track = SeaTrack::default();
-            hull_wash(
-                &w,
-                0,
-                100.0,
-                1.0,
-                Vec3::ONE,
+            let frame = WashFrame {
+                time: 100.0,
+                density: 1.0,
+                tint: Vec3::ONE,
                 surface,
-                &mut ps,
-                &mut track,
-                Some(&mut keys),
-            );
+            };
+            hull_wash(&w, 0, frame, &mut ps, &mut track, Some(&mut keys));
             keys.iter()
                 .zip(&ps)
                 .filter(|(k, _)| **k >> 32 == 6)
@@ -2299,17 +2295,13 @@ mod tests {
             let crest = ramp;
             let (mut ps, mut keys) = (Vec::new(), Vec::new());
             let mut track = SeaTrack::default();
-            hull_wash(
-                w,
-                0,
-                100.0,
-                1.0,
-                Vec3::ONE,
-                &crest,
-                &mut ps,
-                &mut track,
-                Some(&mut keys),
-            );
+            let frame = WashFrame {
+                time: 100.0,
+                density: 1.0,
+                tint: Vec3::ONE,
+                surface: &crest,
+            };
+            hull_wash(w, 0, frame, &mut ps, &mut track, Some(&mut keys));
             keys.iter()
                 .zip(ps)
                 .filter(|(k, _)| **k >> 32 == 6)

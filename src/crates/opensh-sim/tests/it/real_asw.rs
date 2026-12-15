@@ -3,8 +3,6 @@
 //! OPENSH_DATA_OAE=../assets/oae OPENSH_DATA_GWX=../assets/gwx cargo test -p opensh-sim
 //! --release --test real_asw -- --ignored --nocapture`.
 
-use std::path::{Path, PathBuf};
-
 use opensh_sim::asw::{self, AswLibrary, LauncherKind};
 use opensh_sim::sensors::acoustic::{AcousticConfig, AcousticKind};
 use opensh_sim::{SimEventKind, step};
@@ -17,13 +15,7 @@ fn data_sets() -> Vec<(&'static str, Vfs)> {
         ("oae", "OPENSH_DATA_OAE"),
         ("gwx", "OPENSH_DATA_GWX"),
     ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
+        if let Some(root) = opensh_testkit::data_root(var) {
             out.push((label, Vfs::new([root]).expect("data root readable")));
         }
     }

@@ -1,5 +1,6 @@
 //! OpenSH: plays a mission in a window, or runs it headless (`documentation/game/README.md`).
 //! Thin: argument parsing and dispatch; everything else lives in the `opensh` library.
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 use anyhow::{Result, bail};
 use opensh::cli::Args;

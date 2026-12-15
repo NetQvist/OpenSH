@@ -326,7 +326,7 @@ mod tests {
             Err(TransferRefusal::NotPossible)
         );
         // Not founded yet.
-        let mut later = d.clone();
+        let mut later = d;
         for b in &mut later.flotillas.flotillas[1].bases {
             b.from += 1200;
             b.to += 1200;

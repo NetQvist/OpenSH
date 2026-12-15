@@ -537,7 +537,7 @@ fn real_ui_crew_officer_row_full_without_its_gun() {
         for i in [Input::PointerDown { x, y }, Input::PointerUp { x, y }] {
             hud.handle(&ui, &i);
         }
-        hud.update(&ui, m.clone());
+        hud.update(&ui, m);
         hud.draw(&mut ui, Viewport::new(W, H));
         assert!(hud.popup().is_some(), "[{label}] the row opens");
         let fire = hud.item_named(&ui, "&DGuns Fire at will").expect("entry");
@@ -579,7 +579,7 @@ fn real_ui_crew_drag_and_bury() {
             },
         );
         assert_eq!(hud.crew_drag().map(|d| d.0), Some((0, 1)), "[{label}]");
-        hud.update(&ui, m.clone());
+        hud.update(&ui, m);
         shot(&mut hud, &mut ui, label, "crew-page-drag");
         hud.handle(&ui, &Input::PointerMoved { x: x1, y: y1 });
         hud.handle(&ui, &Input::PointerUp { x: x1, y: y1 });

@@ -2,6 +2,7 @@
 //! with an orbit camera; `--terrain` shows a coast from the world data (`coast`),
 //! `--interior` a room of a boat's interior (`interior`). Thin:
 //! argument parsing and wiring; logic lives in `opensh-render` and `opensh-world`.
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 mod anim;
 mod coast;

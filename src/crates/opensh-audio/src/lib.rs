@@ -18,6 +18,7 @@
 //! Threads (ADR 0010): the game thread owns [`Audio`] and sends commands through a
 //! lock-free ring; the [`Mixer`] runs on the audio thread and never blocks, allocates or
 //! decodes; decoding happens on the game thread or on workers via [`SoundBank::preload`].
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 mod error;
 

@@ -62,21 +62,25 @@ mission's loading screen (`opensh/src/preload.rs`, `Game::load_step`):
   the boat's stations are known (`preload::boat_stations`: every `Station` but the deck gun
   and flak pages on a boat without such guns); the rooms' worker builds while the unit
   models build on others (`game/loading.md`; it starts earlier, with the game's prelude),
-  the HUD's worker once the models are in. `Preload::step` puts each part on the GPU as it finishes, a part of the
+  and so does the HUD's. `Preload::step` puts each part on the GPU as it finishes, a part of the
   step's budget at a time between the models' uploads (at least `preload::MIN_STEP`), so
   no loading frame waits for a whole part.
 - **HUD.** `GameHud::preload_paths` lists the textures not loaded yet that the boat's
   station pages, the HUD page, the recognition manual, the weapons page and the event
   camera's window can show: every material slot of every item under those pages (all
   button states, check marks, needles; videos are not decoded), the damage page's sprites
-  for the boat type and every font atlas (`Hud::preload_paths`, `Ui::preload_paths`). Once
-  the unit models are in (beside the model build they made most of the load's heap
-  peak; `game/load-benchmark.md`), a worker decodes them on all cores (`assets::decode_textures`, on the shared pool; ids in
-  path order, independent of the thread count); `GameHud::add_preloaded`
-  adds them (`TextureStore::add_decoded`) and loads the fonts, then `GameHud::upload_step`
-  uploads the textures a budget at a time (`GpuUi::upload_ids`, level 0; chains come when
-  a texture is first drawn minified, above) and, once every one was tried, frees their
-  CPU pixels and makes the optics' mask (`GameHud::finish_preload` does both at once). A HUD kept from an
+  for the boat type and every font atlas (`Hud::preload_paths`, `Ui::preload_paths`). They
+  stream beside the model build (decoded all at once they were 420–466 MB of the mod
+  packs' first mission, most of the load's heap peak; `game/load-benchmark.md`): a
+  worker decodes them in path order on a few threads (`assets::decode_textures_on`,
+  `preload::HUD_THREADS`) and hands them over a part of about 16 MB at a time, at most
+  `preload::HUD_PARTS_AHEAD` parts ahead of the uploads; `GameHud::add_decoded` adds each
+  part (`TextureStore::add_decoded`; ids in path order, as one whole decode) and
+  `GameHud::upload_some` uploads it a budget at a time (`GpuUi::upload_ids`, level 0;
+  chains come when a texture is first drawn minified, above) and frees the CPU pixels of
+  every texture on the GPU. After the last part `GameHud::add_preloaded` loads the fonts
+  and `GameHud::upload_step` uploads what is left and makes the optics' mask
+  (`GameHud::finish_preload` does it all at once from one decode). A HUD kept from an
   earlier mission has them already. Run-time pictures outside the layout (the recognition
   manual's silhouettes) still load when shown.
 - **Rooms.** `Interiors::prepare` hands the room cache and crew kit to the other worker,

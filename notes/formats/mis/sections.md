@@ -118,7 +118,7 @@ the entity).
 
 Counts over all `.mis` incl. the campaign layers (2026-12-13, `opensh_sim::hazards`):
 stock 78 minefields / 46 nets (all in the campaign layers; stock single missions have none),
-OAE 285 / 218, GWX 329 / 251 (5 minefields in GWX single missions). Usable (a minefield
+OAE 285 / 218, GWX 329 / 251 (5 minefields in two GWX multiplayer missions, 2026-12-15). Usable (a minefield
 with density and a line or radius, a net with a line): stock 122, OAE 501, GWX 572.
 `Side` is 0 on many; the field's owner then follows its `Origin` (the roster's sides, our
 reading). OpenSH's reading, all *Likely* or guesses (`documentation/open-values.md`):

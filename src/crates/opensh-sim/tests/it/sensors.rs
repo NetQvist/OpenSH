@@ -203,15 +203,9 @@ fn real_sensors_visual_config() {
         ("oae", "OPENSH_DATA_OAE"),
         ("gwx", "OPENSH_DATA_GWX"),
     ] {
-        let Some(root) = std::env::var_os(var) else {
+        let Some(root) = opensh_testkit::data_root(var) else {
             continue;
         };
-        let mut root = std::path::PathBuf::from(root);
-        if root.is_relative() {
-            root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join(root);
-        }
         let vfs = opensh_vfs::Vfs::new([root]).expect("data root readable");
         let c = VisualConfig::load(&vfs);
         println!("{label}: {c:?}");

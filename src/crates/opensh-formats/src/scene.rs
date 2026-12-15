@@ -872,25 +872,25 @@ fn parse_controller(r: &mut Reader<'_>, sub: u32) -> Result<Controller, FormatEr
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::container::SIGNATURE;
     use crate::container::tests::push;
 
-    fn le32(v: u32) -> [u8; 4] {
+    pub(crate) fn le32(v: u32) -> [u8; 4] {
         v.to_le_bytes()
     }
 
-    fn id(v: u64) -> [u8; 8] {
+    pub(crate) fn id(v: u64) -> [u8; 8] {
         v.to_le_bytes()
     }
 
-    fn f(v: f32) -> [u8; 4] {
+    pub(crate) fn f(v: f32) -> [u8; 4] {
         v.to_le_bytes()
     }
 
     /// A one-triangle mesh with a TMAP channel 2.
-    fn mesh_payload() -> Vec<u8> {
+    pub(crate) fn mesh_payload() -> Vec<u8> {
         let mut p = Vec::new();
         p.extend_from_slice(&id(0x10));
         p.push(4);
@@ -920,7 +920,7 @@ mod tests {
         p
     }
 
-    fn material_payload(name: &str) -> Vec<u8> {
+    pub(crate) fn material_payload(name: &str) -> Vec<u8> {
         let mut p = Vec::new();
         p.extend_from_slice(&id(0x20));
         p.extend_from_slice(&[255, 95, 95, 95, 0, 0xE5, 0xE5, 0xE5, 38, 25, 0, 0]);
@@ -933,7 +933,7 @@ mod tests {
         p
     }
 
-    fn node_payload(node: u64, parent: u64, mesh: u64, materials: &[u64]) -> Vec<u8> {
+    pub(crate) fn node_payload(node: u64, parent: u64, mesh: u64, materials: &[u64]) -> Vec<u8> {
         let mut p = Vec::new();
         p.extend_from_slice(&id(node));
         p.extend_from_slice(&id(parent));
@@ -953,7 +953,7 @@ mod tests {
         p
     }
 
-    fn name_payload(obj: u64, name: &str) -> Vec<u8> {
+    pub(crate) fn name_payload(obj: u64, name: &str) -> Vec<u8> {
         let mut p = id(obj).to_vec();
         p.extend_from_slice(name.as_bytes());
         p.push(0);

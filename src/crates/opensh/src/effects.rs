@@ -2164,7 +2164,7 @@ mod tests {
         }
         let ship = unit(0, UnitKind::Ship, 5.0, 0.0);
         let deep = unit(2, UnitKind::Submarine, 3.0, -60.0);
-        let b = build(&t, &[ship, u.clone(), deep], 10.0);
+        let b = build(&t, &[ship, u, deep], 10.0);
         // The ship and the rising boat; the deep boat reaches nothing.
         assert_eq!(b.hulls.len(), 2);
         let boat = b.hulls[1];
@@ -2285,7 +2285,7 @@ mod tests {
             u.position.z = -5.0 * s as f64;
             t.observe(&snap(s * 20, vec![u.clone()]));
         }
-        let units = [u.clone()];
+        let units = [u];
         let poses: Vec<UnitPose> = units.iter().map(UnitPose::of).collect();
         let mut hull = HullShape::from_half_extents(Vec3::new(4.0, 10.0, 30.0));
         hull.centre = Vec3::new(0.0, 0.0, 30.0);
@@ -2532,7 +2532,7 @@ mod tests {
         t.observe(&snap(20, vec![ship.clone(), still.clone()]));
         assert_eq!(t.trail_count(), (0, 0));
         ship.removed = false;
-        t.observe(&snap(40, vec![ship.clone()]));
+        t.observe(&snap(40, vec![ship]));
         t.observe(&snap(60, vec![still]));
         assert_eq!(t.trail_count(), (0, 0), "no longer reported");
     }

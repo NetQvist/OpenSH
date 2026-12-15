@@ -1,5 +1,5 @@
-//! The navigation map (F5) and the attack map (F6): 2D plots of the player's boat, its
-//! contacts, the plotted course, torpedo tracks and the TDC's solution, with the plotting
+//! `opensh-map`: the navigation map (F5) and the attack map (F6): 2D plots of the player's
+//! boat, its contacts, the plotted course, torpedo tracks and the TDC's solution, with the plotting
 //! tools (`documentation/game/maps.md`, "Maps").
 //!
 //! Sources: `notes/manual/sensors-and-radio.md` (navigation map, its tools),
@@ -27,7 +27,10 @@
 //! deck gun's target). The public submodules: [`course`] the navigator,
 //! [`tools`] the plotting tools, [`view`] map geometry, [`terrain`] the chart's land and
 //! relief, [`grid`] the naval grid, [`contacts`] the crew's contacts, [`style`] `Maps.cfg`
-//! and the map art, [`font`] the bitmap fonts, [`draw`] the 2D raster.
+//! and the map art, [`font`] the bitmap fonts, [`draw`] the 2D raster, [`text_ids`] the
+//! ids of the lines the maps show (the game's `opensh::map` is this crate).
+
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 mod chart;
 pub mod contacts;
@@ -48,10 +51,20 @@ pub mod style;
 mod symbols;
 pub mod terrain;
 mod text;
+pub mod text_ids;
 pub mod tools;
 pub mod view;
 
 pub use reports::{NavAsk, load_patterns};
+
+// The patrol save's map fields (`opensh::saves`).
+opensh_save::persist_struct!(crate::tools::Fix { pos, time });
+opensh_save::persist_struct!(crate::course::PlottedCourse {
+    waypoints,
+    next,
+    following,
+    plotting,
+});
 
 use std::time::Instant;
 

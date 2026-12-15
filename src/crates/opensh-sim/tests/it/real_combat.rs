@@ -181,6 +181,13 @@ fn real_combat_missions_spawn_aircraft() {
             "{label}: {missions} missions, {planes} aircraft, {bases} air bases, \
              {with_mounts}/{units} units with guns"
         );
+        // Every set's single missions load, put aircraft in the air and arm most units.
+        assert!(missions > 0, "{label}: no single mission loaded");
+        assert!(planes > 0, "{label}: no mission spawned an aircraft");
+        assert!(
+            with_mounts * 2 > units,
+            "{label}: {with_mounts}/{units} armed"
+        );
     }
 }
 
@@ -432,6 +439,16 @@ fn real_combat_deck_gun_vs_lone_merchant() {
         println!(
             "{label} deck gun vs {SLICE_MERCHANT_CLASS} at {range:.0} m: sunk after {times:?} min, \
              rounds {rounds:?}, hits {hits:?} (ready ammunition {left:?})"
+        );
+        // The unarmed merchant goes down to the deck gun within the two hours at both
+        // ranges, every seed (stock: 9 min at 1500 m, 13-30 min at 3000 m).
+        assert!(
+            times.iter().all(Option::is_some),
+            "{label} {range} m: not sunk in every run: {times:?}"
+        );
+        assert!(
+            hits.iter().all(|&h| h > 0),
+            "{label} {range} m: hits {hits:?}"
         );
     }
 }

@@ -4,20 +4,14 @@
 //! class of each set has a bow group ahead of its origin. Ignored by default; run with
 //! `cargo test -p opensh-app --test it real_ship_spray:: -- --ignored --nocapture`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use opensh_app::ship_spray;
 use opensh_vfs::Vfs;
 
 /// The root an environment variable names (relative roots against `src/`).
 fn root(var: &str) -> Option<PathBuf> {
-    let mut root = PathBuf::from(std::env::var_os(var)?);
-    if root.is_relative() {
-        root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root);
-    }
-    Some(root)
+    opensh_testkit::data_root(var)
 }
 
 #[test]

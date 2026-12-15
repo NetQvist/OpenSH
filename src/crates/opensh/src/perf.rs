@@ -1129,25 +1129,40 @@ mod tests {
         assert_eq!(summarize([f32::NAN, 2.0]).count, 1);
     }
 
+    /// Bounds from the test's own clock readings around the scopes, not fixed budgets: holds
+    /// however long the sleeps overrun on a loaded machine.
     #[test]
     fn scopes_are_exclusive_and_off_costs_nothing() {
         // `scope_when`: the global switch is shared with the other tests.
+        let nap = Duration::from_millis(4);
         let t0 = Instant::now();
         lap_reset(t0);
+        let outer_start = Instant::now();
+        let inner;
         {
             let _a = scope_when(true, Stage::World);
-            std::thread::sleep(Duration::from_millis(4));
+            std::thread::sleep(nap);
+            let inner_start = Instant::now();
             {
                 let _b = scope_when(true, Stage::Land);
-                std::thread::sleep(Duration::from_millis(4));
+                std::thread::sleep(nap);
             }
+            inner = inner_start.elapsed();
+            std::thread::sleep(nap);
         }
+        let outer = outer_start.elapsed();
         let (acc, _) = lap_take(Instant::now());
-        let ms = |s: Stage| acc[s.index()].as_secs_f64() * 1e3;
-        assert!(ms(Stage::World) >= 3.5 && ms(Stage::World) < 20.0);
-        assert!(ms(Stage::Land) >= 3.5);
-        let total: Duration = acc.iter().sum();
-        assert!(total.as_secs_f64() * 1e3 >= 7.5);
+        let (world, land) = (acc[Stage::World.index()], acc[Stage::Land.index()]);
+        assert!(
+            land >= nap && land <= inner,
+            "land {land:?}, inner {inner:?}"
+        );
+        assert!(world >= 2 * nap, "world {world:?}");
+        // Exclusive: the outer stage is not charged for the nested one.
+        assert!(
+            world + land <= outer,
+            "world {world:?} + land {land:?} > {outer:?}"
+        );
         // Off: the guard records nothing.
         assert_eq!(scope_when(false, Stage::Sim).previous, None);
     }

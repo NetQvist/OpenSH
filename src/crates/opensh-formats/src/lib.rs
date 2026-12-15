@@ -20,9 +20,12 @@
 //! | [`rl`] | terrain run-length data | `rl.md` |
 //! | [`raw`] | raw terrain/height data | `raw.md` |
 //! | [`bfd`] | terrain archive: index and per-cell land mask/relief | `bfd.md` |
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 mod error;
 mod reader;
+#[cfg(test)]
+mod robust_tests;
 
 pub mod bfd;
 pub mod container;

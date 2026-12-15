@@ -18,6 +18,7 @@
 //!
 //! Everything here is `Send + Sync` or single-owner and free of global state, so terrain
 //! can be decoded on worker threads (ADR 0010).
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod coast;
 pub mod environment;

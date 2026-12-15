@@ -9,14 +9,7 @@ use opensh::session::open_vfs;
 use opensh_formats::tga;
 
 fn root(var: &str) -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os(var)?);
-    Some(if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
-    })
+    opensh_testkit::data_root(var)
 }
 
 /// Prints the frame of every loading picture of one data set and returns how many of the

@@ -46,7 +46,7 @@ Each step runs in a redraw of the loading screen with a budget of about 40 ms
 3. Once the prelude and the HUD's worker are done, the game (`Game::new`: weather, sea
    worker, simulation thread paused, the prelude's parts, the HUD, an empty `World`, the
    land with the ground textures' GPU writes only) and the first snapshot.
-4. At the first model step three kinds of work start, all on worker threads:
+4. At the first model step four kinds of work start, all on worker threads:
    - **Unit models** (`World::start_batch`, `world/batch.rs`): every model of a unit within
      `MODEL_LOAD_RANGE` of the camera. The slots are assigned in the snapshot's unit order
      (the same order the serial load used), then one thread per core but one builds them
@@ -67,6 +67,11 @@ Each step runs in a redraw of the loading screen with a budget of about 40 ms
      decoded on all cores before the room is built (`ModelBuilder::prefetch_textures`,
      `TextureLibrary::prefetch`: in request order, the same textures with any thread
      count); on one thread they were most of the room's time.
+   - **The HUD's textures** (`preload::hud_job`): the textures the boat's stations show
+     (hundreds of megabytes decoded in the mod packs' first mission) decode on a few
+     threads in parts of about 16 MB, at most one part ahead of the uploads, and each
+     part's pixels are freed once on the GPU (`ui/gpu-backend.md`, "Preloading the
+     stations"): beside the model build without adding their size to the load's peak.
    - **Debris** (`World::prefetch_debris`): the sinking debris library (assembled once for
      its pieces and their men in the water, `sinking::debris_kinds`; it was assembled
      twice), its men in the water
@@ -77,14 +82,11 @@ Each step runs in a redraw of the loading screen with a budget of about 40 ms
 5. The main thread uploads what is finished: the models strictly in job order
    (`Batch::step`; a model that finishes early waits for the ones before it, so the
    renderer's handles come out in the same order whatever the thread timing; a large
-   model's upload is split over several steps by the budget), the HUD textures and the
-   rooms as they come (`Preload::step`, each a part of the step's budget the models
-   left, at least `preload::MIN_STEP`: `GameHud::upload_step`, `Interiors::upload_step`),
+   model's upload is split over several steps by the budget), the HUD textures' parts and
+   the rooms as they come (`Preload::step`, each a part of the step's budget the models
+   left, at least `preload::MIN_STEP`: `GameHud::upload_some`, `Interiors::upload_step`),
    the crews on the bridge and guns as soon as the boat's model is in (built on a
-   worker, `Crews::prepare_job`, then uploaded in steps). Once the unit models are in,
-   the HUD textures of the boat's stations decode on all cores (`preload::hud_job`;
-   hundreds of megabytes in the mod packs' first mission, which beside the model build
-   made most of the load's heap peak) and go up in steps too.
+   worker, `Crews::prepare_job`, then uploaded in steps).
 6. The land around the start (`land.md`, tiles on their own workers), then the first sea;
    time runs.
 
@@ -98,7 +100,14 @@ The workers share what they derive from the data (`load-benchmark.md`): one inde
 data folders per root list (`Vfs::shared`), the library index and its lookups by node
 name and id, the gun, ASW, air and electronics libraries and the scene files too large
 for a cache, the library files that readers parse for a few values (the sensor
-libraries, the anti-submarine and hazard libraries: `opensh_assets::shared::scene`). The
+libraries, the anti-submarine and hazard libraries: `opensh_assets::shared::scene`), each
+unit class's model, damage-zone, look and simulation files (`.dat`, `.zon`, `.val`,
+`.sim`), which the scenario's readers (guns, fire zones, keel, armour and collision
+hulls), the prelude's (wash strips, spray, visual damage) and the model build
+(`AssetCache::scene` takes a file another reader parsed, `shared::live_scene`) parse
+once, and one read of the library for the readers that look for a few controller
+classes in every library file (the gun, anti-submarine and air libraries, the
+electronics' missing sets, the state-graph index: `opensh_assets::library_scan`). The
 shell holds them (`opensh_assets::shared::hold`) from the load's start until no worker
 reads them any more (`Game::load_reads_done`: the models in view are in and the stations'
 preload has built everything), before the stations' last uploads and the land, so nothing

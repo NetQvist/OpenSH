@@ -23,7 +23,14 @@ reporting or committing: `test-runs.md`.
 
 ## Dependencies and lints
 - Versions in `[workspace.dependencies]`, crates use `dep.workspace = true`; lints via
-  `[workspace.lints]` and `lints.workspace = true`.
+  `[workspace.lints]` and `lints.workspace = true`. Beyond clippy's defaults the workspace
+  warns on `unwrap_used`, `redundant_clone` and `float_cmp` (fatal under `-D warnings`):
+  outside tests use `expect("why it holds")` or `?`; an exact float comparison that is
+  meant (a sentinel, a fast path, an unchanged value) carries
+  `#[expect(clippy::float_cmp, reason = "...")]`. Tests may unwrap and compare floats
+  exactly (`clippy.toml`; `#![cfg_attr(test, allow(clippy::float_cmp))]` at each crate root,
+  `#![allow(clippy::float_cmp, clippy::unwrap_used)]` atop each test binary: add them to a
+  new crate or test binary).
 - Licences of new dependencies must be GPL-3-compatible (ADR 0002). New or updated
   dependencies must pass `cargo deny check` (policy `src/deny.toml`) and `cargo audit`; do not
   add allowed licences without checking the ADR.

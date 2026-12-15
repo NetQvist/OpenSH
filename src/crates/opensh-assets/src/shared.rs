@@ -26,10 +26,21 @@ use crate::AssetError;
 /// A shared value, kept by a hold.
 type Value = Arc<dyn Any + Send + Sync>;
 
-/// What one hold keeps: the values by address (each once).
+/// What a shared value is, for the holds ([`Hold::let_units_go`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Library tables and files, large scenes.
+    Library,
+    /// A unit class's own files ([`unit_scene`]).
+    Unit,
+}
+
+/// What one hold keeps: the values by address (each once), and whether it still keeps
+/// the units' files.
 struct Kept {
     id: u64,
-    values: HashMap<usize, Value>,
+    values: HashMap<usize, (Value, Kind)>,
+    units: bool,
 }
 
 /// The holds alive now.
@@ -55,9 +66,37 @@ pub fn hold() -> Hold {
     lock(&HOLDS).push(Kept {
         id,
         values: HashMap::new(),
+        units: true,
     });
     LIVE_HOLDS.fetch_add(1, Ordering::SeqCst);
     Hold(id)
+}
+
+impl Hold {
+    /// From now on keeps no unit files ([`unit_scene`]) and lets go of those it kept:
+    /// a load's readers of the units' files are done (the model build reads its own),
+    /// and they would only add to its heap.
+    pub fn let_units_go(&self) {
+        let gone: Vec<Value> = {
+            let mut holds = lock(&HOLDS);
+            let Some(k) = holds.iter_mut().find(|k| k.id == self.0) else {
+                return;
+            };
+            k.units = false;
+            let units: Vec<usize> = k
+                .values
+                .iter()
+                .filter(|(_, (_, kind))| *kind == Kind::Unit)
+                .map(|(a, _)| *a)
+                .collect();
+            units
+                .into_iter()
+                .filter_map(|a| k.values.remove(&a).map(|(v, _)| v))
+                .collect()
+        };
+        // Dropped outside the lock.
+        drop(gone);
+    }
 }
 
 impl Drop for Hold {
@@ -73,15 +112,20 @@ impl Drop for Hold {
     }
 }
 
-/// Every live hold keeps `v`.
-fn keep<T: Send + Sync + 'static>(v: &Arc<T>) {
+/// Every live hold that keeps values of `kind` keeps `v`.
+fn keep<T: Send + Sync + 'static>(v: &Arc<T>, kind: Kind) {
     if LIVE_HOLDS.load(Ordering::SeqCst) == 0 {
         return;
     }
     // The address is unique while any hold keeps the value.
     let addr = Arc::as_ptr(v) as usize;
-    for k in lock(&HOLDS).iter_mut() {
-        k.values.entry(addr).or_insert_with(|| v.clone() as Value);
+    for k in lock(&HOLDS)
+        .iter_mut()
+        .filter(|k| k.units || kind == Kind::Library)
+    {
+        k.values
+            .entry(addr)
+            .or_insert_with(|| (v.clone() as Value, kind));
     }
 }
 
@@ -105,12 +149,14 @@ type Slot<T> = Arc<Mutex<Weak<T>>>;
 #[derive(Debug)]
 pub struct Shared<T> {
     slots: Mutex<Option<HashMap<String, Slot<T>>>>,
+    kind: Kind,
 }
 
 impl<T> Default for Shared<T> {
     fn default() -> Self {
         Self {
             slots: Mutex::new(None),
+            kind: Kind::Library,
         }
     }
 }
@@ -121,8 +167,14 @@ const SWEEP_AT: usize = 32;
 impl<T: Send + Sync + 'static> Shared<T> {
     /// No values.
     pub const fn new() -> Self {
+        Self::of_kind(Kind::Library)
+    }
+
+    /// No values; the holds keep them as `kind`.
+    pub const fn of_kind(kind: Kind) -> Self {
         Self {
             slots: Mutex::new(None),
+            kind,
         }
     }
 
@@ -147,13 +199,22 @@ impl<T: Send + Sync + 'static> Shared<T> {
         };
         let mut weak = lock(&slot);
         if let Some(v) = weak.upgrade() {
-            keep(&v);
+            keep(&v, self.kind);
             return Ok(v);
         }
         let v = Arc::new(build()?);
         *weak = Arc::downgrade(&v);
-        keep(&v);
+        keep(&v, self.kind);
         Ok(v)
+    }
+
+    /// The value under `key` if someone holds it (kept by the live holds as when built);
+    /// nothing is built.
+    pub fn get(&self, key: &str) -> Option<Arc<T>> {
+        let slot = lock(&self.slots).as_ref()?.get(key)?.clone();
+        let v = lock(&slot).upgrade()?;
+        keep(&v, self.kind);
+        Some(v)
     }
 
     /// The value of `vfs`'s data set, made by `build` if nobody holds one.
@@ -171,13 +232,41 @@ impl<T: Send + Sync + 'static> Shared<T> {
 /// parse for a few values (the sensor libraries, the anti-submarine and hazard
 /// libraries). Errors are not kept.
 pub fn scene(vfs: &Vfs, path: &str) -> Result<Arc<Scene>, AssetError> {
-    static SCENES: Shared<Scene> = Shared::new();
-    let key = format!(
+    SCENES.get_or_try(&scene_key(vfs, path), || {
+        crate::model::parse_scene(vfs, path)
+    })
+}
+
+/// A unit class's own file `path` (its model `.dat`, damage zones `.zon`, look `.val`,
+/// simulation `.sim`) of `vfs`'s data set, read and parsed once for its readers in a
+/// load (the guns, fire zones, keel, armour and collision hulls, wash strips, spray,
+/// visual damage): as [`scene`], but a hold keeps it only until
+/// [`Hold::let_units_go`].
+pub fn unit_scene(vfs: &Vfs, path: &str) -> Result<Arc<Scene>, AssetError> {
+    UNIT_SCENES.get_or_try(&scene_key(vfs, path), || {
+        crate::model::parse_scene(vfs, path)
+    })
+}
+
+/// The scene file `path` of `vfs`'s data set if someone holds it parsed ([`scene`],
+/// [`unit_scene`]), without reading it: an [`crate::AssetCache`] takes a file another
+/// reader holds instead of parsing it again.
+pub fn live_scene(vfs: &Vfs, path: &str) -> Option<Arc<Scene>> {
+    let key = scene_key(vfs, path);
+    UNIT_SCENES.get(&key).or_else(|| SCENES.get(&key))
+}
+
+/// The scenes of [`scene`].
+static SCENES: Shared<Scene> = Shared::new();
+/// The scenes of [`unit_scene`].
+static UNIT_SCENES: Shared<Scene> = Shared::of_kind(Kind::Unit);
+
+fn scene_key(vfs: &Vfs, path: &str) -> String {
+    format!(
         "{}{}",
         crate::textures::data_key(vfs),
         opensh_vfs::normalise(path)
-    );
-    SCENES.get_or_try(&key, || crate::model::parse_scene(vfs, path))
+    )
 }
 
 #[cfg(test)]
@@ -229,5 +318,20 @@ mod tests {
         assert_eq!(kept(), 0);
         // 1, 3, 4, 5, 7 and 8 were built; 2, 6 and 9 found the value made before.
         assert_eq!(BUILDS.load(Ordering::SeqCst), 6);
+        // A hold that lets the units' values go keeps the others.
+        static UNITS: Shared<u32> = Shared::of_kind(Kind::Unit);
+        let h = hold();
+        let lib = Arc::downgrade(&S.get_or_try("l", build(10)).unwrap());
+        let unit = Arc::downgrade(&UNITS.get_or_try("u", build(11)).unwrap());
+        assert_eq!(kept(), 2);
+        h.let_units_go();
+        assert!(unit.upgrade().is_none(), "the unit's value went");
+        assert!(lib.upgrade().is_some());
+        assert!(
+            UNITS.get_or_try("v", build(12)).is_ok() && kept() == 1,
+            "no unit value kept after"
+        );
+        drop(h);
+        assert!(lib.upgrade().is_none());
     }
 }

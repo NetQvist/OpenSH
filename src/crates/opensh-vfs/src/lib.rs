@@ -12,6 +12,7 @@
 //! from and which lower layers it hides.
 //!
 //! The VFS is strictly read-only: it never creates, modifies or deletes anything.
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 use std::collections::HashMap;
 use std::fs;

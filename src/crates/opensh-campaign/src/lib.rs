@@ -10,6 +10,7 @@
 //! [`AirCover`] and [`AirPatrols`] send patrol aircraft from the air bases at the player
 //! (`AirStrike.cfg` sessions). [`world`] adds the living world around a patrol: contact
 //! reports, wolfpacks and generated orders, resupply, land defences.
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod air;
 mod area;

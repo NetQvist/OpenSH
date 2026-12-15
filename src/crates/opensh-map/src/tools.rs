@@ -5,7 +5,7 @@
 //! between them) and the eraser.
 //!
 //! All geometry is in mission-frame plane metres `(east, north)` and compass radians, as
-//! pure functions; the clicks come from [`crate::map`].
+//! pure functions; the clicks come from [`crate::MapState`].
 
 use std::f64::consts::TAU;
 

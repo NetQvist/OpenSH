@@ -5,7 +5,7 @@
 The original's default keys (`notes/manual/controls.md`, `notes/observed/ui/stations.md`) are
 kept where the function exists. F1 shows the list in the window.
 
-**The data's own keys** (`keymap.rs`): the game reads the data set's keyboard command file
+**The data's own keys** (`keymap.rs`; the files read as bindings by `opensh_app::keys`): the game reads the data set's keyboard command file
 (`Cfg/Commands_<language>.cfg`, `notes/content/rules/commands.md`) into one table, command to
 keys with Shift/Ctrl, so each set and pack binds its own keys (for example the packs' Ctrl+Enter
 for "fire torpedo", their radar sweep keys R / Shift+R / Ctrl+R and snorkel keys Shift+G /

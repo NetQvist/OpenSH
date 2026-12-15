@@ -307,6 +307,10 @@ impl SubmarineHandling {
     /// `w` the wash speed ([`model::wash_speed`]). Steady running ahead (`w = u`) gives
     /// exactly `u|u|`; with the screws stopped `s·u|u|` (a twentieth); kicked from rest
     /// `(1 − s)·w²`; astern thrust adds a weaker wash the other way.
+    #[expect(
+        clippy::float_cmp,
+        reason = "exact steady running; near pairs agree to rounding"
+    )]
     pub fn behind_screws(no_wash: f64, u: f64, wash: f64) -> f64 {
         if no_wash >= 1.0 || u == wash {
             return u * u.abs();
@@ -325,6 +329,10 @@ impl SubmarineHandling {
     /// ahead swings a boat at rest, while in a steady turn (hull slower than the wash) the
     /// calibrated turn is unchanged. The response uses the larger of `|u|` and `√|q|`:
     /// ringing up revolutions makes the stern answer at once (the observer, 2026-12-12).
+    #[expect(
+        clippy::float_cmp,
+        reason = "exact steady running; near pairs agree to rounding"
+    )]
     pub fn rudder_flow(&self, u: f64, wash: f64) -> (f64, f64) {
         if self.rudder_no_wash >= 1.0 || u == wash {
             return (u, u.abs());

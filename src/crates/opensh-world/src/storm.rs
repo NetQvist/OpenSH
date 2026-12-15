@@ -677,7 +677,7 @@ mod tests {
         // The track is the intensity itself, not a factor on it.
         let bright = LightningEffect {
             light_intensity: 1.2,
-            ..e.clone()
+            ..e
         };
         assert!((bright.intensity_at(0.0) - 1.2).abs() < 1e-5);
         assert!((bright.intensity_at(0.05) - 1.1).abs() < 1e-5);

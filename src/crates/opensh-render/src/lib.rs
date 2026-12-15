@@ -41,6 +41,7 @@
 //! let image = r.render_image(&scene.frame(cam), 1280, 720)?;
 //! # Ok::<(), opensh_render::RenderError>(())
 //! ```
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 mod batch;
 mod context;

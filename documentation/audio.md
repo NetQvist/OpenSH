@@ -288,3 +288,12 @@ an unusual value range, any of which its checker may reject). Fix: `pcm::decode_
 (`mp3::Mp3Reader::vorbis`, features `ogg` and `vorbis` on the crate dependency); all other files
 still go through `lewton` unchanged. A scan of every .ogg/.wav in the three sets finds no other
 failure (stock 19412, OAE 10340, GWX 19499 files, all decoding now; before the fix GWX had the one failure).
+
+Why both decoders stay: `symphonia` alone opens and decodes every .ogg of the three sets
+(stock 19 189, OAE 10 011, GWX 19 230), but not to the same samples. It does not cut the last
+packet to the stream's final granule position, so nearly every file comes out a few hundred
+to about two thousand samples longer (padding at the end: a gap at every `LOOP` music seam
+and speech that ends late), and on a chained GWX gramophone record it plays every logical
+stream where `lewton` stops after the first (4× the length). Only 111 / 97 / 118 files per set
+come out the same length. Dropping `lewton` would need our own end trimming to the granule
+position first; until then `lewton` decodes and `symphonia` is only the fallback.

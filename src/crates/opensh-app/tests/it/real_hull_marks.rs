@@ -5,19 +5,13 @@
 //! default; run with `cargo test -p opensh-app --test it real_hull_marks:: -- --ignored`.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use opensh_app::visual_damage::{self, VisualDamage};
 use opensh_vfs::Vfs;
 
 fn root(var: &str) -> Option<PathBuf> {
-    let mut root = PathBuf::from(std::env::var_os(var)?);
-    if root.is_relative() {
-        root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root);
-    }
-    Some(root)
+    opensh_testkit::data_root(var)
 }
 
 #[test]

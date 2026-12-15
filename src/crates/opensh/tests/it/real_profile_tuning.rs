@@ -13,14 +13,7 @@ use opensh_sim::weapons::KNOT;
 use opensh_vfs::Vfs;
 
 fn root(var: &str) -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os(var)?);
-    Some(if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
-    })
+    opensh_testkit::data_root(var)
 }
 
 fn tuning(var: &str, expected: ProfileId) -> Option<Tuning> {

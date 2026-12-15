@@ -3,7 +3,7 @@
 
 use super::tools::{Measurement, wrap_signed};
 use super::view::distance_text;
-use crate::session::MS_TO_KNOTS;
+use opensh_core::units::MS_TO_KNOTS;
 
 pub(super) fn deg(radians: f64) -> f64 {
     radians.to_degrees().rem_euclid(360.0)

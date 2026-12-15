@@ -526,6 +526,10 @@ impl CombatTracker {
     }
 
     /// Takes a new view (bores of the guns that fired, the rounds' ends).
+    #[expect(
+        clippy::float_cmp,
+        reason = "a shell is known by its exact firing time"
+    )]
     pub fn observe(&mut self, view: &CombatView, now: f64) {
         self.calibres.extend(view.calibres.iter().copied());
         self.ends = view.shells.iter().map(|s| (s.end, s.calibre)).collect();
@@ -721,6 +725,10 @@ impl CombatTracker {
 
     /// The muzzle a drawn round starts at: its shot's placed flash, else the simulation's
     /// firing point.
+    #[expect(
+        clippy::float_cmp,
+        reason = "a shell is known by its exact firing time"
+    )]
     fn round_origin(&self, s: &ShellView) -> DVec3 {
         self.muzzles
             .iter()

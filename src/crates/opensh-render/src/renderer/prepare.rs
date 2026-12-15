@@ -302,13 +302,16 @@ impl Renderer {
         if v.ocean && fx.wakes && fx.particles && !v.indoor && !self.effects.wakes.is_empty() {
             // The spray takes the wake's colour (`UseShipWakeColor`), never brighter.
             let hue = self.ocean.look().wake_chroma();
+            let frame = wake::WashFrame {
+                time: self.effects.time,
+                density: fx.particle_density,
+                tint: hue / hue.max_element().max(1.0),
+                surface: &sea_surface,
+            };
             wake::wash(
                 &self.effects.wakes,
-                self.effects.time,
-                fx.particle_density,
-                hue / hue.max_element().max(1.0),
+                frame,
                 camera.position,
-                &sea_surface,
                 groups,
                 &mut scratch.wash,
             );

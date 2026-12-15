@@ -1575,6 +1575,7 @@ pub fn cloud_map(broken: Option<&TextureData>, overcast: Option<&TextureData>) -
 
 /// Replaces values by their rank (0 … 1): a uniform distribution, so a threshold at `1 − c`
 /// keeps the share `c`.
+#[expect(clippy::float_cmp, reason = "ties are exactly equal values")]
 fn equalize(v: &mut [f32]) {
     // Sorted by value (total order), ties by index: the order a stable sort by value
     // gives, as plain integers (much faster than comparing through the indices).
@@ -1859,7 +1860,7 @@ mod tests {
             }
             i = j + 1;
         }
-        let mut got = v.clone();
+        let mut got = v;
         equalize(&mut got);
         assert_eq!(got, want);
     }

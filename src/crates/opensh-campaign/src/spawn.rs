@@ -171,6 +171,9 @@ impl SpawnGroup {
                     heading_deg: u.heading_deg,
                     speed_kn: u.speed_kn,
                     delay_min: 0,
+                    entry_time: 0,
+                    exit_time: 0,
+                    start_radius_km: 0.0,
                     delete_on_last_waypoint: self.delete_on_last_waypoint,
                     docked: u.docked,
                     crew_rating: u.crew_rating,
@@ -185,6 +188,7 @@ impl SpawnGroup {
             name: self.name.clone(),
             command_unit_name: command.map(|c| c.name.clone()).unwrap_or_default(),
             units,
+            start_radius_km: 0.0,
         }
     }
 }

@@ -9,7 +9,9 @@
 //! actions, zones, class tonnage, the load report), which the rebuild makes identically
 //! from the mission file, and each dormant entry's unit list and wake time (set when the
 //! scenario is built; only its `woken` flag and whether its convoy is still waiting to
-//! be formed change).
+//! be formed change), the units that leave at their last waypoint (a unit that left is
+//! `removed` in the units' save) and the random placement (the rebuild draws it again
+//! from the same seed).
 
 use opensh_save::persist::{join, load_option_with, load_slice, save_option, save_slice};
 use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct};

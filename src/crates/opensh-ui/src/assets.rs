@@ -145,9 +145,18 @@ pub fn mark_material_blends(layout: &mut opensh_formats::menu::MenuLayout) {
 /// use; [`TextureStore::add_decoded`] takes the result. For preloading the station pages
 /// behind the loading screen (`documentation/ui/gpu-backend.md`, "Preloading").
 pub fn decode_textures(vfs: &Vfs, keys: &[String]) -> Vec<Result<Texture, String>> {
+    decode_textures_on(vfs, keys, opensh_core::parallel::all_cores())
+}
+
+/// [`decode_textures`] on at most `threads` threads.
+pub fn decode_textures_on(
+    vfs: &Vfs,
+    keys: &[String],
+    threads: usize,
+) -> Vec<Result<Texture, String>> {
     // On the shared pool; its threads charge the pixels to the caller's subsystem.
     let tag = opensh_memtrack::current();
-    opensh_core::parallel::map(keys.len(), opensh_core::parallel::all_cores(), |i| {
+    opensh_core::parallel::map(keys.len(), threads, |i| {
         let _tag = opensh_memtrack::scope(tag);
         read_texture(vfs, &keys[i])
     })

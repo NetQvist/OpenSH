@@ -8,7 +8,11 @@
 //! briefing is text). Lenient like every OpenSH parser: it never panics, missing keys take
 //! the documented defaults, units without a usable position are dropped and counted, and
 //! section kinds not used (random groups, ordnance, map notes) are only counted. Unknown
-//! trigger, objective and event kinds are kept as `Other` with their code.
+//! trigger, objective and event kinds are kept as `Other` with their code. Every key of a
+//! section this parser reads that it does not take is counted in [`MisFile::unread_keys`];
+//! [`UNAPPLIED`] lists the keys and section kinds known and deliberately left to other
+//! readers or not applied, with the reason (`documentation/simulation/missions.md`,
+//! "Keys").
 
 use std::collections::BTreeMap;
 
@@ -72,7 +76,8 @@ impl MisHeader {
 pub struct MisWaypoint {
     /// Speed from this waypoint on, knots.
     pub speed_kn: f64,
-    /// Random placement radius (unit unknown; not applied).
+    /// `Radius`: random placement radius of the waypoint, kilometres (*Likely*; applied at
+    /// load by [`super::placement`]).
     pub radius: f64,
     /// `Loop`: waypoint index to jump back to, if any (`-1` = none).
     pub loop_to: Option<i64>,
@@ -123,6 +128,13 @@ pub struct MisUnit {
     pub speed_kn: f64,
     /// Start delay in minutes.
     pub delay_min: i64,
+    /// `GameEntryTime` (`HHMM`, local mission time), 0 if absent.
+    pub entry_time: i64,
+    /// `GameExitTime` (`HHMM`), 0 if absent.
+    pub exit_time: i64,
+    /// `RandStartRadius`: the unit starts anywhere within this many kilometres of its
+    /// position (*Likely* km, the campaign's reading: `opensh_campaign::campaign::RADIUS_UNIT_M`).
+    pub start_radius_km: f64,
     /// `DeleteOnLastWaypoint`.
     pub delete_on_last_waypoint: bool,
     /// `DockedShip`: a ship moored at its berth (it stays there, `documentation/simulation/ai.md`,
@@ -150,6 +162,9 @@ pub struct MisGroup {
     pub name: String,
     /// `CommandUnitName`: the unit whose waypoints the group follows.
     pub command_unit_name: String,
+    /// `RandStartRadius`: the whole group starts anywhere within this many kilometres of
+    /// its placed position (*Likely* km).
+    pub start_radius_km: f64,
     /// Units in index order.
     pub units: Vec<MisUnit>,
 }
@@ -359,6 +374,192 @@ pub struct MisFile {
     pub ignored: BTreeMap<String, usize>,
     /// Units dropped because they lack a class or position (section names).
     pub dropped_units: Vec<String>,
+    /// Keys of the sections this parser reads that it did not take, as `Kind.Key`
+    /// (`Unit.CfgDate`, `Event.Foo`), counted. Known ones are in [`UNAPPLIED`].
+    pub unread_keys: BTreeMap<String, usize>,
+}
+
+/// Keys (`Kind.Key`, the kinds of [`MisFile::unread_keys`]) and section kinds (as in
+/// [`MisFile::ignored`]) that the mission loader knows and leaves to other readers or does
+/// not apply, with the reason. Survey and counts: `notes/formats/mis/sections.md`
+/// ("Mission script survey"); real-data test `real_missions_keys_explained`.
+pub const UNAPPLIED: &[(&str, &str)] = &[
+    (
+        "Mission.Briefing",
+        "read by the front end's mission list (opensh-ui missions)",
+    ),
+    ("EditorParams.InitLongOff", "editor view state"),
+    ("EditorParams.InitLatOff", "editor view state"),
+    ("EditorParams.ZoomIndex", "editor view state"),
+    (
+        "Group.Category",
+        "group category 0/1/2: the units' classes decide sea, air or land",
+    ),
+    (
+        "Group.DeleteOnLastWaypoint",
+        "each unit carries its own DeleteOnLastWaypoint, which is applied",
+    ),
+    (
+        "Group.EvolveFromEntryDate",
+        "class versions follow the mission date (CfgDate not applied)",
+    ),
+    (
+        "Unit.CfgDate",
+        "fits and versions of AI units follow the mission date; the player's from the boat list",
+    ),
+    (
+        "Unit.EvolveFromEntryDate",
+        "class versions follow the mission date (CfgDate not applied)",
+    ),
+    (
+        "Unit.ReportPosMin",
+        "position reports are the campaign's (opensh-campaign world::reports); no single, \
+         academy or museum unit has one, one multiplayer unit does",
+    ),
+    ("Unit.ReportPosProbability", "with ReportPosMin"),
+    (
+        "Unit.SecondsUntilReport",
+        "with ReportPosMin (campaign layers; one multiplayer unit)",
+    ),
+    (
+        "Unit.NextWP",
+        "always 0: the route starts at its first waypoint",
+    ),
+    (
+        "RndGroup",
+        "random groups are the campaign's (opensh-campaign: spawn radius, formations, \
+         reports); among playable missions only GWX multiplayer files have them \
+         (multiplayer is out of scope)",
+    ),
+    (
+        "OrdnanceUnit",
+        "read by the hazards loader (opensh-sim hazards::field)",
+    ),
+    (
+        "MapNote",
+        "author's notes for the navigation map; not shown yet",
+    ),
+];
+
+/// The reason [`UNAPPLIED`] gives for a `Kind.Key` or a section kind, if listed.
+pub fn unapplied_reason(key: &str) -> Option<&'static str> {
+    UNAPPLIED
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+        .map(|(_, why)| *why)
+}
+
+/// Keys the parser takes, per section kind.
+const MISSION_KEYS: &[&str] = &[
+    "Title",
+    "MissionType",
+    "MissionDataType",
+    "Year",
+    "Month",
+    "Day",
+    "Hour",
+    "Minute",
+    "Fog",
+    "Clouds",
+    "Precip",
+    "WindHeading",
+    "WindSpeed",
+    "SeaType",
+    "FogRand",
+    "CloudsRand",
+    "PrecipRand",
+    "WindRand",
+    "WeatherRndInterval",
+];
+const GROUP_KEYS: &[&str] = &["GroupName", "CommandUnitName", "RandStartRadius"];
+const UNIT_KEYS: &[&str] = &[
+    "Name",
+    "Class",
+    "Type",
+    "Origin",
+    "Side",
+    "Commander",
+    "GameEntryDate",
+    "GameEntryTime",
+    "GameExitDate",
+    "GameExitTime",
+    "Long",
+    "Lat",
+    "Height",
+    "Heading",
+    "Speed",
+    "DelayMin",
+    "DeleteOnLastWaypoint",
+    "DockedShip",
+    "CrewRating",
+    "Loadout",
+    "CargoInt",
+    "CargoExt",
+    "RandStartRadius",
+];
+const WAYPOINT_KEYS: &[&str] = &[
+    "Speed",
+    "Radius",
+    "Loop",
+    "LoopProbability",
+    "Long",
+    "Lat",
+    "Height",
+];
+const OBJECTIVE_KEYS: &[&str] = &[
+    "ObjName",
+    "Obj",
+    "ObjType",
+    "RenownAwarded",
+    "ClassName",
+    "Class",
+    "No",
+    "ZoneName",
+    "Tonnage",
+    "TonnageType",
+];
+const ZONE_KEYS: &[&str] = &[
+    "Name",
+    "Radius",
+    "MinHeight",
+    "MaxHeight",
+    "Long",
+    "Lat",
+    "Height",
+];
+const TRIGGER_KEYS: &[&str] = &[
+    "TrigName",
+    "Type",
+    "ZoneName",
+    "Time",
+    "ObjName",
+    "ObjState",
+    "UnitName",
+    "ClassName",
+    "Class",
+    "No",
+    "Tonnage",
+    "TonnageType",
+];
+const EVENT_KEYS: &[&str] = &[
+    "EventName",
+    "Type",
+    "TriggersNo",
+    "Message",
+    "RepeatedUntilReceived",
+    "Critical",
+    "Obj",
+    "Cmd",
+    "Inst",
+];
+
+/// Whether `key` is one of `known`, or (events) a `TriggerK` key.
+fn key_taken(kind: &str, key: &str, known: &[&str]) -> bool {
+    known.iter().any(|k| k.eq_ignore_ascii_case(key))
+        || (kind == "Event"
+            && key.len() > 7
+            && key[..7].eq_ignore_ascii_case("Trigger")
+            && key[7..].bytes().all(|b| b.is_ascii_digit()))
 }
 
 impl MisFile {
@@ -407,10 +608,23 @@ pub fn parse(bytes: &[u8]) -> Result<MisFile, MisError> {
     let mut triggers: BTreeMap<u32, MisTrigger> = BTreeMap::new();
     let mut events: BTreeMap<u32, MisEvent> = BTreeMap::new();
     let mut ignore = |kind: &str| *file.ignored.entry(kind.to_string()).or_default() += 1;
+    let mut unread: BTreeMap<String, usize> = BTreeMap::new();
+    let mut note_keys = |kind: &str, section: &Section, known: &[&str]| {
+        for e in &section.entries {
+            if !key_taken(kind, &e.key, known) {
+                *unread.entry(format!("{kind}.{}", e.key)).or_default() += 1;
+            }
+        }
+    };
 
     for section in &ini.sections {
         let name = section.name.as_str();
-        if name.eq_ignore_ascii_case("Mission") || name.eq_ignore_ascii_case("EditorParams") {
+        if name.eq_ignore_ascii_case("Mission") {
+            note_keys("Mission", section, MISSION_KEYS);
+            continue;
+        }
+        if name.eq_ignore_ascii_case("EditorParams") {
+            note_keys("EditorParams", section, &[]);
             continue;
         }
         let Some(path) = split_path(name) else {
@@ -419,32 +633,42 @@ pub fn parse(bytes: &[u8]) -> Result<MisFile, MisError> {
         };
         match path.as_slice() {
             [("Group", g)] => {
+                note_keys("Group", section, GROUP_KEYS);
                 let group = groups.entry(*g).or_default();
                 group.name = section.text("GroupName");
                 group.command_unit_name = section.text("CommandUnitName");
+                group.start_radius_km = section.float_or("RandStartRadius", 0.0).max(0.0);
             }
             [("Group", g), ("Unit", u)] => {
+                note_keys("Unit", section, UNIT_KEYS);
                 units.insert(Owner::GroupUnit(*g, *u), parse_unit(section));
             }
             [("Unit", u)] => {
+                note_keys("Unit", section, UNIT_KEYS);
                 units.insert(Owner::Unit(*u), parse_unit(section));
             }
             [("Group", g), ("Unit", u), ("Waypoint", k)] => {
+                note_keys("Waypoint", section, WAYPOINT_KEYS);
                 waypoints.insert((Owner::GroupUnit(*g, *u), *k), parse_waypoint(section));
             }
             [("Unit", u), ("Waypoint", k)] => {
+                note_keys("Waypoint", section, WAYPOINT_KEYS);
                 waypoints.insert((Owner::Unit(*u), *k), parse_waypoint(section));
             }
             [("Objective", n)] => {
+                note_keys("Objective", section, OBJECTIVE_KEYS);
                 objectives.insert(*n, parse_objective(section));
             }
             [("MapZone", n)] => {
+                note_keys("MapZone", section, ZONE_KEYS);
                 zones.insert(*n, parse_zone(section));
             }
             [("Trigger", n)] => {
+                note_keys("Trigger", section, TRIGGER_KEYS);
                 triggers.insert(*n, parse_trigger(section));
             }
             [("Event", n)] => {
+                note_keys("Event", section, EVENT_KEYS);
                 events.insert(*n, parse_event(section));
             }
             [(kind, _), ..] => ignore(kind),
@@ -476,6 +700,7 @@ pub fn parse(bytes: &[u8]) -> Result<MisFile, MisError> {
     file.zones = zones.into_values().collect();
     file.triggers = triggers.into_values().collect();
     file.events = events.into_values().collect();
+    file.unread_keys = unread;
     Ok(file)
 }
 
@@ -523,6 +748,9 @@ fn parse_unit(s: &Section) -> MisUnit {
         heading_deg: s.float_or("Heading", 0.0),
         speed_kn: s.float_or("Speed", 0.0),
         delay_min: s.int_or("DelayMin", 0),
+        entry_time: s.int_or("GameEntryTime", 0),
+        exit_time: s.int_or("GameExitTime", 0),
+        start_radius_km: s.float_or("RandStartRadius", 0.0).max(0.0),
         delete_on_last_waypoint: s.get_bool("DeleteOnLastWaypoint").unwrap_or(false),
         docked: s.get_bool("DockedShip").unwrap_or(false),
         crew_rating: s.int_or("CrewRating", DEFAULT_CREW_RATING),

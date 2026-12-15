@@ -222,18 +222,23 @@ fn fire(
     let (draws, _) = round_draws(state.seed, tick, id, u64::from(m.fired) * 16 + mi as u64);
     let badly_damaged = mount_health(state, id, mi) <= MOUNT_DISABLED;
     let reach = gun.max_range.max(gun.table.max_range());
-    let struck = air_struck(
-        state, id, origin, los, e, &gun, fused, damage, reach, sea, crew, &draws,
-    )
-    .or_else(|| {
-        surface_struck(
-            state, id, origin, los, perp, e, &gun, kind, sea, crew, &draws,
-        )
-    });
+    let round = Round {
+        origin,
+        los,
+        perp,
+        e,
+        gun: &gun,
+        reach,
+        sea,
+        crew,
+        draws: &draws,
+    };
+    let struck = air_struck(state, id, &round, fused, damage)
+        .or_else(|| surface_struck(state, id, &round, kind));
     let (target, outcome, end, time) = match struck {
         Some(s) => (Some(s.target), s.outcome, s.end, s.time),
         None => {
-            let (outcome, end, time) = miss(origin, los, perp, e, &gun, reach, sea, crew, &draws);
+            let (outcome, end, time) = miss(&round);
             (None, outcome, end, time)
         }
     };
@@ -270,24 +275,42 @@ fn fire(
     true
 }
 
-/// The aircraft a round laid along `los` at elevation `e` meets first: one whose position
-/// after the time of flight lies within its presented radius (plus half a fused round's
-/// burst) of the round's path, with the gun's dispersion and the sea's scatter.
-#[allow(clippy::too_many_arguments)]
-fn air_struck(
-    state: &SimState,
-    id: UnitId,
+/// One round as laid: from `origin` along `los` (horizontal; `perp` to its right) at
+/// elevation `e`, the gun, its reach, the sea and crew factors and the round's draws.
+#[derive(Clone, Copy)]
+struct Round<'a> {
     origin: DVec3,
     los: DVec3,
+    perp: DVec3,
     e: f64,
-    gun: &GunParams,
-    fused: bool,
-    damage: AmmoDamage,
+    gun: &'a GunParams,
     reach: f64,
     sea: f64,
     crew: f64,
-    draws: &[f64; 8],
+    draws: &'a [f64; 8],
+}
+
+/// The aircraft a round laid along `los` at elevation `e` meets first: one whose position
+/// after the time of flight lies within its presented radius (plus half a fused round's
+/// burst) of the round's path, with the gun's dispersion and the sea's scatter.
+fn air_struck(
+    state: &SimState,
+    id: UnitId,
+    round: &Round<'_>,
+    fused: bool,
+    damage: AmmoDamage,
 ) -> Option<Struck> {
+    let Round {
+        origin,
+        los,
+        e,
+        gun,
+        reach,
+        sea,
+        crew,
+        draws,
+        ..
+    } = *round;
     let dir = los * e.cos() + DVec3::Y * e.sin();
     let mut best: Option<Struck> = None;
     for t in state.ids() {
@@ -379,20 +402,23 @@ fn height_at(x: f64, r: f64, e: f64, d: f64) -> f64 {
 /// The first ship or surfaced boat whose outline the round's fall crosses: it strikes the
 /// side (its height at the near face within the hull) or comes down on the deck (above at
 /// the near face, below the top at the far face).
-#[allow(clippy::too_many_arguments)]
 fn surface_struck(
     state: &SimState,
     id: UnitId,
-    origin: DVec3,
-    los: DVec3,
-    perp: DVec3,
-    e: f64,
-    gun: &GunParams,
+    round: &Round<'_>,
     kind: AmmoKind,
-    sea: f64,
-    crew: f64,
-    draws: &[f64; 8],
 ) -> Option<Struck> {
+    let Round {
+        origin,
+        los,
+        perp,
+        e,
+        gun,
+        sea,
+        crew,
+        draws,
+        ..
+    } = *round;
     let (range, time, descent) = trajectory(gun, e)?;
     let sigma = dispersion(range, sea, 0.0, time, crew);
     let range = range + normal(draws[0], draws[1]) * sigma.along;
@@ -488,18 +514,18 @@ fn surface_struck(
 
 /// Where a round that meets nothing ends: in the water at its range, or (laid above the
 /// table: at aircraft) bursting at the gun's reach along its line.
-#[allow(clippy::too_many_arguments)]
-fn miss(
-    origin: DVec3,
-    los: DVec3,
-    perp: DVec3,
-    e: f64,
-    gun: &GunParams,
-    reach: f64,
-    sea: f64,
-    crew: f64,
-    draws: &[f64; 8],
-) -> (ShellOutcome, DVec3, f64) {
+fn miss(round: &Round<'_>) -> (ShellOutcome, DVec3, f64) {
+    let Round {
+        origin,
+        los,
+        perp,
+        e,
+        gun,
+        reach,
+        sea,
+        crew,
+        draws,
+    } = *round;
     match trajectory(gun, e) {
         Some((range, time, _)) => {
             let sigma = dispersion(range, sea, 0.0, time, crew);

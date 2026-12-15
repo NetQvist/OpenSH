@@ -239,6 +239,10 @@ impl MapState {
     }
 
     /// Scales the paper art to the chart rectangle (cached per rectangle and screen).
+    #[expect(
+        clippy::float_cmp,
+        reason = "the cache key: the same rectangle, not a near one"
+    )]
     pub(super) fn scale_paper(&mut self, rect: [f64; 4], size: (u32, u32)) {
         if self
             .paper
@@ -333,7 +337,7 @@ impl MapState {
 
 /// The chart's sea and land over the paper (`None`: its mean colour), one RGBA pixel per
 /// coverage pixel. Row bands run on several threads at full-screen sizes.
-pub(super) fn tint_chart(paper: Option<&[u8]>, cover: &crate::map::terrain::Coverage) -> Vec<u8> {
+pub(super) fn tint_chart(paper: Option<&[u8]>, cover: &crate::terrain::Coverage) -> Vec<u8> {
     let (w, h) = (cover.width, cover.height);
     let mut pixels = vec![0u8; w * h * 4];
     // The tints of each relief byte, worked out once instead of per pixel.
@@ -372,7 +376,7 @@ pub(super) fn tint_chart(paper: Option<&[u8]>, cover: &crate::map::terrain::Cove
 /// darkens with depth, the land browns with height (observed on the original's chart;
 /// the curves are ours).
 pub(super) fn relief_tints(v: u8) -> ([f64; 3], [f64; 3]) {
-    let sea_level = f64::from(crate::map::terrain::SEA_LEVEL_RELIEF);
+    let sea_level = f64::from(crate::terrain::SEA_LEVEL_RELIEF);
     let v = f64::from(v);
     let deep = ((sea_level - v) / sea_level).clamp(0.0, 1.0).powf(1.5);
     let high = ((v - sea_level) / HILL_RELIEF).clamp(0.0, 1.0);

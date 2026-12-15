@@ -454,7 +454,7 @@ mod tests {
         assert_eq!(normalise_page_name(" Page_Career  main"), "career main");
         assert!((p.content.x - 240.0).abs() < 1e-3 && p.content.w == 1440.0);
         // A wide canvas on a 4:3 screen fits the width (bars above and below).
-        let wide = UiTree::new(t.layout.clone(), CanvasPolicy::Wide);
+        let wide = UiTree::new(t.layout, CanvasPolicy::Wide);
         let p = PagePlacement::new(&wide, page, Viewport::new(1024, 768), &HashMap::new());
         assert!((p.content.w - 1024.0).abs() < 1e-3 && p.content.y > 0.0);
     }

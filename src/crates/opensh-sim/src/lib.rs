@@ -25,6 +25,7 @@
 //! | [`sea`] | the scenario's sea state and wave field (hull motion, sensors) | physics |
 //! | [`seabed`] | the sea floor: source, keel contact, bottoming, grounding | core |
 //! | [`mission`] | scenarios from `.mis` files | mission |
+//! | [`mission_info`] | `MissionInfo`: a scenario's start by the mission clock, frame origin | mission |
 //! | [`ai`] | AI helmsmen: waypoints, later evasion | mission |
 //! | [`air`] | aircraft: flight, patrols, radar, attack runs, stores | air |
 //! | [`guns`] | deck guns, flak, ships' and aircraft guns; shells | guns |
@@ -51,6 +52,7 @@
 //! | [`weather`] | dynamic weather: changes, conditions, the sea following the wind | weather |
 //! | `rng` | the shared deterministic draws (`unit_random`) and their named salt streams | core |
 //! | [`save`] | the simulation's part of a patrol save; each system's `save.rs` | core |
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod ai;
 pub mod air;
@@ -75,6 +77,7 @@ pub mod guns;
 pub mod hazards;
 pub mod land;
 pub mod mission;
+pub mod mission_info;
 pub mod orders;
 pub mod physics;
 pub mod pose;

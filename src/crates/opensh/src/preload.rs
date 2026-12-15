@@ -6,12 +6,16 @@
 //! 30–300 ms per page set, 130–250 ms per room; a room was even loaded again on every
 //! switch between two rooms).
 //!
-//! The CPU work (building the rooms; once the unit models are in, reading and decoding
-//! the pages' textures on all cores) runs on worker threads; the main thread only puts
-//! the results on the GPU as they finish, a part per loading step between the models'
-//! uploads, so the loading screen keeps redrawing. The crews on the bridge and guns come
-//! last: they need the boat's model.
+//! The CPU work (building the rooms; reading and decoding the pages' textures) runs on
+//! worker threads beside the unit models' build; the main thread only puts the results on
+//! the GPU as they finish, a part per loading step between the models' uploads, so the
+//! loading screen keeps redrawing. The pages' textures stream: decoded a part at a time on
+//! a few threads, at most [`HUD_PARTS_AHEAD`] parts ahead of the uploads, each part's
+//! pixels freed once on the GPU, so the hundreds of megabytes the mod packs' pages decode
+//! to are never on the heap at once. The crews on the bridge and guns come last: they need
+//! the boat's model.
 
+use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -69,8 +73,24 @@ impl Parts<'_> {
     }
 }
 
-/// The HUD textures decoding on a worker: their keys and the job.
-type HudJob = (Vec<String>, JoinHandle<Vec<Result<Texture, String>>>);
+/// A part of the HUD's textures, decoded: each key and its texture (or why it failed).
+type HudPart = Vec<(String, Result<Texture, String>)>;
+
+/// The HUD textures decoding on a worker, handed over a part at a time, and whether a
+/// part handed over waits for its upload.
+type HudJob = (Receiver<HudPart>, bool);
+
+/// The decoded bytes of a part of the HUD's textures (a part ends with the texture that
+/// reaches it). *Our choice*: a few of the largest pages' bitmaps.
+const HUD_PART_BYTES: usize = 8 << 20;
+
+/// Parts decoded ahead of the main thread's uploads at most (besides the one the worker
+/// fills): bounds the decoded pixels on the heap. *Our choice.*
+pub const HUD_PARTS_AHEAD: usize = 0;
+
+/// Threads decoding the HUD's textures (beside the unit models' build, which has the
+/// other cores). *Our choice*: enough to keep ahead of the uploads.
+const HUD_THREADS: usize = 4;
 
 /// Where a part of the preload is.
 #[derive(Debug, Default)]
@@ -148,20 +168,90 @@ pub fn spawn_rooms(
     })
 }
 
-/// Starts decoding the HUD textures the boat's stations show (`None` without a HUD or a
-/// thread).
+/// Starts decoding the HUD textures the boat's stations show, in key order, a part of
+/// about [`HUD_PART_BYTES`] at a time (`None` without a HUD or a thread).
 fn hud_job(vfs: &Vfs, hud: Option<&GameHud>, guns: &[StationView], class: &str) -> Option<HudJob> {
     let keys = hud?.preload_paths(&boat_stations(guns), crate::game_hud::boat_type(class));
-    let job_keys = keys.clone();
     let roots = vfs.roots().to_vec();
-    let job = spawn("preload hud", move || {
+    let (tx, rx) = sync_channel(HUD_PARTS_AHEAD);
+    spawn("preload hud", move || {
         let _tag = crate::memory::scope(crate::memory::Tag::HUD);
-        match Vfs::shared(roots) {
-            Ok(vfs) => opensh_ui::assets::decode_textures(&vfs, &job_keys),
-            Err(e) => job_keys.iter().map(|_| Err(e.to_string())).collect(),
+        let vfs = match Vfs::shared(roots) {
+            Ok(vfs) => vfs,
+            Err(e) => {
+                let failed = keys.into_iter().map(|k| (k, Err(e.to_string()))).collect();
+                let _ = tx.send(failed);
+                return;
+            }
+        };
+        let (mut part, mut bytes): (HudPart, usize) = (Vec::new(), 0);
+        for run in keys.chunks(HUD_THREADS) {
+            let decoded = opensh_ui::assets::decode_textures_on(&vfs, run, HUD_THREADS);
+            for (key, t) in run.iter().zip(decoded) {
+                bytes += t.as_ref().map_or(0, Texture::bytes);
+                part.push((key.clone(), t));
+            }
+            if bytes >= HUD_PART_BYTES {
+                // Waits while the uploads are behind; ends if the load was abandoned.
+                if tx.send(std::mem::take(&mut part)).is_err() {
+                    return;
+                }
+                bytes = 0;
+            }
+        }
+        if !part.is_empty() {
+            let _ = tx.send(part);
         }
     })?;
-    Some((keys, job))
+    Some((rx, false))
+}
+
+/// One main-thread step of the HUD's textures while they stream: the parts decoded so far
+/// added (in key order, so the ids are those of one whole decode) and uploaded for about
+/// `budget`. Once the worker has handed over the last part, the fonts load and the part
+/// goes on to its last uploads ([`Part::Uploading`]). False when there was nothing to do
+/// (the worker still decodes), so the other parts get the step.
+fn hud_stream_step(
+    hud: &mut Part<HudJob>,
+    game_hud: Option<&mut GameHud>,
+    renderer: &mut Renderer,
+    budget: Duration,
+) -> bool {
+    let Part::Building((rx, pending)) = hud else {
+        return false;
+    };
+    let Some(h) = game_hud else {
+        *hud = Part::Done;
+        return false;
+    };
+    let ended = loop {
+        match rx.try_recv() {
+            Ok(part) => {
+                let (keys, decoded) = part.into_iter().unzip();
+                crate::memory::with_tag(crate::memory::Tag::HUD, || h.add_decoded(keys, decoded));
+                *pending = true;
+            }
+            Err(TryRecvError::Empty) => break false,
+            Err(TryRecvError::Disconnected) => break true,
+        }
+    };
+    if ended {
+        crate::bench::slow("preload: HUD fonts", || {
+            crate::memory::with_tag(crate::memory::Tag::HUD, || {
+                h.add_preloaded(Vec::new(), Vec::new())
+            })
+        });
+        *hud = Part::Uploading;
+        return true;
+    }
+    if !*pending {
+        return false;
+    }
+    let all = crate::bench::slow("preload: HUD upload step", || {
+        crate::memory::with_tag(crate::memory::Tag::HUD, || h.upload_some(renderer, budget))
+    });
+    *pending = !all;
+    true
 }
 
 /// Spawns `job` on a named worker thread (`None`, logged, if the thread cannot start).
@@ -193,9 +283,8 @@ impl Preload {
         self.early_rooms = job;
     }
 
-    /// Starts the workers (once): the boat's rooms build while the main thread loads the
-    /// unit models; the HUD textures of the boat's stations decode once the models are in
-    /// ([`Self::step`]).
+    /// Starts the workers (once): the boat's rooms build and the HUD textures of the
+    /// boat's stations decode while the main thread loads the unit models.
     pub fn start(&mut self, p: Parts<'_>) {
         if !matches!(self.stage, Stage::Idle) {
             return;
@@ -203,11 +292,8 @@ impl Preload {
         self.started = Some(Instant::now());
         let roots = p.vfs.roots().to_vec();
         let class = p.class().to_string();
-        let hud = if p.hud.is_some() {
-            Part::Waiting
-        } else {
-            Part::Done
-        };
+        let hud =
+            hud_job(p.vfs, p.hud.as_deref(), p.guns, p.class()).map_or(Part::Done, Part::Building);
         let rooms = self.early_rooms.take().or_else(|| {
             (!class.is_empty())
                 .then(|| p.interiors.prepare(roots, &class))
@@ -248,27 +334,10 @@ impl Preload {
             return false;
         };
         // The HUD textures (hundreds of megabytes decoded on the mod packs' first mission)
-        // decode once the models are in: beside the model build they were the largest
-        // part of the load's heap peak.
-        if models_ready && matches!(hud, Part::Waiting) {
-            *hud = hud_job(p.vfs, p.hud.as_deref(), p.guns, p.class())
-                .map_or(Part::Done, Part::Building);
-        }
-        if let Part::Building((_, job)) = hud
-            && job.is_finished()
-            && let Part::Building((keys, job)) = std::mem::replace(hud, Part::Uploading)
-        {
-            let decoded = job.join().unwrap_or_else(|_| Vec::new());
-            match p.hud {
-                Some(h) => {
-                    crate::bench::slow("preload: HUD textures and fonts", || {
-                        crate::memory::with_tag(crate::memory::Tag::HUD, || {
-                            h.add_preloaded(keys, decoded)
-                        })
-                    });
-                }
-                None => *hud = Part::Done,
-            }
+        // stream beside the model build: a part decoded, uploaded and freed at a time.
+        let streamed = hud_stream_step(hud, p.hud.as_deref_mut(), p.renderer, budget);
+        if streamed {
+            // The step went to the HUD's part.
         } else if let Part::Uploading = hud {
             let done = p.hud.as_deref_mut().is_none_or(|h| {
                 crate::bench::slow("preload: HUD upload step", || {

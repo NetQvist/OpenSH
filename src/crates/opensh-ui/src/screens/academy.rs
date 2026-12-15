@@ -685,7 +685,7 @@ mod tests {
         assert_eq!(r.result(4, &o).grade, Grade::Excellent);
         let own = ExamOutcome {
             kills: vec![(20.0, KillSide::Axis), (10.0, KillSide::Neutral)],
-            ..o.clone()
+            ..o
         };
         assert_eq!(r.score(&own), 1000.0 - 200.0 - 10.0);
         assert_eq!(r.grade(4, 700.0), Grade::Average);

@@ -273,9 +273,7 @@ fn shape(x: f64, gamma: f64) -> f64 {
     }
     let x4 = x.powi(4);
     let pm = (-1.25 / x4).exp() / (x4 * x);
-    if gamma == 1.0 {
-        return pm;
-    }
+    // γ = 1: `γ^r` is exactly 1, the Pierson-Moskowitz shape alone.
     let sigma = if x <= 1.0 { 0.07 } else { 0.09 };
     let r = (-(x - 1.0).powi(2) / (2.0 * sigma * sigma)).exp();
     pm * gamma.powf(r)

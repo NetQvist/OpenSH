@@ -319,7 +319,7 @@ fn real_periscope_head_at_periscope_depth() {
         }
     }
     println!("{checked} boats checked");
-    if std::env::var_os("OPENSH_DATA").is_some() {
+    if opensh_testkit::data_root("OPENSH_DATA").is_some() {
         assert!(viic, "stock VIIC not checked");
     }
 }

@@ -29,6 +29,7 @@ and a user can override them with `profiles/<id>.ini` next to the settings file
 | `OPENSH_PROFILE` | Optional: force the data profile (`stock`, `oae`, `gwx`, `unknown`) instead of detecting it (ADR 0019). |
 | `OPENSH_FULL_DETAIL` | Optional: `1` runs every unit at full detail, also those nobody can perceive (`simulation/core.md`, "Detail levels"; comparisons and debugging). |
 | `OPENSH_BUILD` | Optional: root for build output outside the repo (agents' target folders `<root>/<task>`, the commit check `<root>/check`); on the development machine a Dev Drive folder. Clean-up rules: `instructions/build-folders.md`. |
+| `OPENSH_REQUIRE_DATA` | Optional, tests only: the data sets whose variables must be set (`1`/`all`, or `stock,oae,gwx`); a real-data test of a required set without its variable fails instead of skipping. `tools/test.py full` sets it (`instructions/testing.md`). |
 | `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` | Optional extra data roots for real-data tests. |
 | `OPENSH_GAME` | The original game install currently being observed: stock, OAE or GWX. Switch it per run. Black-box observation only, read-only. |
 | `OPENSH_FORBIDDEN_NAMES` | Forbidden terms for `tools/name_check.py`, run by hand before commits (private; `instructions/naming.md`). |
@@ -80,7 +81,9 @@ Dependency trimming (current state):
 - Blocking on the GPU device request uses an own `block_on` in `opensh-render`
   (`std::task::Wake`, thread park), not `pollster`.
 - `symphonia` keeps `ogg` and `vorbis` besides `mp3`: it is the Ogg Vorbis fallback for the
-  few streams `lewton` refuses (`opensh-audio`, `pcm::decode_vorbis`).
+  few streams `lewton` refuses (`opensh-audio`, `pcm::decode_vorbis`). It is not a full
+  replacement for `lewton`: it decodes every file but leaves the end padding untrimmed
+  (`audio.md`, "Vorbis decoder fallback").
 - `rayon` (with `rayon-core`, `crossbeam-deque`, `crossbeam-epoch`, `either`) is the shared
   worker pool of `opensh_core::parallel`: persistent threads with scoped borrows, which our
   own code cannot give without `unsafe` (forbidden outside `opensh-memtrack`).

@@ -17,14 +17,7 @@ use opensh::game_hud::GameHud;
 use opensh_ui::tree::Rect;
 
 fn root(var: &str) -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os(var)?);
-    Some(if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
-    })
+    opensh_testkit::data_root(var)
 }
 
 fn near(r: Rect, x: f32, y: f32, w: f32, h: f32) -> bool {

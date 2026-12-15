@@ -751,6 +751,7 @@ impl View {
     /// (observed: `notes/observed/presentation/external-cameras.md`);
     /// Home / End move the height smoothly ([`FREE_STEP_HEIGHT`] per [`FREE_STEP_SECONDS`]). A key
     /// released (a call with no movement) resets its ramp.
+    #[expect(clippy::float_cmp, reason = "the held direction is exactly ±1")]
     pub fn fly(&mut self, m: FreeMove, seconds: f64) {
         if self.mode != ViewMode::Free || !(seconds.is_finite() && seconds > 0.0) {
             return;

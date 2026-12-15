@@ -5,8 +5,6 @@
 //! of the bridge eye; and how often the periscope head is washed over at 11, 12 and 13 m.
 //! `#[ignore]`; root from `OPENSH_DATA`.
 
-use std::path::{Path, PathBuf};
-
 use glam::{DVec2, DVec3};
 use opensh_ocean::{OceanParams, SamplerBudget, SeaState, SurfaceSampler, WaveField};
 use opensh_sim::data::UnitCatalog;
@@ -20,16 +18,10 @@ use opensh_sim::{
 use opensh_vfs::Vfs;
 
 fn stock() -> Option<Vfs> {
-    let Some(root) = std::env::var_os("OPENSH_DATA") else {
+    let Some(root) = opensh_testkit::data_root("OPENSH_DATA") else {
         eprintln!("skipped: set OPENSH_DATA");
         return None;
     };
-    let mut root = PathBuf::from(root);
-    if root.is_relative() {
-        root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root);
-    }
     Some(Vfs::new([root]).expect("data root readable"))
 }
 

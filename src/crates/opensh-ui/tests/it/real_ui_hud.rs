@@ -585,7 +585,7 @@ fn real_ui_hud_interaction() {
         // by default, so the buttons are free on all three sets).
         let mut a = attack();
         a.station = Station::AttackPeriscope;
-        run.hud.update(&run.ui, a.clone());
+        run.hud.update(&run.ui, a);
         assert!(run.click_named("Torp launch"), "[{label}] fire button");
         assert!(run.click_named("Tube III"), "[{label}] tube lamp");
         assert_eq!(
@@ -783,7 +783,7 @@ fn real_ui_hud_dial_closeups() {
             run.click_named(toggle);
         }
         run.hud.select_officer(Some(Officer::ChiefEngineer));
-        run.hud.update(&run.ui, m.clone());
+        run.hud.update(&run.ui, m);
         run.click_named("&>CE Report dials");
         let list = run.hud.draw(&mut run.ui, Viewport::new(w, h));
         let img = raster::rasterize(&list, &run.ui.textures, w, h, [40, 60, 72, 255]);
@@ -854,7 +854,7 @@ fn real_ui_hud_spotting_dialog() {
         let label = run.label;
         let mut m = cruising();
         m.station = Station::AttackPeriscope;
-        run.hud.update(&run.ui, m.clone());
+        run.hud.update(&run.ui, m);
         run.hud.show_spotting(&run.ui, SpottedKind::Merchant);
         let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
         let rect = |run: &Run, name: &str| {
@@ -1259,7 +1259,7 @@ fn real_ui_hud_periscope_lever() {
                 "[{label}] closed"
             );
             m.periscope_cover = Some(1.0);
-            run.hud.update(&run.ui, m.clone());
+            run.hud.update(&run.ui, m);
             run.draw();
             assert!(
                 run.hud.item_rect(&run.ui, cover).is_none(),

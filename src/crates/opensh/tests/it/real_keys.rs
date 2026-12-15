@@ -4,7 +4,6 @@
 //! table, the packs' keys. Run with `python tools/test.py area keys`.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
 
 use opensh::controls::Action;
 use opensh::keymap::{KeyMap, KeyOp, PackKeys, Resolved, aliases, data_language};
@@ -16,16 +15,9 @@ use opensh_vfs::Vfs;
 use winit::keyboard::KeyCode as K;
 
 fn vfs(var: &str) -> Option<(Vfs, PackKeys)> {
-    let Some(root) = std::env::var_os(var).map(PathBuf::from) else {
+    let Some(root) = opensh_testkit::data_root(var) else {
         eprintln!("skipped: {var} not set");
         return None;
-    };
-    let root = if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
     };
     let vfs = Vfs::new([root]).expect("data root readable");
     let id = profile::detect(&vfs).id;

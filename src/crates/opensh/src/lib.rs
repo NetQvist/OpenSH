@@ -57,7 +57,7 @@
 //! | [`seabed`] | The world relief as the simulation's sea floor; the officers' line for a contact |
 //! | [`sky`] | Sun and sky from the mission date, time and place |
 //! | [`debug_weather`] | The debug panel for weather and time (Ctrl+F9 with `--debug`) |
-//! | [`map`] | Navigation map (F5) and attack map (F6); [`map::course`] the navigator, [`map::tools`] the plotting tools, [`map::view`] map geometry, [`map::terrain`] the chart, [`map::grid`] the naval grid and graticule, [`map::contacts`] the crew's contacts, [`map::style`] `Maps.cfg` and the map art, [`map::font`] the bitmap fonts, [`map::draw`] the 2D raster |
+//! | [`map`] | `opensh_map` re-exported: navigation map (F5) and attack map (F6); [`map::course`] the navigator, [`map::tools`] the plotting tools, [`map::view`] map geometry, [`map::terrain`] the chart, [`map::grid`] the naval grid and graticule, [`map::contacts`] the crew's contacts, [`map::style`] `Maps.cfg` and the map art, [`map::font`] the bitmap fonts, [`map::draw`] the 2D raster |
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
 //! | [`saves`] | Patrol saves of the running game: save, load, quick save |
 //! | [`memory`] | Memory reports: private bytes, the heap by subsystem (`memtrack` feature) |
@@ -66,6 +66,7 @@
 //! | [`graphics`] | The Graphics page's options as renderer settings, vsync, frame cap, field of view |
 //! | [`window`] | Window mode (winit): menus, loading screen, game |
 //! | [`headless`] | Headless runs, screenshots and state dumps |
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod bench;
 pub mod bridge_pick;
@@ -95,7 +96,7 @@ pub mod keymap;
 pub mod land;
 pub mod launch;
 pub mod loading;
-pub mod map;
+pub use opensh_map as map;
 pub mod memory;
 pub mod menu;
 pub mod modes;

@@ -855,3 +855,124 @@ fn real_missions_submerged_start_on_the_gauge() {
     println!("{seen} missions start the player submerged");
     assert!(seen > 0);
 }
+
+/// Every mission file of every set except the campaign layers (single missions, academy
+/// courses, multiplayer missions, the museum's and the menus' scenes).
+fn every_mission(vfs: &Vfs) -> Vec<String> {
+    vfs.files_in("data")
+        .into_iter()
+        .filter(|e| e.extension() == "mis")
+        .map(|e| e.path.clone())
+        .filter(|p| !p.to_ascii_lowercase().starts_with("data/campaigns/"))
+        .collect()
+}
+
+/// Every mission of all three sets parses and loads with every key and section either
+/// taken by the loader or listed with its reason in `mis::UNAPPLIED` (none left
+/// unexplained). Prints per set: the keys taken but not applied, the script's parts by
+/// kind (all handled), the triggers no event waits for, names that resolve to nothing,
+/// and the units placed by a random radius, leaving at their last waypoint or waiting for
+/// their entry time (`notes/formats/mis/sections.md`, "Mission script survey").
+#[test]
+#[ignore]
+fn real_missions_keys_explained() {
+    for (label, vfs) in data_sets() {
+        let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
+        let paths = every_mission(&vfs);
+        let mut explained: BTreeMap<String, usize> = BTreeMap::new();
+        let mut unexplained: BTreeMap<String, usize> = BTreeMap::new();
+        let mut unreferenced = 0;
+        let mut unresolved = 0;
+        let mut unknown = 0;
+        let (mut scattered, mut leaving, mut delayed) = (0, 0, 0);
+        let mut parts: BTreeMap<&str, usize> = BTreeMap::new();
+        for path in &paths {
+            let f = mis::parse(&vfs.read(path).unwrap()).unwrap_or_else(|e| panic!("{path}: {e}"));
+            let keys = f.unread_keys.iter().chain(&f.ignored);
+            for (k, n) in keys {
+                let into = if mis::unapplied_reason(k).is_some() {
+                    &mut explained
+                } else {
+                    &mut unexplained
+                };
+                *into.entry(k.clone()).or_default() += n;
+            }
+            *parts.entry("objectives").or_default() += f.objectives.len();
+            *parts.entry("zones").or_default() += f.zones.len();
+            *parts.entry("triggers").or_default() += f.triggers.len();
+            *parts.entry("events").or_default() += f.events.len();
+            let s = mission::load_mission_with(&vfs, &catalog, path, 1)
+                .unwrap_or_else(|e| panic!("{label} {path}: {e}"));
+            scattered += s.report.scattered;
+            leaving += s.report.leave_at_end;
+            delayed += s.report.delayed;
+            let script = s.state.mission.as_deref().expect("a mission has a script");
+            unreferenced += script.report.unreferenced_triggers.len();
+            unresolved += script.report.unresolved.len();
+            unknown += script.report.unknown_kinds.values().sum::<usize>();
+        }
+        println!(
+            "{label}: {} missions; parts {parts:?}; unknown kinds {unknown}; unresolved names {unresolved}; triggers no event waits for {unreferenced}",
+            paths.len()
+        );
+        println!(
+            "{label}: units placed by a radius {scattered}, leaving at their last waypoint {leaving}, held back (delay, spawn event, entry time) {delayed}"
+        );
+        println!("{label}: known, not applied here {explained:#?}");
+        assert!(!paths.is_empty(), "{label}: no missions");
+        assert!(
+            unexplained.is_empty(),
+            "{label}: keys or sections not explained {unexplained:?}"
+        );
+    }
+}
+
+/// Real missions with random radii load the same for one seed and differently for
+/// another, inside the radii: the GWX missions with `RandStartRadius` and waypoint
+/// `Radius`, the stock and OAE ones with waypoint radii (aircraft search patterns).
+#[test]
+#[ignore]
+fn real_missions_random_radii_follow_the_seed() {
+    for (label, vfs) in data_sets() {
+        let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
+        let mut checked = 0;
+        for path in single_missions(&vfs) {
+            let f = mis::parse(&vfs.read(&path).unwrap()).unwrap();
+            let radius = f
+                .all_units()
+                .any(|u| u.start_radius_km > 0.0 || u.waypoints.iter().any(|w| w.radius > 0.0));
+            if !radius {
+                continue;
+            }
+            let a = mission::load_mission_with(&vfs, &catalog, &path, 1).unwrap();
+            let b = mission::load_mission_with(&vfs, &catalog, &path, 1).unwrap();
+            let c = mission::load_mission_with(&vfs, &catalog, &path, 2).unwrap();
+            assert!(a.report.scattered > 0, "{label} {path}");
+            let at = |s: &mission::Scenario| -> Vec<glam::DVec3> {
+                s.state.bodies.iter().map(|b| b.position).collect()
+            };
+            let routes = |s: &mission::Scenario| -> String {
+                format!("{:?}", s.state.air)
+                    + &format!(
+                        "{:?}",
+                        (0..s.state.units.len())
+                            .map(|i| s
+                                .state
+                                .ai
+                                .helmsman(opensh_sim::UnitId(i as u32))
+                                .map(|h| h.route.waypoints.clone()))
+                            .collect::<Vec<_>>()
+                    )
+            };
+            assert_eq!(at(&a), at(&b), "{label} {path}: one seed, one placement");
+            assert_eq!(routes(&a), routes(&b), "{label} {path}");
+            assert!(
+                at(&a) != at(&c) || routes(&a) != routes(&c),
+                "{label} {path}: another seed, another placement"
+            );
+            checked += 1;
+        }
+        println!("{label}: {checked} single missions with random radii");
+        assert!(checked > 0, "{label}: no mission with a radius");
+    }
+}

@@ -1635,6 +1635,7 @@ dependencies = [
  "opensh-core",
  "opensh-formats",
  "opensh-gamesound",
+ "opensh-map",
  "opensh-memtrack",
  "opensh-ocean",
  "opensh-render",
@@ -1663,6 +1664,7 @@ dependencies = [
  "opensh-memtrack",
  "opensh-ocean",
  "opensh-render",
+ "opensh-testkit",
  "opensh-vfs",
  "opensh-world",
  "tracing",
@@ -1767,6 +1769,26 @@ dependencies = [
  "opensh-formats",
  "opensh-vfs",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "opensh-map"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "opensh-campaign",
+ "opensh-core",
+ "opensh-formats",
+ "opensh-gamesound",
+ "opensh-memtrack",
+ "opensh-render",
+ "opensh-save",
+ "opensh-sim",
+ "opensh-ui",
+ "opensh-vfs",
+ "opensh-world",
+ "tracing",
+ "winit",
 ]
 
 [[package]]

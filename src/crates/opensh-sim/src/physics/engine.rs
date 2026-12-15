@@ -65,7 +65,11 @@ pub(super) fn engine_step(row: &mut Row, wanted: f64, machinery: Machinery) -> f
         // Come down to stop first.
         return model::approach(t, 0.0, rate);
     }
-    if t == 0.0 && wanted != 0.0 && row.engine_dir != 0.0 && wanted.signum() != row.engine_dir {
+    if t == 0.0
+        && wanted != 0.0
+        && row.engine_dir != 0.0
+        && (wanted > 0.0) != (row.engine_dir > 0.0)
+    {
         row.reversing += DT;
         if row.reversing + 1e-9 < machinery.reverse_time() {
             return 0.0;

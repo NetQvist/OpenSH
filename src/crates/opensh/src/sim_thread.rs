@@ -493,6 +493,43 @@ impl Runner {
         self.events.len() >= MAX_WAITING_EVENTS && !self.publish.is_empty()
     }
 
+    /// One batch: the ticks due at `clock()` (at most [`MAX_TICKS_PER_BATCH`]), the
+    /// effective rate, a publish when the frame took the last one. Returns when the next
+    /// tick is due. The clock is a parameter so the tests can run batches on a fake one.
+    fn batch(&mut self, clock: &impl Fn() -> Instant) -> Instant {
+        let now = clock();
+        let due = self.pacer.due(now);
+        let behind = due.saturating_sub(self.state.tick.0);
+        let n = behind.min(MAX_TICKS_PER_BATCH);
+        let (perf, first_tick) = (crate::perf::sim_clock(), self.state.tick.0);
+        for _ in 0..n {
+            if self.tick() || self.events.len() >= MAX_WAITING_EVENTS {
+                break;
+            }
+        }
+        crate::perf::sim_ticks(perf, self.state.tick.0 - first_tick);
+        if behind > MAX_TICKS_PER_BATCH {
+            // Too slow for this compression: drop the backlog (budget, ADR 0010).
+            self.pacer = Pacer::new(clock(), self.state.tick.0, self.compression);
+        }
+        if n > 0 {
+            let (t0, k0) = self.rate_window;
+            let elapsed = now - t0;
+            if elapsed >= RATE_WINDOW {
+                self.effective = (self.state.tick.0 - k0) as f64
+                    / f64::from(TICKS_PER_SECOND)
+                    / elapsed.as_secs_f64();
+                self.rate_window = (now, self.state.tick.0);
+            }
+        }
+        // At most one publish per frame: only once the frame took the last one, or at
+        // once after an attention drop.
+        if self.urgent || (self.unpublished && self.publish.is_empty()) {
+            self.send_snapshot();
+        }
+        self.pacer.when(self.state.tick.0 + 1)
+    }
+
     fn run(mut self) {
         self.send_snapshot();
         while !self.quit {
@@ -526,37 +563,7 @@ impl Runner {
                 self.reanchor();
                 continue;
             }
-            let now = Instant::now();
-            let due = self.pacer.due(now);
-            let behind = due.saturating_sub(self.state.tick.0);
-            let n = behind.min(MAX_TICKS_PER_BATCH);
-            let (perf, first_tick) = (crate::perf::sim_clock(), self.state.tick.0);
-            for _ in 0..n {
-                if self.tick() || self.events.len() >= MAX_WAITING_EVENTS {
-                    break;
-                }
-            }
-            crate::perf::sim_ticks(perf, self.state.tick.0 - first_tick);
-            if behind > MAX_TICKS_PER_BATCH {
-                // Too slow for this compression: drop the backlog (budget, ADR 0010).
-                self.pacer = Pacer::new(Instant::now(), self.state.tick.0, self.compression);
-            }
-            if n > 0 {
-                let (t0, k0) = self.rate_window;
-                let elapsed = now - t0;
-                if elapsed >= RATE_WINDOW {
-                    self.effective = (self.state.tick.0 - k0) as f64
-                        / f64::from(TICKS_PER_SECOND)
-                        / elapsed.as_secs_f64();
-                    self.rate_window = (now, self.state.tick.0);
-                }
-            }
-            // At most one publish per frame: only once the frame took the last one, or at
-            // once after an attention drop.
-            if self.urgent || (self.unpublished && self.publish.is_empty()) {
-                self.send_snapshot();
-            }
-            let next = self.pacer.when(self.state.tick.0 + 1);
+            let next = self.batch(&Instant::now);
             let wait = next
                 .saturating_duration_since(Instant::now())
                 .max(MIN_BATCH_INTERVAL);
@@ -699,22 +706,38 @@ mod tests {
         assert_eq!(newer.combat.gun_reports[0].0, gun);
     }
 
+    /// How long the thread tests wait for the thread to make progress: only a broken
+    /// thread takes this long, however loaded the machine.
+    const PATIENCE: Duration = Duration::from_secs(30);
+
+    /// Batches on a fake clock (no wall time): 0.4 s at ×1024 runs thousands of ticks with
+    /// the mailbox untaken and publishes nothing more; once taken, the next batch publishes.
     #[test]
     fn an_untaken_mailbox_stays_one_publish() {
-        let sim = SimThread::spawn(SimState::new(1), 1024, false, None).unwrap();
-        std::thread::sleep(Duration::from_millis(400));
-        // The thread ran ticks but put nothing more in after the first publish.
-        assert_eq!(sim.mailbox.puts(), 1);
-        let first = sim.drain().unwrap();
-        let start = Instant::now();
-        let mut later = first.snapshot.tick;
-        while later == first.snapshot.tick && start.elapsed() < Duration::from_secs(2) {
-            if let Some(p) = sim.drain() {
-                later = p.snapshot.tick;
-            }
-            std::thread::sleep(Duration::from_millis(16));
+        let (_tx, rx) = mpsc::channel();
+        let mailbox = Arc::new(Mailbox::default());
+        let mut r = Runner::new(SimState::new(1), 1024, false, rx, mailbox.clone());
+        let t0 = Instant::now();
+        r.pacer = Pacer::new(t0, r.state.tick.0, 1024);
+        r.rate_window = (t0, r.state.tick.0);
+        r.send_snapshot();
+        let now = std::cell::Cell::new(t0);
+        let clock = || now.get();
+        for _ in 0..100 {
+            now.set(now.get() + Duration::from_millis(4));
+            r.batch(&clock);
         }
-        assert!(later.0 > 1000, "ticks ran while untaken: {later:?}");
+        assert_eq!(mailbox.puts(), 1);
+        assert!(
+            r.state.tick.0 > 1000,
+            "ticks ran while untaken: {:?}",
+            r.state.tick
+        );
+        assert_eq!(mailbox.take().unwrap().snapshot.tick, Tick(0));
+        now.set(now.get() + Duration::from_millis(4));
+        r.batch(&clock);
+        assert_eq!(mailbox.puts(), 2);
+        assert_eq!(mailbox.take().unwrap().snapshot.tick, r.state.tick);
     }
 
     #[test]
@@ -749,7 +772,7 @@ mod tests {
         let _doc = captured.release();
         let start = Instant::now();
         let mut later = tick;
-        while later == tick && start.elapsed() < Duration::from_secs(2) {
+        while later == tick && start.elapsed() < PATIENCE {
             if let Some(p) = sim.drain() {
                 later = p.snapshot.tick;
             }
@@ -811,7 +834,7 @@ mod tests {
         let sim = SimThread::spawn(SimState::new(1), 1024, false, None).unwrap();
         let start = Instant::now();
         let mut last = 0;
-        while start.elapsed() < Duration::from_secs(2) && last < 200 {
+        while start.elapsed() < PATIENCE && last < 200 {
             if let Some(p) = sim.drain() {
                 last = p.snapshot.tick.0;
             }

@@ -649,6 +649,7 @@ impl WorldRun {
                 name: format!("Pack {}", p.name),
                 command_unit_name: p.name.clone(),
                 units: vec![unit],
+                start_radius_km: 0.0,
             };
             let (ids, _) = mission::spawn_group(state, vfs, catalog, &group, t.date_code());
             if !ids.is_empty() {

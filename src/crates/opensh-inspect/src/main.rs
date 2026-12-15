@@ -1,5 +1,6 @@
 //! `opensh-inspect`: list and dump original data files through the VFS and the format
 //! parsers. Read-only; prints to stdout.
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 use std::path::PathBuf;
 

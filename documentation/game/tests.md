@@ -2,8 +2,11 @@
 
 ## Tests
 
+- Real-data tests skip a set whose variable is unset, except under `OPENSH_REQUIRE_DATA`
+  (set by `tools/test.py full`), where they fail (`opensh-testkit`, `data_root`).
 - `opensh` unit tests `perf::tests`: the ring buffer, the mean / 95th / worst summary,
-  exclusive nested stage scopes, the panel size and the CSV header's column count.
+  exclusive nested stage scopes (bounded by the test's own clock readings, not fixed
+  budgets), the panel size and the CSV header's column count.
   Headless still with the overlay: `cargo run --release -p opensh -- --data ../assets/stock
   --seconds 5 --perf-overlay --screenshot <out.jpg>` (`--width`/`--height` 1024×768,
   1920×1080 and 2560×1080 for 4:3, 16:9 and 21:9).
@@ -24,7 +27,9 @@
   merchant by script (rounds fired, "Firing at will" in the log; stills
   `gun_deck_boat/merchant/station.jpg`, the last through the deck gun page's sight).
 
-- Unit tests next to the code: script parsing, order conversion, pacing and the thread,
+- Unit tests next to the code: script parsing, order conversion, pacing and the thread
+  (the untaken-mailbox case on a fake clock; the threaded ones wait up to 30 s for progress,
+  never a fixed budget),
   interpolation, cameras, pose transforms, HUD text, propeller phases, effects (wakes by
   kind and depth, trails, bursts from events, fires), messages (`printf` forms, flooding
   levels), the crew screen (rows, selection, buttons).
@@ -38,7 +43,8 @@
   on stock, OAE and GWX): the slice, AI guns ordered to hold fire (the mod packs arm the
   merchant, whose deck gun otherwise wrecks the surfaced boat within 40 s), with a plotted
   course followed for 600 s, a TDC attack with a torpedo running, and the
-  chart near Brest and the Atlantic at 50/500/4000/20 000 m per layout pixel, the course
+  chart near Brest and the Atlantic at 50/500/4000/20 000 m per layout pixel (no colour over nine tenths of a
+  chart, each scale different), the course
   (ended by a right click, then followed) with a waypoint a plain drag does not move, marks
   and the patrol square at 10/100/500/2000/10 000; `real_map_observed_bight`: the boat put
   at the German Bight place observed in the original stock game, the grid labels within 16 px of the observed ones at
@@ -47,7 +53,7 @@
   `tools/local/game/map/` and `tools/local/game/map2/` (the side-by-sides are made from
   these). Unit tests of `map::style`,
   `map::grid`, `map::contacts`, `map::font` and the tiles in `map::terrain`; the map's own in
-  `map/tests.rs`.
+  `opensh-map/src/tests.rs`.
 - Sound unit tests (`opensh-gamesound`: `sound_map`, `speech`, `unit_sounds`, `audio`, `events`): event →
   sound mapping (depth charges by distance, depth and place; torpedo, damage, ping cues),
   listening places, curves and creak bands, dive/surface cues, utterances and their file

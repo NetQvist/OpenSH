@@ -570,7 +570,7 @@ fn deterministic_bit_for_bit() {
     let bodies = || {
         let (mut s, id) = sub_world(Body::default());
         script(&mut s, id);
-        s.bodies.clone()
+        s.bodies
     };
     let a = bodies();
     let b = bodies();

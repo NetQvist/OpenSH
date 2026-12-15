@@ -5,7 +5,7 @@
 //! read-only and hold no optional-mod folders). Ignored by default; run with
 //! `cargo test -p opensh-app --release --test it -- --ignored --nocapture real_mod_options`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use opensh_app::mod_options::Catalogue;
 use opensh_app::profile::{self, ProfileId, ProfileSettings};
@@ -13,13 +13,7 @@ use opensh_vfs::Vfs;
 
 /// The GWX root (relative roots against `src/`).
 fn gwx_root() -> Option<PathBuf> {
-    let mut root = PathBuf::from(std::env::var_os("OPENSH_DATA_GWX")?);
-    if root.is_relative() {
-        root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root);
-    }
-    Some(root)
+    opensh_testkit::data_root("OPENSH_DATA_GWX")
 }
 
 /// A fresh folder of optional mods in the temporary folder, one mod folder per

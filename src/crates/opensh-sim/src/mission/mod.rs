@@ -12,6 +12,7 @@
 
 pub mod debrief;
 pub mod mis;
+pub mod placement;
 pub mod script;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -95,6 +96,13 @@ pub struct LoadReport {
     pub triggers: usize,
     /// Events parsed.
     pub events: usize,
+    /// Units whose start or waypoints were placed by a random radius
+    /// (`RandStartRadius`, waypoint `Radius`; [`placement`]).
+    pub scattered: usize,
+    /// Units that leave the mission at the end of their route (`DeleteOnLastWaypoint`).
+    pub leave_at_end: usize,
+    /// Keys of the file the parser did not take ([`mis::MisFile::unread_keys`]).
+    pub unread_keys: BTreeMap<String, usize>,
 }
 
 impl LoadReport {
@@ -559,8 +567,13 @@ pub fn build_scenario(
     mut load_class: impl FnMut(&str) -> Result<UnitClass, DataError>,
     mut load_fit: impl FnMut(&str) -> Option<SubmarineFit>,
 ) -> Scenario {
+    // Random radii first: everything below sees the placed positions.
+    let (placed, scattered) = placement::scatter(file, seed);
+    let file = &placed;
     let h = &file.header;
     let mut report = LoadReport {
+        scattered,
+        unread_keys: file.unread_keys.clone(),
         malformed: file.dropped_units.len(),
         ignored_sections: file.ignored.clone(),
         objectives: file.objectives.len(),
@@ -584,11 +597,13 @@ pub fn build_scenario(
     let mut spawner = Spawner {
         origin,
         date: h.date_code(),
+        start_hhmm: i64::from(h.hour) * 100 + i64::from(h.minute),
         classes: HashMap::new(),
         player_taken: false,
         hold_delayed: true,
         dormant: Vec::new(),
         named: Vec::new(),
+        leave_at_end: Vec::new(),
     };
 
     let mut names = spawn_units(
@@ -621,13 +636,31 @@ pub fn build_scenario(
     };
     // The sea from the mission's wind; stock wave keys until `load_mission` reads the data.
     state.sea = sea::Sea::from_weather(&weather, seed, sea::WaveConfig::default());
-    let script = script::MissionScript::new(file, origin, &names, dormant);
+    let mut script = script::MissionScript::new(file, origin, &names, dormant);
+    report.leave_at_end = spawner.leave_at_end.len();
+    script.leave_at_end = std::mem::take(&mut spawner.leave_at_end);
+    // Logged once, at load: what the script cannot use (unknown kinds, names that resolve
+    // to nothing, triggers no event waits for).
     if !script.report.unknown_kinds.is_empty() || !script.report.unresolved.is_empty() {
         tracing::warn!(
             unknown = ?script.report.unknown_kinds,
             unresolved = ?script.report.unresolved,
             "mission script: parts not understood"
         );
+    }
+    if !script.report.unreferenced_triggers.is_empty() {
+        tracing::info!(
+            triggers = ?script.report.unreferenced_triggers,
+            "mission script: triggers no event waits for"
+        );
+    }
+    let unexplained: Vec<&String> = file
+        .unread_keys
+        .keys()
+        .filter(|k| mis::unapplied_reason(k).is_none())
+        .collect();
+    if !unexplained.is_empty() {
+        tracing::warn!(keys = ?unexplained, "mission: keys not read");
     }
     state.mission = Some(Box::new(script));
     let start_utc = (h.year, h.month, h.day, h.hour, h.minute, 0);
@@ -729,6 +762,8 @@ struct Spawner {
     origin: WorldPos,
     /// Date code `YYYYMMDD` for the entry/exit filters.
     date: i64,
+    /// Start time `HHMM` for the entry/exit times on the start date (0 for campaign groups).
+    start_hhmm: i64,
     classes: HashMap<String, Option<ClassId>>,
     player_taken: bool,
     /// Units with a start delay are spawned and held back (missions); otherwise skipped.
@@ -737,6 +772,8 @@ struct Spawner {
     dormant: Vec<script::Dormant>,
     /// Unit names and the ids they spawned as.
     named: Vec<(String, UnitId)>,
+    /// Units that leave at the end of their route (`DeleteOnLastWaypoint`; missions).
+    leave_at_end: Vec<script::LeaveAtEnd>,
 }
 
 /// What [`Spawner::spawn`] spawns: a group's units with its command unit's index (or one
@@ -769,7 +806,7 @@ impl Spawner {
         let leader = command.and_then(|i| units.get(i));
         // A group waits with its command unit: in the data only the command unit of a
         // group carries `DelayMin` (27/27 delayed groups, `notes/formats/mis/README.md`).
-        let group_delay = leader.map(|l| l.delay_min);
+        let group_delay = leader.map(|l| l.delay_min.max(self.entry_wait(l)));
         let mut spawned = Vec::new();
         let mut held: Vec<(UnitId, i64)> = Vec::new();
         // The command unit and the members that keep station on it (`convoy::form`).
@@ -810,10 +847,29 @@ impl Spawner {
                 state.player_course = route.waypoints.iter().map(|w| w.position).collect();
                 continue;
             }
-            route_unit(state, unit, id, kind, leader, origin, &mut formation);
+            let end = route_unit(state, unit, id, kind, leader, origin, &mut formation);
+            if self.hold_delayed
+                && unit.delete_on_last_waypoint
+                && let Some(last) = end
+            {
+                self.leave_at_end
+                    .push(script::LeaveAtEnd { unit: id, last });
+            }
         }
         self.hold_back(state, leader, held, formation);
         spawned
+    }
+
+    /// Minutes `unit` waits for its `GameEntryTime` on the start date: an entry later in the
+    /// start day than the start holds it back until then (*ours*: the entry window read to
+    /// the minute; a later entry date skips the unit, as before). 0 otherwise.
+    fn entry_wait(&self, unit: &MisUnit) -> i64 {
+        let minutes = |hhmm: i64| (hhmm / 100) * 60 + hhmm % 100;
+        if unit.entry_date == self.date && unit.entry_time > self.start_hhmm {
+            minutes(unit.entry_time) - minutes(self.start_hhmm)
+        } else {
+            0
+        }
     }
 
     /// Decides whether `unit` enters: the type, date, delay and class filters (counting
@@ -835,6 +891,9 @@ impl Spawner {
         };
         if (unit.entry_date > 0 && unit.entry_date > self.date)
             || (unit.exit_date > 0 && unit.exit_date < self.date)
+            || (unit.exit_date == self.date
+                && unit.exit_time > 0
+                && unit.exit_time <= self.start_hhmm)
         {
             report.out_of_service += 1;
             return None;
@@ -843,7 +902,9 @@ impl Spawner {
         let mut delay = if unit.commander {
             0
         } else {
-            group_delay.unwrap_or(unit.delay_min).max(0)
+            group_delay
+                .unwrap_or_else(|| unit.delay_min.max(self.entry_wait(unit)))
+                .max(0)
         };
         // The "until spawned" marker with no event to spawn it: in at the start.
         if delay >= UNTIL_SPAWNED_MIN && !event_spawned {
@@ -993,7 +1054,8 @@ fn place_unit(
 }
 
 /// Gives a spawned non-player unit its route (aircraft: an air route) and notes it in the
-/// group's `formation` when it keeps station on the command unit.
+/// group's `formation` when it keeps station on the command unit. Returns the last
+/// waypoint of a ship's or boat's route (`None`: aircraft, docked, no waypoints).
 fn route_unit(
     state: &mut SimState,
     unit: &MisUnit,
@@ -1002,18 +1064,18 @@ fn route_unit(
     leader: Option<&MisUnit>,
     origin: WorldPos,
     formation: &mut (Option<UnitId>, Vec<UnitId>),
-) {
+) -> Option<DVec3> {
     if kind == UnitKind::Aircraft {
         state
             .air
             .set_route(id, air_route_from(unit, origin, unit.height));
-        return;
+        return None;
     }
     // A docked ship or boat stays at its berth: no route (the data's single waypoint a
     // few hundred metres off at speed 0 marks its heading), stopped.
     if state.units[id.index()].docked {
         state.ai.set_route(id, Route::new(Vec::new(), 0.0));
-        return;
+        return None;
     }
     let position = mission_frame_position(origin, unit.long, unit.lat, unit.height);
     // Group members without their own path follow the command unit's path, keeping
@@ -1035,7 +1097,9 @@ fn route_unit(
     if kind == UnitKind::Submarine && unit.height < 0.0 {
         route.depth = Some(-unit.height);
     }
+    let last = route.waypoints.last().map(|w| w.position);
     state.ai.set_route(id, route);
+    last
 }
 
 /// Adds a mission group to a running scenario (campaign traffic streaming in;
@@ -1055,6 +1119,7 @@ pub fn spawn_group(
     let mut spawner = Spawner {
         origin: state.mission_origin.unwrap_or(WorldPos::ORIGIN),
         date: i64::from(date),
+        start_hhmm: 0,
         classes: state
             .classes
             .iter()
@@ -1065,6 +1130,7 @@ pub fn spawn_group(
         hold_delayed: false,
         dormant: Vec::new(),
         named: Vec::new(),
+        leave_at_end: Vec::new(),
     };
     let year = i32::try_from(date / 10_000).unwrap_or(0);
     let mut report = LoadReport::default();

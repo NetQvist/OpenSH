@@ -231,6 +231,8 @@ pub(crate) mod seed_key {
     pub(crate) const MINEFIELD: u64 = 0x4D49_4E45;
     /// Survivors after a sinking (`hazards::survivors`).
     pub(crate) const SURVIVORS: u64 = 0x5355_5256;
+    /// Random start and waypoint radii of a mission (`mission::placement`).
+    pub(crate) const PLACEMENT: u64 = 0x504C_4143;
 }
 
 /// A deterministic 64-bit hash of the seed, tick, unit and a salt (SplitMix64).

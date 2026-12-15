@@ -74,6 +74,10 @@ impl SeaScale {
     }
 
     /// True if every value is 1 (one sea everywhere).
+    #[expect(
+        clippy::float_cmp,
+        reason = "exactly the neutral value, as read or defaulted"
+    )]
     pub fn is_uniform(&self) -> bool {
         self.values.iter().all(|&v| v == 1.0)
     }

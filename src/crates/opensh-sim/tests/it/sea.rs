@@ -5,7 +5,6 @@
 
 use crate::common::viic_hull;
 use std::f64::consts::PI;
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use glam::DVec3;
@@ -423,12 +422,7 @@ fn stress_sea_50_units() {
 }
 
 fn stock() -> Option<Vfs> {
-    let mut root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
-    if root.is_relative() {
-        root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root);
-    }
+    let root = opensh_testkit::data_root("OPENSH_DATA")?;
     Some(Vfs::new([root]).expect("data root readable"))
 }
 

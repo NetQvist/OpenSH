@@ -8,7 +8,8 @@
 //!
 //! 1. notes the player's hits of the tick (torpedoes, shells, aircraft shot down, rams)
 //!    and every ship, boat or aircraft that died since the last tick ([`KillRecord`]);
-//! 2. wakes dormant units whose start delay ran out;
+//! 2. wakes dormant units whose start delay ran out, and takes out the units whose route
+//!    ended that leave at its end (`DeleteOnLastWaypoint`);
 //! 3. completes objectives whose own goal is met (class destroyed, zone reached, tonnage);
 //! 4. fires triggers (latched: once fired, they stay fired) and runs every event whose
 //!    triggers have all fired (once each, in file order), repeating 3-4 until nothing
@@ -284,13 +285,29 @@ pub struct Dormant {
     pub convoy: Option<(Vec<UnitId>, UnitId, u32)>,
 }
 
+/// A unit that leaves the mission when its route ends (`DeleteOnLastWaypoint`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LeaveAtEnd {
+    /// The unit.
+    pub unit: UnitId,
+    /// The last waypoint of its mission route (mission frame): a helmsman that finished
+    /// another route (a merchant running from the boat) does not take it out.
+    pub last: DVec3,
+}
+
 /// What the script could not understand, for load reports and the real-data tests.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ScriptReport {
     /// Unknown kinds, as `Trigger Type=N`, `Objective Obj=N`, `Event Type=N`, counted.
     pub unknown_kinds: BTreeMap<String, usize>,
-    /// Names that resolve to nothing, as `trigger zone 'X'`, `event objective 'Y'`, ...
+    /// Names that resolve to nothing, as `trigger zone 'X'`, `event objective 'Y'`,
+    /// `event trigger 'Z'` (an event waiting on a trigger the file does not define never
+    /// runs), ...
     pub unresolved: Vec<String>,
+    /// Triggers that no event lists (`TrigName`s, file order): they still fire (see
+    /// [`MissionScript::fired_triggers`]) but nothing follows (GWX: 13 single missions,
+    /// one multiplayer mission; `notes/formats/mis/sections.md`).
+    pub unreferenced_triggers: Vec<String>,
 }
 
 /// Units known by name: unit `Name`s and group `GroupName`s with the ids they spawned as.
@@ -320,6 +337,8 @@ pub struct MissionScript {
     zones: Vec<Zone>,
     /// Dormant units and groups.
     pub dormant: Vec<Dormant>,
+    /// Units that leave at the end of their route (set by the loader).
+    pub leave_at_end: Vec<LeaveAtEnd>,
     /// Tons per class id from the class cfg (`None`: the hull mass is used).
     pub class_tonnage: Vec<Option<f64>>,
     /// The class cfg's `RenownAwarded` per class id (missing: 0).
@@ -364,6 +383,12 @@ impl MissionScript {
             ..
         } = scan;
         report.unresolved = unresolved;
+        report.unreferenced_triggers = file
+            .triggers
+            .iter()
+            .filter(|t| !file.events.iter().any(|e| e.triggers.contains(&t.name)))
+            .map(|t| t.name.clone())
+            .collect();
         MissionScript {
             title: file.header.title.clone(),
             objectives,
@@ -699,6 +724,7 @@ fn run(s: &mut MissionScript, state: &mut SimState, events: &mut Vec<SimEvent>) 
             wake(s, state, d, events);
         }
     }
+    leave(s, state, events);
 
     // Objectives, triggers and events until nothing changes (bounded: each pass either
     // runs an event, which runs once, or stops).
@@ -789,6 +815,47 @@ fn wake(s: &mut MissionScript, state: &mut SimState, d: usize, events: &mut Vec<
             events,
             state.tick,
             SimEventKind::MissionUnitsEntered { units: woken },
+        );
+    }
+}
+
+/// Takes out the units whose mission route has ended and that leave at its end
+/// (`DeleteOnLastWaypoint`): a unit keeping station in a convoy when the convoy's route
+/// ended, any other when its helmsman finished the mission route. Removed, not sunk
+/// (`remove_units`); `MissionUnitsLeft`. A route that loops for ever never ends.
+fn leave(s: &MissionScript, state: &mut SimState, events: &mut Vec<SimEvent>) {
+    let mut gone = Vec::new();
+    for l in &s.leave_at_end {
+        let Some(u) = state.units.get(l.unit.index()) else {
+            continue;
+        };
+        if !u.alive || u.removed || u.player {
+            continue;
+        }
+        let ended = if state.convoy.steers(l.unit) {
+            state
+                .convoy
+                .convoy_of(l.unit)
+                .is_some_and(|c| state.convoy.route_finished(c))
+        } else {
+            state.ai.helmsman(l.unit).is_some_and(|h| {
+                h.finished && h.route.waypoints.last().map(|w| w.position) == Some(l.last)
+            })
+        };
+        if ended {
+            gone.push(l.unit);
+        }
+    }
+    if !gone.is_empty() {
+        super::remove_units(state, &gone);
+        tracing::debug!(
+            units = gone.len(),
+            "mission: units left at their last waypoint"
+        );
+        emit(
+            events,
+            state.tick,
+            SimEventKind::MissionUnitsLeft { units: gone },
         );
     }
 }

@@ -21,11 +21,7 @@ fn real_weather_patrol_changes_within_the_data_limits() {
         let tuning = load_tuning(vfs, &settings, &CompressionLimits::load(vfs, &settings));
         let start = PatrolStart::parse("1942-12-01T12:00", "57N,25W", "SSTypeVIIC", 20.0).unwrap();
         let (scenario, _) = patrol_scenario(vfs, &start, 7, Default::default()).unwrap();
-        let w = scenario
-            .state
-            .weather
-            .clone()
-            .expect("a patrol has weather");
+        let w = scenario.state.weather.expect("a patrol has weather");
         // The campaign layer's `WeatherRndInterval` (5 h in every set), changing freely.
         assert_eq!(w.rules().interval_s, 5.0 * 3600.0, "{set}");
         assert_eq!(w.rules().drift, Drift::Patrol, "{set}");
@@ -87,5 +83,5 @@ fn real_weather_patrol_changes_within_the_data_limits() {
         assert!(reports > 10, "{set}: {reports}");
         (set, changes)
     });
-    assert!(!results.is_empty() || std::env::var_os("OPENSH_DATA").is_none());
+    assert!(!results.is_empty() || opensh_testkit::data_root("OPENSH_DATA").is_none());
 }

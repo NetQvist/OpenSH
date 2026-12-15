@@ -9,13 +9,16 @@
 //! The data sets are named by `OPENSH_DATA` (stock), `OPENSH_DATA_OAE` and
 //! `OPENSH_DATA_GWX`; relative roots are resolved against the workspace (`src/`), like
 //! `cargo run`. Unset variables leave their set out, so `tools/test.py --sets` can run a
-//! group over one set.
+//! group over one set. Under [`REQUIRE_VAR`] (`OPENSH_REQUIRE_DATA`, set by the
+//! coordinator's full runs) a required set's unset variable fails the test instead of
+//! skipping it: every real-data test reads its roots through [`data_root`].
 //!
 //! Caching is per process: `cargo test` runs a binary's tests in one process and shares
 //! the cache; `cargo nextest` runs each test in its own process and gains nothing (and loses
 //! nothing) from it. What shortens a long survey under nextest is running its independent
 //! parts at once: [`par_sets`] (the data sets on threads of their own) and [`par_map`] (files,
 //! missions or seeds on all cores).
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -31,6 +34,27 @@ pub const SETS: [(&str, &str); 3] = [
     ("gwx", "OPENSH_DATA_GWX"),
 ];
 
+/// Names the data sets whose variables must be set: `1` or `all` for every set, else a
+/// comma-separated list of labels (`stock,oae`) or variable names; unset, empty or `0`
+/// requires none. A required set whose variable is unset or empty fails in [`data_root`].
+pub const REQUIRE_VAR: &str = "OPENSH_REQUIRE_DATA";
+
+/// Whether [`REQUIRE_VAR`]'s value `require` requires the data set of `var`.
+fn requires(require: &str, var: &str) -> bool {
+    let Some(&(label, _)) = SETS.iter().find(|&&(_, v)| v == var) else {
+        return false;
+    };
+    match require.trim() {
+        "" | "0" => false,
+        "1" => true,
+        all if all.eq_ignore_ascii_case("all") => true,
+        list => list
+            .split(',')
+            .map(str::trim)
+            .any(|item| item.eq_ignore_ascii_case(label) || item == var),
+    }
+}
+
 /// The workspace directory (`src/`).
 pub fn workspace_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -44,11 +68,22 @@ pub fn repo_root() -> PathBuf {
 
 /// The data root named by `var`, resolved against the workspace when relative; `None` when
 /// the variable is unset or empty.
+///
+/// # Panics
+/// When the variable is unset or empty but [`REQUIRE_VAR`] requires its set (a full run
+/// must not pass by skipping).
 pub fn data_root(var: &str) -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os(var)?);
-    if root.as_os_str().is_empty() {
+    let root = std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|r| !r.as_os_str().is_empty());
+    let Some(root) = root else {
+        let require = std::env::var(REQUIRE_VAR).unwrap_or_default();
+        assert!(
+            !requires(&require, var),
+            "{var} is not set but {REQUIRE_VAR}={require} requires its data set"
+        );
         return None;
-    }
+    };
     Some(if root.is_relative() {
         workspace_dir().join(root)
     } else {
@@ -284,6 +319,19 @@ mod tests {
                 start.elapsed().as_secs_f64()
             );
         }
+    }
+
+    #[test]
+    fn require_names_sets_by_label_or_variable() {
+        assert!(!requires("", "OPENSH_DATA"));
+        assert!(!requires("0", "OPENSH_DATA"));
+        assert!(requires("1", "OPENSH_DATA_GWX"));
+        assert!(requires("ALL", "OPENSH_DATA_OAE"));
+        assert!(requires("stock, gwx", "OPENSH_DATA_GWX"));
+        assert!(!requires("stock,gwx", "OPENSH_DATA_OAE"));
+        assert!(requires("OPENSH_DATA_OAE", "OPENSH_DATA_OAE"));
+        // Only the data-set variables are ever required.
+        assert!(!requires("1", "OPENSH_GAME"));
     }
 
     #[test]

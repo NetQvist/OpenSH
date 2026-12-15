@@ -274,6 +274,11 @@ impl ConvoyState {
             .map(|(c, m)| c.station_point(m.station))
     }
 
+    /// Whether a convoy's route has ended (its last waypoint passed; `Hold` or `Stop`).
+    pub fn route_finished(&self, id: ConvoyId) -> bool {
+        self.convoys.get(id.0 as usize).is_some_and(|c| c.finished)
+    }
+
     /// The units of a convoy keeping station.
     pub fn members(&self, id: ConvoyId) -> Vec<UnitId> {
         self.convoys.get(id.0 as usize).map_or(Vec::new(), |c| {

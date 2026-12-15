@@ -767,6 +767,7 @@ impl Scene3d {
     /// Lights the frame (sky, flares) and picks what it shows: the boat's room when one is
     /// open (its camera, light and instances, its exposure), else the world; the event
     /// camera gets the world when the main frame does not show it.
+    #[expect(clippy::float_cmp, reason = "any change of the setting applies")]
     pub(crate) fn compose(
         &mut self,
         renderer: &mut Renderer,

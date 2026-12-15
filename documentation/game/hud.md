@@ -52,7 +52,7 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
 
 ### The original HUD (`game_hud.rs`)
 - **Model.** Each frame `game_hud::model` fills the `HudModel` from the newest snapshot:
-  clock (the mission clock, like the log: a mission file's zone time, `session::MissionInfo::time_at`; the sun and moon use UTC, `julian_at`), compression
+  clock (the mission clock, like the log: a mission file's zone time, `MissionInfo::time_at`; the sun and moon use UTC, `julian_at`), compression
   (red when the achieved rate is below 90 % of the requested one or paused), heading,
   ordered course, speed and ordered speed in knots, telegraph (the order handle at once,
   the answering needle at the crew's answer: `PlayerView.answered_telegraph`), rudder and

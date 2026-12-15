@@ -7,7 +7,7 @@
 //! square. Ignored by default; run with
 //! `cargo test -p opensh-app --release --test it real_sprites:: -- --ignored --nocapture`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use opensh_app::sinking::{self, SPRITES};
 use opensh_assets::AssetCache;
@@ -16,13 +16,7 @@ use opensh_vfs::Vfs;
 
 /// The root an environment variable names (relative roots against `src/`).
 fn root(var: &str) -> Option<PathBuf> {
-    let mut root = PathBuf::from(std::env::var_os(var)?);
-    if root.is_relative() {
-        root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root);
-    }
-    Some(root)
+    opensh_testkit::data_root(var)
 }
 
 #[test]

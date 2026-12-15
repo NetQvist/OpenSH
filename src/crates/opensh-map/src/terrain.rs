@@ -27,8 +27,8 @@ use opensh_vfs::Vfs;
 use opensh_world::terrain::{MASK_PER_DEGREE, TerrainCell, TerrainDatabase};
 use opensh_world::{CellId, LandBits, ReliefOverview, WorldError};
 
-use crate::map::style::TerrainSource;
-use crate::map::view::{MapCamera, MapFrame};
+use crate::style::TerrainSource;
+use crate::view::{MapCamera, MapFrame};
 
 /// Most cells drawn from the terrain database; more uses the rasters.
 pub const MAX_CELLS: usize = 150;
@@ -141,7 +141,7 @@ impl Chart {
                 return None;
             };
             self.map2 = Lazy::Loading(std::thread::spawn(move || {
-                crate::memory::with_tag(crate::memory::Tag::MAP, || read_map2(&file))
+                opensh_memtrack::with_tag(opensh_memtrack::Tag::MAP, || read_map2(&file))
             }));
         }
         if let Lazy::Loading(h) = &self.map2

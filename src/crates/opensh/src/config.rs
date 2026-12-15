@@ -497,7 +497,7 @@ mod tests {
         assert_eq!(args.window_size(Some((1600, 900))), (1600, 900));
         let given = crate::cli::Args {
             size_given: true,
-            ..args.clone()
+            ..args
         };
         assert_eq!(given.window_size(Some((1600, 900))), (1280, 720));
     }
@@ -555,7 +555,7 @@ mod tests {
             .set(SpottedKind::Aircraft, Some(SpottingChoice::Dive));
         let back = from_text(to_text(&s).as_bytes(), Settings::default());
         assert_eq!(back.spotting, s.spotting);
-        let odd = from_text(b"[Spotting]\nWarship=sideways\n", back.clone());
+        let odd = from_text(b"[Spotting]\nWarship=sideways\n", back);
         assert_eq!(odd.spotting.get(SpottedKind::Warship), None);
     }
 

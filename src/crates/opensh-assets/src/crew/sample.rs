@@ -99,7 +99,8 @@ pub fn figure(driver: Option<Driver>, fire: bool) -> CrewFigure {
     let clips: Vec<(Arc<BakedClip>, ClipBinding)> = [baked("idle", 1.0), baked("dive", 0.5)]
         .into_iter()
         .map(|c| {
-            let b = ClipBinding::new(&figure.model, c.clip.clone(), 0, None).unwrap();
+            let b = ClipBinding::new(&figure.model, c.clip.clone(), 0, None)
+                .expect("the sample figure has the clip's node");
             (c, b)
         })
         .collect();

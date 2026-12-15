@@ -16,9 +16,16 @@ or tool is introduced.
 - Unit-test fixtures are small synthetic bytes we author ourselves; never commit original
   asset bytes.
 - Each parser/converter has synthetic unit tests and an `#[ignore]` real-data test over all
-  three data sets, with counts compared to the notes.
+  three data sets, with counts compared to the notes. A new byte parser also joins the
+  damage test (`opensh-formats` `robust_tests`: every cut and flipped byte of a synthetic
+  fixture, and `real_formats_robust_mutations` over small real files, must not panic;
+  the asset readers' counterpart is `opensh-assets` `tests/it/robust.rs`).
 - Real-data tests read the data roots from `OPENSH_DATA`, `OPENSH_DATA_OAE`,
   `OPENSH_DATA_GWX` (relative roots resolve against `src/`) and skip cleanly if unset.
+  Read them through `opensh_testkit::data_root` (or `data_sets`, `stock_root`), never
+  `std::env::var_os`: with `OPENSH_REQUIRE_DATA` set (`1`/`all`, or the sets as
+  `stock,oae,gwx`; `tools/test.py full` sets it to its `--sets`) a required set's missing
+  variable fails the test instead of skipping it.
   Set all three at once, each to its own set: `OPENSH_DATA` is always stock (tests that
   loop over the sets expect stock there and fail when it points at a pack). In a checkout
   copy deeper in the tree (`tools/local/wtc/`) a relative root no longer reaches

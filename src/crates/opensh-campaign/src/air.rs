@@ -593,6 +593,7 @@ impl AirLaunch {
             name,
             command_unit_name: aircraft_name,
             units,
+            start_radius_km: 0.0,
         }
     }
 }

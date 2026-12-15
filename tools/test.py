@@ -22,7 +22,8 @@ Extra arguments after `--` go to the test runner (e.g. a name filter for `cargo 
 
 Data sets come from OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX; when one is unset the
 default `../assets/<set>` (relative to src/) is used if it exists. `--sets` limits the run to
-the named sets by leaving the other variables unset. Uses cargo-nextest when installed
+the named sets by leaving the other variables unset; `full` sets OPENSH_REQUIRE_DATA to the
+chosen sets, so a real-data test of a set without data fails instead of skipping. Uses cargo-nextest when installed
 (per-test times, parallel binaries, the profiles in src/.config/nextest.toml); otherwise
 falls back to `cargo test`.
 """
@@ -235,7 +236,9 @@ def main() -> int:
         cmd = test_cmd(args, [], profile="real-fast", release=True, ignored="only", name_filter="real_")
         return run(cmd, env, dry)
 
-    # full: the coordinator's check on a clean snapshot.
+    # full: the coordinator's check on a clean snapshot. A chosen set without data fails its
+    # tests instead of skipping them (opensh-testkit, OPENSH_REQUIRE_DATA).
+    env.setdefault("OPENSH_REQUIRE_DATA", ",".join(sets))
     steps = [
         ["cargo", "fmt", "--all", "--check"],
         ["cargo", "clippy", "--workspace", "--all-targets", *common(args), "--", "-D", "warnings"],

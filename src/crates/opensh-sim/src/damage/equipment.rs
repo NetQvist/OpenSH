@@ -184,10 +184,10 @@ pub fn colisionable_object(
     model: &str,
 ) -> Option<opensh_formats::controllers::PropertyTree> {
     use opensh_formats::controllers;
-    use opensh_formats::scene::Scene;
     let stem = model.rsplit_once('.').map_or(model, |(s, _)| s);
-    let zon = Scene::parse(&vfs.read(&format!("{stem}.zon")).ok()?).ok()?;
-    let dat = vfs.read(model).ok().and_then(|b| Scene::parse(&b).ok());
+    // Shared with the unit's other readers during a load (`opensh_assets::shared::unit_scene`).
+    let zon = opensh_assets::shared::unit_scene(vfs, &format!("{stem}.zon")).ok()?;
+    let dat = opensh_assets::shared::unit_scene(vfs, model).ok();
     let root = stem.rsplit('/').next().unwrap_or(stem);
     let objects: Vec<_> = zon
         .controllers

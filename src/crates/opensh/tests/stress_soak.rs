@@ -22,6 +22,7 @@
 //! `OPENSH_SOAK_STATION_HOURS` (the orders' hours on station, default the data's),
 //! `OPENSH_SOAK_OUT` (a folder for the summary file, else none). The last stdout line starting
 //! `SOAK ` is the machine-readable summary.
+#![allow(clippy::float_cmp, clippy::unwrap_used)]
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -1425,7 +1426,7 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
         dist(start_at, exit) / 1000.0,
         course_to(start_at, exit)
     ));
-    sum.key.insert("grid", orders.grid.clone());
+    sum.key.insert("grid", orders.grid);
 
     if std::env::var_os("OPENSH_SOAK_MAP").is_some() {
         print_map(&session.state, start_at, frame_of(&session.state, home));
@@ -1748,7 +1749,7 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
             mean(&per_unit[1..q.max(2)]),
             mean(&per_unit[n - q.max(1)..]),
         );
-        let mut sorted = per_unit.clone();
+        let mut sorted = per_unit;
         sorted.sort_by(f64::total_cmp);
         let median = sorted[n / 2];
         let worst = sorted[n - 1];

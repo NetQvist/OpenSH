@@ -59,6 +59,14 @@ fn real_shelling_merchant_gun_fits() {
                     })
                     .collect();
                 println!("{label} {model} {date}: {guns:?}");
+                let surface = lib
+                    .unit_guns(&vfs, model, date, None)
+                    .iter()
+                    .any(|g| g.role == GunRole::Surface);
+                // The Liberty is armed in every set and year; the C2 never in stock, and
+                // in the packs from 1941 only.
+                let expected = model == ARMED_MERCHANT || (label != "stock" && date >= 19410101);
+                assert_eq!(surface, expected, "{label} {model} {date}: {guns:?}");
             }
         }
     }

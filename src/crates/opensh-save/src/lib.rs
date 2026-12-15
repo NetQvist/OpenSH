@@ -39,6 +39,7 @@
 //!
 //! This crate knows nothing of careers or patrols; their types and conversions live with
 //! the code that owns the data (`opensh_campaign::save`).
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 mod doc;
 pub mod envelope;

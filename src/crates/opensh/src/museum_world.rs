@@ -422,14 +422,7 @@ mod tests {
         ]
         .into_iter()
         .filter_map(|(label, var)| {
-            let root = std::path::PathBuf::from(std::env::var_os(var)?);
-            let root = if root.is_relative() {
-                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root)
-            } else {
-                root
-            };
+            let root = opensh_testkit::data_root(var)?;
             Some((label, Vfs::new([root]).ok()?))
         })
         .collect()

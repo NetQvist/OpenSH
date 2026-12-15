@@ -599,3 +599,152 @@ fn script_runs_are_deterministic() {
     };
     assert_eq!(go(), go());
 }
+
+#[test]
+fn keys_not_read_are_counted_and_known_ones_explained() {
+    let f = mis::parse(
+        format!(
+            "{BASE}[Trigger 1]\r\nTrigName=T\r\nType=1\r\nTime=0\r\nRepeat=3\r\n\
+             [Event 1]\r\nEventName=E\r\nType=0\r\nTriggersNo=1\r\nTrigger1=T\r\nMessage=x\r\n\
+             [Unit 3]\r\nName=X\r\nClass=Cargo\r\nType=102\r\nLong=0\r\nLat=9000\r\nCfgDate=19410101\r\nNextWP=0\r\n"
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(f.unread_keys.get("Trigger.Repeat"), Some(&1));
+    assert_eq!(f.unread_keys.get("Unit.CfgDate"), Some(&1));
+    assert!(!f.unread_keys.keys().any(|k| k.starts_with("Event.")));
+    assert!(mis::unapplied_reason("Unit.CfgDate").is_some());
+    assert!(mis::unapplied_reason("Trigger.Repeat").is_none());
+    let s = build_scenario(&f, 7, class, |_| None);
+    assert_eq!(s.report.unread_keys, f.unread_keys);
+}
+
+/// The loaded position (mission frame) of unit `name` in `text` for `seed`.
+fn placed(text: &str, seed: u64, name: &str) -> (DVec3, Vec<DVec3>) {
+    let f = mis::parse(format!("{BASE}{text}").as_bytes()).unwrap();
+    let s = build_scenario(&f, seed, class, |_| None);
+    let u = id(&s.state, name);
+    let route = s
+        .state
+        .ai
+        .helmsman(u)
+        .map(|h| h.route.waypoints.iter().map(|w| w.position).collect())
+        .unwrap_or_default();
+    (s.state.bodies[u.index()].position, route)
+}
+
+#[test]
+fn start_and_waypoint_radii_place_units_by_the_seed() {
+    let lone = |r: &str, wr: &str| {
+        format!(
+            "[Unit 3]\r\nName=Lone\r\nClass=Cargo\r\nType=102\r\nLong=10000\r\nLat=0\r\nRandStartRadius={r}\r\n\
+             [Unit 3.Waypoint 1]\r\nSpeed=8\r\nRadius={wr}\r\nLoop=-1\r\nLoopProbability=100\r\nLong=30000\r\nLat=0\r\n"
+        )
+    };
+    let (home, route) = placed(&lone("0", "0"), 7, "Lone");
+    let (a, ra) = placed(&lone("2.0", "1.5"), 7, "Lone");
+    let (b, rb) = placed(&lone("2.0", "1.5"), 7, "Lone");
+    let (c, _) = placed(&lone("2.0", "1.5"), 8, "Lone");
+    assert_eq!((a, &ra), (b, &rb), "one seed, one placement");
+    assert_ne!(a, c, "another seed, another placement");
+    let flat = |v: DVec3| v.x.hypot(v.z);
+    assert!(
+        flat(a - home) > 0.0 && flat(a - home) <= 2000.0,
+        "{a} {home}"
+    );
+    assert!(flat(ra[0] - route[0]) > 0.0 && flat(ra[0] - route[0]) <= 1500.0);
+    let s = {
+        let f = mis::parse(format!("{BASE}{}", lone("2.0", "1.5")).as_bytes()).unwrap();
+        build_scenario(&f, 7, class, |_| None)
+    };
+    assert_eq!(s.report.scattered, 1);
+}
+
+#[test]
+fn a_group_start_radius_moves_the_group_whole() {
+    let text = BASE.replace(
+        "CommandUnitName=Cargo#1\r\n",
+        "CommandUnitName=Cargo#1\r\nRandStartRadius=4.0\r\n",
+    );
+    let f = mis::parse(text.as_bytes()).unwrap();
+    let plain = build_scenario(&mis::parse(BASE.as_bytes()).unwrap(), 7, class, |_| None);
+    let s = build_scenario(&f, 7, class, |_| None);
+    let pos = |st: &SimState, n: &str| st.bodies[id(st, n).index()].position;
+    let (d1, d2) = (
+        pos(&s.state, "Cargo#1") - pos(&plain.state, "Cargo#1"),
+        pos(&s.state, "Cargo#2") - pos(&plain.state, "Cargo#2"),
+    );
+    assert!(d1.x.hypot(d1.z) > 0.0 && d1.x.hypot(d1.z) <= 4000.0);
+    assert!((d1 - d2).length() < 1e-6, "stations kept: {d1} {d2}");
+    assert_eq!(pos(&s.state, "Escort#1"), pos(&plain.state, "Escort#1"));
+}
+
+#[test]
+fn a_unit_leaves_at_its_last_waypoint() {
+    let leaver = |delete: &str| {
+        format!(
+            "[Unit 3]\r\nName=Leaver\r\nClass=Cargo\r\nType=102\r\nLong=0\r\nLat=-5000\r\nHeading=0\r\nSpeed=10\r\nDeleteOnLastWaypoint={delete}\r\n\
+             [Unit 3.Waypoint 1]\r\nSpeed=10\r\nRadius=0\r\nLoop=-1\r\nLoopProbability=100\r\nLong=0\r\nLat=-4200\r\n"
+        )
+    };
+    let mut s = load(&leaver("true"));
+    assert_eq!(s.report.leave_at_end, 1);
+    let u = id(&s.state, "Leaver");
+    let mut left = None;
+    let mut events = Vec::new();
+    for _ in 0..(400 * 20) {
+        step(&mut s.state, &[], &mut events);
+        if let Some(e) = events.iter().find(
+            |e| matches!(&e.kind, SimEventKind::MissionUnitsLeft { units } if units == &vec![u]),
+        ) {
+            left = Some(e.tick);
+            break;
+        }
+        events.clear();
+    }
+    assert!(left.is_some(), "left at its last waypoint");
+    assert!(s.state.units[u.index()].removed && !s.state.units[u.index()].alive);
+    assert!(script(&s.state).kills.is_empty(), "leaving is not a loss");
+    // Without the key she holds her course after it.
+    let mut s = load(&leaver("false"));
+    assert_eq!(s.report.leave_at_end, 0);
+    run(&mut s.state, 400.0);
+    let u = id(&s.state, "Leaver");
+    assert!(s.state.units[u.index()].alive);
+}
+
+#[test]
+fn an_entry_time_later_on_the_start_day_holds_the_unit_until_then() {
+    let mut s = load(
+        "[Unit 3]\r\nName=Late\r\nClass=Cargo\r\nType=102\r\nLong=0\r\nLat=9000\r\nGameEntryDate=19410601\r\nGameEntryTime=1202\r\n\
+         [Unit 4]\r\nName=Gone\r\nClass=Cargo\r\nType=102\r\nLong=0\r\nLat=9500\r\nGameExitDate=19410601\r\nGameExitTime=1130\r\n",
+    );
+    assert_eq!(s.report.out_of_service, 1, "exit before the start time");
+    assert!(!s.state.units.iter().any(|u| u.name == "Gone"));
+    let late = id(&s.state, "Late");
+    assert!(s.state.units[late.index()].removed);
+    run(&mut s.state, 119.0);
+    assert!(s.state.units[late.index()].removed);
+    run(&mut s.state, 2.0);
+    assert!(s.state.units[late.index()].alive);
+}
+
+#[test]
+fn dangling_triggers_are_reported_and_harmless() {
+    let mut s = load(
+        "[Trigger 1]\r\nTrigName=Lonely\r\nType=1\r\nTime=0\r\n\
+         [Event 1]\r\nEventName=Never\r\nType=0\r\nTriggersNo=1\r\nTrigger1=Missing\r\nMessage=x\r\nRepeatedUntilReceived=false\r\nCritical=false\r\n",
+    );
+    let r = &script(&s.state).report;
+    assert_eq!(r.unreferenced_triggers, vec!["Lonely".to_string()]);
+    assert!(
+        r.unresolved
+            .contains(&"event trigger 'Missing'".to_string())
+    );
+    let ev = run(&mut s.state, 5.0);
+    assert!(ev.is_empty(), "{ev:?}");
+    let sc = script(&s.state);
+    assert_eq!(sc.fired_triggers().len(), 1);
+    assert!(sc.events_run().is_empty());
+}

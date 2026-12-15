@@ -94,6 +94,10 @@ impl Sinking {
 impl Sinking {
     /// A broken hull whose sections the renderer moves (it stays level, at its depth,
     /// for [`keel::SECTIONS_GONE`]): the only motion started so.
+    #[expect(
+        clippy::float_cmp,
+        reason = "the exact values the break-up sets, untouched since"
+    )]
     fn sections(&self) -> bool {
         self.founder_seconds == keel::SECTIONS_GONE
             && self.trim == 0.0

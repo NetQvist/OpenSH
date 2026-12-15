@@ -147,6 +147,26 @@ Kinds over every single, academy and multiplayer mission (stock 38 files, OAE 12
 Held back (`DelayMin`) units and groups: 14 / 1 / 29. Nine GWX single missions have no
 objective at all. No trigger, event or objective kind outside these occurs.
 
+Keys and names around the script (every `.mis` but the campaign layers, read from the
+bytes, 2026-12-15; scratch scripts, then `real_missions_keys_explained`):
+
+- No key outside the lists in [sections.md](sections.md) occurs. None of these exist in any
+  set: a repeat count or interval on events, a zone shape other than the circle (with its
+  optional height band), a leave / stay-inside zone condition, a time window or random time
+  on time triggers (`Time` is one value), a side on tonnage (only `TonnageType`).
+- Triggers no event lists: stock 0, OAE 0, GWX 14 (13 in single missions, 1 multiplayer).
+  Events naming a trigger the file does not define: none in any set.
+- Random radii on playable missions' units: `RandStartRadius` > 0 on units stock 0, OAE 0,
+  GWX 230 (single 139, multiplayer 91; values 0.3..15, mostly 0.5; 7 of them on the
+  player's boat: 1 or 15), on groups GWX 8 (0.5..6); waypoint `Radius` > 0 stock 18, OAE 9,
+  GWX 301 (1..100; the stock 50 and 100 are an aircraft's search legs).
+- `DeleteOnLastWaypoint=true` on ships and boats with their own waypoints: stock 83, OAE 25,
+  GWX 594 (more on units without waypoints: they have no route to end).
+- `GameEntryTime` later than the start on the start date: GWX 25 units; `GameExitTime`
+  before the start on the start date: none.
+- `ReportPosMin` > 0: one GWX multiplayer unit; `[RndGroup N]`: only GWX multiplayer files
+  (13); `[OrdnanceUnit N]` in playable files: GWX multiplayer 5.
+
 ## Open questions
 
 - `SeaType` (0/80/150), `CargoExt`/`CargoInt` index tables, `EvolveFromEntryDate` semantics,

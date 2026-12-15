@@ -218,6 +218,12 @@ impl Shell {
                 )?;
                 crate::bench::time("game made", made.elapsed());
                 crate::bench::load_mark("game made");
+                // The units' own files were for the scenario's readers and the prelude's
+                // (the model build reads its own): they would only add to the models'
+                // heap peak.
+                if let Some(h) = &self.load_hold {
+                    h.let_units_go();
+                }
                 let mut game = game;
                 game.link.set_limits(self.limits);
                 game.spotting = crate::spotting::Spotting::new(self.settings.spotting);

@@ -335,10 +335,16 @@ impl ElectronicsLibrary {
             .filter(|p| !p.eq_ignore_ascii_case(BOAT_SENSORS_DAT))
             .collect();
         files.sort();
+        // One read of the library for all its readers (`opensh_assets::library_scan`): a
+        // file without sets adds none.
+        let scan = opensh_assets::library_scan::LibraryScan::shared(vfs);
         for path in files {
             missing.retain(|n| !self.sets.contains_key(&n.to_ascii_lowercase()));
             if missing.is_empty() {
                 break;
+            }
+            if !scan.may_hold(&path, &[opensh_assets::library_scan::Mark::SensorData]) {
+                continue;
             }
             let Ok(bytes) = vfs.read(&path) else { continue };
             let hit = missing

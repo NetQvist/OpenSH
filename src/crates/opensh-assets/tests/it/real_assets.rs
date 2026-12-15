@@ -1,7 +1,6 @@
 //! Real-data tests for asset building (`instructions/testing.md`, group `real_assets`).
 //! Run: `cargo test -p opensh-assets --release -- --ignored --nocapture real_assets`.
 
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use opensh_assets::{AssetCache, UnitOptions, load_unit};
@@ -9,16 +8,7 @@ use opensh_vfs::Vfs;
 
 /// The stock data set (relative roots resolve against `src/`), or `None` with a message.
 fn stock() -> Option<Vfs> {
-    let Some(root) = std::env::var_os("OPENSH_DATA") else {
-        eprintln!("skipped: set OPENSH_DATA");
-        return None;
-    };
-    let mut root = PathBuf::from(root);
-    if root.is_relative() {
-        root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root);
-    }
+    let root = opensh_testkit::stock_root()?;
     Some(Vfs::new([root]).expect("data root readable"))
 }
 

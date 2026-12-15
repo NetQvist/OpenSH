@@ -20,6 +20,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use opensh_assets::library_scan::{LibraryScan, Mark};
 use opensh_formats::controllers::{self, PropertyTree, Value};
 use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
@@ -436,7 +437,13 @@ impl GunLibrary {
             lib.effects = p.names.into_iter().map(|(id, n)| (id.0, n)).collect();
         }
         let mut scenes: Vec<(String, Scene, Option<Scene>)> = Vec::new();
+        // One read of the library for all its readers; only files that may hold the
+        // classes are read again.
+        let scan = LibraryScan::shared(vfs);
         for path in &files {
+            if !scan.may_hold(path, &[Mark::Cannon, Mark::Shell, Mark::AmmoDamage]) {
+                continue;
+            }
             let Ok(bytes) = vfs.read(path) else { continue };
             let has = |needle: &[u8]| opensh_formats::search::contains(&bytes, needle);
             if !(has(b"wpn_Cannon") || has(b"amun_Shell") || has(b"AmmoDamageInfo")) {
@@ -658,10 +665,10 @@ impl GunLibrary {
                 }
             }
         }
-        if let Ok(bytes) = vfs.read(&format!("{stem}.sim"))
-            && let Ok(scene) = Scene::parse(&bytes)
-        {
-            let dat = vfs.read(model).ok().and_then(|b| Scene::parse(&b).ok());
+        // The unit's files are shared with its other readers during a load
+        // (`opensh_assets::shared::unit_scene`).
+        if let Ok(scene) = opensh_assets::shared::unit_scene(vfs, &format!("{stem}.sim")) {
+            let dat = opensh_assets::shared::unit_scene(vfs, model).ok();
             for c in scene.controllers.iter().filter(|c| c.class == "wpn_Cannon") {
                 let Some(t) = tree(c) else { continue };
                 let name = dat

@@ -19,8 +19,8 @@ use super::{
     ATTACK_LIMITS, MapOutput, MapRealism, MapScreen, MapState, OWN_TORPEDO_RADIUS, OWN_TRACK,
     OwnBoat, TORPEDO_TRACK, TorpedoTrack, id, plane,
 };
-use crate::session::MissionInfo;
 use opensh_gamesound::messages::Messages;
+use opensh_sim::mission_info::MissionInfo;
 
 impl MapState {
     /// Map state for a mission whose frame origin is `info.origin_lat_lon`, with the chart

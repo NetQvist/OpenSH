@@ -109,6 +109,10 @@ impl SeaGrids {
     /// those of [`Self::sample_reference`] (the same to the bit) without its slopes and
     /// normal, at half the cost (finding the surface over a point, `surface()` in the
     /// game's effects, samples the grids four times a point).
+    #[expect(
+        clippy::float_cmp,
+        reason = "the neutral scale exactly: nothing to scale"
+    )]
     pub fn displacement_reference(&self, reference: DVec2) -> (glam::Vec2, f32) {
         let d = match &self.toward {
             Some((b, w)) => self.grids.displacement_reference_mix(b, *w, reference),
@@ -156,6 +160,10 @@ impl SeaGrids {
 /// `sample` with its heights and displacements scaled by `k` (the sea by position): the
 /// slopes scale with them, the normal tilts by `k`, and the Jacobian's departure from 1
 /// scales by `k` (exact to first order).
+#[expect(
+    clippy::float_cmp,
+    reason = "the neutral scale exactly: nothing to scale"
+)]
 fn scaled(sample: opensh_ocean::SurfaceSample, k: f32) -> opensh_ocean::SurfaceSample {
     if k == 1.0 {
         return sample;
@@ -422,6 +430,10 @@ impl SeaPacer {
     /// grids' time) already is that time. Marks the request sent. The lead is
     /// [`LEAD_TURNAROUNDS`] mean or [`LEAD_PEAKS`] worst recent turnarounds, the larger;
     /// the requested times are at least a fifth of the lead apart.
+    #[expect(
+        clippy::float_cmp,
+        reason = "the very set already asked for (the same time value)"
+    )]
     pub fn request(&mut self, wall: f64, time: f64, rate: f64, newest: Option<f64>) -> Option<f64> {
         if self.busy() {
             return None;
@@ -626,6 +638,10 @@ impl SeaWorker {
 
     /// Makes `shown` the grids at `time`: the two sets around it and the weight (nothing
     /// is blended here: the GPU blends the drawn sea, samples blend per query).
+    #[expect(
+        clippy::float_cmp,
+        reason = "the set already shown (the same time value)"
+    )]
     fn compose(&mut self, time: f64) {
         // Keep one set at or before the shown time (the blend shown lets go of its sets,
         // so their buffers can be recycled).

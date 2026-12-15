@@ -216,12 +216,10 @@ pub(crate) fn node_world(val: &Scene, dat: &Scene, id: ObjectId) -> Option<Mat4>
 /// Reads the spray generators of the unit whose model is `dat_path` (empty when its `.val`
 /// or model is missing or does not parse; logged at debug level).
 pub fn read(vfs: &Vfs, dat_path: &str) -> Vec<SprayGenerator> {
+    // The unit's files are shared with its other readers during a load
+    // (`opensh_assets::shared::unit_scene`).
     let parse = |path: &str| {
-        let bytes = vfs
-            .read(path)
-            .map_err(|e| tracing::debug!("{path}: {e}"))
-            .ok()?;
-        Scene::parse(&bytes)
+        opensh_assets::shared::unit_scene(vfs, path)
             .map_err(|e| tracing::debug!("{path}: {e}"))
             .ok()
     };

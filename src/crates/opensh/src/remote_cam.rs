@@ -229,6 +229,10 @@ impl RemoteCam {
     /// when the followed weapon has ended and its end was shown; `None` when nothing is
     /// left to show (the caller goes back to [`Self::back`]) or, while [`Self::followed`]
     /// is still set, when its torpedo has no pose in this frame yet.
+    #[expect(
+        clippy::float_cmp,
+        reason = "a shell is known by its exact firing time"
+    )]
     pub fn shot(
         &mut self,
         now: f64,

@@ -126,7 +126,7 @@ fn gpu_secondary_renders_without_disturbing_the_main_frame() {
     moved.camera.position.y += 0.5;
     assert_eq!(r.set_secondary_view(Some(moved)).unwrap(), Some(handle));
     // Deterministic: the same view draws the same picture.
-    r.set_secondary_view(Some(view.clone())).unwrap();
+    r.set_secondary_view(Some(view)).unwrap();
     r.render_image(&frame, W, H).unwrap();
     assert_eq!(r.read_secondary_view().unwrap().unwrap(), pic);
 
@@ -220,7 +220,7 @@ fn gpu_secondary_draws_the_world_given_while_indoors() {
     let bare = r.read_secondary_view().unwrap().unwrap();
     r.set_secondary_view(Some(view(Some(SecondaryWorld {
         lighting: scene.lighting,
-        instances: scene.instances.clone(),
+        instances: scene.instances,
     }))))
     .unwrap();
     r.render_image(&empty, W, H).unwrap();

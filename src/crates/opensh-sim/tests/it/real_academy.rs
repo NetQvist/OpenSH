@@ -4,8 +4,6 @@
 //! `OPENSH_DATA=../assets/stock cargo test -p opensh-sim --release --test real_academy --
 //! --ignored --nocapture`.
 
-use std::path::{Path, PathBuf};
-
 use opensh_sim::asw::EscortMode;
 use opensh_sim::state::ClassParams;
 use opensh_sim::{Command, EngineOrder, Order, SimEventKind, SimState, UnitId, UnitKind, step};
@@ -16,16 +14,10 @@ pub(crate) const CONVOY_COURSE: &str =
     "data/NavalAcademy/Convoy Attack/English/Convoy Attack/Convoy Attack.mis";
 
 pub(crate) fn stock() -> Option<Vfs> {
-    let Some(root) = std::env::var_os("OPENSH_DATA") else {
+    let Some(root) = opensh_testkit::data_root("OPENSH_DATA") else {
         eprintln!("skipped: set OPENSH_DATA");
         return None;
     };
-    let mut root = PathBuf::from(root);
-    if root.is_relative() {
-        root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root);
-    }
     Some(Vfs::new([root]).expect("data root readable"))
 }
 

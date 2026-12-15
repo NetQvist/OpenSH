@@ -306,6 +306,10 @@ impl EventLog {
 
 /// The multiple of [`DEPTH_CALL_STEP`] the keel passed between two observations (metres),
 /// if any (the deepest one passed going down, the shallowest going up; never 0).
+#[expect(
+    clippy::float_cmp,
+    reason = "starting exactly on the mark is not passing it"
+)]
 fn depth_mark(from: f64, to: f64) -> Option<u32> {
     let step = DEPTH_CALL_STEP;
     let mark = if to > from {

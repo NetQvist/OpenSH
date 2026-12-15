@@ -669,7 +669,7 @@ mod tests {
             b"[TIME COMPRESSION]\r\nEnemyDetected=4 ; mine\r\n[Layout names]\r\nNight=RedLight, DimmedLight,\r\n",
         );
         let r = s.get_i64("TIME COMPRESSION", "EnemyDetected").unwrap();
-        assert_eq!((r.value, r.source), (4, Source::User(user.clone())));
+        assert_eq!((r.value, r.source), (4, Source::User(user)));
         // Keys the user file lacks still come from the built-in layer.
         let r = s.get_i64("TIME COMPRESSION", "CriticalDamage").unwrap();
         assert_eq!(r.source, Source::Profile(ProfileId::Stock));

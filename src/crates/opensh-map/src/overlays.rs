@@ -19,7 +19,7 @@ use super::text::{age_text, deg};
 use super::tools::direction;
 use super::view::{distance_text, duration_text};
 use super::{MapScreen, MapState, OWN_LENGTH, VECTOR_SECONDS, menu_id};
-use crate::session::MS_TO_KNOTS;
+use opensh_core::units::MS_TO_KNOTS;
 
 /// A torpedo's dash on the attack map: length and width in layout pixels (the data's
 /// `Units/Torp.tga`, a 2 × 15 px bar in a 4 × 16 picture).
@@ -204,6 +204,10 @@ impl MapState {
     /// the deep sea's tint, as observed (plain teal paper with the paper's faint texture and
     /// its printed header at the top left; 97..103/144..149/157..163); without the paper
     /// art its mean colour so tinted.
+    #[expect(
+        clippy::float_cmp,
+        reason = "the cached paper's own rectangle, not a near one"
+    )]
     pub(super) fn attack_background(&mut self, c: &mut Canvas, width: u32, height: u32) {
         if let Some(img) = self
             .attack_paper
@@ -239,7 +243,7 @@ impl MapState {
             return;
         };
         let centre = p.cam.to_screen(own.pos, p.size);
-        let step = crate::map::view::nice_step(160.0 * p.cam.mpp);
+        let step = crate::view::nice_step(160.0 * p.cam.mpp);
         let reach = p.size.length() * p.cam.mpp;
         let mut r = step;
         while r <= reach {

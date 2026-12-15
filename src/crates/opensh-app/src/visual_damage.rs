@@ -102,11 +102,8 @@ impl VisualDamage {
 /// when the file is missing or has none (logged at debug level).
 pub fn read(vfs: &Vfs, dat_path: &str) -> Option<VisualDamage> {
     let path = crate::wake_strip::val_path(dat_path)?;
-    let bytes = vfs
-        .read(&path)
-        .map_err(|e| tracing::debug!("{path}: {e}"))
-        .ok()?;
-    let scene = Scene::parse(&bytes)
+    // Shared with the unit's other readers during a load (`opensh_assets::shared::unit_scene`).
+    let scene = opensh_assets::shared::unit_scene(vfs, &path)
         .map_err(|e| tracing::debug!("{path}: {e}"))
         .ok()?;
     VisualDamage::from_val(&scene)

@@ -163,6 +163,7 @@ impl Interpolator {
 
     /// Adds a newly published snapshot that arrived at `now`, from a simulation running at
     /// `rate` simulated seconds per wall second (0 while paused).
+    #[expect(clippy::float_cmp, reason = "any change of rate re-anchors")]
     pub fn push(&mut self, snapshot: Arc<Snapshot>, now: Instant, rate: f64) {
         let wall = self.wall(now);
         let time = snapshot.tick.seconds();

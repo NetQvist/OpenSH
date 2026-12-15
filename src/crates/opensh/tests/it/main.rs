@@ -3,6 +3,7 @@
 //! name keeps the file's prefix (`real_<area>`, `gpu_<area>`, `stress_<area>`), which the
 //! nextest filters and `tools/test.py area` rely on. `tests/real_memory.rs` stays a binary of
 //! its own: it installs a tracking global allocator and measures the whole process.
+#![allow(clippy::float_cmp, clippy::unwrap_used)]
 
 /// The career tests share one careers folder on disk (each front end holds it,
 /// `FrontEndData::careers_dir`): they run one at a time under `cargo test` (nextest runs each

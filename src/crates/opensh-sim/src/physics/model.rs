@@ -352,11 +352,8 @@ impl SpeedDynamics {
             return t;
         }
         let ratio = ordered / along.max(bollard);
-        if self.thrust_exponent == 1.0 {
-            t * ratio
-        } else {
-            t * ratio.powf(self.thrust_exponent)
-        }
+        // An exponent of 1 gives exactly `t * ratio` (`powf(1)` is the identity).
+        t * ratio.powf(self.thrust_exponent)
     }
 
     /// Drag deceleration per unit mass at speed `v` (signed like `v`).
@@ -373,6 +370,10 @@ impl SpeedDynamics {
 
     /// Like [`step`](Self::step) while turning at `rate` (rad/s) with hull length `length`:
     /// adds the turn drag `κ·c·(r·L)²` against the motion ([`TURN_SPEED_LOSS`]).
+    #[expect(
+        clippy::float_cmp,
+        reason = "an astern factor of exactly 1 is the neutral one"
+    )]
     pub fn step_turning(&self, v: f64, throttle: f64, rate: f64, length: f64, dt: f64) -> f64 {
         let thrust = self.thrust_at(throttle, v) * self.thrust_share.clamp(0.0, 1.0);
         let target = if throttle < 0.0 && self.astern_speed > 0.0 {

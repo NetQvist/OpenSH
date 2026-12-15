@@ -678,6 +678,12 @@ pub enum SimEventKind {
         /// The units, in id order.
         units: Vec<UnitId>,
     },
+    /// Units left the mission at the end of their route (`DeleteOnLastWaypoint`): removed,
+    /// not sunk.
+    MissionUnitsLeft {
+        /// The units, in id order.
+        units: Vec<UnitId>,
+    },
     /// The weather turned noticeably at a weather change (`weather`): the navigator's
     /// The weather getting better or worse (strings 4714, 4715).
     WeatherChanged {

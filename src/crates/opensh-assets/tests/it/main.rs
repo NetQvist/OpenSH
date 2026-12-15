@@ -2,6 +2,7 @@
 //! (`instructions/testing.md`, "Layout"). Test paths are `<module>::<test>`; the module
 //! name keeps the file's prefix (`real_<area>`, `gpu_<area>`, `stress_<area>`), which the
 //! nextest filters and `tools/test.py area` rely on.
+#![allow(clippy::float_cmp, clippy::unwrap_used)]
 
 mod real_aerials;
 mod real_anim;
@@ -16,3 +17,4 @@ mod real_surfaces;
 mod real_texanim;
 mod real_units;
 mod real_waterline;
+mod robust;

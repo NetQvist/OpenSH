@@ -380,17 +380,14 @@ pub fn keel_of(vfs: &Vfs, table: &KeelTable, model: &str) -> KeelData {
     let Some(stem) = model.strip_suffix(".dat") else {
         return out;
     };
-    let Some(dat) = vfs.read(model).ok().and_then(|b| Scene::parse(&b).ok()) else {
+    // Shared with the unit's other readers during a load (`opensh_assets::shared::unit_scene`).
+    let Ok(dat) = opensh_assets::shared::unit_scene(vfs, model) else {
         return out;
     };
     let halves = halves(&dat);
     out.sections = halves.0;
     out.break_z = halves.1;
-    let Some(zon) = vfs
-        .read(&format!("{stem}.zon"))
-        .ok()
-        .and_then(|b| Scene::parse(&b).ok())
-    else {
+    let Ok(zon) = opensh_assets::shared::unit_scene(vfs, &format!("{stem}.zon")) else {
         return out;
     };
     for c in zon
@@ -579,7 +576,7 @@ mod tests {
                 centre: DVec3::new(0.0, -6.0, -10.0),
                 half: DVec3::new(1.0, 1.0, 20.0),
             }],
-            zones: t.zones.clone(),
+            zones: t.zones,
             sections: Vec::new(),
             break_z: Some(0.0),
             scale: Default::default(),

@@ -13,6 +13,7 @@
 //! | [`music`] | The music situation |
 //! | [`events`] | The event log: simulation events to reports and log lines |
 //! | [`messages`] | Officer message strings from the data |
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod ambience;
 pub mod audio;

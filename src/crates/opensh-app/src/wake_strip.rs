@@ -210,11 +210,7 @@ pub fn val_path(dat_path: &str) -> Option<String> {
 /// missing, does not parse or has no `ShipWake` (logged at debug level).
 pub fn read(vfs: &Vfs, dat_path: &str) -> Option<WakeData> {
     let val = val_path(dat_path)?;
-    let bytes = vfs
-        .read(&val)
-        .map_err(|e| tracing::debug!("{val}: {e}"))
-        .ok()?;
-    let scene = Scene::parse(&bytes)
+    let scene = opensh_assets::shared::unit_scene(vfs, &val)
         .map_err(|e| tracing::debug!("{val}: {e}"))
         .ok()?;
     from_scene(&scene)
@@ -226,12 +222,10 @@ pub fn read(vfs: &Vfs, dat_path: &str) -> Option<WakeData> {
 /// `notes/formats/val.md`, `ShipWake`), the base set's choice per mount point (the last
 /// entry by date). Empty without any.
 pub fn read_unit(vfs: &Vfs, dat_path: &str) -> Vec<WakeData> {
+    // The unit's files are shared with its other readers during a load
+    // (`opensh_assets::shared::unit_scene`).
     let parse = |path: &str| {
-        let bytes = vfs
-            .read(path)
-            .map_err(|e| tracing::debug!("{path}: {e}"))
-            .ok()?;
-        Scene::parse(&bytes)
+        opensh_assets::shared::unit_scene(vfs, path)
             .map_err(|e| tracing::debug!("{path}: {e}"))
             .ok()
     };

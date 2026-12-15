@@ -7,8 +7,6 @@
 //! observed against model; the OAE and GWX boats are printed for comparison only (their data
 //! differ). `#[ignore]`; roots from `OPENSH_DATA` (and `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`).
 
-use std::path::{Path, PathBuf};
-
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3};
@@ -25,12 +23,7 @@ use opensh_vfs::Vfs;
 const DT: f64 = 1.0 / TICKS_PER_SECOND as f64;
 
 fn data_set(var: &str) -> Option<Vfs> {
-    let mut root = PathBuf::from(std::env::var_os(var)?);
-    if root.is_relative() {
-        root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root);
-    }
+    let root = opensh_testkit::data_root(var)?;
     Some(Vfs::new([root]).expect("data root readable"))
 }
 

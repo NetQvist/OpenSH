@@ -26,6 +26,7 @@ opensh-audio = { path = "crates/opensh-audio" }
 opensh-campaign = { path = "crates/opensh-campaign" }
 opensh-memtrack = { path = "crates/opensh-memtrack" }
 opensh-gamesound = { path = "crates/opensh-gamesound" }
+opensh-map = { path = "crates/opensh-map" }
 # External crates (licences must be GPL-3-compatible, ADR 0002)
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive"] }
@@ -78,3 +79,11 @@ missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+# Beyond the defaults (instructions/rust-style.md): no `unwrap` outside tests (an `expect`
+# says why it holds), no clone of a value never used again, no exact float comparison
+# where one is not meant (an `#[expect(clippy::float_cmp, reason = ...)]` marks the exact
+# ones). Tests allow `unwrap` (clippy.toml) and exact floats (`cfg_attr(test, ...)` at
+# each crate root, `#![allow]` atop the test binaries).
+unwrap_used = "warn"
+redundant_clone = "warn"
+float_cmp = "warn"

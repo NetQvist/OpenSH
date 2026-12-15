@@ -115,9 +115,9 @@ fn apply(session: &mut Session, snap: &Snapshot, reports: Vec<String>) {
 }
 
 /// Draws the open map with the HUD over it and writes it.
-fn shoot(session: &Session, map: &mut MapState, name: &str) {
+fn shoot(session: &Session, map: &mut MapState, name: &str) -> opensh_render::RgbaImage {
     let snap = Snapshot::capture(&session.state);
-    shoot_snap(session, map, &snap, name, SIZE);
+    shoot_snap(session, map, &snap, name, SIZE)
 }
 
 /// Draws the open map for `snap` at `size` with the HUD over it and writes it.
@@ -127,7 +127,7 @@ fn shoot_snap(
     snap: &Snapshot,
     name: &str,
     size: (u32, u32),
-) {
+) -> opensh_render::RgbaImage {
     let snap = snap.clone();
     let start = Instant::now();
     let (image, complete) = map
@@ -154,8 +154,10 @@ fn shoot_snap(
         hud_size(size.0, size.1).1,
     );
     let path = out_dir().join(name);
-    save_image(&path, &compose(image, &hud)).unwrap();
+    let shot = compose(image, &hud);
+    save_image(&path, &shot).unwrap();
     println!("{name}: drawn in {took:.2?}, wrote {}", path.display());
+    shot
 }
 
 #[test]
@@ -334,6 +336,7 @@ fn real_map_chart_coast() {
     let frame = MapFrame::new(session.info.origin_lat_lon);
     // Brest approaches at three scales: bilinear mask with vector coasts, nearest mask with
     // outline, overview raster.
+    let mut previous: Option<opensh_render::RgbaImage> = None;
     for (zoom, name) in [
         (50.0, "map/chart_brest_50.jpg"),
         (500.0, "map/chart_brest_500.jpg"),
@@ -342,7 +345,24 @@ fn real_map_chart_coast() {
     ] {
         map.set_nav_zoom(zoom);
         map.nav.centre = frame.plane(GeoPos::new(-4.6, 48.35, 0.0));
-        shoot(&session, &mut map, name);
+        let shot = shoot(&session, &mut map, name);
+        // Land and sea both drawn: no single colour covers nine tenths of the chart.
+        let mut counts = std::collections::HashMap::new();
+        for p in shot.pixels.chunks_exact(4) {
+            *counts.entry(p).or_insert(0usize) += 1;
+        }
+        let commonest = counts.values().copied().max().unwrap_or(0);
+        let total = shot.pixels.len() / 4;
+        assert!(
+            commonest * 10 < total * 9,
+            "{name}: one colour covers {commonest} of {total} pixels"
+        );
+        // Each scale draws a different chart.
+        assert!(
+            previous.as_ref() != Some(&shot),
+            "{name} same as the scale before"
+        );
+        previous = Some(shot);
     }
 }
 

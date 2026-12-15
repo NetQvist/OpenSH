@@ -9,8 +9,9 @@
 //! allocator; the boat runs at flank speed so the streaming moves. Asserted: the heap after
 //! loading stays under [`LOAD_BUDGET`], and after [`RUN_SECONDS`] it has grown by less
 //! than [`GROWTH_MARGIN`]; the process's private bytes stay under [`PRIVATE_BUDGET`].
+#![allow(clippy::float_cmp, clippy::unwrap_used)]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use opensh::campaign::{PatrolStart, patrol_scenario};
 use opensh::session::{Session, open_vfs};
@@ -39,13 +40,7 @@ fn data_roots() -> Vec<(&'static str, PathBuf)> {
         ("oae", "OPENSH_DATA_OAE"),
         ("gwx", "OPENSH_DATA_GWX"),
     ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
+        if let Some(root) = opensh_testkit::data_root(var) {
             out.push((label, root));
         }
     }

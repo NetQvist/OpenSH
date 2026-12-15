@@ -17,7 +17,7 @@ use super::{
     DRAG_THRESHOLD, FROM_BOAT, MapOutput, MapScreen, MapState, PICK_PX, Press, STRIP_PAD,
     STRIP_SCALE, WHEEL_ZOOM,
 };
-use crate::session::MS_TO_KNOTS;
+use opensh_core::units::MS_TO_KNOTS;
 
 /// A button of the tool strip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

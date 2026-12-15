@@ -63,14 +63,7 @@ pub(in crate::window) mod mission_reset_tests {
 
     /// The data root from `OPENSH_DATA` (relative roots against `src/`).
     pub(in crate::window) fn data_root() -> Option<String> {
-        let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
-        let root = if root.is_relative() {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join(root)
-        } else {
-            root
-        };
+        let root = opensh_testkit::data_root("OPENSH_DATA")?;
         Some(root.to_string_lossy().into_owned())
     }
 

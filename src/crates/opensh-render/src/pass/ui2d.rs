@@ -607,6 +607,7 @@ impl Ui2dPass {
 
     /// Sets the magnifying filter and crisp text; a change redraws the layer on the next
     /// recording.
+    #[expect(clippy::float_cmp, reason = "any change at all redraws")]
     pub fn set_options(
         &mut self,
         queue: &crate::frame_queue::FrameQueue,

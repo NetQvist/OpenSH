@@ -417,14 +417,6 @@ pub fn load(
     rebuild(vfs, rules, careers_dir, &file).map_err(|e| anyhow!("{e:#}"))
 }
 
-opensh_save::persist_struct!(crate::map::tools::Fix { pos, time });
-opensh_save::persist_struct!(crate::map::course::PlottedCourse {
-    waypoints,
-    next,
-    following,
-    plotting,
-});
-
 /// A map drawing: its kind under `key`, its points under `key.a`, `key.b`, `key.c`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SavedDrawing(crate::map::tools::Drawing);

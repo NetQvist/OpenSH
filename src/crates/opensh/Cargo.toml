@@ -16,6 +16,7 @@ opensh-campaign.workspace = true
 opensh-core.workspace = true
 opensh-formats.workspace = true
 opensh-gamesound.workspace = true
+opensh-map.workspace = true
 opensh-memtrack.workspace = true
 opensh-ocean.workspace = true
 opensh-render.workspace = true

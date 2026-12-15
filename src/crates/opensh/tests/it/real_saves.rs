@@ -137,7 +137,7 @@ fn real_saves_single_mission_resumes_identically() {
         check(
             &format!("{set} {path}"),
             vfs,
-            Source::Mission(path.clone(), None),
+            Source::Mission(path, None),
             &mut state,
             None,
             180,
@@ -173,7 +173,7 @@ fn real_saves_chosen_boat_resumes_identically() {
     check(
         &format!("{set} XXI as {}", choice.label()),
         &vfs,
-        Source::Mission(mission.path.clone(), Some(choice)),
+        Source::Mission(mission.path, Some(choice)),
         &mut state,
         None,
         60,

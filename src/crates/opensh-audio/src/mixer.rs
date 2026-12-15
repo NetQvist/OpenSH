@@ -1107,7 +1107,7 @@ mod tests {
     fn spatial_pan_attenuation_and_lowpass() {
         let (mut m, mut link) = Mixer::new(settings());
         let b = buffer(8000, 1, vec![16384; 8000]);
-        let mut s = start(1, b.clone());
+        let mut s = start(1, b);
         s.spatial = Some(Spatial {
             position: Vec3::new(40.0, 0.0, 0.0), // right, 4 × min radius
             velocity: Vec3::ZERO,

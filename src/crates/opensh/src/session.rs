@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use anyhow::{Context, Result, anyhow, bail};
-use opensh_core::astro::{JulianDay, UtcDateTime};
+use anyhow::{Context, Result, bail};
+use opensh_core::astro::UtcDateTime;
 use opensh_sim::mission::{self, Scenario, Weather};
 use opensh_sim::orders::periscope_depth;
 use opensh_sim::sensors::periscope::Scope;
@@ -21,17 +21,7 @@ use crate::sinking::SinkTracker;
 use crate::tdc_panel::{AttackContext, AttackUi, TargetPick};
 use opensh_gamesound::events::EventLog;
 
-/// What the game needs to know about the mission besides the simulation state.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MissionInfo {
-    /// Mission start by the mission clock (the HUD clock): UTC + [`Self::clock_offset_h`].
-    pub start: UtcDateTime,
-    /// Latitude and longitude (degrees) of the mission frame's origin.
-    pub origin_lat_lon: (f64, f64),
-    /// Hours the mission clock runs ahead of UTC (a mission file's nautical time zone,
-    /// `opensh_sim::mission::clock_zone_hours`; 0 for built-in scenarios and patrols).
-    pub clock_offset_h: i32,
-}
+pub use opensh_sim::mission_info::MissionInfo;
 
 /// The periscope a view `mode` looks through (the attack periscope for any other mode).
 pub fn periscope_scope(mode: crate::view::ViewMode) -> Scope {
@@ -47,51 +37,6 @@ pub fn periscope_scope(mode: crate::view::ViewMode) -> Scope {
 /// for a class without tower data).
 pub fn periscope_camera_height(p: &PlayerView, mode: crate::view::ViewMode) -> f64 {
     p.periscopes[periscope_scope(mode).index()].head_above_reference
-}
-
-impl MissionInfo {
-    /// From a loaded scenario.
-    pub fn of(scenario: &Scenario) -> Result<Self> {
-        let (y, mo, d, h, mi, s) =
-            opensh_sim::mission::shift_hours(scenario.start_utc, scenario.clock_offset_h);
-        let narrow = |v: u32| u8::try_from(v).unwrap_or(u8::MAX);
-        let start = UtcDateTime::new(y, narrow(mo), narrow(d), narrow(h), narrow(mi), s as f64)
-            .ok_or_else(|| anyhow!("invalid mission start {:?}", scenario.start_utc))?;
-        Ok(Self {
-            start,
-            origin_lat_lon: scenario.origin_lat_lon,
-            clock_offset_h: scenario.clock_offset_h,
-        })
-    }
-
-    /// The mission clock (the HUD's, the log's) `seconds` after the start.
-    pub fn time_at(&self, seconds: f64) -> UtcDateTime {
-        self.start
-            .julian_day()
-            .add_seconds(seconds.floor() as i64)
-            .to_utc()
-    }
-
-    /// The Julian Day (UT, for the sun and moon) `seconds` after the start.
-    pub fn julian_at(&self, seconds: f64) -> JulianDay {
-        self.start
-            .julian_day()
-            .add_seconds(seconds.floor() as i64 - i64::from(self.clock_offset_h) * 3600)
-    }
-
-    /// The clock's label in the state dump: `UTC`, or `UTC-1` for a zone's local time.
-    pub fn clock_label(&self) -> String {
-        match self.clock_offset_h {
-            0 => "UTC".to_string(),
-            h => format!("UTC{h:+}"),
-        }
-    }
-
-    /// The start date as `YYYYMMDD` (for unit equipment dates).
-    pub fn date_yyyymmdd(&self) -> u32 {
-        let s = self.start;
-        (s.year.max(0) as u32) * 10_000 + u32::from(s.month) * 100 + u32::from(s.day)
-    }
 }
 
 /// Opens the data roots: `--data` values (later overlay earlier), else `OPENSH_DATA` (with

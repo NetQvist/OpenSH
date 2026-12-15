@@ -23,6 +23,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use opensh_assets::library_scan::{LibraryScan, Mark};
 use opensh_formats::controllers::Value;
 use opensh_formats::ini::{Comments, Ini, Section};
 use opensh_formats::scene::Scene;
@@ -388,8 +389,10 @@ impl AirLibrary {
     /// Reads the libraries (`guns` gives the damage records by node id).
     pub fn load(vfs: &Vfs, guns: &GunLibrary) -> Self {
         let mut lib = Self::default();
+        // One read of the library for all its readers (`opensh_assets::library_scan`).
+        let scan = LibraryScan::shared(vfs);
         for e in vfs.files_in("data/Library") {
-            if e.extension() != "sim" {
+            if e.extension() != "sim" || !scan.may_hold(&e.path, &[Mark::Bomb]) {
                 continue;
             }
             let Ok(bytes) = vfs.read(&e.path) else {

@@ -17,6 +17,7 @@
 //! | `rng`, `trig` | Counter-based Gaussian numbers; reproducible `sin`/`cos` in turns |
 //!
 //! Frame: engine frame (ADR 0011), +Y up; the wave plane is `(x, z)`.
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod fft;
 pub mod field;

@@ -131,7 +131,7 @@ fn mission_events_become_log_lines() {
 
 #[test]
 fn mod_added_lines_have_their_situations() {
-    let log = test_log();
+    let mut log = test_log();
     let mut s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
     // An enemy torpedo 3 km north running south, at the boat; another running away.
     let torpedo = |id: u32, heading: f64| UnitView {
@@ -191,7 +191,7 @@ fn mod_added_lines_have_their_situations() {
     hazy.set_visibility(3_000.0);
     far.weather = None;
     assert_eq!(smoke(&mut hazy, &far), 0);
-    assert_eq!(smoke(&mut log.clone(), &far), 0);
+    assert_eq!(smoke(&mut log, &far), 0);
     let mut dark = packs.clone();
     dark.set_night(true);
     assert_eq!(smoke(&mut dark, &far), 0, "by day only");
@@ -253,7 +253,7 @@ fn echoes_orders_and_reports_depth() {
     // Arrived.
     log.observe(&snap(2000, p.clone(), 10.2, vec![]));
     assert_eq!(log.recent(1).next().unwrap().1, "CE: at 10 m");
-    log.observe(&snap(2001, p.clone(), 10.4, vec![]));
+    log.observe(&snap(2001, p, 10.4, vec![]));
     assert_eq!(log.len(), 4);
     let spoken: Vec<_> = log.take_spoken().into_iter().map(|(_, r)| r).collect();
     assert_eq!(

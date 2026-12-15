@@ -30,6 +30,7 @@
 //! let image = opensh_ui::raster::rasterize(&list, &ui.textures, 1920, 1080, [0, 0, 0, 255]);
 //! # Ok(()) }
 //! ```
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod assets;
 pub mod dials;

@@ -943,7 +943,9 @@ impl InteriorPose {
         }
         match self.hull_log.back_mut() {
             Some(last) if last.0 >= time => {
-                if last.0 == time {
+                #[expect(clippy::float_cmp, reason = "the same sample time, not a near one")]
+                let same = last.0 == time;
+                if same {
                     last.1 = hull;
                 }
             }

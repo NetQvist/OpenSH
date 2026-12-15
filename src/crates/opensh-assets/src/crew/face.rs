@@ -604,7 +604,7 @@ mod tests {
             BodyMorph {
                 // Keys 0..=2: shape s → key s.
                 keys: vec![(0.0, 0), (0.04, 0), (0.08, 1)],
-                frames: vec![rest.clone(), vec![[0.0, -0.2, 0.0], [1.0, 1.0, 1.0]]],
+                frames: vec![rest, vec![[0.0, -0.2, 0.0], [1.0, 1.0, 1.0]]],
             },
         );
         let state = |closed, a, b, f| FaceState {

@@ -448,6 +448,12 @@ impl AssetCache {
         if let Some(s) = self.scenes.get(&key) {
             return Ok(s);
         }
+        // A file another reader of the load parsed (a unit's model, which the
+        // simulation's readers parse at the scenario's read).
+        if let Some(scene) = crate::shared::live_scene(vfs, path) {
+            self.scenes.insert(key, scene.clone(), scene.heap_bytes());
+            return Ok(scene);
+        }
         // A file too large for this cache is shared between the caches (the workers',
         // the rooms', the crews') instead of being parsed again by each.
         let large = vfs
@@ -558,7 +564,15 @@ impl AssetCache {
                 })
                 .map(|e| e.path.clone())
                 .collect();
+            // The library's scan, if a load has made one, tells the files without graphs.
+            let scan = crate::library_scan::LibraryScan::live(vfs);
             for path in paths {
+                if scan
+                    .as_ref()
+                    .is_some_and(|s| !s.may_hold(&path, &[crate::library_scan::Mark::StateMachine]))
+                {
+                    continue;
+                }
                 let Ok(bytes) = vfs.read(&path) else { continue };
                 let class = controllers::STATE_MACHINE_CLASS.as_bytes();
                 if !bytes.windows(class.len()).any(|w| w == class) {

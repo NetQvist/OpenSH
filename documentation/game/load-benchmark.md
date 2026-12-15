@@ -291,6 +291,68 @@ menu's heap (73–78 / 145–153 / 247–251 MB, A 69–77 / 133–137 / 229–2
 museum's preload still runs and holds its shared data; the GPU in the menu stays at
 305 / 637 / 621 MB.
 
+### The units' files and the library read once, the HUD streamed
+
+A = the code before, B = after (`loading.md`): each unit class's `.dat`, `.zon`, `.val`
+and `.sim` parsed once for the scenario's readers (guns, fire zones, keel, armour and
+collision hulls) and the prelude's (wash strips, spray) through
+`opensh_assets::shared::unit_scene`, kept by the load's hold until the game is made
+(`Hold::let_units_go`; the model build reads its own: kept through the model build they
+added 45–60 MB to the GWX peak); one read of the library for the gun, ASW, air,
+electronics and state-graph readers (`opensh_assets::library_scan`: which library files
+hold which controller classes; a reader reads only those); the station HUD's textures
+decoded beside the models on four threads in parts of about 8 MB, a part freed once on
+the GPU (`ui/gpu-backend.md`). Interleaved A B A B under the lock, warm cache; median ±
+half the range of 3 runs (mission), 2 (career), 1 (cycles).
+
+The first single mission from the menus (ms from the launch; MB):
+
+| | stock A → B | OAE A → B | GWX A → B |
+|---|---|---|---|
+| scenario read | 80 → 64 | 358 → 297 | 441 → 286 |
+| models in | 305 → 306 | 1100 → 1088 | 1576 → 1467 |
+| stations in | 490 → 500 | 1607 → 1456 | 1949 → 1592 |
+| playable | 559 → 579 (±16) | 1677 → 1527 | 2020 → 1663 |
+| longest loading-screen frame | 53 → 52 | 99 → 107 | 112 (±29) → 100 |
+| data read in the load / of it again | 462 / 195 → 343 / 73 | 3092 / 1224 → 2637 / 770 | 2002 / 1168 → 1208 / 374 |
+| heap peak in the load | 566 → 510 | 1252 → 1047 | 1028 → 1031 |
+| ↳ peak of HUD / scenes | 100 / 131 → 27 / 139 | 466 / 361 → 71 / 388 | 425 / 348 → 84 / 483 |
+| save loaded: playable | 556 → 548 | 1490 → 1413 | 1911 → 1730 |
+| save loaded: data read / of it again | 396 / 175 → 224 / 47 | 1080 / 537 → 715 / 209 | 1626 / 934 → 915 / 244 |
+| save loaded: heap peak | 498 → 493 | 968 → 959 | 983 → 983 |
+
+By item (the data read is exact; B1 = the units' files alone, measured beside A): the
+units' files cut the load's read again by 125 / 210 / 620 MB (stock / OAE / GWX; a ship's
+`.dat` was read 9–13 times, now once by the readers and once by the model build); the
+library's one read cut another 40 / 240 / 300 MB. The HUD's stream moved the first
+mission's stations 150 / 360 ms sooner (OAE / GWX; stock, whose HUD is small, is the
+same) and its decoded textures on the heap from 420–466 MB to 70–85 MB at a time.
+
+A career's first patrol (ms; MB):
+
+| | stock A → B | OAE A → B | GWX A → B |
+|---|---|---|---|
+| scenario read | 520 → 473 | 1663 → 1306 | 1870 → 1340 |
+| models in | 758 → 713 | 2473 → 2102 | 2856 → 2409 |
+| playable | 1186 → 1163 | 3753 → 3139 | 4047 → 3424 |
+| data read / of it again | 659 / 328 → 502 / 171 | 4319 / 2409 → 3445 / 1535 | 5689 / 3096 → 4281 / 1689 |
+| heap peak | 537 → 489 | 983 → 1019 | 1657 → 1641 |
+| ↳ peak of HUD / scenes | 97 / 128 → 30 / 149 | 455 / 306 → 71 / 341 | 411 / 429 → 84 / 515 |
+| save loaded: playable | 1165 → 1108 | 2835 → 2687 | 3887 → 3573 |
+| save loaded: data read again | 226 → 62 | 1065 → 347 | 1933 → 784 |
+
+A cap on the models built ahead of their upload (the workers took no new job while more
+than 128 MB of prepared uploads waited) was measured and left out: in a single mission
+it never acts (6 models on 6 threads; 121 MB waited at most), and in a career (15
+threads, 300–390 MB waiting at most) it raised the peak (OAE 1019 → 1092, GWX 1641 →
+1848 MB) and did not make the load faster: the waiting workers' caches stay alive while
+they wait.
+
+Saves are the same (only the write time and the wall-clock-driven sound cue timer
+differ, as between two A runs). Five load → menu cycles (`cycles`, B): the heap after
+each load is 276.1 / 279.5 MB (stock), 328.3 / 361.8–362.6 (OAE), 327.3 / 328.6–329.2
+(GWX), flat as before: nothing leaks.
+
 ## Ranked findings
 
 Cost × how often, largest first. "Loaded machine" marks numbers taken before the
@@ -301,13 +363,13 @@ magnitude only).
 |---|---|---|---|---|
 | 1 | Loading a career save: the repeated-key check of an INI section was quadratic, and the sensor track tables wrote every cell (331 000 keys in one section) | 74 s (OAE) / 106 s (GWX) on the main thread, the loading screen frozen; 11–15 MB files; saving 1.0–1.3 s | every career save and load in the mod packs | fixed: 0.18 / 0.27 s, 1.7 / 2.0 MB, save 85 / 179 ms |
 | 2 | Library files parsed again per unit or model: the ASW library per group spawned (118 times in a career load), the sensor library's radar sets per model, the unit library index per model cache, the clip and state-graph indexes per cache | career load reads 13.6 GB (OAE), 11.7 GB of it again | every load | fixed: career 6.5 GB; single mission −22–37 % |
-| 3 | Library files still scanned per user: the gun, ASW, air and electronics libraries, the harbour kit, the debris men each read the whole library `.dat` set (315 MB OAE, 295 MB GWX, 64 MB stock per scan); scenes over the 24 MB scene-cache cap parsed again per model | 3.3 GB read again per OAE single mission, 1.6–2.0 GB GWX, 0.3 GB stock | every load | fixed: one library index and one of each library per data set, large scenes shared; read again 2.9 → 1.2 GB (OAE), 2.1 → 0.9 GB (GWX), 0.35 → 0.19 GB (stock) |
+| 3 | Library files still scanned per user: the gun, ASW, air and electronics libraries, the harbour kit, the debris men each read the whole library `.dat` set (315 MB OAE, 295 MB GWX, 64 MB stock per scan); scenes over the 24 MB scene-cache cap parsed again per model | 3.3 GB read again per OAE single mission, 1.6–2.0 GB GWX, 0.3 GB stock | every load | fixed: one library index and one of each library per data set, large scenes shared; read again 2.9 → 1.2 GB (OAE), 2.1 → 0.9 GB (GWX), 0.35 → 0.19 GB (stock); then one library read for every class-finding reader and each unit's files parsed once: 1.22 → 0.77 GB (OAE), 1.17 → 0.37 GB (GWX), 0.20 → 0.07 GB (stock) |
 | 4 | Station rooms built one after another on one worker (Command 319, Radio 117, Conning 94 ms; loaded machine) then uploaded | stations in − models in: 240–400 ms per load | every load | fixed: rooms side by side, started with the prelude; 145–171 ms |
 | 5 | The data folders walked again per `Vfs::new` (sim, sound, campaign, workers) | 5–7 walks per mission load, 12 per career; ~45 ms each on the mod packs | every load | fixed: `Vfs::shared`, 0 walks in a load |
 | 6 | Main-thread steps of the loading screen: the HUD upload 125–200 ms, the deck crews 93–193 ms, `Game::new` 140–230 ms (land 66–92, map 20–50, recognition 9–30, weather 25), the original HUD's load 78–123 ms (once per run) | longest loading frame 140 / 190–250 / 210–245 ms | every load | fixed: steps of at most the budget (31–60 ms), the original HUD on a worker; longest frame 63 / 95–123 / 98 ms (an upload step or `Game::new` and a GPU-bound present) |
 | 7 | Start-up: renderer ready 0.55–0.75 s; the cloud map 0.53–0.58 s on a worker in GWX; the first renderer of a boot 2.8 s once (driver cache; loaded machine) | menu at 0.94–1.26 s | every start | measured; nothing to fix cheaply |
 | 8 | The menu's museum preload | about 0.9 GB read (OAE) | each visit to the museum | shares the library work: 0.56–0.79 → 0.45–0.50 s (OAE); holds the shared data while it loads: menus read again 734 → 560 MB (OAE), 1176 → 866 MB (GWX) |
-| 11 | The load's heap peak: the station HUD's textures (420–466 MB decoded in the mod packs' first mission), the unit models' build (400–464 MB), the shared scenes held for the load (350–410 MB) and the textures (210 MB) at the same moment | peak 1.4 GB (OAE, GWX) | the first mission of a run (the HUD); every load (the rest) | cut: the HUD decodes after the models, the hold ends earlier and keeps less; 1414 → 1235 MB (OAE), 1436 → 1021 MB (GWX); +150–200 ms to the first mission's playable |
+| 11 | The load's heap peak: the station HUD's textures (420–466 MB decoded in the mod packs' first mission), the unit models' build (400–464 MB), the shared scenes held for the load (350–410 MB) and the textures (210 MB) at the same moment | peak 1.4 GB (OAE, GWX) | the first mission of a run (the HUD); every load (the rest) | cut: the hold ends earlier and keeps less, the HUD's textures stream (decoded beside the models a part at a time, each freed once uploaded); 1414 → 1047 MB (OAE), 1436 → 1031 MB (GWX), and the first mission's stations in as soon as before the cut |
 | 9 | Sound | 0.2–0.4 % of a core | always | nothing to do |
 | 10 | Exit To Menu | 40–165 ms | each return | nothing to do |
 
@@ -316,21 +378,11 @@ the GPU's spare HUD pages and the decoded sounds stay by design (`loading.md`).
 
 ## Proposals (not done)
 
-1. **The units' model files read again by the simulation's readers**: each ship's `.dat`
-   is read 7–9 times per load (the guns, fire zones, keel, hull armour, the hull washes'
-   strips and spray, the sound cues, the model itself). Sharing them through
-   `opensh_assets::shared::scene` would cut the single mission's 1.1 GB (OAE) read
-   again, but the hold would then keep every unit's parsed model for the load (about
-   15 MB each): only worth it with the readers taking just what they need.
-2. **The whole-library scans**: the gun library, the electronics' missing sets, the ASW
-   and air libraries, the state-graph index and the embedded-texture index each read the
-   library `.dat` set once per data set (the career's 2.2 / 2.8 GB read again in OAE /
-   GWX is mostly these and item 1); one pass handing each file to every scanner would
-   read it once.
-3. **The station HUD's textures streamed**: decoded in parts and each part's CPU pixels
-   freed once uploaded (now all are freed after the last upload, `ui/gpu-backend.md`),
-   they could decode beside the models again without adding their 420–466 MB to the
-   peak, and the first mission's stations would be in as soon as before.
-4. **The unit models' upload queue**: models built ahead of the main thread's uploads
-   wait with their prepared uploads (the models' 400–460 MB peak); a cap on the bytes
-   waiting would hold the workers back once the queue is full.
+1. **The units' scenes held for the scenario's read**: the GWX single mission's scenes
+   peak rose 348 → 483 MB while the units' files are shared (from the scenario's read to
+   the game made); the readers keep the whole parsed `.dat` though most need only node
+   names and placements (the keel the hull sections' meshes). A light parse (names,
+   nodes, the meshes' bounds) would share them for less.
+2. **The model build's peak**: the unit models' builds (400–450 MB) and their textures
+   (210 MB) are now the largest part of the load's peak; fewer builds at once would lower
+   it at the cost of the models' time (a cap on the uploads waiting did not help, above).

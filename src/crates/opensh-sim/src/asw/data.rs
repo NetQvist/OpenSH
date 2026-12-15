@@ -18,6 +18,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use opensh_assets::library_scan::{LibraryScan, Mark};
 use opensh_assets::unit::{UnitOptions, select_equipment};
 use opensh_formats::container::ObjectId;
 use opensh_formats::controllers::{self, PropertyTree, Value};
@@ -268,8 +269,12 @@ impl AswLibrary {
         sims.sort_by_key(|p| {
             !(p.eq_ignore_ascii_case(DEPTH_CHARGES_SIM) || p.eq_ignore_ascii_case(LAUNCHERS_SIM))
         });
+        // One read of the library for all its readers (`opensh_assets::library_scan`).
+        let scan = LibraryScan::shared(vfs);
+        let charges = [Mark::DepthCharge, Mark::DcRack, Mark::KGun, Mark::Hedgehog];
         let loaded: Vec<(Arc<Scene>, Option<Arc<Scene>>)> = sims
             .iter()
+            .filter(|sim| scan.may_hold(sim, &charges))
             .filter_map(|sim| {
                 let bytes = vfs.read(sim).ok()?;
                 // Only files that hold anti-submarine controllers.
@@ -315,7 +320,10 @@ impl AswLibrary {
         // Their damage records (`AmmoDamageInfo`, kept in the library's damage-zone files
         // under the same node ids); a charge without one keeps the stock record.
         if !lib.charges.is_empty() {
-            for e in files.iter().filter(|e| e.extension() == "zon") {
+            for e in files
+                .iter()
+                .filter(|e| e.extension() == "zon" && scan.may_hold(&e.path, &[Mark::AmmoDamage]))
+            {
                 let Ok(bytes) = vfs.read(&e.path) else {
                     continue;
                 };

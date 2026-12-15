@@ -12,6 +12,7 @@
 //! | [`parallel`] | Work spread over the cores, results in a fixed order |
 //! | [`sea_scale`] | The sea's height scale by position (weather fronts), on a world lattice |
 //! | [`quiet`] | Quiet mode for automated runs (`OPENSH_QUIET`): no visible window, no sound |
+#![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod angle;
 pub mod astro;

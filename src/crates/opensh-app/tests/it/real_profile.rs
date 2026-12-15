@@ -5,7 +5,7 @@
 //! `cargo test -p opensh-app --release -- --ignored --nocapture real_profile`.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use opensh_app::profile::{self, Confidence, GlobalTuning, ProfileId, ProfileSettings, Source};
@@ -13,13 +13,7 @@ use opensh_vfs::Vfs;
 
 /// The root an environment variable names (relative roots against `src/`).
 fn root(var: &str) -> Option<PathBuf> {
-    let mut root = PathBuf::from(std::env::var_os(var)?);
-    if root.is_relative() {
-        root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root);
-    }
-    Some(root)
+    opensh_testkit::data_root(var)
 }
 
 fn check(var: &str, expected: ProfileId, version: Option<&str>) {

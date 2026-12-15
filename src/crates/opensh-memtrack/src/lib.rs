@@ -14,6 +14,7 @@
 //! allocator is an `unsafe` trait, and the process counters are an operating-system call.
 //! Both are small and self-contained; every other crate keeps `unsafe_code = "forbid"`.
 
+#![cfg_attr(test, allow(clippy::float_cmp))]
 #![deny(unsafe_code)]
 
 use std::alloc::{GlobalAlloc, Layout, System};

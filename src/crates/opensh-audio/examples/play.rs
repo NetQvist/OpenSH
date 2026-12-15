@@ -71,7 +71,7 @@ fn main() -> Result<()> {
         .context("give --data or set OPENSH_DATA")?;
     let t0 = Instant::now();
     let vfs = Arc::new(Vfs::new([root]).context("open data root")?);
-    let files: Arc<dyn SoundFiles> = vfs.clone();
+    let files: Arc<dyn SoundFiles> = vfs;
     let bank = Arc::new(SoundBank::open(files)?);
     eprintln!(
         "bank: {} records ({} playable with a file) in {:?}",

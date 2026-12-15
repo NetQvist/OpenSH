@@ -76,6 +76,10 @@ const MAX_LEGS: usize = 1_000_000;
 /// jump at waypoint `k` on its `visit`-th arrival (0-based); jumps of 0 % and 100 % are
 /// not rolled. Deterministic cycles (no rolls between two arrivals at the same waypoint
 /// at the same speed) are fast-forwarded, so years of patrol loops cost one cycle.
+#[expect(
+    clippy::float_cmp,
+    reason = "a repeating cycle has exactly the same speed"
+)]
 pub(crate) fn walk(
     start: (f64, f64),
     start_speed_kn: f64,

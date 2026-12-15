@@ -289,13 +289,11 @@ pub fn placed_boxes(vfs: &Vfs, model: &str) -> Vec<PlacedBox> {
     let Some(stem) = model.strip_suffix(".dat") else {
         return Vec::new();
     };
-    let Ok(bytes) = vfs.read(&format!("{stem}.zon")) else {
+    // Shared with the unit's other readers during a load (`opensh_assets::shared::unit_scene`).
+    let Ok(zon) = opensh_assets::shared::unit_scene(vfs, &format!("{stem}.zon")) else {
         return Vec::new();
     };
-    let Ok(zon) = Scene::parse(&bytes) else {
-        return Vec::new();
-    };
-    let dat = vfs.read(model).ok().and_then(|b| Scene::parse(&b).ok());
+    let dat = opensh_assets::shared::unit_scene(vfs, model).ok();
     let mut out = Vec::new();
     for c in zon
         .controllers

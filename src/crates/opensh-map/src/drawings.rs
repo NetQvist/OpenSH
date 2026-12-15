@@ -11,7 +11,8 @@ use super::text::deg;
 use super::tools::{Drawing, Tool, speed_course};
 use super::view::duration_text;
 use super::{MapState, menu_id};
-use crate::session::{MS_TO_KNOTS, MissionInfo};
+use opensh_core::units::MS_TO_KNOTS;
+use opensh_sim::mission_info::MissionInfo;
 
 impl MapState {
     /// The tools' ink: the newest drawing red, as it was made; earlier ones black lines

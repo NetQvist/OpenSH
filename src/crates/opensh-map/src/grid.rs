@@ -22,9 +22,9 @@ use glam::DVec2;
 use opensh_campaign::grid::GridSquare;
 use opensh_core::coords::GeoPos;
 
-use crate::map::draw::{Canvas, Rgba};
-use crate::map::font::{ChartFont, chart_text, chart_text_height, chart_text_width};
-use crate::map::view::{MapCamera, MapFrame};
+use crate::draw::{Canvas, Rgba};
+use crate::font::{ChartFont, chart_text, chart_text_height, chart_text_width};
+use crate::view::{MapCamera, MapFrame};
 
 /// Grid line colour (measured: the large squares' solid outline, 40/108/80).
 pub const GRID_LINE: Rgba = [40, 108, 80, 255];

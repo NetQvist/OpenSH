@@ -481,7 +481,7 @@ mod tests {
         bad[at] = 11;
         assert!(SoundTable::parse(&bad).is_err());
         // Property length past the record end.
-        let mut bad = bytes.clone();
+        let mut bad = bytes;
         bad[16] = 0xFF;
         assert!(SoundTable::parse(&bad).is_err());
         // Empty input is an empty table; a lone byte is an error.

@@ -21,7 +21,8 @@ use super::text::{angle_minutes, aob_text, deg, measurement_text, scale_labels};
 use super::tools::{Tool, direction, range_bearing};
 use super::view::{MapCamera, distance_text, duration_text, scale_bar};
 use super::{MapScreen, MapState, STRIP_PAD, STRIP_SCALE, menu_id};
-use crate::session::{MS_TO_KNOTS, MissionInfo};
+use opensh_core::units::MS_TO_KNOTS;
+use opensh_sim::mission_info::MissionInfo;
 
 /// Distance between the chart frame's two lines, layout pixels (observed: 3).
 const FRAME_GAP: f64 = 3.0;

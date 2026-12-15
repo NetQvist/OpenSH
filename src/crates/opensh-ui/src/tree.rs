@@ -400,7 +400,7 @@ mod tests {
         assert_eq!(t.find_page("page"), None, "ambiguous substring");
         let full = t.node(ItemId(0x0B00_0001)).unwrap();
         assert_eq!(t.nodes[full].rect, Some(Canvas::WIDE.rect()));
-        let forced = UiTree::new(t.layout.clone(), CanvasPolicy::Wide);
+        let forced = UiTree::new(t.layout, CanvasPolicy::Wide);
         assert_eq!(forced.canvas(a), Canvas::WIDE);
     }
 

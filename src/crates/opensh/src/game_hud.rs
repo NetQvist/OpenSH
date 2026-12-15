@@ -1514,10 +1514,37 @@ impl GameHud {
         self.ui.add_preloaded(keys, decoded)
     }
 
+    /// Adds textures decoded for `keys` elsewhere (a part of [`Self::preload_paths`]'s,
+    /// in their order) without the fonts ([`Self::add_preloaded`] loads them). Returns the
+    /// number added.
+    pub fn add_decoded(
+        &mut self,
+        keys: Vec<String>,
+        decoded: Vec<Result<opensh_ui::assets::Texture, String>>,
+    ) -> usize {
+        self.ui.textures.add_decoded(keys, decoded)
+    }
+
     /// Uploads the interface's textures not on the GPU yet for about `budget` (at least
-    /// one), so the loading screen keeps drawing; once all were tried, frees their pixels
-    /// and adds the optics' mask. True when done.
+    /// one), so the loading screen keeps drawing; once all were tried, adds the optics'
+    /// mask. Each uploaded texture's pixels are freed. True when done.
     pub fn upload_step(&mut self, renderer: &mut Renderer, budget: std::time::Duration) -> bool {
+        if !self.upload_some(renderer, budget) {
+            return false;
+        }
+        if self.mask.is_none() {
+            self.mask = renderer
+                .add_ui_texture(&[circle_mask(MASK_SIZE)])
+                .inspect_err(|e| tracing::warn!("hud: optic mask: {e}"))
+                .ok();
+        }
+        true
+    }
+
+    /// Uploads the interface's textures not on the GPU yet for about `budget` (at least
+    /// one) and frees the pixels of those on the GPU; true when every texture was tried
+    /// (one that fails stays off the GPU).
+    pub fn upload_some(&mut self, renderer: &mut Renderer, budget: std::time::Duration) -> bool {
         let start = std::time::Instant::now();
         let gpu = &self.gpu;
         let ids: Vec<opensh_ui::assets::TextureId> = (0..self.ui.textures.len())
@@ -1534,19 +1561,10 @@ impl GameHud {
                 go
             }),
         );
-        // Every texture tried (one that fails stays off the GPU, as in a whole upload).
-        if tried < count {
-            return false;
-        }
+        // The pixels on the GPU are not needed again (`documentation/ui/gpu-backend.md`).
         let gpu = &self.gpu;
         self.ui.textures.release_pixels(|id| gpu.is_uploaded(id));
-        if self.mask.is_none() {
-            self.mask = renderer
-                .add_ui_texture(&[circle_mask(MASK_SIZE)])
-                .inspect_err(|e| tracing::warn!("hud: optic mask: {e}"))
-                .ok();
-        }
-        true
+        tried == count
     }
 
     /// Whether every texture of the HUD's interface is on the GPU (after [`Self::finish_preload`]
