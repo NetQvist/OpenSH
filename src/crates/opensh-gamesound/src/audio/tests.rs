@@ -176,3 +176,26 @@ fn speech_folders_come_from_the_language_table() {
         "data/Sound/Speech_En"
     );
 }
+
+#[test]
+fn the_hydrophone_mutes_the_engines_music_and_gramophone() {
+    use sound_map::{MixLayer as L, heard_on_headphones};
+    for muted in [
+        L::OwnBoat,
+        L::UnitLoop,
+        L::AircraftEngine,
+        L::Music,
+        L::Gramophone,
+    ] {
+        assert!(!heard_on_headphones(muted), "{muted:?}");
+    }
+    for kept in [
+        L::Speech,
+        L::SonarPing,
+        L::HydrophoneContact,
+        L::Bed,
+        L::Other,
+    ] {
+        assert!(heard_on_headphones(kept), "{kept:?}");
+    }
+}

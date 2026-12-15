@@ -104,16 +104,17 @@ mod text {
 /// Priority of order echoes and other reports the message files do not list (our choice;
 /// the files' priorities run 1 = most urgent .. 10).
 const ORDER_PRIORITY: u8 = 3;
-/// Seconds an order echo may wait (our choice: a late echo is confusing).
+/// Game seconds an order echo may wait (our choice: a late echo is confusing).
 const ORDER_TIMEOUT: f32 = 6.0;
 /// Priority of the alarm orders' echoes, crash dive and blow ballast (our choice; the
 /// message files do not list them): the most urgent, so the alarm call cuts chatter short
 /// and goes before anything waiting (`opensh_audio::speaker`, urgent up to 2). The observer,
 /// 2026-12-14: the alarm call was heard very late.
 const ALARM_PRIORITY: u8 = 1;
-/// Priority and timeout of other reports without a message entry (our choice).
+/// Priority and timeout (game seconds: 20 game minutes, the message files' common value)
+/// of other reports without a message entry (our choice).
 const OTHER_PRIORITY: u8 = 5;
-const OTHER_TIMEOUT: f32 = 20.0;
+const OTHER_TIMEOUT: f32 = 20.0 * 60.0;
 
 /// An officer who speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

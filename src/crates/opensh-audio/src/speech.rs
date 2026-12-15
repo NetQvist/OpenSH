@@ -216,7 +216,8 @@ pub struct SpeechMessage {
     pub id: u32,
     /// `Priority`: 1 = most urgent (seen 1..10).
     pub priority: u8,
-    /// `Timeout`: seconds the message may wait to be said (Likely).
+    /// `Timeout`: game minutes the message may wait to be said; past it, still waiting, it
+    /// is dropped silently (the observer, 2026-12-15).
     pub timeout: f32,
     /// The slots in order, each with its alternative phrases (`MsgOgg<k><j>`); `"0"` marks
     /// a spoken number, `""` an empty alternative.
@@ -242,7 +243,7 @@ pub struct MessageTable {
 
 impl MessageTable {
     /// Parses one message file (`file`: its code, e.g. `SO`). Sections without a `MsgId`
-    /// are skipped; missing priorities read as 10, timeouts as 20 s.
+    /// are skipped; missing priorities read as 10, timeouts as 20 minutes (*ours*).
     pub fn parse(file: &str, bytes: &[u8]) -> Vec<SpeechMessage> {
         use opensh_formats::ini::{Comments, Ini};
         let ini = Ini::parse(bytes, Comments::Inline);

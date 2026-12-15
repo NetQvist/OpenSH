@@ -27,6 +27,10 @@ impl GameAudio {
     /// replaces it) and the menu track plays, looping, cross-faded from what played.
     pub fn enter_menu(&mut self) {
         self.stop_everything(0.3);
+        // Off the headphones: the music bus comes back for the menu track.
+        if self.headphones.worn.take().is_some() {
+            self.apply_buses(0.3);
+        }
         self.run.paused = true;
         let track = self.menu_track();
         let Some(music) = self.music.player.as_mut() else {

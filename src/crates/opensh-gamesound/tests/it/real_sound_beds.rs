@@ -1,9 +1,11 @@
 //! Real-data tests of the background beds (stock sound table, offline mixer): the
 //! equal-power cross-fade between places, the radio room's own bed, the wind's threshold
-//! and gusts, the hydrophone bed under the headphones.
+//! and gusts, the hydrophone bed under the headphones (alone, quickly cross-faded, music
+//! muted; quiet mode's null output).
 
 use glam::{DVec3, Vec3};
-use opensh_gamesound::ambience::{BED_FADE, RADIO_ROOM_BED, WIND_BED};
+use opensh_audio::Bus;
+use opensh_gamesound::ambience::{BED_FADE, HYDROPHONE_FADE, RADIO_ROOM_BED, WIND_BED};
 use opensh_gamesound::audio::{AudioFrame, AudioOptions, Ears, GameAudio, Headphones, Output};
 use opensh_gamesound::unit_sounds::Listening;
 use opensh_sim::{SimState, Snapshot};
@@ -18,15 +20,21 @@ struct Run {
 
 impl Run {
     fn new(root: &std::path::Path) -> Self {
-        let output = Output::Offline {
-            path: None,
-            sample_rate: 22_050,
-        };
+        Self::with(
+            root,
+            &Output::Offline {
+                path: None,
+                sample_rate: 22_050,
+            },
+        )
+    }
+
+    fn with(root: &std::path::Path, output: &Output) -> Self {
         let options = AudioOptions {
             music: 0.0,
             ..AudioOptions::default()
         };
-        let audio = GameAudio::open(&[root.to_path_buf()], &output, options, 3)
+        let audio = GameAudio::open(&[root.to_path_buf()], output, options, 3)
             .expect("sound opens")
             .expect("sound table");
         Self {
@@ -138,4 +146,56 @@ fn real_sound_wind_gusts_in_steps_above_five_metres() {
         levels.push(hi);
     }
     assert!(levels[1] > 2.0 * levels[0], "louder in steps: {levels:?}");
+}
+
+#[test]
+#[ignore]
+fn real_sound_hydrophone_bed_replaces_the_room_quickly() {
+    let Some(root) = opensh_testkit::stock_root() else {
+        return;
+    };
+    // Quiet mode: the null output, no device.
+    let mut r = Run::with(&root, &Output::Null);
+    r.audio.set_radio_room(true);
+    r.run(Listening::Interior, BED_FADE + 0.5);
+    let music = |a: &GameAudio| {
+        a.bus_volumes()
+            .1
+            .iter()
+            .find(|b| b.0 == Bus::Music)
+            .unwrap()
+            .1
+    };
+    let speech = |a: &GameAudio| {
+        a.bus_volumes()
+            .1
+            .iter()
+            .find(|b| b.0 == Bus::Speech)
+            .unwrap()
+            .1
+    };
+    assert_eq!(music(&r.audio), 0.0, "the test runs without music");
+    r.audio.set_options(AudioOptions::default());
+    assert_eq!(music(&r.audio), 1.0);
+    r.audio.set_headphones(Some(Headphones {
+        bearing: 0.0,
+        volume: 0.8,
+    }));
+    assert!(r.audio.on_headphones());
+    assert_eq!(music(&r.audio), 0.0, "music and gramophone muted");
+    assert_eq!(speech(&r.audio), 1.0, "the crew goes on");
+    // One background loop at a time: after the quick fade only the hydrophone's.
+    let on = r.run(Listening::Interior, HYDROPHONE_FADE + 0.1);
+    let end = on.last().unwrap();
+    assert_eq!(end.len(), 1, "the room's beds stopped: {end:?}");
+    assert!(gain(end, "Ambient.Hydrophone") > 0.5, "{end:?}");
+    // Off again: the room's beds come back as quickly, the hydrophone's stops.
+    r.audio.set_headphones(None);
+    assert_eq!(music(&r.audio), 1.0);
+    let off = r.run(Listening::Interior, HYDROPHONE_FADE + 0.1);
+    let end = off.last().unwrap();
+    assert_eq!(gain(end, "Ambient.Hydrophone"), 0.0, "{end:?}");
+    assert!(!end.iter().any(|b| b.0 == "Ambient.Hydrophone"), "{end:?}");
+    assert!(gain(end, "Ambient.Interior") > 0.3, "{end:?}");
+    assert!(gain(end, RADIO_ROOM_BED) > 0.3, "{end:?}");
 }

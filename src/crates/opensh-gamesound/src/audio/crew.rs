@@ -99,7 +99,12 @@ impl GameAudio {
             let Some(role) = r.role() else {
                 continue;
             };
-            let channel = speech::channel(role, listening, surfaced);
+            // On the hydrophone the crew is heard flat, as recorded.
+            let channel = if self.headphones.worn.is_some() {
+                opensh_audio::speaker::Channel::Direct
+            } else {
+                speech::channel(role, listening, surfaced)
+            };
             let Some(request) = r.request(
                 &self.crew.speech,
                 &self.crew.messages,
@@ -139,9 +144,13 @@ impl GameAudio {
                 tracing::debug!("crowd line {stem}: no file");
                 continue;
             };
-            let channel = match self.listening.unwrap_or(Listening::Interior) {
-                Listening::Interior => opensh_audio::speaker::Channel::Direct,
-                _ => opensh_audio::speaker::Channel::Intercom,
+            // Flat on the hydrophone too.
+            let direct = self.headphones.worn.is_some()
+                || self.listening.unwrap_or(Listening::Interior) == Listening::Interior;
+            let channel = if direct {
+                opensh_audio::speaker::Channel::Direct
+            } else {
+                opensh_audio::speaker::Channel::Intercom
             };
             self.crew.speaker.say(opensh_audio::speaker::SpeechRequest {
                 speaker: CROWD_SPEAKER,

@@ -2,7 +2,9 @@
 //! while the player mans the hydrophone, every unit the boat's hydrophone hears by the
 //! simulation's acoustic model (`PlayerView::hydrophone`) plays its hydrophone sound, as
 //! loud and clear as the dial's bearing, its place inside the model's range and its speed
-//! give ([`sound_map::hydrophone_mix`]), over the station's bed.
+//! give ([`sound_map::hydrophone_mix`]), over the station's bed. The rest of the mix
+//! follows [`sound_map::heard_on_headphones`]: the 3D engine noise, the own boat, music
+//! and the gramophone go quiet, the crew's speech is played flat, pings stay.
 
 use super::*;
 
@@ -67,7 +69,17 @@ impl GameAudio {
     /// The player puts the headphones on at the sound station (`Some`, every frame with the
     /// dial's bearing and the volume) or takes them off (`None`).
     pub fn set_headphones(&mut self, worn: Option<Headphones>) {
+        let changed = worn.is_some() != self.headphones.worn.is_some();
         self.headphones.worn = worn;
+        if changed {
+            // The music and the gramophone go quiet under the headphones (and back).
+            self.apply_buses(crate::ambience::HYDROPHONE_FADE);
+        }
+    }
+
+    /// The player listens on the hydrophone now.
+    pub fn on_headphones(&self) -> bool {
+        self.headphones.worn.is_some()
     }
 
     /// Offline output: the voices in the headphones now, by unit, with their gain (tests).

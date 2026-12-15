@@ -223,7 +223,8 @@ fn priorities_come_from_the_message_files() {
     let mut files = opensh_audio::MemoryFiles::default();
     files.insert("data/Cfg/Message_CH.cfg", bytes);
     let table = MessageTable::load(&files);
-    assert_eq!(Report::Flooding(2).priority(&table), (1, 20.0));
+    // `Timeout` is in game minutes: 20 minutes, 1200 game seconds.
+    assert_eq!(Report::Flooding(2).priority(&table), (1, 1200.0));
     assert_eq!(
         Report::Telegraph(EngineOrder::Full).priority(&table),
         (ORDER_PRIORITY, ORDER_TIMEOUT)
@@ -328,26 +329,25 @@ fn the_crash_dive_alarm_call_cuts_through_the_queue() {
     let mut q = SpeechQueue::new(QueueSettings::default());
     // The watch officer reports a ship (5 s); the chief's course echo is said beside him
     // (two voices at once).
-    q.push(
-        request(Report::Spotted {
-            kind: Sighting::Ship,
-            bearing: 5,
-            range: RangeClass::Long,
-        }),
-        0.0,
-    );
+    q.push(request(Report::Spotted {
+        kind: Sighting::Ship,
+        bearing: 5,
+        range: RangeClass::Long,
+    }));
     let Action::Start { token, .. } = q.poll(0.0).remove(0) else {
         panic!("the report starts");
     };
     q.set_duration(token, 5.0, 0.0);
-    q.push(request(Report::NewCourse(90)), 0.5);
+    q.set_game_time(0.5);
+    q.push(request(Report::NewCourse(90)));
     let Action::Start { token, .. } = q.poll(0.5).remove(0) else {
         panic!("the echo starts beside the report");
     };
     q.set_duration(token, 5.0, 0.5);
     // The crash dive answered at 1.0 s: the alarm call starts in the same poll and the
     // chief's echo is cut short; the watch officer talks on.
-    q.push(request(Report::CrashDive), 1.0);
+    q.set_game_time(1.0);
+    q.push(request(Report::CrashDive));
     let actions = q.poll(1.0);
     assert!(matches!(actions[0], Action::Interrupt { token: t } if t == token));
     match &actions[1] {

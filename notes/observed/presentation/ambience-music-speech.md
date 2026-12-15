@@ -29,8 +29,9 @@
 - Backgrounds: the table has no fade field (`Delay` is 0 for every bed); category 2 groups
   the ocean, light ocean, hydrophone, interior and underwater beds.
 - Crew voices: `Speech.Voice` (category 3, `WaveName` "ignored") carries no voice count;
-  the message files give each message a priority and a timeout (stock 20 s, tube messages
-  5 s), so waiting with a timeout is in the data even if the observer heard no queue.
+  the message files give each message a priority and a timeout (stock 20, tube messages
+  5; game minutes: `crew-report-queue.md`, the observer, 2026-12-15, who describes the
+  waiting lists there).
 - Ship engines: every stock ship model's `ShipSound` controller has `LodDistance` 30
   (merchant, destroyer and corvette models read) beside a `_mix` source: the distance at
   which the separate engine, propeller and wake sources give way to the combined `_mix`.

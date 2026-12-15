@@ -15,7 +15,7 @@ watch officer, `WE` weapons officer (from the voice-file prefixes `ChE`, `NaO`, 
 |-----|---------|
 | `MsgId` | n |
 | `Priority` | 1 = most urgent ... 10 least (stock CH: critical flooding 1, heavy flooding 2, "we are taking damage" 5, low-crew warnings 10; WE torpedo impact 1) |
-| `Timeout` | 20 (5 for short tube-status messages): seconds the message stays queued (Likely) |
+| `Timeout` | stock 20 (5 for short tube-status messages; the packs' weapons officer also 30): game minutes the message may wait to be said, then dropped silently (the observer, 2026-12-15, `notes/observed/presentation/crew-report-queue.md`) |
 | `Param<k>=<n>` | slot k has n alternative sound names |
 | `MsgOgg<kj>=<name>` | the sound name of alternative j in slot k (no extension; `;<prefix>_<K/P/S>_<name>.ogg` comment lines show the file); name `0` with comment "Number -> always put 0" marks a slot filled with a spoken number (bearing, depth) |
 

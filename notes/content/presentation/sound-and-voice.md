@@ -95,7 +95,7 @@ two new situations, not in the nine voice folders); the speech volume is 4.0 h (
 
 ### How messages map to lines
 - `Cfg/Message_<CH|NA|RA|SO|WA|WE>.cfg` hold crew **messages**: sections `[Msg<n>]` with `MsgId`,
-  `Priority` (1 = most urgent; seen 1-10), `Timeout` (20), then parameter slots
+  `Priority` (1 = most urgent; seen 1-10), `Timeout` (game minutes; 20, 5, the packs 30), then parameter slots
   `Param<k>=<count>` followed by `MsgOgg<k><j>=<phrase>` entries: slot k is a word of the spoken
   sentence and `j` chooses between alternatives, e.g. a sonar report is
   `Param0 ∈ {Single_contact, Multiple_contacts}` + `Bearing` + number digits + `Param3 ∈ {Short_range, Medium_range, Long_range}`.
@@ -239,7 +239,9 @@ Per-boat engine sounds are the `Submarine.UB9.*` and (OAE) `7DD_Engine`/`9DD_Eng
   which role; the configs name no role per officer.
 - What `Torpedo_in_the_water` (`WeO`) announces: our own torpedo running (OpenSH's reading) or
   an incoming one; the user's observation of the original would settle it.
-- How the original plays a message's `Priority`/`Timeout` (interrupting, queueing, dropping).
+- How the original plays a message's `Priority`/`Timeout`: answered in part by the observer
+  (`notes/observed/presentation/crew-report-queue.md`: a list per officer, priority first,
+  timeout in game minutes); still open: the list's size and how a repeated report is merged.
 - The table mapping order commands to speech files and the mapping from `Category` values and
   `Priority` to the mixer; how the engine picks among the three recordings of the same phrase.
 - Whether voice folders 7-9 are chosen by the random-name generator or only by mods.

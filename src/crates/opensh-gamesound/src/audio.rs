@@ -60,7 +60,8 @@ const SPEECH_FOLDERS: [&str; 2] = ["data/Sound/Speech_En", "data/Sound/Speech"];
 const PRESSED_SECONDS: f64 = 60.0;
 /// Speaker number of the crowd lines (not an officer's: no lip-sync; *our choice*).
 const CROWD_SPEAKER: u32 = 64;
-/// Priority and wait of a crowd line (*our choices*: below the reports, said soon or not).
+/// Priority and wait (game seconds) of a crowd line (*our choices*: below the reports, said
+/// soon or not).
 const CROWD_PRIORITY: u8 = 6;
 const CROWD_TIMEOUT: f32 = 4.0;
 /// Reference speed for ship engine and propeller curves (m/s; *our choice*, the snapshot has
@@ -517,8 +518,11 @@ impl GameAudio {
     /// player's playlists stay).
     fn forget_mission(&mut self) {
         self.stop_everything(0.3);
+        self.crew.speaker.stop_all(&mut self.audio, 0.3);
         self.loops.units.clear();
-        self.headphones.worn = None;
+        if self.headphones.worn.take().is_some() {
+            self.apply_buses(0.3);
+        }
         self.listening = None;
         self.boat.dive = None;
         self.boat.surface_change = None;
@@ -538,15 +542,35 @@ impl GameAudio {
     }
 
     fn apply_buses(&mut self, ramp: f32) {
+        let (master, buses) = self.bus_volumes();
+        self.audio.set_master_volume(master, ramp);
+        for (bus, gain) in buses {
+            self.audio.set_bus_volume(bus, gain, ramp);
+        }
+    }
+
+    /// The master and bus volumes in effect: the options, the mute key, the time
+    /// compression's shares and the headphones (music and the gramophone, both on the
+    /// music bus, are muted on the hydrophone: `sound_map::heard_on_headphones`).
+    pub fn bus_volumes(&self) -> (f32, [(Bus, f32); 4]) {
         let o = self.options;
         let master = if self.muted { 0.0 } else { o.master };
-        self.audio.set_master_volume(master, ramp);
-        self.audio.set_bus_volume(Bus::Speech, o.speech, ramp);
-        self.audio.set_bus_volume(Bus::Music, o.music, ramp);
-        self.audio
-            .set_bus_volume(Bus::Effects, o.effects * self.run.mix.0, ramp);
-        self.audio
-            .set_bus_volume(Bus::Ambience, o.ambience * self.run.mix.1, ramp);
+        let music = if self.headphones.worn.is_some()
+            && !sound_map::heard_on_headphones(sound_map::MixLayer::Music)
+        {
+            0.0
+        } else {
+            o.music
+        };
+        (
+            master,
+            [
+                (Bus::Speech, o.speech),
+                (Bus::Music, music),
+                (Bus::Effects, o.effects * self.run.mix.0),
+                (Bus::Ambience, o.ambience * self.run.mix.1),
+            ],
+        )
     }
 
     fn play(&mut self, name: &str, params: PlayParams) -> Option<VoiceId> {
@@ -612,6 +636,8 @@ impl GameAudio {
         self.update_beds(ears.listening, dt.max(0.0));
         self.update_boat_state(frame);
         self.stop_rung();
+        // The crew's waiting reports age on the game clock.
+        self.crew.speaker.set_game_time(frame.time);
         self.crew
             .speaker
             .update(&mut self.audio, f64::from(dt.max(0.0)));
@@ -632,6 +658,8 @@ impl GameAudio {
     }
 
     /// Stops every voice except the music.
+    /// The crew's waiting lists stay (a pause stops the game clock they age on; a mission
+    /// left clears them, [`GameAudio::forget_mission`]).
     fn stop_everything(&mut self, fade: f32) {
         self.gramophone.stop(&mut self.audio);
         for bus in [Bus::Effects, Bus::Speech, Bus::Ambience] {
@@ -649,7 +677,7 @@ impl GameAudio {
         }
         self.loops.lifeboats.clear();
         self.headphones.clear();
-        self.crew.speaker.stop_all(&mut self.audio, fade);
+        self.crew.speaker.stop_speaking(&mut self.audio, fade);
         self.cues.limiter.clear();
     }
 

@@ -205,6 +205,21 @@ impl GameAudio {
                     unit_loop(l, u.kind, u.speed, standby, submerged)
                 };
                 let vol = vol * l.gains.gain(submerged, ears.listening);
+                // On the hydrophone the 3D engine noise is muted (the contacts' hydrophone
+                // sounds are heard instead).
+                let layer = if is_player {
+                    sound_map::MixLayer::OwnBoat
+                } else if u.kind == UnitKind::Aircraft {
+                    sound_map::MixLayer::AircraftEngine
+                } else {
+                    sound_map::MixLayer::UnitLoop
+                };
+                let vol =
+                    if self.headphones.worn.is_some() && !sound_map::heard_on_headphones(layer) {
+                        0.0
+                    } else {
+                        vol
+                    };
                 // The own boat's engine loops switch at once (diesels ↔ motors).
                 let fade = if is_player && l.own.is_engine() {
                     sound_map::ENGINE_SWITCH_FADE

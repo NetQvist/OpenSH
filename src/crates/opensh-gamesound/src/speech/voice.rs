@@ -277,15 +277,16 @@ impl Report {
         })
     }
 
-    /// Priority (1 = most urgent) and timeout (seconds): from the officer's message file
-    /// entry offering the utterance's first phrase, else our defaults (the alarm orders,
-    /// crash dive and blow, the most urgent: they cut through chatter and go first).
+    /// Priority (1 = most urgent) and timeout (game seconds): from the officer's message
+    /// file entry offering the utterance's first phrase (its `Timeout` is in game minutes),
+    /// else our defaults (the alarm orders, crash dive and blow, the most urgent: they cut
+    /// through chatter and go first).
     pub fn priority(&self, table: &MessageTable) -> (u8, f32) {
         let found = self
             .utterance()
             .and_then(|u| table.find(u.role.message_file(), u.first_phrase()?));
         match found {
-            Some(m) => (m.priority, m.timeout),
+            Some(m) => (m.priority, m.timeout * 60.0),
             None if matches!(self, Self::CrashDive | Self::BlowBallast) => {
                 (ALARM_PRIORITY, ORDER_TIMEOUT)
             }

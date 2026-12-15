@@ -100,11 +100,11 @@ fn real_speech_reports_resolve() {
                         }
                     }
                     format!(
-                        "Message_{} #{} (priority {prio}, {timeout} s)",
+                        "Message_{} #{} (priority {prio}, {timeout} game s)",
                         m.file, m.id
                     )
                 }
-                None => format!("default (priority {prio}, {timeout} s)"),
+                None => format!("default (priority {prio}, {timeout} game s)"),
             };
             by_source
                 .entry(key)
@@ -333,6 +333,8 @@ fn attack_script() -> Vec<(f64, Report, Mood, Channel)> {
 fn real_speech_attack_render() {
     const RATE: u32 = 44_100;
     const SECONDS: f64 = 50.0;
+    /// The waiting lists must be said by then (seconds).
+    const DRAIN_LIMIT: f64 = 120.0;
     const STEP: f64 = 0.05;
     let out_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/local/speech");
     for (label, vfs) in data_sets() {
@@ -356,7 +358,8 @@ fn real_speech_attack_render() {
         let mut mix = Vec::new();
         let mut said = 0;
         let mut t = 0.0;
-        while t < SECONDS {
+        // The script's reports, then the waiting lists drained: they wait game minutes.
+        while t < SECONDS || (!player.is_idle() && t < DRAIN_LIMIT) {
             while let Some((at, ..)) = script.peek()
                 && *at <= t
             {
@@ -368,13 +371,15 @@ fn real_speech_attack_render() {
                     said += 1;
                 }
             }
+            // At 1×: the game clock the waiting reports age on is the audio clock.
+            player.set_game_time(t);
             player.update(&mut audio, STEP);
             audio.update(0.0);
             mixer.render(&mut buf, 2);
             mix.extend_from_slice(&buf);
             t += STEP;
         }
-        assert!(player.is_idle(), "[{label}] reports left after {SECONDS} s");
+        assert!(player.is_idle(), "[{label}] reports left after {t:.0} s");
         let peak = mix.iter().fold(0f32, |m, s| m.max(s.abs()));
         let voiced = mix
             .chunks_exact(2 * frames_per_step)
@@ -382,7 +387,7 @@ fn real_speech_attack_render() {
             .count() as f64
             * STEP;
         println!(
-            "[{label}] {said} reports queued, {voiced:.1} s of {SECONDS} s voiced, peak {peak:.2}"
+            "[{label}] {said} reports queued, {voiced:.1} s of {t:.0} s voiced, peak {peak:.2}"
         );
         assert!(peak > 0.05 && peak <= 1.0, "[{label}] peak {peak}");
         assert!(voiced > 15.0, "[{label}] only {voiced} s voiced");

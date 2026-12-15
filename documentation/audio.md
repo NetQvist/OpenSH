@@ -199,28 +199,36 @@ The crew's reports (`notes/content/presentation/sound-and-voice.md`, `notes/cont
 ```rust
 let table = MessageTable::load(vfs.as_ref());          // Cfg/Message_*.cfg
 let mut player = SpeechPlayer::new(SpeechSettings::default());
-player.say(SpeechRequest { speaker: 3, priority: 4, timeout: 20.0,
-    channel: Channel::Intercom, files });              // files from SpeechIndex
+player.say(SpeechRequest { speaker: 3, priority: 4, timeout: 20.0 * 60.0,
+    channel: Channel::Intercom, files });              // files from SpeechIndex; game seconds
+player.set_game_time(sim_seconds);                     // the clock waiting reports age on
 player.update(&mut audio, dt);                         // every frame, before audio.update
 player.set_volume(&mut audio, 0.8);                    // on top of the Speech bus
-player.stop_all(&mut audio, 0.2);                      // pause, new mission
+player.stop_speaking(&mut audio, 0.2);                 // pause: the waiting lists stay
+player.stop_all(&mut audio, 0.2);                      // new mission: everything goes
 ```
 
 | Rule | Value | Source |
 |------|-------|--------|
-| Priority, timeout | per message: `Priority` 1 (most urgent) .. 10, `Timeout` seconds (stock 20, tube messages 5) | data (`Message_*.cfg`); meaning Likely |
-| Lines no message lists | the alarm orders' echoes (crash dive, blow ballast) 1 / 6 s; other order echoes 3 / 6 s; other reports 5 / 20 s (`opensh_gamesound::speech`) | ours |
-| Order | the most urgent waiting utterance first, then the oldest | ours |
+| Priority, timeout | per message: `Priority` 1 (most urgent, said first) .. 10, `Timeout` in **game minutes** (stock 20, tube messages 5; the packs' weapons officer also 30): a report still waiting past it is dropped silently. `SpeechRequest::timeout` holds game seconds (× 60) | data (`Message_*.cfg`, all three sets read); meaning the observer, 2026-12-15 |
+| Clock | ages on the game clock (`SpeechQueue::set_game_time`, the simulation's time: under time compression a report ages as fast as the game); speaking and pauses on the audio clock; a game clock set back (a loaded game) restarts the ages of what waits | the observer, 2026-12-15 (game minutes) |
+| Lines no message lists | the alarm orders' echoes (crash dive, blow ballast) priority 1, 6 game s; other order echoes 3, 6 game s; other reports 5, 20 game minutes (`opensh_gamesound::speech`); crowd lines 6, 4 game s | ours |
+| Waiting lists | one per speaker (officer); each said in priority order, then age; across speakers the same order picks who gets a free voice | the observer, 2026-12-15 |
+| Order | the most urgent waiting utterance first, then the oldest | the observer, 2026-12-15 (priority); age ours |
+| Whole utterances | a chosen report's voice lines play in order, back to back, never mixed with another of the same speaker | the observer, 2026-12-15 |
 | Speakers at once | 2 (`QueueSettings::max_speakers`); never two utterances of one speaker | the observer, 2026-12-14 (the original allows two voices at once) |
 | Interrupt | an utterance of priority 1 (`urgent_priority`) stops a running less urgent one when no voice is free or its speaker talks (fade 0.12 s); the interrupted one is dropped | ours (keeps the crash dive's call immediate; the observer heard no interrupts otherwise) |
-| Waiting | at most 8 (the least urgent, then the oldest, goes); duplicates (same speaker, same files) dropped; expired after the timeout | ours |
+| List size | at most 4 per speaker (`QueueSettings::max_pending`); on overflow the least urgent, then the oldest, of his list goes (the newcomer if it is the least urgent) | ours |
+| Duplicates | a report whose speaker already waits with one of the same first voice line (the same report, perhaps with newer numbers) is merged: the newer words, the more urgent of the two priorities, the waiting one's place among equals, its age restarted from the newer | ours |
 | Pause after an utterance | 0.4 s | ours |
 | Intercom | off by default (`SpeechSettings::filter_intercom`; the observer: no intercom filter in the original). When on: 2 × second-order high-pass at 350 Hz and low-pass at 3.2 kHz, `tanh` saturation (drive 2.5), input peak kept; filtered buffers cached (64) and played with `Audio::play_buffer` | ours |
 | Volume | `SpeechSettings::volume` per utterance × the Speech bus × master | ours |
 
-The parts of an utterance are scheduled back to back with start delays (no gap); the queue
-runs on the player's own clock (the `update` time), so headless and offline runs are
-deterministic.
+The parts of an utterance are scheduled back to back with start delays (no gap); the
+speaking runs on the player's own clock (the `update` time), the waiting on the game clock
+the caller sets, and the lists are kept per speaker in speaker order, so headless and
+offline runs are deterministic. The waiting lists live in the sound, not in the saved
+state: a loaded game starts with none.
 
 ## Tests
 
@@ -228,7 +236,8 @@ deterministic.
   looping, resampling and pitch, the pitch ramp (`set_pitch`), delay, stealing, buses and ramps, pan, attenuation curve,
   low-pass, Doppler, determinism; WAV round trip/chunks/8-bit; bank resolution, variants,
   cache eviction; speech index; message-table parsing; speech queue order, interrupts,
-  per-speaker exclusion, timeouts and capacity; intercom filter band (Goertzel, 60 Hz and
+  per-speaker exclusion, per-speaker lists and their bound, duplicate merging, timeouts in
+  game minutes at 1024× and a clock set back, whole utterances in order; intercom filter band (Goertzel, 60 Hz and
   12 kHz at least 20 dB under 1 kHz); `sdl` round trip, tree and error cases; the one-shot
   gate (`limit`: radius, per-source merging, per-sound window, global cap and replacement, a
   30 s flood of ten mounts).

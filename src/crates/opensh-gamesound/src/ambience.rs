@@ -21,6 +21,10 @@ pub const WIND_BED: &str = "Ambient.Wind";
 /// Seconds a bed takes to come in or go out when the place changes (*ours*; the table
 /// gives no fade).
 pub const BED_FADE: f32 = 2.0;
+/// Seconds of the quick cross-fade when the headphones go on or off: the hydrophone's bed
+/// replaces the room's and the old bed then stops (the observer, 2026-12-15: quickly; the
+/// length *ours*).
+pub const HYDROPHONE_FADE: f32 = 0.25;
 /// No wind is heard below this speed (m/s; the observer: "only above about 5 m/s").
 pub const WIND_START: f64 = 5.0;
 /// Width of one loudness step of the wind (m/s, *ours*): 5-7.5 m/s a quarter, 7.5-10

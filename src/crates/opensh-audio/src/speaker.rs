@@ -3,8 +3,13 @@
 //!
 //! An utterance is a list of voice-line files said back to back by one speaker (an officer).
 //! The queue follows the data's crew message table (`Message_*.cfg`,
-//! `notes/content/rules/misc.md`): every message has a priority (1 = most urgent) and a
-//! timeout after which it is no longer said. On top of that:
+//! `notes/content/rules/misc.md`): every message has a priority (1 = most urgent, said
+//! first) and a timeout in game minutes after which a report still waiting is dropped
+//! silently (the observer, 2026-12-15). Each speaker (officer) has his own waiting list; a
+//! chosen utterance's voice lines play in order, back to back, never mixed with another of
+//! the same speaker. Ages are measured on the game clock ([`SpeechQueue::set_game_time`]:
+//! the simulation's time, so a waiting report ages faster under time compression), the
+//! playing on the audio clock. On top of that:
 //! - one utterance per speaker at a time, and at most [`QueueSettings::max_speakers`]
 //!   speakers at once (default 2: two officers may talk over each other, the observer,
 //!   2026-12-14);
@@ -12,8 +17,11 @@
 //!   1: the alarm calls) cut a less urgent utterance short when no voice is free or their
 //!   speaker is talking; the interrupted utterance is dropped (*ours*: keeps the crash
 //!   dive's call immediate);
-//! - the same files from the same speaker are not queued twice; at most
-//!   [`QueueSettings::max_pending`] wait (the least urgent, then the oldest, goes);
+//! - a report whose speaker already waits to say one with the same first voice line (the
+//!   same report, perhaps with newer numbers) is merged into it: the newer words, the more
+//!   urgent priority, the earlier place among equals, its age from the newer (*ours*);
+//! - at most [`QueueSettings::max_pending`] wait per speaker; on overflow the least
+//!   urgent, then the oldest, of his list goes (*ours*);
 //! - a short pause ([`QueueSettings::gap`]) follows every utterance.
 //!
 //! Voices heard from another compartment are played as recorded by default (the observer:
@@ -21,7 +29,7 @@
 //! ([`intercom_filter`]). The queue ([`SpeechQueue`]) is pure and runs on a caller-given
 //! clock; [`SpeechPlayer`] plays its decisions on an [`Audio`].
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::audio::{Audio, PlayParams};
@@ -46,7 +54,8 @@ pub struct SpeechRequest {
     pub speaker: u32,
     /// 1 = most urgent (the message table's `Priority`).
     pub priority: u8,
-    /// Seconds the utterance may wait before it is dropped.
+    /// Game seconds the utterance may wait before it is dropped (the message table's
+    /// `Timeout` is in game minutes: × 60).
     pub timeout: f32,
     /// How it is heard.
     pub channel: Channel,
@@ -62,7 +71,7 @@ pub struct QueueSettings {
     pub max_speakers: usize,
     /// Utterances with a priority up to this interrupt less urgent ones.
     pub urgent_priority: u8,
-    /// Utterances waiting at most.
+    /// Utterances waiting at most per speaker.
     pub max_pending: usize,
     /// Pause after an utterance (seconds).
     pub gap: f32,
@@ -73,7 +82,7 @@ impl Default for QueueSettings {
         Self {
             max_speakers: 2,
             urgent_priority: 1,
-            max_pending: 8,
+            max_pending: 4,
             gap: 0.4,
         }
     }
@@ -100,8 +109,15 @@ pub enum Action {
 #[derive(Debug, Clone)]
 struct Pending {
     request: SpeechRequest,
+    /// Game time it was queued (or merged).
     queued: f64,
     seq: u64,
+}
+
+impl Pending {
+    fn order(&self) -> (u8, u64) {
+        (self.request.priority, self.seq)
+    }
 }
 
 /// An utterance being said.
@@ -117,13 +133,17 @@ pub struct Active {
     pub until: f64,
 }
 
-/// The priority queue of utterances (pure: no sound).
+/// The waiting lists of utterances, one per speaker, and the utterances being said (pure:
+/// no sound).
 #[derive(Debug, Clone, Default)]
 pub struct SpeechQueue {
     settings: QueueSettings,
-    pending: Vec<Pending>,
+    /// Each speaker's waiting list (ordered by speaker: deterministic).
+    pending: BTreeMap<u32, Vec<Pending>>,
     active: Vec<Active>,
     seq: u64,
+    /// The game clock (seconds) the waiting reports age on.
+    game: f64,
 }
 
 impl SpeechQueue {
@@ -140,57 +160,92 @@ impl SpeechQueue {
         &self.settings
     }
 
-    /// Queues an utterance at clock time `now`; `false` if it was dropped (no files, or the
-    /// speaker already says or waits to say the same files).
-    pub fn push(&mut self, request: SpeechRequest, now: f64) -> bool {
-        if request.files.is_empty()
-            || self
-                .pending
-                .iter()
-                .any(|p| p.request.speaker == request.speaker && p.request.files == request.files)
-        {
+    /// Sets the game clock (simulation seconds) the waiting reports age on. A clock set
+    /// back (another mission, a loaded game) restarts the ages of what waits.
+    pub fn set_game_time(&mut self, game: f64) {
+        if game < self.game {
+            for p in self.pending.values_mut().flatten() {
+                p.queued = p.queued.min(game);
+            }
+        }
+        self.game = game;
+    }
+
+    /// The game clock the waiting reports age on.
+    pub fn game_time(&self) -> f64 {
+        self.game
+    }
+
+    /// Queues an utterance on its speaker's waiting list at the current game time; `false`
+    /// if it was dropped (no files, or the least urgent of a full list). A report whose
+    /// speaker already waits with the same first voice line is merged into that one (see
+    /// the module documentation).
+    pub fn push(&mut self, request: SpeechRequest) -> bool {
+        let Some(first) = request.files.first().cloned() else {
             return false;
+        };
+        let game = self.game;
+        let list = self.pending.entry(request.speaker).or_default();
+        if let Some(p) = list
+            .iter_mut()
+            .find(|p| p.request.files.first() == Some(&first))
+        {
+            let priority = p.request.priority.min(request.priority);
+            p.request = request;
+            p.request.priority = priority;
+            p.queued = game;
+            return true;
         }
         self.seq += 1;
-        self.pending.push(Pending {
+        let seq = self.seq;
+        list.push(Pending {
             request,
-            queued: now,
-            seq: self.seq,
+            queued: game,
+            seq,
         });
-        while self.pending.len() > self.settings.max_pending.max(1) {
-            // Least urgent first, then the oldest.
-            let worst = self
-                .pending
+        let mut kept = true;
+        while list.len() > self.settings.max_pending.max(1) {
+            // The least urgent, then the oldest.
+            let worst = list
                 .iter()
                 .enumerate()
                 .max_by_key(|(_, p)| (p.request.priority, std::cmp::Reverse(p.seq)))
                 .map(|(i, _)| i);
             if let Some(i) = worst {
-                self.pending.remove(i);
+                kept &= list.remove(i).seq != seq;
             }
         }
-        true
+        kept
     }
 
     fn is_urgent(&self, priority: u8) -> bool {
         priority <= self.settings.urgent_priority
     }
 
-    /// Decides what starts and stops at clock time `now`: ends finished utterances, drops
-    /// expired ones, then starts waiting utterances by priority (and age), interrupting
-    /// chatter for urgent ones.
+    /// Decides what starts and stops at audio clock time `now`: ends finished utterances,
+    /// drops reports waiting longer than their timeout on the game clock, then gives the
+    /// free voices to the speakers' most urgent reports (each speaker's list in priority
+    /// and age order; across speakers the same), interrupting chatter for urgent ones.
     pub fn poll(&mut self, now: f64) -> Vec<Action> {
         self.active.retain(|a| a.until > now);
-        self.pending
-            .retain(|p| now - p.queued <= f64::from(p.request.timeout.max(0.0)));
-        self.pending.sort_by_key(|p| (p.request.priority, p.seq));
+        let game = self.game;
+        for list in self.pending.values_mut() {
+            list.retain(|p| game - p.queued <= f64::from(p.request.timeout.max(0.0)));
+            list.sort_by_key(Pending::order);
+        }
+        self.pending.retain(|_, l| !l.is_empty());
+        // Each speaker offers his most urgent report.
+        let mut heads: Vec<(u8, u64, u32)> = self
+            .pending
+            .iter()
+            .filter_map(|(s, l)| l.first().map(|p| (p.request.priority, p.seq, *s)))
+            .collect();
+        heads.sort_unstable();
         let mut actions = Vec::new();
-        let mut i = 0;
-        while i < self.pending.len() {
-            let req = &self.pending[i].request;
-            let urgent = self.is_urgent(req.priority);
+        for (priority, _, speaker) in heads {
+            let urgent = self.is_urgent(priority);
             let chatter = |a: &Active| a.priority > self.settings.urgent_priority;
-            let same = self.active.iter().position(|a| a.speaker == req.speaker);
+            let same = self.active.iter().position(|a| a.speaker == speaker);
             let victim = match same {
                 // The speaker is talking: only an urgent line cuts chatter short.
                 Some(s) => {
@@ -212,19 +267,24 @@ impl SpeechQueue {
                 None => None,
             };
             let Some(victim) = victim else {
-                i += 1;
                 continue;
             };
             if let Some(k) = victim {
                 let a = self.active.remove(k);
                 actions.push(Action::Interrupt { token: a.token });
             }
-            let p = self.pending.remove(i);
+            let Some(list) = self.pending.get_mut(&speaker) else {
+                continue;
+            };
+            let p = list.remove(0);
+            if list.is_empty() {
+                self.pending.remove(&speaker);
+            }
             self.seq += 1;
             let token = self.seq;
             self.active.push(Active {
                 token,
-                speaker: p.request.speaker,
+                speaker,
                 priority: p.request.priority,
                 until: f64::INFINITY,
             });
@@ -261,9 +321,26 @@ impl SpeechQueue {
         &self.active
     }
 
-    /// Number of utterances waiting.
+    /// Number of utterances waiting (all speakers).
     pub fn pending_len(&self) -> usize {
-        self.pending.len()
+        self.pending.values().map(Vec::len).sum()
+    }
+
+    /// A speaker's waiting list in the order it will be said (priority, then age).
+    pub fn waiting(&self, speaker: u32) -> Vec<&SpeechRequest> {
+        let mut list: Vec<&Pending> = self
+            .pending
+            .get(&speaker)
+            .map(|l| l.iter().collect())
+            .unwrap_or_default();
+        list.sort_by_key(|p| p.order());
+        list.into_iter().map(|p| &p.request).collect()
+    }
+
+    /// Stops the utterances being said, keeping the waiting lists (a pause: the game clock
+    /// stands, so nothing waiting grows older).
+    pub fn end_active(&mut self) {
+        self.active.clear();
     }
 
     /// True if nothing waits or plays.
@@ -368,7 +445,13 @@ impl SpeechPlayer {
 
     /// Queues an utterance; `false` if dropped (see [`SpeechQueue::push`]).
     pub fn say(&mut self, request: SpeechRequest) -> bool {
-        self.queue.push(request, self.clock)
+        self.queue.push(request)
+    }
+
+    /// Sets the game clock (simulation seconds) the waiting reports age on
+    /// ([`SpeechQueue::set_game_time`]).
+    pub fn set_game_time(&mut self, game: f64) {
+        self.queue.set_game_time(game);
     }
 
     /// The utterance volume (0..1).
@@ -503,6 +586,12 @@ impl SpeechPlayer {
 
     /// Stops every utterance and forgets the queue.
     pub fn stop_all(&mut self, audio: &mut Audio, fade: f32) {
+        self.stop_speaking(audio, fade);
+        self.queue.clear();
+    }
+
+    /// Stops the utterances being said but keeps the waiting lists (a pause).
+    pub fn stop_speaking(&mut self, audio: &mut Audio, fade: f32) {
         for (ids, _) in self.voices.values() {
             for id in ids {
                 audio.stop(*id, fade);
@@ -510,7 +599,7 @@ impl SpeechPlayer {
         }
         self.voices.clear();
         self.said.clear();
-        self.queue.clear();
+        self.queue.end_active();
     }
 
     /// True if nothing waits or plays.
@@ -630,6 +719,18 @@ mod tests {
         }
     }
 
+    /// Queues `r` at time `t` (game and audio clock alike).
+    fn push(q: &mut SpeechQueue, r: SpeechRequest, t: f64) -> bool {
+        q.set_game_time(t);
+        q.push(r)
+    }
+
+    /// Polls at time `t` (game and audio clock alike).
+    fn poll(q: &mut SpeechQueue, t: f64) -> Vec<Action> {
+        q.set_game_time(t);
+        q.poll(t)
+    }
+
     fn started(actions: &[Action]) -> Vec<String> {
         actions
             .iter()
@@ -653,18 +754,19 @@ mod tests {
     #[test]
     fn one_at_a_time_by_priority_then_age() {
         let mut q = SpeechQueue::new(ONE_VOICE);
-        q.push(req(1, 6, "a"), 0.0);
-        q.push(req(2, 4, "b"), 0.0);
-        q.push(req(3, 6, "c"), 0.0);
-        assert!(!q.push(req(1, 6, "a"), 0.1), "duplicate");
-        let a = q.poll(0.0);
+        push(&mut q, req(1, 6, "a"), 0.0);
+        push(&mut q, req(2, 4, "b"), 0.0);
+        push(&mut q, req(3, 6, "c"), 0.0);
+        assert!(push(&mut q, req(1, 6, "a"), 0.1), "merged");
+        assert_eq!(q.pending_len(), 3);
+        let a = poll(&mut q, 0.0);
         assert_eq!(started(&a), ["b"]);
         q.set_duration(start_token(&a), 1.0, 0.0);
-        assert!(q.poll(1.2).is_empty(), "still in the pause");
-        let a = q.poll(1.5);
+        assert!(poll(&mut q, 1.2).is_empty(), "still in the pause");
+        let a = poll(&mut q, 1.5);
         assert_eq!(started(&a), ["a"]);
         q.set_duration(start_token(&a), 1.0, 1.5);
-        assert_eq!(started(&q.poll(3.0)), ["c"]);
+        assert_eq!(started(&poll(&mut q, 3.0)), ["c"]);
     }
 
     #[test]
@@ -673,19 +775,19 @@ mod tests {
             urgent_priority: 2,
             ..ONE_VOICE
         });
-        q.push(req(1, 6, "chatter"), 0.0);
-        let a = q.poll(0.0);
+        push(&mut q, req(1, 6, "chatter"), 0.0);
+        let a = poll(&mut q, 0.0);
         q.set_duration(start_token(&a), 5.0, 0.0);
-        q.push(req(2, 3, "report"), 0.5);
-        assert!(q.poll(0.5).is_empty(), "a priority 3 report waits");
-        q.push(req(3, 1, "flooding"), 1.0);
-        let a = q.poll(1.0);
+        push(&mut q, req(2, 3, "report"), 0.5);
+        assert!(poll(&mut q, 0.5).is_empty(), "a priority 3 report waits");
+        push(&mut q, req(3, 1, "flooding"), 1.0);
+        let a = poll(&mut q, 1.0);
         assert!(matches!(a[0], Action::Interrupt { .. }));
         assert_eq!(started(&a), ["flooding"]);
         q.set_duration(start_token(&a), 2.0, 1.0);
-        q.push(req(4, 2, "impact"), 1.5);
-        assert!(q.poll(1.5).is_empty(), "urgent does not cut urgent");
-        assert_eq!(started(&q.poll(3.5)), ["impact"]);
+        push(&mut q, req(4, 2, "impact"), 1.5);
+        assert!(poll(&mut q, 1.5).is_empty(), "urgent does not cut urgent");
+        assert_eq!(started(&poll(&mut q, 3.5)), ["impact"]);
     }
 
     #[test]
@@ -694,47 +796,136 @@ mod tests {
             max_speakers: 2,
             ..QueueSettings::default()
         });
-        q.push(req(1, 5, "x"), 0.0);
-        q.push(req(1, 5, "y"), 0.0);
-        q.push(req(2, 5, "z"), 0.0);
-        let a = q.poll(0.0);
+        push(&mut q, req(1, 5, "x"), 0.0);
+        push(&mut q, req(1, 5, "y"), 0.0);
+        push(&mut q, req(2, 5, "z"), 0.0);
+        let a = poll(&mut q, 0.0);
         assert_eq!(started(&a), ["x", "z"]);
         assert_eq!(q.pending_len(), 1);
         // Speaker 1 urgent while speaking chatter: replaces it.
-        q.push(req(1, 1, "u"), 0.1);
-        let a = q.poll(0.1);
+        push(&mut q, req(1, 1, "u"), 0.1);
+        let a = poll(&mut q, 0.1);
         assert_eq!(started(&a), ["u"]);
         assert_eq!(q.active().iter().filter(|a| a.speaker == 1).count(), 1);
     }
 
     #[test]
-    fn timeouts_and_capacity() {
+    fn each_speaker_has_his_own_bounded_list() {
         let mut q = SpeechQueue::new(QueueSettings {
             max_pending: 2,
             ..ONE_VOICE
         });
-        q.push(req(1, 5, "speaking"), 0.0);
-        let a = q.poll(0.0);
+        push(&mut q, req(9, 5, "speaking"), 0.0);
+        let a = poll(&mut q, 0.0);
         q.set_duration(start_token(&a), 30.0, 0.0);
-        let mut short = req(2, 4, "short");
-        short.timeout = 5.0;
-        q.push(short, 0.0);
-        q.push(req(3, 9, "low"), 0.0);
-        q.push(req(4, 3, "high"), 0.0);
-        assert_eq!(q.pending_len(), 2, "the least urgent went");
-        q.poll(10.0);
-        assert_eq!(q.pending_len(), 1, "the 5 s one timed out");
+        assert!(push(&mut q, req(1, 4, "a"), 0.0));
+        assert!(push(&mut q, req(1, 9, "low"), 0.0));
+        assert!(push(&mut q, req(1, 3, "high"), 0.0));
+        // Speaker 1's list is full: his least urgent went; speaker 2's list is his own.
+        let files = |q: &SpeechQueue, s| -> Vec<String> {
+            q.waiting(s).iter().map(|r| r.files[0].clone()).collect()
+        };
+        assert_eq!(files(&q, 1), ["high", "a"]);
+        assert!(
+            !push(&mut q, req(1, 9, "lower"), 0.0),
+            "the newcomer is the least urgent"
+        );
+        assert!(push(&mut q, req(2, 9, "b"), 0.0));
+        assert!(push(&mut q, req(2, 9, "c"), 0.0));
+        assert_eq!(files(&q, 2), ["b", "c"]);
+        assert_eq!(q.pending_len(), 4);
         q.clear();
         assert!(q.is_idle());
     }
 
     #[test]
+    fn a_report_already_waiting_is_merged() {
+        let mut q = SpeechQueue::new(ONE_VOICE);
+        push(&mut q, req(9, 1, "speaking"), 0.0);
+        let a = poll(&mut q, 0.0);
+        q.set_duration(start_token(&a), 600.0, 0.0);
+        let contact = |p, bearing: &str| SpeechRequest {
+            files: vec!["contact".into(), bearing.into()],
+            ..req(1, p, "")
+        };
+        push(&mut q, contact(5, "045"), 0.0);
+        push(&mut q, req(1, 5, "other"), 1.0);
+        // The same report again with a newer bearing and more urgent: one entry, the new
+        // words, the more urgent priority.
+        assert!(push(&mut q, contact(3, "050"), 2.0));
+        assert_eq!(q.pending_len(), 2);
+        let w = q.waiting(1);
+        assert_eq!(w[0].files, ["contact", "050"]);
+        assert_eq!(w[0].priority, 3);
+        // Less urgent again: keeps the priority and its place before "other".
+        push(&mut q, contact(7, "055"), 3.0);
+        let w = q.waiting(1);
+        assert_eq!((w[0].files[1].as_str(), w[0].priority), ("055", 3));
+        assert_eq!(w[1].files, ["other"]);
+    }
+
+    #[test]
+    fn reports_time_out_in_game_minutes() {
+        let mut q = SpeechQueue::new(ONE_VOICE);
+        push(&mut q, req(9, 1, "speaking"), 0.0);
+        let a = poll(&mut q, 0.0);
+        q.set_duration(start_token(&a), 1.0e6, 0.0);
+        let mut short = req(1, 4, "five minutes");
+        short.timeout = 5.0 * 60.0;
+        push(&mut q, short, 0.0);
+        push(&mut q, req(2, 4, "twenty minutes"), 0.0);
+        q.pending.get_mut(&2).unwrap()[0].request.timeout = 20.0 * 60.0;
+        // At 1024× one real second is 1024 game seconds: one real second later (audio
+        // clock 1 s) the five-minute report is gone, the twenty-minute one waits.
+        q.set_game_time(1024.0);
+        q.poll(1.0);
+        assert_eq!(q.pending_len(), 1);
+        assert_eq!(q.waiting(2).len(), 1);
+        q.set_game_time(20.0 * 60.0 + 1.0);
+        q.poll(3.1);
+        assert_eq!(q.pending_len(), 0, "past its timeout: dropped silently");
+        // A clock set back (a loaded game) restarts the ages.
+        let mut late = req(3, 4, "late");
+        late.timeout = 60.0;
+        q.push(late);
+        q.set_game_time(10.0);
+        q.poll(3.2);
+        q.set_game_time(65.0);
+        q.poll(3.3);
+        assert_eq!(q.pending_len(), 1);
+        q.set_game_time(71.0);
+        q.poll(3.4);
+        assert_eq!(q.pending_len(), 0);
+    }
+
+    #[test]
+    fn an_utterance_is_said_whole_and_in_order() {
+        let mut q = SpeechQueue::new(QueueSettings::default());
+        let long = SpeechRequest {
+            files: vec!["contact".into(), "0".into(), "4".into(), "5_end".into()],
+            ..req(1, 5, "")
+        };
+        push(&mut q, long.clone(), 0.0);
+        push(&mut q, req(1, 5, "second"), 0.0);
+        let a = poll(&mut q, 0.0);
+        let Action::Start { token, request } = &a[0] else {
+            panic!("{a:?}");
+        };
+        assert_eq!(request.files, long.files, "every piece, in order");
+        q.set_duration(*token, 3.0, 0.0);
+        // The speaker's next report waits for the whole utterance and its pause.
+        assert!(poll(&mut q, 1.0).is_empty());
+        assert!(poll(&mut q, 3.2).is_empty());
+        assert_eq!(started(&poll(&mut q, 3.5)), ["second"]);
+    }
+
+    #[test]
     fn two_voices_at_once_and_only_the_alarm_cuts_in() {
         let mut q = SpeechQueue::new(QueueSettings::default());
-        q.push(req(1, 4, "contact"), 0.0);
-        q.push(req(2, 2, "impact"), 0.0);
-        q.push(req(3, 3, "pinging"), 0.0);
-        let a = q.poll(0.0);
+        push(&mut q, req(1, 4, "contact"), 0.0);
+        push(&mut q, req(2, 2, "impact"), 0.0);
+        push(&mut q, req(3, 3, "pinging"), 0.0);
+        let a = poll(&mut q, 0.0);
         assert_eq!(
             started(&a),
             ["impact", "pinging"],
@@ -747,13 +938,13 @@ mod tests {
             q.set_duration(t, 4.0, 0.0);
         }
         assert!(
-            q.poll(1.0).is_empty(),
+            poll(&mut q, 1.0).is_empty(),
             "a third waits, priority 2 cuts nobody short"
         );
-        q.push(req(4, 2, "urgent"), 1.0);
-        assert!(q.poll(1.0).is_empty());
-        q.push(req(5, 1, "crash dive"), 1.5);
-        let a = q.poll(1.5);
+        push(&mut q, req(4, 2, "urgent"), 1.0);
+        assert!(poll(&mut q, 1.0).is_empty());
+        push(&mut q, req(5, 1, "crash dive"), 1.5);
+        let a = poll(&mut q, 1.5);
         assert!(matches!(a[0], Action::Interrupt { .. }), "{a:?}");
         assert_eq!(started(&a), ["crash dive"]);
         assert_eq!(q.active().len(), 2);

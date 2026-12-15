@@ -52,9 +52,14 @@
   sound mapping (depth charges by distance, depth and place; torpedo, damage, ping cues),
   listening places, curves and creak bands, dive/surface cues, utterances and their file
   resolution with mood/set/number fallbacks, text and voice of every report naming the same
-  officer, priorities from the message files, intercom choice, order echoes from
-  acknowledgements, battery steps, spoken reports from the log, own-boat engine
-  gating, `--audio` parsing. `tests/it/real_speech.rs` (`#[ignore]`, stock/OAE/GWX): every
+  officer, priorities from the message files (timeouts in game minutes), intercom choice,
+  order echoes from acknowledgements, battery steps, spoken reports from the log, own-boat
+  engine gating, `--audio` parsing, the hydrophone's mute set. `opensh-gamesound`
+  `tests/it` (`#[ignore]`): `real_report_queue_reads_every_message_file` (each set's six
+  message files, every entry's `Priority`/`Timeout` as the bytes give them, the packs
+  differing from stock), `real_sound_hydrophone_bed_replaces_the_room_quickly` (null
+  output: the hydrophone bed alone after the quick fade, music muted, the room's beds back
+  after it). `tests/it/real_speech.rs` (`#[ignore]`, stock/OAE/GWX): every
   voiced report resolves to existing, decodable files in every speech language and mood, and
   its message entry offers all its phrases; an offline render of a short attack's reports
   (`tools/local/speech/attack_<set>.wav`). `tests/it/real_audio.rs` (`#[ignore]`, stock): every unit `.dsd`

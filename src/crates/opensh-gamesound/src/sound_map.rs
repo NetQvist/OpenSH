@@ -717,6 +717,48 @@ pub fn hydrophone_mix(offset: f64, margin: f64, speed_share: f32, volume: f32) -
     }
 }
 
+/// What sounds in the game's mix, by the headphones' rule ([`heard_on_headphones`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixLayer {
+    /// The own boat's loops: engines, screws, wake and wave lap on the hull.
+    OwnBoat,
+    /// Other ships', boats' and running torpedoes' 3D loops (engines, screws, wakes).
+    UnitLoop,
+    /// Aircraft engines.
+    AircraftEngine,
+    /// A contact's hydrophone sound in the headphones.
+    HydrophoneContact,
+    /// The background bed (one at a time: above water, under water, interior or the
+    /// hydrophone's).
+    Bed,
+    /// Music.
+    Music,
+    /// The radio room's gramophone.
+    Gramophone,
+    /// The crew's voices.
+    Speech,
+    /// Sonar pings (the enemy's on the hull, the own echo).
+    SonarPing,
+    /// Other one-shots (explosions, the diving sounds), creaks and sinking ships.
+    Other,
+}
+
+/// Whether a layer sounds while the player listens on the hydrophone (the observer,
+/// 2026-12-15): the own boat's engines and hull splashes, other units' 3D engine noise
+/// (their hydrophone sounds are heard instead), aircraft engines, music and the gramophone
+/// are muted; the crew's speech goes on (played flat), sonar pings stay audible. What the
+/// observer did not name (`Other`) stays as it is (*ours*).
+pub fn heard_on_headphones(layer: MixLayer) -> bool {
+    !matches!(
+        layer,
+        MixLayer::OwnBoat
+            | MixLayer::UnitLoop
+            | MixLayer::AircraftEngine
+            | MixLayer::Music
+            | MixLayer::Gramophone
+    )
+}
+
 /// Effects and ambience bus factors at a time compression (*our choice*, like the
 /// original's attention rules lowering compression for events: full at 1×, thinned up to
 /// 8×, silent above; voice lines stay).

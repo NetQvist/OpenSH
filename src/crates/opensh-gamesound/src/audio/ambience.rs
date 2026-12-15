@@ -1,6 +1,7 @@
 //! The ambience beds by place and weather, cross-faded with equal power over
 //! [`crate::ambience::BED_FADE`]; the wind's gusts; the radio room's own bed; the sound
-//! station's bed under the headphones.
+//! station's bed under the headphones, alone and faded in and out over
+//! [`crate::ambience::HYDROPHONE_FADE`].
 
 use super::*;
 use crate::ambience::{self as amb, Gusts};
@@ -84,9 +85,9 @@ impl GameAudio {
             })
             .collect();
         if let Some(h) = self.headphones.worn {
-            // The headphones: the station's own background instead of the room's, lower as
-            // the loudest contact gets louder.
-            want.retain(|(n, ..)| *n != amb::INTERIOR_BED);
+            // The headphones: the station's own background replaces every other (one
+            // background loop at a time), lower as the loudest contact gets louder.
+            want.clear();
             let bed = amb::hydrophone_bed(h.volume, self.headphones.loudest_share(h.volume));
             want.push((sound_map::HYDROPHONE_BED, bed, 1.0));
         } else if self.ambience.radio_room && listening == Listening::Interior {
@@ -105,7 +106,19 @@ impl GameAudio {
     /// Starts, cross-fades and stops the beds (`dt`: seconds since the last update).
     pub(super) fn update_beds(&mut self, listening: Listening, dt: f32) {
         let want = self.wanted_beds(listening, dt);
-        let step = dt.max(0.0) / amb::BED_FADE;
+        // Putting the headphones on or off cross-fades quickly.
+        let hydrophone = self.headphones.worn.is_some()
+            || self
+                .ambience
+                .beds
+                .iter()
+                .any(|b| b.name == sound_map::HYDROPHONE_BED);
+        let fade = if hydrophone {
+            amb::HYDROPHONE_FADE
+        } else {
+            amb::BED_FADE
+        };
+        let step = dt.max(0.0) / fade;
         let ramp = dt.max(0.05);
         let mut beds = std::mem::take(&mut self.ambience.beds);
         for (name, ..) in &want {
