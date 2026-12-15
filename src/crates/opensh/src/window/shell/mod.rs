@@ -42,6 +42,13 @@ pub(in crate::window) enum Load {
     Models,
 }
 
+/// The original HUD of language `lang` loading on a worker thread (`None` sent: it failed,
+/// logged; the text HUD instead).
+pub(in crate::window) struct HudJob {
+    pub(in crate::window) lang: String,
+    pub(in crate::window) rx: mpsc::Receiver<Option<GameHud>>,
+}
+
 /// The window: menus, loading screen and the game, one renderer, one sound output.
 pub(in crate::window) struct Shell {
     pub(in crate::window) args: Args,
@@ -74,6 +81,8 @@ pub(in crate::window) struct Shell {
     pub(in crate::window) land: Option<Option<Arc<LandData>>>,
     /// The original HUD between missions (loaded at the first mission start).
     pub(in crate::window) spare_hud: Option<GameHud>,
+    /// The original HUD loading on a worker (`loading.rs`, `start_hud`).
+    pub(in crate::window) hud_job: Option<HudJob>,
     /// Mission orders of the mission being loaded.
     pub(in crate::window) orders: Option<OrdersModel>,
     /// The data set's time-compression limits.
@@ -944,6 +953,7 @@ pub fn run(args: &Args) -> Result<()> {
         error: None,
         land: None,
         spare_hud: None,
+        hud_job: None,
         orders: None,
         limits,
         tuning,

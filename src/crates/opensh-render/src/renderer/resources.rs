@@ -524,6 +524,18 @@ impl MarkTextures {
 /// own: the alpha is the mark's strength, not a cut-out).
 fn upload_mark_array(ctx: &GpuContext, label: &str, textures: &[TextureData]) -> wgpu::TextureView {
     let (edge, layers, color_space) = crate::hull_marks::array_layers(textures);
+    upload_array(ctx, label, edge, &layers, color_space)
+}
+
+/// A texture array of square `edge`-sized RGBA8 layers with their mips (colour averaged in
+/// the colour space's light, alpha on its own), as a 2D-array view.
+pub(crate) fn upload_array(
+    ctx: &GpuContext,
+    label: &str,
+    edge: u32,
+    layers: &[Vec<u8>],
+    color_space: ColorSpace,
+) -> wgpu::TextureView {
     let format = match color_space {
         ColorSpace::Srgb => wgpu::TextureFormat::Rgba8UnormSrgb,
         ColorSpace::Linear => wgpu::TextureFormat::Rgba8Unorm,

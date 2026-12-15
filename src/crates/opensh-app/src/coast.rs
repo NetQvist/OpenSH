@@ -182,6 +182,8 @@ pub struct TerrainStream {
     hidden: HashSet<TileKey>,
     /// The ids drawn this frame.
     ids: Vec<u64>,
+    /// The streamer's draw generation `ids` were made for (`None`: make them again).
+    ids_for: Option<u64>,
     /// Totals since the start.
     uploads: usize,
     upload_time: Duration,
@@ -201,6 +203,7 @@ impl TerrainStream {
             uploaded: HashSet::new(),
             hidden: HashSet::new(),
             ids: Vec::new(),
+            ids_for: None,
             uploads: 0,
             upload_time: Duration::ZERO,
         }
@@ -273,6 +276,7 @@ impl TerrainStream {
             self.hidden.remove(k);
         }
         if !events.evicted.is_empty() {
+            self.ids_for = None;
             let gone: HashSet<TileKey> = events.evicted.iter().copied().collect();
             self.queue.retain(|t| !gone.contains(&t.key));
         }
@@ -288,6 +292,7 @@ impl TerrainStream {
         cap: UploadCap,
     ) -> Result<StreamFrame> {
         if !eye_above_sea && !self.hidden.is_empty() {
+            self.ids_for = None;
             let streamer = &self.streamer;
             let mut back: Vec<Arc<TileMesh>> = self
                 .hidden
@@ -304,6 +309,7 @@ impl TerrainStream {
             let Some(t) = self.queue.pop_front() else {
                 break;
             };
+            self.ids_for = None;
             if eye_above_sea && t.below(HIDDEN_BELOW) {
                 self.hidden.insert(t.key);
                 continue;
@@ -315,12 +321,18 @@ impl TerrainStream {
         let upload = start.elapsed();
         self.uploads += n;
         self.upload_time += upload;
-        self.ids = draw_ids(
-            self.streamer.draw_list(),
-            |k| self.uploaded.contains(k),
-            |k| self.hidden.contains(k),
-            lod.levels,
-        );
+        // The ids follow the draw list, the uploaded and the kept-back tiles: made again
+        // only when one of them changed (`ids_for` cleared above) or the list is new.
+        let generation = self.streamer.draw_generation();
+        if self.ids_for != Some(generation) {
+            self.ids = draw_ids(
+                self.streamer.draw_list(),
+                |k| self.uploaded.contains(k),
+                |k| self.hidden.contains(k),
+                lod.levels,
+            );
+            self.ids_for = Some(generation);
+        }
         Ok(StreamFrame {
             uploaded: n,
             upload,

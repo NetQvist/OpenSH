@@ -426,6 +426,23 @@ pub struct MissionSky {
     data_sky: Option<opensh_app::sky_data::DataSky>,
     /// The drawn moonlight's multiple (`WeatherView::night`; 1 normally).
     moon_light: f32,
+    /// Lightning, lens drops and the cloud transition from the data
+    /// (`documentation/rendering/storm.md`, "Lightning"); handed to the renderer once.
+    storm: Option<opensh_app::storm::StormLook>,
+    storm_applied: bool,
+    /// The lightning schedule's seed (from the mission's start and place).
+    storm_seed: u64,
+    /// The clock up to which thunder was started ([`MissionSky::thunders`]).
+    thunder_clock: std::cell::Cell<Option<f64>>,
+}
+
+/// A thunder to start: the flash's effect name, where its bolt stands (mission frame) and
+/// the delay (s) its sound takes to the listener.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Thunder {
+    pub effect: String,
+    pub at: DVec3,
+    pub delay: f32,
 }
 
 impl MissionSky {
@@ -438,6 +455,10 @@ impl MissionSky {
             water: None,
             data_sky: None,
             moon_light: 1.0,
+            storm: None,
+            storm_applied: false,
+            storm_seed: storm_seed(&info),
+            thunder_clock: std::cell::Cell::new(None),
         }
     }
 
@@ -454,7 +475,107 @@ impl MissionSky {
         self.data_sky = opensh_app::sky_data::DataSky::load(vfs, region)
             .inspect_err(|e| tracing::warn!("sky from the data: {e:#}"))
             .ok();
+        self.storm = opensh_app::storm::StormLook::load(vfs);
         self
+    }
+
+    /// Sets the renderer's lightning flash and lens drops for a frame
+    /// (`documentation/rendering/storm.md`): the flash of
+    /// the schedule's strike lit at `seconds` (simulation time), standing around `anchor`
+    /// (the player's boat at sea level, render frame) and lighting the scene seen from
+    /// `eye`; drops on the lens with `lens` wetness (0: none) on the wall clock `lens_clock`.
+    pub fn apply_storm(
+        &mut self,
+        renderer: &mut Renderer,
+        seconds: f64,
+        anchor: glam::Vec3,
+        eye: glam::Vec3,
+        lens: f32,
+        lens_clock: f64,
+    ) {
+        let Some(storm) = self.storm.as_ref() else {
+            renderer.set_lightning(None);
+            renderer.set_lens_droplets(None);
+            return;
+        };
+        if !self.storm_applied {
+            storm.apply(renderer);
+            self.storm_applied = true;
+        }
+        let flash = storm
+            .strike_at(self.storm_seed, seconds, &self.weather)
+            .map(|(s, age)| storm.flash(&s, age, anchor, eye, self.weather.cloud_base_m));
+        match &flash {
+            Some(f) => renderer.set_lightning(Some(&opensh_render::LightningFrame {
+                sprites: &f.sprites,
+                light: f.light,
+            })),
+            None => renderer.set_lightning(None),
+        }
+        renderer.set_lens_droplets(storm.lens(lens, lens_clock).as_ref());
+    }
+
+    /// The thunders of the strikes that flashed since the last call (simulation time
+    /// `seconds`; the first call starts the count): each from its bolt around `anchor` (the
+    /// player's boat, mission frame) to `ears` (mission frame). A jump back in time starts
+    /// the count again.
+    pub fn thunders(&self, seconds: f64, anchor: DVec3, ears: DVec3) -> Vec<Thunder> {
+        let Some(storm) = self.storm.as_ref() else {
+            return Vec::new();
+        };
+        let last = self.thunder_clock.replace(Some(seconds));
+        let Some(from) = last.filter(|&t| t <= seconds) else {
+            return Vec::new();
+        };
+        let strength = opensh_app::storm::storm_strength(&self.weather);
+        let ears_rel = (ears - anchor).as_vec3();
+        storm
+            .lightning
+            .strikes_between(self.storm_seed, from, seconds, strength)
+            .iter()
+            .filter_map(|s| {
+                let (effect, delay, at) = storm.thunder(s, glam::Vec3::ZERO, ears_rel)?;
+                Some(Thunder {
+                    effect: effect.to_string(),
+                    at: anchor + at.as_dvec3(),
+                    delay,
+                })
+            })
+            .collect()
+    }
+
+    /// The start (simulation time) of the first flash of the schedule at or after
+    /// `seconds` in the weather drawn whose strike stands in front of a camera at `eye`
+    /// looking along `forward` (within about 35°) from the flashes' `anchor` (render frame);
+    /// none without a storm or the data. Looks a few hundred cells ahead.
+    pub fn next_flash(
+        &self,
+        seconds: f64,
+        anchor: glam::Vec3,
+        eye: glam::Vec3,
+        forward: glam::Vec3,
+    ) -> Option<f64> {
+        let storm = self.storm.as_ref()?;
+        let l = &storm.lightning;
+        let strength = opensh_app::storm::storm_strength(&self.weather);
+        let cell = (seconds / l.cell_s()).floor() as i64;
+        let flat = glam::Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero();
+        (cell..cell + 400)
+            .filter_map(|c| l.strike(self.storm_seed, c, strength))
+            .filter(|s| s.start_s >= seconds)
+            .find(|s| {
+                let to = opensh_app::storm::StormLook::strike_point(anchor, s) - eye;
+                glam::Vec3::new(to.x, 0.0, to.z)
+                    .normalize_or_zero()
+                    .dot(flat)
+                    > 0.82
+            })
+            .map(|s| s.start_s)
+    }
+
+    /// How wet a lens in the open is in the weather drawn (0 … 1).
+    pub fn lens_wetness(&self) -> f32 {
+        opensh_app::storm::lens_wetness(&self.weather)
     }
 
     /// The weather drawn.
@@ -528,6 +649,67 @@ impl MissionSky {
     }
 }
 
+/// How long (s, wall clock) an optic's lens takes to shed the water after it was under the
+/// sea. *Our choice* (no observation of the original's optics in rain or a heavy sea).
+pub const LENS_DRY_S: f32 = 4.0;
+
+/// The water on the lens of an optic or the bridge camera (`documentation/rendering/
+/// storm.md`, "Lens droplets"): the rain's wetness while the view looks through one, and
+/// full after the optic was under the sea (a periscope dipped by the waves), drying over
+/// [`LENS_DRY_S`]. Runs on the wall clock: drops run off at their own pace whatever the
+/// time compression.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LensWater {
+    /// Wall clock (s) since the mission's start, the drops' clock.
+    pub clock: f64,
+    /// The water left from a dip (0 … 1).
+    dip: f32,
+}
+
+impl LensWater {
+    /// Advances by `dt` (s, wall clock) and returns the lens's wetness: `exposed` when the
+    /// view looks through a lens in the open, `under_water` when that lens is below the
+    /// sea (no drops then), `rain` the rain's wetness.
+    pub fn update(&mut self, dt: f32, exposed: bool, under_water: bool, rain: f32) -> f32 {
+        self.clock += f64::from(dt.max(0.0));
+        if !exposed {
+            self.dip = 0.0;
+            return 0.0;
+        }
+        if under_water {
+            self.dip = 1.0;
+            return 0.0;
+        }
+        self.dip = (self.dip - dt.max(0.0) / LENS_DRY_S).max(0.0);
+        rain.max(self.dip).clamp(0.0, 1.0)
+    }
+}
+
+/// Whether a view looks through a lens that rain wets: the periscopes, the bridge (its
+/// camera and binoculars), the UZO and the guns' sights. *Our choice*: the outside cameras
+/// (external, free, ship, remote) stay dry, as the observer's rain shots from the external
+/// camera show no drops.
+pub fn wet_lens_view(mode: crate::view::ViewMode) -> bool {
+    use crate::view::ViewMode as M;
+    matches!(
+        mode,
+        M::Periscope | M::ObsPeriscope | M::Bridge | M::Uzo | M::DeckGun | M::Flak
+    )
+}
+
+/// The lightning schedule's seed of a mission: its start and place, so a mission replays
+/// the same flashes.
+fn storm_seed(info: &MissionInfo) -> u64 {
+    let t = &info.start;
+    let date = (t.year as u64) << 40
+        | u64::from(t.month) << 32
+        | u64::from(t.day) << 24
+        | u64::from(t.hour) << 16
+        | u64::from(t.minute) << 8;
+    let (lat, lon) = info.origin_lat_lon;
+    opensh_core::rng::splitmix64(date ^ lat.to_bits() ^ lon.to_bits().rotate_left(17))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,6 +742,26 @@ mod tests {
         assert_eq!(night_exposure(-9.5), 1.0);
         assert!((night_exposure(-13.0) - NIGHT_EXPOSURE).abs() < 1e-6);
         assert!(night_exposure(-11.5) < 1.0 && night_exposure(-11.5) > NIGHT_EXPOSURE);
+    }
+
+    #[test]
+    fn the_lens_wets_in_rain_and_after_a_dip() {
+        let mut l = LensWater::default();
+        assert_eq!(l.update(0.1, true, false, 0.4), 0.4);
+        assert_eq!(
+            l.update(0.1, false, false, 0.4),
+            0.0,
+            "outside cameras stay dry"
+        );
+        assert_eq!(
+            l.update(0.1, true, true, 0.0),
+            0.0,
+            "no drops under the sea"
+        );
+        let after = l.update(1.0, true, false, 0.0);
+        assert!((after - (1.0 - 1.0 / LENS_DRY_S)).abs() < 1e-5);
+        assert_eq!(l.update(LENS_DRY_S, true, false, 0.0), 0.0);
+        assert!((l.clock - (0.3 + 1.0 + f64::from(LENS_DRY_S))).abs() < 1e-6);
     }
 
     #[test]

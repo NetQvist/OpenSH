@@ -1843,6 +1843,7 @@ dependencies = [
  "opensh-assets",
  "opensh-core",
  "opensh-formats",
+ "opensh-memtrack",
  "opensh-render",
  "opensh-sim",
  "opensh-testkit",

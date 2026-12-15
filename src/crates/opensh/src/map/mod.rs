@@ -260,6 +260,8 @@ pub struct MapState {
     messages: Messages,
     background: Option<Background>,
     marks: Option<Marks>,
+    /// The page's border round the drawn chart, kept per layout (`chart::Border`).
+    border: Option<chart::Border>,
     grid_scratch: GridScratch,
     own: Option<OwnBoat>,
     own_track: Vec<DVec2>,

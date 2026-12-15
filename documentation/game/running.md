@@ -36,6 +36,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--seed N` | simulation seed (default 1; also seeds the waves) |
 | `--wind <m/s>` | override the mission's wind speed (sea state; a testing aid) |
 | `--weather-at "<changes>"` | force weather changes on simulation time, `t=<s>:<weather>` separated by `;`; the weather a preset (`calm`, `clear`, `partly`, `overcast`, `fog`, `rain`, `storm`) or `fog,clouds,precip,wind[,heading]`; the conditions still follow at their rates (`simulation/sensors.md` "Weather"; a testing aid) |
+| `--flash-age <s>` | headless screenshot: show the lightning schedule's next flash in front of the camera this many seconds into it (a storm only; `rendering/storm.md`; a testing aid) |
 | `--compression N` | starting time compression (window) |
 | `--ticks N` / `--seconds S` | headless: simulate this long without a window, print the state dump |
 | `--script "<orders>"` | scripted orders (headless and window), see below |

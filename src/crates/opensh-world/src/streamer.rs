@@ -25,7 +25,7 @@ use crate::CellId;
 use crate::landcover::LandCover;
 use crate::terrain::{CellCache, TerrainCell, TerrainDatabase};
 use crate::tiles::{
-    CellSource, LodSettings, TileKey, TileMesh, build_tile, drop_covered, select_tiles,
+    CellSource, LodSettings, TileKey, TileMesh, build_tile, drop_covered, select_tiles_with_margin,
 };
 
 /// Cells the workers keep decoded together (about 0.45 MB each, so about 22 MB). A tile
@@ -120,7 +120,12 @@ pub struct TerrainStreamer {
     /// Last update in which each resident tile was wanted (or an ancestor of a wanted one).
     used: HashMap<TileKey, u64>,
     wanted: Vec<TileKey>,
+    /// The eye `wanted` was selected for and how far it may move with the same selection
+    /// ([`select_tiles_with_margin`]).
+    selected_at: Option<(DVec3, f64)>,
     draw: Vec<TileKey>,
+    /// Counts the rebuilds of `draw` ([`Self::draw_generation`]).
+    draw_generation: u64,
     epoch: u64,
     /// Most tiles kept resident ([`RESIDENT_BYTES`]).
     capacity: usize,
@@ -191,7 +196,9 @@ impl TerrainStreamer {
             resident: HashMap::new(),
             used: HashMap::new(),
             wanted: Vec::new(),
+            selected_at: None,
             draw: Vec::new(),
+            draw_generation: 0,
             epoch: 0,
             capacity: (RESIDENT_BYTES / tile_bytes(&settings)).max(MIN_RESIDENT),
             built: 0,
@@ -207,10 +214,21 @@ impl TerrainStreamer {
     /// Selects the tiles for `eye` (world metres), requests missing ones and collects
     /// finished ones without blocking.
     pub fn update(&mut self, eye: DVec3) -> StreamEvents {
-        self.epoch += 1;
         let mut events = StreamEvents::default();
         self.collect(&mut events, None);
-        self.wanted = select_tiles(eye, &self.settings);
+        // The eye within the last selection's margin and no tile arrived: the same tiles
+        // are wanted, requested and drawn (the draw list is in key order), nothing to do.
+        if events.loaded.is_empty()
+            && self
+                .selected_at
+                .is_some_and(|(at, margin)| eye.distance(at) < margin)
+        {
+            return events;
+        }
+        self.epoch += 1;
+        let (wanted, margin) = select_tiles_with_margin(eye, &self.settings);
+        self.wanted = wanted;
+        self.selected_at = Some((eye, margin));
         // Every ancestor of a wanted tile serves as a fallback: request the top levels
         // first, then the wanted tiles (finest and nearest first).
         let mut requests: Vec<TileKey> = Vec::new();
@@ -345,7 +363,15 @@ impl TerrainStreamer {
         // Nested fallbacks: keep only the outermost.
         let all: HashSet<TileKey> = out.iter().copied().collect();
         drop_covered(&mut out, &all);
-        self.draw = out;
+        if out != self.draw {
+            self.draw = out;
+            self.draw_generation += 1;
+        }
+    }
+
+    /// A number that changes whenever [`Self::draw_list`] does.
+    pub fn draw_generation(&self) -> u64 {
+        self.draw_generation
     }
 
     /// The tiles to draw this frame (see the module docs).

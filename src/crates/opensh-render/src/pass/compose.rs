@@ -181,7 +181,7 @@ impl ComposePass {
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         settings: &GraphicsSettings,
         output: (u32, u32, wgpu::TextureFormat),
         inputs: &ComposeInputs<'_>,
@@ -228,7 +228,7 @@ impl ComposePass {
                 None => [0.0, 1.0, 1.0, 0.0],
             },
         };
-        queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&uniforms));
+        queue.write_uniform(&self.buffer, 0, bytemuck::bytes_of(&uniforms));
         let per_frame = inputs.temporal.is_some() || inputs.motion.is_some();
         if self.bind_group.is_none() || per_frame || self.bound_per_frame {
             let entries = [

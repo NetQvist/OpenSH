@@ -70,7 +70,7 @@ impl EffectsPass {
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         particles: &[ParticleRaw],
         uniforms: &EffectsUniforms,
     ) {
@@ -83,7 +83,7 @@ impl EffectsPass {
             self.instances = create_instances(device, (particles.len() as u64).next_power_of_two());
         }
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(particles));
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(uniforms));
+        queue.write_uniform(&self.uniforms, 0, bytemuck::bytes_of(uniforms));
     }
 
     /// Replaces sprite layer `layer` with `pixels` (`SPRITE_SIZE`² RGBA8, from

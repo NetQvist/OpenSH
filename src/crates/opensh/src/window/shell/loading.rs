@@ -16,6 +16,8 @@ impl Shell {
         // The library tables and large scenes the load's workers share stay until it ends.
         self.load_hold = Some(opensh_assets::shared::hold());
         crate::bench::load_mark("previous game left");
+        // The original HUD (once per run) decodes on a worker beside the mission's read.
+        self.start_hud();
         self.pending_game = None;
         // The mission's load has the worker threads to itself.
         self.modes.cancel_museum_preload();
@@ -81,19 +83,61 @@ impl Shell {
         Ok(())
     }
 
-    /// Loads the original HUD (`None`, logged: the text HUD instead).
-    fn load_hud(&self) -> Option<GameHud> {
-        let t = Instant::now();
-        let lang = self.settings.languages.text.clone();
-        crate::memory::with_tag(crate::memory::Tag::HUD, || {
-            GameHud::load(self.vfs.roots(), &lang)
-        })
-        .inspect(|_| {
-            tracing::info!("HUD loaded in {:.2?}", t.elapsed());
-            crate::bench::time("HUD", t.elapsed());
-        })
-        .inspect_err(|e| tracing::warn!("{e:#}; using the text HUD instead"))
-        .ok()
+    /// Starts loading the original HUD of the text language on a worker thread (its
+    /// pages' bitmaps decode there, the loading screen draws on), unless it is kept from
+    /// an earlier mission or loading already; never with `--overlay-hud`.
+    fn start_hud(&mut self) {
+        let lang = &self.settings.languages.text;
+        if self.args.overlay_hud
+            || self.spare_hud.as_ref().is_some_and(|h| h.lang == *lang)
+            || self.hud_job.as_ref().is_some_and(|j| j.lang == *lang)
+        {
+            return;
+        }
+        let (roots, lang) = (self.vfs.roots().to_vec(), lang.clone());
+        let (tx, rx) = mpsc::channel();
+        let job_lang = lang.clone();
+        let spawned = std::thread::Builder::new()
+            .name("hud load".into())
+            .spawn(move || {
+                let t = Instant::now();
+                let hud = crate::memory::with_tag(crate::memory::Tag::HUD, || {
+                    GameHud::load(&roots, &lang)
+                })
+                .inspect(|_| {
+                    tracing::info!("HUD loaded in {:.2?}", t.elapsed());
+                    crate::bench::time("HUD", t.elapsed());
+                })
+                .inspect_err(|e| tracing::warn!("{e:#}; using the text HUD instead"))
+                .ok();
+                let _ = tx.send(hud);
+            });
+        match spawned {
+            Ok(_) => self.hud_job = Some(HudJob { lang: job_lang, rx }),
+            Err(e) => tracing::warn!("HUD loader: {e}; using the text HUD instead"),
+        }
+    }
+
+    /// True when no HUD is loading on a worker any more; a finished one becomes the
+    /// spare HUD.
+    fn hud_ready(&mut self) -> bool {
+        let Some(job) = self.hud_job.as_ref() else {
+            return true;
+        };
+        match job.rx.try_recv() {
+            Ok(hud) => {
+                if let Some(h) = hud {
+                    self.spare_hud = Some(h);
+                }
+                self.hud_job = None;
+                true
+            }
+            Err(mpsc::TryRecvError::Empty) => false,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.hud_job = None;
+                true
+            }
+        }
     }
 
     /// One loading step; the progress shown.
@@ -106,20 +150,10 @@ impl Shell {
                     SCENARIO_SHARE
                 }
                 Err(mpsc::TryRecvError::Empty) => {
-                    // What does not need the mission is done meanwhile: the land data and
-                    // the original HUD (one per step, so the screen keeps drawing).
-                    let done = if ahead {
-                        true
-                    } else if self.land.is_none() {
+                    // What does not need the mission is done meanwhile: the land data (the
+                    // original HUD loads on its worker since the load's start).
+                    let done = ahead || {
                         crate::bench::timed("land data", || self.land_data());
-                        false
-                    } else {
-                        let lang = &self.settings.languages.text;
-                        if self.spare_hud.as_ref().is_none_or(|h| h.lang != *lang)
-                            && !self.args.overlay_hud
-                        {
-                            self.spare_hud = self.load_hud();
-                        }
                         true
                     };
                     self.load = Some(Load::Reading(rx, done));
@@ -144,20 +178,21 @@ impl Shell {
                 self.load = Some(Load::Making(Box::new(loaded), Box::new(prelude)));
                 SCENARIO_SHARE
             }
-            Some(Load::Making(loaded, prelude)) if !prelude.is_ready() => {
+            Some(Load::Making(loaded, prelude)) if !prelude.is_ready() || !self.hud_ready() => {
                 self.load = Some(Load::Making(loaded, prelude));
                 std::thread::sleep(std::time::Duration::from_millis(2));
                 SCENARIO_SHARE
             }
             Some(Load::Making(loaded, prelude)) => {
                 let land = self.land_data();
+                // The HUD's worker has ended (`hud_ready`): its HUD is the spare one, or
+                // it failed (the text HUD).
                 let ghud = if self.args.overlay_hud {
                     None
                 } else {
-                    match self.spare_hud.take() {
-                        Some(h) if h.lang == self.settings.languages.text => Some(h),
-                        _ => self.load_hud(),
-                    }
+                    self.spare_hud
+                        .take()
+                        .filter(|h| h.lang == self.settings.languages.text)
                 };
                 crate::bench::load_mark("land data and HUD");
                 let mut loaded = *loaded;
@@ -195,7 +230,15 @@ impl Shell {
                 let Some(game) = self.game.as_mut() else {
                     anyhow::bail!("no game to load");
                 };
-                match game.load_step(&mut self.renderer, &self.vfs, LOAD_BUDGET) {
+                let step = game.load_step(&mut self.renderer, &self.vfs, LOAD_BUDGET);
+                // The libraries and large scenes the workers shared go as soon as no
+                // worker reads them (not with the land, which does not use them): the
+                // stations' uploads and the land then load on a smaller heap.
+                if self.load_hold.is_some() && game.load_reads_done() {
+                    self.load_hold = None;
+                    crate::bench::load_mark("shared data freed");
+                }
+                match step {
                     Some(p) => {
                         self.load = Some(Load::Models);
                         SCENARIO_SHARE + (1.0 - SCENARIO_SHARE) * p
@@ -203,6 +246,7 @@ impl Shell {
                     None => {
                         crate::bench::load_mark("land in");
                         self.load_hold = None;
+                        crate::bench::load_mark("shared data freed");
                         crate::bench::timed("first sea", || game.begin());
                         game.size = self.size;
                         self.mode = Mode::Game;

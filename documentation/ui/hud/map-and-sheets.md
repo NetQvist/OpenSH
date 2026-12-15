@@ -12,7 +12,8 @@
   `chart`, and maps each `MapTool` to its tools (`MapState::press_tool`) (`documentation/game/maps.md`, "Maps"). The chart itself is the game's CPU
   image (its layers cached, a drag moves the marks layer), set under the page with
   `GameHud::set_under` (borrowed, written into the same texture while the size stays) at
-  each redraw.
+  each redraw: only the bands of 16 rows that differ from the last upload are written
+  (a moved contact or cursor a few bands, not the 8 MB screen; `changed_rows`).
 - Chart sheets and map tools (`Hud::sheet_drag_*`, `hud::instruments`): a press on a
   `Drag=true` picture that nothing clickable lies over (the packs' chart sheets,
   protractor and nomograph on the map pages and the periscope pages; not the weapons and

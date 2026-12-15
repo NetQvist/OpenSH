@@ -119,7 +119,7 @@ impl TerrainPass {
 
     pub fn new(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         frame_layout: &wgpu::BindGroupLayout,
         samples: u32,
     ) -> Self {
@@ -214,12 +214,16 @@ impl TerrainPass {
         self.settings
     }
 
-    pub fn set_settings(&mut self, queue: &wgpu::Queue, settings: TerrainSettings) {
+    pub fn set_settings(
+        &mut self,
+        queue: &crate::frame_queue::FrameQueue,
+        settings: TerrainSettings,
+    ) {
         self.settings = settings.sanitized();
         self.write_uniforms(queue);
     }
 
-    fn write_uniforms(&mut self, queue: &wgpu::Queue) {
+    fn write_uniforms(&mut self, queue: &crate::frame_queue::FrameQueue) {
         let s = self.settings;
         self.look.params[0] = if s.curvature {
             (0.5 / MAP_RADIUS) as f32
@@ -228,14 +232,14 @@ impl TerrainPass {
         };
         self.look.params[1] = if s.morph { 1.0 } else { 0.0 };
         self.look.params[2] = s.micro_detail;
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&self.look));
+        queue.write_uniform(&self.uniforms, 0, bytemuck::bytes_of(&self.look));
     }
 
     /// Uploads the texture layers and type table.
     pub fn set_look(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         look: &TerrainLook,
     ) -> Result<(), SceneError> {
         self.set_prepared_look(device, queue, &look.prepare()?);
@@ -246,7 +250,7 @@ impl TerrainPass {
     pub fn set_prepared_look(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         prepared: &PreparedTerrainLook,
     ) {
         let (layers, data) = Self::build_look(
@@ -449,7 +453,7 @@ impl TerrainPass {
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         camera: &Camera,
         aspect: f32,
     ) -> bool {

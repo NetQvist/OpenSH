@@ -199,3 +199,23 @@ fn real_sound_hydrophone_bed_replaces_the_room_quickly() {
     assert!(gain(end, "Ambient.Interior") > 0.3, "{end:?}");
     assert!(gain(end, RADIO_ROOM_BED) > 0.3, "{end:?}");
 }
+
+#[test]
+#[ignore]
+fn real_sound_thunder_of_each_lightning_effect() {
+    // The sky scene's Flash effects: the table names their thunder by effect (every set).
+    let roots =
+        ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"].map(opensh_testkit::data_root);
+    for root in roots.into_iter().flatten() {
+        let mut r = Run::new(&root);
+        r.run(Listening::Deck, 0.1);
+        for k in 1..=4 {
+            let effect = format!("@Lightning0{k}");
+            // A bolt 1.5 km off: heard after the sound's travel.
+            let started = r
+                .audio
+                .thunder(&effect, DVec3::new(1500.0, 200.0, 0.0), 4.4);
+            assert!(started, "{}: thunder of {effect}", root.display());
+        }
+    }
+}

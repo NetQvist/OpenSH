@@ -64,6 +64,27 @@ pub(super) struct Marks {
 /// How often the chart's marks are redrawn while the chart is being dragged.
 pub(super) const MARKS_REFRESH: Duration = Duration::from_millis(250);
 
+/// What the page's border round the drawn chart depends on ([`MapState::draw_border`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct BorderKey {
+    /// The drawn chart's pixel span (x0, y0, x1, y1): the border is everything outside.
+    pub(super) inner: (usize, usize, usize, usize),
+    pub(super) size: (u32, u32),
+    /// The page's rectangle (paper on it, the plain colour beyond).
+    pub(super) page: [f64; 4],
+    /// The scaled paper's rectangle and size, if there is paper.
+    pub(super) paper: Option<([f64; 4], (u32, u32))>,
+}
+
+/// The page's border pixels for one [`BorderKey`]: a full-screen RGBA image whose pixels
+/// outside the drawn chart are the border's (inside unused), copied over each redraw row
+/// span by row span instead of worked out pixel by pixel.
+#[derive(Debug)]
+pub(super) struct Border {
+    pub(super) key: BorderKey,
+    pub(super) pixels: Vec<u8>,
+}
+
 /// The paper art scaled to the chart rectangle.
 #[derive(Debug)]
 pub(super) struct ScaledPaper {

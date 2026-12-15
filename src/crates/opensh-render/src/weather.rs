@@ -16,7 +16,7 @@ use std::f32::consts::PI;
 use std::str::FromStr;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{DVec2, Mat3, Vec3};
+use glam::{DVec2, Mat3, Vec2, Vec3};
 use opensh_core::visibility;
 
 use crate::scene::{Background, ColorSpace, Lighting, TextureData};
@@ -622,7 +622,7 @@ const CLOUD_DRIFT_FACTOR: f64 = 1.5;
 /// The macro noise of the cloud map repeats every this many tiles.
 const MACRO_TILES: f64 = 4.0;
 
-/// `Weather` block of the frame uniforms (`frame.wgsl`), 17 × vec4.
+/// `Weather` block of the frame uniforms (`frame.wgsl`), 18 × vec4.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub(crate) struct WeatherUniforms {
@@ -666,6 +666,10 @@ pub(crate) struct WeatherUniforms {
     pub wind: [f32; 4],
     /// rgb: hue of the outdoor fill light ([`fill_hue`], luminance 1); w: 1 = set.
     pub fill_tint: [f32; 4],
+    /// The cloud transition wipe (`weather.wgsl` `wx_overcast_share`): x 1 = the data's
+    /// mask is set ([`WeatherState::cloud_wipe_span_m`]); y, z: the unit direction the
+    /// change sweeps along (x, z: with the wind); w: 1 / the mask's span (1/m).
+    pub wipe: [f32; 4],
 }
 
 impl WeatherUniforms {
@@ -711,6 +715,13 @@ pub(crate) struct WeatherState {
     /// The length (m) one repeat of the cloud map covers, from the data's cloud dome
     /// (`Renderer::set_cloud_tile`); `None`: the deck kind's own ([`CloudKind::tile_m`]).
     pub cloud_tile_m: Option<f32>,
+    /// The span (m) the data's cloud transition mask is laid over
+    /// (`Renderer::set_cloud_transition`); `None`: no mask, the deck blends as a whole.
+    pub cloud_wipe_span_m: Option<f32>,
+    /// The lightning's light this frame (`Renderer::set_lightning`; radiance, linear RGB):
+    /// added to the ambient, the fog's light and the light on the deck. Zero without a
+    /// flash.
+    pub flash: Vec3,
 }
 
 impl WeatherState {
@@ -728,6 +739,21 @@ impl WeatherState {
         };
         let i = w.precipitation_intensity.clamp(0.0, 1.0);
         (max * i * self.settings.precipitation_density).round() as u32
+    }
+
+    /// Rain splash instances and their strength (0 … 1) this frame: rain only, by its
+    /// intensity and the precipitation density setting (`crate::storm`).
+    pub fn splashes(&self) -> (u32, f32) {
+        let Some(w) = self
+            .weather
+            .as_ref()
+            .filter(|w| w.precipitation == PrecipitationKind::Rain)
+        else {
+            return (0, 0.0);
+        };
+        let i = w.precipitation_intensity.clamp(0.0, 1.0);
+        let n = (crate::storm::MAX_SPLASHES * i * self.settings.precipitation_density).round();
+        (n as u32, i.sqrt())
     }
 
     /// The lighting under this weather and night sky, and the uniform block.
@@ -750,6 +776,19 @@ impl WeatherState {
         );
         if let Some(hue) = self.ambient.and_then(fill_hue) {
             u.fill_tint = hue.extend(1.0).to_array();
+        }
+        let mut l = l;
+        if let (Some(span), Some(w)) = (self.cloud_wipe_span_m, self.weather.as_ref())
+            && span > 0.0
+            && u.cloud_map[3] > 0.5
+        {
+            let dir = Vec2::new(w.wind.x, w.wind.z)
+                .try_normalize()
+                .unwrap_or(Vec2::X);
+            u.wipe = [1.0, dir.x, dir.y, 1.0 / span];
+        }
+        if self.flash.max_element() > 0.0 && self.weather.is_some() {
+            add_flash(&mut l, &mut u, self.flash);
         }
         let haze = luma(Vec3::new(u.fog_light[0], u.fog_light[1], u.fog_light[2]));
         self.sky_horizon = if haze > 0.0 {
@@ -806,6 +845,30 @@ impl WeatherState {
         }
         self.moon_cache.irradiance
     }
+}
+
+/// How much brighter than the light it adds the deck looks in a flash (the flash lights
+/// the deck from inside and below). *Our choice* (no observation of the original's
+/// lightning; the data's light has no strength in these units).
+const FLASH_DECK_GAIN: f32 = 2.0;
+
+/// A lightning flash's light `flash` (radiance) on the frame: the ambient from above and
+/// (by the sea's albedo) below, the fog's light and the deck (`documentation/rendering/
+/// storm.md`, "Lightning").
+fn add_flash(l: &mut Lighting, u: &mut WeatherUniforms, flash: Vec3) {
+    l.sky_color += flash;
+    let albedo = match l.background {
+        Background::Sky(desc) => desc.ground_albedo,
+        Background::Color(_) => Vec3::splat(0.1),
+    };
+    l.ground_color += albedo * flash;
+    let add = |v: &mut [f32; 4], c: Vec3| {
+        v[0] += c.x;
+        v[1] += c.y;
+        v[2] += c.z;
+    };
+    add(&mut u.fog_light, flash);
+    add(&mut u.cloud_light, flash * (PI * FLASH_DECK_GAIN));
 }
 
 /// Relative luminance (Rec. 709).

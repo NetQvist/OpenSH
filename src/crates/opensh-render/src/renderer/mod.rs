@@ -69,8 +69,10 @@ mod morph;
 mod output;
 mod prepare;
 mod resources;
+pub(crate) use resources::upload_array;
 mod secondary;
 mod settings;
+mod storm;
 mod terrain_look;
 
 use frame::FrameOutput;
@@ -315,7 +317,12 @@ pub struct Renderer {
     weather: WeatherState,
     /// The cloud map (`weather::cloud_map`) and its repeat sampler, in the frame group.
     cloud_map: wgpu::TextureView,
+    /// The data's cloud transition mask ([`Self::set_cloud_transition`]; 1×1 white
+    /// without), in the frame group.
+    cloud_wipe: wgpu::TextureView,
     cloud_sampler: wgpu::Sampler,
+    /// Lightning, rain splashes and the lens's drops (`crate::storm`).
+    storm: crate::storm::StormState,
     /// The data sky's textures in the frame group ([`Self::set_sky_images`]).
     sky_textures: SkyTextures,
     /// The data sky's tables and look ([`Self::set_sky_look`]).
@@ -462,7 +469,7 @@ impl Renderer {
         );
         let terrain = TerrainPass::new(device, &ctx.queue, forward.frame_layout(), samples);
         let effects_pass = EffectsPass::new(device, &ctx.queue, forward.frame_layout(), samples);
-        let precip = PrecipPass::new(device, forward.frame_layout(), samples);
+        let precip = PrecipPass::new(&ctx, forward.frame_layout(), samples);
         let velocity = crate::pass::velocity::VelocityPass::new(
             device,
             forward.frame_layout(),
@@ -476,6 +483,30 @@ impl Renderer {
         );
         let cloud_view = Self::upload_data_texture_view(&ctx, &cloud_map(None, None));
         let cloud_sampler = create_sampler(device, wgpu::AddressMode::Repeat, 16);
+        let cloud_wipe = Self::upload_data_texture_view(
+            &ctx,
+            &TextureData {
+                label: "cloud transition (none)".into(),
+                width: 1,
+                height: 1,
+                pixels: vec![255; 4],
+                color_space: ColorSpace::Linear,
+            },
+        );
+        // A flat drop map (no shift, no water) until the data's is set.
+        let storm = crate::storm::StormState::new(
+            Self::upload_data_texture_view(
+                &ctx,
+                &TextureData {
+                    label: "lens droplets (none)".into(),
+                    width: 1,
+                    height: 1,
+                    pixels: vec![128, 128, 128, 0],
+                    color_space: ColorSpace::Linear,
+                },
+            ),
+            device,
+        );
         let sky_textures = SkyTextures::new(&ctx, None);
         let mark_textures = MarkTextures::new(&ctx, &[], &[]);
         let glare = crate::pass::glare::GlarePass::new(device, forward.frame_layout(), samples);
@@ -493,7 +524,7 @@ impl Renderer {
             &frame_buffer,
             &shadow,
             &sky_luts,
-            (&cloud_view, &cloud_sampler),
+            (&cloud_view, &cloud_wipe, &cloud_sampler),
             (&sky_textures, &mark_textures),
         );
         let reflection_frame_bind_group = Self::frame_bind_group(
@@ -502,7 +533,7 @@ impl Renderer {
             reflection.frame_buffer(),
             &shadow,
             &sky_luts,
-            (&cloud_view, &cloud_sampler),
+            (&cloud_view, &cloud_wipe, &cloud_sampler),
             (&sky_textures, &mark_textures),
         );
         let instance_buffer = Self::create_instance_buffer(device, 256);
@@ -535,7 +566,9 @@ impl Renderer {
             precip,
             weather: WeatherState::default(),
             cloud_map: cloud_view,
+            cloud_wipe,
             cloud_sampler,
+            storm,
             sky_textures,
             data_sky: crate::data_sky::DataSkyState::default(),
             glare,

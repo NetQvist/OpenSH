@@ -75,11 +75,11 @@ impl TaaPass {
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         uniforms: &TaaUniforms,
         picture: Option<wgpu::TextureFormat>,
     ) {
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(uniforms));
+        queue.write_uniform(&self.uniforms, 0, bytemuck::bytes_of(uniforms));
         self.pipelines.entry(picture).or_insert_with(|| {
             let encoded = picture.is_none_or(|f| !is_srgb(f));
             let constants = [("SECOND_ENCODED", if encoded { 1.0 } else { 0.0 })];

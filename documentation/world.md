@@ -88,7 +88,10 @@ cells on demand:
   8 levels (tile size 3.2 km at level 0, 410 km at level 7), range 120 km, split factor
   2.5 (a tile splits while the eye's 3D distance is below 2.5 × its size). Engine choices.
 - `TileKey { level, x, z }` (`id()` packs it into a `u64` for the renderer),
-  `select_tiles(eye, settings)` gives the tiles of a view (no overlaps, finest first),
+  `select_tiles(eye, settings)` gives the tiles of a view (no overlaps, finest first);
+  `select_tiles_with_margin` also how far the eye may move with the same tiles selected
+  (the smallest gap between a tile's distance and the range or split distance it was
+  tested against: both distances change by at most the eye's move),
   `LodSettings::morph_range(level)` the distances over which a tile morphs to its
   parent's grid (no cracks or pops between levels).
 - `build_tile(source, cover, key, settings) -> TileMesh`: heights, the parent-grid
@@ -112,9 +115,14 @@ the database reads are lock-free):
 - `update(eye) -> StreamEvents { loaded, evicted }`: requests the tiles of the view
   (coarse ancestors first, so something is always drawn), returns tiles built since the
   last call and keys evicted (LRU beyond `RESIDENT_BYTES`, 48 MB of tile data: about 470
-  tiles of the default size, at least 256; never a tile wanted now). Call once per frame.
+  tiles of the default size, at least 256; never a tile wanted now). Call once per frame;
+  while the eye stays within the last selection's margin and no tile arrived, the
+  selection, requests and draw list stand and the call only polls the workers (a ship's
+  or a room's eye reselects every few seconds, a still eye never).
 - `draw_list()`: the tiles to draw: each wanted tile, or its nearest resident ancestor
-  while it is still being built; no overlaps.
+  while it is still being built; no overlaps; in key order (it does not depend on the
+  eye's exact place). `draw_generation()` changes whenever it does (the app's
+  `TerrainStream` makes its draw ids again only then, or after an upload or eviction).
 - `wait(timeout)` (headless: everything built), `stats()` (wanted, resident, pending,
   drawn, mean build time). Dropping the streamer stops and joins the workers.
 

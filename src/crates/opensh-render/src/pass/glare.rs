@@ -98,13 +98,13 @@ impl GlarePass {
 
     /// Whether the halo is drawn this frame (`on`: the frame's data sky has a halo), with
     /// the output size.
-    pub fn prepare(&mut self, queue: &wgpu::Queue, on: bool, size: (u32, u32)) {
+    pub fn prepare(&mut self, queue: &crate::frame_queue::FrameQueue, on: bool, size: (u32, u32)) {
         self.on = on && self.halo.is_some();
         if self.on {
             let u = GlareUniforms {
                 viewport: [size.0 as f32, size.1 as f32, 0.0, 0.0],
             };
-            queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
+            queue.write_uniform(&self.uniforms, 0, bytemuck::bytes_of(&u));
         }
     }
 

@@ -1114,6 +1114,78 @@ impl EffectsTracker {
         &self.launches
     }
 
+    /// A frame that shows no outside view (a room, a full-screen page): nothing is built,
+    /// only the boats' exposures follow the sea as [`Self::build`] would, so their wakes
+    /// and trails go on from the right state when the world shows again.
+    pub fn record_hidden(&self, input: &EffectsInput<'_>) {
+        let mut memory = self.exposure.lock();
+        if !memory.is_empty() {
+            let posed: HashSet<UnitId> = input.poses.iter().map(|p| p.id).collect();
+            memory.retain(|id, _| posed.contains(id));
+        }
+        for pose in input.poses {
+            let Some(u) = input.units.get(pose.id.index()).filter(|u| {
+                u.id == pose.id && !u.removed && u.kind == UnitKind::Submarine && u.alive
+            }) else {
+                continue;
+            };
+            let shape = (input.shape)(u);
+            let length = if u.length > 0.0 {
+                u.length as f32
+            } else {
+                shape.length
+            };
+            let beam = if u.beam > 0.0 {
+                u.beam as f32
+            } else {
+                shape.beam
+            };
+            let pierce = piercing_span(pose, shape, length, beam, &|p| surface(input.sea, p));
+            self.step_exposure(&mut memory, input.time, u, pose, shape, pierce, beam);
+        }
+    }
+
+    /// Smooths a live boat's exposure to `pierce` at `time` in `memory`: the part shown and
+    /// when the exposure began.
+    #[allow(clippy::too_many_arguments)]
+    fn step_exposure(
+        &self,
+        memory: &mut HashMap<UnitId, Exposure>,
+        time: f64,
+        u: &UnitView,
+        pose: &UnitPose,
+        shape: &HullShape,
+        pierce: Option<Pierce>,
+        beam: f32,
+    ) -> (Option<Pierce>, f64) {
+        let class_strips = self.hull_strips.strips(&u.class);
+        let casing_out = pierce.is_some_and(|p| p.width > TOWER_BEAM * beam);
+        // The data's fade times of the strip laid (the hull's, else the tower's): three
+        // time constants of the smoothing.
+        let fade = class_strips
+            .hull
+            .or(class_strips.awash)
+            .and_then(|r| r.fade)
+            .map(|[up, down]| {
+                [
+                    f64::from(up / 3.0).clamp(0.05, 30.0),
+                    f64::from(down / 3.0).clamp(0.05, 30.0),
+                ]
+            })
+            .unwrap_or([EXPOSURE_RISE, EXPOSURE_FALL]);
+        let (next, shown) = smooth_exposure(
+            memory.get(&u.id).copied(),
+            time,
+            pierce,
+            pose,
+            shape,
+            casing_out,
+            fade,
+        );
+        memory.insert(u.id, next);
+        (shown, next.since)
+    }
+
     /// The effects of a frame.
     pub fn build(&self, input: &EffectsInput<'_>) -> EffectsBuffers {
         let mut out = EffectsBuffers {
@@ -1254,31 +1326,7 @@ impl EffectsTracker {
             // The exposed part as it shows: smoothed in time, as wide as the part that is
             // out and as far as it is out.
             let (shown, since) = if u.kind == UnitKind::Submarine && u.alive {
-                let casing_out = pierce.is_some_and(|p| p.width > TOWER_BEAM * beam);
-                // The data's fade times of the strip laid (the hull's, else the tower's):
-                // three time constants of the smoothing.
-                let fade = class_strips
-                    .hull
-                    .or(class_strips.awash)
-                    .and_then(|r| r.fade)
-                    .map(|[up, down]| {
-                        [
-                            f64::from(up / 3.0).clamp(0.05, 30.0),
-                            f64::from(down / 3.0).clamp(0.05, 30.0),
-                        ]
-                    })
-                    .unwrap_or([EXPOSURE_RISE, EXPOSURE_FALL]);
-                let (next, shown) = smooth_exposure(
-                    memory.get(&u.id).copied(),
-                    input.time,
-                    pierce,
-                    pose,
-                    shape,
-                    casing_out,
-                    fade,
-                );
-                memory.insert(u.id, next);
-                (shown, next.since)
+                self.step_exposure(&mut memory, input.time, u, pose, shape, pierce, beam)
             } else {
                 (None, f64::NEG_INFINITY)
             };

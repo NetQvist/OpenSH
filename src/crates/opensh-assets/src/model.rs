@@ -446,9 +446,7 @@ impl AssetCache {
             .entry(path)
             .is_some_and(|e| e.size as usize > self.scenes.capacity() / LARGE_SCENE_SHARE);
         if large {
-            static LARGE: crate::shared::Shared<Scene> = crate::shared::Shared::new();
-            let shared_key = format!("{}{key}", crate::textures::data_key(vfs));
-            let scene = LARGE.get_or_try(&shared_key, || parse_scene(vfs, path))?;
+            let scene = crate::shared::scene(vfs, path)?;
             self.scenes.insert(key, scene.clone(), scene.heap_bytes());
             return Ok(scene);
         }
@@ -456,6 +454,21 @@ impl AssetCache {
         let bytes = scene.heap_bytes();
         self.scenes.insert(key, scene.clone(), bytes);
         Ok(scene)
+    }
+
+    /// The scene file at `path` for a reader that looks at it once (the library index's
+    /// scan of every library file): as [`Self::scene`], but a file too large for this
+    /// cache is parsed for the caller alone, not shared: a load's hold
+    /// ([`crate::shared::hold`]) kept every large library file the scan parsed, and most
+    /// are never needed again.
+    pub fn scene_once(&mut self, vfs: &Vfs, path: &str) -> Result<Arc<Scene>, AssetError> {
+        let large = vfs
+            .entry(path)
+            .is_some_and(|e| e.size as usize > self.scenes.capacity() / LARGE_SCENE_SHARE);
+        if large && !self.scenes.contains(&opensh_vfs::normalise(path)) {
+            return Ok(Arc::new(parse_scene(vfs, path)?));
+        }
+        self.scene(vfs, path)
     }
 
     /// The animation clips of the `.anm`/`.dat` file at `path` (decoded once).
@@ -571,7 +584,7 @@ impl AssetCache {
 }
 
 /// Reads and parses the scene file at `path`.
-fn parse_scene(vfs: &Vfs, path: &str) -> Result<Scene, AssetError> {
+pub(crate) fn parse_scene(vfs: &Vfs, path: &str) -> Result<Scene, AssetError> {
     let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::SCENES);
     let data = vfs.read(path)?;
     Scene::parse(&data).map_err(|source| AssetError::Format {
@@ -707,6 +720,11 @@ impl<'a> ModelBuilder<'a> {
     /// Parses (once, via the cache) and returns the scene file at `path`.
     pub fn scene(&mut self, path: &str) -> Result<Arc<Scene>, AssetError> {
         self.cache.scene(self.vfs, path)
+    }
+
+    /// The scene file at `path` for one look ([`AssetCache::scene_once`]).
+    pub fn scene_once(&mut self, path: &str) -> Result<Arc<Scene>, AssetError> {
+        self.cache.scene_once(self.vfs, path)
     }
 
     /// The shared cache.

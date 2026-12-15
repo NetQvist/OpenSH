@@ -181,7 +181,7 @@ Organised as a hierarchy of dotted names; leaf records name a `.wav` in `Sound/`
 | Group | Leaves | What |
 |-------|-------:|------|
 | `Ship.*` | 64 | per ship class 5 entries (`Cargo`, `Corvette`, `Destroyer`, `Liberty`, `OilTanker`, `Passenger Ship`, `AircraftCarrier`, `NBB_KGeorgeV`, `NCL_Dido`, `NPT_`, `NF_boat`, the large-warship class...): engine, propeller, `_hyd` (hydrophone view) and `_mix` variants, plus `Sink`, `Sink_hyd`, two propeller hydrophone loops |
-| `Particles.*` | 42 | explosions/impacts/muzzle flashes `P01`..`P25` with `_hyd` (underwater) variants, bullet sparks, lightning, dust |
+| `Particles.*` | 42 | explosions/impacts/muzzle flashes `P01`..`P25` with `_hyd` (underwater) variants, bullet sparks, lightning (`P21_@Lightning01` … `P24_@Lightning04` → `Thunder_1` … `Thunder_4`, the sky scene's `Flash` effects: `../../formats/storm.md`), dust |
 | `Menu.*` | 33 | arrows, back, check on/off, click, confirm, echo-sounder ping, outline, scroll, mute/unmute, typewriter, `Menu.Periscope.*` (6), `Menu.TDC.*` (13: TDC knob/pistol/speed/range/salvo sounds), `Menu.Music` |
 | `Submarine.*` | 16 | dive in, dive siren and sequence, wake, splash wave, tanks blow/flood, surfacing, torpedo door and push, wave lap, engine (`UB9.*` 5: diesel exterior/underwater, electric, diving, surfacing) |
 | `Air.*` | 15 | per aircraft type (B-24, Catalina, Hurricane, Stuka incl. siren, Messerschmitt, Sunderland, Swordfish): normal and damaged |

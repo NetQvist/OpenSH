@@ -44,8 +44,9 @@ impl RaftDrift {
     }
 }
 
-fn scene(vfs: &Vfs, path: &str) -> Option<Scene> {
-    Scene::parse(&vfs.read(path).ok()?).ok()
+/// The library file at `path`, parsed once for every reader (`opensh_assets::shared::scene`).
+fn scene(vfs: &Vfs, path: &str) -> Option<std::sync::Arc<Scene>> {
+    opensh_assets::shared::scene(vfs, path).ok()
 }
 
 /// Boats a group of [`LIFEBOAT_GROUPS`] puts out, by the group's root id: its `deep_*`

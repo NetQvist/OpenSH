@@ -147,7 +147,8 @@ pub struct LibraryIndex {
 }
 
 impl LibraryIndex {
-    /// Scans the library folder (parses each `.dat` once through the builder's cache).
+    /// Scans the library folder (parses each `.dat` once through the builder's cache, the
+    /// large ones for the scan alone: [`crate::AssetCache::scene_once`]).
     pub fn build(builder: &mut ModelBuilder<'_>) -> LibraryIndex {
         let mut roots = HashMap::new();
         let mut names = HashMap::new();
@@ -162,7 +163,7 @@ impl LibraryIndex {
             .map(|e| e.path.clone())
             .collect();
         for path in files {
-            let Ok(scene) = builder.scene(&path) else {
+            let Ok(scene) = builder.scene_once(&path) else {
                 continue;
             };
             let file = kept.len() as u32;

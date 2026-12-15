@@ -24,6 +24,8 @@ pub(crate) struct TonemapInputs<'a> {
     pub sampler: &'a wgpu::Sampler,
     /// The auto-exposure state (`vec4<f32>`, read as a uniform).
     pub exposure_state: &'a wgpu::Buffer,
+    /// The droplet normal map (`crate::storm`) and its repeat sampler.
+    pub droplets: (&'a wgpu::TextureView, &'a wgpu::Sampler),
 }
 
 /// The tonemap layout, shader and uniform buffer, with one pipeline per output format
@@ -57,6 +59,8 @@ impl TonemapPass {
                 sampler_entry(4),
                 uniform_entry(5, wgpu::ShaderStages::FRAGMENT),
                 texture_entry(6, false),
+                texture_entry(7, true),
+                sampler_entry(8),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -84,8 +88,12 @@ impl TonemapPass {
     }
 
     /// Uploads the per-frame uniforms.
-    pub fn write_uniforms(&self, queue: &wgpu::Queue, uniforms: &TonemapUniforms) {
-        queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(uniforms));
+    pub fn write_uniforms(
+        &self,
+        queue: &crate::frame_queue::FrameQueue,
+        uniforms: &TonemapUniforms,
+    ) {
+        queue.write_uniform(&self.buffer, 0, bytemuck::bytes_of(uniforms));
     }
 
     /// Creates the pipeline for an output format on first use (`encode`: the pass encodes
@@ -130,6 +138,7 @@ impl TonemapPass {
             bloom_fallback,
             sampler,
             exposure_state,
+            droplets,
         } = *inputs;
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("tonemap"),
@@ -162,6 +171,14 @@ impl TonemapPass {
                 wgpu::BindGroupEntry {
                     binding: 6,
                     resource: wgpu::BindingResource::TextureView(ui),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(droplets.0),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::Sampler(droplets.1),
                 },
             ],
         })

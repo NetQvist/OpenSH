@@ -165,12 +165,16 @@ impl ExposurePass {
     }
 
     /// Uploads the per-frame parameters.
-    pub fn write_uniforms(&self, queue: &wgpu::Queue, uniforms: &ExposureUniforms) {
-        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(uniforms));
+    pub fn write_uniforms(
+        &self,
+        queue: &crate::frame_queue::FrameQueue,
+        uniforms: &ExposureUniforms,
+    ) {
+        queue.write_uniform(&self.params, 0, bytemuck::bytes_of(uniforms));
     }
 
     /// Forgets the adapted exposure: the next auto frame snaps to its target.
-    pub fn reset(&self, queue: &wgpu::Queue) {
+    pub fn reset(&self, queue: &crate::frame_queue::FrameQueue) {
         queue.write_buffer(&self.state, 0, &[0; 16]);
     }
 
@@ -209,7 +213,7 @@ impl ExposurePass {
     pub fn read(
         &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
     ) -> Result<Option<ExposureReading>, RenderError> {
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("exposure readback"),

@@ -237,6 +237,12 @@ impl std::fmt::Debug for PreparedRooms {
 /// boat's other rooms (whose eye points a click in a room reaches). The rooms' models load side by side (a fork of `cache` each), the crews
 /// then one room after another with the one kit (rooms share figures and clips), the
 /// views and uploads side by side again; the result is what building them in turn gave.
+/// Rooms built (and their uploads prepared) side by side at most (`build_station_rooms`):
+/// each room's textures decode on all cores already, and all of a boat's rooms at once
+/// held every room's textures, scenes and upload data at the same moment, beside the
+/// unit models' build. *Our choice.*
+const ROOM_THREADS: usize = 2;
+
 fn build_station_rooms(
     vfs: &Vfs,
     cache: &mut AssetCache,
@@ -249,34 +255,23 @@ fn build_station_rooms(
     let rooms = interior::rooms_of(vfs, boat);
     let t = std::time::Instant::now();
     let seed: &AssetCache = cache;
-    let mut loaded: Vec<Option<Result<Interior>>> = std::thread::scope(|s| {
-        let jobs: Vec<_> = rooms
-            .iter()
-            .map(|&room| {
-                s.spawn(move || {
-                    let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
-                    let mut cache = seed.fork();
-                    cache.set_capacity(FEW_MODELS_CACHE_BYTES, FEW_MODELS_CACHE_BYTES);
-                    let t = std::time::Instant::now();
-                    let data = Interior::load(vfs, &mut cache, boat, room)
-                        .with_context(|| format!("loading the type {boat} {room:?} room"));
-                    tracing::info!(
-                        "interior: type {boat} {room:?} room read in {:.2?}",
-                        t.elapsed()
-                    );
-                    data
-                })
-            })
-            .collect();
-        jobs.into_iter()
-            .map(|j| {
-                Some(
-                    j.join()
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("the room worker failed"))),
-                )
-            })
-            .collect()
-    });
+    // A few rooms side by side (each decodes its textures on all cores already): every
+    // room at once held all their textures and scenes at the same moment.
+    let mut loaded: Vec<Option<Result<Interior>>> =
+        opensh_core::parallel::map(rooms.len(), ROOM_THREADS, |i| {
+            let room = rooms[i];
+            let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
+            let mut cache = seed.fork();
+            cache.set_capacity(FEW_MODELS_CACHE_BYTES, FEW_MODELS_CACHE_BYTES);
+            let t = std::time::Instant::now();
+            let data = Interior::load(vfs, &mut cache, boat, room)
+                .with_context(|| format!("loading the type {boat} {room:?} room"));
+            tracing::info!(
+                "interior: type {boat} {room:?} room read in {:.2?}",
+                t.elapsed()
+            );
+            Some(data)
+        });
     let read = t.elapsed();
     // The rooms in the order of building them in turn: each place's first choice with
     // its eye point, then the others.
@@ -518,24 +513,23 @@ impl Interiors {
             };
             // The uploads' CPU half (mip chains, vertices), the rooms side by side.
             let t = std::time::Instant::now();
-            let rooms: Vec<_> = std::thread::scope(|s| {
-                let jobs: Vec<_> = rooms
-                    .into_iter()
-                    .map(|mut b| {
-                        s.spawn(move || {
-                            let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
-                            match SceneUpload::prepare(std::mem::take(&mut b.scene)) {
-                                Ok(up) => (b, Some(up)),
-                                Err(e) => {
-                                    tracing::warn!("interior: preparing the upload: {e}");
-                                    (b, None)
-                                }
-                            }
-                        })
-                    })
-                    .collect();
-                jobs.into_iter().filter_map(|j| j.join().ok()).collect()
-            });
+            let mut prepared: Vec<Option<(Built, Option<SceneUpload>)>> =
+                rooms.iter().map(|_| None).collect();
+            opensh_core::parallel::for_each(
+                ROOM_THREADS,
+                rooms.into_iter().zip(prepared.iter_mut()),
+                |_, (mut b, slot)| {
+                    let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
+                    *slot = Some(match SceneUpload::prepare(std::mem::take(&mut b.scene)) {
+                        Ok(up) => (b, Some(up)),
+                        Err(e) => {
+                            tracing::warn!("interior: preparing the upload: {e}");
+                            (b, None)
+                        }
+                    });
+                },
+            );
+            let rooms: Vec<_> = prepared.into_iter().flatten().collect();
             tracing::info!("interior: uploads prepared in {:.2?}", t.elapsed());
             PreparedRooms { cache, kit, rooms }
         }

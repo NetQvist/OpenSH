@@ -1431,6 +1431,9 @@ pub struct GameHud {
     gpu: GpuUi,
     mask: Option<UiTextureHandle>,
     under: Option<(UiTextureHandle, u32, u32)>,
+    /// The pixels last written into `under`'s texture: a redraw uploads only the row bands
+    /// that differ from them ([`changed_rows`]).
+    under_shadow: Vec<u8>,
     commands: Vec<UiCommand>,
     /// The event camera's window and icons over the HUD ([`Self::set_event_cam`]).
     event_cam: Option<EventCamHud>,
@@ -1465,6 +1468,7 @@ impl GameHud {
             gpu: GpuUi::default(),
             mask: None,
             under: None,
+            under_shadow: Vec::new(),
             commands: Vec::new(),
             event_cam: None,
             eyepiece: Default::default(),
@@ -1648,14 +1652,26 @@ impl GameHud {
             if let Some((old, ..)) = self.under.take() {
                 renderer.remove_ui_texture(old);
             }
+            self.under_shadow = Vec::new();
             return;
         };
         let size = (img.width, img.height);
+        // The same size: only the row bands that changed since the last upload (the map's
+        // chart stays, its marks move; a full-screen upload took 4 ms at 1080p).
         if let Some((h, w, hh)) = self.under
             && (w, hh) == size
-            && renderer.write_ui_texture(h, size, &img.pixels)
+            && self.under_shadow.len() == img.pixels.len()
         {
-            return;
+            let row_bytes = img.width as usize * 4;
+            let mut ok = true;
+            for rows in changed_rows(&self.under_shadow, &img.pixels, row_bytes, UNDER_BAND) {
+                ok &= renderer.write_ui_texture_rows(h, size, &img.pixels, rows.clone());
+                let bytes = rows.start as usize * row_bytes..rows.end as usize * row_bytes;
+                self.under_shadow[bytes.clone()].copy_from_slice(&img.pixels[bytes]);
+            }
+            if ok {
+                return;
+            }
         }
         if let Some((old, ..)) = self.under.take() {
             renderer.remove_ui_texture(old);
@@ -1666,8 +1682,14 @@ impl GameHud {
             pixels: img.pixels.clone(),
         };
         match renderer.add_ui_texture(std::slice::from_ref(&level)) {
-            Ok(h) => self.under = Some((h, img.width, img.height)),
-            Err(e) => tracing::warn!("hud: map/crew image upload failed: {e}"),
+            Ok(h) => {
+                self.under = Some((h, img.width, img.height));
+                self.under_shadow = level.pixels;
+            }
+            Err(e) => {
+                self.under_shadow = Vec::new();
+                tracing::warn!("hud: map/crew image upload failed: {e}");
+            }
         }
     }
 
@@ -1869,9 +1891,60 @@ fn salvo_label(p: &opensh_sim::weapons::SalvoPreset) -> String {
         .join(", ")
 }
 
+/// Rows per band compared and uploaded by [`GameHud::set_under`].
+const UNDER_BAND: usize = 16;
+
+/// The row ranges of an image (`row_bytes` per row) where `new` differs from `old`, in
+/// bands of `band` rows, neighbouring changed bands merged: the rows to upload again.
+fn changed_rows(
+    old: &[u8],
+    new: &[u8],
+    row_bytes: usize,
+    band: usize,
+) -> Vec<std::ops::Range<u32>> {
+    let mut out: Vec<std::ops::Range<u32>> = Vec::new();
+    if row_bytes == 0 || band == 0 {
+        return out;
+    }
+    let step = row_bytes * band;
+    for (k, (a, b)) in old.chunks(step).zip(new.chunks(step)).enumerate() {
+        if a == b {
+            continue;
+        }
+        let start = (k * band) as u32;
+        let end = start + (b.len() / row_bytes) as u32;
+        match out.last_mut() {
+            Some(last) if last.end == start => last.end = end,
+            _ => out.push(start..end),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changed_rows_finds_and_merges_the_bands_that_differ() {
+        let (w, h) = (3usize, 40usize);
+        let old = vec![0u8; w * 4 * h];
+        let mut new = old.clone();
+        assert!(changed_rows(&old, &new, w * 4, 16).is_empty());
+        // A pixel in row 2 and one in row 17: the first two bands, merged.
+        new[2 * w * 4 + 1] = 9;
+        new[17 * w * 4] = 9;
+        assert_eq!(changed_rows(&old, &new, w * 4, 16), vec![0..32]);
+        // Only the last, short band (rows 32..40).
+        let mut last = old.clone();
+        last[39 * w * 4 + 5] = 1;
+        assert_eq!(changed_rows(&old, &last, w * 4, 16), vec![32..40]);
+        // Two bands apart stay apart.
+        let mut apart = old.clone();
+        apart[0] = 1;
+        apart[33 * w * 4] = 1;
+        assert_eq!(changed_rows(&old, &apart, w * 4, 16), vec![0..16, 32..40]);
+    }
     use glam::Vec3;
 
     #[test]

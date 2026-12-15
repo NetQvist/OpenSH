@@ -416,6 +416,17 @@ impl Game {
         Some(1.0 - LAND_SHARE * 0.5)
     }
 
+    /// True once the load reads nothing more from the data that its workers share
+    /// (`opensh_assets::shared`): the unit models in view are in and the stations'
+    /// preload has built everything (the land reads its own files).
+    pub(super) fn load_reads_done(&self) -> bool {
+        self.scene.preload.built()
+            && self
+                .link
+                .latest()
+                .is_some_and(|snap| self.scene.world.models_to_load(&snap.units) == 0)
+    }
+
     /// Everything loaded: eyes from the boat's model, the first sea, time runs.
     pub(super) fn begin(&mut self) {
         if let Some(snap) = self.link.latest() {

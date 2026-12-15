@@ -143,8 +143,12 @@ impl HullMapBuilder {
     }
 
     /// Writes the layout of this frame's map; [`Self::record`] builds it.
-    pub(super) fn write(&mut self, queue: &wgpu::Queue, uniforms: &HullMapUniforms) {
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(uniforms));
+    pub(super) fn write(
+        &mut self,
+        queue: &crate::frame_queue::FrameQueue,
+        uniforms: &HullMapUniforms,
+    ) {
+        queue.write_uniform(&self.uniforms, 0, bytemuck::bytes_of(uniforms));
         self.pending = true;
     }
 

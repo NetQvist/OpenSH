@@ -72,6 +72,9 @@ pub(super) struct Scene3d {
     /// The exposure settings outside, kept while indoors.
     pub(super) outdoor_exposure: Option<opensh_render::ExposureSettings>,
     pub(super) instances: Vec<DrawInstance>,
+    /// This frame's build saw no view of the world: the effects and the land's pieces
+    /// were left out ([`Self::compose`] adds them if the event camera opened since).
+    pub(super) world_skipped: bool,
     pub(super) sea: SeaWorker,
     pub(super) sea_state: SeaState,
     pub(super) sea_upload: SeaUpload,
@@ -91,6 +94,8 @@ pub(super) struct Scene3d {
     pub(super) pennants_up: bool,
     /// The pennants flown on the player's boat (model names, point order).
     pub(super) pennants: Vec<String>,
+    /// The water on the view's lens (rain, a dipped periscope).
+    pub(super) lens: crate::sky::LensWater,
     /// When the pennants were last raised or lowered (simulation seconds).
     pub(super) pennants_changed: Option<f64>,
 }
@@ -147,6 +152,7 @@ impl Scene3d {
             want_interior: None,
             outdoor_exposure: None,
             instances: Vec::new(),
+            world_skipped: false,
             sea: start.sea,
             sea_state: start.sea_state,
             sea_upload: SeaUpload::default(),
@@ -159,6 +165,7 @@ impl Scene3d {
             pennants_up: false,
             pennants: Vec::new(),
             pennants_changed: None,
+            lens: crate::sky::LensWater::default(),
         }
     }
 
@@ -311,6 +318,7 @@ impl Scene3d {
         // Models of units that appeared since (e.g. a new class) load on the model loader
         // and show once they are in (`world::loader`).
         let world_perf = crate::perf::scope(crate::perf::Stage::World);
+        self.world_skipped = !self.world_seen(input);
         let models_tag = crate::memory::scope(crate::memory::Tag::MODELS);
         self.world.set_focus(Some(frame.origin));
         self.world.stream(renderer, vfs, &snap.units);
@@ -577,13 +585,18 @@ impl Scene3d {
         } else {
             self.crews.record_player(snap, poses, &self.gun_aims, time);
         }
+        let seen = self.world_seen(input);
         if let Some(land) = self.land.as_mut() {
             let _tag = crate::memory::scope(crate::memory::Tag::LAND);
             let _perf = crate::perf::scope(crate::perf::Stage::Land);
             if let Err(e) = land.update(renderer, frame, UploadCap::FRAME) {
                 tracing::warn!("land: {e:#}");
             }
-            land.draw(frame.origin, &mut self.instances);
+            // The stream follows the eye while hidden (no tiles missing when the world
+            // shows again); the harbour pieces are listed only for a view of the world.
+            if seen {
+                land.draw(frame.origin, &mut self.instances);
+            }
         }
     }
 
@@ -606,7 +619,7 @@ impl Scene3d {
         let shape = |u: &opensh_sim::snapshot::UnitView| world.shape(u);
         let effects_perf = crate::perf::scope(crate::perf::Stage::Effects);
         let effects_tag = crate::memory::scope(crate::memory::Tag::EFFECTS);
-        let effects = self.effects.build(&EffectsInput {
+        let effects_input = EffectsInput {
             time,
             units: &snap.units,
             poses,
@@ -615,7 +628,14 @@ impl Scene3d {
             wind,
             periscope: snap.player.as_ref().map(|p| (p.id, view.periscope_height)),
             shape: &shape,
-        });
+        };
+        // No view shows the world (a room, a full-screen page): nothing to build, the
+        // renderer draws none of it; only the state the next build goes on from.
+        if !self.world_seen(input) {
+            self.effects.record_hidden(&effects_input);
+            return;
+        }
+        let effects = self.effects.build(&effects_input);
         drop(effects_tag);
         drop(effects_perf);
         effects.with_frame(|f| renderer.set_effects(Some(f)));
@@ -642,7 +662,17 @@ impl Scene3d {
             hydrophone,
             ..
         } = *input;
+        // The event camera opened after the build left the world's effects and land out.
+        if self.world_skipped && self.world_seen(input) {
+            self.world_skipped = false;
+            let wind = self.sea_state.wind.direction * self.sea_state.wind.speed;
+            self.build_effects(renderer, input, wind);
+            if let Some(land) = self.land.as_ref() {
+                land.draw(frame.origin, &mut self.instances);
+            }
+        }
         let mut lighting = self.sky.apply(renderer, time, frame.origin);
+        self.apply_storm(renderer, input);
         crate::combat::light_by_flares(&mut lighting, &self.combat_view, frame.origin);
         self.night = self.sky.sun().sun_elevation_deg() < crate::game_hud::NIGHT_SUN_ELEVATION;
         // Indoors: the room's camera, light and instances instead of the world's.
@@ -710,6 +740,43 @@ impl Scene3d {
                 }
             }
         }
+    }
+}
+
+impl Scene3d {
+    /// The lightning around the player's boat and the drops on the view's lens this frame
+    /// (`crate::sky::MissionSky::apply_storm`).
+    fn apply_storm(&mut self, renderer: &mut Renderer, input: &SceneInput<'_>) {
+        let SceneInput {
+            snap,
+            poses,
+            frame,
+            time,
+            dt,
+            ..
+        } = *input;
+        let eye = frame.camera.position;
+        let eye_world = frame.origin + eye.as_dvec3();
+        // At the player's boat on the sea (the camera's place without one): the flashes
+        // stand around the boat, not the camera.
+        let boat = snap
+            .player
+            .as_ref()
+            .and_then(|p| poses.iter().find(|u| u.id == p.id))
+            .map_or(eye_world, |p| p.position);
+        let anchor = (glam::DVec3::new(boat.x, 0.0, boat.z) - frame.origin).as_vec3();
+        let sea_y = self.sea.latest().map_or(0.0, |s| {
+            s.height(glam::DVec2::new(eye_world.x, eye_world.z))
+        });
+        let wet = self.lens.update(
+            dt.unwrap_or(0.0),
+            crate::sky::wet_lens_view(frame.mode),
+            eye_world.y < sea_y,
+            self.sky.lens_wetness(),
+        );
+        let clock = self.lens.clock;
+        self.sky
+            .apply_storm(renderer, time, anchor, eye, wet, clock);
     }
 }
 

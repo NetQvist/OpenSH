@@ -96,7 +96,7 @@ pub(crate) struct ReflectionPass {
 impl ReflectionPass {
     pub fn new(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         frame_layout: &wgpu::BindGroupLayout,
         material_layout: &wgpu::BindGroupLayout,
     ) -> Self {
@@ -149,7 +149,7 @@ impl ReflectionPass {
         });
         let (color, depth) = textures(device, (1, 1));
         let uniforms = uniform_buffer(device);
-        queue.write_buffer(&uniforms, 0, bytemuck::bytes_of(&ReflectionUniforms::OFF));
+        queue.write_uniform(&uniforms, 0, bytemuck::bytes_of(&ReflectionUniforms::OFF));
         let off = bind_group(device, &layout, &uniforms, &color, &depth, &sampler);
         Self {
             layout,
@@ -177,7 +177,7 @@ impl ReflectionPass {
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         slot: ReflectionSlot,
         size: (u32, u32),
         view: &ReflectionView,
@@ -205,7 +205,7 @@ impl ReflectionPass {
         }
         if let Some(p) = entry {
             let u = ReflectionUniforms::new(view, size, image);
-            queue.write_buffer(&p.uniforms, 0, bytemuck::bytes_of(&u));
+            queue.write_uniform(&p.uniforms, 0, bytemuck::bytes_of(&u));
         }
     }
 

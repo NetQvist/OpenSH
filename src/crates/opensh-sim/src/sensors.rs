@@ -302,12 +302,9 @@ pub(crate) fn sensor_set_value(
     key: &str,
 ) -> Option<f64> {
     use opensh_formats::controllers;
-    let bytes = vfs
-        .read(path)
+    // Shared with the other readers of the library file (`opensh_assets::shared::scene`).
+    let dat = opensh_assets::shared::scene(vfs, path)
         .map_err(|e| tracing::warn!("{path}: {e}; visual sensor defaults used"))
-        .ok()?;
-    let dat = opensh_formats::scene::Scene::parse(&bytes)
-        .map_err(|e| tracing::warn!("{path}: {e}"))
         .ok()?;
     let found = dat.controllers.iter().find_map(|c| {
         if c.class != class || !dat.name(c.target)?.trim().eq_ignore_ascii_case(name) {

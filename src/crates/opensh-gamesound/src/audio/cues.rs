@@ -6,6 +6,9 @@ use super::*;
 /// Fade when a ringing sound is cut (s; *ours*: a bell stopped, not clipped).
 const RING_FADE: f32 = 0.1;
 
+/// Where a far thunder is placed: this share of its sound's audible radius (*ours*).
+const THUNDER_EDGE: f64 = 0.9;
+
 /// The one-shot gate and what the cues of events need.
 #[derive(Debug)]
 pub(super) struct CueRouter {
@@ -85,6 +88,51 @@ impl GameAudio {
             }
             None => self.cues.limiter.unbind(),
         }
+    }
+
+    /// The thunder of a lightning flash (`documentation/game/sound.md`, "Thunder"): the
+    /// table's sound of the flash's particle effect `effect` (`Particles.P<nn>_<effect>`),
+    /// from the bolt at `at` (mission frame), after `delay` seconds (the sound's travel).
+    /// A bolt beyond the sound's audible radius is heard from its direction at the edge of
+    /// that radius (the table's fall-off then makes it a far rumble). Returns whether a
+    /// sound was started.
+    pub fn thunder(&mut self, effect: &str, at: DVec3, delay: f32) -> bool {
+        let Some(name) = self
+            .cues
+            .effect_sounds
+            .get(&effect.to_ascii_lowercase())
+            .cloned()
+        else {
+            tracing::debug!("thunder of {effect}: no sound in the table");
+            return false;
+        };
+        let bank = self.audio.bank().clone();
+        let Some(def) = bank.id(&name).and_then(|id| bank.def(id)) else {
+            return false;
+        };
+        let at = match self.cues.ear {
+            Some(ear) if def.max_radius > 0.0 => {
+                let d = at - ear;
+                let reach = f64::from(def.max_radius) * THUNDER_EDGE;
+                if d.length() > reach {
+                    ear + d.normalize_or_zero() * reach
+                } else {
+                    at
+                }
+            }
+            _ => at,
+        };
+        let before = self.cues.limiter.stats().played;
+        let cue = sound_map::Cue {
+            sound: "",
+            at: Some(at),
+            interior: false,
+            delay: delay.max(0.0),
+            source: None,
+            ring: None,
+        };
+        self.play_cue(&cue, Some(&name));
+        self.cues.limiter.stats().played > before
     }
 
     /// Cuts the sounds that have rung their time ([`sound_map::Cue::ring`]).

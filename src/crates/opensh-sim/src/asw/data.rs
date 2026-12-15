@@ -16,6 +16,7 @@
 //!   link them by name with date windows (`notes/formats/sns.md`).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use opensh_assets::unit::{UnitOptions, select_equipment};
 use opensh_formats::container::ObjectId;
@@ -267,7 +268,7 @@ impl AswLibrary {
         sims.sort_by_key(|p| {
             !(p.eq_ignore_ascii_case(DEPTH_CHARGES_SIM) || p.eq_ignore_ascii_case(LAUNCHERS_SIM))
         });
-        let loaded: Vec<(Scene, Option<Scene>)> = sims
+        let loaded: Vec<(Arc<Scene>, Option<Arc<Scene>>)> = sims
             .iter()
             .filter_map(|sim| {
                 let bytes = vfs.read(sim).ok()?;
@@ -509,19 +510,13 @@ impl AswLibrary {
     }
 }
 
-fn scenes(vfs: &Vfs, sim: &str, dat: &str) -> Option<(Scene, Option<Scene>)> {
-    let parse = |path: &str| match vfs.read(path) {
-        Ok(bytes) => match Scene::parse(&bytes) {
-            Ok(s) => Some(s),
-            Err(e) => {
-                tracing::warn!("{path}: {e}");
-                None
-            }
-        },
-        Err(e) => {
-            tracing::warn!("{path}: {e}; anti-submarine defaults used");
-            None
-        }
+/// The scene files `sim` and `dat` (`None` when the same), each parsed once for every
+/// reader of the library (`opensh_assets::shared::scene`).
+fn scenes(vfs: &Vfs, sim: &str, dat: &str) -> Option<(Arc<Scene>, Option<Arc<Scene>>)> {
+    let parse = |path: &str| {
+        opensh_assets::shared::scene(vfs, path)
+            .map_err(|e| tracing::warn!("{path}: {e}; anti-submarine defaults used"))
+            .ok()
     };
     let s = parse(sim)?;
     let d = if dat == sim { None } else { parse(dat) };

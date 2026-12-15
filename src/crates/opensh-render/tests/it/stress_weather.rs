@@ -105,6 +105,68 @@ fn stress_weather_cost() {
     }
     text += &format!("; storm on LOW settings {storm_low:.3} ms");
     eprintln!("{text}");
+    // The storm with a lightning flash (a bolt and both glows, 512² textures) and drops on
+    // the lens (`documentation/rendering/storm.md`).
+    {
+        use glam::Vec2;
+        use opensh_render::scene::{ColorSpace, TextureData};
+        use opensh_render::{FlashFacing, FlashSprite, LensDroplets, LightningFrame};
+        let tex = |v: u8| TextureData {
+            label: "flash".into(),
+            width: 512,
+            height: 512,
+            pixels: vec![v; 512 * 512 * 4],
+            color_space: ColorSpace::Srgb,
+        };
+        r.set_lightning_textures(&[tex(200), tex(120)]);
+        r.set_droplet_texture(&TextureData {
+            label: "drops".into(),
+            width: 32,
+            height: 32,
+            pixels: (0..32 * 32)
+                .flat_map(|i| [(i * 7 % 256) as u8, (i * 13 % 256) as u8, 130, 255])
+                .collect(),
+            color_space: ColorSpace::Linear,
+        });
+        let sprite = |texture, position: Vec3, half: f32, facing| FlashSprite {
+            texture,
+            position,
+            half_size: Vec2::new(half, half * 2.0),
+            pivot: Vec2::new(0.5, 0.84),
+            facing,
+            radiance: Vec3::splat(5.0),
+            alpha_blended: facing == FlashFacing::Flat,
+        };
+        let sprites = [
+            sprite(
+                0,
+                Vec3::new(0.0, 200.0, -1500.0),
+                75.0,
+                FlashFacing::Upright,
+            ),
+            sprite(1, Vec3::new(0.0, 450.0, -1500.0), 600.0, FlashFacing::Flat),
+            sprite(1, Vec3::new(0.0, 0.5, -1500.0), 250.0, FlashFacing::Flat),
+        ];
+        r.set_weather(Some(&Weather::preset(WeatherPreset::Storm)));
+        r.set_lightning(Some(&LightningFrame {
+            sprites: &sprites,
+            light: Vec3::splat(0.1),
+        }));
+        r.set_lens_droplets(Some(&LensDroplets {
+            wetness: 1.0,
+            time_s: 3.0,
+            diffraction: 0.03,
+            water_speed: 3.0,
+            blur_mip: 4.0,
+        }));
+        let mut extras = f64::MAX;
+        for _ in 0..3 {
+            extras = extras.min(time(&mut r));
+        }
+        eprintln!("storm with a lightning flash and lens drops {extras:.3} ms");
+        r.set_lightning(None);
+        r.set_lens_droplets(None);
+    }
     // CPU: the per-frame preparation (lighting under the deck, uniforms).
     let lighting = Lighting::daylight(sun_direction(160.0, 30.0), SkyDesc::default());
     let storm = Weather::preset(WeatherPreset::Storm);

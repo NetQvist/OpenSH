@@ -188,8 +188,8 @@ during the mission) belong to the simulation; the renderer only draws the curren
   21:00 (sun 6.9° down) has a bright blue-grey sky (86, 108, 120) over a dark near sea and
   a far sea reflecting that sky more brightly still (the sea's share: `ocean.md`, reflected
   sky).
-- **Lightning**: not drawn. It was not seen in the original (no flash in the observed storm
-  screenshots, no texture or string in the data), so it is left out until observed.
+- **Lightning, rain splashes, lens droplets, cloud transition**: `storm.md` (from the
+  data's `Flash` controller, droplet map and transition mask).
 
 ### Values
 
@@ -245,16 +245,13 @@ is −`--yaw`. Screenshots (`tools/local/weather/`, 1280×720, the 7C unit, ocea
 
 Compared with the original's storm (observed screenshots, `notes/observed/presentation/storm.md`): flat blue-grey overcast
 (ours ≈ 85, 88, 98 at the top), slanted white streaks over the whole view, horizon lost in
-grey haze, no glint, no lightning — matching. Not matching yet: the original's night sea is
+grey haze, no glint, no lightning (ours strikes in a full storm only, `storm.md`) — matching. Not matching yet: the original's night sea is
 brighter than its sky (sRGB ≈ 9, 17, 24 against 4, 5, 7, `notes/observed/presentation/environment.md`); ours is darker
 than the sky.
 
 ### Not yet
 
 Volumetric or layered clouds (one 2.5D deck; no cloud tops from above, no god rays),
-temporal reprojection, snow cover on surfaces, lens droplets (the data has a droplet normal
-map, unused), the data's cloud layer as such (its dome, the clear-weather texture
-`CloudTextures[0]` with OAE's and GWX's thin clouds, the `CloudsColor` tint and the
-transition wipe through `CloudsTransition.tga`: `notes/formats/sky-scene.md`; the deck
-blends its kinds smoothly instead), lightning (not observed), the
-sea's night colour (above), rain hitting decks (splashes).
+temporal reprojection, snow cover on surfaces, the data's cloud layer as such (its dome,
+the clear-weather texture `CloudTextures[0]` with OAE's and GWX's thin clouds, the
+`CloudsColor` tint: `notes/formats/sky-scene.md`), the sea's night colour (above).

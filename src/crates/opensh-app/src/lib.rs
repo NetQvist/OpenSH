@@ -43,6 +43,7 @@ pub mod ship_spray;
 pub mod sinking;
 pub mod sky_data;
 pub mod splash;
+pub mod storm;
 pub mod textures;
 pub mod visual_damage;
 pub mod wake_strip;

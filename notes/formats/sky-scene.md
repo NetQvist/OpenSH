@@ -13,7 +13,7 @@ The colour tables keyed by sun height: `env.md`.
 ## The sky scene's nodes
 
 `data/scene.dat` has, under the node `Sky`: three lights (`SunReflection`, `SunLight`,
-`Ambient`), `Rain`, `Flash`, and four meshes (all three sets):
+`Ambient`), `Rain`, `Flash` (rain and lightning: `storm.md`), and four meshes (all three sets):
 
 | Node | Mesh | Material, texture | What it is (Confirmed from the geometry) |
 |---|---|---|---|
@@ -93,7 +93,7 @@ at 10 m a unit), OAE 6285, GWX 3245.
 | `Senin.tga` (weather 0) | 2 × 2, alpha 0: no clouds | 1024², white, alpha ≤ 85 (mean 2): wisps | 1024², blue-white, alpha ≤ 109 (mean 21): light clouds |
 | `Nori00.tga` (weather 1) | 1024², pale blue-white, alpha 1–199 (mean 49) | 1024², grey, alpha ≤ 70 | 1024², alpha ≤ 133 |
 | `Nori01.tga` (weather 2) | 1024², grey-blue 75–183, opaque | 1024², light grey, opaque | 2048², grey, opaque |
-| `CloudsTransition.tga` | 64², white, alpha a noise 0…245 (the same in all sets) | | |
+| `CloudsTransition.tga` | 64², white, alpha a horizontal ramp 0…245 from left to right, every row the same (all sets; `storm.md`) | | |
 | `sunhalo.tga` | 256², grey, a round glow, 192 in the middle to 0 at 0.81 of its half-size (OAE and GWX 223, a narrower core) | | |
 
 Our reading: the cloud texture of the weather in force, wiped to the next one through the

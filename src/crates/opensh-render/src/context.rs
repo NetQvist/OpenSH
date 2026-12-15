@@ -4,6 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::RenderError;
+use crate::frame_queue::FrameQueue;
 
 /// Requested graphics backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -108,7 +109,8 @@ pub struct GpuContext {
     pub(crate) instance: wgpu::Instance,
     pub(crate) adapter: wgpu::Adapter,
     pub(crate) device: wgpu::Device,
-    pub(crate) queue: wgpu::Queue,
+    /// The queue, its buffer writes through an upload ring ([`FrameQueue`]).
+    pub(crate) queue: FrameQueue,
     summary: AdapterSummary,
 }
 
@@ -215,6 +217,7 @@ impl GpuContext {
                 ..Default::default()
             })
             .await?;
+        let queue = FrameQueue::new(&device, queue);
         Ok(Self {
             instance,
             adapter,

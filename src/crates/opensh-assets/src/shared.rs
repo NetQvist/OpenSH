@@ -1,57 +1,100 @@
 //! Data derived from a data set's files, shared by every user that asks for the same key
 //! (`documentation/game/load-benchmark.md`): the library tables the simulation reads (the
 //! guns, the anti-submarine and air stores, the electronics), the large scene files that
-//! no [`crate::AssetCache`] keeps. A mission load asked for each of them 2–15 times, from
-//! the scenario's worker, the model workers, the rooms and the crews, each reading and
-//! parsing the files again.
+//! no [`crate::AssetCache`] keeps, and the library files readers parse for a few values
+//! ([`scene`]). A mission load asked for each of them 2–15 times, from the scenario's
+//! worker, the model workers, the rooms and the crews, each reading and parsing the files
+//! again.
 //!
 //! A value is held weakly: it lives while a user holds its `Arc` (the simulation keeps its
 //! libraries for the game), and while a [`Hold`] is alive (a load in progress) every value
-//! made is also kept, so users that only borrow it for a moment share it too. When the
-//! last hold ends, the kept values go: nothing stays from one load to the next that no
-//! game holds.
+//! made or found meanwhile is also kept by it, so users that only borrow it for a moment
+//! share it too. When a hold ends, what it kept goes unless another hold kept it too:
+//! nothing stays from one load to the next that no game holds, and the museum's preload
+//! in the menus keeps nothing alive through a mission's load.
 
 use std::any::Any;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
+use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
 
-/// Holds alive now.
-static HOLDS: AtomicUsize = AtomicUsize::new(0);
-/// The values made while a hold is alive.
-static KEPT: Mutex<Vec<Arc<dyn Any + Send + Sync>>> = Mutex::new(Vec::new());
+use crate::AssetError;
+
+/// A shared value, kept by a hold.
+type Value = Arc<dyn Any + Send + Sync>;
+
+/// What one hold keeps: the values by address (each once).
+struct Kept {
+    id: u64,
+    values: HashMap<usize, Value>,
+}
+
+/// The holds alive now.
+static HOLDS: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+/// Their number (checked without the lock).
+static LIVE_HOLDS: AtomicUsize = AtomicUsize::new(0);
+/// The next hold's id.
+static NEXT_HOLD: AtomicU64 = AtomicU64::new(0);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// While alive, every shared value made is kept ([`hold`]).
+/// While alive, every shared value made or found is kept ([`hold`]).
 #[derive(Debug)]
 #[must_use = "the values are kept only while the hold lives"]
-pub struct Hold(());
+pub struct Hold(u64);
 
-/// Keeps the shared values made from now until the returned hold (and every other) ends:
-/// take one for a load, drop it when the load is done or abandoned.
+/// Keeps the shared values made or found from now until the returned hold ends: take one
+/// for a load, drop it when the load no longer reads the data or is abandoned.
 pub fn hold() -> Hold {
-    HOLDS.fetch_add(1, Ordering::SeqCst);
-    Hold(())
+    let id = NEXT_HOLD.fetch_add(1, Ordering::Relaxed);
+    lock(&HOLDS).push(Kept {
+        id,
+        values: HashMap::new(),
+    });
+    LIVE_HOLDS.fetch_add(1, Ordering::SeqCst);
+    Hold(id)
 }
 
 impl Drop for Hold {
     fn drop(&mut self) {
-        if HOLDS.fetch_sub(1, Ordering::SeqCst) == 1 {
-            // Dropped outside the lock (large scenes free a lot).
-            let kept = std::mem::take(&mut *lock(&KEPT));
-            drop(kept);
-        }
+        let kept = {
+            let mut holds = lock(&HOLDS);
+            let i = holds.iter().position(|k| k.id == self.0);
+            i.map(|i| holds.swap_remove(i))
+        };
+        LIVE_HOLDS.fetch_sub(1, Ordering::SeqCst);
+        // Dropped outside the lock (large scenes free a lot).
+        drop(kept);
     }
 }
 
-/// The number of values kept by holds now (tests, the benchmark).
+/// Every live hold keeps `v`.
+fn keep<T: Send + Sync + 'static>(v: &Arc<T>) {
+    if LIVE_HOLDS.load(Ordering::SeqCst) == 0 {
+        return;
+    }
+    // The address is unique while any hold keeps the value.
+    let addr = Arc::as_ptr(v) as usize;
+    for k in lock(&HOLDS).iter_mut() {
+        k.values.entry(addr).or_insert_with(|| v.clone() as Value);
+    }
+}
+
+/// The number of distinct values kept by holds now (tests, the benchmark).
 pub fn kept() -> usize {
-    lock(&KEPT).len()
+    let holds = lock(&HOLDS);
+    let mut all: Vec<usize> = holds
+        .iter()
+        .flat_map(|k| k.values.keys().copied())
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all.len()
 }
 
 /// One slot per key: the value while someone holds it.
@@ -104,13 +147,12 @@ impl<T: Send + Sync + 'static> Shared<T> {
         };
         let mut weak = lock(&slot);
         if let Some(v) = weak.upgrade() {
+            keep(&v);
             return Ok(v);
         }
         let v = Arc::new(build()?);
         *weak = Arc::downgrade(&v);
-        if HOLDS.load(Ordering::SeqCst) > 0 {
-            lock(&KEPT).push(v.clone());
-        }
+        keep(&v);
         Ok(v)
     }
 
@@ -121,6 +163,21 @@ impl<T: Send + Sync + 'static> Shared<T> {
             Ok(v) => v,
         }
     }
+}
+
+/// The scene file `path` of `vfs`'s data set, read and parsed once for every user while
+/// someone holds it or a [`Hold`] is alive: the large scenes of the asset caches
+/// ([`crate::AssetCache::scene`]) and the library files that readers outside a cache
+/// parse for a few values (the sensor libraries, the anti-submarine and hazard
+/// libraries). Errors are not kept.
+pub fn scene(vfs: &Vfs, path: &str) -> Result<Arc<Scene>, AssetError> {
+    static SCENES: Shared<Scene> = Shared::new();
+    let key = format!(
+        "{}{}",
+        crate::textures::data_key(vfs),
+        opensh_vfs::normalise(path)
+    );
+    SCENES.get_or_try(&key, || crate::model::parse_scene(vfs, path))
 }
 
 #[cfg(test)]
@@ -147,7 +204,7 @@ mod tests {
         // Errors are not kept.
         assert!(S.get_or_try("e", || Err::<u32, ()>(())).is_err());
         assert_eq!(*S.get_or_try("e", build(4)).unwrap(), 4);
-        // With a hold: kept although nobody holds it, until the last hold ends.
+        // With holds: kept although nobody holds it, until the last hold that kept it ends.
         let h1 = hold();
         let h2 = hold();
         let w = Arc::downgrade(&S.get_or_try("b", build(5)).unwrap());
@@ -156,7 +213,21 @@ mod tests {
         assert!(w.upgrade().is_some());
         drop(h2);
         assert!(w.upgrade().is_none(), "freed with the last hold");
-        // 1, 3, 4 and 5 were built; 2 and 6 found the value made before.
-        assert_eq!(BUILDS.load(Ordering::SeqCst), 4);
+        // A hold keeps what was made or found while it lived, not what an earlier one
+        // made.
+        let h1 = hold();
+        let c = Arc::downgrade(&S.get_or_try("c", build(7)).unwrap());
+        let d = Arc::downgrade(&S.get_or_try("d", build(8)).unwrap());
+        let h2 = hold();
+        assert_eq!(*S.get_or_try("d", build(9)).unwrap(), 8);
+        assert_eq!(kept(), 2);
+        drop(h1);
+        assert!(c.upgrade().is_none(), "kept by the first hold only");
+        assert!(d.upgrade().is_some(), "found under the second hold");
+        drop(h2);
+        assert!(d.upgrade().is_none());
+        assert_eq!(kept(), 0);
+        // 1, 3, 4, 5, 7 and 8 were built; 2, 6 and 9 found the value made before.
+        assert_eq!(BUILDS.load(Ordering::SeqCst), 6);
     }
 }

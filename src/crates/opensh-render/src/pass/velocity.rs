@@ -242,11 +242,11 @@ impl VelocityPass {
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         uniforms: &VelocityUniforms,
         moving: &[(MeshHandle, MovingRaw)],
     ) {
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(uniforms));
+        queue.write_uniform(&self.uniforms, 0, bytemuck::bytes_of(uniforms));
         if moving.is_empty() {
             return;
         }

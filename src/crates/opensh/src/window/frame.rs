@@ -290,6 +290,19 @@ impl Game {
         crate::memory::with_tag(crate::memory::Tag::SOUND, || {
             sound.update(&audio, dt.unwrap_or(0.0))
         });
+        // The thunder of each new flash around the boat, after the sound's travel.
+        if !self.link.paused {
+            let ears = audio.ears.position;
+            let boat = snap
+                .player
+                .as_ref()
+                .and_then(|p| poses.iter().find(|u| u.id == p.id))
+                .map_or(ears, |p| p.position);
+            let anchor = glam::DVec3::new(boat.x, 0.0, boat.z);
+            for t in self.scene.sky.thunders(time, anchor, ears) {
+                sound.thunder(&t.effect, t.at, t.delay);
+            }
+        }
     }
 }
 

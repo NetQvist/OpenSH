@@ -21,6 +21,27 @@ struct Precip {
 @group(1) @binding(0) var<uniform> px: Precip;
 @group(1) @binding(1) var scene_depth: DEPTH_TEXTURE_TYPE;
 
+// One lightning sprite (src/storm.rs `FlashSpriteRaw`).
+struct FlashSprite {
+    // xyz: the point the sprite's pivot stands at (render frame); w: texture layer.
+    center: vec4<f32>,
+    // x, y: half width and half height (m); z, w: the pivot (u, v from the top left).
+    size: vec4<f32>,
+    // rgb: radiance at full texture; w: 0 upright and facing the camera, 1 flat (facing
+    // up), + 2 when the texture is blended by its alpha (else added by its colour).
+    radiance: vec4<f32>,
+};
+
+// The storm's draws (src/storm.rs `StormUniforms`).
+struct Storm {
+    // x: lightning sprites, y: rain splash instances, z: splash strength, w: unused.
+    counts: vec4<f32>,
+    sprites: array<FlashSprite, 16>,
+};
+@group(1) @binding(2) var<uniform> storm: Storm;
+@group(1) @binding(3) var flash_tex: texture_2d_array<f32>;
+@group(1) @binding(4) var flash_samp: sampler;
+
 // Box edge (m) around the camera holding the drops and the flakes. *Guess*: streaks
 // farther away are too thin to see; the fog stands in for them.
 const RAIN_BOX: f32 = 24.0;
@@ -192,4 +213,229 @@ struct ReactiveOut {
 fn fs_reactive(in: VsOut) -> ReactiveOut {
     let c = shade(in);
     return ReactiveOut(c, vec4<f32>(0.0, c.a, 0.0, 0.0));
+}
+
+// ---- Rain splashes on decks (documentation/rendering/storm.md, "Rain splashes") ------
+//
+// Instance i is a splash that comes back every SPLASH_PERIOD seconds at a new hashed point
+// of the picture; the vertex stage reads the scene depth there and keeps the splash only
+// on a near, upward-facing surface (a deck, a tower's top, a ship's deck nearby, the sea).
+// A crown that widens and fades over SPLASH_LIFE, lit like the drops. *Our choice*: the
+// data has no rain splash; sizes and times are those of real drops.
+
+const SPLASH_PERIOD: f32 = 0.35;
+const SPLASH_LIFE: f32 = 0.12;
+// Nearest and farthest splash (m; nearer ones fade in over the next 2 m) and its width at
+// full size (m).
+const SPLASH_NEAR: f32 = 3.0;
+const SPLASH_FAR: f32 = 25.0;
+const SPLASH_SIZE: f32 = 0.10;
+// Widest splash on screen (pixels).
+const SPLASH_MAX_PX: f32 = 24.0;
+// Brightness over the rain streaks' (a crown covers more of its quad than a streak).
+const SPLASH_GAIN: f32 = 0.5;
+
+struct SplashOut {
+    @builtin(position) clip: vec4<f32>,
+    // x: across (-1 … 1), y: up (0 … 1).
+    @location(0) uv: vec2<f32>,
+    // x: age share (0 … 1), y: distance from the camera, z: coverage of the real size.
+    @location(1) @interpolate(flat) params: vec4<f32>,
+};
+
+fn scene_point(pixel: vec2<i32>) -> vec4<f32> {
+    let size = vec2<i32>(px.viewport.xy) - vec2<i32>(1);
+    let q = clamp(pixel, vec2<i32>(0), size);
+    let depth = textureLoad(scene_depth, q, 0);
+    let ndc = vec2<f32>(
+        (f32(q.x) + 0.5) / px.viewport.x * 2.0 - 1.0,
+        1.0 - (f32(q.y) + 0.5) / px.viewport.y * 2.0,
+    );
+    let p = px.inv_view_proj * vec4<f32>(ndc, max(depth, 1e-7), 1.0);
+    return vec4<f32>(p.xyz / p.w, depth);
+}
+
+@vertex
+fn vs_splash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> SplashOut {
+    var out: SplashOut;
+    out.clip = vec4<f32>(0.0);
+    out.uv = vec2<f32>(0.0);
+    out.params = vec4<f32>(0.0);
+    let t = frame.weather.precip.w;
+    let phase = wx_hash(vec3<u32>(ii, 29u, 7u)).x;
+    let cycle_f = floor(t / SPLASH_PERIOD + phase);
+    let age = (t / SPLASH_PERIOD + phase - cycle_f) * SPLASH_PERIOD;
+    if age > SPLASH_LIFE {
+        return out;
+    }
+    let cycle = u32(i32(cycle_f) & 0x7fffffff);
+    let r = wx_hash(vec3<u32>(ii, cycle, 41u));
+    let pixel = vec2<i32>(r.xy * px.viewport.xy);
+    let p = scene_point(pixel);
+    // The sky (depth 0) or too far.
+    if p.w <= 0.0 {
+        return out;
+    }
+    let cam = frame.camera_pos.xyz;
+    let dist = distance(p.xyz, cam);
+    if dist > SPLASH_FAR || dist < SPLASH_NEAR {
+        return out;
+    }
+    // Upward-facing: the surface's normal from the neighbouring depths.
+    let px1 = scene_point(pixel + vec2<i32>(2, 0)).xyz;
+    let py1 = scene_point(pixel + vec2<i32>(0, 2)).xyz;
+    let n = normalize(cross(px1 - p.xyz, py1 - p.xyz));
+    if abs(n.y) < 0.7 {
+        return out;
+    }
+    let share = age / SPLASH_LIFE;
+    let width = SPLASH_SIZE * (0.6 + 0.8 * r.z) * (0.4 + 0.6 * share);
+    let height = width * (0.7 + 0.6 * r.w) * (1.0 - 0.4 * share);
+    let to_cam = cam - p.xyz;
+    var right = normalize(vec3<f32>(to_cam.z, 0.0, -to_cam.x));
+    if length(to_cam.xz) < 1e-3 {
+        right = vec3<f32>(1.0, 0.0, 0.0);
+    }
+    let side = f32(vi & 1u) * 2.0 - 1.0;
+    let up = f32(vi >> 1u);
+    // At least a pixel and a half wide (coverage keeps the brightness).
+    let focal = px.viewport.w;
+    let real_px = width * focal / max(dist, 1e-3);
+    if real_px > SPLASH_MAX_PX {
+        return out;
+    }
+    let grow = max(1.5 / max(real_px, 1e-4), 1.0);
+    let pos = p.xyz + right * (side * 0.5 * width * grow) + vec3<f32>(0.0, up * height * grow + 0.01, 0.0);
+    out.clip = frame.view_proj * vec4<f32>(pos, 1.0);
+    out.uv = vec2<f32>(side, up);
+    let near = smoothstep(SPLASH_NEAR, SPLASH_NEAR + 2.0, dist);
+    out.params = vec4<f32>(share, dist, near / (grow * grow), 0.0);
+    return out;
+}
+
+fn shade_splash(in: SplashOut) -> vec4<f32> {
+    if eye_underwater(frame.camera_forward.xyz) {
+        discard;
+    }
+    // A crown: a ring's rim seen from the side (bright at both ends and the base), thin
+    // streaks of spray thrown up from it; all fading as it widens.
+    let x = in.uv.x;
+    let y = in.uv.y;
+    let ax = abs(x) - 0.7;
+    let rim = exp(-ax * ax / 0.03) * (1.0 - y) * (1.0 - y);
+    let base = (1.0 - smoothstep(0.0, 0.2, y)) * (1.0 - x * x) * 0.5;
+    let shape = clamp(max(rim, base), 0.0, 1.0);
+    let fade = (1.0 - in.params.x) * (1.0 - smoothstep(0.6 * SPLASH_FAR, SPLASH_FAR, in.params.y));
+    let a = RAIN_ALPHA * shape * fade * in.params.z * storm.counts.z;
+    if a < 1e-4 {
+        discard;
+    }
+    let night = smoothstep(0.0, 1.0, clamp(-frame.sun_dir.y / 0.2079, 0.0, 1.0));
+    let radiance = SPLASH_GAIN * (1.6 + RAIN_NIGHT_GAIN * night) * frame.sky_color.rgb;
+    return vec4<f32>(radiance * a, a);
+}
+
+@fragment
+fn fs_splash(in: SplashOut) -> @location(0) vec4<f32> {
+    return shade_splash(in);
+}
+
+@fragment
+fn fs_splash_reactive(in: SplashOut) -> ReactiveOut {
+    let c = shade_splash(in);
+    return ReactiveOut(c, vec4<f32>(0.0, c.a, 0.0, 0.0));
+}
+
+// ---- Lightning (documentation/rendering/storm.md, "Lightning") -----------------------
+//
+// The flash's sprites from the data (the bolt, the glows on the clouds and the sea) as
+// quads around their pivot: upright ones turned to face the camera about the vertical,
+// flat ones lying level. Added to the picture (premultiplied, alpha 0), seen through the
+// fog, hidden by the scene in front.
+
+// The share of the fog's depth the lightning's sprites are seen through. *Our choice*.
+const FLASH_FOG_SHARE: f32 = 0.5;
+
+struct FlashOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    // rgb: radiance; w: texture layer.
+    @location(1) @interpolate(flat) radiance: vec4<f32>,
+    // x: distance from the camera; y: 1 = blended by the texture's alpha.
+    @location(2) @interpolate(flat) params: vec4<f32>,
+    @location(3) world: vec3<f32>,
+};
+
+@vertex
+fn vs_flash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> FlashOut {
+    let s = storm.sprites[ii];
+    let u = f32(vi & 1u);
+    let v = 1.0 - f32(vi >> 1u);
+    let mode = s.radiance.w;
+    let flat_quad = (mode - 2.0 * floor(mode / 2.0)) > 0.5;
+    let cam = frame.camera_pos.xyz;
+    var right: vec3<f32>;
+    var up: vec3<f32>;
+    if flat_quad {
+        right = vec3<f32>(1.0, 0.0, 0.0);
+        up = vec3<f32>(0.0, 0.0, -1.0);
+    } else {
+        let to_cam = cam - s.center.xyz;
+        right = normalize(vec3<f32>(to_cam.z, 0.0, -to_cam.x) + vec3<f32>(1e-6, 0.0, 0.0));
+        up = vec3<f32>(0.0, 1.0, 0.0);
+    }
+    let pos = s.center.xyz
+        + right * ((u - s.size.z) * 2.0 * s.size.x)
+        + up * ((s.size.w - v) * 2.0 * s.size.y);
+    var out: FlashOut;
+    out.clip = frame.view_proj * vec4<f32>(pos, 1.0);
+    out.uv = vec2<f32>(u, v);
+    out.radiance = vec4<f32>(s.radiance.rgb, s.center.w);
+    out.params = vec4<f32>(distance(pos, cam), select(0.0, 1.0, mode >= 2.0), 0.0, 0.0);
+    out.world = pos;
+    return out;
+}
+
+fn shade_flash(in: FlashOut) -> vec4<f32> {
+    if eye_underwater(frame.camera_forward.xyz) {
+        discard;
+    }
+    let dist = distance(in.world, frame.camera_pos.xyz);
+    let depth = textureLoad(scene_depth, vec2<i32>(in.clip.xy), 0);
+    if depth > 0.0 {
+        let ndc = vec2<f32>(
+            in.clip.x / px.viewport.x * 2.0 - 1.0,
+            1.0 - in.clip.y / px.viewport.y * 2.0,
+        );
+        let p = px.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
+        if distance(p.xyz / p.w, frame.camera_pos.xyz) < dist {
+            discard;
+        }
+    }
+    let t = textureSample(flash_tex, flash_samp, in.uv, i32(in.radiance.w + 0.5));
+    // Added sprites by their colour (black is nothing), blended ones by colour × alpha.
+    let level = select(t.rgb, t.rgb * t.a, in.params.y > 0.5);
+    let dir = (in.world - frame.camera_pos.xyz) / max(dist, 1e-3);
+    // Through half the fog's depth: the bolt's light, far brighter than the scene, still
+    // shows through the rain's haze as its glow (*our choice*).
+    var through = 1.0;
+    if wx_on() {
+        through = exp(-FLASH_FOG_SHARE * wx_fog_depth(dir, dist));
+    }
+    let c = in.radiance.rgb * level * through;
+    if max(c.r, max(c.g, c.b)) <= 0.0 {
+        discard;
+    }
+    return vec4<f32>(c, 0.0);
+}
+
+@fragment
+fn fs_flash(in: FlashOut) -> @location(0) vec4<f32> {
+    return shade_flash(in);
+}
+
+@fragment
+fn fs_flash_reactive(in: FlashOut) -> ReactiveOut {
+    let c = shade_flash(in);
+    return ReactiveOut(c, vec4<f32>(0.0, min(max(c.r, max(c.g, c.b)), 1.0), 0.0, 0.0));
 }

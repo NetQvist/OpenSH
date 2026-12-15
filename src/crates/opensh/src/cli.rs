@@ -100,6 +100,11 @@ pub struct Args {
     /// rates (`documentation/game/README.md`, a testing aid).
     #[arg(long)]
     pub weather_at: Option<String>,
+    /// Headless screenshot: show the next lightning flash of the schedule in front of the
+    /// camera this many seconds into it (a storm only; `documentation/rendering/storm.md`,
+    /// "Lightning"; a testing aid).
+    #[arg(long)]
+    pub flash_age: Option<f32>,
     /// Headless: simulate this many ticks (20 per second) without a window, then print the
     /// final state (and render `--screenshot` if given).
     #[arg(long)]

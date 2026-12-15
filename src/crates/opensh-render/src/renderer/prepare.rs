@@ -32,6 +32,8 @@ pub(super) struct FrameScratch {
     instances: Vec<InstanceRaw>,
     /// The hull map's layout and the CPU's queries of it.
     hull_field: HullField,
+    /// The wake curves' working buffers.
+    wakes: wake::TrailScratch,
 }
 
 /// What the preparation steps of one frame share.
@@ -185,6 +187,7 @@ impl Renderer {
                 self.ocean.origin().unwrap_or_default(),
                 self.effects.time,
                 fx.kelvin_waves,
+                &mut scratch.wakes,
             )
         } else {
             (WakeUniforms::default(), 0)
@@ -476,7 +479,14 @@ impl Renderer {
         } else {
             self.weather.particle_count()
         };
-        self.precip.prepare(queue, precip, &precip_uniforms);
+        let (splashes, splash_strength) = if v.indoor {
+            (0, 0.0)
+        } else {
+            self.weather.splashes()
+        };
+        let flash: &[crate::storm::FlashSprite] = if v.indoor { &[] } else { &self.storm.sprites };
+        let storm = crate::storm::StormUniforms::new(flash, splashes, splash_strength);
+        self.precip.prepare(queue, precip, &precip_uniforms, &storm);
         // The sea covers the ground: the sky shows the horizon at the sea's edge samples.
         frame_uniforms.sun_disc[2] = if v.ocean { 1.0 } else { 0.0 };
         // The water volume under the sea, and where its surface is at the camera.
@@ -497,7 +507,7 @@ impl Renderer {
         }
         self.camera_under_water =
             frame_uniforms.water[1] > 0.5 && camera.position.y < frame_uniforms.water[0];
-        queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniforms));
+        queue.write_uniform(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniforms));
         if let Some(r) = reflection {
             // The mirrored view (`documentation/rendering/reflections.md`): its eye below the
             // sea, no sun shadows (the cascades are fitted to the camera's view), the water
@@ -509,7 +519,7 @@ impl Renderer {
             u.camera_forward = r.forward.extend(0.0).to_array();
             u.shadow_params[0] = 0.0;
             u.water = [-1.0e30, 1.0, r.level, u.water[3]];
-            queue.write_buffer(self.reflection.frame_buffer(), 0, bytemuck::bytes_of(&u));
+            queue.write_uniform(self.reflection.frame_buffer(), 0, bytemuck::bytes_of(&u));
         }
         self.shadow.write_cascades(queue, cascades);
     }
@@ -584,6 +594,13 @@ impl Renderer {
             } else {
                 0.0
             };
+        // Drops on the lens: the main view only, not in a room.
+        let lens = self
+            .storm
+            .lens
+            .as_ref()
+            .filter(|_| main && self.interior.is_none());
+        (tonemap_uniforms.lens, tonemap_uniforms.lens2) = crate::storm::lens_params(lens);
         self.tonemap.write_uniforms(queue, &tonemap_uniforms);
         auto_exposure
     }

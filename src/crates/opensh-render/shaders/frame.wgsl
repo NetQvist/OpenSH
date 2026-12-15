@@ -129,6 +129,9 @@ struct Weather {
     // rgb: hue of the outdoor fill light (luminance 1, from the data's ambient colour);
     // w: 1 = set (else the sky's grey-blue by day, the night's blue).
     fill_tint: vec4<f32>,
+    // The cloud transition wipe: x 1 = the data's mask is set; y, z: the unit direction
+    // the change sweeps along (x, z); w: 1 / the span of the mask (1/m).
+    wipe: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var shadow_map: texture_depth_2d_array;

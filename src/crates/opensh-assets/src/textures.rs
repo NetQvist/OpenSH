@@ -366,6 +366,11 @@ impl TextureLibrary {
 /// (a scan of every `.dat`, most of a second on the mod packs), shared by all.
 type EmbeddedIndex = Arc<OnceLock<HashMap<String, String>>>;
 
+/// The bytes of `.dat` files the embedded-texture index scans at once at most (a larger
+/// file alone). *Our choice*: a few files of the largest size, so the scan's heap stays
+/// near this while it still uses the cores on the many small files.
+const INDEX_SCAN_BYTES: u64 = 160 << 20;
+
 /// The embedded-texture indexes by data set.
 static EMBEDDED: Mutex<Option<HashMap<String, EmbeddedIndex>>> = Mutex::new(None);
 
@@ -380,24 +385,42 @@ fn embedded_index(vfs: &Vfs) -> EmbeddedIndex {
         .clone();
     cell.get_or_init(|| {
         // Every file read and scanned on all cores, merged in path order (the first file
-        // keeps a name, as one by one).
-        let files: Vec<String> = vfs
+        // keeps a name, as one by one). The files go in runs of at most
+        // `INDEX_SCAN_BYTES` (a larger file alone): all cores reading the largest files at
+        // once held several hundred megabytes (the mod packs' rooms are 70 MB each).
+        let files: Vec<(String, u64)> = vfs
             .files_with_extension("dat")
             .into_iter()
-            .map(|e| e.path.clone())
+            .map(|e| (e.path.clone(), e.size))
             .collect();
-        let names =
-            opensh_core::parallel::map(files.len(), opensh_core::parallel::all_cores(), |i| {
-                let Ok(data) = vfs.read(&files[i]) else {
-                    return Vec::new();
-                };
-                scene::embedded_textures(&data).map_or_else(
-                    |_| Vec::new(),
-                    |found| found.into_iter().map(|(n, _)| n.to_lowercase()).collect(),
-                )
-            });
+        let scan = |path: &str| -> Vec<String> {
+            let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::TEXTURES);
+            let Ok(data) = vfs.read(path) else {
+                return Vec::new();
+            };
+            scene::embedded_textures(&data).map_or_else(
+                |_| Vec::new(),
+                |found| found.into_iter().map(|(n, _)| n.to_lowercase()).collect(),
+            )
+        };
+        let mut names: Vec<Vec<String>> = Vec::with_capacity(files.len());
+        let mut start = 0;
+        while start < files.len() {
+            let mut end = start + 1;
+            let mut bytes = files[start].1;
+            while end < files.len() && bytes + files[end].1 <= INDEX_SCAN_BYTES {
+                bytes += files[end].1;
+                end += 1;
+            }
+            names.extend(opensh_core::parallel::map(
+                end - start,
+                opensh_core::parallel::all_cores(),
+                |k| scan(&files[start + k].0),
+            ));
+            start = end;
+        }
         let mut index = HashMap::new();
-        for (path, names) in files.iter().zip(names) {
+        for ((path, _), names) in files.iter().zip(names) {
             for name in names {
                 index
                     .entry(name)

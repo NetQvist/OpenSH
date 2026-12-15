@@ -97,44 +97,17 @@ fn read_texture(vfs: &Vfs, key: &str) -> Result<Texture, String> {
 }
 
 /// Reads and decodes the interface textures at the normalised paths `keys` (with their mip
-/// chains) on up to all cores, each worker taking the next key; results in key order (an
-/// error as text). Needs no store, so it can run on a worker thread while the store is in
+/// chains) on all cores (`opensh_core::parallel`); results in key order (an error as
+/// text). Needs no store, so it can run on a worker thread while the store is in
 /// use; [`TextureStore::add_decoded`] takes the result. For preloading the station pages
 /// behind the loading screen (`documentation/ui/gpu-backend.md`, "Preloading").
 pub fn decode_textures(vfs: &Vfs, keys: &[String]) -> Vec<Result<Texture, String>> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let threads = std::thread::available_parallelism()
-        .map_or(4, std::num::NonZero::get)
-        .min(keys.len());
-    if threads <= 1 {
-        return keys.iter().map(|k| read_texture(vfs, k)).collect();
-    }
-    let next = AtomicUsize::new(0);
-    let mut parts: Vec<(usize, Result<Texture, String>)> = std::thread::scope(|s| {
-        let workers: Vec<_> = (0..threads)
-            .map(|_| {
-                s.spawn(|| {
-                    let mut out = Vec::new();
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(key) = keys.get(i) else {
-                            break out;
-                        };
-                        out.push((i, read_texture(vfs, key)));
-                    }
-                })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .flat_map(|w| match w.join() {
-                Ok(out) => out,
-                Err(panic) => std::panic::resume_unwind(panic),
-            })
-            .collect()
-    });
-    parts.sort_by_key(|(i, _)| *i);
-    parts.into_iter().map(|(_, r)| r).collect()
+    // On the shared pool; its threads charge the pixels to the caller's subsystem.
+    let tag = opensh_memtrack::current();
+    opensh_core::parallel::map(keys.len(), opensh_core::parallel::all_cores(), |i| {
+        let _tag = opensh_memtrack::scope(tag);
+        read_texture(vfs, &keys[i])
+    })
 }
 
 impl TextureStore {

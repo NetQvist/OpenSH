@@ -33,16 +33,19 @@ Each step runs in a redraw of the loading screen with a budget of about 40 ms
 (`LOAD_BUDGET`); a minimized window gets no redraws, so then the steps run from
 `about_to_wait` without drawing (before, the load stopped until the window was restored).
 
-1. A menu launch reads the mission on a worker (`Load::Reading`); meanwhile the main
-   thread opens the land data and loads the original HUD (once per run), one per step.
+1. The original HUD (once per run, and again when the text language changes) loads on a
+   worker from the load's start (`start_hud`: the interface's pages, fonts and bitmaps
+   read and decoded there; it took one 80–130 ms main-thread step on the mod packs). A
+   menu launch reads the mission on another worker (`Load::Reading`); meanwhile the main
+   thread opens the land data.
 2. When the scenario is in, what the game needs from the data alone starts on workers
    (`lifecycle::Prelude`): the log's messages, the recognition manual and the map; the
    ground textures of the season, resampled and mipmapped (`TerrainLook::prepare`); the
    hull washes' strips; the boat's rooms (`preload::spawn_rooms`). The loading screen
    draws while they run.
-3. The original HUD (once per run, if not loaded yet), the game (`Game::new`: weather, sea worker, simulation
-   thread paused, the prelude's parts, an empty `World`, the land with the ground
-   textures' GPU writes only) and the first snapshot.
+3. Once the prelude and the HUD's worker are done, the game (`Game::new`: weather, sea
+   worker, simulation thread paused, the prelude's parts, the HUD, an empty `World`, the
+   land with the ground textures' GPU writes only) and the first snapshot.
 4. At the first model step three kinds of work start, all on worker threads:
    - **Unit models** (`World::start_batch`, `world/batch.rs`): every model of a unit within
      `MODEL_LOAD_RANGE` of the camera. The slots are assigned in the snapshot's unit order
@@ -55,11 +58,11 @@ Each step runs in a redraw of the loading screen with a budget of about 40 ms
      (`AssetCache::fork`, `opensh_assets::unit::warm_library`; the embedded-texture index
      is shared and built by whichever needs it first): without that each worker scanned
      the whole library again and the build was no faster than the serial one.
-   - **Stations** (`crate::preload`): the HUD textures of the boat's stations decode on all
-     cores; the boat's rooms (started with the prelude) build on another worker: their
-     models side by side (a fork of the cache each), their crews one room after another
-     with the one crew kit (rooms share figures and clips), their views and the CPU half
-     of their uploads side by side again, in the order building them in turn gave (test
+   - **Stations** (`crate::preload`): the boat's rooms (started with the prelude) build
+     on another worker: their models two at a time (`ROOM_THREADS`, a fork of the cache
+     each; all at once held every room's textures and scenes together), their crews one
+     room after another with the one crew kit (rooms share figures and clips), their
+     views and the CPU half of their uploads two at a time again, in the order building them in turn gave (test
      `real_loading_station_rooms_match_building_in_turn`). A room's textures (dozens, many 2048²) are read and
      decoded on all cores before the room is built (`ModelBuilder::prefetch_textures`,
      `TextureLibrary::prefetch`: in request order, the same textures with any thread
@@ -78,7 +81,10 @@ Each step runs in a redraw of the loading screen with a budget of about 40 ms
    rooms as they come (`Preload::step`, each a part of the step's budget the models
    left, at least `preload::MIN_STEP`: `GameHud::upload_step`, `Interiors::upload_step`),
    the crews on the bridge and guns as soon as the boat's model is in (built on a
-   worker, `Crews::prepare_job`, then uploaded in steps).
+   worker, `Crews::prepare_job`, then uploaded in steps). Once the unit models are in,
+   the HUD textures of the boat's stations decode on all cores (`preload::hud_job`;
+   hundreds of megabytes in the mod packs' first mission, which beside the model build
+   made most of the load's heap peak) and go up in steps too.
 6. The land around the start (`land.md`, tiles on their own workers), then the first sea;
    time runs.
 
@@ -91,8 +97,22 @@ shapes, rigs, in order).
 The workers share what they derive from the data (`load-benchmark.md`): one index of the
 data folders per root list (`Vfs::shared`), the library index and its lookups by node
 name and id, the gun, ASW, air and electronics libraries and the scene files too large
-for a cache (`opensh_assets::shared`; the shell holds them from the load's start until
-the land is in, so nothing stays for the menus).
+for a cache, the library files that readers parse for a few values (the sensor
+libraries, the anti-submarine and hazard libraries: `opensh_assets::shared::scene`). The
+shell holds them (`opensh_assets::shared::hold`) from the load's start until no worker
+reads them any more (`Game::load_reads_done`: the models in view are in and the stations'
+preload has built everything), before the stations' last uploads and the land, so nothing
+stays for the menus and the rest of the load runs on a smaller heap. A hold keeps only
+what was made or found while it lived: the museum's preload in the menus (which holds
+its own while it loads) keeps nothing alive through a mission's load.
+
+The index of textures embedded in `.dat` files (built once per process by the first model
+that names a texture the data does not have as a file, an OAE room) scans every `.dat` in
+runs of at most 160 MB (`INDEX_SCAN_BYTES`; a larger file alone): all cores reading the
+largest files at once (the mod packs' room files are about 70 MB each) held them all
+together. The library index's scan of every library file parses the large ones for
+itself (`AssetCache::scene_once`), not through the shared cache, where the load's hold
+kept them all though few are needed again.
 
 The model loader (`world::loader`, one thread with its own cache) builds the models first
 seen during play the same way, upload prepared, so the main thread only copies bytes.

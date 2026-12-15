@@ -218,7 +218,8 @@ def run_one(exe: Path, set_name: str, scene: str, settings: str, size: tuple[int
     if not mission_exists(data, extra):
         print(f"  {tag}: skipped (no such mission in {set_name})")
         return None
-    out = Path(a.out)
+    # Absolute: the game runs in src/ and reads the settings and log paths from there.
+    out = Path(a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     cfg = out / f"{tag}.ini"
     write_settings(cfg, settings, a.video)
@@ -410,7 +411,7 @@ def main() -> int:
                           f"spikes {r['spikes']}", flush=True)
     if not results:
         return 1
-    out = Path(a.out)
+    out = Path(a.out).resolve()
     keys = sorted({k for r in results for k in r})
     with (out / "summary.csv").open("w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=keys)

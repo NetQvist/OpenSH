@@ -45,6 +45,7 @@
 mod batch;
 mod context;
 mod error;
+mod frame_queue;
 mod gpu;
 mod gpu_timer;
 mod pass;
@@ -82,6 +83,7 @@ pub mod screws;
 pub mod shadow;
 pub mod sinking;
 pub mod sky;
+pub mod storm;
 pub mod terrain;
 pub mod ui2d;
 pub mod weather;
@@ -137,6 +139,7 @@ pub use sinking::{
     DebrisPiece, FireSpot, HalfPoses, HullBox, HullHalf, ShipLoss, ShipVisual, ShipsFrame,
 };
 pub use sky::SkyDesc;
+pub use storm::{FlashFacing, FlashSprite, LensDroplets, LightningFrame, MAX_FLASH_SPRITES};
 pub use surface::WindowSurface;
 pub use terrain::{TerrainFrame, TerrainLook, TerrainSettings, TerrainTileDesc, TerrainTypeLook};
 pub use ui2d::{UiCommand, UiFrame, UiRect, UiTextureHandle};

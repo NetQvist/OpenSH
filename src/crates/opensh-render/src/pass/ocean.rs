@@ -143,7 +143,7 @@ impl OceanPass {
 
     pub fn new(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         frame_layout: &wgpu::BindGroupLayout,
         reflection_layout: &wgpu::BindGroupLayout,
         samples: u32,
@@ -300,7 +300,7 @@ impl OceanPass {
     /// skips the map; written once after hulls were shown).
     pub fn write_hull_map(
         &mut self,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         map: Option<&crate::hullwater::MapLayout>,
         camera: glam::Vec3,
     ) {
@@ -373,7 +373,12 @@ impl OceanPass {
 
     /// Writes this frame's wakes (`count` = 0: none; written once after wakes were shown)
     /// with the foam layers.
-    pub fn write_wakes(&mut self, queue: &wgpu::Queue, wakes: &WakeUniforms, count: u32) {
+    pub fn write_wakes(
+        &mut self,
+        queue: &crate::frame_queue::FrameQueue,
+        wakes: &WakeUniforms,
+        count: u32,
+    ) {
         if count == 0 && !self.wakes_written {
             return;
         }
@@ -573,7 +578,7 @@ impl OceanPass {
     pub fn record_blend(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         encoder: &mut wgpu::CommandEncoder,
         motion: bool,
         main: bool,
@@ -678,7 +683,7 @@ impl OceanPass {
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         camera: &Camera,
         lighting: &Lighting,
         glow: glam::Vec3,
@@ -769,7 +774,7 @@ impl OceanPass {
                 u.slope_variance[4 * i + k] = [chunk[0], chunk[1], chunk[2], chunk[3]];
             }
         }
-        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
+        queue.write_uniform(&self.uniforms, 0, bytemuck::bytes_of(&u));
         true
     }
 

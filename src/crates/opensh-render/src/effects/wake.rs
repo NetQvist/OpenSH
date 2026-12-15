@@ -395,25 +395,33 @@ fn bow_strength(w: &OwnedWake) -> f32 {
 /// hull had there, newest first. The speed comes from the track itself (distance over
 /// time between points), so a speed change shows at the stern first and the older trail
 /// keeps the old speed's look.
+#[cfg(test)]
 fn stern_trail(w: &OwnedWake) -> Vec<(Vec2, f32, f32, f32)> {
+    let mut out = Vec::with_capacity(MAX_TRACK_POINTS);
+    stern_trail_into(w, &mut out);
+    out
+}
+
+/// [`stern_trail`] into `out` (cleared first; its allocation reused from wake to wake).
+fn stern_trail_into(w: &OwnedWake, out: &mut Vec<(Vec2, f32, f32, f32)>) {
     let forward = heading_forward(w.heading);
     let half = 0.5 * w.length;
     let stern = Vec2::new(w.position.x, w.position.z) - forward * half;
     let max_age = lifetime(w);
-    let mut out = Vec::with_capacity(MAX_TRACK_POINTS);
+    out.clear();
     out.push((stern, 0.0, 0.0, w.speed));
     // A torpedo's track starts at its launch: without samples it has none yet.
     if w.trail.is_empty() && !matches!(w.kind, WakeKind::Bubbles { .. }) {
         let len = w.speed * max_age;
         if len < 0.5 {
-            return out;
+            return;
         }
         for k in 1..=STRAIGHT_POINTS {
             let f = k as f32 / STRAIGHT_POINTS as f32;
             let d = len * f * f;
             out.push((stern - forward * d, max_age * f * f, d, w.speed));
         }
-        return out;
+        return;
     }
     let centre = Vec2::new(w.position.x, w.position.z);
     let mut prev_centre = centre;
@@ -451,7 +459,6 @@ fn stern_trail(w: &OwnedWake) -> Vec<(Vec2, f32, f32, f32)> {
             break;
         }
     }
-    out
 }
 
 /// A point of a smoothed trail ([`curve_trail`]).
@@ -478,10 +485,11 @@ pub(crate) struct CurvePoint {
 /// turn the straight stays straight and the turn round, which a Catmull–Rom spline, even
 /// a centripetal one, bulges by metres). The ends take the reflection of their neighbour's
 /// tangent about the end chord (the end segment keeps its bend).
-fn bessel_tangents(p: &[Vec2]) -> Vec<Vec2> {
+fn bessel_tangents(p: &[Vec2], m: &mut Vec<Vec2>) {
     let n = p.len();
     let chord = |i: usize| (p[i + 1] - p[i]) / p[i].distance(p[i + 1]).max(1e-4);
-    let mut m = vec![Vec2::ZERO; n];
+    m.clear();
+    m.resize(n, Vec2::ZERO);
     for i in 1..n - 1 {
         let (d0, d1) = (p[i].distance(p[i - 1]), p[i].distance(p[i + 1]));
         let t = (chord(i - 1) * d1 + chord(i) * d0) / (d0 + d1).max(1e-4);
@@ -495,7 +503,6 @@ fn bessel_tangents(p: &[Vec2]) -> Vec<Vec2> {
         m[0] = end(chord(0), m[1]);
         m[n - 1] = end(chord(n - 2), m[n - 2]);
     }
-    m
 }
 
 /// Cubic Hermite point between `p1` and `p2` with unit tangents `m1`, `m2` at `t` ∈ [0, 1].
@@ -521,11 +528,59 @@ fn hermite(p1: Vec2, m1: Vec2, p2: Vec2, m2: Vec2, t: f32) -> Vec2 {
 ///    of turning, whichever comes first, at most `budget` points (the step grows until they
 ///    fit), so a fast and a slow hull, or a long and a short track, give the same curve and
 ///    an arc stays round. Age, speed and the distance along are carried along the curve.
+#[cfg(test)]
 pub(crate) fn curve_trail(
     track: &[(Vec2, f32, f32, f32)],
     length: f32,
     budget: usize,
 ) -> Vec<CurvePoint> {
+    let mut scratch = TrailScratch::default();
+    curve_trail_into(track, length, budget, &mut scratch);
+    scratch.curve
+}
+
+/// The working buffers of [`curve_trail_into`] and [`pack`], kept from frame to frame (the
+/// curves of 40 wakes made about 500 allocations a frame).
+#[derive(Debug, Default)]
+pub(crate) struct TrailScratch {
+    /// The wakes nearest first.
+    order: Vec<(f32, usize)>,
+    /// The stern track ([`stern_trail_into`]).
+    track: Vec<(Vec2, f32, f32, f32)>,
+    raw: Vec<(Vec2, f32, f32)>,
+    pts: Vec<Vec2>,
+    tangents: Vec<Vec2>,
+    dense: Vec<(Vec2, f32, f32)>,
+    arc: Vec<f32>,
+    turn: Vec<f32>,
+    sweep: Vec<f32>,
+    curl: Vec<f32>,
+    keep: Vec<usize>,
+    /// The curve made last.
+    curve: Vec<CurvePoint>,
+}
+
+/// [`curve_trail`] into `scratch.curve`, with the scratch buffers reused.
+fn curve_trail_into(
+    track: &[(Vec2, f32, f32, f32)],
+    length: f32,
+    budget: usize,
+    scratch: &mut TrailScratch,
+) {
+    let TrailScratch {
+        raw,
+        pts,
+        tangents,
+        dense,
+        arc,
+        turn,
+        sweep,
+        curl,
+        keep,
+        curve,
+        ..
+    } = scratch;
+    curve.clear();
     let budget = budget.max(2);
     // Worked relative to the first sample (the stern), so the curve and its resampling do
     // not depend on where the render origin puts the track (rounding far from it once
@@ -533,7 +588,7 @@ pub(crate) fn curve_trail(
     // with them).
     let base = track.first().map_or(Vec2::ZERO, |t| t.0);
     // Samples closer than 5 cm merged (no zero-length knots).
-    let mut raw: Vec<(Vec2, f32, f32)> = Vec::with_capacity(track.len());
+    raw.clear();
     for &(p, age, _, speed) in track {
         let p = p - base;
         if raw.last().is_none_or(|q| q.0.distance(p) > 0.05) {
@@ -541,23 +596,22 @@ pub(crate) fn curve_trail(
         }
     }
     if raw.len() < 2 {
-        return raw
-            .iter()
-            .map(|&(pos, age, speed)| CurvePoint {
-                pos: pos + base,
-                age,
-                dist: 0.0,
-                speed,
-                sweep: 0.0,
-                curl: 0.0,
-            })
-            .collect();
+        curve.extend(raw.iter().map(|&(pos, age, speed)| CurvePoint {
+            pos: pos + base,
+            age,
+            dist: 0.0,
+            speed,
+            sweep: 0.0,
+            curl: 0.0,
+        }));
+        return;
     }
     // 1. Dense points along the spline.
     let n = raw.len();
-    let pts: Vec<Vec2> = raw.iter().map(|q| q.0).collect();
-    let tangents = bessel_tangents(&pts);
-    let mut dense: Vec<(Vec2, f32, f32)> = Vec::with_capacity(n * 8);
+    pts.clear();
+    pts.extend(raw.iter().map(|q| q.0));
+    bessel_tangents(pts, tangents);
+    dense.clear();
     dense.push(raw[0]);
     for i in 0..n - 1 {
         let (p1, p2) = (raw[i], raw[i + 1]);
@@ -575,8 +629,10 @@ pub(crate) fn curve_trail(
     }
     // Arc length and accumulated turning at each dense point.
     let nd = dense.len();
-    let mut arc = vec![0.0f32; nd];
-    let mut turn = vec![0.0f32; nd];
+    arc.clear();
+    arc.resize(nd, 0.0);
+    turn.clear();
+    turn.resize(nd, 0.0);
     for j in 1..nd {
         arc[j] = arc[j - 1] + dense[j].0.distance(dense[j - 1].0);
         turn[j] = turn[j - 1];
@@ -590,8 +646,10 @@ pub(crate) fn curve_trail(
     // 2. Mean curvature over half a length on either side (two moving bounds over the
     //    sorted arc lengths); the after body swings out where they differ.
     let h = 0.5 * length.max(1.0);
-    let mut sweep = vec![0.0f32; nd];
-    let mut curl = vec![0.0f32; nd];
+    sweep.clear();
+    sweep.resize(nd, 0.0);
+    curl.clear();
+    curl.resize(nd, 0.0);
     let (mut lo, mut hi) = (0usize, 0usize);
     for j in 0..nd {
         while arc[lo] < arc[j] - h {
@@ -617,7 +675,8 @@ pub(crate) fn curve_trail(
     let mut step = (total / (budget - 1) as f32).max(total / 16.0).max(0.5);
     let mut max_turn = MAX_STEP_TURN;
     loop {
-        let mut keep = vec![0usize];
+        keep.clear();
+        keep.push(0);
         let (mut last_arc, mut last_turn) = (0.0f32, 0.0f32);
         for j in 1..nd - 1 {
             if arc[j] - last_arc >= step || (turn[j] - last_turn).abs() >= max_turn {
@@ -628,17 +687,15 @@ pub(crate) fn curve_trail(
         }
         keep.push(nd - 1);
         if keep.len() <= budget {
-            return keep
-                .into_iter()
-                .map(|j| CurvePoint {
-                    pos: dense[j].0 + base,
-                    age: dense[j].1,
-                    dist: arc[j],
-                    speed: dense[j].2,
-                    sweep: sweep[j],
-                    curl: curl[j],
-                })
-                .collect();
+            curve.extend(keep.iter().map(|&j| CurvePoint {
+                pos: dense[j].0 + base,
+                age: dense[j].1,
+                dist: arc[j],
+                speed: dense[j].2,
+                sweep: sweep[j],
+                curl: curl[j],
+            }));
+            return;
         }
         step *= 1.3;
         max_turn *= 1.3;
@@ -705,15 +762,20 @@ pub(crate) fn pack(
     origin: DVec2,
     time: f64,
     kelvin: bool,
+    scratch: &mut TrailScratch,
 ) -> (WakeUniforms, u32) {
     let mut u = WakeUniforms::default();
     let cam = Vec2::new(camera.x, camera.z);
-    let mut order: Vec<(f32, usize)> = wakes
-        .iter()
-        .enumerate()
-        .map(|(i, w)| (Vec2::new(w.position.x, w.position.z).distance(cam), i))
-        .collect();
+    let mut order = std::mem::take(&mut scratch.order);
+    order.clear();
+    order.extend(
+        wakes
+            .iter()
+            .enumerate()
+            .map(|(i, w)| (Vec2::new(w.position.x, w.position.z).distance(cam), i)),
+    );
     order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut track = std::mem::take(&mut scratch.track);
     let mut count = 0usize;
     let mut used = 0usize;
     let mut chunks = 0usize;
@@ -722,7 +784,9 @@ pub(crate) fn pack(
             break;
         }
         let w = &wakes[i];
-        let trail = curve_trail(&stern_trail(w), w.length, MAX_POINTS_PER_WAKE);
+        stern_trail_into(w, &mut track);
+        curve_trail_into(&track, w.length, MAX_POINTS_PER_WAKE, scratch);
+        let trail = &scratch.curve;
         if used + trail.len() > MAX_WAKE_POINTS {
             break;
         }
@@ -785,7 +849,7 @@ pub(crate) fn pack(
             strip: Some(strip), ..
         } = w.kind
         {
-            let n = strip_points(&trail, &strip);
+            let n = strip_points(trail, &strip);
             if count == MAX_WAKES || n < 2 || used + n > MAX_WAKE_POINTS {
                 continue;
             }
@@ -827,6 +891,8 @@ pub(crate) fn pack(
         0.0,
         foam_clock(time),
     ];
+    scratch.order = order;
+    scratch.track = track;
     (u, count as u32)
 }
 
@@ -1664,6 +1730,7 @@ mod tests {
             DVec2::ZERO,
             0.0,
             false,
+            &mut TrailScratch::default(),
         );
         assert_eq!(n, 1);
         let fwd = heading_forward(w.heading);
@@ -1724,7 +1791,15 @@ mod tests {
                 ..hull(8.0)
             };
             let camera = Vec3::new(-shift.x, 30.0, -shift.y);
-            pack(&[wake], camera, shift.as_dvec2(), 10.0, true).0
+            pack(
+                &[wake],
+                camera,
+                shift.as_dvec2(),
+                10.0,
+                true,
+                &mut TrailScratch::default(),
+            )
+            .0
         };
         let (a, b) = (at(Vec2::ZERO), at(Vec2::new(-1234.5, 777.25)));
         for i in 0..MAX_WAKE_POINTS {
@@ -1786,7 +1861,14 @@ mod tests {
             ..hull(20.0)
         });
         let cam = Vec3::new(300.0, 20.0, 100.0);
-        let (u, n) = pack(&wakes, cam, DVec2::ZERO, 0.0, true);
+        let (u, n) = pack(
+            &wakes,
+            cam,
+            DVec2::ZERO,
+            0.0,
+            true,
+            &mut TrailScratch::default(),
+        );
         assert_eq!(n, 8, "six hulls, the bubbles and the strip");
         let mut next = 0;
         for w in 0..n as usize {
@@ -1846,7 +1928,14 @@ mod tests {
             })
             .collect();
         let cam = Vec3::new(1000.0, 10.0, 0.0);
-        let (u, n) = pack(&wakes, cam, DVec2::ZERO, 0.0, true);
+        let (u, n) = pack(
+            &wakes,
+            cam,
+            DVec2::ZERO,
+            0.0,
+            true,
+            &mut TrailScratch::default(),
+        );
         assert_eq!(
             n as usize,
             (MAX_WAKE_POINTS / (STRAIGHT_POINTS + 1)).min(MAX_WAKES)
@@ -1858,9 +1947,23 @@ mod tests {
             bow[0].abs() < 1e-3 && (bow[1] + 35.0).abs() < 1e-3,
             "{bow:?}"
         );
-        let (_, none) = pack(&[], cam, DVec2::ZERO, 0.0, true);
+        let (_, none) = pack(
+            &[],
+            cam,
+            DVec2::ZERO,
+            0.0,
+            true,
+            &mut TrailScratch::default(),
+        );
         assert_eq!(none, 0);
-        let (off, _) = pack(&wakes[..1], cam, DVec2::ZERO, 0.0, false);
+        let (off, _) = pack(
+            &wakes[..1],
+            cam,
+            DVec2::ZERO,
+            0.0,
+            false,
+            &mut TrailScratch::default(),
+        );
         assert_eq!(off.wakes[2][0], 0.0, "no Kelvin amplitude when off");
     }
 
@@ -2064,7 +2167,14 @@ mod tests {
         };
         let cam = Vec3::new(0.0, 50.0, -700.0);
         // Steam: the bubble track and, after it, the strip's own entry.
-        let (u, n) = pack(&[torpedo(Some(strip))], cam, DVec2::ZERO, 0.0, true);
+        let (u, n) = pack(
+            &[torpedo(Some(strip))],
+            cam,
+            DVec2::ZERO,
+            0.0,
+            true,
+            &mut TrailScratch::default(),
+        );
         assert_eq!(n, 2);
         assert_eq!(u.wakes[1][3], 2.0);
         assert_eq!(u.wakes[5][3], 3.0);
@@ -2095,7 +2205,14 @@ mod tests {
         // A stopped (spent) torpedo lays none.
         assert_eq!(strip_intensity(&strip, 0.0, 0.0), 0.0);
         // Electric: the bubble track only.
-        let (u, n) = pack(&[torpedo(None)], cam, DVec2::ZERO, 0.0, true);
+        let (u, n) = pack(
+            &[torpedo(None)],
+            cam,
+            DVec2::ZERO,
+            0.0,
+            true,
+            &mut TrailScratch::default(),
+        );
         assert_eq!(n, 1);
         assert_eq!(u.wakes[1][3], 2.0);
     }

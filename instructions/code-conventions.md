@@ -140,9 +140,18 @@ provided what is shown is rebuilt from the game's state when it is seen.
   its submeshes' vertex order from the upload and gathers each pose into a reused list
   (`import::CrewInstances`), instead of rebuilding a whole mesh and compacting it again.
 - Presentation work for what no view shows is skipped at its source, not culled after it
-  was built: the bridge watch and the world's morphs while a room or a full-screen page
-  covers the main view and no inset shows the world (`Scene3d::world_seen`), with the
-  state still recorded ("Camera state never feeds world state").
+  was built: the bridge watch, the world's morphs, the effects and the harbour pieces
+  while a room or a full-screen page covers the main view and no inset shows the world
+  (`Scene3d::world_seen`), with the state still recorded ("Camera state never feeds world
+  state"; the effects' boat exposures, `EffectsTracker::record_hidden`; the terrain stream
+  keeps following the eye, so nothing pops in when the world shows again).
+- Work that depends on a moving input is redone only when the input moved enough to
+  change its result, with the bound worked out exactly (the terrain selection's margin,
+  `select_tiles_with_margin`), not on a guessed step that changes the picture.
+- Renderer buffer writes go through `ctx.queue` (`FrameQueue`: an upload ring copied in
+  a command buffer ahead of the submission's own); `write_uniform` for blocks only the CPU
+  writes skips bytes equal to the last write. Never mix it with a raw `wgpu::Queue`
+  write to the same buffer (the two orders differ).
 - Megabytes uploaded every frame or two go through upload buffers kept mapped and reused
   (`ocean::set::Staging`: filled on the producing thread, copied on the GPU, mapped again
   after the submission), not `queue.write_buffer`, whose staging is allocated per write and

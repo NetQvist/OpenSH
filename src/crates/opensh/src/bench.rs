@@ -165,17 +165,29 @@ pub fn load_mark(name: &'static str) {
         && seen.insert(name)
     {
         println!("bench-load {:.1} {name}", t.elapsed().as_secs_f64() * 1e3);
+        drop(load);
+        // `OPENSH_BENCH_PHASES=1`: the heap and its peaks of each load phase (the peaks
+        // then start again at every mark, so the load's whole peak is the phases' largest).
+        if std::env::var_os("OPENSH_BENCH_PHASES").is_some() {
+            memory_line(&format!("at {name}"), None);
+        }
     }
 }
 
 /// Prints a `bench-mem <label>` line: private bytes, GPU memory (`(allocated,
-/// reserved)`), the heap's total, its peak since the last such line and every subsystem
-/// (MB; the heap only in a `memtrack` build). The peak starts again from here.
+/// reserved)`), the heap's total, its peak since the last such line, every subsystem
+/// and every subsystem's own peak (MB; the heap only in a `memtrack` build). The peaks
+/// start again from here.
 pub fn memory(label: &str, gpu: Option<(u64, u64)>) {
     if !enabled() {
         return;
     }
     io(label);
+    memory_line(label, gpu);
+}
+
+/// The `bench-mem` line of [`memory`] alone.
+fn memory_line(label: &str, gpu: Option<(u64, u64)>) {
     let mb = |b: f64| b / 1e6;
     let mut line = format!("bench-mem {label}:");
     if let Some(p) = opensh_memtrack::private_bytes() {
@@ -193,6 +205,14 @@ pub fn memory(label: &str, gpu: Option<(u64, u64)>) {
         );
         for (tag, bytes) in &r.by_tag {
             line += &format!(" {}={:.1}", tag.name().replace(' ', "_"), mb(*bytes as f64));
+        }
+        // Each subsystem's own peak since the last line (`peak_<tag>`, its own moment).
+        for (tag, bytes) in &r.peak_by_tag {
+            line += &format!(
+                " peak_{}={:.1}",
+                tag.name().replace(' ', "_"),
+                mb(*bytes as f64)
+            );
         }
         opensh_memtrack::reset_peak();
     }

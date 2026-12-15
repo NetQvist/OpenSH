@@ -18,6 +18,7 @@ impl Renderer {
                 bloom_fallback: &self.white_srgb,
                 sampler: &self.linear_clamp,
                 exposure_state: self.exposure_pass.state(),
+                droplets: (&self.storm.droplets, &self.storm.droplet_sampler),
             },
         )
     }
@@ -119,6 +120,18 @@ impl Renderer {
         pixels: &[u8],
     ) -> bool {
         self.ui.write_texture(&self.ctx.queue, handle, size, pixels)
+    }
+
+    /// [`Self::write_ui_texture`] of the rows `rows` of `pixels` (the whole image) only.
+    pub fn write_ui_texture_rows(
+        &mut self,
+        handle: UiTextureHandle,
+        size: (u32, u32),
+        pixels: &[u8],
+        rows: std::ops::Range<u32>,
+    ) -> bool {
+        self.ui
+            .write_texture_rows(&self.ctx.queue, handle, size, pixels, rows)
     }
 
     /// Frees a 2D interface texture; `false` if the handle was stale.

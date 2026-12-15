@@ -82,6 +82,7 @@ Per-set details are in each note; the counts above agree with them (recount 2026
 | `raw.md` | `.raw` world rasters (relief, terrain types). | you need relief or terrain-type rasters. |
 | `env.md` | `Env/`: sea regions, colour tables, sky dome. | you work on sea regions, light colours or the sky. |
 | `sky-scene.md` | The sky in the data: sky scene keys (sun size, picture tile by sun height), sky dome pictures and mapping, sun and halo textures, haze band, cloud layers. | you work on the sky, sun, halo or clouds. |
+| `storm.md` | Rain, lightning and lens drops in the data: the `Rain` and `Flash` controllers, the lightning effects (light, bolt and glow sprites), the droplet map and settings, the cloud transition mask. | you work on rain, lightning, lens drops or weather changes in the sky. |
 | `locations.md` | Ports and settlements on the globe. | you place ports or harbour content. |
 | `forests.md` | Vegetation scatter patches. | you place vegetation on land. |
 | `_template.md` | Template for a new format note. | you start a note for a new extension. |

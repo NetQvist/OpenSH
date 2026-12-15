@@ -758,6 +758,33 @@ fn screenshot(
         sky.follow(w);
     }
     let mut lighting = sky.apply(&mut renderer, snap.tick.seconds(), frame.origin);
+    {
+        // The lightning around the boat and the lens's drops (`MissionSky::apply_storm`);
+        // `--flash-age` shows the schedule's next flash.
+        let now = snap.tick.seconds();
+        let eye = frame.camera.position;
+        let eye_world = frame.origin + eye.as_dvec3();
+        let boat = snap
+            .player
+            .as_ref()
+            .and_then(|p| poses.iter().find(|u| u.id == p.id))
+            .map_or(eye_world, |p| p.position);
+        let anchor = (glam::DVec3::new(boat.x, 0.0, boat.z) - frame.origin).as_vec3();
+        let at = match args.flash_age {
+            Some(age) => sky
+                .next_flash(now, anchor, eye, frame.camera.forward())
+                .map_or(now, |t| t + f64::from(age.max(0.0))),
+            None => now,
+        };
+        let wet = if crate::sky::wet_lens_view(frame.mode)
+            && eye_world.y >= sea.height(glam::DVec2::new(eye_world.x, eye_world.z))
+        {
+            sky.lens_wetness()
+        } else {
+            0.0
+        };
+        sky.apply_storm(&mut renderer, at, anchor, eye, wet, now);
+    }
     crate::combat::light_by_flares(&mut lighting, &combat_view, frame.origin);
     let w = sky.weather();
     tracing::info!(

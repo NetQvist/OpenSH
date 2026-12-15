@@ -60,18 +60,19 @@ mission's loading screen (`opensh/src/preload.rs`, `Game::load_step`):
 
 - **When.** `Preload::start` runs at the first loading step that has the first snapshot:
   the boat's stations are known (`preload::boat_stations`: every `Station` but the deck gun
-  and flak pages on a boat without such guns), and two worker threads start while the unit
-  models build on others (`game/loading.md`; the rooms' worker starts earlier, with the
-  game's prelude). `Preload::step` puts each part on the GPU as it finishes, a part of the
+  and flak pages on a boat without such guns); the rooms' worker builds while the unit
+  models build on others (`game/loading.md`; it starts earlier, with the game's prelude),
+  the HUD's worker once the models are in. `Preload::step` puts each part on the GPU as it finishes, a part of the
   step's budget at a time between the models' uploads (at least `preload::MIN_STEP`), so
   no loading frame waits for a whole part.
 - **HUD.** `GameHud::preload_paths` lists the textures not loaded yet that the boat's
   station pages, the HUD page, the recognition manual, the weapons page and the event
   camera's window can show: every material slot of every item under those pages (all
   button states, check marks, needles; videos are not decoded), the damage page's sprites
-  for the boat type and every font atlas (`Hud::preload_paths`, `Ui::preload_paths`). The
-  worker decodes them on all cores (`assets::decode_textures`, each thread takes the next
-  file; ids in path order, independent of the thread count); `GameHud::add_preloaded`
+  for the boat type and every font atlas (`Hud::preload_paths`, `Ui::preload_paths`). Once
+  the unit models are in (beside the model build they made most of the load's heap
+  peak; `game/load-benchmark.md`), a worker decodes them on all cores (`assets::decode_textures`, on the shared pool; ids in
+  path order, independent of the thread count); `GameHud::add_preloaded`
   adds them (`TextureStore::add_decoded`) and loads the fonts, then `GameHud::upload_step`
   uploads the textures a budget at a time (`GpuUi::upload_ids`, level 0; chains come when
   a texture is first drawn minified, above) and, once every one was tried, frees their
@@ -81,7 +82,7 @@ mission's loading screen (`opensh/src/preload.rs`, `Game::load_step`):
 - **Rooms.** `Interiors::prepare` hands the room cache and crew kit to the other worker,
   which reads and builds every room the boat's stations show and prepares their upload
   (mip chains) (command room, its second
-  spot, radio room; `game/interiors.md`, "Interiors"; the rooms side by side,
+  spot, radio room; `game/interiors.md`, "Interiors"; two rooms at a time,
   `game/loading.md`); `Interiors::begin_prepared` takes them and
   `Interiors::upload_step` uploads them in steps. They
   stay loaded for the mission, so a switch between rooms loads nothing either (before, the

@@ -81,9 +81,7 @@ the `spans,memtrack` run. `land` and `effects` keep running in the rooms and on 
 
 Draw calls and instances of the main view per set (headless stills, `--screenshot
 --time-frames`; the headless frame times include a blocking readback and were not usable
-on the busy machine). The windowed timings of OAE and GWX and the settings matrix at
-1920×1080 and 2560×1440 (`frame_bench.py --matrix`) are still to be run (they need a
-window: `OPENSH_QUIET`).
+on the busy machine). The windowed timings follow the table.
 
 | Scene | stock | OAE | GWX |
 |---|---|---|---|
@@ -91,6 +89,53 @@ window: `OPENSH_QUIET`).
 | convoy, attack periscope zoomed (1080p) | 258 draws, 1 000 instances | 154, 391 | 266, 430 |
 | harbour, bridge (1080p) | 146 draws, 156 instances, 37 terrain tiles | 203, 223, 36 tiles | 441 draws, 441 instances (no instancing: every harbour piece its own draw) |
 | open sea storm, bridge (1080p) | 122 draws | 135 | 137 |
+
+### OAE and GWX (windowed, 1920×1080, `high`, before the fixes below)
+
+Means of 900 frames, ms; `*` as above. The machine was busy through most of the GWX runs
+(their times are upper bounds; the quiet ones: convoy-day, snow). `map` is the map stage's
+mean (its redraws every 100 ms).
+
+| Scene | OAE CPU work | p99 | world | land | effects | map | finish | GPU | GWX CPU work | p99 | world | land | effects | map | finish | GPU |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| sea-calm | 1.49 | 2.11 | 0.63 | 0.22 | 0.07 | – | 0.65 | 2.05 | 2.13* | 13.93 | 0.78 | 0.25 | 0.10 | – | 1.06 | 1.65 |
+| sea-storm | 1.48 | 2.10 | 0.63 | 0.21 | 0.07 | – | 0.67 | 1.20 | 7.49* | 49.93 | 2.25 | 0.82 | 0.34 | – | 5.50 | 2.01 |
+| convoy-day | 2.27 | 3.02 | 0.64 | 0.21 | 0.29 | – | 0.51 | 1.63 | 2.90 | 3.56 | 0.69 | 0.25 | 0.43 | – | 1.12 | 2.64 |
+| convoy-dusk | 2.36 | 3.08 | 0.63 | 0.20 | 0.29 | – | 0.76 | 1.79 | 4.05* | 20.91 | 0.91 | 0.29 | 0.63 | – | 0.94 | 2.75 |
+| convoy-wakes | 2.58 | 3.34 | 0.76 | 0.20 | 0.30 | – | 0.53 | 2.36 | 3.83* | 18.41 | 0.91 | 0.25 | 0.47 | – | 1.16 | 2.01 |
+| convoy-night | 2.82* | 9.05 | 0.69 | 0.23 | 0.37 | – | 0.71 | 2.37 | 3.06* | 12.44 | 0.80 | 0.25 | 0.50 | – | 0.86 | 1.65 |
+| convoy-flares | 2.67* | 6.84 | 0.70 | 0.23 | 0.36 | – | 0.67 | 2.59 | 3.16* | 15.80 | 0.85 | 0.24 | 0.50 | – | 0.89 | 2.97 |
+| periscope-zoom | 2.73* | 5.67 | 0.65 | 0.22 | 0.34 | – | 0.65 | 1.30 | 3.95* | 8.24 | 0.91 | 0.28 | 0.53 | – | 1.41 | 2.12 |
+| burning | 3.61 | 4.45 | 0.77 | 0.21 | 0.31 | – | 0.51 | 0.98 | 5.19* | 10.77 | 0.94 | 0.26 | 0.52 | – | 1.29 | 2.43 |
+| fleet-wakes | 3.81* | 9.64 | 0.04 | 0.27 | 0.29 | – | 0.83 | 1.48 | 6.36* | 38.65 | 0.08 | 0.32 | 0.35 | – | 1.60 | 4.21 |
+| harbour | 2.41* | 8.44 | 0.69 | 0.27 | 0.28 | – | 0.80 | 2.10 | 2.89* | 15.93 | 0.02 | 0.34 | 0.35 | – | 0.64 | 0.77 |
+| underwater | 2.13 | 2.99 | 0.03 | 0.26 | 0.33 | – | 0.52 | 1.09 | 11.30* | 73.61 | 0.14 | 0.67 | 1.34 | – | 4.98 | 1.59 |
+| command-room | 1.99* | 4.17 | 0.03 | 0.22 | 0.34 | – | 0.40 | 1.04 | 5.80* | 23.05 | 0.15 | 0.61 | 0.98 | – | 1.24 | 0.33 |
+| radio-room | 2.09 | 3.17 | 0.03 | 0.23 | 0.33 | – | 0.25 | 0.63 | 3.67* | 20.86 | 0.09 | 0.34 | 0.65 | – | 0.60 | 0.61 |
+| nav-map | 1.12* | 3.39 | 0.03 | 0.22 | 0.32 | 0.14 | 0.05 | 0.13 | 1.93* | 6.15 | 0.06 | 0.29 | 0.55 | 0.31 | 0.11 | 0.25 |
+| attack-map | 1.30* | 4.26 | 0.04 | 0.23 | 0.37 | 0.02 | 0.06 | 0.13 | 9.19* | 144.31 | 0.13 | 0.62 | 1.16 | 0.23 | 0.19 | 0.14 |
+| rain | 4.90* | 22.37 | 1.00 | 0.28 | 0.72 | – | 1.60 | 2.64 | 4.06* | 14.15 | 0.88 | 0.31 | 0.57 | – | 1.52 | 2.86 |
+| fog | 2.77* | 8.79 | 0.75 | 0.23 | 0.35 | – | 0.68 | 1.44 | 4.03* | 19.46 | 0.95 | 0.33 | 0.59 | – | 1.51 | 3.07 |
+| base | 3.37 | 5.12 | 0.66 | 0.29 | 0.97 | – | 0.97 | 1.07 | 5.71* | 60.49 | 1.06 | 0.43 | 1.71 | – | 1.49 | 1.46 |
+| snow | 1.71* | 8.57 | 0.80 | 0.25 | 0.07 | – | 0.59 | 1.40 | 1.40 | 2.05 | 0.64 | 0.23 | 0.08 | – | 0.44 | 1.60 |
+
+The OAE and GWX frames cost what the stock ones do where the machine was quiet; GWX's
+harbour has the most draws (441, no instancing, proposal A).
+
+### Settings matrix (convoy-night, windowed, after the fixes below)
+
+`frame_bench.py --matrix`: CPU work / GPU total, ms, means of 900 frames; `*` as above.
+The CPU frame does not depend on the settings or the size (2.1–2.8 ms); the GPU frame
+stays under 3 ms at 2560×1440 on every setting (RTX 4090).
+
+| Set, size | `low` | `medium` | `high` | `taa` | `taa-up` |
+|---|---|---|---|---|---|
+| stock, 1920×1080 | 4.71* / 2.13 | 2.41 / 1.81 | 2.34 / 1.73 | 2.82 / 2.30 | 2.78 / 1.91 |
+| stock, 2560×1440 | 2.49 / 2.30 | 2.58 / 2.55 | 2.47 / 2.72 | 2.35 / 1.84 | 2.84 / 2.23 |
+| OAE, 1920×1080 | 2.47 / 2.48 | 2.34 / 2.11 | 2.34 / 2.42 | 2.29 / 1.96 | 2.26 / 1.69 |
+| OAE, 2560×1440 | 2.40 / 2.57 | 2.15 / 1.81 | 2.11 / 2.18 | 2.24 / 2.46 | 2.33 / 1.73 |
+| GWX, 1920×1080 | 2.49 / 2.66 | 2.18 / 2.05 | 2.13 / 1.90 | 2.27 / 2.31 | 2.24 / 1.83 |
+| GWX, 2560×1440 | 2.17 / 2.05 | 2.15 / 2.10 | 2.13 / 2.32 | 2.26 / 2.43 | 2.26 / 2.10 |
 
 ### Spikes
 
@@ -104,7 +149,7 @@ window: `OPENSH_QUIET`).
 - **Maps:** the map page redraws its full-screen image on the CPU every 100 ms (the HUD
   interval) and uploads it (8 MB at 1080p, a new staging buffer each time): +3.7–4.1 ms
   CPU work ten times a second in the quiet run (`map` stage), more while chart cells load
-  (12 ms budget a redraw).
+  (12 ms budget a redraw). Since the fix below a redraw frame costs about 2 ms of CPU work.
 - **Rooms:** `hud_build` +2–8 ms frames in the command room (the original HUD's pages).
 - **Busy-machine spikes** (5–20× frames with the median's work): see "Load" above.
 
@@ -141,13 +186,13 @@ was never the limit: 0.2–3.1 ms a frame, the forward pass most of it.
 | # | What | Cost | Where | Status |
 |---|---|---|---|---|
 | 1 | `encoder.finish`: wgpu encoding the recorded passes | 0.35 ms + about 0.8 µs a draw (fit over the quiet runs); 0.5–1.1 ms in the 3D scenes, ~1 200 allocations | every 3D frame | proposal A |
-| 2 | Map page: full-screen CPU raster + 8 MB upload every 100 ms | +4 ms ten times a second (frame-time hitches), more while chart cells load | every frame on the maps | proposal B |
-| 3 | `land` and `effects` stages while the world is hidden | 0.35–0.55 ms together in rooms and on the maps | rooms, maps | proposal C |
+| 2 | Map page: full-screen CPU raster + 8 MB upload every 100 ms | +4 ms ten times a second (frame-time hitches), more while chart cells load | every frame on the maps | **fixed** (B, below): a redraw about +2 ms |
+| 3 | `land` and `effects` stages while the world is hidden | 0.35–0.55 ms together in rooms and on the maps | rooms, maps | **fixed** (C, below) |
 | 4 | Bridge watch posing (`world::crew`) | ~0.6 ms | bridge | proposal D |
 | 5 | Particles (generation, lighting, sort) | 0.35–0.5 ms | convoy scenes | proposal E |
-| 6 | Terrain streamer: selection, requests, draw list | 0.25 ms before, about 0.14 ms after | every outdoor frame with land data | **fixed** (the draw list), rest proposal C |
-| 7 | Queued writes: 17–44 a frame, each a new staging buffer | 0.11–0.14 ms + 0.05–0.07 ms maintenance | every frame | proposal F |
-| 8 | Allocations: 1 300–7 900 a frame (wgpu's finish ~1 200, HUD draw list 760, wake packing 495, crews 180, pass recording 170, queued writes 170) | a part of each stage above | every frame | proposals A, F, G; the wake packing is `effects/wakes.md`'s |
+| 6 | Terrain streamer: selection, requests, draw list | 0.25 ms before, about 0.14 ms after | every outdoor frame with land data | **fixed** (the draw list; the selection only when the eye left its margin, C) |
+| 7 | Queued writes: 17–44 a frame, each a new staging buffer | 0.11–0.14 ms + 0.05–0.07 ms maintenance | every frame | **fixed** (F, below): about 0.05 ms |
+| 8 | Allocations: 1 300–7 900 a frame (wgpu's finish ~1 200, HUD draw list 760, wake packing 495, crews 180, pass recording 170, queued writes 170) | a part of each stage above | every frame | proposals A, G; queued writes and wake packing fixed (F) |
 | 9 | HUD draw list rebuilt every frame | 0.12 ms, 760 allocations | every HUD frame | proposal G |
 
 ## Fixed
@@ -160,6 +205,39 @@ was never the limit: 0.2–3.1 ms a frame, the forward pass most of it.
   two near land (−0.11 / −0.22 ms). Same tiles in the same order (unit test against the
   pairwise filter); stills before and after byte for byte the same (stock harbour, Narvik
   from above with its coast, the convoy at night in a storm, GWX harbour).
+- **B. The map page's redraws.** The page frame and border (everything outside the chart
+  window: the paper, the shading) was rebuilt pixel by pixel on every redraw; now built
+  once per layout (`chart::BorderKey`: window, screen size, page rectangle, paper) and
+  copied in row spans. The HUD then uploads only the 16-row bands that changed
+  (`game_hud::changed_rows` against a kept copy of the last image;
+  `Renderer::write_ui_texture_rows`), not the whole 8 MB image. Redraw frames (stock and
+  GWX, 1080p, interleaved A/B, median CPU work): nav map 6.3–9.0 → 2.6–3.4 ms (`map`
+  stage 2.2–3.9 → 0.7–1.0 ms, `hud_upload` 2.7–3.1 → 0.7–0.8 ms), attack map 4.6–6.2 →
+  1.9–3.4 ms (upload 3.2 → 0.5 ms); mean CPU work on the maps −0.3 to −1.5 ms. Stills of
+  the navigation map (stock, GWX) byte for byte the same.
+- **C. No world work while the world is hidden.** In the rooms and on full-screen pages
+  (`Scene3d::world_seen` false) the scene skips the effects build (only the exposure
+  memory of the live boats advances, `EffectsTracker::record_hidden`, so the periscope
+  and gun views resume without a jump) and the terrain draw list; the terrain stream
+  keeps loading. The terrain selection runs again only when the eye moved further than
+  the exact margin of the last selection (`tiles::select_tiles_with_margin`) or tiles
+  arrived, and the coast stream rebuilds its draw ids only when the streamer's draw list
+  changed (`draw_generation`). Stock, interleaved A/B: command room 1.89 → 1.06 ms,
+  radio room 1.23 → 0.76 ms, nav map 1.39 → 0.62 ms (`land` 0.22–0.26 → 0.002 ms,
+  `effects` 0.35–0.44 → 0.065 ms); outdoors `land` 0.21–0.33 → 0.005–0.016 ms (sea-calm,
+  harbour; their CPU work moved within the busy machine's noise). If an event camera opens
+  after the frame's build, the compose step builds the skipped parts then (no pop).
+- **F. Queued writes through one upload ring.** `FrameQueue` (`frame_queue.rs`) wraps the
+  queue: `write_buffer` goes through a `wgpu::util::StagingBelt` (1 MiB chunks, reused)
+  into an upload encoder submitted ahead of the frame's commands; `write_uniform` also
+  skips a block equal to the last bytes written to it (per buffer and offset). The wake
+  packing reuses its working buffers (`wake::TrailScratch` in the frame scratch).
+  `spans,memtrack` builds, convoy-day: wgpu's queued writes 34 → 0 a frame, allocations
+  4 230 → 3 630 a frame. Plain builds, interleaved A/B (stock): sea-calm CPU work 1.35 →
+  1.29 ms (both runs), harbour 1.83 → 1.75 ms (one of two runs); convoy-day's first run
+  was disturbed (3.16 → 2.57 ms in the means; quiet runs 2.39 → 2.56, within the noise).
+  About 0.05 ms a frame, less than the 0.15–0.2 ms estimated. Stills (convoy day and
+  night storm, harbour, command room) byte for byte the same.
 - **Measuring:** `submit_ms` without the finish, `finish_ms`, allocations per frame and
   per stage, wgpu's work per frame (`spans`), the benchmark.
 
@@ -175,26 +253,14 @@ was never the limit: 0.2–3.1 ms a frame, the forward pass most of it.
   (independent encoders; wgpu allows it): about half of `finish` off the main thread.
   (3) Render bundles for the rooms' fixed furniture (encoded once). GWX harbours (441
   draws, no instancing) gain most from (1).
-- **B. The map on the GPU or in parts.** Keep the chart background (already cached) as a
-  texture uploaded once per change and draw the moving overlays (tracks, contacts, own
-  boat, course, drawings, text) as interface quads and lines on the GPU; or upload only
-  the changed rows of the CPU image through a kept staging buffer. Removes the 10 Hz
-  +4 ms hitch and the 8 MB staging buffer per redraw.
-- **C. No world streaming work while it is not shown.** In rooms and on full-screen
-  pages, update the terrain stream and the effects tracker only when the eye moved far
-  enough to change the selection, or catch up on return (the effects already catch up
-  for the crew on a lattice, `animation.md`); 0.35–0.55 ms in rooms and maps. Outdoors,
-  reselect tiles only when the eye has crossed a fraction of the finest tile (the selection
-  depends on the eye only).
+- **B, C, F:** done (above, "Fixed"). Left of B: the chart window itself is still drawn
+  on the CPU each redraw (about 0.7–1.0 ms); drawing the overlays on the GPU would remove
+  it.
 - **D. Crew posing.** The bridge watch's normals (angle-weighted, about 0.1 ms a body
   pose, `frame-cost.md`) on a worker, or posed only on the 0.1 s lattice steps.
 - **E. Particles.** Bound each smoke source (position, lifetime × wind and rise) and skip
   generating groups that cannot reach the view (7 of 42 groups in the convoy are dropped
   only after generation); or build the particles on a worker thread in parallel with the
   world stage.
-- **F. One upload ring for the frame's queued writes** (as the sea's `ocean::set::Staging`):
-  copies recorded into the frame's encoder from buffers kept mapped, instead of a staging
-  buffer created and freed per `queue.write_buffer`; skip writing uniform blocks equal to
-  the last frame's. 0.15–0.2 ms and ~170 allocations a frame.
 - **G. A retained HUD draw list**: redraw the original HUD's pages only when their model
   changed (most instruments change a few times a second). 0.12 ms and ~760 allocations.

@@ -194,21 +194,33 @@ impl TileKey {
 /// by distance. The eye's height counts in the split distance, so a high eye uses coarser
 /// tiles.
 pub fn select_tiles(eye: DVec3, s: &LodSettings) -> Vec<TileKey> {
+    select_tiles_with_margin(eye, s).0
+}
+
+/// [`select_tiles`] and how far the eye may move (metres, in any direction) with the same
+/// tiles selected: the smallest gap between a tile's distance and the range or split
+/// distance it was tested against. Both distances change by at most the eye's move (the
+/// distance to a box, and its hypotenuse with the height), so an eye less than the margin
+/// from this one selects the same set (the order by distance may differ).
+pub fn select_tiles_with_margin(eye: DVec3, s: &LodSettings) -> (Vec<TileKey>, f64) {
     let s = s.sanitized();
     let top = s.levels - 1;
     let size = s.tile_size(top);
     let p = DVec2::new(eye.x, eye.z);
     let height = eye.y.abs();
+    // One more top tile on each side than can be in range: they fail the range test and
+    // bound the margin until a new column or row could come in.
     let (x0, x1) = (
-        ((p.x - s.range) / size).floor() as i32,
-        ((p.x + s.range) / size).floor() as i32,
+        ((p.x - s.range) / size).floor() as i32 - 1,
+        ((p.x + s.range) / size).floor() as i32 + 1,
     );
     let (z0, z1) = (
-        ((p.y - s.range) / size).floor() as i32,
-        ((p.y + s.range) / size).floor() as i32,
+        ((p.y - s.range) / size).floor() as i32 - 1,
+        ((p.y + s.range) / size).floor() as i32 + 1,
     );
     let mut out = Vec::new();
     let mut stack = Vec::new();
+    let mut margin = f64::INFINITY;
     for z in z0..=z1 {
         for x in x0..=x1 {
             stack.push(TileKey { level: top, x, z });
@@ -216,15 +228,20 @@ pub fn select_tiles(eye: DVec3, s: &LodSettings) -> Vec<TileKey> {
     }
     while let Some(t) = stack.pop() {
         let d = t.distance(&s, p);
+        margin = margin.min((d - s.range).abs());
         if d > s.range {
             continue;
         }
         let d3 = (d * d + height * height).sqrt();
-        if t.level > 0 && d3 < s.split * s.tile_size(t.level) {
-            stack.extend(t.children());
-        } else {
-            out.push(t);
+        if t.level > 0 {
+            let split = s.split * s.tile_size(t.level);
+            margin = margin.min((d3 - split).abs());
+            if d3 < split {
+                stack.extend(t.children());
+                continue;
+            }
         }
+        out.push(t);
     }
     out.sort_by(|a, b| {
         a.level
@@ -232,7 +249,7 @@ pub fn select_tiles(eye: DVec3, s: &LodSettings) -> Vec<TileKey> {
             .then(a.distance(&s, p).total_cmp(&b.distance(&s, p)))
             .then(a.cmp(b))
     });
-    out
+    (out, margin)
 }
 
 /// Keeps the tiles none of whose ancestors is in `covers` (a tile is not its own
@@ -636,6 +653,43 @@ mod tests {
                 .windows(2)
                 .all(|w| (w[0].level, w[0].distance(&s, p)) <= (w[1].level, w[1].distance(&s, p)))
         );
+    }
+
+    #[test]
+    fn an_eye_moved_less_than_the_margin_selects_the_same_tiles() {
+        let s = settings();
+        let sorted = |mut v: Vec<TileKey>| {
+            v.sort();
+            v
+        };
+        for (k, eye) in [
+            DVec3::new(1_234.0, 10.0, -5_678.0),
+            DVec3::new(-40_000.0, 3.0, 22_222.0),
+            DVec3::new(0.0, 500.0, 0.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (tiles, margin) = select_tiles_with_margin(eye, &s);
+            assert_eq!(tiles, select_tiles(eye, &s));
+            assert!(margin.is_finite() && margin >= 0.0, "{margin}");
+            let base = sorted(tiles);
+            for dir in [
+                DVec3::X,
+                DVec3::NEG_X,
+                DVec3::Z,
+                DVec3::new(0.6, 0.0, -0.8),
+                DVec3::new(0.0, 1.0, 0.0),
+                DVec3::new(-0.5, 0.5, 0.7),
+            ] {
+                let moved = eye + dir.normalize() * margin * 0.999;
+                assert_eq!(
+                    sorted(select_tiles(moved, &s)),
+                    base,
+                    "eye {k} towards {dir}"
+                );
+            }
+        }
     }
 
     #[test]

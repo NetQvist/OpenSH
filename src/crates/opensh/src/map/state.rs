@@ -78,6 +78,7 @@ impl MapState {
             messages,
             background: None,
             marks: None,
+            border: None,
             grid_scratch: GridScratch::default(),
             own: None,
             own_track: Vec::new(),
@@ -165,6 +166,7 @@ impl MapState {
         self.tools.cancel();
         // The grid's full-screen layers are only needed while the map is open.
         self.grid_scratch = GridScratch::default();
+        self.border = None;
         self.out = None;
         out
     }

@@ -168,3 +168,90 @@ fn gpu_weather_stars_are_points() {
         "{bright} star pixels"
     );
 }
+
+/// The mean brightness of an image.
+fn mean_luma(img: &RgbaImage) -> f32 {
+    let mut sum = 0.0;
+    for y in 0..img.height {
+        for x in 0..img.width {
+            sum += luma(img.pixel(x, y));
+        }
+    }
+    sum / (img.width * img.height) as f32
+}
+
+#[test]
+fn gpu_weather_lightning_lights_the_storm_and_draws_its_bolt() {
+    use glam::Vec2;
+    use opensh_render::scene::{ColorSpace, TextureData};
+    use opensh_render::{FlashFacing, FlashSprite, LightningFrame};
+    let Some(mut r) = renderer() else { return };
+    let s = scene(-20.0);
+    r.set_weather(Some(&Weather::preset(WeatherPreset::Storm)));
+    let dark = render(&mut r, &s, 4.0);
+    // A white bolt texture; one bolt 1.5 km ahead, its pivot at the bottom.
+    r.set_lightning_textures(&[TextureData {
+        label: "bolt".into(),
+        width: 4,
+        height: 4,
+        pixels: vec![255; 64],
+        color_space: ColorSpace::Srgb,
+    }]);
+    let bolt = FlashSprite {
+        texture: 0,
+        position: Vec3::new(0.0, 100.0, -1500.0),
+        half_size: Vec2::new(40.0, 150.0),
+        pivot: Vec2::new(0.5, 1.0),
+        facing: FlashFacing::Upright,
+        radiance: Vec3::splat(20.0),
+        alpha_blended: false,
+    };
+    r.set_lightning(Some(&LightningFrame {
+        sprites: &[bolt],
+        light: Vec3::splat(0.3),
+    }));
+    let lit = render(&mut r, &s, 4.0);
+    assert!(
+        mean_luma(&lit) > mean_luma(&dark) + 5.0,
+        "{} vs {}",
+        mean_luma(&lit),
+        mean_luma(&dark)
+    );
+    r.set_lightning(None);
+    let after = render(&mut r, &s, 4.0);
+    assert!((mean_luma(&after) - mean_luma(&dark)).abs() < 1.0);
+}
+
+#[test]
+fn gpu_weather_lens_drops_bend_the_picture() {
+    use opensh_render::LensDroplets;
+    use opensh_render::scene::{ColorSpace, TextureData};
+    let Some(mut r) = renderer() else { return };
+    let s = scene(40.0);
+    let dry = render(&mut r, &s, 1.0);
+    // A drop map that shifts everywhere.
+    let mut px = Vec::new();
+    for y in 0..8u8 {
+        for x in 0..8u8 {
+            px.extend([x * 32, y * 32, 128, 255]);
+        }
+    }
+    r.set_droplet_texture(&TextureData {
+        label: "drops".into(),
+        width: 8,
+        height: 8,
+        pixels: px,
+        color_space: ColorSpace::Linear,
+    });
+    r.set_lens_droplets(Some(&LensDroplets {
+        wetness: 1.0,
+        time_s: 2.0,
+        diffraction: 0.05,
+        water_speed: 3.0,
+        blur_mip: 2.0,
+    }));
+    let wet = render(&mut r, &s, 1.0);
+    assert_ne!(dry, wet);
+    r.set_lens_droplets(None);
+    assert_eq!(render(&mut r, &s, 1.0), dry);
+}

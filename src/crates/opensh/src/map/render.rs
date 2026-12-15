@@ -8,6 +8,7 @@ use glam::DVec2;
 use opensh_render::RgbaImage;
 use opensh_sim::Snapshot;
 
+use super::chart::{Border, BorderKey};
 use super::draw::Canvas;
 use super::font::{chart_text, chart_text_height, chart_text_width};
 use super::input::Button;
@@ -121,7 +122,7 @@ impl MapState {
     /// land, grid and everything on it stop there) and the chart's double black frame,
     /// one line on its edge and one [`FRAME_GAP`] layout pixels inside (observed: lines
     /// at x 12 and 15, 1008 and 1011, y 28 and 31, 624 and 627 at 1024 × 768).
-    pub(super) fn draw_border(&self, c: &mut Canvas) {
+    pub(super) fn draw_border(&mut self, c: &mut Canvas) {
         let [x, y, w, h] = self.chart_inner_now();
         let (cw, ch) = (c.width() as usize, c.height() as usize);
         let (x0, y0) = (x.round().max(0.0) as usize, y.round().max(0.0) as usize);
@@ -133,33 +134,35 @@ impl MapState {
             return;
         }
         if (x0, y0, x1, y1) != (0, 0, cw, ch) {
-            let paper = self
-                .paper
-                .as_ref()
-                .filter(|p| p.size == (c.width(), c.height()))
-                .map(|p| p.rgb.as_slice());
-            // Beyond the page (under the bottom bar) the paper's plain colour (observed:
-            // an even tone under the bar's panel), not its stretched edge.
-            let page = self.chart_rect_now();
-            let on_page = |col: usize, row: usize| {
-                let (x, y) = (col as f64 + 0.5, row as f64 + 0.5);
-                x >= page[0] && x < page[0] + page[2] && y >= page[1] && y < page[1] + page[3]
+            let key = BorderKey {
+                inner: (x0, y0, x1, y1),
+                size: (c.width(), c.height()),
+                page: self.chart_rect_now(),
+                paper: self
+                    .paper
+                    .as_ref()
+                    .filter(|p| p.size == (c.width(), c.height()))
+                    .map(|p| (p.rect, p.size)),
             };
-            let plain = [PAPER_MEAN[0], PAPER_MEAN[1], PAPER_MEAN[2]];
+            if self.border.as_ref().is_none_or(|b| b.key != key) {
+                self.border = Some(Border {
+                    key,
+                    pixels: self.border_pixels(&key),
+                });
+            }
+            // The border's pixels over the canvas: whole rows above and below the chart,
+            // the spans left and right of it beside.
+            let border = &self.border.as_ref().expect("just made").pixels;
             let img = c.image_mut();
+            let row_len = cw * 4;
             for row in 0..ch {
-                let inside_row = (y0..y1).contains(&row);
-                for col in 0..cw {
-                    if inside_row && (x0..x1).contains(&col) {
-                        continue;
-                    }
-                    let i = row * cw + col;
-                    let rgb = match paper {
-                        Some(p) if on_page(col, row) => [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]],
-                        _ => plain,
-                    };
-                    img.pixels[i * 4..i * 4 + 3].copy_from_slice(&rgb);
-                    img.pixels[i * 4 + 3] = 255;
+                let r = row * row_len;
+                if (y0..y1).contains(&row) {
+                    img.pixels[r..r + x0 * 4].copy_from_slice(&border[r..r + x0 * 4]);
+                    img.pixels[r + x1 * 4..r + row_len]
+                        .copy_from_slice(&border[r + x1 * 4..r + row_len]);
+                } else {
+                    img.pixels[r..r + row_len].copy_from_slice(&border[r..r + row_len]);
                 }
             }
         }
@@ -168,6 +171,43 @@ impl MapState {
         let (w, h) = ((x1 - x0) as i32, (y1 - y0) as i32);
         c.rect_outline(x, y, w, h, FRAME_INK);
         c.rect_outline(x + gap, y + gap, w - 2 * gap, h - 2 * gap, FRAME_INK);
+    }
+
+    /// The border's pixels for `key` on a full-screen image (inside the chart unused): the
+    /// paper on the page, its plain colour beyond (under the bottom bar).
+    fn border_pixels(&self, key: &BorderKey) -> Vec<u8> {
+        let (x0, y0, x1, y1) = key.inner;
+        let (cw, ch) = (key.size.0 as usize, key.size.1 as usize);
+        let paper = self
+            .paper
+            .as_ref()
+            .filter(|p| key.paper.is_some() && p.size == key.size)
+            .map(|p| p.rgb.as_slice());
+        // Beyond the page (under the bottom bar) the paper's plain colour (observed: an
+        // even tone under the bar's panel), not its stretched edge.
+        let page = key.page;
+        let on_page = |col: usize, row: usize| {
+            let (x, y) = (col as f64 + 0.5, row as f64 + 0.5);
+            x >= page[0] && x < page[0] + page[2] && y >= page[1] && y < page[1] + page[3]
+        };
+        let plain = [PAPER_MEAN[0], PAPER_MEAN[1], PAPER_MEAN[2]];
+        let mut out = vec![0u8; cw * ch * 4];
+        for row in 0..ch {
+            let inside_row = (y0..y1).contains(&row);
+            for col in 0..cw {
+                if inside_row && (x0..x1).contains(&col) {
+                    continue;
+                }
+                let i = row * cw + col;
+                let rgb = match paper {
+                    Some(p) if on_page(col, row) => [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]],
+                    _ => plain,
+                };
+                out[i * 4..i * 4 + 3].copy_from_slice(&rgb);
+                out[i * 4 + 3] = 255;
+            }
+        }
+        out
     }
 
     /// "NAVIGATION MAP" at the chart's top left for a moment after opening (observed).

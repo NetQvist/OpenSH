@@ -76,6 +76,10 @@ impl SceneStart {
             Ok(())
         };
         cancelled()?;
+        // The data its readers and model builders share (the libraries, the library files
+        // read for a few values, the large scenes) is made once for the preload
+        // (`opensh_assets::shared`), held until the last builder ends.
+        let hold = Arc::new(opensh_assets::shared::hold());
         let mut scenario = opensh_sim::mission::load_mission(vfs, MUSEUM_MISSION, 0)
             .with_context(|| format!("loading {MUSEUM_MISSION}"))?;
         let weather = sea::scenario_weather(scenario.weather, true, None);
@@ -90,7 +94,7 @@ impl SceneStart {
         );
         cancelled()?;
         let date = info.date_yyyymmdd();
-        let built = spawn_builders(vfs, &scenario.state, date, cancel);
+        let built = spawn_builders(vfs, &scenario.state, date, cancel, &hold);
         Ok(SceneStart {
             state: scenario.state,
             weather,
@@ -111,6 +115,7 @@ fn spawn_builders(
     state: &SimState,
     date: u32,
     cancel: &Arc<AtomicBool>,
+    hold: &Arc<opensh_assets::shared::Hold>,
 ) -> Receiver<Built> {
     let (out, built) = channel();
     let mut models: Vec<String> = Snapshot::capture(state)
@@ -129,9 +134,11 @@ fn spawn_builders(
         let out = out.clone();
         let roots = roots.clone();
         let cancel = Arc::clone(cancel);
+        let hold = Arc::clone(hold);
         let spawned = std::thread::Builder::new()
             .name(format!("museum-build {name}"))
             .spawn(move || {
+                let _hold = hold;
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }

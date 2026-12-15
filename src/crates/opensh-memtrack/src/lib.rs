@@ -110,6 +110,10 @@ const ZERO: AtomicIsize = AtomicIsize::new(0);
 static LIVE: [AtomicIsize; SLOTS] = [ZERO; SLOTS];
 static TOTAL: AtomicIsize = AtomicIsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
+#[allow(clippy::declare_interior_mutable_const)]
+const ZERO_PEAK: AtomicUsize = AtomicUsize::new(0);
+/// Each tag's own highest live bytes (not at the same moment as [`PEAK`]).
+static TAG_PEAK: [AtomicUsize; SLOTS] = [ZERO_PEAK; SLOTS];
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
@@ -177,6 +181,8 @@ pub struct Report {
     pub total: usize,
     /// The highest total so far.
     pub peak: usize,
+    /// Each tag's highest live bytes so far in [`Tag::ALL`] order (each its own moment).
+    pub peak_by_tag: Vec<(Tag, usize)>,
 }
 
 impl Report {
@@ -219,11 +225,22 @@ pub fn report() -> Report {
             .collect(),
         total: read(&TOTAL),
         peak: PEAK.load(Ordering::Relaxed),
+        peak_by_tag: Tag::ALL
+            .iter()
+            .map(|t| (*t, TAG_PEAK[t.0 as usize].load(Ordering::Relaxed)))
+            .collect(),
     }
 }
 
-/// Starts the peak again from the live heap now (peaks per phase, `opensh::bench`).
+/// Starts the peaks (the total's and each tag's) again from the live heap now (peaks per
+/// phase, `opensh::bench`).
 pub fn reset_peak() {
+    for (live, peak) in LIVE.iter().zip(&TAG_PEAK) {
+        peak.store(
+            live.load(Ordering::Relaxed).max(0) as usize,
+            Ordering::Relaxed,
+        );
+    }
     PEAK.store(
         TOTAL.load(Ordering::Relaxed).max(0) as usize,
         Ordering::Relaxed,
@@ -243,10 +260,12 @@ fn header(layout: Layout) -> usize {
 }
 
 fn charge(tag: u8, delta: isize) {
-    LIVE[usize::from(tag) % SLOTS].fetch_add(delta, Ordering::Relaxed);
+    let slot = usize::from(tag) % SLOTS;
+    let live = LIVE[slot].fetch_add(delta, Ordering::Relaxed) + delta;
     let total = TOTAL.fetch_add(delta, Ordering::Relaxed) + delta;
     if delta > 0 {
         PEAK.fetch_max(total.max(0) as usize, Ordering::Relaxed);
+        TAG_PEAK[slot].fetch_max(live.max(0) as usize, Ordering::Relaxed);
     }
 }
 

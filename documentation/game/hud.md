@@ -87,7 +87,7 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   through; on the maps and the crew screen OpenSH's own image (the map raster, the crew
   screen) as a texture, redrawn at the HUD interval and at once after input (handed to
   the renderer without a copy and written into the same texture while the size stays,
-  `GameHud::set_under`). The navigation and attack map pages
+  only the row bands that changed, `GameHud::set_under`). The navigation and attack map pages
   (tool buttons, the TDC dials) lie over our chart; the crew page (`Page barracks`) shows
   the crew model (see "Pages"; OpenSH's crew screen only for a boat without one). The
   recognition manual (our pages, when the original book lacks the class) and the F1 list

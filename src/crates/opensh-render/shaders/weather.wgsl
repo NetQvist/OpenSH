@@ -13,6 +13,9 @@
 // sampler with mips.
 @group(0) @binding(6) var cloud_tex: texture_2d<f32>;
 @group(0) @binding(7) var cloud_samp: sampler;
+// The data's cloud transition mask (src/weather.rs `WeatherUniforms::wipe`): its alpha is
+// the share of the change at which a part of the deck turns to the new cloud texture.
+@group(0) @binding(14) var cloud_wipe_tex: texture_2d<f32>;
 
 const WX_PI: f32 = 3.14159265;
 const WX_EARTH_RADIUS: f32 = 6360000.0;
@@ -115,26 +118,49 @@ fn wx_macro_uv(xz: vec2<f32>) -> vec2<f32> {
     return xz * (0.25 * frame.weather.cloud_map.z) + frame.weather.cloud_map2.xy;
 }
 
-// Density (x, 0 … 1) and detail (y) of the deck from a map texel and the macro noise.
-fn wx_cloud_density(t: vec4<f32>, macro_noise: f32) -> vec2<f32> {
-    return wx_cloud_density_edge(t, macro_noise, WX_EDGE);
+// Half-width of the wipe's soft edge, in the mask's values (0 … 1). *Our choice*: the
+// data's mask is a ramp across the sky, so this is a share of the front's crossing.
+const WX_WIPE_EDGE: f32 = 0.06;
+
+// The overcast texture's share of the deck at local (x, z). Without the data's transition
+// mask the whole deck blends by `clouds.w`; with it (`wipe.x` = 1) the change sweeps
+// across the sky as the data's mask has it: the mask is laid over the cloud dome around
+// the eye along the wind (`wipe.yz`, `wipe.w` = 1 / its span in metres) and a part of
+// the deck has turned where the mask's value lies below the share of the change.
+fn wx_overcast_share(xz: vec2<f32>) -> f32 {
+    let w = frame.weather;
+    if w.wipe.x < 0.5 {
+        return w.clouds.w;
+    }
+    let along = dot(xz - frame.camera_pos.xz, w.wipe.yz) * w.wipe.w + 0.5;
+    let mask = textureSampleLevel(cloud_wipe_tex, cloud_samp, vec2<f32>(clamp(along, 0.0, 1.0), 0.5), 0.0).a;
+    // The share runs a little past both ends so the change starts and ends with none and
+    // all of the deck turned.
+    let s = w.clouds.w * (1.0 + 2.0 * WX_WIPE_EDGE) - WX_WIPE_EDGE;
+    return smoothstep(mask - WX_WIPE_EDGE, mask + WX_WIPE_EDGE, s);
+}
+
+// Density (x, 0 … 1) and detail (y) of the deck from a map texel and the macro noise at
+// local (x, z).
+fn wx_cloud_density(t: vec4<f32>, macro_noise: f32, xz: vec2<f32>) -> vec2<f32> {
+    return wx_cloud_density_edge(t, macro_noise, WX_EDGE, xz);
 }
 
 // As `wx_cloud_density` with the broken clouds' edge `edge` wide (in equalised density).
-fn wx_cloud_density_edge(t: vec4<f32>, macro_noise: f32, edge: f32) -> vec2<f32> {
+fn wx_cloud_density_edge(t: vec4<f32>, macro_noise: f32, edge: f32, xz: vec2<f32>) -> vec2<f32> {
     let w = frame.weather;
     let cover = w.clouds.x;
     let m = clamp(t.r + (macro_noise - 0.5) * 0.35, 0.0, 1.0);
     let broken = clamp((m - (1.0 - cover)) / edge + 0.5 - 0.5 * WX_EDGE / edge, 0.0, 1.0);
     let overcast = clamp(cover * 1.6 - 0.6 + (t.g - 0.5) * 0.5 + (macro_noise - 0.5) * 0.3, 0.0, 1.0);
-    return vec2<f32>(mix(broken, overcast, w.clouds.w), t.g);
+    return vec2<f32>(mix(broken, overcast, wx_overcast_share(xz)), t.g);
 }
 
 // The deck at local (x, z), at mip level `lod` (reflections, shadows).
 fn wx_cloud_level(xz: vec2<f32>, lod: f32) -> vec2<f32> {
     let t = textureSampleLevel(cloud_tex, cloud_samp, wx_cloud_uv(xz), lod);
     let m = textureSampleLevel(cloud_tex, cloud_samp, wx_macro_uv(xz), max(lod - 2.0, 0.0)).b;
-    return wx_cloud_density(t, m);
+    return wx_cloud_density(t, m, xz);
 }
 
 // The deck at local (x, z) averaged over a footprint of mip level `lod`: the share of the
@@ -146,7 +172,7 @@ fn wx_cloud_level_filtered(xz: vec2<f32>, lod: f32) -> vec2<f32> {
     let m = textureSampleLevel(cloud_tex, cloud_samp, wx_macro_uv(xz), max(lod - 2.0, 0.0)).b;
     let sigma = sqrt(max(t.a - t.r * t.r, 0.0));
     let edge = sqrt(WX_EDGE * WX_EDGE + 6.25 * sigma * sigma);
-    return wx_cloud_density_edge(t, m, edge);
+    return wx_cloud_density_edge(t, m, edge, xz);
 }
 
 // The deck at local (x, z) with the screen derivatives `dx`, `dy` of (x, z) (anisotropic).
@@ -154,7 +180,7 @@ fn wx_cloud_grad(xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec2<f32> {
     let s = frame.weather.cloud_map.z;
     let t = textureSampleGrad(cloud_tex, cloud_samp, wx_cloud_uv(xz), dx * s, dy * s);
     let m = textureSampleGrad(cloud_tex, cloud_samp, wx_macro_uv(xz), dx * (0.25 * s), dy * (0.25 * s)).b;
-    return wx_cloud_density(t, m);
+    return wx_cloud_density(t, m, xz);
 }
 
 // Transmittance of direct light arriving along unit `l` at `p` through the deck: the

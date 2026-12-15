@@ -226,7 +226,7 @@ impl GpuGrids {
     pub(super) fn show(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         encoder: &mut wgpu::CommandEncoder,
         pipeline: &BlendPipeline,
         blend: &OceanBlend,
@@ -293,7 +293,7 @@ impl GpuGrids {
             self.blocks[at..at + std::mem::size_of::<LevelUniforms>()]
                 .copy_from_slice(bytemuck::bytes_of(&u));
         }
-        queue.write_buffer(&self.uniforms, 0, &self.blocks);
+        queue.write_uniform(&self.uniforms, 0, &self.blocks);
         let sources = &self.sources.as_ref().expect("bound above").1;
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("ocean blend"),

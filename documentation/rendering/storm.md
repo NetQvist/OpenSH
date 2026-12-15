@@ -1,0 +1,130 @@
+# Rendering: lightning, rain splashes, lens droplets, cloud transition
+
+The storm's extras on top of the weather (`weather.md`). The data behind them:
+`notes/formats/storm.md`. Crates: `opensh_world::storm` (data, the lightning schedule),
+`opensh_app::storm` (the game's look: sprites, light, lens wetness), `opensh_render::storm`
+(the draws), `opensh::sky::MissionSky::apply_storm` and `thunders` (per frame).
+
+## Lightning
+
+**Schedule** (`LightningData::strike`, a pure function of a seed, the clock and the storm's
+strength): the clock is cut into cells of the mean of the data's `MinTime` and `MaxTime`
+(15 s); each cell holds at most one strike, offset within the cell so two strikes of
+neighbouring cells are `MinTime`…`MaxTime` apart. A full storm strikes in every cell, a
+weaker one in that share of the cells. Each strike picks one of the data's `EffectNames`, a
+bearing, a distance between `MinDistance` and `MaxDistance` and stands at `Height` (model
+unit 10 m: 1.2–1.8 km away, 200 m up). The seed is the mission's start and place
+(`sky::storm_seed`), the clock the simulation time: a mission replays the same flashes,
+any frame rate or time compression sees the same ones, and the simulation never reads them.
+The flashes stand around the player's boat (the camera's place without one), not the
+camera.
+
+**Strength** (`opensh_app::storm::storm_strength`, *our choice*): the storm deck's share
+(1 on the storm deck, the mix towards it on overcast) × the rain's intensity. No lightning
+without rain or on a broken deck.
+
+**Sprites** (`opensh_render::FlashSprite`, drawn by the precipitation pass after the rain):
+the effect's three data sprites with their textures, sizes, lives and opacity curves —
+the bolt upright and turned to the camera, its `RefPoint` at the strike's height, emitted
+as the data has it (`Rate` 10 over `LifeTime` 0.5 s, each living 0.2 s); the sky glow lying
+flat under the cloud base over the strike; the water glow flat on the sea. Added to the HDR
+picture (they emit light), seen through half the fog's depth (`FLASH_FOG_SHARE`, *our
+choice*: the bolt shines through the rain's haze), hidden by the scene in front (scene depth).
+Radiance: the light's colour × intensity × its flicker track × the sprite's opacity ×
+`FLASH_SPRITE_RADIANCE` (20, *our choice*).
+
+**Light** (`LightningFrame::light` → `WeatherState::flash`): the light's colour × its
+flickering intensity × the sky glow's opacity curve (the flash's envelope) ×
+`FLASH_AMBIENT` (0.15, *our choice*) × (range / distance)² beyond the light's range (1 km).
+Added to the ambient from above, from below by the sea's albedo, to the fog's light and to
+the cloud deck × π × `FLASH_DECK_GAIN` (2, *our choice*: the deck lit from inside).
+
+**Thunder** (`MissionSky::thunders` → `GameAudio::thunder`): each new strike plays the
+sound table's sound of its effect (`Particles.P<nn>_<effect>`, all sets) from the bolt
+after distance / 343 m/s. A bolt beyond the sound's audible radius is placed at 0.9 of
+that radius in its direction (the table's fall-off then makes it a far rumble). Quiet mode
+has no audio device: silent.
+
+## Rain splashes
+
+On near upward-facing surfaces in rain (`precip.wgsl` `vs_splash`, *our choice*: the data
+has no rain splash). Instance *i* comes back every 0.35 s at a new hashed pixel; the vertex
+stage reads the scene depth there and two neighbours, keeps it within 25 m on a surface
+facing up (normal y ≥ 0.7: decks, tower tops, the ships near, the sea near the camera),
+at least 3 m from the eye (fading in over the next 2 m) and at most 24 px wide on screen,
+and draws a 10 cm crown that widens and fades over 0.12 s, lit like the rain. Instances:
+6000 × the rain's intensity × `precipitation_density`; strength √intensity. Nothing is
+uploaded per frame; splashes need no geometry list, so they fall on any deck in view.
+
+## Lens droplets
+
+Water drops on the lens in the tonemap pass (`tonemap.wgsl` `through_drops`), for the main
+view only, not in a room. Two layers of cells half a drop-map tile wide (the map repeated 10 × over the picture's
+height, `DROPLET_TILES`, so a drop is about a fortieth of it; the second layer 1.6 × finer);
+each cell shows the data's map
+(`WaterDroplets.tga`, a tile of packed drops: R, G the shift, A the water) at its own offset through a soft round window about one drop wide, and lives 4–8 s: wets,
+holds, runs down (`WaterSpeed` × 0.016 picture heights per second, `RUN_OFF_PER_SPEED`,
+*our choice*) and dries. The share of wet cells is the lens's wetness × 0.45 (`LENS_COVER`). Inside a drop the
+picture is shifted by the map × `DifractionCoef` of the picture's height and blurred by a
+ring of six samples at the data's `MaxBlurMipMap` texel size.
+
+Wetness (`opensh::sky::LensWater`, *our choice*): the rain's intensity in the views through
+a lens in the open — the periscopes, the bridge (camera and binoculars), the UZO, the guns'
+sights; the outside cameras stay dry (the observer's external rain shots show no drops).
+A periscope dipped under the sea comes up fully wet and sheds it over 4 s (`LENS_DRY_S`).
+The drops run on the wall clock.
+
+Not yet: the packs' `EffectsProximityCtrl` drops from effects bursting near the camera
+(bow splash, shell splashes, explosions).
+
+## Cloud transition
+
+The sky scene's `CloudsTransitionTextureName` (`Renderer::set_cloud_transition`): the
+deck's overcast share no longer changes everywhere at once but sweeps across the sky as a
+front. The mask's alpha (a ramp) is laid along the wind over twice the sky scene's far
+distance (stock 20 km, OAE 54 km, GWX 60 km) through the eye; a point turns to the heavier
+deck when the deck's share passes the mask's value there, with a 6 % soft edge
+(`WX_WIPE_EDGE`). The pace is the simulation's deck change (`opensh_sim::weather`, the data
+stores none). Without the mask the deck blends as a whole.
+
+## Values
+
+| Constant | Value | Source |
+|---|---|---|
+| Flash height, distance, interval | 200 m, 1.2–1.8 km, 10–20 s | data (`Flash`) |
+| Sprites, lives, curves, light colour, intensity, range, flicker | as stored | data (`notes/formats/storm.md`) |
+| `FLASH_SPRITE_RADIANCE`, `FLASH_AMBIENT`, `FLASH_DECK_GAIN` | 20, 0.15, 2 | our choice |
+| Storm strength | storm deck share × rain | our choice |
+| `SPLASH_PERIOD`, `SPLASH_LIFE`, `SPLASH_NEAR`, `SPLASH_FAR`, `SPLASH_SIZE`, `SPLASH_MAX_PX`, `MAX_SPLASHES` | 0.35 s, 0.12 s, 3 m, 25 m, 0.1 m, 24 px, 6000 | our choice (real drops) |
+| `DifractionCoef`, `WaterSpeed`, `MaxBlurMipMap`, drop map | 0.03, 3, 4, `WaterDroplets.tga` | data (`Effects.cfg`) |
+| `DROPLET_TILES`, `LENS_COVER`, `RUN_OFF_PER_SPEED`, drop life, `LENS_DRY_S` | 10, 0.45, 0.016, 4–8 s, 4 s | our choice |
+| Transition mask, span | `CloudsTransition.tga`, 2 × the far distance | data; span our choice |
+| `WX_WIPE_EDGE` | 0.06 | our choice |
+
+## Images
+
+`--flash-age <s>` shows the schedule's next flash in front of the camera that far into it
+in a headless screenshot. The forced weather builds up at the simulation's rates, so a
+storm needs about two simulated hours (`--ticks 150000`):
+
+```
+opensh --data ../assets/stock --scenario slice --ticks 150000 --view bridge --start-hour 21 \
+  --weather-at "t=0:storm" --flash-age 0.1 --screenshot ../tools/local/rain/storm_bridge_night_flash.png
+```
+
+Images (not tracked) in `tools/local/rain/`: the storm at night from the bridge with and
+without a flash, by day with a flash, the external camera in a storm, rain at the bridge,
+the attack periscope and the UZO. Against the observer's rain and storm shots of the
+original (external camera, day, `notes/observed/presentation/storm.md`): the same slanted
+streaks and grey haze; no drops on the external camera on either side; the original's shots
+show no lightning (none was caught), ours strikes only in a full storm.
+
+## Cost
+
+`stress_weather_cost` (`cargo test -p opensh-render --release --test it stress_weather_cost
+-- --ignored --nocapture`; 1920×1080 over the sea, frame + readback, best of three): the
+storm with its splashes 2.33 ms against 2.37–2.41 ms without them (within the noise); with
+a lightning flash (bolt and both glows) and drops on the lens 2.42–2.45 ms, about 0.1 ms
+more. `frame_bench` `sea-storm` and `rain` (stock, two runs each way) show no change (GPU
+2.43–2.84 / 2.55–2.58 ms), but their forced weather is still building up in the measured
+20 s, so they hardly load these draws.

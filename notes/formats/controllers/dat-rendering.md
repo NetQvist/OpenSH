@@ -113,14 +113,14 @@ Four BumpMap structs `Body`, `Head`, `Eyes`, `Helm` (crew characters).
 
 #### `Flash`
 
-`Debug`, `EffectNames` (list), `Height`, `MinDistance`, `MaxDistance`, `MinTime`, `MaxTime` (lightning).
+`Debug`, `EffectNames` (list), `Height`, `MinDistance`, `MaxDistance`, `MinTime`, `MaxTime` (lightning; the effects, their light and sprites: `../storm.md`).
 
 3 bodies.
 
 | Property | Type | Values |
 |---|---|---|
 | `Debug` | bool | true 0 / 3 |
-| `EffectNames` | list of strings | e.g. `@Lightning01`, `@Lightning02`, `@Lightning03` |
+| `EffectNames` | list of strings | `@Lightning01` … `@Lightning04` |
 | `Height` | f32 | 0,20 |
 | `MinDistance` | f32 | 0,120 |
 | `MaxDistance` | f32 | 0,180 |

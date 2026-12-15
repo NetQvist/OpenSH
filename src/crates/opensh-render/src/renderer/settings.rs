@@ -24,7 +24,7 @@ impl Renderer {
             &self.frame_buffer,
             &self.shadow,
             &self.sky_luts,
-            (&self.cloud_map, &self.cloud_sampler),
+            (&self.cloud_map, &self.cloud_wipe, &self.cloud_sampler),
             (&self.sky_textures, &self.mark_textures),
         );
         self.reflection_frame_bind_group = Self::frame_bind_group(
@@ -33,7 +33,7 @@ impl Renderer {
             self.reflection.frame_buffer(),
             &self.shadow,
             &self.sky_luts,
-            (&self.cloud_map, &self.cloud_sampler),
+            (&self.cloud_map, &self.cloud_wipe, &self.cloud_sampler),
             (&self.sky_textures, &self.mark_textures),
         );
     }
@@ -44,7 +44,7 @@ impl Renderer {
         frame_buffer: &wgpu::Buffer,
         shadow: &ShadowPass,
         sky: &SkyLuts,
-        (clouds, cloud_sampler): (&wgpu::TextureView, &wgpu::Sampler),
+        (clouds, wipe, cloud_sampler): (&wgpu::TextureView, &wgpu::TextureView, &wgpu::Sampler),
         (data_sky, marks): (&SkyTextures, &MarkTextures),
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -106,6 +106,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 13,
                     resource: wgpu::BindingResource::Sampler(&marks.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: wgpu::BindingResource::TextureView(wipe),
                 },
             ],
         })
@@ -304,6 +308,26 @@ impl Renderer {
     pub fn set_cloud_map(&mut self, map: &TextureData) -> Result<(), RenderError> {
         map.validate()?;
         self.cloud_map = Self::upload_data_texture_view(&self.ctx, map);
+        self.rebuild_frame_bind_group();
+        Ok(())
+    }
+
+    /// Sets the data's cloud transition mask (the sky scene's `CloudsTransitionTextureName`,
+    /// `documentation/rendering/storm.md`, "Cloud transition"): a change of the deck's
+    /// cloud texture then sweeps across the sky as the mask's alpha has it, laid over
+    /// `span_m` metres around the eye along the wind; `None` blends the whole deck at once.
+    pub fn set_cloud_transition(
+        &mut self,
+        mask: Option<(&TextureData, f32)>,
+    ) -> Result<(), RenderError> {
+        match mask {
+            Some((t, span)) => {
+                t.validate()?;
+                self.cloud_wipe = Self::upload_data_texture_view(&self.ctx, t);
+                self.weather.cloud_wipe_span_m = (span > 0.0 && span.is_finite()).then_some(span);
+            }
+            None => self.weather.cloud_wipe_span_m = None,
+        }
         self.rebuild_frame_bind_group();
         Ok(())
     }

@@ -6,11 +6,11 @@
 //! 30–300 ms per page set, 130–250 ms per room; a room was even loaded again on every
 //! switch between two rooms).
 //!
-//! The CPU work (reading and decoding the pages' textures on all cores, building the
-//! rooms) runs on worker threads while the unit models build on others; the main thread
-//! only puts the results on the GPU as they finish, a part per loading step between the
-//! models' uploads, so the loading screen keeps redrawing. The crews on the bridge and
-//! guns come last: they need the boat's model.
+//! The CPU work (building the rooms; once the unit models are in, reading and decoding
+//! the pages' textures on all cores) runs on worker threads; the main thread only puts
+//! the results on the GPU as they finish, a part per loading step between the models'
+//! uploads, so the loading screen keeps redrawing. The crews on the bridge and guns come
+//! last: they need the boat's model.
 
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -90,6 +90,11 @@ impl<J> Part<J> {
     fn done(&self) -> bool {
         matches!(self, Part::Done)
     }
+
+    /// Its worker has finished (or it needs none): only uploads, if anything, are left.
+    fn built(&self) -> bool {
+        matches!(self, Part::Uploading | Part::Done)
+    }
 }
 
 /// The stages of the preload, in order.
@@ -143,6 +148,22 @@ pub fn spawn_rooms(
     })
 }
 
+/// Starts decoding the HUD textures the boat's stations show (`None` without a HUD or a
+/// thread).
+fn hud_job(vfs: &Vfs, hud: Option<&GameHud>, guns: &[StationView], class: &str) -> Option<HudJob> {
+    let keys = hud?.preload_paths(&boat_stations(guns), crate::game_hud::boat_type(class));
+    let job_keys = keys.clone();
+    let roots = vfs.roots().to_vec();
+    let job = spawn("preload hud", move || {
+        let _tag = crate::memory::scope(crate::memory::Tag::HUD);
+        match Vfs::shared(roots) {
+            Ok(vfs) => opensh_ui::assets::decode_textures(&vfs, &job_keys),
+            Err(e) => job_keys.iter().map(|_| Err(e.to_string())).collect(),
+        }
+    })?;
+    Some((keys, job))
+}
+
 /// Spawns `job` on a named worker thread (`None`, logged, if the thread cannot start).
 fn spawn<T: Send + 'static>(
     name: &str,
@@ -156,13 +177,25 @@ fn spawn<T: Send + 'static>(
 }
 
 impl Preload {
+    /// True once no worker of the preload reads the data the load shares
+    /// (`opensh_assets::shared`) any more: the rooms and the crews are built (only their
+    /// uploads may be left; the HUD's textures are interface files, not shared).
+    pub fn built(&self) -> bool {
+        match &self.stage {
+            Stage::Idle => false,
+            Stage::Working { rooms, crews, .. } => rooms.built() && crews.built(),
+            Stage::Done => true,
+        }
+    }
+
     /// The rooms' job started before the game ([`spawn_rooms`]), for [`Self::start`].
     pub fn set_rooms(&mut self, job: Option<JoinHandle<PreparedRooms>>) {
         self.early_rooms = job;
     }
 
-    /// Starts the workers (once): the HUD textures of the boat's stations decode and the
-    /// boat's rooms build while the main thread loads the unit models.
+    /// Starts the workers (once): the boat's rooms build while the main thread loads the
+    /// unit models; the HUD textures of the boat's stations decode once the models are in
+    /// ([`Self::step`]).
     pub fn start(&mut self, p: Parts<'_>) {
         if !matches!(self.stage, Stage::Idle) {
             return;
@@ -170,20 +203,11 @@ impl Preload {
         self.started = Some(Instant::now());
         let roots = p.vfs.roots().to_vec();
         let class = p.class().to_string();
-        let hud = p.hud.and_then(|h| {
-            let stations = boat_stations(p.guns);
-            let keys = h.preload_paths(&stations, crate::game_hud::boat_type(&class));
-            let job_keys = keys.clone();
-            let roots = roots.clone();
-            let job = spawn("preload hud", move || {
-                let _tag = crate::memory::scope(crate::memory::Tag::HUD);
-                match Vfs::shared(roots) {
-                    Ok(vfs) => opensh_ui::assets::decode_textures(&vfs, &job_keys),
-                    Err(e) => job_keys.iter().map(|_| Err(e.to_string())).collect(),
-                }
-            })?;
-            Some((keys, job))
-        });
+        let hud = if p.hud.is_some() {
+            Part::Waiting
+        } else {
+            Part::Done
+        };
         let rooms = self.early_rooms.take().or_else(|| {
             (!class.is_empty())
                 .then(|| p.interiors.prepare(roots, &class))
@@ -195,7 +219,7 @@ impl Preload {
                 })
         });
         self.stage = Stage::Working {
-            hud: hud.map_or(Part::Done, Part::Building),
+            hud,
             rooms: rooms.map_or(Part::Done, Part::Building),
             crews: Part::Waiting,
         };
@@ -223,6 +247,13 @@ impl Preload {
         let Stage::Working { hud, rooms, crews } = &mut self.stage else {
             return false;
         };
+        // The HUD textures (hundreds of megabytes decoded on the mod packs' first mission)
+        // decode once the models are in: beside the model build they were the largest
+        // part of the load's heap peak.
+        if models_ready && matches!(hud, Part::Waiting) {
+            *hud = hud_job(p.vfs, p.hud.as_deref(), p.guns, p.class())
+                .map_or(Part::Done, Part::Building);
+        }
         if let Part::Building((_, job)) = hud
             && job.is_finished()
             && let Part::Building((keys, job)) = std::mem::replace(hud, Part::Uploading)

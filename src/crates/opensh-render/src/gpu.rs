@@ -323,6 +323,10 @@ pub(crate) struct TonemapUniforms {
     /// peak in paper-white units, z: the factor on the written values (paper white / 80
     /// nits for an scRGB target written directly, else 1).
     pub hdr: [f32; 4],
+    /// Water drops on the lens (`crate::storm::lens_params`): wetness, clock, shift, run-off.
+    pub lens: [f32; 4],
+    /// The blur through a drop (mip level) and the drop texture's repeats.
+    pub lens2: [f32; 4],
 }
 
 impl TonemapUniforms {
@@ -350,6 +354,8 @@ impl TonemapUniforms {
             bloom: [scene, blur, 0.0, 0.0],
             post: [0.0; 4],
             hdr: [0.0, 1.0, 1.0, 0.0],
+            lens: [0.0; 4],
+            lens2: [0.0; 4],
         }
     }
 }
@@ -475,14 +481,14 @@ mod tests {
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
         assert_eq!(
             std::mem::size_of::<FrameUniforms>(),
-            2176 + std::mem::size_of::<crate::hull_marks::HullMarkUniforms>()
+            2192 + std::mem::size_of::<crate::hull_marks::HullMarkUniforms>()
         );
         assert_eq!(
             std::mem::size_of::<CascadeUniforms>() as u64,
             CASCADE_STRIDE
         );
         assert_eq!(std::mem::size_of::<MaterialUniforms>(), 48);
-        assert_eq!(std::mem::size_of::<TonemapUniforms>(), 64);
+        assert_eq!(std::mem::size_of::<TonemapUniforms>(), 96);
         assert_eq!(std::mem::size_of::<ExposureUniforms>(), 48);
         assert_eq!(std::mem::size_of::<OceanUniforms>(), 1040);
         assert_eq!(std::mem::size_of::<EffectsUniforms>(), 112);

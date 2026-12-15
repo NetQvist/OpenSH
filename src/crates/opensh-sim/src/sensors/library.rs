@@ -202,11 +202,11 @@ impl ElectronicsLibrary {
     /// Reads the libraries (missing files leave their part empty, logged).
     pub fn load(vfs: &Vfs) -> Self {
         let mut lib = Self::default();
-        if let Some(dat) = scene(vfs, BOAT_SENSORS_DAT) {
-            lib.add_sets(&dat);
+        let dat = scene(vfs, BOAT_SENSORS_DAT);
+        if let Some(dat) = &dat {
+            lib.add_sets(dat);
         }
         if let Some(sim) = scene(vfs, BOAT_SENSORS_SIM) {
-            let dat = scene(vfs, BOAT_SENSORS_DAT);
             let name_of = |id| {
                 dat.as_ref()
                     .and_then(|d| d.name(id))
@@ -446,16 +446,11 @@ fn parse_set(t: &PropertyTree, name: &str) -> Option<ElectronicSet> {
     })
 }
 
-fn scene(vfs: &Vfs, path: &str) -> Option<Scene> {
-    match vfs.read(path) {
-        Ok(bytes) => Scene::parse(&bytes)
-            .map_err(|e| tracing::warn!("{path}: {e}"))
-            .ok(),
-        Err(e) => {
-            tracing::warn!("{path}: {e}; no electronic sets");
-            None
-        }
-    }
+/// The library file at `path`, parsed once for every reader (`opensh_assets::shared::scene`).
+fn scene(vfs: &Vfs, path: &str) -> Option<std::sync::Arc<Scene>> {
+    opensh_assets::shared::scene(vfs, path)
+        .map_err(|e| tracing::warn!("{path}: {e}; no electronic sets"))
+        .ok()
 }
 
 fn tree(c: &opensh_formats::scene::Controller) -> Option<PropertyTree> {

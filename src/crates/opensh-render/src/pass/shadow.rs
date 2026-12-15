@@ -171,13 +171,13 @@ impl ShadowPass {
     }
 
     /// Uploads the cascade matrices.
-    pub fn write_cascades(&self, queue: &wgpu::Queue, cascades: &[Cascade]) {
+    pub fn write_cascades(&self, queue: &crate::frame_queue::FrameQueue, cascades: &[Cascade]) {
         for (i, c) in cascades.iter().enumerate() {
             let u = CascadeUniforms {
                 view_proj: c.view_proj.to_cols_array_2d(),
                 _pad: [[0.0; 4]; 12],
             };
-            queue.write_buffer(
+            queue.write_uniform(
                 &self.cascade_buffer,
                 i as u64 * CASCADE_STRIDE,
                 bytemuck::bytes_of(&u),

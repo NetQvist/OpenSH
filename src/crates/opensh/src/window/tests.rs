@@ -131,6 +131,7 @@ pub(in crate::window) mod mission_reset_tests {
             error: None,
             land: None,
             spare_hud: None,
+            hud_job: None,
             orders: None,
             limits,
             tuning,

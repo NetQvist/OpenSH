@@ -11,8 +11,9 @@ above the highest layer it depends on):
               |  depends on every crate below except opensh-inspect, opensh-testkit
  layer 3   opensh-campaign      opensh-gamesound      opensh-ui        opensh-app
               (sim, save, assets, (sim, audio, assets,  (assets, core,   (assets, core, formats, memtrack,
-               core, formats,      core, formats, vfs)   formats, render, ocean, render, vfs, world)
-               vfs)                                      vfs)
+               core, formats,      core, formats, vfs)   formats,         ocean, render, vfs, world)
+               vfs)                                      memtrack,
+                                                         render, vfs)
  layer 2   opensh-sim                              opensh-render
               (assets, core, formats,                 (assets, core)
                ocean, save, vfs)

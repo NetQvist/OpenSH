@@ -74,6 +74,8 @@ impl ForwardPass {
                 array_entry(11),
                 array_entry(12),
                 sampler_entry(13),
+                // The data's cloud transition mask (weather.wgsl, with the cloud sampler).
+                texture_entry(14, true),
             ],
         });
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

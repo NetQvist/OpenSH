@@ -446,8 +446,22 @@ impl Ui2dPass {
         &mut self,
         queue: &wgpu::Queue,
         handle: UiTextureHandle,
+        size: (u32, u32),
+        pixels: &[u8],
+    ) -> bool {
+        self.write_texture_rows(queue, handle, size, pixels, 0..size.1)
+    }
+
+    /// [`Self::write_texture`] of the rows `rows` only: `pixels` is the whole image, the
+    /// rows outside the range are left as they are on the GPU (an empty range writes
+    /// nothing and returns `true` for a matching texture).
+    pub fn write_texture_rows(
+        &mut self,
+        queue: &wgpu::Queue,
+        handle: UiTextureHandle,
         (width, height): (u32, u32),
         pixels: &[u8],
+        rows: std::ops::Range<u32>,
     ) -> bool {
         let Some(texture) = self
             .textures
@@ -463,20 +477,33 @@ impl Ui2dPass {
         {
             return false;
         }
+        let rows = rows.start.min(height)..rows.end.min(height);
+        if rows.is_empty() {
+            return true;
+        }
+        let row_bytes = width as usize * 4;
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: rows.start,
+                    z: 0,
+                },
                 aspect: wgpu::TextureAspect::All,
             },
-            pixels,
+            &pixels[rows.start as usize * row_bytes..rows.end as usize * row_bytes],
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(width * 4),
-                rows_per_image: Some(height),
+                rows_per_image: Some(rows.end - rows.start),
             },
-            size,
+            wgpu::Extent3d {
+                width,
+                height: rows.end - rows.start,
+                depth_or_array_layers: 1,
+            },
         );
         self.touch();
         true
@@ -506,7 +533,7 @@ impl Ui2dPass {
     pub fn add_mips(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         handle: UiTextureHandle,
     ) -> bool {
         let Some(t) = self.textures.get_mut(handle) else {
@@ -580,7 +607,12 @@ impl Ui2dPass {
 
     /// Sets the magnifying filter and crisp text; a change redraws the layer on the next
     /// recording.
-    pub fn set_options(&mut self, queue: &wgpu::Queue, filter: UiFilter, crisp_text: bool) {
+    pub fn set_options(
+        &mut self,
+        queue: &crate::frame_queue::FrameQueue,
+        filter: UiFilter,
+        crisp_text: bool,
+    ) {
         let options = [filter.shader_value(), if crisp_text { 1.0 } else { 0.0 }];
         if options != self.options {
             self.options = options;
@@ -613,7 +645,7 @@ impl Ui2dPass {
     pub fn set(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         frame: Option<&UiFrame<'_>>,
     ) -> Result<bool, RenderError> {
         match frame {
@@ -635,7 +667,7 @@ impl Ui2dPass {
     pub fn set_top(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         (width, height): (u32, u32),
         top: &[UiCommand],
     ) -> Result<bool, RenderError> {
@@ -646,7 +678,11 @@ impl Ui2dPass {
     }
 
     /// The base frame with the top commands after it.
-    fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<bool, RenderError> {
+    fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &crate::frame_queue::FrameQueue,
+    ) -> Result<bool, RenderError> {
         let base = self.base.take();
         let result = match &base {
             Some((w, h, commands)) if self.top.is_empty() => self.set_frame(
@@ -693,7 +729,7 @@ impl Ui2dPass {
     fn set_frame(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &crate::frame_queue::FrameQueue,
         frame: Option<&UiFrame<'_>>,
     ) -> Result<bool, RenderError> {
         let Some(frame) = frame else {

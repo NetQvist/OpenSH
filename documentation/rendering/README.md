@@ -34,6 +34,7 @@ bloom, histogram auto-exposure, ACES tonemap (a neutral curve indoors), a compos
 | `temporal.md` | Motion vectors, temporal anti-aliasing, the temporal upscaler, motion blur; quality, cost, credits. | changing anything that uses the previous frame. |
 | `sky.md` | Sky: physically based clear-sky atmosphere; the data's sky picture, haze band, sun and occludable halo. | changing the sky. |
 | `weather.md` | Weather and night: API, mission keys, shading, values, cost, viewer. | changing rain, fog, clouds or night. |
+| `storm.md` | Lightning (schedule, sprites, light, thunder), rain splashes, lens droplets, the cloud transition wipe. | changing lightning, splashes, lens drops or weather changes in the sky. |
 | `gpu.md` | Backends and adapters, GPU memory, GPU timing. | choosing backends or measuring GPU cost. |
 | `frame-cost.md` | The game's frame cost in heavy scenes: how to measure it, CPU by stage and GPU by pass before and after, what was wasteful, what is left. | profiling the game or making a frame cheaper. |
 | `frame-survey.md` | The rendered frame over representative scenes of every set: the benchmark (`tools/frame_bench.py`), the baseline table, the bottlenecks ranked by cost × frequency, what was fixed, the proposals. | finding what to make cheaper next, or re-measuring after a change. |

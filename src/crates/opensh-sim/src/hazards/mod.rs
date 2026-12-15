@@ -212,7 +212,7 @@ fn first_controller<T>(
     class: &str,
     pick: impl Fn(&opensh_formats::controllers::PropertyTree) -> Option<T>,
 ) -> Option<T> {
-    let scene = opensh_formats::scene::Scene::parse(&vfs.read(path).ok()?).ok()?;
+    let scene = opensh_assets::shared::scene(vfs, path).ok()?;
     scene
         .controllers
         .iter()
@@ -236,7 +236,7 @@ pub fn mine_damage(vfs: &Vfs) -> Option<AmmoDamage> {
 /// descendants that has one (`None` without one): whether the model is drawn when it is
 /// under water (the observer, 2026-12-13: the mine is seen under water by this flag).
 pub fn visible_under_water(vfs: &Vfs, path: &str, node: &str) -> Option<bool> {
-    let scene = opensh_formats::scene::Scene::parse(&vfs.read(path).ok()?).ok()?;
+    let scene = opensh_assets::shared::scene(vfs, path).ok()?;
     let root = scene.nodes.iter().find(|n| {
         scene
             .name(n.id)

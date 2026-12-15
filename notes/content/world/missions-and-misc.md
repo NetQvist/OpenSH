@@ -133,8 +133,11 @@ like the `Nori` node in `scene.dat`), `Senin` (2x2). OAE 67 files (adds numbered
 | `WaterDroplets` | 32², 24-bit | a normal map (B ≈ 130 constant, R/G vary) | water drops on the lens or screen | Likely |
 
 `Nori00` differs in OAE and GWX (same size). No snow, lightning or moon texture exists in
-`Misc`. OpenSH uses `Nori00` and `Nori01` as the cloud deck's map
-(`documentation/rendering/weather.md`, "Weather and night"); the other three are unused.
+`Misc` (the lightning's textures are in the materials library: `../../formats/storm.md`).
+OpenSH uses `Nori00` and `Nori01` as the cloud deck's map
+(`documentation/rendering/weather.md`, "Weather and night"), `CloudsTransition` as the
+deck's transition mask and `WaterDroplets` as the lens drops' map
+(`documentation/rendering/storm.md`).
 
 ## Ordnance (`data/Ordnance`)
 Two minimal environmental ordnance units, `AntiSubNet` and `Minefield` (each a tiny `.cfg`
