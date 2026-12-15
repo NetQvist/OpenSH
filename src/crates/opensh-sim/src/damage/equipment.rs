@@ -152,27 +152,7 @@ impl HullArmour {
     /// Reads the class model's `ColisionableObject` (`model` = the class's `.dat` path; the
     /// `.zon` beside it) and the factor from `Zones.cfg`; `None` if the `.zon` has none.
     pub fn load(vfs: &Vfs, model: &str) -> Option<Self> {
-        use opensh_formats::controllers;
-        use opensh_formats::scene::Scene;
-        let stem = model.rsplit_once('.').map_or(model, |(s, _)| s);
-        let zon = Scene::parse(&vfs.read(&format!("{stem}.zon")).ok()?).ok()?;
-        let dat = vfs.read(model).ok().and_then(|b| Scene::parse(&b).ok());
-        let root = stem.rsplit('/').next().unwrap_or(stem);
-        let objects: Vec<_> = zon
-            .controllers
-            .iter()
-            .filter(|c| c.class == "ColisionableObject")
-            .collect();
-        let object = objects
-            .iter()
-            .find(|c| {
-                dat.as_ref()
-                    .and_then(|d| d.name(c.target))
-                    .is_some_and(|n| n.eq_ignore_ascii_case(root))
-            })
-            .or(objects.first())?;
-        let body = controllers::decode(object).ok()?;
-        let tree = body.tree()?;
+        let tree = colisionable_object(vfs, model)?;
         let get = |k: &str| tree.number(k);
         let factor = vfs
             .read(ZONES_CFG)
@@ -189,6 +169,37 @@ impl HullArmour {
             hit_points: get("Hit_Points").filter(|h| *h > 0.0)?,
         })
     }
+}
+
+/// The property tree of a class model's hull `ColisionableObject` (`notes/formats/zon.md`):
+/// the one on the `.dat`'s root node (named as the model), else the `.zon`'s first; `model`
+/// is the class's `.dat` path, the `.zon` beside it. `None` without one. Shared by the hull
+/// armour and the collision hulls (`collision::hull`).
+pub fn colisionable_object(
+    vfs: &Vfs,
+    model: &str,
+) -> Option<opensh_formats::controllers::PropertyTree> {
+    use opensh_formats::controllers;
+    use opensh_formats::scene::Scene;
+    let stem = model.rsplit_once('.').map_or(model, |(s, _)| s);
+    let zon = Scene::parse(&vfs.read(&format!("{stem}.zon")).ok()?).ok()?;
+    let dat = vfs.read(model).ok().and_then(|b| Scene::parse(&b).ok());
+    let root = stem.rsplit('/').next().unwrap_or(stem);
+    let objects: Vec<_> = zon
+        .controllers
+        .iter()
+        .filter(|c| c.class == "ColisionableObject")
+        .collect();
+    let object = objects
+        .iter()
+        .find(|c| {
+            dat.as_ref()
+                .and_then(|d| d.name(c.target))
+                .is_some_and(|n| n.eq_ignore_ascii_case(root))
+        })
+        .or(objects.first())?;
+    let body = controllers::decode(object).ok()?;
+    body.tree().cloned()
 }
 
 /// The boat compartments ([`BOAT_COMPARTMENTS`] by name) with the `HitPoints`,

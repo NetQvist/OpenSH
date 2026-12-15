@@ -34,6 +34,7 @@ mod real_academy_hunt;
 mod real_asw;
 mod real_breakup;
 mod real_broad;
+mod real_collision;
 mod real_combat;
 mod real_crew;
 mod real_damage;

@@ -33,7 +33,7 @@
 //! | [`tdc`] | torpedo data computer: target data, firing solution, salvos | weapons |
 //! | [`crew`] | crew, compartments, efficiency, fatigue, crew orders | crew |
 //! | [`avoid`] | AI collision avoidance: closest point of approach, steer or slow clear | core |
-//! | [`collision`] | unit-unit hull collisions: separation, impulse, damage | core |
+//! | [`collision`] | unit-unit hull collisions on the data's `.zon` boxes: separation, impulse, damage to the struck zones | core |
 //! | `broad` | the spatial broad phase of the pairwise queries: points sorted along x, id sets | core |
 //! | [`realism`] | the realism switches and presets (`GameplaySettings.cfg`) | core |
 //! | [`tuning`] | per-data-set values the data cannot express (ADR 0019) | core |

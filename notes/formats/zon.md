@@ -5,7 +5,7 @@
 | **Status** | Container Confirmed; every property tree parses with the schemas below (stock 100%); property meanings Likely or Unknown as stated |
 | **Provenance** | Byte inspection of every `.zon` in `assets/{stock,oae,gwx}/data` (2026-12-11), cross-checked against the paired `.dat` files and the root-level zones config (`data/Zones.cfg`). |
 | **Files** | stock 108 / OAE 338 / GWX 355 |
-| **OpenSH parser** | `opensh-formats::container` (framing) and `opensh-formats::scene` (records; controller bodies kept raw); `opensh-sim::fire::data::zones_of` places the `ZonesCtrl` boxes in model space through the paired `.dat` node chain and keeps the burnable ones (stock 49 of 56 ship classes, OAE 185 of 200, GWX 167 of 186; zone span / hull length median 0.89-0.93) |
+| **OpenSH parser** | `opensh-formats::container` (framing) and `opensh-formats::scene` (records; controller bodies kept raw); `opensh-sim::fire::data::zones_of` places the `ZonesCtrl` boxes in model space through the paired `.dat` node chain and keeps the burnable ones (stock 49 of 56 ship classes, OAE 185 of 200, GWX 167 of 186; zone span / hull length median 0.89-0.93); `opensh-sim::collision::hull` takes every box as the collision hull (`documentation/simulation/collisions.md`) |
 
 Container, record framing, ids and the type-10/type-6 controller records: see [dat/README.md](dat/README.md).
 
@@ -49,6 +49,13 @@ proximity burst); `AP` = penetration (not used yet). Stock bodies by name:
 #### `ColisionableObject`
 
 `ArmorLevel` (0..500), `Hit_Points` (1..10000), `CrashDepth` (0..410), `CrashSpeed` (0..100), `Rebound` (0..0.45). Names parallel `Zones.cfg` keys `HitPoints`, `Armor Level`, `Crash Depth`. `CrashDepth` is not the unit cfg `[Properties] CrashDepth` (24 of 24 comparable cases differ).
+
+On the root node of the ship and boat classes' `.zon` (read 2026-12-15, the classes of the unit
+catalogue, 184 hull objects over the three sets): `Rebound` is 0.45 on all but three
+(OAE 0 and 0.05, GWX 0.05); `CrashSpeed` is 0.5 or 1 on ships and 2 on stock boats, but
+0.01–0.1 on several pack boats and 100 on one GWX ship (meaning Unknown; not used).
+OpenSH reads `Rebound` as the hull's coefficient of restitution in collisions (Likely, by
+its name; `opensh-sim::collision::hull::HullData`).
 
 656 bodies.
 
@@ -108,6 +115,18 @@ No properties in any of 514 bodies; marker on effect nodes (name only).
 | Property | Type | Values |
 |---|---|---|
 
+
+## The boxes as hulls (collisions)
+
+Placed as above, every ship and boat class's `ZonesCtrl` boxes were compared with its cfg
+hull (2026-12-15; `opensh-sim` test `real_collision_hull_boxes`): their bound spans a
+median 0.9 of the cfg length and reaches from under the keel to the superstructure, so
+OpenSH uses them as the collision hull. Exceptions: the Type II boats' boxes (stock, OAE,
+GWX) all lie 4–5 m above the waterline, and three pack liners' start at it (the placement
+of these models is not understood); a few models carry a box far off the hull (a stock
+destroyer one 28 m to starboard of a 10 m beam, a GWX barrier piece one 630 m long). The
+stock VIIC has 36 boxes from 3.9 m under to 3.3 m over the surfaced waterline, with the
+compartment zones 24–42 among their types.
 
 ## Stock vs OAE vs GWX
 

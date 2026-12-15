@@ -405,6 +405,7 @@ fn restore_units(
         crate::air::equip_units(data.vfs, state, data.date, &fitted);
         crate::fire::equip_units(data.vfs, state, &fitted);
         crate::damage::keel::equip_units(data.vfs, state, &fitted);
+        crate::collision::hull::equip_units(data.vfs, state, &fitted);
     }
     for i in 0..n {
         let k = i.to_string();

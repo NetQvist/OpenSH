@@ -36,6 +36,9 @@ pub(super) struct Hit {
     pub(super) charge: f64,
     pub(super) contact: bool,
     pub(super) shock: bool,
+    /// Charge a collision puts on the keel boxes it strikes (0: none; a contact hit loads
+    /// the keel with its whole charge).
+    pub(super) keel: f64,
 }
 
 /// Effective charge of a depth charge of `strength` at `distance` metres from a hull: the
@@ -117,6 +120,7 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
                 charge,
                 contact: true,
                 shock: false,
+                keel: 0.0,
             });
         }
     }
@@ -157,6 +161,7 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
                     charge,
                     contact: distance <= CONTACT_RADIUS,
                     shock: dc.is_some(),
+                    keel: 0.0,
                 });
             }
         }
@@ -233,6 +238,7 @@ pub(crate) fn collision_hit(
         charge,
         contact: false,
         shock: false,
+        keel: 0.0,
     };
     apply_hit(state, &hit, Stream::CollisionHit.salt() + salt);
     events.push(SimEvent {
@@ -287,21 +293,7 @@ pub(crate) fn seabed_hit(
         return;
     }
     row.damage += blow.structure.max(0.0);
-    let was = row.zone_damage[c];
-    row.zone_damage[c] += blow.structure.max(0.0);
-    super::shells::report_compartment(row, unit, c, was, tick, events);
-    let zone = *row.zone(c);
-    if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
-        row.destroyed[c] = true;
-        row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);
-        events.push(SimEvent {
-            tick,
-            kind: SimEventKind::CompartmentDestroyed {
-                unit,
-                compartment: c as u8,
-            },
-        });
-    }
+    damage_compartment(row, unit, c, blow.structure, tick, events);
     if blow.external > 0.0 {
         let mut hit_systems: Vec<BoatSystem> = Vec::new();
         for k in 0..row.equipment.len() {
@@ -310,33 +302,16 @@ pub(crate) fn seabed_hit(
             };
             if !blow.systems.contains(&system)
                 || equipment::host_index(row.equipment[k].location) != Some(c)
-                || row.item_destroyed[k]
             {
                 continue;
             }
-            let cap = row.equipment[k].hit_points * ZONE_HP_SCALE;
-            if row.item_damage[k] >= cap {
-                continue;
-            }
-            row.item_damage[k] = (row.item_damage[k] + blow.external).min(cap);
-            if row.item_damage[k] >= cap && row.equipment[k].destructible {
-                row.item_destroyed[k] = true;
-            }
-            if !hit_systems.contains(&system) {
+            if damage_item(row, unit, k, blow.external, tick, events)
+                && !hit_systems.contains(&system)
+            {
                 hit_systems.push(system);
             }
-            report_item(row, unit, k, tick, events);
         }
-        for system in hit_systems {
-            events.push(SimEvent {
-                tick,
-                kind: SimEventKind::SystemDamaged {
-                    unit,
-                    system,
-                    health: row.system_health(system),
-                },
-            });
-        }
+        report_systems(row, unit, &hit_systems, tick, events);
     }
     // Reported when the compartment starts to take water (a breach that widens is not a
     // new leak).
@@ -361,4 +336,209 @@ pub(crate) fn seabed_hit(
             row.inflow[k] += row.capacity[k] / BROKEN_FILL_TIME;
         }
     }
+}
+
+/// Adds `structure` (charge units) to boat compartment `c`'s damage (not the hull's) and
+/// destroys it past its hit points: `CompartmentDamaged`, `CompartmentDestroyed`.
+fn damage_compartment(
+    row: &mut Row,
+    unit: UnitId,
+    c: usize,
+    structure: f64,
+    tick: Tick,
+    events: &mut Vec<SimEvent>,
+) {
+    let was = row.zone_damage[c];
+    row.zone_damage[c] += structure.max(0.0);
+    super::shells::report_compartment(row, unit, c, was, tick, events);
+    let zone = *row.zone(c);
+    if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
+        row.destroyed[c] = true;
+        row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::CompartmentDestroyed {
+                unit,
+                compartment: c as u8,
+            },
+        });
+    }
+}
+
+/// Adds `amount` (charge units) to boat item `k`'s damage, at most its hit points
+/// (destroyed there if `Destructible`): `EquipmentDamaged`. False if the item was destroyed
+/// or worn out already.
+fn damage_item(
+    row: &mut Row,
+    unit: UnitId,
+    k: usize,
+    amount: f64,
+    tick: Tick,
+    events: &mut Vec<SimEvent>,
+) -> bool {
+    let cap = row.equipment[k].hit_points * ZONE_HP_SCALE;
+    if row.item_destroyed[k] || row.item_damage[k] >= cap || amount <= 0.0 {
+        return false;
+    }
+    row.item_damage[k] = (row.item_damage[k] + amount).min(cap);
+    if row.item_damage[k] >= cap && row.equipment[k].destructible {
+        row.item_destroyed[k] = true;
+    }
+    report_item(row, unit, k, tick, events);
+    true
+}
+
+/// `SystemDamaged` for each of `systems`.
+fn report_systems(
+    row: &Row,
+    unit: UnitId,
+    systems: &[BoatSystem],
+    tick: Tick,
+    events: &mut Vec<SimEvent>,
+) {
+    for &system in systems {
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::SystemDamaged {
+                unit,
+                system,
+                health: row.system_health(system),
+            },
+        });
+    }
+}
+
+/// A zone of a hull that a collision struck (`collision`): its `Zones.cfg` id (`None`: a
+/// box of no zone) and the centre of its box (mission frame).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StruckZone {
+    /// Zone id (`[Zones List]`).
+    pub zone: Option<u32>,
+    /// Box centre (mission frame).
+    pub centre: DVec3,
+}
+
+/// Damage from a collision between hulls (`collision`): [`collision_hit`] at `position`
+/// (the hull's hit points, a hole), and the `struck` zones (the data's boxes that touched
+/// the other hull) share `charge` among them, one equal share each (zones of one id count
+/// once; *ours*):
+/// - a ship's keel zones (`keel`) load the keel with their shares (a ram can break her
+///   back); every struck zone's share reaches the burn zones there (`fire::hit`: a ram can
+///   start a fire);
+/// - a boat's compartment zones (`Zones.cfg` id of a compartment) take their shares on the
+///   compartment's structure, the equipment zones (an item's zone id: periscopes, planes,
+///   screws, tubes...) on the items and on the compartment hosting them, any other box on
+///   the compartment under it.
+///
+/// Without struck zones (a hull without boxes) it is [`collision_hit`].
+pub(crate) fn hull_collision_hit(
+    state: &mut SimState,
+    unit: UnitId,
+    position: DVec3,
+    charge: f64,
+    struck: &[StruckZone],
+    salt: u64,
+    events: &mut Vec<SimEvent>,
+) {
+    let i = unit.index();
+    let Some(hull) = state.damage.rows[i].hull.filter(|_| charge > 0.0) else {
+        return;
+    };
+    if struck.is_empty() || !state.units[i].alive {
+        collision_hit(state, unit, position, charge, salt, events);
+        return;
+    }
+    // One entry per zone id (boxes of no zone each count).
+    let mut zones: Vec<StruckZone> = Vec::with_capacity(struck.len());
+    for z in struck {
+        if z.zone.is_none() || !zones.iter().any(|o| o.zone == z.zone) {
+            zones.push(*z);
+        }
+    }
+    let share = charge / zones.len() as f64;
+    if !hull.submarine {
+        let keel = state.damage.keel.table.clone();
+        let is_keel = |z: &StruckZone| {
+            z.zone
+                .is_some_and(|id| keel.as_ref().is_some_and(|t| t.zones.contains_key(&id)))
+        };
+        let keel_charge = share * zones.iter().filter(|z| is_keel(z)).count() as f64;
+        let hit = Hit {
+            unit,
+            position,
+            charge,
+            contact: false,
+            shock: false,
+            keel: keel_charge,
+        };
+        apply_hit(state, &hit, Stream::CollisionHit.salt() + salt);
+        for z in &zones {
+            crate::fire::hit(state, unit, z.centre, share);
+        }
+    } else {
+        let hit = Hit {
+            unit,
+            position,
+            charge,
+            contact: false,
+            shock: false,
+            keel: 0.0,
+        };
+        apply_hit(state, &hit, Stream::CollisionHit.salt() + salt);
+        let tick = state.tick;
+        // Compartment of each struck zone that is not an item's.
+        let targets: Vec<(Option<usize>, Option<u32>)> = zones
+            .iter()
+            .map(|z| {
+                let row = &state.damage.rows[i];
+                let by_id = z
+                    .zone
+                    .and_then(|id| row.zones.iter().position(|c| u32::from(c.zone) == id));
+                let item = z
+                    .zone
+                    .filter(|id| row.equipment.iter().any(|e| e.zone == Some(*id)));
+                // An item's zone lies in its parent compartment (`Father`): the
+                // compartment that hosts the item.
+                let host = item.and_then(|id| {
+                    row.equipment
+                        .iter()
+                        .find(|e| e.zone == Some(id))
+                        .and_then(|e| equipment::host_index(e.location))
+                });
+                match (by_id, item) {
+                    (Some(c), _) => (Some(c), None),
+                    (None, Some(id)) => (host, Some(id)),
+                    (None, None) => (boat_compartment(state, unit, z.centre), None),
+                }
+            })
+            .collect();
+        let row = &mut state.damage.rows[i];
+        let mut systems: Vec<BoatSystem> = Vec::new();
+        for (c, item) in targets {
+            if let Some(c) = c.filter(|&c| c < row.zone_damage.len()) {
+                damage_compartment(row, unit, c, share, tick, events);
+            }
+            if let Some(id) = item {
+                for k in 0..row.equipment.len() {
+                    if row.equipment[k].zone != Some(id) {
+                        continue;
+                    }
+                    if damage_item(row, unit, k, share, tick, events)
+                        && let Some(s) = row.equipment[k].system
+                        && !systems.contains(&s)
+                    {
+                        systems.push(s);
+                    }
+                }
+            }
+        }
+        report_systems(row, unit, &systems, tick, events);
+    }
+    events.push(SimEvent {
+        tick: state.tick,
+        kind: SimEventKind::Damaged {
+            unit,
+            integrity: state.damage.integrity(unit),
+        },
+    });
 }

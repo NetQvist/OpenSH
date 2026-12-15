@@ -247,6 +247,45 @@ fn boxes_of(
     model: &str,
     keep: impl Fn(&ZoneDef) -> bool,
 ) -> Vec<BurnZone> {
+    let mut raw: Vec<BurnZone> = Vec::new();
+    for b in placed_boxes(vfs, model) {
+        let Ok(id) = u32::try_from(b.zone) else {
+            continue;
+        };
+        let Some(def) = table.zones.get(&id).filter(|d| keep(d)) else {
+            continue;
+        };
+        raw.push(BurnZone {
+            zone: Some(id),
+            centre: (b.lo + b.hi) / 2.0,
+            half: (b.hi - b.lo) / 2.0,
+            hit_points: def.hit_points,
+            multiplier: def.multiplier,
+            cargo: def.cargo,
+            fire: def.fire,
+            compartment: None,
+        });
+    }
+    merge(raw)
+}
+
+/// One `…ZonesCtrl` box of a model as the data places it (model space, engine frame,
+/// metres), whatever its zone type.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlacedBox {
+    /// `Boxes[].Type` (a `[Zones List]` id; −1 or ids outside the list in the packs).
+    pub zone: i32,
+    /// Lower corner.
+    pub lo: DVec3,
+    /// Upper corner.
+    pub hi: DVec3,
+}
+
+/// Every `…ZonesCtrl` box of `model`'s `.zon` (the `.dat` path; the `.zon` beside it),
+/// placed in model space through the paired `.dat`'s node chain (the `.zon`'s own nodes
+/// when the target is not in the `.dat`), in file order; empty without a `.zon`. Shared by
+/// the fire zones and the collision hulls (`collision::hull`).
+pub fn placed_boxes(vfs: &Vfs, model: &str) -> Vec<PlacedBox> {
     let Some(stem) = model.strip_suffix(".dat") else {
         return Vec::new();
     };
@@ -257,7 +296,7 @@ fn boxes_of(
         return Vec::new();
     };
     let dat = vfs.read(model).ok().and_then(|b| Scene::parse(&b).ok());
-    let mut raw: Vec<BurnZone> = Vec::new();
+    let mut out = Vec::new();
     for c in zon
         .controllers
         .iter()
@@ -273,31 +312,18 @@ fn boxes_of(
             .or_else(|| node_transform(&zon, c.target));
         let Some(place) = place else { continue };
         for b in boxes {
-            let (Some(min), Some(max), Some(ty)) = (
+            let (Some(min), Some(max), Some(zone)) = (
                 b.get("Min").and_then(|v| v.as_vec3()),
                 b.get("Max").and_then(|v| v.as_vec3()),
                 b.get("Type").and_then(|v| v.as_i32()),
             ) else {
                 continue;
             };
-            let Ok(id) = u32::try_from(ty) else { continue };
-            let Some(def) = table.zones.get(&id).filter(|d| keep(d)) else {
-                continue;
-            };
             let (lo, hi) = placed_box(place, min, max);
-            raw.push(BurnZone {
-                zone: Some(id),
-                centre: (lo + hi) / 2.0,
-                half: (hi - lo) / 2.0,
-                hit_points: def.hit_points,
-                multiplier: def.multiplier,
-                cargo: def.cargo,
-                fire: def.fire,
-                compartment: None,
-            });
+            out.push(PlacedBox { zone, lo, hi });
         }
     }
-    merge(raw)
+    out
 }
 
 /// Engine-frame model transform of a node: its local transforms up the parent chain.

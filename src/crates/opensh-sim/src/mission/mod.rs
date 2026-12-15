@@ -420,6 +420,7 @@ pub fn finish_scenario_with(
     crate::air::equip(vfs, state, date);
     crate::fire::equip(vfs, state);
     crate::damage::keel::equip(vfs, state);
+    crate::collision::hull::equip(vfs, state);
     crate::hazards::equip(vfs, state);
     if let Err(e) = crate::crew::load_player_crew(vfs, state, crew_rating) {
         tracing::warn!(error = %e, "player crew not loaded; the boat sails without a crew");
@@ -1088,6 +1089,7 @@ pub fn spawn_group(
     crate::air::equip_units(vfs, state, date, &ids);
     crate::fire::equip_units(vfs, state, &ids);
     crate::damage::keel::equip_units(vfs, state, &ids);
+    crate::collision::hull::equip_units(vfs, state, &ids);
     // Bases come with their groups (campaign air patrols carry their base); each once.
     for b in air_bases(spawner.origin, group.units.iter()) {
         if !state

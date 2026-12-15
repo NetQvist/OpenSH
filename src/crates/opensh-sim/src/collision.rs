@@ -1,29 +1,38 @@
 //! Unit–unit collisions (`documentation/simulation/collisions.md`, "Collisions").
 //!
-//! Each ship and submarine is an oriented box: length × beam in the horizontal plane at its
-//! heading, and a vertical span from the keel to the top of the hull (submarines: keel to
-//! the tower top, so a deep boat passes under a keel and a boat at periscope depth can be
-//! hit by a deep-draught ship). The original's `.zon` damage boxes are not used yet.
+//! Each ship and submarine is the set of its model's `.zon` damage boxes (`hull`; the
+//! data's zones, placed as the damage system places them), or, for a class without them,
+//! one box: length × beam at its heading and a vertical span from the keel to the top of
+//! the hull (submarines: keel to the tower top). Every box stands upright at the unit's
+//! heading (pitch and roll left out).
 //!
-//! Broad phase by horizontal distance; narrow phase separating axes on the two rectangles
-//! plus the vertical overlap. Response: the bodies are pushed apart along the axis of least
-//! overlap (by inverse mass; ships never heave, so a vertical contact moves the submarine),
-//! their velocities exchange an inelastic impulse (restitution [`RESTITUTION`]) and both take
-//! damage from the impact energy `½·μ·v_n²` (μ the reduced mass, v_n the closing speed) at
-//! the contact point through the damage model's breach and hit points.
+//! Broad phase by horizontal distance; then the bound of each hull's boxes (separating
+//! axes on the two rectangles plus the vertical overlap); only a pair whose bounds touch
+//! tests its boxes. Response: the bodies are pushed apart along the axis of least overlap
+//! of the deepest pair of boxes (by inverse mass; ships never heave, so a vertical contact
+//! moves the submarine), their velocities exchange an inelastic impulse (restitution
+//! [`RESTITUTION`]) and both take damage from the impact energy `½·μ·v_n²` (μ the reduced
+//! mass, v_n the closing speed) at the contact point through the damage model, and on the
+//! zones whose boxes touch the other hull (`damage::collision_hit`).
 
+pub mod hull;
 mod save;
+
+use std::sync::Arc;
 
 use glam::{DVec2, DVec3};
 
 use crate::broad::SweepIndex;
-use crate::damage;
+use crate::damage::{self, StruckZone};
 use crate::event::{SimEvent, SimEventKind};
 use crate::scratch::refill;
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 
-/// Coefficient of restitution of a hull collision. *Guess* (ship collisions are almost
-/// fully inelastic).
+use hull::{HullBox, HullData, HullShape, Hulls};
+
+/// Coefficient of restitution of a hull collision for a class whose model has no
+/// `ColisionableObject` `Rebound` (`hull::HullData::rebound`). *Guess* (ship collisions
+/// are almost fully inelastic).
 pub const RESTITUTION: f64 = 0.1;
 /// Impacts below this energy (J) only push (fenders, a touch). *Guess.*
 pub const MIN_ENERGY: f64 = 50.0e3;
@@ -37,13 +46,18 @@ pub const ENERGY_PER_CHARGE: f64 = 10.0e3;
 /// a side takes all of it. *Guess*: escorts that rammed came home with crumpled bows, and a
 /// 2100 t destroyer ramming a dived-down Type VIIC at 25 kt (about 50 MJ) survives.
 pub const BOW_SHARE: f64 = 0.1;
+/// A hull meets the other bow-on when its heading is within this cosine of the contact
+/// normal (45°) and the contact is forward of its midships. *Guess.*
+pub const BOW_ON: f64 = 0.7;
 
-/// Pairs of hulls in contact last tick: a collision event and damage come once per
-/// contact, the push every tick.
+/// Pairs of hulls in contact last tick (a collision event and damage come once per
+/// contact, the push every tick), and the classes' hulls.
 #[derive(Debug, Clone, Default)]
 pub struct Contacts {
     /// In id order (lower id first in a pair, pairs sorted), as [`update`] finds them.
     pairs: Vec<(UnitId, UnitId)>,
+    /// The classes' collision hulls (data; not saved).
+    pub hulls: Hulls,
 }
 
 impl Contacts {
@@ -53,25 +67,77 @@ impl Contacts {
         self.pairs.contains(&p)
     }
 }
-/// Freeboard of a surface ship as a share of its draught. *Guess* (only matters against a
-/// boat rising under it).
+/// Freeboard of a surface ship as a share of its draught, for a class without boxes.
+/// *Guess* (only matters against a boat rising under it).
 pub const FREEBOARD_SHARE: f64 = 0.8;
 
-/// The box of one unit.
-#[derive(Debug, Clone, Copy)]
-struct Shape {
-    id: UnitId,
+/// An upright box in the mission frame: a rectangle at a heading and a vertical span.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Prism {
     centre: DVec2,
     forward: DVec2,
     right: DVec2,
+    /// Half length along `forward`, half width along `right`.
     half: DVec2,
     bottom: f64,
     top: f64,
-    mass: f64,
-    submarine: bool,
 }
 
-fn shape(state: &SimState, id: UnitId) -> Option<Shape> {
+impl Prism {
+    /// The nearest point of the rectangle to `p` (horizontal).
+    fn clamp(&self, p: DVec2) -> DVec2 {
+        let d = p - self.centre;
+        let u = d.dot(self.forward).clamp(-self.half.x, self.half.x);
+        let v = d.dot(self.right).clamp(-self.half.y, self.half.y);
+        self.centre + self.forward * u + self.right * v
+    }
+}
+
+/// The hull of one unit this tick.
+#[derive(Debug, Clone)]
+struct Shape {
+    id: UnitId,
+    /// The unit's reference point (horizontal) and height.
+    origin: DVec2,
+    height: f64,
+    forward: DVec2,
+    right: DVec2,
+    /// The bound of the hull (the hull itself without boxes).
+    bound: Prism,
+    /// Half the hull's length (bow-on test).
+    half_length: f64,
+    mass: f64,
+    submarine: bool,
+    /// The data's boxes, if the class has them.
+    boxes: Option<Arc<HullData>>,
+    /// Restitution (the data's `Rebound`, else [`RESTITUTION`]).
+    rebound: Option<f64>,
+}
+
+impl Shape {
+    /// A model-space box of this hull in the mission frame.
+    fn place(&self, centre: DVec3, half: DVec3) -> Prism {
+        Prism {
+            centre: self.origin + self.right * centre.x - self.forward * centre.z,
+            forward: self.forward,
+            right: self.right,
+            half: DVec2::new(half.z, half.x),
+            bottom: self.height + centre.y - half.y,
+            top: self.height + centre.y + half.y,
+        }
+    }
+
+    fn place_box(&self, b: &HullBox) -> Prism {
+        self.place(b.centre, b.half)
+    }
+
+    /// The data's boxes, if the class has them.
+    fn hull(&self) -> Option<&HullShape> {
+        self.boxes.as_ref()?.shape.as_ref()
+    }
+}
+
+fn shape(state: &SimState, hulls: &Hulls, id: UnitId) -> Option<Shape> {
     let info = &state.units[id.index()];
     if !info.alive || !matches!(info.kind, UnitKind::Ship | UnitKind::Submarine) {
         return None;
@@ -109,29 +175,49 @@ fn shape(state: &SimState, id: UnitId) -> Option<Shape> {
     }
     let f = body.forward();
     let forward = DVec2::new(f.x, f.z).normalize_or_zero();
-    Some(Shape {
+    let mut s = Shape {
         id,
-        centre: DVec2::new(body.position.x, body.position.z),
+        origin: DVec2::new(body.position.x, body.position.z),
+        height: body.position.y,
         forward,
         right: forward.perp(),
-        half: DVec2::new(length / 2.0, beam / 2.0),
-        bottom: body.position.y + bottom,
-        top: body.position.y + top,
+        bound: Prism {
+            centre: DVec2::new(body.position.x, body.position.z),
+            forward,
+            right: forward.perp(),
+            half: DVec2::new(length / 2.0, beam / 2.0),
+            bottom: body.position.y + bottom,
+            top: body.position.y + top,
+        },
+        half_length: length / 2.0,
         mass,
         submarine,
-    })
+        boxes: None,
+        rebound: None,
+    };
+    if let Some(d) = hulls.of_class(info.class) {
+        s.rebound = d.rebound;
+        if d.shape.is_some() {
+            s.boxes = Some(d.clone());
+        }
+    }
+    if let Some((lo, hi)) = s.hull().map(|h| (h.lo, h.hi)) {
+        s.bound = s.place((lo + hi) / 2.0, (hi - lo) / 2.0);
+        s.half_length = s.half_length.max((hi.z - lo.z) / 2.0);
+    }
+    Some(s)
 }
 
 /// Overlap of two boxes: the horizontal separating-axis normal (from `a` to `b`) with its
 /// depth, and the vertical overlap. `None` if they do not touch.
-fn overlap(a: &Shape, b: &Shape) -> Option<(DVec2, f64, f64)> {
+fn overlap(a: &Prism, b: &Prism) -> Option<(DVec2, f64, f64)> {
     let vertical = a.top.min(b.top) - a.bottom.max(b.bottom);
     if vertical <= 0.0 {
         return None;
     }
     let d = b.centre - a.centre;
     let radius =
-        |s: &Shape, n: DVec2| s.half.x * s.forward.dot(n).abs() + s.half.y * s.right.dot(n).abs();
+        |s: &Prism, n: DVec2| s.half.x * s.forward.dot(n).abs() + s.half.y * s.right.dot(n).abs();
     let mut best = (DVec2::ZERO, f64::INFINITY);
     for n in [a.forward, a.right, b.forward, b.right] {
         let depth = radius(a, n) + radius(b, n) - d.dot(n).abs();
@@ -146,6 +232,116 @@ fn overlap(a: &Shape, b: &Shape) -> Option<(DVec2, f64, f64)> {
     Some((best.0, best.1, vertical))
 }
 
+/// A contact between two hulls: the deepest pair of touching boxes and the boxes of each
+/// hull that touch the other (indices into its `HullShape::boxes`; empty for a hull
+/// without boxes).
+#[derive(Debug, Clone)]
+struct Contact {
+    normal: DVec2,
+    depth: f64,
+    vertical: f64,
+    a: Prism,
+    b: Prism,
+    struck_a: Vec<usize>,
+    struck_b: Vec<usize>,
+}
+
+impl Contact {
+    /// Where the hulls meet (mission frame): halfway between the nearest points of the
+    /// deepest pair of boxes, at the middle of their vertical overlap.
+    fn point(&self) -> DVec3 {
+        let p = (self.a.clamp(self.b.centre) + self.b.clamp(self.a.centre)) / 2.0;
+        let y = (self.a.top.min(self.b.top) + self.a.bottom.max(self.b.bottom)) / 2.0;
+        DVec3::new(p.x, y, p.y)
+    }
+}
+
+/// A box of a hull near the other (its index in the hull's boxes, `None` for the bound of a
+/// hull without boxes) in the mission frame.
+type Candidate = (Option<usize>, Prism);
+
+/// The prisms of a hull's boxes that reach `other` (with their indices), or the bound as
+/// the one box of a hull without boxes.
+fn candidates(s: &Shape, other: &Prism, out: &mut Vec<Candidate>) {
+    out.clear();
+    match s.hull() {
+        Some(h) => out.extend(
+            h.boxes
+                .iter()
+                .enumerate()
+                .map(|(k, b)| (Some(k), s.place_box(b)))
+                .filter(|(_, p)| overlap(p, other).is_some()),
+        ),
+        None => out.push((None, s.bound)),
+    }
+}
+
+/// The contact of two hulls whose bounds touch, from their boxes; `None` if no box of one
+/// touches a box of the other.
+fn contact(
+    a: &Shape,
+    b: &Shape,
+    bounds: (DVec2, f64, f64),
+    near: &mut (Vec<Candidate>, Vec<Candidate>),
+) -> Option<Contact> {
+    if a.boxes.is_none() && b.boxes.is_none() {
+        let (normal, depth, vertical) = bounds;
+        return Some(Contact {
+            normal,
+            depth,
+            vertical,
+            a: a.bound,
+            b: b.bound,
+            struck_a: Vec::new(),
+            struck_b: Vec::new(),
+        });
+    }
+    let (na, nb) = near;
+    candidates(a, &b.bound, na);
+    candidates(b, &a.bound, nb);
+    let mut best: Option<(f64, Contact)> = None;
+    let (mut struck_a, mut struck_b) = (Vec::new(), Vec::new());
+    for (ka, pa) in na.iter() {
+        for (kb, pb) in nb.iter() {
+            let Some((normal, depth, vertical)) = overlap(pa, pb) else {
+                continue;
+            };
+            if let Some(k) = ka
+                && !struck_a.contains(k)
+            {
+                struck_a.push(*k);
+            }
+            if let Some(k) = kb
+                && !struck_b.contains(k)
+            {
+                struck_b.push(*k);
+            }
+            // The deepest pair: the one that needs the largest move to separate.
+            let need = depth.min(vertical);
+            if best.as_ref().is_none_or(|(n, _)| need > *n) {
+                best = Some((
+                    need,
+                    Contact {
+                        normal,
+                        depth,
+                        vertical,
+                        a: *pa,
+                        b: *pb,
+                        struck_a: Vec::new(),
+                        struck_b: Vec::new(),
+                    },
+                ));
+            }
+        }
+    }
+    let (_, mut c) = best?;
+    struck_a.sort_unstable();
+    struck_b.sort_unstable();
+    c.struck_a = struck_a;
+    c.struck_b = struck_b;
+    Some(c)
+}
+
 /// Finds and resolves this tick's collisions (after physics).
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let mut scratch = std::mem::take(&mut state.scratch.collision);
@@ -154,8 +350,14 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         before,
         index,
         near,
+        boxes,
     } = &mut scratch;
-    refill(shapes, state.ids().filter_map(|id| shape(state, id)));
+    let hulls = std::mem::take(&mut state.collisions.hulls);
+    refill(
+        shapes,
+        state.ids().filter_map(|id| shape(state, &hulls, id)),
+    );
+    state.collisions.hulls = hulls;
     // Last tick's contacts, in id order (the pairs are found in that order).
     std::mem::swap(before, &mut state.collisions.pairs);
     state.collisions.pairs.clear();
@@ -165,12 +367,12 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         shapes
             .iter()
             .enumerate()
-            .map(|(k, s)| (k as u32, s.centre.x, s.centre.y)),
+            .map(|(k, s)| (k as u32, s.bound.centre.x, s.bound.centre.y)),
     );
     // A NaN size (odd data) widens the search to every pair, as the full loop tests them.
     let widest = shapes
         .iter()
-        .map(|s| s.half.length())
+        .map(|s| s.bound.half.length())
         .fold(0.0, |m: f64, h| {
             if m.is_nan() || h.is_nan() {
                 f64::NAN
@@ -191,15 +393,20 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         if !state.detail.full(a.id) && !state.detail.full(b.id) {
             continue;
         }
-        let reach = a.half.length() + b.half.length();
-        if a.centre.distance_squared(b.centre) > reach * reach {
+        let reach = a.bound.half.length() + b.bound.half.length();
+        if a.bound.centre.distance_squared(b.bound.centre) > reach * reach {
             continue;
         }
-        if let Some((normal, depth, vertical)) = overlap(a, b) {
-            let new = before.binary_search(&(a.id, b.id)).is_err();
-            state.collisions.pairs.push((a.id, b.id));
-            resolve(state, a, b, (normal, depth, vertical), new, events);
-        }
+        let Some(bounds) = overlap(&a.bound, &b.bound) else {
+            continue;
+        };
+        // Only a close pair tests its boxes.
+        let Some(c) = contact(a, b, bounds, boxes) else {
+            continue;
+        };
+        let new = before.binary_search(&(a.id, b.id)).is_err();
+        state.collisions.pairs.push((a.id, b.id));
+        resolve(state, a, b, &c, new, events);
     }
     state.scratch.collision = scratch;
 }
@@ -215,6 +422,8 @@ pub(crate) struct CollisionScratch {
     index: SweepIndex,
     /// The pairs of shapes near each other (indices into `shapes`).
     near: Vec<(u32, u32)>,
+    /// The boxes of a close pair that reach the other hull.
+    boxes: (Vec<Candidate>, Vec<Candidate>),
 }
 
 fn velocity(state: &SimState, id: UnitId) -> DVec3 {
@@ -222,19 +431,38 @@ fn velocity(state: &SimState, id: UnitId) -> DVec3 {
     b.forward() * b.speed + DVec3::Y * b.vertical_speed
 }
 
+/// The zones of `s` whose boxes `struck` lists, with their centres in the mission frame.
+fn struck_zones(s: &Shape, struck: &[usize]) -> Vec<StruckZone> {
+    let Some(h) = s.hull() else {
+        return Vec::new();
+    };
+    struck
+        .iter()
+        .filter_map(|&k| h.boxes.get(k))
+        .map(|b| {
+            let p = s.place_box(b);
+            StruckZone {
+                zone: b.zone,
+                centre: DVec3::new(p.centre.x, (p.bottom + p.top) / 2.0, p.centre.y),
+            }
+        })
+        .collect()
+}
+
 fn resolve(
     state: &mut SimState,
     a: &Shape,
     b: &Shape,
-    (normal, depth, vertical): (DVec2, f64, f64),
+    c: &Contact,
     new: bool,
     events: &mut Vec<SimEvent>,
 ) {
+    let (normal, depth, vertical) = (c.normal, c.depth, c.vertical);
     // A submarine under (or over) a hull: separate vertically when that is the smaller move.
     let sub_vertical = (a.submarine || b.submarine) && vertical < depth;
     let n = if sub_vertical {
-        // From a to b: up if b is above.
-        let up = (b.top + b.bottom) > (a.top + a.bottom);
+        // From a to b: up if b's box is above a's.
+        let up = (c.b.top + c.b.bottom) > (c.a.top + c.a.bottom);
         if up { DVec3::Y } else { -DVec3::Y }
     } else {
         DVec3::new(normal.x, 0.0, normal.y)
@@ -260,11 +488,14 @@ fn resolve(
     if closing >= 0.0 {
         return;
     }
-    // The striker: the hull whose bow points along the contact normal.
-    let bow = |s: &Shape, towards: DVec3| s.forward.dot(DVec2::new(towards.x, towards.z)).abs();
-    let (bow_a, bow_b) = (bow(a, n), bow(b, -n));
     let mu = 1.0 / (ia + ib);
-    let j = (1.0 + RESTITUTION) * mu * -closing;
+    // The pair's restitution: the smaller of the hulls' (*ours*).
+    let e = match (a.rebound, b.rebound) {
+        (Some(x), Some(y)) => x.min(y),
+        (Some(x), None) | (None, Some(x)) => x,
+        (None, None) => RESTITUTION,
+    };
+    let j = (1.0 + e) * mu * -closing;
     for (id, dv) in [(a.id, -n * j * ia), (b.id, n * j * ib)] {
         let body = &mut state.bodies[id.index()];
         body.speed += dv.dot(body.forward());
@@ -276,7 +507,8 @@ fn resolve(
         return;
     }
     let speed = -closing;
-    let energy = 0.5 * mu * closing * closing;
+    // The energy the impact takes out of the motion (the rest goes into the rebound).
+    let energy = 0.5 * mu * closing * closing * (1.0 - e * e);
     events.push(SimEvent {
         tick: state.tick,
         kind: SimEventKind::Collision {
@@ -288,15 +520,19 @@ fn resolve(
     if energy < MIN_ENERGY {
         return;
     }
-    // Contact point: between the boxes along the normal, at the middle of the vertical
-    // overlap.
-    let ca = DVec3::new(a.centre.x, 0.0, a.centre.y);
-    let cb = DVec3::new(b.centre.x, 0.0, b.centre.y);
-    let mut point = (ca + cb) / 2.0;
-    point.y = (a.top.min(b.top) + a.bottom.max(b.bottom)) / 2.0;
+    let point = c.point();
     let charge = energy / ENERGY_PER_CHARGE;
-    // A bow takes a share; a side takes it all.
-    let share = |bow: f64| if bow > 0.7 { BOW_SHARE } else { 1.0 };
+    // A bow takes a share (the hull meets the other end-on, forward of its midships); a
+    // side or a stern takes it all.
+    let share = |s: &Shape, towards: DVec3| {
+        let t = DVec2::new(towards.x, towards.z);
+        let along = (DVec2::new(point.x, point.z) - s.origin).dot(s.forward);
+        if s.forward.dot(t).abs() > BOW_ON && along > 0.0 {
+            BOW_SHARE
+        } else {
+            1.0
+        }
+    };
     // A boat in a collision with a ship takes the data set's factor on its hull damage
     // (`Tuning::boat_collision_factor`; the packs' patch settings file (data)).
     let factor = |me: &Shape, other: &Shape| {
@@ -307,11 +543,19 @@ fn resolve(
         }
     };
     let hits = [
-        (a.id, charge * share(bow_a) * factor(a, b)),
-        (b.id, charge * share(bow_b) * factor(b, a)),
+        (
+            a.id,
+            charge * share(a, n) * factor(a, b),
+            struck_zones(a, &c.struck_a),
+        ),
+        (
+            b.id,
+            charge * share(b, -n) * factor(b, a),
+            struck_zones(b, &c.struck_b),
+        ),
     ];
-    for (k, (id, c)) in hits.into_iter().enumerate() {
-        damage::collision_hit(state, id, point, c, k as u64, events);
+    for (k, (id, c, zones)) in hits.into_iter().enumerate() {
+        damage::hull_collision_hit(state, id, point, c, &zones, k as u64, events);
     }
 }
 
@@ -319,35 +563,94 @@ fn resolve(
 mod tests {
     use super::*;
 
-    fn shape_at(x: f64, z: f64, heading: DVec2, l: f64, b: f64) -> Shape {
-        Shape {
-            id: UnitId(0),
+    fn prism_at(x: f64, z: f64, heading: DVec2, l: f64, b: f64) -> Prism {
+        Prism {
             centre: DVec2::new(x, z),
             forward: heading,
             right: heading.perp(),
             half: DVec2::new(l / 2.0, b / 2.0),
             bottom: -5.0,
             top: 5.0,
-            mass: 1.0,
-            submarine: false,
         }
     }
 
     #[test]
     fn separating_axes() {
-        let a = shape_at(0.0, 0.0, DVec2::X, 100.0, 10.0);
+        let a = prism_at(0.0, 0.0, DVec2::X, 100.0, 10.0);
         // Side by side, 9 m apart (beams 10): overlap 1 m across.
-        let b = shape_at(0.0, 9.0, DVec2::X, 100.0, 10.0);
+        let b = prism_at(0.0, 9.0, DVec2::X, 100.0, 10.0);
         let (n, d, _) = overlap(&a, &b).unwrap();
         assert!((d - 1.0).abs() < 1e-9 && (n - DVec2::Y).length() < 1e-9);
-        assert!(overlap(&a, &shape_at(0.0, 11.0, DVec2::X, 100.0, 10.0)).is_none());
+        assert!(overlap(&a, &prism_at(0.0, 11.0, DVec2::X, 100.0, 10.0)).is_none());
         // Crossing at right angles, bow just touching.
-        let c = shape_at(54.0, 0.0, DVec2::Y, 100.0, 10.0);
+        let c = prism_at(54.0, 0.0, DVec2::Y, 100.0, 10.0);
         assert!(overlap(&a, &c).is_some());
         // Under the keel.
-        let mut deep = shape_at(0.0, 0.0, DVec2::X, 60.0, 6.0);
+        let mut deep = prism_at(0.0, 0.0, DVec2::X, 60.0, 6.0);
         deep.top = -6.0;
         deep.bottom = -15.0;
         assert!(overlap(&a, &deep).is_none());
+    }
+
+    /// A unit at the origin heading north (−z) with two boxes: one at the bow, one at the
+    /// stern, of zones 1 and 2.
+    fn two_box_shape(id: u32) -> Shape {
+        let hull = HullShape::new(vec![
+            HullBox {
+                zone: Some(1),
+                centre: DVec3::new(0.0, 0.0, -20.0),
+                half: DVec3::new(3.0, 4.0, 10.0),
+            },
+            HullBox {
+                zone: Some(2),
+                centre: DVec3::new(0.0, 0.0, 20.0),
+                half: DVec3::new(3.0, 4.0, 10.0),
+            },
+        ])
+        .unwrap();
+        let forward = DVec2::new(0.0, -1.0);
+        let mut s = Shape {
+            id: UnitId(id),
+            origin: DVec2::ZERO,
+            height: 0.0,
+            forward,
+            right: forward.perp(),
+            bound: prism_at(0.0, 0.0, forward, 60.0, 6.0),
+            half_length: 30.0,
+            mass: 1.0,
+            submarine: false,
+            boxes: Some(Arc::new(HullData {
+                shape: Some(hull),
+                rebound: None,
+            })),
+            rebound: None,
+        };
+        let h = s.hull().unwrap().clone();
+        s.bound = s.place((h.lo + h.hi) / 2.0, (h.hi - h.lo) / 2.0);
+        s
+    }
+
+    #[test]
+    fn boxes_place_bow_forward_and_find_the_struck_zone() {
+        let s = two_box_shape(0);
+        // The bow box (model −z) lies north (world −z) of the origin.
+        let bow = s.place_box(&s.hull().unwrap().boxes[0]);
+        assert!((bow.centre - DVec2::new(0.0, -20.0)).length() < 1e-9);
+        // A small hull touching the bow box from the east.
+        let mut other = two_box_shape(1);
+        other.boxes = None;
+        other.bound = prism_at(5.0, -25.0, DVec2::X, 6.0, 6.0);
+        other.origin = other.bound.centre;
+        let bounds = overlap(&s.bound, &other.bound).unwrap();
+        let mut near = Default::default();
+        let c = contact(&s, &other, bounds, &mut near).unwrap();
+        assert_eq!(c.struck_a, vec![0]);
+        let zones = struck_zones(&s, &c.struck_a);
+        assert_eq!(zones[0].zone, Some(1));
+        // Between the boxes (the gap in the middle): no contact.
+        other.bound = prism_at(5.0, 0.0, DVec2::X, 6.0, 1.0);
+        other.origin = other.bound.centre;
+        let bounds = overlap(&s.bound, &other.bound).unwrap();
+        assert!(contact(&s, &other, bounds, &mut near).is_none());
     }
 }

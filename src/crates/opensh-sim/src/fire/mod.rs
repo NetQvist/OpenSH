@@ -501,7 +501,8 @@ pub fn model_position(body: &Body, world: DVec3) -> DVec3 {
 /// A hit of `charge` (the damage model's units, after its distance falloff) at `position`
 /// (mission frame) on `unit`: damages its burn zones with the explosion falloff from the
 /// point to each zone (× the zone's multiplier) and queues the ignition checks for
-/// [`update`]. Called by `damage` for explosions, shells and shocks (not for collisions).
+/// [`update`]. Called by `damage` for explosions, shells and shocks, and for the zones a
+/// collision strikes (`damage::hull_collision_hit`, at each struck box's centre).
 pub(crate) fn hit(state: &mut SimState, unit: UnitId, position: DVec3, charge: f64) {
     let i = unit.index();
     let Some(body) = state.bodies.get(i).copied() else {

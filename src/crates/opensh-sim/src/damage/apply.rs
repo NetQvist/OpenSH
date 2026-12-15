@@ -70,6 +70,7 @@ pub(crate) fn explode(
                 charge,
                 contact: d <= CONTACT_RADIUS,
                 shock: false,
+                keel: 0.0,
             })
         })
         .collect();
@@ -110,6 +111,8 @@ pub(super) fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
     // critical roll), not by the hull's hit points or the short-hull rule.
     let keel = if hit.contact {
         keel_load(state, hit.unit, &body, hit.position, hit.charge)
+    } else if hit.keel > 0.0 {
+        keel_load(state, hit.unit, &body, hit.position, hit.keel)
     } else {
         state.damage.keel.of(hit.unit).map(|_| false)
     };
