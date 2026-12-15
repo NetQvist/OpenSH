@@ -22,7 +22,8 @@ impl Renderer {
     /// The mesh must have as many vertices as when it was uploaded; its indices stay.
     /// `false` for a stale handle, a different vertex count or invalid data.
     pub fn write_mesh(&mut self, h: MeshHandle, mesh: &MeshData) -> bool {
-        if mesh.validate().is_err() {
+        // A mesh shared between scenes is never rewritten (`SceneDesc::shared_meshes`).
+        if mesh.validate().is_err() || self.mesh_shares.contains(h) {
             return false;
         }
         let Some(gpu) = self.meshes.get_mut(h) else {
@@ -48,6 +49,9 @@ impl Renderer {
         vertices: &[crate::gpu::Vertex],
         bounds: Aabb,
     ) -> bool {
+        if self.mesh_shares.contains(h) {
+            return false;
+        }
         let Some(gpu) = self.meshes.get_mut(h) else {
             return false;
         };
@@ -80,6 +84,32 @@ impl Renderer {
             bounds,
         );
         self.meshes.insert(mesh)
+    }
+
+    /// [`Self::add_mesh_raw`] for a mesh that may be shared between scenes: the mesh
+    /// already held under `key` with one more reference, else a new one held under it.
+    pub(super) fn add_mesh_shared(
+        &mut self,
+        key: crate::resources::MeshKey,
+        label: &str,
+        vertices: &[crate::gpu::Vertex],
+        indices: &[u32],
+        bounds: Aabb,
+    ) -> MeshHandle {
+        if let Some(h) = self.mesh_shares.share(&key) {
+            return h;
+        }
+        let h = self.add_mesh_raw(label, vertices, indices, bounds);
+        self.mesh_shares.insert(key, h);
+        h
+    }
+
+    /// Distinct meshes on the GPU and the bytes of their vertices and indices (a mesh
+    /// shared between scenes counted once).
+    pub fn mesh_memory(&self) -> (usize, u64) {
+        self.meshes.iter().fold((0, 0), |(n, b), (_, m)| {
+            (n + 1, b + m.vertex_bytes() + u64::from(m.index_count) * 4)
+        })
     }
 
     pub(super) fn upload_texture_view(
@@ -348,8 +378,12 @@ impl Renderer {
         self.materials = materials;
     }
 
-    /// Frees a mesh; returns `false` for a stale handle.
+    /// Frees a mesh; returns `false` for a stale handle. A mesh shared between scenes
+    /// (`SceneDesc::shared_meshes`) is freed with its last reference.
     pub fn remove_mesh(&mut self, h: MeshHandle) -> bool {
+        if self.mesh_shares.release(h) {
+            return true;
+        }
         match self.meshes.remove(h) {
             Some(mesh) => {
                 self.mesh_pool.free(&mesh, &self.ctx.queue);
@@ -389,8 +423,17 @@ impl Renderer {
         let meshes = scene
             .meshes
             .iter()
-            .map(|m| self.add_mesh(m))
-            .collect::<Result<Vec<_>, _>>()?;
+            .enumerate()
+            .map(|(i, m)| {
+                if !scene.mesh_shared(i) {
+                    return self.add_mesh(m);
+                }
+                m.validate()?;
+                let vertices = interleave(m);
+                let key = crate::resources::MeshKey::of(&vertices, &m.indices);
+                Ok(self.add_mesh_shared(key, &m.label, &vertices, &m.indices, m.bounds()))
+            })
+            .collect::<Result<Vec<_>, RenderError>>()?;
         let mut materials = Vec::with_capacity(scene.materials.len());
         for m in &scene.materials {
             let mapped = m.clone().try_map_textures(|i| {
@@ -470,7 +513,10 @@ impl Renderer {
             let i = up.meshes.len();
             let (verts, bounds) = std::mem::replace(&mut up.vertices[i], (Vec::new(), Aabb::EMPTY));
             let m = &up.desc.meshes[i];
-            let h = self.add_mesh_raw(&m.label, &verts, &m.indices, bounds);
+            let h = match up.mesh_keys.get(i).copied().flatten() {
+                Some(key) => self.add_mesh_shared(key, &m.label, &verts, &m.indices, bounds),
+                None => self.add_mesh_raw(&m.label, &verts, &m.indices, bounds),
+            };
             up.meshes.push(h);
         } else {
             let m = &up.desc.materials[up.materials.len()];

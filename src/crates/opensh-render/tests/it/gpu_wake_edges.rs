@@ -131,3 +131,98 @@ fn gpu_wake_leaves_the_sea_ahead_of_the_stem_untouched() {
         "{changed} pixels differ ahead of the stem: x {x0}..{x1}, y {y0}..{y1} of {limit}, max {maxd}"
     );
 }
+
+/// The wake's foam seen from under the water (`documentation/rendering/effects/wakes.md`,
+/// "Foam from below"): a pale sheet over the dark surface outside Snell's window, in the
+/// look's colour from below.
+#[test]
+fn gpu_wake_foam_shows_pale_from_below() {
+    let Some(mut r) = renderer() else { return };
+    r.set_exposure_settings(ExposureSettings::MANUAL);
+    let sea = opensh_ocean::SeaState::wind(3.0, DVec2::new(0.8, -0.6));
+    let field =
+        opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1).expect("field");
+    let grids = field.evaluate(60.0, 4);
+    r.set_ocean(Some(&OceanFrame {
+        cascades: grids
+            .cascades
+            .iter()
+            .map(|c| OceanCascade {
+                patch_size: c.patch_size,
+                resolution: c.resolution as u32,
+                displacement: &c.displacement,
+                derivatives: &c.derivatives,
+            })
+            .collect(),
+        origin: DVec2::new(2_500_000.0, -700_000.0),
+        sea_level: 0.0,
+        wind_speed: 3.0,
+    }))
+    .unwrap();
+    // Six metres down, looking up along the trail at the surface tens of metres off.
+    let render_below = |r: &mut Renderer| {
+        let camera = Camera::look_at(
+            Vec3::new(0.0, -6.0, 0.0),
+            Vec3::new(0.0, 0.0, -60.0),
+            DEFAULT_FOV_Y,
+            0.5,
+            100_000.0,
+        );
+        let lighting = Lighting::daylight(sun_direction(160.0, 50.0), SkyDesc::default());
+        let up = r
+            .upload_scene(&SceneDesc {
+                lighting,
+                ..Default::default()
+            })
+            .unwrap();
+        let img = r.render_image(&up.frame(camera), WIDTH, HEIGHT).unwrap();
+        r.release_scene(up);
+        img
+    };
+    r.set_effects_settings(EffectsSettings {
+        wakes: false,
+        ..EffectsSettings::default()
+    });
+    let without = render_below(&mut r);
+    r.set_effects_settings(EffectsSettings {
+        kelvin_waves: false,
+        ..EffectsSettings::default()
+    });
+    // A hull 150 m ahead heading away: its trail runs back over the camera.
+    let wakes = [Wake {
+        position: Vec3::new(0.0, 0.0, -150.0),
+        heading: 0.0,
+        speed: 8.0,
+        beam: 9.0,
+        length: 90.0,
+        kind: WakeKind::Hull,
+        hull_strip: None,
+        bow_spray: None,
+        trail: &[],
+    }];
+    r.set_effects(Some(&EffectsFrame {
+        time: 10.0,
+        wakes: &wakes,
+        ..EffectsFrame::default()
+    }));
+    let with = render_below(&mut r);
+    let lum =
+        |p: [u8; 4]| 0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2]);
+    // The middle column band above the horizon line of the view (the surface overhead).
+    let (mut brighter, mut darker) = (0, 0);
+    for y in 0..HEIGHT / 2 {
+        for x in WIDTH * 2 / 5..WIDTH * 3 / 5 {
+            let d = lum(with.pixel(x, y)) - lum(without.pixel(x, y));
+            if d > 4.0 {
+                brighter += 1;
+            } else if d < -4.0 {
+                darker += 1;
+            }
+        }
+    }
+    assert!(
+        brighter > 200,
+        "the foam shows from below: {brighter} brighter, {darker} darker"
+    );
+    assert!(brighter > darker, "{brighter} brighter, {darker} darker");
+}

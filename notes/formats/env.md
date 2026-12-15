@@ -66,7 +66,7 @@ The 16 properties (all 171 sets in all nine files have exactly these, 171/171):
 | 9-11 | `AmbientLightColor`, `WaterLightColor`, `WaterDarkColor` | 4 bytes colour | |
 | 12 | `UnderwaterUpColor` | 4 bytes colour + f32 | f32 in {0.2, 0.7, 0.8, 0.9} (a factor, meaning Unknown) |
 | 13 | `UnderwaterDownColor` | 4 bytes colour + f32 | f32 in {0.2, 0.5, 0.6, 0.7, 0.9, 1.0} |
-| 14-15 | `ShipWakeAboveWaterColor`, `ShipWakeUnderWaterColor` | 4 bytes colour | |
+| 14-15 | `ShipWakeAboveWaterColor`, `ShipWakeUnderWaterColor` | 4 bytes colour | our reading (Likely, from the names): the wake foam's colour with the eye above and below the water; OpenSH draws the foam in them from above and from below (`documentation/rendering/effects/wakes.md`, "Foam colour", "Foam from below") |
 | 16 | `SunLightMultiplication` | f32 | stock 5.0 / 3 (4 Med) / 1.0 ... (see below) |
 
 **Colour encoding (Likely)**: 4 bytes, the first is 0 in 2,394/2,394 values, the next three are

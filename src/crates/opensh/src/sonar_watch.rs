@@ -19,26 +19,7 @@ pub const FOLLOW_STEP_DEG: f64 = 5.0;
 /// … but not sooner than this after the last report (game seconds). *Our choice.*
 pub const FOLLOW_MIN_SECONDS: f64 = 60.0;
 
-/// An order to the sound man.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SonarOrder {
-    /// "Normal sweep" (`Hydrophone_normal_sweep`): stop following, sweep all round.
-    Sweep,
-    /// "Follow nearest (warship) sound contact" (`Follow_nearest_sound_contact`,
-    /// `Follow_nearest_warship_sound_contact`).
-    Follow {
-        /// Warships only.
-        warship: bool,
-    },
-    /// "Report on nearest (warship) contact" (`Report_nearest_sound_contact`,
-    /// `Report_nearest_warship_sound_contact`).
-    Report {
-        /// Warships only.
-        warship: bool,
-    },
-    /// "Repeat last report" (`Repeat_last_report`).
-    Repeat,
-}
+pub use opensh_player::reports::SonarOrder;
 
 /// The contact being followed.
 #[derive(Debug, Clone, Copy, PartialEq)]

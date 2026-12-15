@@ -54,6 +54,15 @@ fn real_wake_rules_boat_and_merchant_strips() {
     assert_eq!(h.layers.map(|l| l.fps), [12.0, 9.0, 10.0, 11.0]);
     let strip = h.hull_strip().unwrap();
     assert!(close(strip.half_width, 9.0) && close(strip.opacity.unwrap()[1], 5.0));
+    // The foam's scroll against the speed (`Speed[]`): none at rest, the full scroll at
+    // the table's top (1.5, 15 m/s); every layer drawn.
+    println!("VIIC hull scroll rows {:?}", h.scroll_rows);
+    let foam = strip.foam;
+    assert_eq!(foam.rows, 3, "{:?}", h.scroll_rows);
+    assert_eq!(foam.scroll_share(0.0), 0.0);
+    assert_eq!(foam.scroll_share(15.0), 1.0);
+    assert!(foam.scroll_share(5.0) > 0.0 && foam.scroll_share(5.0) < 1.0);
+    assert_eq!(foam.shown, [true; 4]);
     // Not at periscope depth (the reference 7.5 m down).
     assert!(!h.lays_at(7.5));
     // The tower (the last of the `.eqp`'s base set): its main strip laid only below the
@@ -77,6 +86,7 @@ fn real_wake_rules_boat_and_merchant_strips() {
         assert_eq!(m.total_time, Some(5.0));
         assert!(close(m.start.unwrap()[0], 0.1));
         assert_eq!(m.layers.map(|l| l.shown), [true, true, false, false]);
+        assert_eq!(m.strip_foam().shown, [true, true, false, false]);
     }
     // Every strip's node at the waterline of the assembled boat.
     assert!(boat.iter().all(|s| s.position.unwrap().y.abs() < 0.2));

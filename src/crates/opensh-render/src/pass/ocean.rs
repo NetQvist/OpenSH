@@ -351,16 +351,18 @@ impl OceanPass {
         self.sea_scale.at(p) as f32
     }
 
-    /// The wake uniforms' foam rows: the layers and the foam's hue.
-    fn foam_uniform(&self) -> [[f32; 4]; 5] {
+    /// The wake uniforms' foam rows: the layers, the foam's hue and its colour from below.
+    fn foam_uniform(&self) -> [[f32; 4]; 6] {
         let [a, b, c, d] = self.foam_layers.uniform();
         let hue = self.look.wake_chroma();
+        let under = self.look.wake_under_linear();
         [
             a,
             b,
             c,
             d,
             [hue.x, hue.y, hue.z, self.look.wake_over_body()],
+            [under.x, under.y, under.z, 0.0],
         ]
     }
 

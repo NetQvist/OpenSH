@@ -2098,6 +2098,7 @@ mod tests {
                 time,
                 half_width,
                 opacity: Some([0.1, 5.0]),
+                foam: opensh_render::StripFoam::default(),
             },
             depths: Some(depths),
             fade: Some(fade),

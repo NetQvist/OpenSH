@@ -229,22 +229,7 @@ pub struct View {
     pub cameras: Arc<StationCameras>,
 }
 
-/// Free camera movement held this frame (each −1, 0 or 1) and the speed factor.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct FreeMove {
-    /// Forward (+) / back (−).
-    pub forward: f64,
-    /// Right (+) / left (−) sideways.
-    pub strafe: f64,
-    /// Up (+) / down (−).
-    pub rise: f64,
-    /// Turn right (+) / left (−).
-    pub turn: f64,
-    /// Look up (+) / down (−).
-    pub tilt: f64,
-    /// Speed factor (the data's `_fast` movement commands 5, else 1; `keymap::KeyMap::free_move`).
-    pub speed: f64,
-}
+pub use opensh_player::view::FreeMove;
 
 impl Default for View {
     fn default() -> Self {

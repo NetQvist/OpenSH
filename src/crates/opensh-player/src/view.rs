@@ -139,6 +139,54 @@ opensh_save::persist_enum!(ViewMode {
     Remote,
 });
 
+/// Free camera movement held this frame (each −1, 0 or 1) and the speed factor.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FreeMove {
+    /// Forward (+) / back (−).
+    pub forward: f64,
+    /// Right (+) / left (−) sideways.
+    pub strafe: f64,
+    /// Up (+) / down (−).
+    pub rise: f64,
+    /// Turn right (+) / left (−).
+    pub turn: f64,
+    /// Look up (+) / down (−).
+    pub tilt: f64,
+    /// Speed factor (the data's `_fast` movement commands 5, else 1;
+    /// `opensh_present::keymap::KeyMap::free_move`).
+    pub speed: f64,
+}
+
+/// The library camera of the conning tower's main eye.
+pub const CAMERA_CONNING_TOWER: i32 = 15;
+/// The library camera at the conning tower's attack periscope.
+pub const CAMERA_CONNING_PERISCOPE: i32 = 16;
+/// The library camera of the command room's aft spot.
+pub const CAMERA_INTERIOR_AFT: i32 = 4;
+/// The library camera at the captain's bunk.
+pub const CAMERA_CAPTAINS_BED: i32 = 24;
+
+/// The fixed eye point of the boat's rooms a command goes to, by its library camera
+/// (the command room's aft spot, the conning tower and its periscope, the captain's bunk,
+/// the packs' station views; `_` and ` ` alike, any case). The packs' `Radar_view` is not
+/// here: its key is the radar page (`opensh_present::keymap`); a click on its object goes to the
+/// radar's eye point (`opensh::room_pick::target_of_command`).
+pub fn eye_point_of_command(command: &str) -> Option<i32> {
+    let name = command.trim().to_ascii_lowercase().replace('_', " ");
+    Some(match name.as_str() {
+        "interior aft camera" => CAMERA_INTERIOR_AFT,
+        "conning tower camera" => CAMERA_CONNING_TOWER,
+        "conning tower periscope" => CAMERA_CONNING_PERISCOPE,
+        "captains bed view" => CAMERA_CAPTAINS_BED,
+        // The packs' station views (the library's camera names).
+        "navigator view" => 12,
+        "weapons officer view" => 13,
+        "helmsman view" => 21,
+        "hydrophone view" => 22,
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

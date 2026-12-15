@@ -575,7 +575,12 @@ fn load_model(
     let system = opensh_assets::torpedo_system(vfs, cache, path);
     let tube_doors = opensh_assets::tube_doors(vfs, cache, path, &model, &system);
     opensh_assets::shade_shutters_as_hull(&mut model, &tube_doors);
-    let mut importer = SceneImporter::new();
+    // Equal meshes (a hull's repeated fittings, equipment other classes mount too) are
+    // converted and uploaded once; the meshes the morph pass writes stay the model's own.
+    let mut importer = SceneImporter::sharing_geometry();
+    for m in &model.morphs {
+        importer.keep_own(&m.mesh);
+    }
     let placed = importer.add_model(&model, Mat4::IDENTITY);
     let shape = HullShape::of(&model);
     let props = propellers(&model, &placed.parts, false);

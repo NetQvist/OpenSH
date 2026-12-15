@@ -22,6 +22,9 @@ pub struct SceneUpload {
     pub(crate) keys: Vec<crate::resources::TextureKey>,
     /// Interleaved vertices and object-space bounds per mesh.
     pub(crate) vertices: Vec<(Vec<Vertex>, Aabb)>,
+    /// Per mesh: what it is shared under between scenes
+    /// ([`SceneDesc::shared_meshes`], [`crate::resources::MeshKey`]); `None`: its own.
+    pub(crate) mesh_keys: Vec<Option<crate::resources::MeshKey>>,
     pub(crate) bounds: Aabb,
     // Progress.
     pub(crate) textures: Vec<TextureHandle>,
@@ -87,10 +90,19 @@ impl SceneUpload {
             .zip(alphas)
             .map(|(t, alpha)| crate::resources::TextureKey::of(t, alpha))
             .collect();
-        let vertices = desc
+        let vertices: Vec<(Vec<Vertex>, Aabb)> = desc
             .meshes
             .iter()
             .map(|m| (interleave(m), m.bounds()))
+            .collect();
+        let mesh_keys = vertices
+            .iter()
+            .zip(&desc.meshes)
+            .enumerate()
+            .map(|(i, ((v, _), m))| {
+                desc.mesh_shared(i)
+                    .then(|| crate::resources::MeshKey::of(v, &m.indices))
+            })
             .collect();
         let bounds = desc.bounds();
         Ok(Self {
@@ -98,6 +110,7 @@ impl SceneUpload {
             mips,
             keys,
             vertices,
+            mesh_keys,
             bounds,
             textures: Vec::new(),
             meshes: Vec::new(),

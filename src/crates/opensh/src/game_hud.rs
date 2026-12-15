@@ -1252,58 +1252,7 @@ pub fn station_of_view(view: &View, chosen: Station) -> Station {
     }
 }
 
-/// A key the free camera uses while it is active (arrows, Home/End, the numpad's
-/// 1–4 and 6–9; `notes/content/rules/commands.md`, "Free camera"): it moves the camera
-/// instead of giving its usual order.
-pub fn is_free_camera_key(code: winit::keyboard::KeyCode) -> bool {
-    use winit::keyboard::KeyCode as K;
-    matches!(
-        code,
-        K::ArrowUp
-            | K::ArrowDown
-            | K::ArrowLeft
-            | K::ArrowRight
-            | K::Home
-            | K::End
-            | K::Numpad1
-            | K::Numpad2
-            | K::Numpad3
-            | K::Numpad4
-            | K::Numpad6
-            | K::Numpad7
-            | K::Numpad8
-            | K::Numpad9
-    )
-}
-
-/// The free camera's movement from the keys held (the original's defaults: Up/Down and
-/// numpad 8/2 forward/back, Left/Right and numpad 4/6 turn, Home/End and numpad 7/1
-/// raise/lower, numpad 9/3 look up/down; Shift fast, Ctrl slow).
-pub fn free_camera_move(
-    held: &std::collections::HashSet<winit::keyboard::KeyCode>,
-    shift: bool,
-    ctrl: bool,
-) -> crate::view::FreeMove {
-    use winit::keyboard::KeyCode as K;
-    let axis = |plus: [K; 2], minus: [K; 2]| {
-        let on = |ks: [K; 2]| ks.iter().any(|k| held.contains(k));
-        f64::from(i8::from(on(plus)) - i8::from(on(minus)))
-    };
-    crate::view::FreeMove {
-        forward: axis([K::ArrowUp, K::Numpad8], [K::ArrowDown, K::Numpad2]),
-        strafe: 0.0,
-        rise: axis([K::Home, K::Numpad7], [K::End, K::Numpad1]),
-        turn: axis([K::ArrowRight, K::Numpad6], [K::ArrowLeft, K::Numpad4]),
-        tilt: axis([K::Numpad9, K::Numpad9], [K::Numpad3, K::Numpad3]),
-        speed: if shift {
-            5.0
-        } else if ctrl {
-            0.2
-        } else {
-            1.0
-        },
-    }
-}
+pub use opensh_present::keymap::{free_camera_move, is_free_camera_key};
 
 /// The station's own pages are replaced by an OpenSH screen drawn under the HUD: the crew
 /// page (`Page barracks`) shows only with a crew model; a boat without one gets OpenSH's
@@ -1350,12 +1299,15 @@ pub fn crew_image(
     let inner = width - left;
     let mut c = OverlayCanvas::new(inner, height);
     let scale = if height >= 700 && inner >= 1100 { 2 } else { 1 };
-    let mut buttons = crate::crew_ui::draw(
-        &mut c,
+    let page = crate::crew_ui::CrewPage {
         player,
         integrity,
         screen,
         messages,
+    };
+    let mut buttons = crate::crew_ui::draw(
+        &mut c,
+        &page,
         scale,
         (f64::from(height) * 0.04) as i32,
         (f64::from(height) * 0.83) as i32,
@@ -2332,18 +2284,6 @@ mod tests {
             .collect();
         assert_eq!(unavailable.len(), 5);
         assert!(!unavailable.contains(&Station::AttackPeriscope));
-    }
-
-    #[test]
-    fn free_camera_keys_move_it() {
-        use winit::keyboard::KeyCode as K;
-        let held: std::collections::HashSet<K> = [K::ArrowUp, K::ArrowLeft, K::End].into();
-        let m = free_camera_move(&held, true, false);
-        assert_eq!((m.forward, m.turn, m.rise, m.speed), (1.0, -1.0, -1.0, 5.0));
-        let m = free_camera_move(&[K::ArrowUp, K::ArrowDown].into(), false, true);
-        assert_eq!((m.forward, m.speed), (0.0, 0.2));
-        assert!(is_free_camera_key(K::ArrowLeft) && is_free_camera_key(K::Home));
-        assert!(!is_free_camera_key(K::F12) && !is_free_camera_key(K::Enter));
     }
 
     #[test]

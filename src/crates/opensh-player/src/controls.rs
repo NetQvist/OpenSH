@@ -131,6 +131,14 @@ pub enum Action {
 /// buttons are not observed).
 pub const RADAR_TURN_STEP: f64 = std::f64::consts::PI / 18.0;
 
+/// Degrees one press of a turning key or button turns the sound station's dial (Shift:
+/// `opensh::hydrophone::FINE_STEP_DEG`). *Our choice* (the type 2 room's buttons and the
+/// keys have no step in the data).
+pub const HYDROPHONE_TURN_STEP_DEG: f64 = 10.0;
+/// The sound station's volume change per wheel notch with Shift (OAE's
+/// `Change_hydrophone_volume`) and per pixel of a drag on the knob. *Our choice.*
+pub const HYDROPHONE_VOLUME_STEP: f32 = 0.05;
+
 /// A fire order; unset fields come from the [`FireControl`] and the view.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FireSpec {

@@ -379,6 +379,7 @@ fn blend_look(a: WaterLook, b: WaterLook, t: f32) -> WaterLook {
         reflect_max: l(a.reflect_max, b.reflect_max),
         fresnel_power: l(a.fresnel_power, b.fresnel_power),
         wake: a.wake.lerp(b.wake, t),
+        wake_under: a.wake_under.lerp(b.wake_under, t),
         underwater: opensh_render::UnderwaterLook {
             extinction: a.underwater.extinction.lerp(b.underwater.extinction, t),
             albedo: a.underwater.albedo.lerp(b.underwater.albedo, t),

@@ -11,7 +11,7 @@ use opensh_render::RgbaImage;
 use super::MapState;
 use super::draw::Canvas;
 use super::font::{chart_text, chart_text_height};
-use super::grid::{GridDetail, draw_naval_grid};
+use super::grid::{GridDetail, GridText, GridView, draw_naval_grid};
 use super::palette::{
     DEEP_TINT, GOAL_FILL, GOAL_LINE, HILL_RELIEF, HILL_TINT, LAND_TINT, PAPER_MEAN, PLACE,
     PLACE_ENEMY, SEA_TINT,
@@ -218,18 +218,19 @@ impl MapState {
         let mut scratch = std::mem::take(&mut self.grid_scratch);
         let size = DVec2::new(f64::from(width), f64::from(height));
         let detail = GridDetail::at(zoom, self.settings.nav.krieg_zoom);
-        draw_naval_grid(
-            &mut c,
-            &self.nav,
-            &self.frame,
+        let view = GridView {
+            cam: &self.nav,
+            frame: &self.frame,
             size,
             detail,
-            self.art.font.as_ref(),
-            self.text_scale(),
-            self.layout_scale(),
+            layout_scale: self.layout_scale(),
+        };
+        let text = GridText {
+            font: self.art.font.as_ref(),
+            scale: self.text_scale(),
             labelled,
-            &mut scratch,
-        );
+        };
+        draw_naval_grid(&mut c, &view, &text, &mut scratch);
         self.grid_scratch = scratch;
         self.draw_goal(&mut c, size);
         if zoom < self.settings.nav.city_zoom * 0.99 {

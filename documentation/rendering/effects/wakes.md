@@ -122,12 +122,25 @@ has none:
   (stock 2.0, 2.5, 1.5, 3.0: 9, 11.25, 6.75 and 13.5 m),
   each playing its frames at the data's rates (stock hull strips 12, 9, 10 and 11 frames
   a second), crossfaded from
-  one frame into the next (neighbouring frames correlate at 0.95), each drifting slowly
-  (0.35 of the data's texture scroll at full speed, read as tiles a second in world axes,
-  *our choice*; rounded so the hour-long clock `WakeUniforms::params.w` wraps without a
-  jump), turned or mirrored by a lattice symmetry and shifted so the layers do not line
+  one frame into the next (neighbouring frames correlate at 0.95), turned or mirrored by a
+  lattice symmetry and shifted so the layers do not line
   up, with a whole number of tiles per wave patch each (no seam where the cascade offset
-  wraps). Mixed 0.45/0.25/0.15/0.15 (contrast ×1.3 back to about one layer's) and cut at a threshold `1.05 − 0.95 f` that falls
+  wraps). *Drift per wake*: each layer drifts along the data's texture scroll at full speed
+  × 0.35 (read as tiles a second in world axes, *our choice*), for as long as the foam
+  there has been on the water, at the share of the scroll its strip's `Speed[]` table
+  gives at the speed the hull had when it laid it (`StripFoam::scroll_share`: the rows'
+  four layer speeds summed over the fastest row's; stock VIIC 0 at rest, 0.67 from
+  0.5 m/s, 1 at 15 m/s; `wake::drift_at`, per trail point in `WakeUniforms::drift`). A
+  stopped ship's new foam stays put while its older trail keeps drifting; the band along
+  the hull (just laid) does not drift; the drift grows smoothly along a trail (no seam),
+  and where wakes overlap the pixel takes their drifts weighted by their foam. Strips
+  without the table drift at the full scroll. The still first layer shapes the edges and
+  the hull map's and the sinking patches' foam; the drifted layers make the cut sheet (two
+  more texture reads where there is wake foam). *Layers drawn*: each strip's
+  `DisplayLayer1..4` (`StripFoam::shown`, a bit mask per wake in `WakeUniforms::reach.w`;
+  stock: the hulls draw all four, the periscope feathers and other small strips only the
+  first two), weighted by the wakes' foam at the pixel; the hidden layers' weights go to
+  the others. Mixed 0.45/0.25/0.15/0.15 over the drawn layers (contrast ×1.3 back to about one layer's) and cut at a threshold `1.05 − 0.95 f` that falls
   as the foam strength `f` (× 0.8 … 1.2 by the large patches) rises: dense white where the
   foam is strong (against the hull, behind the stern), crisp-edged patches with dark holes
   of open water where it thins (outward, aft, as the trail ages), as observed in the
@@ -161,6 +174,16 @@ has none:
   the sea (observed 29, 46, 62 on a 9, 17, 24 sea, about 0.6 of the table's 50, 75, 101,
   the foam frames' mean grey being 0.62), where our lit foam went darker than the water. The hull wash's spray takes the
   same hue (the generators' `UseShipWakeColor`), never brighter than white.
+- *Foam from below* (`underside` in `ocean.wgsl`): with the eye under water the wake's foam
+  (its cover, broken by the still foam pattern) is a pale sheet over the surface in the
+  environment's `ShipWakeUnderWaterColor` for the sun's height and weather
+  (`WaterLook::wake_under`, linear in `WakeUniforms::foam[5]`; stock by day a pale
+  grey-blue), lit by the diffuse light on the surface (`sun · max(sun height, 0) + π sky`,
+  / π, × `UNDERSIDE_FOAM_GAIN` 1, *our fit*) and faded by the water between it and the eye
+  like the window's light: brighter than the water beside it, a shadow where it hides the
+  bright window. Observed in the original stock game: the wake overhead a pale grey-blue,
+  about 1.6 times as bright as the water beside it (`notes/observed/presentation/environment.md`,
+  "Wakes, spray and particles"; ours about 1.7).
 - *Calm water beside the hull* (`slick`): out to about a beam and a half past the band
   (`1 − smoothstep(w_s + 0.5 beam, w_s + 1.5 beam + 4 m, off)`, from the stem to 1.3 L,
   from 0.5 to 3 m/s) and along the trail (`min(4 × intensity, 1)`) the short ripples are

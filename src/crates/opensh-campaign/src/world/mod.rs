@@ -30,7 +30,9 @@ use opensh_vfs::Vfs;
 use crate::layers::Layer;
 use crate::spawn::GroupKey;
 
-pub use attacks::{AttackRules, BoatAttack, BoatAttacks, BoatTally, PackAttacker, SunkShip};
+pub use attacks::{
+    AttackRules, Attackers, BoatAttack, BoatAttacks, BoatTally, PackAttacker, SunkShip,
+};
 pub use land::site_specs;
 pub(crate) use orders::line as roll_line;
 pub use orders::{

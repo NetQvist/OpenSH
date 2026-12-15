@@ -24,7 +24,7 @@ use crate::sea;
 use crate::session::{Loaded, Session, load_from_args};
 use crate::sky::{self, MissionSky, mission_weather};
 use crate::view::View;
-use crate::window::scene::{Scene3d, SceneInput, SceneStart, set_view_filters};
+use crate::window::scene::{Scene3d, SceneClock, SceneInput, SceneStart, set_view_filters};
 use crate::world::World;
 use opensh_gamesound::audio::GameAudio;
 use opensh_gamesound::events::EventLog;
@@ -85,52 +85,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
             load_from_args(&vfs, &rules, args)
         })?,
     };
-    let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
-    if let Some(h) = args.start_hour {
-        crate::session::start_at_hour(&mut scenario, h);
-    }
-    // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
-    let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
-    // The weather (and the sea of its wind) starts here and changes by the scenario's
-    // rules; the sensors see as far as the picture shows (the window does the same).
-    let visibility = {
-        let info = crate::session::MissionInfo::of(&scenario)?;
-        let sea_type = sky::sea_type(&vfs, &info);
-        sky::start_weather(&mut scenario.state, weather, &info, sea_type);
-        sky::force_weather_changes(&mut scenario.state, args.weather_at.as_deref())?;
-        sky::sensor_visibility(&weather, &info, sea_type)
-    };
-    scenario.state.sensors.environment.visibility = visibility;
-    scenario.state.sea.prepare();
-    // The world's sea floor under the units, as in the window (none with `--no-land`).
-    let floor = if args.no_land {
-        None
-    } else {
-        crate::memory::with_tag(crate::memory::Tag::TERRAIN, || LandData::open(&vfs))
-    };
-    crate::seabed::install(&mut scenario.state, floor.as_ref());
-    // The data set's tuning (data first, then the profile; ADR 0019).
-    let limits = crate::profile::CompressionLimits::load(&vfs, &profile.settings);
-    scenario.state.set_tuning(crate::profile::load_tuning(
-        &vfs,
-        &profile.settings,
-        &limits,
-    ));
-    let mut session = Session::new(scenario)?;
-    session
-        .effects
-        .set_hull_strips(crate::effects::hull_strips(&vfs, &session.state));
-    // Dated torpedo failures follow the mission's (or the patrol's) date.
-    session.state.weapons.config.date = Some(session.info.date_yyyymmdd());
-    session.patrol = loaded.patrol;
-    {
-        let _tag = crate::memory::scope(crate::memory::Tag::HUD);
-        let lang = crate::config::text_language(args.config.as_deref(), &vfs);
-        session.log = EventLog::new(Messages::load(&vfs, &lang), rules.reports.clone());
-        session.log.set_visibility(visibility);
-        session.attack.book = RecognitionBook::load(&vfs, &lang);
-        session.attack.messages = session.log.messages().clone();
-    }
+    let (mut session, weather) = start_session(args, &vfs, &profile, &rules, loaded)?;
     let script = match &args.script {
         Some(s) => script::parse(s)?,
         None => Vec::new(),
@@ -149,38 +104,9 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
                 ..Default::default()
             });
     }
-    let mut view = start_view(args, &rules)?;
-    view.optic_radius = crate::periscope::optic_radius(args.width, args.height);
-    // A run that looks through a periscope starts with it raised (a screenshot shows the
-    // view; a script can still lower it: `periscope down`) and raises it again whenever the
-    // data set's periscope speed limit lowered it and the boat is slow enough again
-    // (`Session::station_scope`).
-    let start_mode = args
-        .station
-        .as_deref()
-        .and_then(crate::game_hud::parse_station)
-        .and_then(crate::game_hud::station_view)
-        .map_or(view.mode, |(mode, _)| mode);
-    if start_mode.periscope() {
-        session.station_scope = Some(crate::session::periscope_scope(start_mode));
-        session.raise_station_scope(&[], true);
-    }
-    if let Some(p) = Snapshot::capture(&session.state).player {
-        view.periscope_height = crate::session::periscope_camera_height(&p, start_mode);
-    }
+    let view = run_view(args, &rules, &mut session)?;
     // `--record`: the run from here, as a replay (`crate::replay`).
-    if let Some(path) = &args.record {
-        let source = crate::saves::Source::of_args(args).context("--record: no source")?;
-        let spec = crate::replay::RecordSpec {
-            path: path.clone(),
-            source,
-            title: String::new(),
-            profile: crate::campaign::career::save_profile(&vfs, rules.profile),
-            data: crate::replay::data_fingerprint(&vfs),
-        };
-        session.recorder =
-            crate::replay::Recorder::start(&session.state, session.patrol.as_ref(), spec);
-    }
+    start_recording(args, &vfs, &rules, &mut session)?;
     let output = crate::cli::audio_output(args, true)?;
     let mut sound = crate::memory::with_tag(crate::memory::Tag::SOUND, || {
         GameAudio::open(vfs.roots(), &output, audio_options(args), args.seed)
@@ -263,53 +189,171 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         None => print!("{dump}"),
     }
     if let Some(out) = &args.screenshot {
-        // A locked optic looks at its target; the open manual page needs its silhouette.
-        let snap = Snapshot::capture(&session.state);
-        // A deck station the dived boat cannot man: the command room, as in the window.
-        let args = &*available_station_args(args, &snap);
-        // The start station's camera first (a gun sight looks at the lock too).
-        if !args.overlay_hud
-            && let Some((mode, zoomed)) = args
-                .station
-                .as_deref()
-                .and_then(crate::game_hud::parse_station)
-                .and_then(crate::game_hud::station_view)
-        {
-            set_camera(&mut view, mode, zoomed, &snap);
-        }
-        if view.mode.first_person()
-            && let Some(p) = snap.player.as_ref()
-            && let Some(t) = p.tdc.filter(|t| t.tdc.lock.is_some())
-            && let Some(boat) = snap.units.get(p.id.index())
-        {
-            view.look_towards(t.tdc.bearing, boat.heading);
-        }
-        // A gun the player lays (`gun … lay` in the script): the view shows where it points.
-        if let Some(p) = snap.player.as_ref() {
-            let stations = opensh_sim::guns::station_views(&session.state, p.id);
-            crate::gun_hand::look_at_hand(&mut view, &stations);
-        }
-        session.attack.book.prepare(&vfs);
-        // The sea the simulation has now (it follows the changing weather; the scene scales
-        // it by position as the snapshot says).
-        let sea = sea::evaluate(
-            session
-                .state
-                .sea
-                .sea_state()
-                .unwrap_or_else(|| sea::sea_state(&weather)),
-            session.state.seed,
-            session.state.tick.seconds(),
-        )?;
-        tracing::info!("sea: {} m/s, grids in {:.1?}", sea.sea.wind.speed, sea.cost);
         let cams = (event_cam, remote_cam);
-        let image = screenshot(args, &vfs, &mut session, &view, sea, &weather, cams)?;
-        save_image(out, &image)?;
-        println!("wrote {}", out.display());
+        final_screenshot(args, &vfs, &mut session, view, &weather, cams, out)?;
     }
     if let Some(out) = &args.debrief {
         debrief_page(args, &vfs, &session.state, out)?;
     }
+    Ok(())
+}
+
+/// The session of a run: the loaded scenario with its weather, sea floor and the data
+/// set's tuning, the event log and the recognition manual in the text language; returns
+/// it with the weather drawn.
+fn start_session(
+    args: &Args,
+    vfs: &opensh_vfs::Vfs,
+    profile: &crate::profile::GameProfile,
+    rules: &crate::profile::SetRules,
+    loaded: Loaded,
+) -> Result<(Session, opensh_sim::mission::Weather)> {
+    let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
+    if let Some(h) = args.start_hour {
+        crate::session::start_at_hour(&mut scenario, h);
+    }
+    // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
+    let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
+    // The weather (and the sea of its wind) starts here and changes by the scenario's
+    // rules; the sensors see as far as the picture shows (the window does the same).
+    let visibility = {
+        let info = crate::session::MissionInfo::of(&scenario)?;
+        let sea_type = sky::sea_type(vfs, &info);
+        sky::start_weather(&mut scenario.state, weather, &info, sea_type);
+        sky::force_weather_changes(&mut scenario.state, args.weather_at.as_deref())?;
+        sky::sensor_visibility(&weather, &info, sea_type)
+    };
+    scenario.state.sensors.environment.visibility = visibility;
+    scenario.state.sea.prepare();
+    // The world's sea floor under the units, as in the window (none with `--no-land`).
+    let floor = if args.no_land {
+        None
+    } else {
+        crate::memory::with_tag(crate::memory::Tag::TERRAIN, || LandData::open(vfs))
+    };
+    crate::seabed::install(&mut scenario.state, floor.as_ref());
+    // The data set's tuning (data first, then the profile; ADR 0019).
+    let limits = crate::profile::CompressionLimits::load(vfs, &profile.settings);
+    scenario
+        .state
+        .set_tuning(crate::profile::load_tuning(vfs, &profile.settings, &limits));
+    let mut session = Session::new(scenario)?;
+    session
+        .effects
+        .set_hull_strips(crate::effects::hull_strips(vfs, &session.state));
+    // Dated torpedo failures follow the mission's (or the patrol's) date.
+    session.state.weapons.config.date = Some(session.info.date_yyyymmdd());
+    session.patrol = loaded.patrol;
+    {
+        let _tag = crate::memory::scope(crate::memory::Tag::HUD);
+        let lang = crate::config::text_language(args.config.as_deref(), vfs);
+        session.log = EventLog::new(Messages::load(vfs, &lang), rules.reports.clone());
+        session.log.set_visibility(visibility);
+        session.attack.book = RecognitionBook::load(vfs, &lang);
+        session.attack.messages = session.log.messages().clone();
+    }
+    Ok((session, weather))
+}
+
+/// The run's view: the flags' camera; a run that looks through a periscope raises it.
+fn run_view(args: &Args, rules: &crate::profile::SetRules, session: &mut Session) -> Result<View> {
+    let mut view = start_view(args, rules)?;
+    view.optic_radius = crate::periscope::optic_radius(args.width, args.height);
+    // A run that looks through a periscope starts with it raised (a screenshot shows the
+    // view; a script can still lower it: `periscope down`) and raises it again whenever the
+    // data set's periscope speed limit lowered it and the boat is slow enough again
+    // (`Session::station_scope`).
+    let start_mode = args
+        .station
+        .as_deref()
+        .and_then(crate::game_hud::parse_station)
+        .and_then(crate::game_hud::station_view)
+        .map_or(view.mode, |(mode, _)| mode);
+    if start_mode.periscope() {
+        session.station_scope = Some(crate::session::periscope_scope(start_mode));
+        session.raise_station_scope(&[], true);
+    }
+    if let Some(p) = Snapshot::capture(&session.state).player {
+        view.periscope_height = crate::session::periscope_camera_height(&p, start_mode);
+    }
+    Ok(view)
+}
+
+/// `--record`: the run from here on recorded as a replay (`crate::replay`).
+fn start_recording(
+    args: &Args,
+    vfs: &opensh_vfs::Vfs,
+    rules: &crate::profile::SetRules,
+    session: &mut Session,
+) -> Result<()> {
+    if let Some(path) = &args.record {
+        let source = crate::saves::Source::of_args(args).context("--record: no source")?;
+        let spec = crate::replay::RecordSpec {
+            path: path.clone(),
+            source,
+            title: String::new(),
+            profile: crate::campaign::career::save_profile(vfs, rules.profile),
+            data: crate::replay::data_fingerprint(vfs),
+        };
+        session.recorder =
+            crate::replay::Recorder::start(&session.state, session.patrol.as_ref(), spec);
+    }
+    Ok(())
+}
+
+/// `--screenshot`: the final state drawn to `out` from `view`, with the run's event and
+/// remote cameras.
+fn final_screenshot(
+    args: &Args,
+    vfs: &opensh_vfs::Vfs,
+    session: &mut Session,
+    mut view: View,
+    weather: &opensh_sim::mission::Weather,
+    cams: (crate::event_cam::EventCam, crate::remote_cam::RemoteCam),
+    out: &Path,
+) -> Result<()> {
+    // A locked optic looks at its target; the open manual page needs its silhouette.
+    let snap = Snapshot::capture(&session.state);
+    // A deck station the dived boat cannot man: the command room, as in the window.
+    let args = &*available_station_args(args, &snap);
+    // The start station's camera first (a gun sight looks at the lock too).
+    if !args.overlay_hud
+        && let Some((mode, zoomed)) = args
+            .station
+            .as_deref()
+            .and_then(crate::game_hud::parse_station)
+            .and_then(crate::game_hud::station_view)
+    {
+        set_camera(&mut view, mode, zoomed, &snap);
+    }
+    if view.mode.first_person()
+        && let Some(p) = snap.player.as_ref()
+        && let Some(t) = p.tdc.filter(|t| t.tdc.lock.is_some())
+        && let Some(boat) = snap.units.get(p.id.index())
+    {
+        view.look_towards(t.tdc.bearing, boat.heading);
+    }
+    // A gun the player lays (`gun … lay` in the script): the view shows where it points.
+    if let Some(p) = snap.player.as_ref() {
+        let stations = opensh_sim::guns::station_views(&session.state, p.id);
+        crate::gun_hand::look_at_hand(&mut view, &stations);
+    }
+    session.attack.book.prepare(vfs);
+    // The sea the simulation has now (it follows the changing weather; the scene scales
+    // it by position as the snapshot says).
+    let sea = sea::evaluate(
+        session
+            .state
+            .sea
+            .sea_state()
+            .unwrap_or_else(|| sea::sea_state(weather)),
+        session.state.seed,
+        session.state.tick.seconds(),
+    )?;
+    tracing::info!("sea: {} m/s, grids in {:.1?}", sea.sea.wind.speed, sea.cost);
+    let image = screenshot(args, vfs, session, &view, sea, weather, cams)?;
+    save_image(out, &image)?;
+    println!("wrote {}", out.display());
     Ok(())
 }
 
@@ -506,7 +550,12 @@ fn screenshot(
         None => crate::periscope::optic_radius(args.width, args.height),
     };
     let mut poses = snapshot_poses(&snap);
-    scene.advance(vfs, &snap, &mut poses, time, 0.0, None, None);
+    let clock = SceneClock {
+        at: time,
+        rate: 0.0,
+        dt: None,
+    };
+    scene.advance(vfs, &snap, &mut poses, clock, None);
     scene.lay_guns(&mut view, &snap, &poses, time, None);
     still_remote_shot(&mut scene, &mut view, &snap, &poses);
     view.fit_ship_distance(&snap);
@@ -537,7 +586,8 @@ fn screenshot(
         .as_ref()
         .is_some_and(|p| p.realism.no_event_camera);
     let ghud = shot.as_mut().map(|s| &mut s.ghud);
-    scene.update_event_cam(&mut renderer, ghud, barred, &poses, &frame, time, (w, h));
+    let shown = (poses.as_slice(), &frame, time);
+    scene.update_event_cam(&mut renderer, ghud, barred, shown, (w, h));
     tracing::info!(
         "event camera: {}, {} torpedo icons",
         if scene.event_cam.is_open() {
@@ -560,16 +610,14 @@ fn screenshot(
     log_scene(&scene, &still);
     // The HUD over it, lit for the night the sky has now.
     match shot.as_mut() {
-        Some(s) => s.present(
-            &mut renderer,
-            args,
-            vfs,
-            session,
-            &snap,
-            &view,
-            scene.night,
-            optic,
-        )?,
+        Some(s) => {
+            let shown = Shown {
+                session,
+                snap: &snap,
+                view: &view,
+            };
+            s.present(&mut renderer, args, vfs, shown, scene.night, optic)?;
+        }
         None => text_hud(&mut renderer, args, session, &snap, &view, frame.bearing),
     }
     let sun = scene.sky.sun().sun_elevation_deg();
@@ -999,18 +1047,20 @@ impl HudShot {
 
     /// Draws the HUD again (night lighting known now) and sets it with the map or crew
     /// screen under it.
-    #[allow(clippy::too_many_arguments)]
     fn present(
         &mut self,
         renderer: &mut Renderer,
         args: &Args,
         vfs: &opensh_vfs::Vfs,
-        session: &Session,
-        snap: &Snapshot,
-        view: &View,
+        shown: Shown,
         night: bool,
         optic: Option<opensh_ui::hud::ViewArea>,
     ) -> Result<()> {
+        let Shown {
+            session,
+            snap,
+            view,
+        } = shown;
         let (w, h) = (args.width.max(1), args.height.max(1));
         let screen = match self.station {
             Station::NavigationMap => Some(MapScreen::Navigation),
@@ -1068,6 +1118,14 @@ impl HudShot {
         };
         self.ghud.present(renderer, &self.list, layer, w, h)
     }
+}
+
+/// What a still shows: the session, its snapshot and the view.
+#[derive(Clone, Copy)]
+struct Shown<'a> {
+    session: &'a Session,
+    snap: &'a Snapshot,
+    view: &'a View,
 }
 
 /// Mean time (ms) of `n` headless frames of `desc`.

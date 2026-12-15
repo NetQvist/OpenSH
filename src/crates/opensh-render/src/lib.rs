@@ -104,7 +104,7 @@ pub use data_sky::{SkyImages, SkyLook};
 pub use effects::{
     BowSpray, EffectSprite, EffectsFrame, EffectsSettings, FUNNEL_CURVE_KEYS, FunnelSmokeLook,
     HullStrip, LensSprayReach, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind, SplashLook,
-    SpriteAlpha, TrailPoint, Wake, WakeFoamLayers, WakeKind, WakeStrip,
+    SpriteAlpha, StripFoam, TrailPoint, Wake, WakeFoamLayers, WakeKind, WakeStrip,
 };
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};

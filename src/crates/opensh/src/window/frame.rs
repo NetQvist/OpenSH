@@ -3,7 +3,7 @@
 //! camera: its optic opening sets the camera's field and aim), the guns and the camera,
 //! the sound, the 3D scene, the HUD layer, lighting and the render.
 
-use super::scene::SceneInput;
+use super::scene::{SceneClock, SceneInput};
 use super::*;
 use crate::view::ViewFrame;
 use opensh_sim::pose::UnitPose;
@@ -55,8 +55,9 @@ impl Game {
         self.scene
             .crews
             .set_harbour(crate::world::crew::cues::Harbour::of_port(docked));
+        let clock = SceneClock { at, rate, dt };
         self.scene
-            .advance(vfs, &snap, &mut poses, at, rate, dt, scene_sound);
+            .advance(vfs, &snap, &mut poses, clock, scene_sound);
         self.map
             .set_attack_plot(self.scene.combat_view.attack.clone());
         // The navigator follows the plotted course whether or not a map is shown.

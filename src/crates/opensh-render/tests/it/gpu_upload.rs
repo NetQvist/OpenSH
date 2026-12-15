@@ -195,3 +195,52 @@ fn gpu_upload_shares_an_image_between_scenes() {
     r.release_scene(b);
     assert_eq!(r.texture_count(), before);
 }
+
+/// A scene of two cuboids (`sizes`), each mesh marked shared or not (`shared`).
+fn two_meshes(sizes: [f32; 2], shared: [bool; 2]) -> SceneDesc {
+    let mut s = SceneDesc::default();
+    let material = s.add_material(MaterialDesc::default());
+    for size in sizes {
+        let mesh = s.add_mesh(cuboid(Vec3::splat(size)));
+        s.add_instance(mesh, material, Mat4::IDENTITY);
+    }
+    s.shared_meshes = shared.to_vec();
+    s
+}
+
+#[test]
+fn gpu_upload_shares_equal_meshes_between_scenes() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut r) = renderer() else { return };
+    let (before, _) = r.mesh_memory();
+    let a = r
+        .upload_scene(&two_meshes([1.0, 2.0], [true, true]))
+        .unwrap();
+    assert_eq!(r.mesh_memory().0, before + 2);
+    // The same 1 m cuboid shared, step by step; the 2 m one is the scene's own (a morph
+    // or a crew pose would write it), so it is uploaded again.
+    let mut up = SceneUpload::prepare(two_meshes([1.0, 2.0], [true, false])).unwrap();
+    let b = loop {
+        if let (Some(scene), _) = r
+            .step_scene_upload(&mut up, Duration::from_secs(1))
+            .unwrap()
+        {
+            break scene;
+        }
+    };
+    assert_eq!(r.mesh_memory().0, before + 3);
+    assert_eq!(a.meshes[0], b.meshes[0], "the 1 m cuboid is shared");
+    assert_ne!(a.meshes[1], b.meshes[1]);
+    // A shared mesh is never rewritten; the scene's own one is.
+    let cube = cuboid(Vec3::splat(1.0));
+    assert!(!r.write_mesh(b.meshes[0], &cube));
+    assert!(r.write_mesh(b.meshes[1], &cuboid(Vec3::splat(2.0))));
+    r.release_scene(a);
+    assert_eq!(
+        r.mesh_memory().0,
+        before + 2,
+        "the second scene holds its two"
+    );
+    r.release_scene(b);
+    assert_eq!(r.mesh_memory().0, before);
+}

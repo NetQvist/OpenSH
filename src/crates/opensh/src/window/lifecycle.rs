@@ -137,28 +137,64 @@ impl Prelude {
     }
 }
 
+/// What [`Game::new`] makes a mission from besides the shell's own parts: the loaded
+/// scenario, the land's data, the original HUD (`None`: the text HUD) and its orders
+/// model, the prelude's workers and whether the simulation records or plays a replay.
+pub(super) struct GameStart {
+    /// The loaded scenario.
+    pub(super) loaded: Loaded,
+    /// The land's data (`None`: no land).
+    pub(super) land: Option<Arc<LandData>>,
+    /// The original HUD.
+    pub(super) ghud: Option<GameHud>,
+    /// The orders model of the HUD (a patrol's board gives one otherwise).
+    pub(super) orders: Option<OrdersModel>,
+    /// The workers started with the scenario.
+    pub(super) prelude: Prelude,
+    /// Recording or playing a replay.
+    pub(super) replay: crate::sim_thread::ReplayMode,
+}
+
+impl std::fmt::Debug for GameStart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GameStart").finish_non_exhaustive()
+    }
+}
+
+/// A mission's start conditions ([`Game::start_conditions`]).
+struct Conditions {
+    info: MissionInfo,
+    weather: opensh_sim::mission::Weather,
+    sea_type: Option<i64>,
+    sea_state: SeaState,
+    visibility: f64,
+}
+
 impl Game {
     /// Starts a mission: weather and sea, the simulation thread (paused until
     /// [`Game::begin`]), maps, log and an empty world; waits for the first snapshot.
     /// Models load with [`Game::load_step`]. The log's lines and the recognition manual's
-    /// names are in the text language of `prelude` ([`Prelude::start`]). The simulation
-    /// records the game or plays a replay back as `replay` says (`crate::replay`).
-    #[allow(clippy::too_many_arguments)]
+    /// names are in the text language of the start's prelude ([`Prelude::start`]). The
+    /// simulation records the game or plays a replay back as the start says
+    /// (`crate::replay`).
     pub(super) fn new(
         renderer: &mut Renderer,
         vfs: &Vfs,
         rules: &crate::profile::SetRules,
         args: &Args,
-        loaded: Loaded,
-        land: Option<Arc<LandData>>,
         sound: Option<&mut GameAudio>,
         size: PhysicalSize<u32>,
-        ghud: Option<GameHud>,
-        orders: Option<OrdersModel>,
-        prelude: Prelude,
-        replay: crate::sim_thread::ReplayMode,
+        start: GameStart,
     ) -> Result<Game> {
         let mut probe = crate::bench::Probe::new("game made");
+        let GameStart {
+            loaded,
+            land,
+            ghud,
+            orders,
+            prelude,
+            replay,
+        } = start;
         // The start hour is set already (`Prelude::start`).
         let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
         let Prelude {
@@ -167,30 +203,20 @@ impl Game {
             rooms,
             strips,
         } = prelude;
-        // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
-        let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
-        if let Some(s) = sound {
-            s.begin_mission();
-            s.set_weather(weather.wind_speed, weather.precip);
-        }
-        let sea_state = sea::sea_state(&weather);
-        let info = MissionInfo::of(&scenario)?;
-        let sea_type = crate::sky::sea_type(vfs, &info);
-        // The weather (and the sea of its wind) starts here and changes by the scenario's
-        // rules (`opensh_sim::weather`); a replay's start keeps its recorded weather.
-        let playing = replay.is_play();
-        if !playing {
-            crate::sky::start_weather(&mut scenario.state, weather, &info, sea_type);
-            crate::sky::force_weather_changes(&mut scenario.state, args.weather_at.as_deref())?;
-        }
-        scenario.state.sea.prepare();
-        // The sensors see as far as the picture shows (fog, rain, spray; headless the same).
-        let visibility = crate::sky::sensor_visibility(&weather, &info, sea_type);
-        if !playing && !crate::sky::is_restored(&scenario.state) {
-            scenario.state.sensors.environment.visibility = visibility;
-        }
-        // Dated torpedo failures follow the mission's (or the patrol's) date.
-        scenario.state.weapons.config.date = Some(info.date_yyyymmdd());
+        let Conditions {
+            info,
+            weather,
+            sea_type,
+            sea_state,
+            visibility,
+        } = Self::start_conditions(
+            vfs,
+            args,
+            &mut scenario,
+            own_weather,
+            sound,
+            replay.is_play(),
+        )?;
         let mut view = start_view(args, rules)?;
         if let Some(p) = Snapshot::capture(&scenario.state).player {
             view.periscope_height = crate::session::periscope_camera_height(&p, view.mode);
@@ -243,14 +269,7 @@ impl Game {
         })?;
         world.set_player_fit(player_fit);
         probe.at("world");
-        let look = match (ground, &land) {
-            (Some(job), _) => job
-                .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("the ground textures failed"))),
-            (None, Some(data)) => Land::look(vfs, data, &info),
-            (None, None) => Ok(None),
-        };
-        let land = land.and_then(|data| open_land(renderer, data, &info, look));
+        let land = mission_land(renderer, vfs, land, ground, &info);
         probe.at("land");
         let scene = Scene3d::new(SceneStart {
             world,
@@ -316,6 +335,49 @@ impl Game {
         game.wait_first_snapshot();
         probe.at("first snapshot");
         Ok(game)
+    }
+
+    /// The mission's start conditions: the weather drawn (`sound` follows it) and, unless a
+    /// replay is `playing` (its start keeps the recorded weather), started in the state;
+    /// the sea, the sensors' visibility and the torpedoes' date.
+    fn start_conditions(
+        vfs: &Vfs,
+        args: &Args,
+        scenario: &mut opensh_sim::mission::Scenario,
+        own_weather: bool,
+        sound: Option<&mut GameAudio>,
+        playing: bool,
+    ) -> Result<Conditions> {
+        // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
+        let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
+        if let Some(s) = sound {
+            s.begin_mission();
+            s.set_weather(weather.wind_speed, weather.precip);
+        }
+        let sea_state = sea::sea_state(&weather);
+        let info = MissionInfo::of(scenario)?;
+        let sea_type = crate::sky::sea_type(vfs, &info);
+        // The weather (and the sea of its wind) starts here and changes by the scenario's
+        // rules (`opensh_sim::weather`); a replay's start keeps its recorded weather.
+        if !playing {
+            crate::sky::start_weather(&mut scenario.state, weather, &info, sea_type);
+            crate::sky::force_weather_changes(&mut scenario.state, args.weather_at.as_deref())?;
+        }
+        scenario.state.sea.prepare();
+        // The sensors see as far as the picture shows (fog, rain, spray; headless the same).
+        let visibility = crate::sky::sensor_visibility(&weather, &info, sea_type);
+        if !playing && !crate::sky::is_restored(&scenario.state) {
+            scenario.state.sensors.environment.visibility = visibility;
+        }
+        // Dated torpedo failures follow the mission's (or the patrol's) date.
+        scenario.state.weapons.config.date = Some(info.date_yyyymmdd());
+        Ok(Conditions {
+            info,
+            weather,
+            sea_type,
+            sea_state,
+            visibility,
+        })
     }
 
     /// Waits (up to 5 s) for the simulation's first snapshot: published at once, its units
@@ -617,6 +679,27 @@ impl Game {
 
 /// The terrain and harbours of the mission (`None` after a warning when they cannot be
 /// opened).
+/// The mission's land: its ground look from the prelude's worker (else read now), opened
+/// on the renderer.
+fn mission_land(
+    renderer: &mut Renderer,
+    vfs: &Vfs,
+    land: Option<Arc<LandData>>,
+    ground: Option<
+        std::thread::JoinHandle<Result<Option<opensh_render::terrain::PreparedTerrainLook>>>,
+    >,
+    info: &MissionInfo,
+) -> Option<Land> {
+    let look = match (ground, &land) {
+        (Some(job), _) => job
+            .join()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("the ground textures failed"))),
+        (None, Some(data)) => Land::look(vfs, data, info),
+        (None, None) => Ok(None),
+    };
+    land.and_then(|data| open_land(renderer, data, info, look))
+}
+
 fn open_land(
     renderer: &mut Renderer,
     data: Arc<LandData>,

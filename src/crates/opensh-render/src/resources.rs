@@ -112,6 +112,77 @@ impl TextureTable {
     }
 }
 
+/// What makes two uploaded meshes the same: their interleaved vertices and indices (a
+/// hash over the bytes) and their counts. Units built apart bring the same equipment's
+/// meshes (a gun or a mast on many classes, `documentation/rendering/frame.md`, "Shared
+/// geometry"); a mesh the scene marks shared ([`crate::SceneDesc::shared_meshes`]) is
+/// uploaded once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct MeshKey {
+    hash: u64,
+    vertices: u32,
+    indices: u32,
+}
+
+impl MeshKey {
+    pub fn of(vertices: &[crate::gpu::Vertex], indices: &[u32]) -> Self {
+        use std::hash::Hasher;
+        let mut h = std::hash::DefaultHasher::new();
+        h.write(bytemuck::cast_slice(vertices));
+        h.write(bytemuck::cast_slice(indices));
+        Self {
+            hash: h.finish(),
+            vertices: vertices.len() as u32,
+            indices: indices.len() as u32,
+        }
+    }
+}
+
+/// The meshes uploaded as shared ([`MeshKey`]): adding one with the key of a mesh still
+/// held returns that mesh's handle with one more reference; the mesh is freed with its
+/// last reference. Meshes not shared are not here.
+#[derive(Debug, Default)]
+pub(crate) struct MeshShares {
+    by_key: std::collections::HashMap<MeshKey, crate::renderer::MeshHandle>,
+    refs: std::collections::HashMap<crate::renderer::MeshHandle, (MeshKey, u32)>,
+}
+
+impl MeshShares {
+    /// The handle of the mesh held under `key`, with one more reference.
+    pub fn share(&mut self, key: &MeshKey) -> Option<crate::renderer::MeshHandle> {
+        let h = *self.by_key.get(key)?;
+        self.refs.get_mut(&h)?.1 += 1;
+        Some(h)
+    }
+
+    /// Records a new shared mesh.
+    pub fn insert(&mut self, key: MeshKey, h: crate::renderer::MeshHandle) {
+        self.by_key.insert(key, h);
+        self.refs.insert(h, (key, 1));
+    }
+
+    /// Whether `h` is a shared mesh (never rewritten or morphed).
+    pub fn contains(&self, h: crate::renderer::MeshHandle) -> bool {
+        self.refs.contains_key(&h)
+    }
+
+    /// Drops one reference of a shared mesh: `true` when others still hold it (the mesh
+    /// stays); `false` when it was the last or `h` is not shared (free it).
+    pub fn release(&mut self, h: crate::renderer::MeshHandle) -> bool {
+        let Some((key, refs)) = self.refs.get_mut(&h) else {
+            return false;
+        };
+        if *refs > 1 {
+            *refs -= 1;
+            return true;
+        }
+        let key = *key;
+        self.refs.remove(&h);
+        self.by_key.remove(&key);
+        false
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct GpuMaterial {
     pub bind_group: wgpu::BindGroup,

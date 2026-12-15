@@ -85,4 +85,9 @@ bubble rings streaming aft and down, faint at depth; after (the data's generator
 cloud of fine bubbles round each propeller wrapping the stern and rising over the casing,
 none when stopped, thinner at slow. Remaining differences: ours a little more teal and
 clumpier (the textures' mips average the fine bubbles into patches at 15–20 m), the water
-round it bluer and brighter (the water colour, `documentation/open-values.md`).
+round it bluer and brighter (the water colour, `documentation/open-values.md`). Later
+(2026-12-15, `tools/local/visual/`, local; the boat at 12 m, standard and flank, 40 m
+astern): ours showed the bitmaps' textures as single shapes (swirls and rings of bubbles,
+plainest on the young sprites), the original's cloud none; drawn as three fainter sprites
+a particle, ours is an even field of fine bubbles too
+(`documentation/rendering/propeller-wash.md`).

@@ -19,6 +19,7 @@ opensh-sim.workspace = true
 opensh-ui.workspace = true
 opensh-vfs.workspace = true
 tracing.workspace = true
+winit.workspace = true
 
 [lints]
 workspace = true

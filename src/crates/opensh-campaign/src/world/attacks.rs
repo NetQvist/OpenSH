@@ -104,6 +104,16 @@ impl BoatAttack {
     }
 }
 
+/// The boats that may attack a convoy ([`BoatAttacks::scan`]): the friendly boats of the
+/// layers and the arrived boats of an intercept order.
+#[derive(Debug, Clone, Copy)]
+pub struct Attackers<'a> {
+    /// The friendly boats of the layers.
+    pub friends: &'a [FriendlyBoat],
+    /// The arrived boats of an intercept order.
+    pub pack: &'a [PackAttacker],
+}
+
 /// A boat of an intercept order's pack at its convoy.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackAttacker {
@@ -208,21 +218,19 @@ impl BoatAttacks {
         out
     }
 
-    /// The abstract attacks at `t` among `groups` (placed at `t`): `friends` are the
-    /// friendly boats of the layers, `pack` the arrived boats of an intercept order,
-    /// `in_bubble` tells the groups the simulation runs (skipped), `player_side` the
-    /// player's side (1 Allies, 2 Axis), `tonnage` a class's tonnage.
-    #[allow(clippy::too_many_arguments)]
+    /// The abstract attacks at `t` among `groups` (placed at `t`) by `boats`; `in_bubble`
+    /// tells the groups the simulation runs (skipped), `player_side` the player's side
+    /// (1 Allies, 2 Axis), `tonnage` a class's tonnage.
     pub fn scan(
         &mut self,
         groups: &[SpawnGroup],
         t: CampaignTime,
-        friends: &[FriendlyBoat],
-        pack: &[PackAttacker],
+        boats: Attackers,
         in_bubble: impl Fn(u64) -> bool,
         player_side: i64,
         mut tonnage: impl FnMut(&str) -> f64,
     ) -> Vec<BoatAttack> {
+        let Attackers { friends, pack } = boats;
         let convoys: Vec<&SpawnGroup> = groups
             .iter()
             .filter(|g| {
@@ -376,7 +384,11 @@ mod tests {
         assert!(!friends.is_empty());
         let mut a = BoatAttacks::new(1);
         a.rules.chance = 100;
-        let got = a.scan(&groups, t, &friends, &[], |_| false, 2, |_| 5000.0);
+        let boats = Attackers {
+            friends: &friends,
+            pack: &[],
+        };
+        let got = a.scan(&groups, t, boats, |_| false, 2, |_| 5000.0);
         assert_eq!(got.len(), 1, "{got:?}");
         let sunk = got[0].ships.len();
         assert!((1..=2).contains(&sunk));
@@ -387,16 +399,8 @@ mod tests {
         );
         // Not again the same night; the convoy comes into the bubble without them.
         assert!(
-            a.scan(
-                &groups,
-                t.plus_minutes(60.0),
-                &friends,
-                &[],
-                |_| false,
-                2,
-                |_| 0.0
-            )
-            .is_empty()
+            a.scan(&groups, t.plus_minutes(60.0), boats, |_| false, 2, |_| 0.0)
+                .is_empty()
         );
         let convoy = groups
             .iter()

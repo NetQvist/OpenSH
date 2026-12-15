@@ -137,6 +137,18 @@ pub(crate) struct FrameInputs {
     hidden_world: Option<Vec<DrawInstance>>,
 }
 
+/// The scene's clock of a frame ([`Scene3d::advance`]): the shown simulation time, the
+/// rate the display clock runs at and the frame's wall time step (`None`: a still).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SceneClock {
+    /// The shown time, seconds.
+    pub(crate) at: f64,
+    /// The display clock's rate.
+    pub(crate) rate: f64,
+    /// The frame's wall time step, seconds.
+    pub(crate) dt: Option<f32>,
+}
+
 impl Scene3d {
     /// The scene of a mission start: nothing loaded yet.
     pub(crate) fn new(start: SceneStart) -> Self {
@@ -229,17 +241,15 @@ impl Scene3d {
     /// Moves the scene to the shown time `at` (the display clock runs at `rate`):
     /// torpedoes leaving their tubes, what the crew reacts to (its crowd lines to
     /// `sound`), the sea's grids.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn advance(
         &mut self,
         vfs: &Vfs,
         snap: &Snapshot,
         poses: &mut [UnitPose],
-        at: f64,
-        rate: f64,
-        dt: Option<f32>,
+        clock: SceneClock,
         sound: Option<&mut GameAudio>,
     ) {
+        let SceneClock { at, rate, dt } = clock;
         // Torpedoes leaving their tubes are drawn coming out of the mouth (`launch`).
         let launches = self.effects.launches();
         crate::launch::adjust_poses(launches, at, &snap.units, poses, &self.world);
@@ -683,17 +693,14 @@ impl Scene3d {
         // The player's bridge watch and gun crews (`world::crew`): while no view shows
         // the world they only record the game (no posing or mesh writes).
         if self.world_seen(input) {
-            self.crews.draw_player(
-                renderer,
-                vfs,
-                &self.world,
+            let at = crate::world::crew::PlayerFrame {
                 snap,
                 poses,
-                &self.gun_aims,
-                frame,
+                guns: &self.gun_aims,
                 time,
-                &mut self.instances,
-            );
+            };
+            self.crews
+                .draw_player(renderer, vfs, &self.world, at, frame, &mut self.instances);
         } else {
             self.crews.record_player(snap, poses, &self.gun_aims, time);
         }
@@ -866,16 +873,13 @@ impl Scene3d {
     /// The event camera of this frame: whether it may show (the `EventCamera` option and
     /// the realism's `barred`), its camera as the renderer's secondary view, and its window
     /// and icons on the original HUD `ghud` (`None`: the text HUD, which has no window for
-    /// it) of a `size` screen.
-    #[allow(clippy::too_many_arguments)]
+    /// it) of a `size` screen, for the units' `poses` seen from `frame` at `time`.
     pub(crate) fn update_event_cam(
         &mut self,
         renderer: &mut Renderer,
         ghud: Option<&mut GameHud>,
         barred: bool,
-        poses: &[UnitPose],
-        frame: &ViewFrame,
-        time: f64,
+        (poses, frame, time): (&[UnitPose], &ViewFrame, f64),
         (w, h): (u32, u32),
     ) {
         self.event_cam.set_enabled(self.event_cam_option && !barred);
@@ -1022,9 +1026,7 @@ impl Game {
             renderer,
             self.hud.ghud.as_mut(),
             barred,
-            poses,
-            frame,
-            time,
+            (poses, frame, time),
             size,
         );
     }

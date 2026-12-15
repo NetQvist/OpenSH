@@ -52,14 +52,10 @@ pub struct Hover {
     pub tooltip: u32,
 }
 
-/// The library camera of the conning tower's main eye.
-pub const CAMERA_CONNING_TOWER: i32 = 15;
-/// The library camera at the conning tower's attack periscope.
-pub const CAMERA_CONNING_PERISCOPE: i32 = 16;
-/// The library camera of the command room's aft spot.
-pub const CAMERA_INTERIOR_AFT: i32 = 4;
-/// The library camera at the captain's bunk.
-pub const CAMERA_CAPTAINS_BED: i32 = 24;
+pub use opensh_player::view::{
+    CAMERA_CAPTAINS_BED, CAMERA_CONNING_PERISCOPE, CAMERA_CONNING_TOWER, CAMERA_INTERIOR_AFT,
+    eye_point_of_command,
+};
 /// The library cameras of the radio room's eyes (its main view, the hydrophone, the radar
 /// and the captain's bunk): a click to one is the radio room's station.
 pub const RADIO_ROOM_CAMERAS: [i32; 4] = [8, 22, 23, CAMERA_CAPTAINS_BED];
@@ -80,27 +76,6 @@ pub fn target_of(f: &Focusable) -> Option<Target> {
         return u8::try_from(f.param).ok().map(Target::TubeDoor);
     }
     target_of_command(&name)
-}
-
-/// The fixed eye point of the boat's rooms a command goes to, by its library camera
-/// (the command room's aft spot, the conning tower and its periscope, the captain's bunk,
-/// the packs' station views; `_` and ` ` alike, any case). The packs' `Radar_view` is not
-/// here: its key is the radar page (`crate::keymap`); a click on its object goes to the
-/// radar's eye point ([`target_of_command`]).
-pub fn eye_point_of_command(command: &str) -> Option<i32> {
-    let name = command.trim().to_ascii_lowercase().replace('_', " ");
-    Some(match name.as_str() {
-        "interior aft camera" => CAMERA_INTERIOR_AFT,
-        "conning tower camera" => CAMERA_CONNING_TOWER,
-        "conning tower periscope" => CAMERA_CONNING_PERISCOPE,
-        "captains bed view" => CAMERA_CAPTAINS_BED,
-        // The packs' station views (the library's camera names).
-        "navigator view" => 12,
-        "weapons officer view" => 13,
-        "helmsman view" => 21,
-        "hydrophone view" => 22,
-        _ => return None,
-    })
 }
 
 /// What a clickable object's data command leads to (stock and both packs, `_` and ` `

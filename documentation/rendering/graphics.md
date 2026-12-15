@@ -131,7 +131,26 @@ run-to-run noise about ±0.15 ms):
 
 MSAA 2× 0.67 ms, 8× 0.86 ms (direct). The compose pass itself costs 0.01–0.02 ms (FXAA
 included; 0.05–0.11 ms when downsampling from 200 %); the 3D passes scale with the pixel
-count. On this light scene the MSAA counts differ by less than the noise; their cost grows
+count.
+
+**Render scale 200 % in a full scene** (`frame_bench.py`, `convoy-night`, stock, 2560×1440
+window, so a 5120×2880 picture; the high settings with the anti-aliasing varied; two
+interleaved runs each, under the bench lock, RTX 4090; ms, GPU pass timer):
+
+| Anti-aliasing | GPU total | forward | tonemap | compose |
+|---|---|---|---|---|
+| MSAA 4× | 3.44 / 3.56 | 2.91 / 3.01 | 0.15 | 0.02 |
+| MSAA 2× | 2.99 | 2.46 | 0.15 | 0.02 |
+| Off | 2.90 / 2.89 | 2.31 / 2.31 | 0.17 | 0.03 |
+
+(One MSAA 2× run is left out: the machine was busy, 8.9 ms with 107 ms spikes.) The
+downsample to the window is 0.02–0.03 ms: no cheaper resolve or downsample path is worth
+building. What the samples cost on top of the 2 × 2 supersampling is in the forward pass,
+about 0.6–0.7 ms of 3 (MSAA 4×) and 0.45 ms (2×); `AntiAliasing=Off` or `FXAA` with
+`RenderScale=200` is the cheap path (the supersampling is the anti-aliasing). The frames
+were paced at 8.3 ms in every case, not GPU-bound; on a lighter load the GPU clocks down
+and the timer reads more for less work (at 1080p the same comparison read Off 5.0 ms,
+MSAA 4× 2.9 ms), so only GPU-bound runs compare. On this light scene the MSAA counts differ by less than the noise; their cost grows
 with overdraw (ocean, particles, interiors).
 
 ## Not built

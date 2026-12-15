@@ -263,7 +263,7 @@ was never the limit: 0.2–3.1 ms a frame, the forward pass most of it.
 - **A (3). Render bundles and shared room geometry.** The forward pass replays its
   opaque and masked draws from a render bundle while the draw list repeats (`frame.md`,
   "Render bundles"), and the rooms' equal meshes are converted once, so their repeated
-  pieces are instanced (`frame.md`, "Shared room geometry"; draws: GWX command room
+  pieces are instanced (`frame.md`, "Shared geometry"; draws: GWX command room
   441 → 275, OAE 331 → 224, stock 105 → 101, GWX radio room 130 → 100, OAE 33 → 29).
   Plain release builds, 1920×1080 `high`, interleaved A/B under the benchmark lock
   (means, `finish` on the render thread, runs' spread in brackets): stock command room
@@ -278,15 +278,31 @@ was never the limit: 0.2–3.1 ms a frame, the forward pass most of it.
   a night storm; 1280×720 headless) byte for byte the same; a GPU test
   (`gpu_render_bundle_replays_same_picture`) checks that replayed frames equal the
   frames drawn command by command.
+- **A (4). Shared unit geometry.** The units' equal meshes (a hull's repeated fittings)
+  are converted once and drawn instanced, and equal meshes of different scenes (the same
+  equipment on many classes) are uploaded once; the meshes the morph pass writes stay
+  each model's own (`frame.md`, "Shared geometry"). Convoy at 1920×1080 `high`, draws
+  forward / reflection: stock 258 → 248 / 186 → 177, OAE 259 → 213 / 180 → 142, GWX
+  332 → 273 / 219 → 169; meshes on the GPU after the load (`bench-meshes`): stock 1314
+  → 1202 (54.5 → 53.4 MB), OAE 1164 → 1028 (95.1 → 90.0 MB), GWX 1253 → 1085 (108.1 →
+  102.0 MB); wgpu's allocated GPU memory unchanged (the slabs, `mesh_pool.rs`). Times:
+  release `memtrack` builds, interleaved A/B under the benchmark lock, 2–3 runs each, the
+  machine busy (other agents' builds): CPU work, `encode` and `finish` within the runs'
+  spread in both directions (convoy-day, three runs: `encode` stock 1.34 → 1.42 (1.28–1.39
+  / 1.37–1.48), OAE 1.15 → 1.07 (1.05–1.23 / 0.89–1.16), GWX 0.97 → 1.03 (0.94–1.03 /
+  0.93–1.09) ms); the fewer draws are worth about 0.02–0.09 ms of `finish` by the fit of
+  bottleneck 1, below the noise. Stills (stock, OAE, GWX at 1280×720 headless: the convoy
+  by day and in a night storm from the bridge, the attack periscope locked on, a
+  merchant close by, the player's boat with OAE's morphing deck crew and gun crew, a ship
+  broken in two and sinking, the command room) byte for byte the same.
 - **Measuring:** `submit_ms` without the finish, `finish_ms`, allocations per frame and
   per stage, wgpu's work per frame (`spans`), the benchmark.
 
 ## Proposals
 
-- **A. Fewer commands for wgpu to encode.** (1)–(3) done (above, "Fixed"). Left: the
-  units' equal meshes under different assets (small fittings repeated on a hull) are not
-  shared, because the units' morphs write their meshes; sharing them would need the
-  morphed meshes kept apart.
+- **A. Fewer commands for wgpu to encode.** (1)–(4) done (above, "Fixed"). Left: equal
+  meshes of different classes still draw apart, because each class uploads its own
+  materials; materials shared by content would join those draws too.
 - **B, C, F:** done (above, "Fixed"). Left of B: the chart window itself is still drawn
   on the CPU each redraw (about 0.7–1.0 ms); drawing the overlays on the GPU would remove
   it.

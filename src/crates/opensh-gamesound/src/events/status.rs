@@ -12,18 +12,7 @@ use super::EventLog;
 use crate::messages::FloodLevel;
 use crate::speech::{Report, Role, TubeState, equipment_group};
 
-/// A status report the captain asks an officer for ([`EventLog::status_report`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StatusReport {
-    /// The weapons officer, each tube: ready, loading or empty (`WP_Report_tubes_status`).
-    Tubes,
-    /// The weapons officer, his damaged equipment: periscopes, tubes, guns
-    /// (`WP_Report_damage`).
-    WeaponsDamage,
-    /// The watch officer, the whole boat: the hull, the compartments' damage and
-    /// flooding, every damaged piece of equipment (`WA_Report_damage`).
-    Damage,
-}
+pub use opensh_player::reports::StatusReport;
 
 /// Damage share of a compartment it is reported from (the damage page's "Minor" starts at
 /// 1 %, `damage::DamageLevel`).

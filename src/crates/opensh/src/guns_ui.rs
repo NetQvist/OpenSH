@@ -16,7 +16,7 @@ use opensh_sim::guns::{
 use opensh_sim::{Command, Snapshot, UnitId};
 use opensh_ui::hud::GunPanel;
 
-pub use opensh_player::guns::GunAction;
+pub use opensh_player::guns::{GunAction, crew_order, station_of_entry};
 
 /// Parses a station name (`deck`, `flak`).
 pub fn parse_station(s: &str) -> Option<GunStation> {
@@ -195,48 +195,6 @@ pub fn officer_order(order: &str) -> Vec<GunAction> {
 
 /// The station of a gun menu entry by its prefix (`DGuns ...` the deck gun, `AAGuns ...`
 /// the flak; lower case).
-fn station_of_entry(n: &str) -> Option<GunStation> {
-    if n.starts_with("dguns") {
-        Some(GunStation::Deck)
-    } else if n.starts_with("aaguns") {
-        Some(GunStation::Flak)
-    } else {
-        None
-    }
-}
-
-/// The range, aim and air-target orders of the watch officer's gun menus (stock layout
-/// names, lower case: `dguns short range`, `dguns aim hull`, `aaguns aim fighters`,
-/// `aaguns closing targets`, ...; also the data's command names, `dguns_long_range`). The
-/// ranges are the manual's (`opensh_sim::guns::DECK_ENGAGE_RANGES`, `FLAK_ENGAGE_RANGES`);
-/// "engage all aircrafts" and "any targets" are both [`AirPriority::Any`] (*our reading*:
-/// the manual describes them alike).
-pub fn crew_order(n: &str) -> Option<GunAction> {
-    let n = n.replace('_', " ");
-    let station = station_of_entry(&n)?;
-    let rest = n.split_once(' ').map_or("", |(_, r)| r).trim();
-    let ranges = match station {
-        GunStation::Deck => DECK_ENGAGE_RANGES,
-        GunStation::Flak => FLAK_ENGAGE_RANGES,
-    };
-    Some(match rest {
-        "short range" => GunAction::Engage(station, Some(ranges[0])),
-        "medium range" => GunAction::Engage(station, Some(ranges[1])),
-        "long range" => GunAction::Engage(station, Some(ranges[2])),
-        "aim hull" => GunAction::Aim(station, AimPoint::Hull),
-        "aim cmd deck" | "aim command deck" => GunAction::Aim(station, AimPoint::CommandDeck),
-        "aim weapons" => GunAction::Aim(station, AimPoint::Weapons),
-        "aim waterline" => GunAction::Aim(station, AimPoint::Waterline),
-        "aim fighters" => GunAction::AirTargets(AirPriority::Fighters),
-        "aim bombers" => GunAction::AirTargets(AirPriority::Bombers),
-        "aim any" | "any targets" | "engage all aircrafts" | "engage all aircraft" => {
-            GunAction::AirTargets(AirPriority::Any)
-        }
-        "closing targets" => GunAction::AirTargets(AirPriority::Closing),
-        _ => return None,
-    })
-}
-
 /// The gunner's reply to a crew order (range, aim, air targets): the data's line and
 /// the watch officer's voice file. The step of a range is its place on the station's
 /// ladder (an unknown range: none).

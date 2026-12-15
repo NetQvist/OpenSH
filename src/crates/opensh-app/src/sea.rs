@@ -250,6 +250,7 @@ impl WaterTables {
             ambient: set.ambient_light,
             sun: set.sun_light,
             wake: set.wake_above,
+            wake_under: set.wake_under,
             ..WaterLook::default()
         };
         // Under water: the fog colour of the set, the extinction from the sky scene's

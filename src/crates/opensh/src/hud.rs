@@ -432,16 +432,13 @@ pub fn draw_with(
         && let Some(p) = snap.player.as_ref()
     {
         let integrity = snap.units.get(p.id.index()).map_or(1.0, |u| u.integrity);
-        crew_buttons = crew_ui::draw(
-            &mut c,
-            p,
+        let page = crew_ui::CrewPage {
+            player: p,
             integrity,
             screen,
-            h.log.messages(),
-            scale,
-            0,
-            log_top,
-        );
+            messages: h.log.messages(),
+        };
+        crew_buttons = crew_ui::draw(&mut c, &page, scale, 0, log_top);
     }
     if help {
         draw_help(&mut c, h.log.messages(), 2, height as i32);

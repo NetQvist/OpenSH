@@ -5,10 +5,14 @@
 //! uses), because a draw instance has one material. Meshes and textures shared between
 //! parts (`Arc` identity) are converted once.
 //!
-//! A room's data stores repeated pieces (the hanging food, cans, valve wheels) as
-//! meshes of their own with the same vertices; [`SceneImporter::sharing_geometry`] also
-//! converts those once (by content), so their draws become one instanced draw
-//! (`documentation/rendering/frame-survey.md`, proposal A (3)).
+//! A room's or a unit's data stores repeated pieces (the hanging food, cans, valve wheels;
+//! a hull's fittings) as meshes of their own with the same vertices;
+//! [`SceneImporter::sharing_geometry`] also converts those once (by content), so their
+//! draws become one instanced draw, and marks them shared with equal meshes of other
+//! scenes ([`SceneDesc::shared_meshes`]: the same equipment on many classes is uploaded
+//! once). Meshes something rewrites (morphs, posed crew) are kept apart
+//! ([`SceneImporter::keep_own`], [`SceneImporter::add_mesh_unshared`])
+//! (`documentation/rendering/frame.md`, "Shared geometry").
 //!
 //! [`SceneImporter::add_model`] returns a [`ModelInstances`] map (part → scene instances), so a
 //! caller can move parts later (animation) by rewriting instance transforms of the uploaded
@@ -89,6 +93,10 @@ pub struct SceneImporter {
     /// With [`Self::sharing_geometry`]: the content hash of the scene meshes added by
     /// [`Self::add_model`] → those meshes.
     by_content: Option<HashMap<u64, Vec<usize>>>,
+    /// Mesh assets converted on their own, never shared ([`Self::keep_own`]).
+    own: std::collections::HashSet<*const MeshAsset>,
+    /// Scene meshes shared by content (in `by_content`): shared with other scenes too.
+    shared: Vec<usize>,
 }
 
 impl SceneImporter {
@@ -98,9 +106,10 @@ impl SceneImporter {
     }
 
     /// An importer that also converts meshes with the same content once (equal vertices
-    /// and triangles under different mesh assets), so their draws are instanced. Only for
-    /// scenes whose shared meshes are never rewritten (the rooms, whose moving parts move
-    /// by their transforms; not the units, whose morphs write their meshes).
+    /// and triangles under different mesh assets), so their draws are instanced, and marks
+    /// them shared with other scenes ([`SceneDesc::shared_meshes`]). Meshes written after
+    /// the upload must be kept apart: [`Self::keep_own`] (morphs) or
+    /// [`Self::add_mesh_unshared`] (posed crew).
     pub fn sharing_geometry() -> Self {
         Self {
             by_content: Some(HashMap::new()),
@@ -137,13 +146,27 @@ impl SceneImporter {
         ModelInstances { world, parts }
     }
 
+    /// Converts `mesh` (by [`Self::add_model`] and the like) into scene meshes of its own,
+    /// not shared by content in the scene or with other scenes: a mesh the morph pass
+    /// writes. Call before adding the model.
+    pub fn keep_own(&mut self, mesh: &Arc<MeshAsset>) {
+        self.own.insert(Arc::as_ptr(mesh));
+    }
+
     /// Number of scene materials added so far.
     pub fn material_count(&self) -> usize {
         self.scene.materials.len()
     }
 
     /// The finished scene.
-    pub fn finish(self) -> SceneDesc {
+    pub fn finish(mut self) -> SceneDesc {
+        if !self.shared.is_empty() {
+            let mut shared = vec![false; self.scene.meshes.len()];
+            for i in self.shared {
+                shared[i] = true;
+            }
+            self.scene.shared_meshes = shared;
+        }
         self.scene
     }
 
@@ -231,7 +254,11 @@ impl SceneImporter {
             return Some(i);
         }
         let out = submesh_data(mesh, index, label)?;
-        let i = match &mut self.by_content {
+        let by_content = match &mut self.by_content {
+            Some(b) if !self.own.contains(&key.0) => Some(b),
+            _ => None,
+        };
+        let i = match by_content {
             Some(by_content) => {
                 let same = by_content.entry(content_hash(&out)).or_default();
                 let found = same
@@ -241,6 +268,7 @@ impl SceneImporter {
                 found.unwrap_or_else(|| {
                     let j = self.scene.add_mesh(out);
                     same.push(j);
+                    self.shared.push(j);
                     j
                 })
             }
@@ -864,6 +892,21 @@ mod tests {
             meshes(SceneImporter::sharing_geometry()),
             (2, vec![0, 0, 1])
         );
+        // Shared by content: shared with other scenes too; a plain importer shares none.
+        let mut imp = SceneImporter::sharing_geometry();
+        imp.add_model(&model, Mat4::IDENTITY);
+        assert_eq!(imp.finish().shared_meshes, [true, true]);
+        let mut imp = SceneImporter::new();
+        imp.add_model(&model, Mat4::IDENTITY);
+        assert!(imp.finish().shared_meshes.is_empty());
+        // A mesh kept apart (a morph writes it) gets a mesh of its own, not shared.
+        let mut imp = SceneImporter::sharing_geometry();
+        imp.keep_own(&model.parts[1].mesh);
+        imp.add_model(&model, Mat4::IDENTITY);
+        let scene = imp.finish();
+        let used: Vec<_> = scene.instances.iter().map(|i| i.mesh).collect();
+        assert_eq!(used, [0, 1, 2]);
+        assert_eq!(scene.shared_meshes, [true, false, true]);
     }
 
     #[test]

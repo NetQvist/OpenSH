@@ -787,6 +787,14 @@ struct SpawnGroup<'a> {
     event_spawned: bool,
 }
 
+/// How a unit's group enters ([`Spawner::admit`]): the group's start delay (its command
+/// unit's; `None` for a single unit) and whether a spawn event names the group or a unit.
+#[derive(Clone, Copy)]
+struct GroupEntry {
+    delay: Option<i64>,
+    event_spawned: bool,
+}
+
 impl Spawner {
     /// Spawns a group's `units` (with its command unit index, or one single unit); returns
     /// the new ids in order.
@@ -807,21 +815,17 @@ impl Spawner {
         let leader = command.and_then(|i| units.get(i));
         // A group waits with its command unit: in the data only the command unit of a
         // group carries `DelayMin` (27/27 delayed groups, `notes/formats/mis/README.md`).
-        let group_delay = leader.map(|l| l.delay_min.max(self.entry_wait(l)));
+        let entry = GroupEntry {
+            delay: leader.map(|l| l.delay_min.max(self.entry_wait(l))),
+            event_spawned,
+        };
         let mut spawned = Vec::new();
         let mut held: Vec<(UnitId, i64)> = Vec::new();
         // The command unit and the members that keep station on it (`convoy::form`).
         let mut formation: (Option<UnitId>, Vec<UnitId>) = (None, Vec::new());
         for unit in units {
-            let Some(admitted) = self.admit(
-                state,
-                unit,
-                group_delay,
-                event_spawned,
-                report,
-                load_class,
-                load_fit,
-            ) else {
+            let Some(admitted) = self.admit(state, unit, entry, report, load_class, load_fit)
+            else {
                 continue;
             };
             let Admitted {
@@ -875,13 +879,11 @@ impl Spawner {
 
     /// Decides whether `unit` enters: the type, date, delay and class filters (counting
     /// what is dropped in `report`), the class cache, and who the player is.
-    #[allow(clippy::too_many_arguments)]
     fn admit(
         &mut self,
         state: &mut SimState,
         unit: &MisUnit,
-        group_delay: Option<i64>,
-        event_spawned: bool,
+        entry: GroupEntry,
         report: &mut LoadReport,
         load_class: &mut impl FnMut(&str) -> Result<UnitClass, DataError>,
         load_fit: &mut impl FnMut(&str) -> Option<SubmarineFit>,
@@ -903,12 +905,13 @@ impl Spawner {
         let mut delay = if unit.commander {
             0
         } else {
-            group_delay
+            entry
+                .delay
                 .unwrap_or_else(|| unit.delay_min.max(self.entry_wait(unit)))
                 .max(0)
         };
         // The "until spawned" marker with no event to spawn it: in at the start.
-        if delay >= UNTIL_SPAWNED_MIN && !event_spawned {
+        if delay >= UNTIL_SPAWNED_MIN && !entry.event_spawned {
             delay = 0;
         }
         if delay > 0 && !self.hold_delayed {

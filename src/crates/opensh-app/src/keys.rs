@@ -5,8 +5,8 @@
 //! the settings file (`Command=Key, Key, ...`; keys like `F5`, `Shift+F9`, `Ctrl+PageUp`,
 //! `Mouse+Left`, `NoMouse+Left`), read and written.
 //!
-//! What a command *does* is the game's (`opensh::keymap`, which builds its key table from
-//! these).
+//! What a command *does* is `opensh_present::keymap`'s, which builds its key table from
+//! these.
 
 use std::path::Path;
 

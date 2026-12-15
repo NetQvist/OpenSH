@@ -96,6 +96,24 @@ struct AiTorpedo {
     last: DVec3,
 }
 
+/// The campaign's data an update reads ([`WorldRun::update`]): the layers, the files and
+/// the unit classes.
+#[derive(Clone, Copy)]
+pub struct CampaignData<'a> {
+    /// The campaign's layers.
+    pub campaign: &'a Campaign,
+    /// The data files.
+    pub vfs: &'a Vfs,
+    /// The unit classes.
+    pub catalog: &'a UnitCatalog,
+}
+
+impl std::fmt::Debug for CampaignData<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CampaignData").finish_non_exhaustive()
+    }
+}
+
 /// Counts of what the world did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WorldStats {
@@ -346,18 +364,20 @@ impl WorldRun {
     /// One update at campaign time `t` with the boat at `centre`: air sessions, reports
     /// and orders given, the other boats' attacks (`in_bubble`: the groups the simulation
     /// runs, [`pack_key`]s), docking. Then call [`Self::update_orders`].
-    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         state: &mut SimState,
-        campaign: &Campaign,
-        vfs: &Vfs,
-        catalog: &UnitCatalog,
+        data: CampaignData,
         t: CampaignTime,
         centre: GeoPos,
         radius_m: f64,
         in_bubble: &BTreeSet<u64>,
     ) {
+        let CampaignData {
+            campaign,
+            vfs,
+            catalog,
+        } = data;
         let now = state.tick.seconds();
         let boat = WorldPos::from_geo(centre);
         self.fog = fog_level(state);
@@ -513,11 +533,14 @@ impl WorldRun {
         let pack = world::attacks::pack_at(&self.orders, t);
         let mut attacks = std::mem::take(&mut self.attacks);
         let friends = std::mem::take(&mut self.friends);
+        let boats = world::Attackers {
+            friends: &friends,
+            pack: &pack,
+        };
         let done = attacks.scan(
             groups,
             t,
-            &friends,
-            &pack,
+            boats,
             |k| in_bubble.contains(&k),
             PLAYER_SIDE,
             |c| self.class_tonnage(vfs, catalog, c),
@@ -848,37 +871,7 @@ impl WorldRun {
             self.left_start = true;
         }
         let surfaced = opensh_sim::physics::SubmarineParams::surfaced(&body);
-        let mut points: Vec<SupplyPoint> = if surfaced {
-            supply_points(
-                &campaign.spawns_in(t, &Area::around(centre, PORT_SCAN_M), self.seed),
-                PLAYER_SIDE,
-                PLAYER_ORIGIN,
-            )
-            .into_iter()
-            .filter(|p| p.kind != DockKind::Tanker)
-            // No prompt in the port the patrol starts from before the boat has left it.
-            .filter(|p| self.left_start || !p.kind.ends_patrol())
-            .collect()
-        } else {
-            Vec::new()
-        };
-        // U-tankers are units of the simulation.
-        for (i, u) in state.units.iter().enumerate() {
-            if surfaced
-                && u.alive
-                && !u.player
-                && u.kind == UnitKind::Submarine
-                && u.side == Side::Axis
-                && world::is_tanker(&state.classes[u.class.0 as usize].name)
-            {
-                points.push(SupplyPoint {
-                    name: u.name.clone(),
-                    kind: DockKind::Tanker,
-                    position: origin.offset(state.bodies[i].position),
-                    origin: PLAYER_ORIGIN.into(),
-                });
-            }
-        }
+        let points = self.supply_points_near(state, campaign, t, centre, surfaced);
         let distance = |p: &SupplyPoint| p.position.horizontal_distance(boat);
         let near = points
             .iter()
@@ -924,9 +917,66 @@ impl WorldRun {
         if !due {
             return;
         }
-        let Some(point) = near else {
-            return;
+        if let Some(point) = near {
+            self.begin_docking(state, player, &point, t);
+        }
+    }
+
+    /// The supply points the boat may dock at (none while she is not `surfaced`): the
+    /// ports and tenders of the campaign around `centre`, and the U-tankers of the
+    /// simulation.
+    fn supply_points_near(
+        &self,
+        state: &SimState,
+        campaign: &Campaign,
+        t: CampaignTime,
+        centre: GeoPos,
+        surfaced: bool,
+    ) -> Vec<SupplyPoint> {
+        let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+        let mut points: Vec<SupplyPoint> = if surfaced {
+            supply_points(
+                &campaign.spawns_in(t, &Area::around(centre, PORT_SCAN_M), self.seed),
+                PLAYER_SIDE,
+                PLAYER_ORIGIN,
+            )
+            .into_iter()
+            .filter(|p| p.kind != DockKind::Tanker)
+            // No prompt in the port the patrol starts from before the boat has left it.
+            .filter(|p| self.left_start || !p.kind.ends_patrol())
+            .collect()
+        } else {
+            Vec::new()
         };
+        // U-tankers are units of the simulation.
+        for (i, u) in state.units.iter().enumerate() {
+            if surfaced
+                && u.alive
+                && !u.player
+                && u.kind == UnitKind::Submarine
+                && u.side == Side::Axis
+                && world::is_tanker(&state.classes[u.class.0 as usize].name)
+            {
+                points.push(SupplyPoint {
+                    name: u.name.clone(),
+                    kind: DockKind::Tanker,
+                    position: origin.offset(state.bodies[i].position),
+                    origin: PLAYER_ORIGIN.into(),
+                });
+            }
+        }
+        points
+    }
+
+    /// Docking at `point` begins: the dock prompt, the port the patrol ends in, a
+    /// tanker's refusal, else the crew's lines and the supply operation started.
+    fn begin_docking(
+        &mut self,
+        state: &SimState,
+        player: UnitId,
+        point: &SupplyPoint,
+        t: CampaignTime,
+    ) {
         self.resupply.docked_at = Some(point.name.clone());
         if point.kind.ends_patrol() {
             self.port = Some(point.name.clone());

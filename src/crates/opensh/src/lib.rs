@@ -19,7 +19,7 @@
 //! | [`profile`] | The data set's profile: time-compression limits, the optics from the camera library |
 //! | [`sim_thread`] | The simulation thread: pacing, time compression, snapshots |
 //! | [`controls`] | `opensh_player::controls` re-exported: player actions → simulation commands, fire control, key list |
-//! | [`keymap`] | Key bindings from the data set's keyboard command file |
+//! | [`keymap`] | `opensh_present::keymap` re-exported: key bindings from the data set's keyboard command file |
 //! | [`officer_gate`] | Which officer orders are carried out now, refusals by post |
 //! | [`script`] | The `--script` order syntax |
 //! | [`interp`] | Pose interpolation between two snapshots |
@@ -93,7 +93,7 @@ pub use opensh_present::hull_marks;
 pub mod hydrophone;
 pub mod interior;
 pub mod interp;
-pub mod keymap;
+pub use opensh_present::keymap;
 pub mod land;
 pub mod launch;
 pub mod loading;

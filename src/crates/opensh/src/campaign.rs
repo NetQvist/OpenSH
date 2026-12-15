@@ -454,16 +454,13 @@ impl PatrolStreamer {
             .filter(|(_, (_, ids))| !ids.is_empty())
             .map(|(k, _)| opensh_campaign::world::pack_key(*k))
             .collect();
-        self.world.update(
-            state,
-            &self.campaign,
-            &self.vfs,
-            &self.catalog,
-            t,
-            centre,
-            radius,
-            &in_bubble,
-        );
+        let data = world::CampaignData {
+            campaign: &self.campaign,
+            vfs: &self.vfs,
+            catalog: &self.catalog,
+        };
+        self.world
+            .update(state, data, t, centre, radius, &in_bubble);
         self.shadow_reports(state, t, centre);
         let groups = &self.groups;
         let mean_of = |key: u64| -> Option<glam::DVec3> {

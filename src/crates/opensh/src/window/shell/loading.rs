@@ -235,19 +235,22 @@ impl Shell {
                 loaded.scenario.state.set_tuning(self.tuning.clone());
                 let made = Instant::now();
                 let replay = self.replay_mode();
+                let start = super::super::lifecycle::GameStart {
+                    loaded,
+                    land,
+                    ghud,
+                    orders: self.orders.take(),
+                    prelude: *prelude,
+                    replay,
+                };
                 let game = Game::new(
                     &mut self.renderer,
                     &self.vfs,
                     &self.rules,
                     &self.args,
-                    loaded,
-                    land,
                     self.sound.as_mut(),
                     self.size,
-                    ghud,
-                    self.orders.take(),
-                    *prelude,
-                    replay,
+                    start,
                 )?;
                 crate::bench::time("game made", made.elapsed());
                 crate::bench::load_mark("game made");
@@ -301,6 +304,12 @@ impl Shell {
                         self.renderer.set_ui(None)?;
                         self.drop_menu_art();
                         crate::memory::log_report("after load", self.renderer.gpu_memory());
+                        let (meshes, bytes) = self.renderer.mesh_memory();
+                        let mb = bytes as f64 / 1e6;
+                        tracing::info!("meshes after load: {meshes} ({mb:.1} MB)");
+                        if crate::bench::enabled() {
+                            println!("bench-meshes after load: {meshes} meshes {mb:.1} MB");
+                        }
                         1.0
                     }
                 }

@@ -48,6 +48,14 @@ const RISE: f32 = 0.25;
 pub const WASH_BITMAPS: usize = 3;
 /// Most particles of one bitmap of one screw.
 const WASH_MAX_PARTICLES: u32 = 400;
+/// Sprites drawn per particle of the data's wash: born this many times as often at this
+/// share of the opacity, so the cloud keeps its mean cover (*our choice*). One sprite each
+/// left the data's cluster textures (a swirl, a ring of bubbles with a hole) legible as
+/// single rings, brightest while young (the opacity curve's start); the original's cloud is
+/// an even field of fine bubbles (`notes/observed/presentation/underwater.md`, "Propeller
+/// wash"; 2 still showed faint swirls, 3 cost about 0.5 ms at 1080p with the cloud filling
+/// a fifth of the view).
+const WASH_SPLIT: f32 = 3.0;
 /// Gravity (m/s²): a bitmap's `Weight` is read as a share of it (negative: buoyant).
 const GRAVITY: f32 = 9.81;
 
@@ -373,7 +381,7 @@ fn data_bubbles(
     let (e1, e2) = w.any_orthonormal_pair();
     for (i, b) in wash.bitmaps.iter().enumerate().take(WASH_BITMAPS) {
         let seed = s.seed ^ (0x7761_7300 + i as u32);
-        let interval = 1.0 / b.rate;
+        let interval = 1.0 / (b.rate * WASH_SPLIT);
         let longest = b.life + b.life_variation.abs();
         let count = ((longest / interval).ceil() as u32).min(WASH_MAX_PARTICLES);
         let accel = -b.weight * GRAVITY;
@@ -403,7 +411,8 @@ fn data_bubbles(
             let size =
                 (b.size + b.size_variation * (2.0 * r(4) - 1.0)) * curve_at(&b.size_curve, t);
             let opacity = (b.opacity + b.opacity_variation * (2.0 * r(5) - 1.0))
-                * curve_at(&b.opacity_curve, t);
+                * curve_at(&b.opacity_curve, t)
+                / WASH_SPLIT;
             if size <= 0.0 || opacity <= 0.0 {
                 continue;
             }
@@ -658,8 +667,10 @@ mod tests {
         );
         assert_eq!(d.groups.len(), 2, "one group per propeller");
         for (g, hub) in d.groups.iter().zip([port.hub, starboard.hub]) {
-            // At 12 m the data's wash is as dense as at the surface: about rate × life.
-            assert!(g.len() > 45 && g.len() <= 62, "{}", g.len());
+            // At 12 m the data's wash is as dense as at the surface: about rate × life,
+            // each particle drawn as WASH_SPLIT fainter sprites.
+            let split = WASH_SPLIT as usize;
+            assert!(g.len() > 45 * split && g.len() <= 62 * split, "{}", g.len());
             let mean = g.iter().map(|p| p.pos).sum::<Vec3>() / g.len() as f32;
             assert!((mean.x - hub.x).abs() < 1.0, "around its own hub: {mean}");
             assert!(mean.z > hub.z + 1.0, "left behind the screw: {mean}");
@@ -669,7 +680,13 @@ mod tests {
             );
             assert!(mean.y > hub.y, "rising: {mean}");
             assert!(g.iter().all(|p| p.albedo == Vec3::new(0.4, 0.6, 0.7)));
-            assert!(g.iter().all(|p| p.opacity <= 0.5 && p.size <= 1.61));
+            assert!(
+                g.iter()
+                    .all(|p| p.opacity <= 0.5 / WASH_SPLIT && p.size <= 1.61)
+            );
+            // Together as opaque as the data's particles: the mean cover kept.
+            let cover: f32 = g.iter().map(|p| p.opacity).sum();
+            assert!(cover > 45.0 * 0.4 * 0.2 && cover < 62.0 * 0.5, "{cover}");
             let layers: Vec<SpriteLayer> = g.iter().map(|p| p.layer).collect();
             assert!(layers.contains(&SpriteLayer::WashA) && layers.contains(&SpriteLayer::WashB));
         }

@@ -168,11 +168,20 @@ lamps (frame uniforms) and moving ships keep it; a switched material, a draw cul
 out or a regrown instance buffer record it anew. Terrain, sea, sky and blended draws are
 recorded as before. `FrameStats::bundled_draw_calls` counts the replayed draws.
 
-**Shared room geometry.** The rooms' data stores repeated pieces (the hanging food, cans,
-valve wheels) as meshes of their own with equal vertices; the room's importer
+**Shared geometry.** The data stores repeated pieces as meshes of their own with equal
+vertices: a room's hanging food, cans and valve wheels, a hull's fittings, and the same
+equipment mounted on many classes. The rooms' and the units' importer
 (`SceneImporter::sharing_geometry`, `import.rs`) converts equal meshes once by content, so
 the batching draws them as one instanced draw (the GWX command room: 441 → 275 draws, OAE
-331 → 224). Units keep a mesh per asset (their morphs write meshes).
+331 → 224; the convoy at night from the bridge at 1080p: stock 257 → 246, OAE 259 → 213,
+GWX 330 → 271), and marks them shared (`SceneDesc::shared_meshes`): the renderer uploads a
+mesh once for every scene bringing it, keyed by a hash of its interleaved vertices and
+indices (`resources::MeshShares`, freed with its last scene; as the textures are). Meshes
+something writes after the upload stay a scene's own: the meshes the morph pass blends
+into (a unit's `Model::morphs`, `SceneImporter::keep_own`: flags, sails, deck crew, tower
+gun crews; a class's units still share them and wave in step) and the posed crew bodies
+and faces (`add_mesh_unshared`). `write_mesh` and `bind_morph` refuse a shared mesh.
+`Renderer::mesh_memory` gives the distinct meshes and their bytes (`bench-meshes`).
 
 The sea's grids of the frame's time are blended by a compute pass recorded before the
 shadow pass, in frames that draw the sea and only when the blend changed (`ocean.md`,

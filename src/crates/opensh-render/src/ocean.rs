@@ -219,6 +219,11 @@ pub struct WaterLook {
     /// foam takes its hue, its brightness stays the frame's light on it
     /// ([`Self::wake_chroma`]; `documentation/rendering/effects/wakes.md`, "Foam colour").
     pub wake: glam::Vec3,
+    /// The wake foam's colour seen from under the water (sRGB `0..1`; the tables'
+    /// `ShipWakeUnderWaterColor`): the underside of the foam, lit by the light coming down
+    /// through it ([`Self::wake_under_linear`]; `documentation/rendering/effects/wakes.md`,
+    /// "Foam from below").
+    pub wake_under: glam::Vec3,
     /// The water volume seen from below the surface (`frame.wgsl`, "Water").
     pub underwater: UnderwaterLook,
 }
@@ -387,6 +392,7 @@ impl Default for WaterLook {
             reflect_max: 0.9,
             fresnel_power: 10.0,
             wake: c(240, 244, 243),
+            wake_under: c(200, 214, 222),
             underwater: UnderwaterLook::default(),
         }
     }
@@ -418,6 +424,7 @@ impl WaterLook {
             reflect_max,
             fresnel_power: num(self.fresnel_power, d.fresnel_power, 1.0, 16.0),
             wake: col(self.wake, d.wake),
+            wake_under: col(self.wake_under, d.wake_under),
             underwater: self.underwater.sanitized(),
         }
     }
@@ -437,6 +444,16 @@ impl WaterLook {
         } else {
             0.0
         }
+    }
+
+    /// The wake foam's colour seen from under the water ([`Self::wake_under`]) in linear
+    /// light: the share of the light through the surface its underside sends down.
+    pub fn wake_under_linear(&self) -> glam::Vec3 {
+        glam::Vec3::new(
+            srgb_to_linear(self.wake_under.x),
+            srgb_to_linear(self.wake_under.y),
+            srgb_to_linear(self.wake_under.z),
+        )
     }
 
     /// The wake foam's hue: [`Self::wake`] in linear light over its luminance (Rec. 709),

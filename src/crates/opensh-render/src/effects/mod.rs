@@ -164,6 +164,73 @@ pub struct HullStrip {
     /// Speeds (m/s) of no and of full opacity (`GlobalTransparency.MinOpacitySpeed`,
     /// `FullOpacitySpeed`), if the data has them.
     pub opacity: Option<[f32; 2]>,
+    /// How its foam layers play (`DisplayLayerN`, the `Speed[]` scroll table).
+    pub foam: StripFoam,
+}
+
+/// How a wake strip's foam layers play (`notes/formats/val.md`, `ShipWake`): which of the
+/// four are drawn and how fast their texture scroll runs at the ship's speed
+/// (`documentation/rendering/effects/wakes.md`, "Cut foam").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StripFoam {
+    /// The layers drawn (`DisplayLayer1..4`).
+    pub shown: [bool; 4],
+    /// Rows of the scroll table, rising in speed: the ship's speed (m/s, `ShipSpeed` × 10)
+    /// and the scroll's share of the table's fastest there (the layers' `TextureSpeed`
+    /// magnitudes summed); the first [`rows`](Self::rows) are used.
+    pub scroll: [[f32; 2]; StripFoam::MAX_ROWS],
+    /// Rows in use (0: the full scroll at any speed).
+    pub rows: usize,
+}
+
+impl Default for StripFoam {
+    /// Every layer drawn, the full scroll at any speed.
+    fn default() -> Self {
+        Self {
+            shown: [true; 4],
+            scroll: [[0.0; 2]; Self::MAX_ROWS],
+            rows: 0,
+        }
+    }
+}
+
+impl StripFoam {
+    /// Most scroll rows kept (the data's tables have three).
+    pub const MAX_ROWS: usize = 4;
+
+    /// The scroll's share (0 … 1) at `speed` (m/s): linear between the rows, the end rows'
+    /// share beyond them; 1 without rows.
+    pub fn scroll_share(&self, speed: f32) -> f32 {
+        let rows = &self.scroll[..self.rows.min(Self::MAX_ROWS)];
+        let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+            return 1.0;
+        };
+        let share = if speed <= first[0] {
+            first[1]
+        } else if speed >= last[0] {
+            last[1]
+        } else {
+            rows.windows(2)
+                .find(|w| speed <= w[1][0])
+                .map_or(last[1], |w| {
+                    let span = (w[1][0] - w[0][0]).max(1e-6);
+                    w[0][1] + (w[1][1] - w[0][1]) * (speed - w[0][0]) / span
+                })
+        };
+        if share.is_finite() {
+            share.clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// The drawn layers as a bit mask (bit `n` for layer `n + 1`; the shader's weights).
+    pub(crate) fn mask(&self) -> u32 {
+        self.shown
+            .iter()
+            .enumerate()
+            .fold(0, |m, (i, s)| m | (u32::from(*s) << i))
+    }
 }
 
 /// A surface hull's bow spray from its class's data: the spray generators at its stem (the

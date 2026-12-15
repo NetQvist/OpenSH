@@ -12,6 +12,7 @@
 //! | [`launch`] | Torpedo launches as the effects keep them |
 //! | [`sinking`] | Damaged, burning and sinking ships for the renderer (broken hulls, debris, oil) |
 //! | [`hull_marks`] | Hull damage marks where shells and torpedoes struck |
+//! | [`keymap`] | The key table from the data's keyboard command file: what a pressed chord does |
 //! | [`combat`] | Guns and aircraft: the sim's gun and air tables per publish, flashes, tracers, bursts, stores, crashes |
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
@@ -19,6 +20,7 @@ pub mod clicks;
 pub mod combat;
 pub mod effects;
 pub mod hull_marks;
+pub mod keymap;
 pub mod launch;
 pub mod shape;
 pub mod sinking;

@@ -116,6 +116,28 @@ struct PendingCrew {
     upload: SceneUpload,
 }
 
+/// The player's boat's crew's frame ([`Crews::draw_player`]): the snapshot, the units'
+/// poses, the guns' lay and the shown time.
+#[derive(Clone, Copy)]
+pub struct PlayerFrame<'a> {
+    /// The snapshot.
+    pub snap: &'a Snapshot,
+    /// The units' poses.
+    pub poses: &'a [UnitPose],
+    /// The guns' lay.
+    pub guns: &'a GunAims,
+    /// The shown time.
+    pub time: f64,
+}
+
+impl std::fmt::Debug for PlayerFrame<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PlayerFrame")
+            .field("time", &self.time)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The player's boat's outdoor crew.
 #[derive(Default)]
 pub struct Crews {
@@ -384,19 +406,21 @@ impl Crews {
 
     /// The player's boat's crew for one frame: builds the figures when the boat changes,
     /// then poses and appends them to `out` (nothing without a player boat).
-    #[allow(clippy::too_many_arguments)]
     pub fn draw_player(
         &mut self,
         renderer: &mut Renderer,
         vfs: &Vfs,
         world: &World,
-        snap: &Snapshot,
-        poses: &[UnitPose],
-        guns: &GunAims,
+        at: PlayerFrame,
         frame: &ViewFrame,
-        time: f64,
         out: &mut Vec<DrawInstance>,
     ) {
+        let PlayerFrame {
+            snap,
+            poses,
+            guns,
+            time,
+        } = at;
         let Some(p) = &snap.player else {
             self.release(renderer);
             return;

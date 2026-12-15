@@ -354,6 +354,8 @@ pub struct Renderer {
     /// Interior mode of the following frames ([`Self::set_interior`]).
     interior: Option<InteriorMode>,
     meshes: Slots<MeshKind, GpuMesh>,
+    /// The meshes uploaded once for every scene bringing them (`SceneDesc::shared_meshes`).
+    mesh_shares: crate::resources::MeshShares,
     /// Window frames record the shadow and reflection passes into an encoder of their own
     /// ([`Self::early_commands`]), finished in parallel with the rest.
     split_finish: bool,
@@ -607,6 +609,7 @@ impl Renderer {
             launches: LaunchState::default(),
             hull_water: HullWaterState::default(),
             meshes: Slots::default(),
+            mesh_shares: Default::default(),
             split_finish: false,
             early_commands: None,
             mesh_pool: crate::mesh_pool::MeshPool::new(

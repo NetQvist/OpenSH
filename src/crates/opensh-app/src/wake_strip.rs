@@ -36,6 +36,10 @@ pub struct WakeData {
     /// The layers' texture scroll (`Speed[].LayerNTextureSpeed`, tiles a second) at the
     /// table's highest ship speed, if the strip has the table.
     pub scroll: Option<[[f32; 2]; 4]>,
+    /// The scroll table's rows in rising speed: the ship's speed (`ShipSpeed`, data units)
+    /// and the scroll's share there of the fastest row's (the four layers' speed
+    /// magnitudes summed). Empty without the table.
+    pub scroll_rows: Vec<[f32; 2]>,
     /// The node the strip hangs on (its name in the model), if known.
     pub node: Option<String>,
     /// That node's place in the unit's model at rest (engine frame, metres, the waterline
@@ -66,7 +70,24 @@ impl WakeData {
             opacity: self
                 .opacity_speeds
                 .map(|o| o.map(|v| v * WAKE_DATA_UNIT_F32)),
+            foam: self.strip_foam(),
         })
+    }
+
+    /// How the strip's foam layers play, for the renderer: the layers drawn
+    /// (`DisplayLayerN`) and the scroll's share against the ship's speed (m/s; the
+    /// [`scroll_rows`](Self::scroll_rows), the first [`opensh_render::StripFoam::MAX_ROWS`]).
+    pub fn strip_foam(&self) -> opensh_render::StripFoam {
+        let mut foam = opensh_render::StripFoam::default();
+        // (A strip that draws none of its layers, or does not say, draws them all.)
+        if self.layers.iter().any(|l| l.shown) {
+            foam.shown = self.layers.map(|l| l.shown);
+        }
+        for (slot, row) in foam.scroll.iter_mut().zip(&self.scroll_rows) {
+            *slot = [row[0] * WAKE_DATA_UNIT_F32, row[1]];
+            foam.rows += 1;
+        }
+        foam
     }
 
     /// Whether the strip is laid with its node `depth` metres below the sea (negative
@@ -145,6 +166,35 @@ fn strip_of(c: &opensh_formats::scene::Controller) -> Option<WakeData> {
     let tree = body.tree()?;
     let f = |p: &str| tree.get(p).and_then(|v| v.as_f32());
     let pair = |a: &str, b: &str| Some([f(a)?, f(b)?]);
+    // The scroll table's rows (speed, the four layers' scroll), in rising speed.
+    let mut rows: Vec<(f32, [[f32; 2]; 4])> = tree
+        .get("Speed")
+        .and_then(|v| v.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| {
+                    let speed = r.get("ShipSpeed")?.as_f32()?;
+                    let layers = [1, 2, 3, 4].map(|n| {
+                        r.get(&format!("Layer{n}TextureSpeed"))
+                            .and_then(|v| v.as_vec2())
+                            .unwrap_or([0.0; 2])
+                    });
+                    Some((speed, layers))
+                })
+                .filter(|(speed, l)| speed.is_finite() && l.iter().flatten().all(|v| v.is_finite()))
+                .collect()
+        })
+        .unwrap_or_default();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let magnitude = |l: &[[f32; 2]; 4]| l.iter().map(|v| v[0].hypot(v[1])).sum::<f32>();
+    let fastest = rows.iter().map(|(_, l)| magnitude(l)).fold(0.0, f32::max);
+    let scroll_rows = if fastest > 0.0 {
+        rows.iter()
+            .map(|(speed, l)| [*speed, magnitude(l) / fastest])
+            .collect()
+    } else {
+        Vec::new()
+    };
     let layer = |n: u32| FoamLayer {
         size: f(&format!("Layer{n}TextureSize")).unwrap_or(0.0),
         fps: f(&format!("Layer{n}Speed")).unwrap_or(0.0),
@@ -178,21 +228,8 @@ fn strip_of(c: &opensh_formats::scene::Controller) -> Option<WakeData> {
             .map(|s| s.map(str::to_owned).collect())
             .unwrap_or_default(),
         layers: [layer(1), layer(2), layer(3), layer(4)],
-        scroll: tree
-            .get("Speed")
-            .and_then(|v| v.as_array())
-            .and_then(|rows| {
-                rows.iter()
-                    .filter_map(|r| Some((r.get("ShipSpeed")?.as_f32()?, r)))
-                    .max_by(|a, b| a.0.total_cmp(&b.0))
-            })
-            .map(|(_, r)| {
-                [1, 2, 3, 4].map(|n| {
-                    r.get(&format!("Layer{n}TextureSpeed"))
-                        .and_then(|v| v.as_vec2())
-                        .unwrap_or([0.0; 2])
-                })
-            }),
+        scroll: rows.last().map(|(_, l)| *l),
+        scroll_rows,
         node: None,
         position: None,
     })

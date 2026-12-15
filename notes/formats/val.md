@@ -153,6 +153,9 @@ shared with the viewer) for its time, start width, opacity speeds and height ban
 and trail widths, times and opacities follow them, and its strip time is fitted through
 these times where a hull has no strip (`documentation/rendering/effects/wakes.md`, "Wakes"); the
 viewer reads the controller (`opensh-viewer` `wake_data.rs`) and passes all the foam frames it names.
+Each strip's `DisplayLayerN` and its `Speed[]` table (as the scroll's share against the
+ship's speed) go with its wake to the renderer (`opensh_app::wake_strip::WakeData::strip_foam`;
+`documentation/rendering/effects/wakes.md`, "Cut foam").
 
 The Type VIIC's strip in full (stock): `MaxWakeQuads` 20, `FollowShipDistance` −3,
 `FollowShipVTextureCoordinate` 0.3, start vertices at ±0.9 across and 4.6 along (data units, ×10 m),
@@ -160,7 +163,8 @@ The Type VIIC's strip in full (stock): `MaxWakeQuads` 20, `FollowShipDistance` �
 and widening and fading along its length, the same image in colour and alpha), four layers of
 the foam frames with `Layer1..4TextureSize` 2.0, 2.5, 1.5, 3.0, `Layer1..4Speed` 12, 9, 10, 11
 and per-layer texture scroll speeds rising with `ShipSpeed` (0, 0.05, 1.5) to about
-(±0.07…0.1, −0.13…−0.18), `Height` −0.45 … 0.15 (fade in 0.7, out 0.1). The foam frames
+(±0.07…0.1, −0.13…−0.18) (the four layers' speed magnitudes summed: 0, 0.67 and 1 of the
+top row's; read from the bytes, 2026-12-15, `real_wake_rules`), `Height` −0.45 … 0.15 (fade in 0.7, out 0.1). The foam frames
 (`foam01..12`, 128² stock, 512² in the mods) are white foam with dark holes, alpha the same
 as the grey. Reading (Likely, our note): the strip is a textured ribbon whose shape is the
 wake texture (its pointed end at the hull, the hull covering the first 0.3 of it), filled

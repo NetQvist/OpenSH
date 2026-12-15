@@ -2,7 +2,10 @@
 //! stations and contacts (`opensh::guns_ui::command`); what the game knows of a gun that
 //! fired ([`GunReport`]).
 
-use opensh_sim::guns::{AimPoint, AirPriority, AmmoKind, FireMode, GunLay, GunStation};
+use opensh_sim::guns::{
+    AimPoint, AirPriority, AmmoKind, DECK_ENGAGE_RANGES, FLAK_ENGAGE_RANGES, FireMode, GunLay,
+    GunStation,
+};
 
 /// A gun order before it is resolved against the stations and contacts.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -67,4 +70,48 @@ pub struct GunReport {
     pub effect: Option<String>,
     /// Bore, metres.
     pub calibre: f32,
+}
+
+/// The gun station of a gun menu's entry or command (lower case, `_` as ` `): `dguns …`
+/// the deck gun, `aaguns …` the flak.
+pub fn station_of_entry(n: &str) -> Option<GunStation> {
+    if n.starts_with("dguns") {
+        Some(GunStation::Deck)
+    } else if n.starts_with("aaguns") {
+        Some(GunStation::Flak)
+    } else {
+        None
+    }
+}
+
+/// The range, aim and air-target orders of the watch officer's gun menus (stock layout
+/// names, lower case: `dguns short range`, `dguns aim hull`, `aaguns aim fighters`,
+/// `aaguns closing targets`, ...; also the data's command names, `dguns_long_range`). The
+/// ranges are the manual's (`opensh_sim::guns::DECK_ENGAGE_RANGES`, `FLAK_ENGAGE_RANGES`);
+/// "engage all aircrafts" and "any targets" are both [`AirPriority::Any`] (*our reading*:
+/// the manual describes them alike).
+pub fn crew_order(n: &str) -> Option<GunAction> {
+    let n = n.replace('_', " ");
+    let station = station_of_entry(&n)?;
+    let rest = n.split_once(' ').map_or("", |(_, r)| r).trim();
+    let ranges = match station {
+        GunStation::Deck => DECK_ENGAGE_RANGES,
+        GunStation::Flak => FLAK_ENGAGE_RANGES,
+    };
+    Some(match rest {
+        "short range" => GunAction::Engage(station, Some(ranges[0])),
+        "medium range" => GunAction::Engage(station, Some(ranges[1])),
+        "long range" => GunAction::Engage(station, Some(ranges[2])),
+        "aim hull" => GunAction::Aim(station, AimPoint::Hull),
+        "aim cmd deck" | "aim command deck" => GunAction::Aim(station, AimPoint::CommandDeck),
+        "aim weapons" => GunAction::Aim(station, AimPoint::Weapons),
+        "aim waterline" => GunAction::Aim(station, AimPoint::Waterline),
+        "aim fighters" => GunAction::AirTargets(AirPriority::Fighters),
+        "aim bombers" => GunAction::AirTargets(AirPriority::Bombers),
+        "aim any" | "any targets" | "engage all aircrafts" | "engage all aircraft" => {
+            GunAction::AirTargets(AirPriority::Any)
+        }
+        "closing targets" => GunAction::AirTargets(AirPriority::Closing),
+        _ => return None,
+    })
 }

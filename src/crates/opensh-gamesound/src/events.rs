@@ -99,18 +99,7 @@ impl ReportRules {
     }
 }
 
-/// A supply the captain asks the chief engineer about ([`EventLog::engineer_report`]; the
-/// data's chief menu "Fuel Level", "CO2 Level" (OAE "Use of breathing cartridges"),
-/// "Compressed Air Level", strings 2819, 2821, 2822).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SupplyReport {
-    /// Fuel left and the range at the current speed.
-    Fuel,
-    /// The breathing air left.
-    Oxygen,
-    /// The HP air left.
-    CompressedAir,
-}
+pub use opensh_player::reports::SupplyReport;
 /// m/s to knots.
 const KNOTS_PER_MS: f64 = 1.943_844;
 

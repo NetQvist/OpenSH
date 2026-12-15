@@ -97,6 +97,10 @@ struct Wakes {
     points: array<vec4<f32>, 1024>,
     // Per trail point its world-fixed coordinate along the trail (m), four per vec4.
     along: array<vec4<f32>, 256>,
+    // Per trail point the foam's texture drift (s at the full scroll: the age times the
+    // share of the scroll the strip's Speed[] table gives at the speed it was laid at,
+    // wake::drift_at), four per vec4.
+    drift: array<vec4<f32>, 256>,
     // Per patch: [0] centre (x, z), unit long axis (x, z); [1] half length, half width,
     // kind (0 waterline, 1 boil, 2 oil), strength.
     patches: array<vec4<f32>, 48>,
@@ -107,7 +111,8 @@ struct Wakes {
     // from the waterline at full width (wake::skirt_width: from the data's wake strip).
     skirt: array<vec4<f32>, 8>,
     // Per wake: x the radius round the bow within which its Kelvin waves and hull foam
-    // reach (0: none), y its first trail chunk, z its number of chunks.
+    // reach (0: none), y its first trail chunk, z its number of chunks, w the foam layers
+    // it draws (bit n for layer n + 1: the data's DisplayLayerN).
     reach: array<vec4<f32>, 32>,
     // Per trail chunk (wake::CHUNK_SEGMENTS segments): the bounding circle of its points
     // (centre x, z, radius) and their largest half width.
@@ -117,8 +122,9 @@ struct Wakes {
     // [2] drifts of layers 1 and 2, [3] of layers 3 and 4 (tiles a second), [4] the foam's
     // hue (rgb over its luminance: the data's ShipWakeAboveWaterColor, ocean::WaterLook)
     // and w its brightness over the lit water body's in the data (ocean::WaterLook
-    // wake_over_body).
-    foam: array<vec4<f32>, 5>,
+    // wake_over_body), [5] its colour seen from under the water (linear rgb: the data's
+    // ShipWakeUnderWaterColor, ocean::WaterLook::wake_under_linear).
+    foam: array<vec4<f32>, 6>,
 };
 @group(1) @binding(4) var<uniform> wakes: Wakes;
 // Foam pattern for wakes: the frames of the data's foam animation (or one procedural
@@ -518,7 +524,34 @@ struct WakeSample {
     // Share of the foam laid as soft streaks rather than broken by the foam pattern into
     // lace (a hull's trail) (0 … 1).
     streaky: f32,
+    // The foam's texture drift here (s at the full scroll; wake::drift_at), the wakes'
+    // own drifts weighted by their foam (normalised by `weight`, finish_wakes).
+    drift: f32,
+    // The foam layers drawn here (1 drawn, 0 not: the wakes' DisplayLayerN weighted by
+    // their foam), and the sum of the weights.
+    layers: vec4<f32>,
+    weight: f32,
 };
+
+// The foam layers of a wake's bit mask (wakes.reach[w].w) as weights 0 or 1.
+fn wake_layer_mask(bits: f32) -> vec4<f32> {
+    let b = u32(bits + 0.5);
+    return vec4<f32>(vec4<u32>(b, b >> 1u, b >> 2u, b >> 3u) & vec4<u32>(1u));
+}
+
+// The drift and drawn layers of `s` normalised by their weights (none: no drift, every
+// layer drawn).
+fn finish_wakes(s: WakeSample) -> WakeSample {
+    var out = s;
+    if s.weight > 1e-5 {
+        out.drift = s.drift / s.weight;
+        out.layers = s.layers / s.weight;
+    } else {
+        out.drift = 0.0;
+        out.layers = vec4<f32>(1.0);
+    }
+    return out;
+}
 
 // Kelvin ship waves at (x behind the bow, y across) for a hull at wavenumber k0 = g / U²:
 // the two stationary-phase wave systems of the wedge (transverse and divergent), with
@@ -567,8 +600,9 @@ fn kelvin_slope(x: f32, y: f32, k0: f32, amp: f32, hull_len: f32, range: f32, fo
 // notes/formats/val.md `ShipWake`), in `wakes.foam`: tile sizes relative to the first
 // layer's WAKE_FOAM_TILE (`LayerNTextureSize`), frame rates (frames a second,
 // `LayerNSpeed`) and slow world drifts (tiles a second: the data's texture scroll at full
-// speed times 0.35, rounded so an hour holds whole tiles and the wrap of the clock is
-// seamless; our choice of direction, the strip's frame is not known).
+// speed times 0.35; our choice of direction, the strip's frame is not known). Each pixel
+// drifts by its wakes' own drift (WakeSample.drift: the foam's age there times the share
+// of the scroll its strip's Speed[] table gives at the speed it was laid at).
 
 // One layer of the animated foam at texture coordinate `uv` (tiles; `ddx`, `ddy` its
 // screen derivatives): the frame `rate` frames a second into the loop, crossfaded into the
@@ -588,16 +622,15 @@ fn foam_layer(uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>, rate: f32) -> f32 {
 // texture coordinate of the smallest patch; `patch_tiles` the patch's size in the first
 // layer's tiles): each its own whole number of tiles per patch (seamless where the
 // cascade's offset wraps), turned or mirrored by a lattice symmetry and shifted, so the
-// layers do not line up.
-fn foam_layers_234(base: vec2<f32>, dbx: vec2<f32>, dby: vec2<f32>, patch_tiles: f32) -> vec3<f32> {
-    let t = wakes.params.w;
+// layers do not line up; drifted `drift` seconds at the full scroll.
+fn foam_layers_234(base: vec2<f32>, dbx: vec2<f32>, dby: vec2<f32>, patch_tiles: f32, drift: f32) -> vec3<f32> {
     let r = max(vec3<f32>(1.0), round(vec3<f32>(patch_tiles) / max(wakes.foam[0].yzw, vec3<f32>(0.01))));
     let q2 = vec2<f32>(base.y, -base.x) * r.x;
     let q3 = vec2<f32>(-base.x, base.y) * r.y;
     let q4 = vec2<f32>(-base.y, -base.x) * r.z;
-    let l2 = foam_layer(q2 + vec2<f32>(0.37, 0.61) + fract(wakes.foam[2].zw * t), vec2<f32>(dbx.y, -dbx.x) * r.x, vec2<f32>(dby.y, -dby.x) * r.x, wakes.foam[1].y);
-    let l3 = foam_layer(q3 + vec2<f32>(0.71, 0.13) + fract(wakes.foam[3].xy * t), vec2<f32>(-dbx.x, dbx.y) * r.y, vec2<f32>(-dby.x, dby.y) * r.y, wakes.foam[1].z);
-    let l4 = foam_layer(q4 + vec2<f32>(0.19, 0.83) + fract(wakes.foam[3].zw * t), vec2<f32>(-dbx.y, -dbx.x) * r.z, vec2<f32>(-dby.y, -dby.x) * r.z, wakes.foam[1].w);
+    let l2 = foam_layer(q2 + vec2<f32>(0.37, 0.61) + fract(wakes.foam[2].zw * drift), vec2<f32>(dbx.y, -dbx.x) * r.x, vec2<f32>(dby.y, -dby.x) * r.x, wakes.foam[1].y);
+    let l3 = foam_layer(q3 + vec2<f32>(0.71, 0.13) + fract(wakes.foam[3].xy * drift), vec2<f32>(-dbx.x, dbx.y) * r.y, vec2<f32>(-dby.x, dby.y) * r.y, wakes.foam[1].z);
+    let l4 = foam_layer(q4 + vec2<f32>(0.19, 0.83) + fract(wakes.foam[3].zw * drift), vec2<f32>(-dbx.y, -dbx.x) * r.z, vec2<f32>(-dby.y, -dby.x) * r.z, wakes.foam[1].w);
     return vec3<f32>(l2, l3, l4);
 }
 
@@ -647,6 +680,10 @@ fn wake_along(i: u32) -> f32 {
     return wakes.along[i / 4u][i % 4u];
 }
 
+fn wake_drift(i: u32) -> f32 {
+    return wakes.drift[i / 4u][i % 4u];
+}
+
 // Trail segments per chunk (wake::CHUNK_SEGMENTS).
 const WAKE_CHUNK_SEGMENTS: u32 = 8u;
 
@@ -658,7 +695,7 @@ const WAKE_CHUNK_SEGMENTS: u32 = 8u;
 // `pattern` is the foam texture value there (0 … 1).
 fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> WakeSample {
     // `footprint`: the longer axis of the pixel on the surface (grazing views alias first).
-    var out = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0);
+    var out = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, vec4<f32>(0.0), 0.0);
     let count = min(u32(wakes.params.x), MAX_WAKES);
     for (var w = 0u; w < count; w++) {
         let a = wakes.wakes[4u * w];
@@ -669,6 +706,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             continue;
         }
         let e = wakes.reach[w];
+        let mask = wake_layer_mask(e.w);
         let speed = b.x;
         let hull_len = b.y;
         let beam = b.z;
@@ -768,6 +806,9 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             out.foam = max(out.foam, c.z * dens);
             out.streaky = max(out.streaky, smoothstep(0.02, 0.2, dens));
             out.aerated = max(out.aerated, 0.3 * c.z * dens);
+            // (The band moves with the hull over foam just laid: no drift yet.)
+            out.weight += c.z * dens;
+            out.layers += c.z * dens * mask;
             // Calm water beside the hull, out to about a beam and a half past its band of
             // foam (the hull's lee and the water it pushes aside smooth the ripples): glossy.
             let lee = (1.0 - smoothstep(skirt + 0.5 * beam, skirt + 1.5 * beam + 4.0, off))
@@ -816,6 +857,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         // nearer one.)
         var near = 1e9;
         var uv = vec2<f32>(0.0);
+        var near_drift = 0.0;
         for (var k = 0u; k < chn; k++) {
             let ch = wakes.chunks[ch0 + k];
             if distance(p, ch.xy) - ch.z >= near {
@@ -836,6 +878,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
                         mix(wake_along(i), wake_along(i + 1u), t),
                         sign(ab.x * off.y - ab.y * off.x) * dist,
                     );
+                    near_drift = mix(wake_drift(i), wake_drift(i + 1u), t);
                 }
             }
         }
@@ -914,13 +957,16 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
                 }
             }
         }
+        var trail_foam = 0.0;
         if kind == 3u {
             // A torpedo's surface strip: a thin white line.
+            trail_foam = best;
             out.foam = max(out.foam, best);
             out.aerated = max(out.aerated, 0.3 * best);
             out.slick = max(out.slick, min(best * 2.0, 1.0));
         } else if kind == 2u {
             // Bubble track: a white line, little aerated water around it.
+            trail_foam = best + 0.5 * core;
             out.foam = max(out.foam, best + 0.5 * core);
             out.aerated = max(out.aerated, 0.4 * best);
             out.slick = max(out.slick, min(best * 2.0, 1.0));
@@ -936,18 +982,23 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
                 1.0,
                 smoothstep(1.0, 1.4, best),
             );
-            out.foam = max(out.foam, 0.85 * min(best * laced, 1.2));
+            trail_foam = 0.85 * min(best * laced, 1.2);
+            out.foam = max(out.foam, trail_foam);
             out.streaky = max(out.streaky, smoothstep(0.02, 0.2, best));
             out.aerated = max(out.aerated, 0.3 * min(best, 1.0));
             out.slick = max(out.slick, min(best * 4.0, 1.0));
         } else {
             // Submerged hull: pale aerated water and a smoother band, white only when strong.
-            out.foam = max(out.foam, smoothstep(0.7, 1.8, 0.7 * best + 0.6 * core));
+            trail_foam = smoothstep(0.7, 1.8, 0.7 * best + 0.6 * core);
+            out.foam = max(out.foam, trail_foam);
             out.aerated = max(out.aerated, min(best, 1.0));
             out.slick = max(out.slick, min(best * 3.0, 1.0));
         }
+        out.weight += trail_foam;
+        out.drift += trail_foam * near_drift;
+        out.layers += trail_foam * mask;
     }
-    return out;
+    return finish_wakes(out);
 }
 
 // Sea-surface patches of sinking ships at `p` (camera-relative x, z): foam and aerated
@@ -1050,7 +1101,17 @@ const UNDERSIDE_RIM_SOFT: f32 = 0.35;
 const UNDERSIDE_SUN_SPREAD: f32 = 0.01;
 const UNDERSIDE_SUN_MAX: f32 = 4.0;
 
-fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresolved: f32) -> vec3<f32> {
+// Brightness of the wake's foam seen from below against the diffuse light on the surface
+// (fitted: the original's wake overhead about 1.6 times as bright as the water beside it,
+// a pale grey-blue; observed in the original stock game, notes/observed/presentation/
+// environment.md "Wakes, spray and particles").
+const UNDERSIDE_FOAM_GAIN: f32 = 1.0;
+
+// The wake foam seen from below: a pale sheet of bubbles that sends down the light coming
+// through the surface, in the data's ShipWakeUnderWaterColor (wakes.foam[5]; its
+// brightness as the window's sky, documentation/rendering/effects/wakes.md "Foam from
+// below"). `foam` its cover (0 … 1).
+fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresolved: f32, foam: f32) -> vec3<f32> {
     let t_x = vec3<f32>(1.0 + der.z, der.x, disp.w);
     let t_z = vec3<f32>(disp.w, der.y, 1.0 + der.w);
     // The waves seen from below read broad and smooth (the original's long soft streaks):
@@ -1082,6 +1143,11 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
         let rim = smoothstep(0.0, UNDERSIDE_RIM_SOFT, tt.y);
         let window = (1.0 - f) * rim * UNDERSIDE_WINDOW_GAIN * (sky + sun) * water_light(dist);
         color = window + (1.0 - (1.0 - f) * rim) * below;
+    }
+    if foam > 0.0 {
+        let e = frame.sun_color.rgb * max(frame.sun_dir.y, 0.0) + PI * frame.sky_color.rgb;
+        let lit = wakes.foam[5].rgb * UNDERSIDE_FOAM_GAIN * e / PI * water_light(dist);
+        color = mix(color, lit, foam);
     }
     return water_fog(color, ray, dist);
 }
@@ -1226,10 +1292,12 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let foam_base = cascade_uv(small, in.ref_xz);
     let foam_dbx = dpdx(foam_base);
     let foam_dby = dpdy(foam_base);
-    var wake = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0);
+    var wake = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, vec4<f32>(1.0), 0.0);
     let footprint_max = max(length(dpdx(in.ref_xz)), length(dpdy(in.ref_xz)));
+    // (Still: the foam's drift is each wake's own, wake.drift, applied where there is wake
+    // foam below.)
     let wake_pattern = foam_layer(
-        foam_base * foam_repeats + fract(wakes.foam[2].xy * wakes.params.w),
+        foam_base * foam_repeats,
         foam_dbx * foam_repeats,
         foam_dby * foam_repeats,
         wakes.foam[1].x,
@@ -1303,7 +1371,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let ray_len = max(length(in.rel), 1e-3);
     let ray = in.rel / ray_len;
     if eye_underwater(ray) {
-        return vec4<f32>(underside(ray, ray_len, disp, der, unresolved), 1.0);
+        // The wake's foam from below: its cover, broken by the still pattern.
+        let below_foam = clamp(wake.foam * (0.55 + 0.9 * wake_patches), 0.0, 1.0)
+            * mix(0.6, 1.0, wake_pattern) * 0.9;
+        return vec4<f32>(underside(ray, ray_len, disp, der, unresolved, below_foam), 1.0);
     }
     if !front && in.rel.y > 0.0 {
         // The underside seen from above the water (a wave face turned away): dark water.
@@ -1473,7 +1544,17 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if wake.foam > 0.0 {
         // Wake foam: dense where strong, lacy towards its edges (the pattern decides which
         // bits survive), lit like the whitecaps.
-        let pattern = wake_pattern;
+        // The first layer drifted by the wakes' own drift (the still pattern above shapes
+        // the edges and the other foam).
+        var pattern = wake_pattern;
+        if wake.drift > 0.0 {
+            pattern = foam_layer(
+                foam_base * foam_repeats + fract(wakes.foam[2].xy * wake.drift),
+                foam_dbx * foam_repeats,
+                foam_dby * foam_repeats,
+                wakes.foam[1].x,
+            );
+        }
         let amount = clamp(wake.foam * (0.55 + 0.9 * wake_patches), 0.0, 1.0);
         // Thin foam is also fainter, not only lacier: the end of a trail fades out.
         let lacy = clamp((pattern + 0.25 - (1.0 - amount)) * 2.5, 0.0, 1.0)
@@ -1487,8 +1568,12 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // finer than the pixel the cut softens into the mean cover.
         // The four layers of the data's animated foam, mixed (dominated by the first, the
         // others breaking up its tiling and keeping it moving).
-        let layers = foam_layers_234(foam_base, foam_dbx, foam_dby, foam_patch_tiles);
-        let wake_sheet = 0.5 + 1.3 * (0.45 * pattern + 0.25 * layers.x + 0.15 * layers.y + 0.15 * layers.z - 0.5);
+        let layers = foam_layers_234(foam_base, foam_dbx, foam_dby, foam_patch_tiles, wake.drift);
+        // Mixed 0.45 / 0.25 / 0.15 / 0.15 over the layers the wakes draw (DisplayLayerN).
+        let mix_w = vec4<f32>(0.45, 0.25, 0.15, 0.15) * wake.layers;
+        let mix_sum = mix_w.x + mix_w.y + mix_w.z + mix_w.w;
+        let mix_n = select(vec4<f32>(0.45, 0.25, 0.15, 0.15), mix_w / max(mix_sum, 1e-3), mix_sum > 1e-3);
+        let wake_sheet = 0.5 + 1.3 * (dot(mix_n, vec4<f32>(pattern, layers)) - 0.5);
         let cut = 1.05 - 0.95 * clamp(wake.foam * (0.8 + 0.4 * wake_patches), 0.0, 1.2);
         let crisp = smoothstep(cut - wake_aa, cut + wake_aa, wake_sheet);
         let mean_cover = clamp(1.6 * (1.0 - cut) - 0.1, 0.0, 1.0);

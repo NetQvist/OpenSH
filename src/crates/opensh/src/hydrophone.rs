@@ -22,8 +22,7 @@ pub const CAMERA_HYDROPHONE: i32 = 22;
 /// Warship, Merchant, Submarine (strings 820–823, the sighting reports' type words).
 pub const TYPES: [u32; 4] = [820, 821, 822, 823];
 /// Degrees one press of a turning key or button turns the dial (Shift: [`FINE_STEP_DEG`]).
-/// *Our choice* (the type 2 room's buttons and the keys have no step in the data).
-pub const TURN_STEP_DEG: f64 = 10.0;
+pub use opensh_player::controls::HYDROPHONE_TURN_STEP_DEG as TURN_STEP_DEG;
 /// Degrees of a fine turn (Shift with the keys). *Our choice.*
 pub const FINE_STEP_DEG: f64 = 1.0;
 /// Degrees one mouse-wheel notch turns the dial (OAE binds `Sonar_rotate` to the wheel).
@@ -32,8 +31,8 @@ pub const WHEEL_STEP_DEG: f64 = 2.0;
 /// Degrees per pixel of a drag on the dial or its hand wheel. *Our choice.*
 pub const DRAG_DEG_PER_PIXEL: f64 = 0.5;
 /// Volume change per wheel notch with Shift (OAE's `Change_hydrophone_volume`) and per
-/// pixel of a drag on the knob. *Our choice.*
-pub const VOLUME_STEP: f32 = 0.05;
+/// pixel of a drag on the knob.
+pub use opensh_player::controls::HYDROPHONE_VOLUME_STEP as VOLUME_STEP;
 /// Volume change per pixel of a drag on the knob. *Our choice.*
 pub const VOLUME_PER_PIXEL: f32 = 0.005;
 /// The knob's volume when the patrol starts. *Our choice.*

@@ -20,7 +20,9 @@ use std::f32::consts::TAU;
 
 use super::particles::{Particle, ParticleGroups, emitted, smoothstep};
 use super::sprites::SpriteLayer;
-use super::{HullStrip, OwnedWake, WakeKind, WakeStrip, hash_triple, heading_forward, rand3};
+use super::{
+    HullStrip, OwnedWake, StripFoam, WakeKind, WakeStrip, hash_triple, heading_forward, rand3,
+};
 use crate::sinking::{MAX_PATCHES, Patch};
 
 /// Most wakes drawn at once (the nearest are kept).
@@ -65,6 +67,9 @@ pub(crate) struct WakeUniforms {
     /// The world-fixed coordinate along the trail of each point (m, [`along`]), four per
     /// vec4.
     pub along: [[f32; 4]; MAX_WAKE_POINTS / 4],
+    /// The foam's texture drift at each point (s at the full scroll, [`drift_at`]), four
+    /// per vec4.
+    pub drift: [[f32; 4]; MAX_WAKE_POINTS / 4],
     /// Sea-surface patches of sinking ships (see [`pack_patches`]).
     pub patches: [[f32; 4]; 2 * MAX_PATCHES],
     /// Per wake, two per vec4: the bow's world coordinates along and across its heading
@@ -74,7 +79,8 @@ pub(crate) struct WakeUniforms {
     /// from the waterline at full width ([`skirt_width`]).
     pub skirt: [[f32; 4]; MAX_WAKES / 4],
     /// Per wake: the radius round the bow within which its Kelvin waves and hull foam
-    /// reach, its first trail chunk and its number of chunks ([`chunks`](Self::chunks)).
+    /// reach, its first trail chunk, its number of chunks ([`chunks`](Self::chunks)) and
+    /// the foam layers it draws (bit mask, [`StripFoam`]'s `DisplayLayerN`).
     pub reach: [[f32; 4]; MAX_WAKES],
     /// Per trail chunk ([`CHUNK_SEGMENTS`] segments): the bounding circle of its points
     /// (centre x, z relative to the camera, radius) and their largest half width. A pixel
@@ -85,8 +91,9 @@ pub(crate) struct WakeUniforms {
     /// The foam layers ([`WakeFoamLayers::uniform`]): sizes relative to the first, frame
     /// rates, drifts of layers 1–2 and 3–4; then the foam's hue (rgb,
     /// `ocean::WaterLook::wake_chroma`) and its brightness over the water body's
-    /// (`ocean::WaterLook::wake_over_body`).
-    pub foam: [[f32; 4]; 5],
+    /// (`ocean::WaterLook::wake_over_body`); then its colour seen from under the water
+    /// (linear rgb, `ocean::WaterLook::wake_under`).
+    pub foam: [[f32; 4]; 6],
 }
 
 /// The four layers of the animated wake foam from the data's wake strip
@@ -745,6 +752,34 @@ fn along(time: f64, age: f32, speed: f32) -> f32 {
     ((time - f64::from(age)).rem_euclid(3600.0) as f32) * speed.max(1.0)
 }
 
+/// The foam's texture drift at a trail point of `w` laid `age` seconds ago at `speed` (m/s):
+/// seconds of drift at the full scroll, the age times the share of the scroll its strip's
+/// `Speed[]` table gives at that speed ([`StripFoam::scroll_share`]; a strip without the
+/// table and the other kinds the full scroll). The foam was laid still and has drifted on
+/// the water since, at the rate the ship's speed set, so a stopped ship's new foam stays
+/// put and the old trail keeps its drift; along the trail the drift grows smoothly with
+/// the age (no seam).
+fn drift_at(w: &OwnedWake, age: f32, speed: f32) -> f32 {
+    let share = match (w.kind, w.hull_strip) {
+        (WakeKind::Hull, Some(strip)) => strip.foam.scroll_share(speed),
+        _ => 1.0,
+    };
+    (share * age.max(0.0)).min(DRIFT_MAX)
+}
+
+/// Longest drift passed to the shader (s; an hour, the foam clock's wrap: whole tiles).
+const DRIFT_MAX: f32 = 3600.0;
+
+/// The foam layers wake `w` draws, as the shader's bit mask (its strip's `DisplayLayerN`;
+/// all four without a strip).
+fn layer_mask(w: &OwnedWake) -> f32 {
+    let foam = match (w.kind, w.hull_strip) {
+        (WakeKind::Hull, Some(strip)) => strip.foam,
+        _ => StripFoam::default(),
+    };
+    foam.mask() as f32
+}
+
 /// The foam animation's clock (s): the effects time wrapped every hour (the layers' frame
 /// rates and drifts fit whole loops and tiles into an hour, `ocean.wgsl`, so the wrap does
 /// not show).
@@ -815,6 +850,7 @@ pub(crate) fn pack(
             u.points[used + k] = [rel.x, rel.y, hw, trail_intensity(w, c.age, c.speed, c.curl)];
             let j = used + k;
             u.along[j / 4][j % 4] = along(time, c.age, c.speed);
+            u.drift[j / 4][j % 4] = drift_at(w, c.age, c.speed);
         }
         let centre = 0.5 * (lo + hi);
         let radius = 0.5 * (hi - lo).length();
@@ -838,7 +874,7 @@ pub(crate) fn pack(
             hull_half * std::f32::consts::SQRT_2,
             chunks as f32,
             n as f32,
-            0.0,
+            layer_mask(w),
         ];
         chunks += n;
         used += trail.len();
@@ -867,6 +903,7 @@ pub(crate) fn pack(
                 ];
                 let j = used + k;
                 u.along[j / 4][j % 4] = along(time, c.age, c.speed);
+                u.drift[j / 4][j % 4] = drift_at(w, c.age, c.speed);
             }
             // (Slack for the shader's widening of a line thinner than a pixel.)
             let radius = 0.5 * (hi - lo).length() + 4.0;
@@ -879,7 +916,7 @@ pub(crate) fn pack(
             u.wakes[base + 3] = [used as f32, centre.x, centre.y, radius];
             // (No hull terms: the strip is only its trail.)
             let k = write_chunks(&mut u, used, n, chunks);
-            u.reach[count] = [0.0, chunks as f32, k as f32, 0.0];
+            u.reach[count] = [0.0, chunks as f32, k as f32, layer_mask(w)];
             chunks += k;
             used += n;
             count += 1;
@@ -1432,6 +1469,7 @@ mod tests {
                 time,
                 half_width: 10.0 * half,
                 opacity: Some(opacity.map(|o| 10.0 * o)),
+                foam: StripFoam::default(),
             }),
             ..hull(knots * 0.5144)
         }
@@ -1738,6 +1776,56 @@ mod tests {
         for p in &u.points[..t.len()] {
             assert!((Vec2::new(p[0], p[1]) - bow).dot(fwd) < -0.99 * w.length);
         }
+    }
+
+    #[test]
+    fn foam_drifts_by_each_wakes_speed_and_draws_its_layers() {
+        // The stock strips' table: no scroll at rest, the full scroll at 15 m/s.
+        let foam = StripFoam {
+            shown: [true, true, false, false],
+            scroll: [[0.0, 0.0], [0.5, 0.1], [15.0, 1.0], [0.0; 2]],
+            rows: 3,
+        };
+        assert_eq!(foam.scroll_share(0.0), 0.0);
+        assert!((foam.scroll_share(7.75) - 0.55).abs() < 1e-4);
+        assert_eq!(foam.scroll_share(30.0), 1.0);
+        assert_eq!(StripFoam::default().scroll_share(3.0), 1.0);
+        assert_eq!(foam.mask(), 0b0011);
+        assert_eq!(StripFoam::default().mask(), 0b1111);
+        let mut w = data_hull(7.0, 70.0, 15.0, Some((60.0, 2.1, [0.01, 0.6])));
+        if let Some(s) = w.hull_strip.as_mut() {
+            s.foam = foam;
+        }
+        let (u, n) = pack(
+            std::slice::from_ref(&w),
+            Vec3::ZERO,
+            DVec2::ZERO,
+            100.0,
+            false,
+            &mut TrailScratch::default(),
+        );
+        assert_eq!(n, 1);
+        assert_eq!(u.reach[0][3], 3.0, "layers 1 and 2");
+        // Drift = age × the share at the speed it was laid: zero at the stern, growing
+        // aft along the trail at 7.7 m/s (a share of 0.5).
+        let count = u.wakes[2][3] as usize;
+        let drift: Vec<f32> = (0..count).map(|j| u.drift[j / 4][j % 4]).collect();
+        assert!(drift[0] < 0.5, "{drift:?}");
+        assert!(drift.windows(2).all(|d| d[1] >= d[0]), "{drift:?}");
+        let share = foam.scroll_share(w.speed);
+        assert!(*drift.last().unwrap() > 0.4 * share * 60.0, "{drift:?}");
+        // Without a strip: the full scroll and every layer.
+        let (u, _) = pack(
+            std::slice::from_ref(&hull(7.7)),
+            Vec3::ZERO,
+            DVec2::ZERO,
+            100.0,
+            false,
+            &mut TrailScratch::default(),
+        );
+        assert_eq!(u.reach[0][3], 15.0);
+        assert!(drift_at(&hull(7.7), 10.0, 7.7) == 10.0);
+        assert_eq!(drift_at(&w, 10.0, 0.0), 0.0);
     }
 
     #[test]

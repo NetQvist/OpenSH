@@ -266,13 +266,18 @@ impl Renderer {
 
     /// Binds a morph to an uploaded mesh: `vertex_map` gives each of the mesh's vertices
     /// its stored position. The mesh's bounds grow to the morph's. `None` for stale
-    /// handles, a map that does not fit the mesh or names a missing position.
+    /// handles, a mesh shared between scenes, a map that does not fit the mesh or names a
+    /// missing position.
     pub fn bind_morph(
         &mut self,
         morph: MorphHandle,
         mesh: MeshHandle,
         vertex_map: &[u32],
     ) -> Option<MorphTarget> {
+        // A mesh shared between scenes is never written (`SceneDesc::shared_meshes`).
+        if self.mesh_shares.contains(mesh) {
+            return None;
+        }
         let m = self.morphs.morphs.get(morph)?;
         let gpu = self.meshes.get_mut(mesh)?;
         let floats = gpu.vertex_bytes() / 4;

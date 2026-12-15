@@ -18,6 +18,18 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-15 — scripted edits turned LF sources into CRLF
+- What happened: Rust, WGSL and doc files edited with a Python `open(p).read()` /
+  `open(p, 'w').write()` round trip came back with CRLF line endings on every line (git
+  warned "CRLF will be replaced by LF"); a doc already checked out with CRLF did not match
+  an LF search string.
+- Cause: Python's text mode on Windows writes `\n` as `\r\n`; the working copies mix LF
+  and CRLF (`core.autocrlf`).
+- Fix: rewrote the files in binary with `\r\n` → `\n`; later edits read and write bytes and
+  keep each file's own line endings.
+- Prevention: script edits open files in binary (or `newline=''`) and keep the file's
+  endings; check `git diff --stat` for whole-file changes after a scripted edit.
+
 ### 2026-12-15 — a blend rule fitted to "about" values left the crew boxes 6 levels dark
 - What happened: the crew page's half-black boxes were read as "half of the encoded value"
   from loose ranges on the screenshots; OpenSH's boxes then stayed about 6 levels darker

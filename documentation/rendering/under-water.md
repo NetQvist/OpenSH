@@ -119,7 +119,9 @@ from the data ("From the data").
   come down through the water like all daylight (`exp(−K_d·d)` over the distance to the
   surface point: blue-grey close under, a dim lighter patch some tens of metres down); the
   sun's spot is widened (`UNDERSIDE_SUN_SPREAD` 0.01 slope variance) and bounded
-  (`UNDERSIDE_SUN_MAX` 4, the hue kept). Then the water between camera and surface. Waves
+  (`UNDERSIDE_SUN_MAX` 4, the hue kept). Wake foam overhead is a pale sheet in the data's
+  `ShipWakeUnderWaterColor` (`effects/wakes.md`, "Foam from below"). Then the water
+  between camera and surface. Waves
   break the window's edge into soft patches. Before, looking straight up from the boat's
   depth showed the window as a blown-out white disc with a hard ragged rim over a black
   surround, the same size at any depth (the observer, 2026-12-13); along the water the

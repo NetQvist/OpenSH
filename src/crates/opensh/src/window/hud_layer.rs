@@ -460,7 +460,6 @@ impl Game {
     /// Sets the original HUD's layer: the map or crew screen under it (redrawn at the HUD
     /// interval), the optic's opening, and the overlay for the recognition manual and the
     /// controls list.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn present_hud(
         &mut self,
         renderer: &mut Renderer,

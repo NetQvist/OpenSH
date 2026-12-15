@@ -51,7 +51,14 @@ renderer.set_effect_sprite(EffectSprite::Wash(i), Some((&texture, SpriteAlpha::A
   its width is 2 × `Size × SizeScale` (± variation) × the size curve (0.54 m growing to
   1.35 m), its opacity `Opacity` (± variation) × the opacity curve, its albedo the first
   `Color` key (linear) × `GlobalColorScale`, its rotation ± `Spin.Variation`; gone within
-  0.15 m of the surface. About 68 particles a screw at full throttle.
+  0.15 m of the surface. Each particle is drawn as `WASH_SPLIT` (3) sprites: born three
+  times as often at a third of the opacity (*our choice*; the mean cover kept). One sprite
+  each left the bitmaps' cluster textures (`cloud_w_small_spots` a swirl, `bubbles_01` a
+  ring of bubbles round a hole) legible as single rings, plainest while young (the opacity
+  curve starts at 2.5 × its value at 0.3 of the life); split, the cloud is an even field of
+  fine bubbles as observed (two still showed faint swirls; sprite widths of 1 and 1.4 ×
+  `Size` instead of 2 × left the rings apart, sharper). About 200 sprites a screw at full
+  throttle (about 0.5 ms at 1080p with the cloud over a fifth of the view).
 - Procedural bubbles (no generator in the data): a spiral of 26/s from three tip strands (radius `0.85 r + 0.3 r √a`, swirl
   `0.35 ω` relaxing over 1 s), pushed aft by the wash (speed `1 + 0.3 v_tip`, at most 7 m/s,
   relaxing over 1.5 s), rising 0.25 m/s, clipped at the surface, 3.5 to 6.5 s life, bigger

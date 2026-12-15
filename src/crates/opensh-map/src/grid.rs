@@ -226,98 +226,139 @@ impl GridScratch {
     }
 }
 
+/// What part of the chart the grid is drawn for: the camera, the chart's frame, the
+/// screen size, the grid's detail and the screen pixels per layout pixel.
+#[derive(Debug, Clone, Copy)]
+pub struct GridView<'a> {
+    /// The chart camera.
+    pub cam: &'a MapCamera,
+    /// The chart's frame (plane to and from geographic positions).
+    pub frame: &'a MapFrame,
+    /// The screen size, pixels.
+    pub size: DVec2,
+    /// How much of the grid is drawn.
+    pub detail: GridDetail,
+    /// Screen pixels per layout pixel.
+    pub layout_scale: f64,
+}
+
+/// The grid's lettering: the chart font (`None`: the built-in one), its scale, and the
+/// large squares whose two-digit squares carry their digits.
+#[derive(Debug, Clone, Copy)]
+pub struct GridText<'a> {
+    /// The chart font.
+    pub font: Option<&'a ChartFont>,
+    /// The text scale.
+    pub scale: f64,
+    /// The large squares labelled.
+    pub labelled: &'a [String],
+}
+
 /// Draws the naval grid of the view (or the fine net close in) and the prime meridian and
-/// equator. `layout_scale` is screen pixels per layout pixel. The two-digit squares carry
-/// their digits (or names) only in the large squares of `labelled` (observed: the square the
-/// boat lies in; the neighbours' nets show without numbers).
-#[allow(clippy::too_many_arguments)]
+/// equator. The two-digit squares carry their digits (or names) only in the large squares
+/// of `text.labelled` (observed: the square the boat lies in; the neighbours' nets show
+/// without numbers).
 pub fn draw_naval_grid(
     c: &mut Canvas,
-    cam: &MapCamera,
-    frame: &MapFrame,
-    size: DVec2,
-    detail: GridDetail,
-    font: Option<&ChartFont>,
-    text_scale: f64,
-    layout_scale: f64,
-    labelled: &[String],
+    view: &GridView,
+    text: &GridText,
     scratch: &mut GridScratch,
 ) {
+    let (cam, size) = (view.cam, view.size);
     let (sw, ne) = cam.bounds(size);
-    let (gsw, gne) = (frame.geo(sw), frame.geo(ne));
-    if detail == GridDetail::Net {
-        draw_net(c, cam, size, layout_scale);
+    let (gsw, gne) = (view.frame.geo(sw), view.frame.geo(ne));
+    if view.detail == GridDetail::Net {
+        draw_net(c, cam, size, view.layout_scale);
     }
-    let (lines, labels) = naval_grid(frame, (gsw, gne), detail);
+    let (lines, labels) = naval_grid(view.frame, (gsw, gne), view.detail);
     if !lines.is_empty() {
-        // One layer per strength, so shared edges and crossings do not darken.
-        let (cw, ch) = (c.width(), c.height());
-        let layers = scratch.layers(cw, ch);
-        let width = layout_scale.max(1.0);
-        // The lines are axis-aligned; each sits on one row or column of pixels (observed:
-        // crisp one-pixel lines).
-        let snap = |p: DVec2, q: DVec2| {
-            let (mut p, mut q) = (p, q);
-            if (p.x - q.x).abs() < 1e-6 {
-                p.x = p.x.floor() + 0.5;
-                q.x = p.x;
-            } else if (p.y - q.y).abs() < 1e-6 {
-                p.y = p.y.floor() + 0.5;
-                q.y = p.y;
-            }
-            (p, q)
-        };
-        // The pixels each line may touch (x0, y0, x1, y1; on the canvas).
-        let mut boxes: Vec<[i64; 4]> = Vec::with_capacity(lines.len());
-        let reach = width + 2.0;
-        for (a, b, weight) in lines {
-            let (sa, sb) = snap(cam.to_screen(a, size), cam.to_screen(b, size));
-            layers[weight as usize].line(sa, sb, width, [255, 255, 255, 255]);
-            let lo = sa.min(sb) - DVec2::splat(reach);
-            let hi = sa.max(sb) + DVec2::splat(reach);
-            if lo.is_finite() && hi.is_finite() {
-                boxes.push([
-                    (lo.x.floor() as i64).max(0),
-                    (lo.y.floor() as i64).max(0),
-                    (hi.x.ceil() as i64 + 1).min(i64::from(cw)),
-                    (hi.y.ceil() as i64 + 1).min(i64::from(ch)),
-                ]);
-            }
+        draw_grid_lines(c, view, lines, scratch);
+    }
+    draw_zero_lines(c, view, (sw, ne));
+    draw_grid_labels(c, view, text, labels);
+}
+
+/// The grid's lines, each strength on its own layer of `scratch`, blended onto `c`.
+fn draw_grid_lines(
+    c: &mut Canvas,
+    view: &GridView,
+    lines: Vec<(DVec2, DVec2, LineWeight)>,
+    scratch: &mut GridScratch,
+) {
+    let (cam, size, layout_scale) = (view.cam, view.size, view.layout_scale);
+    // One layer per strength, so shared edges and crossings do not darken.
+    let (cw, ch) = (c.width(), c.height());
+    let layers = scratch.layers(cw, ch);
+    let width = layout_scale.max(1.0);
+    // The lines are axis-aligned; each sits on one row or column of pixels (observed:
+    // crisp one-pixel lines).
+    let snap = |p: DVec2, q: DVec2| {
+        let (mut p, mut q) = (p, q);
+        if (p.x - q.x).abs() < 1e-6 {
+            p.x = p.x.floor() + 0.5;
+            q.x = p.x;
+        } else if (p.y - q.y).abs() < 1e-6 {
+            p.y = p.y.floor() + 0.5;
+            q.y = p.y;
         }
-        // Each line pixel blended once with the strongest layer, and the layers cleared
-        // again for the next redraw (only where lines may lie).
-        let w = cw as usize;
-        let [l0, l1, l2] = layers else {
-            unreachable!("three layers")
-        };
-        let (l0, l1, l2) = (
-            &mut l0.image_mut().pixels,
-            &mut l1.image_mut().pixels,
-            &mut l2.image_mut().pixels,
-        );
-        for [x0, y0, x1, y1] in boxes {
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    let i = (y as usize * w + x as usize) * 4;
-                    let alpha = [l0[i + 3], l1[i + 3], l2[i + 3]];
-                    if alpha == [0, 0, 0] {
-                        continue;
-                    }
-                    let a = alpha
-                        .iter()
-                        .zip(GRID_ALPHA)
-                        .map(|(&v, k)| f64::from(v) / 255.0 * k)
-                        .fold(0.0, f64::max);
-                    if a > 0.0 {
-                        c.blend(x as i32, y as i32, GRID_LINE, a);
-                    }
-                    for l in [&mut *l0, &mut *l1, &mut *l2] {
-                        l[i..i + 4].fill(0);
-                    }
+        (p, q)
+    };
+    // The pixels each line may touch (x0, y0, x1, y1; on the canvas).
+    let mut boxes: Vec<[i64; 4]> = Vec::with_capacity(lines.len());
+    let reach = width + 2.0;
+    for (a, b, weight) in lines {
+        let (sa, sb) = snap(cam.to_screen(a, size), cam.to_screen(b, size));
+        layers[weight as usize].line(sa, sb, width, [255, 255, 255, 255]);
+        let lo = sa.min(sb) - DVec2::splat(reach);
+        let hi = sa.max(sb) + DVec2::splat(reach);
+        if lo.is_finite() && hi.is_finite() {
+            boxes.push([
+                (lo.x.floor() as i64).max(0),
+                (lo.y.floor() as i64).max(0),
+                (hi.x.ceil() as i64 + 1).min(i64::from(cw)),
+                (hi.y.ceil() as i64 + 1).min(i64::from(ch)),
+            ]);
+        }
+    }
+    // Each line pixel blended once with the strongest layer, and the layers cleared
+    // again for the next redraw (only where lines may lie).
+    let w = cw as usize;
+    let [l0, l1, l2] = layers else {
+        unreachable!("three layers")
+    };
+    let (l0, l1, l2) = (
+        &mut l0.image_mut().pixels,
+        &mut l1.image_mut().pixels,
+        &mut l2.image_mut().pixels,
+    );
+    for [x0, y0, x1, y1] in boxes {
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = (y as usize * w + x as usize) * 4;
+                let alpha = [l0[i + 3], l1[i + 3], l2[i + 3]];
+                if alpha == [0, 0, 0] {
+                    continue;
+                }
+                let a = alpha
+                    .iter()
+                    .zip(GRID_ALPHA)
+                    .map(|(&v, k)| f64::from(v) / 255.0 * k)
+                    .fold(0.0, f64::max);
+                if a > 0.0 {
+                    c.blend(x as i32, y as i32, GRID_LINE, a);
+                }
+                for l in [&mut *l0, &mut *l1, &mut *l2] {
+                    l[i..i + 4].fill(0);
                 }
             }
         }
     }
+}
+
+/// The prime meridian and the equator where they cross the view (`sw`, `ne`: its corners
+/// on the plane).
+fn draw_zero_lines(c: &mut Canvas, view: &GridView, (sw, ne): (DVec2, DVec2)) {
+    let (cam, size, frame) = (view.cam, view.size, view.frame);
     // Prime meridian and equator: the chart is flat map space, so they are straight lines
     // at the plane's x and y of longitude and latitude 0.
     let zero = frame.plane(GeoPos::new(0.0, 0.0, 0.0));
@@ -337,6 +378,13 @@ pub fn draw_naval_grid(
             EQUATOR,
         );
     }
+}
+
+/// The grid's labels: the large squares' names, and the two-digit squares' digits in the
+/// labelled squares where their cells are big enough.
+fn draw_grid_labels(c: &mut Canvas, view: &GridView, text: &GridText, labels: Vec<GridLabel>) {
+    let (cam, size) = (view.cam, view.size);
+    let (font, text_scale, labelled) = (text.font, text.scale, text.labelled);
     let th = chart_text_height(font, text_scale);
     for l in labels {
         let w = chart_text_width(font, &l.text, text_scale);
@@ -472,18 +520,19 @@ mod tests {
             let mut c = Canvas::new(320, 200, [200, 210, 220, 255]);
             let cam = MapCamera { centre, mpp: 700.0 };
             let detail = GridDetail::Cells;
-            draw_naval_grid(
-                &mut c,
-                &cam,
-                &frame,
+            let view = GridView {
+                cam: &cam,
+                frame: &frame,
                 size,
                 detail,
-                None,
-                1.0,
-                1.0,
-                &[],
-                scratch,
-            );
+                layout_scale: 1.0,
+            };
+            let text = GridText {
+                font: None,
+                scale: 1.0,
+                labelled: &[],
+            };
+            draw_naval_grid(&mut c, &view, &text, scratch);
             c.into_image()
         };
         let mut kept = GridScratch::default();

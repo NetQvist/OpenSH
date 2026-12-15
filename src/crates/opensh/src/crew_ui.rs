@@ -176,19 +176,57 @@ fn lines_needed(rows: usize, systems: usize, w: i32, g: i32) -> i32 {
     (4 + rows + 2 + systems.div_ceil(per_row) + 2) as i32
 }
 
+/// What the crew screen shows: the player's boat, its hull integrity (share), the
+/// screen's state and the texts.
+#[derive(Debug, Clone, Copy)]
+pub struct CrewPage<'a> {
+    /// The player's boat.
+    pub player: &'a PlayerView,
+    /// Hull integrity, 0..1.
+    pub integrity: f64,
+    /// The screen's state.
+    pub screen: &'a CrewScreen,
+    /// The texts.
+    pub messages: &'a Messages,
+}
+
+/// The screen's measures at its glyph scale (pixels).
+#[derive(Debug, Clone, Copy)]
+struct Metrics {
+    /// The frame's width.
+    w: i32,
+    /// The glyph scale.
+    scale: u32,
+    /// A glyph cell.
+    g: i32,
+    /// A line's height.
+    line: i32,
+    /// The margin.
+    pad: i32,
+}
+
+impl Metrics {
+    /// The left edge of glyph column `n`.
+    fn col(&self, n: i32) -> i32 {
+        self.pad + n * self.g
+    }
+}
+
 /// Draws the screen across the frame between `top` and `bottom` (pixels) at the largest
 /// glyph scale up to `max_scale` that fits; returns its buttons.
-#[allow(clippy::too_many_arguments)]
 pub fn draw(
     c: &mut OverlayCanvas,
-    player: &PlayerView,
-    integrity: f64,
-    screen: &CrewScreen,
-    messages: &Messages,
+    page: &CrewPage,
     max_scale: u32,
     top: i32,
     bottom: i32,
 ) -> Vec<CrewButton> {
+    let CrewPage {
+        player,
+        integrity,
+        messages,
+        ..
+    } = *page;
     let mut buttons = Vec::new();
     let w = c.width() as i32;
     let rows = player
@@ -203,8 +241,14 @@ pub fn draw(
     };
     let scale = (1..=max_scale.max(1)).rev().find(|&s| fits(s)).unwrap_or(1);
     let g = (GLYPH * scale) as i32;
-    let line = g + 8 * scale as i32;
-    let pad = 8 * scale as i32;
+    let m = Metrics {
+        w,
+        scale,
+        g,
+        line: g + 8 * scale as i32,
+        pad: 8 * scale as i32,
+    };
+    let (line, pad) = (m.line, m.pad);
     c.fill_rect(0, top, w as u32, (bottom - top).max(0) as u32, BACK);
     let mut y = top + pad;
     c.text(
@@ -225,84 +269,109 @@ pub fn draw(
     c.text(pad, y, messages.text(tx::CREW_HELP), DIM, scale);
     y += line;
     // Columns (in glyph cells).
-    let col = |n: i32| pad + n * g;
     let headers = [0, 17, 24, 44, 56, 64];
     for (k, x) in (0u32..).zip(headers) {
-        c.text(col(x), y, messages.text(tx::CREW_COLUMNS + k), DIM, scale);
+        c.text(m.col(x), y, messages.text(tx::CREW_COLUMNS + k), DIM, scale);
     }
     y += line;
-    let bar_h = (g / 2).max(3);
     for comp in CrewScreen::rows(crew) {
         let Some(v) = crew.compartments.iter().find(|v| v.compartment == comp) else {
             continue;
         };
-        let row_y = y - 3 * scale as i32;
-        if screen.selected == Some(comp) {
-            c.fill_rect(0, row_y, w as u32, line as u32, SELECTED);
-        }
-        buttons.push(CrewButton {
-            x: 0,
-            y: row_y,
-            w,
-            h: line,
-            action: CrewAction::Select(comp),
-        });
-        c.text(col(0), y, messages.compartment(comp), TEXT, scale);
-        c.text(
-            col(17),
-            y,
-            &format!("{}/{}", v.crew.len(), v.capacity),
-            TEXT,
-            scale,
-        );
-        let (name, color) = level_name(v.level);
-        c.text(col(24), y, name, color, scale);
-        bar(c, col(32), y + g / 4, 10 * g, bar_h, v.bar, GOOD);
-        bar(c, col(44), y + g / 4, 10 * g, bar_h, v.fatigue, FATIGUE);
-        if let Some(z) = zone_of(&player.compartments, comp) {
-            let (dmg, dcol) = if z.destroyed {
-                (messages.text(id::DESTROYED).to_string(), BAD)
-            } else if z.damage > 0.005 {
-                (format!("{:.0}%", z.damage * 100.0), WARN)
-            } else {
-                ("-".into(), DIM)
-            };
-            c.text(col(56), y, &dmg, dcol, scale);
-            let flood = FloodLevel::of(z.flooding, z.leaking);
-            let fcol = match flood {
-                FloodLevel::None => DIM,
-                FloodLevel::Leaking | FloodLevel::Light => WARN,
-                _ => BAD,
-            };
-            c.text(col(64), y, messages.flooding_state(flood), fcol, scale);
-        }
-        // Row buttons at the right edge.
-        let mut bx = w - pad;
-        for (label, action) in [
-            (messages.text(tx::REST), CrewAction::ToQuarters(comp)),
-            (messages.text(tx::MAN), CrewAction::Man(comp)),
-        ] {
-            let bw = OverlayCanvas::text_width(label, scale) as i32 + g;
-            bx -= bw + 4 * scale as i32;
-            c.fill_rect(
-                bx,
-                row_y + scale as i32,
-                bw as u32,
-                (line - 2 * scale as i32) as u32,
-                [70, 80, 95, 255],
-            );
-            c.text(bx + g / 2, y, label, TEXT, scale);
-            buttons.push(CrewButton {
-                x: bx,
-                y: row_y,
-                w: bw,
-                h: line,
-                action,
-            });
-        }
+        draw_row(c, page, &m, v, y, &mut buttons);
         y += line;
     }
-    // Systems.
+    draw_systems(c, page, crew, &m, y);
+    buttons
+}
+
+/// One compartment's row at `y`: name, men, efficiency, bars, damage, flooding and its
+/// buttons.
+fn draw_row(
+    c: &mut OverlayCanvas,
+    page: &CrewPage,
+    m: &Metrics,
+    v: &opensh_sim::crew::CompartmentView,
+    y: i32,
+    buttons: &mut Vec<CrewButton>,
+) {
+    let (player, messages) = (page.player, page.messages);
+    let (w, scale, g, line, pad) = (m.w, m.scale, m.g, m.line, m.pad);
+    let col = |n: i32| m.col(n);
+    let bar_h = (g / 2).max(3);
+    let comp = v.compartment;
+    let row_y = y - 3 * scale as i32;
+    if page.screen.selected == Some(comp) {
+        c.fill_rect(0, row_y, w as u32, line as u32, SELECTED);
+    }
+    buttons.push(CrewButton {
+        x: 0,
+        y: row_y,
+        w,
+        h: line,
+        action: CrewAction::Select(comp),
+    });
+    c.text(col(0), y, messages.compartment(comp), TEXT, scale);
+    c.text(
+        col(17),
+        y,
+        &format!("{}/{}", v.crew.len(), v.capacity),
+        TEXT,
+        scale,
+    );
+    let (name, color) = level_name(v.level);
+    c.text(col(24), y, name, color, scale);
+    bar(c, col(32), y + g / 4, 10 * g, bar_h, v.bar, GOOD);
+    bar(c, col(44), y + g / 4, 10 * g, bar_h, v.fatigue, FATIGUE);
+    if let Some(z) = zone_of(&player.compartments, comp) {
+        let (dmg, dcol) = if z.destroyed {
+            (messages.text(id::DESTROYED).to_string(), BAD)
+        } else if z.damage > 0.005 {
+            (format!("{:.0}%", z.damage * 100.0), WARN)
+        } else {
+            ("-".into(), DIM)
+        };
+        c.text(col(56), y, &dmg, dcol, scale);
+        let flood = FloodLevel::of(z.flooding, z.leaking);
+        let fcol = match flood {
+            FloodLevel::None => DIM,
+            FloodLevel::Leaking | FloodLevel::Light => WARN,
+            _ => BAD,
+        };
+        c.text(col(64), y, messages.flooding_state(flood), fcol, scale);
+    }
+    // Row buttons at the right edge.
+    let mut bx = w - pad;
+    for (label, action) in [
+        (messages.text(tx::REST), CrewAction::ToQuarters(comp)),
+        (messages.text(tx::MAN), CrewAction::Man(comp)),
+    ] {
+        let bw = OverlayCanvas::text_width(label, scale) as i32 + g;
+        bx -= bw + 4 * scale as i32;
+        c.fill_rect(
+            bx,
+            row_y + scale as i32,
+            bw as u32,
+            (line - 2 * scale as i32) as u32,
+            [70, 80, 95, 255],
+        );
+        c.text(bx + g / 2, y, label, TEXT, scale);
+        buttons.push(CrewButton {
+            x: bx,
+            y: row_y,
+            w: bw,
+            h: line,
+            action,
+        });
+    }
+}
+
+/// The boat's systems with their health from `y` on, then the men aboard and ashore.
+fn draw_systems(c: &mut OverlayCanvas, page: &CrewPage, crew: &CrewView, m: &Metrics, y: i32) {
+    let (player, messages) = (page.player, page.messages);
+    let (w, scale, g, line) = (m.w, m.scale, m.g, m.line);
+    let col = |n: i32| m.col(n);
+    let mut y = y;
     y += line / 2;
     c.text(col(0), y, messages.text(tx::SYSTEMS), DIM, scale);
     y += line;
@@ -340,7 +409,6 @@ pub fn draw(
         DIM,
         scale,
     );
-    buttons
 }
 
 #[cfg(test)]
@@ -406,16 +474,14 @@ mod tests {
             open: true,
             selected: Some(Compartment::CommandRoom),
         };
-        let b = draw(
-            &mut canvas,
-            &p,
-            0.8,
-            &screen,
-            &Messages::default(),
-            2,
-            0,
-            600,
-        );
+        let messages = Messages::default();
+        let page = CrewPage {
+            player: &p,
+            integrity: 0.8,
+            screen: &screen,
+            messages: &messages,
+        };
+        let b = draw(&mut canvas, &page, 2, 0, 600);
         // A select area and two buttons per row.
         assert_eq!(b.len(), 9);
         let man = b

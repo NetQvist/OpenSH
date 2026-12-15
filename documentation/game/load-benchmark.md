@@ -383,6 +383,24 @@ reads 40–90 MB more (the read-ahead: every class's `.cfg`, the first classes' 
 and the patrol holds 4–5 MB more. Wall times are within the spread. Saves and a
 four-hour headless patrol's state (stock, GWX) are the same in A and B.
 
+### Shared unit geometry
+
+A = the code before, B = the units' equal meshes converted once and equal meshes of
+different scenes uploaded once (`rendering/frame.md`, "Shared geometry"). `mission`
+scenario, release `memtrack` builds, interleaved A B A B under the lock, warm cache,
+median of 2 runs (ms, MB; the machine busy, OAE's B runs disturbed from the start-up on):
+
+| | stock A → B | OAE A → B | GWX A → B |
+|---|---|---|---|
+| meshes on the GPU after the load (`bench-meshes`) | 775 → 754 (46.4 → 46.1 MB) | 1090 → 914 (94.8 → 85.8 MB) | 771 → 747 (69.4 → 65.0 MB) |
+| GPU memory after the load (wgpu) | 439 → 440 | 1042 → 1043 | 1039 → 1030 |
+| heap peak | 506 → 518 | 1046 → 1016 | 1038 → 1049 |
+| playable | 582 → 595 | 1925 → 2478 (±296 / ±227) | 1952 → 1868 |
+
+The convoy mission (`frame-survey.md`, A (4)): 1314 → 1202, 1164 → 1028, 1253 → 1085
+meshes. The meshes saved are small (fittings), so the slabs' GPU memory and the load's
+times and peaks stay within their spread; the content hash runs on the model workers.
+
 ## Ranked findings
 
 Cost × how often, largest first. "Loaded machine" marks numbers taken before the

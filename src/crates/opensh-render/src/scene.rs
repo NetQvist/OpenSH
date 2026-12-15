@@ -454,9 +454,19 @@ pub struct SceneDesc {
     pub instances: Vec<InstanceDesc>,
     /// Lighting.
     pub lighting: Lighting,
+    /// Per mesh (scene order): whether its upload may be one GPU mesh with equal meshes of
+    /// other scenes (equal vertices and triangles; [`crate::Renderer::upload_scene`]). Only
+    /// for meshes never rewritten (no `write_mesh`, no morph bound); a missing entry is
+    /// `false`.
+    pub shared_meshes: Vec<bool>,
 }
 
 impl SceneDesc {
+    /// Whether mesh `i` may be shared with other scenes ([`Self::shared_meshes`]).
+    pub fn mesh_shared(&self, i: usize) -> bool {
+        self.shared_meshes.get(i).copied().unwrap_or(false)
+    }
+
     /// Adds a mesh and returns its index.
     pub fn add_mesh(&mut self, mesh: MeshData) -> usize {
         self.meshes.push(mesh);
