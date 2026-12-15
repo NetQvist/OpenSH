@@ -40,6 +40,7 @@ mod real_combat;
 mod real_crew;
 mod real_damage;
 mod real_damage_control;
+mod real_deck_cargo;
 mod real_electronics;
 mod real_fire;
 mod real_fittings;

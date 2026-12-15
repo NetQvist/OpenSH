@@ -360,6 +360,18 @@ pub trait CareerDesk: Send + Sync {
     fn logs(&self, career: &Path) -> Option<LogsView>;
     /// Asks for a transfer; `Ok`/`Err`: the answer.
     fn transfer(&self, career: &Path, flotilla: usize) -> Result<Said, Said>;
+    /// The career folders of the original game found to import
+    /// (`documentation/campaign/career-import.md`).
+    fn original_careers(&self) -> Vec<PathBuf>;
+    /// Imports the original's career folder `folder` into a new save in `dir` with
+    /// `realism`; `Ok`: the save and what was not carried over (the report's lines),
+    /// `Err`: why not.
+    fn import_career(
+        &self,
+        dir: &Path,
+        folder: &Path,
+        realism: &[bool],
+    ) -> Result<(PathBuf, Vec<String>), String>;
 }
 
 /// The game's career desk as the front end holds it ([`super::FrontEndData::career_desk`]).

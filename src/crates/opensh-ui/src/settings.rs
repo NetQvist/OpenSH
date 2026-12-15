@@ -521,7 +521,8 @@ pub struct ModSelection {
     pub chosen: std::collections::BTreeMap<String, Vec<String>>,
 }
 
-/// OpenSH's own replay options (`[Replays]` of the settings file; no page edits them yet).
+/// OpenSH's own replay options (`[Replays]` of the settings file; the graphics page's
+/// "Record replays" row, [`crate::screens::graphics::Row::RecordReplays`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ReplayOptions {
     /// Record every game the window plays as a replay (`Record`, off by default;

@@ -156,6 +156,24 @@ mesh's own ranges (it reads the morph's previous positions by `vertex_index`). M
 uploaded straight through the queue (not the upload ring, which would keep chunks as large
 as the scene's meshes); a freed range is reused only after the next submission.
 
+**Render bundles.** The main view's opaque and masked draws (`pass/forward.rs`,
+`DrawBundle`) are kept from frame to frame: when a frame's list (pipeline, material and its
+bind group, mesh and instance range of every batch, with the frame's bind group, the
+instance buffer and the sample count) equals the last frame's, the draws are recorded once
+into a `wgpu::RenderBundle` and replayed by `execute_bundles` while the list stays the same;
+any change draws command by command again and records a new bundle the frame after. The
+instance transforms are not part of the list (the bundle reads the instance buffer,
+rewritten every frame), so a room tilting with the hull, crew posed into their meshes,
+lamps (frame uniforms) and moving ships keep it; a switched material, a draw culled in or
+out or a regrown instance buffer record it anew. Terrain, sea, sky and blended draws are
+recorded as before. `FrameStats::bundled_draw_calls` counts the replayed draws.
+
+**Shared room geometry.** The rooms' data stores repeated pieces (the hanging food, cans,
+valve wheels) as meshes of their own with equal vertices; the room's importer
+(`SceneImporter::sharing_geometry`, `import.rs`) converts equal meshes once by content, so
+the batching draws them as one instanced draw (the GWX command room: 441 → 275 draws, OAE
+331 → 224). Units keep a mesh per asset (their morphs write meshes).
+
 The sea's grids of the frame's time are blended by a compute pass recorded before the
 shadow pass, in frames that draw the sea and only when the blend changed (`ocean.md`,
 "Upload"). The hull map (`hulls-in-water.md`, "On the GPU") is built by a compute pass

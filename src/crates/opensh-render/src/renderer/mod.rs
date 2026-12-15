@@ -244,6 +244,9 @@ pub struct FrameStats {
     pub precipitation_particles: u32,
     /// Draw calls redrawing the 2D interface layer (0 when it was reused or is unset).
     pub ui_draw_calls: u32,
+    /// Of `draw_calls`, those replayed from the forward pass's render bundle (the opaque
+    /// and masked draws repeated from the last frame; `frame.md`, "Render bundles").
+    pub bundled_draw_calls: u32,
     /// Instances drawn.
     pub instances: u32,
     /// Instances left out of the view by culling (outside its frustum or too small;

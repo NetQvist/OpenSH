@@ -553,12 +553,27 @@ impl Barracks {
         boat_type: usize,
         tier: u8,
     ) -> Barracks {
+        let entries = rosters.get(boat_type, tier).unwrap_or(&[]);
+        Barracks::from_entries(entries, rules, boat_type, tier, |_, _| {})
+    }
+
+    /// A crew from roster entries (a data roster, or an imported career's crew file in the
+    /// same form, `crate::import`): the men aboard in entry order, up to the boat's maximum
+    /// per group, each in his start compartment, gun crews in the bow quarters; `extra`
+    /// completes each man from his entry.
+    pub fn from_entries(
+        entries: &[RosterEntry],
+        rules: &BarracksRules,
+        boat_type: usize,
+        tier: u8,
+        mut extra: impl FnMut(&RosterEntry, &mut Crewman),
+    ) -> Barracks {
         let mut b = Barracks {
             tier,
             ..Barracks::default()
         };
         let layout = BoatLayout::full(boat_type);
-        for e in rosters.get(boat_type, tier).unwrap_or(&[]) {
+        for e in entries {
             let Some(place) = e.start_compartment(&layout) else {
                 continue;
             };
@@ -578,6 +593,7 @@ impl Barracks {
             b.next_id += 1;
             let mut man = from_roster(id, e, 0);
             man.compartment = place.id() as i64;
+            extra(e, &mut man);
             b.men.push(man);
         }
         b

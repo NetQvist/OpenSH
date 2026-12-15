@@ -182,6 +182,7 @@ pub fn save(state: &SimState, doc: &mut SaveDoc) {
         u.removed.save(units, &key("removed"));
         u.loadout.save(units, &key("loadout"));
         u.cargo.save(units, &key("cargo"));
+        u.cargo_ext.save(units, &key("cargo_ext"));
         u.docked.save(units, &key("docked"));
         body.save(units, &key("body"));
     }
@@ -388,6 +389,9 @@ fn restore_units(
             let u = &mut state.units[id.index()];
             u.loadout.load(s, &key("loadout"))?;
             u.cargo.load(s, &key("cargo"))?;
+            if s.get(&key("cargo_ext")).is_some() {
+                u.cargo_ext.load(s, &key("cargo_ext"))?;
+            }
             if kind != UnitKind::Torpedo {
                 fitted.push(id);
             }
@@ -406,6 +410,7 @@ fn restore_units(
         crate::fire::equip_units(data.vfs, state, &fitted);
         crate::damage::keel::equip_units(data.vfs, state, &fitted);
         crate::collision::hull::equip_units(data.vfs, state, &fitted);
+        crate::deck_cargo::equip_units(data.vfs, state, data.date, &fitted);
     }
     for i in 0..n {
         let k = i.to_string();
@@ -420,6 +425,10 @@ fn restore_units(
         u.removed.load(s, &key("removed"))?;
         u.loadout.load(s, &key("loadout"))?;
         u.cargo.load(s, &key("cargo"))?;
+        // Saves from before the deck cargo have none (the scenario's stays).
+        if s.get(&key("cargo_ext")).is_some() {
+            u.cargo_ext.load(s, &key("cargo_ext"))?;
+        }
         // Saves from before the docked ships have none (nothing docked then).
         if s.get(&key("docked")).is_some() {
             u.docked.load(s, &key("docked"))?;

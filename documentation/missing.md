@@ -65,6 +65,9 @@ never from how the packs patch the original program.
 - Career: Far East (Monsun) relies on the data only.
 - Interface: the victory pennants fly only on the patrol's own kills
   (`rendering/moving-parts.md`, "Pennants").
+- Interface and content: the optional mods are on the "Mod options" page like GWX's, with
+  no folders in our data set; the launcher's (Commander tool) settings such as seasonal
+  waves are not offered.
 
 ## GWX (on top of the shared gaps)
 - Partial: the push of near depth charges has a guessed size (no number in the pack's data

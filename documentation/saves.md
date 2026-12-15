@@ -112,7 +112,8 @@ from named fields, one section per subsystem, never from memory (ADR 0021 point 
 [sim]             Tick, Seed, Classes, Units (and the mission frame origin, informational)
 [sim classes]     <i>.name / .kind / .model: the unit classes by their data names, in order
 [sim units]       <i>.name / .kind / .side / .class / .player / .alive / .spawned /
-                  .removed / .loadout / .cargo / .body.*: every unit ever spawned
+                  .removed / .loadout / .cargo / .cargo_ext / .body.*: every unit ever
+                  spawned
 [sim realism]     the realism switches
 [sim <name>]      one section per simulation subsystem (physics, weapons, sensors, crew, ...)
 [sim detail]      the detail levels (`simulation/core.md`, "Detail levels"): each unit's

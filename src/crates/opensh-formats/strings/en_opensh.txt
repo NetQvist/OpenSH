@@ -172,6 +172,20 @@
 90422=Patrol %d: %s - %d/%d, %d ships, %.0f t, renown %.0f
 90423=Next patrol: grid %s from %s
 90424=Type
+; Career import (90440-90459)
+90440=Import
+90441=IMPORT CAREER
+90442=Import the career of %s from the original game? (%d of %d)
+90443=Next
+90444=Cancel
+90445=No career of the original game found. Name its career folder in OPENSH_IMPORT_CAREERS
+90446=Career of %s imported.
+90447=Not carried over:
+90448=Could not import the career: %s
+90449=OK
+; Options page rows past the graphics block (90460-90479): labels 90460-90469, notes 90470-90479
+90460=Record replays
+90470=Records every game into the replays folder (the newest 20 are kept), from the next game on
 ; Text HUD (90600-90649)
 90600=PAUSED
 90601=x%s (running x%s)

@@ -9,5 +9,6 @@
 | `library.md` | Shared components (Library, Objects/conning towers, Markings, Emblems). | you mount towers, guns or markings shared between units. |
 | `boat-electronics.md` | The boats' radar, warning receivers and sonar decoys: sets, fits, strings. | you work on the boat's radar, radar warning or decoys. |
 | `asw-library.md` | Anti-submarine library: acoustic sets, depth charges, launchers, escort fits. | you work on escorts' sonar, depth charges or ASW weapons. |
+| `deck-cargo.md` | Deck cargo: the cargo table, `CargoExt`, the mod hulls' cargo nodes and the cargo models. | you work on cargo shown on ships' decks. |
 | `weapon-models.md` | Torpedo, depth-charge, hedgehog and aircraft-store models in the weapon libraries; how the game draws them. | you draw a torpedo, depth charge or bomb. |
 | `boat-handling.md` | Handling data per submarine type (rudder, planes, wash, tanks, museum dive time) and what OpenSH derives from it. | you tune the boat's manoeuvring or diving. |

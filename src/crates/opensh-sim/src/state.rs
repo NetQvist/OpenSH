@@ -147,6 +147,11 @@ pub struct UnitInfo {
     pub loadout: Option<String>,
     /// The mission's `CargoInt` (0 freight, 1 ammunition, 2 oil), if any (`fire`).
     pub cargo: Option<i64>,
+    /// The mission's `CargoExt` (an index into `Sea/CargoDef.cfg`), if any.
+    pub cargo_ext: Option<i64>,
+    /// The deck cargo the ship shows: a library root of the cargo table's entry
+    /// ([`crate::deck_cargo`]); `None` without cargo or deck-cargo nodes.
+    pub deck_cargo: Option<std::sync::Arc<str>>,
     /// Moored at its berth (the mission's `DockedShip`, a ship or a boat): it stays there,
     /// stopped, alerted or not (`documentation/simulation/ai.md`, "Docked ships").
     pub docked: bool,
@@ -414,6 +419,8 @@ impl SimState {
             removed: false,
             loadout: None,
             cargo: None,
+            cargo_ext: None,
+            deck_cargo: None,
             docked: false,
         });
         if player {

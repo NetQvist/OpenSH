@@ -7,6 +7,7 @@
 mod real_aerials;
 mod real_anim;
 mod real_assets;
+mod real_cargo;
 mod real_crew;
 mod real_doors;
 mod real_fittings;

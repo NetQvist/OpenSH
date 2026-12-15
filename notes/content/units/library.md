@@ -42,7 +42,7 @@ References by Library file (stock; number of eqp/sns entries and distinct names 
 | `Search_Lights.dat` | 3 | 75 | 3 | searchlight reflectors |
 | `GUNS_SUB.dat` | 22 | 46 | 9 | U-boat deck guns and flak mounts (single/twin/quad 20 mm, 37 mm, 88 mm, 105 mm; shielded variants; `*_DM` = damaged variants) |
 | `Sensors.dat` | 33 | 34 | 8 | player-boat sensors: radar/receiver sets, hydrophone groups, periscope, visual, snorkel heads and masks (`SNK` nodes) |
-| `incarcatura.dat` | 7 | `CargoDef` 9 | | cargo types: containers, aircraft crates, barrels, truck, tank |
+| `incarcatura.dat` | 7 | `CargoDef` 9 | | cargo types: containers, aircraft crates, barrels, truck, tank (deck cargo: [deck-cargo.md](deck-cargo.md)) |
 
 ## Library: contents by role
 

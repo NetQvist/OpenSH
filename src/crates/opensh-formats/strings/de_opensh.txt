@@ -167,6 +167,20 @@
 90422=Feindfahrt %d: %s - %d/%d, %d Schiffe, %.0f BRT, Ansehen %.0f
 90423=Nächste Feindfahrt: Planquadrat %s ab %s
 90424=Typ
+; Career import (90440-90459)
+90440=Importieren
+90441=KARRIERE IMPORTIEREN
+90442=Die Karriere von %s aus dem Originalspiel importieren? (%d von %d)
+90443=Weiter
+90444=Abbrechen
+90445=Keine Karriere des Originalspiels gefunden. Ihren Karriereordner in OPENSH_IMPORT_CAREERS angeben
+90446=Karriere von %s importiert.
+90447=Nicht übernommen:
+90448=Die Karriere konnte nicht importiert werden: %s
+90449=OK
+; Options page rows past the graphics block (90460-90479): labels 90460-90469, notes 90470-90479
+90460=Wiederholungen aufzeichnen
+90470=Zeichnet jedes Spiel im Ordner der Wiederholungen auf (die neuesten 20 bleiben), ab dem nächsten Spiel
 ; Text HUD (90600-90649)
 90600=PAUSE
 90601=x%s (läuft x%s)

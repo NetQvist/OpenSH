@@ -29,6 +29,8 @@ pub(super) enum Job {
         slot: ModelHandle,
         path: String,
         fitted: Vec<EquipmentEntry>,
+        /// The ship's deck cargo (`UnitOptions::deck_cargo`); `None`: none.
+        deck_cargo: Option<String>,
     },
     /// A torpedo class's model from its library.
     Torpedo {
@@ -154,12 +156,18 @@ pub(super) fn build(
 ) -> (ModelHandle, String, Result<BuiltModel>) {
     let start = Instant::now();
     match job {
-        Job::Unit { slot, path, fitted } => {
-            let built = if fitted.is_empty() {
+        Job::Unit {
+            slot,
+            path,
+            fitted,
+            deck_cargo,
+        } => {
+            let built = if fitted.is_empty() && deck_cargo.is_none() {
                 load_model(vfs, cache, &path, options)
             } else {
                 let options = UnitOptions {
                     fitted,
+                    deck_cargo,
                     ..options.clone()
                 };
                 load_model(vfs, cache, &path, &options)

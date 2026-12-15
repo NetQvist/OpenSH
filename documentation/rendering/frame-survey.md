@@ -87,7 +87,7 @@ on the busy machine). The windowed timings follow the table.
 |---|---|---|---|
 | convoy, night storm, bridge (1080p / 1440p) | 256 / 300 draws, 843 / 925 instances | 258 / 280, 557 / 629 | 329 / 369, 595 / 685 |
 | convoy, attack periscope zoomed (1080p) | 258 draws, 1 000 instances | 154, 391 | 266, 430 |
-| harbour, bridge (1080p) | 146 draws, 156 instances, 37 terrain tiles | 203, 223, 36 tiles | 441 draws, 441 instances (no instancing: every harbour piece its own draw) |
+| harbour, bridge (1080p) | 146 draws, 156 instances, 37 terrain tiles | 203, 223, 36 tiles | 441 draws, 441 instances: the GWX mission starts submerged, so this is the command room (its repeated pieces each a mesh of their own; 275 draws since A (3)) |
 | open sea storm, bridge (1080p) | 122 draws | 135 | 137 |
 
 ### OAE and GWX (windowed, 1920×1080, `high`, before the fixes below)
@@ -119,8 +119,9 @@ mean (its redraws every 100 ms).
 | base | 3.37 | 5.12 | 0.66 | 0.29 | 0.97 | – | 0.97 | 1.07 | 5.71* | 60.49 | 1.06 | 0.43 | 1.71 | – | 1.49 | 1.46 |
 | snow | 1.71* | 8.57 | 0.80 | 0.25 | 0.07 | – | 0.59 | 1.40 | 1.40 | 2.05 | 0.64 | 0.23 | 0.08 | – | 0.44 | 1.60 |
 
-The OAE and GWX frames cost what the stock ones do where the machine was quiet; GWX's
-harbour has the most draws (441, no instancing, proposal A).
+The OAE and GWX frames cost what the stock ones do where the machine was quiet. GWX's
+`harbour` scene shows the command room (the mission's boat starts submerged at 14 m): its
+441 draws were the room's, not the harbour's (fixed by A (3)).
 
 ### Settings matrix (convoy-night, windowed, after the fixes below)
 
@@ -185,7 +186,7 @@ was never the limit: 0.2–3.1 ms a frame, the forward pass most of it.
 
 | # | What | Cost | Where | Status |
 |---|---|---|---|---|
-| 1 | `encoder.finish`: wgpu encoding the recorded passes | 0.35 ms + about 0.8 µs a draw (fit over the quiet runs); 0.5–1.1 ms in the 3D scenes, ~1 200 allocations | every 3D frame | **fixed** in part (A (1), (2), below): 25–40 % less; (3) open |
+| 1 | `encoder.finish`: wgpu encoding the recorded passes | 0.35 ms + about 0.8 µs a draw (fit over the quiet runs); 0.5–1.1 ms in the 3D scenes, ~1 200 allocations | every 3D frame | **fixed** (A (1)–(3), below): 25–40 % less outdoors, 10–18 % more in the rooms |
 | 2 | Map page: full-screen CPU raster + 8 MB upload every 100 ms | +4 ms ten times a second (frame-time hitches), more while chart cells load | every frame on the maps | **fixed** (B, below): a redraw about +2 ms |
 | 3 | `land` and `effects` stages while the world is hidden | 0.35–0.55 ms together in rooms and on the maps | rooms, maps | **fixed** (C, below) |
 | 4 | Bridge watch posing (`world::crew`) | ~0.6 ms | bridge | proposal D |
@@ -259,15 +260,33 @@ was never the limit: 0.2–3.1 ms a frame, the forward pass most of it.
   `gpu.md`). Stills of stock, OAE and GWX (convoy by day and in a night storm from the
   bridge, the attack periscope, a harbour mission, the command room; 1280×720 headless)
   byte for byte the same.
+- **A (3). Render bundles and shared room geometry.** The forward pass replays its
+  opaque and masked draws from a render bundle while the draw list repeats (`frame.md`,
+  "Render bundles"), and the rooms' equal meshes are converted once, so their repeated
+  pieces are instanced (`frame.md`, "Shared room geometry"; draws: GWX command room
+  441 → 275, OAE 331 → 224, stock 105 → 101, GWX radio room 130 → 100, OAE 33 → 29).
+  Plain release builds, 1920×1080 `high`, interleaved A/B under the benchmark lock
+  (means, `finish` on the render thread, runs' spread in brackets): stock command room
+  0.212 → 0.191 ms (0.17–0.25 / 0.18–0.20), radio room 0.163 → 0.155 ms; OAE command
+  room 0.215 → 0.190 ms (three runs each: 0.211–0.218 / 0.189–0.192); GWX command room
+  0.234 → 0.193 ms (0.225–0.242 / 0.193–0.194) and 0.236 → 0.202 ms; `encode` −0.01 to
+  −0.02 ms with them. Outdoors (the batch lists repeat too) within the noise: stock harbour
+  0.322 → 0.319 ms (three runs), OAE harbour 0.349 → 0.338 ms, convoy-day stock 0.55 →
+  0.51, GWX 0.396 → 0.370 ms. GPU: the forward pass unchanged within its spread (the GWX
+  room's GPU total switches between about 1.4 and 2.3 ms from run to run in both builds).
+  Stills (stock, OAE, GWX: the command and radio rooms, the harbour mission, the convoy in
+  a night storm; 1280×720 headless) byte for byte the same; a GPU test
+  (`gpu_render_bundle_replays_same_picture`) checks that replayed frames equal the
+  frames drawn command by command.
 - **Measuring:** `submit_ms` without the finish, `finish_ms`, allocations per frame and
   per stage, wgpu's work per frame (`spans`), the benchmark.
 
 ## Proposals
 
-- **A. Fewer commands for wgpu to encode.** (1) and (2) done (above, "Fixed"). Left:
-  (3) render bundles for the rooms' fixed furniture (encoded once; the command room's
-  `finish` is 0.18–0.24 ms); and instancing the GWX harbour's pieces (441 draws of one
-  instance each).
+- **A. Fewer commands for wgpu to encode.** (1)–(3) done (above, "Fixed"). Left: the
+  units' equal meshes under different assets (small fittings repeated on a hull) are not
+  shared, because the units' morphs write their meshes; sharing them would need the
+  morphed meshes kept apart.
 - **B, C, F:** done (above, "Fixed"). Left of B: the chart window itself is still drawn
   on the CPU each redraw (about 0.7–1.0 ms); drawing the overlays on the GPU would remove
   it.

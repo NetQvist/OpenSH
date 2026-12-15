@@ -85,9 +85,15 @@ pub(crate) struct BoundMesh {
 }
 
 impl BoundMesh {
-    pub fn draw(&mut self, pass: &mut wgpu::RenderPass<'_>, mesh: &GpuMesh, instances: Range<u32>) {
+    /// Records `mesh`'s draw into a render pass or a render bundle.
+    pub fn draw<'a>(
+        &mut self,
+        pass: &mut impl wgpu::util::RenderEncoder<'a>,
+        mesh: &GpuMesh,
+        instances: Range<u32>,
+    ) {
         if self.vertex != Some(mesh.vertex_slab) {
-            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_vertex_buffer(0, Some(mesh.vertices.slice(..)));
             self.vertex = Some(mesh.vertex_slab);
         }
         if self.index != Some(mesh.index_slab) {

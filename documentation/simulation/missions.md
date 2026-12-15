@@ -62,7 +62,8 @@ run, removed, run; bit-identical twice).
 `cargo_ext`); the loader copies `Loadout` and `CargoInt` to `UnitInfo::loadout` / `cargo`.
 `Loadout` selects aircraft stores ("Aircraft") and the `.eqp` loadout label of every unit's
 gun fit (`GunLibrary::unit_guns`; e.g. the mods' `Armed`, `Flak`, `40mm Quadruple`);
-`CargoInt` decides what a `Custom` cargo zone holds ("Fires"). Values in the data
+`CargoInt` decides what a `Custom` cargo zone holds ("Fires"); `CargoExt` the deck cargo
+("Deck cargo"). Values in the data
 (`real_missions_loadouts`, single missions and campaign layers): stock 30 units, all
 aircraft, 5 values (`5x250Kg Bombs` 16, `6x250Kg Bombs` 6, ...), all 30 found in their class;
 OAE 1109 units (327 aircraft, 248 ships, 77 submarines, 457 land: `Big Searchlight` 352,
@@ -73,10 +74,41 @@ loadout the class lacks (GWX `DBJU87Stuka` / `3x500Kg Bombs` 12, `TBAvenger` /
 `2x100Kg Bombs` 4; OAE `LBJU88` / `5x250Kg Bombs` 5 ...): they carry the fallback.
 
 Not applied yet: `CfgDate` (AI fits follow the mission date; the player's fit year comes
-from the boat list, "The player's boat"), deck cargo (`CargoExt` is parsed; no set's stock
-ship model has a node to carry the `Sea/CargoDef.cfg` models, only some mod hulls name
-`Cargo_Parent_*` nodes, `notes/content/units/library.md`), report intervals and random
-groups (the campaign's; see "Keys").
+from the boat list, "The player's boat"), report intervals and random groups (the
+campaign's; see "Keys").
+
+### Deck cargo
+
+A ship shows the deck cargo its mission's `CargoExt` names (`opensh_sim::deck_cargo`;
+`notes/content/units/deck-cargo.md`): the index picks entry `CargoExt + 1` of
+`data/Sea/CargoDef.cfg`, whose `LinkName` is the cargo model (a library root; `NULL`, -1, an
+index past the table or a date outside the entry's window: none). Only a model with
+deck-cargo nodes carries it (a node name containing `Cargo_Parent`: no stock model; in both
+packs the C3 freighter's bow and stern and the `LLS` freighter's stern). The mission chooses,
+not the seed: the same mission puts the same cargo on the same ships. The loading steps set
+`UnitInfo::deck_cargo` (`finish_scenario`, groups streamed in with `spawn_group`, units a
+save adds); saves keep `CargoExt` (`cargo_ext`), and the cargo is chosen again on restore.
+The snapshot carries it (`UnitView::deck_cargo`).
+
+The model is assembled with the cargo (`UnitOptions::deck_cargo`, `opensh_assets::cargo`):
+the cargo model's root hangs on every deck-cargo node, so it moves with that node's hull
+half, breaks with it and sinks with the ship. The world keeps one model per hull and cargo
+(slot key `<model>#cargo=<cargo>`). The nodes lie at the model's origin in the data, inside
+the hull, so where the cargo stands is *our choice* (`cargo::deck_place`): on the centre
+line, halfway along the node's hull half (the fore half from its bow to its aft end, the
+aft half from there to its stern), on the half's top surface there (the highest triangle
+of the half's hidden hull mesh over that point: the deck or a hatch).
+
+The cargo changes nothing else: the table gives no weight, the class's displacement and
+tonnage stay. The museum and the recognition manual show classes without a mission, so
+without cargo. OAE's library lacks most cargo models (25 of its 31), so most OAE cargo
+shows nothing.
+
+Checked: `real_cargo_survey` (opensh-assets: the cargo-node models and table sizes of every
+set), `real_cargo_mounts` (the packs' C3 carries each cargo model its library has on both
+nodes, on deck, one forward and one aft), `real_deck_cargo_missions` (opensh-sim: GWX's
+Arctic convoy gives its two C3s containers and trucks with two seeds alike; no stock ship
+carries any).
 
 ### Keys
 

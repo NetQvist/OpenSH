@@ -1,8 +1,8 @@
 //! Ids of OpenSH's own menu lines (`src/crates/opensh-formats/strings/en_opensh.txt`, ids
-//! 90300–90499): the text of the pages only OpenSH has (graphics, controls, mod options)
-//! and of what no set's string table words. [`crate::Ui::menu_string`] resolves them after
-//! the set's own strings (`documentation/game/event-log.md`, "Where a line's text comes
-//! from").
+//! 90300–90499): the text of the pages only OpenSH has (graphics, controls, mod options,
+//! career import) and of what no set's string table words. [`crate::Ui::menu_string`]
+//! resolves them after the set's own strings (`documentation/game/event-log.md`, "Where a
+//! line's text comes from").
 
 /// The graphics page's row labels, by [`super::graphics::Row`] (+0 … +19).
 pub const GRAPHICS_ROWS: u32 = 90300;
@@ -129,3 +129,28 @@ pub const CAREER_PATROL: u32 = 90422;
 pub const NEXT_PATROL: u32 = 90423;
 /// The word before a boat's version in the boat header ("Type").
 pub const BOAT_TYPE: u32 = 90424;
+/// SAVED CAREER's button to import a career of the original game.
+pub const IMPORT: u32 = 90440;
+/// The import question's title.
+pub const IMPORT_TITLE: u32 = 90441;
+/// The import question (folder name, number, count).
+pub const IMPORT_ASK: u32 = 90442;
+/// The import question's button to the next career found.
+pub const IMPORT_NEXT: u32 = 90443;
+/// The import question's cancel button.
+pub const IMPORT_CANCEL: u32 = 90444;
+/// No career of the original found.
+pub const IMPORT_NONE: u32 = 90445;
+/// Imported (the captain).
+pub const IMPORTED: u32 = 90446;
+/// The heading of the import report's lines.
+pub const NOT_CARRIED_OVER: u32 = 90447;
+/// The import failed (why).
+pub const IMPORT_FAILED: u32 = 90448;
+/// The import messages' button.
+pub const IMPORT_OK: u32 = 90449;
+/// The option rows past the graphics block, by [`super::graphics::Row`] (+0 … +9 after
+/// the 20 graphics rows).
+pub const OPTION_ROWS: u32 = 90460;
+/// Their notes, same order (+0 … +9).
+pub const OPTION_NOTES: u32 = 90470;

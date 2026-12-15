@@ -507,6 +507,7 @@ impl Renderer {
             .reflection
             .ocean_bind_group(slot, passes.reflection.is_some());
         self.forward.record(
+            device,
             encoder,
             &cx,
             passes.clear,
@@ -517,6 +518,7 @@ impl Renderer {
                 || self.precip.count() > 0
                 || self.glare.active()
                 || post.motion,
+            main,
             stats,
         );
         mark(encoder, 3);

@@ -44,28 +44,35 @@ game, all on one renderer and one sound output.
 - **Mod options** (`opensh_app::mod_options`, page `screens/mod_options.rs`, *ours*: in the
   original install a pack's optional mods are enabled by a separate launcher): the
   profile's catalogue `[MOD OPTION LIST]` (`<name>=<exclusive group or -> | <description>`,
-  in layer order; GWX: the 15 optional mods of the KC manual, mod-pack documentation,
-  clean-room rewrite, described in our own words; stock and OAE have none) matched with the
+  in layer order; GWX: the 15 optional mods of the KC manual; OAE: the 23 optional mods and
+  submods of the edition manual, the 1.5 readme, the sound update, the patch kit and the
+  add-on's tower fix; mod-pack documentation, clean-room rewrite, described in our own
+  words; stock has none) matched with the
   mod folders on disk: the settings file's `[ModOptions] Folder=`, else the profile's
-  `[MOD OPTIONS] Folder` (GWX `MODS`, the mod enabler's default) inside each data root next
+  `[MOD OPTIONS] Folder` (GWX and OAE `MODS`, the mod enabler's default) inside each data root next
   to its `data/`; each folder below it is one mod laid out like a data root
   (`<mod>/data/...`) and belongs to the entry with the longest name its own name contains
   (letters and digits, any case); folders outside the catalogue are listed under their
   own names. Exclusive groups (*ours*, from the documents' descriptions): `crew badges`
   (No Medals on Crew, No Medals or Ranks on Crew) and `aircraft skins` (the North Africa
-  and RAAF packs, one theatre each). The page (options → "Mod options", shown only when the
+  and RAAF packs, one theatre each); OAE `campaign` (the Black Sea, Indian Ocean and
+  Mediterranean campaigns), `environment` (the Arctic and Atlantic waters and the pack's
+  earlier environment) and `screen layout` (the 1360x768 and 1366x768 interfaces). The
+  packs' default is none enabled, so is ours. The page (options → "Mod options", shown only when the
   set has options) lists them with `[x]`/`[  ]`/`[-]` (not installed), turns the selected
   one on or off (on turns the others of its group off), None, Apply; the choice is saved
   per data profile (`[ModOptions] gwx=A|B`, `game/settings.md`). At the next start
   `session::open_data` (`GameProfile::apply_mod_options`) lays the chosen, installed
   options over the data as mod layers (`Vfs::add_root`) in catalogue order, above the
   `--mod`/`OPENSH_MODS` layers, at most one per group (the first named); what each adds
-  and replaces is logged. Nothing in a data root or mod folder is written. The GWX data
-  set in `assets/` holds no optional-mod folders and no selector data (the pack's options
-  selector is a program; its documented switches are executable-patch settings, which
+  and replaces is logged. Nothing in a data root or mod folder is written. The GWX and
+  OAE data sets in `assets/` hold no optional-mod folders and no selector data (the packs'
+  options selectors are programs; its documented switches are executable-patch settings, which
   the patch settings file covers), so there the page lists the catalogue as not installed. Real-data
   tests: `opensh-app` `real_mod_options` (the GWX list; one per group; a chosen option's
-  file overrides the data, with mod folders made in the temporary folder).
+  file overrides the data; for OAE each option alone swaps in its own file, none leaves the
+  data, one per group; mod folders made in the temporary folder, named as the documents
+  spell them).
 - **Loading screen** (`loading.rs`): the layout has no loading page. The picture is the
   mission folder's `Media.cfg` `[Loading] Map=` (stock: `SingleMissions.tga` for every
   single mission; `notes/formats/cfg.md`) in `data/Menu/Loading/`, placed like a stock

@@ -866,6 +866,20 @@ impl<'a> ModelBuilder<'a> {
         Ok(())
     }
 
+    /// Adds the subtree of node `node` of a scene file under model node `parent`, its root
+    /// at `local` from the parent (deck cargo on its node, `unit` module).
+    pub(crate) fn hang_node(
+        &mut self,
+        path: &str,
+        node: ObjectId,
+        parent: usize,
+        local: Mat4,
+    ) -> Result<(), AssetError> {
+        let scene = self.scene(path)?;
+        self.add_subtree(&scene, path, node, Some(parent), Some(local));
+        Ok(())
+    }
+
     fn mount_node_index(&self, mount: usize) -> Option<usize> {
         let node = self.model.mount_points.get(mount).map(|m| m.node);
         if node.is_none() {

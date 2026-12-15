@@ -69,7 +69,7 @@ By task:
 
 ## Environment variables
 `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`, `OPENSH_GAME`, `OPENSH_MOD_DOCS`,
-`OPENSH_FORBIDDEN_NAMES` (terms for `tools/name_check.py`), `OPENSH_CONFIG` (game settings file, optional), `OPENSH_MODS` (mod layers over the data, optional), `OPENSH_PROFILE` (force stock/oae/gwx, optional), `OPENSH_BUILD` (build output root, optional) — see
+`OPENSH_FORBIDDEN_NAMES` (terms for `tools/name_check.py`), `OPENSH_CONFIG` (game settings file, optional), `OPENSH_MODS` (mod layers over the data, optional), `OPENSH_PROFILE` (force stock/oae/gwx, optional), `OPENSH_BUILD` (build output root, optional), `OPENSH_IMPORT_CAREERS` (folders to look for the original's careers to import, optional) — see
 `documentation/building.md`.
 
 ## Build

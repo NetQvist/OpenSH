@@ -17,4 +17,5 @@ mission parser and unit/route types). Depends on `opensh-core`, `opensh-formats`
 | `air-patrols.md` | Air patrols. | changing campaign aircraft. |
 | `living-world.md` | The living world (`world`): air, land defences, contact reports, orders and packs, resupply and the dock prompt, other boats attacking. | changing traffic, shore batteries, searchlights, harbours, packs or AI boats around the player. |
 | `careers.md` | Careers, requests and outcomes at sea (grid change, abandon ship, surrender, headquarters' replies), between patrols, career save file. | changing a career, its requests, refits, awards or the career save. |
+| `career-import.md` | Importing a career of the original game (menu and `--import-career`): what is carried over, the rules of ours, the report. | changing the import or the career fields it fills. |
 | `statistics.md` | Statistics from the real data. | checking spawn counts. |

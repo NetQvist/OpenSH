@@ -72,7 +72,10 @@ English (the data has no strings for them). The rows come from `FrontEndData::ke
 with one row per setting ("label:  value", `graphics::Row`): window mode, resolution,
 vertical sync, frame rate limit, render scale, upscaling, brightness (gamma), anti-aliasing,
 texture filtering, shadows, sea reflections, bloom, motion blur, field of view, sharpening,
-interface scaling, crisp text, surface detail, HDR output and paper white. "Previous" and "Next" step the selected row
+interface scaling, crisp text, surface detail, HDR output and paper white, then OpenSH's own
+game option "Record replays" (`Row::RecordReplays`, `[Replays] Record`, off by default; kept
+in the page's own `ReplayOptions`, Next on, Previous off; its label and note are in the own
+lines' option block 90460–90479, past the graphics rows' full block). "Previous" and "Next" step the selected row
 within what the display and GPU offer (`DisplayCaps` in `FrontEndData::display`, filled by
 the window: the monitor's resolutions, the MSAA counts, adaptive vsync, HDR output; the HDR
 row is shown only where the surface offers it), stopping at the ends; Defaults (OpenSH's);
@@ -126,7 +129,10 @@ profile, emits `SettingsChanged` and opens) `CareerMenu` (`Page career new`: NEW
 CONTINUE CAREER, shown only when a save has next orders → `CareerOffice` of the newest such
 save; SAVED CAREER → `LoadCareerPage` (`LoadCareer`: the saves newest first in
 `ListCareer`, their summary in `InfoCareers`, Load Save → office, Delete Save asks, then
-removes the file)). NEW CAREER → `NewCareer` (`Page career main`: year and flotilla
+removes the file; Import (OpenSH's own, in the hidden View Captain's Log's place, item
+`0x170000F0`) asks about each career of the original found in turn (Import / Next / Cancel)
+and imports the chosen one through the desk, selects it and shows what was not carried
+over: `campaign/career-import.md`)). NEW CAREER → `NewCareer` (`Page career main`: year and flotilla
 selectors from `data/Cfg/Flotilla.cfg`, their history texts (strings 260+ and 270+); the
 name box, difficulty and map markers hidden); Start draws the first grid
 (`CareerStart::draw_grid`, from the first row of the month's pool) and replaces the page

@@ -4,7 +4,7 @@
 //! data as mod layers at load (ADR 0019's layering; later layers win).
 //!
 //! Where the folders are: the settings file's `[ModOptions] Folder=` when given, else the
-//! profile's `[MOD OPTIONS] Folder` (GWX: `MODS`) inside each data root, next to its
+//! profile's `[MOD OPTIONS] Folder` (GWX and OAE: `MODS`) inside each data root, next to its
 //! `data/`. Each folder below it is one optional mod laid out like a data root
 //! (`<mod>/data/...`). A folder belongs to the first catalogue entry whose name its name
 //! contains (letters and digits, any case); folders matching no entry are listed under
@@ -270,5 +270,59 @@ mod tests {
         .to_vec();
         let names: Vec<&str> = c.resolve(&chosen).iter().map(|o| o.name.as_str()).collect();
         assert_eq!(names, ["No Medals or Ranks", "Zeta Extra"]);
+    }
+
+    /// The OAE catalogue (`profiles/oae.ini`): the documents' folder names find their
+    /// options, and each exclusive group keeps one.
+    #[test]
+    fn oae_catalogue_matches_the_documents_folder_names() {
+        let s = ProfileSettings::built_in(crate::profile::ProfileId::Oae);
+        assert_eq!(s.get(SECTION, "Folder").unwrap().value.trim(), "MODS");
+        let entries = s.section_pairs(LIST_SECTION);
+        assert_eq!(entries.len(), 23);
+        let folders = [
+            "New water (Arctic)",
+            "Widescreen MaGui modified (1366x768)",
+            "ANVART_STIEBLER_TURMSR01R02",
+            "Optional O2-Gauges",
+            "No U-mark",
+            "Late war sensors snorkel antennas",
+        ]
+        .map(|f| PathBuf::from("MODS").join(f))
+        .to_vec();
+        let c = Catalogue::build(&entries, folders, vec![]);
+        assert_eq!(c.options.len(), 23, "every folder found its option");
+        for (name, folder) in [
+            ("New Water Arctic", "New water (Arctic)"),
+            (
+                "Widescreen MaGui modified 1366x768",
+                "Widescreen MaGui modified (1366x768)",
+            ),
+            ("Stiebler Turms", "ANVART_STIEBLER_TURMSR01R02"),
+            ("Optional O2-Gauges", "Optional O2-Gauges"),
+            ("No U-mark", "No U-mark"),
+            (
+                "Late War Sensors Snorkel Antennas",
+                "Late war sensors snorkel antennas",
+            ),
+        ] {
+            assert_eq!(
+                c.get(name).unwrap().folder,
+                Some(PathBuf::from("MODS").join(folder)),
+                "{name}"
+            );
+        }
+        assert!(c.get("Late Sensors Compilation").unwrap().folder.is_none());
+        let group = |g: &str| -> Vec<&str> {
+            c.options
+                .iter()
+                .filter(|o| o.group.as_deref() == Some(g))
+                .map(|o| o.name.as_str())
+                .collect()
+        };
+        assert_eq!(group("campaign").len(), 3);
+        assert_eq!(group("environment").len(), 3);
+        assert_eq!(group("screen layout").len(), 2);
+        assert!(c.options.iter().all(|o| !o.description.is_empty()));
     }
 }

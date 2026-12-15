@@ -126,6 +126,9 @@ pub struct UnitView {
     /// from the bow; `sensors::radar::RadarState::aerial`): the model's aerial turns with
     /// the beam. `None` without a revolving set.
     pub radar_aerial: Option<f64>,
+    /// The deck cargo the ship shows (a library root, `deck_cargo`): its model hangs on
+    /// the model's deck-cargo nodes. `None` without.
+    pub deck_cargo: Option<Arc<str>>,
 }
 
 /// Rated shaft revolutions per minute per knot of the plant's flank speed when the data
@@ -231,6 +234,7 @@ impl Default for UnitView {
             shaft_rpm: 0.0,
             shaft_share: 0.0,
             radar_aerial: None,
+            deck_cargo: None,
         }
     }
 }
@@ -529,6 +533,7 @@ impl Snapshot {
                     shaft_rpm: shaft_rpm(state, id),
                     shaft_share: shaft_share(state, id),
                     radar_aerial: state.sensors.radar.aerial(id),
+                    deck_cargo: info.deck_cargo.clone(),
                 }
             })
             .collect();

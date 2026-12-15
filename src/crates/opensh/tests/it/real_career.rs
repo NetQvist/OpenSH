@@ -191,3 +191,41 @@ fn real_career_patrol_cycle() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// The original's careers found (`OPENSH_IMPORT_CAREERS`, the documents folder) import
+/// on the stock data: each gives a career save with orders that reads back
+/// (`documentation/campaign/career-import.md`). Skipped without data or careers.
+#[test]
+#[ignore = "needs OPENSH_DATA and careers of the original"]
+fn real_career_import() {
+    let Some(root) = stock_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let found = opensh::campaign::import::original_careers();
+    if found.is_empty() {
+        eprintln!("no career of the original found; skipped");
+        return;
+    }
+    let vfs = open_vfs(&[root]).unwrap();
+    let profile = save_profile(&vfs, SetRules::detect(&vfs).profile);
+    let data = opensh_campaign::career::CareerData::load(&vfs);
+    let dir = std::env::temp_dir().join(format!("opensh-career-import-{}", std::process::id()));
+    for folder in &found {
+        let (path, report) =
+            opensh::campaign::import::import_into(&data, &profile, folder, &dir, Vec::new())
+                .unwrap_or_else(|e| panic!("{}: {e:#}", folder.display()));
+        let c = read_save(&path, &profile).unwrap();
+        assert!(!c.captain.is_empty());
+        let o = c.orders.as_ref().expect("orders");
+        assert!(!o.grid.is_empty() && !o.base_name.is_empty());
+        assert!(!c.barracks.men.is_empty(), "a crew");
+        eprintln!(
+            "imported {} patrols, {} men; {} report lines",
+            c.patrols.len(),
+            c.barracks.men.len(),
+            report.lines().len()
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

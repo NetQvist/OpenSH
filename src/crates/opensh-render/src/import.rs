@@ -5,6 +5,11 @@
 //! uses), because a draw instance has one material. Meshes and textures shared between
 //! parts (`Arc` identity) are converted once.
 //!
+//! A room's data stores repeated pieces (the hanging food, cans, valve wheels) as
+//! meshes of their own with the same vertices; [`SceneImporter::sharing_geometry`] also
+//! converts those once (by content), so their draws become one instanced draw
+//! (`documentation/rendering/frame-survey.md`, proposal A (3)).
+//!
 //! [`SceneImporter::add_model`] returns a [`ModelInstances`] map (part → scene instances), so a
 //! caller can move parts later (animation) by rewriting instance transforms of the uploaded
 //! scene, without uploading meshes again.
@@ -81,12 +86,26 @@ pub struct SceneImporter {
     textures: HashMap<*const TextureAsset, usize>,
     /// (mesh pointer, submesh index) → scene mesh.
     meshes: HashMap<(*const MeshAsset, usize), usize>,
+    /// With [`Self::sharing_geometry`]: the content hash of the scene meshes added by
+    /// [`Self::add_model`] → those meshes.
+    by_content: Option<HashMap<u64, Vec<usize>>>,
 }
 
 impl SceneImporter {
     /// An empty importer (default lighting).
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An importer that also converts meshes with the same content once (equal vertices
+    /// and triangles under different mesh assets), so their draws are instanced. Only for
+    /// scenes whose shared meshes are never rewritten (the rooms, whose moving parts move
+    /// by their transforms; not the units, whose morphs write their meshes).
+    pub fn sharing_geometry() -> Self {
+        Self {
+            by_content: Some(HashMap::new()),
+            ..Self::default()
+        }
     }
 
     /// Adds every part of `model` placed at `world`; returns where its parts went.
@@ -212,10 +231,72 @@ impl SceneImporter {
             return Some(i);
         }
         let out = submesh_data(mesh, index, label)?;
-        let i = self.scene.add_mesh(out);
+        let i = match &mut self.by_content {
+            Some(by_content) => {
+                let same = by_content.entry(content_hash(&out)).or_default();
+                let found = same
+                    .iter()
+                    .copied()
+                    .find(|&j| same_geometry(&self.scene.meshes[j], &out));
+                found.unwrap_or_else(|| {
+                    let j = self.scene.add_mesh(out);
+                    same.push(j);
+                    j
+                })
+            }
+            None => self.scene.add_mesh(out),
+        };
         self.meshes.insert(key, i);
         Some(i)
     }
+}
+
+/// A hash of a mesh's vertices and triangles (not its label).
+fn content_hash(m: &MeshData) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let floats = m
+        .positions
+        .iter()
+        .chain(&m.normals)
+        .flat_map(|v| v.to_array())
+        .chain(
+            m.uv0
+                .iter()
+                .chain(m.uv1.iter().flatten())
+                .flat_map(|v| v.to_array()),
+        );
+    for f in floats {
+        f.to_bits().hash(&mut h);
+    }
+    m.uv1.is_some().hash(&mut h);
+    m.indices.hash(&mut h);
+    h.finish()
+}
+
+/// Equal vertices (bit for bit) and triangles.
+fn same_geometry(a: &MeshData, b: &MeshData) -> bool {
+    let bits = |v: &[glam::Vec3], w: &[glam::Vec3]| {
+        v.len() == w.len()
+            && v.iter()
+                .zip(w)
+                .all(|(x, y)| x.to_array().map(f32::to_bits) == y.to_array().map(f32::to_bits))
+    };
+    let bits2 = |v: &[glam::Vec2], w: &[glam::Vec2]| {
+        v.len() == w.len()
+            && v.iter()
+                .zip(w)
+                .all(|(x, y)| x.to_array().map(f32::to_bits) == y.to_array().map(f32::to_bits))
+    };
+    a.indices == b.indices
+        && bits(&a.positions, &b.positions)
+        && bits(&a.normals, &b.normals)
+        && bits2(&a.uv0, &b.uv0)
+        && match (&a.uv1, &b.uv1) {
+            (None, None) => true,
+            (Some(x), Some(y)) => bits2(x, y),
+            _ => false,
+        }
 }
 
 /// The vertices and triangles of submesh `index` of `mesh`, compacted to the vertices it
@@ -741,6 +822,48 @@ mod tests {
         assert_eq!(scene.meshes[1].indices, [0, 1, 2]);
         assert_eq!(scene.meshes[1].positions, [Vec3::ZERO, Vec3::Y, Vec3::Z]);
         scene.validate().unwrap();
+    }
+
+    #[test]
+    fn sharing_geometry_converts_equal_meshes_once() {
+        let mesh = |x: f32| {
+            Arc::new(MeshAsset {
+                positions: vec![Vec3::ZERO, Vec3::X * x, Vec3::Y],
+                normals: vec![Vec3::Z; 3],
+                uv0: vec![Vec2::ZERO; 3],
+                uv1: None,
+                indices: vec![0, 1, 2],
+                submeshes: vec![Submesh {
+                    material: 0,
+                    first_index: 0,
+                    index_count: 3,
+                }],
+                bounds: (Vec3::ZERO, Vec3::ONE),
+            })
+        };
+        let part = |mesh| Part {
+            name: "p".into(),
+            node: 0,
+            transform: Mat4::IDENTITY,
+            mesh,
+        };
+        // Two meshes of their own with the same vertices, and a third that differs.
+        let model = Model {
+            parts: vec![part(mesh(1.0)), part(mesh(1.0)), part(mesh(2.0))],
+            materials: vec![MaterialAsset::fallback()],
+            ..Model::default()
+        };
+        let meshes = |mut imp: SceneImporter| {
+            imp.add_model(&model, Mat4::IDENTITY);
+            let scene = imp.finish();
+            let used: Vec<_> = scene.instances.iter().map(|i| i.mesh).collect();
+            (scene.meshes.len(), used)
+        };
+        assert_eq!(meshes(SceneImporter::new()), (3, vec![0, 1, 2]));
+        assert_eq!(
+            meshes(SceneImporter::sharing_geometry()),
+            (2, vec![0, 0, 1])
+        );
     }
 
     #[test]

@@ -8,7 +8,7 @@ use glam::Vec3;
 use super::ocean::OceanPass;
 use super::terrain::TerrainPass;
 use super::{DEPTH_FORMAT, HDR_FORMAT, PassContext, sampler_entry, texture_entry, uniform_entry};
-use crate::batch::{PassKind, PipelineKey};
+use crate::batch::{Batch, PassKind, PipelineKey};
 use crate::gpu::{InstanceRaw, Vertex};
 use crate::mesh_pool::BoundMesh;
 use crate::renderer::FrameStats;
@@ -36,6 +36,58 @@ pub(crate) struct ForwardPass {
     forward_module: wgpu::ShaderModule,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     sky: wgpu::RenderPipeline,
+    /// MSAA sample count of the pipelines.
+    samples: u32,
+    /// The main view's opaque and masked draws as a render bundle (`frame.md`, "Render
+    /// bundles").
+    bundle: DrawBundle,
+}
+
+/// The opaque and masked draws of the last frames and, once they repeated, a render bundle
+/// of them, replayed while they stay the same: wgpu then encodes one bundle instead of a
+/// command per draw. The instance transforms are not part of it (the bundle reads the
+/// instance buffer, rewritten every frame), so a room tilting with the hull, crew posed
+/// into their meshes and lamps in the frame uniforms keep the bundle; a switched material,
+/// a draw culled in or out or a regrown instance buffer record it again.
+#[derive(Debug, Default)]
+struct DrawBundle {
+    /// The last frame's draws, with what the bundle binds for each.
+    draws: Vec<(Batch, wgpu::BindGroup)>,
+    /// What the bundle binds for all draws: the frame's group and the instance buffer.
+    shared: Option<(wgpu::BindGroup, wgpu::Buffer, u32)>,
+    bundle: Option<wgpu::RenderBundle>,
+}
+
+impl DrawBundle {
+    /// Compares `batches` with the last frame's draws and keeps them; `true` when they
+    /// are the same (the bundle, if made, is still valid).
+    fn same(&mut self, cx: &PassContext<'_>, batches: &[Batch], samples: u32) -> bool {
+        let material = |b: &Batch| {
+            &cx.materials
+                .get(b.material)
+                .expect("checked above")
+                .bind_group
+        };
+        let shared = self.shared.as_ref().is_some_and(|(frame, instances, s)| {
+            frame == cx.frame_bind_group && instances == cx.instances && *s == samples
+        });
+        if shared
+            && self.draws.len() == batches.len()
+            && self
+                .draws
+                .iter()
+                .zip(batches)
+                .all(|((a, g), b)| a == b && g == material(b))
+        {
+            return true;
+        }
+        self.bundle = None;
+        self.shared = Some((cx.frame_bind_group.clone(), cx.instances.clone(), samples));
+        self.draws.clear();
+        self.draws
+            .extend(batches.iter().map(|b| (b.clone(), material(b).clone())));
+        false
+    }
 }
 
 impl ForwardPass {
@@ -110,6 +162,8 @@ impl ForwardPass {
             forward_module,
             pipelines: HashMap::new(),
             sky,
+            samples,
+            bundle: DrawBundle::default(),
         };
         pass.make_pipelines(device, samples);
         pass
@@ -123,6 +177,8 @@ impl ForwardPass {
     }
 
     fn make_pipelines(&mut self, device: &wgpu::Device, samples: u32) {
+        self.samples = samples;
+        self.bundle = DrawBundle::default();
         self.pipelines.clear();
         for pass in [PassKind::Opaque, PassKind::Mask, PassKind::Blend] {
             for double_sided in [false, true] {
@@ -152,10 +208,13 @@ impl ForwardPass {
     /// Records the pass: `clear` is the background colour (ignored by the sky); `terrain`
     /// and then `ocean` (prepared for this frame, with the view's reflection picture) are
     /// drawn after opaque and masked geometry; `keep_depth`
-    /// stores the depth buffer for a later pass (the effects' soft particles).
+    /// stores the depth buffer for a later pass (the effects' soft particles); `bundle`
+    /// replays the opaque and masked draws from a render bundle while they repeat (the
+    /// main view; [`DrawBundle`]).
     #[allow(clippy::too_many_arguments)]
     pub fn record(
-        &self,
+        &mut self,
+        device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         cx: &PassContext<'_>,
         clear: Vec3,
@@ -163,6 +222,7 @@ impl ForwardPass {
         terrain: Option<&TerrainPass>,
         ocean: Option<(&OceanPass, &wgpu::BindGroup)>,
         keep_depth: bool,
+        bundle: bool,
         stats: &mut FrameStats,
     ) {
         let targets = cx.targets;
@@ -211,47 +271,90 @@ impl ForwardPass {
             .iter()
             .position(|b| b.key.pass == PassKind::Blend)
             .unwrap_or(batches.len());
+        let (depth_writing, blended) = batches.split_at(first_blend);
+        let replay = bundle && !depth_writing.is_empty() && {
+            let samples = self.samples;
+            self.bundle.same(cx, depth_writing, samples)
+        };
+        if replay {
+            if self.bundle.bundle.is_none() {
+                let mut enc =
+                    device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+                        label: Some("forward draws"),
+                        color_formats: &[Some(HDR_FORMAT)],
+                        depth_stencil: Some(wgpu::RenderBundleDepthStencil {
+                            format: DEPTH_FORMAT,
+                            depth_read_only: false,
+                            stencil_read_only: true,
+                        }),
+                        sample_count: self.samples,
+                        multiview: None,
+                    });
+                enc.set_bind_group(0, cx.frame_bind_group, &[]);
+                enc.set_vertex_buffer(1, cx.instances.slice(..));
+                self.draw_batches(&mut enc, cx, depth_writing, &mut FrameStats::default());
+                self.bundle.bundle = Some(enc.finish(&wgpu::RenderBundleDescriptor {
+                    label: Some("forward draws"),
+                }));
+            }
+            pass.execute_bundles(self.bundle.bundle.iter());
+            count_batches(cx, depth_writing, stats);
+            stats.bundled_draw_calls += depth_writing.len() as u32;
+            // A bundle leaves the pass's bindings unset.
+            pass.set_bind_group(0, cx.frame_bind_group, &[]);
+            pass.set_vertex_buffer(1, cx.instances.slice(..));
+        } else {
+            self.draw_batches(&mut pass, cx, depth_writing, stats);
+        }
+        // Terrain, ocean and sky after the last opaque or masked batch, before blended ones.
+        if let Some(terrain) = terrain {
+            terrain.draw(&mut pass, stats);
+        }
+        if let Some((ocean, reflection)) = ocean {
+            ocean.draw(&mut pass, reflection, stats);
+        }
+        if sky {
+            pass.set_pipeline(&self.sky);
+            pass.draw(0..3, 0..1);
+        }
+        self.draw_batches(&mut pass, cx, blended, stats);
+    }
+
+    /// Records `batches` (state set from scratch: pipeline, material, mesh buffers).
+    fn draw_batches<'a>(
+        &self,
+        pass: &mut impl wgpu::util::RenderEncoder<'a>,
+        cx: &PassContext<'_>,
+        batches: &[Batch],
+        stats: &mut FrameStats,
+    ) {
         let mut current: Option<PipelineKey> = None;
         let mut current_material = None;
         let mut bound = BoundMesh::default();
-        // Terrain, ocean and sky after the last opaque or masked batch, before blended ones.
-        let background = |pass: &mut wgpu::RenderPass<'_>, stats: &mut FrameStats| {
-            if let Some(terrain) = terrain {
-                terrain.draw(pass, stats);
-            }
-            if let Some((ocean, reflection)) = ocean {
-                ocean.draw(pass, reflection, stats);
-            }
-            if sky {
-                pass.set_pipeline(&self.sky);
-                pass.draw(0..3, 0..1);
-            }
-        };
-        for (i, b) in batches.iter().enumerate() {
-            if i == first_blend {
-                background(&mut pass, stats);
-                current = None;
-                current_material = None;
-                bound = BoundMesh::default();
-            }
+        for b in batches {
             if current != Some(b.key) {
                 pass.set_pipeline(&self.pipelines[&b.key]);
                 current = Some(b.key);
             }
             if current_material != Some(b.material) {
                 let m = cx.materials.get(b.material).expect("checked above");
-                pass.set_bind_group(1, &m.bind_group, &[]);
+                pass.set_bind_group(1, Some(&m.bind_group), &[]);
                 current_material = Some(b.material);
             }
             let mesh = cx.meshes.get(b.mesh).expect("checked above");
-            bound.draw(&mut pass, mesh, b.instances.clone());
-            stats.draw_calls += 1;
-            stats.instances += b.instances.len() as u32;
-            stats.triangles += u64::from(mesh.index_count / 3) * b.instances.len() as u64;
+            bound.draw(pass, mesh, b.instances.clone());
         }
-        if first_blend == batches.len() {
-            background(&mut pass, stats);
-        }
+        count_batches(cx, batches, stats);
+    }
+}
+
+/// Adds `batches` to the frame's draw counts.
+fn count_batches(cx: &PassContext<'_>, batches: &[Batch], stats: &mut FrameStats) {
+    for b in batches {
+        let mesh = cx.meshes.get(b.mesh).expect("checked above");
+        stats.draw_calls += 1;
+        stats.instances += b.instances.len() as u32;
+        stats.triangles += u64::from(mesh.index_count / 3) * b.instances.len() as u64;
     }
 }
 

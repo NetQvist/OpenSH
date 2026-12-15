@@ -169,7 +169,7 @@ bytes, 2026-12-15; scratch scripts, then `real_missions_keys_explained`):
 
 ## Open questions
 
-- `SeaType` (0/80/150), `CargoExt`/`CargoInt` index tables, `EvolveFromEntryDate` semantics,
+- `SeaType` (0/80/150), `EvolveFromEntryDate` semantics,
   `CrewRating` scale names, unit-type codes (`Type`) -> semantic names, `Category` 0/1/2
   (and -1) in groups.
 - `ObjType` 3 (read as a bonus objective shown when achieved); `TonnageType` 0..2 names;

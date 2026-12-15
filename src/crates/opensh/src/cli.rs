@@ -87,6 +87,11 @@ pub struct Args {
     /// themselves into the replays folder).
     #[arg(long, conflicts_with = "menu_script")]
     pub record: Option<PathBuf>,
+    /// Import a career of the original game from its career folder (the captain's folder
+    /// of the original's user data; `documentation/campaign/career-import.md`) into the
+    /// careers folder next to the settings file, print what was not carried over, and exit.
+    #[arg(long, conflicts_with_all = ["mission", "scenario", "campaign", "menu", "menu_script", "replay", "record"])]
+    pub import_career: Option<PathBuf>,
     /// Allow saving (the in-game Save and the quick save, Shift+F5) in danger too: near
     /// hunting or alerted enemies, with a torpedo running, in a mission's opening
     /// (`documentation/saves.md`, "When saving is allowed").

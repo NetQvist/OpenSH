@@ -1,0 +1,750 @@
+//! Importing a career of the original game (`documentation/campaign/career-import.md`): the
+//! career folder the original writes in the player's documents (a folder per captain with
+//! `Careers_<n>.cfg`, `Patrols_<n>.cfg` and `Crew_Career_<nn>.cfg`, text files in the
+//! shared INI dialect; `notes/formats/career-files.md`) read into an OpenSH [`Career`].
+//!
+//! Carried over: the captain's name, renown, flotilla, boat (type, version, name), the
+//! date, the finished patrols (dates, grid, base, boat, orders carried out, hull, renown,
+//! the ships sunk by count and tonnage), the fit (tower, guns, systems), the torpedo load,
+//! the captain's decorations and the crew (names, grades, experience, patrols,
+//! qualifications, compartments, medals, wounds). What the career cannot hold is listed in
+//! the [`ImportReport`]. A patrol the original career had not finished is sailed again:
+//! its departure and grid become the next orders.
+
+use std::path::{Path, PathBuf};
+
+use opensh_formats::ini::{Comments, Ini, Section};
+use opensh_sim::crew::Health;
+use opensh_sim::crew::data::parse_roster;
+
+use crate::awards::{DECORATION_STRINGS, Decoration};
+use crate::barracks::{Barracks, Medal, start_tier};
+use crate::career::{
+    Career, CareerData, CareerEnd, Kill, KillKind, KillSide, LogEvent, PatrolRecord,
+    departure_minute,
+};
+use crate::flotilla::year_month_of;
+use crate::refit::BoatFit;
+use crate::time::{CampaignTime, MINUTES_PER_DAY};
+use opensh_sim::fit::{GunPos, Slot};
+
+/// The career file of a career folder (`Careers_<n>.cfg`).
+const CAREER_FILE: &str = "careers_";
+/// The patrol history file (`Patrols_<n>.cfg`).
+const PATROLS_FILE: &str = "patrols_";
+/// The crew file (`Crew_Career_<nn>.cfg`).
+const CREW_FILE: &str = "crew_career_";
+
+/// Why a folder could not be imported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportError {
+    /// The folder holds no career file (`Careers_<n>.cfg` with a `[CAREER n]` section).
+    NotACareer(String),
+    /// A file could not be read.
+    Io(String),
+    /// No flotilla of the data matches the career's.
+    NoFlotilla,
+    /// No boat of the data matches the career's.
+    NoBoat,
+    /// The flotilla gives no orders on the career's date (no base, no grid).
+    NoOrders,
+}
+
+impl std::fmt::Display for ImportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ImportError::NotACareer(p) => write!(f, "{p}: no career file of the original"),
+            ImportError::Io(e) => write!(f, "{e}"),
+            ImportError::NoFlotilla => f.write_str("the career's flotilla is not in the data"),
+            ImportError::NoBoat => f.write_str("the career's boat is not in the data"),
+            ImportError::NoOrders => f.write_str("the flotilla gives no orders on that date"),
+        }
+    }
+}
+
+impl std::error::Error for ImportError {}
+
+/// The files of a career folder of the original, parsed.
+#[derive(Debug, Clone, Default)]
+pub struct OriginalCareer {
+    /// The folder's name (the captain's name).
+    pub folder: String,
+    /// `Careers_<n>.cfg`.
+    pub career: Ini,
+    /// `Patrols_<n>.cfg`, if present.
+    pub patrols: Option<Ini>,
+    /// `Crew_Career_<nn>.cfg`, if present.
+    pub crew: Option<Ini>,
+    /// Sub-folders (patrol saves of the original; not imported).
+    pub subfolders: Vec<String>,
+}
+
+impl OriginalCareer {
+    /// Reads a career folder.
+    pub fn read(folder: &Path) -> Result<OriginalCareer, ImportError> {
+        let io = |e: std::io::Error| ImportError::Io(format!("{}: {e}", folder.display()));
+        let mut files: Vec<(String, PathBuf)> = Vec::new();
+        let mut subfolders = Vec::new();
+        for entry in std::fs::read_dir(folder).map_err(io)? {
+            let entry = entry.map_err(io)?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.path().is_dir() {
+                subfolders.push(name);
+            } else {
+                files.push((name.to_ascii_lowercase(), entry.path()));
+            }
+        }
+        files.sort();
+        subfolders.sort();
+        let find = |prefix: &str| {
+            files
+                .iter()
+                .find(|(n, _)| n.starts_with(prefix) && n.ends_with(".cfg"))
+                .map(|(_, p)| p.clone())
+        };
+        let read = |p: Option<PathBuf>| -> Result<Option<Vec<u8>>, ImportError> {
+            p.map(|p| std::fs::read(&p).map_err(io)).transpose()
+        };
+        let not = || ImportError::NotACareer(folder.display().to_string());
+        let career = read(find(CAREER_FILE))?.ok_or_else(not)?;
+        let name = folder
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut c = OriginalCareer::from_bytes(
+            &name,
+            &career,
+            read(find(PATROLS_FILE))?.as_deref(),
+            read(find(CREW_FILE))?.as_deref(),
+        )
+        .ok_or_else(not)?;
+        c.subfolders = subfolders;
+        Ok(c)
+    }
+
+    /// The career of the files' bytes; `None` when the career file has no `[CAREER n]`.
+    pub fn from_bytes(
+        folder: &str,
+        career: &[u8],
+        patrols: Option<&[u8]>,
+        crew: Option<&[u8]>,
+    ) -> Option<OriginalCareer> {
+        let parse = |b: &[u8]| Ini::parse(b, Comments::Inline);
+        let c = OriginalCareer {
+            folder: folder.to_string(),
+            career: parse(career),
+            patrols: patrols.map(parse),
+            crew: crew.map(parse),
+            subfolders: Vec::new(),
+        };
+        c.section().is_some().then_some(c)
+    }
+
+    /// The `[CAREER n]` section.
+    fn section(&self) -> Option<&Section> {
+        self.career
+            .sections
+            .iter()
+            .find(|s| is_numbered(&s.name, "CAREER"))
+    }
+
+    /// The `[PATROL n]` sections by their number.
+    fn patrol_sections(&self) -> Vec<&Section> {
+        let mut p: Vec<&Section> = self
+            .patrols
+            .iter()
+            .flat_map(|i| i.sections.iter())
+            .filter(|s| is_numbered(&s.name, "PATROL"))
+            .collect();
+        p.sort_by_key(|s| s.int_or("PatrolNumber", 0));
+        p
+    }
+
+    /// The captain's name (`PlayerName`, else the folder's).
+    pub fn captain(&self) -> String {
+        let name = self
+            .section()
+            .map(|s| s.text("PlayerName"))
+            .unwrap_or_default();
+        let name = name.trim();
+        if name.is_empty() {
+            self.folder.trim().to_string()
+        } else {
+            name.to_string()
+        }
+    }
+}
+
+/// `[<prefix> <number>]`.
+fn is_numbered(name: &str, prefix: &str) -> bool {
+    name.len() > prefix.len()
+        && name[..prefix.len()].eq_ignore_ascii_case(prefix)
+        && name[prefix.len()..].trim().parse::<u32>().is_ok()
+}
+
+/// What an import could not carry over, as `key=value` lines of the original's files with
+/// a reason, and what it carried over on a reading of ours.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportReport {
+    /// Values not carried over.
+    pub not_mapped: Vec<String>,
+    /// Values carried over on an unverified reading.
+    pub unverified: Vec<String>,
+}
+
+impl ImportReport {
+    fn skip(&mut self, what: impl Into<String>) {
+        self.not_mapped.push(what.into());
+    }
+
+    fn guess(&mut self, what: impl Into<String>) {
+        self.unverified.push(what.into());
+    }
+
+    /// The report as text lines (keys and values are the files' own).
+    pub fn lines(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        out.extend(
+            self.not_mapped
+                .iter()
+                .map(|l| format!("not carried over: {l}")),
+        );
+        out.extend(self.unverified.iter().map(|l| format!("unverified: {l}")));
+        out
+    }
+}
+
+/// A patrol of the original's history.
+struct OldPatrol {
+    number: u32,
+    start: CampaignTime,
+    end: Option<CampaignTime>,
+    section: Section,
+}
+
+fn time_of(s: &Section, prefix: &str) -> Option<CampaignTime> {
+    let n = |k: &str| s.int_or(&format!("{prefix}{k}"), 0);
+    let (y, m, d) = (n("Year"), n("Month"), n("Day"));
+    if y <= 0 || m <= 0 || d <= 0 {
+        return None;
+    }
+    CampaignTime::from_ymd_hm(
+        y as i32,
+        m as u32,
+        d as u32,
+        n("Hour").clamp(0, 23) as u32,
+        n("Min").clamp(0, 59) as u32,
+    )
+}
+
+/// A `Yes`/`true`/`1` value.
+fn yes(s: &Section, key: &str) -> bool {
+    s.get(key).is_some_and(|v| {
+        v.eq_ignore_ascii_case("yes") || v.eq_ignore_ascii_case("true") || v == "1"
+    })
+}
+
+/// The flotilla of a value of the files: a flotilla name string (`902`), else an index.
+fn flotilla_of(data: &CareerData, v: i64) -> Option<usize> {
+    let fl = &data.flotillas.flotillas;
+    fl.iter()
+        .position(|f| i64::from(f.string) == v)
+        .or_else(|| usize::try_from(v).ok().filter(|&i| i < fl.len()))
+}
+
+/// The German name of a base by its name string (`751`).
+fn base_name(data: &CareerData, string: i64) -> Option<String> {
+    data.flotillas
+        .flotillas
+        .iter()
+        .flat_map(|f| f.bases.iter())
+        .find(|b| i64::from(b.string) == string)
+        .map(|b| b.name.clone())
+}
+
+/// The keys of the tube and reserve places the career's torpedo load holds (as
+/// `[SUBMARINE_AMMO<n>]`'s default load, without the year digit); the external and extra
+/// places are reported.
+const LOAD_KEYS: [&str; 4] = ["ForeTube", "AftTubes", "ForeResIntern", "AftResIntern"];
+const OTHER_LOAD_KEYS: [&str; 3] = ["ForeResExtern", "ForeResExtra", "AftResExtern"];
+
+fn torpedo_load(s: &Section, report: &mut ImportReport) -> Vec<(usize, u32)> {
+    let mut counts: Vec<(usize, u32)> = Vec::new();
+    let places = |key: &str| {
+        (0..32)
+            .map_while(|i| s.get_i64(&format!("{key}{i}")))
+            .filter_map(|t| usize::try_from(t).ok())
+            .collect::<Vec<_>>()
+    };
+    for key in LOAD_KEYS {
+        for t in places(key) {
+            match counts.iter_mut().find(|(k, _)| *k == t) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((t, 1)),
+            }
+        }
+    }
+    for key in OTHER_LOAD_KEYS {
+        let p = places(key);
+        if !p.is_empty() {
+            report.skip(format!(
+                "{key}: {} torpedoes (no such places in the career)",
+                p.len()
+            ));
+        }
+    }
+    counts.sort_unstable();
+    counts
+}
+
+fn fit_of(s: &Section) -> BoatFit {
+    let idx = |k: &str| s.get_i64(k).and_then(|v| u32::try_from(v).ok());
+    BoatFit {
+        tower: idx("Z01"),
+        guns: GunPos::ALL
+            .into_iter()
+            .filter_map(|p| Some((p, idx(p.key())?)))
+            .collect(),
+        equipment: Slot::ALL
+            .into_iter()
+            .filter_map(|sl| Some((sl, idx(&format!("{}Upg", sl.key())).filter(|&v| v > 0)?)))
+            .collect(),
+    }
+}
+
+/// The ships of a finished patrol, by count and tonnage (the files keep no names): one
+/// entry per ship, the tonnage of its kind shared equally (*ours*).
+fn kills_of(s: &Section, at: CampaignTime) -> Vec<Kill> {
+    let n = |k: &str| s.int_or(k, 0).max(0) as usize;
+    let t = |k: &str| s.float_or(k, 0.0).max(0.0);
+    let merchants = n("MerchantShipsSunkNb");
+    let warships = n("WarShipsSunkNb");
+    let other = n("ShipsSunkNb").saturating_sub(merchants + warships);
+    let other_tons =
+        (t("TonnageSunk") - t("MerchantTonnageSunk") - t("WarshipTonnageSunk")).max(0.0);
+    let mut out = Vec::new();
+    for (count, tons, kind) in [
+        (merchants, t("MerchantTonnageSunk"), KillKind::Merchant),
+        (warships, t("WarshipTonnageSunk"), KillKind::Warship),
+        (other, other_tons, KillKind::Other),
+    ] {
+        for _ in 0..count {
+            out.push(Kill {
+                class: String::new(),
+                name: String::new(),
+                kind,
+                side: KillSide::Allied,
+                tonnage: tons / count as f64,
+                renown_awarded: 0.0,
+                time: at,
+            });
+        }
+    }
+    out
+}
+
+/// Patrol keys with no place in an OpenSH patrol record, reported when not zero.
+const PATROL_EXTRA: [&str; 12] = [
+    "PlanesDownNb",
+    "OffDead",
+    "PODead",
+    "SeamenDead",
+    "OffWounded",
+    "POWounded",
+    "SeamenWounded",
+    "PromotionsNb",
+    "NbMedalsUboat",
+    "NbMedalsFront",
+    "NbMedals2ndCross",
+    "NbMedals1stCross",
+];
+
+/// Career keys of the boat's systems' damage, reported when not zero (the career starts
+/// the next patrol repaired).
+const SYSTEMS: [&str; 8] = [
+    "AttackPeriscope",
+    "ObservationPeriscope",
+    "RadioAntenna",
+    "Hydrophone",
+    "Compressor",
+    "MainPump",
+    "FuelTank",
+    "DeckGun",
+];
+
+/// Imports `old` into a career of `data`: `realism` and `seed` as a new career's. See the
+/// module docs for what is carried over.
+pub fn import(
+    data: &CareerData,
+    old: &OriginalCareer,
+    realism: Vec<bool>,
+    seed: u64,
+) -> Result<(Career, ImportReport), ImportError> {
+    let mut report = ImportReport::default();
+    let cs = old
+        .section()
+        .ok_or_else(|| ImportError::NotACareer(old.folder.clone()))?;
+    let patrols: Vec<OldPatrol> = old
+        .patrol_sections()
+        .into_iter()
+        .filter_map(|s| {
+            Some(OldPatrol {
+                number: u32::try_from(s.int_or("PatrolNumber", 0)).ok()? + 1,
+                start: time_of(s, "Start")?,
+                end: time_of(s, "End"),
+                section: s.clone(),
+            })
+        })
+        .collect();
+    let last = patrols.last();
+    let open = last.filter(|p| p.end.is_none());
+    let done: Vec<&OldPatrol> = patrols.iter().filter(|p| p.end.is_some()).collect();
+
+    // The flotilla: the career's current one, the last patrol's, the history's last.
+    let nb_flot = cs.int_or("NbFlot", 0).max(0);
+    let flotilla = [
+        cs.get_i64("CrtFlotilla").filter(|&v| v >= 0),
+        last.and_then(|p| p.section.get_i64("Flotilla")),
+        (nb_flot > 0).then(|| cs.int_or(&format!("Flotilla{}", nb_flot - 1), -1)),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|v| flotilla_of(data, v))
+    .ok_or(ImportError::NoFlotilla)?;
+
+    // The boat: the career's, else the last patrol's.
+    let boat_of = |s: &Section| {
+        let t = usize::try_from(s.get_i64("SubType")?).ok()?;
+        let v = usize::try_from(s.get_i64("SubVersion")?).ok()?;
+        data.rules.boats.get(t)?.versions.get(v)?;
+        Some((t, v))
+    };
+    let boat = boat_of(cs)
+        .or_else(|| last.and_then(|p| boat_of(&p.section)))
+        .ok_or(ImportError::NoBoat)?;
+
+    // The next departure: an open patrol sails again; else the career's date, else the
+    // last return plus the stay in base (*ours*), at the career's hour of departure.
+    let number = open.map_or(done.len() as u32 + 1, |p| p.number);
+    let date = match open {
+        Some(p) => p.start,
+        None => {
+            let day = time_of(cs, "Crt")
+                .or_else(|| {
+                    let end = done.last()?.end?;
+                    Some(CampaignTime(
+                        end.0 + i64::from(data.rules.base_days()) * MINUTES_PER_DAY,
+                    ))
+                })
+                .ok_or(ImportError::NoOrders)?;
+            let day = day.0.div_euclid(MINUTES_PER_DAY) * MINUTES_PER_DAY;
+            CampaignTime(day + departure_minute(seed, number))
+        }
+    };
+    let started = patrols.first().map_or(date, |p| p.start);
+    let (year, ..) = date.ymd_hm();
+    let fl = data
+        .flotillas
+        .get(flotilla)
+        .ok_or(ImportError::NoFlotilla)?;
+
+    let mut orders = data
+        .orders(flotilla, number, date, boat, seed)
+        .ok_or(ImportError::NoOrders)?;
+    if let Some(grid) = open
+        .map(|p| p.section.text("PatrolArea"))
+        .filter(|g| !g.trim().is_empty())
+    {
+        orders.grid = grid.trim().to_string();
+    }
+    if let Some(p) = open {
+        report.skip(format!(
+            "patrol {} (not finished in the original: it is the next patrol)",
+            p.number
+        ));
+    }
+
+    // Renown: the current renown; earned over the career: the finished patrols'
+    // `DeltaRenown` (*ours*, unverified: the files keep no total, and the starting renown
+    // may hold the academy's bonus; the rank follows from it).
+    let renown = cs.float_or("Renown", 0.0);
+    for key in ["PlayerRank", "Experience"] {
+        if let Some(v) = cs.get(key) {
+            report.skip(format!("{key}={v} (the rank follows the renown earned)"));
+        }
+    }
+
+    // Patrol history.
+    let records: Vec<PatrolRecord> = done
+        .iter()
+        .map(|p| {
+            let s = &p.section;
+            let end = p.end.unwrap_or(p.start);
+            let pboat = boat_of(s).unwrap_or(boat);
+            for key in PATROL_EXTRA {
+                let v = s.float_or(key, 0.0);
+                if v != 0.0 {
+                    report.skip(format!("patrol {}: {key}={v}", p.number));
+                }
+            }
+            PatrolRecord {
+                number: p.number,
+                start: p.start,
+                end,
+                grid: s.text("PatrolArea").trim().to_string(),
+                base: base_name(data, s.int_or("EndLocation", -1)).unwrap_or_default(),
+                boat: data.rules.boat_name(pboat),
+                objectives: (
+                    yes(s, "ReachGridObjCompleted"),
+                    yes(s, "PatrolGridObjCompleted"),
+                ),
+                kills: kills_of(s, end),
+                renown: s.float_or("DeltaRenown", 0.0),
+                hull: (s.float_or("HullIntegrity", 100.0) / 100.0).clamp(0.0, 1.0),
+            }
+        })
+        .collect();
+    if !records.is_empty() {
+        report.guess("DeltaRenown as each patrol's renown and the renown earned");
+    }
+    let renown_earned = records.iter().map(|r| r.renown).sum::<f64>().max(0.0);
+
+    // Fit and load.
+    let mut fit = fit_of(cs);
+    if fit == BoatFit::default() {
+        fit = data.year_fit(boat, year);
+    }
+    let mut torpedoes = torpedo_load(cs, &mut report);
+    if torpedoes.is_empty() {
+        torpedoes = data.rules.default_load(boat, year);
+    }
+    for key in SYSTEMS {
+        let v = cs.float_or(key, 0.0);
+        if v != 0.0 {
+            report.skip(format!("{key}={v} (systems are repaired in base)"));
+        }
+    }
+
+    // The captain's decorations (`Medal<k>`: a `MedalScore` index, *ours*).
+    let mut decorations = Vec::new();
+    for k in 0..10 {
+        let Some(v) = cs.get_i64(&format!("Medal{k}")).filter(|&v| v >= 0) else {
+            continue;
+        };
+        match u8::try_from(v)
+            .ok()
+            .filter(|&i| usize::from(i) < DECORATION_STRINGS.len())
+        {
+            Some(index) => {
+                decorations.push(Decoration { index, at: date });
+                report.guess(format!("Medal{k}={v} as decoration {index}"));
+            }
+            None => report.skip(format!("Medal{k}={v}")),
+        }
+    }
+
+    // Since when in the flotilla: the history's last entry.
+    let flotilla_since = (nb_flot > 0)
+        .then(|| {
+            let k = nb_flot - 1;
+            let n = |p: &str| cs.int_or(&format!("{p}InFlotilla{k}"), 0);
+            let (y, m, d) = (n("StartYear"), n("StartMonth"), n("StartDay"));
+            (y > 0 && m > 0 && d > 0)
+                .then(|| CampaignTime::from_ymd_hm(y as i32, m as u32, d as u32, 0, 0))
+                .flatten()
+        })
+        .flatten()
+        .unwrap_or(started);
+
+    let ended = yes(cs, "WarOver").then_some(CareerEnd::WarOver);
+    if yes(cs, "Finished") && ended.is_none() {
+        report.skip("Finished=true (the career is imported as going on)");
+    }
+
+    let arrived = done.last().and_then(|p| p.end).unwrap_or(date);
+    let mut c = Career {
+        captain: old.captain(),
+        flotilla,
+        flotilla_string: fl.string,
+        started,
+        date,
+        boat,
+        boat_name: data.rules.boat_name(boat),
+        hull: last
+            .map(|p| p.section.text("SubName").trim().to_string())
+            .unwrap_or_default(),
+        renown,
+        renown_earned,
+        rank: data.rules.rank_level(renown_earned),
+        crew: data
+            .rules
+            .boats
+            .get(boat.0)
+            .map(|b| b.crew_max)
+            .unwrap_or_default(),
+        patrols: records,
+        orders: ended.is_none().then_some(orders),
+        torpedoes,
+        supply: fl
+            .entry_at(year_month_of(date))
+            .map(|e| e.torpedoes.clone())
+            .unwrap_or_default(),
+        realism,
+        seed,
+        ended,
+        fit,
+        refit_days: 0,
+        arrived,
+        flotilla_since,
+        planned: date,
+        barracks: Barracks::default(),
+        decorations,
+        log: Vec::new(),
+    };
+    c.log_at(started, LogEvent::Started);
+    for p in c.patrols.clone() {
+        c.log_at(
+            p.end,
+            LogEvent::PatrolEnded {
+                number: p.number,
+                renown: p.renown,
+            },
+        );
+    }
+    if let Some(ini) = &old.crew {
+        c.barracks = crew_of(
+            data,
+            ini,
+            boat.0,
+            start_tier(started.ymd_hm().0),
+            c.patrols.len(),
+            &mut report,
+        );
+        if !c.barracks.men.is_empty() {
+            c.sync_crew_count();
+        }
+    } else {
+        report.skip("no crew file: the flotilla's starting crew");
+    }
+    for f in &old.subfolders {
+        report.skip(format!("{f}/ (a patrol save of the original)"));
+    }
+    data.complete(&mut c);
+    Ok((c, report))
+}
+
+/// The crew of the career's crew file (the data rosters' form, `[CREW_MEMBER_n]`),
+/// placed as a new career's crew; medals (`MedalsInx<k>`, *ours*: in the menu strings'
+/// order, [`Medal::from_code`]) and the last patrol's wounds carried over.
+fn crew_of(
+    data: &CareerData,
+    ini: &Ini,
+    boat_type: usize,
+    tier: u8,
+    patrols: usize,
+    report: &mut ImportReport,
+) -> Barracks {
+    let entries = parse_roster(ini, &data.crew.crew);
+    let mut guessed = false;
+    let mut pending = 0u32;
+    let b = Barracks::from_entries(&entries, &data.crew, boat_type, tier, |e, man| {
+        let Some(s) = ini.section(&format!("CREW_MEMBER_{}", e.member.roster_slot)) else {
+            return;
+        };
+        man.head = s.int_or("HeadIdx", 0);
+        for k in 0..9 {
+            let Some(v) = s.get_i64(&format!("MedalsInx{k}")).filter(|&v| v >= 0) else {
+                continue;
+            };
+            if let Some(m) = u8::try_from(v).ok().and_then(Medal::from_code) {
+                man.medals.push(m);
+                guessed = true;
+            }
+        }
+        if yes(s, "WasWounded") || e.member.health == Health::Wounded {
+            man.wounded = true;
+            man.wounded_at = Some(patrols as u32);
+        }
+        pending += u32::from(yes(s, "Prom"))
+            + (0..9)
+                .map(|k| {
+                    u32::from(yes(s, &format!("Medal{k}"))) + u32::from(yes(s, &format!("Qual{k}")))
+                })
+                .sum::<u32>();
+    });
+    if guessed {
+        report.guess("crew MedalsInx<k> in the menu strings' medal order");
+    }
+    if pending > 0 {
+        report.skip(format!(
+            "{pending} pending crew promotions, medals and qualifications"
+        ));
+    }
+    let named = entries.len();
+    if named > b.men.len() {
+        report.skip(format!(
+            "{} men of the crew file not aboard (no compartment or over the boat's complement)",
+            named - b.men.len()
+        ));
+    }
+    b
+}
+
+/// The career folders under `roots`: each root itself, `<root>/<name>`,
+/// `<root>/Careers/<name>`, `<root>/data/cfg/Careers/<name>` and
+/// `<root>/<any>/data/cfg/Careers/<name>` (the original's user-data folder in the
+/// documents) holding a `Careers_<n>.cfg`; sorted, without repeats.
+pub fn find_careers(roots: &[PathBuf]) -> Vec<PathBuf> {
+    fn dirs(p: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(p)
+            .map(|r| {
+                r.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.is_dir())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    fn child(p: &Path, name: &str) -> Option<PathBuf> {
+        dirs(p).into_iter().find(|d| {
+            d.file_name()
+                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name))
+        })
+    }
+    fn careers_in(p: &Path) -> Vec<PathBuf> {
+        let Some(c) = child(p, "data")
+            .and_then(|d| child(&d, "cfg"))
+            .and_then(|d| child(&d, "Careers"))
+        else {
+            return Vec::new();
+        };
+        dirs(&c)
+    }
+    let is_career = |p: &Path| {
+        std::fs::read_dir(p).is_ok_and(|r| {
+            r.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+                n.starts_with(CAREER_FILE) && n.ends_with(".cfg") && e.path().is_file()
+            })
+        })
+    };
+    let mut out = Vec::new();
+    for root in roots {
+        let mut candidates = vec![root.clone()];
+        candidates.extend(dirs(root));
+        if let Some(c) = child(root, "Careers") {
+            candidates.extend(dirs(&c));
+        }
+        candidates.extend(careers_in(root));
+        for d in dirs(root) {
+            candidates.extend(careers_in(&d));
+        }
+        out.extend(candidates.into_iter().filter(|p| is_career(p)));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[cfg(test)]
+mod tests;

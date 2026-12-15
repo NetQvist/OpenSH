@@ -10,8 +10,9 @@ same start gives the same game. Cameras, the HUD and time compression never touc
 
 ## Recording
 
-- **Off by default.** Recording is a feature the player turns on: `[Replays] Record=1` in
-  the settings file (`settings.md`; no options page edits it yet). The command-line requests
+- **Off by default.** Recording is a feature the player turns on: the "Record replays" row
+  of the Graphics page (Next on, Apply; `ui/screens.md`), saved as `[Replays] Record=1` in
+  the settings file (`settings.md`); it takes effect from the next game. The command-line requests
   below (`--record`, `--replay`) work whatever the setting.
 - **Window (when on):** every game the window starts (a mission, a career or free patrol, a
   loaded save) records from its first tick to its end, when the simulation thread stops (Exit
@@ -106,7 +107,9 @@ tests catch it (`real_replay`, `tests.md`). Things that would break replays:
   (`opensh_sim::order_text`); the file reads back; newer, older, foreign-kind, other-data and
   damaged files refused; a playback gives the orders at their ticks and reports the first
   hash that differs; only the game's own oldest recordings are pruned; a window game
-  records only with the setting on, off by default (`replay`, `config`).
+  records only with the setting on, off by default (`replay`, `config`); the Graphics
+  page's row turns it on and off and its label and note are own lines past the graphics
+  block (`graphics`).
 - Real data (`real_replay`): the escort scenario recorded with helm, depth, a torpedo and
   silent running, read back from its text, rebuilt and played back in step; the same with one
   telegraph order changed parts and names the tick; a ten-minute free campaign patrol

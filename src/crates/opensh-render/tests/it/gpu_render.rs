@@ -863,3 +863,59 @@ fn gpu_render_underwater_hull_keeps_texture_in_rain() {
         assert!(hi < 245.0, "below={below}: blown out ({hi})");
     }
 }
+
+/// The forward pass replays repeated opaque and masked draws from a render bundle
+/// (`documentation/rendering/frame.md`, "Render bundles"): the picture is the same as
+/// drawn command by command, and a changed draw list is drawn afresh.
+#[test]
+fn gpu_render_bundle_replays_same_picture() {
+    let Some(mut r) = renderer() else { return };
+    r.set_bloom_settings(BloomSettings::OFF);
+    r.set_exposure_settings(ExposureSettings::MANUAL);
+    let mut s = masked_quad_scene();
+    let cube = s.add_mesh(cuboid(Vec3::splat(0.2)));
+    let grey = s.add_material(MaterialDesc {
+        base_color_factor: Vec4::new(0.5, 0.6, 0.7, 1.0),
+        ..Default::default()
+    });
+    let glass = s.add_material(MaterialDesc {
+        base_color_factor: Vec4::new(0.2, 0.9, 0.2, 0.5),
+        alpha_mode: AlphaMode::Blend,
+        ..Default::default()
+    });
+    for x in [-0.6f32, 0.0, 0.6] {
+        s.add_instance(cube, grey, Mat4::from_translation(Vec3::new(x, -0.5, 0.5)));
+    }
+    s.add_instance(
+        cube,
+        glass,
+        Mat4::from_translation(Vec3::new(0.3, 0.5, 0.8)),
+    );
+    let scene = r.upload_scene(&s).unwrap();
+    let frame = scene.frame(front_camera());
+    let first = r.render_image(&frame, 64, 64).unwrap();
+    assert_eq!(r.last_frame_stats().bundled_draw_calls, 0);
+    let second = r.render_image(&frame, 64, 64).unwrap();
+    let third = r.render_image(&frame, 64, 64).unwrap();
+    let stats = r.last_frame_stats();
+    // The quad and the cubes (two batches) from the bundle; the glass drawn alone.
+    assert_eq!((stats.bundled_draw_calls, stats.draw_calls), (2, 3));
+    assert!(first.pixels == second.pixels && first.pixels == third.pixels);
+
+    // One cube fewer: drawn command by command, as a fresh renderer draws it.
+    let fewer: Vec<_> = scene.instances[..3]
+        .iter()
+        .chain(&scene.instances[4..])
+        .copied()
+        .collect();
+    let frame = FrameDesc {
+        instances: &fewer,
+        ..frame
+    };
+    let changed = r.render_image(&frame, 64, 64).unwrap();
+    assert_eq!(r.last_frame_stats().bundled_draw_calls, 0);
+    assert_ne!(changed.pixels, third.pixels);
+    let again = r.render_image(&frame, 64, 64).unwrap();
+    assert_eq!(r.last_frame_stats().bundled_draw_calls, 2);
+    assert_eq!(changed.pixels, again.pixels);
+}

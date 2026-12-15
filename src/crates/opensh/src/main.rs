@@ -40,6 +40,9 @@ fn main() -> Result<()> {
     if args.width == 0 || args.height == 0 {
         bail!("--width and --height must be positive");
     }
+    if let Some(folder) = args.import_career.as_deref() {
+        return opensh::campaign::import::run(&args, folder);
+    }
     if let Some(path) = args.replay.as_deref().filter(|_| args.verify) {
         return opensh::replay::verify(&args, path);
     }

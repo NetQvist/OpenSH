@@ -25,7 +25,7 @@
 
 use std::path::{Path, PathBuf};
 
-use opensh_formats::menu::ItemKind;
+use opensh_formats::menu::{ItemId, ItemKind};
 
 use super::career_desk::career_desk;
 use super::frontend::{MainMenu, Realism, Sound, Stub, Video, profile_line, profile_text, text_of};
@@ -1146,14 +1146,130 @@ impl Screen for PatrolHistory {
     }
 }
 
-/// SAVED CAREER (`Page LoadCareer`): the saves, their summary, load and delete.
+/// SAVED CAREER's added Import button (an item id free in the three data sets).
+const IMPORT_BUTTON: u32 = 0x1700_00F0;
+/// The button whose place Import takes: View Captain's Log (hidden, not implemented).
+const IMPORT_PLACE: u32 = 34;
+/// The most report lines the import message shows.
+const IMPORT_LINES: usize = 8;
+
+/// SAVED CAREER (`Page LoadCareer`): the saves, their summary, load and delete, and the
+/// import of a career of the original game (`documentation/campaign/career-import.md`):
+/// Import asks for each career folder found in turn (Import, Next, Cancel), imports the
+/// one chosen into the careers folder, selects it and shows what was not carried over.
 #[derive(Debug, Default)]
 pub struct LoadCareerPage {
     saves: Vec<SavedCareer>,
     selected: usize,
+    /// The original's career folders found by Import, and the one asked about.
+    found: Vec<PathBuf>,
+    found_at: usize,
 }
 
 impl LoadCareerPage {
+    /// Adds the Import button in View Captain's Log's place (once per interface); shown
+    /// when the game has a career desk and a careers folder.
+    fn add_import(cx: &mut ScreenCtx<'_>) {
+        let id = ItemId(IMPORT_BUTTON);
+        if cx.ui.tree.node(id).is_none()
+            && let Some(place) = cx.item_by_text(IMPORT_PLACE, Some(ItemKind::Button))
+            && let Some(node) = cx.ui.tree.node(place)
+        {
+            let mut item = cx.ui.tree.layout.items[node].clone();
+            item.id = id;
+            item.name = Some("Import".into());
+            item.text = None;
+            item.tooltip_text = None;
+            cx.ui.tree.push_item(item);
+        }
+        let text = cx.string(own::IMPORT);
+        cx.state.set_text(id, text);
+        let on = career_desk(cx.data).is_some() && cx.data.careers_dir.is_some();
+        cx.state.set_visible(id, on);
+    }
+
+    /// The question about the career folder found at `found_at`.
+    fn ask_import(&self, cx: &ScreenCtx<'_>) -> Nav {
+        let Some(folder) = self.found.get(self.found_at) else {
+            return Nav::Stay;
+        };
+        let name = folder
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut buttons = vec![cx.string(own::IMPORT)];
+        if self.found.len() > 1 {
+            buttons.push(cx.string(own::IMPORT_NEXT));
+        }
+        buttons.push(cx.string(own::IMPORT_CANCEL));
+        Nav::Ask(Dialog {
+            tag: "import career",
+            title: cx.string(own::IMPORT_TITLE),
+            text: format(
+                &cx.string(own::IMPORT_ASK),
+                &[
+                    Arg::from(name.as_str()),
+                    Arg::from((self.found_at + 1) as i64),
+                    Arg::from(self.found.len() as i64),
+                ],
+            ),
+            buttons,
+        })
+    }
+
+    /// A message after Import (one button).
+    fn import_message(cx: &ScreenCtx<'_>, text: String) -> Nav {
+        Nav::Ask(Dialog {
+            tag: "import done",
+            title: cx.string(own::IMPORT_TITLE),
+            text,
+            buttons: vec![cx.string(own::IMPORT_OK)],
+        })
+    }
+
+    /// Imports the career folder asked about; selects the new save and reports.
+    fn import(&mut self, cx: &mut ScreenCtx<'_>) -> Nav {
+        let (Some(desk), Some(dir), Some(folder)) = (
+            career_desk(cx.data),
+            cx.data.careers_dir.clone(),
+            self.found.get(self.found_at).cloned(),
+        ) else {
+            return Nav::Stay;
+        };
+        let realism = cx.data.settings.realism;
+        match desk.import_career(&dir, &folder, &realism) {
+            Ok((path, lines)) => {
+                self.list(cx);
+                if let Some(i) = self.saves.iter().position(|c| c.path == path) {
+                    self.selected = i;
+                    self.list(cx);
+                }
+                let captain = self
+                    .saves
+                    .get(self.selected)
+                    .map(|c| c.captain.clone())
+                    .unwrap_or_default();
+                let mut text = format(&cx.string(own::IMPORTED), &[Arg::from(captain.as_str())]);
+                if !lines.is_empty() {
+                    text.push('|');
+                    text.push_str(&cx.string(own::NOT_CARRIED_OVER));
+                    for l in lines.iter().take(IMPORT_LINES) {
+                        text.push('|');
+                        text.push_str(l);
+                    }
+                    if lines.len() > IMPORT_LINES {
+                        text.push_str("|...");
+                    }
+                }
+                Self::import_message(cx, text)
+            }
+            Err(e) => {
+                let text = format(&cx.string(own::IMPORT_FAILED), &[Arg::from(e.as_str())]);
+                Self::import_message(cx, text)
+            }
+        }
+    }
+
     fn list(&mut self, cx: &mut ScreenCtx<'_>) {
         self.saves = saved_careers(cx.data);
         self.selected = self.selected.min(self.saves.len().saturating_sub(1));
@@ -1230,6 +1346,7 @@ impl Screen for LoadCareerPage {
             let b = cx.item_by_text(t, Some(ItemKind::Button));
             cx.show(b, false);
         }
+        Self::add_import(cx);
         self.list(cx);
     }
 
@@ -1239,6 +1356,17 @@ impl Screen for LoadCareerPage {
                 self.selected = row.min(self.saves.len().saturating_sub(1));
                 self.show(cx);
                 Nav::Stay
+            }
+            UiEvent::Clicked(id) if id.0 == IMPORT_BUTTON => {
+                self.found = career_desk(cx.data)
+                    .map(|d| d.original_careers())
+                    .unwrap_or_default();
+                self.found_at = 0;
+                if self.found.is_empty() {
+                    Self::import_message(cx, cx.string(own::IMPORT_NONE))
+                } else {
+                    self.ask_import(cx)
+                }
             }
             UiEvent::Clicked(id) => match text_of(cx, id) {
                 Some(office_strings::LOAD) => match self.saves.get(self.selected) {
@@ -1261,6 +1389,17 @@ impl Screen for LoadCareerPage {
     }
 
     fn dialog(&mut self, cx: &mut ScreenCtx<'_>, tag: &'static str, button: usize) -> Nav {
+        if tag == "import career" {
+            let next = self.found.len() > 1 && button == 1;
+            return match button {
+                0 => self.import(cx),
+                _ if next => {
+                    self.found_at = (self.found_at + 1) % self.found.len();
+                    self.ask_import(cx)
+                }
+                _ => Nav::Stay,
+            };
+        }
         if tag == "delete career"
             && button == 0
             && let Some(c) = self.saves.get(self.selected)

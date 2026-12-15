@@ -589,4 +589,28 @@ impl CareerDesk for GameDesk {
         self.write(career, &c);
         Ok(said(Some(TRANSFER_APPROVED), "approved"))
     }
+    fn original_careers(&self) -> Vec<PathBuf> {
+        super::import::original_careers()
+    }
+
+    fn import_career(
+        &self,
+        dir: &Path,
+        folder: &Path,
+        realism: &[bool],
+    ) -> Result<(PathBuf, Vec<String>), String> {
+        let data = self.data();
+        let (path, report) =
+            super::import::import_into(&data, &self.profile, folder, dir, realism.to_vec())
+                .map_err(|e| {
+                    tracing::warn!("career import: {e:#}");
+                    format!("{e:#}")
+                })?;
+        tracing::info!(
+            "career imported from {} to {}",
+            folder.display(),
+            path.display()
+        );
+        Ok((path, report.lines()))
+    }
 }

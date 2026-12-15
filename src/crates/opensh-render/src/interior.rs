@@ -398,7 +398,9 @@ impl InteriorView {
     /// pass the uploaded scene to [`InteriorView::bind`]. A figure is hidden from the
     /// cameras the room's `HideObj` lists give its socket (the player's own station).
     pub fn with_crew(mut interior: Interior, crew: CrewSet) -> (Self, SceneDesc) {
-        let mut importer = SceneImporter::new();
+        // The room's repeated pieces (equal meshes of their own in the data) are drawn
+        // instanced.
+        let mut importer = SceneImporter::sharing_geometry();
         // The room's materials come first: scene material `i` is the model's material `i`.
         let instances = importer.add_model(&interior.model, Mat4::IDENTITY);
         let first_crew_material = importer.material_count();

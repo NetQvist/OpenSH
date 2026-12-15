@@ -317,4 +317,5 @@ man (`Name`, `Grade`, `Experience`, `Patrols`, `Qualifications`, `Medals`, `Comp
 (older development files) gets the year's standard fit, a crew and recruits on load
 (`CareerData::complete`). A save
 resumes at the start of the next patrol; a career patrol in progress is kept in a patrol save
-(`saves.md`, "Patrol saves").
+(`saves.md`, "Patrol saves"). A career of the original game is imported into such a save
+(`career-import.md`).

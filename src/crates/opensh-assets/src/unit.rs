@@ -68,6 +68,9 @@ pub struct UnitOptions {
     /// chose for its node (`NULL` takes the node's link away); a node the `.eqp` lacks is
     /// added. Applied after the dates and the loadout. Empty: the `.eqp`'s choice.
     pub fitted: Vec<EquipmentEntry>,
+    /// Deck cargo: the library root node (a `Sea/CargoDef.cfg` `LinkName`, [`crate::cargo`])
+    /// to mount on every deck-cargo node of the model (`Cargo_Parent_…`). `None`: no cargo.
+    pub deck_cargo: Option<String>,
 }
 
 /// One usable `[Equipment N]` entry.
@@ -275,7 +278,41 @@ pub fn load_unit(
     for e in &pending {
         tracing::debug!("{eqp_path}: no mount point for {} ({})", e.node, e.link);
     }
+    if let Some(cargo) = &options.deck_cargo {
+        add_deck_cargo(&mut b, dat_path, cargo);
+    }
     Ok(with_muzzles(b.finish()))
+}
+
+/// Mounts the library root `link` on every deck-cargo node of the model (`crate::cargo`):
+/// the cargo hangs on the node, so it moves with its hull half, at the node's deck place
+/// ([`crate::cargo::deck_place`]: the nodes all lie at the model's origin, inside the hull).
+fn add_deck_cargo(b: &mut ModelBuilder<'_>, dat_path: &str, link: &str) {
+    let nodes: Vec<usize> = b
+        .model()
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| crate::cargo::is_cargo_node(&n.name))
+        .map(|(i, _)| i)
+        .collect();
+    if nodes.is_empty() {
+        return;
+    }
+    let Some((path, root)) = library(b).find(link).cloned() else {
+        tracing::debug!("{dat_path}: deck cargo {link} not in data/Library");
+        return;
+    };
+    let scene = b.scene(dat_path).ok();
+    for node in nodes {
+        let local = scene
+            .as_deref()
+            .and_then(|s| crate::cargo::deck_place(b.model(), s, node))
+            .unwrap_or(Mat4::IDENTITY);
+        if let Err(e) = b.hang_node(&path, root, node, local) {
+            tracing::warn!("{dat_path}: deck cargo {link}: {e}");
+        }
+    }
 }
 
 /// `model` with its turrets' muzzles placed (after the equipment is in: a unit's own gun
@@ -759,7 +796,7 @@ fn turret_of(
 const MAX_MUZZLE_OFFSET: f32 = 5.0;
 
 /// Model-space transform of node `node` at rest.
-fn node_world(model: &Model, node: usize) -> Mat4 {
+pub(crate) fn node_world(model: &Model, node: usize) -> Mat4 {
     let mut m = model.nodes[node].local;
     let mut at = model.nodes[node].parent;
     while let Some(p) = at {

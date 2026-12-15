@@ -13,7 +13,7 @@ cargo run -p opensh -- --data <path to data root>
 No game data is included. Point `--data` (or `OPENSH_DATA`) at an original install or a mod
 pack root (`decisions/0003-data-roots-and-mods.md`). Mods go on top as layers: `--mod <dir>`
 (repeatable, later wins; or `OPENSH_MODS`), each laid out like a root (`<dir>/data/...`) and
-holding only the files it adds or replaces. A pack's optional mods (GWX) are chosen on the
+holding only the files it adds or replaces. A pack's optional mods (OAE, GWX) are chosen on the
 options' "Mod options" page instead and laid on top of these at the next start
 (`game/front-end.md`, "Mod options"). The data set is detected (stock, OAE, GWX or
 unknown) and logged; OpenSH's per-profile settings are in `src/crates/opensh-app/profiles/`,
@@ -33,6 +33,7 @@ and a user can override them with `profiles/<id>.ini` next to the settings file
 | `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` | Optional extra data roots for real-data tests. |
 | `OPENSH_GAME` | The original game install currently being observed: stock, OAE or GWX. Switch it per run. Black-box observation only, read-only. |
 | `OPENSH_FORBIDDEN_NAMES` | Forbidden terms for `tools/name_check.py`, run by hand before commits (private; `instructions/naming.md`). |
+| `OPENSH_IMPORT_CAREERS` | Optional: folders (path-list) searched for careers of the original game to import (its user-data folder, its `Careers` folder or one career's folder); the documents folder is searched too (`campaign/career-import.md`). Read only. |
 | `OPENSH_CONFIG` | Optional: the game's settings file (default `%APPDATA%\OpenSH\settings.ini`, else `$XDG_CONFIG_HOME/opensh/settings.ini` or `~/.config/opensh/settings.ini`; `game/settings.md`, "Settings file"). Never inside the data or the original install. |
 
 On Windows set them persistently with `setx NAME "value"`. No path in the repo may be

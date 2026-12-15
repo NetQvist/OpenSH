@@ -69,6 +69,7 @@ Per-set details are in each note; the counts above agree with them (recount 2026
 | `mis/README.md` | `.mis` missions and campaign layers: syntax, section keys, campaign semantics. | you load a mission or the campaign layers. |
 | `ini.md` | `.ini` UI layout and rank-badge tables (other than the menu layout). | you read a small `.ini` file. |
 | `menu-ini/README.md` | The menu layout ini and `<lang>_menu.txt` strings: items, widgets, the in-game HUD pages. | you lay out or draw any 2D UI. |
+| `career-files.md` | The original's career folder in the player's documents: career, patrol history and crew files. | you read or import a career of the original. |
 | `patch-settings.md` | The packs' patch settings file (OAE/GWX, ADR 0024). | you handle a mod pack's patch settings. |
 | `music-cfg.md` | `music.cfg` playlists per situation. | you play music. |
 | `txt.md` | `.txt` language strings, help, radio messages, briefs. | you load text other than the menu strings. |

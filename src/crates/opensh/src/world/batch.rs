@@ -333,6 +333,7 @@ mod tests {
                         slot: ModelHandle(jobs.len() as u32),
                         path: u.model.to_string(),
                         fitted: Vec::new(),
+                        deck_cargo: None,
                     },
                 )
             };

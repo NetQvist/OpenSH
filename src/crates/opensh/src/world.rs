@@ -802,6 +802,12 @@ fn torpedo_key(unit: &UnitView) -> String {
     format!("torpedo:{}#{}", unit.model, unit.class)
 }
 
+/// The model slot key of a ship of model `path` with deck cargo `cargo` (a slot per hull
+/// and cargo model; the cargo hangs in the model, `opensh_assets::cargo`).
+fn cargo_key(path: &str, cargo: &str) -> String {
+    format!("{path}#cargo={cargo}")
+}
+
 /// The weapon-model key of a charge or store.
 fn weapon_key(name: &str) -> String {
     format!("store:{}", name.to_ascii_lowercase())
@@ -1046,8 +1052,8 @@ impl World {
         }
         if unit.kind == UnitKind::Torpedo {
             self.by_key.get(&torpedo_key(unit)).copied()
-        } else if let Some(fit) = self.fit_of(unit) {
-            self.by_key.get(&fit.key(&unit.model)).copied()
+        } else if self.fit_of(unit).is_some() || unit.deck_cargo.is_some() {
+            self.by_key.get(&self.unit_key(unit)).copied()
         } else {
             self.by_key.get(&*unit.model).copied()
         }
@@ -1067,11 +1073,13 @@ impl World {
             .filter(|f| f.id == unit.id && unit.kind != UnitKind::Torpedo)
     }
 
-    /// The slot key of a unit's model: its `.dat` path, the fitted player's boat its own.
+    /// The slot key of a unit's model: its `.dat` path, the fitted player's boat its own,
+    /// a ship with deck cargo one per cargo model ([`cargo_key`]).
     fn unit_key(&self, unit: &UnitView) -> String {
-        match self.fit_of(unit) {
-            Some(fit) => fit.key(&unit.model),
-            None => unit.model.to_string(),
+        match (self.fit_of(unit), &unit.deck_cargo) {
+            (Some(fit), _) => fit.key(&unit.model),
+            (None, Some(cargo)) => cargo_key(&unit.model, cargo),
+            (None, None) => unit.model.to_string(),
         }
     }
 
@@ -1081,6 +1089,8 @@ impl World {
         let mut options = self.options.clone();
         if let Some(fit) = self.fit_of(unit) {
             options.fitted = fit.links.clone();
+        } else {
+            options.deck_cargo = unit.deck_cargo.as_deref().map(str::to_string);
         }
         options
     }
@@ -1241,6 +1251,11 @@ impl World {
                     .fit_of(unit)
                     .map(|f| f.links.clone())
                     .unwrap_or_default(),
+                deck_cargo: self
+                    .fit_of(unit)
+                    .is_none()
+                    .then(|| unit.deck_cargo.as_deref().map(str::to_string))
+                    .flatten(),
             }
         }
     }
@@ -1539,10 +1554,10 @@ impl World {
 
     /// Distinct models of `units` still to load.
     pub fn models_to_load(&self, units: &[UnitView]) -> usize {
-        let mut models: Vec<&str> = units
+        let mut models: Vec<String> = units
             .iter()
             .filter(|u| !self.is_prepared(u))
-            .map(|u| &*u.model)
+            .map(|u| self.unit_key(u))
             .collect();
         models.sort_unstable();
         models.dedup();

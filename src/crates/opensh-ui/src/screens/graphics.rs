@@ -3,12 +3,13 @@
 //! (window mode, resolution, vertical sync, frame cap, render scale, gamma) and quality
 //! (anti-aliasing, anisotropic filtering, shadows, reflections, bloom, field of view,
 //! sharpening, the interface's filter, crisp text, surface detail, upscaling, motion blur,
-//! HDR output and its paper white). Built on the
+//! HDR output and its paper white), and OpenSH's own game options past the graphics rows
+//! (recording replays, `[Replays] Record`). Built on the
 //! options page like the controls page ([`super::controls`]): a copy of the saved careers
 //! list holds one row per setting ("label:  value"), copies of the page's buttons step the
 //! selected row's value (Previous, Next), restore the defaults and apply. The labels and
-//! notes are OpenSH's own lines ([`super::own`]; the data has no strings for them). Apply emits `SettingsChanged`; the game
-//! applies everything at once, the MSAA count included.
+//! notes are OpenSH's own lines ([`super::own`]; the data has no strings for them). Apply
+//! emits `SettingsChanged`; the game applies everything at once, the MSAA count included.
 
 use opensh_formats::menu::ItemId;
 
@@ -21,8 +22,8 @@ use super::{Action, Nav, Screen, ScreenCtx};
 use crate::format::{Arg, format};
 use crate::settings::{
     AntiAliasing, FOV_MAX, FOV_MIN, FullScreenMode, GAMMA_RANGE, GraphicsOptions,
-    PAPER_WHITE_RANGE, RENDER_SCALE_RANGE, Reflections, SHARPEN_MAX, ShadowQuality, UPSCALING,
-    UiFilter, Upscaling, VideoSettings,
+    PAPER_WHITE_RANGE, RENDER_SCALE_RANGE, Reflections, ReplayOptions, SHARPEN_MAX, ShadowQuality,
+    UPSCALING, UiFilter, Upscaling, VideoSettings,
 };
 use crate::state::UiEvent;
 
@@ -132,11 +133,14 @@ pub enum Row {
     Hdr,
     /// HDR paper white.
     PaperWhite,
+    /// Record every game as a replay (`[Replays] Record`; not a video setting: the page
+    /// keeps it in its own [`ReplayOptions`]).
+    RecordReplays,
 }
 
 impl Row {
     /// The rows, top to bottom.
-    pub const ALL: [Row; 20] = [
+    pub const ALL: [Row; 21] = [
         Row::WindowMode,
         Row::Resolution,
         Row::VSync,
@@ -157,11 +161,19 @@ impl Row {
         Row::MotionBlur,
         Row::Hdr,
         Row::PaperWhite,
+        Row::RecordReplays,
     ];
+
+    /// The rows whose labels and notes are in the graphics block of OpenSH's lines (the
+    /// rows after them use [`own::OPTION_ROWS`] / [`own::OPTION_NOTES`]).
+    const GRAPHICS_BLOCK: u32 = 20;
 
     /// The row's label (OpenSH's own line).
     fn label(self) -> u32 {
-        own::GRAPHICS_ROWS + self as u32
+        match self as u32 {
+            i if i < Self::GRAPHICS_BLOCK => own::GRAPHICS_ROWS + i,
+            i => own::OPTION_ROWS + i - Self::GRAPHICS_BLOCK,
+        }
     }
 
     /// A note on the status line when the row is selected (OpenSH's own line).
@@ -182,6 +194,7 @@ impl Row {
             | Row::CrispText
             | Row::SurfaceDetail
             | Row::Reflections => own::GRAPHICS_NOTES + self as u32,
+            Row::RecordReplays => own::OPTION_NOTES + self as u32 - Self::GRAPHICS_BLOCK,
             _ => own::GRAPHICS_STEP,
         }
     }
@@ -242,7 +255,12 @@ fn vsync(v: &VideoSettings) -> u8 {
 
 /// The text of a row's value; `line` gives a menu line by id (OpenSH's own words; the
 /// anti-aliasing modes are named by their abbreviations).
-fn value_text(row: Row, v: &VideoSettings, line: &dyn Fn(u32) -> String) -> String {
+fn value_text(
+    row: Row,
+    v: &VideoSettings,
+    replays: ReplayOptions,
+    line: &dyn Fn(u32) -> String,
+) -> String {
     let g = &v.graphics;
     let n = |id: u32, n: &dyn std::fmt::Display| format(&line(id), &[Arg::from(&n.to_string())]);
     let on = |b: bool| line(if b { own::ON } else { own::OFF });
@@ -310,7 +328,14 @@ fn value_text(row: Row, v: &VideoSettings, line: &dyn Fn(u32) -> String) -> Stri
         Row::MotionBlur => on(g.motion_blur),
         Row::Hdr => on(g.hdr),
         Row::PaperWhite => n(own::NITS, &g.paper_white),
+        Row::RecordReplays => on(replays.record),
     }
+}
+
+/// `o` with the replay row stepped by `dir`: Next on, Previous off.
+pub fn step_replays(mut o: ReplayOptions, dir: i32) -> ReplayOptions {
+    o.record = dir > 0;
+    o
 }
 
 /// The frame caps the page steps through: off, 10–60 in fives, 70–240 in tens with the
@@ -434,6 +459,8 @@ pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> Vi
             let list: Vec<u32> = (lo..=hi).step_by(20).collect();
             g.paper_white = step(&list, g.paper_white, dir, f64::from);
         }
+        // Not a video setting ([`step_replays`]).
+        Row::RecordReplays => {}
     }
     v.graphics = v.graphics.clone().sanitized();
     v
@@ -443,6 +470,7 @@ pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> Vi
 #[derive(Debug, Default)]
 pub struct Graphics {
     edit: VideoSettings,
+    replays: ReplayOptions,
     selected: Option<usize>,
 }
 
@@ -451,7 +479,7 @@ impl Graphics {
         let rows = Row::ALL
             .iter()
             .map(|&r| {
-                let value = value_text(r, &self.edit, &|id| cx.string(id));
+                let value = value_text(r, &self.edit, self.replays, &|id| cx.string(id));
                 format!("{}:  {value}", cx.string(r.label()))
             })
             .collect();
@@ -471,7 +499,10 @@ impl Graphics {
             Self::status(cx, own::SELECT_SETTING_FIRST);
             return;
         };
-        self.edit = step_row(*row, &self.edit, dir, &cx.data.display);
+        match row {
+            Row::RecordReplays => self.replays = step_replays(self.replays, dir),
+            _ => self.edit = step_row(*row, &self.edit, dir, &cx.data.display),
+        }
         self.refresh(cx);
     }
 }
@@ -509,6 +540,7 @@ impl Screen for Graphics {
             cx.state.set_text(ItemId(id), label);
         }
         self.edit = cx.data.settings.video.clone();
+        self.replays = cx.data.settings.replays;
         self.refresh(cx);
         Self::status(cx, own::SELECT_SETTING);
     }
@@ -528,6 +560,7 @@ impl Screen for Graphics {
                 self.edit.full_screen = false;
                 self.edit.vsync = false;
                 self.edit.resolution = None;
+                self.replays = ReplayOptions::default();
                 self.refresh(cx);
                 Self::status(cx, own::GRAPHICS_DEFAULTS);
             }
@@ -535,6 +568,7 @@ impl Screen for Graphics {
                 if id.0 == ids::APPLY || text_of(cx, id) == Some(strings::APPLY) =>
             {
                 cx.data.settings.video = self.edit.clone();
+                cx.data.settings.replays = self.replays;
                 cx.emit(Action::SettingsChanged(cx.data.settings.clone()));
                 Self::status(
                     cx,
@@ -645,5 +679,35 @@ mod tests {
         };
         assert!(step_row(Row::Hdr, &v, 1, &hdr_caps).graphics.hdr);
         assert_eq!(next(&v, Row::PaperWhite).graphics.paper_white, 220);
+    }
+
+    #[test]
+    fn the_replay_row_turns_recording_on_and_off() {
+        // Off by default; Next turns it on, Previous off; the video settings stay.
+        let off = ReplayOptions::default();
+        assert!(!off.record);
+        let on = step_replays(off, 1);
+        assert!(on.record);
+        assert!(!step_replays(on, -1).record);
+        let v = VideoSettings::default();
+        assert_eq!(
+            step_row(Row::RecordReplays, &v, 1, &DisplayCaps::default()),
+            v
+        );
+        // Its label and note are in the block past the graphics rows; the value reads On
+        // / Off.
+        assert_eq!(Row::ALL.last(), Some(&Row::RecordReplays));
+        assert_eq!(Row::RecordReplays.label(), own::OPTION_ROWS);
+        assert_eq!(Row::RecordReplays.note(), own::OPTION_NOTES);
+        assert_eq!(Row::PaperWhite.label(), own::GRAPHICS_ROWS + 19);
+        let line = |id: u32| id.to_string();
+        assert_eq!(
+            value_text(Row::RecordReplays, &v, on, &line),
+            own::ON.to_string()
+        );
+        assert_eq!(
+            value_text(Row::RecordReplays, &v, off, &line),
+            own::OFF.to_string()
+        );
     }
 }
