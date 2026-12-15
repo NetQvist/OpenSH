@@ -474,6 +474,14 @@ impl Crew {
                 let Some(m) = self.members.get(usize::from(member)) else {
                     return Err(CrewRefusal::NotAccessible);
                 };
+                // The team takes no dead or wounded men (strings 409 / 410).
+                if to == Compartment::DamageControl && m.compartment.is_some() {
+                    match m.health {
+                        Health::Dead => return Err(CrewRefusal::DeadToRepairTeam),
+                        Health::Wounded => return Err(CrewRefusal::WoundedToRepairTeam),
+                        Health::Healthy => {}
+                    }
+                }
                 if !m.alive() || m.compartment.is_none() {
                     return Err(CrewRefusal::NotAccessible);
                 }

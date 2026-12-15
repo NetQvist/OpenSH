@@ -86,7 +86,8 @@ pub struct Ui {
 impl Ui {
     /// Loads the layout and the `lang` string table (falls back to `en`).
     pub fn load(vfs: Vfs, lang: &str, policy: CanvasPolicy) -> Result<Ui, UiError> {
-        let layout = MenuLayout::parse(&vfs.read(LAYOUT_PATH)?);
+        let mut layout = MenuLayout::parse(&vfs.read(LAYOUT_PATH)?);
+        assets::mark_material_blends(&mut layout);
         let strings = assets::load_strings(&vfs, lang);
         let own = opensh_assets::language::load_own(&vfs, lang);
         Ok(Ui {

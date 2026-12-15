@@ -22,6 +22,7 @@ pub mod morph;
 pub mod pennants;
 pub mod shared;
 pub mod surfaces;
+pub mod texanim;
 pub mod textures;
 pub mod tower_crew;
 pub mod unit;
@@ -43,6 +44,7 @@ pub use model::{
 pub use surfaces::{
     ControlSurface, PlaneFold, SurfaceKind, SurfaceNames, control_surfaces, surface_names,
 };
+pub use texanim::TextureAnimation;
 pub use textures::{TextureAsset, TextureLibrary};
 pub use unit::{UnitOptions, load_unit};
 

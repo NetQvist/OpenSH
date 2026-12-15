@@ -17,7 +17,7 @@ persist_enum!(ContactKind {
     TaskForce as "task force",
     Ships as "ships",
 });
-persist_struct!(ContactReports { seed, slots, made });
+persist_struct!(ContactReports { seed, slots, made } [skip: contacts]);
 persist_struct!(PackBoat { name, arrives });
 persist_struct!(Pack { boats, assembled });
 persist_struct!(InterceptOrder {
@@ -31,7 +31,7 @@ persist_struct!(InterceptOrder {
     failed,
     pack,
 });
-persist_struct!(WorldOrders { seed, orders });
+persist_struct!(WorldOrders { seed, orders } [skip: contacts, intercept, packs]);
 persist_struct!(SunkShip {
     boat,
     group,
@@ -46,7 +46,7 @@ persist_struct!(BoatAttacks {
     gone,
     last,
     attacks,
-});
+} [skip: rules]);
 persist_struct!(ResupplyState {
     seed,
     last_tanker,
@@ -54,7 +54,7 @@ persist_struct!(ResupplyState {
     docked_at,
     alongside,
     operation [if_saved],
-});
+} [skip: asked_beside]);
 
 #[cfg(test)]
 mod tests {

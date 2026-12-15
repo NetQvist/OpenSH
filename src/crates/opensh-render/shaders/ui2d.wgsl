@@ -1,11 +1,13 @@
 // 2D interface layer (documentation/rendering/ui-backend.md, "2D interface"; src/ui2d.rs).
 //
-// The layer is linear-light, premultiplied RGBA16F at screen resolution; the tonemap pass
-// composites it over the tonemapped frame. Sampling mirrors the CPU reference
-// (opensh_ui::raster): texels are fetched with textureLoad, premultiplied in linear light,
-// clamped to the quad's source window at every level; Catmull-Rom bicubic on level 0 when
-// magnifying, trilinear over the mip chain when minifying; edges get the pixel's area
-// coverage. Rotated quads (mode 2) are turned here: each pixel centre is turned back into
+// The layer is premultiplied RGBA16F at screen resolution holding sRGB-encoded (gamma)
+// values: quads blend over each other and over the frame in gamma space, as the original's
+// 2D interface did (documentation/rendering/ui-backend.md, "Blending"); the tonemap or
+// compose pass composites it. Sampling mirrors the CPU reference (opensh_ui::raster):
+// texels are fetched with textureLoad, premultiplied in linear light, clamped to the quad's
+// source window at every level; Catmull-Rom bicubic on level 0 when magnifying, trilinear
+// over the mip chain when minifying; the filtered sample is then encoded, tinted (tints and
+// fills are encoded values) and blended; edges get the pixel's area coverage. Rotated quads (mode 2) are turned here: each pixel centre is turned back into
 // the quad's own frame about the pivot and sampled there (no CPU-rotated sprites).
 // Graphics options (documentation/rendering/ui-scaling.md): the magnifying filter
 // (Catmull-Rom, edge-directed after FSR 1 EASU, or sharp bilinear) and crisp text (mode 3:
@@ -334,7 +336,16 @@ fn fs_quad(v: QuadOut) -> @location(0) vec4<f32> {
         s = crisp_coverage(s, 1.0 / footprint);
     }
     let t = v.color;
-    return vec4<f32>(s.rgb * t.rgb * t.a, s.a * t.a) * cov;
+    // Filtered in linear light, blended in gamma space.
+    let g = select(vec3<f32>(0.0), linear_to_srgb(s.rgb / max(s.a, 1e-6)) * s.a, s.a > 0.0);
+    return vec4<f32>(g * t.rgb * t.a, s.a * t.a) * cov;
+}
+
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let x = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lo = x * 12.92;
+    let hi = 1.055 * pow(x, vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(hi, lo, x <= vec3<f32>(0.0031308));
 }
 
 // ---- side areas (ExtendEdges) -----------------------------------------------------------

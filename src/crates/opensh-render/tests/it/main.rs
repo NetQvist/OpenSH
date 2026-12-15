@@ -17,6 +17,7 @@ mod gpu_screws;
 mod gpu_secondary;
 mod gpu_temporal;
 mod gpu_terrain;
+mod gpu_texanim;
 mod gpu_upload;
 mod gpu_wake_edges;
 mod gpu_wake_hull;

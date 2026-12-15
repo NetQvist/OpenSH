@@ -453,9 +453,11 @@ fn item_share(row: &Row, k: usize) -> f64 {
     (row.item_damage[k] / (row.equipment[k].hit_points * ZONE_HP_SCALE)).clamp(0.0, 1.0)
 }
 
-/// Locations of a boat row: its hull compartments and its equipment's locations.
+/// Locations of a boat row: the hull compartments the boat has and its equipment's
+/// locations.
 fn locations(row: &Row) -> Vec<Compartment> {
     let mut v: Vec<Compartment> = (0..row.zone_damage.len())
+        .filter(|&c| row.present(c))
         .filter_map(equipment::location_of_hull)
         .chain(row.equipment.iter().map(|e| e.location))
         .collect();
@@ -496,10 +498,41 @@ fn urgency(row: &Row, at: Compartment) -> f64 {
     structure.max(worst)
 }
 
-/// Assigns the damage-control team (`None`: automatic). Refused for a location the boat
-/// lacks (`NotAccessible`), outside the pressure hull while submerged (`Submerged`: the
-/// game's refusal, string 109) and without a team
-/// (`NoCrewAvailable`: "No repair team available").
+/// Why men cannot be sent into a hull compartment of the boat (`None`: they can, or it is
+/// not a hull compartment): destroyed ("Compartment destroyed!" 416, the quarters' 415) or
+/// flooded to [`INACCESSIBLE_FLOODING`] ("Compartment flooded!" 381, the quarters' 380).
+/// Shared by the damage-control team's orders and the crew's moves (*our reading* of the
+/// data's lines: when they are given is not observed).
+pub fn blocked(
+    state: &SimState,
+    unit: UnitId,
+    at: Compartment,
+) -> Option<crate::crew::CrewRefusal> {
+    use crate::crew::CrewRefusal;
+    let row = state.damage.rows.get(unit.index())?;
+    row.hull.filter(|h| h.submarine)?;
+    let c = equipment::hull_index(at).filter(|&c| c < row.capacity.len() && row.present(c))?;
+    let quarters = at.is_quarters();
+    if row.destroyed[c] {
+        return Some(if quarters {
+            CrewRefusal::QuartersDestroyed
+        } else {
+            CrewRefusal::CompartmentDestroyed
+        });
+    }
+    (row.flooded[c] >= INACCESSIBLE_FLOODING * row.capacity[c]).then_some(if quarters {
+        CrewRefusal::QuartersFlooded
+    } else {
+        CrewRefusal::CompartmentFlooded
+    })
+}
+
+/// Assigns the damage-control team (`None`: automatic). Refused, in this order, for a
+/// location the boat lacks (`NotAccessible`), a destroyed or flooded compartment
+/// ([`blocked`]), outside the pressure hull while submerged (`Submerged`: the game's
+/// refusal, string 109), nothing to repair there (`NoDamageToRepair`, 41: no damage, or
+/// only destroyed items, which wait for port) and without a live man in the team
+/// (`NoRepairTeam`: "No repair team available", 504).
 pub fn assign(
     state: &mut SimState,
     unit: UnitId,
@@ -516,8 +549,14 @@ pub fn assign(
         if !locations(row).contains(&t) {
             return Err(CrewRefusal::NotAccessible);
         }
+        if let Some(r) = blocked(state, unit, t) {
+            return Err(r);
+        }
         if t.is_outside() && Env::of(state, unit).submerged {
             return Err(CrewRefusal::Submerged);
+        }
+        if urgency(row, t) <= 0.0 {
+            return Err(CrewRefusal::NoDamageToRepair);
         }
         if let Some(crew) = state.crew.get(unit)
             && crew
@@ -525,7 +564,7 @@ pub fn assign(
                 .iter()
                 .all(|&m| !crew.members[usize::from(m)].alive())
         {
-            return Err(CrewRefusal::NoCrewAvailable);
+            return Err(CrewRefusal::NoRepairTeam);
         }
     }
     state.damage.rows[unit.index()].repair.order = target;
@@ -683,7 +722,7 @@ pub(super) fn report_flooding(state: &mut SimState, id: UnitId, events: &mut Vec
     };
     for c in 0..row.flooded.len() {
         let inflow = row.sea_inflow(c, pf) > 0.0;
-        let level = FloodLevel::of(row.flooded[c] / row.capacity[c], inflow);
+        let level = FloodLevel::of(row.fill(c), inflow);
         let last = row.flood_level.get(c).copied().unwrap_or(FloodLevel::None);
         if level != last {
             row.flood_level[c] = level;
@@ -747,7 +786,7 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
             let (damage, flooding, inflow, leak, destroyed) = match hull_index {
                 Some(c) => (
                     structure_share(row, c).max(items_share),
-                    (row.flooded[c] / row.capacity[c]).clamp(0.0, 1.0),
+                    row.fill(c),
                     row.sea_inflow(c, pf),
                     row.leak[c],
                     row.destroyed[c],

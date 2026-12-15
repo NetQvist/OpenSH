@@ -486,7 +486,7 @@ fn pound_hit(state: &mut SimState, id: UnitId, touching: &[usize], events: &mut 
     let compartments = damage::BOAT_COMPARTMENTS.len();
     for &k in touching {
         let blow = SeabedBlow {
-            compartment: station_compartment(k, compartments),
+            compartment: station_compartment(state, id, k, compartments),
             structure: charge / n,
             ..SeabedBlow::default()
         };
@@ -501,9 +501,16 @@ fn pound_hit(state: &mut SimState, id: UnitId, touching: &[usize], events: &mut 
     });
 }
 
-/// The compartment (of `compartments`, stern first) under keel station `k`.
-fn station_compartment(k: usize, compartments: usize) -> usize {
-    (((STATIONS[k] + 0.5) * compartments as f64).floor() as usize).min(compartments - 1)
+/// The boat compartment under keel station `k`: the one the boat's layout puts there
+/// (`damage::DamageState::compartment_spans`), else of `compartments` equal ones, stern
+/// first.
+fn station_compartment(state: &SimState, id: UnitId, k: usize, compartments: usize) -> usize {
+    state
+        .damage
+        .compartment_at_share(id, STATIONS[k])
+        .unwrap_or_else(|| {
+            (((STATIONS[k] + 0.5) * compartments as f64).floor() as usize).min(compartments - 1)
+        })
 }
 
 /// Damage of a new contact at `impact` m/s (above [`GENTLE_SPEED`]) on the `touching`
@@ -525,7 +532,7 @@ fn strike(
         let hard = (impact - HARD_SPEED).max(0.0);
         let compartments = damage::BOAT_COMPARTMENTS.len();
         for &k in touching {
-            let c = station_compartment(k, compartments);
+            let c = station_compartment(state, id, k, compartments);
             let systems: &[BoatSystem] = match k {
                 0 => &[
                     BoatSystem::SternPlanes,

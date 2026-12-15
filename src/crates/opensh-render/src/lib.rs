@@ -56,6 +56,7 @@ mod resources;
 mod surface;
 mod targets;
 mod temporal;
+mod texanim;
 mod upload;
 
 pub mod bloom;

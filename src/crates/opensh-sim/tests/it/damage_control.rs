@@ -87,6 +87,8 @@ struct World {
     boat: UnitId,
     escort: UnitId,
     events: Vec<SimEvent>,
+    /// The team is sent to the command room once its damage is set ([`pump_repair`]).
+    send_team: bool,
 }
 
 impl World {
@@ -125,6 +127,7 @@ impl World {
             boat,
             escort,
             events: Vec::new(),
+            send_team: false,
         };
         if depth > 0.0 {
             w.order(Command::Depth(depth + 4.8));
@@ -398,7 +401,8 @@ const PUMP: u16 = 7;
 
 /// A repair set-up: a surfaced boat, realistic repair on or off, an equipment factor;
 /// the damage-control team in the quarters unless `team` (then sent to the command
-/// room); `dead` of the command room's three men killed.
+/// room once there is work: an undamaged place is refused); `dead` of the command room's
+/// three men killed.
 fn repair_world(realistic: bool, factor: f64, team: bool, dead: usize) -> World {
     let mut w = World::new(0.0);
     w.state.realism.realistic_repair_time = realistic;
@@ -407,10 +411,7 @@ fn repair_world(realistic: bool, factor: f64, team: bool, dead: usize) -> World 
         ..Default::default()
     });
     if team {
-        assert_eq!(
-            w.crew_order(CrewCommand::Repair(Some(Compartment::CommandRoom))),
-            None
-        );
+        w.send_team = true;
     } else {
         assert_eq!(
             w.crew_order(CrewCommand::ToQuarters(Compartment::DamageControl)),
@@ -434,7 +435,14 @@ fn pump_repair(w: &mut World, damage: f64, run: bool) -> (Option<f64>, Option<f6
     w.state
         .damage
         .set_equipment_health(w.boat, PUMP, 1.0 - damage);
-    w.run(0.05);
+    if w.send_team {
+        assert_eq!(
+            w.crew_order(CrewCommand::Repair(Some(Compartment::CommandRoom))),
+            None
+        );
+    } else {
+        w.run(0.05);
+    }
     let estimate = w
         .view()
         .equipment
@@ -623,6 +631,89 @@ fn the_player_assigns_the_team_and_some_places_wait_for_the_surface() {
     let diesel = v.equipment.iter().find(|e| e.slot == 9).unwrap();
     assert_eq!(diesel.status, SystemStatus::Damaged);
     assert_eq!(diesel.name_string, 451 + 9);
+}
+
+/// The damage-control team's and the crew's refusals with the data's lines: nothing to
+/// repair (41, also where only destroyed items are), a flooded compartment or quarters
+/// (381 / 380), a destroyed one (416), dead or wounded men to the team (409 / 410), and
+/// no live man in the team (504).
+#[test]
+fn repair_refusals_follow_the_data_lines() {
+    let mut w = World::new(40.0);
+    w.run(2.0);
+    let repair = |w: &mut World, c| w.crew_order(CrewCommand::Repair(Some(c)));
+    // Nothing damaged there.
+    assert_eq!(
+        repair(&mut w, Compartment::DieselEngines),
+        Some(CrewRefusal::NoDamageToRepair)
+    );
+    // Only a destroyed item (the stern tubes, `Destructible`): it waits for port.
+    w.state.damage.set_equipment_health(w.boat, 18, 0.0);
+    assert_eq!(
+        repair(&mut w, Compartment::SternTorpedo),
+        Some(CrewRefusal::NoDamageToRepair)
+    );
+    // A flooded bow quarters: neither the team nor men go in.
+    w.state.damage.add_breach(w.boat, 6, 2.0);
+    for _ in 0..600 {
+        w.run(1.0);
+        if w.view().locations.iter().any(|l| {
+            l.location == Compartment::BowQuarters && l.flooding >= repair::INACCESSIBLE_FLOODING
+        }) {
+            break;
+        }
+    }
+    assert_eq!(
+        repair(&mut w, Compartment::BowQuarters),
+        Some(CrewRefusal::QuartersFlooded)
+    );
+    assert_eq!(
+        w.crew_order(CrewCommand::MoveCompartment {
+            from: Compartment::BowTorpedo,
+            to: Compartment::BowQuarters
+        }),
+        Some(CrewRefusal::QuartersFlooded)
+    );
+    // A destroyed compartment.
+    w.state.damage.destroy_compartment(w.boat, 2);
+    assert_eq!(
+        repair(&mut w, Compartment::DieselEngines),
+        Some(CrewRefusal::CompartmentDestroyed)
+    );
+    assert_eq!(
+        w.crew_order(CrewCommand::Man(Compartment::DieselEngines)),
+        Some(CrewRefusal::CompartmentDestroyed)
+    );
+    // Dead and wounded men to the team.
+    let crew = w.state.crew.get_mut(w.boat).unwrap();
+    let torpedo = crew.members_in(Compartment::BowTorpedo);
+    let (dead, wounded) = (torpedo[0], torpedo[1]);
+    crew.kill(dead);
+    crew.members[usize::from(wounded)].health = opensh_sim::crew::Health::Wounded;
+    for (m, want) in [
+        (dead, CrewRefusal::DeadToRepairTeam),
+        (wounded, CrewRefusal::WoundedToRepairTeam),
+    ] {
+        assert_eq!(
+            w.crew_order(CrewCommand::MoveMember {
+                member: m,
+                to: Compartment::DamageControl
+            }),
+            Some(want)
+        );
+    }
+    // No live man in the team: refused where there is work.
+    let crew = w.state.crew.get_mut(w.boat).unwrap();
+    for m in crew.members_in(Compartment::DamageControl) {
+        crew.kill(m);
+    }
+    w.state
+        .damage
+        .set_system_health(w.boat, BoatSystem::Hydrophone, 0.5);
+    assert_eq!(
+        repair(&mut w, Compartment::RadioRoom),
+        Some(CrewRefusal::NoRepairTeam)
+    );
 }
 
 /// One stock charge 4.5 m abeam the middle of the diesel room of a boat at 60 m, answered at

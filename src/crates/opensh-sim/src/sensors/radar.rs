@@ -708,7 +708,8 @@ impl Default for RadarTrack {
 }
 
 /// The radars' part of a patrol save (`crate::save`, `documentation/saves.md`): per unit
-/// on/off, mode, sweep phase and beam, the contacts; and the clutter. The sets come back
+/// on/off, mode, sweep phase and beam (the fixed forward set's too), the contacts; and the
+/// clutter. The sets come back
 /// from the fit (`library::equip`), the constants from the data.
 mod save {
     use opensh_save::persist::{join, load_slice, raw, save_slice};
@@ -751,7 +752,10 @@ mod save {
         phase,
         beam,
         tracks,
-    });
+        // Saves before the fixed forward set's sweep was saved restart it.
+        front_phase [if_saved],
+        front_beam [if_saved],
+    } [skip: set, front]);
 
     impl Persist for RadarState {
         fn save(&self, s: &mut DocSection, key: &str) {
@@ -801,6 +805,31 @@ mod tests {
             ..ElectronicSet::stock_gema()
         };
         assert!((beam_at(&round, 0.25) - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_fixed_front_sweep_round_trips() {
+        use opensh_save::{DocSection, Persist};
+        let mut r = RadarState::default();
+        r.rows.resize(1, Row::default());
+        r.set_radar(UnitId(0), Some(ElectronicSet::stock_gema()));
+        r.set_front_radar(UnitId(0), Some(ElectronicSet::stock_gema()));
+        r.rows[0].front_phase = 0.375;
+        r.rows[0].front_beam = -0.25;
+        let mut s = DocSection::new("radar");
+        r.save(&mut s, "");
+        let mut back = r.clone();
+        back.rows[0].front_phase = 0.0;
+        back.rows[0].front_beam = 0.0;
+        back.load(&s, "").unwrap();
+        assert_eq!(back.rows[0].front_phase, 0.375);
+        assert_eq!(back.rows[0].front_beam, -0.25);
+        // A save from before keeps the rebuilt sweep.
+        s.remove("rows.0.front_phase");
+        s.remove("rows.0.front_beam");
+        back.rows[0].front_phase = 0.0;
+        back.load(&s, "").unwrap();
+        assert_eq!(back.rows[0].front_phase, 0.0);
     }
 
     #[test]

@@ -382,6 +382,35 @@ fn merge(mut zones: Vec<BurnZone>) -> Vec<BurnZone> {
     out
 }
 
+/// A boat's fire zones: one per compartment she has (`spans`: metres forward of
+/// midships, `damage::BOAT_COMPARTMENTS` order, [`crate::damage::equipment::compartment_spans`]),
+/// low in the hull, a small fire each, with the compartment's stock hit points; empty for
+/// classes that are not submarines.
+pub fn boat_zones(class: &UnitClass, spans: &[Option<[f64; 2]>]) -> Vec<BurnZone> {
+    let ClassParams::Submarine(p) = &class.params else {
+        return Vec::new();
+    };
+    let (b, t) = (p.ship.hull.beam.max(2.0), p.ship.hull.draught.max(1.0));
+    spans
+        .iter()
+        .zip(crate::damage::BOAT_COMPARTMENTS.iter())
+        .enumerate()
+        .filter_map(|(i, (span, c))| {
+            let [lo, hi] = (*span)?;
+            Some(BurnZone {
+                zone: None,
+                centre: DVec3::new(0.0, -0.3 * t, -(lo + hi) / 2.0),
+                half: DVec3::new(0.4 * b, 0.4 * t, (hi - lo) / 2.0),
+                hit_points: c.hit_points,
+                multiplier: 1.0,
+                cargo: ZoneCargo::None,
+                fire: Some((FireSize::Small, 1.0)),
+                compartment: Some(i),
+            })
+        })
+        .collect()
+}
+
 /// Fallback zones for a class without burnable `.zon` boxes, from its hull and cargo kind
 /// (*guesses* in the data's values: holds and tanks are `Custom` cargo zones of 100 hit
 /// points along the middle 70 % of the hull, deck cargo the stock `Load` zone (20 hit
@@ -410,25 +439,8 @@ pub fn fallback_zones(class: &UnitClass) -> Vec<BurnZone> {
         compartment: None,
     };
     if submarine {
-        let n = crate::damage::BOAT_COMPARTMENTS.len();
-        let seg = l / n as f64;
-        return crate::damage::BOAT_COMPARTMENTS
-            .iter()
-            .enumerate()
-            .map(|(i, c)| BurnZone {
-                compartment: Some(i),
-                ..zone(
-                    -l / 2.0 + (i as f64 + 0.5) * seg,
-                    seg,
-                    -0.3 * t,
-                    0.4 * t,
-                    ZoneCargo::None,
-                    Some((FireSize::Small, 1.0)),
-                    c.hit_points,
-                    1.0,
-                )
-            })
-            .collect();
+        let spans = crate::damage::equal_spans(l, &[true; 8]);
+        return boat_zones(class, &spans);
     }
     let kind = CargoKind::of(p.unit_type, l);
     let warship = p.is_warship();

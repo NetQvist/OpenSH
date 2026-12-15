@@ -76,6 +76,11 @@ fn sea_scale_at(rel: vec2<f32>) -> f32 {
 @group(1) @binding(2) var derivatives_tex: texture_2d_array<f32>;
 @group(1) @binding(3) var ocean_samp: sampler;
 
+// Caps of the wake arrays (src/effects/wake.rs `MAX_WAKES`, src/sinking.rs `MAX_PATCHES`;
+// a test keeps them equal): loops take at most these, whatever the count.
+const MAX_WAKES: u32 = 32u;
+const MAX_PATCHES: u32 = 24u;
+
 // Wakes (src/effects/wake.rs, documentation/rendering/effects/README.md "Effects"): 4 vec4 per wake and a
 // polyline of trail points per wake, all relative to the camera.
 struct Wakes {
@@ -654,7 +659,7 @@ const WAKE_CHUNK_SEGMENTS: u32 = 8u;
 fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> WakeSample {
     // `footprint`: the longer axis of the pixel on the surface (grazing views alias first).
     var out = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0);
-    let count = u32(wakes.params.x);
+    let count = min(u32(wakes.params.x), MAX_WAKES);
     for (var w = 0u; w < count; w++) {
         let a = wakes.wakes[4u * w];
         let b = wakes.wakes[4u * w + 1u];
@@ -956,7 +961,7 @@ struct PatchSample {
 
 fn sample_patches(p: vec2<f32>, pattern: f32, patches: f32) -> PatchSample {
     var out = PatchSample(0.0, 0.0, 0.0);
-    let count = u32(wakes.params.z);
+    let count = min(u32(wakes.params.z), MAX_PATCHES);
     for (var i = 0u; i < count; i++) {
         let a = wakes.patches[2u * i];
         let b = wakes.patches[2u * i + 1u];
@@ -1015,7 +1020,7 @@ fn sample_patches(p: vec2<f32>, pattern: f32, patches: f32) -> PatchSample {
 // `n`, seen along `v`: a GGX glint of roughness `a2` per light (no shadows).
 fn fire_glint(pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, a2: f32, n_dot_v: f32) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
-    let count = u32(frame.lights_params.x);
+    let count = min(u32(frame.lights_params.x), MAX_SHIP_LIGHTS);
     for (var i = 0u; i < count; i++) {
         let lp = frame.lights[2u * i];
         let to = lp.xyz - pos;

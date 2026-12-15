@@ -305,6 +305,10 @@ pub(crate) struct MaterialUniforms {
     pub params: [f32; 4],
     /// rgb: emissive colour; w unused.
     pub emissive: [f32; 4],
+    /// UV scale (xy) and offset (zw) of the base texture and of the light map: the
+    /// animated textures' tile (`crate::texanim`), the identity otherwise.
+    pub uv0: [f32; 4],
+    pub uv1: [f32; 4],
 }
 
 /// `Params` uniform in `tonemap.wgsl`.
@@ -487,7 +491,7 @@ mod tests {
             std::mem::size_of::<CascadeUniforms>() as u64,
             CASCADE_STRIDE
         );
-        assert_eq!(std::mem::size_of::<MaterialUniforms>(), 48);
+        assert_eq!(std::mem::size_of::<MaterialUniforms>(), 80);
         assert_eq!(std::mem::size_of::<TonemapUniforms>(), 96);
         assert_eq!(std::mem::size_of::<ExposureUniforms>(), 48);
         assert_eq!(std::mem::size_of::<OceanUniforms>(), 1040);
@@ -508,6 +512,21 @@ mod tests {
                 + 16 * crate::effects::wake::MAX_WAKE_CHUNKS
                 + 16 * 5
         );
+    }
+
+    #[test]
+    fn shader_loop_caps_match_rust() {
+        let frame = include_str!("../shaders/frame.wgsl");
+        let ocean = include_str!("../shaders/ocean.wgsl");
+        for (shader, name, value) in [
+            (frame, "MAX_SHIP_LIGHTS", crate::sinking::MAX_SHIP_LIGHTS),
+            (frame, "MAX_WET_BOXES", crate::sinking::MAX_WET_BOXES),
+            (ocean, "MAX_WAKES", crate::effects::wake::MAX_WAKES),
+            (ocean, "MAX_PATCHES", crate::sinking::MAX_PATCHES),
+        ] {
+            let line = format!("const {name}: u32 = {value}u;");
+            assert!(shader.contains(&line), "the shader lacks `{line}`");
+        }
     }
 
     #[test]

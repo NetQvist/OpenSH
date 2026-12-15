@@ -37,7 +37,9 @@ struct Params {
 @group(0) @binding(4) var bloom_samp: sampler;
 // Auto-exposure state (exposure.wgsl): x = exposure in EV; read only when params.values.w = 1.
 @group(0) @binding(5) var<uniform> exposure_state: vec4<f32>;
-// 2D interface layer (ui2d.wgsl): linear, premultiplied, top-left aligned; not tonemapped.
+// 2D interface layer (ui2d.wgsl): sRGB-encoded (gamma) values, premultiplied, top-left
+// aligned; not tonemapped. It blends over the frame in gamma space, as the original's 2D
+// interface did (documentation/rendering/ui-backend.md, "Blending").
 @group(0) @binding(6) var ui_layer: texture_2d<f32>;
 // The data's droplet normal map (R, G: the shift through a drop, 0.5 = none; A: where
 // there is water) and its repeat sampler.
@@ -198,6 +200,12 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, c <= vec3<f32>(0.0031308));
 }
 
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    let lo = c / 12.92;
+    let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
 @fragment
 fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     var hdr_color = textureLoad(hdr, vec2<i32>(pos.xy), 0).rgb;
@@ -238,7 +246,10 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     }
     if pos.x < params.bloom.z && pos.y < params.bloom.w {
         let u = textureLoad(ui_layer, vec2<i32>(pos.xy), 0);
-        c = c * (1.0 - u.a) + u.rgb;
+        // Where the interface covers anything: blended in gamma space, back to linear.
+        if u.a > 0.0 || any(u.rgb > vec3<f32>(0.0)) {
+            c = srgb_to_linear(linear_to_srgb(c) * (1.0 - u.a) + u.rgb);
+        }
     }
     if pos.x < params.values.y && pos.y < params.values.z {
         let o = textureLoad(overlay, vec2<i32>(pos.xy), 0);

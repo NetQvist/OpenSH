@@ -105,6 +105,8 @@ pub fn apply(
     let sun_elevation = clock_sky.map_or(args.sun_elevation, |c| c.0.1);
     let weather = weather(args);
     renderer.set_weather(weather.as_ref());
+    // Animated textures step with the sea clock (`--time`).
+    renderer.set_material_clock(args.time);
     renderer.set_night_sky(Some(&night.unwrap_or_else(|| default_night(args))));
     if let Some(w) = &weather {
         println!(

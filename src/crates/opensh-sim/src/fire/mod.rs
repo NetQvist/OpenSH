@@ -447,6 +447,20 @@ pub fn equip(vfs: &Vfs, state: &mut SimState) {
     equip_units(vfs, state, &ids);
 }
 
+/// Gives a boat the fire zones of her own compartments (`spans`,
+/// [`crate::damage::DamageState::set_compartment_spans`]) while nothing burns aboard.
+pub fn set_boat_compartments(state: &mut SimState, id: UnitId, spans: &[Option<[f64; 2]>]) {
+    let zones = data::boat_zones(state.class_of(id), spans);
+    if zones.is_empty() {
+        return;
+    }
+    if let Some(r) = state.fire.rows.get_mut(id.index())
+        && r.fires.iter().all(Option::is_none)
+    {
+        *r = Row::new(Arc::new(zones));
+    }
+}
+
 /// [`equip`] for some units (groups added later).
 pub fn equip_units(vfs: &Vfs, state: &mut SimState, ids: &[UnitId]) {
     let table = state

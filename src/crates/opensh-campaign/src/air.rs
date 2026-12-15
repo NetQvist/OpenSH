@@ -629,7 +629,7 @@ opensh_save::persist_struct!(AirPatrols {
     last,
     increase,
     pending [if_saved "n"],
-});
+} [skip: fog_level, grounding_fog_level, friendly_target]);
 
 /// A launch waiting for its take-off as saved: what [`AirLaunch::to_mis_group`] and the
 /// game use. The base keeps its name, class, origin, side, place and rating; its window

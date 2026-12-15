@@ -600,9 +600,11 @@ impl MissionSky {
         &mut self.sun
     }
 
-    /// Sets the renderer's weather and night sky for a frame; returns the frame's
-    /// lighting (daylight; the renderer applies the weather to it).
+    /// Sets the renderer's weather and night sky for a frame, and the world clock of its
+    /// animated textures; returns the frame's lighting (daylight; the renderer applies the
+    /// weather to it).
     pub fn apply(&mut self, renderer: &mut Renderer, seconds: f64, origin: DVec3) -> Lighting {
+        renderer.set_material_clock(seconds);
         let at = self.world_origin + origin;
         renderer.set_weather(Some(&Weather {
             time_s: seconds,

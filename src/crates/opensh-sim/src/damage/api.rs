@@ -89,6 +89,52 @@ impl DamageState {
         }
     }
 
+    /// Sets where a boat's compartments lie along her hull and which she has
+    /// ([`equipment::compartment_spans`]: the class's `.zon` and `[SUBMARINEn]`); the
+    /// floodable volume is split anew over the compartments she has, and one she lacks
+    /// holds no water and takes no hits. Ignored for ships and when no compartment is given.
+    pub fn set_compartment_spans(&mut self, id: UnitId, spans: [Option<[f64; 2]>; 8]) {
+        let Some(row) = self.rows.get_mut(id.index()) else {
+            return;
+        };
+        let Some(h) = row.hull.filter(|h| h.submarine) else {
+            return;
+        };
+        if spans.iter().all(Option::is_none) || row.capacity.len() != spans.len() {
+            return;
+        }
+        row.spans = spans.to_vec();
+        row.capacity = boat_capacities(&h, &row.zones, &row.spans);
+        for (f, c) in row.flooded.iter_mut().zip(&row.capacity) {
+            *f = f.min(*c);
+        }
+    }
+
+    /// Whether a boat has compartment `c` (`BOAT_COMPARTMENTS` order; false for ships and
+    /// out of range).
+    pub fn has_compartment(&self, id: UnitId, c: usize) -> bool {
+        self.rows.get(id.index()).is_some_and(|r| {
+            r.hull.is_some_and(|h| h.submarine) && c < r.capacity.len() && r.present(c)
+        })
+    }
+
+    /// The boat compartment at `share` of her length forward of midships (−0.5 the stern,
+    /// 0.5 the bow), by her layout; `None` for ships.
+    pub fn compartment_at_share(&self, id: UnitId, share: f64) -> Option<usize> {
+        let row = self.rows.get(id.index())?;
+        let h = row.hull.filter(|h| h.submarine)?;
+        row.compartment_at(share * h.dims.length)
+    }
+
+    /// Where a boat's compartments lie along her hull (metres forward of midships,
+    /// `BOAT_COMPARTMENTS` order; `None` for one she lacks; empty for ships).
+    pub fn compartment_spans(&self, id: UnitId) -> Vec<Option<[f64; 2]>> {
+        self.rows
+            .get(id.index())
+            .map(|r| r.spans.clone())
+            .unwrap_or_default()
+    }
+
     /// Sets a boat's hull armour and strength from its data: shells below the threshold
     /// no longer count against the hull, and the hull's hit points become the data's
     /// `Hit_Points` × [`HULL_POINT_HIT_POINTS`].
@@ -184,6 +230,21 @@ impl DamageState {
         {
             let hp = row.zone(compartment).hit_points;
             row.zone_damage[compartment] = share.clamp(0.0, 1.0) * hp * ZONE_HP_SCALE;
+        }
+    }
+
+    /// Destroys a boat compartment (scripts and tests; no event): wrecked, it floods in its
+    /// `FloodingTime` and is not repaired at sea.
+    pub fn destroy_compartment(&mut self, id: UnitId, compartment: usize) {
+        if let Some(row) = self.rows.get_mut(id.index())
+            && compartment < row.zone_damage.len()
+            && row.present(compartment)
+            && !row.destroyed[compartment]
+        {
+            let z = *row.zone(compartment);
+            row.zone_damage[compartment] = z.hit_points * ZONE_HP_SCALE;
+            row.destroyed[compartment] = true;
+            row.inflow[compartment] += row.capacity[compartment] / z.flooding_time.max(1.0);
         }
     }
 
@@ -324,7 +385,7 @@ impl DamageState {
             .enumerate()
             .map(|(c, z)| CompartmentView {
                 name: z.name,
-                flooding: (row.flooded[c] / row.capacity[c]).clamp(0.0, 1.0),
+                flooding: row.fill(c),
                 damage: (row.zone_damage[c] / (z.hit_points * ZONE_HP_SCALE)).clamp(0.0, 1.0),
                 leaking: row.leak[c] > 1e-4
                     || row.inflow[c] > 0.0
@@ -369,7 +430,14 @@ pub fn load_equipment(
     }
     let model = class.model.clone();
     let eq = BoatEquipment::load(vfs, &class.name.clone())?;
+    let length = match &class.params {
+        ClassParams::Submarine(p) => p.ship.hull.length,
+        _ => 0.0,
+    };
+    let spans = equipment::compartment_spans(vfs, &model, &eq.hull_present, length);
     state.damage.set_equipment(unit, eq);
+    state.damage.set_compartment_spans(unit, spans);
+    crate::fire::set_boat_compartments(state, unit, &spans);
     if let Some(armour) = equipment::HullArmour::load(vfs, &model) {
         state.damage.set_hull_armour(unit, armour);
     }

@@ -66,6 +66,7 @@ persist_struct!(Convoy {
     axis,
     zigzag,
     started,
+    under_way [if_saved],
     reaction,
     hits,
     date,
@@ -140,6 +141,7 @@ impl Default for Convoy {
             axis: 0.0,
             zigzag: None,
             started: Tick(0),
+            under_way: 0.0,
             reaction: Reaction::Steady,
             hits: Vec::new(),
             date: 0,
@@ -192,6 +194,7 @@ mod tests {
                 until: Tick(900),
             },
             hits: vec![Tick(3), Tick(7)],
+            under_way: 432_000.5,
             ..Convoy::default()
         });
         a.member_of = vec![None, Some((0, 0)), Some((0, 1))];

@@ -16,6 +16,9 @@
   near land, submerged)?
 - How the compression level above ×1024 is reached in the original (setting or mod).
 - Does the original drop compression automatically on contacts, and at which events?
+- Near land: at what distance from a coast or harbour does it drop (the data caps it at
+  `LandProximity`, stock 4, packs 128), and is it held there while near? Is it capped while
+  the boat is detected or hunted (`HunterState=32`)?
 
 OpenSH's design response: `documentation/decisions/0010-multithreaded-engine.md`
 ("Time compression").

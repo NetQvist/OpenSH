@@ -72,7 +72,7 @@ fn real_storm_data() {
                 }
             }
             println!(
-                "[{label}] {} life {} s, light {:?} × {} range {:?}, flicker {} keys {:.2}..{:.2}; bolt {} {}×{} size {} aspect {} life {} rate {} max {} ref {:?} opacity {} {:?}; sky {} size {} op {} life {}; water {} size {} op {} life {}",
+                "[{label}] {} life {} s, light {:?} × {} range {:?}, flicker {} keys {:.2}..{:.2}; bolt {} {}×{} size {} aspect {} life {} rate {} max {} ref {:?} opacity {} {:?}; sky {} size {} op {} {:?} size curve {:?} life {} additive {}; water {} size {} op {} {:?} life {} additive {}; flicker {:?}",
                 e.name,
                 e.life_s,
                 e.light_color,
@@ -95,11 +95,17 @@ fn real_storm_data() {
                 sky.texture_name,
                 sky.size,
                 sky.opacity,
+                sky.opacity_curve,
+                sky.size_curve,
                 sky.life_s,
+                sky.additive,
                 water.texture_name,
                 water.size,
                 water.opacity,
+                water.opacity_curve,
                 water.life_s,
+                water.additive,
+                e.flicker,
             );
         }
 

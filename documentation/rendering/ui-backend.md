@@ -20,19 +20,26 @@ curve: the interface is neither lit nor exposed, and sits under the debug overla
   `opensh_ui::gpu::GpuUi` converts a `DrawList` and uploads the
   `TextureStore` on demand. `ui2d::blank_frame()` is a black, empty 3D frame for 2D-only
   screens and headless UI renders.
-- **Layer** (`pass/ui2d.rs`, `shaders/ui2d.wgsl`): `Rgba16Float`, linear, premultiplied,
-  sized by the `UiFrame`, top-left aligned. It is redrawn only by the first frame after
+- **Layer** (`pass/ui2d.rs`, `shaders/ui2d.wgsl`): `Rgba16Float`, premultiplied
+  sRGB-encoded values (see "Blending"), sized by the `UiFrame`, top-left aligned. It is redrawn only by the first frame after
   a `set_ui` (or `set_ui_top`) whose packed frame (quads, edge parameters, draw steps, size)
   differs from the one last drawn, or after the secondary view redrew a texture it shows;
   otherwise it is reused, so calling `set_ui` every frame with an unchanged interface
   records nothing (`FrameStats::ui_draw_calls` is 0 for reused frames). The three edge
   bind groups (layer, band, blur) are built once per layer and edge buffer, not per call.
 - **Quads**: one instanced triangle-strip pipeline (96-byte instances: clipped area,
-  destination, signed source rectangle, linear tint or premultiplied fill colour, turn
+  destination, signed source rectangle, encoded tint or premultiplied encoded fill colour, turn
   (cos, sin, pivot), mode 0 image / 1 fill / 2 turned image);
   consecutive commands with the same texture are one draw, fills join any draw; one bind
   group per texture (no atlas: crops of sprite sheets are clamped in the shader, so sheets
   are used as they are). Blend `One, OneMinusSrcAlpha` on colour and alpha.
+- **Blending** in gamma space, as the original's 2D interface blended: the filtered sample
+  (linear light, below) is encoded to sRGB, multiplied by the tint's sRGB values and blended
+  over the layer's encoded values; the tonemap pass (or the compose pass) blends the layer
+  over the encoded frame and decodes the result, only where the layer covers anything (the
+  3D elsewhere is untouched). The data's 50 % swatches (`bb00.tga`, `bkgr.tga`) so halve the
+  encoded value beneath, as on the original's screens; the soft rim of the periscope's lens
+  fades as `1 - alpha` of its picture (`notes/observed/ui/ui-blending.md`).
 - **Sampling** mirrors the CPU reference `opensh_ui::raster` exactly: texels are read with
   `textureLoad` (never hardware-filtered, which would filter straight alpha), premultiplied
   in linear light and clamped to the source window at every mip level, so neighbouring

@@ -13,7 +13,7 @@ use crate::layers::{
 };
 use crate::rng::{Purpose, Roll};
 use crate::roster::Roster;
-use crate::route::{self, MotionState, PathEnd, PathPoint};
+use crate::route::{self, MotionState, PathEnd, PathPoint, RouteBound};
 use crate::spawn::{GroupKey, SpawnGroup, SpawnUnit, formation, remaining_route, rotate};
 use crate::time::CampaignTime;
 
@@ -32,6 +32,15 @@ const FORMATION_MARGIN_M: f64 = 25_000.0;
 
 /// Spawn attempts tried at most when looking for the first instance of an endless group.
 const MAX_ATTEMPTS: i64 = 100_000;
+
+/// The head start of a route that ends only after chance back jumps (a `Loop` to an
+/// earlier waypoint below 100 %): its instances live at most this long (minutes; never
+/// shorter than one pass of the route), so the ones that set out up to this long before a
+/// patrol start are at sea at its start. Three weeks: the observer's "up to about three
+/// weeks" of traffic already at sea at a patrol start (*guess*, `open-values.md`); no set's
+/// data has a head start or pre-roll setting. Finite routes need no cap (their own duration
+/// bounds them); endless ones have one instance.
+pub const HEAD_START_CAP_MIN: f64 = 21.0 * 1440.0;
 
 /// Errors loading a campaign.
 #[derive(Debug, thiserror::Error)]
@@ -55,7 +64,8 @@ struct RandomEntry {
     group: RandomGroup,
     bounds: Bounds,
     /// Upper bound of an instance's lifetime in minutes; `None` = lives until the group's
-    /// exit (endless loop or kept at the end).
+    /// exit (endless loop or kept at the end). For chance back jumps a cut
+    /// ([`HEAD_START_CAP_MIN`]): an older instance is gone even if its route goes on.
     lifetime: Option<f64>,
 }
 
@@ -552,11 +562,12 @@ fn random_entry(group: RandomGroup) -> RandomEntry {
         })
         .collect();
     // Placement draws are zero-radius here, so `nominal` is the unrandomised route.
-    let lifetime = if group.delete_on_last_waypoint {
-        route::max_duration_min((group.long, group.lat), group.speed_kn, &nominal, &slack)
-            .map(|m| m * 1.05 + 1.0)
-    } else {
-        None
+    let bound = route::route_bound((group.long, group.lat), group.speed_kn, &nominal, &slack);
+    let lifetime = match bound {
+        _ if !group.delete_on_last_waypoint => None,
+        RouteBound::Finite(m) => Some(m * 1.05 + 1.0),
+        RouteBound::Chance(m) => Some((m * 1.05 + 1.0).max(HEAD_START_CAP_MIN)),
+        RouteBound::Endless => None,
     };
     RandomEntry {
         group,
@@ -601,6 +612,11 @@ fn scripted_entry(group: ScriptedGroup) -> ScriptedEntry {
 /// back jump of 100 %, or `DeleteOnLastWaypoint=false`) have one instance, from their
 /// first successful attempt to their exit (OpenSH choice: repeating attempts would pile
 /// up hundreds of endless patrols); finite instances outlive the group's exit date.
+/// Routes that end only after chance back jumps repeat like finite ones, each instance
+/// living at most [`HEAD_START_CAP_MIN`].
+///
+/// This is the traffic's head start: every instance that set out before `t` and is still
+/// on its route is placed where its route has taken it by `t`, computed directly.
 fn random_instances(e: &RandomEntry, index: u32, t: CampaignTime, seed: u64) -> Vec<Placed> {
     let g = &e.group;
     let first = g.window.entry.0.saturating_add(g.delay_min);
@@ -643,8 +659,12 @@ fn random_instances(e: &RandomEntry, index: u32, t: CampaignTime, seed: u64) -> 
                 0
             };
             for k in k_min.max(k_max - MAX_ATTEMPTS)..=k_max {
+                let spawned = first + k * interval;
+                if (t.0 - spawned) as f64 > life {
+                    continue;
+                }
                 if spawn_ok(k)
-                    && let Some(p) = place_random(g, index, k, first + k * interval, t, seed)
+                    && let Some(p) = place_random(g, index, k, spawned, t, seed)
                 {
                     out.push(p);
                 }
@@ -829,6 +849,81 @@ mod tests {
         // After the window plus the route time, nothing is left.
         let late = CampaignTime::from_codes(19410301, 0).unwrap();
         assert!(c.spawns_in(late, &Area::World, 1).is_empty());
+    }
+
+    /// The fixture's convoy changed by `edit` (its template is the only one).
+    fn campaign_with(edit: impl FnOnce(&mut RandomGroup)) -> Campaign {
+        let mut file = parse_layer(RND.as_bytes(), Layer::Random).unwrap();
+        edit(&mut file.random[0]);
+        let roster = campaign().roster;
+        Campaign::from_layers(vec![(Layer::Random, file)], roster)
+    }
+
+    #[test]
+    fn head_start_places_a_convoy_mid_route() {
+        // One attempt (no repeat) at 1941-01-01 01:00; 4000 km due east at 10 knots.
+        let c = campaign_with(|g| {
+            g.interval_min = 0;
+            g.waypoints[1].long = 4_000_000.0;
+        });
+        let set_out = CampaignTime::from_codes(19410101, 100).unwrap();
+        let patrol = set_out.plus_minutes(5.0 * 1440.0);
+        let groups = c.spawns_in(patrol, &Area::World, 3);
+        assert_eq!(groups.len(), 1, "{groups:#?}");
+        let g = &groups[0];
+        assert_eq!(g.started, set_out);
+        let run = 5.0 * 86_400.0 * 10.0 * opensh_sim::physics::KNOT;
+        assert!(
+            (g.position.east() - run).abs() < 1.0,
+            "{}",
+            g.position.east()
+        );
+        assert!((g.position.north() - 6_000_000.0).abs() < 1e-6);
+        assert!((g.course_deg - 90.0).abs() < 1e-9 && g.speed_kn == 10.0);
+        assert_eq!(g.state, MotionState::Moving);
+        // Past the first waypoint: the rest of the route is the last waypoint only.
+        assert_eq!(g.route.len(), 1);
+        // The members in formation about it, turned to its course.
+        for u in &g.units {
+            let (de, dn) = rotate(u.station, g.course_deg);
+            assert!((u.position.east() - g.position.east() - de).abs() < 1e-6);
+            assert!((u.position.north() - g.position.north() - dn).abs() < 1e-6);
+            assert_eq!(u.heading_deg, g.course_deg);
+        }
+        // Deterministic: the same seed gives the same group, in any area holding it.
+        assert_eq!(c.spawns_in(patrol, &Area::World, 3), groups);
+        assert_eq!(
+            c.spawns_in(patrol, &Area::around(g.geo(), 20_000.0), 3),
+            groups
+        );
+        // Nothing beyond the route's end: still short of it just before, gone after.
+        let end_min = 4_000_000.0 / (10.0 * opensh_sim::physics::KNOT * 60.0);
+        let before = c.spawns_in(set_out.plus_minutes(end_min - 30.0), &Area::World, 3);
+        assert_eq!(before.len(), 1);
+        assert!(before[0].position.east() < 4_000_000.0);
+        assert!(
+            c.spawns_in(set_out.plus_minutes(end_min + 30.0), &Area::World, 3)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn chance_loops_repeat_within_the_cap() {
+        // A 50 % jump back to the start at the last waypoint: daily attempts all month,
+        // each instance at most the cap old.
+        let c = campaign_with(|g| {
+            g.waypoints[1].loop_to = Some(0);
+            g.waypoints[1].loop_probability = 50;
+            g.window.exit = CampaignTime::from_codes(19410401, 0).unwrap();
+        });
+        let t = CampaignTime::from_codes(19410320, 1200).unwrap();
+        let groups = c.spawns_in(t, &Area::World, 1);
+        assert!(groups.len() > 2, "{}", groups.len());
+        for g in &groups {
+            let age = t.minutes_since(g.started) as f64;
+            assert!((0.0..=HEAD_START_CAP_MIN).contains(&age), "{age}");
+        }
+        assert_eq!(c.spawns_in(t, &Area::World, 1), groups);
     }
 
     #[test]

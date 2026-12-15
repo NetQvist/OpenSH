@@ -511,7 +511,7 @@ fn tga_info(vfs: &Vfs, path: &str, png: Option<&std::path::Path>) -> Result<()> 
         data.len()
     );
     if let Some(out) = png {
-        let rgba = image::RgbaImage::from_raw(img.width, img.height, img.rgba.clone())
+        let rgba = image::RgbaImage::from_raw(img.width, img.height, img.rgba)
             .ok_or_else(|| anyhow::anyhow!("decoded size does not match the pixels"))?;
         rgba.save(out)?;
         println!("wrote {}", out.display());

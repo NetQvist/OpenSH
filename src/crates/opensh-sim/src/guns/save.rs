@@ -54,7 +54,7 @@ persist_struct!(Mount {
     volleys,
     ranged [if_saved],
     loaded_kind [option ANY_KIND],
-});
+} [skip: gun, station]);
 
 persist_variants!(ShellOutcome {
     Hull { local } as "hull",

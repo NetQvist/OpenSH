@@ -13,3 +13,4 @@ Front-end and in-patrol screens, maps and the museum. Provenance, install state 
 | `museum.md` | Museum 3D unit viewer: layout, categories, unit stats. | you build the museum viewer. |
 | `recognition-manual.md` | The observer's report (2026-12-14): a buoy in OpenSH's recognition manual; the data's rule (Sea units with a silhouette are the ships). | you work on which units the recognition manual lists or which units are contacts. |
 | `academy-and-museum.md` | The observer's account (2026-12-13): the academy's training missions are scored and passing earns a certificate; the museum's models are turned by the player. | you work on academy scoring/certificates or museum interaction. |
+| `ui-blending.md` | How the interface's layers blend (2026-12-15): half-black swatches and the periscope lens rim blend in gamma space; pictures without the `MatFlags` alpha bit are opaque. | you change how the 2D interface blends or draws a picture's alpha. |

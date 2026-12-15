@@ -19,10 +19,15 @@
 //! | [`profile`] | The data set's profile: time-compression limits, the optics from the camera library |
 //! | [`sim_thread`] | The simulation thread: pacing, time compression, snapshots |
 //! | [`controls`] | Player actions → simulation commands, fire control, key list |
+//! | [`keymap`] | Key bindings from the data set's keyboard command file |
+//! | [`officer_gate`] | Which officer orders are carried out now, refusals by post |
 //! | [`script`] | The `--script` order syntax |
 //! | [`interp`] | Pose interpolation between two snapshots |
 //! | [`event_cam`] | The event camera: the torpedo picture-in-picture and torpedo icons |
+//! | [`remote_cam`] | The remote camera riding behind the player's weapons in flight |
 //! | [`game_hud`] | The original's HUD and station pages bound to the game (the default) |
+//! | [`spotting`] | When the contact dialog opens and what its answers do |
+//! | [`text_ids`] | Ids of the lines the game crate shows (the data's, else our own) |
 //! | [`hud`] | The interim text HUD and help drawn with the overlay canvas (`--overlay-hud`) |
 //! | [`interior`] | The boat's rooms: the station's room and eye point, mouse look, the gauges from the boat |
 //! | [`view`] | External, bridge, gun, periscope and UZO cameras (camera-relative `f64` origin) |
@@ -31,21 +36,30 @@
 //! | [`station_eye`] | The bridge, deck gun and flak eyes from the boat model and the camera library |
 //! | [`preload`] | What the stations show, loaded behind the mission's loading screen |
 //! | [`periscope`] | Optics (zoom levels from the data), reticle, bearing scale, lock pick, stadimeter maths, optic mask |
+//! | [`eyepiece`] | The periscope eyepiece while the scope rises and goes down: height marker, cover, bubbles, water on the lens |
 //! | [`tdc_panel`] | Attack-station notepad, actions → TDC commands, the TDC panel with per-tube solutions |
+//! | [`hydrophone`] | The sound station: listening bearing, volume, notepad contact type |
+//! | [`sonar_watch`] | The hydrophone operator's orders |
+//! | [`radar_page`] | The radar station page: the plan position indicator |
 //! | [`recognition_ui`] | Recognition manual: ship pages with silhouettes from the data |
 //! | [`world`] | Unit models, hull shapes, propellers, placeholders, draw lists |
 //! | [`land`] | Terrain tiles streamed around the eye, harbour areas built on a worker |
 //! | [`effects`] | Wakes, torpedo tracks, bursts and funnel smoke from the simulation |
 //! | [`sinking`] | Damaged, burning and sinking ships for the renderer (broken hulls, debris, oil) |
+//! | [`hull_marks`] | Hull damage marks where shells and torpedoes struck |
+//! | [`launch`] | Torpedo launches: what is drawn while a torpedo leaves its tube |
 //! | [`hazards`] | The campaign's minefields and nets in a patrol; mines, nets, lifeboats and men in the water drawn |
 //! | [`combat`] | Guns and aircraft: the sim's gun and air tables per publish, flashes, tracers, bursts, stores, crashes |
 //! | [`guns_ui`] | The gun stations: orders, the gun page, gun messages |
+//! | [`gun_hand`] | The player's hand on a gun: laying and firing it himself |
 //! | [`crew_ui`] | Crew and damage screen (F7) |
 //! | [`sea`] | Sea state from the weather, wave grids (worker thread), cosmetic wave motion |
 //! | [`seabed`] | The world relief as the simulation's sea floor; the officers' line for a contact |
 //! | [`sky`] | Sun and sky from the mission date, time and place |
+//! | [`debug_weather`] | The debug panel for weather and time (Ctrl+F9 with `--debug`) |
 //! | [`map`] | Navigation map (F5) and attack map (F6); [`map::course`] the navigator, [`map::tools`] the plotting tools, [`map::view`] map geometry, [`map::terrain`] the chart, [`map::grid`] the naval grid and graticule, [`map::contacts`] the crew's contacts, [`map::style`] `Maps.cfg` and the map art, [`map::font`] the bitmap fonts, [`map::draw`] the 2D raster |
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
+//! | [`saves`] | Patrol saves of the running game: save, load, quick save |
 //! | [`memory`] | Memory reports: private bytes, the heap by subsystem (`memtrack` feature) |
 //! | [`bench`] | Load benchmark (`--bench`): time marks of start-up and loads, scripted launches, saves and returns to the menu |
 //! | [`perf`] | Performance overlay (Ctrl+Shift+F12, `--perf-overlay`) and CSV log (`--perf-log`): stage timers, frame statistics, GPU pass times |
@@ -58,6 +72,7 @@ pub mod bridge_pick;
 pub mod campaign;
 pub mod cli;
 pub mod combat;
+pub mod compression_watch;
 pub mod config;
 pub mod controls;
 pub mod crew_ui;

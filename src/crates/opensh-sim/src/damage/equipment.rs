@@ -67,6 +67,10 @@ pub struct BoatEquipment {
     /// The pressure-hull compartments, stern first, with the set's `Zones.cfg` values
     /// ([`compartment_zones`]).
     pub compartments: [CompartmentZone; 8],
+    /// Which of those the boat type has (*data*: the hull compartments its `[SUBMARINEn]`
+    /// lists as `Comp<k>`; the Type II and XXI have no stern torpedo room); all when the
+    /// section lists none.
+    pub hull_present: [bool; 8],
     /// The armour rule of `Zones.cfg` `[Global Params]`.
     pub penetration: Penetration,
 }
@@ -229,6 +233,39 @@ pub fn compartment_zones(zones: &Ini) -> [CompartmentZone; 8] {
     })
 }
 
+/// Where a boat's compartments lie along her hull, metres forward of midships
+/// (`[aft, fore]`, [`BOAT_COMPARTMENTS`] order; `None` for one she lacks), from the
+/// compartment boxes of her class's `.zon` (*data*: the zones-controller boxes whose type is a
+/// compartment zone, `notes/content/rules/damage-zones.md`; `model` = the class's `.dat`
+/// path): a compartment is hers if `present` (her `[SUBMARINEn]`,
+/// [`BoatEquipment::hull_present`]) lists it and the `.zon` has a box of its zone. Without
+/// a box for every listed compartment the `.zon` is not used: equal lengths of `length` m
+/// for the listed ones ([`super::equal_spans`]).
+pub fn compartment_spans(
+    vfs: &Vfs,
+    model: &str,
+    present: &[bool; 8],
+    length: f64,
+) -> [Option<[f64; 2]>; 8] {
+    let boxes = crate::fire::data::placed_boxes(vfs, model);
+    let spans: [Option<[f64; 2]>; 8] = std::array::from_fn(|c| {
+        let zone = i32::from(BOAT_COMPARTMENTS[c].zone);
+        boxes
+            .iter()
+            .filter(|b| b.zone == zone)
+            .map(|b| [-b.hi.z.max(b.lo.z), -b.lo.z.min(b.hi.z)])
+            .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+    });
+    let complete = (0..8).all(|c| !present[c] || spans[c].is_some());
+    if !complete {
+        if !boxes.is_empty() {
+            tracing::debug!(model, "class .zon lacks a compartment box: equal lengths");
+        }
+        return super::equal_spans(length.max(1.0), present);
+    }
+    std::array::from_fn(|c| spans[c].filter(|_| present[c]))
+}
+
 /// The aggregate system of a data slot name (`None`: the item has its own health only).
 pub fn system_of(name: &str) -> Option<BoatSystem> {
     let n = name.to_ascii_lowercase();
@@ -292,12 +329,14 @@ impl BoatEquipment {
                 type_index,
                 items,
                 compartments: compartment_zones(zones),
+                hull_present: [true; 8],
                 penetration: Penetration::from_ini(zones),
             };
         };
         let mut location: Option<Compartment> = None;
         let mut pending: Option<String> = None;
         let mut zone_of_slot: Vec<(u16, u32)> = Vec::new();
+        let mut listed: Vec<Compartment> = Vec::new();
         let is = |key: &str, prefix: &str| {
             key.len() > prefix.len()
                 && key[..prefix.len()].eq_ignore_ascii_case(prefix)
@@ -316,6 +355,7 @@ impl BoatEquipment {
                     .ok()
                     .and_then(Compartment::from_id)
                     .filter(|c| *c != Compartment::DamageControl);
+                listed.extend(location);
                 pending = None;
             } else if is(key, "Subs") {
                 pending = Some(value.to_string());
@@ -358,10 +398,12 @@ impl BoatEquipment {
                 item.armour = armour;
             }
         }
+        let hull: Vec<usize> = listed.iter().filter_map(|&c| hull_index(c)).collect();
         Self {
             type_index,
             items,
             compartments: compartment_zones(zones),
+            hull_present: std::array::from_fn(|c| hull.is_empty() || hull.contains(&c)),
             penetration: Penetration::from_ini(zones),
         }
     }
@@ -483,6 +525,7 @@ impl BoatEquipment {
         Self {
             type_index: 1,
             compartments: BOAT_COMPARTMENTS,
+            hull_present: [true; 8],
             penetration: Penetration::default(),
             items: TABLE
                 .iter()

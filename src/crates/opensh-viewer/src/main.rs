@@ -187,7 +187,7 @@ pub struct Args {
     /// this time on the sea clock, in seconds; repeatable.
     #[arg(long, allow_negative_numbers = true)]
     hit: Vec<f64>,
-    /// The sea and effects clock in seconds: the moment a screenshot shows; the window
+    /// The sea, effects and animated textures' clock in seconds: the moment a screenshot shows; the window
     /// starts there and runs on.
     #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
     time: f64,

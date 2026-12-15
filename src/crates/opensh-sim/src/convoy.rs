@@ -174,6 +174,9 @@ pub struct Convoy {
     axis: f64,
     zigzag: Option<ZigZag>,
     started: Tick,
+    /// Seconds the formation had been under way when it formed (a campaign group that set
+    /// out before it came into play): the zig-zag clock starts there ([`set_under_way`]).
+    under_way: f64,
     reaction: Reaction,
     hits: Vec<Tick>,
     date: u32,
@@ -334,7 +337,7 @@ impl Convoy {
             Reaction::EmergencyTurn { offset, .. } => offset,
             Reaction::Scattered => 0.0,
             Reaction::Steady => self.zigzag.as_ref().map_or(0.0, |z| {
-                z.offset_at(tick.0.saturating_sub(self.started.0) as f64 * DT)
+                z.offset_at(tick.0.saturating_sub(self.started.0) as f64 * DT + self.under_way)
             }),
         }
     }
@@ -526,6 +529,7 @@ pub fn form(state: &mut SimState, ids: &[UnitId], leader: UnitId, date: u32) -> 
         axis,
         zigzag: None,
         started: state.tick,
+        under_way: 0.0,
         reaction: Reaction::Steady,
         hits: Vec::new(),
         date,
@@ -550,6 +554,15 @@ pub fn is_alerted(state: &SimState, id: ConvoyId) -> bool {
         .map(|(k, m)| (k, m.unit, m.merchant))
         .collect();
     alerted(state, ci, &live)
+}
+
+/// Sets how long convoy `id` has been under way (seconds) when it formed: a campaign group
+/// that set out before it came into play keeps the zig-zag phase of its age
+/// (`documentation/campaign/layers.md`, "Head start").
+pub fn set_under_way(state: &mut SimState, id: ConvoyId, seconds: f64) {
+    if let Some(c) = state.convoy.convoys.get_mut(id.0 as usize) {
+        c.under_way = seconds.max(0.0);
+    }
 }
 
 /// Whether convoy `id` may run as a group (`detail`): on its route (not scattered), not
@@ -640,4 +653,27 @@ fn place(body: &mut crate::state::Body, at: DVec3, course: f64, speed: f64) {
     body.heading = course;
     body.speed = speed;
     body.turn_rate = 0.0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zigzag_clock_starts_at_the_age() {
+        // A convoy that formed at tick 0 after 5 days and 7 minutes under way is 7 minutes
+        // into its 30-minute plan (first leg 10 min at +25 degrees, then 5 min straight).
+        let mut c = Convoy {
+            zigzag: Some(convoy_zigzag()),
+            under_way: 5.0 * 86_400.0 + 7.0 * 60.0,
+            ..Convoy::default()
+        };
+        let plan = convoy_zigzag();
+        assert_eq!(c.offset(Tick(0)), plan.offset_at(7.0 * 60.0));
+        let five_min = Tick(5 * 60 * u64::from(crate::time::TICKS_PER_SECOND));
+        assert_eq!(c.offset(five_min), plan.offset_at(12.0 * 60.0));
+        assert_ne!(c.offset(five_min), c.offset(Tick(0)));
+        c.under_way = 0.0;
+        assert_eq!(c.offset(Tick(0)), plan.offset_at(0.0));
+    }
 }

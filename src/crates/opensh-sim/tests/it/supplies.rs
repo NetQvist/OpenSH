@@ -346,3 +346,48 @@ fn foul_air_tires_and_then_costs_men() {
     println!("at 9 % for 4 h: {hurt} men hurt");
     assert!(hurt > 0);
 }
+
+/// The compressors refill the bank at the compressor's health (`Basic.cfg` slot
+/// `Compressor`): half as fast at half health, not at all wrecked (a damaged one leaks
+/// air as well); an empty bank cannot blow the tanks until it is refilled on the surface.
+#[test]
+fn the_compressor_refills_at_its_health_and_an_empty_bank_waits_for_it() {
+    use opensh_sim::damage::equipment::BoatEquipment;
+    let refill = |health: f64| {
+        let (mut s, id) = boat(0.0, 0.0);
+        s.damage.set_equipment(id, BoatEquipment::type_vii());
+        run(
+            &mut s,
+            &[order(id, Command::Telegraph(EngineOrder::Stop))],
+            1.0,
+        );
+        let slot = BoatEquipment::type_vii()
+            .items
+            .iter()
+            .find(|i| i.name == supplies::COMPRESSOR_SLOT)
+            .expect("compressor")
+            .slot;
+        s.physics.set_air(id, 0.5);
+        // Held at `health` (the crew would repair it meanwhile).
+        for _ in 0..600 {
+            s.damage.set_equipment_health(id, slot, health);
+            run(&mut s, &[], 1.0);
+        }
+        s.physics.air(id) - 0.5
+    };
+    let (whole, half, wrecked) = (refill(1.0), refill(0.5), refill(0.0));
+    println!("refill in 10 min: whole {whole:.4}, half {half:.4}, wrecked {wrecked:.4}");
+    assert!(whole > 0.0);
+    assert!(
+        (half - 0.5 * whole).abs() < 0.1 * whole,
+        "{half} vs {whole}"
+    );
+    assert!(wrecked < 0.0, "{wrecked}");
+    // Empty at depth: the blow does nothing; with the bank half refilled (about 70 min on
+    // the surface at this rate) it works again.
+    let (keel, _) = blow(0.0, true, 120.0);
+    assert!(keel > 40.0, "{keel}");
+    let (keel, air) = blow(0.5, true, 240.0);
+    println!("refilled bank: keel {keel:.1} m, air {air:.3}");
+    assert!(keel < 10.0, "{keel}");
+}

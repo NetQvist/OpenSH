@@ -205,31 +205,43 @@ pub(crate) fn walk(
     }
 }
 
-/// Upper bound in minutes of how long a route can run before it ends, or `None` if it
-/// can run for ever (a back jump of 100 %, a probabilistic back jump, or a leg without
-/// speed). `slack_m` is added to every leg (waypoint radii).
-pub(crate) fn max_duration_min(
+/// How long a route can run before it ends ([`route_bound`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum RouteBound {
+    /// It ends within this many minutes whatever the rolls.
+    Finite(f64),
+    /// It ends for certain, but after a number of chance back jumps (`Loop` to an earlier
+    /// or the same waypoint below 100 %) that has no upper bound; the value is the bound of
+    /// one pass with no back jump taken.
+    Chance(f64),
+    /// It may never end: a back jump of 100 %, or a leg without speed.
+    Endless,
+}
+
+/// How long a route can run before it ends. `slack_m` is added to every leg (waypoint
+/// radii). Forward jumps only shorten a route, so the full sequence is the longest pass.
+pub(crate) fn route_bound(
     start: (f64, f64),
     start_speed_kn: f64,
     points: &[PathPoint],
     slack_m: &[f64],
-) -> Option<f64> {
-    if points
-        .iter()
-        .enumerate()
-        .any(|(k, p)| matches!(p.jump, Some((to, prob)) if to <= k && prob > 0))
-    {
-        return None;
+) -> RouteBound {
+    let back = |sure: bool| {
+        points.iter().enumerate().any(|(k, p)| {
+            matches!(p.jump, Some((to, prob)) if to <= k && prob > 0 && (prob >= 100) == sure)
+        })
+    };
+    if back(true) {
+        return RouteBound::Endless;
     }
     let mut speed = start_speed_kn;
     let mut pos = start;
     let mut total = 0.0;
-    // Forward jumps only shorten the route; the full sequence is the longest.
     for (k, p) in points.iter().enumerate() {
         let dist = (p.east - pos.0).hypot(p.north - pos.1) + slack_m.get(k).copied().unwrap_or(0.0);
         if dist > 0.0 {
             if speed <= 0.0 {
-                return None;
+                return RouteBound::Endless;
             }
             total += dist / (speed * KNOT * 60.0);
         }
@@ -238,7 +250,11 @@ pub(crate) fn max_duration_min(
             speed = p.speed_kn;
         }
     }
-    Some(total)
+    if back(false) {
+        RouteBound::Chance(total)
+    } else {
+        RouteBound::Finite(total)
+    }
 }
 
 #[cfg(test)]
@@ -330,7 +346,7 @@ mod tests {
         assert_eq!(a.state, MotionState::Moving);
         assert!((a.east - b.east).abs() < 1e-3 && (a.north - b.north).abs() < 1e-3);
         assert!((a.north - 1000.0).abs() < 1e-6);
-        assert_eq!(max_duration_min(start, 10.0, &pts, &[]), None);
+        assert_eq!(route_bound(start, 10.0, &pts, &[]), RouteBound::Endless);
     }
 
     #[test]
@@ -347,8 +363,20 @@ mod tests {
             false
         });
         assert!((not.east - 1000.0).abs() < 1e-6);
-        let bound = max_duration_min((0.0, 0.0), 10.0, &pts, &[]).unwrap();
+        let RouteBound::Finite(bound) = route_bound((0.0, 0.0), 10.0, &pts, &[]) else {
+            panic!("a forward jump keeps the route finite");
+        };
         assert!(bound >= minutes(1000.0 + 5000.0 + 5000.0f64.hypot(2000.0), 10.0) - 1e-6);
+        // A chance jump back: certain to end, after any number of laps.
+        let back = [
+            pt(0.0, 1000.0, 0.0, None),
+            pt(5000.0, 1000.0, 0.0, Some((0, 50))),
+            pt(0.0, 3000.0, 0.0, None),
+        ];
+        assert!(matches!(
+            route_bound((0.0, 0.0), 10.0, &back, &[]),
+            RouteBound::Chance(m) if m > 0.0
+        ));
     }
 
     #[test]
@@ -365,6 +393,6 @@ mod tests {
         );
         assert_eq!(m.state, MotionState::Stopped);
         assert_eq!((m.east, m.north), (0.0, 0.0));
-        assert_eq!(max_duration_min((0.0, 0.0), 0.0, &pts, &[]), None);
+        assert_eq!(route_bound((0.0, 0.0), 0.0, &pts, &[]), RouteBound::Endless);
     }
 }

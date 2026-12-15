@@ -45,7 +45,11 @@ snorkel, × the compressor's health (`Basic.cfg` slot `Compressor`;
 once per boat fit, `SupplyItem`); a damaged compressor also loses (1 − health) × 2 % of the
 capacity per hour (`AIR_LEAK_RATE`, *guess*). Empty: neither the main tanks nor the dive
 tank can be blown (a stopped boat stays down; she can still rise on the planes under way,
-and the diesel exhaust finishes on the surface). Off: nothing is used.
+and the diesel exhaust finishes on the surface; the chief's "We're out of compressed air"
+(4425) when the bank runs dry). Off: nothing is used. No set's data carries a bank size, a
+compressor rate or an air cost (`Basic.cfg`, the boat `.cfg`/`.sim`/`.upc` and the
+settings files searched in all three sets: only the realism switch `LimitedCompressedAir`
+and the `Compressor` equipment slot), so the amounts above stay ours (`open-values.md`).
 
 **Breathing air** (`supplies::atmosphere`; `Realism::limited_o2`; `Tuning::air`, ADR 0019
 step 3, no data). Submerged and not snorkelling the crew fouls the air at a rate `load` =
@@ -83,7 +87,8 @@ GWX 0–205) and type-39 dials and the command room's gauges show them
 
 Tests: `supplies` unit tests (fuel law, timelines, breathing rate, torpedo air);
 `tests/supplies.rs` (range at 12 and 10 kt, switches off, charging, dry tanks, blowing with
-and without air, compressor refill surfaced and snorkelling, diesel start, stock CO2, the
+and without air, compressor refill surfaced and snorkelling, the refill at the compressor's
+health (half at half, none wrecked) and an empty bank blown again once refilled, diesel start, stock CO2, the
 packs' timelines, foul-air fatigue and losses); real data `real_supplies_viic_fuel_range`
 (opensh-sim) and `real_supplies_*` (opensh: each set's air model and timelines with the
 VIIC's roster crew).

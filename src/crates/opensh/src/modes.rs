@@ -283,7 +283,7 @@ impl MuseumView {
         }
         let request = (self.shown.model.clone(), self.shown.date);
         if let Some(l) = &mut self.loader {
-            l.models.request(request.clone());
+            l.models.request(request);
             self.pending = Some((self.shown.clone(), Instant::now()));
             return;
         }

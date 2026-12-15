@@ -17,7 +17,7 @@ persist_struct!(WaveRow {
     motion,
     surface,
     slope[if_saved],
-});
+} [skip: response]);
 
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]

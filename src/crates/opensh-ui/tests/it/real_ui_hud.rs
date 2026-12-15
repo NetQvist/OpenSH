@@ -1671,17 +1671,17 @@ fn real_ui_hud_optics_keep_their_view_clear() {
                 },
             );
             let (default, _) = shot("default", base.clone());
-            let Some(view) = view else {
-                println!("[{label}] {station:?}: no view");
-                continue;
-            };
+            // Every optic page of every set has a view (before, the mods' binoculars had
+            // none and were skipped here).
+            let view = view.unwrap_or_else(|| panic!("[{label}] {station:?}: no view"));
             let v = view.rect;
             let px = |img: &opensh_render::RgbaImage, x: u32, y: u32| {
                 let k = ((y * SW + x) * 4) as usize;
                 [img.pixels[k], img.pixels[k + 1], img.pixels[k + 2]]
             };
-            // The view shows where the magenta clear colour does (maybe tinted by glass).
-            let see_through = |[r, g, b]: [u8; 3]| r > 40 && b > 40 && g < r / 2;
+            // The view shows where the magenta clear colour does (maybe tinted by glass, or
+            // faint under the soft rim of the lens: the interface blends in gamma space).
+            let see_through = |[r, g, b]: [u8; 3]| r > 12 && b > 12 && g < r / 2;
             // The closed cover changes only what the open view shows through.
             let (mut changed, mut art) = (0u32, 0u32);
             for y in (0..SH).step_by(3) {
@@ -1717,6 +1717,89 @@ fn real_ui_hud_optics_keep_their_view_clear() {
                 assert!(
                     clear >= 6,
                     "[{label}] {station:?} {state}: the view shows at {clear} of 8 points in {v:?}"
+                );
+            }
+        }
+    });
+}
+
+/// The binocular page of every set shows the view through its lens (the observer's window,
+/// 2492 × 1319, and 1920 × 1080; day and night): the view area is found (stock: the
+/// `Viewport`; OAE: the lens of its `Bkgr` picture; GWX: the lens of the `Background`
+/// picture in its `Bkgr` group), lies inside the screen, and the clear colour shows through
+/// at its centre and round it. Images in `tools/local/binocs/`.
+#[test]
+#[ignore]
+fn real_ui_hud_binoculars_show_their_view() {
+    const BG: [u8; 4] = [255, 0, 255, 255];
+    par_runs(|mut run| {
+        let label = run.label;
+        let dir = data::repo_root().join("tools/local/binocs");
+        std::fs::create_dir_all(&dir).expect("output folder");
+        for (sw, sh) in [(2492u32, 1319u32), (1920, 1080)] {
+            for night in [false, true] {
+                let m = HudModel {
+                    station: Station::Binoculars,
+                    night,
+                    zoom: 7.0,
+                    ..Default::default()
+                };
+                run.hud.update(&run.ui, m);
+                let list = run.hud.draw(&mut run.ui, Viewport::new(sw, sh));
+                let img = raster::rasterize(&list, &run.ui.textures, sw, sh, BG);
+                let time = if night { "night" } else { "day" };
+                let name = format!("{label}-{sw}x{sh}-{time}.png");
+                opensh_app::image_io::save_image(&dir.join(name), &img).expect("image");
+                let view = run.hud.view_area(&run.ui);
+                let Some(v) = view else {
+                    panic!("[{label}] {sw}x{sh} {time}: no binocular view");
+                };
+                let r = v.rect;
+                println!(
+                    "[{label}] {sw}x{sh} {time}: view {:.0},{:.0} {:.0}x{:.0}{}",
+                    r.x,
+                    r.y,
+                    r.w,
+                    r.h,
+                    if v.circular { " circle" } else { "" }
+                );
+                assert!(
+                    r.x >= -1.0
+                        && r.y >= -1.0
+                        && r.right() <= sw as f32 + 1.0
+                        && r.bottom() <= sh as f32 + 1.0
+                        && r.w > sw as f32 * 0.3
+                        && r.h > sh as f32 * 0.3,
+                    "[{label}] {sw}x{sh} {time}: view {r:?} off the screen or too small"
+                );
+                let px = |x: f32, y: f32| {
+                    let (x, y) = (
+                        x.clamp(0.0, sw as f32 - 1.0) as u32,
+                        y.clamp(0.0, sh as f32 - 1.0) as u32,
+                    );
+                    let k = ((y * sw + x) * 4) as usize;
+                    [img.pixels[k], img.pixels[k + 1], img.pixels[k + 2]]
+                };
+                let see_through = |[r, g, b]: [u8; 3]| r > 40 && b > 40 && g < r / 2;
+                let (cx, cy) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+                // The centre (in binoculars the two lenses meet there), the left and right
+                // lens centres and points round them.
+                let points: Vec<(f32, f32)> = [(0.0, 0.0), (-0.25, 0.0), (0.25, 0.0)]
+                    .into_iter()
+                    .chain((0..8).map(|i| {
+                        let a = (22.5 + 45.0 * i as f32).to_radians();
+                        (a.sin() * 0.3, -a.cos() * 0.3)
+                    }))
+                    .map(|(fx, fy)| (cx + fx * r.w, cy + fy * r.h))
+                    .collect();
+                let clear = points
+                    .iter()
+                    .filter(|&&(x, y)| see_through(px(x, y)))
+                    .count();
+                assert!(
+                    clear + 1 >= points.len(),
+                    "[{label}] {sw}x{sh} {time}: the view shows at {clear} of {} points in {r:?}",
+                    points.len()
                 );
             }
         }

@@ -265,7 +265,18 @@ pub(crate) struct Crew {
     /// moved in by [`DESCRIPTION_INSET`] (*guess*, fitted to the observer's screenshots,
     /// 2026-12-13: the text starts 10 px in and wraps as there).
     description: Option<(ItemId, Rect)>,
+    /// The six squares at the bottom right (`CrewIcon.tga`, four looks each) with their
+    /// tooltip strings (423 Damage Control .. 428 Surface Anti-Air Cruise Mode).
+    presets: Vec<(ItemId, u32)>,
 }
+
+/// The squares' tooltip strings of the submerged arrangements (424 Submerged Attack, 425
+/// Submerged Cruise Mode) and the surfaced ones (426..428): on the eight stock boats'
+/// crew screens, surfaced, the two submerged squares show their disabled look and the
+/// others their normal look (the observer, 2026-12-15). *Our reading*: an arrangement of
+/// the other state is disabled, the surfaced ones too while dived (not observed).
+const PRESETS_SUBMERGED: [u32; 2] = [424, 425];
+const PRESETS_SURFACED: [u32; 3] = [426, 427, 428];
 
 /// The hull-integrity ring's colour (GWX's later edition, mod-pack documentation): grey
 /// from 90 %, yellow from 60 %, red below. The shades are our choice.
@@ -557,6 +568,11 @@ impl Crew {
             .and_then(|s| Some((s.compartment, s.man?)))
     }
 
+    /// The six squares at the bottom right with their tooltip strings.
+    pub fn presets(&self) -> &[(ItemId, u32)] {
+        &self.presets
+    }
+
     /// The items of the fitted tower's and guns' pictures.
     pub fn tower_items(&self) -> &[ItemId] {
         &self.tower_items
@@ -762,6 +778,27 @@ impl Crew {
             return;
         };
         self.show(ui, state, crew, highlight, info, true);
+        let surfaced = !model
+            .unavailable
+            .contains(&crate::hud::model::Station::Bridge);
+        self.show_presets(state, surfaced);
+    }
+
+    /// The six squares at sea: the arrangements of the other state (surfaced or dived)
+    /// disabled, the rest in their normal or, under the pointer, hover look (the layout's
+    /// material slot by [`crate::state::ButtonLook`]). Clicking them does nothing yet: what
+    /// they arrange is neither in the data nor observed.
+    fn show_presets(&self, state: &mut UiState, surfaced: bool) {
+        let off: &[u32] = if surfaced {
+            &PRESETS_SUBMERGED
+        } else {
+            &PRESETS_SURFACED
+        };
+        for &(id, tip) in &self.presets {
+            state.set_visible(id, true);
+            state.set_enabled(id, !off.contains(&tip));
+            state.set_value(id, state.button_look(id).slots()[0]);
+        }
     }
 
     /// The portrait seats shown for `crew`: (seat item, model compartment, man).
@@ -787,6 +824,10 @@ impl Crew {
     ) {
         for &h in &self.hidden {
             state.set_visible(h, false);
+        }
+        // In base the squares are not shown (observed on the barracks page).
+        for &(id, _) in &self.presets {
+            state.set_visible(id, at_sea);
         }
         self.show_tower(ui, state, crew);
         let lit = seat_highlight(ui);

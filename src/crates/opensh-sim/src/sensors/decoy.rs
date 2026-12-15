@@ -443,7 +443,7 @@ mod save {
         decoy,
         at
     });
-    opensh_save::persist_struct!(Row { left, last });
+    opensh_save::persist_struct!(Row { left, last } [skip: kind]);
 
     impl Persist for DecoyState {
         fn save(&self, s: &mut DocSection, key: &str) {

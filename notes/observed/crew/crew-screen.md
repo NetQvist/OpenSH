@@ -194,5 +194,15 @@ IXC (1941), IXD2 (1943), XXI (1945). Kept locally outside the repo. Measured fro
   the leader seat), later rows from 7 px, 19 px apart, rows at 8, 56 and 108 px below the
   top; a row that reaches the box's right edge wraps.
 - **Looks.** The boxes' dark fill reads (96, 98, 104) over a (190) background; the damage
-  team's silhouette panel is a white, opaque picture. Six item squares sit at the bottom
-  right of the page.
+  team's silhouette panel is a white, opaque picture (both: `notes/observed/ui/ui-blending.md`).
+- **Six squares** at the bottom right, alike on all eight: three across at x 731, 771, 811
+  and rows at y 521 and 561, 32 px each, in the lower right panel. Top left (a tower and a
+  deck) in a light frame, the two beside it greyed out, the bottom three (a boat at the
+  waterline, the last with a dotted line rising from it) in a light frame. They are the
+  layout's `0x67000300..305` (`CrewIcon.tga`, four looks per square: grey, light frame, red
+  frame, yellow frame; tooltip strings 423 Damage Control, 424 Submerged Attack, 425
+  Submerged Cruise Mode, 426 Surface Attack, 427 Surface Cruise Mode, 428 Surface
+  Anti-Air Cruise Mode; stock only, the mods' layouts dropped them). *Our reading*: the
+  boats were surfaced, so the two submerged arrangements show the disabled look. Not
+  clicked; what they do is not observed. Absent on the career's barracks page (an agent
+  playing the original stock game, 2026-12-12).

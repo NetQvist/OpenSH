@@ -1628,7 +1628,6 @@ dependencies = [
  "anyhow",
  "clap",
  "glam",
- "image",
  "opensh-app",
  "opensh-assets",
  "opensh-audio",

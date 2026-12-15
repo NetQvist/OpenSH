@@ -44,6 +44,11 @@ its evidence level.
   or `DeleteOnLastWaypoint=false`) get **one** instance, from their first successful
   attempt to the group's exit (OpenSH choice: repeating attempts would stack up endless
   patrols, e.g. a harbour patrol template that tries every 3 hours).
+- Routes that end only after chance back jumps (a `Loop` to an earlier or the same
+  waypoint below 100 %: 9 stock / 79 OAE / 92 GWX templates, e.g. coastal patrols and a
+  Gibraltar convoy series) repeat like finite ones; each instance lives at most
+  `HEAD_START_CAP_MIN` = 21 days (never less than one pass of its route; *guess*, see
+  "Head start").
 - Units: every copy (`No`) of every `RndUnit` is present with its own `SpawnProbability`.
   A unit without `Class` gets a class of its `Origin` and `Type` from the roster, available
   on the spawn date (any date if none is); none was left unresolved in a world snapshot of
@@ -83,6 +88,38 @@ applies from that waypoint on; 0 keeps the current speed. `Loop = L` at waypoint
 the unit to waypoint `L` (0-based) with `LoopProbability` percent, else to `k + 1`; most
 jumps in the random layer point forward (route alternatives), the rest back (patrol
 cycles). Deterministic cycles are fast-forwarded, so years of patrol loops cost one lap.
+
+## Head start
+At a patrol start (and at every later query) the sea already holds the traffic that set
+out before it: `spawns_in(t, ..)` places every random instance whose attempt lies before
+`t` and whose route has not ended by `t` (finite routes: back to their own route duration,
+which bounds them; chance loops: back to the 21-day cap; endless routes: their one
+instance since its first attempt), and every scripted group inside its window, each
+dead-reckoned to `t` directly along its rolled route (no stepping through the days),
+deterministic from the seed. It is in formation about its place at `t`, turned to its
+course there, with the rest of its route. When a convoy comes into play its zig-zag clock
+starts at its age (`opensh_sim::convoy::set_under_way`, saved with the convoy), so the
+phase follows from when it set out. Only the groups in the streaming bubble are spawned;
+the rest stay abstract until they enter (see "Streaming"). No set's data has a head start or
+pre-roll setting (searched: the layers' header and group keys, `data/Cfg`); the observer's
+"up to about three weeks" (`notes/observed/career/campaign-world.md`) is met by the routes'
+own durations (most under three weeks) and sets the chance loops' cap.
+
+Random sea groups at sea world-wide at a patrol start, seed 1 (`real_campaign_head_start`):
+with the chance loops' repeats; in brackets those that set out a day or more before the
+start, and the groups in five 200 km bubbles (off New York, off Norfolk, west of
+Gibraltar, Biscay, off Batum).
+
+| Start | stock | OAE | GWX |
+|-|-:|-:|-:|
+| 1939-10-01 12:00 | 996 (892); 45 | 1721 (1394); 197 | 1618 (1318); 275 |
+| 1941-06-01 12:00 | 753 (668); 35 | 1695 (1370); 214 | 1618 (1299); 328 |
+| 1942-09-15 12:00 | 669 (598); 53 | 1689 (1352); 223 | 1744 (1411); 364 |
+| 1943-06-01 12:00 | 710 (660); 59 | 1844 (1496); 240 | 1836 (1486); 387 |
+
+About a fifth (stock a tenth) set out within the last day, two fifths 1–7 days before, a
+quarter to a third 1–3 weeks before, and 14–21 % (long voyages and endless patrols) earlier.
+A 200 km bubble query takes 0.5–17 ms (release, loaded machine).
 
 ## Streaming
 `Streamer` queries a circle of 1.2 x its radius each update. A group enters when its

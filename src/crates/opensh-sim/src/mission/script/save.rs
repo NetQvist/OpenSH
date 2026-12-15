@@ -48,9 +48,9 @@ persist_struct!(Objective {
     status,
     shown,
     settled_at
-});
-persist_struct!(Trigger { fired });
-persist_struct!(Event { done });
+} [skip: name, kind, importance, renown]);
+persist_struct!(Trigger { fired } [skip: name, condition]);
+persist_struct!(Event { done } [skip: name, triggers, action]);
 persist_struct!(KillRecord {
     unit,
     name,

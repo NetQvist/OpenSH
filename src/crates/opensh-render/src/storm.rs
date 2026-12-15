@@ -24,8 +24,23 @@ pub enum FlashFacing {
     /// Upright, turned about the vertical to face the camera (the bolt).
     #[default]
     Upright,
-    /// Lying level, facing up or down (the glows on the clouds and the sea).
+    /// Lying level, facing up or down (the glow on the sea): soft-edged light.
     Flat,
+    /// Lying level under the cloud deck's base (the glow on the clouds): soft-edged light
+    /// only where the deck is, as dense as the deck's texture there; none without a deck.
+    CloudBase,
+}
+
+impl FlashFacing {
+    /// The shader's mode bits (`precip.wgsl` `FlashSprite::radiance.w`): 1 flat, 4 on the
+    /// cloud deck.
+    fn mode_bits(self) -> u32 {
+        match self {
+            Self::Upright => 0,
+            Self::Flat => 1,
+            Self::CloudBase => 1 | 4,
+        }
+    }
 }
 
 /// One lightning sprite of a frame.
@@ -138,14 +153,11 @@ impl StormUniforms {
         let mut u = Self::zeroed();
         let n = flash.len().min(MAX_FLASH_SPRITES);
         for (raw, s) in u.sprites.iter_mut().zip(&flash[..n]) {
-            let mode = match s.facing {
-                FlashFacing::Upright => 0.0,
-                FlashFacing::Flat => 1.0,
-            } + if s.alpha_blended { 2.0 } else { 0.0 };
+            let mode = s.facing.mode_bits() | if s.alpha_blended { 2 } else { 0 };
             *raw = FlashSpriteRaw {
                 center: s.position.extend(s.texture as f32).to_array(),
                 size: [s.half_size.x, s.half_size.y, s.pivot.x, s.pivot.y],
-                radiance: s.radiance.max(Vec3::ZERO).extend(mode).to_array(),
+                radiance: s.radiance.max(Vec3::ZERO).extend(mode as f32).to_array(),
             };
         }
         u.counts = [
@@ -196,6 +208,23 @@ mod tests {
         assert_eq!(u.counts, [MAX_FLASH_SPRITES as f32, 10.0, 1.0, 0.0]);
         assert_eq!(u.sprites[0].center, [1.0, 2.0, 3.0, 3.0]);
         assert_eq!(u.sprites[0].radiance[3], 3.0);
+        let deck = FlashSprite {
+            facing: FlashFacing::CloudBase,
+            ..s
+        };
+        assert_eq!(
+            StormUniforms::new(&[deck], 0, 0.0).sprites[0].radiance[3],
+            7.0
+        );
+        let bolt = FlashSprite {
+            facing: FlashFacing::Upright,
+            alpha_blended: false,
+            ..s
+        };
+        assert_eq!(
+            StormUniforms::new(&[bolt], 0, 0.0).sprites[0].radiance[3],
+            0.0
+        );
         assert_eq!(
             std::mem::size_of::<StormUniforms>(),
             16 + 48 * MAX_FLASH_SPRITES

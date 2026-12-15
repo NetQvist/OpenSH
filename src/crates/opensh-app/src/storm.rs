@@ -16,10 +16,17 @@ use opensh_world::{DropletData, LightningData, LightningEffect, Strike};
 
 use opensh_assets::frame::UNIT_METRES;
 
-/// Radiance a sprite adds at full texture and opacity, per unit of its light's intensity.
+/// Radiance the bolt adds at full texture and opacity, per unit of its light's intensity.
 /// *Our choice* (the data's intensity has no unit here): a bolt about as bright as the
-/// low sun's disc, its glows a soft wash.
+/// low sun's disc.
 pub const FLASH_SPRITE_RADIANCE: f32 = 20.0;
+
+/// Radiance the glows (on the cloud base and on the sea) add at full texture and opacity,
+/// per unit of the light's intensity. *Our choice*: the data blends the glows' white
+/// textures by their alpha × opacity (at most about a fifth) towards the light's colour,
+/// a soft lightening of the deck, not a light source; this makes the lit cloud base a few
+/// times as bright as the flash's light spread over the whole deck (`FLASH_DECK_GAIN`).
+pub const FLASH_GLOW_RADIANCE: f32 = 2.5;
 
 /// Ambient radiance the flash adds at its light's range, per unit of intensity; falls with
 /// the square of the distance beyond the range. *Our choice*: a near flash lights the
@@ -190,7 +197,7 @@ impl StormLook {
         };
         let at = Self::strike_point(anchor, s);
         let color = srgb_to_linear(effect.light_color);
-        let intensity = effect.light_intensity * effect.flicker_at(age);
+        let intensity = effect.intensity_at(age);
         let [bolt_layer, sky_layer, water_layer] = self.layers[s.effect];
         let mut sprites = Vec::new();
         let level = color * (intensity * FLASH_SPRITE_RADIANCE);
@@ -204,7 +211,8 @@ impl StormLook {
                 level,
             );
         }
-        let mut glow = |g: &Option<DataSprite>, layer: Option<u32>, y: f32| {
+        let glow_level = color * (intensity * FLASH_GLOW_RADIANCE);
+        let mut glow = |g: &Option<DataSprite>, layer: Option<u32>, y: f32, facing| {
             let (Some(g), Some(layer)) = (g, layer) else {
                 return;
             };
@@ -218,13 +226,23 @@ impl StormLook {
                 position: Vec3::new(at.x, y, at.z),
                 half_size: Vec2::new(half, half * g.aspect.max(0.01)),
                 pivot: Vec2::splat(0.5),
-                facing: FlashFacing::Flat,
-                radiance: level * g.opacity_at(t),
+                facing,
+                radiance: glow_level * g.opacity_at(t),
                 alpha_blended: !g.additive,
             });
         };
-        glow(&effect.sky_glow, sky_layer, cloud_base_m.max(at.y + 1.0));
-        glow(&effect.water_glow, water_layer, at.y + 0.5);
+        glow(
+            &effect.sky_glow,
+            sky_layer,
+            cloud_base_m.max(at.y + 1.0),
+            FlashFacing::CloudBase,
+        );
+        glow(
+            &effect.water_glow,
+            water_layer,
+            at.y + 0.5,
+            FlashFacing::Flat,
+        );
         Flash {
             sprites,
             light: flash_light(effect, color, intensity, age, eye.distance(at)),
@@ -359,5 +377,82 @@ mod tests {
         };
         let p = StormLook::strike_point(Vec3::new(5.0, 0.0, 7.0), &s);
         assert!((p - Vec3::new(5.0 + 1500.0, 0.0, 7.0)).length() < 1e-3);
+    }
+
+    fn data_sprite(size: f32, opacity: f32, additive: bool) -> DataSprite {
+        DataSprite {
+            node: String::new(),
+            texture: None,
+            texture_name: String::new(),
+            size,
+            aspect: 1.0,
+            size_curve: Vec::new(),
+            opacity,
+            opacity_variation: 0.0,
+            opacity_curve: Vec::new(),
+            life_s: 0.5,
+            emit_s: 0.5,
+            rate: 10.0,
+            max_particles: 6,
+            ref_point: [0.5, 0.5],
+            alignment: 2,
+            additive,
+        }
+    }
+
+    #[test]
+    fn glows_are_soft_light_on_the_cloud_base_and_the_sea() {
+        let effect = LightningEffect {
+            name: "@L".into(),
+            life_s: 0.2,
+            light_color: Vec3::ONE,
+            light_intensity: 1.2,
+            light_range: Some(100.0),
+            flicker: vec![(0.0, 1.2), (1.0, 1.2)],
+            bolt: Some(data_sprite(15.0, 0.7, true)),
+            sky_glow: Some(data_sprite(120.0, 0.3, false)),
+            water_glow: Some(data_sprite(50.0, 0.2, false)),
+        };
+        let look = StormLook {
+            lightning: LightningData {
+                height: 20.0,
+                distance: (120.0, 180.0),
+                interval_s: (10.0, 20.0),
+                effects: vec![effect],
+                effect_names: Vec::new(),
+            },
+            droplets: DropletData {
+                diffraction: 0.0,
+                water_speed: 0.0,
+                max_blur_mip: 0,
+                normal_map: None,
+                proximity: Vec::new(),
+            },
+            transition: None,
+            textures: Vec::new(),
+            layers: vec![[Some(0), Some(1), Some(2)]],
+        };
+        let s = Strike {
+            cell: 0,
+            start_s: 0.0,
+            effect: 0,
+            bearing: 0.0,
+            distance: 150.0,
+            height: 20.0,
+        };
+        let f = look.flash(&s, 0.05, Vec3::ZERO, Vec3::ZERO, 450.0);
+        let by_layer = |l: u32| f.sprites.iter().find(|x| x.texture == l).unwrap();
+        let (bolt, sky, sea) = (by_layer(0), by_layer(1), by_layer(2));
+        // The intensity is the track's value (1.2), not the stored one times it.
+        assert!((bolt.radiance.x - 1.2 * FLASH_SPRITE_RADIANCE * 0.7).abs() < 1e-3);
+        assert!(!bolt.alpha_blended && bolt.facing == FlashFacing::Upright);
+        // The sky glow lies under the deck's base, lit only where the deck is.
+        assert_eq!(sky.facing, FlashFacing::CloudBase);
+        assert_eq!(sky.position.y, 450.0);
+        assert!(sky.alpha_blended);
+        assert!((sky.radiance.x - 1.2 * FLASH_GLOW_RADIANCE * 0.3).abs() < 1e-4);
+        assert!((sky.half_size.x - 600.0).abs() < 1e-3);
+        assert_eq!(sea.facing, FlashFacing::Flat);
+        assert!((sea.radiance.x - 1.2 * FLASH_GLOW_RADIANCE * 0.2).abs() < 1e-4);
     }
 }

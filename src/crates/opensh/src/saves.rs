@@ -560,7 +560,18 @@ opensh_save::persist_struct!(crate::view::View {
     ship_yaw,
     ship_pitch,
     ship_distance,
-});
+    // Saves before the ship camera's toggle and zoom were saved keep the defaults.
+    ship_loose [if_saved],
+    ship_zoom [if_saved],
+} [skip:
+    // Saved by hand (`save_view`): unit ids without a `Default`.
+    focus, ship_focus,
+    // From the boat's model, the screen and the settings, set again after loading.
+    periscope_height, periscope_eye, optic_radius, uzo_eye, bridge_eye, stations,
+    outside_fov, stabilize,
+    // Held keys and per-frame state.
+    free_fwd, free_rise, ship_fit_pending, remote_shot,
+]);
 
 /// Writes the message log, the radio messages page and the captain's log (`[game log]`).
 pub fn save_log(
@@ -660,6 +671,7 @@ pub fn save_view(
     s.set("station", format!("{station:?}"));
     view.save(s, "view");
     view.focus.map(|u| u.0).save(s, "view.focus");
+    view.ship_focus.map(|u| u.0).save(s, "view.ship_focus");
 }
 
 /// The station of a [`save_view`] section (`None`: not saved or not known).
@@ -686,6 +698,12 @@ pub fn load_view(
     let mut focus: Option<u32> = None;
     focus.load(s, "view.focus")?;
     view.focus = focus.map(opensh_sim::UnitId);
+    // Saves before the ridden ship was saved: the player's boat.
+    let mut ship: Option<u32> = None;
+    if s.get("view.ship_focus").is_some() {
+        ship.load(s, "view.ship_focus")?;
+    }
+    view.ship_focus = ship.map(opensh_sim::UnitId);
     Ok(())
 }
 
@@ -753,6 +771,39 @@ mod tests {
             zoomed: view.zoomed,
         };
         assert_eq!(back.scope_aims, [shared; 2]);
+    }
+
+    #[test]
+    fn ship_camera_round_trips() {
+        use crate::view::{View, ViewMode};
+        let mut view = View::default();
+        view.enter_ship();
+        view.ship_on(Some(opensh_sim::UnitId(4)));
+        view.ship_loose = true;
+        view.ship_zoom = 2;
+        view.ship_yaw = 1.25;
+        assert_eq!(view.mode, ViewMode::Ship);
+        let mut s = opensh_save::DocSection::new(VIEW_SECTION);
+        save_view(opensh_ui::hud::Station::Bridge, &view, &mut s);
+        let mut back = View::default();
+        load_view(&mut back, &s).unwrap();
+        assert_eq!(back.ship_focus, Some(opensh_sim::UnitId(4)));
+        assert!(back.ship_loose);
+        assert_eq!(back.ship_zoom, 2);
+        assert_eq!(back.ship_yaw, 1.25);
+
+        // A save from before: the defaults.
+        let mut old = opensh_save::DocSection::new(VIEW_SECTION);
+        for (k, v) in s.entries() {
+            if !["view.ship_focus", "view.ship_loose", "view.ship_zoom"].contains(&k) {
+                old.set(k, v);
+            }
+        }
+        let mut back = View::default();
+        load_view(&mut back, &old).unwrap();
+        assert_eq!(back.ship_focus, None);
+        assert!(!back.ship_loose);
+        assert_eq!(back.ship_zoom, 0);
     }
 
     #[test]

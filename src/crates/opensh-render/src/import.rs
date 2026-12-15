@@ -172,6 +172,7 @@ impl SceneImporter {
             double_sided: matches!(alpha_mode, AlphaMode::Mask { .. }),
             alpha_mode,
             emissive: m.emissive,
+            animation: m.animation,
             ..MaterialDesc::default()
         })
     }

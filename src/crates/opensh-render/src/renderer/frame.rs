@@ -44,6 +44,8 @@ impl Renderer {
         let main = view.is_none();
         let g = self.graphics;
         let shown = !(main && self.world_hidden);
+        // Animated textures at the world clock (no work without any).
+        self.write_texture_animations();
         // The meshes whose morphs changed since the last frame (their vertices moved). The
         // secondary view is drawn just before the main frame: it looks without taking.
         self.morphed = if main {

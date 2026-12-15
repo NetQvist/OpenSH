@@ -89,11 +89,54 @@ pub fn decode_tga(mut bytes: Vec<u8>) -> Result<tga::Image, opensh_formats::Form
     tga::decode(&bytes)
 }
 
-/// Reads and decodes one interface texture (normalised `key`) with its mip chain.
+/// Reads and decodes one interface texture (normalised `key`) with its mip chain; a key
+/// with [`OPAQUE_PREFIX`] reads the file after it with every texel's alpha at 255.
 fn read_texture(vfs: &Vfs, key: &str) -> Result<Texture, String> {
-    let bytes = vfs.read(key).map_err(|e| e.to_string())?;
-    let img = decode_tga(bytes).map_err(|e| e.to_string())?;
+    let (file, opaque) = match key.strip_prefix(OPAQUE_PREFIX) {
+        Some(file) => (file, true),
+        None => (key, false),
+    };
+    let bytes = vfs.read(file).map_err(|e| e.to_string())?;
+    let mut img = decode_tga(bytes).map_err(|e| e.to_string())?;
+    if opaque {
+        for px in img.rgba.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+    }
     Ok(Texture::from_rgba(key, img.width, img.height, img.rgba))
+}
+
+/// Texture key prefix of a picture drawn without its alpha ([`mark_material_blends`]).
+pub const OPAQUE_PREFIX: &str = "opaque:";
+
+/// `MatFlags` bit of an item whose pictures blend by their alpha.
+pub const MAT_FLAG_ALPHA: u32 = 0x1;
+
+/// The file of a material path (without a [`mark_material_blends`] prefix), for reading it
+/// through the VFS.
+pub fn material_file(path: &str) -> &str {
+    path.strip_prefix(OPAQUE_PREFIX).unwrap_or(path)
+}
+
+/// Marks the pictures of items whose `MatFlags` lack [`MAT_FLAG_ALPHA`] as opaque (their
+/// texture keys get [`OPAQUE_PREFIX`]): such an item shows its texels' colour where their
+/// alpha is 0. Observed: the damage team's silhouette panel (`Repar*.tga`, `MatFlags=0x0`,
+/// transparent ground of colour (192, 193, 195)) shows a light, opaque ground on the
+/// original's crew screens (the observer, 2026-12-15); GWX sets the bit on that item. Items
+/// without `MatFlags` and videos keep their alpha.
+pub fn mark_material_blends(layout: &mut opensh_formats::menu::MenuLayout) {
+    for item in &mut layout.items {
+        if item.kind == opensh_formats::menu::ItemKind::Movie
+            || item.mat_flags.is_none_or(|f| f & MAT_FLAG_ALPHA != 0)
+        {
+            continue;
+        }
+        for m in item.materials.iter_mut().flatten() {
+            if !m.path.starts_with(OPAQUE_PREFIX) {
+                m.path = format!("{OPAQUE_PREFIX}{}", m.path);
+            }
+        }
+    }
 }
 
 /// Reads and decodes the interface textures at the normalised paths `keys` (with their mip

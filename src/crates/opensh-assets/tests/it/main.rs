@@ -13,5 +13,6 @@ mod real_interior;
 mod real_language;
 mod real_morph;
 mod real_surfaces;
+mod real_texanim;
 mod real_units;
 mod real_waterline;

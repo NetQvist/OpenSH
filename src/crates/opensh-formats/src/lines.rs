@@ -9,14 +9,13 @@
 //!    this crate (English and German), a layer's `data/Menu/en_opensh.txt`, the tracked
 //!    `strings/en_opensh.txt` ([`own_lines`]; loaded by `opensh_assets::language`): a line missing in the language is English;
 //! 3. nothing: the line is not shown (a set without the line has no such message). The first
-//!    miss of an id is logged once; [`LineTable::showing_ids`] (and debug builds) show the
+//!    miss of an id is logged once per table; [`LineTable::showing_ids`] (and debug builds) show the
 //!    bare id `#<id>` instead.
 //!
 //! The shown part of a value is the text before its first `;` (the sets' authors comment
 //! after a `;`, e.g. the argument names of the hydrophone lines), without trailing blanks.
 
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use crate::menu::StringTable;
 
@@ -82,19 +81,30 @@ fn built_in() -> &'static StringTable {
     TABLE.get_or_init(|| StringTable::parse(OWN_TABLE))
 }
 
-/// The text shown for an id no table has: `#<id>` when ids are shown (kept for the
-/// program's life; one per distinct id), else empty. Logs each id's first miss once.
-fn missing(id: u32, show_id: bool) -> &'static str {
-    static SEEN: OnceLock<Mutex<HashMap<u32, &'static str>>> = OnceLock::new();
-    let mut seen = SEEN
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let shown = *seen.entry(id).or_insert_with(|| {
-        tracing::warn!("message line {id}: no text in the data or OpenSH's own table");
-        Box::leak(format!("#{id}").into_boxed_str())
-    });
-    if show_id { shown } else { "" }
+/// The `#<id>` texts of the ids a [`LineTable`] was asked for and has no line for, one per
+/// distinct id, kept for the table's life: an append-only list whose entries never move, so
+/// the table hands out `&str` into it. Each id's first miss is logged.
+#[derive(Debug, Clone, Default)]
+struct Missed(OnceLock<Box<(u32, Box<str>, Missed)>>);
+
+impl Missed {
+    fn text(&self, id: u32) -> &str {
+        let mut at = self;
+        loop {
+            let mut added = false;
+            let entry = at.0.get_or_init(|| {
+                added = true;
+                Box::new((id, format!("#{id}").into(), Missed::default()))
+            });
+            if entry.0 == id {
+                if added {
+                    tracing::warn!("message line {id}: no text in the data or OpenSH's own table");
+                }
+                return &entry.1;
+            }
+            at = &entry.2;
+        }
+    }
 }
 
 /// A set's message lines over OpenSH's own (see the module documentation).
@@ -104,6 +114,8 @@ pub struct LineTable {
     /// A data or mod layer's `en_opensh.txt` (overrides the built-in own lines by id).
     own: StringTable,
     show_ids: bool,
+    /// The ids asked for that no table has.
+    missed: Missed,
 }
 
 impl Default for LineTable {
@@ -120,6 +132,7 @@ impl LineTable {
             data,
             own,
             show_ids: cfg!(debug_assertions),
+            missed: Missed::default(),
         }
     }
 
@@ -150,7 +163,13 @@ impl LineTable {
 
     /// The shown text of `id`; empty (or `#<id>` when ids are shown) if no table has it.
     pub fn text(&self, id: u32) -> &str {
-        self.get(id).unwrap_or_else(|| missing(id, self.show_ids))
+        match self.get(id) {
+            Some(t) => t,
+            None => {
+                let shown = self.missed.text(id);
+                if self.show_ids { shown } else { "" }
+            }
+        }
     }
 
     /// The raw data table (values as stored, with any `;` part).
@@ -181,6 +200,24 @@ mod tests {
             ..t
         };
         assert_eq!(quiet.text(8), "");
+    }
+
+    #[test]
+    fn missing_ids_are_kept_once_by_the_table() {
+        let t = LineTable::default().showing_ids();
+        let first: *const str = t.text(8);
+        assert_eq!(t.text(9), "#9");
+        assert_eq!(t.text(8), "#8");
+        assert!(std::ptr::eq(first, t.text(8)), "one entry per id");
+        let copy = t.clone();
+        assert_eq!(copy.text(9), "#9");
+        let mut n = 0;
+        let mut at = &t.missed;
+        while let Some(e) = at.0.get() {
+            n += 1;
+            at = &e.2;
+        }
+        assert_eq!(n, 2);
     }
 
     #[test]

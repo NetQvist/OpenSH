@@ -3,9 +3,18 @@
 ## Optics and gun pages
 - `view_area` (after `draw`): the opening of the periscope / UZO / binocular page in
   screen pixels, `circular` for the periscope lens. Stock: between the surround pieces
-  (`Black`, `Filter`, `Viewport`); mods: the see-through hole of the page's `Background`
-  art (largest transparent region, found once at bind time), else the reticle. Render the
-  3D view there (scissor or a circular mask); everything else of the page is opaque art.
+  (`Black`, `Filter`, `Viewport`); mods: the see-through hole of the page's frame art
+  (largest transparent region, found once at bind time) in the page's `Background`, else
+  the day surround when it is a picture (OAE binoculars: `Bkgr`), else a `Background`
+  inside it (GWX binoculars), else the reticle. The hole is `circular` only when its box is
+  about square (OAE's two binocular lenses side by side are not one circle: no circular
+  mask cuts them). Render the 3D view there (scissor or a circular mask); everything else
+  of the page is opaque art. The game aims the camera at the opening's centre and fits the
+  field to its height (`optic_radius_of`); before, the mods' binocular pages gave no
+  opening and the view was aimed at the screen centre with the default radius (GWX's lens
+  sits left of centre, so its baked-in reticle did not mark the look).
+  `real_ui_hud_binoculars_show_their_view` (all sets, 2492 × 1319 and 1920 × 1080, day and
+  night): the opening is found and the view shows through it.
 - Engine-drawn parts over the layout (`StationView::engine_overlay`, called from
   `draw_except`): on the stock UZO page (`Background` = `uzo.tga`) the reticle (put under
   the frame's picture so the frame cuts it), the `Compass` strip scrolled to

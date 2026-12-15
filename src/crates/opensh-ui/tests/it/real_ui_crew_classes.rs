@@ -225,3 +225,50 @@ fn real_ui_crew_classes_tower_and_guns() {
         assert!(hud.crew_tower(&ui).is_empty(), "[{label}] no fit, no tower");
     });
 }
+
+/// The six squares at the bottom right of the crew page (`CrewIcon.tga`, stock only; the
+/// mods dropped them): where the observer's crew screens show them (2026-12-15: three
+/// across from x 731 and 40 px apart, rows at y 521 and 561, 32 px), surfaced the two
+/// submerged arrangements in their disabled look and the rest normal; dived the surfaced
+/// ones disabled.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_ui_crew_classes_item_squares() {
+    data::par_data_sets(|label, vfs| {
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        for dived in [false, true] {
+            let mut hud = Hud::new(&ui);
+            let mut m = model(&ui, 1, None, Vec::new());
+            if dived {
+                m.unavailable = vec![Station::Bridge];
+            }
+            hud.update(&ui, m);
+            hud.draw(&mut ui, Viewport::new(W, H));
+            let mut squares = hud.crew_presets(&ui);
+            if label != "stock" {
+                assert!(squares.is_empty(), "[{label}] no squares: {squares:?}");
+                continue;
+            }
+            squares.sort_by_key(|s| s.0);
+            let tips: Vec<u32> = squares.iter().map(|s| s.0).collect();
+            assert_eq!(tips, (423..=428).collect::<Vec<_>>(), "[{label}]");
+            for (k, &(tip, r, slot)) in squares.iter().enumerate() {
+                let (x, y) = (731.0 + 40.0 * (k % 3) as f32, 521.0 + 40.0 * (k / 3) as f32);
+                assert!(
+                    (r.x - x).abs() < 1.0 && (r.y - y).abs() < 1.0 && (r.w - 32.0).abs() < 1.0,
+                    "[{label}] square {tip} at {r:?}, observed {x}, {y}"
+                );
+                let off = if dived {
+                    tip >= 426
+                } else {
+                    tip == 424 || tip == 425
+                };
+                assert_eq!(
+                    slot,
+                    usize::from(!off),
+                    "[{label}] square {tip}, dived {dived}"
+                );
+            }
+        }
+    });
+}

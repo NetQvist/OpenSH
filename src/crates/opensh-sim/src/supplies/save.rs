@@ -18,7 +18,7 @@ persist_struct!(Row {
     diesels,
     seen,
 });
-persist_struct!(SuppliesState { rows });
+persist_struct!(SuppliesState { rows } [skip: items]);
 
 #[cfg(test)]
 mod tests {

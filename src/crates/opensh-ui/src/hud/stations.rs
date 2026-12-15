@@ -249,10 +249,20 @@ impl Optic {
         }
         o.viewport = f("Viewport");
         o.reticle = f("Reticule");
-        o.hole = find::children(tree, page)
+        // The mods' frame art: the page's `Background`, else the day surround itself when
+        // it is a picture (OAE binoculars: `Bkgr`), else a `Background` inside it (GWX
+        // binoculars: `Bkgr` group).
+        let background = |n: NodeIndex| {
+            find::children(tree, n)
+                .into_iter()
+                .find(|c| c.2 == "background")
+                .map(|(n, id, _)| (n, id))
+        };
+        o.hole = background(page)
             .into_iter()
-            .find(|c| c.2 == "background")
-            .and_then(|(n, id, _)| {
+            .chain(day.map(|d| (d, tree.layout.items[d].id)))
+            .chain(day.and_then(background))
+            .find_map(|(n, id)| {
                 let (r, circ) = hole_of(vfs, tree, n)?;
                 Some((id, r, circ))
             });
@@ -1596,7 +1606,8 @@ impl StationView {
 /// on a coarse grid (4 texels), so good to a few pixels.
 fn hole_of(vfs: &opensh_vfs::Vfs, tree: &UiTree, node: NodeIndex) -> Option<(Rect, bool)> {
     let mat = tree.layout.items[node].materials.first()?.as_ref()?;
-    let bytes = vfs.read(&opensh_vfs::normalise(&mat.path)).ok()?;
+    let file = crate::assets::material_file(&mat.path);
+    let bytes = vfs.read(&opensh_vfs::normalise(file)).ok()?;
     let img = opensh_formats::tga::decode(&bytes).ok()?;
     let (tw, th) = (img.width as f32, img.height as f32);
     let (u, v, w, h) = mat
@@ -1661,6 +1672,10 @@ fn hole_of(vfs: &opensh_vfs::Vfs, tree: &UiTree, node: NodeIndex) -> Option<(Rec
         return None;
     }
     let fill = count as f32 / (bw * bh) as f32;
+    // A circle's box is square on the canvas (the art may be stretched); the binoculars'
+    // two lenses side by side are not one circle.
+    let (iw, ih) = tree.nodes[node].rect.map_or((cw, ch), |r| (r.w, r.h));
+    let square = (bw as f32 / gw as f32 * iw) / (bh as f32 / gh as f32 * ih).max(1.0);
     Some((
         Rect::new(
             bx0 as f32 / gw as f32,
@@ -1668,7 +1683,7 @@ fn hole_of(vfs: &opensh_vfs::Vfs, tree: &UiTree, node: NodeIndex) -> Option<(Rec
             bw as f32 / gw as f32,
             bh as f32 / gh as f32,
         ),
-        fill < 0.86,
+        fill < 0.86 && (0.85..1.0 / 0.85).contains(&square),
     ))
 }
 

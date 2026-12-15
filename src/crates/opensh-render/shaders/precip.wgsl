@@ -27,8 +27,9 @@ struct FlashSprite {
     center: vec4<f32>,
     // x, y: half width and half height (m); z, w: the pivot (u, v from the top left).
     size: vec4<f32>,
-    // rgb: radiance at full texture; w: 0 upright and facing the camera, 1 flat (facing
-    // up), + 2 when the texture is blended by its alpha (else added by its colour).
+    // rgb: radiance at full texture; w: bits: 1 flat (facing up; else upright and facing
+    // the camera), 2 the texture blended by its alpha (else added by its colour), 4 on the
+    // cloud deck's base (lit where the deck is).
     radiance: vec4<f32>,
 };
 
@@ -351,17 +352,28 @@ fn fs_splash_reactive(in: SplashOut) -> ReactiveOut {
 // The flash's sprites from the data (the bolt, the glows on the clouds and the sea) as
 // quads around their pivot: upright ones turned to face the camera about the vertical,
 // flat ones lying level. Added to the picture (premultiplied, alpha 0), seen through the
-// fog, hidden by the scene in front.
+// fog, hidden by the scene in front. The glows are light on the cloud base and the sea:
+// soft-edged, the cloud glow only where the deck is and as dense as its texture there.
 
-// The share of the fog's depth the lightning's sprites are seen through. *Our choice*.
+// The share of the fog's depth the lightning's sprites are seen through. *Our choice*:
+// the flash, far brighter than the scene, still shows through the rain's haze (the deck at
+// the strike, 1.2-1.8 km off, lies beyond the storm's fog and would hide its own glow).
 const FLASH_FOG_SHARE: f32 = 0.5;
+// The glows' soft rim: the texture faded out from this share of the sprite's radius to its
+// edge. *Our choice*: the data's glow textures reach their rim with a few per cent alpha,
+// which still showed as an outline against the night.
+const FLASH_GLOW_RIM: f32 = 0.35;
+// Mip level the cloud glow reads the deck at (a wide soft light, not the deck's detail).
+// *Our choice*.
+const FLASH_GLOW_DECK_LOD: f32 = 3.0;
 
 struct FlashOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     // rgb: radiance; w: texture layer.
     @location(1) @interpolate(flat) radiance: vec4<f32>,
-    // x: distance from the camera; y: 1 = blended by the texture's alpha.
+    // x: distance from the camera; y: 1 = blended by the texture's alpha; z: 1 = flat (a
+    // glow); w: 1 = on the cloud deck.
     @location(2) @interpolate(flat) params: vec4<f32>,
     @location(3) world: vec3<f32>,
 };
@@ -371,8 +383,8 @@ fn vs_flash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     let s = storm.sprites[ii];
     let u = f32(vi & 1u);
     let v = 1.0 - f32(vi >> 1u);
-    let mode = s.radiance.w;
-    let flat_quad = (mode - 2.0 * floor(mode / 2.0)) > 0.5;
+    let mode = u32(s.radiance.w + 0.5);
+    let flat_quad = (mode & 1u) != 0u;
     let cam = frame.camera_pos.xyz;
     var right: vec3<f32>;
     var up: vec3<f32>;
@@ -391,7 +403,12 @@ fn vs_flash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     out.clip = frame.view_proj * vec4<f32>(pos, 1.0);
     out.uv = vec2<f32>(u, v);
     out.radiance = vec4<f32>(s.radiance.rgb, s.center.w);
-    out.params = vec4<f32>(distance(pos, cam), select(0.0, 1.0, mode >= 2.0), 0.0, 0.0);
+    out.params = vec4<f32>(
+        distance(pos, cam),
+        select(0.0, 1.0, (mode & 2u) != 0u),
+        select(0.0, 1.0, flat_quad),
+        select(0.0, 1.0, (mode & 4u) != 0u),
+    );
     out.world = pos;
     return out;
 }
@@ -414,10 +431,22 @@ fn shade_flash(in: FlashOut) -> vec4<f32> {
     }
     let t = textureSample(flash_tex, flash_samp, in.uv, i32(in.radiance.w + 0.5));
     // Added sprites by their colour (black is nothing), blended ones by colour × alpha.
-    let level = select(t.rgb, t.rgb * t.a, in.params.y > 0.5);
+    var level = select(t.rgb, t.rgb * t.a, in.params.y > 0.5);
+    let glow = in.params.z > 0.5;
+    if glow {
+        let r = length(in.uv - vec2<f32>(0.5)) * 2.0;
+        level *= 1.0 - smoothstep(FLASH_GLOW_RIM, 1.0, r);
+    }
+    if in.params.w > 0.5 {
+        // Light on the cloud base: none without a deck, else as the deck's density and
+        // detail there (the deck's own shading, `wx_cloud_shade`).
+        if !wx_on() || frame.weather.cloud_map.w < 0.5 {
+            discard;
+        }
+        let cd = wx_cloud_level(in.world.xz, FLASH_GLOW_DECK_LOD);
+        level *= cd.x * (0.7 + 0.6 * cd.y);
+    }
     let dir = (in.world - frame.camera_pos.xyz) / max(dist, 1e-3);
-    // Through half the fog's depth: the bolt's light, far brighter than the scene, still
-    // shows through the rain's haze as its glow (*our choice*).
     var through = 1.0;
     if wx_on() {
         through = exp(-FLASH_FOG_SHARE * wx_fog_depth(dir, dist));

@@ -209,10 +209,19 @@ impl Renderer {
             AlphaMode::Mask { cutoff } => (PassKind::Mask, cutoff),
             AlphaMode::Blend => (PassKind::Blend, 0.0),
         };
+        let identity = opensh_assets::texanim::IDENTITY.to_array();
         let uniforms = MaterialUniforms {
             base_color: m.base_color_factor.to_array(),
             params: [m.roughness, m.metallic, cutoff, 0.0],
             emissive: m.emissive.extend(0.0).to_array(),
+            uv0: identity,
+            uv1: identity,
+        };
+        // Only animated materials rewrite their uniforms.
+        let usage = if m.animation.is_some() {
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST
+        } else {
+            wgpu::BufferUsages::UNIFORM
         };
         let buffer = self
             .ctx
@@ -220,16 +229,60 @@ impl Renderer {
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(&m.label),
                 contents: bytemuck::bytes_of(&uniforms),
-                usage: wgpu::BufferUsages::UNIFORM,
+                usage,
             });
         let bind_group = self.material_bind_group(&m.label, &buffer, &textures);
-        Ok(self.materials.insert(GpuMaterial {
+        let h = self.materials.insert(GpuMaterial {
             bind_group,
             pass,
             double_sided: m.double_sided,
             uniforms: buffer,
             textures,
-        }))
+        });
+        if let Some(a) = m.animation {
+            self.animated.add(h, a);
+        }
+        Ok(h)
+    }
+
+    /// Sets the world clock (s, any origin) that steps the animated textures of the
+    /// following frames: the simulation time, so they pause with the game
+    /// (`documentation/rendering/texture-animation.md`).
+    pub fn set_material_clock(&mut self, seconds: f64) {
+        self.animated.set_clock(seconds);
+    }
+
+    /// The animated textures' world clock ([`Self::set_material_clock`]).
+    pub fn material_clock(&self) -> f64 {
+        self.animated.clock()
+    }
+
+    /// Materials with an animated texture.
+    pub fn animated_material_count(&self) -> usize {
+        self.animated.len()
+    }
+
+    /// Writes the animated materials' tiles at the world clock (only those that changed).
+    pub(super) fn write_texture_animations(&mut self) {
+        let (materials, queue) = (&self.materials, &self.ctx.queue);
+        self.animated.update(|h, unit, t| {
+            let Some(m) = materials.get(h) else {
+                return;
+            };
+            let offset = match unit {
+                opensh_assets::texanim::TexUnit::Base => {
+                    std::mem::offset_of!(MaterialUniforms, uv0)
+                }
+                opensh_assets::texanim::TexUnit::Second => {
+                    std::mem::offset_of!(MaterialUniforms, uv1)
+                }
+            };
+            queue.write_buffer(
+                &m.uniforms,
+                offset as u64,
+                bytemuck::bytes_of(&t.to_array()),
+            );
+        });
     }
 
     /// A material's bind group: uniforms, base colour and light map with the current
@@ -303,6 +356,7 @@ impl Renderer {
 
     /// Frees a material; returns `false` for a stale handle.
     pub fn remove_material(&mut self, h: MaterialHandle) -> bool {
+        self.animated.remove(h);
         self.materials.remove(h).is_some()
     }
 

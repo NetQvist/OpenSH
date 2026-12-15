@@ -65,7 +65,10 @@ HUD page's canvas (`documentation/game/event-camera.md`, "Event camera"; the mod
 their 1920x1080 HUD with no wide item, and on 768 lines OAE's frame runs off the top).
 
 ## Drawing quality
-- All blending in linear light with premultiplied alpha; output sRGB RGBA8.
+- Texels filtered in linear light with premultiplied alpha; layers blended in gamma space
+  (sRGB-encoded values, premultiplied), as the original's 2D (`documentation/rendering/ui-backend.md`,
+  "Blending"); output sRGB RGBA8. Items whose `MatFlags` lack bit 0 draw their pictures
+  opaque (`assets::mark_material_blends`).
 - Downscaling: trilinear over the mip chain (`opensh_render::mipmap`, alpha-weighted).
 - Upscaling: Catmull-Rom bicubic on level 0, clamped to the premultiplied range (the GPU
   can use an edge-directed or a sharp-bilinear filter instead, and crisp text:

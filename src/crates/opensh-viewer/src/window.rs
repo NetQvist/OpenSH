@@ -983,7 +983,9 @@ impl App {
         } else {
             &run.scene.instances
         };
-        // The weather's clock (falling rain, drifting clouds) runs with the sea's.
+        // The weather's clock (falling rain, drifting clouds) and the animated textures'
+        // run with the sea's.
+        self.renderer.set_material_clock(self.sea.clock);
         if let Some(mut w) = self.renderer.weather() {
             w.time_s = self.sea.clock;
             self.renderer.set_weather(Some(&w));

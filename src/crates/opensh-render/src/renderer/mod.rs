@@ -353,6 +353,8 @@ pub struct Renderer {
     morphs: morph::Morphs,
     textures: crate::resources::TextureTable,
     materials: Slots<MaterialKind, GpuMaterial>,
+    /// Materials with an animated texture and their world clock (`texanim.rs`).
+    animated: crate::texanim::AnimatedMaterials,
     sampler_repeat: wgpu::Sampler,
     sampler_clamp: wgpu::Sampler,
     white_srgb: wgpu::TextureView,
@@ -585,6 +587,7 @@ impl Renderer {
             morphs: morph::Morphs::default(),
             textures: Default::default(),
             materials: Slots::default(),
+            animated: Default::default(),
             sampler_repeat,
             sampler_clamp,
             white_srgb: Self::upload_texture_view(

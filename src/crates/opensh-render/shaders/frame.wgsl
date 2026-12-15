@@ -2,6 +2,11 @@
 // ocean.wgsl: the renderer prepends this file to each.
 // Layout: `gpu::FrameUniforms` (documentation/rendering/README.md).
 
+// Caps of the frame's light and wet-box arrays (src/sinking.rs `MAX_SHIP_LIGHTS`,
+// `MAX_WET_BOXES`; a test keeps them equal): loops take at most these, whatever the count.
+const MAX_SHIP_LIGHTS: u32 = 8u;
+const MAX_WET_BOXES: u32 = 8u;
+
 struct Frame {
     view_proj: mat4x4<f32>,
     camera_pos: vec4<f32>,
@@ -35,11 +40,11 @@ struct Frame {
     water: vec4<f32>,
     // Weather and the night sky (weather.wgsl; src/weather.rs `WeatherUniforms`).
     weather: Weather,
-    // Ship fires (src/sinking.rs): x: light count.
+    // Ship fires (src/sinking.rs): x: light count (at most MAX_SHIP_LIGHTS).
     lights_params: vec4<f32>,
     // Per light: (position, soot radius), (radiant intensity, 0); irradiance = I / d².
     lights: array<vec4<f32>, 16>,
-    // x: wet hull box count.
+    // x: wet hull box count (at most MAX_WET_BOXES).
     wet_params: vec4<f32>,
     // Per box: three rows of world -> model, (min, wetness), (max, 0).
     wet: array<vec4<f32>, 40>,

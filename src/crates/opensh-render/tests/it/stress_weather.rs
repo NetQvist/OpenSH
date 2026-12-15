@@ -135,7 +135,7 @@ fn stress_weather_cost() {
             pivot: Vec2::new(0.5, 0.84),
             facing,
             radiance: Vec3::splat(5.0),
-            alpha_blended: facing == FlashFacing::Flat,
+            alpha_blended: facing != FlashFacing::Upright,
         };
         let sprites = [
             sprite(
@@ -144,7 +144,12 @@ fn stress_weather_cost() {
                 75.0,
                 FlashFacing::Upright,
             ),
-            sprite(1, Vec3::new(0.0, 450.0, -1500.0), 600.0, FlashFacing::Flat),
+            sprite(
+                1,
+                Vec3::new(0.0, 450.0, -1500.0),
+                600.0,
+                FlashFacing::CloudBase,
+            ),
             sprite(1, Vec3::new(0.0, 0.5, -1500.0), 250.0, FlashFacing::Flat),
         ];
         r.set_weather(Some(&Weather::preset(WeatherPreset::Storm)));

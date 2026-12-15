@@ -13,6 +13,8 @@ struct Material {
     params: vec4<f32>,
     // rgb: emissive colour (unused here; same layout as forward.wgsl).
     emissive: vec4<f32>,
+    // UV scale (xy) and offset (zw) of the base texture (animated textures).
+    uv0: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var base_tex: texture_2d<f32>;
@@ -32,13 +34,24 @@ struct VsOut {
     @location(0) uv0: vec2<f32>,
 };
 
-@vertex
-fn vs_main(in: VsIn) -> VsOut {
+fn place_caster(in: VsIn, uv0: vec2<f32>) -> VsOut {
     let model = mat4x4<f32>(in.m0, in.m1, in.m2, in.m3);
     var out: VsOut;
     out.clip = cascade.view_proj * (model * vec4<f32>(in.position, 1.0));
-    out.uv0 = in.uv0;
+    out.uv0 = uv0;
     return out;
+}
+
+// Opaque casters (no material bound).
+@vertex
+fn vs_main(in: VsIn) -> VsOut {
+    return place_caster(in, in.uv0);
+}
+
+// Masked casters: the material's UV transform (animated textures) places the alpha test.
+@vertex
+fn vs_mask(in: VsIn) -> VsOut {
+    return place_caster(in, in.uv0 * material.uv0.xy + material.uv0.zw);
 }
 
 @fragment

@@ -4,7 +4,7 @@
 |-|-|
 | **Status** | Confirmed for keys/values; Likely for what each constant does (key names, the file's own `;` comments, and `notes/manual/career.md`); unknown items are listed |
 | **Provenance** | First sections of `data/Cfg/Basic.cfg` (`[LINE_COLORS] [DAMAGE] [RENOWN] [PLAYER_RENOWN] [MEDALS_CREW] [PROMOTIONS] [TIME] [NAVAL_ACADEMY]`) of `assets/{stock,oae,gwx}` parsed and diffed; `medals.cfg`, `Main.cfg`, `progress.cfg` read; compared with `notes/manual/career.md`, `notes/observed/career/career-menus.md`, and the unit cfg `RenownAwarded` ranges (`notes/formats/cfg.md`); the English readme at the root of the stock and OAE sets (§3.4, §5.3, §5.4) and the packs' documents (ADR 0024: `gwx/stock-1.4-readme`, `gwx/kc-manual` §8.1 and §10, `gwx/gwx3-legacy/manual` credits), read 2026-12-14. |
-| **Files** | `data/Cfg/Basic.cfg` (69 KB stock; mods differ), `medals.cfg`, `Main.cfg` (OAE/GWX only), `progress.cfg`. Rest of Basic.cfg: `crew.md` (ranks/compartments), `boats.md` (boat types and upgrades). |
+| **Files** | `data/Cfg/Basic.cfg` (69 KB stock; mods differ), `medals.cfg`, `Main.cfg` (OAE/GWX data; stock only as the user-folder settings file), `progress.cfg`. Rest of Basic.cfg: `crew.md` (ranks/compartments), `boats.md` (boat types and upgrades). |
 
 All numbers are stock unless a column says otherwise. `;` comments in the file are quoted as
 "file comment".
@@ -183,6 +183,15 @@ passing grades) is not shown by any record; ours.
   `3DRender=32`, `Maximum=1024`): the factor is capped by the lowest applicable value (Likely).
   The renown 500/1000, `Rank=10`, ... are saved-state values (a stock-style profile of a
   VIIC career in 1942).
+- Stock has no `Main.cfg` in its data root, but its install carries the player's settings
+  file of the same name in the user folder (`assets/stock/<user folder>/data/cfg/main.cfg`,
+  read 2026-12-15). Its `[TIME COMPRESSION]` has the packs' keys with three differences:
+  `LandProximity=4` (packs 128), `Particles=8` (packs 32), and the same `TimeStop=0`,
+  `RealTime=1`, `PrayState=8`, `HunterState=32`, `CriticalDamage=1`, `AirEnemyDetected=1`,
+  `EnemyDetected=8`, `RadioReport=8`, `3DRender=32`, `Maximum=1024` (Confirmed values;
+  meanings Likely from the key names: `LandProximity` land close by, `HunterState` the boat
+  hunted by an enemy, `PrayState` unknown). OpenSH reads it as stock's stand-in values
+  (profile `stock.ini`; `documentation/simulation/attention.md`, "Game-side triggers").
 
 ## Stock vs OAE vs GWX summary
 Same key set. Both mods reshape the economy: OAE removes grid-objective rewards (0), halves the

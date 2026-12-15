@@ -69,9 +69,9 @@ There are no text items at the clock positions: the engine draws the countdowns 
 | 36, 37 | compartment, subsystem (column heads) |
 | 41 | No damage to repair |
 | 109 | Cannot repair this compartment while submerged! |
-| 380, 381 | flooded (compartment states) |
+| 380, 381 | "Quarters flooded!", "Compartment flooded!" (all three sets; OpenSH's refusal of men or the team sent into a flooded room, our reading) |
 | 409, 410 | Cannot assign dead / wounded crew to the repair team! |
-| 415, 416 | destroyed |
+| 415, 416 | "Quarters destroyed!", "Compartment destroyed!" (all three sets; OpenSH's refusal for a destroyed room, our reading) |
 | 451 + slot | the equipment slot's name (Confirmed for slots 0–43 in stock and GWX) |
 | 501 | Damage Control |
 | 502, 503 | compartment / subsystem description templates (with "Flooding Recovery: %s") |
@@ -90,6 +90,7 @@ There are no text items at the clock positions: the engine draws the countdowns 
 | 708, 709 | "%s ready, sir!", "%s intact, sir!" |
 | 720 | Flooding Recovery |
 | 2315, 2345 | realism option "Realistic repair time" |
+| 4424, 4425 | "Compressed air down to %d%%, sir!", "We're out of compressed air, sir!" (GWX without ", sir") |
 | 4517, 4518 | "Pressure hull breached!!!", "We cannot stop the flooding!!!" |
 
 ## Equipment table (`Basic.cfg` `[SUBMARINEn]`)

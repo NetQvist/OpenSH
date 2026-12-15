@@ -16,6 +16,9 @@
 //! | [`pose`] | `UnitPose`: a unit's position and attitude as shown; pose rotation | core |
 //! | [`orders`] | the numbers behind standard orders: hard over, periscope depth | core |
 //! | [`step`] | the tick: fixed system order | core |
+//! | `scratch` | reusable per-tick buffers: no state between ticks, not saved | core |
+//! | [`detail`] | detail levels for the units nobody can perceive | core |
+//! | [`debug`] | debug commands of the game's debug panel, applied as orders | core |
 //! | [`data`] | unit classes from the original data (`.sim`, `.cfg`) | physics |
 //! | [`physics`] | ship and submarine motion, engines, rudder, diving | physics |
 //! | [`supplies`] | fuel, compressed air, the air the crew breathes | physics |
@@ -33,14 +36,17 @@
 //! | [`tdc`] | torpedo data computer: target data, firing solution, salvos | weapons |
 //! | [`crew`] | crew, compartments, efficiency, fatigue, crew orders | crew |
 //! | [`avoid`] | AI collision avoidance: closest point of approach, steer or slow clear | core |
+//! | [`ram`] | ramming a surfaced boat: escorts steer at it, merchants opportunistically | core |
 //! | [`collision`] | unit-unit hull collisions on the data's `.zon` boxes: separation, impulse, damage to the struck zones | core |
 //! | `broad` | the spatial broad phase of the pairwise queries: points sorted along x, id sets | core |
 //! | [`realism`] | the realism switches and presets (`GameplaySettings.cfg`) | core |
 //! | [`tuning`] | per-data-set values the data cannot express (ADR 0019) | core |
 //! | [`damage`] | hull integrity, flooding, sinking | damage |
+//! | [`credit`] | credit for deaths: which units the player's weapons or hull hit | damage |
 //! | [`fire`] | fires, cargo explosions, burning oil on the sea | damage |
 //! | [`hazards`] | minefields, anti-submarine nets, survivors after a sinking | damage |
 //! | [`fit`] | the player's boat fit: tower, guns, equipment (career purchases) | core |
+//! | [`fittings`] | the fittings the packs' keys work: radio aerial, hatches, flag, crew on deck | core |
 //! | [`sensors`] | visual, hydrophone and sonar detection, contacts | damage |
 //! | [`weather`] | dynamic weather: changes, conditions, the sea following the wind | weather |
 //! | `rng` | the shared deterministic draws (`unit_random`) and their named salt streams | core |

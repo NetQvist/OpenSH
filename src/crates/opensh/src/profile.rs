@@ -117,6 +117,11 @@ pub struct CompressionLimits {
     pub air_enemy_detected: u32,
     /// `CriticalDamage`: the boat damaged (any hull damage, *guess*).
     pub critical_damage: u32,
+    /// `LandProximity`: land or shallows close to the boat (`crate::compression_watch`).
+    pub land_proximity: u32,
+    /// `HunterState`: an enemy holds the boat on its sensors or hunts her
+    /// (`crate::compression_watch`).
+    pub hunter_state: u32,
     /// `3DRender`: while a 3D view shows (Likely: the original allows more only on the
     /// navigation map; `notes/manual/player-interface.md`).
     pub render_3d: u32,
@@ -157,6 +162,8 @@ impl Default for CompressionLimits {
             enemy_detected: opensh_sim::attention::ENEMY_DETECTED,
             air_enemy_detected: opensh_sim::attention::UNDER_ATTACK,
             critical_damage: opensh_sim::attention::DAMAGED,
+            land_proximity: crate::compression_watch::LAND_PROXIMITY,
+            hunter_state: crate::compression_watch::HUNTER_STATE,
             render_3d: 32,
             maximum: 1024,
             radio_message: None,
@@ -189,6 +196,8 @@ impl CompressionLimits {
             enemy_detected: get("EnemyDetected", d.enemy_detected),
             air_enemy_detected: get("AirEnemyDetected", d.air_enemy_detected),
             critical_damage: get("CriticalDamage", d.critical_damage),
+            land_proximity: get("LandProximity", d.land_proximity),
+            hunter_state: get("HunterState", d.hunter_state),
             render_3d: get("3DRender", d.render_3d),
             maximum: get("Maximum", d.maximum),
             ..d

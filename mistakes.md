@@ -18,6 +18,16 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-15 — a shader edit failed only at pipeline creation
+- What happened: `shadow.wgsl` got a second vertex entry that called the first one, then a
+  helper named `cast`; both builds compiled and the viewer died at start-up with "shadow.wgsl
+  parsing error" and no detail.
+- Cause: WGSL forbids calling an entry point and reserves `cast`; Rust builds never parse
+  the shaders.
+- Fix: a plain helper function (`place_caster`) both entries call.
+- Prevention: after a shader edit run one `gpu_*` test of the pass (it parses and validates
+  the module) before building the viewer or the game.
+
 ### 2026-12-15 — a patch applied to a private copy inside the repository did nothing
 - What happened: a private copy under `tools/local/` (HEAD plus one agent's hunks) was
   patched with `git apply` from inside it; the command printed nothing and changed

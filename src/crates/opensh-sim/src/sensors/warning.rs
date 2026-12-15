@@ -655,7 +655,7 @@ mod save {
         strength,
         reference,
         trend,
-    });
+    } [skip: set, bands, set_on_snorkel, snorkel, snorkel_bands, snorkel_on_snorkel]);
 
     impl Persist for WarningState {
         fn save(&self, s: &mut DocSection, key: &str) {

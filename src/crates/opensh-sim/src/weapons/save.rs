@@ -191,7 +191,7 @@ persist_struct!(Launcher {
     slots,
     auto_loading,
     in_port,
-});
+} [skip: kinds, salvos, eject_seconds]);
 
 impl Persist for WeaponsState {
     fn save(&self, s: &mut DocSection, key: &str) {

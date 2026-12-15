@@ -28,7 +28,8 @@ struct Params {
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var<uniform> params: Params;
-// 2D interface layer (ui2d.wgsl): linear, premultiplied, top-left aligned.
+// 2D interface layer (ui2d.wgsl): sRGB-encoded (gamma) values, premultiplied, top-left
+// aligned.
 @group(0) @binding(3) var ui_layer: texture_2d<f32>;
 // 2D overlay (sRGB RGBA8, straight alpha, top-left aligned).
 @group(0) @binding(4) var overlay: texture_2d<f32>;
@@ -150,11 +151,12 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         e = sharpen(uv, e, max(texel, 1.0 / params.size.zw), params.mode.w);
     }
     e = pow(clamp(e, vec3<f32>(0.0), vec3<f32>(params.hdr.z)), vec3<f32>(params.mode.y));
-    var c = srgb_to_linear(e);
+    // The interface blends over the encoded image (gamma space, as the original's 2D).
     if pos.x < params.layers.z && pos.y < params.layers.w {
         let u = textureLoad(ui_layer, vec2<i32>(pos.xy), 0);
-        c = c * (1.0 - u.a) + u.rgb;
+        e = e * (1.0 - u.a) + u.rgb;
     }
+    var c = srgb_to_linear(e);
     if pos.x < params.layers.x && pos.y < params.layers.y {
         let o = textureLoad(overlay, vec2<i32>(pos.xy), 0);
         c = mix(c, o.rgb, o.a);

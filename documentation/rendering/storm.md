@@ -27,14 +27,24 @@ without rain or on a broken deck.
 the effect's three data sprites with their textures, sizes, lives and opacity curves —
 the bolt upright and turned to the camera, its `RefPoint` at the strike's height, emitted
 as the data has it (`Rate` 10 over `LifeTime` 0.5 s, each living 0.2 s); the sky glow lying
-flat under the cloud base over the strike; the water glow flat on the sea. Added to the HDR
-picture (they emit light), seen through half the fog's depth (`FLASH_FOG_SHARE`, *our
-choice*: the bolt shines through the rain's haze), hidden by the scene in front (scene depth).
-Radiance: the light's colour × intensity × its flicker track × the sprite's opacity ×
+flat under the cloud base over the strike (`FlashFacing::CloudBase`); the water glow flat on
+the sea. Added to the HDR picture, seen through half the fog's depth (`FLASH_FOG_SHARE`,
+*our choice*: the bolt shines through the rain's haze), hidden by the scene in front (scene
+depth). The intensity is the light's track (its value, not a factor: the track starts at the
+stored intensity). Bolt radiance: the light's colour × intensity × the sprite's opacity ×
 `FLASH_SPRITE_RADIANCE` (20, *our choice*).
 
+The glows are the cloud base and the sea lit softly, not light sources: the data blends their
+white textures by alpha × opacity (at most about a fifth) towards the light's colour; we add
+them as light (over a dark night the same, and never darkening a bright day deck) at the
+light's colour × intensity × opacity × `FLASH_GLOW_RADIANCE` (2.5, *our choice*) × the
+texture's alpha, faded out over the outer 65 % of the sprite's radius (`FLASH_GLOW_RIM` 0.35:
+the textures' faint rim still drew an outline at night). The sky glow lights only the deck:
+none without a cloud map, else × the deck's density and detail at that point (mip 3, the
+deck's own `0.7 + 0.6 × detail` shading).
+
 **Light** (`LightningFrame::light` → `WeatherState::flash`): the light's colour × its
-flickering intensity × the sky glow's opacity curve (the flash's envelope) ×
+intensity track × the sky glow's opacity curve (the flash's envelope) ×
 `FLASH_AMBIENT` (0.15, *our choice*) × (range / distance)² beyond the light's range (1 km).
 Added to the ambient from above, from below by the sea's albedo, to the fog's light and to
 the cloud deck × π × `FLASH_DECK_GAIN` (2, *our choice*: the deck lit from inside).
@@ -94,6 +104,7 @@ stores none). Without the mask the deck blends as a whole.
 | Flash height, distance, interval | 200 m, 1.2–1.8 km, 10–20 s | data (`Flash`) |
 | Sprites, lives, curves, light colour, intensity, range, flicker | as stored | data (`notes/formats/storm.md`) |
 | `FLASH_SPRITE_RADIANCE`, `FLASH_AMBIENT`, `FLASH_DECK_GAIN` | 20, 0.15, 2 | our choice |
+| `FLASH_GLOW_RADIANCE`, `FLASH_GLOW_RIM`, `FLASH_FOG_SHARE`, deck mip | 2.5, 0.35, 0.5, 3 | our choice |
 | Storm strength | storm deck share × rain | our choice |
 | `SPLASH_PERIOD`, `SPLASH_LIFE`, `SPLASH_NEAR`, `SPLASH_FAR`, `SPLASH_SIZE`, `SPLASH_MAX_PX`, `MAX_SPLASHES` | 0.35 s, 0.12 s, 3 m, 25 m, 0.1 m, 24 px, 6000 | our choice (real drops) |
 | `DifractionCoef`, `WaterSpeed`, `MaxBlurMipMap`, drop map | 0.03, 3, 4, `WaterDroplets.tga` | data (`Effects.cfg`) |

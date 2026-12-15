@@ -23,6 +23,7 @@ bloom, histogram auto-exposure, ACES tonemap (a neutral curve indoors), a compos
 | `propeller-wash.md` | Propeller wash. | changing screw wash. |
 | `interiors.md` | Interiors: rooms, dials, interior camera and frame. | changing interior rendering. |
 | `animation.md` | Keyframe clips from controller tracks, poses, binding to model nodes, viewer playback. | touching model animation. |
+| `texture-animation.md` | Animated textures: the data's `AnimatedTexture` flip-book, the sheet check, the material clock and UV transforms. | animating a material's texture or touching the material uniforms. |
 | `sinking.md` | Sinking ships. | changing how ships go down visually. |
 | `hull-marks.md` | Hull damage marks: scorch and dirt splotches where shells and torpedoes struck, from the data's `VisualDamage`. | changing how hits mark a hull. |
 | `land-sites.md` | Land sites (batteries, flak, searchlights, structures) drawn with their models, turned to their heading. | changing how land sites are drawn. |

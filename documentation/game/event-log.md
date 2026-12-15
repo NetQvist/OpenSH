@@ -106,8 +106,8 @@ menu lines). A line resolves in order:
    (`messages::own`, `world::text_ids::OWN_*`, `requests::text_ids::OWN_*`, and for UI text
    `opensh::text_ids`, `screens::own`).
 3. **Nothing**: a line another set has but this one lacks (the packs' own lines in stock) is
-   not shown and not said; the feature may still run. A line no table has is logged once
-   (`warn`); debug builds and tests (`Messages::showing_ids`) show its bare id `#<id>`.
+   not shown and not said; the feature may still run. A line no table has is logged once per
+   table (`warn`); debug builds and tests (`Messages::showing_ids`) show its bare id `#<id>`.
 
 **UI text follows the same rule**: the text of pages, panels, HUD lines, maps, settings
 rows, the mod options page, the career pages, debrief, recognition manual, crew and radar

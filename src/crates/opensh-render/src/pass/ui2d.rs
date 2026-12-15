@@ -1,6 +1,6 @@
 //! 2D interface pass (`documentation/rendering/ui-backend.md`, "2D interface"): draws the
-//! [`crate::ui2d`] commands into a screen-sized linear premultiplied layer, which the
-//! tonemap pass composites over the tonemapped frame.
+//! [`crate::ui2d`] commands into a screen-sized premultiplied layer of sRGB-encoded values
+//! (blended in gamma space), which the tonemap pass composites over the tonemapped frame.
 //!
 //! The layer is redrawn only after a [`Ui2dPass::set`] whose packed frame (quads, edge
 //! parameters, steps, size) differs from the one drawn, or after [`Ui2dPass::touch`];
@@ -21,7 +21,7 @@ use crate::ui2d::{
     EdgeParams, Packed, QuadRaw, Step, UiCommand, UiFrame, UiTextureHandle, UiTextureKind,
 };
 
-/// The layer's format: linear, premultiplied, blendable.
+/// The layer's format: premultiplied sRGB-encoded values, blendable.
 pub(crate) const LAYER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Edge band averages and their blur (one row per side).
 const EDGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;

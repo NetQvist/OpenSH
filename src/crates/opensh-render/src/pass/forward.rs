@@ -81,7 +81,8 @@ impl ForwardPass {
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("material"),
             entries: &[
-                uniform_entry(0, wgpu::ShaderStages::FRAGMENT),
+                // The vertex stage reads the UV transforms (animated textures).
+                uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
                 texture_entry(1, true),
                 sampler_entry(2),
                 texture_entry(3, true),

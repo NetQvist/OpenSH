@@ -1,7 +1,9 @@
 //! CPU backend for a [`DrawList`]: deterministic, headless, sRGB-correct.
 //!
-//! Blending happens in linear light with premultiplied alpha (no dark fringes). Texture
-//! sampling never reads outside the quad's source rectangle (sprite sheets do not bleed):
+//! Texels are filtered in linear light with premultiplied alpha (no dark fringes); the
+//! filtered sample is then encoded to sRGB, tinted and blended in gamma space with
+//! premultiplied alpha, as the original's 2D interface blended (`opensh_render::ui2d`, the
+//! GPU layer, does the same). Texture sampling never reads outside the quad's source rectangle (sprite sheets do not bleed):
 //! - minification: trilinear filtering over the alpha-weighted mip chain;
 //! - magnification: Catmull-Rom bicubic on level 0 (sharper than bilinear for the old
 //!   bitmap art scaled up to high resolutions), clamped to the valid premultiplied range.
@@ -35,9 +37,10 @@ fn linear_to_srgb(c: f32) -> f32 {
     }
 }
 
-/// A linear, premultiplied RGBA float image.
+/// A premultiplied RGBA float image of sRGB-encoded (gamma) values: what the interface
+/// layers blend in.
 #[derive(Debug, Clone)]
-pub struct LinearImage {
+pub struct LayerImage {
     /// Width.
     pub width: u32,
     /// Height.
@@ -46,14 +49,13 @@ pub struct LinearImage {
     pub pixels: Vec<Px>,
 }
 
-impl LinearImage {
+impl LayerImage {
     /// A image filled with an sRGB straight-alpha colour.
-    pub fn new(width: u32, height: u32, fill: [u8; 4]) -> LinearImage {
-        let lut = Lut::new();
-        LinearImage {
+    pub fn new(width: u32, height: u32, fill: [u8; 4]) -> LayerImage {
+        LayerImage {
             width,
             height,
-            pixels: vec![lut.premul(fill); width as usize * height as usize],
+            pixels: vec![encoded_premul(fill); width as usize * height as usize],
         }
     }
 
@@ -63,8 +65,12 @@ impl LinearImage {
         for p in &self.pixels {
             let a = p[3].clamp(0.0, 1.0);
             for c in &p[..3] {
-                let v = if a > 0.0 { c / a } else { 0.0 };
-                pixels.push((linear_to_srgb(v) * 255.0 + 0.5) as u8);
+                let v = if a > 0.0 {
+                    (c / a).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                pixels.push((v * 255.0 + 0.5) as u8);
             }
             pixels.push((a * 255.0 + 0.5) as u8);
         }
@@ -102,16 +108,32 @@ impl Lut {
             a,
         ]
     }
+}
 
-    /// Premultiplied linear tint multiplier (straight colour, alpha separate).
-    fn tint(&self, c: [u8; 4]) -> Px {
-        [
-            self.0[c[0] as usize],
-            self.0[c[1] as usize],
-            self.0[c[2] as usize],
-            f32::from(c[3]) / 255.0,
-        ]
+/// An sRGB straight-alpha colour as premultiplied encoded values (fills and the
+/// background: blended in gamma space).
+fn encoded_premul(c: [u8; 4]) -> Px {
+    let a = f32::from(c[3]) / 255.0;
+    [
+        f32::from(c[0]) / 255.0 * a,
+        f32::from(c[1]) / 255.0 * a,
+        f32::from(c[2]) / 255.0 * a,
+        a,
+    ]
+}
+
+/// A premultiplied linear sample encoded to sRGB (still premultiplied).
+fn encode(s: Px) -> Px {
+    let a = s[3];
+    if a <= 0.0 {
+        return [0.0; 4];
     }
+    [
+        linear_to_srgb(s[0] / a) * a,
+        linear_to_srgb(s[1] / a) * a,
+        linear_to_srgb(s[2] / a) * a,
+        a,
+    ]
 }
 
 /// Texel access with clamping to a rectangle of valid texel indices.
@@ -212,19 +234,19 @@ pub fn rasterize(
     height: u32,
     background: [u8; 4],
 ) -> RgbaImage {
-    let mut img = LinearImage::new(width, height, background);
+    let mut img = LayerImage::new(width, height, background);
     draw_into(&mut img, list, textures);
     img.to_rgba8()
 }
 
-/// Draws a list into a linear image.
-pub fn draw_into(img: &mut LinearImage, list: &DrawList, textures: &TextureStore) {
+/// Draws a list into a layer image.
+pub fn draw_into(img: &mut LayerImage, list: &DrawList, textures: &TextureStore) {
     let lut = Lut::new();
     for cmd in &list.cmds {
         match cmd {
             DrawCmd::ExtendEdges { content } => extend_edges(img, content),
             DrawCmd::Fill { dst, color } => {
-                let c = lut.premul(*color);
+                let c = encoded_premul(*color);
                 for_pixels(img, dst, None, |img, x, y, cov, _, _| {
                     img.blend(x, y, c, cov)
                 });
@@ -243,7 +265,7 @@ pub fn draw_into(img: &mut LinearImage, list: &DrawList, textures: &TextureStore
                     continue;
                 }
                 let quad = Quad::new(tex, &lut, *src, *dst, *tint);
-                let draw = |img: &mut LinearImage, x: u32, y: u32, cov: f32, px: f32, py: f32| {
+                let draw = |img: &mut LayerImage, x: u32, y: u32, cov: f32, px: f32, py: f32| {
                     img.blend(x, y, quad.sample(px, py), cov);
                 };
                 for_pixels(img, dst, clip.as_ref(), draw);
@@ -273,7 +295,7 @@ pub fn draw_into(img: &mut LinearImage, list: &DrawList, textures: &TextureStore
                 let bounds = Rect::new(b.x, b.y, b.w, b.h);
                 // As the GPU pass: the pixel centre turned back into the quad's frame,
                 // sampled there; the coverage of a pixel-sized box there by the quad.
-                let draw = |img: &mut LinearImage, x: u32, y: u32, cov: f32, px: f32, py: f32| {
+                let draw = |img: &mut LayerImage, x: u32, y: u32, cov: f32, px: f32, py: f32| {
                     let [qx, qy] = opensh_render::ui2d::rotate_point([px, py], *pivot, -sin, cos);
                     let cx = ((qx + 0.5).min(dst.right()) - (qx - 0.5).max(dst.x)).clamp(0.0, 1.0);
                     let cy = ((qy + 0.5).min(dst.bottom()) - (qy - 0.5).max(dst.y)).clamp(0.0, 1.0);
@@ -318,7 +340,8 @@ impl<'a> Quad<'a> {
                 src.w.abs(),
                 src.h.abs(),
             ),
-            tint: lut.tint(tint),
+            // Tints multiply the encoded sample (gamma space).
+            tint: tint.map(|c| f32::from(c) / 255.0),
         }
     }
 
@@ -346,6 +369,7 @@ impl<'a> Quad<'a> {
                 a
             }
         };
+        let s = encode(s);
         let t = self.tint;
         [
             s[0] * t[0] * t[3],
@@ -358,9 +382,9 @@ impl<'a> Quad<'a> {
 
 /// Calls `f(img, x, y, coverage, centre_x, centre_y)` for every pixel touched by `dst`
 /// (clipped), with the pixel's area coverage for anti-aliased edges.
-fn for_pixels<F>(img: &mut LinearImage, dst: &Rect, clip: Option<&Rect>, mut f: F)
+fn for_pixels<F>(img: &mut LayerImage, dst: &Rect, clip: Option<&Rect>, mut f: F)
 where
-    F: FnMut(&mut LinearImage, u32, u32, f32, f32, f32),
+    F: FnMut(&mut LayerImage, u32, u32, f32, f32, f32),
 {
     let screen = Rect::new(0.0, 0.0, img.width as f32, img.height as f32);
     let Some(mut area) = dst.intersect(&screen) else {
@@ -393,7 +417,7 @@ where
 /// Fills the screen outside `content` with a darkened, vertically (or horizontally)
 /// smeared continuation of the content's edge pixels, fading darker towards the screen
 /// edges (ADR 0008: no black bars). Pixels drawn there before are covered.
-pub fn extend_edges(img: &mut LinearImage, content: &Rect) {
+pub fn extend_edges(img: &mut LayerImage, content: &Rect) {
     let (w, h) = (img.width as i64, img.height as i64);
     let cx0 = (content.x.ceil() as i64).clamp(0, w);
     let cx1 = (content.right().floor() as i64).clamp(0, w);
@@ -405,7 +429,7 @@ pub fn extend_edges(img: &mut LinearImage, content: &Rect) {
     const BAND: i64 = 6;
     let blur = (h.max(w) / 12).max(2);
     // Average of a band of columns (left/right) or rows (top/bottom), then a box blur.
-    let band_avg = |img: &LinearImage, along_rows: bool, from: i64, to: i64| -> Vec<Px> {
+    let band_avg = |img: &LayerImage, along_rows: bool, from: i64, to: i64| -> Vec<Px> {
         let n = if along_rows { cy1 - cy0 } else { cx1 - cx0 };
         let mut v: Vec<Px> = vec![[0.0; 4]; n as usize];
         for (k, out) in v.iter_mut().enumerate() {
@@ -521,7 +545,7 @@ mod tests {
     }
 
     #[test]
-    fn scaling_stays_inside_the_crop_and_blends_in_linear() {
+    fn scaling_stays_inside_the_crop_filters_in_linear_and_blends_in_gamma() {
         // Upscale one texel of a 2x1 sheet 4x: no colour of the neighbour bleeds in.
         let px = vec![200, 100, 50, 255, 0, 0, 0, 255];
         let (store, id) = store_with(Texture::from_rgba("t", 2, 1, px));
@@ -535,9 +559,9 @@ mod tests {
         });
         let out = rasterize(&list, &store, 4, 4, [0, 0, 0, 255]);
         let p = out.pixel(3, 3);
-        // Half-transparent over black in linear light: sRGB 200 -> ~0.578 linear, half -> ~0.289
-        // -> sRGB ~146.
-        assert!((i32::from(p[0]) - 146).abs() <= 2, "{p:?}");
+        // Half-transparent over black in gamma space (as the original's 2D): sRGB 200 at
+        // 128/255 -> ~100 (in linear light it would be ~146).
+        assert!((i32::from(p[0]) - 100).abs() <= 1, "{p:?}");
         assert_eq!(p[3], 255);
         // Downscale a 2x2 checker of black/white to one pixel: linear mean, sRGB ~188.
         let px = vec![
@@ -558,6 +582,26 @@ mod tests {
         assert!((i32::from(p[0]) - 188).abs() <= 2, "{p:?}");
     }
 
+    /// The crew page's dark boxes: the data's `BB00` swatch (black, alpha 127) over the
+    /// page's grey reads 50 % in gamma space, as on the observer's crew screens
+    /// (2026-12-15: about 93 over 185), not the linear-light blend's ~136.
+    #[test]
+    fn a_half_black_swatch_halves_the_encoded_value() {
+        let (store, id) = store_with(Texture::from_rgba("bb00", 2, 2, [0, 0, 0, 127].repeat(4)));
+        let list = DrawList {
+            cmds: vec![DrawCmd::Image {
+                texture: id,
+                src: Rect::new(0.0, 0.0, 2.0, 2.0),
+                dst: Rect::new(0.0, 0.0, 8.0, 8.0),
+                tint: [255; 4],
+                clip: None,
+            }],
+            ..DrawList::default()
+        };
+        let p = rasterize(&list, &store, 8, 8, [185, 185, 185, 255]).pixel(4, 4);
+        assert!((i32::from(p[0]) - 93).abs() <= 1, "{p:?}");
+    }
+
     #[test]
     fn fills_antialias_and_sides_extend() {
         let mut list = DrawList::default();
@@ -569,8 +613,8 @@ mod tests {
             content: Rect::new(2.0, 0.0, 6.0, 4.0),
         });
         let out = rasterize(&list, &TextureStore::default(), 10, 4, [0, 0, 0, 255]);
-        // Edge pixel half covered: linear 0.5 -> sRGB 188.
-        assert!((i32::from(out.pixel(2, 1)[0]) - 188).abs() <= 2);
+        // Edge pixel half covered: blended in gamma space, 255 / 2.
+        assert!((i32::from(out.pixel(2, 1)[0]) - 128).abs() <= 1);
         // Side areas are opaque and darker than the content.
         let side = out.pixel(0, 1);
         assert_eq!(side[3], 255);

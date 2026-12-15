@@ -38,7 +38,7 @@ point light in `data/Library/Materials.dat` (`lightning_omni01` …, light kind 
 |---|---|
 | Colour bytes | stored (unused, B, G, R): RGB (192, 203, 254), a blue-white (Likely: the stock `SunLight` reads warm white and the packs' distress flare red in that order) |
 | Intensity, range | 1.2, 100 (model units) |
-| Scalar track | a flicker: factor keys over the half-second (our reading) |
+| Scalar track | the intensity over time: 31 keys over 1 s, 1.0 … 1.4, the first equal to the stored intensity (our reading: the intensity animated, not a factor) |
 | Object life | 0.5 s |
 
 and three child particle generators:
@@ -46,8 +46,14 @@ and three child particle generators:
 | Child | Texture | Size × `SizeScale` | Opacity | Life | Blending, alignment |
 |---|---|---|---|---|---|
 | `@lightning_systemNN` (the bolt) | `lightningNN_add.tga` 256×512 | 15, aspect 2 | 0.7 ± 0.1; curve (0, 1), (0.4, 1), (0.7, 0.1), (0.85, 0), (1, 0) | 0.2 s; `Rate` 10 for `LifeTime` 0.5 s, at most 6 | 1 (added), 0 (facing the camera); `RefPoint` (0.51, 0.84) |
-| `@lightning_reflection_on_skyNN` | `twirl_soft_big_blur.tga` | 12 × 10 = 120 | 0.3 | 0.5 s | 0 (blended), 2 (flat); `DepthBias` 20 |
-| `@lightning_reflection_on_waterNN` | `twirl_soft_big.tga` | 5 × 10 = 50 | 0.2 | 0.3 s | 0, 2 |
+| `@lightning_reflection_on_skyNN` | `twirl_soft_big_blur.tga` | 12 × 10 = 120 | 0.3; curve (0, 1), (0.8, 1), (1, 0) | 0.5 s; size up to full by 1.1 % of the life | 0 (blended), 2 (flat); `DepthBias` 20 |
+| `@lightning_reflection_on_waterNN` | `twirl_soft_big.tga` | 5 × 10 = 50 | 0.2; same curve | 0.3 s | 0, 2 |
+
+The glow textures (128², all sets): colour plain white (stock 255, packs 249), the shape
+in the alpha only: a cloudy blob, alpha at most 182 (sky) and 241 (water), mean over the
+radius rising from about 70 at the centre to 120 at 0.35 of the radius, then falling to
+about 25 at 0.85 and 5 at the rim. The bolt textures are opaque (alpha 255), the bolt in the
+colour on black.
 
 Our reading: the bolt's `RefPoint` is the texture point standing at the flash's height
 (near its foot); the sky glow lies under the cloud base over the flash, the water glow on

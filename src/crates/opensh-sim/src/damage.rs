@@ -417,14 +417,23 @@ struct Row {
     /// ([`SHELL_WEAR_STOPGAP`]).
     shell_start: Option<Tick>,
     shell_wear: f64,
+    /// Where each boat compartment ([`BOAT_COMPARTMENTS`] order) lies along the hull,
+    /// metres forward of midships (`[aft, fore]`); `None`: the class has no such
+    /// compartment (the Type II's and XXI's stern torpedo room). Equal lengths until the
+    /// class's `.zon` is read ([`DamageState::set_compartment_spans`]); empty for ships.
+    spans: Vec<Option<[f64; 2]>>,
 }
 
 impl Row {
     fn new(hull: Option<Hull>, depths: Option<crate::physics::Depths>) -> Self {
         let n = hull.map_or(0, |h| h.compartments);
+        let spans = match hull {
+            Some(h) if h.submarine => equal_spans(h.dims.length, &[true; 8]).to_vec(),
+            _ => Vec::new(),
+        };
         let capacity = match hull {
             Some(Hull { ship: Some(m), .. }) => (0..n).map(|i| m.capacity(i)).collect(),
-            Some(h) if h.submarine => boat_capacities(&h, &BOAT_COMPARTMENTS),
+            Some(h) if h.submarine => boat_capacities(&h, &BOAT_COMPARTMENTS, &spans),
             Some(h) => vec![h.capacity; n],
             None => Vec::new(),
         };
@@ -447,6 +456,7 @@ impl Row {
             },
             depths,
             flood: hull.and_then(|h| h.ship).map(|m| ship::Flood::new(&m)),
+            spans,
             ..Self::default()
         };
         if submarine {
@@ -474,10 +484,56 @@ impl Row {
             return;
         }
         self.zones = zones.to_vec();
-        self.capacity = boat_capacities(&h, zones);
+        self.capacity = boat_capacities(&h, zones, &self.spans);
         for (f, c) in self.flooded.iter_mut().zip(&self.capacity) {
             *f = f.min(*c);
         }
+    }
+
+    /// Water in compartment `c`, share of its floodable volume 0..1 (0 for one that holds
+    /// none: a compartment the boat lacks).
+    pub(crate) fn fill(&self, c: usize) -> f64 {
+        let cap = self.capacity.get(c).copied().unwrap_or(0.0);
+        if cap > 0.0 {
+            (self.flooded[c] / cap).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Whether boat compartment `c` exists on this boat (ships: every compartment).
+    pub(crate) fn present(&self, c: usize) -> bool {
+        self.spans.is_empty() || self.spans.get(c).is_some_and(Option::is_some)
+    }
+
+    /// The boat compartment `along` metres forward of midships: the one whose span holds
+    /// it (the shortest where spans nest, as the Type II's radio room in its control
+    /// room; on a bulkhead the forward one), else the nearest; `None` for ships.
+    pub(crate) fn compartment_at(&self, along: f64) -> Option<usize> {
+        let gap = |[lo, hi]: [f64; 2]| (lo - along).max(along - hi).max(0.0);
+        self.spans
+            .iter()
+            .enumerate()
+            .filter_map(|(c, s)| s.map(|s| (c, gap(s), s[1] - s[0])))
+            // On a bulkhead the forward one (as equal lengths did).
+            .min_by(|a, b| {
+                a.1.total_cmp(&b.1)
+                    .then(a.2.total_cmp(&b.2))
+                    .then(b.0.cmp(&a.0))
+            })
+            .map(|(c, ..)| c)
+    }
+
+    /// Boat compartment `c` if the boat has it, else the nearest one it has (by its place
+    /// in the stern-first order; the sea floor's stations, a stand-in fire zone).
+    pub(crate) fn nearest_present(&self, c: usize) -> usize {
+        if self.present(c) {
+            return c;
+        }
+        (0..self.spans.len())
+            .filter(|&k| self.present(k))
+            .min_by_key(|&k| k.abs_diff(c))
+            .unwrap_or(c)
     }
 
     /// Compartment zone `c` (the stock values for a row without its own).
@@ -579,22 +635,45 @@ fn submarine_hull(hull: Option<Hull>) -> bool {
     hull.is_some_and(|h| h.submarine)
 }
 
-/// Floodable volume of each boat compartment (m³): the hull's total split by the zones'
-/// `Flotability` shares (equal shares if they sum to zero).
-fn boat_capacities(h: &Hull, zones: &[CompartmentZone]) -> Vec<f64> {
-    let n = zones.len().max(1) as f64;
-    let total: f64 = zones.iter().map(|c| c.flotability.max(0.0)).sum();
+/// Floodable volume of each boat compartment (m³): the hull's total split by the
+/// `Flotability` shares of the compartments the boat has (`spans`; equal shares if they
+/// sum to zero); a compartment she lacks holds none.
+fn boat_capacities(h: &Hull, zones: &[CompartmentZone], spans: &[Option<[f64; 2]>]) -> Vec<f64> {
+    let has = |c: usize| spans.is_empty() || spans.get(c).is_some_and(Option::is_some);
+    let n = (0..zones.len()).filter(|&c| has(c)).count().max(1) as f64;
+    let total: f64 = (0..zones.len())
+        .filter(|&c| has(c))
+        .map(|c| zones[c].flotability.max(0.0))
+        .sum();
     zones
         .iter()
-        .map(|c| {
-            let share = if total > 0.0 {
-                c.flotability.max(0.0) / total
+        .enumerate()
+        .map(|(c, z)| {
+            let share = if !has(c) {
+                0.0
+            } else if total > 0.0 {
+                z.flotability.max(0.0) / total
             } else {
                 1.0 / n
             };
             h.capacity * h.compartments as f64 * share
         })
         .collect()
+}
+
+/// Equal lengths along a hull of `length` m for the compartments a boat has (stern first;
+/// `None` for the others): the layout before the class's `.zon` is read.
+pub fn equal_spans(length: f64, present: &[bool; 8]) -> [Option<[f64; 2]>; 8] {
+    let n = present.iter().filter(|p| **p).count().max(1) as f64;
+    let seg = length / n;
+    let mut k = 0.0;
+    std::array::from_fn(|c| {
+        present[c].then(|| {
+            let lo = -length / 2.0 + k * seg;
+            k += 1.0;
+            [lo, lo + seg]
+        })
+    })
 }
 
 /// Damage table: one row per unit.

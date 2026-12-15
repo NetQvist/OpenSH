@@ -160,10 +160,10 @@ pub trait Persist {
 It is implemented for numbers, `bool`, `String`, `Arc<str>` (written like a `String`),
 `Option`, `Box`, `Vec`, `VecDeque`, arrays, tuples, `BTreeMap`/`HashMap` (written in key
 order) and the glam vectors. A struct lists its
-saved fields once:
+saved fields once, and every field it does not save in a `[skip: ...]` list:
 
 ```rust
-opensh_save::persist_struct!(Row { battery, air, pending, helm as "Helm" });
+opensh_save::persist_struct!(Row { battery, air, pending, helm as "Helm" } [skip: class, cache]);
 opensh_save::persist_enum!(Mode { Patrol, Attack });   // unit-only enums, by name
 opensh_save::persist_variants!(Program {                // enums with data
     Straight as "straight",
@@ -172,9 +172,19 @@ opensh_save::persist_variants!(Program {                // enums with data
 opensh_save::persist_newtype!(UnitId);
 ```
 
+**Every field is classified.** `persist_struct!` destructures the struct exhaustively
+(no `..`), so a field added to a saved struct does not compile until it is listed as saved
+or skipped. Skip only what the rebuild or the data sets again (class parameters, shared
+tables, fitted sets), caches, per-frame scratch and held keys; anything that changes after
+spawning is saved (when unsure, save it). Group the skip list with a comment saying why.
+The macro must be invoked where every field is visible (a child module of the type's).
+`persist_variants!` names every field of each variant, so it is exhaustive too.
+
 `persist_variants!` writes the variant's name under `key` and its fields under
 `key.<field>`. `load` reads *into* the existing value: unsaved fields keep what the rebuild
-gave them, lists grow with `Default` items or are cut to the saved length. A field of
+gave them, lists grow with `Default` items or are cut to the saved length. A saved list
+length larger than its section's key count (each item writes at least one key) is refused
+as a bad value, so an edited save cannot ask for a huge allocation (`persist::list_len`). A field of
 `persist_struct!` may carry a mode in brackets; the text stays that of the plain type:
 
 | Mode | For |
@@ -192,7 +202,7 @@ load_vec_with}`).
 1. create `<module>/save.rs` as a child module (`mod save;` in the module file, so it sees
    private fields) and implement `Persist` for the state type, listing every field that
    changes after spawning (timers, counters, cooldowns, orders, contacts, stores, partial
-   progress); when unsure, save it;
+   progress) and skipping the rest by name (`[skip: ...]`); when unsure, save it;
 2. add one line `"<name>" => <SimState field>,` to the `subsystems!` list in
    `opensh-sim/src/save/mod.rs` (section `[sim <name>]`);
 3. test: a unit test with `opensh_sim::save::round_trip(&state.x, &mut fresh.x)` (must be
@@ -249,8 +259,9 @@ first sighting under `notepad.clock`, and the TDC panel's selection under `fire`
 running depth, speed setting), `[game view]` (the station shown, set again on load, then
 the camera: mode, orbit, look angles, zoom, each periscope's own aim under
 `view.scope_aims.0` (attack) and `.1` (observation): train, elevation, power; a save
-without them gives both scopes the saved look; gun and flak sight, free and ship cameras,
-focus; the model's eyes and the optic size are set again) and `[game crew]` (the crew
+without them gives both scopes the saved look; gun and flak sight, free and ship cameras
+(the ship camera's ridden ship, its held bearing and zoom step too; a save without them
+rides the player's boat), focus; the model's eyes and the optic size are set again) and `[game crew]` (the crew
 figures' reaction clocks, `cues.*`: the running time, the last alarm, depth charge,
 damage, torpedo and shock, the boat's torpedoes still running, the mounts' last shots,
 the contact the bridge watch looks at; a frame's events and the harbour, set again each

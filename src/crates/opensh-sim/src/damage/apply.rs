@@ -147,11 +147,20 @@ pub(super) fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
         // The breach's inflow at this depth, kept as its 50 m rate (it scales with depth).
         let pf = repair::pressure_factor(keel_of(row, &body));
         let inflow = REFERENCE_INFLOW * hit.charge / REFERENCE_CHARGE / pf;
-        let seg = hull.dims.length / hull.compartments as f64;
-        for c in 0..hull.compartments {
-            let lo = -hull.dims.length / 2.0 + c as f64 * seg;
-            let overlap = ((along + half).min(lo + seg) - (along - half).max(lo)).max(0.0);
-            row.breach[c] += inflow * overlap / (2.0 * half);
+        // Shared by the compartments it overlaps (nested ones, as the Type II's radio
+        // room in her control room, split it rather than take it twice).
+        let overlaps: Vec<f64> = row
+            .spans
+            .iter()
+            .map(|span| {
+                span.map_or(0.0, |[lo, hi]| {
+                    ((along + half).min(hi) - (along - half).max(lo)).max(0.0)
+                })
+            })
+            .collect();
+        let width = overlaps.iter().sum::<f64>().max(2.0 * half);
+        for (c, overlap) in overlaps.into_iter().enumerate() {
+            row.breach[c] += inflow * overlap / width;
         }
     }
     if (critical || row.damage >= hull.hit_points) && !row.broken {
@@ -217,8 +226,8 @@ pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimE
     // neighbours 8–15 m away a smaller share, the far ends lightly), against its own
     // `HitPoints`: share effect × fall / `HitPoints` × [`SHOCK_ZONE_SHARE`] of its strength. Without a record (none known) the
     // nearest takes the hull's share.
-    let distances = compartment_distances(&body, &hull.dims, hull.compartments, hit.position);
-    let nearest = (0..hull.compartments)
+    let distances = compartment_distances(&body, &hull.dims, &row.spans, hit.position);
+    let nearest = (0..distances.len())
         .min_by(|&a, &b| distances[a].total_cmp(&distances[b]))
         .unwrap_or(0);
     // An under-water blast holes what it damages (any hit counts as at the waterline when
@@ -227,6 +236,9 @@ pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimE
     // ([`Row::hole_inflow`]).
     let holes = hit.position.y <= BREACH_MAX_HEIGHT;
     for (c, &distance) in distances.iter().enumerate() {
+        if !distance.is_finite() {
+            continue;
+        }
         let z = match record {
             Some((effect, damage, _)) => {
                 effect.max(0.0)

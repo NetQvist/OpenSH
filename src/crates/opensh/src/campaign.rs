@@ -358,6 +358,12 @@ impl PatrolStreamer {
             let (ids, report) =
                 mission::spawn_group(state, &self.vfs, &self.catalog, &g.to_mis_group(), date);
             self.stats.units_skipped += report.skipped();
+            // Under way since it set out: the formation's zig-zag keeps the phase of its age
+            // (`documentation/campaign/layers.md`, "Head start").
+            if let Some(cid) = ids.iter().find_map(|&id| state.convoy.convoy_of(id)) {
+                let age_s = t.minutes_since(g.started).max(0) as f64 * 60.0;
+                opensh_sim::convoy::set_under_way(state, cid, age_s);
+            }
             if ids.is_empty() {
                 self.world.land_entered(state, &self.vfs, g, date);
                 // Nothing the sim runs (land units, aircraft): kept as active without units

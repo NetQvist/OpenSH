@@ -498,3 +498,98 @@ fn real_campaign_air_by_place_and_year() {
         }
     });
 }
+
+/// The traffic's head start (`documentation/campaign/layers.md`, "Head start"): at a patrol
+/// start the sea already holds the random groups that set out earlier, at their place along
+/// their route. Prints the route kinds of the templates and, for four patrol starts, the
+/// random sea groups at sea world-wide by how long ago they set out (those on routes with
+/// chance back jumps apart), and the groups in a 200 km patrol bubble at five places with
+/// the time of those queries.
+#[test]
+#[ignore]
+fn real_campaign_head_start() {
+    let starts = [
+        "1939-10-01T12:00",
+        "1941-06-01T12:00",
+        "1942-09-15T12:00",
+        "1943-06-01T12:00",
+    ];
+    // Off New York, off Norfolk, west of Gibraltar, the Biscay default, off Batum.
+    let places = [
+        (40.3, -73.0),
+        (36.8, -75.2),
+        (36.0, -7.5),
+        (47.5, -5.0),
+        (41.7, 41.3),
+    ];
+    par_sets(|label, vfs| {
+        let c = load(label, vfs);
+        let (mut finite, mut endless, mut kept) = (0, 0, 0);
+        let mut chancy = std::collections::BTreeSet::new();
+        for (i, g) in c.random_groups().enumerate() {
+            let back = |p: fn(i64) -> bool| {
+                g.waypoints.iter().enumerate().any(|(k, w)| {
+                    w.loop_to
+                        .is_some_and(|l| l >= 0 && (l as usize) <= k && p(w.loop_probability))
+                })
+            };
+            if !g.delete_on_last_waypoint {
+                kept += 1;
+            } else if back(|p| p >= 100) {
+                endless += 1;
+            } else if back(|p| p > 0) {
+                chancy.insert(i as u32);
+            } else {
+                finite += 1;
+            }
+        }
+        eprintln!(
+            "{label}: random templates: {finite} finite, {} with a chance back jump, {endless} endless, {kept} kept at the end",
+            chancy.len()
+        );
+        for s in starts {
+            let t = CampaignTime::parse(s).unwrap();
+            let groups = c.spawns_in(t, &Area::World, 1);
+            let sea: Vec<&SpawnGroup> = groups
+                .iter()
+                .filter(|g| g.key.layer == Layer::Random && g.category == GroupCategory::Sea)
+                .collect();
+            let mut buckets = [0usize; 5];
+            for g in &sea {
+                let days = t.minutes_since(g.started) as f64 / 1440.0;
+                let b = match days {
+                    d if d < 1.0 => 0,
+                    d if d < 7.0 => 1,
+                    d if d < 14.0 => 2,
+                    d if d < 21.0 => 3,
+                    _ => 4,
+                };
+                buckets[b] += 1;
+                assert!(g.started <= t, "{label}: {} starts after {s}", g.name);
+            }
+            let chance = sea.iter().filter(|g| chancy.contains(&g.key.index)).count();
+            let q = Instant::now();
+            let bubble: usize = places
+                .iter()
+                .map(|&(lat, lon)| {
+                    c.spawns_in(t, &Area::around(GeoPos::new(lon, lat, 0.0), 200_000.0), 1)
+                        .len()
+                })
+                .sum();
+            let ms = q.elapsed().as_secs_f64() * 1000.0;
+            eprintln!(
+                "{label}: {s}: {} random sea groups at sea ({chance} on chance loops), set out <1 d {} | 1-7 d {} | 7-14 d {} | 14-21 d {} | >21 d {} ago; {bubble} groups in the 5 bubbles ({ms:.1} ms)",
+                sea.len(),
+                buckets[0],
+                buckets[1],
+                buckets[2],
+                buckets[3],
+                buckets[4]
+            );
+            assert!(
+                buckets[1] + buckets[2] + buckets[3] > 0,
+                "{label}: no head start at {s}"
+            );
+        }
+    });
+}

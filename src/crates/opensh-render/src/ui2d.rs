@@ -1,14 +1,16 @@
 //! 2D interface layer (`documentation/rendering/ui-backend.md`, "2D interface"; ADR 0008): textured
-//! quads, fills and side-area extension drawn at screen resolution into a linear,
-//! premultiplied layer that the tonemap pass composites over the tonemapped frame (the
-//! interface is not lit and not exposed).
+//! quads, fills and side-area extension drawn at screen resolution into a premultiplied
+//! layer of sRGB-encoded values that the tonemap pass composites over the tonemapped frame
+//! in gamma space, as the original's 2D interface blended (the interface is not lit and not
+//! exposed).
 //!
 //! The input is renderer-neutral: [`UiCommand`]s in screen pixels referring to textures
 //! uploaded with [`crate::Renderer::add_ui_texture`] (RGBA8 sRGB, straight alpha, with the
 //! caller's mip chain). `opensh-ui` converts its draw list into these commands.
 //!
 //! Sampling matches the CPU reference (`opensh_ui::raster`): texels are fetched, not
-//! hardware-filtered, so they can be premultiplied in linear light before filtering and
+//! hardware-filtered, so they can be premultiplied in linear light before filtering (the
+//! filtered sample is encoded before it is tinted and blended) and
 //! clamped to the quad's source rectangle at every mip level; magnification is
 //! Catmull-Rom bicubic on level 0, minification trilinear over the mip chain; quad edges
 //! get the pixel's area coverage.
@@ -235,21 +237,14 @@ pub(crate) struct Packed {
     pub steps: Vec<Step>,
 }
 
-fn srgb_to_linear(c: u8) -> f32 {
-    let c = f32::from(c) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
+/// A fill colour for the layer: its sRGB (encoded) values premultiplied (the layer blends
+/// in gamma space, `ui2d.wgsl`).
 fn premultiplied(c: [u8; 4]) -> [f32; 4] {
     let a = f32::from(c[3]) / 255.0;
     [
-        srgb_to_linear(c[0]) * a,
-        srgb_to_linear(c[1]) * a,
-        srgb_to_linear(c[2]) * a,
+        f32::from(c[0]) / 255.0 * a,
+        f32::from(c[1]) / 255.0 * a,
+        f32::from(c[2]) / 255.0 * a,
         a,
     ]
 }
@@ -290,14 +285,8 @@ pub(crate) fn pack(frame: &UiFrame<'_>, kind: impl Fn(UiTextureHandle) -> Option
         }
     };
     let area_of = |r: UiRect| [r.x, r.y, r.right(), r.bottom()];
-    let tint_of = |tint: [u8; 4]| {
-        [
-            srgb_to_linear(tint[0]),
-            srgb_to_linear(tint[1]),
-            srgb_to_linear(tint[2]),
-            f32::from(tint[3]) / 255.0,
-        ]
-    };
+    // Tints multiply the encoded sample (gamma space, `ui2d.wgsl`).
+    let tint_of = |tint: [u8; 4]| tint.map(|c| f32::from(c) / 255.0);
     for cmd in frame.commands {
         match *cmd {
             UiCommand::Image {

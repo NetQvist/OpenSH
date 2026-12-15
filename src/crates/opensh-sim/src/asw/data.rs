@@ -487,7 +487,7 @@ impl AswLibrary {
                 }
             }
             if matches!(class.params, ClassParams::Submarine(_)) && fit.hydrophone.is_none() {
-                fit.hydrophone = default.hydrophone.clone();
+                fit.hydrophone = default.hydrophone;
             }
         }
         if !matches!(class.params, ClassParams::Ship(_)) {

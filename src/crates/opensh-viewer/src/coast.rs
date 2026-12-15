@@ -113,7 +113,7 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
         ..LodSettings::default()
     };
     let workers = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 8));
-    let mut streamer = TerrainStreamer::spawn(db.clone(), cover.clone(), lod, workers);
+    let mut streamer = TerrainStreamer::spawn(db, cover.clone(), lod, workers);
     let t1 = Instant::now();
     let mut events = streamer.update(eye);
     let more = streamer.wait(Duration::from_secs(120));

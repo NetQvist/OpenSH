@@ -311,7 +311,8 @@ fitting graph or clip (its towers' aerial meshes are static).
   raised by OAE `Weapons_officer`, GWX `Watch_officer`; lowered on the depth orders and the
   end order. `FLG_GE.anm`: `FLG_Up` holds 2 s (GWX 5.5 s), then the flag jumps up 5.79 m
   out of the tower; `FLG_Dn` back at once; `FLG_Play` has no node tracks (the flag mesh
-  waves by a `MeshAnimation` vertex morph and a 2 × 2 animated texture; `FLG_Play`'s morph
+  waves by a `MeshAnimation` vertex morph; its `AnimatedTexture`, 2 × 2 tiles, sits over a
+  single flag picture: [../controllers/dat-rendering.md](../controllers/dat-rendering.md); `FLG_Play`'s morph
   track names the flag node: [../anm.md](../anm.md), "Mesh morphs in `.dat` files").
 - **Crew on deck**: OAE `UCS_COD` (node `<a_cod>` with `Deckstau`, `Crew_Bug`, `Crew_Mitte`,
   `Crew_Heck` in the boat file) raised by `Navigation_officer` (`UCS_CRW_Up`, at once),

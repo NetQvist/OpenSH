@@ -6,6 +6,10 @@ Split by topic from the controller-classes note; status, provenance, file counts
 
 `ScaleX`, `ScaleY`, `OffsetY`, `ScaleZ`, `FPS` (5..16): underwater light pattern.
 
+`FPS` is 16 on almost all bodies (stock 209 of 211); `data/Misc/caustics.tga` is a 1 × 4 sheet of
+alike frames, so `FPS` reads as the flip-book's frame rate (Likely; survey in
+[dat-rendering.md](dat-rendering.md), "Texture animation in the data").
+
 1425 bodies.
 
 | Property | Type | Values |

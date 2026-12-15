@@ -105,6 +105,23 @@ rest 25), `FloodingTime` 80–140 s, `Critic Flotation` 0.01–0.03 and `Armor L
 tower 330 hit points. OpenSH reads hit points, flotability and flooding time of these
 sections per set (`opensh-sim::damage::equipment::compartment_zones`).
 
+Per class (read 2026-12-15 from the bytes of each boat class's `.zon`, the zones-controller
+boxes placed through the `.dat` node chain, all three sets; Confirmed): the compartment boxes
+are the class's own. The Type IIA, IID and XXI have seven, no `TorpedoRoomStern` (37) box,
+matching their `[SUBMARINE0]` / `[SUBMARINE3]` `Comp<k>` lists in `Basic.cfg` (no `Comp=8`);
+the VIIB, VIIC, IXB, IXC and IXD2 have all eight. Along the hull, stern to bow (stock):
+
+| Class | Compartment boxes, stern to bow (along the model's z axis) |
+|---|---|
+| IIA, IID | `Quarters2` (25), `ElectricEngineRoom` (30), `DieselEngineRoom` (29), `CommandRoom` (32) with `CommunicationsRoom` (42) inside it, `Quarters1` (24), `TorpedoRoomFront` (36); about 28 m of boxes |
+| VIIB, VIIC | 37, 25, 30, 29, 32, 42, 24, 36; about 53 m |
+| IXB, IXC, IXD2 | 37, 25, 30, 29, 32, 42, 24, 36; about 60 m |
+| XXI | 30, 29, 25, 32, 42, 24, 36 (the stern quarters forward of the diesels); about 61 m |
+
+The packs move some boxes (OAE's VIIB and VIIC put `Quarters2` forward of the diesel room,
+OAE's II boxes are 30 m) but keep each class's set. OpenSH places hits and flooding by these
+boxes (`opensh-sim::damage::equipment::compartment_spans`).
+
 The boat's hull as a whole: the `ColisionableObject` on the root node of the class `.zon`
 (read 2026-12-12; Type VIIC): stock `ArmorLevel` 25, `Hit_Points` 250, `CrashDepth` 346;
 OAE 10, 500, 350; GWX 10, 500, 371. `[Global Params] Armor Level Factor` is 4 in all three

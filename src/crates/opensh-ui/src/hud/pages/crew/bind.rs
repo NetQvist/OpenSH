@@ -79,12 +79,22 @@ impl Crew {
         tower_items.sort_by_key(|i| i.0);
         // OAE's layout lists some of them twice (the same ids).
         tower_items.dedup();
+        // The six squares at the bottom right (`CrewIcon.tga`; stock only, the mods
+        // dropped them).
+        let presets: Vec<(ItemId, u32)> = arrays
+            .iter()
+            .filter(|&&(n, _)| mat(tree, n).ends_with("crewicon.tga"))
+            .filter_map(|&(n, id)| Some((id, tree.layout.items[n].tooltip_text?)))
+            .collect();
+        let mut base_only = base_only(ui, page, &compartments, row_bottom);
+        base_only.retain(|i| presets.iter().all(|p| p.0 != *i));
         Crew {
+            presets,
             grid,
             tower_items,
             tower_cache: Default::default(),
             description: description_panel(tree, page, row_bottom),
-            base_only: base_only(ui, page, &compartments, row_bottom),
+            base_only,
             compartments,
             figures,
             badges,

@@ -177,6 +177,16 @@ pub mod id {
     pub const COMPARTMENT_FULL: u32 = 107;
     /// Crew refusal: the place cannot be reached.
     pub const NOT_ACCESSIBLE: u32 = 399;
+    /// Repair refusal: no live man in the damage-control team.
+    pub const NO_REPAIR_TEAM: u32 = 504;
+    /// Repair refusal: nothing to repair there.
+    pub const NO_DAMAGE_TO_REPAIR: u32 = 41;
+    /// Crew refusal: the quarters are flooded (+1: a compartment).
+    pub const QUARTERS_FLOODED: u32 = 380;
+    /// Repair-team refusal: a dead man (+1: a wounded man) assigned to it.
+    pub const DEAD_TO_REPAIR_TEAM: u32 = 409;
+    /// Crew refusal: the quarters are destroyed (+1: a compartment).
+    pub const QUARTERS_DESTROYED: u32 = 415;
     /// Crew refusal: the quarters are full.
     pub const QUARTERS_FULL: u32 = 401;
     /// Crew refusal: nobody free.
@@ -569,6 +579,14 @@ impl Messages {
             CrewRefusal::NoDeckGun => id::NO_DECK_GUN,
             CrewRefusal::NoFlakGun => id::NO_DECK_GUN + 1,
             CrewRefusal::SonarOff => id::SONAR_OFF,
+            CrewRefusal::NoRepairTeam => id::NO_REPAIR_TEAM,
+            CrewRefusal::NoDamageToRepair => id::NO_DAMAGE_TO_REPAIR,
+            CrewRefusal::QuartersFlooded => id::QUARTERS_FLOODED,
+            CrewRefusal::CompartmentFlooded => id::QUARTERS_FLOODED + 1,
+            CrewRefusal::QuartersDestroyed => id::QUARTERS_DESTROYED,
+            CrewRefusal::CompartmentDestroyed => id::QUARTERS_DESTROYED + 1,
+            CrewRefusal::DeadToRepairTeam => id::DEAD_TO_REPAIR_TEAM,
+            CrewRefusal::WoundedToRepairTeam => id::DEAD_TO_REPAIR_TEAM + 1,
             CrewRefusal::ShallowCrashDive { under_keel } => {
                 return self.line(id::DEPTH_UNDER_KEEL, &[&under_keel.to_string()]);
             }

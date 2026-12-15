@@ -27,6 +27,10 @@ struct Material {
     params: vec4<f32>,
     // rgb: emissive colour (times the base colour, unlit; tinted by frame.interior[0]).
     emissive: vec4<f32>,
+    // UV scale (xy) and offset (zw) of the base texture and the light map: an animated
+    // texture's tile (src/texanim.rs), the identity otherwise.
+    uv0: vec4<f32>,
+    uv1: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var base_tex: texture_2d<f32>;
@@ -66,8 +70,8 @@ fn vs_main(in: VsIn) -> VsOut {
     out.clip = frame.view_proj * world;
     out.world_pos = world.xyz;
     out.normal = normal_matrix * in.normal;
-    out.uv0 = in.uv0;
-    out.uv1 = in.uv1;
+    out.uv0 = in.uv0 * material.uv0.xy + material.uv0.zw;
+    out.uv1 = in.uv1 * material.uv1.xy + material.uv1.zw;
     return out;
 }
 
@@ -235,7 +239,7 @@ fn water_sun(c: vec2<f32>) -> f32 {
 // shadows).
 fn ship_wetness(p: vec3<f32>) -> f32 {
     var wet = 0.0;
-    let count = u32(frame.wet_params.x);
+    let count = min(u32(frame.wet_params.x), MAX_WET_BOXES);
     let band = frame.water.z + 1.2;
     for (var i = 0u; i < count; i++) {
         let p4 = vec4<f32>(p, 1.0);
@@ -259,7 +263,7 @@ fn ship_wetness(p: vec3<f32>) -> f32 {
 
 fn fire_soot(p: vec3<f32>) -> f32 {
     var soot = 0.0;
-    let count = u32(frame.lights_params.x);
+    let count = min(u32(frame.lights_params.x), MAX_SHIP_LIGHTS);
     for (var i = 0u; i < count; i++) {
         let l = frame.lights[2u * i];
         if l.w > 0.0 {
@@ -351,7 +355,7 @@ fn hull_marks(p: vec3<f32>, n: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> vec
 
 fn fire_light(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, diffuse_color: vec3<f32>, f0: vec3<f32>, a2: f32) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
-    let count = u32(frame.lights_params.x);
+    let count = min(u32(frame.lights_params.x), MAX_SHIP_LIGHTS);
     for (var i = 0u; i < count; i++) {
         let to = frame.lights[2u * i].xyz - p;
         let d2 = max(dot(to, to), 1.0);

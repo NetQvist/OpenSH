@@ -154,7 +154,9 @@ pub struct LightningEffect {
     pub light_intensity: f32,
     /// The light's range (model units), if stored.
     pub light_range: Option<f32>,
-    /// The light's scalar track: (seconds, factor) keys, the flicker (our reading).
+    /// The light's scalar track: (seconds, intensity) keys, the flicker. Our reading: the
+    /// light's intensity over time (in all sets its first key is the stored intensity,
+    /// 1.2, and it wanders 1.0 … 1.4).
     pub flicker: Vec<(f32, f32)>,
     /// The bolt (`@lightning_system*`), drawn added, facing the camera.
     pub bolt: Option<FlashSprite>,
@@ -165,11 +167,11 @@ pub struct LightningEffect {
 }
 
 impl LightningEffect {
-    /// The flicker factor at `t` seconds into the effect (the track's keys, linear; 1
-    /// without a track).
-    pub fn flicker_at(&self, t: f32) -> f32 {
+    /// The light's intensity at `t` seconds into the effect: the track's value (it is the
+    /// intensity animated), the stored intensity without a track.
+    pub fn intensity_at(&self, t: f32) -> f32 {
         if self.flicker.is_empty() {
-            return 1.0;
+            return self.light_intensity;
         }
         curve_at(&self.flicker, t)
     }
@@ -670,7 +672,19 @@ mod tests {
             sky_glow: None,
             water_glow: None,
         };
-        assert!((e.flicker_at(0.05) - 1.1).abs() < 1e-5);
-        assert_eq!(e.flicker_at(5.0), 1.0);
+        assert!((e.intensity_at(0.05) - 1.1).abs() < 1e-5);
+        assert_eq!(e.intensity_at(5.0), 1.0);
+        // The track is the intensity itself, not a factor on it.
+        let bright = LightningEffect {
+            light_intensity: 1.2,
+            ..e.clone()
+        };
+        assert!((bright.intensity_at(0.0) - 1.2).abs() < 1e-5);
+        assert!((bright.intensity_at(0.05) - 1.1).abs() < 1e-5);
+        let still = LightningEffect {
+            flicker: Vec::new(),
+            ..bright
+        };
+        assert_eq!(still.intensity_at(0.05), 1.2);
     }
 }

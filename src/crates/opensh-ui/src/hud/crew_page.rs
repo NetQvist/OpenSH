@@ -264,6 +264,22 @@ impl Hud {
             .collect()
     }
 
+    /// The crew page's six squares as drawn (after [`Hud::draw`]): tooltip string, screen
+    /// rectangle and the material slot shown (0 disabled, 1 normal, 2 hover).
+    pub fn crew_presets(&self, ui: &Ui) -> Vec<(u32, Rect, usize)> {
+        let Some(page) = self.crew_page() else {
+            return Vec::new();
+        };
+        self.placed
+            .iter()
+            .filter_map(|p| {
+                let id = ui.tree.layout.items[p.node].id;
+                let tip = page.presets().iter().find(|q| q.0 == id)?.1;
+                Some((tip, p.rect, self.state.value(id)))
+            })
+            .collect()
+    }
+
     /// The crew page's description panel text, if shown.
     pub fn crew_description(&self) -> Option<String> {
         let id = self.crew_page()?.description()?;

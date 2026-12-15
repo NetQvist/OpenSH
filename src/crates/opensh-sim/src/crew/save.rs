@@ -46,7 +46,7 @@ persist_enum!(EfficiencyLevel {
     High,
 });
 /// The refusals without a value, saved by name.
-const UNIT_REFUSALS: [CrewRefusal; 21] = [
+const UNIT_REFUSALS: [CrewRefusal; 29] = [
     CrewRefusal::CompartmentFull,
     CrewRefusal::QuartersFull,
     CrewRefusal::NoCrewAvailable,
@@ -68,6 +68,14 @@ const UNIT_REFUSALS: [CrewRefusal; 21] = [
     CrewRefusal::NoFlakGun,
     CrewRefusal::SonarOff,
     CrewRefusal::TooDeepToLaunch,
+    CrewRefusal::NoRepairTeam,
+    CrewRefusal::NoDamageToRepair,
+    CrewRefusal::CompartmentFlooded,
+    CrewRefusal::QuartersFlooded,
+    CrewRefusal::CompartmentDestroyed,
+    CrewRefusal::QuartersDestroyed,
+    CrewRefusal::DeadToRepairTeam,
+    CrewRefusal::WoundedToRepairTeam,
 ];
 /// Name prefix of [`CrewRefusal::ShallowCrashDive`] (`ShallowCrashDive:<metres>`).
 const SHALLOW_CRASH_DIVE: &str = "ShallowCrashDive:";
@@ -96,6 +104,14 @@ fn refusal_name(r: CrewRefusal) -> Option<&'static str> {
         CrewRefusal::NoFlakGun => "NoFlakGun",
         CrewRefusal::SonarOff => "SonarOff",
         CrewRefusal::TooDeepToLaunch => "TooDeepToLaunch",
+        CrewRefusal::NoRepairTeam => "NoRepairTeam",
+        CrewRefusal::NoDamageToRepair => "NoDamageToRepair",
+        CrewRefusal::CompartmentFlooded => "CompartmentFlooded",
+        CrewRefusal::QuartersFlooded => "QuartersFlooded",
+        CrewRefusal::CompartmentDestroyed => "CompartmentDestroyed",
+        CrewRefusal::QuartersDestroyed => "QuartersDestroyed",
+        CrewRefusal::DeadToRepairTeam => "DeadToRepairTeam",
+        CrewRefusal::WoundedToRepairTeam => "WoundedToRepairTeam",
         CrewRefusal::ShallowCrashDive { .. } | CrewRefusal::PostEmpty(_) => return None,
     })
 }
@@ -218,7 +234,7 @@ persist_struct!(Crew {
     hit [vec UnitId(0)],
     last_refusal [option CrewRefusal::CompartmentFull],
     full,
-});
+} [skip: rules, layout]);
 
 impl Persist for CrewState {
     fn save(&self, s: &mut DocSection, key: &str) {
@@ -331,8 +347,8 @@ mod tests {
             assert_eq!(back, r);
         }
         assert_eq!(s.get("5"), Some("Submerged"));
-        assert_eq!(s.get("21"), Some("ShallowCrashDive:12"));
-        assert_eq!(s.get("23"), Some("PostEmpty:Helm"));
+        assert_eq!(s.get("29"), Some("ShallowCrashDive:12"));
+        assert_eq!(s.get("31"), Some("PostEmpty:Helm"));
         // Saves before the six posts.
         s.set("old", "NoHelmsman");
         let mut back = CrewRefusal::CompartmentFull;

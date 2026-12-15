@@ -216,7 +216,7 @@ persist_struct!(Row {
     announced,
     run,
     attacks,
-});
+} [skip: params]);
 
 persist_struct!(HomingRun {
     aircraft,

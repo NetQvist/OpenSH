@@ -1,0 +1,171 @@
+//! Animated textures (`#[ignore]`; group `real_texanim`;
+//! `notes/formats/controllers/dat-rendering.md`, "`AnimatedTexture`", and "Texture
+//! animation in the data"): the survey of the time-driven texture controllers over every
+//! `.dat` of a set. `AnimatedTexture` occurs only in the packs' flag library (OAE 2, GWX 1),
+//! decodes as a 2 × 2 sheet of 4 tiles, and stays still there because the flag textures
+//! are single pictures; `Caustics` carries its frame rate on hundreds of nodes.
+//!
+//! Run: `cargo test -p opensh-assets --release --test it real_texanim -- --ignored
+//! --nocapture` with `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set.
+
+use std::collections::BTreeMap;
+
+use glam::Mat4;
+use opensh_assets::AssetCache;
+use opensh_assets::model::ModelBuilder;
+use opensh_assets::texanim::{self, TexUnit, TextureAnimation};
+use opensh_formats::controllers::{self, Value};
+use opensh_testkit::par_sets;
+
+/// The flag library of the packs.
+const FLAG_LIBRARY: &str = "data/Library/SubsFlag.dat";
+
+fn contains(bytes: &[u8], pattern: &[u8]) -> bool {
+    let first = pattern[0];
+    bytes
+        .iter()
+        .enumerate()
+        .filter(|&(_, &b)| b == first)
+        .any(|(i, _)| bytes[i..].starts_with(pattern))
+}
+
+#[derive(Debug, Default)]
+struct Survey {
+    files: usize,
+    /// (file, decoded animation) per `AnimatedTexture` controller.
+    animated: Vec<(String, Option<TextureAnimation>)>,
+    caustics: usize,
+    /// `Caustics.FPS` (rounded) → controllers.
+    caustic_rates: BTreeMap<u32, usize>,
+}
+
+#[test]
+#[ignore = "real data (OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX)"]
+fn real_texanim_survey() {
+    let start = std::time::Instant::now();
+    let results = par_sets(|set, vfs| {
+        let mut s = Survey::default();
+        let mut cache = AssetCache::new();
+        for e in vfs.files_in("data") {
+            if e.extension() != "dat" {
+                continue;
+            }
+            s.files += 1;
+            let Ok(bytes) = vfs.read(&e.path) else {
+                continue;
+            };
+            let has_anim = contains(&bytes, b"AnimatedTexture\0");
+            let has_caustics = contains(&bytes, b"Caustics\0");
+            if !has_anim && !has_caustics {
+                continue;
+            }
+            let Ok(scene) = cache.scene_once(vfs, &e.path) else {
+                continue;
+            };
+            for c in &scene.controllers {
+                if c.class == texanim::CLASS {
+                    s.animated
+                        .push((e.path.clone(), TextureAnimation::from_controller(c)));
+                } else if c.class == "Caustics" {
+                    s.caustics += 1;
+                    let fps = controllers::decode(c)
+                        .ok()
+                        .and_then(|b| b.tree().and_then(|t| t.get("FPS").and_then(Value::as_f32)));
+                    if let Some(fps) = fps {
+                        *s.caustic_rates.entry(fps.round() as u32).or_default() += 1;
+                    }
+                }
+            }
+        }
+        (set, s)
+    });
+    for (set, s) in &results {
+        println!(
+            "{set}: {} .dat files; AnimatedTexture {} ({:?}); Caustics {} by FPS {:?}",
+            s.files,
+            s.animated.len(),
+            s.animated
+                .iter()
+                .map(|(_, a)| a.map(|a| (a.tiles, a.frames, a.speed_per_ms, a.unit)))
+                .collect::<Vec<_>>(),
+            s.caustics,
+            s.caustic_rates
+        );
+        let expected = match *set {
+            "stock" => 0,
+            "oae" => 2,
+            "gwx" => 1,
+            _ => continue,
+        };
+        assert_eq!(
+            s.animated.len(),
+            expected,
+            "{set}: AnimatedTexture controllers"
+        );
+        for (path, a) in &s.animated {
+            assert!(
+                path.eq_ignore_ascii_case(FLAG_LIBRARY),
+                "{set}: only the flag library: {path}"
+            );
+            let a = a.expect("decodes");
+            assert_eq!((a.tiles, a.frames), ([2, 2], 4), "{set}");
+            assert!(a.speed_per_ms > 0.0);
+        }
+        assert!(s.caustics > 100, "{set}: Caustics on many nodes");
+        assert!(
+            s.caustic_rates.keys().all(|&f| f <= 16),
+            "{set}: caustic frame rates {:?}",
+            s.caustic_rates
+        );
+    }
+    println!(
+        "real_texanim_survey: {:.1} s",
+        start.elapsed().as_secs_f64()
+    );
+}
+
+/// The packs' flags: the controller's textures are single pictures (not a sheet of its
+/// tiles), so the built flag library has no animated material; the civilian flag's
+/// controller names the second texture stage, which its material lacks.
+#[test]
+#[ignore = "real data (OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX)"]
+fn real_texanim_flags_stay_still() {
+    par_sets(|set, vfs| {
+        if !vfs.exists(FLAG_LIBRARY) {
+            assert_eq!(set, "stock", "{set}: the packs have the flag library");
+            return;
+        }
+        let mut cache = AssetCache::new();
+        let scene = cache.scene(vfs, FLAG_LIBRARY).expect("flag library");
+        let animations: Vec<TextureAnimation> = scene
+            .controllers
+            .iter()
+            .filter_map(TextureAnimation::from_controller)
+            .collect();
+        assert!(!animations.is_empty(), "{set}");
+        let mut b = ModelBuilder::new(vfs, &mut cache);
+        b.add_file(FLAG_LIBRARY, Mat4::IDENTITY)
+            .expect("flag library builds");
+        let model = b.finish();
+        assert!(
+            model.materials.iter().all(|m| m.animation.is_none()),
+            "{set}: no animated material"
+        );
+        // The base-texture animation (the war flag) meets a single picture.
+        let flag = model
+            .materials
+            .iter()
+            .find(|m| m.name.to_lowercase().contains("mil"))
+            .and_then(|m| m.base_texture.clone())
+            .expect("war flag texture");
+        for a in animations.iter().filter(|a| a.unit == TexUnit::Base) {
+            assert!(!a.is_sheet(&flag), "{set}: the war flag is one picture");
+        }
+        println!(
+            "{set}: {} AnimatedTexture, flag texture {}x{}: still",
+            animations.len(),
+            flag.width,
+            flag.height
+        );
+    });
+}

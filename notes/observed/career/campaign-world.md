@@ -22,6 +22,12 @@ replaces our guess; the rest stays in `documentation/open-values.md`.
 - GWX does more with this than stock (our note: stock's layers hold no German submarine, so
   stock's reports come from headquarters only; `documentation/campaign/README.md`).
 
+## Traffic at a patrol start
+- At a patrol start the sea already holds traffic that set out earlier: convoys and single
+  ships mid-route, up to about three weeks' worth (the observer's gap list, 2026-12-14,
+  relayed by the coordinator; no figures). Implemented as `documentation/campaign/layers.md`,
+  "Head start" (our note).
+
 ## Land units
 - Harbours and coasts have shore batteries and flak that open up on a surfaced boat in range.
 - Harbours also hold parked vehicles and other ground units that can be shot.

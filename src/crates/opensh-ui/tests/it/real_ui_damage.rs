@@ -192,3 +192,52 @@ fn real_ui_damage_page() {
         );
     }
 }
+
+/// The damage team's silhouette panel (`0x67000329`, `Repar*.tga`): stock and OAE give it
+/// `MatFlags=0x0`, so its pictures load opaque (the transparent ground shows its light
+/// colour, as on the observer's crew screens, 2026-12-15); GWX sets the alpha bit and keeps
+/// the alpha.
+#[test]
+#[ignore]
+fn real_ui_damage_silhouette_panel_opacity() {
+    use opensh_formats::menu::ItemId;
+    use opensh_ui::assets::OPAQUE_PREFIX;
+    data::par_data_sets(|label, vfs| {
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let n = ui.tree.node(ItemId(0x6700_0329)).expect("silhouette panel");
+        let item = &ui.tree.layout.items[n];
+        let opaque = item.mat_flags.is_some_and(|f| f & 1 == 0);
+        assert_eq!(
+            opaque,
+            label != "gwx",
+            "[{label}] MatFlags {:?}",
+            item.mat_flags
+        );
+        let paths: Vec<String> = item
+            .materials
+            .iter()
+            .flatten()
+            .map(|m| m.path.clone())
+            .collect();
+        assert!(!paths.is_empty(), "[{label}]");
+        for p in paths {
+            assert_eq!(p.starts_with(OPAQUE_PREFIX), opaque, "[{label}] {p}");
+            let id = ui
+                .textures
+                .load(&ui.vfs, &p)
+                .unwrap_or_else(|| panic!("[{label}] {p}"));
+            let t = ui.textures.get(id).expect("texture");
+            let min = t.levels[0]
+                .pixels
+                .chunks_exact(4)
+                .map(|px| px[3])
+                .min()
+                .unwrap_or(0);
+            if opaque {
+                assert_eq!(min, 255, "[{label}] {p}: opaque");
+            } else {
+                assert!(min < 255, "[{label}] {p}: keeps its alpha");
+            }
+        }
+    });
+}

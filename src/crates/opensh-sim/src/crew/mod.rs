@@ -486,6 +486,28 @@ pub enum CrewRefusal {
     /// below the boat's `TorpLaunchMaxDepth` (`weapons`; the observer, 2026-12-13,
     /// screenshot).
     TooDeepToLaunch,
+    /// The damage-control team sent with no live man in it ("No repair team available",
+    /// 504).
+    NoRepairTeam,
+    /// Nothing to repair where the damage-control team is sent ("No damage to repair", 41):
+    /// no damage there, or only destroyed items, which are not repaired at sea.
+    NoDamageToRepair,
+    /// Men or the damage-control team sent into a flooded compartment ("Compartment
+    /// flooded!", 381; [`crate::damage::repair::INACCESSIBLE_FLOODING`] full).
+    CompartmentFlooded,
+    /// The same into flooded quarters ("Quarters flooded!", 380).
+    QuartersFlooded,
+    /// Men or the damage-control team sent into a destroyed compartment
+    /// ("Compartment destroyed!", 416).
+    CompartmentDestroyed,
+    /// The same into destroyed quarters ("Quarters destroyed!", 415).
+    QuartersDestroyed,
+    /// A dead man moved to the damage-control team ("Cannot assign dead crew to the
+    /// repair team!", 409).
+    DeadToRepairTeam,
+    /// A wounded man moved to the damage-control team ("Cannot assign wounded crew to
+    /// the repair team!", 410).
+    WoundedToRepairTeam,
     /// The water under the keel (4705): a crash dive refused for too little water under
     /// the keel (`physics::refuse_dives`, `Tuning::crash_dive_keel`; the packs' text).
     ShallowCrashDive {
@@ -857,10 +879,20 @@ pub fn apply_command(
         return result;
     }
     let env = model::Env::of(state, unit);
+    // Men are not sent into a destroyed or flooded compartment (`damage::repair::blocked`).
+    let into = match command {
+        CrewCommand::Man(c) | CrewCommand::Station(c) => Some(c),
+        CrewCommand::MoveCompartment { to, .. } | CrewCommand::MoveMember { to, .. } => Some(to),
+        _ => None,
+    };
+    let blocked = into.and_then(|c| crate::damage::repair::blocked(state, unit, c));
     let Some(crew) = state.crew.get_mut(unit) else {
         return Err(CrewRefusal::NotAccessible);
     };
-    let result = crew.command(command, &env);
+    let result = match blocked {
+        Some(r) => Err(r),
+        None => crew.command(command, &env),
+    };
     if let Err(r) = result {
         tracing::debug!(?command, refusal = ?r, "crew order refused");
     }

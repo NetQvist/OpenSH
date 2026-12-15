@@ -40,7 +40,7 @@ persist_struct!(Row {
     cooked,
     heat_catch,
     pending
-});
+} [skip: zones]);
 
 impl Default for Fire {
     fn default() -> Self {

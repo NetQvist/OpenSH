@@ -189,6 +189,8 @@ struct Runner {
     quit: bool,
     patrol: Option<crate::campaign::PatrolStreamer>,
     limits: crate::profile::CompressionLimits,
+    /// The game-side triggers: land near, the boat hunted.
+    watch: crate::compression_watch::CompressionWatch,
 }
 
 impl Runner {
@@ -216,6 +218,7 @@ impl Runner {
             quit: false,
             patrol: None,
             limits: crate::profile::CompressionLimits::default(),
+            watch: Default::default(),
         }
     }
 
@@ -302,6 +305,8 @@ impl Runner {
                     .is_some_and(|p| p.after_tick(&mut self.state, &self.events[first..]));
                 // A headquarters message slows time where the data set says so.
                 let radio_cap = self.limits.radio_message.filter(|_| radio);
+                // Land close by, an enemy hunting the boat (reads the state only).
+                let watch_cap = self.watch.check(&self.state, &self.limits);
                 // Something needs attention: drop to the compression it allows and end the
                 // batch (the change re-anchors the pacing and publishes at once).
                 if let Some(m) = self
@@ -309,6 +314,7 @@ impl Runner {
                     .limit(&self.events[first..], &self.state, self.compression)
                     .into_iter()
                     .chain(radio_cap)
+                    .chain(watch_cap)
                     .min()
                     .filter(|&m| m < self.compression)
                 {

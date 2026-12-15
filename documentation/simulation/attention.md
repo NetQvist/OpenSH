@@ -29,7 +29,7 @@ such file; the keys read as the highest compression per situation, Likely;
 Not raised: reaching an ordered course (it completes within about a minute and would undo a
 compression the player just chose for a long leg); proximity of units the player has not
 detected (the manual names proximity to ships or land as a cause; contacts cover ships
-without revealing undetected ones; land has no model yet). The original's values read as
+without revealing undetected ones; land is a game-side trigger, below). The original's values read as
 caps while a situation lasts; OpenSH only drops at the onset (the player may raise it again).
 The caps come from `SimState::tuning.attention` (`tuning::AttentionCaps`; default the
 constants above), which the game fills from the data set (`EnemyDetected`, `CriticalDamage`,
@@ -50,6 +50,27 @@ which is only on the navigation map; the contact dialog's rule (`DialogLaterCap`
 makes a run depend on its compression, by the data set's design.
 To measure in the original: which events drop compression, to which level, and whether the
 level is held while the situation lasts. Tests: `tests/attention.rs`.
+
+## Game-side triggers
+
+`opensh::compression_watch` (`CompressionWatch`, kept by the simulation thread next to the
+attention caps) drops compression from the simulation's state, read only after each tick,
+never written: the simulation's results are the same with it or without it (test). Each
+trigger drops once at its onset; the player may raise compression again; it re-arms only
+when the situation has cleared. The first check after a start or a load only learns the
+situation, so a patrol that starts in port does not drop at once.
+
+| Trigger | When (checked) | Max |
+|---------|----------------|----:|
+| Land | land or water shallower than 5 m within 2000 m of the player's boat (the floor of `SeabedSource`, the world relief: the boat's point and 12 bearings on rings of 500, 1000, 2000 and 3000 m; every 10 s of game time); re-armed when none is within 3000 m. A harbour is land close by. | `LandProximity` *(data: packs 128; stock 4 from its user-folder settings file)* |
+| Hunted | an enemy holds the boat (`attention::player_detected`: on its sensors or radar, an escort hunting her, an aircraft attacking her; every second); re-armed after 120 s without | `HunterState` *(data: 32 in all sets)* |
+
+No message line: no set's strings have one for a drop (GWX's only compression lines are the
+minimum key's). Without land data (`--no-land`) the land trigger never fires. Not done: the
+data's `PrayState`, `CrewEfficiency`, `SoundEffects`, `CharacterAnim` and `Particles` caps
+(meanings unknown or presentation-bound), OAE's damping for fast units (its global tuning
+file). Ranges, shallows depth and re-arm times are our choices (`documentation/open-values.md`).
+Tests: `compression_watch` unit tests.
 
 `attention::player_detected(state)` (read-only, not an attention event) answers whether an
 enemy has the player's boat detected now: a live unit of the other side holds her on its

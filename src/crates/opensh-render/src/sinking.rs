@@ -541,7 +541,7 @@ impl ShipVisual<'_> {
             let tumble = Quat::from_axis_angle(axis, (4.0 + 6.0 * r(16)) * flight)
                 .slerp(Quat::IDENTITY, (afloat / 2.0).min(1.0));
             let yaw = TAU * r(6) + 0.02 * (r(7) - 0.5) * afloat;
-            let phase = time as f32 * (0.6 + 0.4 * r(8)) + TAU * r(9);
+            let phase = tone_clock(time * f64::from(0.6 + 0.4 * r(8))) + TAU * r(9);
             let bob = (afloat / 2.0).min(1.0);
             let tilt = Quat::from_rotation_x(0.08 * bob * phase.sin())
                 * Quat::from_rotation_z(0.06 * bob * (1.3 * phase).cos());
@@ -713,10 +713,21 @@ pub const FIRE_LIGHT_COLOR: Vec3 = Vec3::new(1.0, 0.62, 0.26);
 /// bright as the flames, at 560 m; it was 3.5 with a redder colour, a faint glint).
 pub const FIRE_LIGHT: f32 = 10.0;
 
+/// Whole cycles of every tone the fires' flicker (7.3 and 17.9 rad/s) and the debris' bob
+/// (1 and 1.3 per phase radian) are made of (s, or phase radians): 20π.
+const TONE_PERIOD: f64 = 20.0 * std::f64::consts::PI;
+
+/// A clock (s) for those tones, wrapped in `f64` at [`TONE_PERIOD`] before it becomes
+/// `f32`, so the motion keeps its steps after weeks of game time (an `f32` of the plain
+/// time steps by 0.125 s after three weeks) and the wrap does not show.
+fn tone_clock(t: f64) -> f32 {
+    t.rem_euclid(TONE_PERIOD) as f32
+}
+
 /// The light of a fire `size` m across burning at `intensity` (0..1), flickering on two
 /// incommensurate tones (*guess*) at `time`; `phase` spreads several fires apart.
 pub(crate) fn fire_light(size: f32, intensity: f32, time: f64, phase: f32) -> Vec3 {
-    let t = time as f32 + phase * 1.7;
+    let t = tone_clock(time + f64::from(phase) * 1.7);
     let flicker = 0.85 + 0.1 * (7.3 * t).sin() + 0.05 * (17.9 * t + 1.3).sin();
     FIRE_LIGHT_COLOR * FIRE_LIGHT * size * size * intensity * flicker
 }
@@ -1466,6 +1477,28 @@ mod tests {
             assert!(d.length() < 1e-3, "{d}");
             assert!(p.transform.w_axis.truncate().length() < 100.0);
         }
+    }
+
+    #[test]
+    fn fire_flicker_keeps_moving_after_weeks() {
+        // Unchanged at small times.
+        let t = 12.5f64;
+        let plain = 0.85 + 0.1 * (7.3 * t as f32).sin() + 0.05 * (17.9 * t as f32 + 1.3).sin();
+        let lit = fire_light(1.0, 1.0, t, 0.0);
+        assert!((lit.x - FIRE_LIGHT_COLOR.x * FIRE_LIGHT * plain).abs() < 1e-4);
+        // Three weeks in, every frame still flickers (a plain `f32` clock steps by 0.125 s)
+        // and the wrap is a whole number of cycles.
+        let weeks = 3.0 * 7.0 * 86_400.0;
+        let frames: Vec<f32> = (0..8)
+            .map(|i| fire_light(1.0, 1.0, weeks + f64::from(i) / 60.0, 0.3).x)
+            .collect();
+        assert!(frames.windows(2).all(|w| w[0] != w[1]), "{frames:?}");
+        let k = (weeks / TONE_PERIOD).floor();
+        let a = fire_light(1.0, 1.0, 5.0, 0.3).x;
+        let b = fire_light(1.0, 1.0, 5.0 + k * TONE_PERIOD, 0.3).x;
+        assert!((a - b).abs() < 1e-3 * a, "{a} {b}");
+        let c = (1.3 * tone_clock(TONE_PERIOD - 1e-9)).cos();
+        assert!((c - 1.0).abs() < 1e-4, "the bob's 1.3 tone wraps whole");
     }
 
     #[test]

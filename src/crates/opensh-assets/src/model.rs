@@ -23,6 +23,7 @@ use crate::crew::CrewSocket;
 use crate::crew::graph::StateGraph;
 use crate::frame;
 use crate::lru::ByteLru;
+use crate::texanim::TextureAnimation;
 use crate::textures::{TextureAsset, TextureLibrary, TextureRequest};
 use crate::unit::LibraryIndex;
 
@@ -61,6 +62,9 @@ pub struct MaterialAsset {
     pub emissive: Vec3,
     /// The texture flags as stored (`notes/formats/dat/README.md`, material offset 20; 0 without a texture).
     pub texture_flags: u32,
+    /// Flip-book over a sheet of tiles (`AnimatedTexture` on the node drawing it); `None`
+    /// for the still materials (all but a few).
+    pub animation: Option<TextureAnimation>,
 }
 
 impl MaterialAsset {
@@ -76,6 +80,7 @@ impl MaterialAsset {
             opacity: 1.0,
             emissive: Vec3::ZERO,
             texture_flags: 0,
+            animation: None,
         }
     }
 }
@@ -670,6 +675,8 @@ pub struct ModelBuilder<'a> {
     host_slots: Vec<HostSlot>,
     /// Light-mapped material → its variant for meshes without light-map UVs.
     unmapped: HashMap<usize, usize>,
+    /// (material, animation) → the material's animated variant.
+    animated: Vec<(usize, TextureAnimation, usize)>,
 }
 
 /// A textured material of the host model, for texture-less equipment materials.
@@ -699,6 +706,7 @@ impl<'a> ModelBuilder<'a> {
             host: None,
             host_slots: Vec::new(),
             unmapped: HashMap::new(),
+            animated: Vec::new(),
         }
     }
 
@@ -1093,7 +1101,7 @@ impl<'a> ModelBuilder<'a> {
                     self.model.morphs.push(crate::morph::PartMorph {
                         node: index,
                         mesh: built.clone(),
-                        base: base.clone(),
+                        base,
                         own,
                     });
                 }
@@ -1149,6 +1157,22 @@ impl<'a> ModelBuilder<'a> {
             [only] => only,
             _ => self.fallback_material(),
         };
+        // A node with an `AnimatedTexture` draws its materials as animated variants.
+        let animation = scene
+            .controllers_of(node.id)
+            .find_map(TextureAnimation::from_controller);
+        let (slots, fallback) = match animation {
+            Some(a) => {
+                let slots: Vec<usize> = slots
+                    .iter()
+                    .map(|&i| self.animated_material(i, a))
+                    .collect();
+                // The neutral grey of unknown slots stays still.
+                let fallback = if slots.len() == 1 { slots[0] } else { fallback };
+                (slots, fallback)
+            }
+            None => (slots, fallback),
+        };
         let built = Arc::new(build_mesh(mesh, &slots, fallback, light_channel));
         // A morphing mesh (`MeshAnimation`, `SynchroMesh`) keeps what its tracks decode
         // against.
@@ -1193,6 +1217,38 @@ impl<'a> ModelBuilder<'a> {
         self.model.materials.push(variant);
         let i = self.model.materials.len() - 1;
         self.unmapped.insert(index, i);
+        i
+    }
+
+    /// The variant of material `index` that plays `animation`; `index` itself when the
+    /// texture animated is missing or not a sheet of the animation's tiles
+    /// ([`TextureAnimation::is_sheet`]).
+    fn animated_material(&mut self, index: usize, animation: TextureAnimation) -> usize {
+        let m = &self.model.materials[index];
+        let texture = match animation.unit {
+            crate::texanim::TexUnit::Base => m.base_texture.as_ref(),
+            crate::texanim::TexUnit::Second => m.light_map.as_ref(),
+        };
+        if !texture.is_some_and(|t| animation.is_sheet(t)) {
+            tracing::debug!(
+                "material {:?}: AnimatedTexture {:?} not played (no sheet of its tiles)",
+                m.name,
+                animation.tiles
+            );
+            return index;
+        }
+        if let Some(&(_, _, i)) = self
+            .animated
+            .iter()
+            .find(|(m, a, _)| *m == index && *a == animation)
+        {
+            return i;
+        }
+        let mut variant = self.model.materials[index].clone();
+        variant.animation = Some(animation);
+        self.model.materials.push(variant);
+        let i = self.model.materials.len() - 1;
+        self.animated.push((index, animation, i));
         i
     }
 
@@ -1286,6 +1342,7 @@ impl<'a> ModelBuilder<'a> {
             opacity: m.opacity as f32 / 255.0,
             emissive: Vec3::ZERO,
             texture_flags: m.texture_flags,
+            animation: None,
         };
         let textured = asset.base_texture.is_some();
         self.model.materials.push(asset);

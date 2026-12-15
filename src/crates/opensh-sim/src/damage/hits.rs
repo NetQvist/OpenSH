@@ -189,27 +189,30 @@ pub(super) fn shock_record(
         })
 }
 
-/// Distance (m) from `point` to each of a hull's `n` compartments (equal lengths along the
-/// hull, stern first): to the middle of the compartment's length, on the hull's side
-/// (beam and height of the box of [`hull_relation`]). A charge abeam a compartment's middle
-/// is at its own distance from it and about a compartment's length from its neighbours;
-/// one abeam a bulkhead is half a compartment along from both.
+/// Distance (m) from `point` to each boat compartment (`spans`: where each lies along the
+/// hull, metres forward of midships, [`Row::compartment_at`]; infinite for one the boat
+/// lacks): to the middle of the compartment's length, on the hull's side (beam and height
+/// of the box of [`hull_relation`]). A charge abeam a compartment's middle is at its own
+/// distance from it and about a compartment's length from its neighbours; one abeam a
+/// bulkhead is half a compartment along from both.
 pub(super) fn compartment_distances(
     body: &Body,
     dims: &HullProfile,
-    n: usize,
+    spans: &[Option<[f64; 2]>],
     point: DVec3,
 ) -> Vec<f64> {
     let fwd = body.forward();
     let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
     let rel = point - body.position;
     let local = DVec3::new(rel.dot(fwd), rel.y, rel.dot(right));
-    let seg = dims.length / n.max(1) as f64;
-    (0..n)
-        .map(|c| {
-            let middle = -dims.length / 2.0 + seg * (c as f64 + 0.5);
+    spans
+        .iter()
+        .map(|span| {
+            let Some([lo, hi]) = *span else {
+                return f64::INFINITY;
+            };
             let clamped = DVec3::new(
-                middle,
+                (lo + hi) / 2.0,
                 local.y.clamp(-dims.draft, dims.freeboard()),
                 local.z.clamp(-dims.beam / 2.0, dims.beam / 2.0),
             );
@@ -288,7 +291,7 @@ pub(crate) fn seabed_hit(
     };
     let tick = state.tick;
     let row = &mut state.damage.rows[i];
-    let c = blow.compartment.min(hull.compartments.saturating_sub(1));
+    let c = row.nearest_present(blow.compartment.min(hull.compartments.saturating_sub(1)));
     if c >= row.zone_damage.len() {
         return;
     }

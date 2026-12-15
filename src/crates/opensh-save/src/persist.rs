@@ -75,6 +75,18 @@ pub fn parse_key<T: FromStr>(s: &DocSection, key: &str) -> Result<T, SaveError> 
     v.trim().parse().map_err(|_| s.bad(key, v))
 }
 
+/// The list length under `key.n`. Each item takes at least one key of the section, so a
+/// length beyond the section's key count is [`SaveError::Bad`] (an edited save cannot ask
+/// for a huge allocation).
+pub fn list_len(s: &DocSection, key: &str) -> Result<usize, SaveError> {
+    let at = join(key, "n");
+    let n: usize = parse_key(s, &at)?;
+    if n > s.len() {
+        return Err(s.bad(&at, raw(s, &at)?));
+    }
+    Ok(n)
+}
+
 macro_rules! leaf_from_str {
     ($($t:ty),*) => {$(
         impl Persist for $t {
@@ -167,7 +179,7 @@ impl<T: Persist + Default> Persist for Vec<T> {
         save_items(s, key, self.iter());
     }
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let n: usize = parse_key(s, &join(key, "n"))?;
+        let n = list_len(s, key)?;
         self.truncate(n);
         self.resize_with(n, T::default);
         for (i, item) in self.iter_mut().enumerate() {
@@ -183,7 +195,7 @@ impl<T: Persist + Default> Persist for VecDeque<T> {
         save_items(s, key, self.iter());
     }
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let n: usize = parse_key(s, &join(key, "n"))?;
+        let n = list_len(s, key)?;
         self.truncate(n);
         self.resize_with(n, T::default);
         for (i, item) in self.iter_mut().enumerate() {
@@ -258,7 +270,7 @@ pub fn load_vec_with<T: Persist>(
     items: &mut Vec<T>,
     mut make: impl FnMut() -> T,
 ) -> Result<(), SaveError> {
-    let n: usize = parse_key(s, &join(key, "n"))?;
+    let n = list_len(s, key)?;
     items.truncate(n);
     items.resize_with(n, &mut make);
     for (i, item) in items.iter_mut().enumerate() {
@@ -336,7 +348,7 @@ where
         }
     }
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let n: usize = parse_key(s, &join(key, "n"))?;
+        let n = list_len(s, key)?;
         let mut old = std::mem::take(self);
         for i in 0..n {
             let at = join(key, &i.to_string());
@@ -368,7 +380,7 @@ where
         }
     }
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let n: usize = parse_key(s, &join(key, "n"))?;
+        let n = list_len(s, key)?;
         let mut old: Vec<(K, V)> = self.drain().collect();
         for i in 0..n {
             let at = join(key, &i.to_string());
@@ -431,8 +443,11 @@ persist_glam!(glam::Quat, 4, f32, [x, y, z, w]);
 
 /// Implements [`Persist`] for a struct by listing the fields that are saved, each under
 /// `key.<field>` (or `key.<name>` with `field as "name"`), in the listed order. Fields
-/// left out keep the value the rebuilt state gave them. Invoke it where the fields are
-/// visible.
+/// that are not saved (derived from the data, caches, scratch) are named in a
+/// `[skip: a, b]` list after the braces and keep the value the rebuilt state gave them.
+/// Every field must be in one of the two lists: the macro destructures the struct
+/// exhaustively, so a new field fails to compile until it is classified. Invoke it where
+/// the fields are visible.
 ///
 /// A field may carry a mode in brackets after it (the text stays that of the plain type):
 /// - `[option make]`: an `Option<T>` of a `T` without a `Default`; a saved `Some` loads
@@ -448,13 +463,16 @@ persist_glam!(glam::Quat, 4, f32, [x, y, z, w]);
 /// ```
 /// #[derive(Debug, Default)]
 /// struct Helm { course: Option<f64>, depth: f64, cache: u32 }
-/// opensh_save::persist_struct!(Helm { course, depth as "Depth" });
+/// opensh_save::persist_struct!(Helm { course, depth as "Depth" } [skip: cache]);
 /// ```
 #[macro_export]
 macro_rules! persist_struct {
-    ($ty:ty { $($field:ident $(as $name:literal)? $([$($mode:tt)*])?),* $(,)? }) => {
+    ($ty:ty { $($field:ident $(as $name:literal)? $([$($mode:tt)*])?),* $(,)? }
+        $([skip: $($skip:ident),* $(,)?])?) => {
         impl $crate::Persist for $ty {
             fn save(&self, s: &mut $crate::DocSection, key: &str) {
+                // Exhaustive on purpose: every field is saved or skipped by name.
+                let Self { $($field: _,)* $($($skip: _,)*)? } = self;
                 $( $crate::persist_struct!(
                     @save s,
                     &$crate::persist::join(key, $crate::persist_struct!(@name $field $($name)?)),
@@ -675,7 +693,7 @@ mod tests {
         map,
         hash,
         arr,
-    });
+    } [skip: cache]);
 
     fn sample() -> Outer {
         Outer {
@@ -852,6 +870,19 @@ mod tests {
         let mut back: Vec<u32> = Vec::new();
         back.load(&s, "v").unwrap();
         assert_eq!(back, vec![1, 2]);
+    }
+
+    #[test]
+    fn huge_list_lengths_are_refused() {
+        let mut s = DocSection::new("t");
+        vec![1u32, 2].save(&mut s, "v");
+        s.set("v.n", usize::MAX);
+        let mut back: Vec<u32> = Vec::new();
+        let e = back.load(&s, "v").unwrap_err().to_string();
+        assert!(e.starts_with("save: bad value"), "{e}");
+        let e = load_vec_with(&s, "v", &mut Vec::<Unit>::new(), || Unit(0)).unwrap_err();
+        assert!(e.to_string().starts_with("save: bad value"), "{e}");
+        assert!(back.is_empty());
     }
 
     #[test]

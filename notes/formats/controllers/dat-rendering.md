@@ -4,20 +4,63 @@ Split by topic from the controller-classes note; status, provenance, file counts
 
 #### `AnimatedTexture`
 
-Texture-sheet animation (3 mod bodies): `XTiles`, `YTiles`, `Tiles_number`, `Speed`, `PlayMode`, `StartDelay`, `ReverseDelay`, `TexUnit`.
+Texture-sheet animation: `XTiles`, `YTiles`, `Tiles_number`, `Speed`, `PlayMode`, `StartDelay`, `ReverseDelay`, `TexUnit`.
 
-3 bodies.
+3 bodies, all in the packs' flag library `data/Library/SubsFlag.dat` (OAE 2, GWX 1; stock has
+no such file and no body anywhere). Each targets a `<subs_flag>` mesh node (the flag cloth,
+which also carries `MeshAnimation`).
 
 | Property | Type | Values |
 |---|---|---|
-| `XTiles` | i32 | 0,2 |
-| `YTiles` | i32 | 0,2 |
-| `Tiles_number` | i32 | 0,4 |
-| `Speed` | f32 | 0,0.0003,0.0009 |
-| `PlayMode` | i32 | 0,1 |
+| `XTiles` | i32 | 2 |
+| `YTiles` | i32 | 2 |
+| `Tiles_number` | i32 | 4 |
+| `Speed` | f32 | 0.0009 (war flag, both packs), 0.0003 (OAE civil flag) |
+| `PlayMode` | i32 | 1 |
 | `StartDelay` | i32 (always 0) | 0 |
-| `ReverseDelay` | f32 | 0,5e+06 |
-| `TexUnit` | i32 | 0,1 |
+| `ReverseDelay` | f32 | 0 (war flag), 5e+06 (civil flag) |
+| `TexUnit` | i32 | 0 (war flag), 1 (civil flag) |
+
+Readings (Guess, from the names and values only; nothing in stock plays one): a sheet of
+`XTiles` × `YTiles` tiles of which `Tiles_number` play, row by row from the top left;
+`Speed` in tiles per millisecond (0.0009 = a tile every 1.1 s; per second it would be one
+every 18 min); the delays in milliseconds; `PlayMode` 1 ping-pong with `ReverseDelay` at
+the ends (the name), 0 a plain loop; `TexUnit` the texture stage (0 the base texture, 1 the
+second stage).
+
+**The flag textures are not sheets** (OpenSH reader, 2026-12-15): the war flag's texture
+(OAE 256 × 128 embedded, GWX 800 × 480 RLE embedded) and the civil flag's (128 × 64) are each
+one picture of the whole flag, and the flag meshes' UVs span 0..1 (OAE 882 positions, GWX
+3362). A 2 × 2 tile step over them would show the flag's quarters in turn. Over 8 × 8
+box-filtered copies the quarters differ by 0.13–0.26 per channel on average, where the
+four frames of a real sheet (the caustics texture, below) differ by 0.003–0.004. The civil
+flag's material has no second texture, so `TexUnit` 1 has nothing to act on. OpenSH plays
+the controller only over a sheet (`documentation/rendering/texture-animation.md`).
+
+#### Texture animation in the data (survey)
+
+Byte search and controller decoding of every `.dat` of each set (OpenSH real-data test
+`real_texanim`, 2026-12-15; 293 / 622 / 630 `.dat` files in stock / OAE / GWX), with the
+class catalogue ([catalogue.md](catalogue.md)) for the other extensions. Controllers that change a
+texture or its look **with time**:
+
+| Class | Where | Stock / OAE / GWX | Drives |
+|---|---|---|---|
+| `AnimatedTexture` | flag library | 0 / 2 / 1 | a tile sheet by a clock (above) |
+| `Caustics` | `.dat` nodes (units, objects) | 211 / 643 / 571 | the underwater light pattern; `FPS` 16 on almost all (stock 209, OAE 633, GWX 565), else 5, 10 or 12. `data/Misc/caustics.tga` (512 × 256, 8 bit) holds four 512 × 64 bands that differ by 0.003–0.004 per channel from band to band: a 1 × 4 flip-book (Likely) |
+| `UnifiedRenderControler` | mod scene files | 0 / 21 / 2 | `Caustics.Speed` 0..0.03 among its settings |
+| `ParticleGenerator` | effect nodes | 599 / 1005 / 892 | particle effects with their own timing (not material animation) |
+
+No material record carries an animation field (all material offsets are accounted for,
+[../dat/records.md](../dat/records.md), "2 — material"), no track kind animates UVs or a material
+([../anm.md](../anm.md): position, rotation, transform, scalar on lights, vertex morph), and
+there are no video textures. Moving dials are node rotations (`.sim` `Dial`), the radar screen is the
+`.cam` `RadarView`, flags and pennants wave by vertex morphs, smoke and heat are particles.
+**State-driven** texture changes (not clocked): `TextureChanger` (`.sim`, 50 / 50 / 47,
+cracked-glass offset 0.5), `SelfColor` (`.sim`, indicator colours by a simulation
+variable), `CityLights` / `CityLightsR` (night and day intensity on lit-window materials).
+Light flicker (`LightEffect`, the kind-0 scalar tracks) acts on light nodes, not on
+materials.
 
 #### `BumpMap`
 

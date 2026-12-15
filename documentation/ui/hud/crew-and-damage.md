@@ -16,8 +16,17 @@
   per man: officer or sailor, wounded with a red outline, dead all red; the figure sheet's
   cells, `notes/content/rules/crew.md`), the places up to the box's `capacity` (less the
   seats) show the empty silhouette, the rest stay hidden. The top right shows the boat line
-  alone at sea (`U-99 TypeVIIC`, observed: no date); the layout's row of item squares
-  over the cutaway (`icons.tga`) is never shown (observed); the team's target text says
+  alone at sea (`U-99 TypeVIIC`, observed: no date); the six squares at the bottom right
+  (`CrewIcon.tga`, four looks: disabled, normal, hover, down; tooltip strings 423 Damage
+  Control, 424 Submerged Attack, 425 Submerged Cruise Mode, 426 Surface Attack, 427 Surface
+  Cruise Mode, 428 Surface Anti-Air Cruise Mode; stock only, the mods dropped them) show at
+  sea, the arrangements of the other state disabled (surfaced: 424 and 425, observed;
+  dived: 426-428, *our reading*; the boat counts as dived while the bridge cannot be
+  manned, `HudModel::unavailable`), the rest normal and in the hover look under the
+  pointer; in base they are hidden (observed on the barracks page). A click does nothing:
+  what they arrange is neither in the data nor observed. `Hud::crew_presets` (tests). The
+  team's silhouette panel (`MatFlags=0x0`) is drawn opaque (`assets::mark_material_blends`,
+  `documentation/ui/pipeline.md`). The team's target text says
   "No repair team available" only once something is damaged (observed: only "assigned
   to" at the start). The layout lays the boxes out for
   a boat without a stern torpedo room and parks the boxes the engine sizes at zero width
@@ -76,7 +85,8 @@
   markers, the badges of figures without one and compartment overlays are hidden. Matches the stock IIA
   screen observed in screenshots of the original (`notes/observed/ui/stations.md`) except the items listed under gaps.
 - Damage page (`hud::damage`, over the crew page; `notes/content/rules/damage-page.md`): with
-  `HudModel.damage` the crew page's overlay templates take the picture, crop and place of
+  `HudModel.damage` (its locations the boat's own compartments: the Type II's and XXI's
+  seven, no stern torpedo room, `simulation/damage.md` "Boat compartments") the crew page's overlay templates take the picture, crop and place of
   `data/Menu/cfg/game/damage_<boat_type>.cfg` (`UiState::set_image` with
   `set_image_crop`): `[IDk]` compartment overlays in the damage colour (selected where the
   team works), `[ICONk]` the small repair silhouette's locations (hover and selected
@@ -94,6 +104,8 @@
 Tests: `tests/it/real_ui_damage.rs` (ignored): the four damage cfgs parse on all sets and their
 pictures exist; a damaged Type VII draws its overlays, a click on the stern torpedo room
 of the silhouette sends the team, the clocks are placed.
+`real_ui_damage_silhouette_panel_opacity`: the team's silhouette pictures load opaque in
+stock and OAE (`MatFlags=0x0`), keep their alpha in GWX (`0x21`).
 `tests/it/real_ui_crew.rs` (ignored, all three sets): a crew model of four compartments
 places its 10 men, the empty places and the wounded and dead looks; a man dragged onto
 another box sends `MoveCrewman`, dropped on his own box nothing, a click on a living man
@@ -104,7 +116,9 @@ the stern torpedo room opening the lower row with the stern boxes in equal width
 men placed (seats included), a man dragged to the flak, casing, bridge, team and an empty
 casing place, and the gunner back below (stills in `tools/local/game/crewlife/`, with
 `stock-crew-page-vs-observed.jpg`). `tests/it/real_ui_crew_classes.rs` (ignored, all three
-sets): per boat type the lower row's boxes at the observed places and heights, and for every
+sets): per boat type the lower row's boxes at the observed places and heights, the six
+squares at their observed places and looks surfaced and dived
+(`real_ui_crew_classes_item_squares`, none in the mods), and for every
 tower file the tower picture at its `[CT]` place plus one picture per fitted gun, none
 without a fit. `opensh-sim` `tests/it/crew.rs`
 `a_man_moved_to_the_casing_crews_the_deck_gun`: one man no crew, two man the deck gun,
@@ -116,11 +130,9 @@ cfg places for Types VII–XXI (hidden); the icons beside the clocks (`[ICON_DAM
 `[ICON_FLk]`) and the compartment/subsystem description panel (strings 502/503) are not
 bound; hover states of the big overlays follow the small icons only. The damage control
 team panel's texts (`Min Max Crt`, `TOTAL CREW`)
-show their layout defaults, the lower info panel and six-slot grid draw empty; per-type
-leader seats are the layout's template. Against the eight stock boats' crew screens (the
-observer, 2026-12-15): the boxes' dark fill is lighter (ours blends in linear light, the
-original's reads as gamma-space 50 %), the damage team's silhouette panel is drawn
-translucent (its `MatFlags` 0 picture shows opaque white in the original; not changed, as
-other pages' full-screen pictures carry the same flags), the six item squares at the bottom
-right are not bound, and a campaign start places the men differently from the observed
-single missions.
+show their layout defaults, the lower info panel draws empty; per-type leader seats are the
+layout's template; the six squares have no action and no tooltip (the page's items name no
+`ToolTipBox`). Against the eight stock boats' crew screens (the observer, 2026-12-15): a
+campaign start places the men differently from the observed single missions; the team
+panel's hammer icon (`ciocan.tga`) shows right of the silhouette, the original's shows none
+there.

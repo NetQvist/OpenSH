@@ -274,7 +274,7 @@ fn shadow_pipelines(
                 layout: Some(if mask { &mask_layout } else { &opaque_layout }),
                 vertex: wgpu::VertexState {
                     module: &module,
-                    entry_point: Some("vs_main"),
+                    entry_point: Some(if mask { "vs_mask" } else { "vs_main" }),
                     compilation_options: Default::default(),
                     buffers: &[Some(Vertex::layout()), Some(InstanceRaw::layout())],
                 },

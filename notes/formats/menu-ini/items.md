@@ -146,7 +146,14 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   `0.63,0.21,10.1,0.2`): Unknown, not treated as repeats.
 - `MatFlags` (0x1 ×1449, 0x9, 0x21, 0x29, 0x64, ...) and `TexFmt` (0x9 ×1117, 0x5 ×599, 0xB, 0x29,
   0x2, ...) are bit-flag/format codes (probably texture load options: mipmaps, colour key,
-  format). Unknown.
+  format). `MatFlags` bit 0: the picture blends by its alpha; without it the picture is
+  opaque (Likely: the damage team's silhouette panel, `0x0`, shows its alpha-0 ground
+  opaque on the original's crew screens, `notes/observed/ui/ui-blending.md`; GWX sets the
+  bit there). In stock 15 items lack it: `0x0` ×6 (`TexFmt=0x2`), `0x64` ×8 (pictures without
+  transparent texels) and a movie (`0x8`).
+  Bit 0x20: every `Periscope.tga`, `Binocular.tga` and `Chrono.tga` item (`0x21`, `0x29`);
+  no visible effect on the blend (the lens rim blends as the rest). Other bits and `TexFmt`:
+  Unknown.
 - `Color=0xRRGGBBAA` tint of the item (default 0xFFFFFFFF); `MatColor` once.
 - `StatesColors=` always four comma-separated RGBA colours (1,531 items), one per interaction
   state in the order of `CmdStatesColors` (not selectable, selectable, selected,

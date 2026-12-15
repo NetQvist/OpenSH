@@ -300,6 +300,9 @@ pub struct MaterialDesc<T> {
     /// glass and light glows. In interior frames it is tinted by
     /// [`crate::InteriorFrame::glow`].
     pub emissive: Vec3,
+    /// Flip-book over a sheet of tiles, stepped by the world clock
+    /// ([`crate::Renderer::set_material_clock`]; `documentation/rendering/texture-animation.md`).
+    pub animation: Option<opensh_assets::TextureAnimation>,
 }
 
 impl<T> Default for MaterialDesc<T> {
@@ -314,6 +317,7 @@ impl<T> Default for MaterialDesc<T> {
             metallic: 0.0,
             double_sided: false,
             emissive: Vec3::ZERO,
+            animation: None,
         }
     }
 }
@@ -343,6 +347,7 @@ impl<T> MaterialDesc<T> {
             metallic: self.metallic,
             double_sided: self.double_sided,
             emissive: self.emissive,
+            animation: self.animation,
         })
     }
 }

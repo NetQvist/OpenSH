@@ -131,7 +131,9 @@ pub(crate) fn shell_hit(
         } else if pierced && !hull.submarine {
             row.damage += charge * SHELL_STRUCTURE;
         }
-        let c = compartment_along(&hull, along);
+        let c = row
+            .compartment_at(along)
+            .unwrap_or_else(|| compartment_along(&hull, along));
         if hull.submarine {
             let roll = unit_random(
                 state.seed,
@@ -203,12 +205,13 @@ pub(super) fn compartment_along(hull: &Hull, along: f64) -> usize {
 /// The pressure-hull compartment (stern first) of a boat under `position` (mission frame),
 /// `None` for other units.
 pub(crate) fn boat_compartment(state: &SimState, unit: UnitId, position: DVec3) -> Option<usize> {
-    let hull = state.damage.rows.get(unit.index())?.hull?;
+    let row = state.damage.rows.get(unit.index())?;
+    let hull = row.hull?;
     if !hull.submarine {
         return None;
     }
     let (_, along, _) = hull_relation(&state.bodies[unit.index()], &hull.dims, position);
-    Some(compartment_along(&hull, along))
+    row.compartment_at(along)
 }
 
 /// A shell hit at the waterline on boat compartment `c` (the observer, 2026-12-13): the
@@ -501,6 +504,7 @@ pub(crate) fn fire_damage(
     if let Some(c) = compartment
         && hull.submarine
     {
+        let c = row.nearest_present(c);
         compartment_hit(row, unit, c, amount, 0.0, tick, events);
     }
     row.damage += amount;
