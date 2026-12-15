@@ -248,3 +248,13 @@ has the history. With no open entries, the section just says _None._
 - Prevention / migrated to: flip y-up positions with the page's own canvas height; test
   placements on every set, never stock alone. (The dockyard's `section_picture` still uses
   768: check its page's canvas.)
+
+### 2026-12-16 — a whole-file `git add` committed another session's paragraph
+- What happened: the live-rows commit carried a paragraph of `documentation/simulation/core.md`
+  about another session's unfinished change (removed units' tracks freed).
+- Cause: the file held only my hunk when checked, and the other session wrote to it in the
+  minutes before `git add documentation/simulation/core.md`.
+- Fix: a follow-up commit took the paragraph back out; their working copy kept it.
+- Prevention / migrated to: when another session works in the same crate or docs, stage
+  every file as a patch of the hunks checked (`git apply --cached`), docs included, and
+  read `git diff --cached` just before committing.
