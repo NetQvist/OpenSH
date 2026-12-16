@@ -31,13 +31,12 @@ or tool is introduced.
   copy deeper in the tree (`tools/local/wtc/`) a relative root no longer reaches
   `assets/`: give absolute roots there.
 - Group by **area** (one format, one subsystem), so a group can be run alone by name
-  filter: `cargo test -p opensh-formats --release -- --ignored real_tga`.
+  filter: `python tools/test.py area tga`.
 - **Slow** real-data tests (over about 30 s for the three sets in release: long simulated
   soaks, many seeds, whole-campaign or whole-data surveys) are named
-  `real_<area>_slow_<what>`; `real-fast` leaves them out. Older slow tests are listed by name
-  in the `real-fast` filter of `src/.config/nextest.toml` until they are renamed; when you
-  add or find one, rename it or add it there. Prefer a short default (one seed, one set,
-  one minute) and put the sweep in a `_slow_` test.
+  `real_<area>_slow_<what>`; the name is the only mechanism: `real-fast` leaves out every
+  test whose name holds `_slow_`. When you add or find a slow test, rename it. Prefer a short
+  default (one seed, one set, one minute) and put the sweep in a `_slow_` test.
 - One integration-test module per area (see "Layout"); data roots and per-process caches
   come from the dev-dependency `opensh-testkit` (`data_sets()`, `first_set()`,
   `stock_root()`, `shared(key, || load())`), not from a copied `data_sets()` helper.
@@ -51,6 +50,15 @@ or tool is introduced.
 - Real-data and stress tests run in `--release` and print timings for their group, so
   regressions are visible; record notable numbers (e.g. "all stock scenes parse in N s") in
   `documentation/` when a milestone is reached.
+
+## What a test checks
+- Test an effect where it shows, not where it is set: a control at the output (the mixer's
+  pitch, not the value handed to `SetPitch`), a drawn item by its drawn size and place, not
+  only by how many there are.
+- Test placements and data-derived looks on every data set, never stock alone (the packs use
+  other canvases and records).
+- Never loosen a look test's bound to make it pass: measure the pixels against the data's
+  texels first (`notes/observed/ui/ui-blending.md`).
 
 ## Layout
 Each crate has **one integration-test binary**: `tests/it/main.rs` declares one module per
@@ -69,8 +77,8 @@ files.
   `pub mod` of it) and are used as `use crate::common::...`. Data roots and caches come from
   `opensh-testkit`.
 - **Separate binary only** when a test needs a process of its own: it installs a
-  `#[global_allocator]` or measures the whole process (`opensh/tests/real_memory.rs`). Say
-  why in its `//!` comment.
+  `#[global_allocator]` or measures the whole process (the only ones:
+  `opensh/tests/real_memory.rs`, `opensh/tests/stress_soak.rs`). Say why in its `//!` comment.
 
 ## Test output paths
 Cargo runs tests in the package folder. Build output paths from `CARGO_MANIFEST_DIR`

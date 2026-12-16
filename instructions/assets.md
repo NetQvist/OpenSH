@@ -3,32 +3,20 @@
 ## Read-only
 - `assets/` is **strictly read-only research material**: never edit, delete, move or create
   anything in it (including temp files, caches, extracted data). The same applies to the
-  original install (`$OPENSH_GAME`). Output (extracts, dumps, renders) goes to the scratchpad,
-  `src/target/`, `tools/local/` or a path the user names.
-- Second layer for `assets/` (not the original install, which the platform's launcher may need
-  to update): an NTFS deny ACL for the user's account (write, append, delete, attributes,
-  inherited by everything inside) plus a deny "delete child" on the repo folder itself, so
-  `assets/` cannot be renamed or removed as a whole. Reads and copies out work normally.
-  Check with `icacls assets` (first line shows `(DENY)`).
-- No tooling checks this any more (ADR 0022): our own code, tools and commands must never
-  open the data or the install for writing; review for this.
+  original install (`$OPENSH_GAME`), the observation folder and the mods folder. Output
+  (extracts, dumps, renders) goes to the scratchpad, `src/target/`, `tools/local/`,
+  `$OPENSH_BUILD` or a path the user names.
+- An NTFS deny ACL protects `assets/` as a second layer (`icacls assets` shows `(DENY)` on
+  its first line). No tooling checks this (ADR 0022): our own code, tools and commands must
+  never open the data or the install for writing; review for this.
+- Only the user can approve changing research data; the ACL and the process:
+  `asset-exceptions.md`. Removed files are never named or recorded anywhere in the project.
 - Never commit asset bytes, extracted textures, or test fixtures copied from them.
 
-## Exceptions (user-approved only)
-Only the user can approve changing research data (e.g. removing material that is forbidden
-under the clean-room rules). Process:
-1. Claude lists the exact files/folders and why, and asks.
-2. The user approves and lifts the ACL from the repo root:
-   `icacls assets /remove:d %USERNAME%` and `icacls . /remove:d %USERNAME%`.
-3. Claude deletes exactly the approved items and verifies. Removed files are never named or
-   recorded anywhere in the project (notes, docs, instructions or commit messages).
-4. The user re-applies the ACL: `icacls assets /deny "%USERNAME%:(OI)(CI)(WD,AD,WEA,WA,DE,DC)"`
-   and `icacls . /deny "%USERNAME%:(DC)"`, and checks it with `icacls assets`.
-
 ## Reading the data
-- The data is there to be read: any read-only way is fine (observer's decision, 2026-12-12).
-  Read/Grep/Glob, inline Python, scripts, `xxd`/`od`/`head`, `cargo run` / `cargo test` and
-  our own `--dump` tools are all allowed. What is forbidden is changing it.
+- The data is there to be read: any read-only way is fine. Read/Grep/Glob, inline Python,
+  scripts, `xxd`/`od`/`head`, `cargo run` / `cargo test` and our own `--dump` tools are all
+  allowed. What is forbidden is changing it.
 - Repeated surveys or probes worth keeping belong in our Rust tools or real-data tests; a
   one-off probe can be a temporary `#[ignore]` test, deleted when done. Example: unit
   parameters with `cargo run --release -p opensh-sim --example units -- ../assets/stock [filter]`.

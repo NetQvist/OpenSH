@@ -1,0 +1,79 @@
+# Allowed sources in detail
+
+The conditions for each source `clean-room.md` allows. The forbidden list and the stop rule
+are in `clean-room.md` (always read); citation forms and precedence: `provenance.md`.
+
+## The data and the original
+- Reading and analysing **data files** (models, textures, configs, missions, sounds...) in
+  `assets/` — stock, OAE and GWX — to learn their structure (`format-analysis.md`).
+- Running the original as a black box: playing it, screenshots, recording, logging its
+  observable output (its own log files, timing, on-screen behaviour). No debuggers/memory
+  inspection. Details: `original-install.md`.
+- The stock install's own manuals and readmes.
+
+## Videos (ADR 0017)
+- **Gameplay videos the user has reviewed and approved**, with the installation the user
+  states: picture and on-screen text only (no commentary, captions or comments), confidence
+  at most Likely, frames only in gitignored `tools/local/observations/`, video names and
+  paths never in tracked files.
+
+## Official pages and encyclopedias (ADR 0007)
+- **Gameplay- and product-level facts** from the original publisher's official pages,
+  official store pages and general encyclopedia articles (Wikipedia). Ignore anything they
+  say about formats, internals or modding. Fan wikis (e.g. Fandom) stay forbidden.
+
+## History (ADR 0012)
+- **Real-world historical facts** from general history sources: dedicated naval-history
+  sites (e.g. uboat.net), history books, national archives, museum sites and encyclopedia
+  articles on historical subjects. Only pages about real history; skip anything about games,
+  simulators or mods, and skip forums and comment sections. Record facts in our own words in
+  `notes/history/` (citation: `provenance.md`); never copy text, tables or images. Never use
+  a historical value to identify or confirm a field in the original's data; formats come
+  from the bytes only.
+
+## Standards and other engines
+- **Public specifications of standard formats and libraries** (TGA, BMP, DDS, WAV, Ogg
+  Vorbis, MP3, WMV/ASF, ZIP, INI conventions, Direct3D/Vulkan/wgpu documentation, general
+  graphics/physics literature). These are not knowledge about the original.
+- **Techniques from other games and engines** (the observer): public talks, papers, devlogs,
+  patch notes and documentation of other games (for example another submarine game's water,
+  the Crest ocean system, the Sea of Thieves talk) may be borrowed or reimplemented as ideas
+  for rendering and engine techniques. Reimplement in our own code; copy code or assets only
+  where their licence allows it, and credit the source in `documentation/`. Pages about the
+  original game stay forbidden even when they sit beside other games' pages.
+
+## The observer's knowledge
+- **The user's own knowledge and observations**: screenshots, videos, logs of observable
+  output, and descriptions of how the game plays and behaves, from the user's own play.
+  Record these in `notes/` as "user observation" (`provenance.md`). This is black-box,
+  observed behaviour, the core of clean-room work. It must not include knowledge the user
+  got from decompilation, memory inspection or community reverse-engineering documents. If
+  something sounds like that kind of knowledge (addresses, internal function names, exact
+  hidden formulas), ask where it came from.
+
+## Mod packs (ADR 0024)
+- The packs are community work. Their documentation (the audited rewrites below and the
+  packs' own documents), configuration and settings files, the settings file of their
+  executable patch, and the mod authors' comments inside data files may be read and
+  implemented for **what the mods do**: features, options, settings, values, ranges,
+  defaults, dates, which data a mod changes, player-visible effects.
+- Never for **how the original's code works or is changed**: addresses, offsets, hooks,
+  patched instructions, internal names, loader mechanics, decompiled code, format layouts.
+  Skip such passages and record nothing from them; if a document is mostly that, stop and
+  tell the user. Executable code is never inspected.
+- Our own words only, with the source (`provenance.md`); in prose the patch's settings file
+  is "the packs' patch settings file" (its file name only where code opens it).
+
+## Audited mod-pack documentation (ADR 0020)
+- The clean-room rewrites of the documentation bundled with the released OAE and GWX mod
+  packs, at `$OPENSH_MOD_DOCS`, may be read for **how the mod packs behave**: features,
+  options, settings, defaults, ranges, dates, which data files a mod changes, player-visible
+  effects and known limits.
+- Only documents in the register `notes/mod-docs/README.md` whose fingerprint still matches
+  (`python tools/mod_docs_check.py`). Anything else there is not approved.
+- Read-only; never copy their text or images into the repository; write our own notes in our
+  own words. Citation and precedence: `provenance.md`.
+- Never for the original's formats or internals: formats are learnt from the bytes only.
+- If a document holds anything `clean-room.md` forbids (code, addresses, patch or loader
+  mechanics, internals, format layouts, the original's name), stop, tell the user, and
+  record nothing from it.

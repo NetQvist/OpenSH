@@ -28,3 +28,11 @@
 - Judge sea and hull effects (wakes, foam, bow waves, spray) from the observer's camera angles
   and in a sea with long waves, not only in a calm sea from the default view: effects laid
   on the undisplaced grid slide off the hull once the waves displace it.
+- **Shader edits:** Rust builds never parse the WGSL, so an invalid shader (a call to an entry
+  point, a reserved word such as `cast`) fails only at pipeline creation. After any `.wgsl`
+  edit run one headless `gpu_*` test of the pass before building the viewer or the game.
+- A uniform struct that gains a field changes on both sides: update the WGSL struct, and the
+  size check `sizes_match_wgsl` in `opensh-render/src/gpu.rs` (a recurring gate failure).
+- Graphics settings are our own standard options (quality levels, anti-aliasing, shadows,
+  and so on), not the original's; the data's assets always load at maximum quality, whatever
+  the settings.

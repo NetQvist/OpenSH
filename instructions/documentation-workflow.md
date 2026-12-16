@@ -23,7 +23,7 @@ Four knowledge stores — do not mix them:
   known, while the evidence is at hand. Context can be lost at any time (sessions end, get
   summarised); what is not written down is lost.
 - Update `documentation/`, `notes/`, `instructions/`, `tools/README.md` and `mistakes.md` in
-  the same commit as the code they relate to.
+  the same change and commit as the code they relate to (this file is the rule's home).
 - Non-trivial design choices get a new ADR in `documentation/decisions/` (next free number);
   superseded ADRs are marked, not rewritten.
 
@@ -55,7 +55,7 @@ Four knowledge stores — do not mix them:
    `notes/formats/_template.md`).
 3. Register it in the folder's `README.md` in the same change: one row with the file, what
    it covers and when to read it. A new subfolder also gets a row in its parent's index.
-4. Link to it from the places that rely on it, and run `python tools/name_check.py` on it.
+4. Link to it from the places that rely on it, and run the name check on it (`naming.md`).
 
 ### Moving or splitting files
 - Move with `git mv` so history follows. Then fix every reference to the old path, repo-wide
@@ -87,4 +87,5 @@ At the end of every milestone (an item in `documentation/status.md` finished):
 3. Re-read `mistakes.md`; migrate patterns into instructions and prune.
 4. Check notes' confidence levels against what the code now proves.
 5. Run `python tools/name_check.py --all`.
-6. Run the full test suites and record notable timings (`test-runs.md`, `test-speed.md`).
+6. Run the full suites (`python tools/test.py full`; `test-runs.md`) and record notable run
+   times in `test-speed.md` and build times in `documentation/building.md`.

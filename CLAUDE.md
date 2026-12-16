@@ -7,13 +7,15 @@ in Rust (x86-64) with wgpu, targeting Vulkan first. Stock data is the initial ta
 ## Hard rules (read every session)
 
 1. **Never name the original game** anywhere. Use "OpenSH" / "the original game". See
-   `instructions/naming.md`; run `tools/name_check.py` by hand before every commit (no hook). Beware of
+   `instructions/naming.md` (the name check before every commit). Beware of
    leaks through paths and file names: the install path behind `$OPENSH_GAME` and some asset
    file names contain the name or abbreviation, so never paste raw listings or expanded paths
    into tracked files; write `$OPENSH_GAME/...` and describe files generically.
 2. **No decompilation, disassembly or binary-code analysis of anything from the original.
-   Ever.** No community documentation for now (mod-pack docs included). See
-   `instructions/clean-room.md`.
+   Ever.** Community documentation about the original stays forbidden. The mod packs' own
+   documentation, configuration, patch settings file and data-file comments may be used for
+   what the mods do, never for how the original's code works or is changed (ADR 0020, 0024).
+   See `instructions/clean-room.md`.
 3. **`assets/` and the original install (`$OPENSH_GAME`) are strictly read-only.** Never edit,
    delete, move or create anything in them, never commit them. Exceptions only as described in
    `instructions/assets.md`.
@@ -38,45 +40,25 @@ in Rust (x86-64) with wgpu, targeting Vulkan first. Stock data is the initial ta
 | `notes/` | Knowledge about the **old** engine/data, learned clean-room, by source. Start at `notes/README.md`. |
 | `mistakes.md` | Mistakes, causes and fixes; distil into instructions, then prune. |
 
-## Instruction files (load the relevant ones before working; index with "load when…" hints: `instructions/README.md`)
+## Instruction files
 
-Always:
-- `instructions/clean-room.md` — allowed/forbidden sources; mod-pack docs; stop at the boundary.
-- `instructions/naming.md` — the naming rule, leaks through paths/file names, the checker (run by hand).
-- `instructions/assets.md` — read-only data and install; ACL; exception process; reading the data; data sets.
-- `instructions/paths.md` — relative paths and environment variables only.
-
-By task:
-- `instructions/provenance.md` — citing sources in notes; confidence; value precedence.
-- `instructions/format-analysis.md` — analysing data formats from the bytes only.
-- `instructions/original-install.md` — black-box use of the original install; screenshots.
-- `instructions/documentation-workflow.md` — layout of docs/notes (folders, README indexes, size cap), ADRs, images, mistakes.md, milestone review.
-- `instructions/rust-style.md` — Rust workspace, crates, dependencies, errors.
-- `instructions/code-conventions.md` — layering, modern techniques, readable code, performance (keep current).
-- `instructions/shared-code.md` — reuse first; table of shared building blocks (keep current).
-- `instructions/testing.md` — test tiers, groups and layout.
-- `instructions/test-runs.md` — test commands; agents test only their changes; coordinator runs full suites.
-- `instructions/test-speed.md` — fast real-data tests; measured costs.
-- `instructions/rendering.md` — wgpu/Vulkan rules.
-- `instructions/tools.md` — the tools folder, scripts, encodings.
-- `instructions/git.md` — commits, staging in a shared index.
-- `instructions/agents.md` — subagent delegation; Haiku/Sonnet where they fit; briefs.
-- `instructions/build-folders.md` — cargo target dirs; disk clean-up.
+Always: `instructions/clean-room.md`, `naming.md`, `assets.md`, `paths.md`.
+By task: load the files the task needs from the index with "load when…" hints,
+`instructions/README.md`.
 
 ## Session start checklist
 - `OPENSH_FORBIDDEN_NAMES` is set (`python tools/name_check.py --all` exits 0, not 2).
 - Read `mistakes.md` and the instruction files relevant to the task.
 
 ## Environment variables
-`OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`, `OPENSH_GAME`, `OPENSH_MOD_DOCS`,
-`OPENSH_FORBIDDEN_NAMES` (terms for `tools/name_check.py`), `OPENSH_CONFIG` (game settings file, optional), `OPENSH_MODS` (mod layers over the data, optional), `OPENSH_PROFILE` (force stock/oae/gwx, optional), `OPENSH_BUILD` (build output root, optional), `OPENSH_IMPORT_CAREERS` (folders to look for the original's careers to import, optional) — see
-`documentation/building.md`.
+To start, an agent needs `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`, `OPENSH_GAME`,
+`OPENSH_FORBIDDEN_NAMES` and `OPENSH_BUILD`. The full table: `documentation/building.md`.
 
 ## Build
 
 ```
 cd src
 cargo build
-cargo test
+python ../tools/test.py quick <crate>              # tests of a crate you changed (instructions/test-runs.md)
 cargo run -p opensh -- --data ../assets/stock     # or set OPENSH_DATA (no default)
 ```

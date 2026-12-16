@@ -35,11 +35,20 @@ Every note and every documented field carries one of:
 - **Search the data before any guess.** Many values sit in the data: weapon and sensor
   records, the sim, zones and main config blocks, unit cfg/sim/zon/dat files, mission and
   campaign files. Look for each value in all three sets (stock, OAE, GWX) and name the
-  record it came from; a guess only when none has it (the observer, 2026-12-13: "a lot of the
-  values are there"; mine damage, flak open-fire distances, fire waits and armour levels
-  were all guessed once while the data held them).
+  record it came from; a guess only when none has it (mine damage, flak open-fire
+  distances, fire waits and armour levels were all guessed once while the data held them).
 - Observations by an agent playing the original stock game are the reference for timings and
   behaviour: fit the simulation to them, and never explain a measured time away (as
   screenshot spacing, say) or let a guess, a historical value or a recollection override it.
   Where they are silent, the usual precedence applies.
 - History never identifies or confirms a field of the original's data (`clean-room.md`).
+
+## Fitting to observations
+- Before adding a fitted offset to a data point, measure the data's own geometry from that
+  point (an eye offset fitted to a render once moved the binoculars off centre; the data had
+  them straight ahead of the dummy).
+- Fit a look on the same pixels of our render and the screenshot (where the background
+  matches), and fit the ratio, before settling on a rule; check how the data stores the
+  picture first (a 4-bit texture format once explained a "blend rule" fitted to loose
+  ranges).
+- Inside tolerances and looking right is close enough (`code-conventions.md`, "Close enough").

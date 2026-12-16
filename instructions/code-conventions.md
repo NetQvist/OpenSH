@@ -1,7 +1,8 @@
 # Code-writing conventions
 
-How we write engine code: layering, modern techniques, readable code, performance. Reuse and
-the table of shared building blocks: `shared-code.md`. Mechanics (workspace, lints, errors):
+How we write engine code: layering, values from the data, camera and world state, size
+limits, modern techniques, readable code. Reuse and the tables of shared building blocks:
+`shared-code/README.md`. Performance: `performance.md`. Mechanics (workspace, lints, errors):
 `rust-style.md`; tests: `testing.md`; rendering specifics: `rendering.md`.
 **Keep this file current**: when a review, a refactor or a new crate establishes a pattern,
 add it here in the same change; remove rules that no longer hold.
@@ -19,12 +20,19 @@ add it here in the same change; remove rules that no longer hold.
   holds wiring and per-frame orchestration only; anything that turns simulation state into
   pictures, sound or text belongs in a library crate.
 - Per-set differences (ADR 0019): lower crates never branch on the profile; the executable
-  passes values down (`shared-code.md`, `profile`).
+  passes values down (`shared-code/ui-app.md`, `profile`).
 - Values the data carries are read from the data at load (through the mod layers), never
   copied into the code as constants, even when a note or the observer quotes the number: a
   mod pack or an edited file must change the game. Constants are only for values with no
   data source (our own or observed), named and listed in `documentation/open-values.md`.
-  When touching code that holds a copy of a data value, switch it to the data.
+  When touching code that holds a copy of a data value, switch it to the data. This is the
+  home of the main rule (`CLAUDE.md`, hard rule 5).
+- Reading a value "from the first item that has it": check what the first item is in each
+  set (a crop of the whole sheet once became the row height of every icon).
+- Positions given y-up are flipped with their own page's canvas height (`Tree::canvas`),
+  never the stock 768: the packs put pages on a 1920 × 1080 canvas.
+- Keep the data's original 2D art. Replace a bitmap only by an exact replica that is better
+  (sharper, scalable); otherwise draw the data's bitmap.
 - Video playback, multiplayer and the mission editor are not built unless the observer asks,
   but nothing may block them: the simulation stays deterministic with commands in and
   snapshots out (multiplayer), missions load as data through one path that a writer could
@@ -45,7 +53,7 @@ Existing oversized files are split by the structure refactor; do not add to them
   the floating-point expressions unchanged.
 
 ## Camera state never feeds world state
-The camera does not affect the world (the observer's rule): world state never depends on the
+The camera does not affect the world: world state never depends on the
 camera. What the sea, waves, foam, wakes, spray, caustics, the crew and the rooms show is a
 function of game time and the game's state only; the camera chooses only perspective, level
 of detail and what is culled. Pure presentation work may be skipped while nothing is seen,
@@ -94,6 +102,8 @@ provided what is shown is rebuilt from the game's state when it is seen.
   keyed by data set (`opensh_assets::shared`, `textures::data_key`) and process
   diagnostics (bench, perf, memory counters) are fine.
 - Every long-lived cache is capped by bytes, not counts (`lru::ByteLru`).
+- Memory: there is no RAM budget; improve use as we go. Assets in memory are not compressed
+  to save space.
 - Per-frame models are handed over by value (`Hud::update(ui, model)`), not cloned; parts
   that rarely change are shared between frames (`SharedList`: a pointer plus a revision)
   and their text is formatted again only when the revision or value changed.
@@ -114,67 +124,6 @@ provided what is shown is rebuilt from the game's state when it is seen.
 - When sharing meshes or other data across models, key the cache on everything the shared
   data refers to by index (material indices, vertex layout), not on names alone.
 
-## Performance
-- Always consider performance in important processes: data loading and parsing, asset
-  conversion, streaming, the simulation step, rendering a frame. Pick algorithms and data
-  layouts with that in mind from the start.
-- Don't micro-optimise unmeasured code; measure first (timings, a profiler), then optimise.
-- Work that must stay the same to the bit (pictures compared byte for byte) is sped up
-  without reordering floating-point sums: run independent sums side by side in fixed-size
-  lanes (`[f32; 8]`, branch-free selects adding `0.0`), each in its original order, and
-  the compiler vectorises them (`effects::particles::group_light`, several times faster); sort keys
-  with an index tie-break instead of whole records with a stable sort.
-- Work moved to the GPU keeps its CPU version as the tests' reference and a test reading
-  the GPU's result back against it (`gpu_hull_map_matches_the_cpu_reference`); the CPU's
-  own reads of the result evaluate the same function where asked (`hullwater::HullField`)
-  instead of reading back.
-- Per-frame and per-publish work does not allocate in a steady state: keep working lists in
-  a scratch struct and clear them (`opensh-render` `FrameScratch`), refill owned copies of
-  inputs in place (`refill`), and share data that changes rarely by `Arc` (a snapshot's unit
-  texts, the career board's radio log) instead of cloning it each time.
-- An optimisation keeps each system's input contract. Before narrowing what a system reads
-  (for example only the events the step itself added, `events[first..]`), check what its
-  callers and tests feed it: the damage and fire tests queue this tick's hits before the
-  step, so those systems read every event of the tick. A behaviour-identity check (mission
-  hashes) must also run the unit and integration tests, which set up states a mission
-  never does.
-- Per-tick and per-frame work spread over the cores goes to the shared worker pool
-  (`opensh_core::parallel`), never to threads started per call: a start costs tens of
-  microseconds, and on a loaded machine a started thread that waits for a core stalls the
-  caller (the sensors' tick, `documentation/simulation/core.md`, "Performance"). Load-time
-  work may still use `std::thread::scope`.
-- Data derived from a fixed topology is derived once, not per write: an animated mesh keeps
-  its submeshes' vertex order from the upload and gathers each pose into a reused list
-  (`import::CrewInstances`), instead of rebuilding a whole mesh and compacting it again.
-- Presentation work for what no view shows is skipped at its source, not culled after it
-  was built: the bridge watch, the world's morphs, the effects and the harbour pieces
-  while a room or a full-screen page covers the main view and no inset shows the world
-  (`Scene3d::world_seen`), with the state still recorded ("Camera state never feeds world
-  state"; the effects' boat exposures, `EffectsTracker::record_hidden`; the terrain stream
-  keeps following the eye, so nothing pops in when the world shows again).
-- Work that depends on a moving input is redone only when the input moved enough to
-  change its result, with the bound worked out exactly (the terrain selection's margin,
-  `select_tiles_with_margin`), not on a guessed step that changes the picture.
-- Renderer buffer writes go through `ctx.queue` (`FrameQueue`: an upload ring copied in
-  a command buffer ahead of the submission's own); `write_uniform` for blocks only the CPU
-  writes skips bytes equal to the last write. Never mix it with a raw `wgpu::Queue`
-  write to the same buffer (the two orders differ).
-- Megabytes uploaded every frame or two go through upload buffers kept mapped and reused
-  (`ocean::set::Staging`: filled on the producing thread, copied on the GPU, mapped again
-  after the submission), not `queue.write_buffer`, whose staging is allocated per write and
-  freed by the device's maintenance on the render thread.
-- Measure before optimising: time the parts of a stage in a private copy first (the
-  effects stage's cost was the sea sampling, not the wake trails it was blamed on).
-- Profile the game with `--perf-log` in a window (per-stage CPU, per-pass GPU) before and
-  after, alternating the two builds on the same scene, and compare the CPU work
-  (`cpu_ms − present_ms − gpu_wait_ms`): in a window the present may wait for the display
-  (`documentation/rendering/frame-cost.md`).
-- Data read once per data set: a library, index or table derived from the data files
-  (the library index, the clip and state-graph indexes, the ASW library, the radar sets)
-  is read once and shared (`opensh_assets::model::shared_cell`, or kept in the state like
-  `AswState::library`), never per unit, group or cache: the ASW library read per
-  campaign group was 2 GB of reading in one career load. Check a change's `bench-io`
-  lines (`tools/load_bench.py`, `game/load-benchmark/README.md`): files read again, megabytes.
-- Lookups in data that can grow (a save's sections, the campaign layers) go through an
-  index, never a scan per item: a repeated-key scan per key took 97 s on a large save.
-- Measured costs and timing tests: `test-speed.md`.
+## Close enough
+- A fit that is inside its tolerances and looks right is done: move on, don't chase an exact
+  match. How to make a fit in the first place: `provenance.md`, "Fitting to observations".

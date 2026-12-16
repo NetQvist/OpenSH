@@ -1,7 +1,7 @@
 # Rust conventions
 
 Rust mechanics: workspace, crates, dependencies, errors. Design-level conventions:
-`code-conventions.md`; shared helpers: `shared-code.md`; tests: `testing.md`; the checks before
+`code-conventions.md`; shared helpers: `shared-code/README.md`; tests: `testing.md`; the checks before
 reporting or committing: `test-runs.md`.
 
 ## Workspace and crates

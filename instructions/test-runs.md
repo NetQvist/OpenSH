@@ -1,71 +1,81 @@
-# Test runs: commands, who runs what, checks before reporting
+# Test runs: who runs what, commands, the commit gate
 
 When to run which tests and how. Tiers, groups and the test layout: `testing.md`; fast tests
-and measured costs: `test-speed.md`.
+and measured run costs: `test-speed.md`; headless runs: `agents.md`, "No visible windows, no
+sound".
+
+## Current phase: the skeleton phase
+The observer's policy while the project is a skeleton: little time testing, most time
+writing code.
+
+| Role | Runs | Never, unless the observer asks |
+|------|------|---------------------------------|
+| Agent, while coding and before reporting | compile the crates it touched (`cargo check -p` / `cargo clippy -p <crates> --all-targets -- -D warnings`), `cargo fmt` of its files, and at most a unit test or two for new logic (`python tools/test.py quick <crate>`); after a `.wgsl` edit one headless `gpu_*` test of the pass (`rendering.md`) | real-data suites, surveys, tuning loops, screenshot sheets, GPU runs, `--workspace` runs |
+| Coordinator, before every commit (the gate) | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `python tools/name_check.py` (`naming.md`) | — |
+| Coordinator, when the observer asks or at a milestone | `python tools/test.py full` or `real-fast` (`documentation-workflow.md`, "Milestone review") | — |
+
+- **Agents test only what they change.** If an agent suspects its change breaks something
+  elsewhere, it says so in its report instead of running more. A change to saves, the
+  scenario preparation or what the campaign adds at run time is named in the report, so the
+  coordinator can run `tools/soak.py` (it checks five save points a patrol) when the
+  observer wants a real-data run.
+- **Agents skip the documentation examples (doctests):** test with `--lib`, `--tests` or
+  `--test <name>` (or `tools/test.py`), never a bare `cargo test -p <crate>`. Each doctest
+  builds a throwaway `rust_out.exe` in the temp folder, which the virus scanner may
+  quarantine. Never build `--workspace --release` tests either: the release profile's LTO
+  relinks every test binary (`test-speed.md`).
+- Every agent builds in `$OPENSH_BUILD/<task>` (`build-folders.md`).
 
 ## Commands (`tools/test.py`)
 Uses `cargo-nextest` when installed (`cargo install --locked cargo-nextest`: per-test times,
 binaries in parallel, profiles in `src/.config/nextest.toml`), otherwise `cargo test`.
-Run from the repository root; `--sets stock` (or `oae`, `gwx`, comma-separated) limits a
-real-data run to those sets, `--target-dir target/<task>` keeps a private build
-(`build-folders.md`).
+`--sets stock` (or `oae`, `gwx`, comma-separated) limits a real-data run to those sets;
+`--target-dir` takes the agent's absolute `$OPENSH_BUILD/<task>` (or set `CARGO_TARGET_DIR`).
 
-| Who / when | Command | What runs |
-|------------|---------|-----------|
-| Agent, while coding | `python tools/test.py quick <crate>...` (or `cargo test -p <crate> <module>::`) | unit tests of the touched crates, debug, no GPU |
-| Agent, its area | `python tools/test.py area <area> [-p <crate>] --sets stock` (all three sets only when the change depends on the data set: mod-pack values, pack-only units or files) | `real_<area>*`, `realtest` profile (release without LTO), ignored only, without slow tests; `--slow` adds the slow ones and `stress_<area>*` |
-| Agent, before reporting | `quick` of its crates + `area` of its area, plus fmt/clippy of its crates | |
-| Coordinator, before a commit | on the clean snapshot: fmt check, clippy `-D warnings`, `cargo test --workspace` (unit + gpu), and the `area` groups the commit touches | |
-| Coordinator, daily and at milestones | `python tools/test.py full` | fmt check, clippy `-D warnings`, all unit + gpu tests, doctests, every ignored test (real incl. slow, stress; with `OPENSH_REQUIRE_DATA` set to the chosen sets, so a set without data fails rather than skips), dependency audit (`cargo audit`, RustSec advisories: a known vulnerability fails, an unmaintained crate only warns; `python tools/test.py audit` alone) |
-| Anyone, wide check | `python tools/test.py real-fast [--sets ...]` | all real-data groups except slow ones and stress |
+| Command | What runs |
+|---------|-----------|
+| `python tools/test.py quick <crate>...` | unit tests of the named crates, debug, no GPU |
+| `python tools/test.py unit <crate>...` | unit + `gpu_*` tests of the named crates |
+| `python tools/test.py area <area> [-p <crate>] [--sets stock]` | `real_<area>*`, `realtest` profile (release without LTO), ignored only, without slow tests; `--slow` adds the slow ones and `stress_<area>*` |
+| `python tools/test.py real-fast [--sets ...]` | all real-data groups except slow ones and stress |
+| `python tools/test.py full [--sets ...]` | fmt check, clippy `-D warnings`, all unit + gpu tests, doctests, every ignored test (real incl. slow, stress; with `OPENSH_REQUIRE_DATA` set to the chosen sets, so a set without data fails rather than skips), dependency audit |
+| `python tools/test.py audit` | `cargo audit` alone (RustSec advisories: a known vulnerability fails, an unmaintained crate only warns) |
 
 Area names are the test-name prefix after `real_` (`tdc`, `map`, `breakup`, `shelling`,
 `ui_hud`, …); `area` builds only the test binaries that define such a test (the crate's
-`it` binary, or an opensh-sim file).
+`it` binary, or one of the few separate binaries).
 
-## No visible windows, no sound
-- Every run by an agent is **headless** by default (`--seconds`, `--ticks`, `--screenshot`:
-  no window and no sound device, quiet or not). A windowed run (the game, the viewer, the
-  examples, `--bench`, `--perf-log`, `--exit-after-frames`) sets `OPENSH_QUIET=1` (or
-  `--quiet`): invisible, unfocused, no full screen or cursor grab, sound to the null output
-  with the mixer still running (`documentation/game/running.md`, "Quiet mode").
-- Never launch the game visibly unless the observer asks, or a specific test genuinely
-  needs a visible window or real sound output (say why in the report). Scripts in `tools/`
-  that launch the game set `OPENSH_QUIET=1` themselves.
+**Full run on a clean copy:** the coordinator runs `full` on an export of `HEAD`
+(`git archive HEAD src tools` unpacked into `tools/local/fullrun`, `CARGO_TARGET_DIR` set to
+`$OPENSH_BUILD/full`; unset `RUSTC_WRAPPER` if sccache errors), never on the working tree,
+which other sessions are editing.
 
-## When to run what
-- **While writing new code:** keep tests minimal — enough to exercise the function you are
-  building (a unit test or two, or the one relevant real-data group). Don't build out full
-  coverage while the design still moves.
+**A real-data scenario misbehaving on one data set only:** print the units' events (hits,
+damage, crew losses) before suspecting physics or values; the mod packs arm and change units
+the test may assume from stock (an armed merchant shelling the boat once read as a
+propulsion bug).
+
+## After the skeleton phase
+Kept for when the observer ends the skeleton phase; not in force now.
+
+| Who / when | Command |
+|------------|---------|
+| Agent, while coding | `quick` of the touched crates |
+| Agent, its area | `area <area> --sets stock` (all three sets only when the change depends on the data set: mod-pack values, pack-only units or files) |
+| Agent, before reporting | `quick` of its crates + `area` of its area, plus fmt/clippy of its crates |
+| Coordinator, before a commit | on a clean snapshot: the gate above plus `cargo test --workspace --lib --tests` (unit + gpu) and the `area` groups the commit touches |
+| Coordinator, daily and at milestones | `full` |
+
+- **While writing new code:** keep tests minimal, enough to exercise the function being
+  built; don't build out full coverage while the design still moves.
 - **When a part is done:** complete its unit tests (edge and error cases) and its real-data
   group, and run them.
-- **During development generally:** run only the affected crate/group
-  (`cargo test -p <crate> <module>::`), not the workspace.
-- **Agents test only what they change:** the unit tests of the modules they touched and the
-  real-data group of their area, never `--workspace` suites, `full` or full real-data sweeps.
-  If an agent suspects its change breaks something elsewhere, it says so in its report
-  instead of running everything.
-- **Agents skip the documentation examples (doctests):** test with `--lib`, `--tests` or
-  `--test <name>`, never a bare `cargo test -p <crate>`. Each doctest builds a throwaway
-  `rust_out.exe` in the temp folder, which the virus scanner may quarantine. The
-  coordinator runs them on purpose (`cargo test --workspace --doc`) in the full suites.
-- **Full suites** (`python tools/test.py full`: `cargo test --workspace` plus all `real_*`
-  groups over stock/OAE/GWX incl. slow and stress, `gpu_*`, the audit) are run only by the
-  coordinator: once a day, at a **milestone** (`documentation-workflow.md`, milestone review)
-  and when the user asks. A commit needs the lighter gate in the table (unit + gpu tests of
-  the whole workspace and the real-data groups of the areas it touches); anything the daily
-  full run finds is fixed in a follow-up commit. The observer's priority (2026-12-13): less time
-  testing, more time writing code.
-- **Stress/perf tests:** minimal during development; run them when a performance-relevant part
-  is finished, at milestones, or when investigating a regression.
-- **A real-data scenario misbehaving on one data set only:** print the units' events (hits,
-  damage, crew losses) before suspecting physics or values; the mod packs arm and change
-  units the test may assume from stock (an armed merchant shelling the boat once read as a
-  propulsion bug).
+- **Stress/perf tests:** run when a performance-relevant part is finished, at milestones, or
+  when investigating a regression.
+- Anything the daily full run finds is fixed in a follow-up commit.
 
-## Before reporting or committing
-- `cargo fmt` (or `rustfmt --edition 2024` on your files, `rust-style.md`) and
-  `cargo clippy -p <crates> --all-targets -- -D warnings` on the touched crates, then the
-  tests above for your role.
+## Before reporting
+- `cargo fmt` (or `rustfmt --edition 2024` on your files, `rust-style.md`) and clippy of the
+  touched crates as in the table.
 - Grep the change for leftover probes (`println!`, `dbg!`, temporary marker comments).
 - `python tools/name_check.py <touched files>` exits 0 (`naming.md`).

@@ -1,0 +1,73 @@
+# Shared code: interface, application and game layers
+
+Building blocks of `opensh-ui`, `opensh-app`, `opensh-present`, `opensh-map`, `opensh-player` and `opensh-gamesound` (layers 3 and 4; the game crate `opensh` has no row of its own: its rows sit under the lower crate they share with). Rules and the crate index: `README.md`.
+
+### opensh-ui
+
+| Need | Use | Crate |
+|------|-----|-------|
+| Original 2D screens: page lookup, canvas, ADR 0008 placement, bitmap fonts, draw list, CPU 2D raster, hit-testing | `Ui`, `tree::UiTree`, `placement::PagePlacement`, `draw::DrawList`, `raster::rasterize`, `state::UiState` | `opensh-ui` |
+| Interface item lookup by layout name (trimmed, case-insensitive; the only name compare): under a node, a direct child, across a screen's pages | `hud::find::{is_named, node, id, path, child, children, in_pages}`; screens use `ScreenCtx::{item_named, items_named, is_named}` | `opensh-ui` |
+| Menu string as shown (first `;` alternative, trailing blanks trimmed); the first alternative of any `;` value | `Ui::menu_string`, `format::first_alternative` (never re-split `;` by hand) | `opensh-ui` |
+| A line's width in a layout font; the pointer tooltip box (front-end hotspots; a screen opts in with `Screen::cursor_tooltips`) | `Ui::text_width`, `Ui::cursor_tooltip`, `Ui::tooltip_font` | `opensh-ui` |
+| Officer face pictures (`Off0<a><b>`: photo, portrait strip) | `assets::officer_face_stem` | `opensh-ui` |
+| The file behind a layout material's path (items drawn opaque or in 4 bits per channel carry key prefixes: never `vfs.read(&mat.path)`) | `assets::material_file`; the blend and format rule `assets::mark_material_blends` | `opensh-ui` |
+| Career pages' data for the interface (career starts, saved careers, dockyard, barracks, logs, importing a career of the original); the interface never parses campaign files or saves itself | `opensh_ui::screens::career_desk::CareerDesk` (the game's `campaign::desk::GameDesk`, lists from `campaign::listing`) | `opensh-ui`, `opensh` |
+| A list kept between frames and handed to each frame's model by pointer, with a revision to redo its layout only on change (HUD logs) | `opensh_ui::hud::SharedList` (`push`, `edit`, `revision`) | `opensh-ui` |
+| Interface textures decoded ahead on all cores (a worker thread may decode, the store adds) (`documentation/ui/gpu-backend.md`, "Preloading the stations") | `Ui::{preload_paths, add_preloaded}`, `Hud::preload_paths`, `assets::decode_textures`, `TextureStore::{missing, add_decoded, load_many}` | `opensh-ui` |
+| A page of our own on the options page (a list, a status line, button copies) | `screens::controls::{ListPage, add_list_page, enter_list_page, add_button_under_video}` (the Controls and Graphics pages) | `opensh-ui` |
+
+### opensh-app
+
+| Need | Use | Crate |
+|------|-----|-------|
+| Mouse-look drags: cursor hidden and held at the drag's start, raw motion turns the view, a click without travel stays a click (never grab the cursor by hand) | `drag_look::DragLook` (`press`, `raw_motion`, `cursor_moved`, `release`, `cancel`, `apply`) | `opensh-app` |
+| Key bindings: the data's keyboard command files, chords with mouse flags, key names, the `keys.ini` overrides (read, written), the profile's pack keys | `keys::{file_commands, parse_binding, binding_name, write_overrides, aliases, Binding, Chord}` (`opensh_present::keymap` re-exports them and adds what each command does) | `opensh-app` |
+| Background loading with one observer thread, newest request wins | `worker::{LoadWorker, Done}` (generic over the request key; the viewer's models and the game's museum models) | `opensh-app` |
+| Logging setup in a binary | `logging::init_logging` | `opensh-app` |
+| Open data roots and mod layers from flags / `OPENSH_DATA` / `OPENSH_MODS` | `data::{open_layers, try_open_layers, open_vfs, try_open_vfs}` | `opensh-app` |
+| Per-set differences (ADR 0019): data first, then detection from the data, then profile settings | `profile::{detect, choose, Profile, ProfileId, ProfileSettings, Resolved, Source}` (layering rule: `instructions/code-conventions.md`) | `opensh-app` |
+| Write a screenshot (PNG/JPG) | `image_io::save_image` (the game's `headless::save_image` re-exports it) | `opensh-app` |
+| A TGA from the data as a renderer texture (sRGB or linear, logged when missing or bad) | `textures::load_tga` (`clouds`, `foam` and the viewer's wake frames use it) | `opensh-app` |
+| The data's cloud map and foam frames, and its cloud textures, read without the renderer (a worker while it starts) | `clouds::load_map` → `CloudMaps::apply` (`Renderer::set_cloud_map`, `set_cloud_layers`), `foam::load` → `WakeFoam::apply` (→ `Renderer::set_wake_foam_frames`, `set_wake_foam_layers`); `clouds::apply`, `foam::apply` do both | `opensh-app` |
+| A unit's wake strip (`ShipWake` of its `.val`): time, start width, opacity speeds, height band, fades, foam layers and frames (in metres via `units::WAKE_DATA_UNIT`); the renderer's `HullStrip` | `wake_strip::read`, `wake_strip::read_unit` (hull `.val` and the `.eqp`'s tower), `wake_strip::from_scene`, `WakeData::hull_strip`, `lays_at`, `on_mast` | `opensh-app` |
+| A unit's spray generators (`FastParticleGenerator`s of its `.val` placed on the `.dat`'s nodes) and its bow's (the renderer's `BowSpray`) | `ship_spray::read`, `ship_spray::from_scenes`, `ship_spray::bow_spray`, `BowSpray::forward_of` | `opensh-app` |
+| A unit's hull damage marks (`VisualDamage` of its `.val`): textures, ranges by damage, a mark's radius and opacity at a damage | `visual_damage::read`, `VisualDamage::from_val`, `VisualDamage::look`, `visual_damage::load_texture` | `opensh-app` |
+| Wave grids for the ocean pass: worker thread (window; prepares `OceanSet`s, shows two blended) or synchronous (stills), handed over once per (time, origin) | `sea::{SeaWorker, evaluate, SeaGrids, SeaUpload}` (`SeaGrids::sample_reference`/`height`, `displacement_reference`; the game's `sea.rs` re-exports it and adds the mission weather → sea state mapping) | `opensh-app` |
+| Unit to render scene | `scene::load_unit_scene` | `opensh-app` |
+| F1 controls panel | `help::draw_help` | `opensh-app` |
+| Renderer options from flags | `options::renderer_options` | `opensh-app` |
+| Terrain in a frame: ground textures of a date, streamed tiles → renderer with an upload cap and ancestor fallback | `coast::{terrain_look, TerrainStream, UploadCap, tile_desc, apply_events}` | `opensh-app` |
+| Harbours and settlements from the library pieces; terrain heights for placing | `harbour::{HarbourKit, build, TerrainGround, BuildingRules}` | `opensh-app` |
+| A sinking ship's data: hull halves, the debris library's kinds and the men in the water each kind puts out, the particle sprites | `sinking::{load_halves, break_z, debris_kinds, debris_models, debris_swimmers, data_sprites}` | `opensh-app` |
+| The propeller wash generator of the particle library for the renderer (`PropWash`; its textures are data sprites) | `prop_wash::{read, apply}` | `opensh-app` |
+| The weapons' data effects (charges, shells by bore, guns' fire) for the renderer and the trackers; a depth charge's bursts over time (data or our own) | `data_effects::{DataEffectSet, WeaponEffects, ChargeEffects}`, `charge_bursts::depth_charge_bursts` | `opensh-app` |
+| A particle-library generator's `LifeTime`; handing the simulation values from files it does not read (the burning oil's life) once per loaded scenario | `sinking::generator_life`; `opensh::session::hand_over_data` | `opensh-app`; `opensh` |
+| A unit model's hull extent (waterplane centre, length, beam, top, keel) and funnel outlets (the data's, else by node name), for the game and the viewer | `hull::{HullExtent, funnel_outlets, is_funnel_name}` | `opensh-app` |
+
+### opensh-present
+
+| Need | Use | Crate |
+|------|-----|-------|
+| A class's strips by role (hull, tower awash, masts) and whether one is laid at a depth | `effects::ClassStrips::of`, `StripRule::lays_at` | `opensh-present` |
+| What effects, cameras and clicks need of a unit model (bounds, funnels, UZO, the stations' eyes, click boxes, waterline masts); a pose as a render transform | `shape::{HullShape, pose_transform, uzo_bounds}` (re-exported by `opensh::world`) | `opensh-present` |
+
+### opensh-map
+
+| Need | Use | Crate |
+|------|-----|-------|
+| CPU 2D plotting (anti-aliased lines, circles, polygons, text) into an overlay image | `draw::Canvas` (the maps' chart canvas, the game's `map::draw`; `opensh-render` `overlay::OverlayCanvas` and `opensh-ui` `raster` are separate CPU blenders, to merge into one) | `opensh-map` |
+| Map plane ↔ latitude/longitude, map camera, scale bars, grid steps | `view::{MapFrame, MapCamera}` | `opensh-map` |
+
+### opensh-player
+
+| Need | Use | Crate |
+|------|-----|-------|
+| The player's actions and their simulation commands (keys, scripts, HUD), the attack-station and gun orders, the view modes and where each listens from | `controls::{Action, to_command, FireControl}`, `attack::AttackAction`, `guns::GunAction`, `view::{ViewMode, Vantage}` | `opensh-player` |
+
+### opensh-gamesound
+
+| Need | Use | Crate |
+|------|-----|-------|
+| The data's officer strings by menu text id, the event log text; an asked report said even if just said; the officers' tube and damage reports from the player view | `messages::{Messages, id}`, `events::EventLog` (`report_asked`), `events::status_reports` | `opensh-gamesound` |
+| What the game plays for an event, place, depth band; officers' voice lines for reports | `sound_map`, `speech::{Report, resolve, channel}`, `audio::GameAudio`; the queue and intercom `opensh_audio::speaker` | `opensh-gamesound` |

@@ -33,15 +33,18 @@ disk clean-up: `build-folders.md`.
 - Agents edit only the files their task names. They never edit `src/Cargo.toml`, `lib.rs`
   module lists they don't own, `README.md` indexes or other agents' files: the coordinator
   integrates. They use only dependencies already in `[workspace.dependencies]`; if one truly
-  needs another, it stops and reports.
+  needs another, it stops and reports. In a shared file they list the lines they changed.
 - Agents never write to the data (`assets.md`), test only what they change
-  (`test-runs.md`), clean up their build folders (`build-folders.md`) and don't commit.
+  (`test-runs.md`), build in `$OPENSH_BUILD/<task>` and clean it up (`build-folders.md`),
+  and never commit, stage or stash (`git.md`).
 
 ## No visible windows, no sound (standard for every agent)
-- Agents run the game, the viewer and the examples **headless** by default (`--seconds`,
-  `--ticks`, `--screenshot`: no window, no sound device). Any windowed run sets
-  `OPENSH_QUIET=1` (or `--quiet`): an invisible, unfocused window, never full screen, no
-  cursor grab, sound to the null output (`documentation/game/running.md`, "Quiet mode").
+- Every run by an agent is **headless** by default (`--seconds`, `--ticks`, `--screenshot`:
+  no window and no sound device). Any windowed run (the game, the viewer, the examples,
+  `--bench`, `--perf-log`, `--exit-after-frames`) sets `OPENSH_QUIET=1` (or `--quiet`): an
+  invisible, unfocused window, never full screen, no cursor grab, sound to the null output
+  with the mixer still running (`documentation/game/running.md`, "Quiet mode"). Scripts in
+  `tools/` that launch the game set it themselves.
 - Exceptions only: the observer asks for a window to be opened for them, or a specific test
   genuinely needs a visible window or real sound output; the agent then says why in its
   report.
@@ -50,7 +53,8 @@ disk clean-up: `build-folders.md`.
 - Briefs must be self-contained: goal, exact input paths, the files the agent owns, and the
   project's hard rules that apply (naming, clean-room, read-only `assets/`, no verbatim
   copying of copyrighted text, provenance header, images saved as JPG). Agents don't read
-  `CLAUDE.md` reliably on their own: repeat what matters.
+  `CLAUDE.md` reliably on their own: repeat what matters. Briefs frame the work as remaking a
+  game's engine.
 - Every brief carries the line: "Run the game, viewer and examples headless; any windowed
   run sets `OPENSH_QUIET=1` (no visible window, no sound) unless the observer asked for a
   window; say why if a test truly needs one."
@@ -61,7 +65,10 @@ disk clean-up: `build-folders.md`.
 - Agents report back briefly: files changed, public API, test results (with counts), open
   questions, inconsistencies.
 
-## Verification
-- The main session verifies results (name check, spot checks against the source, overlap
-  check for copied text) before reporting or committing; it runs the full suites
-  (`test-runs.md`) and commits promptly (`git.md`).
+## The coordinator
+- Work continuously: coordinate agents, verify their results, commit, launch the next round.
+- Verify results (name check, spot checks against the source, overlap check for copied text)
+  before reporting or committing; run the commit gate (`test-runs.md`) and commit each
+  agent's verified work promptly in topic commits (`git.md`); push after a fully gated round.
+- Each round, delete finished agents' build folders (`build-folders.md`).
+- When out of work, measure and improve performance (`performance.md`).
