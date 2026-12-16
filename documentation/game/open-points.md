@@ -52,6 +52,3 @@
   like the sinking sprites), so the renderer's procedural sprites show. Shell calibres
   come from gun names; the store sizes, the sinking hull's freeboard (6 % of the length)
   and the aircraft propeller speed are guesses.
-- The `air` scenario's aircraft reports "engaging us" before the watch has sighted it
-  (the simulation's attack decision comes from its radar); one pass sinks the stopped
-  boat in stock.

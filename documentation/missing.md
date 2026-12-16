@@ -54,8 +54,9 @@ Constants that observation could confirm, by priority: `open-values.md`.
     reactive mask, motion blur does not streak them); the sea's motion vectors follow the
     water, not its crests and glints (`rendering/temporal.md`); HDR output is not yet checked on
     an HDR display. S–M; `opensh-render`.
-22. **2D interface quality** (`ui/pipeline.md`, ADR 0008): MSDF fonts and procedural redraw of
-    dials and needles. M; `opensh-ui`.
+22. **2D interface quality** (`ui/pipeline.md`, "Shape fields"; ADR 0008): glyphs and needles drawn
+    soft in the data (shadows, fading tails, faint strokes) keep their bitmaps; fields on the
+    CPU raster. S–M; `opensh-ui`.
 23. **Keys** (`game/controls.md`, "The rest of the key table"): every command of the data's
     keyboard files has a function except `keymap::UNHANDLED`: the multiplayer pages, the
     museum's camera, `Watch_view` (blocked: the data names it only),
@@ -159,6 +160,9 @@ Gathered from the blocked items above; answers go to `notes/observed/` and then 
   the same hit on the boat with "Realistic vulnerability" on and off (OpenSH: × 1.5, a
   guess); whether one room's crew repairs two damaged items together or one after the other.
 - Handling and sensors: the `open-values.md` priority A list.
+- Air attacks: how many passes an aircraft's stick of depth charges needs to sink a stopped,
+  surfaced boat in stock (OpenSH: often one; the data's air charge, 10 m ± 5, against the
+  shock damage fitted to the escorts' charges, `simulation/aircraft.md`).
 - Radar and decoys: whether escorts and aircraft home on the boat's radar, from how far and
   after how long; whether any message tells the player; how long an escort follows a Bold
   before it sees through it (no set's data has an AI warning receiver or a decoy rule).
