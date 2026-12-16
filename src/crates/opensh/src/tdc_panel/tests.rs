@@ -372,3 +372,38 @@ fn ids_ui() -> AttackUi {
         ..AttackUi::default()
     }
 }
+
+#[test]
+fn the_lock_takes_a_ship_in_plain_sight_the_watch_has_not_reported() {
+    use opensh_sim::sensors::ContactView;
+    use opensh_sim::snapshot::UnitView;
+    let mut snap = snapshot(Some(view()));
+    snap.units = vec![UnitView::default()];
+    // No contacts; the scope shows unit 0 at 8 km on bearing 0.5.
+    let sighted = ContactView {
+        target: UnitId(0),
+        bearing: 0.5,
+        range: 8000.0,
+    };
+    snap.player.as_mut().unwrap().sighted = vec![sighted];
+    let ctx = AttackContext {
+        snap: &snap,
+        view_bearing: 0.51,
+        pick: TargetPick::Crosshair(Some(0.1)),
+    };
+    let mut fire = FireControl::default();
+    let mut ui = AttackUi::default();
+    let out = ui.apply(AttackAction::Lock, &ctx, &mut fire);
+    assert_eq!(
+        out.commands,
+        [Command::Tdc(TdcCommand::Lock(Some(UnitId(0))))]
+    );
+    assert_eq!(out.locked, Some(UnitId(0)));
+    // Looking away: nothing under the crosshair.
+    let away = AttackContext {
+        view_bearing: 2.0,
+        ..ctx
+    };
+    let out = AttackUi::default().apply(AttackAction::Lock, &away, &mut fire);
+    assert!(out.commands.is_empty() && out.message.is_some());
+}

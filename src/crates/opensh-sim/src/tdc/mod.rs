@@ -23,6 +23,7 @@
 pub mod notepad;
 pub mod plot;
 mod save;
+pub mod sight;
 pub mod solve;
 
 use std::f64::consts::{PI, TAU};
@@ -88,7 +89,7 @@ pub enum TdcCommand {
     /// packs' type 56 dial: "0-auto or 1-manuel"): manual (true) stops the auto-update and
     /// the optic input, so the dials hold what the player sets; auto (false) turns both on.
     ManualInput(bool),
-    /// Lock on a held contact, or unlock. The TDC then follows the contact's bearing only.
+    /// Lock on a held contact or a ship in plain sight (`sight`), or unlock. The TDC then follows the contact's bearing only.
     Lock(Option<UnitId>),
     /// The crew's estimate of a held contact (the attack card's tick): the TDC takes its
     /// bearing, range, course and speed once; auto-update dead-reckons them afterwards.
@@ -387,7 +388,10 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         fire(state, unit, events);
         return;
     }
-    let holds = |t: UnitId| t != unit && state.sensors.holds(unit, t);
+    // A held contact, or a ship the boat has in plain sight (the optic draws it).
+    let holds = |t: UnitId| {
+        t != unit && (state.sensors.holds(unit, t) || sight::in_plain_sight(state, unit, t))
+    };
     let lock_ok = match command {
         TdcCommand::Lock(Some(t)) => holds(t),
         TdcCommand::Estimate(t) => holds(t) && !state.tdc.config.manual_targeting,
@@ -421,7 +425,7 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
             if lock_ok {
                 tdc.lock = target;
             } else {
-                tracing::debug!(?unit, ?target, "TDC lock refused: not a held contact");
+                tracing::debug!(?unit, ?target, "TDC lock refused: not held or in sight");
             }
         }
         TdcCommand::Estimate(target) => match estimate {
@@ -580,7 +584,8 @@ pub fn update(state: &mut SimState) {
         let unit = UnitId(i as u32);
         let own = state.bodies[i];
         if let Some(t) = tdc.lock
-            && !(state.units[t.index()].alive && state.sensors.holds(unit, t))
+            && !(state.units[t.index()].alive
+                && (state.sensors.holds(unit, t) || sight::in_plain_sight(state, unit, t)))
         {
             tdc.lock = None;
         }

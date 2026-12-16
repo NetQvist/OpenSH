@@ -32,8 +32,15 @@ target data hold what the player sets on the TDC page's dials; **auto** turns bo
 again. *(The manual: switching it lets the player adjust the data on the TDC page; that
 those dials turn only in manual is our reading, `open-values.md`.)*
 
-**Lock.** `Lock(target)` is accepted for a held sensor contact only and drops when the
-contact is lost or dies. While locked, the bearing follows the target; range, course and
+**Lock.** `Lock(target)` is accepted for a held sensor contact or a ship in plain sight
+(`tdc::sight`), and drops when it is neither or dies. In plain sight: a live ship or
+surfaced boat that can be a contact, within the drawn horizon from the boat's eye (bridge
+5 m surfaced, else the raised periscope head clearing the water) and the target's highest
+point (`coords::horizon_distance`), and, with realistic sensors, within the visibility at
+both (the weather's, scaled at night as the drawn fog). So a ship the optic shows beyond
+the watch's reach (the data's periscope `MaxRange`, 6000 m stock) can be locked though it
+is never reported (*our choice*: the player locks what the optic draws).
+`PlayerView::sighted` lists these for the pick. While locked, the bearing follows the target; range, course and
 speed stay as they were. **Estimate.** `Estimate(target)` (the stations' card tick) takes
 the held contact's true range, bearing, course and speed once, then auto-update
 dead-reckons them; refused under the realism option `ManualTargetingSystem`

@@ -233,7 +233,7 @@ impl Game {
         };
         let m = self.log.messages();
         let lock = p.tdc.as_ref().and_then(|t| t.tdc.lock);
-        let contact = lock.and_then(|t| snap.contacts.iter().find(|c| c.target == t));
+        let contact = lock.and_then(|t| crate::periscope::lockable_view(&snap, t));
         let (text, ping) = match contact {
             None => (m.text(4914).to_string(), None),
             Some(c) if precise => {

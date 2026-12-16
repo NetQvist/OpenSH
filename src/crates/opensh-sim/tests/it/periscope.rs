@@ -209,6 +209,29 @@ fn merchant_lookouts_are_worse_than_escorts() {
 }
 
 #[test]
+fn a_ship_past_the_watchs_reach_is_in_plain_sight_and_lockable() {
+    // A cargo ship 8 km off: beyond the periscope's sighting range, so the watch never
+    // reports it, but the raised scope shows it and the lock takes it.
+    let (mut state, boat, ship) = scenario_with(8000.0, 0.0, 102);
+    let mut events = Vec::new();
+    step(&mut state, &[scope(boat, true)], &mut events);
+    run(&mut state, 20.0, &mut events);
+    assert!(!state.sensors.holds(boat, ship));
+    assert!(opensh_sim::tdc::sight::in_plain_sight(&state, boat, ship));
+    let view = Snapshot::capture(&state).player.unwrap();
+    let seen = view
+        .sighted
+        .iter()
+        .find(|c| c.target == ship)
+        .expect("sighted");
+    assert!((seen.range - 8000.0).abs() < 50.0, "{}", seen.range);
+    // Lowered, the boat sees nothing.
+    step(&mut state, &[scope(boat, false)], &mut events);
+    run(&mut state, 20.0, &mut events);
+    assert!(!opensh_sim::tdc::sight::in_plain_sight(&state, boat, ship));
+}
+
+#[test]
 fn lowered_or_distant_still_periscope_is_not_seen() {
     let (mut state, boat, escort) = scenario(1200.0, 2.0);
     let mut events = Vec::new();

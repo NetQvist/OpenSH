@@ -117,9 +117,9 @@ pub struct Card {
     pub speed: Option<f64>,
 }
 
-/// A held, live contact (not a torpedo).
+/// A lockable (held or in plain sight), live unit.
 fn live_contact(snap: &Snapshot, id: UnitId) -> bool {
-    snap.contacts.iter().any(|c| c.target == id)
+    periscope::lockable_view(snap, id).is_some()
         && snap
             .units
             .get(id.index())
@@ -677,7 +677,7 @@ impl AttackUi {
         let id = self.target(snap).or_else(|| {
             periscope::target_under_crosshair(snap, view_bearing, None).map(|c| c.target)
         })?;
-        let contact = snap.contacts.iter().find(|c| c.target == id)?;
+        let contact = periscope::lockable_view(snap, id)?;
         let unit = snap.units.get(id.index())?;
         let page = self.book.get(self.book.find(&unit.class)?)?;
         Some(periscope::masthead_angle(page.mast, contact.range))

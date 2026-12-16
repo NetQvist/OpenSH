@@ -312,7 +312,8 @@ fn estimate_gives_the_target_data_and_hits() {
 }
 
 #[test]
-fn lock_needs_a_held_contact() {
+fn lock_takes_a_ship_in_plain_sight_not_one_past_the_horizon() {
+    // Not yet reported by the watch, but in plain sight: locked at once.
     let (mut state, boat, ship) =
         scenario(0.0, DVec3::new(900.0, 0.0, -1300.0), 1.5 * PI, 8.0 * KNOT);
     let mut events = Vec::new();
@@ -321,7 +322,25 @@ fn lock_needs_a_held_contact() {
         &[tdc(boat, TdcCommand::Lock(Some(ship)))],
         &mut events,
     );
+    assert!(!state.sensors.holds(boat, ship), "not reported yet");
+    assert_eq!(state.tdc.get(boat).unwrap().lock, Some(ship));
+    let snap = Snapshot::capture(&state);
+    assert!(
+        snap.player
+            .unwrap()
+            .sighted
+            .iter()
+            .any(|c| c.target == ship)
+    );
+    // Far past the horizon: refused, and listed nowhere.
+    let (mut state, boat, ship) = scenario(0.0, DVec3::new(0.0, 0.0, -60_000.0), 0.0, 0.0);
+    step(
+        &mut state,
+        &[tdc(boat, TdcCommand::Lock(Some(ship)))],
+        &mut events,
+    );
     assert_eq!(state.tdc.get(boat).unwrap().lock, None);
+    assert!(Snapshot::capture(&state).player.unwrap().sighted.is_empty());
 }
 
 #[test]

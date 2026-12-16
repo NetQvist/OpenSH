@@ -55,8 +55,10 @@ masts turn with their own scope (`documentation/rendering/periscope.md`); saves 
 aims (`documentation/saves.md`).
 
 **Lock.** `L` (or LOCK) locks the TDC (`TdcCommand::Lock`) on the live ship or submarine
-contact closest to the crosshair within half the optic's field; outside the optics on the
-nearest contact. The lock gives the bearing only (the TDC follows it every tick); range,
+closest to the crosshair within half the optic's field; outside the optics on the nearest.
+It picks among the held contacts and the ships the boat has in plain sight
+(`periscope::lockable`, `PlayerView::sighted`; `simulation/tdc.md`, Lock): a ship the
+optic draws beyond the watch's sighting range locks too (*our choice*). The lock gives the bearing only (the TDC follows it every tick); range,
 course and speed stay what they were until the card is sent. Observed in
 the original stock game: the optics' card (ship, range, AOB, speed) is filled
 from the crosshair's contact before any lock, and only its tick (accept) passes the data to

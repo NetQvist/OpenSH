@@ -278,15 +278,32 @@ impl OpticGeometry {
 /// `opensh_sim::tdc::notepad`).
 pub use opensh_sim::tdc::notepad::{masthead_angle, stadimeter_range};
 
-/// The contact closest to the crosshair: live ships and submarines whose bearing is within
-/// `half_field` of `view_bearing` (any bearing if `None`), smallest angle off first.
+/// What the lock can take: the held contacts, then the ships the boat has in plain sight
+/// that are not among them (`PlayerView::sighted`: what the optic draws beyond the watch's
+/// reach).
+pub fn lockable(snap: &Snapshot) -> impl Iterator<Item = &ContactView> {
+    let sighted = snap.player.as_ref().map_or(&[][..], |p| &p.sighted[..]);
+    snap.contacts.iter().chain(
+        sighted
+            .iter()
+            .filter(|s| !snap.contacts.iter().any(|c| c.target == s.target)),
+    )
+}
+
+/// [`lockable`]'s view of `target`, if it has one.
+pub fn lockable_view(snap: &Snapshot, target: opensh_sim::UnitId) -> Option<&ContactView> {
+    lockable(snap).find(|c| c.target == target)
+}
+
+/// The lockable unit closest to the crosshair ([`lockable`]): live ships and submarines
+/// whose bearing is within `half_field` of `view_bearing` (any bearing if `None`), smallest
+/// angle off first.
 pub fn target_under_crosshair(
     snap: &Snapshot,
     view_bearing: f64,
     half_field: Option<f64>,
 ) -> Option<&ContactView> {
-    snap.contacts
-        .iter()
+    lockable(snap)
         .filter(|c| target_kind(snap, c))
         .map(|c| (c, wrap_angle(c.bearing - view_bearing).abs()))
         .filter(|(_, off)| half_field.is_none_or(|h| *off <= h))
@@ -294,10 +311,9 @@ pub fn target_under_crosshair(
         .map(|(c, _)| c)
 }
 
-/// The nearest contact by range (live ships and submarines).
+/// The nearest lockable unit by range ([`lockable`]; live ships and submarines).
 pub fn nearest_contact(snap: &Snapshot) -> Option<&ContactView> {
-    snap.contacts
-        .iter()
+    lockable(snap)
         .filter(|c| target_kind(snap, c))
         .min_by(|a, b| a.range.total_cmp(&b.range))
 }
@@ -629,7 +645,7 @@ fn draw_lock(
     else {
         return;
     };
-    let Some(contact) = m.snap.contacts.iter().find(|c| c.target == lock) else {
+    let Some(contact) = lockable_view(m.snap, lock) else {
         return;
     };
     let off = wrap_angle(contact.bearing - m.view_bearing);

@@ -373,6 +373,9 @@ pub struct PlayerView {
     pub detection_time: Option<f64>,
     /// Held hydrophone contacts as the sound operator reports them.
     pub sound_contacts: Vec<sensors::acoustic::SoundContactView>,
+    /// The ships the boat has in plain sight (`tdc::sight`: what its bridge or raised
+    /// periscope draws), reported or not: what the lock takes besides the contacts.
+    pub sighted: Vec<sensors::ContactView>,
     /// What the hydrophone hears this tick by the acoustic model, held or not (the sound
     /// station's headphones; `sensors::acoustic::HydrophoneSignal`).
     pub hydrophone: Vec<sensors::acoustic::HydrophoneSignal>,
@@ -450,6 +453,7 @@ impl Default for PlayerView {
             noise: 0.0,
             detection_time: None,
             sound_contacts: Vec::new(),
+            sighted: Vec::new(),
             hydrophone: Vec::new(),
             radar: None,
             radar_warning: None,
@@ -607,6 +611,7 @@ impl Snapshot {
                 noise: player_noise(state, id),
                 detection_time: crate::attention::player_detection_time(state),
                 sound_contacts: sensors::acoustic::sound_contacts(state, id),
+                sighted: crate::tdc::sight::plain_sight(state, id),
                 hydrophone: state.sensors.acoustic.heard().to_vec(),
                 radar: sensors::radar::view(state, id),
                 radar_warning: sensors::warning::view(state, id),

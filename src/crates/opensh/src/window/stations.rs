@@ -35,7 +35,7 @@ impl Game {
         }
         if let Some(target) = out.locked
             && self.view.mode == ViewMode::External
-            && let Some(c) = snap.contacts.iter().find(|c| c.target == target)
+            && let Some(c) = crate::periscope::lockable_view(&snap, target)
         {
             self.view.yaw = (-c.bearing) as f32;
         }
