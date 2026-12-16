@@ -56,7 +56,10 @@ view are left out before they are lit, see "Lighting"):
   25 × e^(−depth / 12 m), 0.4 s): the flash seen from above (*guesses*). Dome
   (`particles::dome`): a mound of spray 10 m × ∛strength high and 15 m wide rising in
   0.5 s and slumping by 2.8 s, then white water spreading and fading (e^(−t/5 s)).
-  Funnel smoke: a thin wisp after the data's generator (`FunnelSmokeLook`, read by
+  Funnel smoke: from a ship whose engines turn (`UnitView::shaft_share` above 0.02,
+  `SMOKE_IDLE_SHARE`), denser with their load: density 0.25 + 0.75 × the share (*ours*; the
+  engines, not the hull's speed: a ship working up from rest smokes at once, one drifting
+  with her engines stopped does not); a thin wisp after the data's generator (`FunnelSmokeLook`, read by
   `opensh_app::funnel_smoke` from the particle library's `#funnel_smoke`; the default is the
   stock generator's): puffs every 0.12 s (`FUNNEL_INTERVAL`, ours) living the data's life
   (stock 12 s × 0.7 = 8.4 s, ±10 %), born the funnel's width and growing along the data's size

@@ -99,8 +99,9 @@ pub const TORPEDO_TRAIL_LIFETIME: f64 = 90.0;
 /// (historically "no wake", `notes/history/torpedoes.md`); the value is a *guess* fitted to
 /// that.
 pub const BUBBLE_TRACK: f32 = 0.2;
-/// Speed (m/s) at which funnel smoke is thickest (about 15 kn). *Guess.*
-const FULL_SMOKE_SPEED: f64 = 7.7;
+/// The engines' share of their rated revolutions (`UnitView::shaft_share`) at or below
+/// which a funnel gives no smoke: the engines stopped. *Ours.*
+const SMOKE_IDLE_SHARE: f64 = 0.02;
 /// Strength of a torpedo hit's water column (45 m × strength^(1/3) tall) and fire column,
 /// relative to the renderer's reference. Observed by an agent playing the original stock
 /// game (2026-12-12, `notes/observed/combat/sinking.md`): a huge white water column and a column
@@ -1709,14 +1710,15 @@ impl EffectsTracker {
                     &mut out.streams,
                 );
             }
-            // Funnel smoke.
-            if u.kind != UnitKind::Ship || !u.alive || speed <= 0.3 {
+            // Funnel smoke: by the engines, not the hull's speed (a ship working up from
+            // rest smokes at once, one drifting with her engines stopped does not).
+            if u.kind != UnitKind::Ship || !u.alive || u.shaft_share <= SMOKE_IDLE_SHARE {
                 continue;
             }
             let top = shape.top.max(2.0);
             let velocity = (forward(pose.heading) * u.speed).as_vec3();
             let seed = u.id.0.wrapping_mul(7919);
-            let density = (0.25 + 0.75 * speed / FULL_SMOKE_SPEED).clamp(0.2, 1.0) as f32;
+            let density = (0.25 + 0.75 * u.shaft_share).clamp(0.2, 1.0) as f32;
             let size = (0.22 * beam).clamp(1.5, 6.0);
             let midships = [Vec3::new(shape.centre.x, 0.7 * top, shape.centre.z)];
             let outlets: &[Vec3] = if shape.funnels.is_empty() {
@@ -2306,7 +2308,10 @@ mod tests {
     #[test]
     fn wakes_by_kind_and_depth() {
         let units = vec![
-            unit(0, UnitKind::Ship, 5.0, 0.0),
+            UnitView {
+                shaft_share: 0.6,
+                ..unit(0, UnitKind::Ship, 5.0, 0.0)
+            },
             unit(1, UnitKind::Submarine, 2.0, -8.0),
             unit(2, UnitKind::Submarine, 2.0, -60.0),
             unit(3, UnitKind::Torpedo, 15.0, -3.0),
@@ -2836,9 +2841,16 @@ mod tests {
     #[test]
     fn ships_under_way_smoke() {
         let mut u = unit(0, UnitKind::Ship, 5.0, 0.0);
+        // Engines stopped, still making way: no smoke.
+        let b = build(&EffectsTracker::default(), std::slice::from_ref(&u), 0.0);
+        assert!(b.smoke.is_empty());
+        // Engines working up from rest: smoke at once, the denser the more load.
+        u.speed = 0.0;
+        u.shaft_share = 0.5;
         let b = build(&EffectsTracker::default(), std::slice::from_ref(&u), 0.0);
         assert_eq!(b.smoke.len(), 1);
         assert_eq!(b.smoke[0].kind, SmokeKind::Funnel);
+        assert!((b.smoke[0].density - 0.625).abs() < 1e-6);
         u.alive = false;
         let b = build(&EffectsTracker::default(), std::slice::from_ref(&u), 0.0);
         assert!(b.smoke.is_empty());

@@ -40,7 +40,8 @@
   No hull masking.
 - Propellers turn at the simulation's shaft rpm (throttle × the data's `eng_rpm`); rpm
   per knot of flank speed (28 boats, 8 ships) only where the data has no `eng_rpm`, and
-  one rate for all of a unit's shafts. Smoke does not follow the engine state, only speed.
+  one rate for all of a unit's shafts (no set's data has more than one `Propulsion` per
+  unit: one plant, its screws a list of nodes).
 - Sonar ping is sent without knowing whether the boat has active sonar (no field in
   `PlayerView`); the simulation decides.
 - Sound: the escort's ping interval is our reading of the data's sonar detection time
