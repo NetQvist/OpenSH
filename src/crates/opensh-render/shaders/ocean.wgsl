@@ -953,11 +953,18 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             // The wash at the stem: a little white round its waterline.
             let stem = exp(-xp / (0.04 * hull_len)) * (1.0 - smoothstep(0.2, 0.5 + 0.9 * sp, max(ay - hb, 0.0)));
             dens = max(dens, stem * (0.4 + 0.6 * sp));
-            // A continuous churned strip follows the moving waterline at speed.
-            // Keep the wider ragged fringe, even when the stern swings out.
+            // The churned wash against the moving waterline at speed: about half a beam
+            // of white each side, widest at the bow shoulders, surging in and out and
+            // thicker and thinner along the hull (the surges stay with the water, so
+            // they run aft along the hull; each side has its own). It stays continuous
+            // when the stern swings out.
             let churn = smoothstep(3.0, 5.7, speed);
-            let rim = 1.0 - smoothstep(0.12 * beam, 0.36 * beam, max(ay - hb, 0.0));
-            dens = max(dens, churn * rim * (1.15 + 0.2 * streak));
+            let surge = wake_tiled_noise(flow * vec2<f32>(1.0 / 13.0, 1.0 / 6.0) + vec2<f32>(9.4, 1.7), vec2<i32>(70, 28));
+            let shoulder = smoothstep(0.02 * hull_len, 0.1 * hull_len, xp) * (1.0 - smoothstep(0.2 * hull_len, 0.5 * hull_len, xp));
+            let reach = beam * (0.22 + 0.5 * surge + 0.3 * shoulder) * (0.75 + 0.5 * streak);
+            let off = max(ay - hb, 0.0) * (1.0 + 0.3 * (pattern - 0.5) + 0.3 * (patches - 0.5));
+            let rim = 1.0 - smoothstep(0.2 * reach, reach, off);
+            dens = max(dens, churn * rim * (0.55 + 0.5 * large + 0.45 * streak));
             // Fade in behind the stem's waterline point (the wake's bow is the hull's
             // foremost point; the stem meets the water a little aft of it) and out past
             // the stern, under the trail of the same width.
