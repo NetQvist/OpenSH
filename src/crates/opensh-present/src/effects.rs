@@ -441,6 +441,8 @@ pub struct EffectsBuffers {
     pub streams: Vec<opensh_render::HullStream>,
     /// The places of the hulls (`hulls`) whose stream sets draw the water off their decks.
     pub streamed_hulls: Vec<Vec3>,
+    /// The boats' hull bubble nodes (`Renderer::set_hull_bubbles`).
+    pub bubbles: Vec<opensh_render::HullBubble>,
 }
 
 /// A wake without its trail.
@@ -582,6 +584,9 @@ pub struct HullStrips {
     /// The boat classes looked at so far: their stream sets (`crate::hull_streams`), `None`
     /// without any.
     streams: HashMap<String, Option<std::sync::Arc<crate::hull_streams::StreamSet>>>,
+    /// The boat classes looked at so far: their hull bubble nodes
+    /// (`opensh_app::hull_bubbles`), `None` without any.
+    bubbles: HashMap<String, Option<std::sync::Arc<opensh_app::hull_bubbles::BubbleSet>>>,
 }
 
 impl HullStrips {
@@ -618,7 +623,17 @@ impl HullStrips {
                 .flatten()
                 .map(std::sync::Arc::new);
             self.streams.insert(class.to_owned(), streams);
+            let bubbles = (kind == UnitKind::Submarine)
+                .then(|| opensh_app::hull_bubbles::read(vfs, model, &mut self.sprays))
+                .flatten()
+                .map(std::sync::Arc::new);
+            self.bubbles.insert(class.to_owned(), bubbles);
         }
+    }
+
+    /// The hull bubble nodes of boat class `class`, if read and in the data.
+    pub fn bubble_set(&self, class: &str) -> Option<&opensh_app::hull_bubbles::BubbleSet> {
+        self.bubbles.get(class).and_then(Option::as_deref)
     }
 
     /// The stream set of boat class `class`, if read and in the data.
@@ -1714,6 +1729,25 @@ impl EffectsTracker {
                     hull.as_ref(),
                     &mut out.streams,
                 );
+            }
+            // The bubbles rising off its casing while under the sea (the renderer shows only
+            // the nodes under it).
+            if u.kind == UnitKind::Submarine
+                && u.alive
+                && let Some(set) = self.hull_strips.bubble_set(&u.class)
+            {
+                let turn = opensh_sim::pose::pose_rotation(pose.heading, pose.pitch, pose.roll);
+                let velocity = (forward(pose.heading) * u.speed).as_vec3();
+                for (i, n) in set.nodes.iter().enumerate() {
+                    out.bubbles.push(opensh_render::HullBubble {
+                        spray: set.spray,
+                        emitter: n.emitter,
+                        position: rel(pose_point(pose, n.position)),
+                        basis: glam::Mat3::from_quat(turn * n.rotation),
+                        velocity,
+                        seed: u.id.0.wrapping_mul(2_654_435_761) ^ (i as u32).wrapping_mul(97),
+                    });
+                }
             }
             // Funnel smoke: by the engines, not the hull's speed (a ship working up from
             // rest smokes at once, one drifting with her engines stopped does not).

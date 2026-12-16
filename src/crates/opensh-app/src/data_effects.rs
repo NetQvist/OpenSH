@@ -84,6 +84,11 @@ pub struct WeaponEffects {
     pub guns: Vec<(f32, DataEffectId)>,
     /// The torpedoes' bubbles: the tubes' eject cloud and each torpedo's trail.
     pub torpedoes: crate::torpedo_bubbles::TorpedoBubbles,
+    /// The time-fused rounds' bursts in the air by bore, rising (`amun_Shell`
+    /// `Detonation.effect`: the anti-aircraft shells' `@AAGun_explosion`).
+    pub flak: Vec<(f32, DataEffectId)>,
+    /// The aircraft's damage trails, splinter bursts and crash (`crate::air_effects`).
+    pub aircraft: crate::air_effects::AircraftEffects,
 }
 
 impl WeaponEffects {
@@ -96,6 +101,11 @@ impl WeaponEffects {
     /// The fire of the gun nearest `calibre` (m) in bore.
     pub fn gun_fire(&self, calibre: f32) -> Option<DataEffectId> {
         nearest(&self.guns, calibre)
+    }
+
+    /// The air burst of the time-fused round nearest `calibre` (m) in bore.
+    pub fn flak_burst(&self, calibre: f32) -> Option<DataEffectId> {
+        nearest(&self.flak, calibre)
     }
 }
 
@@ -281,6 +291,25 @@ impl DataEffectSet {
             }
             shells.sort_by(|a, b| a.calibre.total_cmp(&b.calibre));
             b.set.roles.shells = shells;
+            // The air bursts of the time-fused rounds (`Detonation.effect`), by bore; at a bore
+            // with more than one (the 88 mm's flak and star shell) the one most rounds share.
+            let bursts: Vec<(f32, ObjectId)> = sim
+                .controllers
+                .iter()
+                .filter_map(|c| {
+                    let tree = tree_of(c, "amun_Shell")?;
+                    let calibre = nodes.name(c.target).and_then(calibre_in_name)?;
+                    let id = tree
+                        .get("Detonation.effect")
+                        .and_then(Value::as_id)
+                        .filter(|i| !i.is_none())?;
+                    Some((calibre, id))
+                })
+                .collect();
+            b.set.roles.flak = flak_links(&bursts)
+                .into_iter()
+                .filter_map(|(calibre, id)| Some((calibre, b.effect(cache, &library, id)?)))
+                .collect();
         }
         // Guns' fire by the bore in their barrels' names.
         for path in &sims {
@@ -339,6 +368,10 @@ impl DataEffectSet {
         });
         crate::torpedo_bubbles::bubble_speeds(&torpedoes, &mut b.set.effects);
         b.set.roles.torpedoes = torpedoes;
+        // The aircraft's damage trails, splinter bursts and crash (`crate::air_effects`).
+        b.set.roles.aircraft = crate::air_effects::read(vfs, &library, &mut |scene, node| {
+            b.effect(cache, scene, node)
+        });
         b.set
     }
 
@@ -434,6 +467,22 @@ impl DataEffectSet {
             self.roles.guns.len()
         );
     }
+}
+
+/// One effect per bore from `(bore, effect)` links: at a bore with several, the effect most
+/// links share overall (the first such on a tie); rising in bore.
+fn flak_links(links: &[(f32, ObjectId)]) -> Vec<(f32, ObjectId)> {
+    let shared = |id: ObjectId| links.iter().filter(|(_, l)| *l == id).count();
+    let mut out: Vec<(f32, ObjectId)> = Vec::new();
+    for &(calibre, id) in links {
+        match out.iter_mut().find(|(c, _)| (c - calibre).abs() < 1e-4) {
+            Some(e) if shared(id) > shared(e.1) => e.1 = id,
+            Some(_) => {}
+            None => out.push((calibre, id)),
+        }
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
 }
 
 /// The decoded body of `c` when it is of `class`.
@@ -660,5 +709,18 @@ mod tests {
         assert_eq!(calibre_in_name("2pdr_HE_shell"), None);
         assert_eq!(nearest(&[(0.02, 1), (0.088, 2), (0.15, 3)], 0.1), Some(2));
         assert_eq!(nearest::<u8>(&[], 0.1), None);
+    }
+
+    #[test]
+    fn flak_bursts_by_bore_take_the_shared_link() {
+        let (aa, star) = (ObjectId(1), ObjectId(2));
+        let links = [(0.088, aa), (0.088, star), (0.02, aa), (0.105, aa)];
+        assert_eq!(
+            flak_links(&links),
+            vec![(0.02, aa), (0.088, aa), (0.105, aa)]
+        );
+        // A star shell listed first at its bore still gives way to the flak burst.
+        let links = [(0.088, star), (0.088, aa), (0.02, aa)];
+        assert_eq!(flak_links(&links), vec![(0.02, aa), (0.088, aa)]);
     }
 }

@@ -77,7 +77,7 @@ propeller wash generator (`notes/formats/controllers/dat-effects.md`, "Propeller
 short-lived (about 2 s) sprites of many tiny bubbles left in the water at the screws and
 rising; the separate bubbles over the casing the boat's own hull bubble generators
 (`@Secondary_bubbles_…` nodes of its model, `ParticleGenerator`s of 0.01-size white
-specks, 20 a second, `Weight` −0.2; not drawn by OpenSH yet).
+specks, 20 a second, `Weight` −0.2; drawn by OpenSH since 2026-12-16, below).
 
 OpenSH before and after (`tools/local/propwash/`, local; headless slice, the boat at 12 m,
 stop / slow / standard / flank, overcast): before, a 15–25 m trail of large, distinct, grey
@@ -106,3 +106,17 @@ in the data's 10 m unit (2.7–6.75 m sprites rising 2 m/s) it reaches 12–15 m
 metres up, as in the observer's flank shot, drawn at 0.12 of the data's opacity so the hull
 shows through; at slow a soft cloud a few metres across round the screws.
 
+## Hull bubbles of the dived boat (the observer, 2026-12-16)
+
+The observer's picture of the original (a dived Type VII under way, seen under water from
+above and behind): thin strings of small single ring-shaped bubbles rising from several
+fixed points on the boat: two or three from the bridge and tower rails, one from the fore
+deck near the gun, a looser field of them from the fore casing. Each string is a sparse
+chain (a bubble every half metre to a metre) rising 15–25 m with a slight wobble; the
+bubbles small (decimetres), pale and see-through; not clouds, not sprays. Reading
+(Likely): the model's `@Secondary_bubbles_…` generators
+(`notes/formats/controllers/dat-effects.md`, "Torpedo bubbles", "Hull").
+
+OpenSH after (`tools/local/effects5/bubbles-*.png`, local; headless slice, the boat at 20 m,
+standard): sparse strings of 0.1 m pale rings rising off the casing, tower and fore deck,
+leaning aft under way (the data's `InertiaCoef` 0); before, none.

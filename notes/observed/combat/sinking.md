@@ -192,3 +192,12 @@ lies between 33.8 and 36.0 s (taken as about 35 s).
   simulation's choice, not the renderer's.
 - The hull marks' sizes are the data's (`VisualDamage`: 3-10 m radius on a merchant),
   in line with the holes several metres across seen here.
+- The observer's picture of ours (2026-12-16, a burning merchant at dusk): about 25 small
+  fires in a row along her waterline and beyond her stern, covered by one opaque black ball
+  about three ship lengths wide and as high; each fire a small hard white cone (blown-out
+  white with a tan edge), all alike. Reproduced headless (`tools/local/effects5/fire-*.png`,
+  local; OAE's big smoke grows past 100 m and lives 50 s, the stock oil fire's flames summed
+  tens deep). Since: fires near each other share one column's worth of smoke, wide puffs
+  thin out, the flames' summed glow is capped and they vary and flicker
+  (`documentation/rendering/sinking.md`, "Fire"); the OAE plume is a smaller leaning column,
+  the flames orange.

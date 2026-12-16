@@ -23,8 +23,8 @@ use std::f32::consts::TAU;
 
 use glam::{Quat, Vec3};
 
-use crate::effects::data_effect::{self, DataBitmap, DataEffectId, DataEffects, curve_at};
-use crate::effects::particles::{G, Particle, random_dir, scaled, smoothstep};
+use crate::effects::data_effect::{self, DataBitmap, DataEffectId, DataEffects};
+use crate::effects::particles::{Particle, random_dir, scaled, smoothstep};
 use crate::effects::rand3;
 use crate::effects::sprites::SpriteLayer;
 use crate::refill;
@@ -241,18 +241,6 @@ fn eject(
     }
 }
 
-/// The mean of `keys` over `[0, t]` (8 steps; 1 without keys): what a speed or weight
-/// curve has done to a bubble by share `t` of its life.
-fn curve_mean(keys: &[[f32; 2]], t: f32) -> f32 {
-    if keys.is_empty() || t <= 0.0 {
-        return curve_at(keys, 0.0);
-    }
-    (0..8)
-        .map(|k| curve_at(keys, t * (k as f32 + 0.5) / 8.0))
-        .sum::<f32>()
-        / 8.0
-}
-
 /// Where `path` (newest first) was `ago` seconds before now: between its points, beyond
 /// its end along its last stretch.
 fn path_at(path: &[TrackPoint], ago: f32) -> Vec3 {
@@ -305,77 +293,33 @@ fn trail(
     let Some(effect) = data.get(t.effect) else {
         return;
     };
-    let keep = density.clamp(0.0, 1.0);
-    if keep <= 0.0 {
-        return;
-    }
+    let path = |a: f32| path_at(path, a);
+    let along = data_effect::Along {
+        now: t.now,
+        start: t.start,
+        path: &path,
+        rotation: Quat::IDENTITY,
+        seed: t.seed ^ 0x7472_6c00,
+        density,
+        wind: Vec3::ZERO,
+        ceiling: t.surface,
+        // Bubbles: no silver lining, kept under the sea (as the eject cloud, [`eject`]).
+        under_water: true,
+        split: TRAIL_SPLIT,
+        spread: TRAIL_SPREAD,
+    };
+    // (The trail generators have no emission area: they emit at the screws.)
     for (gi, g) in effect.emitters.iter().enumerate() {
-        for (bi, b) in g.bitmaps.iter().enumerate() {
-            let life_max = b.life + b.life_variation.abs();
-            // `MaxParticles` caps the bubbles alive: emitted evenly at most that many a life.
-            let cap = if b.max > 0 {
-                b.max as f32 / b.life.max(1e-3)
-            } else {
-                f32::INFINITY
-            };
-            let rate = b.rate.min(cap) * TRAIL_SPLIT as f32;
-            if !(rate > 0.0 && rate.is_finite()) {
-                continue;
-            }
-            let key = t.seed ^ ((gi as u32) << 20) ^ ((bi as u32) << 12) ^ 0x7472_6c00;
-            let layer = layer_of(data, b);
-            let newest = (t.now * f64::from(rate)).floor() as i64;
-            let oldest =
-                ((t.now - f64::from(life_max)).max(t.start) * f64::from(rate)).ceil() as i64;
-            let wanted = (newest - oldest + 1).clamp(0, 4096);
-            for k in (newest - wanted + 1..=newest).rev() {
-                let born = k as f64 / f64::from(rate);
-                let a = (t.now - born) as f32;
-                let i = k as u32;
-                let r = |n: u32| rand3(key, i, n);
-                // The density setting thins the births evenly; the lattice stays put.
-                if r(0) > keep {
-                    continue;
-                }
-                let life = (b.life + b.life_variation * (2.0 * r(1) - 1.0)).max(0.05);
-                if !(0.0..life).contains(&a) {
-                    continue;
-                }
-                let s = a / life;
-                let base = path_at(path, a);
-                let speed = (b.speed + b.speed_variation * (2.0 * r(2) - 1.0)).max(0.0);
-                let rise =
-                    b.direction.normalize_or(Vec3::Y) * (speed * a * curve_mean(&b.speed_curve, s));
-                let wvar = if b.weight_variation.is_finite() {
-                    b.weight_variation
-                } else {
-                    0.0
-                };
-                let weight = b.weight + wvar * (2.0 * r(3) - 1.0);
-                let fall = 0.5 * G * weight * curve_mean(&b.weight_curve, s) * a * a;
-                let drift = random_dir(key, i, 4) * (TRAIL_SPREAD * a.sqrt() * r(5));
-                let mut pos = base + rise - Vec3::Y * fall + drift;
-                let size = (b.size + b.size_variation * (2.0 * r(6) - 1.0)).max(0.0)
-                    * curve_at(&b.size_curve, s).max(0.0);
-                let fade = at_surface(&mut pos, size, t.surface);
-                let opacity = ((b.opacity + b.opacity_variation * (2.0 * r(7) - 1.0))
-                    * curve_at(&b.opacity_curve, s)
-                    / TRAIL_SPLIT as f32
-                    * fade)
-                    .clamp(0.0, 1.0);
-                if size <= 0.0 || opacity <= 1e-3 {
-                    continue;
-                }
-                let mut p = Particle::new(pos, size, layer);
-                p.rotation = b.spin_variation * (2.0 * r(8) - 1.0);
-                p.albedo = b.colour_at(s);
-                p.opacity = opacity;
-                // No silver lining under water (as the eject cloud, [`eject`]).
-                p.forward = 0.0;
-                p.extinction = 0.3;
-                out.push(p);
-            }
-        }
+        data_effect::emit_along(
+            gi as u32,
+            Vec3::ZERO,
+            0.0,
+            0.0,
+            &g.bitmaps,
+            &|b| layer_of(data, b),
+            &along,
+            out,
+        );
     }
 }
 

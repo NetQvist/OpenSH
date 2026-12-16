@@ -885,8 +885,41 @@ fn smoke(
     }
 }
 
+/// Fires within this distance (m) of each other share one column's worth of smoke (*our
+/// fit*: a ship's burning holds and the oil fires along and behind it, some 25 in a row,
+/// each with the data's full plume summed into one opaque black ball three ship lengths
+/// wide; the observer's burning merchants show one tall leaning column or a few).
+pub const FIRE_SHARE_RADIUS: f32 = 80.0;
+/// Fires' smoke columns' worth in a frame at most (*our fit*, as [`FIRE_SHARE_RADIUS`]).
+pub const MAX_FIRE_COLUMNS: f32 = 4.0;
+
+/// The share of its smoke each fire at `fires` keeps (same order): one over the fires
+/// burning within [`FIRE_SHARE_RADIUS`] of it (itself included), and all of them together
+/// at most [`MAX_FIRE_COLUMNS`] columns' worth.
+pub(crate) fn smoke_shares(fires: &[Vec3]) -> Vec<f32> {
+    let r2 = FIRE_SHARE_RADIUS * FIRE_SHARE_RADIUS;
+    let mut shares: Vec<f32> = fires
+        .iter()
+        .map(|p| {
+            let near = fires
+                .iter()
+                .filter(|q| q.distance_squared(*p) <= r2)
+                .count();
+            1.0 / near.max(1) as f32
+        })
+        .collect();
+    let total: f32 = shares.iter().sum();
+    if total > MAX_FIRE_COLUMNS {
+        let k = MAX_FIRE_COLUMNS / total;
+        shares.iter_mut().for_each(|s| *s *= k);
+    }
+    shares
+}
+
 /// A fire as the data's fire effect plays it (`data_effect::emit_fire`): `spread` the radius
-/// of its footprint, `big` its kind. `false` (nothing drawn) without the data's effect.
+/// of its footprint, `big` its kind, `smoke_share` the share of its smoke it keeps
+/// ([`smoke_shares`]). `false` (nothing drawn) without the data's effect.
+#[allow(clippy::too_many_arguments)]
 fn data_fire(
     s: &SmokeEmitter,
     spread: f32,
@@ -894,6 +927,7 @@ fn data_fire(
     (time, data): (f64, &super::data_effect::DataEffects),
     density: f32,
     wind: Vec3,
+    smoke_share: f32,
     out: &mut Vec<Particle>,
 ) -> bool {
     let Some(fx) = data.ship_fire.pick(big).and_then(|id| data.get(id)) else {
@@ -912,6 +946,7 @@ fn data_fire(
             density,
             wind,
             out_for: s.out_for,
+            smoke_share,
         },
         out,
     );
@@ -925,6 +960,7 @@ fn ship_particles(
     (time, data): (f64, &super::data_effect::DataEffects),
     density: f32,
     wind: Vec3,
+    smoke_share: f32,
     out: &mut Vec<Particle>,
 ) {
     match *src {
@@ -945,7 +981,16 @@ fn ship_particles(
                 seed,
                 out_for: 0.0,
             };
-            if !data_fire(&source, size, big, (time, data), density, wind, out) {
+            if !data_fire(
+                &source,
+                size,
+                big,
+                (time, data),
+                density,
+                wind,
+                smoke_share,
+                out,
+            ) {
                 smoke(
                     &source,
                     &FunnelSmokeLook::default(),
@@ -1611,17 +1656,47 @@ pub(crate) fn build_into<'b>(
         };
         flush(group, particles, reach);
     }
+    // Fires close together share their smoke ([`smoke_shares`]): the burning oil's and
+    // sites' first, then the ships' own, in the order drawn below.
+    let fires: Vec<Vec3> = state
+        .smoke
+        .iter()
+        .chain(ship_smoke)
+        .filter(|s| s.kind == SmokeKind::Fire)
+        .map(|s| s.position)
+        .chain(ships.iter().filter_map(|src| match *src {
+            ShipParticles::Fire { position, .. } => Some(position),
+            _ => None,
+        }))
+        .collect();
+    let shares = smoke_shares(&fires);
+    let mut share = shares.iter().copied();
     for s in state.smoke.iter().chain(ship_smoke) {
         // A fire (burning oil on the sea) plays the data's big fire where it has one.
-        let data = s.kind == SmokeKind::Fire
-            && data_fire(s, s.size, true, (time, &state.data), density, wind, group);
+        let data = s.kind == SmokeKind::Fire && {
+            let k = share.next().unwrap_or(1.0);
+            data_fire(
+                s,
+                s.size,
+                true,
+                (time, &state.data),
+                density,
+                wind,
+                k,
+                group,
+            )
+        };
         if !data {
             smoke(s, &state.funnel, time, density, wind, group);
         }
         flush(group, particles, (lens_reach.spray, lens_reach.rate[4]));
     }
     for src in ships {
-        ship_particles(src, (time, &state.data), density, wind, group);
+        let k = match src {
+            ShipParticles::Fire { .. } => share.next().unwrap_or(1.0),
+            _ => 1.0,
+        };
+        ship_particles(src, (time, &state.data), density, wind, k, group);
         flush(group, particles, (lens_reach.spray, lens_reach.rate[4]));
     }
     for g in extra {
@@ -1719,6 +1794,7 @@ mod tests {
             (0.0, data),
             1.0,
             Vec3::ZERO,
+            1.0,
             &mut out,
         );
         out

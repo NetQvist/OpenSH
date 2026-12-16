@@ -251,8 +251,8 @@ renderer.set_launches(Some(&LaunchFrame {
 - **Values**: the data's generators (sizes, speeds, curves, rates, colours, weights); the
   trail speed in m/s, the spread, the split, range, span and step are ours
   (`documentation/open-values.md`).
-- **Not drawn**: the boats' own `@Secondary_bubbles_…` generators (single bubbles rising off
-  the dived boat's casing; the data is described in the format note).
+- The boats' own hull bubbles (single bubbles rising off the dived boat's casing) draw
+  the same way: `propeller-wash.md`, "Hull bubbles".
 - **Checked**: unit tests of the procedural launch, the trail (same input, same bytes; the
   bubbles behind the screws and rising; nothing before the screws leave) and the data
   lookups; stills from beside the bow and behind the torpedo

@@ -312,6 +312,7 @@ impl Gunfire {
                     burning: true,
                     falling: true,
                     seed,
+                    effect: None,
                 });
             } else if (PLANE_HIT - 6.0..PLANE_HIT).contains(&p) {
                 // Smoking from the engine as the hits land.
@@ -324,6 +325,7 @@ impl Gunfire {
                     time: t0 + crash_t,
                     size: 20.0,
                     seed,
+                    effect: None,
                 });
             }
             if p >= PLANE_HIT {

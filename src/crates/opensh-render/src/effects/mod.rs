@@ -17,6 +17,8 @@
 
 pub(crate) mod data_effect;
 pub use data_effect::{DataBitmap, DataEffect, DataEffectId, DataEmitter};
+pub(crate) mod hull_bubbles;
+pub use hull_bubbles::HullBubble;
 pub(crate) mod hull_spray;
 pub use hull_spray::{HULL_SPRITES, HullEmitter, HullPart, HullSpray, HullSprayId, SprayScales};
 pub(crate) mod hull_streams;

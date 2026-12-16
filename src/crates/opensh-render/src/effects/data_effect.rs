@@ -276,7 +276,7 @@ impl DataEffects {
         self.effects.get(usize::from(id.0))
     }
 
-    fn layer(&self, b: &DataBitmap) -> SpriteLayer {
+    pub(crate) fn layer(&self, b: &DataBitmap) -> SpriteLayer {
         b.sprite
             .and_then(|s| self.layers.get(usize::from(s)).copied())
             .unwrap_or(if b.additive {
@@ -484,6 +484,20 @@ pub const SMOKE_THINNING: f32 = 0.7;
 /// How strongly a fire's smoke puff shades the rest of its plume ([`Particle::extinction`];
 /// *our fit*: at 1 the packs' plume of about 300 wide puffs was a flat black shape).
 pub const SMOKE_EXTINCTION: f32 = 0.25;
+/// The summed radiance of a fire's flames where they overlap most, at most (*our fit*:
+/// the data's flames, summed at [`FIRE_RADIANCE`], overlap tens deep on a fire's foot and
+/// came out as one blown-out white blob, a flat tent of light on the water at dusk; capped
+/// here they stay orange-yellow through the tone curve, the cores the brightest).
+pub const FLAME_CORE: f32 = 12.0;
+/// How much each flame sprite varies in size and brightness about the data's values, and a
+/// fire's slow flicker (*our fit*: the data's flames are all one size, a row of identical
+/// shapes; real flames lick and flicker).
+pub const FLAME_FLICKER: f32 = 0.35;
+/// A fire's smoke puff wider than this (m) is as much fainter (*our fit*: OAE's big smoke
+/// lives 50 s and grows past 100 m; its puffs summed at full strength made the column one
+/// opaque black ball; thinned by their width it stays a column, dense at its foot and
+/// see-through where it has spread).
+pub const SMOKE_FADE_WIDTH: f32 = 25.0;
 /// Seconds over which a fire's smoke left in the air thins once the fire is out (was the
 /// procedural column's 25 s).
 pub const SMOKE_OUT_THINNING: f32 = 25.0;
@@ -509,6 +523,9 @@ pub(crate) struct FireEmit {
     /// Seconds since the fire went out (0 while it burns): nothing is born any more; what
     /// is in the air drifts off and thins.
     pub out_for: f32,
+    /// Share of the smoke births kept (0 … 1): fires burning close together share one
+    /// column's worth of smoke between them (`effects/particles.md`, "Fires").
+    pub smoke_share: f32,
 }
 
 /// The particles of a burning zone playing `effect` continuously (the data's `RunMode` 1
@@ -533,6 +550,30 @@ pub(crate) fn emit_fire(
     let keep = 0.3 + 0.7 * intensity;
     let thin = (-e.out_for.max(0.0) / SMOKE_OUT_THINNING).exp();
     let moved = Vec3::new(e.velocity.x, 0.0, e.velocity.z);
+    let smoke_keep = keep * e.smoke_share.clamp(0.0, 1.0);
+    // The flames' summed radiance where they overlap (all of them over one source's
+    // footprint), brought down to [`FLAME_CORE`]; and the fire's slow flicker.
+    let (flame_scale, flicker) = {
+        let sum: f32 = effect
+            .emitters
+            .iter()
+            .flat_map(|g| g.bitmaps.iter())
+            .filter(|b| b.additive)
+            .map(|b| {
+                let alive = (b.rate * (b.life + b.life_variation.abs()))
+                    .min(MAX_FIRE_PER_BITMAP as f32)
+                    .max(0.0);
+                alive * b.opacity.max(0.0) * FIRE_RADIANCE
+            })
+            .sum();
+        let t = e.time as f32;
+        let phase = (e.seed % 1000) as f32;
+        let flicker = 1.0
+            + FLAME_FLICKER
+                * 0.5
+                * ((7.3 * t + phase).sin() * 0.6 + (13.1 * t + 0.37 * phase).sin() * 0.4);
+        ((FLAME_CORE / sum.max(1e-3)).min(1.0), flicker)
+    };
     for (gi, g) in effect.emitters.iter().enumerate() {
         for (bi, b) in g.bitmaps.iter().enumerate() {
             let layer = effects.layer(b);
@@ -561,7 +602,7 @@ pub(crate) fn emit_fire(
             for (k, a) in super::particles::emitted(e.time, interval, life_max, count) {
                 let r = |j: u32| rand3(key, k, j);
                 // Born after the fire went out: never.
-                if a < e.out_for || r(0) > keep {
+                if a < e.out_for || r(0) > if b.additive { keep } else { smoke_keep } {
                     continue;
                 }
                 // The rate curve over the generator's repeated run.
@@ -586,7 +627,9 @@ pub(crate) fn emit_fire(
                 let mut size = (b.size + b.size_variation * (2.0 * r(8) - 1.0)).max(0.0)
                     * curve_at(&b.size_curve, s).max(0.0);
                 if b.additive {
-                    size *= FLAME_SIZE * (0.6 + 0.4 * intensity);
+                    size *= FLAME_SIZE
+                        * (0.6 + 0.4 * intensity)
+                        * (1.0 + FLAME_FLICKER * (2.0 * r(17) - 1.0));
                 } else {
                     size *= SMOKE_SIZE;
                 }
@@ -612,6 +655,7 @@ pub(crate) fn emit_fire(
                     opacity *= smoothstep(0.0, 0.04, s)
                         * (1.0 - smoothstep(0.75, 1.0, s))
                         * (1.0 - SMOKE_THINNING * s)
+                        * (SMOKE_FADE_WIDTH / size.max(1e-3)).min(1.0)
                         * thin;
                 }
                 if size <= 0.0 || opacity <= 1e-3 || !pos.is_finite() {
@@ -621,7 +665,12 @@ pub(crate) fn emit_fire(
                 let mut p = Particle::new(pos, size, layer);
                 if b.additive {
                     p.albedo = Vec3::ZERO;
-                    p.emissive = colour * (opacity * FIRE_RADIANCE);
+                    p.emissive = colour
+                        * (opacity
+                            * FIRE_RADIANCE
+                            * flame_scale
+                            * flicker
+                            * (1.0 + FLAME_FLICKER * (2.0 * r(18) - 1.0)));
                     p.opacity = 1.0;
                     p.occlusion = 0.0;
                     p.rotation = std::f32::consts::TAU * r(14);
@@ -640,6 +689,157 @@ pub(crate) fn emit_fire(
                 }
                 out.push(p);
             }
+        }
+    }
+}
+
+/// What a running generator needs of its frame ([`emit_along`]): a source that emits
+/// continuously while it moves, each particle starting where the source was at its birth.
+#[derive(Clone, Copy)]
+pub(crate) struct Along<'a> {
+    /// Simulation seconds now and when the source started to emit: the births lie on a
+    /// lattice of the simulation time, so they stay put from frame to frame.
+    pub now: f64,
+    pub start: f64,
+    /// Where the source was `ago` seconds before now (render frame).
+    pub path: &'a dyn Fn(f32) -> Vec3,
+    /// The source's frame (its offsets, directions and emission disc) → render frame.
+    pub rotation: Quat,
+    pub seed: u32,
+    /// Particle density setting: thins the births evenly (the lattice stays put).
+    pub density: f32,
+    /// Wind (m/s, horizontal): carries each bitmap by its `WindCoef`.
+    pub wind: Vec3,
+    /// The sea level above an under-water effect (render frame y): its particles fade out
+    /// within a metre below it and never rise above it. `None`: no sea.
+    pub ceiling: Option<f32>,
+    /// Seen under water (the data's `VisibleUnderWater` `Under`): no silver lining towards
+    /// the sun, kept below [`Self::ceiling`].
+    pub under_water: bool,
+    /// Sprites per data particle: each is born this many times as often at this share of
+    /// its opacity (1: as the data has it).
+    pub split: u32,
+    /// How far a particle drifts sideways (m per √s; 0: none).
+    pub spread: f32,
+}
+
+/// The particles of one emitter of a running generator (`index` its place in its effect)
+/// into `out`: each bitmap emits at its rate (at most `MaxParticles` alive: emitted evenly
+/// at most that many a life) on a lattice of the simulation time from [`Along::start`];
+/// each particle starts where the source was at its birth (on the emission disc, thrown
+/// within the cone), moves by its speed and weight (the data's curves), drifts with the
+/// wind, and grows, fades and changes colour by its curves. The torpedoes' trails, the
+/// boats' hull bubbles and the aircraft's smoke trails (`moving-parts.md`,
+/// `effects/particles.md`) draw this way. `layer` gives a bitmap's sprite layer.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_along(
+    index: u32,
+    offset: Vec3,
+    radius: f32,
+    cone: f32,
+    bitmaps: &[DataBitmap],
+    layer: &dyn Fn(&DataBitmap) -> SpriteLayer,
+    e: &Along<'_>,
+    out: &mut Vec<Particle>,
+) {
+    let keep = e.density.clamp(0.0, 1.0);
+    let split = e.split.max(1);
+    if keep <= 0.0 || !(e.now.is_finite() && e.rotation.is_finite()) {
+        return;
+    }
+    for (bi, b) in bitmaps.iter().enumerate() {
+        let life_max = b.life + b.life_variation.abs();
+        let cap = if b.max > 0 {
+            b.max as f32 / b.life.max(1e-3)
+        } else {
+            f32::INFINITY
+        };
+        let rate = b.rate.min(cap) * split as f32;
+        if !(rate > 0.0 && rate.is_finite() && life_max > 0.0) {
+            continue;
+        }
+        let key = e.seed ^ (index << 20) ^ ((bi as u32) << 12);
+        let layer = layer(b);
+        let newest = (e.now * f64::from(rate)).floor() as i64;
+        let oldest = ((e.now - f64::from(life_max)).max(e.start) * f64::from(rate)).ceil() as i64;
+        let wanted = (newest - oldest + 1).clamp(0, 4096);
+        let axis = e.rotation * b.direction.normalize_or(Vec3::Y);
+        for k in (newest - wanted + 1..=newest).rev() {
+            let born = k as f64 / f64::from(rate);
+            let a = (e.now - born) as f32;
+            let i = k as u32;
+            let r = |n: u32| rand3(key, i, n);
+            if r(0) > keep {
+                continue;
+            }
+            let life = (b.life + b.life_variation * (2.0 * r(1) - 1.0)).max(0.05);
+            if !(0.0..life).contains(&a) {
+                continue;
+            }
+            let s = a / life;
+            let mut base = (e.path)(a) + e.rotation * offset;
+            // The emission disc across the direction and the cone round it (none when the
+            // data gives no area: the torpedo trails).
+            let mut dir = axis;
+            if radius > 0.0 {
+                let across = axis.any_orthonormal_vector();
+                let phi = std::f32::consts::TAU * r(10);
+                base +=
+                    (across * phi.cos() + axis.cross(across) * phi.sin()) * (radius * r(11).sqrt());
+            }
+            if cone > 0.0 {
+                dir = in_cone(axis, cone, r(12), r(13));
+            }
+            let speed = (b.speed + b.speed_variation * (2.0 * r(2) - 1.0)).max(0.0);
+            let travel = dir * (speed * a * curve_mean(&b.speed_curve, s));
+            let wvar = if b.weight_variation.is_finite() {
+                b.weight_variation
+            } else {
+                0.0
+            };
+            let weight = b.weight + wvar * (2.0 * r(3) - 1.0);
+            let fall = 0.5 * G * weight * curve_mean(&b.weight_curve, s) * a * a;
+            let drift = if e.spread > 0.0 {
+                super::particles::random_dir(key, i, 4) * (e.spread * a.sqrt() * r(5))
+            } else {
+                Vec3::ZERO
+            };
+            let mut pos = base + travel - Vec3::Y * fall + drift + e.wind * (b.wind * a);
+            let size = (b.size + b.size_variation * (2.0 * r(6) - 1.0)).max(0.0)
+                * curve_at(&b.size_curve, s).max(0.0);
+            let mut fade = 1.0;
+            if e.under_water
+                && let Some(top) = e.ceiling
+            {
+                let top = top - 0.5 * size;
+                fade = 1.0 - smoothstep(top - 1.0, top, pos.y);
+                pos.y = pos.y.min(top);
+            }
+            let opacity = ((b.opacity + b.opacity_variation * (2.0 * r(7) - 1.0))
+                * curve_at(&b.opacity_curve, s)
+                / split as f32
+                * fade)
+                .clamp(0.0, 1.0);
+            if size <= 0.0 || opacity <= 1e-3 || !pos.is_finite() {
+                continue;
+            }
+            let colour = b.colour_at(s);
+            let mut p = Particle::new(pos, size, layer);
+            p.rotation = b.spin_variation * (2.0 * r(8) - 1.0);
+            if b.additive {
+                p.albedo = Vec3::ZERO;
+                p.emissive = colour * (opacity * ADDITIVE_RADIANCE);
+                p.opacity = 1.0;
+                p.occlusion = 0.0;
+            } else {
+                p.albedo = colour;
+                p.opacity = opacity;
+                // Under water no silver lining towards the sun (the observed bubbles show
+                // none, `notes/observed/combat/torpedo-camera.md`).
+                p.forward = if e.under_water { 0.0 } else { 0.3 };
+                p.extinction = 0.3;
+            }
+            out.push(p);
         }
     }
 }
@@ -784,6 +984,7 @@ mod tests {
                     density: 1.0,
                     wind: Vec3::new(4.0, 0.0, 0.0),
                     out_for: 0.0,
+                    smoke_share: 1.0,
                 },
                 out,
             )
@@ -791,7 +992,7 @@ mod tests {
         let mut out = Vec::new();
         fire(1, &mut out);
         let (flames, smoke): (Vec<&Particle>, Vec<&Particle>) =
-            out.iter().partition(|p| p.emissive.max_element() > 0.5);
+            out.iter().partition(|p| p.albedo == Vec3::ZERO);
         assert!(!flames.is_empty() && !smoke.is_empty());
         // Flames low, near the deck; smoke rising and leaning downwind.
         assert!(flames.iter().all(|p| p.pos.y < 20.0));
@@ -814,10 +1015,11 @@ mod tests {
                 density: 1.0,
                 wind: Vec3::ZERO,
                 out_for: 60.0,
+                smoke_share: 1.0,
             },
             &mut later,
         );
-        assert!(later.iter().all(|p| p.emissive.max_element() < 0.5));
+        assert!(later.iter().all(|p| p.albedo != Vec3::ZERO));
         // Cost: three fires on each of three ships (printed with `--nocapture`).
         let start = std::time::Instant::now();
         let mut all = Vec::new();

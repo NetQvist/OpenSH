@@ -247,6 +247,10 @@ pub struct SmokeTrail {
     pub falling: bool,
     /// Picks the random variation; keep it fixed for the aircraft.
     pub seed: u32,
+    /// The data's trail effect for this damage (an aircraft zone's link, `#plane_damaged`,
+    /// `#plane_on_fire`), drawn instead of the procedural smoke and flames when registered
+    /// ([`crate::Renderer::set_data_effects`]); a burning trail keeps its point light.
+    pub effect: Option<crate::effects::DataEffectId>,
 }
 
 /// A star shell: a small greenish-white dot while it rises, then a large soft white glow
@@ -282,6 +286,10 @@ pub struct Crash {
     pub size: f32,
     /// Picks the random variation.
     pub seed: u32,
+    /// The data's crash effect (the aircraft model's `WaterInteraction` link), drawn
+    /// instead of the procedural column, fireball and burning fuel when registered
+    /// ([`crate::Renderer::set_data_effects`]); the flash still lights the sea.
+    pub effect: Option<crate::effects::DataEffectId>,
 }
 
 /// Everything about gunfire and air combat in one frame ([`crate::Renderer::set_combat`]).
@@ -901,7 +909,47 @@ fn prop(p: &PropDisc, v: &View, d: &mut Derived) {
     d.groups.push(g);
 }
 
-fn trail(t: &SmokeTrail, now: f64, density: f32, wind: Vec3, d: &mut Derived) {
+/// A trail drawn by the data's effect (`false`: none registered): its generators run
+/// along the aircraft's path since it was first damaged ([`data_effect::emit_along`],
+/// `effects/particles.md`, "Aircraft"), each particle starting where the aircraft was.
+fn data_trail(
+    t: &SmokeTrail,
+    now: f64,
+    v: &View,
+    density: f32,
+    wind: Vec3,
+    past: &dyn Fn(f32) -> Vec3,
+    d: &mut Derived,
+) -> bool {
+    use crate::effects::data_effect;
+    let Some(fx) = t.effect.and_then(|id| v.data.get(id)) else {
+        return false;
+    };
+    let along = data_effect::Along {
+        now,
+        start: f64::NEG_INFINITY,
+        path: past,
+        rotation: glam::Quat::IDENTITY,
+        seed: t.seed ^ 0x706c_616e,
+        density,
+        wind,
+        ceiling: None,
+        under_water: false,
+        split: 1,
+        spread: 0.0,
+    };
+    let layer = |b: &crate::effects::DataBitmap| v.data.layer(b);
+    let mut g = Vec::new();
+    for (gi, e) in fx.emitters.iter().enumerate() {
+        data_effect::emit_along(
+            gi as u32, e.offset, e.radius, e.cone, &e.bitmaps, &layer, &along, &mut g,
+        );
+    }
+    d.groups.push(g);
+    true
+}
+
+fn trail(t: &SmokeTrail, now: f64, v: &View, density: f32, wind: Vec3, d: &mut Derived) {
     let dn = t.density.clamp(0.0, 1.0);
     let (interval, life) = (0.1, 14.0);
     let dark = t.burning || t.falling;
@@ -915,6 +963,18 @@ fn trail(t: &SmokeTrail, now: f64, density: f32, wind: Vec3, d: &mut Derived) {
         // Where the aircraft was `a` seconds ago (constant velocity, or free fall).
         t.position - t.velocity * a - fall
     };
+    if data_trail(t, now, v, density, wind, &past, d) {
+        if t.burning {
+            let base = (0.25 * t.size).clamp(0.6, 6.0);
+            let flicker = 0.85 + 0.15 * (11.0 * now as f32 + t.seed as f32).sin();
+            d.lights.push(light(
+                t.position,
+                Vec3::new(1.0, 0.42, 0.12),
+                3.5 * (base * 2.0).powi(2) * flicker,
+            ));
+        }
+        return;
+    }
     let mut g = Vec::new();
     let count = scaled((life / interval) as u32, density);
     for (k, a) in emitted(now, interval / density, life, count) {
@@ -968,16 +1028,29 @@ fn trail(t: &SmokeTrail, now: f64, density: f32, wind: Vec3, d: &mut Derived) {
     d.groups.push(g);
 }
 
-fn crash(
-    c: &Crash,
-    now: f64,
-    density: f32,
-    wind: Vec3,
-    splash: &crate::effects::SplashLook,
-    d: &mut Derived,
-) {
+fn crash(c: &Crash, now: f64, v: &View, density: f32, wind: Vec3, d: &mut Derived) {
+    let splash = &v.splash;
     let a = (now - c.time) as f32;
     if !(0.0..CRASH_LIFE).contains(&a) {
+        return;
+    }
+    // The data's crash effect: drawn as its generators have it, the flash's light kept.
+    if data_effect(
+        v,
+        c.effect,
+        (c.position, glam::Quat::IDENTITY),
+        (a, c.seed),
+        density,
+        wind,
+        d,
+    ) {
+        if a < 0.4 {
+            d.lights.push(light(
+                c.position + Vec3::Y * (0.2 * c.size),
+                Vec3::new(1.0, 0.7, 0.35),
+                20.0 * c.size * c.size * (-a / 0.12).exp(),
+            ));
+        }
         return;
     }
     // The splash: a column about half the span high (*guess*).
@@ -1111,10 +1184,10 @@ pub(crate) fn derive(state: &CombatState, density: f32, view: &View) -> Derived 
         prop(p, view, &mut d);
     }
     for t in nearest(&state.trails, |t| t.position, MAX_TRAILS, cam) {
-        trail(t, now, density, wind, &mut d);
+        trail(t, now, view, density, wind, &mut d);
     }
     for c in nearest(&state.crashes, |c| c.position, MAX_CRASHES, cam) {
-        crash(c, now, density, wind, &view.splash, &mut d);
+        crash(c, now, view, density, wind, &mut d);
     }
     for b in nearest(&state.beams, |b| b.origin, MAX_BEAMS, cam) {
         beam(b, view, &mut d);
@@ -1520,6 +1593,7 @@ mod tests {
             burning: true,
             falling: true,
             seed: 6,
+            effect: None,
         };
         let d = derive(
             &state_with(|s| {
@@ -1553,6 +1627,7 @@ mod tests {
             time: 5.0,
             size: 22.0,
             seed: 8,
+            effect: None,
         };
         let at = |t: f64| {
             derive(

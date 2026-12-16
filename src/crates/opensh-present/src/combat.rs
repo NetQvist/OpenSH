@@ -358,6 +358,8 @@ struct Pending {
     time: f64,
     size: f32,
     seed: u32,
+    /// The data effect it shows when not its kind's (an aircraft's splinter burst).
+    effect: Option<opensh_render::DataEffectId>,
 }
 
 /// A gun that fired (mission frame).
@@ -394,6 +396,9 @@ pub struct CombatTracker {
     bursts: Vec<Pending>,
     crashes: Vec<Crashed>,
     falling: HashSet<UnitId>,
+    /// The aircraft's health of their last damage event (the data's splinter burst starts
+    /// when it falls past its share).
+    health: HashMap<UnitId, f64>,
     calibres: HashMap<(Shooter, u8), f32>,
     /// Shots seen per mount (the barrel of each flash).
     shots: HashMap<(Shooter, u8), u32>,
@@ -529,7 +534,9 @@ impl CombatTracker {
     /// Takes the weapons' effects of the data (`opensh_app::data_effects`, registered with
     /// the renderer) and the registered effects' durations (s, by id): the guns' flashes
     /// show their fire effect, the shells' splashes and hits their `splash` and
-    /// `explosion` (the shell nearest the round's bore); flak keeps OpenSH's burst.
+    /// `explosion` (the shell nearest the round's bore), flak its round's `Detonation`
+    /// effect; the aircraft their zones' trails and splinter bursts and their crash effect
+    /// (`opensh_app::air_effects`).
     pub fn set_data_effects(
         &mut self,
         roles: opensh_app::data_effects::WeaponEffects,
@@ -541,19 +548,54 @@ impl CombatTracker {
     /// The data effect of a burst of `kind` and `size` (m), if any.
     fn burst_effect(&self, kind: BurstKind, size: f32) -> Option<opensh_render::DataEffectId> {
         let (roles, _) = self.data.as_ref()?;
-        let shell = roles.shell(size)?;
         match kind {
-            BurstKind::Splash => shell.splash,
-            BurstKind::Hit => shell.explosion,
-            BurstKind::Flak => None,
+            BurstKind::Splash => roles.shell(size)?.splash,
+            BurstKind::Hit => roles.shell(size)?.explosion,
+            BurstKind::Flak => roles.flak_burst(size),
         }
     }
 
+    /// The data effect a pending burst shows: its own, else its kind's.
+    fn pending_effect(&self, b: &Pending) -> Option<opensh_render::DataEffectId> {
+        b.effect.or_else(|| self.burst_effect(b.kind, b.size))
+    }
+
     /// How long a burst lasts: its data effect's duration, else its kind's life.
-    fn burst_life(&self, kind: BurstKind, size: f32) -> f64 {
-        self.burst_effect(kind, size)
+    fn burst_life(&self, b: &Pending) -> f64 {
+        self.pending_effect(b)
             .and_then(|id| self.data.as_ref()?.1.get(usize::from(id.0)).copied())
-            .map_or(life(kind), f64::from)
+            .map_or(life(b.kind), f64::from)
+    }
+
+    /// The aircraft's data effects, if any.
+    fn air(&self) -> Option<&opensh_app::air_effects::AircraftEffects> {
+        self.data.as_ref().map(|(roles, _)| &roles.aircraft)
+    }
+
+    /// A splinter burst at aircraft `unit` when its health falls from its last to `after`
+    /// past the data's share (`opensh_app::air_effects`).
+    fn splinter(&mut self, unit: UnitId, after: f64, time: f64, snap: &Snapshot) {
+        let before = self.health.insert(unit, after).unwrap_or(1.0);
+        let Some(effect) = self
+            .air()
+            .and_then(|a| a.splinter_between(before as f32, after as f32))
+        else {
+            return;
+        };
+        let Some(u) = unit_of(snap, unit) else {
+            return;
+        };
+        let (position, size) = (u.position, u.beam.max(u.length).max(5.0) as f32);
+        let seed = self.seed();
+        self.bursts.push(Pending {
+            kind: BurstKind::Flak,
+            position,
+            on_surface: false,
+            time,
+            size,
+            seed,
+            effect: Some(effect),
+        });
     }
 }
 
@@ -578,11 +620,7 @@ impl CombatTracker {
         });
         self.flashes
             .retain(|f| now - f.fired <= f64::from(FLASH_LIFE));
-        let lives: Vec<f64> = self
-            .bursts
-            .iter()
-            .map(|b| self.burst_life(b.kind, b.size))
-            .collect();
+        let lives: Vec<f64> = self.bursts.iter().map(|b| self.burst_life(b)).collect();
         let mut k = 0;
         self.bursts.retain(|b| {
             k += 1;
@@ -683,6 +721,7 @@ impl CombatTracker {
                         time: t,
                         size,
                         seed,
+                        effect: None,
                     });
                 }
                 SimEventKind::ShellHit { position, .. }
@@ -696,13 +735,19 @@ impl CombatTracker {
                         time: t,
                         size,
                         seed,
+                        effect: None,
                     });
+                }
+                SimEventKind::AircraftDamaged { unit, health } => {
+                    self.splinter(unit, health, t, snap);
                 }
                 SimEventKind::AircraftDestroyed { unit, .. } => {
                     self.falling.insert(unit);
+                    self.splinter(unit, 0.0, t, snap);
                 }
                 SimEventKind::AircraftCrashed { unit, position } => {
                     self.falling.remove(&unit);
+                    self.health.remove(&unit);
                     let size =
                         unit_of(snap, unit).map_or(20.0, |u| u.beam.max(u.length).max(5.0) as f32);
                     let seed = self.seed();
@@ -715,6 +760,7 @@ impl CombatTracker {
                 }
                 SimEventKind::AircraftLanded { unit, .. } => {
                     self.falling.remove(&unit);
+                    self.health.remove(&unit);
                 }
                 // A hedgehog salvo: a ring of small splashes where its bombs went in (the
                 // snapshot's contact bombs near the aim point, else a ring of the usual size).
@@ -750,6 +796,7 @@ impl CombatTracker {
                             time: t + HEDGEHOG_SPREAD_TIME * k as f64 / n,
                             size: HEDGEHOG_SPLASH,
                             seed,
+                            effect: None,
                         });
                     }
                 }
@@ -866,7 +913,7 @@ impl CombatTracker {
         out.bursts = self
             .bursts
             .iter()
-            .filter(|b| b.time <= now && now - b.time <= self.burst_life(b.kind, b.size))
+            .filter(|b| b.time <= now && now - b.time <= self.burst_life(b))
             .map(|b| {
                 let mut p = b.position;
                 if b.on_surface {
@@ -878,7 +925,7 @@ impl CombatTracker {
                     time: b.time,
                     size: b.size,
                     seed: b.seed,
-                    effect: self.burst_effect(b.kind, b.size),
+                    effect: self.pending_effect(b),
                 }
             })
             .collect();
@@ -930,17 +977,29 @@ impl CombatTracker {
                     .aircraft(u.id)
                     .is_some_and(|a| a.mode == AirMode::Down);
             let health = if falling { 0.0 } else { u.integrity };
-            if !(falling || health < SMOKE_HEALTH) || (falling && pose.position.y <= 0.0) {
+            if falling && pose.position.y <= 0.0 {
                 continue;
             }
+            // The data's trail for the damage (its zones' starts), else OpenSH's smoke.
+            let data = self
+                .air()
+                .filter(|a| !a.trails.is_empty())
+                .map(|a| a.trail((1.0 - health) as f32));
+            let (effect, burning) = match data {
+                Some(Some(t)) => (Some(t.effect), t.burning || falling),
+                Some(None) => continue,
+                None if falling || health < SMOKE_HEALTH => (None, falling || health < BURN_HEALTH),
+                None => continue,
+            };
             out.trails.push(SmokeTrail {
                 position: rel(pose.position),
                 velocity: (pose_forward(pose) * u.speed).as_vec3(),
                 size: u.beam.max(u.length).max(5.0) as f32,
                 density: (1.0 - health / SMOKE_HEALTH).clamp(0.3, 1.0) as f32,
-                burning: falling || health < BURN_HEALTH,
+                burning,
                 falling,
                 seed: u.id.0.wrapping_mul(7919),
+                effect,
             });
         }
         out.crashes = self
@@ -955,6 +1014,7 @@ impl CombatTracker {
                     time: c.time,
                     size: c.size,
                     seed: c.seed,
+                    effect: self.air().and_then(|a| a.crash),
                 }
             })
             .collect();
@@ -1178,6 +1238,101 @@ mod tests {
         assert_eq!(b.bursts[0].kind, BurstKind::Splash);
         t.observe(&view, 100.0);
         assert_eq!(t.running(), 0);
+    }
+
+    #[test]
+    fn flak_and_aircraft_show_the_data_effects() {
+        use opensh_app::air_effects::{AircraftEffects, AircraftTrail};
+        use opensh_render::DataEffectId;
+        let plane = UnitView {
+            kind: UnitKind::Aircraft,
+            ..UnitView::default()
+        };
+        let snap = Snapshot {
+            tick: Tick(0),
+            units: vec![plane],
+            player: None,
+            contacts: Vec::new(),
+            depth_charges: Vec::new(),
+            weather: None,
+            sea_scale: Default::default(),
+            hazards: Default::default(),
+            land: Vec::new(),
+            clock_shift_s: 0,
+        };
+        let roles = opensh_app::data_effects::WeaponEffects {
+            flak: vec![(0.02, DataEffectId(1))],
+            aircraft: AircraftEffects {
+                trails: vec![AircraftTrail {
+                    damage: 0.2,
+                    effect: DataEffectId(2),
+                    burning: false,
+                }],
+                splinter: Some((0.7, DataEffectId(3))),
+                crash: Some(DataEffectId(4)),
+            },
+            ..Default::default()
+        };
+        let mut t = CombatTracker::default();
+        t.set_data_effects(roles, vec![5.0; 5]);
+        let ev = |tick: u64, kind| SimEvent {
+            tick: Tick(tick),
+            kind,
+        };
+        let unit = UnitId(0);
+        t.on_events(
+            &[
+                ev(
+                    10,
+                    SimEventKind::ShellBurst {
+                        position: DVec3::new(0.0, 300.0, -1500.0),
+                        air: true,
+                    },
+                ),
+                ev(11, SimEventKind::AircraftDamaged { unit, health: 0.5 }),
+                ev(12, SimEventKind::AircraftDamaged { unit, health: 0.2 }),
+                ev(
+                    13,
+                    SimEventKind::AircraftCrashed {
+                        unit,
+                        position: DVec3::ZERO,
+                    },
+                ),
+            ],
+            &snap,
+        );
+        let view = CombatView::default();
+        let at = |integrity: f64| {
+            let units = [UnitView {
+                integrity,
+                ..snap.units[0].clone()
+            }];
+            let poses = [UnitPose {
+                position: DVec3::new(0.0, 200.0, 0.0),
+                ..UnitPose::of(&units[0])
+            }];
+            t.build(&CombatInput {
+                time: 2.0,
+                units: &units,
+                poses: &poses,
+                origin: DVec3::ZERO,
+                sea: None,
+                wind: DVec2::ZERO,
+                view: &view,
+                props: &[],
+                charges: &[],
+                modelled: &|_| false,
+            })
+        };
+        let b = at(0.9);
+        // The flak burst shows its round's effect; the splinter burst came once, when the
+        // damage passed 70 %.
+        let effects: Vec<_> = b.bursts.iter().map(|b| b.effect).collect();
+        assert_eq!(effects, vec![Some(DataEffectId(1)), Some(DataEffectId(3))]);
+        assert_eq!(b.crashes[0].effect, Some(DataEffectId(4)));
+        // Below the zones' first start no trail; past it the data's.
+        assert!(b.trails.is_empty());
+        assert_eq!(at(0.7).trails[0].effect, Some(DataEffectId(2)));
     }
 
     #[test]

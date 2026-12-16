@@ -24,6 +24,7 @@
 //! - [`combat_sprites`]: the data textures for the gunfire spray and glow sprites.
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
+pub mod air_effects;
 pub mod caustics;
 pub mod charge_bursts;
 pub mod clouds;
@@ -37,6 +38,7 @@ pub mod funnel_smoke;
 pub mod harbour;
 pub mod help;
 pub mod hull;
+pub mod hull_bubbles;
 pub mod image_io;
 pub mod keys;
 pub mod logging;

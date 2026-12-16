@@ -573,12 +573,14 @@ fn stress_render_combat_cost() {
         burning: true,
         falling: true,
         seed: 1,
+        effect: None,
     }];
     let crashes = [Crash {
         position: Vec3::new(-150.0, 0.0, -450.0),
         time: now - 6.0,
         size: 20.0,
         seed: 9,
+        effect: None,
     }];
     let scene = r
         .upload_scene(&SceneDesc {

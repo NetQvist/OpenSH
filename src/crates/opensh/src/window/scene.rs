@@ -228,6 +228,7 @@ impl Scene3d {
         renderer.set_launches(None);
         renderer.set_hull_water(None);
         renderer.set_hull_streams(&[], &[]);
+        renderer.set_hull_bubbles(&[]);
         renderer.set_terrain(None);
         renderer.reset_exposure();
         renderer.set_overlay(None);
@@ -773,6 +774,7 @@ impl Scene3d {
             hulls: &effects.hulls,
         }));
         renderer.set_hull_streams(&effects.streams, &effects.streamed_hulls);
+        renderer.set_hull_bubbles(&effects.bubbles);
     }
 
     /// Lights the frame (sky, flares) and picks what it shows: the boat's room when one is

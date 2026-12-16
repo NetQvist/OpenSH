@@ -161,6 +161,15 @@ impl Renderer {
         self.hull_water.streamed.extend_from_slice(streamed);
     }
 
+    /// Sets the boats' hull bubble nodes of every following frame (call every frame, empty to
+    /// clear; `documentation/rendering/propeller-wash.md`, "Hull bubbles"): single bubbles
+    /// rising off each node while it is under the sea. Drawn with a sea and
+    /// [`EffectsSettings::particles`].
+    pub fn set_hull_bubbles(&mut self, bubbles: &[crate::HullBubble]) {
+        self.hull_water.bubbles.clear();
+        self.hull_water.bubbles.extend_from_slice(bubbles);
+    }
+
     /// Sets (or with `None` clears) interior mode for every following frame
     /// (`documentation/rendering/interiors.md`, "Interiors"; build the frame with
     /// [`crate::InteriorView::prepare`]). While set, frames draw only the instances: no

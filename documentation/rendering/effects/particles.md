@@ -202,8 +202,8 @@ The weapons' effects are the particle library's generators where the data links 
   sea's answer on the surface when the shock arrives, its full size down to 40 m, 0.4 of
   it at 90 m, none deeper; a launched charge's splash and bubbles: `opensh_app::charge_bursts`)
   and the combat frame's `Burst::effect` / `MuzzleFlash::effect` (shell splashes and hits,
-  gun fire turned along the barrel; the muzzle keeps its point light; flak keeps OpenSH's
-  burst). A burst lives its effect's duration (its generators' lives plus their
+  gun fire turned along the barrel; the muzzle keeps its point light; flak bursts their
+  round's `Detonation` effect). A burst lives its effect's duration (its generators' lives plus their
   particles', at most 60 s). Without the data's effects (no library, no links) OpenSH's own
   procedural effects stay.
 - **Cost**: a charge at 10–30 m 158–169 particles against 132–140 of our own, a gun action
@@ -211,6 +211,39 @@ The weapons' effects are the particle library's generators where the data links 
 - *Seen*: the deck camera's gun fire is a large star glare for about a second (its halo
   bitmaps are 20–30 units wide); the 76–203 mm shells' splash is small (about 8 m wide,
   3 m high), as the data has it.
+
+### Flak
+
+A time-fused round bursting in the air (the simulation's `ShellBurst { air: true }`) plays
+its round's `amun_Shell` `Detonation.effect` (every set's anti-aircraft shells link
+`@AAGun_explosion`: an additive flash and a smoke puff), by the bore nearest the round's
+(`WeaponEffects::flak_burst`); at a bore with more than one link (the 88 mm's flak and star
+shell) the one most rounds share. Without a link OpenSH's procedural burst stays.
+
+### Aircraft
+
+`opensh_app::air_effects` (read at load with the weapons' effects; notes:
+`notes/formats/controllers/dat-effects.md`, "Aircraft effects"):
+- **Damage trails**: `Zones.cfg`'s zones link the library's `#plane…` effects with the
+  damage share they start at; the simulation keeps one health per aircraft, so each effect
+  starts at the least damage any zone gives it (*our reading*), and an aircraft shows the
+  trail starting last at or below its damage (1 − health; a falling aircraft the last).
+  Effects whose generators keep running (`RunMode` 1 or 2: `#plane_damaged`, OAE's
+  `#plane_smoke`, `#plane_on_fire`) are trails, drawn along the aircraft's path with the
+  shared `data_effect::emit_along` (each puff left where the aircraft was at its birth);
+  one with additive bitmaps burns (the trail keeps its point light). Below the first start
+  no trail.
+- **Splinter burst**: the one-off effect among the links (`#Plane_splinter_explosion`)
+  bursts once where the aircraft is when its health falls past its share
+  (`AircraftDamaged`, `AircraftDestroyed`).
+- **Crash**: the aircraft models' `WaterInteraction` creates
+  `#Plane_splinter_explosion_on_water` when the fuselage meets the sea; the first model
+  with a link (in path order) gives it for all (*our choice*: every stock aircraft model
+  links the same one, all but a few of the packs'; reading them all costs tens of
+  megabytes). The crash (`AircraftCrashed`) plays it in place of OpenSH's procedural
+  column and fireball; the flash keeps its light.
+- Without the links (no `Zones.cfg` links, no library) OpenSH's procedural smoke trail,
+  flames and crash stay.
 
 ## Hull spray
 

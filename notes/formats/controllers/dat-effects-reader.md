@@ -70,6 +70,28 @@ in all three sets (identical); the packs' `Baza_FX` libraries for `EffectsProxim
   scale. Stock splashes: `&Bullet_water_splash` up to 40 mm, `&Shell_water_explosion` 76–203
   mm, `&Big_Shell_water_explosion` from 356 mm; explosions `@Bulet_spark` or
   `#Shell_fire_explosion`.
+- *Confirmed* (2026-12-16, all three sets): `amun_Shell` `Detonation.effect` links the
+  library's `@AAGun_explosion` for every `…_AA_shell` (stock and OAE 16 rounds, GWX 18) and
+  `@Starshell` for the 88 mm star shell; `Detonation.range` 50000. `@AAGun_explosion`: two
+  generators, `RunMode` 0: additive flashes (life 0.1, rate 30, sizes 1.5 and 0.4) and a
+  puff (`GlobalScale` life 0.5, velocity 0.2; additive life 2.5, two alpha smoke bitmaps life
+  3.5 ± 1, size 1.5, opacity 0.3 and 0.8, at most 7).
+- *Confirmed* (2026-12-16): `data/Zones.cfg`'s aircraft zones link `Effect<n>=#plane_damaged,
+  <start %>`, `#plane_on_fire`, `#Plane_splinter_explosion` (some commented out), OAE also
+  `#plane_smoke`. The sets differ: the least starts are stock damaged 20, on fire 30 (the
+  fuel bunker; the engine 20 / 60); OAE smoke 30, damaged 80, on fire 70, splinter 100; GWX
+  damaged 40, on fire 60, splinter 70. `#plane_damaged` (stock, GWX): `RunMode` 2, one smoke
+  bitmap life 3 ± 1, rate 50, cap 320, size 2, weight −1, opacity 0.8, inertia 0.2,
+  `VelocityScale` 0.2; `#plane_on_fire` the same smoke at opacity 1 and an additive flame
+  (life 0.2, rate 100, size 1.1) with a halo child (additive size 15, opacity 0.02);
+  OAE's versions `RunMode` 1, shorter and fainter. `#Plane_splinter_explosion`: `RunMode` 0,
+  three additive flashes (life 0.1, rate 30, sizes 2 / 1.2 / 0.7). Not linked by any data:
+  `#Plane_catastrophic_explosion`, `#plane_fuel_explosion`, `#plane_oil_explosion`.
+- *Confirmed* (2026-12-16): every aircraft model's fuselage carries a `WaterInteraction`
+  (`StopAllParticles` true, `CreateObject` the library's `#Plane_splinter_explosion_on_water`,
+  `WorldLink` false, `Depth` 0): all 13 stock aircraft models, OAE 29 of 32, GWX 67 of 69,
+  the same id in all. The effect: two splinter-flash generators (`LifeTime` 16, area 0.35 /
+  40°) and a child of three alpha spray bitmaps (life 15 × 0.7, sizes 7 / 7 / 15, one each).
 - *Confirmed*: the guns' `wpn_Cannon` `Fire.effect`: `$AA_Gun_muzzle_flash`,
   `$MGun_muzzle_flash`, `$Gun_muzzle_flash`, `$Gun_deck_camera_muzzle_flash` (the 88 mm deck
   gun), `$Big_muzzle_flash`.

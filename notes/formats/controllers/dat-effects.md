@@ -442,8 +442,12 @@ applied by the reader.)
   `LifeTime` 10 or 5, `RunMode` 1, area 0.05 / 2°, `GlobalScale` life 1.5, density 0.8 (or
   1.2 / 1.2, 1 / 1); one bitmap on `$bubble_01` (single bubble), cap 20 or 30, life 2 (or
   1.5 ± 0.2), rate 20 or 30, size 0.01, speed 0.1 up, weight −0.2, opacity 0.9 over 0.3 →
-  1 → 0, white: single small bubbles rising off the dived boat.
+  1 → 0, white: single small bubbles rising off the dived boat. Every node has
+  `VisibleUnderWater` `Under` true; the stock VIIC's generators are byte-identical in all
+  three sets. (2026-12-16) The boat models' other controllers are the caustics, shadow,
+  mip-map bias and water reflection ones: nothing in the data switches the nodes by speed,
+  depth or height (*Likely*: they run whenever the node is under the sea).
 
-OpenSH reads the eject and trail links (`opensh_app::torpedo_bubbles`; drawn as
-`documentation/rendering/moving-parts.md`, "Torpedo launches", describes); the hull
-generators are not drawn.
+OpenSH reads the eject and trail links (`opensh_app::torpedo_bubbles`) and the hull nodes
+(`opensh_app::hull_bubbles`), drawn as `documentation/rendering/moving-parts.md`, "Torpedo
+launches", and `propeller-wash.md`, "Hull bubbles", describe.

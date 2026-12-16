@@ -151,6 +151,8 @@ pub(crate) struct HullWaterState {
     /// The stream sets' running nodes ([`crate::Renderer::set_hull_streams`]; kept apart
     /// from the hulls, set by their own call).
     pub streams: Vec<crate::HullStream>,
+    /// The boats' hull bubble nodes ([`crate::Renderer::set_hull_bubbles`]).
+    pub bubbles: Vec<crate::HullBubble>,
     /// The places of the hulls whose data draws the water off their casing (a stream set):
     /// [`drain`] leaves them out.
     pub streamed: Vec<Vec3>,

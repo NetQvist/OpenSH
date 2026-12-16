@@ -381,6 +381,32 @@ impl Renderer {
                 count.particles
             );
         }
+        // The bubbles rising off the boats' hulls under water (`propeller-wash.md`, "Hull
+        // bubbles").
+        if fx.particles && !v.indoor && v.ocean && !self.hull_water.bubbles.is_empty() {
+            let frame = crate::effects::hull_spray::SprayFrame {
+                time: self.effects.time,
+                density: fx.particle_density,
+                tint: glam::Vec3::ONE,
+                wind: self.effects.wind,
+                camera: camera.position,
+                per_px: 2.0 * (0.5 * camera.fov_y).tan() / v.height.max(1) as f32,
+                sea: true,
+                surface: &sea_surface,
+            };
+            let count = crate::effects::hull_bubbles::bubbles(
+                &self.hull_water.bubbles,
+                &self.effects.hull,
+                frame,
+                groups,
+                &mut scratch.sprays,
+            );
+            tracing::trace!(
+                "hull bubbles: {} nodes, {} particles",
+                count.nodes,
+                count.particles
+            );
+        }
         // Spray blown off the crests in a storm (`effects/particles.md`, "Storm spray").
         if v.ocean && fx.particles && !v.indoor {
             crest_spray(

@@ -91,10 +91,35 @@ renderer.set_effect_sprite(EffectSprite::Wash(i), Some((&texture, SpriteAlpha::A
 - Seen from below the bubbles use the under-water light, fog and near veil of "Under water"
   (`water_veil`, as the hulls and the sea bed: with the fog alone near bubbles kept their
   full daylight and read white against the veiled hull).
-- Not drawn: the boats' own hull bubbles (`@Secondary_bubbles_…` generators of the model,
-  the few bubbles rising off the casing in the observed view; data in
-  `notes/formats/controllers/dat-effects.md`, "Torpedo bubbles"). The torpedoes' own
-  bubbles: `moving-parts.md`, "Torpedo launches".
+- The torpedoes' own bubbles: `moving-parts.md`, "Torpedo launches".
+
+**Hull bubbles** (`opensh_app::hull_bubbles`, `opensh_render::effects::hull_bubbles`):
+strings of single small bubbles rising off a dived boat's casing, tower and fore deck.
+- **Data**: every boat's model carries 15–17 nodes along its casing, tower rails and fore
+  deck with a `ParticleGenerator` seen under water (`VisibleUnderWater` `Under`; the node
+  names start `@Secondary_bubbles_`; format: `notes/formats/controllers/dat-effects.md`,
+  "Torpedo bubbles", "Hull"). Read per boat class when its first unit is seen, the nodes'
+  places in the model (the waterline lift taken off) and their generators registered with
+  the classes' hull sprays (`HullSprayBook::add_set`, sprites resolved as the sprays'),
+  equal generators once.
+- **When**: the generators run all along (`RunMode` 1; the data gives no speed, depth or
+  height window): a node under the sea shows its string, one above it nothing; so they
+  show while the boat is dived or awash, at any speed (*our reading*).
+- **Drawn**: each node emits continuously on a lattice of the simulation time (the shared
+  `data_effect::emit_along`, as the torpedoes' trails): at most `MaxParticles` alive, each
+  bubble starting where its node was at its birth (`InertiaCoef` 0: left in the water as
+  the boat moves on, the string leaning aft under way), rising by the data's speed and
+  weight, gone within a metre below the surface. The data's speed is read in m/s (as the
+  torpedo trails'); sizes in the data's 10 m unit (0.1 m bubbles). A pixel floor (1.5 px,
+  fainter as it widens) keeps far bubbles from flickering; nodes beyond 250 m and more
+  than 6 000 bubbles a frame are not drawn (ours, `documentation/open-values.md`).
+- **Game call**: `opensh_present` pushes each dived boat's nodes (place, turn, velocity)
+  into `EffectsBuffers::bubbles`; the game hands them to `Renderer::set_hull_bubbles`
+  every frame next to the hull streams (window and museum).
+- **Checked**: unit tests of the reader (units in metres) and of the drawing (capped,
+  under the sea, left behind under way, same input same bubbles); stills of a dived Type
+  VII from beside and from behind (`tools/local/effects5/bubbles-*.png`, local) against
+  the observer's picture of the original (`notes/observed/presentation/underwater.md`).
 
 **Game call** (`opensh` crate): each frame, for every screw of every visible ship or
 submarine (the model's propeller nodes posed with the hull; the player's and AI units),
