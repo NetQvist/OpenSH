@@ -147,6 +147,9 @@ pub struct Audio {
     live: HashSet<VoiceId>,
     streams: HashMap<VoiceId, StreamEntry>,
     finished: Vec<VoiceId>,
+    /// The offline backend's stream pumps, filled on the caller's thread
+    /// ([`Audio::pump_streams`]); other backends decode on threads.
+    pumps: Vec<stream::Pump>,
 }
 
 impl std::fmt::Debug for Audio {
@@ -177,6 +180,7 @@ impl Audio {
             live: HashSet::new(),
             streams: HashMap::new(),
             finished: Vec::new(),
+            pumps: Vec::new(),
         }
     }
 
@@ -401,8 +405,23 @@ impl Audio {
                 sample_rate: st.sample_rate,
             },
         );
-        stream::spawn(st.pump);
+        if matches!(self.backend, Backend::Offline) {
+            let mut pump = st.pump;
+            if pump.fill() {
+                self.pumps.push(pump);
+            }
+        } else {
+            stream::spawn(st.pump);
+        }
         Ok(id)
+    }
+
+    /// The offline backend: fills every stream's ring as far as it goes now, on this
+    /// thread. Call it before rendering the mixer, so the streams (music, long sounds) are
+    /// as far ahead as the mix needs and the mix is the same every run. Nothing to do for
+    /// the other backends (their streams decode on threads).
+    pub fn pump_streams(&mut self) {
+        self.pumps.retain_mut(stream::Pump::fill);
     }
 
     /// Progress of a streamed voice; `None` for other or finished voices.

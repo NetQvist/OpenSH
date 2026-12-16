@@ -371,6 +371,19 @@ impl Pump {
         self.producer.is_abandoned() || self.shared.stop.load(Ordering::Relaxed)
     }
 
+    /// Fills the ring as far as it goes now, on the caller's thread (the offline backend's
+    /// streams, `Audio::pump_streams`: filled before each render, a mix is the same every
+    /// run). False once the pump is done: the source ended or the stream was dropped.
+    pub fn fill(&mut self) -> bool {
+        loop {
+            match self.step() {
+                Step::Progress => {}
+                Step::Idle => return !self.abandoned(),
+                Step::Ended => return false,
+            }
+        }
+    }
+
     /// Runs on a thread until the source ends or the stream is dropped.
     pub fn run(mut self) {
         loop {

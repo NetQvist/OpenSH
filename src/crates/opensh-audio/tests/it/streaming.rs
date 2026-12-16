@@ -3,7 +3,6 @@
 //! rig waits for them to stay ahead of the render exactly as a device callback would.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use opensh_audio::music::{MusicPlayer, Order, Situation, crossfade_gains};
 use opensh_audio::pcm::{PcmBuffer, encode_wav};
@@ -56,23 +55,12 @@ impl Rig {
         }
     }
 
-    /// Waits until the decoders are ahead of the next `dt` seconds, renders them (left
-    /// channel returned) and lets the audio front end and the player react.
+    /// Fills the streams (the offline backend pumps them on this thread), renders the next
+    /// `dt` seconds (left channel returned) and lets the audio front end and the player
+    /// react.
     fn step(&mut self, dt: f32, ids: &[VoiceId], player: Option<&mut MusicPlayer>) -> Vec<f32> {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        for &id in ids {
-            while let Some(i) = self.audio.stream_info(id) {
-                if i.played_seconds == 0.0 || i.decoder_ended || i.queued_seconds >= 2.0 * dt {
-                    break;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "decoder thread too slow: {i:?} at {}",
-                    self.now
-                );
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        }
+        let _ = ids;
+        self.audio.pump_streams();
         let frames = (dt * RATE as f32) as usize;
         let mut buf = vec![0.0; frames * 2];
         self.mixer.render(&mut buf, 2);
@@ -401,4 +389,30 @@ fn missing_and_placeholder_tracks_are_skipped() {
     player.set_situation(Situation::Joy);
     rig.step_all(0.05, &mut player);
     assert!(player.is_playing());
+}
+
+#[test]
+fn an_offline_mix_with_a_stream_is_the_same_every_run() {
+    let samples: Vec<i16> = (0..22_050).map(|i| ((i * 37) % 20_000) as i16).collect();
+    let mix = || {
+        let mut files = MemoryFiles::default();
+        files.insert("data/Sound/Music/a.wav", wav(22_050, samples.clone()));
+        let mut rig = Rig::new(files);
+        let id = rig
+            .audio
+            .play_stream(
+                "data/Sound/Music/a.wav",
+                StreamParams {
+                    looping: true,
+                    ..StreamParams::default()
+                },
+            )
+            .unwrap();
+        (0..60)
+            .flat_map(|_| rig.step(0.05, &[id], None))
+            .collect::<Vec<f32>>()
+    };
+    let a = mix();
+    assert!(a.iter().any(|s| s.abs() > 0.1));
+    assert_eq!(a, mix());
 }

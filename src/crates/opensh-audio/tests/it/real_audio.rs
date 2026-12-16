@@ -409,17 +409,8 @@ fn real_audio_music_player_offline() {
                 n if n < 120.0 => Situation::Battle,
                 _ => Situation::Victory,
             });
-            // Stay ahead like a device would: the decoder threads are real.
-            let wait = Instant::now();
-            while let Some(id) = player.current_voice()
-                && let Some(i) = audio.stream_info(id)
-                && i.played_seconds > 0.0
-                && !i.decoder_ended
-                && i.queued_seconds < 0.2
-                && wait.elapsed() < Duration::from_secs(2)
-            {
-                std::thread::sleep(Duration::from_millis(1));
-            }
+            // Offline: the streams are filled on this thread before each render.
+            audio.pump_streams();
             mixer.render(&mut buf, 2);
             peak = buf.iter().fold(peak, |p, s| p.max(s.abs()));
             audio.update(0.0);

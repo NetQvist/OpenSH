@@ -273,7 +273,12 @@ fn play(bank: &Arc<SoundBank>, args: &Args) -> Result<()> {
         let frames = (seconds * settings.sample_rate as f32) as usize;
         let mut mix = vec![0.0f32; frames * 2];
         let t = Instant::now();
-        mixer.render(&mut mix, 2);
+        // In blocks, the streams filled before each (the offline backend has no decoder
+        // threads).
+        for block in mix.chunks_mut(2 * 4096) {
+            audio.pump_streams();
+            mixer.render(block, 2);
+        }
         let dt = t.elapsed();
         audio.update(0.0);
         println!(

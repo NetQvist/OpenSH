@@ -370,9 +370,10 @@ impl GameAudio {
         let speech = speech_index(&bank, false);
         let speech_messages = MessageTable::load(files.as_ref());
         let creak_sounds = CreakSounds::from_bank(&bank);
-        // Music volume 0: no music at all (its streams decode on threads, so an offline
-        // mix with music is not sample-exact between runs). A device keeps the player:
-        // the options page can turn the music up later.
+        // Music volume 0: no music at all (an offline mix then needs no music file). A
+        // device keeps the player: the options page can turn the music up later. Offline
+        // streams are filled before each render (`Audio::pump_streams`), so a mix with
+        // music is the same every run.
         let music = (options.music > 0.0 || matches!(output, Output::Device | Output::Null))
             .then(|| load_music(&bank, seed))
             .flatten();
@@ -754,6 +755,8 @@ impl GameAudio {
     /// Offline output: renders the mix up to simulation time `seconds`.
     pub fn render_until(&mut self, seconds: f64) {
         if let Some(sink) = self.offline.as_mut() {
+            // The streams filled here, not on threads: the mix is the same every run.
+            self.audio.pump_streams();
             sink.render_until(seconds);
         }
     }

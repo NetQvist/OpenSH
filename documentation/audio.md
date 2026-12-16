@@ -13,7 +13,7 @@ formats: `notes/formats/sdl.md` (the sound definition table) and `notes/formats/
 | `bank` | `SoundBank::open(files)` finds the one `.sdl` under `data/Sound` by extension, resolves every `WaveName` (as a path below `data/Sound`, else by file name in any sub-folder), converts records to `SoundDef` (linear gain, bus, radii …), decodes lazily into an LRU cache with a byte budget (`with_budget`, default 256 MiB), `preload` for worker threads, `variants(path)` for numbered file series. `SoundFiles` abstracts the file source (`Vfs`, or `MemoryFiles` in tests). |
 | `pcm` | `PcmBuffer` (interleaved `i16`, mono/stereo), `decode` by magic: own RIFF/WAVE reader, Ogg Vorbis via `lewton` (a stream it refuses, e.g. one GWX speech file, falls back to `symphonia` Vorbis through `mp3::Mp3Reader::vorbis`; see below), MP3 via `mp3`; `encode_wav` for tools. |
 | `mp3` | `Mp3Reader`: pull decoder over `symphonia` (MP3 only, MPL-2.0; ADR 0018). |
-| `stream` | Streaming decode: `PcmSource` (Vorbis, MP3, WAV), `Pump` fills a wait-free ring of stereo `i16` from a decoder thread (`spawn`) or by hand (`step`, tests); looping restarts the decoder and keeps pushing (no gap); `StreamShared` counters (pushed/consumed frames, underruns, ended). |
+| `stream` | Streaming decode: `PcmSource` (Vorbis, MP3, WAV), `Pump` fills a wait-free ring of stereo `i16` from a decoder thread (`spawn`; device and null backends) or on the caller's thread (`fill`: the offline backend keeps its pumps and `Audio::pump_streams` fills them before each render, so an offline mix with music or other streams is the same every run; `step` by hand); looping restarts the decoder and keeps pushing (no gap); `StreamShared` counters (pushed/consumed frames, underruns, ended). |
 | `music` | `MusicPlayer`: a playlist per situation from `music.cfg` (`opensh_formats::music`), debounce, shuffle or sequence, streamed tracks, equal-power cross-fades (`crossfade_gains`). |
 | `creaks` | `HullCreaks` (seeded scheduler: depth, dive rate, damage -> level 1..4 and timing) and `CreakSounds` (the four files). |
 | `spatial` | `Listener`, `distance_gain`, `pan`/`pan_gains`, `doppler`, `cutoff`/`lowpass_coefficient`, `occlusion_gain` — pure functions. |
@@ -62,7 +62,8 @@ if let Some(c) = creaks.update(dt, &HullState { depth, depth_rate, damage }) { s
   the listener and sources must use the same frame.
 - Streams (`play_stream`) are 2D stereo on a bus (music by default) with gain and fades through `set_volume`/`stop`; up to 8 at once; the ring holds 4 s by default, so the player sees a piece end 4 s ahead and can start the next one under the fade.
 - Backends: `Audio::open_device` (cpal), `Audio::null` (headless: `update(dt)` advances
-  the mixer), `Audio::offline` (returns the `Mixer`; call `render(&mut buf, channels)`).
+  the mixer), `Audio::offline` (returns the `Mixer`; call `Audio::pump_streams` and then
+  `render(&mut buf, channels)`; `GameAudio::render_until` does both).
 - One observer thread for `Audio` (single-producer ring). `SoundBank` is `Send + Sync`.
 
 ## Mixing rules
@@ -242,7 +243,8 @@ state: a loaded game starts with none.
   gate (`limit`: radius, per-source merging, per-sound window, global cap and replacement, a
   30 s flood of ten mounts).
 - Streaming and music (`tests/it/streaming.rs`, default, offline backend with synthetic WAV files in
-  memory and real decoder threads): equal-power curve, a stream plays once and ends, a 120 s
+  memory, streams pumped before each render): equal-power curve, a stream plays once and ends,
+  the same mix twice from the same start, a 120 s
   looping render (resampled 22.05 -> 48 kHz) with zero underruns and no step at the loop point,
   playlist in sequence and as a seeded shuffle bag, debounce / minimum duration / victory
   override / `LOOP`, cross-fade without a gap, placeholder and missing tracks; unit tests for the

@@ -2,8 +2,6 @@
 
 ## Open points
 
-- Offline mixes with music are not sample-exact (stream pumps run on threads); a
-  synchronous pump for the offline backend would fix it (audio).
 - Music: how the original picks situations (Joy's back-in-harbour and mission-accomplished
   rules are ours).
 - Front end: texture quality is stored but changes nothing (`game/settings.md`: vertical
