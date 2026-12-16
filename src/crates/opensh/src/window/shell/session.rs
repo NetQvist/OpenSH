@@ -91,6 +91,8 @@ impl Shell {
         let Some(mut g) = self.game.take() else {
             return;
         };
+        // A multiplayer battle: its results from the state before it goes (`net.rs`).
+        self.net_left_game(&g);
         // A drag held to the end gives the cursor back.
         g.input.end_drag();
         if let Some(r) = self.running.as_ref() {

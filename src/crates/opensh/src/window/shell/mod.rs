@@ -9,6 +9,7 @@ mod bench;
 mod display;
 mod loading;
 mod menu;
+mod net;
 mod saves;
 
 mod events;
@@ -124,6 +125,8 @@ pub(in crate::window) struct Shell {
     pub(in crate::window) bench: Option<bench::Bench>,
     /// The replay to play in the game being loaded (`--replay`, `crate::replay`).
     pub(in crate::window) replay: Option<Box<crate::replay::Playback>>,
+    /// The multiplayer session (`crate::net_game`, `net.rs`), made at its first page.
+    pub(in crate::window) net: Option<Box<crate::net_game::NetGame>>,
 }
 
 impl Shell {
@@ -348,6 +351,7 @@ pub fn run(args: &Args) -> Result<()> {
         mod_options: profile.mod_options_page(),
         bench,
         replay: None,
+        net: None,
     };
     if let Some((loaded, playback)) = ready {
         shell.replay = playback;

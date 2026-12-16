@@ -35,6 +35,9 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--crew` | headless: open the crew and damage screen (F7) for the screenshot |
 | `--spotting <kind>[:hover\|:ticked]` | headless: show the contact dialog (warship, merchant, submarine, aircraft) in the screenshot, with the pointer on its first line or its tick box ticked |
 | `--seed N` | simulation seed (default 1; also seeds the waves) |
+| `--host [PORT]`, `--mp-mission <name>`, `--mp-generated`, `--mp-players N`, `--mp-name <name>` | headless multiplayer (`multiplayer.md`): host a battle on PORT (default 47624) with the multiplayer mission's folder name (default: a generated battle with `--seed`), wait for N players (host included, default 2), run `--seconds` and print the end state's hashes |
+| `--join <address[:port]>` | headless multiplayer: join the battle hosted there, follow it for `--seconds` and print the end state's hashes |
+| `--port N` | window: the port the multiplayer Create game listens on (default 47624, *our choice*) |
 | `--replay <file>` | play a replay back (`replays.md`): in the window, with free cameras and time compression, no orders taken; with `--verify` headless at full speed, printing `match` or the tick of the first difference (exit code 1) |
 | `--import-career <folder>` | import a career of the original game from its career folder into the careers folder next to the settings file, print the save and what was not carried over, and exit (`../campaign/career-import.md`) |
 | `--record <file>` | headless: record the run as a replay into this file (window games record themselves only with the setting `[Replays] Record=1`, off by default; `replays.md`) |

@@ -28,6 +28,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `sound.md` | Sound in the game. | wiring game events to sounds. |
 | `saving.md` | Saving and loading. | changing save/load in the game. |
 | `replays.md` | Replays: recording the start and the orders, playback in the window, the headless check. | changing replays, the order stream, or anything that may break determinism. |
+| `multiplayer.md` | Multiplayer: joining by address, the lobby, the battle's start, lockstep on orders, resync, chat, results, headless battles. | touching multiplayer, the sim thread's lockstep, or anything that may break determinism. |
 | `patrols.md` | Campaign patrol, career patrols, debriefing. | changing a patrol's start, end or debriefing. |
 | `debug-panel.md` | Debug panel of weather and time (`--debug`, Ctrl+F9). | testing the renderer, sensors or sound at a chosen weather or hour. |
 | `memory.md` | Memory: how it is measured (`opensh-memtrack`), what each subsystem holds, the caps and budgets. | adding a cache, a GPU resource or anything that holds memory. |

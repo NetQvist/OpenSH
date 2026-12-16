@@ -114,6 +114,7 @@ impl Shell {
         if self.size.width == 0 || self.size.height == 0 {
             return Ok(());
         }
+        self.net_poll();
         match self.mode {
             Mode::Menu => {
                 if let Some(s) = self.sound.as_mut() {
@@ -135,6 +136,13 @@ impl Shell {
                 set_pointer(game, run);
                 // A mission whose boat was lost: its debriefing (Exit To Menu only).
                 if let Some(model) = game.lost_debrief() {
+                    // A battle's boat: observer or return to base (`net.rs`).
+                    if self.net_boat_lost()? {
+                        return Ok(());
+                    }
+                    let Some(game) = self.game.as_mut() else {
+                        return Ok(());
+                    };
                     game.show_wreck();
                     self.open_debrief(model)?;
                     return Ok(());

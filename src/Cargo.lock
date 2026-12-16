@@ -1639,6 +1639,7 @@ dependencies = [
  "opensh-hud",
  "opensh-map",
  "opensh-memtrack",
+ "opensh-net",
  "opensh-ocean",
  "opensh-player",
  "opensh-present",

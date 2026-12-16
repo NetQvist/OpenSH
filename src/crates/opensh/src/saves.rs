@@ -82,6 +82,10 @@ pub enum Source {
     /// A career patrol: the career is in the save (`[career ...]`), the patrol starts
     /// from its orders.
     Career,
+    /// A multiplayer battle (`crate::net_game`): the mission text with its seats, as the
+    /// host sent it. The text is not written into the file (it travels with the battle's
+    /// start); a file read back has an empty one and cannot be rebuilt.
+    Multiplayer(String),
 }
 
 impl Source {
@@ -93,6 +97,7 @@ impl Source {
             Source::Builtin(n) => format!("{n} scenario"),
             Source::Campaign(s) => format!("campaign patrol from {}", s.time),
             Source::Career => "career patrol".to_string(),
+            Source::Multiplayer(_) => "multiplayer battle".to_string(),
         }
     }
 
@@ -136,6 +141,9 @@ impl Source {
             Source::Career => {
                 s.set("Source", "career");
             }
+            Source::Multiplayer(_) => {
+                s.set("Source", "multiplayer");
+            }
         }
     }
 
@@ -166,6 +174,7 @@ impl Source {
                 })
             }
             "career" => Source::Career,
+            "multiplayer" => Source::Multiplayer(String::new()),
             other => return Err(s.bad("Source", other)),
         })
     }
@@ -384,6 +393,11 @@ pub fn rebuild(
             let (s, p) = career_scenario(vfs, rules, careers_dir, &file.doc, file.seed)?;
             (s, Some(p), true)
         }
+        Source::Multiplayer(text) => (
+            crate::net_game::battle::scenario_of(vfs, text, file.seed)?,
+            None,
+            true,
+        ),
     };
     let catalog = UnitCatalog::build(vfs);
     let data = RestoreData {

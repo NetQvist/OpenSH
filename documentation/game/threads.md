@@ -32,6 +32,15 @@
   included) and writes the replay when it stops; a playback gives the recorded orders and
   requests at their ticks instead of the channel's (dropped), checks the state hashes and
   holds still (paused) at the recording's end.
+- **Multiplayer** (`ReplayMode::Net`, `net_game::lockstep`, `multiplayer.md`): the host's
+  thread *leads*: it runs the lowest compression the players ask for, at most 2 s of game
+  time ahead of the slowest client, records each tick's orders and sends them with the state
+  hashes after every batch. A client's thread *follows*: it runs exactly the ticks the host
+  allowed with the host's orders, sends its own orders to the host instead of applying them,
+  ignores its pause, acknowledges its tick every 250 ms and compares the hashes (a
+  difference asks for a resync: the state is replaced by the host's). A pump thread per
+  machine (`net_game::pump`) carries the session's messages to the thread; the rebuild of a
+  resync's save happens there (it reads data), never on the simulation thread.
 - **Main thread** (`window/`): winit events, input → `Order`s and career requests
   (`SimControl::Patrol`, from the board's `BoardReader::request`) over the channel, takes
   the mailbox each frame and renders. Orders and requests given while paused apply when

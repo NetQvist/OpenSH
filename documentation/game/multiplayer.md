@@ -1,0 +1,149 @@
+# Multiplayer
+
+Co-operative wolfpack battles between machines that connect directly by address (ADR 0025;
+the original's: `notes/observed/ui/multiplayer.md`). The network crate is `opensh-net`
+(messages, frames over TCP, the host's session, the client's connection); the game's part is
+`crates/opensh/src/net_game/` and `src/window/shell/net.rs`. The pages are the data's
+(`documentation/ui/multiplayer-pages.md`).
+
+## Model
+
+One machine hosts, the others join it by address; there is no discovery. Every machine runs
+the whole simulation; only the players' orders, the time compression and the state hashes
+travel (lockstep on orders, the host leading). Nothing of the simulation is sent but the
+start and a resync's save.
+
+| Part | File | Content |
+|------|------|---------|
+| Lobby values | `net_game/lobby.rs` | The hello's checks, the boats to pick, the settings between the pages and the session, the room's rows, the chat rule |
+| Battle | `net_game/battle.rs` | The data's multiplayer missions; building the battle (seats, realism, crews, weather, start save); rebuilding it on every machine |
+| Lockstep | `net_game/lockstep.rs` | Leading and following on the simulation thread (`sim_thread`, `ReplayMode::Net`) |
+| Pump | `net_game/pump.rs` | One thread per machine between the session and the simulation thread |
+| Results | `net_game/results.rs` | WOLFPACK RESULTS and RANKING from the state |
+| Headless | `net_game/headless.rs` | Battles without the window (`--host`, `--join`), the tests' machines |
+| Window | `net_game/controller.rs` (the battle part: `controller/in_battle.rs`), `window/shell/net.rs` | The pages' actions, the lobby's news, the battle's load, chat, the boat's loss, the results |
+
+## Joining
+
+The player names themselves, then joins by address (`host[:port]`, IPv6 in brackets; the
+port defaults to 47624, *our choice*, `opensh_net::DEFAULT_PORT`) or creates a game. Create
+game listens on all interfaces on `--port` (default the same). Joining waits up to 5 s for
+the host's answer (*our choice*).
+
+The hello carries the protocol version, the build (the package version, the target, and
+`no-land` when the world's sea floor is left out: `--no-land` changes the simulation), the
+data profile and its layers, and the data's fingerprint (`replay::data_fingerprint`). The
+host refuses any difference ("Wrong game version"), a wrong password, a full or a started
+session; the join page shows why. A client whose host closes or kicks it, or whose
+connection breaks, is back on the join page with the reason.
+
+## The lobby
+
+The host's settings pages choose the battle: Normal plays a multiplayer mission of the
+language's folder, Generated a battle from the generator's choices
+(`opensh_campaign::generated`). The missions are the folders under the
+`[MultiMissions]` entry of `data/Cfg/Localization.cfg` for the text language (its
+position in `opensh_formats::language::CODES`), else the first entry (English), else
+`data/MultiMissions/English`; one mission per folder, its seats the commander submarines
+(`opensh_sim::mission::seats`). A set without multiplayer missions offers the generated
+battle only.
+
+The session room lists the players (host first, in join order), their boat, crew grade,
+readiness and round trip. With "Allow U-Boat Selection" a player picks a class from the
+data's boat list (`Basic.cfg`, each unit class once); with "Allow Crew Selection" a crew
+grade. The host enforces both: a choice the settings do not allow is ignored at the start.
+Start works only when every client is ready ("Please wait for all players ready!").
+
+## The start
+
+Start locks the session and counts down 3 s (*our choice*: `LOCK_SECONDS`; the clients see
+"Synchronizing"). The host then builds the battle:
+
+1. The mission text: the chosen mission, or the generated battle for the number of players
+   (its first player's class, else the first class of the boat list the generator takes).
+2. The seats: player *n* (lobby order, host first) takes seat *n* with their class
+   (`seats::apply_seats`).
+3. The scenario loaded seated with the session's seed: every commander submarine a crewed
+   player boat.
+4. The difficulty's realism preset (the data's preset table, `menu::realism_model`).
+5. Each player's crew grade where chosen (recruit, regular, veteran: rating 1 to 3,
+   `crew::load_boat_crew`).
+6. The start weather as a single mission draws it, with the sensors' visibility.
+7. The first tick captured as a patrol save body.
+
+The start message carries the seated mission text, the save, its tick and the seats
+(player and unit). Every machine, the host too, rebuilds the scenario from the text
+(`saves::Source::Multiplayer`) and restores the save into it, so all start from the same
+state. Each machine's own boat is its seat's unit: the snapshots are taken for it
+(`Snapshot::capture_for`), and its orders are its own boat's only.
+
+Unlimited torpedoes is a session setting but has no simulation rule yet (no realism option
+carries it); the host logs that it is not built.
+
+## Lockstep
+
+The simulation thread runs with `ReplayMode::Net` (`threads.md`):
+
+- **Lead** (the host): runs at the lowest compression any player asks for, at most
+  2 s × 20 ticks × compression ahead of the slowest client's acknowledged tick (*our
+  choice*: `LEAD_WINDOW_S`). Its own orders and the clients' (checked: a client may order
+  only its own boat) are applied at the tick they reach the thread and recorded. After each
+  batch, and when the compression or the pause changes, it sends the ticks run with their
+  orders, the state hashes of the ticks that are multiples of 600 (`replay::HASH_EVERY`) and
+  the compression.
+- **Follow** (a client): runs exactly the ticks the host allowed, with the host's orders for
+  each, as fast as it can; its own orders go to the host and come back at their tick. It
+  acknowledges its tick every 250 ms (*our choice*: `ACK_EVERY`). Its pause and compression
+  keys ask the host; the host's pause pauses all. The menus do not pause a battle.
+- **Check**: a client compares its state hash with the host's at every hashed tick. At the
+  first difference it asks for a resync and holds; the host captures its state at its
+  current tick and sends the save; the client's pump rebuilds it (it reads data) and the
+  thread takes the new state.
+
+A player who leaves is told to everyone; their boat stays, under no orders. When the host
+leaves, the session closes for all ("The server has quit. Game over!").
+
+## In battle
+
+- Chat: `\` (*our choice*: the data binds no key; `\` is free in every set's key table)
+  opens the chat page over the running battle; incoming lines go to the message log.
+  Restricted chat (*our reading*): chat in the lobby and after the battle only; Free: in
+  battle too. While the own boat is submerged the page says "Cannot send messages while
+  underwater!".
+- The own boat lost: the final page instead of the debriefing: continue as an observer, or
+  return to base.
+- A battle cannot be saved, and it records no replay.
+
+## Results
+
+When a machine leaves the battle (Exit, return to base, the session gone) it builds WOLFPACK
+RESULTS from its own state: per player, each kill (ship, type, tonnage, renown, allegiance
+from the data's lines, time since the start) or "No sinking"; then RANKING (merchant and
+warship tonnage and renown per captain, renown first). Back closes them to the join page.
+Every machine builds the same tables (the states are equal).
+
+## Headless
+
+`--host [PORT] [--mp-mission NAME | --mp-generated] [--mp-players N] --seconds S` hosts a
+battle, waits for N − 1 players (default 2 players), starts at once, runs S seconds of game
+time and prints the end state's hashes; `--join ADDRESS --seconds S` joins and follows.
+Both take `--script` for their own boat and `--compression`; `--mp-name` names the player.
+The printed line (`multiplayer: tick … state hash … full hash …, N hashes checked, N out of
+step, N resyncs`) is the same on every machine of a battle in step.
+
+## Tests
+
+- Unit tests of the lobby values, the seats, order checking, the lead window, the results.
+- `tests/it/real_multiplayer.rs` (ignored; stock data): a host and a client over loopback
+  play a mission with two seats for 120 s at ×8, orders from both sides (a torpedo from the
+  client); the hashes and the whole state are equal at the end and the client's turn shows
+  on both machines. A disturbed client resyncs and ends in step.
+
+## Not built yet
+
+- Unlimited torpedoes (needs a simulation rule).
+- The data's `net_*` key commands (`keymap::UNHANDLED`); chat uses OpenSH's own key.
+- The loading screen's "Synchronizing" / "Changing Files" lines (the room shows
+  Synchronizing during the countdown).
+- The window's flow is wired but checked only by building; the lockstep itself is tested
+  headless.

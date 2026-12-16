@@ -19,6 +19,7 @@ opensh-fxdata.workspace = true
 opensh-gamesound.workspace = true
 opensh-hud.workspace = true
 opensh-map.workspace = true
+opensh-net.workspace = true
 opensh-memtrack.workspace = true
 opensh-ocean.workspace = true
 opensh-player.workspace = true

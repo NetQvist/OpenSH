@@ -146,6 +146,10 @@ impl Shell {
 
     /// A window event while the game runs: the game takes it, then what it asks for.
     fn game_window_event(&mut self, event: WindowEvent) {
+        // A battle's chat key (`net.rs`).
+        if self.net_chat_key(&event) {
+            return;
+        }
         let Some(game) = self.game.as_mut() else {
             return;
         };

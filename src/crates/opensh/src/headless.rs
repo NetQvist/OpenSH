@@ -82,6 +82,10 @@ fn star_shell(state: &mut opensh_sim::SimState, spec: &str) -> Result<()> {
 
 /// Runs headless for `ticks` ticks.
 pub fn run(args: &Args, ticks: u64) -> Result<()> {
+    // A multiplayer battle (`crate::net_game::headless`).
+    if args.host.is_some() || args.join.is_some() {
+        return crate::net_game::headless::run(args, ticks);
+    }
     let (vfs, profile) = crate::session::open_data(args)?;
     tracing::info!("data profile: {}", profile.profile.name);
     let rules = crate::profile::SetRules::of(&vfs, &profile);

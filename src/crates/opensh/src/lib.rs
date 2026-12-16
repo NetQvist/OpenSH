@@ -53,6 +53,7 @@
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
 //! | [`saves`] | Patrol saves of the running game: save, load, quick save |
 //! | [`replay`] | Replays: recording the start and the orders, playback, the in-step check |
+//! | [`net_game`] | Multiplayer: the session, the battle's start, lockstep on the simulation thread, results |
 //! | [`loss`] | The boat lost: the results page's cause line, the camera circling the wreck |
 //! | [`memory`] | Memory reports: private bytes, the heap by subsystem (`memtrack` feature) |
 //! | [`mod@bench`] | Load benchmark (`--bench`): time marks of start-up and loads, scripted launches, saves and returns to the menu |
@@ -92,6 +93,7 @@ pub mod memory;
 pub mod menu;
 pub mod modes;
 pub mod museum_world;
+pub mod net_game;
 pub mod perf;
 pub mod preload;
 pub mod profile;

@@ -267,6 +267,33 @@ pub struct Args {
     /// them in base, `documentation/rendering/moving-parts.md`, "Pennants").
     #[arg(long)]
     pub pennants: Option<String>,
+    /// Headless multiplayer (`documentation/game/multiplayer.md`): host a battle on this
+    /// port (default 47624, *our choice*) for `--mp-players`, run `--seconds` and print the
+    /// end state's hashes.
+    #[arg(long, num_args = 0..=1, conflicts_with_all = ["join", "mission", "scenario", "campaign", "replay", "menu_script"])]
+    pub host: Option<Option<u16>>,
+    /// Headless multiplayer: join the battle hosted at `<address>[:port]`, follow it for
+    /// `--seconds` and print the end state's hashes.
+    #[arg(long, conflicts_with_all = ["mission", "scenario", "campaign", "replay", "menu_script"])]
+    pub join: Option<String>,
+    /// With `--host`: the multiplayer mission (its folder name under the language's
+    /// `data/MultiMissions` folder).
+    #[arg(long, requires = "host")]
+    pub mp_mission: Option<String>,
+    /// With `--host`: a generated battle (the generator's default choices with `--seed`;
+    /// the default without `--mp-mission`).
+    #[arg(long, requires = "host", conflicts_with = "mp_mission")]
+    pub mp_generated: bool,
+    /// With `--host`: the players of the battle, the host included (it waits for the
+    /// others).
+    #[arg(long, default_value_t = 2)]
+    pub mp_players: u8,
+    /// The player's name in a headless battle.
+    #[arg(long, default_value = "Captain")]
+    pub mp_name: String,
+    /// Window: the port the multiplayer Create game listens on.
+    #[arg(long, default_value_t = opensh_net::DEFAULT_PORT)]
+    pub port: u16,
 }
 
 /// The sound output the flags ask for (`headless` picks the default: off headless, the

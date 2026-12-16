@@ -6,9 +6,10 @@ The ranked work list is `missing.md`; our own constants waiting for observation 
 
 ## Where we are
 
-The game is feature complete in breadth: everything the original does except video playback,
-multiplayer and the mission editor, which stay out of scope until asked for and are kept
-possible (`roadmap.md`). Every unit class, single mission and campaign layer of the three
+The game is feature complete in breadth: everything the original does except video playback
+and the mission editor, which stay out of scope until asked for and are kept possible
+(`roadmap.md`). Multiplayer is built: co-operative battles over direct TCP connections,
+host-led lockstep on orders (`game/multiplayer.md`; its gaps in `missing.md`). Every unit class, single mission and campaign layer of the three
 data sets (stock, OAE, GWX) loads and runs. Work now fills the gaps in `missing.md`, tunes
 the look and the feel against the observations, and keeps the simulation fast
 (`simulation/performance.md` "Performance").
@@ -85,8 +86,7 @@ Decision records: `decisions/README.md` (0001 onwards).
   (actionable items first, then items blocked on an observation of the original, with the
   open questions at the end).
 - Constants that only an observation can settle: `open-values.md`, priority A first.
-- Later phases, designed for but not built: video playback, multiplayer, mission editor
-  (`roadmap.md`).
+- Later phases, designed for but not built: video playback, mission editor (`roadmap.md`).
 - Mod-pack behaviour not yet followed: the surveys `notes/content/mods/oae-behaviour.md` and
   `notes/content/mods/gwx-behaviour.md` list the follow-ups.
 - OAE and GWX gaps (their launcher's other settings, optional mod folders): `missing.md`.

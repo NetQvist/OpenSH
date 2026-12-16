@@ -232,7 +232,7 @@ impl Game {
             &mut scenario,
             own_weather,
             sound,
-            replay.is_play(),
+            replay.keeps_start(),
         )?;
         let (view, compression, script) = start_options(args, rules, &scenario)?;
         probe.at("weather and view");
@@ -591,7 +591,8 @@ impl Game {
     pub(super) fn pause_for_menu(&mut self) {
         self.link.paused_before_menu = self.link.paused;
         self.input.end_drag();
-        if !self.link.paused {
+        // A multiplayer battle runs on behind the menus (the host's pause would hold all).
+        if !self.link.paused && !self.link.sim.is_net() {
             self.link.sim.send(SimControl::Pause(true));
         }
     }

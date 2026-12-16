@@ -125,8 +125,18 @@ Constants that observation could confirm, by priority: `open-values.md`.
 - **Mod pages on wide screens** (`notes/formats/menu-ini/overview.md`): how a mod's 1024x768
   pages show on a 1920x1080 canvas. S; `opensh-ui`. Blocked (needs a mod install).
 
+## Multiplayer (`game/multiplayer.md`)
+- **Unlimited torpedoes**: the session setting has no simulation rule (no realism option
+  carries it). S; `opensh-sim`, then `net_game::battle`.
+- **The data's `net_*` key commands** (`keymap::UNHANDLED`; the data binds them no key):
+  chat uses OpenSH's `\`. S; `opensh-present`, `opensh`.
+- **Synchronizing / Changing Files on the loading screen**: the room shows Synchronizing
+  during the countdown only. S; `opensh`.
+- **The window's flow** is built and wired but not yet driven by a test (the lockstep is
+  tested headless). S; `opensh`.
+
 ## Out of scope until asked for
-Multiplayer, the mission editor and video playback (intro, tutorials, the start-up logo
+The mission editor and video playback (intro, tutorials, the start-up logo
 screen), kept possible (`instructions/code-conventions.md`, `roadmap.md`).
 
 ## OAE (on top of the shared gaps)

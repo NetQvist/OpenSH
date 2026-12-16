@@ -106,6 +106,8 @@ pub enum SimControl {
         /// Where the copy goes.
         reply: Sender<Option<Box<crate::replay::Replay>>>,
     },
+    /// The multiplayer lockstep's messages (`crate::net_game::lockstep`).
+    Net(crate::net_game::NetControl),
     /// Stop the thread.
     Quit,
 }
@@ -237,26 +239,6 @@ impl Pacer {
     }
 }
 
-/// What the simulation thread does about replays (`crate::replay`).
-#[derive(Debug, Default)]
-pub enum ReplayMode {
-    /// Neither records nor plays.
-    #[default]
-    Off,
-    /// Records the game from its first tick; written when the thread stops.
-    Record(crate::replay::RecordSpec),
-    /// Plays a replay back: its orders and requests at their ticks, none of the game's;
-    /// holds still at its end.
-    Play(Box<crate::replay::Playback>),
-}
-
-impl ReplayMode {
-    /// A playback.
-    pub fn is_play(&self) -> bool {
-        matches!(self, ReplayMode::Play(_))
-    }
-}
-
 /// Handle of the running simulation thread. Dropping it stops the thread.
 #[derive(Debug)]
 pub struct SimThread {
@@ -267,6 +249,8 @@ pub struct SimThread {
     replay_news: Option<crate::replay::NewsBox>,
     /// The game is recorded or played back ([`SimControl::ReplayCopy`] has a copy).
     keeps_replay: bool,
+    /// A multiplayer battle ([`ReplayMode::Net`]).
+    net: bool,
 }
 
 impl SimThread {
@@ -296,7 +280,8 @@ impl SimThread {
             ReplayMode::Play(p) => Some(p.news()),
             _ => None,
         };
-        let keeps_replay = !matches!(replay, ReplayMode::Off);
+        let keeps_replay = matches!(replay, ReplayMode::Record(_) | ReplayMode::Play(_));
+        let net = matches!(replay, ReplayMode::Net(_));
         let handle = std::thread::Builder::new()
             .name("simulation".into())
             .spawn(move || {
@@ -307,6 +292,11 @@ impl SimThread {
                     ReplayMode::Off => {}
                     ReplayMode::Record(spec) => runner.record = Some(spec),
                     ReplayMode::Play(p) => runner.playback = Some(p),
+                    ReplayMode::Net(l) => {
+                        // A client follows the host's clock, never its own pause.
+                        runner.paused &= !l.is_follow();
+                        runner.net = Some(l);
+                    }
                 }
                 runner.run()
             })
@@ -317,7 +307,13 @@ impl SimThread {
             handle: Some(handle),
             replay_news,
             keeps_replay,
+            net,
         })
+    }
+
+    /// A multiplayer battle (`crate::net_game`): the menu does not pause it.
+    pub fn is_net(&self) -> bool {
+        self.net
     }
 
     /// The game plays a replay back (`crate::replay::Playback`).
@@ -409,6 +405,8 @@ struct Runner {
     recorder: Option<crate::replay::Recorder>,
     /// The replay played back ([`ReplayMode::Play`]).
     playback: Option<Box<crate::replay::Playback>>,
+    /// The multiplayer lockstep ([`ReplayMode::Net`]).
+    net: Option<Box<crate::net_game::Lockstep>>,
 }
 
 impl Runner {
@@ -448,6 +446,7 @@ impl Runner {
             record: None,
             recorder: None,
             playback: None,
+            net: None,
         }
     }
 
@@ -459,20 +458,18 @@ impl Runner {
             .playback
             .as_ref()
             .is_some_and(|p| p.verdict().is_some());
+        let following = self.net.as_ref().is_some_and(|n| n.is_follow());
         match message {
             SimControl::Order(_) | SimControl::Patrol(_) if playing => {}
+            // A client's orders go to the host, which gives them back at their tick.
+            SimControl::Order(o) if self.net.as_ref().is_some_and(|n| n.forward_order(&o)) => {}
             SimControl::Order(o) => self.orders.push(o),
             SimControl::Patrol(r) => self.requests.push(r),
-            SimControl::Compression(c) => {
-                // Raising past a held ceiling does not take (`compression_watch`): the
-                // compression shown is the one held.
-                let asked = c.clamp(1, 1 << 20);
-                self.compression = self.ceiling.map_or(asked, |m| asked.min(m.max(1)));
-                if self.compression < asked {
-                    self.urgent = true;
-                }
-            }
+            SimControl::Compression(c) => self.compression_asked(c),
+            // A client runs at the host's pace: the host's pause pauses all.
+            SimControl::Pause(_) if following => {}
             SimControl::Pause(p) => self.paused = p || over,
+            SimControl::Net(n) => self.net_control(n),
             SimControl::Limits(l) => {
                 self.limits = l;
                 // The minimum key changes the contacts' ceiling at once.
@@ -498,6 +495,10 @@ impl Runner {
             };
             // Paused: publish so the HUD shows it.
             self.urgent = true;
+            // The host tells the clients its pause and compression at once.
+            if let Some(n) = self.net.as_mut() {
+                n.flush(&self.state, self.compression, self.paused);
+            }
         }
     }
 
@@ -513,6 +514,9 @@ impl Runner {
     fn capture(&mut self, anywhere: bool, reply: &Sender<CaptureResult>) {
         if !self.orders.is_empty() || !self.requests.is_empty() {
             self.tick();
+            if let Some(n) = self.net.as_mut() {
+                n.flush(&self.state, self.compression, self.paused);
+            }
         }
         self.send_snapshot();
         let (hold, held) = mpsc::channel();
@@ -537,15 +541,20 @@ impl Runner {
             self.mission_revision = revision;
             Debriefing::of(&self.state, None).map(Arc::new)
         };
+        let (viewer, compression, paused) = self.shown();
         let published = Published {
-            snapshot: Arc::new(Snapshot::capture_with(&self.state, &mut self.snapshots)),
+            snapshot: Arc::new(Snapshot::capture_for(
+                &self.state,
+                &mut self.snapshots,
+                viewer,
+            )),
             combat: Arc::new(crate::combat::CombatView::capture(&self.state, &events)),
             mission,
             player_detected: opensh_sim::attention::player_detected(&self.state),
             events,
-            compression: self.compression,
-            effective: self.effective,
-            paused: self.paused,
+            compression,
+            effective: if paused { 0.0 } else { self.effective },
+            paused,
         };
         self.publish.put(published);
         self.urgent = false;
@@ -573,13 +582,16 @@ impl Runner {
     /// Runs one tick with the orders and requests received; true when something needed
     /// attention and the compression dropped (the batch ends).
     fn tick(&mut self) -> bool {
-        let (orders, requests) = match &self.playback {
+        // A client's orders are the host's of this tick.
+        let followed = self.net.as_mut().and_then(|n| n.orders_at(self.state.tick));
+        let (orders, requests) = match (&self.playback, followed) {
+            (_, Some(orders)) => (orders, Vec::new()),
             // The recording's orders, its fatigue holds among them.
-            Some(p) => (
+            (Some(p), None) => (
                 p.orders_at(self.state.tick).to_vec(),
                 p.requests_at(self.state.tick).to_vec(),
             ),
-            None => {
+            (None, None) => {
                 self.order_fatigue();
                 (
                     std::mem::take(&mut self.orders),
@@ -590,9 +602,16 @@ impl Runner {
         if let Some(r) = self.recorder.as_mut() {
             r.record(self.state.tick, &orders, &requests);
         }
+        if let Some(n) = self.net.as_mut() {
+            n.before_step(self.state.tick, &orders);
+        }
         let first = self.events.len();
         step(&mut self.state, &orders, &mut self.events);
         self.unpublished = true;
+        // A client never changes the compression: the host's attention rules run it.
+        if self.net_after_step() {
+            return false;
+        }
         let radio = self
             .patrol
             .as_mut()
@@ -640,7 +659,8 @@ impl Runner {
     fn batch(&mut self, clock: &impl Fn() -> Instant) -> Instant {
         let now = clock();
         let due = self.pacer.due(now);
-        let behind = due.saturating_sub(self.state.tick.0);
+        let following = self.net.as_ref().is_some_and(|n| n.is_follow());
+        let behind = self.net_behind(now, due.saturating_sub(self.state.tick.0));
         let n = behind.min(MAX_TICKS_PER_BATCH);
         let (perf, first_tick) = (crate::perf::sim_clock(), self.state.tick.0);
         for _ in 0..n {
@@ -649,12 +669,18 @@ impl Runner {
             }
         }
         crate::perf::sim_ticks(perf, self.state.tick.0 - first_tick);
-        let dropped = behind > MAX_TICKS_PER_BATCH;
+        if let Some(net) = self.net.as_mut() {
+            net.flush(&self.state, self.compression, self.paused);
+        }
+        let dropped = behind > MAX_TICKS_PER_BATCH && !following;
         if dropped {
             // Too slow for this compression: drop the backlog (budget, ADR 0010).
             self.pacer = Pacer::new(clock(), self.state.tick.0, self.compression);
         }
         // Behind: a full batch that could not keep up, or the next tick already due.
+        if let Some(next) = self.follow_end(clock) {
+            return next;
+        }
         self.behind = dropped || self.pacer.when(self.state.tick.0 + 1) <= clock();
         if n > 0 {
             let (t0, k0) = self.rate_window;
@@ -762,5 +788,8 @@ pub fn step_compression(current: u32, up: bool) -> u32 {
     COMPRESSION_LEVELS[j]
 }
 
+mod net;
+mod replay_mode;
+pub use replay_mode::ReplayMode;
 #[cfg(test)]
 mod tests;

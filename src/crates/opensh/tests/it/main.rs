@@ -30,6 +30,7 @@ mod real_map;
 mod real_masts;
 mod real_menu;
 mod real_mission_boats;
+mod real_multiplayer;
 mod real_muzzles;
 mod real_office;
 mod real_officer_reports;

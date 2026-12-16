@@ -142,6 +142,7 @@ pub(in crate::window) mod mission_reset_tests {
             mod_options: profile.mod_options_page(),
             bench: None,
             replay: None,
+            net: None,
         })
     }
 

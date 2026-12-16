@@ -103,6 +103,10 @@ impl Shell {
     /// folder.
     fn replay_mode(&mut self) -> crate::sim_thread::ReplayMode {
         use crate::sim_thread::ReplayMode;
+        // A multiplayer battle runs in lockstep with the session (`crate::net_game`).
+        if let Some(l) = self.net.as_mut().and_then(|n| n.take_lockstep()) {
+            return ReplayMode::Net(l);
+        }
         if let Some(p) = self.replay.take() {
             return ReplayMode::Play(p);
         }
