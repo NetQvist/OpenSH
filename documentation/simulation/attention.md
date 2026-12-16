@@ -29,8 +29,9 @@ such file; the keys read as the highest compression per situation, Likely;
 Not raised: reaching an ordered course (it completes within about a minute and would undo a
 compression the player just chose for a long leg); proximity of units the player has not
 detected (the manual names proximity to ships or land as a cause; contacts cover ships
-without revealing undetected ones; land is a game-side trigger, below). The original's values read as
-caps while a situation lasts; OpenSH only drops at the onset (the player may raise it again).
+without revealing undetected ones; land is a game-side trigger, below). An event drops
+compression once (the player may raise it again); the situations that last hold a ceiling
+on the game side (below).
 The caps come from `SimState::tuning.attention` (`tuning::AttentionCaps`; default the
 constants above), which the game fills from the data set (`EnemyDetected`, `CriticalDamage`,
 `RadioReport` for a reached depth and for mission messages and status changes,
@@ -55,23 +56,42 @@ level is held while the situation lasts. Tests: `tests/attention.rs`.
 ## Game-side triggers
 
 `opensh::compression_watch` (`CompressionWatch`, kept by the simulation thread next to the
-attention caps) drops compression from the simulation's state, read only after each tick,
-never written: the simulation's results are the same with it or without it (test). Each
-trigger drops once at its onset; the player may raise compression again; it re-arms only
-when the situation has cleared. The first check after a start or a load only learns the
-situation, so a patrol that starts in port does not drop at once.
+attention caps) holds a ceiling on the compression from the simulation's state while a
+situation lasts, as the original's `[TIME COMPRESSION]` caps do: raising the compression past
+it does not take (the thread holds the asked level at the ceiling and publishes the level
+held, so the HUD shows it), the compression drops to it when the situation starts, and when
+the situation ends nothing raises it by itself: the player may raise it again. The state is
+read only after each tick, never written: the simulation's results are the same with it or
+without it (test). The ceiling is the lowest of the situations that hold; it holds from the
+first check after a start or a load (a patrol that starts in port is near land). The events'
+one-off drops (above) stay as they are on top.
 
-| Trigger | When (checked) | Max |
-|---------|----------------|----:|
-| Land | land or water shallower than 5 m within 2000 m of the player's boat (the floor of `SeabedSource`, the world relief: the boat's point and 12 bearings on rings of 500, 1000, 2000 and 3000 m; every 10 s of game time); re-armed when none is within 3000 m. A harbour is land close by. | `LandProximity` *(data: packs 128; stock 4 from its user-folder settings file)* |
-| Hunted | an enemy holds the boat (`attention::player_detected`: on its sensors or radar, an escort hunting her, an aircraft attacking her; every second); re-armed after 120 s without | `HunterState` *(data: 32 in all sets)* |
+| Situation | When (checked) | Ceiling |
+|-----------|----------------|--------:|
+| Land | land or water shallower than 5 m within 2000 m of the player's boat (the floor of `SeabedSource`, the world relief: the boat's point and 12 bearings on rings of 500, 1000, 2000 and 3000 m; every 10 s of game time); held until none is within 3000 m. A harbour is land close by. | `LandProximity` *(data: packs 128; stock 4 from its user-folder settings file)* |
+| Hunted | an enemy holds the boat (`attention::player_detected`: on its sensors or radar, an escort hunting her, an aircraft attacking her; every second); held until 120 s without | `HunterState` *(data: 32 in all sets)* |
+| Ship contact | the player's boat holds a sensor track on a live enemy ship or submarine (`SensorState::contacts_of`; neutrals do not count; every second) | `EnemyDetected` *(data: 8)*, not below the player's minimum while it is on |
+| Aircraft contact | the same on an enemy aircraft | `AirEnemyDetected` *(data: 1)*, not below the player's minimum while it is on |
+| Damage | damage still going on: a fire aboard (`FireState::burning`) or water coming into a compartment (`CompartmentView::leaking`; every second; *our reading*) | `CriticalDamage` *(data: 1)* |
+| Worn-out crew | a compartment other than the quarters, with living men, at no efficiency (`EfficiencyLevel::None`) while the same men rested (fatigue at their rank's minimum) would work it (every 10 s; *our reading*) | `CrewEfficiency` *(data: 1)* |
 
 No message line: no set's strings have one for a drop (GWX's only compression lines are the
-minimum key's). Without land data (`--no-land`) the land trigger never fires. Not done: the
-data's `PrayState`, `CrewEfficiency`, `SoundEffects`, `CharacterAnim` and `Particles` caps
-(meanings unknown or presentation-bound), OAE's damping for fast units (its global tuning
-file). Ranges, shallows depth and re-arm times are our choices (`documentation/open-values.md`).
-Tests: `compression_watch` unit tests.
+minimum key's). Without land data (`--no-land`) the land ceiling never holds. `PrayState`
+(8 in all sets) is read but not applied: the situation it names is not known, and with
+`EnemyDetected` at the same level a contact already holds 8 (`documentation/open-values.md`).
+OAE's damping for fast units (its global tuning file) is not done. Ranges, shallows depth,
+the hunt's quiet spell and the readings of damage and crew are our choices
+(`documentation/open-values.md`). Tests: `compression_watch` and `sim_thread` unit tests.
+
+The data's switches above set levels (`CompressionLimits::sound_effects`, `character_anim`,
+`particles`; stock 2 / 4 / 8, the packs 2 / 4 / 32), applied by the window each frame:
+above `SoundEffects` no one-shot sound effect starts (`GameAudio::set_one_shot_max`; loops,
+beds and voices go on); above `CharacterAnim` the crew's figures stand still, on the bridge,
+at the guns and in the rooms (`Crews::freeze`: posed at the time they stopped; the game is
+still recorded, so they catch up when they move again; the rooms' hanging items stand still
+with them); above `Particles` no particle effect is drawn (`EffectsSettings::particles` off;
+the effects' state still advances). `3DRender` keeps the 3D views at or below it
+(`game/data-profile.md`).
 
 `attention::player_detected(state)` (read-only, not an attention event) answers whether an
 enemy has the player's boat detected now: a live unit of the other side holds her on its

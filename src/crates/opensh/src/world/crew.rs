@@ -201,6 +201,9 @@ pub struct Crews {
     lips: cues::SpeechLips,
     /// This frame's cues ([`Crews::frame_cues`]).
     cues: CrewCues,
+    /// The game time the figures stand still at while the time compression is above the
+    /// data's `CharacterAnim` ([`Crews::freeze`]; `None`: they move).
+    frozen_at: Option<f64>,
 }
 
 impl std::fmt::Debug for Crews {
@@ -230,6 +233,23 @@ pub struct CrewInput<'a> {
 }
 
 impl Crews {
+    /// Stops the figures' animations at game time `time` (`frozen`: the time compression
+    /// is above the data's `CharacterAnim`) or lets them move again; the game is still
+    /// recorded, so they catch up with it when they move again.
+    pub fn freeze(&mut self, frozen: bool, time: f64) {
+        self.frozen_at = if frozen {
+            Some(*self.frozen_at.get_or_insert(time))
+        } else {
+            None
+        };
+    }
+
+    /// The time the figures (outside and in the rooms) are posed at for the game time
+    /// `time`: the time they stood still at while frozen.
+    pub fn posed_time(&self, time: f64) -> f64 {
+        self.frozen_at.map_or(time, |f| f.min(time))
+    }
+
     /// Takes in a batch of simulation events (orders, shocks, hits, shots).
     pub fn on_events(&mut self, events: &[SimEvent], snap: &Snapshot) {
         let player = snap.player.as_ref().and_then(|p| {
@@ -566,6 +586,7 @@ impl Crews {
         out: &mut Vec<DrawInstance>,
     ) {
         self.record(input);
+        let time = self.posed_time(input.time);
         let Some(b) = self.boat.as_mut() else { return };
         if b.unit != input.boat.id || !input.surfaced || frame.hidden == Some(b.unit) {
             return;
@@ -582,7 +603,7 @@ impl Crews {
             &mut b.crew,
             &mut b.timeline,
             &b.sockets.rest,
-            input.time,
+            time,
             &self.cues,
             |f| mount_turn(rigs, lays, tracker, f).1,
         );

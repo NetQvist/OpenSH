@@ -1429,10 +1429,10 @@ impl TickHist {
 }
 
 /// The game's compression when the player keeps asking for the data set's maximum: the
-/// simulation's attention events and the game's watch (land, hunted) drop it as the
-/// simulation thread does; the player raises it again after [`RAISE_S`] without a drop.
-/// What is reached is the lower of that and what the tick cost allows
-/// (`documentation/game/threads.md`).
+/// simulation's attention events and the game's held ceilings (land, hunted, contacts,
+/// damage, crew) drop it as the simulation thread does; the player raises it again after
+/// [`RAISE_S`] without a drop, never above the ceiling held then. What is reached is the
+/// lower of that and what the tick cost allows (`documentation/game/threads.md`).
 struct Compression {
     limits: opensh::profile::CompressionLimits,
     watch: opensh::compression_watch::CompressionWatch,
@@ -1453,11 +1453,12 @@ impl Compression {
     /// One pilot step of `dt` simulated seconds with these events and a mean tick of
     /// `tick_us`.
     fn step(&mut self, state: &SimState, events: &[opensh_sim::SimEvent], dt: f64, tick_us: f64) {
+        let ceiling = self.watch.check(state, &self.limits);
         let cap = self
             .limits
             .limit(events, state, self.asked)
             .into_iter()
-            .chain(self.watch.check(state, &self.limits))
+            .chain(ceiling)
             .min();
         match cap {
             Some(c) if c < self.asked => {
@@ -1468,7 +1469,8 @@ impl Compression {
             _ => {
                 self.quiet_s += dt;
                 if self.quiet_s >= RAISE_S {
-                    self.asked = self.limits.maximum;
+                    let top = self.limits.maximum;
+                    self.asked = ceiling.map_or(top, |c| c.min(top)).max(1);
                 }
             }
         }

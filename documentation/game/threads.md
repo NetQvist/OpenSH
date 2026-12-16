@@ -10,8 +10,11 @@
   text (`Arc<str>`) that a `SnapshotCache` keeps between publishes, so a publish copies only
   the per-tick data. If it falls behind by more than one batch the backlog is dropped and
   the HUD shows the lower achieved rate ("running x…") instead of stalling (ADR 0010,
-  "budget, not breakage"). Between batches it sleeps on the order channel (at least 4 ms),
-  so an order applies at the next tick.
+  "budget, not breakage"). Between batches it sleeps on the order channel until the next
+  tick is due (at least 4 ms, which keeps batches and publishes few at high compression), so
+  an order applies at the next tick. A batch that ended behind its pacing (the next tick
+  already due, or a backlog dropped) does not sleep: the next batch starts at once, the
+  orders taken from the channel without waiting (publishes still wait for the frame).
 - **Hand-over** (`sim_thread::Mailbox`): one slot, not a queue. A batch publishes only
   when the frame took the last publish, so snapshots, combat tables and debriefings are
   built at most at the display rate; the batch's events wait on the thread until then. A
@@ -38,7 +41,10 @@
   (`profile::CompressionLimits`); where one changes the simulation, the thread gives an
   order (the GWX fatigue rule: `Command::HoldFatigue` when the compression crosses the
   data's `3DRender`). The simulation itself never reads the compression. The game's
-  `compression_watch` reads the state between ticks (land near, the boat hunted).
+  `compression_watch` reads the state between ticks and holds a ceiling while a situation
+  lasts (land near, the boat hunted, contacts, damage going on, a worn-out crew;
+  `simulation/attention.md`, "Game-side triggers"): a compression asked above it is held at
+  it.
 - **Interpolation** (`interp.rs`): a display clock gives the simulation time shown each
   frame; poses are interpolated (positions linearly in `f64`, angles the short way round)
   between the two held snapshots around it. The clock advances by the frame's wall time ×

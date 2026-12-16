@@ -117,13 +117,25 @@ pub struct CompressionLimits {
     pub enemy_detected: u32,
     /// `AirEnemyDetected`: a contact on an enemy aircraft.
     pub air_enemy_detected: u32,
-    /// `CriticalDamage`: the boat damaged (any hull damage, *guess*).
+    /// `CriticalDamage`: the boat damaged (any hull damage, *guess*), held while damage
+    /// goes on (`crate::compression_watch::critical_damage`).
     pub critical_damage: u32,
+    /// `CrewEfficiency`: a station worn out (`crate::compression_watch::crew_exhausted`).
+    pub crew_efficiency: u32,
     /// `LandProximity`: land or shallows close to the boat (`crate::compression_watch`).
     pub land_proximity: u32,
     /// `HunterState`: an enemy holds the boat on its sensors or hunts her
     /// (`crate::compression_watch`).
     pub hunter_state: u32,
+    /// `PrayState`: read, not applied (the situation is not known;
+    /// `documentation/open-values.md`).
+    pub pray_state: u32,
+    /// `SoundEffects`: above it no one-shot sound effect starts (loops go on).
+    pub sound_effects: u32,
+    /// `CharacterAnim`: above it the crew's animations stand still.
+    pub character_anim: u32,
+    /// `Particles`: above it no particle effect is drawn.
+    pub particles: u32,
     /// `3DRender`: while a 3D view shows (Likely: the original allows more only on the
     /// navigation map; `notes/manual/player-interface.md`).
     pub render_3d: u32,
@@ -157,6 +169,16 @@ pub struct DialogRule {
     pub reset_seconds: u32,
 }
 
+/// `SoundEffects` when neither the data nor the profile gives it (stock's own settings
+/// file, `[TIME COMPRESSION] SoundEffects=2`; the packs too).
+pub const SOUND_EFFECTS: u32 = 2;
+/// `CharacterAnim` when neither the data nor the profile gives it (stock's `CharacterAnim=4`;
+/// the packs too).
+pub const CHARACTER_ANIM: u32 = 4;
+/// `Particles` when neither the data nor the profile gives it (stock's `Particles=8`; the
+/// packs ship 32).
+pub const PARTICLES: u32 = 8;
+
 impl Default for CompressionLimits {
     /// The simulation's own values and the original's range (×32 off the map, ×1024).
     fn default() -> Self {
@@ -164,8 +186,13 @@ impl Default for CompressionLimits {
             enemy_detected: opensh_sim::attention::ENEMY_DETECTED,
             air_enemy_detected: opensh_sim::attention::UNDER_ATTACK,
             critical_damage: opensh_sim::attention::DAMAGED,
+            crew_efficiency: crate::compression_watch::CREW_EFFICIENCY,
             land_proximity: crate::compression_watch::LAND_PROXIMITY,
             hunter_state: crate::compression_watch::HUNTER_STATE,
+            pray_state: crate::compression_watch::PRAY_STATE,
+            sound_effects: SOUND_EFFECTS,
+            character_anim: CHARACTER_ANIM,
+            particles: PARTICLES,
             render_3d: 32,
             maximum: 1024,
             radio_message: None,
@@ -198,8 +225,13 @@ impl CompressionLimits {
             enemy_detected: get("EnemyDetected", d.enemy_detected),
             air_enemy_detected: get("AirEnemyDetected", d.air_enemy_detected),
             critical_damage: get("CriticalDamage", d.critical_damage),
+            crew_efficiency: get("CrewEfficiency", d.crew_efficiency),
             land_proximity: get("LandProximity", d.land_proximity),
             hunter_state: get("HunterState", d.hunter_state),
+            pray_state: get("PrayState", d.pray_state),
+            sound_effects: get("SoundEffects", d.sound_effects),
+            character_anim: get("CharacterAnim", d.character_anim),
+            particles: get("Particles", d.particles),
             render_3d: get("3DRender", d.render_3d),
             maximum: get("Maximum", d.maximum),
             ..d

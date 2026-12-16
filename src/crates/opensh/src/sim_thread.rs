@@ -396,8 +396,13 @@ struct Runner {
     quit: bool,
     patrol: Option<crate::campaign::PatrolStreamer>,
     limits: crate::profile::CompressionLimits,
-    /// The game-side triggers: land near, the boat hunted.
+    /// The game-side ceilings: land near, the boat hunted, contacts, damage, the crew.
     watch: crate::compression_watch::CompressionWatch,
+    /// The ceiling the watch holds now (`None`: none): a compression asked above it is
+    /// held at it.
+    ceiling: Option<u32>,
+    /// The last batch ended behind its pacing (the next tick was already due).
+    behind: bool,
     /// A recording to start at the first tick ([`ReplayMode::Record`]).
     record: Option<crate::replay::RecordSpec>,
     /// The recording running.
@@ -438,6 +443,8 @@ impl Runner {
             patrol: None,
             limits: crate::profile::CompressionLimits::default(),
             watch: Default::default(),
+            ceiling: None,
+            behind: false,
             record: None,
             recorder: None,
             playback: None,
@@ -456,9 +463,21 @@ impl Runner {
             SimControl::Order(_) | SimControl::Patrol(_) if playing => {}
             SimControl::Order(o) => self.orders.push(o),
             SimControl::Patrol(r) => self.requests.push(r),
-            SimControl::Compression(c) => self.compression = c.clamp(1, 1 << 20),
+            SimControl::Compression(c) => {
+                // Raising past a held ceiling does not take (`compression_watch`): the
+                // compression shown is the one held.
+                let asked = c.clamp(1, 1 << 20);
+                self.compression = self.ceiling.map_or(asked, |m| asked.min(m.max(1)));
+                if self.compression < asked {
+                    self.urgent = true;
+                }
+            }
             SimControl::Pause(p) => self.paused = p || over,
-            SimControl::Limits(l) => self.limits = l,
+            SimControl::Limits(l) => {
+                self.limits = l;
+                // The minimum key changes the contacts' ceiling at once.
+                self.ceiling = self.watch.ceiling(&self.limits);
+            }
             SimControl::Capture { anywhere, reply } => self.capture(anywhere, &reply),
             SimControl::ReplayCopy { reply } => {
                 let copy = match (&self.recorder, &self.playback) {
@@ -590,16 +609,17 @@ impl Runner {
         }
         // A headquarters message slows time where the data set says so.
         let radio_cap = self.limits.radio_message.filter(|_| radio);
-        // Land close by, an enemy hunting the boat (reads the state only).
-        let watch_cap = self.watch.check(&self.state, &self.limits);
-        // Something needs attention: drop to the compression it allows (the change
-        // re-anchors the pacing and publishes at once).
+        // The situations that hold a ceiling while they last: land close by, an enemy
+        // hunting the boat, contacts, damage, a worn-out crew (reads the state only).
+        self.ceiling = self.watch.check(&self.state, &self.limits);
+        // Something needs attention or a ceiling holds: drop to the compression it allows
+        // (the change re-anchors the pacing and publishes at once).
         if let Some(m) = self
             .limits
             .limit(&self.events[first..], &self.state, self.compression)
             .into_iter()
             .chain(radio_cap)
-            .chain(watch_cap)
+            .chain(self.ceiling)
             .min()
             .filter(|&m| m < self.compression)
         {
@@ -629,10 +649,13 @@ impl Runner {
             }
         }
         crate::perf::sim_ticks(perf, self.state.tick.0 - first_tick);
-        if behind > MAX_TICKS_PER_BATCH {
+        let dropped = behind > MAX_TICKS_PER_BATCH;
+        if dropped {
             // Too slow for this compression: drop the backlog (budget, ADR 0010).
             self.pacer = Pacer::new(clock(), self.state.tick.0, self.compression);
         }
+        // Behind: a full batch that could not keep up, or the next tick already due.
+        self.behind = dropped || self.pacer.when(self.state.tick.0 + 1) <= clock();
         if n > 0 {
             let (t0, k0) = self.rate_window;
             let elapsed = now - t0;
@@ -700,6 +723,11 @@ impl Runner {
                 continue;
             }
             let next = self.batch(&Instant::now);
+            if self.behind {
+                // Behind its pacing: no pause, the orders are taken at the loop's top
+                // without waiting. The publishes still wait for the frame (`Mailbox`).
+                continue;
+            }
             let wait = next
                 .saturating_duration_since(Instant::now())
                 .max(MIN_BATCH_INTERVAL);
@@ -944,6 +972,78 @@ mod tests {
         r.handle(SimControl::Compression(8));
         r.tick();
         assert!(!r.state.crew.fatigue_held);
+    }
+
+    /// Land east of `x = coast`, deep water west of it.
+    #[derive(Debug)]
+    struct Coast(f64);
+
+    impl opensh_sim::seabed::SeabedSource for Coast {
+        fn depth_at(&self, x: f64, _z: f64) -> Option<f64> {
+            Some(if x >= self.0 { -10.0 } else { 100.0 })
+        }
+    }
+
+    #[test]
+    fn a_held_ceiling_clamps_raising_until_the_situation_ends() {
+        let (_tx, rx) = mpsc::channel();
+        let mut state = SimState::new(1);
+        let class = state.add_class(opensh_sim::UnitClass {
+            name: "Boat".into(),
+            model: "boat.dat".into(),
+            params: opensh_sim::state::ClassParams::Ship(Default::default()),
+        });
+        state.spawn(
+            "boat",
+            opensh_sim::UnitKind::Ship,
+            opensh_sim::Side::Axis,
+            class,
+            true,
+            Default::default(),
+        );
+        state.set_seabed(Some(Arc::new(Coast(500.0))));
+        let mut r = Runner::new(state, 1024, false, rx, Arc::default());
+        r.handle(SimControl::Limits(crate::profile::CompressionLimits {
+            land_proximity: 4,
+            ..Default::default()
+        }));
+        assert!(r.tick(), "starting near land drops at once");
+        assert_eq!(r.compression, 4);
+        r.handle(SimControl::Compression(1024));
+        assert_eq!(r.compression, 4, "raising past the ceiling does not take");
+        assert!(r.urgent, "the held level is published");
+        r.handle(SimControl::Compression(2));
+        assert_eq!(r.compression, 2, "lowering does");
+        // The land goes away: nothing raises by itself, the player may raise again.
+        r.state.set_seabed(None);
+        for _ in 0..crate::compression_watch::LAND_CHECK_SECONDS * u64::from(TICKS_PER_SECOND) {
+            r.tick();
+        }
+        assert_eq!(r.ceiling, None);
+        assert_eq!(r.compression, 2);
+        r.handle(SimControl::Compression(1024));
+        assert_eq!(r.compression, 1024);
+    }
+
+    #[test]
+    fn a_batch_behind_its_pacing_says_so() {
+        let (_tx, rx) = mpsc::channel();
+        let mut r = Runner::new(SimState::new(1), 8, false, rx, Arc::default());
+        let t0 = Instant::now();
+        r.pacer = Pacer::new(t0, r.state.tick.0, 8);
+        let now = std::cell::Cell::new(t0);
+        let clock = || now.get();
+        // On pace: the ticks due ran, the next is ahead.
+        now.set(t0 + Duration::from_millis(100));
+        r.batch(&clock);
+        assert!(!r.behind);
+        // A clock that moves on while the batch runs (a slow tick): behind.
+        let late = || {
+            now.set(now.get() + Duration::from_millis(50));
+            now.get()
+        };
+        r.batch(&late);
+        assert!(r.behind);
     }
 
     #[test]

@@ -25,6 +25,11 @@ impl Game {
         mut sound: Option<&mut GameAudio>,
     ) -> Result<()> {
         let perf = crate::perf::scope(crate::perf::Stage::Sim);
+        if let Some(s) = sound.as_deref_mut() {
+            // No one-shot effects above the data's `SoundEffects` (the events' sounds
+            // start in the drain).
+            s.set_one_shot_max(Some(self.link.limits.sound_effects));
+        }
         self.drain(sound.as_deref_mut());
         self.run_script();
         drop(perf);
@@ -60,6 +65,7 @@ impl Game {
             .crews
             .set_harbour(crate::world::crew::cues::Harbour::of_port(docked));
         let clock = SceneClock { at, rate, dt };
+        self.apply_compression_switches(renderer, at);
         self.scene
             .advance(vfs, &snap, &mut poses, clock, scene_sound);
         self.map
@@ -167,6 +173,21 @@ impl Game {
 
     /// The free, ship and interior free cameras move with the held keys (every frame: an
     /// idle frame resets the held-key ramps).
+    /// What the data's `[TIME COMPRESSION]` switches off above its levels, at shown time
+    /// `at`: the crew's animations above `CharacterAnim` (they stand still), the particle
+    /// effects above `Particles` (none drawn). The sound's one-shots (`SoundEffects`) are
+    /// gated in the sound itself.
+    fn apply_compression_switches(&mut self, renderer: &mut Renderer, at: f64) {
+        let (c, limits) = (self.link.compression, self.link.limits);
+        self.scene.crews.freeze(c > limits.character_anim, at);
+        let mut fx = renderer.effects_settings();
+        let particles = c <= limits.particles;
+        if fx.particles != particles {
+            fx.particles = particles;
+            renderer.set_effects_settings(fx);
+        }
+    }
+
     fn move_cameras(&mut self, dt: Option<f32>) {
         let input = &self.input;
         if self.view.mode == ViewMode::Free && !self.map.is_open() {

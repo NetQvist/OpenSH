@@ -11,9 +11,14 @@ file next to the settings file. From the data set:
   `Main.cfg [TIME COMPRESSION]` in the mod packs, the profile's values for stock):
   `EnemyDetected` caps on an enemy ship contact, `AirEnemyDetected` on an aircraft,
   `CriticalDamage` on damage and collisions (the simulation's own cap for every other
-  attention event), `3DRender` above which only the navigation map runs (*Likely*;
-  default 32), `Maximum` (default 1024). The simulation thread applies them
-  (`SimControl::Limits`).
+  attention event), held while the contact or the damage lasts, `LandProximity` near land,
+  `HunterState` while hunted, `CrewEfficiency` with a worn-out station (the game-side
+  ceilings, `simulation/attention.md`), `PrayState` (read, not applied), the switches
+  `SoundEffects`, `CharacterAnim` and `Particles` (one-shot sounds, crew animations and
+  particles off above them), `3DRender` above which only the navigation map runs
+  (*Likely*; default 32), `Maximum` (default 1024); a key no set has falls back to stock's
+  value. The simulation thread applies the caps and ceilings (`SimControl::Limits`), the
+  window the switches.
 - Optics (`read_optics`, held by each view, `View::optics`): zoom levels and field angle of the attack
   and observation periscopes, the UZO and the binoculars from `data/Library/Cameras.dat`
   (`Optical.ZoomLevels`, `CameraParams.AngularAngle` of the `_Dummy_Cam_*` nodes); the

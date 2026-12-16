@@ -149,8 +149,8 @@ the streaming after it) as the median, 99th percentile, mean and worst over the 
 hour (a `soak-hour` line every 6 hours), the busiest hour's systems, the systems' share
 over the run and the ticks over 1 ms by their slowest system; the compression reached
 when the player keeps asking for the set's maximum (the attention events and the game's
-`compression_watch` drop it as the simulation thread does, the player raises it again
-after a quiet minute; each 10 s at the lower of that and what the tick cost allows,
+`compression_watch` ceilings drop it as the simulation thread does, the player raises it
+again after a quiet minute, never above the ceiling held then; each 10 s at the lower of that and what the tick cost allows,
 `threads.md`); `OPENSH_SOAK_DUMP=<file>` writes the state's hash every simulated hour and
 the end state's save text (two builds' runs compared);
 a loss reported with the damage's loss mode and the events of the tick of the boat's last

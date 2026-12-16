@@ -33,6 +33,10 @@ impl GameAudio {
     /// Plays a cue (as `sound` instead of the cue's own name if given) through the one-shot
     /// gate; a position makes even a table-2D sound positional.
     pub(super) fn play_cue(&mut self, cue: &sound_map::Cue, sound: Option<&str>) {
+        // Above the data's `SoundEffects` compression no one-shot starts.
+        if !self.one_shots_allowed() {
+            return;
+        }
         let name = sound.unwrap_or(cue.sound);
         let bank = self.audio.bank().clone();
         let Some(id) = bank.id(name) else {

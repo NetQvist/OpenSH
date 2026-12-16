@@ -239,6 +239,9 @@ pub struct GameAudio {
     headphones: HeadphoneVoices,
     /// The radio room's gramophone (`crate::gramophone`).
     gramophone: crate::gramophone::Gramophone,
+    /// One-shot sound effects start only at or below this time compression (the data's
+    /// `[TIME COMPRESSION] SoundEffects`; `None`: always). Loops go on above it.
+    one_shot_max: Option<u32>,
 }
 
 /// The clocks, the pause and the time compression the mix follows.
@@ -433,6 +436,7 @@ impl GameAudio {
             },
             headphones: HeadphoneVoices::default(),
             gramophone: crate::gramophone::Gramophone::default(),
+            one_shot_max: None,
         };
         let folder = crate::gramophone::Gramophone::folder(&game.audio);
         game.gramophone =
@@ -574,6 +578,17 @@ impl GameAudio {
                 (Bus::Ambience, o.ambience * self.run.mix.1),
             ],
         )
+    }
+
+    /// Sets the highest time compression at which one-shot sound effects start (the data's
+    /// `SoundEffects`; `None`: always).
+    pub fn set_one_shot_max(&mut self, max: Option<u32>) {
+        self.one_shot_max = max;
+    }
+
+    /// One-shot sound effects start at the time compression the mix follows.
+    pub fn one_shots_allowed(&self) -> bool {
+        self.one_shot_max.is_none_or(|m| self.run.compression <= m)
     }
 
     fn play(&mut self, name: &str, params: PlayParams) -> Option<VoiceId> {

@@ -277,7 +277,11 @@ the game's time (`catch_up`) on a fixed lattice of game time, `CREW_TICK` = 0.1 
 no clip sampling), each recorded cue at the first tick at or after it, and posed there
 (`pose`: the clip at its time plus the time since the tick, the cross-fade from its source
 clip sampled again, the turn and place between the last two ticks). A crew drawn every frame
-and one drawn only now run the same ticks and show the same men. Differences, documented:
+and one drawn only now run the same ticks and show the same men. Above the data's
+`[TIME COMPRESSION] CharacterAnim` (4 in all sets) the figures stand still
+(`Crews::freeze`, set by the window each frame): drawn at the game time they stopped at
+(`Crews::posed_time`, the rooms' crew and hanging items too), while the game is still
+recorded; back at or below it they catch up as after being unseen. Differences, documented:
 more than `CREW_CATCH_UP` (120 s) unseen, the men are put back into their stations instead
 (`CrewFigure::reset`: graph state kept, the clip phased by the game clock as
 (game time + phase) mod length, walks at their ends), not replaying the idle branches'
