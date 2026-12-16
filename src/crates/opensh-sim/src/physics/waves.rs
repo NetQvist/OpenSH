@@ -553,8 +553,12 @@ pub(crate) struct Stations {
     stbd: DVec2,
     /// Distance of the bow and stern stations from midship (m).
     half_station: f64,
-    /// The field's height scale at the hull (`Ride::scale`).
-    scale: f64,
+    /// The field's wave-length levels at the hull for its height scale (`Ride::scale`,
+    /// `opensh_core::sea_scale::length_levels`: the far sea's own wave lengths, as the
+    /// renderer draws them).
+    levels: [(f64, f64); 2],
+    /// The level these stations sample (0, or 1 for [`Stations::second`]).
+    level: usize,
 }
 
 impl Stations {
@@ -569,16 +573,45 @@ impl Stations {
             points: [-1.0, 0.0, 1.0].map(|s| c + fwd * (s * half_station)),
             stbd,
             half_station,
-            scale,
+            levels: opensh_core::sea_scale::length_levels(scale),
+            level: 0,
         }
     }
 
-    /// The excitation from the surface's height and slope at the three stations.
-    pub(crate) fn excitation(&self, samples: [(f32, Vec2); 3]) -> Excitation {
-        let [aft, mid, fore] = samples.map(|(height, slope)| {
-            let slope = DVec2::new(f64::from(slope.x), f64::from(slope.y)) * self.scale;
-            (f64::from(height) * self.scale, -slope.dot(self.stbd))
-        });
+    /// The stations' points in the field at their level (world / the level's length).
+    fn field_points(&self) -> [DVec2; 3] {
+        let length = self.levels[self.level].0;
+        self.points.map(|p| p / length)
+    }
+
+    /// The same stations at the second wave-length level, where the hull is in a
+    /// cross-fade between two (`None` where one level is drawn alone).
+    pub(crate) fn second(&self) -> Option<Self> {
+        (self.level == 0 && self.levels[1].1 > 0.0).then_some(Self { level: 1, ..*self })
+    }
+
+    /// The excitation from the surface's height and slope at the three stations: the
+    /// samples of the first level and, in a cross-fade, of the second ([`Stations::second`]).
+    pub(crate) fn excitation(
+        &self,
+        samples: [(f32, Vec2); 3],
+        second: Option<[(f32, Vec2); 3]>,
+    ) -> Excitation {
+        let level = |k: usize, samples: [(f32, Vec2); 3]| {
+            let (length, amplitude) = self.levels[k];
+            samples.map(|(height, slope)| {
+                let slope = DVec2::new(f64::from(slope.x), f64::from(slope.y));
+                (f64::from(height) * amplitude, slope * (amplitude / length))
+            })
+        };
+        let mut sum = level(0, samples);
+        if let Some(second) = second {
+            for (s, t) in sum.iter_mut().zip(level(1, second)) {
+                s.0 += t.0;
+                s.1 += t.1;
+            }
+        }
+        let [aft, mid, fore] = sum.map(|(height, slope)| (height, -slope.dot(self.stbd)));
         Excitation {
             surface_motion: [
                 (aft.0 + 2.0 * mid.0 + fore.0) / 4.0,
@@ -633,7 +666,10 @@ pub(crate) fn sample_stations(
 ) {
     let iterations = pass.iterations();
     points.clear();
-    points.extend(hulls.flat_map(|(h, start)| [0, 1, 2].map(|k| (h.points[k], start[k]))));
+    points.extend(hulls.flat_map(|(h, start)| {
+        let p = h.field_points();
+        [0, 1, 2].map(|k| (p[k], start[k]))
+    }));
     out.clear();
     drawn.clear();
     for chunk in points.chunks(8) {
@@ -659,4 +695,39 @@ pub(crate) fn sample_stations(
 /// Distance in the horizontal plane.
 pub(crate) fn horizontal_distance(a: DVec3, b: DVec3) -> f64 {
     opensh_core::angle::horizontal(a - b)
+}
+
+#[cfg(test)]
+mod level_tests {
+    use super::*;
+
+    fn stations(scale: f64) -> Stations {
+        Stations {
+            points: [DVec2::new(-40.0, 0.0), DVec2::ZERO, DVec2::new(40.0, 0.0)],
+            stbd: DVec2::Y,
+            half_station: 40.0,
+            levels: opensh_core::sea_scale::length_levels(scale),
+            level: 0,
+        }
+    }
+
+    #[test]
+    fn a_hull_rides_the_far_sea_at_its_own_wave_lengths() {
+        let flat = [(1.0f32, Vec2::new(0.0, 0.5)); 3];
+        // The field as it is: one level, the samples unchanged.
+        let here = stations(1.0);
+        assert!(here.second().is_none());
+        assert_eq!(here.field_points()[2], DVec2::new(40.0, 0.0));
+        let e = here.excitation(flat, None);
+        assert_eq!(e.surface, 1.0);
+        // Between two levels: both sampled, at their own lengths, the slopes shortened.
+        let far = stations(2f64.powf(1.125));
+        let second = far.second().expect("a cross-fade");
+        assert!(second.field_points()[2].x < far.field_points()[2].x);
+        let e = far.excitation(flat, Some(flat));
+        let [(l0, a0), (l1, a1)] = far.levels;
+        assert!((e.surface - (a0 + a1)).abs() < 1e-12);
+        let roll = (-(0.5 * (a0 / l0 + a1 / l1))).atan();
+        assert!((e.surface_motion[2] - roll).abs() < 1e-9);
+    }
 }

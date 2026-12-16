@@ -171,12 +171,17 @@ head to sea, 0.91 abeam, 0.98 before the sea; the VIIC loses about a third head 
 field, the sea of the wind at the player's boat; where the weather's fronts give another sea
 wind (`simulation/sensors.md`, "Weather", Position), the sea there is that field scaled in
 height by the ratio of the two winds' significant heights on the observed sea's curve
-(`opensh_ocean::observed_hs`, at most 3, `MAX_SCALE` *guess*). The waves keep the field's
-lengths and direction (*our simplification*: no second field; the fronts move the wind by at
-most ±3 m/s). The ratio is exact at the corners of a world lattice of 5 km cells and blended
+(`opensh_ocean::observed_hs`, at most 3, `MAX_SCALE` *guess*). The waves grow longer with
+it too (a developed sea's height and length both go with the wind squared): the field is
+drawn and ridden at the wave-length levels 2^(k/4), ¼× to 4×, the two round the scale
+cross-faded with the r.m.s. height kept (`sea_scale::length_levels`, the contract in
+`rendering/ocean.md`, "Sea by position"); the direction is the field's (*our
+simplification*: no second field; the fronts move the wind by at most ±3 m/s). The ratio is exact at the corners of a world lattice of 5 km cells and blended
 bilinearly between them; each simulated second it is reviewed for every hull
-(`Row::sea_scale`, saved; aircraft too, for the sea under them), which then rides heights and
-slopes scaled by it, loses speed in waves of `H_s` × it, senses the water with it, and whose
+(`Row::sea_scale`, saved; aircraft too, for the sea under them), which then rides the field at
+its levels (its stations sampled at world / length, heights × amplitude, slopes × amplitude /
+length; a hull in a cross-fade samples both levels, `waves::Stations::second`; test
+`waves::level_tests`), loses speed in waves of `H_s` × it, senses the water with it, and whose
 sensors read the sea state of `H_s` × it (`local_sea::unit_sea_state`; "Sensors" below). The snapshot carries the 12 × 12 corners
 round the player's boat (`Snapshot::sea_scale`, ±27 km), which the renderer draws with
 (`rendering/ocean.md`, "Sea by position"), so a ship rides the water drawn round it. One sea

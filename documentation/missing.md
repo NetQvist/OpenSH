@@ -35,12 +35,6 @@ Constants that observation could confirm, by priority: `open-values.md`.
     it, only the radio room's view). (Weather clutter, the enemy's
     reaction to the boat's radar and decoys plotted apart read what the data has; no set's
     data has more, see the questions.) M; `opensh-sim`, `opensh-ui`.
-19. **Weather and sea, partial** (`simulation/sensors.md` "Weather", `simulation/sea.md`):
-    weather changes over missions and patrols and differs by position, ships ease down in
-    heavy seas by our rule; missing: a sea of its own wave lengths far away (the field's
-    lengths are kept), fog patches, per-observer light, the moon's glitter path and the
-    bright western sky silhouetting ships after sunset (`simulation/sensors.md`). M;
-    `opensh-sim`, `opensh-ocean`, `opensh-render`.
 20. **Rendering not yet drawn** (each file's "Not yet"): reflections of blended geometry,
     particles and crests, refraction (`rendering/reflections.md`, `rendering/ocean.md`); under
     water sun shafts, wakes fogged, the waterline meniscus and dark specks, the underside of

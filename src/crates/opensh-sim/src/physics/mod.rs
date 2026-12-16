@@ -676,6 +676,12 @@ pub(crate) struct WaveScratch {
     points: Vec<(glam::DVec2, glam::Vec2)>,
     heights: Vec<(f32, glam::Vec2)>,
     drawn: Vec<glam::Vec2>,
+    /// The hulls in a cross-fade between two wave-length levels ([`waves::Stations::second`]):
+    /// (place in `hulls`, their stations at the second level, warm start), and the surface
+    /// and displacement there (the displacement is not kept).
+    seconds: Vec<(usize, waves::Stations, [glam::Vec2; 3])>,
+    heights2: Vec<(f32, glam::Vec2)>,
+    drawn2: Vec<glam::Vec2>,
     /// Each ship's rest ([`step_ship_unless_at_rest`]): the row (its waves aside), body and
     /// allowance a step left unchanged. A cloned or loaded state starts without, and only
     /// steps once more.
@@ -779,6 +785,9 @@ fn sample_waves(state: &mut SimState, scratch: &mut WaveScratch) {
         points,
         heights,
         drawn,
+        seconds,
+        heights2,
+        drawn2,
         ..
     } = scratch;
     if due.is_empty() {
@@ -827,12 +836,36 @@ fn sample_waves(state: &mut SimState, scratch: &mut WaveScratch) {
             heights,
             drawn,
         );
+        // The hulls in a cross-fade sample the second level too, from the first's warm
+        // start.
+        seconds.clear();
+        seconds.extend(
+            hulls
+                .iter()
+                .enumerate()
+                .filter_map(|(k, h)| h.1.second().map(|st| (k, st, h.2))),
+        );
+        if !seconds.is_empty() {
+            waves::sample_stations(
+                at,
+                pass,
+                seconds.iter().map(|h| (h.1, h.2)),
+                points,
+                heights2,
+                drawn2,
+            );
+        }
+        let mut second = seconds.iter().enumerate().peekable();
         for (k, (j, st, _)) in hulls.iter().enumerate() {
             let h = &heights[3 * k..3 * k + 3];
+            let h2 = second.next_if(|(_, s)| s.0 == k).map(|(m, _)| {
+                let h = &heights2[3 * m..3 * m + 3];
+                [h[0], h[1], h[2]]
+            });
             let d = pass
                 .fine()
                 .then(|| [drawn[3 * k], drawn[3 * k + 1], drawn[3 * k + 2]]);
-            samples[*j] = Some((st.excitation([h[0], h[1], h[2]]), d));
+            samples[*j] = Some((st.excitation([h[0], h[1], h[2]], h2), d));
         }
     }
     for (&(i, mode, _), sample) in due.iter().zip(samples.iter()) {
