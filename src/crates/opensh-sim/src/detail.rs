@@ -376,25 +376,7 @@ fn perceive(state: &SimState, player: UnitId) -> (Vec<bool>, Vec<bool>) {
         let u = &state.units[i];
         u.alive && !u.removed && u.kind != UnitKind::Torpedo
     };
-    // Each unit's sensors, and its reach against any target (the tallest hull).
-    let top = (0..n)
-        .filter(|&i| live(i))
-        .filter_map(|i| state.damage.hull(UnitId(i as u32)))
-        .map(|h| h.height)
-        .fold(0.0, f64::max);
-    let reach: Vec<Reach> = (0..n)
-        .map(|i| {
-            if live(i) {
-                Reach::of(state, &look, UnitId(i as u32))
-            } else {
-                Reach::default()
-            }
-        })
-        .collect();
-    let any: Vec<f64> = reach
-        .iter()
-        .map(|r| r.visual_any(&look, top).max(r.sets()))
-        .collect();
+    let (reach, any) = sensor_reach(state, &look, live);
     let pos = |i: usize| state.bodies[i].position;
     let p = player.index();
     let mut in_play: Vec<bool> = (0..n).map(|i| !managed(state, UnitId(i as u32))).collect();
@@ -455,19 +437,7 @@ fn perceive(state: &SimState, player: UnitId) -> (Vec<bool>, Vec<bool>) {
         found
     };
     // The torpedoes running: where, and how far each can still run (its longest run).
-    let torpedoes: Vec<(DVec3, f64)> = state
-        .units
-        .iter()
-        .enumerate()
-        .filter(|(_, u)| u.alive && u.kind == UnitKind::Torpedo)
-        .map(|(t, u)| {
-            let run = match &state.classes[u.class.0 as usize].params {
-                ClassParams::Torpedo(p) => p.speeds.iter().map(|s| s.1).fold(0.0, f64::max),
-                _ => 0.0,
-            };
-            (state.bodies[t].position, run)
-        })
-        .collect();
+    let torpedoes = running_torpedoes(state);
     let watch: Vec<bool> = (0..n)
         .map(|i| {
             let id = UnitId(i as u32);
@@ -499,6 +469,55 @@ fn perceive(state: &SimState, player: UnitId) -> (Vec<bool>, Vec<bool>) {
             || (flat_distance(at, pos(p)) <= cfg.hazard_reach && near_hazards(state, id));
     }
     (in_play, watch)
+}
+
+/// Each unit's sensors (`live` units only) and its reach against any target, the tallest
+/// hull (a step of [`perceive`]).
+fn sensor_reach(
+    state: &SimState,
+    look: &ReachLook,
+    live: impl Fn(usize) -> bool,
+) -> (Vec<Reach>, Vec<f64>) {
+    let n = state.units.len();
+    let look = *look;
+    let top = (0..n)
+        .filter(|&i| live(i))
+        .filter_map(|i| state.damage.hull(UnitId(i as u32)))
+        .map(|h| h.height)
+        .fold(0.0, f64::max);
+    let reach: Vec<Reach> = (0..n)
+        .map(|i| {
+            if live(i) {
+                Reach::of(state, &look, UnitId(i as u32))
+            } else {
+                Reach::default()
+            }
+        })
+        .collect();
+    let any: Vec<f64> = reach
+        .iter()
+        .map(|r| r.visual_any(&look, top).max(r.sets()))
+        .collect();
+    (reach, any)
+}
+
+/// The torpedoes running: where, and how far each can still run (its longest run; a step
+/// of [`perceive`]).
+fn running_torpedoes(state: &SimState) -> Vec<(DVec3, f64)> {
+    let torpedoes: Vec<(DVec3, f64)> = state
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| u.alive && u.kind == UnitKind::Torpedo)
+        .map(|(t, u)| {
+            let run = match &state.classes[u.class.0 as usize].params {
+                ClassParams::Torpedo(p) => p.speeds.iter().map(|s| s.1).fold(0.0, f64::max),
+                _ => 0.0,
+            };
+            (state.bodies[t].position, run)
+        })
+        .collect();
+    torpedoes
 }
 
 /// The unit is in a fight or its aftermath (module docs).

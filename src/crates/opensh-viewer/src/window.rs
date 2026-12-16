@@ -366,81 +366,6 @@ impl App {
         forward != 0.0 || right != 0.0 || up != 0.0 || turn != 0.0 || tilt != 0.0
     }
 
-    fn open_search(&mut self) {
-        let mut search = Search::default();
-        if let Some(index) = &self.index {
-            search.results = index.search("").into_iter().map(String::from).collect();
-        }
-        self.ui.search = Some(search);
-        self.ui.help = false;
-        self.input.keys.clear();
-        self.set_looking(false);
-        self.ui.dirty = true;
-    }
-
-    /// Keys while the search box is open (it takes all keyboard input).
-    fn search_key(&mut self, event: &KeyEvent, code: Option<KeyCode>) {
-        let Some(search) = self.ui.search.as_mut() else {
-            return;
-        };
-        let mut query_changed = false;
-        let mut close = false;
-        match code {
-            Some(KeyCode::Escape) => close = true,
-            Some(KeyCode::Enter | KeyCode::NumpadEnter) => {
-                if let Some(path) = search.selection().map(String::from)
-                    && let Some(loader) = self.loader.as_mut()
-                {
-                    let id = loader.request(&path);
-                    self.ui.message = Some((format!("loading {path} ..."), false));
-                    self.loading = Some((id, path));
-                    close = true;
-                }
-            }
-            Some(KeyCode::ArrowUp) => search.move_selection(-1),
-            Some(KeyCode::ArrowDown) => search.move_selection(1),
-            Some(KeyCode::PageUp) => search.move_selection(-10),
-            Some(KeyCode::PageDown) => search.move_selection(10),
-            Some(KeyCode::Home) if self.input.ctrl => search.move_selection(isize::MIN / 2),
-            Some(KeyCode::End) if self.input.ctrl => search.move_selection(isize::MAX / 2),
-            Some(KeyCode::Backspace) => {
-                if self.input.ctrl {
-                    search.query.clear();
-                } else {
-                    search.query.pop();
-                }
-                query_changed = true;
-            }
-            _ => {
-                if let Some(text) = event.text.as_deref()
-                    && !self.input.ctrl
-                {
-                    let printable: String = text.chars().filter(|c| !c.is_control()).collect();
-                    if !printable.is_empty() {
-                        search.query.push_str(&printable);
-                        query_changed = true;
-                    }
-                }
-            }
-        }
-        if query_changed && let Some(index) = &self.index {
-            search.results = index
-                .search(&search.query)
-                .into_iter()
-                .map(String::from)
-                .collect();
-            search.selected = 0;
-            search.scroll = 0;
-        }
-        if close {
-            self.ui.search = None;
-        }
-        self.ui.dirty = true;
-        if let Some(run) = &self.running {
-            run.window.request_redraw();
-        }
-    }
-
     fn key(&mut self, event_loop: &ActiveEventLoop, event: KeyEvent) {
         let code = match event.physical_key {
             PhysicalKey::Code(c) => Some(c),
@@ -497,96 +422,16 @@ impl App {
                 run.window.request_redraw();
                 self.set_looking(false);
             }
-            KeyCode::BracketLeft | KeyCode::BracketRight => {
-                let step = if code == KeyCode::BracketLeft {
-                    -15.0
-                } else {
-                    15.0
-                };
-                self.sun.turn(step);
-                self.ui.message = Some((self.sun.describe(), false));
-                self.ui.dirty = true;
-                run.window.request_redraw();
-            }
-            KeyCode::Minus | KeyCode::Equal => {
-                let step = if code == KeyCode::Minus { -5.0 } else { 5.0 };
-                self.sun.raise(step);
-                self.ui.message = Some((self.sun.describe(), false));
-                self.ui.dirty = true;
-                run.window.request_redraw();
-            }
-            KeyCode::KeyB => {
-                self.sun.toggle_sky();
-                self.ui.message = Some((self.sun.describe(), false));
-                self.ui.dirty = true;
-                run.window.request_redraw();
-            }
-            KeyCode::KeyG => {
-                let mut settings = self.renderer.bloom_settings();
-                settings.strength = if settings.strength > 0.0 {
-                    0.0
-                } else {
-                    self.bloom_strength
-                };
-                self.renderer.set_bloom_settings(settings);
-                let text = if settings.strength > 0.0 {
-                    format!("glare (bloom) on, strength {}", settings.strength)
-                } else {
-                    "glare (bloom) off".to_string()
-                };
-                self.ui.message = Some((text, false));
-                self.ui.dirty = true;
-                run.window.request_redraw();
-            }
-            KeyCode::KeyX => {
-                let mut settings = self.renderer.exposure_settings();
-                let compensation = settings.compensation_ev;
-                settings = if settings.is_auto() {
-                    ExposureSettings::MANUAL
-                } else {
-                    ExposureSettings {
-                        compensation_ev: self.auto_compensation,
-                        ..ExposureSettings::AUTO
-                    }
-                };
-                if !settings.is_auto() {
-                    self.auto_compensation = compensation;
-                }
-                self.set_exposure(settings);
-            }
-            KeyCode::Semicolon | KeyCode::Quote => {
-                let step = if code == KeyCode::Semicolon {
-                    -0.5
-                } else {
-                    0.5
-                };
-                let mut settings = self.renderer.exposure_settings();
-                if settings.is_auto() {
-                    settings.compensation_ev = (settings.compensation_ev + step).clamp(-8.0, 8.0);
-                    self.set_exposure(settings);
-                } else {
-                    self.ui.message = Some(("compensation applies to auto exposure".into(), true));
-                    self.ui.dirty = true;
-                    run.window.request_redraw();
-                }
-            }
-            KeyCode::KeyH => {
-                let mut settings = self.renderer.shadow_settings();
-                settings.cascades = if settings.cascades > 0 {
-                    0
-                } else {
-                    self.shadow_cascades
-                };
-                self.renderer.set_shadow_settings(settings);
-                let text = if settings.cascades > 0 {
-                    format!("shadows on ({} cascades)", settings.cascades)
-                } else {
-                    "shadows off".to_string()
-                };
-                self.ui.message = Some((text, false));
-                self.ui.dirty = true;
-                run.window.request_redraw();
-            }
+            KeyCode::BracketLeft
+            | KeyCode::BracketRight
+            | KeyCode::Minus
+            | KeyCode::Equal
+            | KeyCode::KeyB
+            | KeyCode::KeyG
+            | KeyCode::KeyX
+            | KeyCode::Semicolon
+            | KeyCode::Quote
+            | KeyCode::KeyH => self.render_key(code),
             KeyCode::KeyP | KeyCode::Comma | KeyCode::Period => self.anim_key(code),
             KeyCode::KeyO
             | KeyCode::KeyK
@@ -623,176 +468,108 @@ impl App {
         }
     }
 
-    /// Applies new exposure settings and reports them.
-    fn set_exposure(&mut self, settings: ExposureSettings) {
-        self.renderer.set_exposure_settings(settings);
-        let settings = self.renderer.exposure_settings();
-        self.ui.exposure = describe_exposure(&settings);
-        self.ui.message = Some((self.ui.exposure.clone(), false));
-        self.ui.dirty = true;
-        self.redraw();
+    /// Light, sun and exposure keys: `[` `]` turn the sun, `-` `=` raise it, `B` the sky, `G`
+    /// glare, `X` auto exposure, `;` `'` compensation, `H` shadows.
+    fn render_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::BracketLeft | KeyCode::BracketRight => {
+                let step = if code == KeyCode::BracketLeft {
+                    -15.0
+                } else {
+                    15.0
+                };
+                self.sun.turn(step);
+                self.ui.message = Some((self.sun.describe(), false));
+                self.ui.dirty = true;
+                self.redraw();
+            }
+            KeyCode::Minus | KeyCode::Equal => {
+                let step = if code == KeyCode::Minus { -5.0 } else { 5.0 };
+                self.sun.raise(step);
+                self.ui.message = Some((self.sun.describe(), false));
+                self.ui.dirty = true;
+                self.redraw();
+            }
+            KeyCode::KeyB => {
+                self.sun.toggle_sky();
+                self.ui.message = Some((self.sun.describe(), false));
+                self.ui.dirty = true;
+                self.redraw();
+            }
+            KeyCode::KeyG => {
+                let mut settings = self.renderer.bloom_settings();
+                settings.strength = if settings.strength > 0.0 {
+                    0.0
+                } else {
+                    self.bloom_strength
+                };
+                self.renderer.set_bloom_settings(settings);
+                let text = if settings.strength > 0.0 {
+                    format!("glare (bloom) on, strength {}", settings.strength)
+                } else {
+                    "glare (bloom) off".to_string()
+                };
+                self.ui.message = Some((text, false));
+                self.ui.dirty = true;
+                self.redraw();
+            }
+            KeyCode::KeyX => {
+                let mut settings = self.renderer.exposure_settings();
+                let compensation = settings.compensation_ev;
+                settings = if settings.is_auto() {
+                    ExposureSettings::MANUAL
+                } else {
+                    ExposureSettings {
+                        compensation_ev: self.auto_compensation,
+                        ..ExposureSettings::AUTO
+                    }
+                };
+                if !settings.is_auto() {
+                    self.auto_compensation = compensation;
+                }
+                self.set_exposure(settings);
+            }
+            KeyCode::Semicolon | KeyCode::Quote => {
+                let step = if code == KeyCode::Semicolon {
+                    -0.5
+                } else {
+                    0.5
+                };
+                let mut settings = self.renderer.exposure_settings();
+                if settings.is_auto() {
+                    settings.compensation_ev = (settings.compensation_ev + step).clamp(-8.0, 8.0);
+                    self.set_exposure(settings);
+                } else {
+                    self.ui.message = Some(("compensation applies to auto exposure".into(), true));
+                    self.ui.dirty = true;
+                    self.redraw();
+                }
+            }
+            KeyCode::KeyH => {
+                let mut settings = self.renderer.shadow_settings();
+                settings.cascades = if settings.cascades > 0 {
+                    0
+                } else {
+                    self.shadow_cascades
+                };
+                self.renderer.set_shadow_settings(settings);
+                let text = if settings.cascades > 0 {
+                    format!("shadows on ({} cascades)", settings.cascades)
+                } else {
+                    "shadows off".to_string()
+                };
+                self.ui.message = Some((text, false));
+                self.ui.dirty = true;
+                self.redraw();
+            }
+            _ => {}
+        }
     }
 
     fn redraw(&self) {
         if let Some(run) = &self.running {
             run.window.request_redraw();
         }
-    }
-
-    /// Sea keys: `O` sea, `1`/`2` wind, `K` under way, `3`/`4` speed, `L` smoke, `V` fire,
-    /// `Y` torpedo hit, `T` pause the clock.
-    fn sea_key(&mut self, code: KeyCode) {
-        let s = &mut self.sea.settings;
-        let text = match code {
-            KeyCode::KeyO => {
-                s.ocean = !s.ocean;
-                None
-            }
-            KeyCode::Digit1 | KeyCode::Digit2 => {
-                let step = if code == KeyCode::Digit1 { -1.0 } else { 1.0 };
-                s.wind = (s.wind + step).clamp(0.0, MAX_WIND);
-                None
-            }
-            KeyCode::KeyK => {
-                s.under_way = !s.under_way;
-                None
-            }
-            KeyCode::Digit3 | KeyCode::Digit4 => {
-                let step = if code == KeyCode::Digit3 { -1.0 } else { 1.0 };
-                s.speed_kn = (s.speed_kn + step).clamp(0.0, MAX_SPEED_KN);
-                None
-            }
-            KeyCode::KeyL => {
-                s.smoke = !s.smoke;
-                None
-            }
-            KeyCode::KeyV => {
-                s.fire = !s.fire;
-                None
-            }
-            KeyCode::KeyY => {
-                let eye = self
-                    .running
-                    .as_ref()
-                    .map_or(Vec3::X, |r| r.camera().position);
-                self.sea.hit(eye.x - self.sea.hull.centre.x);
-                Some(format!("torpedo hit at t {:.1} s", self.sea.clock))
-            }
-            _ => {
-                self.sea.paused = !self.sea.paused;
-                self.sea_step = None;
-                None
-            }
-        };
-        self.ui.sea = self.sea_status();
-        self.ui.message = Some((text.unwrap_or_else(|| self.ui.sea.clone()), false));
-        if self.ui.message.as_ref().is_some_and(|(m, _)| m.is_empty()) {
-            self.ui.message = Some(("nothing at sea".into(), false));
-        }
-        self.ui.dirty = true;
-        self.redraw();
-    }
-
-    /// Status-bar text for the sea, e.g. "sea 15 m/s | 10 kn wake | smoke (paused)".
-    fn sea_status(&self) -> String {
-        let text = self.sea.settings.describe();
-        if self.sea.paused && !text.is_empty() {
-            format!("{text} (paused)")
-        } else {
-            text
-        }
-    }
-
-    /// Advances the sea clock, asks the worker for grids and sets the renderer's ocean and
-    /// effects. Returns true while the sea animates (keep redrawing).
-    fn step_sea(&mut self) -> Result<bool> {
-        if !self.sea.needs_prepare() {
-            self.sea_step = None;
-            return Ok(false);
-        }
-        let now = Instant::now();
-        if self.sea.animating() {
-            let dt = self
-                .sea_step
-                .map_or(0.0, |t| (now - t).as_secs_f32().min(MAX_STEP));
-            self.sea.clock += f64::from(dt);
-            self.sea_step = Some(now);
-        } else {
-            self.sea_step = None;
-        }
-        if self.sea.settings.ocean {
-            if self.sea_worker.is_none() {
-                self.sea_worker = Some(SeaWorker::spawn(self.sea_seed)?);
-            }
-            if let Some(w) = self.sea_worker.as_mut() {
-                w.update(self.sea.settings.sea_state(), self.sea.clock);
-                w.wait_first(FIRST_SEA_WAIT);
-            }
-        }
-        let Some(run) = self.running.as_ref() else {
-            return Ok(false);
-        };
-        let grids = self.sea_worker.as_ref().and_then(SeaWorker::latest);
-        self.sea.prepare(
-            &mut self.renderer,
-            &run.scene.instances,
-            run.scene.bounds.max.y,
-            grids,
-        )?;
-        Ok(self.sea.animating())
-    }
-
-    /// Animation keys: `P` play/pause, `,`/`.` previous/next clip.
-    fn anim_key(&mut self, code: KeyCode) {
-        let Some(anim) = self.anim.as_mut() else {
-            self.ui.message = Some(("this model has no animation clips".into(), true));
-            self.ui.dirty = true;
-            self.redraw();
-            return;
-        };
-        match code {
-            KeyCode::KeyP => {
-                anim.playing = !anim.playing;
-                self.anim_clock = None;
-            }
-            KeyCode::Comma => anim.step_clip(-1),
-            _ => anim.step_clip(1),
-        }
-        if let Some(run) = self.running.as_mut() {
-            anim.apply(&mut run.scene.instances);
-        }
-        self.ui.anim = Some(anim.describe());
-        self.ui.message = None;
-        self.ui.dirty = true;
-        self.redraw();
-    }
-
-    /// Advances a playing animation by the real time since the last step and poses the
-    /// scene. Returns true while playing.
-    fn step_animation(&mut self) -> bool {
-        let (Some(anim), Some(run)) = (self.anim.as_mut(), self.running.as_mut()) else {
-            return false;
-        };
-        if !anim.playing {
-            self.anim_clock = None;
-            return false;
-        }
-        let now = Instant::now();
-        let dt = self
-            .anim_clock
-            .map_or(0.0, |t| (now - t).as_secs_f32().min(MAX_STEP));
-        self.anim_clock = Some(now);
-        anim.advance(f64::from(dt));
-        anim.apply(&mut run.scene.instances);
-        let due = self
-            .anim_status_at
-            .is_none_or(|t| (now - t).as_secs_f32() >= ANIM_STATUS_PERIOD);
-        if due {
-            self.anim_status_at = Some(now);
-            self.ui.anim = Some(anim.describe());
-            self.ui.dirty = true;
-        }
-        true
     }
 
     /// Uploads a finished background load and swaps it in, unless a newer load was
@@ -949,187 +726,9 @@ impl ApplicationHandler<Loaded> for App {
     }
 }
 
-impl App {
-    fn redraw_requested(&mut self, event_loop: &ActiveEventLoop) {
-        let moved = self.step();
-        let animating = self.step_animation();
-        let at_sea = match self.step_sea() {
-            Ok(on) => on,
-            Err(e) => {
-                self.fail(event_loop, e);
-                return;
-            }
-        };
-        let Some(run) = self.running.as_mut() else {
-            return;
-        };
-        if moved {
-            run.update_title();
-        }
-        if self.ui.dirty {
-            let size = run.window.inner_size();
-            if size.width > 0 && size.height > 0 {
-                let image = self.ui.draw(size.width, size.height);
-                self.renderer.set_overlay(Some(&image));
-            }
-        }
-        let now = Instant::now();
-        let delta_time = self
-            .last_frame
-            .map(|t| now.duration_since(t).as_secs_f32().min(MAX_STEP));
-        self.last_frame = Some(now);
-        let instances: &[DrawInstance] = if self.sea.needs_prepare() {
-            self.sea.instances()
-        } else {
-            &run.scene.instances
-        };
-        // The weather's clock (falling rain, drifting clouds) and the animated textures'
-        // run with the sea's.
-        self.renderer.set_material_clock(self.sea.clock);
-        if let Some(mut w) = self.renderer.weather() {
-            w.time_s = self.sea.clock;
-            self.renderer.set_weather(Some(&w));
-        }
-        let frame = FrameDesc {
-            lighting: self.sun.lighting(),
-            delta_time,
-            instances,
-            ..run.scene.frame(run.camera())
-        };
-        let view = (
-            frame.camera,
-            frame.lighting,
-            self.renderer.exposure_settings(),
-        );
-        if self.last_view.as_ref() != Some(&view) || animating {
-            self.settle_until = Some(now + Duration::from_secs_f32(SETTLE_SECONDS));
-            self.last_view = Some(view);
-        }
-        let settling = self.settle_until.is_some_and(|t| now < t);
-        if let Err(e) = self.renderer.render_to_surface(&mut run.surface, &frame) {
-            self.fail(event_loop, e.into());
-            return;
-        }
-        self.frames += 1;
-        let more = match self.exit_after {
-            Some(n) if self.frames >= n => {
-                println!("presented {} frames", self.frames);
-                event_loop.exit();
-                false
-            }
-            Some(_) => true,
-            None => {
-                animating
-                    || at_sea
-                    || settling
-                    || (run.mode == Mode::Fly && any_moving(&self.input.keys))
-            }
-        };
-        if more {
-            run.window.request_redraw();
-            self.quiet_more = true;
-        } else {
-            self.input.last_step = None;
-        }
-    }
-}
+mod event_loop;
+mod keys;
+mod redraw;
+mod sea;
 
-/// Opens the window and runs until it is closed.
-pub fn run(
-    args: &Args,
-    renderer: Renderer,
-    loaded: LoadedModel,
-    library: Option<ModelLibrary>,
-) -> Result<()> {
-    let mut renderer = renderer;
-    let clock_sky = crate::environment::sky_at_clock(args)?;
-    crate::environment::apply(args, &mut renderer, clock_sky)?;
-    let clock_sun = clock_sky.map(|c| c.0);
-    let event_loop = EventLoop::<Loaded>::with_user_event().build()?;
-    let (index, loader) = match library {
-        Some(lib) => (
-            Some(lib.index),
-            Some(spawn_loader(lib.loader, event_loop.create_proxy())?),
-        ),
-        None => (None, None),
-    };
-    let open_search = args.unit.is_none() && !args.demo && index.is_some();
-    let sea = args.sea_view(&loaded, Vec3::X);
-    let mut ui = Ui {
-        help: args.show_controls,
-        sea: sea.settings.describe(),
-        model: args.unit.clone().unwrap_or_else(|| "demo scene".into()),
-        library_size: index.as_ref().map_or(0, ModelIndex::len),
-        ..Ui::default()
-    };
-    if open_search && let Some(index) = &index {
-        ui.search = Some(Search {
-            results: index.search("").into_iter().map(String::from).collect(),
-            ..Search::default()
-        });
-    }
-    let quiet = args.quiet || opensh_core::quiet::from_env();
-    let mut app = App {
-        renderer,
-        desc: Some(loaded.scene),
-        index,
-        loader,
-        loading: None,
-        initial_size: PhysicalSize::new(args.width, args.height),
-        start: StartView {
-            yaw: args.yaw.to_radians(),
-            pitch: args.pitch.to_radians(),
-            distance: args.distance,
-        },
-        start_fly: args.fly,
-        running: None,
-        input: Input {
-            look: opensh_app::drag_look::DragLook::new(!quiet),
-            ..Input::default()
-        },
-        ui,
-        sun: args.sun_at(clock_sun),
-        shadow_cascades: args.shadows.clamp(1, 4),
-        bloom_strength: if args.bloom > 0.0 {
-            args.bloom
-        } else {
-            opensh_render::BloomSettings::default().strength
-        },
-        anim: loaded.anim,
-        sea,
-        sea_worker: None,
-        sea_seed: args.sea_seed,
-        sea_step: None,
-        anim_clock: None,
-        anim_status_at: None,
-        auto_compensation: args.exposure_settings().compensation_ev,
-        last_frame: None,
-        settle_until: None,
-        last_view: None,
-        frames: 0,
-        exit_after: args.exit_after_frames,
-        quiet,
-        quiet_more: true,
-        error: None,
-    };
-    event_loop.run_app(&mut app)?;
-    match app.error {
-        Some(e) => Err(e),
-        None => Ok(()),
-    }
-}
-
-/// Moves the loader onto its worker thread; results are posted to the event loop.
-fn spawn_loader(
-    mut loader: crate::library::ModelLoader,
-    proxy: EventLoopProxy<Loaded>,
-) -> Result<LoadWorker> {
-    LoadWorker::spawn(
-        "model-loader",
-        move |path: &String| loader.load(path),
-        // Fails only when the event loop has closed; the result is then not needed.
-        move |done: Loaded| {
-            let _ = proxy.send_event(done);
-        },
-    )
-}
+pub use event_loop::run;

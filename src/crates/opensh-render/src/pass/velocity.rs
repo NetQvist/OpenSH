@@ -60,32 +60,7 @@ fn pipelines(
     morph: bool,
 ) -> Pipelines {
     let multisampled = samples > 1;
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("motion vectors"),
-        entries: &[
-            uniform_entry(0, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT),
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Depth,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
-        ],
-    });
+    let layout = bind_layout(device, multisampled);
     let depth_type = if multisampled {
         "texture_depth_multisampled_2d"
     } else {
@@ -125,54 +100,12 @@ fn pipelines(
     });
     // The camera's draw writes the mask and the sun's visibility; the objects keep them
     // (their surfaces' are already there, from the depth).
-    let make = |label,
-                vs,
-                fs,
+    let make = |label: &str,
+                vs: &str,
+                fs: &str,
                 buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
-                pipeline_layout: &wgpu::PipelineLayout| {
-        let mask = if fs == "fs_camera" {
-            wgpu::ColorWrites::ALL
-        } else {
-            wgpu::ColorWrites::empty()
-        };
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(label),
-            layout: Some(pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some(vs),
-                compilation_options: Default::default(),
-                buffers,
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                // Both sides: double-sided materials; the depth test sorts it out.
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some(fs),
-                compilation_options: Default::default(),
-                targets: &[
-                    Some(MOTION_FORMAT.into()),
-                    Some(wgpu::ColorTargetState {
-                        format: MASK_FORMAT,
-                        blend: None,
-                        write_mask: mask,
-                    }),
-                    Some(wgpu::ColorTargetState {
-                        format: SUN_FORMAT,
-                        blend: None,
-                        write_mask: mask,
-                    }),
-                ],
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
+                layout: &wgpu::PipelineLayout| {
+        motion_pipeline(device, &module, (label, vs, fs), buffers, layout)
     };
     let camera = make(
         "motion vectors (camera)",
@@ -200,6 +133,92 @@ fn pipelines(
         (l, p)
     });
     (layout, camera, object, morph)
+}
+
+/// The bind group layout of the motion pass: the frame's mask and the depth (multisampled
+/// or not) the passes read.
+fn bind_layout(device: &wgpu::Device, multisampled: bool) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("motion vectors"),
+        entries: &[
+            uniform_entry(0, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT),
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+        ],
+    })
+}
+
+/// One motion pipeline: `(label, vertex entry, fragment entry)`. The camera's draw writes the
+/// mask and the sun's visibility; the objects keep them (their surfaces' are already there,
+/// from the depth).
+fn motion_pipeline(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    (label, vs, fs): (&str, &str, &str),
+    buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+    pipeline_layout: &wgpu::PipelineLayout,
+) -> wgpu::RenderPipeline {
+    let mask = if fs == "fs_camera" {
+        wgpu::ColorWrites::ALL
+    } else {
+        wgpu::ColorWrites::empty()
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(pipeline_layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some(vs),
+            compilation_options: Default::default(),
+            buffers,
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            // Both sides: double-sided materials; the depth test sorts it out.
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some(fs),
+            compilation_options: Default::default(),
+            targets: &[
+                Some(MOTION_FORMAT.into()),
+                Some(wgpu::ColorTargetState {
+                    format: MASK_FORMAT,
+                    blend: None,
+                    write_mask: mask,
+                }),
+                Some(wgpu::ColorTargetState {
+                    format: SUN_FORMAT,
+                    blend: None,
+                    write_mask: mask,
+                }),
+            ],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 impl VelocityPass {

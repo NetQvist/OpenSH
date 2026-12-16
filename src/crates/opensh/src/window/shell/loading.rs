@@ -221,108 +221,124 @@ impl Shell {
                 std::thread::sleep(std::time::Duration::from_millis(2));
                 SCENARIO_SHARE
             }
-            Some(Load::Making(loaded, prelude)) => {
-                let land = self.land_data();
-                // The HUD's worker has ended (`hud_ready`): its HUD is the spare one, or
-                // it failed (the text HUD).
-                let ghud = if self.args.overlay_hud {
-                    None
-                } else {
-                    self.spare_hud
-                        .take()
-                        .filter(|h| h.lang == self.settings.languages.text)
-                };
-                crate::bench::load_mark("land data and HUD");
-                let mut loaded = *loaded;
-                loaded.scenario.state.set_tuning(self.tuning.clone());
-                let made = Instant::now();
-                let replay = self.replay_mode();
-                let start = super::super::lifecycle::GameStart {
-                    loaded,
-                    land,
-                    ghud,
-                    orders: self.orders.take(),
-                    prelude: *prelude,
-                    replay,
-                };
-                let game = Game::new(
-                    &mut self.renderer,
-                    &self.vfs,
-                    &self.rules,
-                    &self.args,
-                    self.sound.as_mut(),
-                    self.size,
-                    start,
-                )?;
-                crate::bench::time("game made", made.elapsed());
-                crate::bench::load_mark("game made");
-                // The units' own files were for the scenario's readers and the prelude's
-                // (the model build reads its own): they would only add to the models'
-                // heap peak.
-                if let Some(h) = &self.load_hold {
-                    h.let_units_go();
-                }
-                let mut game = game;
-                game.link.set_limits(self.limits);
-                game.spotting = crate::spotting::Spotting::new(self.settings.spotting);
-                if let Some(parts) = self.pending_game.take() {
-                    game.load_parts(&parts);
-                }
-                game.scene.event_cam_option = self.settings.video.event_camera;
-                game.map.attack_aids = self.settings.maps.attack_aids;
-                game.view.outside_fov = crate::graphics::outside_fov(&self.settings.video.graphics);
-                game.input.keymap = self.key_map();
-                self.game = Some(game);
-                self.load = Some(Load::Models);
-                SCENARIO_SHARE
+            Some(Load::Making(loaded, prelude)) => self.load_make(*loaded, *prelude)?,
+            Some(Load::Models) => self.load_models()?,
+            None => 1.0,
+        };
+        Ok(progress)
+    }
+
+    /// The mission is read and its workers done: the game is made.
+    fn load_make(
+        &mut self,
+        loaded: crate::session::Loaded,
+        prelude: super::super::lifecycle::Prelude,
+    ) -> Result<f32> {
+        let progress: f32 = {
+            let land = self.land_data();
+            // The HUD's worker has ended (`hud_ready`): its HUD is the spare one, or
+            // it failed (the text HUD).
+            let ghud = if self.args.overlay_hud {
+                None
+            } else {
+                self.spare_hud
+                    .take()
+                    .filter(|h| h.lang == self.settings.languages.text)
+            };
+            crate::bench::load_mark("land data and HUD");
+            let mut loaded = loaded;
+            loaded.scenario.state.set_tuning(self.tuning.clone());
+            let made = Instant::now();
+            let replay = self.replay_mode();
+            let start = super::super::lifecycle::GameStart {
+                loaded,
+                land,
+                ghud,
+                orders: self.orders.take(),
+                prelude,
+                replay,
+            };
+            let game = Game::new(
+                &mut self.renderer,
+                &self.vfs,
+                &self.rules,
+                &self.args,
+                self.sound.as_mut(),
+                self.size,
+                start,
+            )?;
+            crate::bench::time("game made", made.elapsed());
+            crate::bench::load_mark("game made");
+            // The units' own files were for the scenario's readers and the prelude's
+            // (the model build reads its own): they would only add to the models'
+            // heap peak.
+            if let Some(h) = &self.load_hold {
+                h.let_units_go();
             }
-            Some(Load::Models) => {
-                let Some(game) = self.game.as_mut() else {
-                    anyhow::bail!("no game to load");
-                };
-                let step = game.load_step(&mut self.renderer, &self.vfs, LOAD_BUDGET);
-                // The libraries and large scenes the workers shared go as soon as no
-                // worker reads them (not with the land, which does not use them): the
-                // stations' uploads and the land then load on a smaller heap.
-                if self.load_hold.is_some() && game.load_reads_done() {
+            let mut game = game;
+            game.link.set_limits(self.limits);
+            game.spotting = crate::spotting::Spotting::new(self.settings.spotting);
+            if let Some(parts) = self.pending_game.take() {
+                game.load_parts(&parts);
+            }
+            game.scene.event_cam_option = self.settings.video.event_camera;
+            game.map.attack_aids = self.settings.maps.attack_aids;
+            game.view.outside_fov = crate::graphics::outside_fov(&self.settings.video.graphics);
+            game.input.keymap = self.key_map();
+            self.game = Some(game);
+            self.load = Some(Load::Models);
+            SCENARIO_SHARE
+        };
+        Ok(progress)
+    }
+
+    /// One step of the game's model loading; the last one starts the game.
+    fn load_models(&mut self) -> Result<f32> {
+        let progress: f32 = {
+            let Some(game) = self.game.as_mut() else {
+                anyhow::bail!("no game to load");
+            };
+            let step = game.load_step(&mut self.renderer, &self.vfs, LOAD_BUDGET);
+            // The libraries and large scenes the workers shared go as soon as no
+            // worker reads them (not with the land, which does not use them): the
+            // stations' uploads and the land then load on a smaller heap.
+            if self.load_hold.is_some() && game.load_reads_done() {
+                self.load_hold = None;
+                crate::bench::load_mark("shared data freed");
+            }
+            match step {
+                Some(p) => {
+                    self.load = Some(Load::Models);
+                    SCENARIO_SHARE + (1.0 - SCENARIO_SHARE) * p
+                }
+                None => {
+                    crate::bench::load_mark("land in");
                     self.load_hold = None;
                     crate::bench::load_mark("shared data freed");
-                }
-                match step {
-                    Some(p) => {
-                        self.load = Some(Load::Models);
-                        SCENARIO_SHARE + (1.0 - SCENARIO_SHARE) * p
+                    crate::bench::timed("first sea", || game.begin());
+                    game.size = self.size;
+                    self.mode = Mode::Game;
+                    if let Some(f) = self.front.as_mut() {
+                        f.loading = None;
                     }
-                    None => {
-                        crate::bench::load_mark("land in");
-                        self.load_hold = None;
-                        crate::bench::load_mark("shared data freed");
-                        crate::bench::timed("first sea", || game.begin());
-                        game.size = self.size;
-                        self.mode = Mode::Game;
-                        if let Some(f) = self.front.as_mut() {
-                            f.loading = None;
-                        }
-                        self.renderer.set_ui(None)?;
-                        self.drop_menu_art();
-                        crate::memory::log_report("after load", self.renderer.gpu_memory());
-                        let (meshes, bytes) = self.renderer.mesh_memory();
-                        let mb = bytes as f64 / 1e6;
-                        let materials = self.renderer.material_count();
-                        tracing::info!(
-                            "meshes after load: {meshes} ({mb:.1} MB), {materials} materials"
+                    self.renderer.set_ui(None)?;
+                    self.drop_menu_art();
+                    crate::memory::log_report("after load", self.renderer.gpu_memory());
+                    let (meshes, bytes) = self.renderer.mesh_memory();
+                    let mb = bytes as f64 / 1e6;
+                    let materials = self.renderer.material_count();
+                    tracing::info!(
+                        "meshes after load: {meshes} ({mb:.1} MB), {materials} materials"
+                    );
+                    if crate::bench::enabled() {
+                        println!(
+                            "bench-meshes after load: {meshes} meshes {mb:.1} MB, \
+                         {materials} materials"
                         );
-                        if crate::bench::enabled() {
-                            println!(
-                                "bench-meshes after load: {meshes} meshes {mb:.1} MB, \
-                                 {materials} materials"
-                            );
-                        }
-                        1.0
                     }
+                    1.0
                 }
             }
-            None => 1.0,
         };
         Ok(progress)
     }

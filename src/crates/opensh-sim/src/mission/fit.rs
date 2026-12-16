@@ -1,0 +1,142 @@
+//! Class numbers from the data and fitting the boats: the scenario's finish.
+
+use super::*;
+
+/// The cfg `Displacement` (tons) of a unit class, as the career counts it; `None` if the
+/// class file or the key is missing.
+pub fn class_displacement(vfs: &Vfs, catalog: &UnitCatalog, class: &str) -> Option<f64> {
+    class_cfg_number(vfs, catalog, class, "Displacement").filter(|t| *t > 0.0)
+}
+
+/// A number of a unit class's cfg `[Unit]` section (`Displacement`, `RenownAwarded`);
+/// `None` if the class file or the key is missing or not a finite number.
+pub fn class_cfg_number(vfs: &Vfs, catalog: &UnitCatalog, class: &str, key: &str) -> Option<f64> {
+    let entry = catalog.find(class)?;
+    let bytes = vfs.read(&entry.cfg).ok()?;
+    let ini = opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::Inline);
+    ini.get("Unit", key)
+        .and_then(opensh_formats::ini::parse_f64_comma)
+        .filter(|t| t.is_finite())
+}
+
+/// The loading steps after spawning, shared by every scenario: the realism switches of
+/// the data's `[Normal]` preset (`realism::RealismSettings`; stock values if the file is
+/// missing), sensor and depth-charge fits for `date` (`YYYYMMDD`, `asw::equip`) and the
+/// player's crew for `crew_rating` (`crew::load_player_crew`; a boat whose roster does
+/// not load sails without a crew, with a warning).
+pub fn finish_scenario(vfs: &Vfs, state: &mut SimState, date: u32, crew_rating: i64) {
+    finish_scenario_with(vfs, state, date, crew_rating, Equipment::shared(vfs));
+}
+
+/// [`finish_scenario`] with the sensors' equipment tables and library read already.
+pub fn finish_scenario_with(
+    vfs: &Vfs,
+    state: &mut SimState,
+    date: u32,
+    crew_rating: i64,
+    equipment: Equipment,
+) {
+    let settings = crate::realism::RealismSettings::load(vfs).unwrap_or_else(|e| {
+        tracing::debug!(error = %e, "realism settings not loaded; stock presets");
+        crate::realism::RealismSettings::default()
+    });
+    state.set_realism(settings.preset(crate::realism::Preset::Normal));
+    crate::guns::equip(vfs, state, date);
+    crate::asw::equip(vfs, state, date);
+    crate::sensors::library::equip_with(vfs, state, date, equipment);
+    crate::air::equip(vfs, state, date);
+    let ids: Vec<UnitId> = state.ids().collect();
+    crate::weapons::dated::equip_units(vfs, state, date, &ids);
+    crate::fire::equip(vfs, state);
+    crate::damage::keel::equip(vfs, state);
+    crate::collision::hull::equip(vfs, state);
+    crate::hazards::equip(vfs, state);
+    crate::deck_cargo::equip(vfs, state, date);
+    if let Err(e) = crate::crew::load_player_crew(vfs, state, crew_rating) {
+        tracing::warn!(error = %e, "player crew not loaded; the boat sails without a crew");
+    }
+}
+
+/// Puts the rest of the chosen boat's fit on the player (after [`finish_scenario`]): the
+/// electronics of its version, its tower's guns (`guns::fitted`) and an active sonar when
+/// the fit holds one (as a career's boat, `documentation/campaign/README.md`, "Boat fit").
+/// Fits the player's boat of a scenario built without a chosen boat (a campaign patrol
+/// without a career) as a chosen one: its class's version ([`crate::fit::class_boat`]) with
+/// the fit of `year` (tower, guns, electronics, the places at the guns). Nothing when the
+/// class has no version in `Basic.cfg`.
+pub fn fit_class_boat(state: &mut SimState, basic: &opensh_formats::ini::Ini, year: i32) {
+    let Some(id) = state.player() else {
+        return;
+    };
+    let class = state.class_of(id).name.clone();
+    let Some(boat) = crate::fit::class_boat(basic, &class) else {
+        return;
+    };
+    let Some(fit) = crate::fit::BoatFit::year_default(basic, boat, year) else {
+        return;
+    };
+    state.fit = Some(fit.clone());
+    let p = PlayerBoat { class, boat, year };
+    fit_chosen_boat(state, &p, basic, &fit);
+}
+
+pub(super) fn fit_chosen_boat(
+    state: &mut SimState,
+    p: &PlayerBoat,
+    basic: &opensh_formats::ini::Ini,
+    fit: &crate::fit::BoatFit,
+) {
+    let Some(id) = state.player() else {
+        return;
+    };
+    if let (Some(lib), Some(table)) = (
+        state.sensors.electronics.clone(),
+        state.sensors.equipment.clone(),
+    ) {
+        let names = table.resolve(fit, p.boat);
+        crate::sensors::library::fit_unit(state, id, &lib, &names);
+        crate::sensors::library::fit_with_tower(state, id, &lib, &table, p.boat);
+    }
+    let mounts = crate::guns::fitted::fit_player(state, id, basic, fit);
+    crate::guns::fitted::fit_crew_places(state, id);
+    if fit.has(crate::fit::Slot::Sonar) {
+        let hydrophone = state.sensors.acoustic.hydrophone(id).cloned();
+        state.sensors.acoustic.set_sets(
+            id,
+            hydrophone,
+            Some(crate::sensors::acoustic::AcousticSet::boat_sonar()),
+        );
+    }
+    tracing::info!(
+        class = p.class,
+        boat = ?p.boat,
+        year = p.year,
+        mounts,
+        "mission: the chosen boat fitted"
+    );
+}
+
+/// The torpedo fit (tubes and load) of a submarine class in `year`; `None` with a warning
+/// if it cannot be loaded (the boat then has no tubes).
+pub fn submarine_fit(vfs: &Vfs, class_name: &str, year: i32) -> Option<SubmarineFit> {
+    weapons::load_submarine_fit(vfs, class_name, year)
+        .inspect_err(|e| {
+            tracing::warn!(class = class_name, error = %e, "submarine fit not loaded; no tubes");
+        })
+        .ok()
+}
+
+/// Adds a class to the state; for a submarine first registers its torpedo fit from
+/// `load_fit`, so that boats spawned with it get their tubes.
+pub(crate) fn add_class_with_fit(
+    state: &mut SimState,
+    class: UnitClass,
+    load_fit: &mut impl FnMut(&str) -> Option<SubmarineFit>,
+) -> ClassId {
+    if matches!(class.params, ClassParams::Submarine(_))
+        && let Some(fit) = load_fit(&class.name)
+    {
+        state.weapons.register_fit(&class.name, fit);
+    }
+    state.add_class(class)
+}

@@ -21,6 +21,7 @@ opensh-world = { path = "crates/opensh-world" }
 opensh-ocean = { path = "crates/opensh-ocean" }
 opensh-sim = { path = "crates/opensh-sim" }
 opensh-app = { path = "crates/opensh-app" }
+opensh-fxdata = { path = "crates/opensh-fxdata" }
 opensh-ui = { path = "crates/opensh-ui" }
 opensh-audio = { path = "crates/opensh-audio" }
 opensh-campaign = { path = "crates/opensh-campaign" }

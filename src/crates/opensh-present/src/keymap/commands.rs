@@ -160,6 +160,15 @@ fn op(name: &str) -> Option<KeyOp> {
         "deactivate_event_cam" | "try_deactivate_event_cam" => KeyOp::DeactivateEventCam,
         "remote_camera" => KeyOp::RemoteCamera,
         "replay_camera" => KeyOp::ReplayCamera,
+        _ => return menu_op(name),
+    })
+}
+
+/// The game operation of a command: the officers' menus, the dials' values, the cameras
+/// and the hydrophone.
+fn menu_op(name: &str) -> Option<KeyOp> {
+    use opensh_ui::hud::Officer;
+    Some(match name {
         // The officers' root menus and their `_end` commands.
         "maneuver_officer" => KeyOp::OfficerMenu(Some(Officer::ChiefEngineer)),
         "navigation_officer" => KeyOp::OfficerMenu(Some(Officer::Navigator)),
@@ -304,9 +313,8 @@ fn canonical(name: &str) -> Option<Chord> {
 
 /// Pack commands with no handler key: the orders they give.
 fn orders(name: &str) -> Option<Vec<Action>> {
-    use opensh_player::attack::{AttackAction, NoteField};
+    use opensh_player::attack::AttackAction;
     use opensh_player::guns::GunAction as G;
-    use opensh_sim::fittings::Fitting;
     use opensh_sim::guns::{FireMode, GunStation::Deck, GunStation::Flak};
     use opensh_sim::sensors::periscope::Scope;
     let gun = |list: Vec<G>| list.into_iter().map(Action::Gun).collect();
@@ -383,6 +391,18 @@ fn orders(name: &str) -> Option<Vec<Action>> {
         // OAE's wheel on the radar page (`KeyMap::wheel_bound`); given alone, one turn.
         "radar_rotate" => vec![Action::RadarTurn(opensh_player::controls::RADAR_TURN_STEP)],
         "sonar_ping" => vec![Action::SonarPing],
+        _ => return fitting_and_attack_orders(name),
+    })
+}
+
+/// Pack commands with no handler key: the fittings, the gun crews' orders and the TDC
+/// and torpedo setters.
+fn fitting_and_attack_orders(name: &str) -> Option<Vec<Action>> {
+    use opensh_player::attack::{AttackAction, NoteField};
+    use opensh_player::guns::GunAction as G;
+    use opensh_sim::fittings::Fitting;
+    let gun = |list: Vec<G>| list.into_iter().map(Action::Gun).collect();
+    Some(match name {
         // OpenSH's names for the packs' fitting keys, reached through the profile's
         // `[KEYS] Aliases` (OAE's file comments its officer keys "open hatches", "crew on
         // deck", "raise flags"; its layout's "DF Antenna Up").

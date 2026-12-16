@@ -67,6 +67,14 @@ pub fn demo_scene() -> SceneDesc {
         ..Default::default()
     };
 
+    add_ground_and_spheres(&mut s);
+    add_box_and_mask(&mut s);
+    add_light_map_and_glass(&mut s);
+    s
+}
+
+/// The ground and the grid of spheres.
+fn add_ground_and_spheres(s: &mut SceneDesc) {
     // Ground: 9 m × 7 m, checker repeated.
     let ground_tex = s.add_texture(checker(
         "ground checker",
@@ -105,7 +113,10 @@ pub fn demo_scene() -> SceneDesc {
             s.add_instance(sphere, m, Mat4::from_translation(pos));
         }
     }
+}
 
+/// The orientation box and the alpha-masked quad.
+fn add_box_and_mask(s: &mut SceneDesc) {
     // Orientation box, rotated 30° so two faces show.
     let orient = s.add_texture(orientation_texture(128));
     let cube = s.add_mesh(cuboid(Vec3::splat(0.45)));
@@ -143,7 +154,10 @@ pub fn demo_scene() -> SceneDesc {
         mask_mat,
         Mat4::from_translation(Vec3::new(-1.3, 0.75, 1.1)),
     );
+}
 
+/// The light-mapped quad and the blended glass pane.
+fn add_light_map_and_glass(s: &mut SceneDesc) {
     // Light-mapped quad: checker tiled 4× on uv0, a soft spot light map on uv1 (0..1).
     let mut lm_mesh = quad(Vec3::ZERO, Vec3::X * 0.7, Vec3::Y * 0.7, 4.0);
     lm_mesh.label = "light-mapped quad".into();
@@ -190,7 +204,6 @@ pub fn demo_scene() -> SceneDesc {
         glass,
         Mat4::from_translation(Vec3::new(3.3, 0.6, 0.6)) * Mat4::from_rotation_y(-0.6),
     );
-    s
 }
 
 #[cfg(test)]

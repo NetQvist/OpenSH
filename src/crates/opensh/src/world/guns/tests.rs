@@ -1,0 +1,303 @@
+use super::*;
+use opensh_assets::{ModelNode, Turret};
+use std::f64::consts::PI;
+use std::sync::Arc;
+
+fn node(name: &str, parent: Option<usize>, local: Mat4) -> ModelNode {
+    ModelNode {
+        name: name.into(),
+        parent,
+        local,
+    }
+}
+
+/// A gun facing aft (its slot turned half round) 2 m to starboard: root, training
+/// node, body with a camera 1 m behind the pivot (forward of it as the gun faces).
+fn aft_gun() -> Model {
+    Model {
+        nodes: vec![
+            node(
+                "cfg#A01",
+                None,
+                Mat4::from_rotation_translation(
+                    glam::Quat::from_rotation_y(std::f32::consts::PI),
+                    Vec3::new(2.0, 5.0, 0.0),
+                ),
+            ),
+            node("Gun_Rotation", Some(0), Mat4::IDENTITY),
+            node("Gun_Body", Some(1), Mat4::from_translation(Vec3::Y)),
+            node(
+                "DMY_Gun_Camera",
+                Some(2),
+                Mat4::from_translation(Vec3::new(0.0, 0.0, 1.0)),
+            ),
+            node("Other", Some(0), Mat4::IDENTITY),
+        ],
+        turrets: vec![Turret {
+            name: "Gun".into(),
+            root: 0,
+            train: 1,
+            barrel: Some(2),
+            traverse: (0.0, 360.0),
+            traverse_speed: 90.0,
+            elevation: (-10.0, 75.0),
+            elevation_speed: 45.0,
+            muzzles: Vec::new(),
+            fire: 2,
+            muzzle_offsets: Vec::new(),
+        }],
+        ..Model::default()
+    }
+}
+
+#[test]
+fn rigs_rest_aft_and_lay_on_a_bearing() {
+    let rig = &GunRig::of(&aft_gun(), &[])[0];
+    assert_eq!(rig.train_nodes, 1..4);
+    assert_eq!(rig.barrel_nodes, 2..4);
+    // At rest it faces aft (model space), straight ahead of its turned slot.
+    assert!(rig.rest_yaw.abs() < 1e-5, "{}", rig.rest_yaw);
+    assert!((bearing_elevation(rig.bore).0 - PI).abs() < 1e-5);
+    assert!(rig.arc.is_none());
+    // Aft and level: no lay; abeam to starboard: a quarter turn back (anticlockwise).
+    let lay = rig.lay_for(PI, 0.0);
+    assert!(lay.train.abs() < 1e-6 && lay.elevation.abs() < 1e-6);
+    let lay = rig.lay_for(0.5 * PI, 2.0);
+    assert!((lay.train + 0.5 * PI).abs() < 1e-6);
+    assert!((lay.elevation - 75f64.to_radians()).abs() < 1e-6);
+}
+
+#[test]
+fn the_camera_rides_with_the_gun() {
+    let model = aft_gun();
+    let rig = &GunRig::of(&model, &[])[0];
+    let world = opensh_app::sinking::node_transforms(&model);
+    let cam = world[3].transform_point3(Vec3::ZERO);
+    // At rest the gun looks aft; the camera 1 m behind the pivot sits forward of it.
+    assert!(cam.abs_diff_eq(Vec3::new(2.0, 6.0, -1.0), 1e-5), "{cam}");
+    // Trained to starboard (from aft: 90° anticlockwise): the camera swings inboard.
+    let lay = rig.lay_for(0.5 * PI, 0.0);
+    let m = rig.transform_of(3, lay).unwrap();
+    let p = m.transform_point3(cam);
+    assert!(p.abs_diff_eq(Vec3::new(1.0, 6.0, 0.0), 1e-5), "{p}");
+    // Elevated: the camera behind the trunnion drops.
+    let up = rig
+        .transform_of(
+            3,
+            Lay {
+                train: 0.0,
+                elevation: 0.3,
+            },
+        )
+        .unwrap();
+    assert!(up.transform_point3(cam).y < cam.y);
+    // Nodes off the gun do not move.
+    assert!(rig.transform_of(4, lay).is_none());
+}
+
+/// A deck gun as on the VIIC's casing, 8 m forward of the tower (at z = 0): slot on the
+/// deck facing the bow, training node, elevating body 0.85 m up, the barrel's tip
+/// 2.75 m forward of the trunnions; a flak mount on the tower behind it.
+fn deck_gun_and_flak() -> Model {
+    let slot = Vec3::new(0.0, 1.75, -8.05);
+    Model {
+        nodes: vec![
+            node("cfg#M01", None, Mat4::from_translation(slot)),
+            node("Deck_Rotation", Some(0), Mat4::IDENTITY),
+            node("Deck_Body", Some(1), Mat4::from_translation(0.85 * Vec3::Y)),
+            node(
+                "cfg#F01",
+                None,
+                Mat4::from_translation(Vec3::new(0.0, 3.8, 1.3)),
+            ),
+            node("Flak_Rotation", Some(3), Mat4::IDENTITY),
+        ],
+        turrets: vec![
+            Turret {
+                name: "88mm_Deck".into(),
+                root: 0,
+                train: 1,
+                barrel: Some(2),
+                traverse: (0.0, 360.0),
+                traverse_speed: 10.0,
+                elevation: (-10.0, 30.0),
+                elevation_speed: 10.0,
+                muzzles: vec![slot + Vec3::new(0.0, 0.85, -2.75)],
+                fire: 2,
+                muzzle_offsets: Vec::new(),
+            },
+            Turret {
+                name: "20mm_Flak".into(),
+                root: 3,
+                train: 4,
+                barrel: None,
+                traverse: (0.0, 360.0),
+                traverse_speed: 30.0,
+                elevation: (-10.0, 90.0),
+                elevation_speed: 30.0,
+                muzzles: vec![Vec3::new(-0.1, 3.8, 0.3), Vec3::new(0.1, 3.8, 0.3)],
+                fire: 4,
+                muzzle_offsets: Vec::new(),
+            },
+        ],
+        ..Model::default()
+    }
+}
+
+#[test]
+fn the_deck_gun_fires_from_its_barrel_tip_forward_of_the_tower() {
+    let rigs = GunRig::of(&deck_gun_and_flak(), &[]);
+    // The simulation lists the flak first: its mount 1 is the deck gun's rig 0.
+    let gun = |name: &str| MountTarget {
+        unit: UnitId(3),
+        gun: Arc::new(GunParams {
+            name: name.into(),
+            ..GunParams::stand_in_deck_gun()
+        }),
+        target: None,
+    };
+    let targets = [gun("20mm_flak"), gun("88mm_Deck")];
+    assert_eq!(mount_rig(&rigs, &targets, UnitId(3), 1), Some(0));
+    assert_eq!(mount_rig(&rigs, &targets, UnitId(3), 0), Some(1));
+    assert_eq!(mount_rig(&rigs, &targets, UnitId(4), 0), None);
+    let pose = UnitPose {
+        id: UnitId(3),
+        position: DVec3::new(100.0, 0.0, 200.0),
+        heading: 0.5 * PI,
+        pitch: 0.0,
+        roll: 0.0,
+    };
+    let at = |lay: Lay| {
+        let (p, d) = rigs[0].muzzle(lay, 0).unwrap();
+        let turn = pose_rotation(pose.heading, pose.pitch, pose.roll);
+        (pose_point(&pose, p), (turn * d).as_dvec3())
+    };
+    let near = |a: DVec3, b: DVec3| a.abs_diff_eq(b, 1e-4);
+    // At rest, heading east: 10.8 m ahead of the boat's centre (the tower), 2.6 m up,
+    // the bore along the bow.
+    let (p, d) = at(Lay::default());
+    assert!(near(p, DVec3::new(110.8, 2.6, 200.0)), "{p}");
+    assert!(near(d, DVec3::X), "{d}");
+    // Trained abeam to starboard: the tip swings 2.75 m to the boat's right, south.
+    let (p, _) = at(rigs[0].lay_for(0.5 * PI, 0.0));
+    assert!(near(p, DVec3::new(108.05, 2.6, 202.75)), "{p}");
+    // Elevated 30°: the tip rises about the trunnions.
+    let (p, d) = at(rigs[0].lay_for(0.0, 30f64.to_radians()));
+    let (s, c) = 30f64.to_radians().sin_cos();
+    assert!(
+        near(p, DVec3::new(108.05 + 2.75 * c, 2.6 + 2.75 * s, 200.0)),
+        "{p}"
+    );
+    assert!((d.y - s).abs() < 1e-5, "{d}");
+    // The flak's two barrels fire in turn.
+    let a = rigs[1].muzzle(Lay::default(), 0).unwrap().0;
+    let b = rigs[1].muzzle(Lay::default(), 1).unwrap().0;
+    assert!((a.x + 0.1).abs() < 1e-6 && (b.x - 0.1).abs() < 1e-6);
+    assert_eq!(rigs[1].muzzle(Lay::default(), 2).unwrap().0, a);
+}
+
+#[test]
+fn a_land_site_lays_its_gun_on_the_boat_and_fires_from_the_tip() {
+    let rigs = GunRig::of(&deck_gun_and_flak(), &[]);
+    let gun = Arc::new(GunParams {
+        name: "88mm_Deck".into(),
+        ..GunParams::stand_in_deck_gun()
+    });
+    let mounts = [SiteMount {
+        site: 4,
+        gun: gun.clone(),
+        target: Some(UnitId(0)),
+    }];
+    assert_eq!(site_rig(&rigs, &mounts, 4, 0), Some(0));
+    assert_eq!(site_rig(&rigs, &mounts, 5, 0), None);
+    // A site facing north on a 20 m cliff, the boat 3 km due east.
+    let site = LandSiteView {
+        site: 4,
+        position: DVec3::new(0.0, 20.0, 0.0),
+        ..LandSiteView::default()
+    };
+    let pose = site_pose(&site);
+    let boat = UnitPose {
+        id: UnitId(0),
+        position: DVec3::new(3000.0, 0.0, 0.0),
+        heading: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+    };
+    let input = AimInput {
+        units: &[],
+        poses: &[],
+        targets: &[],
+        player: None,
+        sim_seconds: None,
+        wall_seconds: None,
+        sites: &[],
+        site_mounts: &[],
+    };
+    let mut lays = Vec::new();
+    lay_rigs(
+        &rigs,
+        &mut lays,
+        &pose,
+        &[(&*gun, Some((boat, false)))],
+        None,
+        &input,
+    );
+    let (p, d) = posed_muzzle(&rigs[0], lays[0], 0, &pose).unwrap();
+    // Trained abeam to the east, elevated by the range table, the tip on the cliff.
+    assert!(d.x > 0.9 && d.z.abs() < 1e-3 && d.y > 0.0, "{d}");
+    assert!((p.y - 22.6).abs() < 0.5, "{p}");
+    // The flak, with no mount of its name, stays at rest.
+    assert_eq!(lays[1], Lay::default());
+}
+
+#[test]
+fn a_mount_on_a_sloping_deck_lays_where_it_is_told() {
+    // The deck gun's slot pitched 5° bow-down (the sheer): it trains about its own
+    // tilted axis, so the lay makes up for the slope.
+    let mut model = deck_gun_and_flak();
+    model.nodes[0].local = Mat4::from_translation(Vec3::new(0.0, 1.75, -8.05))
+        * Mat4::from_rotation_x(-5f32.to_radians());
+    let rig = &GunRig::of(&model, &[])[0];
+    for (bearing, elevation) in [(0.0, 0.0), (PI, 0.0), (0.5 * PI, 0.3), (4.0, 0.1)] {
+        let (_, dir) = rig.muzzle(rig.lay_for(bearing, elevation), 0).unwrap();
+        let (b, e) = bearing_elevation(dir);
+        assert!(wrap(b - bearing).abs() < 1e-4, "{bearing}: {b}");
+        assert!((e - elevation).abs() < 1e-4, "{elevation}: {e}");
+    }
+}
+
+#[test]
+fn slewing_keeps_to_the_speeds_and_the_short_way() {
+    let rig = &GunRig::of(&aft_gun(), &[])[0];
+    let from = Lay {
+        train: 170f64.to_radians(),
+        elevation: 0.0,
+    };
+    let to = Lay {
+        train: -170f64.to_radians(),
+        elevation: 1.0,
+    };
+    let one = rig.slew(from, to, Some(0.1));
+    // 9° of training (90°/s) across ±180°, 4.5° of elevation.
+    assert!(
+        (one.train - 179f64.to_radians()).abs() < 1e-9,
+        "{}",
+        one.train
+    );
+    assert!((one.elevation - 4.5f64.to_radians()).abs() < 1e-9);
+    assert_eq!(rig.slew(from, to, None), to);
+}
+
+#[test]
+fn limited_arcs_clamp_to_the_nearer_edge() {
+    let mut model = aft_gun();
+    model.turrets[0].traverse = (30.0, 330.0);
+    model.nodes[0].local = Mat4::IDENTITY;
+    let rig = &GunRig::of(&model, &[])[0];
+    assert!(rig.rest_yaw.abs() < 1e-6 || (rig.rest_yaw - TAU).abs() < 1e-6);
+    let lay = rig.lay_for(10f64.to_radians(), 0.0);
+    assert!((lay.train - 30f64.to_radians()).abs() < 1e-6);
+    let lay = rig.lay_for(-10f64.to_radians(), 0.0);
+    assert!((wrap(lay.train) - wrap(330f64.to_radians())).abs() < 1e-6);
+}

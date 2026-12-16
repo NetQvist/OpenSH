@@ -112,6 +112,19 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
     let m = h.log.messages();
     let mut lines = Vec::new();
     let seconds = h.snapshot.map_or(0.0, |s| s.tick.seconds());
+    lines.push(clock_line(h, m, seconds));
+    let Some(snap) = h.snapshot else {
+        lines.push(m.text(tx::WAITING).into());
+        return lines;
+    };
+    boat_lines(h, snap, m, &mut lines);
+    contact_lines(snap, m, &mut lines);
+    lines.push(view_line(h, m));
+    lines
+}
+
+/// The clock line: UTC time, time elapsed and the time compression.
+fn clock_line(h: &HudInput<'_>, m: &Messages, seconds: f64) -> String {
     let compression = if h.paused {
         m.text(tx::PAUSED).to_string()
     } else if (h.effective - f64::from(h.compression)).abs() > 0.1 * f64::from(h.compression)
@@ -124,15 +137,15 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
     } else {
         format!("x{}", h.compression)
     };
-    lines.push(format!(
+    format!(
         "{} UTC  +{}  {compression}",
         format_utc(&h.info.time_at(seconds)),
         format_elapsed(seconds)
-    ));
-    let Some(snap) = h.snapshot else {
-        lines.push(m.text(tx::WAITING).into());
-        return lines;
-    };
+    )
+}
+
+/// The boat's lines: helm, depth, tubes and the TDC.
+fn boat_lines(h: &HudInput<'_>, snap: &Snapshot, m: &Messages, lines: &mut Vec<String>) {
     match snap
         .player
         .as_ref()
@@ -206,6 +219,10 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
         }
         None => lines.push(m.text(tx::NO_PLAYER).into()),
     }
+}
+
+/// The contacts: sighted, heard, the electronics, the crush depth, noise and battery.
+fn contact_lines(snap: &Snapshot, m: &Messages, lines: &mut Vec<String>) {
     let contacts: Vec<String> = snap
         .contacts
         .iter()
@@ -278,19 +295,22 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
             m.line(tx::BATTERY, &[&format!("{:.0}%", p.battery * 100.0)])
         ));
     }
+}
+
+/// The view line: the camera's name, zoom and bearing.
+fn view_line(h: &HudInput<'_>, m: &Messages) -> String {
     let zoom = match h.view.mode {
         ViewMode::External | ViewMode::Free | ViewMode::Ship | ViewMode::Remote => String::new(),
         _ => format!(" {:.1}x", h.view.magnification()),
     };
-    lines.push(m.line(
+    m.line(
         tx::VIEW_LINE,
         &[
             m.text(h.view.mode.text_id()),
             &zoom,
             &format!("{:03.0}", compass_degrees(h.view_bearing)),
         ],
-    ));
-    lines
+    )
 }
 
 /// Draws the HUD (and the controls list if `help`) for a `width` × `height` frame.
@@ -349,85 +369,12 @@ pub fn draw_with(
     } else {
         status_lines(h)
     };
-    let w = lines
-        .iter()
-        .map(|l| OverlayCanvas::text_width(l, scale))
-        .max()
-        .unwrap_or(0)
-        + 2 * pad as u32;
-    c.fill_rect(0, 0, w, (lines.len() as i32 * line + 2 * pad) as u32, PANEL);
-    for (i, l) in lines.iter().enumerate() {
-        let color = if i == 0 { TITLE } else { TEXT };
-        c.text(pad, pad + i as i32 * line, l, color, scale);
-    }
+    draw_status_panel(&mut c, &lines, scale, pad, line);
 
-    let mut log_top = height as i32;
-    let log: Vec<_> = h.log.recent(LOG_LINES).collect();
-    if !log.is_empty() {
-        let texts: Vec<String> = log
-            .iter()
-            .map(|(tick, text)| {
-                let t = h.info.time_at(tick.seconds());
-                format!("{:02}:{:02} {text}", t.hour, t.minute)
-            })
-            .collect();
-        let w = texts
-            .iter()
-            .map(|l| OverlayCanvas::text_width(l, scale))
-            .max()
-            .unwrap_or(0)
-            + 2 * pad as u32;
-        let h_px = texts.len() as i32 * line + 2 * pad;
-        let y = height as i32 - h_px;
-        log_top = y;
-        c.fill_rect(0, y, w, h_px as u32, PANEL);
-        let newest = texts.len() - 1;
-        for (i, t) in texts.iter().enumerate() {
-            let color = if i == newest { WARN } else { TEXT };
-            c.text(pad, y + pad + i as i32 * line, t, color, scale);
-        }
-    }
-    let optic = h.view.optic().zip(h.snapshot).map(|(optic, snap)| {
-        let magnification = h.view.magnification();
-        let g = OpticGeometry::new(width, height, optic, magnification);
-        let blind = periscope::blind_reason(h.view, snap);
-        let marks = OpticMarks {
-            snap,
-            view_bearing: h.view_bearing,
-            relative: h.view.look,
-            magnification,
-            stadimeter: attack.and_then(|a| a.stadimeter),
-            mast: attack.and_then(|a| a.notepad.mast),
-            blind,
-            blurred: periscope::view_blurred(h.view, snap),
-            awash: periscope::awash_note(h.view, snap),
-        };
-        periscope::draw_optic(&mut c, &g, optic, &marks, h.log.messages());
-        (g, blind.is_some())
-    });
+    let log_top = draw_log_panel(&mut c, h, scale, pad, line, height);
+    let optic = draw_optic_view(&mut c, h, attack, width, height);
     if let (Some(a), Some(snap), true) = (attack, h.snapshot, optic.is_some()) {
-        // Panel anchored to the right edge (ADR 0008: anchored, never stretched).
-        let ps = scale;
-        let input = PanelInput {
-            snap,
-            attack: a,
-            fire: h.fire,
-        };
-        buttons.extend(tdc_panel::draw_panel(&mut c, &input, width as i32, 0, ps));
-        if a.book.open {
-            let bw =
-                ((periscope::OPTIC_RADIUS * 2.2 * f64::from(height)) as i32).min(width as i32 - 8);
-            let bh = (f64::from(height) * 0.42) as i32;
-            let rect = ((width as i32 - bw) / 2, height as i32 - bh - 8, bw, bh);
-            buttons.extend(recognition_ui::draw_book(
-                &mut c,
-                h.log.messages(),
-                &a.book,
-                a.notepad.ship,
-                rect,
-                ps,
-            ));
-        }
+        buttons.extend(draw_attack_panel(&mut c, h, a, snap, scale, width, height));
     }
     if let Some((screen, snap)) = crew_open
         && let Some(p) = snap.player.as_ref()
@@ -455,6 +402,125 @@ pub fn draw_with(
         buttons,
         crew_buttons,
     }
+}
+
+/// The status panel at the top left: the clock line in the title colour, then the rest.
+fn draw_status_panel(c: &mut OverlayCanvas, lines: &[String], scale: u32, pad: i32, line: i32) {
+    let w = lines
+        .iter()
+        .map(|l| OverlayCanvas::text_width(l, scale))
+        .max()
+        .unwrap_or(0)
+        + 2 * pad as u32;
+    c.fill_rect(0, 0, w, (lines.len() as i32 * line + 2 * pad) as u32, PANEL);
+    for (i, l) in lines.iter().enumerate() {
+        let color = if i == 0 { TITLE } else { TEXT };
+        c.text(pad, pad + i as i32 * line, l, color, scale);
+    }
+}
+
+/// The log's last lines along the bottom; returns the top of the panel (`height` without
+/// one).
+fn draw_log_panel(
+    c: &mut OverlayCanvas,
+    h: &HudInput<'_>,
+    scale: u32,
+    pad: i32,
+    line: i32,
+    height: u32,
+) -> i32 {
+    let mut log_top = height as i32;
+    let log: Vec<_> = h.log.recent(LOG_LINES).collect();
+    if !log.is_empty() {
+        let texts: Vec<String> = log
+            .iter()
+            .map(|(tick, text)| {
+                let t = h.info.time_at(tick.seconds());
+                format!("{:02}:{:02} {text}", t.hour, t.minute)
+            })
+            .collect();
+        let w = texts
+            .iter()
+            .map(|l| OverlayCanvas::text_width(l, scale))
+            .max()
+            .unwrap_or(0)
+            + 2 * pad as u32;
+        let h_px = texts.len() as i32 * line + 2 * pad;
+        let y = height as i32 - h_px;
+        log_top = y;
+        c.fill_rect(0, y, w, h_px as u32, PANEL);
+        let newest = texts.len() - 1;
+        for (i, t) in texts.iter().enumerate() {
+            let color = if i == newest { WARN } else { TEXT };
+            c.text(pad, y + pad + i as i32 * line, t, color, scale);
+        }
+    }
+    log_top
+}
+
+/// The optic's marks and, with the optic open, its geometry and whether the view is blind
+/// (the mask is applied to the finished image).
+fn draw_optic_view(
+    c: &mut OverlayCanvas,
+    h: &HudInput<'_>,
+    attack: Option<&AttackUi>,
+    width: u32,
+    height: u32,
+) -> Option<(OpticGeometry, bool)> {
+    h.view.optic().zip(h.snapshot).map(|(optic, snap)| {
+        let magnification = h.view.magnification();
+        let g = OpticGeometry::new(width, height, optic, magnification);
+        let blind = periscope::blind_reason(h.view, snap);
+        let marks = OpticMarks {
+            snap,
+            view_bearing: h.view_bearing,
+            relative: h.view.look,
+            magnification,
+            stadimeter: attack.and_then(|a| a.stadimeter),
+            mast: attack.and_then(|a| a.notepad.mast),
+            blind,
+            blurred: periscope::view_blurred(h.view, snap),
+            awash: periscope::awash_note(h.view, snap),
+        };
+        periscope::draw_optic(c, &g, optic, &marks, h.log.messages());
+        (g, blind.is_some())
+    })
+}
+
+/// The attack panel at the right edge and the recognition manual under it; returns the
+/// clickable buttons.
+fn draw_attack_panel(
+    c: &mut OverlayCanvas,
+    h: &HudInput<'_>,
+    a: &AttackUi,
+    snap: &Snapshot,
+    scale: u32,
+    width: u32,
+    height: u32,
+) -> Vec<Button> {
+    let mut buttons = Vec::new();
+    // Panel anchored to the right edge (ADR 0008: anchored, never stretched).
+    let ps = scale;
+    let input = PanelInput {
+        snap,
+        attack: a,
+        fire: h.fire,
+    };
+    buttons.extend(tdc_panel::draw_panel(c, &input, width as i32, 0, ps));
+    if a.book.open {
+        let bw = ((periscope::OPTIC_RADIUS * 2.2 * f64::from(height)) as i32).min(width as i32 - 8);
+        let bh = (f64::from(height) * 0.42) as i32;
+        let rect = ((width as i32 - bw) / 2, height as i32 - bh - 8, bw, bh);
+        buttons.extend(recognition_ui::draw_book(
+            c,
+            h.log.messages(),
+            &a.book,
+            a.notepad.ship,
+            rect,
+            ps,
+        ));
+    }
+    buttons
 }
 
 /// Draws the F1 controls list ([`crate::controls::controls_list`]) above `bottom` at up to

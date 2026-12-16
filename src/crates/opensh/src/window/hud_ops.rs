@@ -25,73 +25,9 @@ impl Game {
                 let out = self.map.resume_course();
                 self.apply_map(out);
             }
-            GameOp::DepthUnderKeel => {
-                // The echo sounder pings (heard by the hydrophones near; the manual, p. 31).
-                if let Some(me) = self.link.player_id() {
-                    self.link.order(me, opensh_sim::Command::EchoSounding);
-                }
-                if let Some(snap) = self.link.latest()
-                    && let Some(d) = snap.player.as_ref().and_then(|p| p.depth_under_keel)
-                {
-                    let r =
-                        opensh_gamesound::speech::Report::DepthUnderKeel(d.max(0.0).round() as u32);
-                    self.log.report(snap.tick, r);
-                    self.hud.dirty = true;
-                }
-            }
-            GameOp::WeatherReport => {
-                // The radio man sends the weather here to headquarters; the log shows what
-                // went out (the data's weather summary, string 4128). On a career patrol
-                // the board sends it and headquarters acknowledges it on the radio
-                // (`PatrolRequest::WeatherReport`; "Report sent!" and the packs' reply).
-                // The boat's fittings react to the report (OAE's aerial goes up).
-                if let Some(me) = self.link.player_id() {
-                    self.link.order(
-                        me,
-                        opensh_sim::Command::Report(opensh_sim::command::RadioReport::Weather),
-                    );
-                }
-                let on_board = self.board.as_ref().inspect(|b| {
-                    b.request(crate::campaign::career::PatrolRequest::WeatherReport);
-                });
-                if let Some(snap) = self.link.latest()
-                    && let Some(r) = weather_summary(&snap)
-                {
-                    if on_board.is_none() {
-                        let t = self.info.time_at(snap.tick.seconds());
-                        let text = self
-                            .log
-                            .messages()
-                            .text(crate::text_ids::WEATHER_SENT)
-                            .to_string();
-                        self.hud.radio.push(opensh_ui::hud::LogLine {
-                            time: (t.hour, t.minute),
-                            role: String::new(),
-                            text: text.clone(),
-                        });
-                        self.log.push(snap.tick, text);
-                    }
-                    self.log.report(snap.tick, r);
-                    self.hud.dirty = true;
-                }
-            }
-            GameOp::ReportWeather => {
-                // The officer's weather report (the navigator's line, text only: no set
-                // has a voice line). The graphs' `Report_weather` order goes to the
-                // simulation too (OAE's aerial reacts to it).
-                if let Some(me) = self.link.player_id() {
-                    self.link.order(
-                        me,
-                        opensh_sim::Command::Report(opensh_sim::command::RadioReport::Weather),
-                    );
-                }
-                if let Some(snap) = self.link.latest()
-                    && let Some(r) = weather_summary(&snap)
-                {
-                    self.log.report(snap.tick, r);
-                    self.hud.dirty = true;
-                }
-            }
+            GameOp::DepthUnderKeel => self.depth_under_keel(),
+            GameOp::WeatherReport => self.weather_report(),
+            GameOp::ReportWeather => self.report_weather(),
             GameOp::NearestVisual => {
                 if let Some(snap) = self.link.latest() {
                     let r = nearest_visual(&snap, self.log.rules());
@@ -110,25 +46,7 @@ impl Game {
                     self.hud.dirty = true;
                 }
             }
-            GameOp::IdentifyTarget => {
-                let Some(snap) = self.link.latest() else {
-                    return;
-                };
-                let refused = snap
-                    .player
-                    .as_ref()
-                    .is_some_and(|p| p.realism.no_weapon_officer_assist);
-                if refused {
-                    let line = self.log.messages().text(crate::text_ids::NO_OFFICER_ASSIST);
-                    self.log.push(snap.tick, line.into());
-                } else {
-                    self.log.report(
-                        snap.tick,
-                        opensh_gamesound::speech::Report::IdentifyingTarget,
-                    );
-                    self.attack_action(AttackAction::IdentifyTarget);
-                }
-            }
+            GameOp::IdentifyTarget => self.identify_target(),
             GameOp::EngineerReport(ask) => {
                 if let Some(snap) = self.link.latest() {
                     self.log.engineer_report(&snap, ask);
@@ -136,22 +54,7 @@ impl Game {
                 }
             }
             GameOp::Request { request, order } => self.patrol_request(request, &order),
-            GameOp::OfficerSolution => {
-                let refused = self.link.latest().is_some_and(|s| {
-                    s.player
-                        .as_ref()
-                        .is_some_and(|p| p.realism.no_weapon_officer_assist)
-                });
-                if refused {
-                    if let Some(snap) = self.link.latest() {
-                        let line = self.log.messages().text(crate::text_ids::NO_OFFICER_ASSIST);
-                        self.log.push(snap.tick, line.into());
-                    }
-                } else {
-                    self.attack_action(AttackAction::Lock);
-                    self.attack_action(AttackAction::Send);
-                }
-            }
+            GameOp::OfficerSolution => self.officer_solution(),
             GameOp::MapTool(tool) => {
                 let out = self.map.press_tool(tool);
                 self.apply_map(out);
@@ -193,28 +96,136 @@ impl Game {
                 self.apply_map(out);
             }
             GameOp::SonarRange { precise } => self.sonar_range(precise),
-            GameOp::Gramophone(order) => {
-                use opensh_gamesound::gramophone::GramophoneOrder as G;
-                self.gramophone = (self.gramophone.0.wrapping_add(1), Some(order));
-                if let Some(snap) = self.link.latest() {
-                    use crate::text_ids as tx;
-                    let k = match order {
-                        G::Play => 0,
-                        G::Stop => 1,
-                        G::Next => 2,
-                        G::Prev => 3,
-                    };
-                    let m = self.log.messages();
-                    let text = format!(
-                        "RA: {}: {}",
-                        m.text(tx::GRAMOPHONE),
-                        m.text(tx::GRAMOPHONE_ORDERS + k)
-                    );
-                    self.log.push(snap.tick, text);
-                    self.hud.dirty = true;
-                }
-            }
+            GameOp::Gramophone(order) => self.gramophone(order),
             GameOp::Unavailable(name) => self.unavailable(&name),
+        }
+    }
+
+    fn depth_under_keel(&mut self) {
+        // The echo sounder pings (heard by the hydrophones near; the manual, p. 31).
+        if let Some(me) = self.link.player_id() {
+            self.link.order(me, opensh_sim::Command::EchoSounding);
+        }
+        if let Some(snap) = self.link.latest()
+            && let Some(d) = snap.player.as_ref().and_then(|p| p.depth_under_keel)
+        {
+            let r = opensh_gamesound::speech::Report::DepthUnderKeel(d.max(0.0).round() as u32);
+            self.log.report(snap.tick, r);
+            self.hud.dirty = true;
+        }
+    }
+
+    fn weather_report(&mut self) {
+        // The radio man sends the weather here to headquarters; the log shows what
+        // went out (the data's weather summary, string 4128). On a career patrol
+        // the board sends it and headquarters acknowledges it on the radio
+        // (`PatrolRequest::WeatherReport`; "Report sent!" and the packs' reply).
+        // The boat's fittings react to the report (OAE's aerial goes up).
+        if let Some(me) = self.link.player_id() {
+            self.link.order(
+                me,
+                opensh_sim::Command::Report(opensh_sim::command::RadioReport::Weather),
+            );
+        }
+        let on_board = self.board.as_ref().inspect(|b| {
+            b.request(crate::campaign::career::PatrolRequest::WeatherReport);
+        });
+        if let Some(snap) = self.link.latest()
+            && let Some(r) = weather_summary(&snap)
+        {
+            if on_board.is_none() {
+                let t = self.info.time_at(snap.tick.seconds());
+                let text = self
+                    .log
+                    .messages()
+                    .text(crate::text_ids::WEATHER_SENT)
+                    .to_string();
+                self.hud.radio.push(opensh_ui::hud::LogLine {
+                    time: (t.hour, t.minute),
+                    role: String::new(),
+                    text: text.clone(),
+                });
+                self.log.push(snap.tick, text);
+            }
+            self.log.report(snap.tick, r);
+            self.hud.dirty = true;
+        }
+    }
+
+    fn report_weather(&mut self) {
+        // The officer's weather report (the navigator's line, text only: no set
+        // has a voice line). The graphs' `Report_weather` order goes to the
+        // simulation too (OAE's aerial reacts to it).
+        if let Some(me) = self.link.player_id() {
+            self.link.order(
+                me,
+                opensh_sim::Command::Report(opensh_sim::command::RadioReport::Weather),
+            );
+        }
+        if let Some(snap) = self.link.latest()
+            && let Some(r) = weather_summary(&snap)
+        {
+            self.log.report(snap.tick, r);
+            self.hud.dirty = true;
+        }
+    }
+
+    fn identify_target(&mut self) {
+        let Some(snap) = self.link.latest() else {
+            return;
+        };
+        let refused = snap
+            .player
+            .as_ref()
+            .is_some_and(|p| p.realism.no_weapon_officer_assist);
+        if refused {
+            let line = self.log.messages().text(crate::text_ids::NO_OFFICER_ASSIST);
+            self.log.push(snap.tick, line.into());
+        } else {
+            self.log.report(
+                snap.tick,
+                opensh_gamesound::speech::Report::IdentifyingTarget,
+            );
+            self.attack_action(AttackAction::IdentifyTarget);
+        }
+    }
+
+    fn officer_solution(&mut self) {
+        let refused = self.link.latest().is_some_and(|s| {
+            s.player
+                .as_ref()
+                .is_some_and(|p| p.realism.no_weapon_officer_assist)
+        });
+        if refused {
+            if let Some(snap) = self.link.latest() {
+                let line = self.log.messages().text(crate::text_ids::NO_OFFICER_ASSIST);
+                self.log.push(snap.tick, line.into());
+            }
+        } else {
+            self.attack_action(AttackAction::Lock);
+            self.attack_action(AttackAction::Send);
+        }
+    }
+
+    fn gramophone(&mut self, order: opensh_gamesound::gramophone::GramophoneOrder) {
+        use opensh_gamesound::gramophone::GramophoneOrder as G;
+        self.gramophone = (self.gramophone.0.wrapping_add(1), Some(order));
+        if let Some(snap) = self.link.latest() {
+            use crate::text_ids as tx;
+            let k = match order {
+                G::Play => 0,
+                G::Stop => 1,
+                G::Next => 2,
+                G::Prev => 3,
+            };
+            let m = self.log.messages();
+            let text = format!(
+                "RA: {}: {}",
+                m.text(tx::GRAMOPHONE),
+                m.text(tx::GRAMOPHONE_ORDERS + k)
+            );
+            self.log.push(snap.tick, text);
+            self.hud.dirty = true;
         }
     }
 

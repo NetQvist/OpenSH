@@ -187,6 +187,38 @@ fn compartment(
     seats.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
     seats.dedup_by_key(|s| s.0);
     let leader = seats.first().copied();
+    let places = box_places(tree, page, frame);
+    let place_rects: Vec<Rect> = places.iter().map(|p| p.0).collect();
+    let inner = box_inner(tree, page, frame, &seats, &places);
+    let mut own = vec![id];
+    own.extend(icon.map(|i| i.0));
+    own.extend(frame.map(|f| f.0));
+    own.extend(seats.iter().map(|l| l.0));
+    Some(Compartment {
+        name: ui.menu_string(text).to_ascii_lowercase(),
+        text,
+        items: own,
+        title: (id, cr),
+        icon,
+        bar: bar.map(|(r, b)| (b, r)),
+        frame,
+        frame_image,
+        leader,
+        seats: seats.iter().map(|s| s.0).collect(),
+        seat_rects: seats.iter().map(|s| s.1).collect(),
+        places: places.into_iter().map(|p| p.1).collect(),
+        place_rects,
+        inner,
+    })
+}
+
+/// The figures the layout places in a compartment's box, by position.
+fn box_places(
+    tree: &UiTree,
+    page: NodeIndex,
+    frame: Option<(ItemId, Rect)>,
+) -> Vec<(Rect, ItemId)> {
+    let rect = |n: NodeIndex| tree.nodes[n].rect;
     // The figures the layout places in the box (its largest arrangement).
     let mut places: Vec<(Rect, ItemId)> = frame
         .map(|(_, fr)| {
@@ -219,10 +251,21 @@ fn compartment(
     }
     let mut places = kept;
     places.sort_by(|a, b| a.0.y.total_cmp(&b.0.y).then(a.0.x.total_cmp(&b.0.x)));
-    let place_rects: Vec<Rect> = places.iter().map(|p| p.0).collect();
+    places
+}
+
+/// The box's other items (they move with the box).
+fn box_inner(
+    tree: &UiTree,
+    page: NodeIndex,
+    frame: Option<(ItemId, Rect)>,
+    seats: &[(ItemId, Rect)],
+    places: &[(Rect, ItemId)],
+) -> Vec<(ItemId, Rect)> {
+    let rect = |n: NodeIndex| tree.nodes[n].rect;
     // The box's other items (the command room's CE / NO / WP labels, the radio room's
     // SONAR / RADIO labels and icons): they move with the box.
-    let inner: Vec<(ItemId, Rect)> = frame
+    frame
         .filter(|f| f.1.w >= 1.0)
         .map(|(fid, fr)| {
             tree.subtree(page)
@@ -247,27 +290,7 @@ fn compartment(
                 })
                 .collect()
         })
-        .unwrap_or_default();
-    let mut own = vec![id];
-    own.extend(icon.map(|i| i.0));
-    own.extend(frame.map(|f| f.0));
-    own.extend(seats.iter().map(|l| l.0));
-    Some(Compartment {
-        name: ui.menu_string(text).to_ascii_lowercase(),
-        text,
-        items: own,
-        title: (id, cr),
-        icon,
-        bar: bar.map(|(r, b)| (b, r)),
-        frame,
-        frame_image,
-        leader,
-        seats: seats.iter().map(|s| s.0).collect(),
-        seat_rects: seats.iter().map(|s| s.1).collect(),
-        places: places.into_iter().map(|p| p.1).collect(),
-        place_rects,
-        inner,
-    })
+        .unwrap_or_default()
 }
 
 /// The figure grid of the lower row's boxes, from the layout's own places in the box with

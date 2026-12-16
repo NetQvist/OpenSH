@@ -373,74 +373,8 @@ impl Crew {
     /// Carries out a crew order.
     pub fn command(&mut self, command: CrewCommand, env: &Env) -> Result<(), CrewRefusal> {
         match command {
-            CrewCommand::Man(c) => {
-                if c.is_quarters() {
-                    return Err(CrewRefusal::AlreadyInQuarters);
-                }
-                // A gun station already fully manned (the crew config's men at the guns,
-                // the gun page's "man the gun"): done, not "Compartment full!" (kept for
-                // other rooms).
-                if c.is_gun()
-                    && self.layout.has(c)
-                    && self.free(c) == 0
-                    && self.living_in(c) > 0
-                    && (!c.is_outside() || env.surfaced)
-                {
-                    return Ok(());
-                }
-                // The order "man the deck gun / flak" in a sea above the boat's limit: the
-                // gunner's own refusal (strings 712 / 713), not the crew page's (404).
-                if c.is_gun() && env.guns_rough && env.surfaced && self.layout.has(c) {
-                    return Err(if c == Compartment::DeckGun {
-                        CrewRefusal::DeckGunRoughSea
-                    } else {
-                        CrewRefusal::FlakRoughSea
-                    });
-                }
-                self.check_destination(c, env)?;
-                if c == Compartment::DamageControl {
-                    return self.fill_team();
-                }
-                if self.fill(c, Compartment::is_quarters) == 0
-                    && self.status(c).level < EfficiencyLevel::Normal
-                {
-                    return Err(CrewRefusal::NoCrewAvailable);
-                }
-                Ok(())
-            }
-            CrewCommand::Station(c) if c.is_outside() => {
-                self.check_station(c, env)?;
-                // The other deck stations' men go below: the watch for a gun (its officer
-                // stays and leads), the gun crews for the bridge.
-                let others: Vec<u16> = if c == Compartment::Bridge {
-                    [Compartment::DeckGun, Compartment::Flak]
-                        .into_iter()
-                        .flat_map(|g| self.members_in(g))
-                        .filter(|&i| self.members[usize::from(i)].alive())
-                        .collect()
-                } else {
-                    self.members_in(Compartment::Bridge)
-                        .into_iter()
-                        .filter(|&i| {
-                            let m = &self.members[usize::from(i)];
-                            m.alive() && m.crew_type != super::CrewType::Officer
-                        })
-                        .collect()
-                };
-                self.send_below(&others, true)?;
-                let mut moved = 0;
-                while self.free(c) > 0 {
-                    let Some(i) = self.best_rating_for(c) else {
-                        break;
-                    };
-                    self.put(i, c);
-                    moved += 1;
-                }
-                if moved == 0 && self.living_in(c) == 0 {
-                    return Err(CrewRefusal::NoCrewAvailable);
-                }
-                Ok(())
-            }
+            CrewCommand::Man(c) => self.man(c, env),
+            CrewCommand::Station(c) if c.is_outside() => self.man_outside(c, env),
             CrewCommand::Station(c) => self.command(CrewCommand::Man(c), env),
             CrewCommand::ToQuarters(c) => {
                 if c.is_quarters() {
@@ -459,33 +393,7 @@ impl Crew {
                 }
                 self.send_below(&men, false)
             }
-            CrewCommand::MoveCompartment { from, to } => {
-                if from == to {
-                    return Err(CrewRefusal::SameCompartment);
-                }
-                if !self.layout.has(from) {
-                    return Err(CrewRefusal::NotAccessible);
-                }
-                self.check_destination(to, env)?;
-                if to.is_quarters() {
-                    let men: Vec<u16> = self
-                        .members_in(from)
-                        .into_iter()
-                        .filter(|&i| self.members[usize::from(i)].alive())
-                        .collect();
-                    for i in men {
-                        if self.free(to) == 0 {
-                            return Err(CrewRefusal::QuartersFull);
-                        }
-                        self.put(i, to);
-                    }
-                    return Ok(());
-                }
-                if self.fill(to, |c| c == from) == 0 {
-                    return Err(CrewRefusal::NoCrewAvailable);
-                }
-                Ok(())
-            }
+            CrewCommand::MoveCompartment { from, to } => self.move_compartment(from, to, env),
             CrewCommand::MoveMember { member, to } => {
                 let Some(m) = self.members.get(usize::from(member)) else {
                     return Err(CrewRefusal::NotAccessible);
@@ -527,6 +435,112 @@ impl Crew {
             // Handled by `crew::apply_command` (damage control); nothing to do on the crew.
             CrewCommand::Repair(_) => Ok(()),
         }
+    }
+
+    /// [`CrewCommand::Man`]: men to compartment `c` (a step of [`Self::command`]).
+    fn man(&mut self, c: Compartment, env: &Env) -> Result<(), CrewRefusal> {
+        if c.is_quarters() {
+            return Err(CrewRefusal::AlreadyInQuarters);
+        }
+        // A gun station already fully manned (the crew config's men at the guns,
+        // the gun page's "man the gun"): done, not "Compartment full!" (kept for
+        // other rooms).
+        if c.is_gun()
+            && self.layout.has(c)
+            && self.free(c) == 0
+            && self.living_in(c) > 0
+            && (!c.is_outside() || env.surfaced)
+        {
+            return Ok(());
+        }
+        // The order "man the deck gun / flak" in a sea above the boat's limit: the
+        // gunner's own refusal (strings 712 / 713), not the crew page's (404).
+        if c.is_gun() && env.guns_rough && env.surfaced && self.layout.has(c) {
+            return Err(if c == Compartment::DeckGun {
+                CrewRefusal::DeckGunRoughSea
+            } else {
+                CrewRefusal::FlakRoughSea
+            });
+        }
+        self.check_destination(c, env)?;
+        if c == Compartment::DamageControl {
+            return self.fill_team();
+        }
+        if self.fill(c, Compartment::is_quarters) == 0
+            && self.status(c).level < EfficiencyLevel::Normal
+        {
+            return Err(CrewRefusal::NoCrewAvailable);
+        }
+        Ok(())
+    }
+
+    /// [`CrewCommand::Station`] for a station outside the hull (a step of [`Self::command`]).
+    fn man_outside(&mut self, c: Compartment, env: &Env) -> Result<(), CrewRefusal> {
+        self.check_station(c, env)?;
+        // The other deck stations' men go below: the watch for a gun (its officer
+        // stays and leads), the gun crews for the bridge.
+        let others: Vec<u16> = if c == Compartment::Bridge {
+            [Compartment::DeckGun, Compartment::Flak]
+                .into_iter()
+                .flat_map(|g| self.members_in(g))
+                .filter(|&i| self.members[usize::from(i)].alive())
+                .collect()
+        } else {
+            self.members_in(Compartment::Bridge)
+                .into_iter()
+                .filter(|&i| {
+                    let m = &self.members[usize::from(i)];
+                    m.alive() && m.crew_type != super::CrewType::Officer
+                })
+                .collect()
+        };
+        self.send_below(&others, true)?;
+        let mut moved = 0;
+        while self.free(c) > 0 {
+            let Some(i) = self.best_rating_for(c) else {
+                break;
+            };
+            self.put(i, c);
+            moved += 1;
+        }
+        if moved == 0 && self.living_in(c) == 0 {
+            return Err(CrewRefusal::NoCrewAvailable);
+        }
+        Ok(())
+    }
+
+    /// [`CrewCommand::MoveCompartment`] (a step of [`Self::command`]).
+    fn move_compartment(
+        &mut self,
+        from: Compartment,
+        to: Compartment,
+        env: &Env,
+    ) -> Result<(), CrewRefusal> {
+        if from == to {
+            return Err(CrewRefusal::SameCompartment);
+        }
+        if !self.layout.has(from) {
+            return Err(CrewRefusal::NotAccessible);
+        }
+        self.check_destination(to, env)?;
+        if to.is_quarters() {
+            let men: Vec<u16> = self
+                .members_in(from)
+                .into_iter()
+                .filter(|&i| self.members[usize::from(i)].alive())
+                .collect();
+            for i in men {
+                if self.free(to) == 0 {
+                    return Err(CrewRefusal::QuartersFull);
+                }
+                self.put(i, to);
+            }
+            return Ok(());
+        }
+        if self.fill(to, |c| c == from) == 0 {
+            return Err(CrewRefusal::NoCrewAvailable);
+        }
+        Ok(())
     }
 
     /// The boat went below (or starts submerged): the engine crew moves from the diesel to

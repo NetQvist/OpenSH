@@ -1,0 +1,280 @@
+//! Where the groups are: routes, instances and the placement of scripted units.
+
+use super::*;
+
+/// Makes unit names unique inside a group (the sim finds the command unit by name).
+pub(super) fn unique_names(units: &mut [SpawnUnit]) {
+    let mut seen: HashMap<String, u32> = HashMap::new();
+    for u in units.iter_mut() {
+        let n = seen.entry(u.name.clone()).or_insert(0);
+        *n += 1;
+        if *n > 1 {
+            u.name = format!("{} ({})", u.name, n);
+        }
+    }
+}
+
+pub(super) fn random_entry(group: RandomGroup) -> RandomEntry {
+    let mut bounds = Bounds::EMPTY;
+    bounds.add(
+        group.long,
+        group.lat,
+        group.start_radius * RADIUS_UNIT_M + FORMATION_MARGIN_M,
+    );
+    for w in &group.waypoints {
+        bounds.add(
+            w.long,
+            w.lat,
+            w.radius.max(0.0) * RADIUS_UNIT_M + FORMATION_MARGIN_M,
+        );
+    }
+    let nominal = path_points(&group.waypoints, |_| Roll::new(0, Purpose::Waypoint, &[]));
+    let slack: Vec<f64> = group
+        .waypoints
+        .iter()
+        .enumerate()
+        .map(|(k, w)| {
+            let prev = if k == 0 {
+                group.start_radius
+            } else {
+                group.waypoints[k - 1].radius
+            };
+            (w.radius.max(0.0) + prev.max(0.0)) * RADIUS_UNIT_M
+        })
+        .collect();
+    // Placement draws are zero-radius here, so `nominal` is the unrandomised route.
+    let bound = route::route_bound((group.long, group.lat), group.speed_kn, &nominal, &slack);
+    let lifetime = match bound {
+        _ if !group.delete_on_last_waypoint => None,
+        RouteBound::Finite(m) => Some(m * 1.05 + 1.0),
+        RouteBound::Chance(m) => Some((m * 1.05 + 1.0).max(HEAD_START_CAP_MIN)),
+        RouteBound::Endless => None,
+    };
+    RandomEntry {
+        group,
+        bounds,
+        lifetime,
+    }
+}
+
+pub(super) fn scripted_entry(group: ScriptedGroup) -> ScriptedEntry {
+    let mut bounds = Bounds::EMPTY;
+    for su in &group.units {
+        let u = &su.unit;
+        bounds.add(
+            u.long,
+            u.lat,
+            su.extras.start_radius * RADIUS_UNIT_M + 1000.0,
+        );
+        for w in &u.waypoints {
+            bounds.add(w.long, w.lat, w.radius.max(0.0) * RADIUS_UNIT_M + 1000.0);
+        }
+    }
+    // Followers keep their offset from the leader along the whole route.
+    let leader = group.leader().unit.clone();
+    let (mut max_de, mut max_dn) = (0.0f64, 0.0f64);
+    for su in &group.units {
+        max_de = max_de.max((su.unit.long - leader.long).abs());
+        max_dn = max_dn.max((su.unit.lat - leader.lat).abs());
+    }
+    bounds.min_e -= max_de;
+    bounds.max_e += max_de;
+    bounds.min_n -= max_dn;
+    bounds.max_n += max_dn;
+    ScriptedEntry { group, bounds }
+}
+
+/// Instances of a random group alive at `t`.
+///
+/// Spawn attempt `k` happens at `entry + DelayMin + k * DelayMinInterv` while inside the
+/// group's window and succeeds with `SpawnProbability` percent (Likely). An instance
+/// starts at the group's position (within `RandStartRadius`), runs its route at the
+/// group's speed and is removed at its last waypoint. Groups whose route never ends (a
+/// back jump of 100 %, or `DeleteOnLastWaypoint=false`) have one instance, from their
+/// first successful attempt to their exit (OpenSH choice: repeating attempts would pile
+/// up hundreds of endless patrols); finite instances outlive the group's exit date.
+/// Routes that end only after chance back jumps repeat like finite ones, each instance
+/// living at most [`HEAD_START_CAP_MIN`].
+///
+/// This is the traffic's head start: every instance that set out before `t` and is still
+/// on its route is placed where its route has taken it by `t`, computed directly.
+pub(super) fn random_instances(
+    e: &RandomEntry,
+    index: u32,
+    t: CampaignTime,
+    seed: u64,
+) -> Vec<Placed> {
+    let g = &e.group;
+    let first = g.window.entry.0.saturating_add(g.delay_min);
+    let last_time = t.0.min(g.window.exit.0.saturating_sub(1));
+    if last_time < first {
+        return Vec::new();
+    }
+    let interval = g.interval_min;
+    let k_max = if interval > 0 {
+        (last_time - first) / interval
+    } else {
+        0
+    };
+    let spawn_ok = |k: i64| {
+        Roll::new(
+            seed,
+            Purpose::Spawn,
+            &[Layer::Random.id(), u64::from(index), k as u64],
+        )
+        .chance(g.spawn_probability, 0)
+    };
+    let mut out = Vec::new();
+    match e.lifetime {
+        None => {
+            if t >= g.window.exit {
+                return out;
+            }
+            if let Some(k) = (0..=k_max.min(MAX_ATTEMPTS)).find(|&k| spawn_ok(k))
+                && let Some(p) = place_random(g, index, k, first + k * interval, t, seed)
+            {
+                out.push(p);
+            }
+        }
+        Some(life) => {
+            let k_min = if interval > 0 {
+                ((t.0 as f64 - life - first as f64) / interval as f64)
+                    .ceil()
+                    .max(0.0) as i64
+            } else {
+                0
+            };
+            for k in k_min.max(k_max - MAX_ATTEMPTS)..=k_max {
+                let spawned = first + k * interval;
+                if (t.0 - spawned) as f64 > life {
+                    continue;
+                }
+                if spawn_ok(k)
+                    && let Some(p) = place_random(g, index, k, spawned, t, seed)
+                {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// One instance spawned at `spawned` (attempt `k`) walked to `t`; `None` once removed.
+pub(super) fn place_random(
+    g: &RandomGroup,
+    index: u32,
+    k: i64,
+    spawned: i64,
+    t: CampaignTime,
+    seed: u64,
+) -> Option<Placed> {
+    let ids = [Layer::Random.id(), u64::from(index), k as u64];
+    let (se, sn) = Roll::new(seed, Purpose::Start, &ids).in_disc(g.start_radius * RADIUS_UNIT_M);
+    let start = (g.long + se, g.lat + sn);
+    let points = path_points(&g.waypoints, |wp| {
+        Roll::new(
+            seed,
+            Purpose::Waypoint,
+            &[ids[0], ids[1], ids[2], wp as u64],
+        )
+    });
+    let end = if g.delete_on_last_waypoint {
+        PathEnd::Delete
+    } else {
+        PathEnd::Stop
+    };
+    let motion = route::walk(
+        start,
+        g.speed_kn,
+        g.heading_deg,
+        &points,
+        end,
+        (t.0 - spawned) as f64,
+        |wp, visit| {
+            Roll::new(
+                seed,
+                Purpose::Jump,
+                &[ids[0], ids[1], ids[2], wp as u64, visit],
+            )
+            .chance(g.waypoints[wp].loop_probability, 0)
+        },
+    );
+    (motion.state != MotionState::Finished).then_some(Placed {
+        key: GroupKey {
+            layer: Layer::Random,
+            index,
+            instance: u32::try_from(k).unwrap_or(u32::MAX),
+        },
+        started: CampaignTime(spawned),
+        points,
+        motion,
+        start,
+    })
+}
+
+/// A scripted or land group at `t`: active while its command unit's window contains `t`,
+/// dead-reckoned along the command unit's route from its entry time.
+pub(super) fn scripted_placement(
+    e: &ScriptedEntry,
+    layer: Layer,
+    index: u32,
+    t: CampaignTime,
+    seed: u64,
+) -> Option<Placed> {
+    let g = &e.group;
+    let leader = g.leader();
+    let w = leader.extras.window;
+    if !w.contains(t) {
+        return None;
+    }
+    let u = &leader.unit;
+    let ids = [layer.id(), u64::from(index), 0];
+    let (se, sn) =
+        Roll::new(seed, Purpose::Start, &ids).in_disc(leader.extras.start_radius * RADIUS_UNIT_M);
+    let start = (u.long + se, u.lat + sn);
+    let points = path_points(&u.waypoints, |wp| {
+        Roll::new(seed, Purpose::Waypoint, &[ids[0], ids[1], 0, wp as u64])
+    });
+    let started = w.entry.plus_minutes(u.delay_min.max(0) as f64);
+    let static_unit = matches!(g.category, GroupCategory::Land)
+        || u.speed_kn <= 0.0 && points.iter().all(|p| p.speed_kn <= 0.0);
+    let motion = if static_unit {
+        route::Motion {
+            east: start.0,
+            north: start.1,
+            course_deg: u.heading_deg,
+            speed_kn: 0.0,
+            next: None,
+            state: MotionState::Stopped,
+        }
+    } else {
+        route::walk(
+            start,
+            u.speed_kn,
+            u.heading_deg,
+            &points,
+            if u.delete_on_last_waypoint {
+                PathEnd::Delete
+            } else {
+                PathEnd::Stop
+            },
+            t.minutes_since(started).max(0) as f64,
+            |wp, visit| {
+                Roll::new(seed, Purpose::Jump, &[ids[0], ids[1], 0, wp as u64, visit])
+                    .chance(u.waypoints[wp].loop_probability, 0)
+            },
+        )
+    };
+    (motion.state != MotionState::Finished).then_some(Placed {
+        key: GroupKey {
+            layer,
+            index,
+            instance: 0,
+        },
+        started,
+        points: if static_unit { Vec::new() } else { points },
+        motion,
+        start: (u.long, u.lat),
+    })
+}

@@ -27,11 +27,16 @@ mod firing;
 pub mod fitted;
 mod hand;
 pub mod manning;
+mod orders;
 mod save;
 mod shells;
 mod sites;
 pub mod stock;
 mod targeting;
+mod view;
+
+pub use orders::*;
+pub use view::*;
 
 use std::sync::Arc;
 
@@ -604,73 +609,6 @@ pub struct StationView {
     pub mounts: Vec<MountPose>,
 }
 
-impl Mount {
-    /// (rounds ready, loading 0..1) for the gun page.
-    fn load_state(&self) -> (u32, f32) {
-        if self.cooldown <= 0.0 {
-            return (self.in_clip, 1.0);
-        }
-        let interval = self.gun.round_interval.max(1e-3);
-        // Within a clip the wait is at most one round interval; longer is a reload.
-        let reloading = self.cooldown > interval + 1e-6;
-        let total = if !reloading {
-            interval
-        } else if self.gun.clip <= 1 {
-            self.gun.reload.max(interval)
-        } else {
-            interval + self.gun.reload
-        };
-        let loaded = (1.0 - self.cooldown / total.max(1e-3)).clamp(0.0, 1.0) as f32;
-        (if reloading { 0 } else { self.in_clip }, loaded)
-    }
-}
-
-/// The player's gun stations (empty without mounts).
-pub fn station_views(state: &SimState, id: UnitId) -> Vec<StationView> {
-    let Some(row) = state.guns.rows.get(id.index()) else {
-        return Vec::new();
-    };
-    [GunStation::Deck, GunStation::Flak]
-        .into_iter()
-        .filter(|s| row.mounts.iter().any(|m| m.station == *s))
-        .map(|s| {
-            let mounts: Vec<&Mount> = row.mounts.iter().filter(|m| m.station == s).collect();
-            let mut rounds: Vec<(AmmoKind, u32)> = Vec::new();
-            for m in &mounts {
-                for (slot, left) in m.gun.ammo.iter().zip(&m.ammo) {
-                    match rounds.iter_mut().find(|(k, _)| *k == slot.kind) {
-                        Some((_, n)) => *n += left,
-                        None => rounds.push((slot.kind, *left)),
-                    }
-                }
-            }
-            rounds.sort();
-            let (clip, loaded) = mounts.first().map_or((0, 0.0), |m| m.load_state());
-            StationView {
-                station: s,
-                guns: mounts.iter().map(|m| m.gun.name.clone()).collect(),
-                manned: manned(state, id, s),
-                ready: usable(state, id, s),
-                mode: row.mode[s.index()],
-                target: row.ordered[s.index()],
-                ammo: row.ammo[s.index()],
-                range: row.laid[s.index()],
-                engage: row.engage[s.index()],
-                aim: row.aim[s.index()],
-                air: row.air,
-                rounds,
-                firing: mounts
-                    .iter()
-                    .any(|m| m.target.is_some() && state.tick.0 >= m.laid_at.0)
-                    || row.hand[s.index()].is_some_and(|h| state.tick.0 < h.trigger.0),
-                clip,
-                loaded,
-                mounts: hand::poses(row, s),
-            }
-        })
-        .collect()
-}
-
 /// Loads the gun library and fits every unit for `date` (`YYYYMMDD`).
 pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
     let ids: Vec<UnitId> = state.ids().collect();
@@ -724,127 +662,6 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
         // The player's guns are stocked from `Basic.cfg` ([`stock`]).
         if state.units[id.index()].player && state.units[id.index()].kind == UnitKind::Submarine {
             stock::stock_player(vfs, state, id, date);
-        }
-    }
-}
-
-/// Applies a gun order.
-pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent>) {
-    let Command::Guns(cmd) = order.command else {
-        return;
-    };
-    let id = order.unit;
-    if state.player() == Some(id) {
-        state.guns.set_player(id);
-    }
-    let _ = events;
-    match cmd {
-        GunCommand::Man { station, manned } => {
-            if state.crew.get(id).is_some() {
-                let c = station.compartment();
-                let command = if manned {
-                    CrewCommand::Man(c)
-                } else {
-                    CrewCommand::ToQuarters(c)
-                };
-                let _ = crate::crew::apply_command(state, id, command);
-            }
-            let surfaced = state
-                .bodies
-                .get(id.index())
-                .is_some_and(SubmarineParams::surfaced);
-            // Above the boat's storm limit the crew will not man the guns (one cutoff, no
-            // gradual penalty; the observer, 2026-12-12, from play); men already at the guns
-            // stay ([`usable`]).
-            let rough = manned && guns_too_rough(state, id);
-            if rough {
-                tracing::debug!(?id, ?station, "too rough to man the guns");
-            }
-            if let Some(r) = state.guns.rows.get_mut(id.index()) {
-                let was = r.manned[station.index()];
-                r.manned[station.index()] = manned && surfaced && (!rough || was);
-            }
-        }
-        GunCommand::Target { station, target } => {
-            if let Some(r) = state.guns.rows.get_mut(id.index()) {
-                r.ordered[station.index()] = target;
-                if target.is_some() {
-                    r.site[station.index()] = None;
-                }
-            }
-        }
-        GunCommand::TargetSite { station, site } => {
-            if let Some(r) = state.guns.rows.get_mut(id.index()) {
-                r.site[station.index()] = site;
-                if site.is_some() {
-                    r.ordered[station.index()] = None;
-                }
-            }
-        }
-        GunCommand::Mode { station, mode } => {
-            if let Some(r) = state.guns.rows.get_mut(id.index()) {
-                r.mode[station.index()] = mode;
-            }
-        }
-        GunCommand::Range { station, range } => {
-            if let Some(r) = state.guns.rows.get_mut(id.index()) {
-                r.laid[station.index()] = range.map(|m| m.clamp(0.0, 20_000.0));
-            }
-        }
-        GunCommand::Engage { station, range } => {
-            let crew = state.guns.crew;
-            if let Some(r) = state.guns.rows.get_mut(id.index()) {
-                r.engage[station.index()] =
-                    range.map(|m| crew.engage_range(station, m).clamp(0.0, 20_000.0));
-            }
-        }
-        GunCommand::Aim { station, aim } => {
-            if let Some(r) = state.guns.rows.get_mut(id.index()) {
-                r.aim[station.index()] = aim;
-            }
-        }
-        GunCommand::AirTargets { priority } => {
-            if let Some(r) = state.guns.rows.get_mut(id.index()) {
-                r.air = priority;
-            }
-        }
-        GunCommand::Lay { station, lay } => {
-            if let Some(r) = state.guns.rows.get_mut(id.index()) {
-                let h = &mut r.hand[station.index()];
-                *h = lay.map(|lay| match *h {
-                    // The same mount keeps its present elevation and trigger.
-                    Some(was) if was.lay.mount == lay.mount => hand::Hand { lay, ..was },
-                    _ => hand::Hand {
-                        lay,
-                        elevation: 0.0,
-                        trigger: Tick(0),
-                    },
-                });
-            }
-        }
-        GunCommand::Fire { station } => {
-            let until = Tick(state.tick.0 + (TRIGGER_HOLD / DT).round() as u64);
-            if let Some(r) = state.guns.rows.get_mut(id.index())
-                && let Some(h) = r.hand[station.index()].as_mut()
-            {
-                h.trigger = until;
-            }
-        }
-        GunCommand::Ammo { station, ammo } => {
-            if let Some(r) = state.guns.rows.get_mut(id.index()) {
-                r.ammo[station.index()] = Some(ammo);
-                for m in r.mounts.iter_mut().filter(|m| m.station == station) {
-                    let has = m
-                        .gun
-                        .ammo
-                        .iter()
-                        .zip(&m.ammo)
-                        .any(|(a, &n)| a.kind == ammo && n > 0);
-                    if has {
-                        m.change_ammo(ammo);
-                    }
-                }
-            }
         }
     }
 }

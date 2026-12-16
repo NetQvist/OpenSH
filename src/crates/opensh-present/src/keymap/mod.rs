@@ -136,35 +136,8 @@ impl KeyMap {
     pub fn build_with(commands: &str, pack: &PackKeys, overrides: Option<&str>) -> Self {
         let aliases = &pack.aliases;
         let mut table = file_commands(commands);
-        // The pack's fixed keys, where the set's file gives the command none.
-        for (name, key) in &pack.fixed {
-            let lower = name.to_ascii_lowercase();
-            match table.iter_mut().position(|c| c.name == lower) {
-                Some(i) if table[i].keys.is_empty() => {
-                    if !table[i].keys.contains(key) {
-                        table[i].keys.push(*key);
-                    }
-                }
-                Some(_) => {}
-                None => table.push(Command {
-                    name: lower,
-                    display: name.clone(),
-                    text: None,
-                    keys: vec![*key],
-                }),
-            }
-        }
-        // OpenSH's own commands on their default chords unless a file binds them.
-        for (name, _, key) in OWN_COMMANDS {
-            if !table.iter().any(|c| c.name == name) {
-                table.push(Command {
-                    name: name.to_string(),
-                    display: own_display(name),
-                    text: None,
-                    keys: vec![Binding::always(chord(key, true, true))],
-                });
-            }
-        }
+        add_pack_keys(&mut table, pack);
+        add_own_commands(&mut table);
         let defaults: Vec<Command> = table
             .iter()
             .filter(|c| implemented(&c.name))
@@ -467,6 +440,41 @@ impl KeyMap {
     /// Whether nothing is bound.
     pub fn is_empty(&self) -> bool {
         self.bound.is_empty() && self.mouse_bound.is_empty()
+    }
+}
+
+/// The pack's fixed keys, where the set's file gives the command none.
+fn add_pack_keys(table: &mut Vec<Command>, pack: &PackKeys) {
+    for (name, key) in &pack.fixed {
+        let lower = name.to_ascii_lowercase();
+        match table.iter_mut().position(|c| c.name == lower) {
+            Some(i) if table[i].keys.is_empty() => {
+                if !table[i].keys.contains(key) {
+                    table[i].keys.push(*key);
+                }
+            }
+            Some(_) => {}
+            None => table.push(Command {
+                name: lower,
+                display: name.clone(),
+                text: None,
+                keys: vec![*key],
+            }),
+        }
+    }
+}
+
+/// OpenSH's own commands on their default chords unless a file binds them.
+fn add_own_commands(table: &mut Vec<Command>) {
+    for (name, _, key) in OWN_COMMANDS {
+        if !table.iter().any(|c| c.name == name) {
+            table.push(Command {
+                name: name.to_string(),
+                display: own_display(name),
+                text: None,
+                keys: vec![Binding::always(chord(key, true, true))],
+            });
+        }
     }
 }
 

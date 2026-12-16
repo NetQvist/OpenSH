@@ -9,7 +9,7 @@ use opensh_formats::controllers::{self, Value};
 use opensh_render::{Renderer, SplashLook};
 use opensh_vfs::Vfs;
 
-use crate::sinking::PARTICLE_LIBRARY;
+use opensh_fxdata::sinking::PARTICLE_LIBRARY;
 
 /// The particle library's splash generator (the flash of a torpedo's column).
 pub const SPLASH: &str = "$Splash_water";

@@ -12,7 +12,7 @@ use opensh_render::Renderer;
 use opensh_render::scene::{ColorSpace, TextureData};
 use opensh_vfs::Vfs;
 
-use crate::textures::load_tga;
+use opensh_fxdata::textures::load_tga;
 
 /// The data's cloud texture paths for weather types 0 (clear), 1 (broken) and 2
 /// (overcast): the sky scene's `CloudTextures` in [`crate::sky_data::MISC_FOLDER`]; `None`

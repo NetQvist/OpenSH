@@ -1,0 +1,107 @@
+use super::*;
+use opensh_sim::UnitId;
+
+/// The built-in profiles' tuning without data: stock stays at the simulation's
+/// defaults, OAE and GWX take their keys.
+#[test]
+fn tuning_from_the_built_in_profiles() {
+    use opensh_app::profile::ProfileId;
+    let dir = std::env::temp_dir().join(format!("opensh-tuning-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let vfs = Vfs::new([&dir]).unwrap();
+    let limits = CompressionLimits::default();
+    let stock = load_tuning(&vfs, &ProfileSettings::built_in(ProfileId::Stock), &limits);
+    assert_eq!(stock, Tuning::default());
+    let oae = load_tuning(&vfs, &ProfileSettings::built_in(ProfileId::Oae), &limits);
+    // The repair factor, failure periods and storm reload depth come from the pack's
+    // the patch settings file (data; `real_profile_tuning`), not from the built-in profile.
+    assert!(oae.hydrophone_deaf_on_snorkel && oae.torpedo.wave_depth_failure);
+    assert!(oae.dive_waits_for_transfer && !stock.dive_waits_for_transfer);
+    assert_eq!(oae.silent_seepage.unwrap().depth, 100.0);
+    assert!((oae.periscope_max_speed.unwrap() - 7.5 * KNOT).abs() < 1e-12);
+    assert!((oae.periscope_blur_speed.unwrap() - 5.0 * KNOT).abs() < 1e-12);
+    assert_eq!(oae.night_visibility, 0.5);
+    assert_eq!(oae.boat_collision_factor, 16.0);
+    assert_eq!(oae.repair_estimate_step, Some(3600.0));
+    assert_eq!(oae.air, AirModel::oxygen(3.5, 1.0));
+    // The launcher's random options: OAE only.
+    assert!(oae.random_start_weather && !stock.random_start_weather);
+    assert_eq!(oae.sensor_factors.random_sonar, 0.15);
+    assert_eq!(oae.sensor_factors.random_thermocline, 0.25);
+    let gwx = load_tuning(&vfs, &ProfileSettings::built_in(ProfileId::Gwx), &limits);
+    assert!(!gwx.torpedo.wave_depth_failure);
+    assert!(gwx.dive_waits_for_transfer);
+    assert!(gwx.silent_seepage.is_none());
+    assert!((gwx.periscope_max_speed.unwrap() - 7.0 * KNOT).abs() < 1e-12);
+    assert!((gwx.periscope_blur_speed.unwrap() - 4.5 * KNOT).abs() < 1e-12);
+    assert_eq!(gwx.night_visibility, 0.5);
+    assert_eq!(gwx.boat_collision_factor, 8.0);
+    assert_eq!(gwx.repair_estimate_step, Some(3600.0));
+    assert_eq!(gwx.air, AirModel::oxygen(2.0, 2.5));
+    assert_eq!(gwx.crew.knights_cross_boost, Some(0.25));
+    assert!(!gwx.random_start_weather && gwx.sensor_factors.random_sonar == 0.0);
+    assert!(oae.crew.knights_cross_boost.is_none());
+    // The visibility report's depths (`[REPORTS]`): GWX hides it, OAE's meter clears.
+    let reports = |id| report_rules(&ProfileSettings::built_in(id));
+    let (g, o) = (reports(ProfileId::Gwx), reports(ProfileId::Oae));
+    assert_eq!(
+        (g.visibility_hidden_below, g.visibility_clear_below),
+        (Some(13.0), None)
+    );
+    assert_eq!(
+        (o.visibility_hidden_below, o.visibility_clear_below),
+        (None, Some(20.0))
+    );
+    assert_eq!(reports(ProfileId::Stock).visibility_hidden_below, None);
+    // The living world: stock has no orders, packs, kill reports, fog grounding or
+    // pack U-tanker rules (the observer, 2026-12-14); the packs as their documents say.
+    let world = |id| world_rules(&ProfileSettings::built_in(id));
+    assert_eq!(
+        world(ProfileId::Stock),
+        opensh_campaign::world::WorldRules::default()
+    );
+    let (o, g) = (world(ProfileId::Oae), world(ProfileId::Gwx));
+    assert_eq!(o.contact_report_interval_min, Some(55.0));
+    assert_eq!(g.contact_report_interval_min, Some(25.0));
+    assert!(o.intercept_orders && o.wolfpacks && o.pack_tanker && !o.boat_kill_reports);
+    assert!(g.intercept_orders && g.wolfpacks && g.pack_tanker && !g.boat_kill_reports);
+    assert_eq!(
+        (o.grounding_fog_level, g.grounding_fog_level),
+        (None, Some(2))
+    );
+    let unknown = load_tuning(
+        &vfs,
+        &ProfileSettings::built_in(ProfileId::Unknown),
+        &limits,
+    );
+    assert_eq!(unknown, Tuning::default());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn failure_periods_parse() {
+    let e = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let p = parse_failure_periods(&e(&["19420701:0.03:0.02", "0:0.25:0.15", "x:1:1", "1:2:0"]));
+    assert_eq!(p.len(), 2);
+    assert_eq!((p[0].from, p[0].impact_dud), (0, 0.25));
+    assert_eq!(p[1].magnetic_failure, 0.02);
+}
+
+#[test]
+fn attention_takes_the_data_limits() {
+    let l = CompressionLimits {
+        enemy_detected: 16,
+        air_enemy_detected: 2,
+        critical_damage: 4,
+        render_3d: 32,
+        maximum: 1024,
+        ..CompressionLimits::default()
+    };
+    let ship = AttentionReason::EnemyContact { target: UnitId(1) };
+    assert_eq!(l.attention(&ship, 8, |_| false), 16);
+    assert_eq!(l.attention(&ship, 8, |_| true), 2);
+    assert_eq!(l.attention(&AttentionReason::Damaged, 1, |_| false), 4);
+    let depth = AttentionReason::DepthReached { depth: 30.0 };
+    assert_eq!(l.attention(&depth, 8, |_| false), 8);
+    assert_eq!(CompressionLimits::default().render_3d, 32);
+}

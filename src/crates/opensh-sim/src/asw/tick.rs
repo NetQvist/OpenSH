@@ -1,0 +1,325 @@
+//! The escorts' tick: orders expanded, charges sinking and bursting, boats jolted, launches.
+
+use super::*;
+
+/// Orders the player gives that imply another: rigging for silent running slows the
+/// engines to ahead slow when they run faster than it (manual: silent running and slow
+/// speed); an ordered speed already at or below ahead slow is kept.
+pub fn expand_orders(state: &SimState, orders: &mut Vec<Order>) {
+    for k in 0..orders.len() {
+        let o = orders[k];
+        if !matches!(o.command, Command::SilentRunning(true))
+            || o.unit.index() >= state.units.len()
+            || crate::crew::posts::refusal(state, &o).is_some()
+        {
+            continue;
+        }
+        let helm = state.physics.helm(o.unit);
+        let slow = slow_speed(state, o.unit);
+        if helm.ordered_speed.is_some_and(|v| v > slow)
+            || order_index(helm.telegraph) > order_index(EngineOrder::Slow)
+        {
+            orders.push(Order {
+                unit: o.unit,
+                command: Command::Telegraph(EngineOrder::Slow),
+            });
+        }
+    }
+}
+
+/// Speed of ahead slow for `unit` on its present plant (diesels surfaced, electric
+/// submerged; m/s). An ordered speed at or below it is left alone by silent running.
+pub(super) fn slow_speed(state: &SimState, unit: UnitId) -> f64 {
+    let body = &state.bodies[unit.index()];
+    match &state.class_of(unit).params {
+        ClassParams::Submarine(p) => {
+            let max = if crate::physics::SubmarineParams::surfaced(body) {
+                p.ship.max_speed()
+            } else {
+                p.electric.max_speed
+            };
+            p.ship.telegraph.fraction(EngineOrder::Slow) * max
+        }
+        ClassParams::Ship(p) => p.telegraph.fraction(EngineOrder::Slow) * p.max_speed(),
+        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => 0.0,
+    }
+}
+
+/// The escorts decide and steer (after the helmsmen, before the orders are applied).
+pub fn orders(state: &mut SimState, orders: &mut Vec<Order>, events: &mut Vec<SimEvent>) {
+    escort::think(state, orders, events);
+}
+
+/// Runs the patterns, sinks and detonates the charges (after weapons, before damage).
+pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
+    let mut scratch = std::mem::take(&mut state.scratch.asw);
+    escort::alarms(state, events, &mut scratch);
+    escort::run_patterns(state, &mut scratch.launches, events);
+    let tick = state.tick;
+    state.asw.flares.retain(|f| f.until > tick);
+    refill(
+        &mut scratch.boats,
+        state
+            .ids()
+            .filter(|&t| {
+                let u = &state.units[t.index()];
+                u.alive && u.kind == UnitKind::Submarine
+            })
+            .map(|t| {
+                let (l, b) = state.class_of(t).length_beam();
+                (state.bodies[t.index()], l, b)
+            }),
+    );
+    apply_kicks(state);
+    let AswScratch {
+        boats,
+        exploded,
+        jolted,
+        ..
+    } = &mut scratch;
+    exploded.clear();
+    for c in &mut state.asw.charges {
+        c.position.y -= c.params.fall_speed * DT;
+        if c.contact {
+            if boats.iter().any(|(b, l, w)| on_hull(c.position, b, *l, *w)) {
+                exploded.push((
+                    (
+                        c.position,
+                        c.escort,
+                        c.params.impulse,
+                        c.params.explosion_range,
+                    ),
+                    c.params.damage,
+                ));
+                c.detonation_depth = 0.0;
+            } else if -c.position.y >= c.detonation_depth.min(CONTACT_MAX_DEPTH) {
+                c.detonation_depth = 0.0;
+            }
+        } else if -c.position.y >= c.detonation_depth {
+            c.position.y = -c.detonation_depth;
+            exploded.push((
+                (
+                    c.position,
+                    c.escort,
+                    c.params.impulse,
+                    c.params.explosion_range,
+                ),
+                c.params.damage,
+            ));
+        }
+    }
+    state
+        .asw
+        .charges
+        .retain(|c| -c.position.y < c.detonation_depth);
+    state.asw.detonations.clear();
+    for (k, &((position, escort, strength, range), d)) in exploded.iter().enumerate() {
+        let effect = d.min_effect
+            + (d.max_effect - d.min_effect)
+                * roll(state, tick, escort, Stream::ChargeEffect.salt() + k as u64);
+        state.asw.detonations.push(Detonation {
+            position,
+            effect,
+            damage: d,
+            impulse: strength,
+            range,
+        });
+        jolt_boats(state, jolted, position, strength, range);
+        state.sensors.acoustic.add_disturbance(position, tick);
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::Explosion { position, strength },
+        });
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::DepthChargeDetonated {
+                position,
+                strength,
+                range,
+            },
+        });
+    }
+    state.scratch.asw = scratch;
+}
+
+/// Jolts every live boat within `range` of a charge going off at `position`: a lurch now
+/// (roll and pitch away from the blast, heave away from it) and the smaller kicks of
+/// [`JOLT_AFTER`] later. Physics lets the kicks die away (roll, pitch and vertical speed
+/// lag back to their wanted values). No damage: that is `damage`'s, from the record.
+pub(super) fn jolt_boats(
+    state: &mut SimState,
+    boats: &mut Vec<UnitId>,
+    position: DVec3,
+    impulse: f64,
+    range: f64,
+) {
+    let tick = state.tick;
+    refill(
+        boats,
+        state.live_ids().filter(|&t| {
+            let u = &state.units[t.index()];
+            u.alive && u.kind == UnitKind::Submarine
+        }),
+    );
+    for &unit in boats.iter() {
+        let Some(distance) = crate::damage::distance_to_hull(state, unit, position) else {
+            continue;
+        };
+        let s = jolt_strength(impulse, distance, range);
+        if s <= 0.0 {
+            continue;
+        }
+        let b = state.bodies[unit.index()];
+        let away = b.position - position;
+        let right = DVec3::new(b.heading.cos(), 0.0, b.heading.sin());
+        let sign = |v: f64| if v >= 0.0 { 1.0 } else { -1.0 };
+        // A blast to port heels her to starboard; one astern lifts the stern (bow down);
+        // one below lifts her.
+        let roll = JOLT_ROLL * s * sign(away.dot(right));
+        let pitch = -JOLT_PITCH * s * sign(away.dot(b.forward()));
+        let heave = JOLT_HEAVE * s * sign(away.y);
+        // A data set may have the blast push her off her depth (GWX).
+        let push = if crate::physics::SubmarineParams::surfaced(&b) {
+            0.0
+        } else {
+            state.tuning.charge_push.max(0.0) * s * sign(away.y)
+        };
+        state.asw.kicks.push(Kick {
+            at: tick,
+            unit,
+            roll,
+            pitch,
+            heave,
+            push,
+            strength: s,
+        });
+        for (delay, share) in JOLT_AFTER {
+            state.asw.kicks.push(Kick {
+                at: Tick(tick.0 + (delay / DT).round() as u64),
+                unit,
+                roll: roll * share,
+                pitch: pitch * share,
+                heave: heave * share,
+                push: push * share,
+                strength: s * share,
+            });
+        }
+    }
+    apply_kicks(state);
+}
+
+/// Applies the kicks that are due and carries on the pushes ([`PUSH_SPEED`]).
+pub(super) fn apply_kicks(state: &mut SimState) {
+    let mut pushes = std::mem::take(&mut state.asw.pushes);
+    pushes.retain_mut(|(unit, left)| {
+        if !state.units[unit.index()].alive {
+            return false;
+        }
+        let step = left.abs().min(PUSH_SPEED * DT).copysign(*left);
+        state.bodies[unit.index()].position.y += step;
+        *left -= step;
+        left.abs() > 1e-6
+    });
+    state.asw.pushes = pushes;
+    let tick = state.tick;
+    let (due, later): (Vec<Kick>, Vec<Kick>) =
+        state.asw.kicks.drain(..).partition(|k| k.at <= tick);
+    state.asw.kicks = later;
+    for k in due {
+        if !state.units[k.unit.index()].alive {
+            continue;
+        }
+        let b = &mut state.bodies[k.unit.index()];
+        b.roll += k.roll;
+        b.pitch += k.pitch;
+        b.vertical_speed += k.heave;
+        if k.push != 0.0 {
+            state.asw.pushes.push((k.unit, k.push));
+        }
+        state.asw.felt.retain(|(u, ..)| *u != k.unit);
+        state.asw.felt.push((k.unit, tick, k.strength));
+    }
+}
+
+/// True if `p` touches the hull of a boat at `b` (length `l`, beam `w`; height from the
+/// reference point −8 .. +3 m, a guess for a hull about 5 m deep plus the tower).
+pub(super) fn on_hull(p: DVec3, b: &Body, l: f64, w: f64) -> bool {
+    let d = p - b.position;
+    let fwd = b.forward();
+    let right = DVec3::new(b.heading.cos(), 0.0, b.heading.sin());
+    d.dot(fwd).abs() <= 0.5 * l
+        && d.dot(right).abs() <= 0.5 * w + 0.5
+        && (-8.0..=3.0).contains(&d.y)
+}
+
+/// Puts one contact-fused bomb (hedgehog) in the water at `position`.
+pub fn launch_contact(
+    state: &mut SimState,
+    escort: UnitId,
+    position: DVec3,
+    params: &DepthChargeParams,
+) {
+    state.asw.charges.push(DepthCharge {
+        escort,
+        position: DVec3::new(position.x, 0.0, position.z),
+        detonation_depth: params.default_depth.max(1.0),
+        params: params.clone(),
+        contact: true,
+    });
+}
+
+/// An escort fires a star shell over `position` (`StarShell`; it lights the sea for
+/// [`FLARE_TIME`]).
+pub fn fire_star_shell(
+    state: &mut SimState,
+    escort: UnitId,
+    position: DVec3,
+    events: &mut Vec<SimEvent>,
+) {
+    let tick = state.tick;
+    let position = DVec3::new(position.x, 0.0, position.z);
+    state.asw.flares.push(Flare {
+        escort,
+        position,
+        until: Tick(tick.0 + (FLARE_TIME / DT) as u64),
+    });
+    events.push(SimEvent {
+        tick,
+        kind: SimEventKind::StarShell { escort, position },
+    });
+}
+
+/// Puts one charge in the water (used by the patterns and by tests).
+pub fn launch(
+    state: &mut SimState,
+    escort: UnitId,
+    position: DVec3,
+    setting: f64,
+    params: &DepthChargeParams,
+    salt: u64,
+    events: &mut Vec<SimEvent>,
+) {
+    let r = unit_random(
+        state.seed,
+        state.tick,
+        escort,
+        Stream::ChargeDepth.salt() + salt,
+    );
+    let depth = (setting + params.depth_precision * (2.0 * r - 1.0)).max(2.0);
+    let position = DVec3::new(position.x, 0.0, position.z);
+    state.asw.charges.push(DepthCharge {
+        escort,
+        position,
+        detonation_depth: depth,
+        params: params.clone(),
+        contact: false,
+    });
+    events.push(SimEvent {
+        tick: state.tick,
+        kind: SimEventKind::DepthChargeLaunched {
+            escort,
+            position,
+            depth,
+        },
+    });
+}

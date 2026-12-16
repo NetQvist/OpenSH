@@ -290,7 +290,17 @@ impl AswLibrary {
                 }
             })
             .collect();
-        for (sim, dat) in &loaded {
+        lib.read_charges(&loaded);
+        lib.read_charge_damage(vfs, &files, &scan);
+        lib.read_launchers(&loaded);
+        lib.read_sensors(vfs);
+        lib
+    }
+
+    /// The depth charges of the library files `loaded` (step of [`Self::load`]).
+    fn read_charges(&mut self, loaded: &[(Arc<Scene>, Option<Arc<Scene>>)]) {
+        let lib = self;
+        for (sim, dat) in loaded {
             for c in sim
                 .controllers
                 .iter()
@@ -315,6 +325,12 @@ impl AswLibrary {
                 });
             }
         }
+    }
+
+    /// The charges' damage records from the damage-zone files among `files` (step of
+    /// [`Self::load`]).
+    fn read_charge_damage(&mut self, vfs: &Vfs, files: &[&opensh_vfs::Entry], scan: &LibraryScan) {
+        let lib = self;
         // Their damage records (`AmmoDamageInfo`, kept in the library's damage-zone files
         // under the same node ids); a charge without one keeps the stock record.
         if !lib.charges.is_empty() {
@@ -348,7 +364,12 @@ impl AswLibrary {
                 }
             }
         }
-        for (sim, dat) in &loaded {
+    }
+
+    /// The launchers of the library files `loaded` (step of [`Self::load`]).
+    fn read_launchers(&mut self, loaded: &[(Arc<Scene>, Option<Arc<Scene>>)]) {
+        let lib = self;
+        for (sim, dat) in loaded {
             for c in &sim.controllers {
                 let kind = match c.class.as_str() {
                     "wpn_DCRack" => LauncherKind::Rack,
@@ -425,6 +446,11 @@ impl AswLibrary {
                     });
             }
         }
+    }
+
+    /// The AI's and the boats' acoustic sets and the AI's radars (step of [`Self::load`]).
+    fn read_sensors(&mut self, vfs: &Vfs) {
+        let lib = self;
         if let Some((dat, _)) = scenes(vfs, AI_SENSORS_DAT, AI_SENSORS_DAT) {
             for c in dat.controllers.iter().filter(|c| c.class == "obj_Sensor") {
                 let (Some(t), Some(name)) = (tree(c), dat.name(c.target)) else {
@@ -455,7 +481,6 @@ impl AswLibrary {
                 }
             }
         }
-        lib
     }
 
     /// The fit of a unit class on `date` (`YYYYMMDD`) from its `.sns` and `.eqp` (next to

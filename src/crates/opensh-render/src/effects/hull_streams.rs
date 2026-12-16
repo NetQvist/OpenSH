@@ -18,8 +18,8 @@ use std::f32::consts::TAU;
 
 use glam::{Mat3, Vec3};
 
-use super::data_effect::curve_at;
-use super::hull_spray::{HullSprayId, HullSprays, SprayFrame, in_cone};
+use super::data_effect::{DataBitmap, curve_at};
+use super::hull_spray::{HullEmitter, HullSprayId, HullSprays, SprayFrame, SprayScales, in_cone};
 use super::particles::{G, Particle, ParticleGroups, emitted};
 use super::sprites::SpriteLayer;
 use super::{hash_triple, rand3};
@@ -188,149 +188,235 @@ fn stream(
     }
     let scales = e.low.at(f);
     let run = e.life.max(0.05);
-    let surface = frame.surface;
     let lag = if s.attached && e.local { 0.0 } else { 1.0 };
     let drift = s.basis * e.drift_low.lerp(e.drift, f);
     let px = frame.per_px.max(1e-5) * dist.max(1.0);
     let seed = hash_triple(s.seed, index, u32::from(s.emitter));
+    let ctx = StreamCtx {
+        s,
+        e,
+        frame,
+        scales,
+        gate,
+        run,
+        lag,
+        drift,
+        px,
+        seed,
+        dist,
+    };
     for (bi, b) in e.bitmaps.iter().enumerate() {
-        let key = seed ^ hash_triple(bi as u32, 0x7374_726d, u32::from(s.emitter));
-        let longest = (b.life + b.life_variation.abs()).max(0.05);
-        let max_rate = b.rate
-            * b.rate_curve
-                .iter()
-                .map(|k| k[1])
-                .fold(if b.rate_curve.is_empty() { 1.0 } else { 0.0 }, f32::max)
-                .max(1e-3);
-        let alive = max_rate * longest;
-        if alive <= 0.0 {
-            continue;
-        }
-        let base = (NEAR_COUNT * frame.density.clamp(0.1, 1.0))
-            .min(alive)
-            .max(1.0);
-        let want = (base * (LOD_NEAR / dist.max(1.0)).powi(2).min(1.0)).max(1.0);
-        let lod = (base / want).log2().clamp(0.0, 20.0);
-        let level = lod.floor();
-        let fade = lod - level;
-        let step = 2f32.powi(level as i32);
-        let interval = longest / base * step;
-        let per_slot = max_rate * interval;
-        let n = (longest / interval).ceil() as u32 + 1;
-        let layer = b
-            .sprite
-            .and_then(|i| data.layers.get(usize::from(i)).copied())
-            .unwrap_or(SpriteLayer::Spray);
-        for (k, a) in emitted(frame.time, interval, longest, n) {
-            let id = k.wrapping_mul(step as u32);
-            let r = |j: u32| rand3(key, id, j);
-            let (weight, stays) = if k % 2 == 0 {
-                (1.0 + fade, true)
-            } else {
-                (1.0 - fade, false)
-            };
-            if !stays && weight <= 1e-3 {
-                continue;
-            }
-            // The run it was born in: the newest started by then; an earlier one ends where
-            // the next began.
-            let Some(since) = born_in(s.runs, a, run) else {
-                continue;
-            };
-            let keep = scales.density * b.rate * curve_at(&b.rate_curve, since / run) / max_rate;
-            if r(0) >= keep {
-                continue;
-            }
-            let life = ((b.life + b.life_variation * (2.0 * r(1) - 1.0)) * scales.life).max(0.05);
-            if a >= life {
-                continue;
-            }
-            let t = a / life;
-            let phi = TAU * r(2);
-            let rho = e.radius * r(3).sqrt();
-            let disc = s.basis * Vec3::new(phi.cos() * rho, 0.0, phi.sin() * rho);
-            let mut p = s.position - s.velocity * (a * lag) + disc;
-            let throw = s.basis
-                * in_cone(b.direction, e.cone, r(4), r(5))
-                * ((b.speed + b.speed_variation * (2.0 * r(6) - 1.0)).max(0.0) * scales.velocity);
-            // Water moving with the hull takes only a little of the world's wind (as the
-            // hull spray's, `LOCAL_WIND`): the falls drop down the side, not blow off.
-            let wind_share = if e.local {
-                super::hull_spray::LOCAL_WIND
-            } else {
-                1.0
-            };
-            let carry = drift + frame.wind * b.wind * wind_share;
-            let dt = a / STEPS as f32;
-            let (mut vy, mut fall, mut along) = (0.0f32, 0.0f32, 0.0f32);
-            for j in 0..STEPS {
-                let tm = (j as f32 + 0.5) * dt / life;
-                along += curve_at(&b.speed_curve, tm) * dt;
-                let acc = -G * b.weight * scales.weight * curve_at(&b.weight_curve, tm);
-                fall += (vy + 0.5 * acc * dt) * dt;
-                vy += acc * dt;
-            }
-            p += throw * along + carry * a + Vec3::Y * fall;
-            // Not drawn under the sea (`VisibleUnderWater` false).
-            let wet = 1.0 - smoothstep(0.0, SEA_SOFT, surface(p.x, p.z) - p.y);
-            if wet <= 1e-3 {
-                continue;
-            }
-            let mut size = (b.size + b.size_variation * (2.0 * r(7) - 1.0)).max(0.0)
-                * curve_at(&b.size_curve, t).max(0.0)
-                * scales.size
-                * SIZE_FIT;
-            let alpha = ((b.opacity + b.opacity_variation * (2.0 * r(8) - 1.0))
-                * curve_at(&b.opacity_curve, t)
-                * scales.opacity)
-                .clamp(0.0, 1.0);
-            if size <= 0.0 || alpha <= 1e-3 {
-                continue;
-            }
-            let m = per_slot * weight;
-            let grow = if dist < THIN_RANGE {
-                1.0
-            } else {
-                (m / MERGE_FREE).sqrt().clamp(1.0, GROW_MAX)
-            };
-            let mut opacity = 1.0 - (1.0 - alpha.min(0.999)).powf(m / (grow * grow));
-            size *= grow;
-            let floor = PIXELS_MIN * px;
-            if size < floor {
-                opacity *= (size / floor).powi(2);
-                size = floor;
-            }
-            let opacity = opacity * gate * wet;
-            if opacity <= 2e-3 {
-                continue;
-            }
-            let mut q = Particle::new(p, size, layer);
-            q.albedo = WATER_WHITE * b.colour_at(t);
-            q.opacity = opacity.min(1.0);
-            // Upright: the textures are streams falling down their height (the data's spin
-            // only turns them).
-            q.rotation = b.spin_variation * (2.0 * r(10) - 1.0);
-            q.forward = 0.3;
-            q.extinction = 0.0;
-            if b.flat {
-                // A sheet on the sea (`Alignement` 2: the rings), as the data effects'.
-                q.streak = Vec3::X * (0.5 * size);
-                q.sheet = Vec3::Z * (0.5 * size);
-                q.size = super::data_effect::FLAT_SOFT;
-                q.pos.y = q.pos.y.max(surface(q.pos.x, q.pos.z)) + super::data_effect::FLAT_LIFT;
-            }
-            if !b.flat && size > floor {
-                // A drain sheds narrow falling strands. Keep horizontal rings
-                // and subpixel drops on their existing paths.
-                let flow = throw * curve_at(&b.speed_curve, t) + carry + Vec3::Y * vy;
-                let sheet = smoothstep(0.25, 1.1, size);
-                q.size = (size * (1.0 - 0.55 * sheet)).max(floor);
-                q.streak = (flow * 0.075).clamp_length_max(0.48 * size);
-                q.opacity *= 1.0 - 0.45 * sheet;
-            }
+        bitmap_particles(&ctx, data, bi as u32, b, out);
+    }
+}
+
+/// The shared values of one stream's generator.
+struct StreamCtx<'a, 'f> {
+    s: &'a HullStream,
+    e: &'a HullEmitter,
+    frame: SprayFrame<'f>,
+    scales: SprayScales,
+    /// The height window's gate.
+    gate: f32,
+    /// Seconds one run of the generator lasts.
+    run: f32,
+    lag: f32,
+    drift: Vec3,
+    /// Metres per pixel at the node.
+    px: f32,
+    seed: u32,
+    dist: f32,
+}
+
+/// The lattice of one bitmap's particles (octave, rate, identity seed).
+struct Lattice {
+    key: u32,
+    max_rate: f32,
+    per_slot: f32,
+    fade: f32,
+    step: f32,
+    layer: SpriteLayer,
+}
+
+/// The particles of bitmap `bi` (`b`) of a stream's generator.
+fn bitmap_particles(
+    ctx: &StreamCtx<'_, '_>,
+    data: &HullSprays,
+    bi: u32,
+    b: &DataBitmap,
+    out: &mut Vec<Particle>,
+) {
+    let (s, frame, dist) = (ctx.s, ctx.frame, ctx.dist);
+    let key = ctx.seed ^ hash_triple(bi, 0x7374_726d, u32::from(s.emitter));
+    let longest = (b.life + b.life_variation.abs()).max(0.05);
+    let max_rate = b.rate
+        * b.rate_curve
+            .iter()
+            .map(|k| k[1])
+            .fold(if b.rate_curve.is_empty() { 1.0 } else { 0.0 }, f32::max)
+            .max(1e-3);
+    let alive = max_rate * longest;
+    if alive <= 0.0 {
+        return;
+    }
+    let base = (NEAR_COUNT * frame.density.clamp(0.1, 1.0))
+        .min(alive)
+        .max(1.0);
+    let want = (base * (LOD_NEAR / dist.max(1.0)).powi(2).min(1.0)).max(1.0);
+    let lod = (base / want).log2().clamp(0.0, 20.0);
+    let level = lod.floor();
+    let fade = lod - level;
+    let step = 2f32.powi(level as i32);
+    let interval = longest / base * step;
+    let per_slot = max_rate * interval;
+    let n = (longest / interval).ceil() as u32 + 1;
+    let layer = b
+        .sprite
+        .and_then(|i| data.layers.get(usize::from(i)).copied())
+        .unwrap_or(SpriteLayer::Spray);
+    let lattice = Lattice {
+        key,
+        max_rate,
+        per_slot,
+        fade,
+        step,
+        layer,
+    };
+    for (k, a) in emitted(frame.time, interval, longest, n) {
+        if let Some(q) = particle(ctx, &lattice, b, k, a) {
             out.push(q);
         }
     }
+}
+
+/// The particle of slot `k` at age `a`, or `None` when it is not born, not alive, under the
+/// sea or too faint to see.
+fn particle(
+    ctx: &StreamCtx<'_, '_>,
+    lat: &Lattice,
+    b: &DataBitmap,
+    k: u32,
+    a: f32,
+) -> Option<Particle> {
+    let StreamCtx {
+        s,
+        e,
+        frame,
+        scales,
+        gate,
+        run,
+        lag,
+        drift,
+        px,
+        dist,
+        ..
+    } = *ctx;
+    let surface = frame.surface;
+    let id = k.wrapping_mul(lat.step as u32);
+    let r = |j: u32| rand3(lat.key, id, j);
+    let (weight, stays) = if k.is_multiple_of(2) {
+        (1.0 + lat.fade, true)
+    } else {
+        (1.0 - lat.fade, false)
+    };
+    if !stays && weight <= 1e-3 {
+        return None;
+    }
+    // The run it was born in: the newest started by then; an earlier one ends where
+    // the next began.
+    let since = born_in(s.runs, a, run)?;
+    let keep = scales.density * b.rate * curve_at(&b.rate_curve, since / run) / lat.max_rate;
+    if r(0) >= keep {
+        return None;
+    }
+    let life = ((b.life + b.life_variation * (2.0 * r(1) - 1.0)) * scales.life).max(0.05);
+    if a >= life {
+        return None;
+    }
+    let t = a / life;
+    let phi = TAU * r(2);
+    let rho = e.radius * r(3).sqrt();
+    let disc = s.basis * Vec3::new(phi.cos() * rho, 0.0, phi.sin() * rho);
+    let mut p = s.position - s.velocity * (a * lag) + disc;
+    let throw = s.basis
+        * in_cone(b.direction, e.cone, r(4), r(5))
+        * ((b.speed + b.speed_variation * (2.0 * r(6) - 1.0)).max(0.0) * scales.velocity);
+    // Water moving with the hull takes only a little of the world's wind (as the
+    // hull spray's, `LOCAL_WIND`): the falls drop down the side, not blow off.
+    let wind_share = if e.local {
+        super::hull_spray::LOCAL_WIND
+    } else {
+        1.0
+    };
+    let carry = drift + frame.wind * b.wind * wind_share;
+    let dt = a / STEPS as f32;
+    let (mut vy, mut fall, mut along) = (0.0f32, 0.0f32, 0.0f32);
+    for j in 0..STEPS {
+        let tm = (j as f32 + 0.5) * dt / life;
+        along += curve_at(&b.speed_curve, tm) * dt;
+        let acc = -G * b.weight * scales.weight * curve_at(&b.weight_curve, tm);
+        fall += (vy + 0.5 * acc * dt) * dt;
+        vy += acc * dt;
+    }
+    p += throw * along + carry * a + Vec3::Y * fall;
+    // Not drawn under the sea (`VisibleUnderWater` false).
+    let wet = 1.0 - smoothstep(0.0, SEA_SOFT, surface(p.x, p.z) - p.y);
+    if wet <= 1e-3 {
+        return None;
+    }
+    let mut size = (b.size + b.size_variation * (2.0 * r(7) - 1.0)).max(0.0)
+        * curve_at(&b.size_curve, t).max(0.0)
+        * scales.size
+        * SIZE_FIT;
+    let alpha = ((b.opacity + b.opacity_variation * (2.0 * r(8) - 1.0))
+        * curve_at(&b.opacity_curve, t)
+        * scales.opacity)
+        .clamp(0.0, 1.0);
+    if size <= 0.0 || alpha <= 1e-3 {
+        return None;
+    }
+    let m = lat.per_slot * weight;
+    let grow = if dist < THIN_RANGE {
+        1.0
+    } else {
+        (m / MERGE_FREE).sqrt().clamp(1.0, GROW_MAX)
+    };
+    let mut opacity = 1.0 - (1.0 - alpha.min(0.999)).powf(m / (grow * grow));
+    size *= grow;
+    let floor = PIXELS_MIN * px;
+    if size < floor {
+        opacity *= (size / floor).powi(2);
+        size = floor;
+    }
+    let opacity = opacity * gate * wet;
+    if opacity <= 2e-3 {
+        return None;
+    }
+    let mut q = Particle::new(p, size, lat.layer);
+    q.albedo = WATER_WHITE * b.colour_at(t);
+    q.opacity = opacity.min(1.0);
+    // Upright: the textures are streams falling down their height (the data's spin
+    // only turns them).
+    q.rotation = b.spin_variation * (2.0 * r(10) - 1.0);
+    q.forward = 0.3;
+    q.extinction = 0.0;
+    if b.flat {
+        // A sheet on the sea (`Alignement` 2: the rings), as the data effects'.
+        q.streak = Vec3::X * (0.5 * size);
+        q.sheet = Vec3::Z * (0.5 * size);
+        q.size = super::data_effect::FLAT_SOFT;
+        q.pos.y = q.pos.y.max(surface(q.pos.x, q.pos.z)) + super::data_effect::FLAT_LIFT;
+    }
+    if !b.flat && size > floor {
+        // A drain sheds narrow falling strands. Keep horizontal rings
+        // and subpixel drops on their existing paths.
+        let flow = throw * curve_at(&b.speed_curve, t) + carry + Vec3::Y * vy;
+        let sheet = smoothstep(0.25, 1.1, size);
+        q.size = (size * (1.0 - 0.55 * sheet)).max(floor);
+        q.streak = (flow * 0.075).clamp_length_max(0.48 * size);
+        q.opacity *= 1.0 - 0.45 * sheet;
+    }
+    Some(q)
 }
 
 /// Seconds into its run a particle born `a` seconds ago was born, for runs that started

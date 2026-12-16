@@ -1,0 +1,232 @@
+use super::*;
+
+impl Renderer {
+    /// The classes' spray generators (stem spray, stern churn, diesel exhaust), the water the
+    /// stream sets pour out of the hulls and the bubbles rising off the boats' hulls, as
+    /// particle groups; `surface` is the sea with the hull map's heave and `sprays` the
+    /// working list of hulls that draw.
+    fn hull_groups(
+        &self,
+        v: &FrameView<'_>,
+        surface: &dyn Fn(f32, f32) -> f32,
+        groups: &mut ParticleGroups,
+        sprays: &mut Vec<(usize, f32)>,
+    ) {
+        let camera = v.camera;
+        let fx = v.fx;
+        // The classes' spray generators: the stem's spray, the stern's churn, the diesels'
+        // exhaust (`effects/particles.md`, "Hull spray").
+        if fx.particles
+            && !v.indoor
+            && !self.effects.wakes.is_empty()
+            && !self.effects.hull.sprays.is_empty()
+        {
+            let hue = self.ocean.look().wake_chroma();
+            let frame = crate::effects::hull_spray::SprayFrame {
+                time: self.effects.time,
+                density: fx.particle_density,
+                tint: hue / hue.max_element().max(1.0),
+                wind: self.effects.wind,
+                camera: camera.position,
+                per_px: 2.0 * (0.5 * camera.fov_y).tan() / v.height.max(1) as f32,
+                sea: v.ocean && fx.wakes,
+                surface,
+            };
+            let count = crate::effects::hull_spray::sprays(
+                &self.effects.wakes,
+                &self.effects.hull,
+                frame,
+                groups,
+                sprays,
+            );
+            tracing::trace!(
+                "hull spray: {} hulls, {} particles",
+                count.hulls,
+                count.particles
+            );
+        }
+        // The water the data's stream sets pour out of the hulls after their nodes crossed
+        // the sea surface (`hulls-in-water.md`, "Streams from the hull").
+        if fx.particles && !v.indoor && v.ocean && !self.hull_water.streams.is_empty() {
+            let hue = self.ocean.look().wake_chroma();
+            let frame = crate::effects::hull_spray::SprayFrame {
+                time: self.effects.time,
+                density: fx.particle_density,
+                tint: hue / hue.max_element().max(1.0),
+                wind: self.effects.wind,
+                camera: camera.position,
+                per_px: 2.0 * (0.5 * camera.fov_y).tan() / v.height.max(1) as f32,
+                sea: true,
+                surface,
+            };
+            let count = crate::effects::hull_streams::streams(
+                &self.hull_water.streams,
+                &self.effects.hull,
+                frame,
+                groups,
+                sprays,
+            );
+            tracing::trace!(
+                "hull streams: {} running, {} particles",
+                count.streams,
+                count.particles
+            );
+        }
+        // The bubbles rising off the boats' hulls under water (`propeller-wash.md`, "Hull
+        // bubbles").
+        if fx.particles && !v.indoor && v.ocean && !self.hull_water.bubbles.is_empty() {
+            let frame = crate::effects::hull_spray::SprayFrame {
+                time: self.effects.time,
+                density: fx.particle_density,
+                tint: glam::Vec3::ONE,
+                wind: self.effects.wind,
+                camera: camera.position,
+                per_px: 2.0 * (0.5 * camera.fov_y).tan() / v.height.max(1) as f32,
+                sea: true,
+                surface,
+            };
+            let count = crate::effects::hull_bubbles::bubbles(
+                &self.hull_water.bubbles,
+                &self.effects.hull,
+                frame,
+                groups,
+                sprays,
+            );
+            tracing::trace!(
+                "hull bubbles: {} nodes, {} particles",
+                count.nodes,
+                count.particles
+            );
+        }
+    }
+
+    /// Gunfire and air combat, screws, launches, draining decks and bow wash as particle
+    /// groups; the flashes join the ships' lights; all particles into the effects pass.
+    pub(in super::super) fn prepare_particles(
+        &mut self,
+        v: &FrameView<'_>,
+        sea: &mut SeaEffects,
+        scratch: &mut FrameScratch,
+    ) {
+        let camera = v.camera;
+        let fx = v.fx;
+        let combat = if fx.particles && !self.combat.is_empty() {
+            let view = combat::View {
+                camera: camera.position,
+                per_px: 2.0 * (0.5 * camera.fov_y).tan() / v.height as f32,
+                splash: self.effects.splash,
+                data: self.effects.data.clone(),
+            };
+            combat::derive(&self.combat, fx.particle_density, &view)
+        } else {
+            combat::Derived::default()
+        };
+        let groups = &mut scratch.groups;
+        groups.clear();
+        if fx.particles {
+            groups.extend_from(&combat.groups);
+            groups.extend_from(&sea.screws.groups);
+            if !v.indoor && !self.launches.is_empty() {
+                let density = fx.particle_density;
+                groups.extend_from(&launch::particles(
+                    &self.launches,
+                    &self.effects.data,
+                    density,
+                ));
+            }
+        }
+        // The sea surface with the hull map's heave, for water pouring and heaping.
+        let ocean = &self.ocean;
+        let level = ocean.sea_level().unwrap_or(0.0);
+        let map = sea.hull_map.then_some(&scratch.hull_field);
+        let sea_surface = move |x: f32, z: f32| {
+            ocean.surface_height(x, z).unwrap_or(level) + map.map_or(0.0, |m| m.height(x, z))
+        };
+        // Water pouring off the decks of hulls that have just surfaced.
+        if v.ocean && fx.wakes && fx.particles && !self.hull_water.is_empty() {
+            hullwater::drain(
+                &self.hull_water,
+                fx.particle_density,
+                camera.position,
+                &sea_surface,
+                groups,
+            );
+        }
+        // White water heaped along surface hulls and spray at their stems ("Wakes").
+        if v.ocean && fx.wakes && fx.particles && !v.indoor && !self.effects.wakes.is_empty() {
+            // The spray takes the wake's colour (`UseShipWakeColor`), never brighter.
+            let hue = self.ocean.look().wake_chroma();
+            let frame = wake::WashFrame {
+                time: self.effects.time,
+                density: fx.particle_density,
+                tint: hue / hue.max_element().max(1.0),
+                surface: &sea_surface,
+            };
+            wake::wash(
+                &self.effects.wakes,
+                frame,
+                camera.position,
+                groups,
+                &mut scratch.wash,
+            );
+        }
+        self.hull_groups(v, &sea_surface, groups, &mut scratch.sprays);
+        // Spray blown off the crests in a storm (`effects/particles.md`, "Storm spray").
+        if v.ocean && fx.particles && !v.indoor {
+            crest_spray(
+                ocean,
+                &self.effects,
+                fx.particle_density,
+                camera.position,
+                groups,
+            );
+        }
+        let lights = &mut sea.ships.lights;
+        if !combat.lights.is_empty() {
+            lights.extend(combat.lights.iter().copied());
+            lights.sort_by(|a, b| {
+                a.position
+                    .distance(camera.position)
+                    .total_cmp(&b.position.distance(camera.position))
+            });
+            lights.truncate(sinking::MAX_SHIP_LIGHTS);
+        }
+        let particles: &[ParticleRaw] = if fx.particles {
+            // One clock: the ships' when set (the game passes the same time to both).
+            let time = if self.ships.is_empty() {
+                self.effects.time
+            } else {
+                self.ships.time
+            };
+            // Groups out of this view are left out (presentation only).
+            let frustum = self.cull.frustum.then(|| {
+                let aspect = v.width as f32 / v.height.max(1) as f32;
+                crate::cull::Frustum::from_matrix(camera.view_projection(aspect))
+            });
+            particles::build_into(
+                &mut scratch.particles,
+                &ParticleSources {
+                    state: &self.effects,
+                    time,
+                    ship_smoke: &sea.ships.smoke,
+                    ships: &sea.ships.particles,
+                    extra: scratch.groups.as_slice(),
+                    density: fx.particle_density,
+                    camera: camera.position,
+                    lighting: v.lighting,
+                    sea_level: v.ocean.then(|| self.ocean.sea_level()).flatten(),
+                    view: frustum.as_ref(),
+                    lens_reach: self.storm.lens_reach,
+                },
+            )
+        } else {
+            &[]
+        };
+        self.effects_pass.prepare(
+            &self.ctx.device,
+            &self.ctx.queue,
+            particles,
+            &EffectsUniforms::new(camera, v.width, v.height),
+        );
+    }
+}

@@ -121,20 +121,6 @@ pub fn dockyard(data: &CareerData, c: &Career) -> DockyardView {
     let cat = &data.catalogue;
     let offers = data.offers(c);
     let mut tabs: [Vec<DockCategory>; 6] = Default::default();
-    let category = |tab: &mut Vec<DockCategory>, string: Option<u32>, name: String| match tab
-        .iter()
-        .position(|k| k.name_string == string && k.name == name)
-    {
-        Some(i) => i,
-        None => {
-            tab.push(DockCategory {
-                name_string: string,
-                name,
-                rows: Vec::new(),
-            });
-            tab.len() - 1
-        }
-    };
     for Offer {
         item,
         price,
@@ -149,79 +135,7 @@ pub fn dockyard(data: &CareerData, c: &Career) -> DockyardView {
             refusal: status.as_ref().err().map(refusal),
             ..DockRow::default()
         };
-        let (tab, k) = match item {
-            Item::Boat(b) => {
-                let o = cat.boat(b);
-                row.name = o.map_or_else(|| format!("{}/{}", b.0, b.1), |o| o.name.clone());
-                if let Some(o) = o {
-                    row.sheet.push(ym_text(o.from));
-                }
-                let k = category(&mut tabs[0], None, format!("Type {}", type_name(b.0)));
-                (0, k)
-            }
-            Item::Tower(t) => {
-                let o = cat.tower(t);
-                row.name_string = o.map(|o| o.name_string());
-                row.name = format!("tower {t}");
-                if let Some(o) = o {
-                    row.sheet.push(ym_text(o.from));
-                }
-                (1, category(&mut tabs[1], Some(73), String::new()))
-            }
-            Item::Gun(p, g) => {
-                let o = cat.gun(g);
-                row.name_string = o.map(|o| o.name_string());
-                row.name = format!("gun {g}");
-                if let Some(o) = o {
-                    row.sheet.push(ym_text(o.from));
-                }
-                let s = match p {
-                    GunPos::M01 => GUN_CATEGORY_STRINGS[0],
-                    GunPos::A01 | GunPos::A02 => GUN_CATEGORY_STRINGS[1],
-                    _ => GUN_CATEGORY_STRINGS[2],
-                };
-                (2, category(&mut tabs[2], Some(s), p.key().to_string()))
-            }
-            Item::Torpedo(t) => {
-                row.name_string = Some(TORPEDO_CARD_STRING + t as u32);
-                row.name = format!("type {t}");
-                if let Some(o) = cat.torpedo(t) {
-                    row.sheet.push(ym_text(o.earliest()));
-                }
-                let n: u32 = c
-                    .torpedoes
-                    .iter()
-                    .filter(|(k, _)| *k == t)
-                    .map(|x| x.1)
-                    .sum();
-                row.sheet.push(format!("x {n}"));
-                (3, category(&mut tabs[3], Some(75), String::new()))
-            }
-            Item::Equip(s) => {
-                let o = cat.equip(s);
-                row.name_string = Some(s);
-                let special = o.is_some_and(|o| o.section.starts_with("SPECIAL"));
-                if let Some(o) = o {
-                    row.sheet.push(ym_text(o.from));
-                    if o.days > 0 {
-                        row.sheet.push(format!("{} d", o.days));
-                    }
-                }
-                let tab = if special { 5 } else { 4 };
-                let cs = o.map(|o| o.category_string());
-                (tab, category(&mut tabs[tab], cs, String::new()))
-            }
-            // The emblems under `[SPECIAL2]`'s name (string 1302: "Side Emblem", GWX
-            // "Conning Tower Emblem").
-            Item::Emblem(e) => {
-                if let Some(o) = cat.emblem(e) {
-                    row.name = o.name.clone();
-                    row.picture = Some(o.path.clone());
-                }
-                let cs = opensh_campaign::refit::category_string("SPECIAL2");
-                (5, category(&mut tabs[5], cs, String::new()))
-            }
-        };
+        let (tab, k) = place_row(cat, c, item, &mut row, &mut tabs);
         tabs[tab][k].rows.push(row);
     }
     DockyardView {
@@ -244,6 +158,107 @@ pub fn dockyard(data: &CareerData, c: &Career) -> DockyardView {
             let (y, m, d, ..) = c.date.ymd_hm();
             (y, m, d)
         },
+    }
+}
+
+/// The index of the category `name` of a dockyard tab, added when the tab lacks it.
+fn category(tab: &mut Vec<DockCategory>, string: Option<u32>, name: String) -> usize {
+    match tab
+        .iter()
+        .position(|k| k.name_string == string && k.name == name)
+    {
+        Some(i) => i,
+        None => {
+            tab.push(DockCategory {
+                name_string: string,
+                name,
+                rows: Vec::new(),
+            });
+            tab.len() - 1
+        }
+    }
+}
+
+/// Describes an offer's row (name, sheet and picture) and finds its tab and category.
+fn place_row(
+    cat: &opensh_campaign::refit::Catalogue,
+    c: &Career,
+    item: Item,
+    row: &mut DockRow,
+    tabs: &mut [Vec<DockCategory>; 6],
+) -> (usize, usize) {
+    match item {
+        Item::Boat(b) => {
+            let o = cat.boat(b);
+            row.name = o.map_or_else(|| format!("{}/{}", b.0, b.1), |o| o.name.clone());
+            if let Some(o) = o {
+                row.sheet.push(ym_text(o.from));
+            }
+            let k = category(&mut tabs[0], None, format!("Type {}", type_name(b.0)));
+            (0, k)
+        }
+        Item::Tower(t) => {
+            let o = cat.tower(t);
+            row.name_string = o.map(|o| o.name_string());
+            row.name = format!("tower {t}");
+            if let Some(o) = o {
+                row.sheet.push(ym_text(o.from));
+            }
+            (1, category(&mut tabs[1], Some(73), String::new()))
+        }
+        Item::Gun(p, g) => {
+            let o = cat.gun(g);
+            row.name_string = o.map(|o| o.name_string());
+            row.name = format!("gun {g}");
+            if let Some(o) = o {
+                row.sheet.push(ym_text(o.from));
+            }
+            let s = match p {
+                GunPos::M01 => GUN_CATEGORY_STRINGS[0],
+                GunPos::A01 | GunPos::A02 => GUN_CATEGORY_STRINGS[1],
+                _ => GUN_CATEGORY_STRINGS[2],
+            };
+            (2, category(&mut tabs[2], Some(s), p.key().to_string()))
+        }
+        Item::Torpedo(t) => {
+            row.name_string = Some(TORPEDO_CARD_STRING + t as u32);
+            row.name = format!("type {t}");
+            if let Some(o) = cat.torpedo(t) {
+                row.sheet.push(ym_text(o.earliest()));
+            }
+            let n: u32 = c
+                .torpedoes
+                .iter()
+                .filter(|(k, _)| *k == t)
+                .map(|x| x.1)
+                .sum();
+            row.sheet.push(format!("x {n}"));
+            (3, category(&mut tabs[3], Some(75), String::new()))
+        }
+        Item::Equip(s) => {
+            let o = cat.equip(s);
+            row.name_string = Some(s);
+            let special = o.is_some_and(|o| o.section.starts_with("SPECIAL"));
+            if let Some(o) = o {
+                row.sheet.push(ym_text(o.from));
+                if o.days > 0 {
+                    row.sheet.push(format!("{} d", o.days));
+                }
+            }
+            let tab = if special { 5 } else { 4 };
+            let cs = o.map(|o| o.category_string());
+            (tab, category(&mut tabs[tab], cs, String::new()))
+        }
+        // The emblems under `[SPECIAL2]`'s name (string 1302: "Side Emblem", GWX
+        // "Conning Tower Emblem").
+        Item::Emblem(e) => {
+            if let Some(o) = cat.emblem(e) {
+                row.name = o.name.clone();
+                row.picture = Some(o.path.clone());
+            }
+            let cs = opensh_campaign::refit::category_string("SPECIAL2");
+            (5, category(&mut tabs[5], cs, String::new()))
+        }
     }
 }
 

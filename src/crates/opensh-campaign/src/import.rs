@@ -385,63 +385,23 @@ pub fn import(
     let cs = old
         .section()
         .ok_or_else(|| ImportError::NotACareer(old.folder.clone()))?;
-    let patrols: Vec<OldPatrol> = old
-        .patrol_sections()
-        .into_iter()
-        .filter_map(|s| {
-            Some(OldPatrol {
-                number: u32::try_from(s.int_or("PatrolNumber", 0)).ok()? + 1,
-                start: time_of(s, "Start")?,
-                end: time_of(s, "End"),
-                section: s.clone(),
-            })
-        })
-        .collect();
+    let patrols = old_patrols(old);
     let last = patrols.last();
     let open = last.filter(|p| p.end.is_none());
     let done: Vec<&OldPatrol> = patrols.iter().filter(|p| p.end.is_some()).collect();
 
-    // The flotilla: the career's current one, the last patrol's, the history's last.
     let nb_flot = cs.int_or("NbFlot", 0).max(0);
-    let flotilla = [
-        cs.get_i64("CrtFlotilla").filter(|&v| v >= 0),
-        last.and_then(|p| p.section.get_i64("Flotilla")),
-        (nb_flot > 0).then(|| cs.int_or(&format!("Flotilla{}", nb_flot - 1), -1)),
-    ]
-    .into_iter()
-    .flatten()
-    .find_map(|v| flotilla_of(data, v))
-    .ok_or(ImportError::NoFlotilla)?;
+    let flotilla = current_flotilla(data, cs, last, nb_flot)?;
 
     // The boat: the career's, else the last patrol's.
-    let boat_of = |s: &Section| {
-        let t = usize::try_from(s.get_i64("SubType")?).ok()?;
-        let v = usize::try_from(s.get_i64("SubVersion")?).ok()?;
-        data.rules.boats.get(t)?.versions.get(v)?;
-        Some((t, v))
-    };
-    let boat = boat_of(cs)
-        .or_else(|| last.and_then(|p| boat_of(&p.section)))
+    let boat = boat_of(data, cs)
+        .or_else(|| last.and_then(|p| boat_of(data, &p.section)))
         .ok_or(ImportError::NoBoat)?;
 
     // The next departure: an open patrol sails again; else the career's date, else the
     // last return plus the stay in base (*ours*), at the career's hour of departure.
     let number = open.map_or(done.len() as u32 + 1, |p| p.number);
-    let date = match open {
-        Some(p) => p.start,
-        None => {
-            let day = time_of(cs, "Crt")
-                .or_else(|| {
-                    let end = done.last()?.end?;
-                    Some(CampaignTime(
-                        end.0 + i64::from(data.rules.base_days()) * MINUTES_PER_DAY,
-                    ))
-                })
-                .ok_or(ImportError::NoOrders)?;
-            let day = day.0.div_euclid(MINUTES_PER_DAY) * MINUTES_PER_DAY;
-            CampaignTime(day + departure_minute(seed, number))
-        }
-    };
+    let date = departure_date(data, cs, open, &done, number, seed)?;
     let started = patrols.first().map_or(date, |p| p.start);
     let (year, ..) = date.ymd_hm();
     let fl = data
@@ -475,87 +435,13 @@ pub fn import(
         }
     }
 
-    // Patrol history.
-    let records: Vec<PatrolRecord> = done
-        .iter()
-        .map(|p| {
-            let s = &p.section;
-            let end = p.end.unwrap_or(p.start);
-            let pboat = boat_of(s).unwrap_or(boat);
-            for key in PATROL_EXTRA {
-                let v = s.float_or(key, 0.0);
-                if v != 0.0 {
-                    report.skip(format!("patrol {}: {key}={v}", p.number));
-                }
-            }
-            PatrolRecord {
-                number: p.number,
-                start: p.start,
-                end,
-                grid: s.text("PatrolArea").trim().to_string(),
-                base: base_name(data, s.int_or("EndLocation", -1)).unwrap_or_default(),
-                boat: data.rules.boat_name(pboat),
-                objectives: (
-                    yes(s, "ReachGridObjCompleted"),
-                    yes(s, "PatrolGridObjCompleted"),
-                ),
-                kills: kills_of(s, end),
-                renown: s.float_or("DeltaRenown", 0.0),
-                hull: (s.float_or("HullIntegrity", 100.0) / 100.0).clamp(0.0, 1.0),
-            }
-        })
-        .collect();
-    if !records.is_empty() {
-        report.guess("DeltaRenown as each patrol's renown and the renown earned");
-    }
+    let records = patrol_records(data, &done, boat, &mut report);
     let renown_earned = records.iter().map(|r| r.renown).sum::<f64>().max(0.0);
 
-    // Fit and load.
-    let mut fit = fit_of(cs);
-    if fit == BoatFit::default() {
-        fit = data.year_fit(boat, year);
-    }
-    let mut torpedoes = torpedo_load(cs, &mut report);
-    if torpedoes.is_empty() {
-        torpedoes = data.rules.default_load(boat, year);
-    }
-    for key in SYSTEMS {
-        let v = cs.float_or(key, 0.0);
-        if v != 0.0 {
-            report.skip(format!("{key}={v} (systems are repaired in base)"));
-        }
-    }
+    let (fit, torpedoes) = fit_and_load(data, cs, boat, year, &mut report);
 
-    // The captain's decorations (`Medal<k>`: a `MedalScore` index, *ours*).
-    let mut decorations = Vec::new();
-    for k in 0..10 {
-        let Some(v) = cs.get_i64(&format!("Medal{k}")).filter(|&v| v >= 0) else {
-            continue;
-        };
-        match u8::try_from(v)
-            .ok()
-            .filter(|&i| usize::from(i) < DECORATION_STRINGS.len())
-        {
-            Some(index) => {
-                decorations.push(Decoration { index, at: date });
-                report.guess(format!("Medal{k}={v} as decoration {index}"));
-            }
-            None => report.skip(format!("Medal{k}={v}")),
-        }
-    }
-
-    // Since when in the flotilla: the history's last entry.
-    let flotilla_since = (nb_flot > 0)
-        .then(|| {
-            let k = nb_flot - 1;
-            let n = |p: &str| cs.int_or(&format!("{p}InFlotilla{k}"), 0);
-            let (y, m, d) = (n("StartYear"), n("StartMonth"), n("StartDay"));
-            (y > 0 && m > 0 && d > 0)
-                .then(|| CampaignTime::from_ymd_hm(y as i32, m as u32, d as u32, 0, 0))
-                .flatten()
-        })
-        .flatten()
-        .unwrap_or(started);
+    let decorations = decorations_of(cs, date, &mut report);
+    let flotilla_since = flotilla_since_of(cs, nb_flot, started);
 
     let ended = yes(cs, "WarOver").then_some(CareerEnd::WarOver);
     if yes(cs, "Finished") && ended.is_none() {
@@ -613,14 +499,97 @@ pub fn import(
             },
         );
     }
+    import_crew(data, old, &mut c, started, &mut report);
+    data.complete(&mut c);
+    Ok((c, report))
+}
+
+/// The flotilla: the career's current one, the last patrol's, the history's last.
+fn current_flotilla(
+    data: &CareerData,
+    cs: &Section,
+    last: Option<&OldPatrol>,
+    nb_flot: i64,
+) -> Result<usize, ImportError> {
+    [
+        cs.get_i64("CrtFlotilla").filter(|&v| v >= 0),
+        last.and_then(|p| p.section.get_i64("Flotilla")),
+        (nb_flot > 0).then(|| cs.int_or(&format!("Flotilla{}", nb_flot - 1), -1)),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|v| flotilla_of(data, v))
+    .ok_or(ImportError::NoFlotilla)
+}
+
+/// The next departure: an open patrol sails again; else the career's date, else the
+/// last return plus the stay in base (*ours*), at the career's hour of departure.
+fn departure_date(
+    data: &CareerData,
+    cs: &Section,
+    open: Option<&OldPatrol>,
+    done: &[&OldPatrol],
+    number: u32,
+    seed: u64,
+) -> Result<CampaignTime, ImportError> {
+    Ok(match open {
+        Some(p) => p.start,
+        None => {
+            let day = time_of(cs, "Crt")
+                .or_else(|| {
+                    let end = done.last()?.end?;
+                    Some(CampaignTime(
+                        end.0 + i64::from(data.rules.base_days()) * MINUTES_PER_DAY,
+                    ))
+                })
+                .ok_or(ImportError::NoOrders)?;
+            let day = day.0.div_euclid(MINUTES_PER_DAY) * MINUTES_PER_DAY;
+            CampaignTime(day + departure_minute(seed, number))
+        }
+    })
+}
+
+/// Fit and load.
+fn fit_and_load(
+    data: &CareerData,
+    cs: &Section,
+    boat: (usize, usize),
+    year: i32,
+    report: &mut ImportReport,
+) -> (BoatFit, Vec<(usize, u32)>) {
+    let mut fit = fit_of(cs);
+    if fit == BoatFit::default() {
+        fit = data.year_fit(boat, year);
+    }
+    let mut torpedoes = torpedo_load(cs, report);
+    if torpedoes.is_empty() {
+        torpedoes = data.rules.default_load(boat, year);
+    }
+    for key in SYSTEMS {
+        let v = cs.float_or(key, 0.0);
+        if v != 0.0 {
+            report.skip(format!("{key}={v} (systems are repaired in base)"));
+        }
+    }
+    (fit, torpedoes)
+}
+
+/// The crew file's men, if the career has one, and the notes of what was left behind.
+fn import_crew(
+    data: &CareerData,
+    old: &OriginalCareer,
+    c: &mut Career,
+    started: CampaignTime,
+    report: &mut ImportReport,
+) {
     if let Some(ini) = &old.crew {
         c.barracks = crew_of(
             data,
             ini,
-            boat.0,
+            c.boat.0,
             start_tier(started.ymd_hm().0),
             c.patrols.len(),
-            &mut report,
+            report,
         );
         if !c.barracks.men.is_empty() {
             c.sync_crew_count();
@@ -631,8 +600,107 @@ pub fn import(
     for f in &old.subfolders {
         report.skip(format!("{f}/ (a patrol save of the original)"));
     }
-    data.complete(&mut c);
-    Ok((c, report))
+}
+
+/// The career's patrol sections that have a number and a start, in file order.
+fn old_patrols(old: &OriginalCareer) -> Vec<OldPatrol> {
+    old.patrol_sections()
+        .into_iter()
+        .filter_map(|s| {
+            Some(OldPatrol {
+                number: u32::try_from(s.int_or("PatrolNumber", 0)).ok()? + 1,
+                start: time_of(s, "Start")?,
+                end: time_of(s, "End"),
+                section: s.clone(),
+            })
+        })
+        .collect()
+}
+
+/// The boat `s` names (`SubType`, `SubVersion`) if the rules have it.
+fn boat_of(data: &CareerData, s: &Section) -> Option<(usize, usize)> {
+    let t = usize::try_from(s.get_i64("SubType")?).ok()?;
+    let v = usize::try_from(s.get_i64("SubVersion")?).ok()?;
+    data.rules.boats.get(t)?.versions.get(v)?;
+    Some((t, v))
+}
+
+/// Patrol history: a record per finished patrol.
+fn patrol_records(
+    data: &CareerData,
+    done: &[&OldPatrol],
+    boat: (usize, usize),
+    report: &mut ImportReport,
+) -> Vec<PatrolRecord> {
+    let records: Vec<PatrolRecord> = done
+        .iter()
+        .map(|p| {
+            let s = &p.section;
+            let end = p.end.unwrap_or(p.start);
+            let pboat = boat_of(data, s).unwrap_or(boat);
+            for key in PATROL_EXTRA {
+                let v = s.float_or(key, 0.0);
+                if v != 0.0 {
+                    report.skip(format!("patrol {}: {key}={v}", p.number));
+                }
+            }
+            PatrolRecord {
+                number: p.number,
+                start: p.start,
+                end,
+                grid: s.text("PatrolArea").trim().to_string(),
+                base: base_name(data, s.int_or("EndLocation", -1)).unwrap_or_default(),
+                boat: data.rules.boat_name(pboat),
+                objectives: (
+                    yes(s, "ReachGridObjCompleted"),
+                    yes(s, "PatrolGridObjCompleted"),
+                ),
+                kills: kills_of(s, end),
+                renown: s.float_or("DeltaRenown", 0.0),
+                hull: (s.float_or("HullIntegrity", 100.0) / 100.0).clamp(0.0, 1.0),
+            }
+        })
+        .collect();
+    if !records.is_empty() {
+        report.guess("DeltaRenown as each patrol's renown and the renown earned");
+    }
+    records
+}
+
+/// The captain's decorations (`Medal<k>`: a `MedalScore` index, *ours*).
+fn decorations_of(cs: &Section, date: CampaignTime, report: &mut ImportReport) -> Vec<Decoration> {
+    let mut decorations = Vec::new();
+    for k in 0..10 {
+        let Some(v) = cs.get_i64(&format!("Medal{k}")).filter(|&v| v >= 0) else {
+            continue;
+        };
+        match u8::try_from(v)
+            .ok()
+            .filter(|&i| usize::from(i) < DECORATION_STRINGS.len())
+        {
+            Some(index) => {
+                decorations.push(Decoration { index, at: date });
+                report.guess(format!("Medal{k}={v} as decoration {index}"));
+            }
+            None => report.skip(format!("Medal{k}={v}")),
+        }
+    }
+    decorations
+}
+
+/// Since when in the flotilla: the history's last entry.
+fn flotilla_since_of(cs: &Section, nb_flot: i64, started: CampaignTime) -> CampaignTime {
+    (nb_flot > 0)
+        .then(|| {
+            let k = nb_flot - 1;
+            let n = |p: &str| cs.int_or(&format!("{p}InFlotilla{k}"), 0);
+            let (y, m, d) = (n("StartYear"), n("StartMonth"), n("StartDay"));
+            (y > 0 && m > 0 && d > 0)
+                .then(|| CampaignTime::from_ymd_hm(y as i32, m as u32, d as u32, 0, 0))
+                .flatten()
+        })
+        .flatten()
+        .unwrap_or(started)
 }
 
 /// The crew of the career's crew file (the data rosters' form, `[CREW_MEMBER_n]`),

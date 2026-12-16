@@ -12,7 +12,7 @@ use opensh_render::{SkyImages, SkyLook};
 use opensh_vfs::Vfs;
 use opensh_world::{EnvColorSet, RgbaImage, SeaRegion, SkyDome, SkyScene};
 
-use crate::textures::load_tga;
+use opensh_fxdata::textures::load_tga;
 
 /// The sun halo texture. No data file names it (the sky scene's `Sun` node carries only the
 /// disc); it lies beside the cloud textures the sky scene names in `data/Misc`.

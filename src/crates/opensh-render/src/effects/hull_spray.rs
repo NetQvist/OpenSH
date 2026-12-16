@@ -32,6 +32,9 @@ use super::sprites::SpriteLayer;
 use super::{OwnedWake, WakeKind, hash_triple, heading_forward, rand3};
 use opensh_core::math::smoothstep;
 
+#[cfg(test)]
+mod tests;
+
 /// A registered class's hull spray ([`crate::Renderer::set_hull_sprays`]): its index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct HullSprayId(pub u16);
@@ -334,6 +337,67 @@ pub(crate) fn sprays(
     count
 }
 
+/// What one generator `e` of hull `w` shares between its particles.
+struct EmitterCtx<'a, 'f> {
+    w: &'a OwnedWake,
+    e: &'a HullEmitter,
+    frame: SprayFrame<'f>,
+    /// The generator's scales at the hull's speed.
+    s: SprayScales,
+    /// Gate of the exhaust by the hull's state.
+    gate_part: f32,
+    fwd: Vec2,
+    side: Vec2,
+    /// The hull's length.
+    l: f32,
+    /// The generator's node over the waterline.
+    node: Vec3,
+    /// The stem (the waterline's fore end) the bow's spray is kept outside of.
+    stem: Vec2,
+    velocity: Vec3,
+    drift: Vec3,
+    /// Distance from the camera to the node.
+    dist: f32,
+    /// Metres per pixel at the node.
+    px: f32,
+    seed: u32,
+}
+
+/// Model frame to the render frame (x starboard, y up, −z ahead) of a hull heading `fwd`.
+fn turn(fwd: Vec2, side: Vec2, m: Vec3) -> Vec3 {
+    let h = side * m.x - fwd * m.z;
+    Vec3::new(h.x, m.y, h.y)
+}
+
+impl EmitterCtx<'_, '_> {
+    fn turn(&self, m: Vec3) -> Vec3 {
+        turn(self.fwd, self.side, m)
+    }
+}
+
+/// The lattice of one bitmap's particles (octave, rate, identity seed).
+struct Lattice {
+    key: u32,
+    max_rate: f32,
+    /// Data particles a slot of this lattice stands for.
+    per_slot: f32,
+    fade: f32,
+    step: f32,
+    layer: SpriteLayer,
+}
+
+/// One particle's birth: its seeds, age, place and throw, before its look.
+struct Launch {
+    id: u32,
+    weight: f32,
+    gate: f32,
+    t: f32,
+    throw: Vec3,
+    carry: Vec3,
+    vy: f32,
+    start: Vec3,
+}
+
 /// The particles of one generator `e` of hull `w` (its `index` among the wakes).
 fn hull_emitter(
     w: &OwnedWake,
@@ -366,11 +430,6 @@ fn hull_emitter(
     let s = e.low.at(f);
     let fwd = heading_forward(w.heading);
     let side = Vec2::new(-fwd.y, fwd.x);
-    // Model frame to the render frame (x starboard, y up, −z ahead).
-    let turn = |m: Vec3| {
-        let h = side * m.x - fwd * m.z;
-        Vec3::new(h.x, m.y, h.y)
-    };
     let surface = frame.surface;
     let centre = Vec2::new(w.position.x, w.position.z);
     // The hull's mean waterline: the sea along its middle half (as the bow bursts').
@@ -395,197 +454,284 @@ fn hull_emitter(
     let stem = centre + fwd * bow.forward.clamp(0.0, 0.5 * l);
     let lag = if e.local { LOCAL_LAG } else { 1.0 };
     let velocity = Vec3::new(fwd.x, 0.0, fwd.y) * v * lag;
-    let drift = turn(e.drift_low.lerp(e.drift, f));
+    let drift = turn(fwd, side, e.drift_low.lerp(e.drift, f));
     let dist = node.distance(frame.camera).max(1.0);
     let px = frame.per_px.max(1e-5) * dist;
     let seed = hash_triple(w.length.to_bits(), w.beam.to_bits(), index) ^ (ei << 24);
+    let ctx = EmitterCtx {
+        w,
+        e,
+        frame,
+        s,
+        gate_part,
+        fwd,
+        side,
+        l,
+        node,
+        stem,
+        velocity,
+        drift,
+        dist,
+        px,
+        seed,
+    };
     for (bi, b) in e.bitmaps.iter().enumerate() {
-        let key = seed ^ hash_triple(bi as u32, 0x6873_7072, ei);
-        // The data's particles alive at full speed, and our lattice.
-        let longest = (b.life + b.life_variation.abs()).max(0.05);
-        let max_rate = b.rate
-            * b.rate_curve
-                .iter()
-                .map(|k| k[1])
-                .fold(if b.rate_curve.is_empty() { 1.0 } else { 0.0 }, f32::max)
-                .max(1e-3);
-        let alive = max_rate * longest;
-        if alive <= 0.0 {
+        bitmap_particles(&ctx, data, (bi as u32, ei), b, out);
+    }
+}
+
+/// The particles of one bitmap `b` (`bi`, `ei`: its index and its generator's) of a generator.
+fn bitmap_particles(
+    ctx: &EmitterCtx<'_, '_>,
+    data: &HullSprays,
+    (bi, ei): (u32, u32),
+    b: &DataBitmap,
+    out: &mut Vec<Particle>,
+) {
+    let (e, frame, dist) = (ctx.e, ctx.frame, ctx.dist);
+    let key = ctx.seed ^ hash_triple(bi, 0x6873_7072, ei);
+    // The data's particles alive at full speed, and our lattice.
+    let longest = (b.life + b.life_variation.abs()).max(0.05);
+    let max_rate = b.rate
+        * b.rate_curve
+            .iter()
+            .map(|k| k[1])
+            .fold(if b.rate_curve.is_empty() { 1.0 } else { 0.0 }, f32::max)
+            .max(1e-3);
+    let alive = max_rate * longest;
+    if alive <= 0.0 {
+        return;
+    }
+    let base = (near_count(e.part) * frame.density.clamp(0.1, 1.0))
+        .min(alive)
+        .max(1.0);
+    let base_interval = longest / base;
+    // Sprites wanted at this distance, as octaves of the lattice.
+    let want = (base * (LOD_NEAR / dist).powi(2).min(1.0)).max(MIN_COUNT.min(base));
+    let lod = (base / want).log2().clamp(0.0, 20.0);
+    let level = lod.floor();
+    let fade = lod - level;
+    let step = 2f32.powi(level as i32);
+    let interval = base_interval * step;
+    // Data particles a slot of this lattice stands for.
+    let per_slot = max_rate * interval;
+    let n = (longest / interval).ceil() as u32 + 1;
+    let layer = data.layer(b);
+    let lattice = Lattice {
+        key,
+        max_rate,
+        per_slot,
+        fade,
+        step,
+        layer,
+    };
+    for (k, a) in emitted(frame.time, interval, longest, n) {
+        let Some(launch) = launch(ctx, &lattice, b, k, a) else {
             continue;
-        }
-        let base = (near_count(e.part) * frame.density.clamp(0.1, 1.0))
-            .min(alive)
-            .max(1.0);
-        let base_interval = longest / base;
-        // Sprites wanted at this distance, as octaves of the lattice.
-        let want = (base * (LOD_NEAR / dist).powi(2).min(1.0)).max(MIN_COUNT.min(base));
-        let lod = (base / want).log2().clamp(0.0, 20.0);
-        let level = lod.floor();
-        let fade = lod - level;
-        let step = 2f32.powi(level as i32);
-        let interval = base_interval * step;
-        // Data particles a slot of this lattice stands for.
-        let per_slot = max_rate * interval;
-        let n = (longest / interval).ceil() as u32 + 1;
-        let layer = data.layer(b);
-        for (k, a) in emitted(frame.time, interval, longest, n) {
-            // The particle's identity on the finest lattice.
-            let id = k.wrapping_mul(step as u32);
-            let r = |j: u32| rand3(key, id, j);
-            // Odd slots of this octave fade out towards the next; even ones take their share.
-            let (weight, stays) = if k % 2 == 0 {
-                (1.0 + fade, true)
-            } else {
-                (1.0 - fade, false)
-            };
-            if !stays && weight <= 1e-3 {
-                continue;
-            }
-            // Kept with the density at this speed × the rate curve over the generator's life.
-            let born = frame.time - f64::from(a);
-            let phase = (born / f64::from(e.life)).rem_euclid(1.0) as f32;
-            let keep = s.density * b.rate * curve_at(&b.rate_curve, phase) / max_rate;
-            if r(0) >= keep {
-                continue;
-            }
-            let life = ((b.life + b.life_variation * (2.0 * r(1) - 1.0)) * s.life).max(0.05);
-            if a >= life {
-                continue;
-            }
-            let t = a / life;
-            // Where it was born: the node then (the hull ran on along its heading), anywhere
-            // on the emission disc.
-            let phi = TAU * r(2);
-            let rho = e.radius * r(3).sqrt();
-            let mut start = node - velocity * a + Vec3::new(phi.cos(), 0.0, phi.sin()) * rho;
-            // The height window: the node's height above the sea where it was born.
-            let gate = match e.heights {
-                Some([lo, hi]) => {
-                    let h = node.y - surface(start.x, start.z);
-                    smoothstep(lo - HEIGHT_SOFT, lo, h)
-                        * (1.0 - smoothstep(hi, hi + HEIGHT_SOFT, h))
-                }
-                None => 1.0,
-            };
-            if gate <= 1e-3 {
-                continue;
-            }
-            // Thrown along its direction (within the cone), slowed by the speed curve,
-            // pulled by its weight along the weight curve, drifting with the generator's
-            // wind and the world's.
-            // The bow's sheet breaks into drops thrown at any share of its speed, most of
-            // them slow ([`BREAKUP`]): a band from the hull out to the sheet's reach.
-            let breakup = if e.part == HullPart::Bow {
-                r(11).powf(BREAKUP)
-            } else {
-                1.0
-            };
-            let throw = turn(in_cone(b.direction, e.cone, r(4), r(5)))
-                * ((b.speed + b.speed_variation * (2.0 * r(6) - 1.0)).max(0.0)
-                    * s.velocity
-                    * breakup);
-            // The world's wind leans white water that moves with the hull only a little
-            // ([`LOCAL_WIND`]); it carries the exhaust's smoke as the data says.
-            let wind_share = if e.local { LOCAL_WIND } else { 1.0 };
-            let carry = drift + frame.wind * (b.wind * wind_share);
-            let dt = a / STEPS as f32;
-            let mut vy = 0.0;
-            let mut fall = 0.0;
-            let mut along = 0.0;
-            for j in 0..STEPS {
-                let tm = (j as f32 + 0.5) * dt / life;
-                along += curve_at(&b.speed_curve, tm) * dt;
-                let acc = -G * b.weight * s.weight * curve_at(&b.weight_curve, tm);
-                fall += (vy + 0.5 * acc * dt) * dt;
-                vy += acc * dt;
-            }
-            start += throw * along + carry * a + Vec3::Y * fall;
-            // The stem's spray rides out along the fore body as the hull widens behind it:
-            // its throw is counted from the waterline's edge, never inside it (*our
-            // reading*: the bow's white water is pushed aside by the hull; left in the water
-            // it lay under the casing).
-            if e.part == HullPart::Bow {
-                let rel = Vec2::new(start.x, start.z) - stem;
-                let x = -rel.dot(fwd);
-                let y = rel.dot(side);
-                if x > 0.0 && x < l {
-                    let edge = crate::hullwater::half_breadth(l, w.beam, x) + HULL_MARGIN;
-                    let sign = if y == 0.0 {
-                        b.direction.x.signum()
-                    } else {
-                        y.signum()
-                    };
-                    let p = Vec2::new(start.x, start.z) + side * (sign * (edge + y.abs()) - y);
-                    start.x = p.x;
-                    start.z = p.y;
-                }
-            }
-            let mut size = (b.size + b.size_variation * (2.0 * r(7) - 1.0)).max(0.0)
-                * curve_at(&b.size_curve, t).max(0.0)
-                * s.size
-                * SIZE_FIT;
-            // White water lies on the sea; it never sinks into it (*our reading*: the data's
-            // weight curves pull the bow's spray down at once, and the observed stems keep a
-            // bright mound at the waterline). The sea hides the sprite's lower half.
-            let sea = surface(start.x, start.z);
-            start.y = start.y.max(sea);
-            let alpha = ((b.opacity + b.opacity_variation * (2.0 * r(8) - 1.0))
-                * curve_at(&b.opacity_curve, t)
-                * s.opacity)
-                .clamp(0.0, 1.0);
-            if size <= 0.0 || alpha <= 1e-3 {
-                continue;
-            }
-            // One sprite for `m` of the data's: theirs stacked, grown past a few.
-            let m = per_slot * weight;
-            let grow = (m / MERGE_FREE).sqrt().clamp(1.0, GROW_MAX);
-            let mut opacity = 1.0 - (1.0 - alpha.min(0.999)).powf(m / (grow * grow));
-            size *= grow;
-            let floor = PIXELS_MIN * px;
-            if size < floor {
-                opacity *= (size / floor).powi(2);
-                size = floor;
-            }
-            let part_opacity = if e.part == HullPart::Exhaust {
-                EXHAUST_OPACITY
-            } else {
-                1.0
-            };
-            let opacity = opacity * gate * gate_part * part_opacity;
-            if opacity <= 2e-3 {
-                continue;
-            }
-            let mut p = Particle::new(start, size, layer);
-            if e.part == HullPart::Bow {
-                // Follow the throw relative to the moving stem. Once the spray
-                // lands, flatten its downward motion into a surface streak.
-                let mut velocity = throw * curve_at(&b.speed_curve, t) + carry
-                    - Vec3::new(fwd.x, 0.0, fwd.y) * w.speed;
-                velocity.y += vy;
-                if start.y <= sea {
-                    velocity.y = velocity.y.max(0.0);
-                }
-                p.streak = (velocity * 0.06).clamp_length_max(0.45 * size);
-                p.edge_fade = 0.35;
-            }
-            p.albedo = if e.part == HullPart::Exhaust {
-                b.colour_at(t)
-            } else {
-                Vec3::ONE.lerp(frame.tint, WAKE_TINT) * b.colour_at(t)
-            };
-            p.opacity = opacity.min(1.0);
-            // A random turn of the sprite (*our choice*: the data's spin is 0, and one
-            // texture the same way up repeats visibly).
-            p.rotation = TAU * r(9) + b.spin_variation * (2.0 * r(10) - 1.0);
-            p.forward = 0.3;
-            p.extinction = if e.part == HullPart::Exhaust {
-                0.3
-            } else {
-                0.02
-            };
+        };
+        if let Some(p) = sprite(ctx, &lattice, b, &launch) {
             out.push(p);
         }
     }
+}
+
+/// Birth of the particle in slot `k` at age `a`: kept or not by the density, its age against
+/// its life, its place by the height window, its throw and its flight so far.
+fn launch(
+    ctx: &EmitterCtx<'_, '_>,
+    lat: &Lattice,
+    b: &DataBitmap,
+    k: u32,
+    a: f32,
+) -> Option<Launch> {
+    let (e, frame, s, node) = (ctx.e, ctx.frame, ctx.s, ctx.node);
+    let surface = frame.surface;
+    // The particle's identity on the finest lattice.
+    let id = k.wrapping_mul(lat.step as u32);
+    let r = |j: u32| rand3(lat.key, id, j);
+    // Odd slots of this octave fade out towards the next; even ones take their share.
+    let (weight, stays) = if k.is_multiple_of(2) {
+        (1.0 + lat.fade, true)
+    } else {
+        (1.0 - lat.fade, false)
+    };
+    if !stays && weight <= 1e-3 {
+        return None;
+    }
+    // Kept with the density at this speed × the rate curve over the generator's life.
+    let born = frame.time - f64::from(a);
+    let phase = (born / f64::from(e.life)).rem_euclid(1.0) as f32;
+    let keep = s.density * b.rate * curve_at(&b.rate_curve, phase) / lat.max_rate;
+    if r(0) >= keep {
+        return None;
+    }
+    let life = ((b.life + b.life_variation * (2.0 * r(1) - 1.0)) * s.life).max(0.05);
+    if a >= life {
+        return None;
+    }
+    let t = a / life;
+    // Where it was born: the node then (the hull ran on along its heading), anywhere
+    // on the emission disc.
+    let phi = TAU * r(2);
+    let rho = e.radius * r(3).sqrt();
+    let mut start = node - ctx.velocity * a + Vec3::new(phi.cos(), 0.0, phi.sin()) * rho;
+    // The height window: the node's height above the sea where it was born.
+    let gate = match e.heights {
+        Some([lo, hi]) => {
+            let h = node.y - surface(start.x, start.z);
+            smoothstep(lo - HEIGHT_SOFT, lo, h) * (1.0 - smoothstep(hi, hi + HEIGHT_SOFT, h))
+        }
+        None => 1.0,
+    };
+    if gate <= 1e-3 {
+        return None;
+    }
+    // Thrown along its direction (within the cone), slowed by the speed curve,
+    // pulled by its weight along the weight curve, drifting with the generator's
+    // wind and the world's.
+    // The bow's sheet breaks into drops thrown at any share of its speed, most of
+    // them slow ([`BREAKUP`]): a band from the hull out to the sheet's reach.
+    let breakup = if e.part == HullPart::Bow {
+        r(11).powf(BREAKUP)
+    } else {
+        1.0
+    };
+    let throw = ctx.turn(in_cone(b.direction, e.cone, r(4), r(5)))
+        * ((b.speed + b.speed_variation * (2.0 * r(6) - 1.0)).max(0.0) * s.velocity * breakup);
+    // The world's wind leans white water that moves with the hull only a little
+    // ([`LOCAL_WIND`]); it carries the exhaust's smoke as the data says.
+    let wind_share = if e.local { LOCAL_WIND } else { 1.0 };
+    let carry = ctx.drift + frame.wind * (b.wind * wind_share);
+    let dt = a / STEPS as f32;
+    let mut vy = 0.0;
+    let mut fall = 0.0;
+    let mut along = 0.0;
+    for j in 0..STEPS {
+        let tm = (j as f32 + 0.5) * dt / life;
+        along += curve_at(&b.speed_curve, tm) * dt;
+        let acc = -G * b.weight * s.weight * curve_at(&b.weight_curve, tm);
+        fall += (vy + 0.5 * acc * dt) * dt;
+        vy += acc * dt;
+    }
+    start += throw * along + carry * a + Vec3::Y * fall;
+    Some(Launch {
+        id,
+        weight,
+        gate,
+        t,
+        throw,
+        carry,
+        vy,
+        start,
+    })
+}
+
+/// The sprite of a launched particle: the bow's stem kept clear, its size, opacity and look,
+/// or `None` when it would not be seen.
+fn sprite(
+    ctx: &EmitterCtx<'_, '_>,
+    lat: &Lattice,
+    b: &DataBitmap,
+    launch: &Launch,
+) -> Option<Particle> {
+    let (e, w, frame, s) = (ctx.e, ctx.w, ctx.frame, ctx.s);
+    let (fwd, side, l) = (ctx.fwd, ctx.side, ctx.l);
+    let surface = frame.surface;
+    let r = |j: u32| rand3(lat.key, launch.id, j);
+    let Launch {
+        weight,
+        gate,
+        t,
+        throw,
+        carry,
+        vy,
+        ..
+    } = *launch;
+    let mut start = launch.start;
+    // The stem's spray rides out along the fore body as the hull widens behind it:
+    // its throw is counted from the waterline's edge, never inside it (*our
+    // reading*: the bow's white water is pushed aside by the hull; left in the water
+    // it lay under the casing).
+    if e.part == HullPart::Bow {
+        let rel = Vec2::new(start.x, start.z) - ctx.stem;
+        let x = -rel.dot(fwd);
+        let y = rel.dot(side);
+        if x > 0.0 && x < l {
+            let edge = crate::hullwater::half_breadth(l, w.beam, x) + HULL_MARGIN;
+            let sign = if y == 0.0 {
+                b.direction.x.signum()
+            } else {
+                y.signum()
+            };
+            let p = Vec2::new(start.x, start.z) + side * (sign * (edge + y.abs()) - y);
+            start.x = p.x;
+            start.z = p.y;
+        }
+    }
+    let mut size = (b.size + b.size_variation * (2.0 * r(7) - 1.0)).max(0.0)
+        * curve_at(&b.size_curve, t).max(0.0)
+        * s.size
+        * SIZE_FIT;
+    // White water lies on the sea; it never sinks into it (*our reading*: the data's
+    // weight curves pull the bow's spray down at once, and the observed stems keep a
+    // bright mound at the waterline). The sea hides the sprite's lower half.
+    let sea = surface(start.x, start.z);
+    start.y = start.y.max(sea);
+    let alpha = ((b.opacity + b.opacity_variation * (2.0 * r(8) - 1.0))
+        * curve_at(&b.opacity_curve, t)
+        * s.opacity)
+        .clamp(0.0, 1.0);
+    if size <= 0.0 || alpha <= 1e-3 {
+        return None;
+    }
+    // One sprite for `m` of the data's: theirs stacked, grown past a few.
+    let m = lat.per_slot * weight;
+    let grow = (m / MERGE_FREE).sqrt().clamp(1.0, GROW_MAX);
+    let mut opacity = 1.0 - (1.0 - alpha.min(0.999)).powf(m / (grow * grow));
+    size *= grow;
+    let floor = PIXELS_MIN * ctx.px;
+    if size < floor {
+        opacity *= (size / floor).powi(2);
+        size = floor;
+    }
+    let part_opacity = if e.part == HullPart::Exhaust {
+        EXHAUST_OPACITY
+    } else {
+        1.0
+    };
+    let opacity = opacity * gate * ctx.gate_part * part_opacity;
+    if opacity <= 2e-3 {
+        return None;
+    }
+    let mut p = Particle::new(start, size, lat.layer);
+    if e.part == HullPart::Bow {
+        // Follow the throw relative to the moving stem. Once the spray
+        // lands, flatten its downward motion into a surface streak.
+        let mut velocity =
+            throw * curve_at(&b.speed_curve, t) + carry - Vec3::new(fwd.x, 0.0, fwd.y) * w.speed;
+        velocity.y += vy;
+        if start.y <= sea {
+            velocity.y = velocity.y.max(0.0);
+        }
+        p.streak = (velocity * 0.06).clamp_length_max(0.45 * size);
+        p.edge_fade = 0.35;
+    }
+    p.albedo = if e.part == HullPart::Exhaust {
+        b.colour_at(t)
+    } else {
+        Vec3::ONE.lerp(frame.tint, WAKE_TINT) * b.colour_at(t)
+    };
+    p.opacity = opacity.min(1.0);
+    // A random turn of the sprite (*our choice*: the data's spin is 0, and one
+    // texture the same way up repeats visibly).
+    p.rotation = TAU * r(9) + b.spin_variation * (2.0 * r(10) - 1.0);
+    p.forward = 0.3;
+    p.extinction = if e.part == HullPart::Exhaust {
+        0.3
+    } else {
+        0.02
+    };
+    Some(p)
 }
 
 /// A vector within `cone` radians of `dir`, as long as `dir`.
@@ -600,252 +746,4 @@ pub(crate) fn in_cone(dir: Vec3, cone: f32, u: f32, v: f32) -> Vec3 {
     let phi = TAU * v;
     let (a, b) = d.any_orthonormal_pair();
     (d * cos_t + (a * phi.cos() + b * phi.sin()) * sin_t) * len
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::effects::BowSpray;
-
-    fn bitmap(direction: Vec3) -> DataBitmap {
-        DataBitmap {
-            life: 2.0,
-            rate: 500.0,
-            size: 1.5,
-            direction,
-            speed: 9.0,
-            speed_curve: vec![[0.0, 1.2], [0.25, 0.5], [0.75, 0.0], [1.0, 0.0]],
-            opacity: 1.0,
-            opacity_curve: vec![[0.0, 0.1], [0.15, 1.0], [0.75, 0.2], [1.0, 0.0]],
-            ..DataBitmap::default()
-        }
-    }
-
-    fn spray() -> HullSprays {
-        let bow = HullEmitter {
-            part: HullPart::Bow,
-            position: Vec3::new(0.0, 0.0, -30.0),
-            radius: 0.2,
-            life: 10.0,
-            speeds: Some([2.0, 5.0]),
-            low: SprayScales {
-                opacity: 0.2,
-                ..SprayScales::default()
-            },
-            heights: Some([-2.5, 10.0]),
-            bitmaps: vec![
-                bitmap(Vec3::new(0.3, 0.0, 0.0)),
-                bitmap(Vec3::new(-0.3, 0.0, 0.0)),
-            ],
-            ..HullEmitter::default()
-        };
-        let exhaust = HullEmitter {
-            part: HullPart::Exhaust,
-            position: Vec3::new(2.0, 1.5, 25.0),
-            life: 20.0,
-            speeds: Some([0.0, 10.0]),
-            bitmaps: vec![DataBitmap {
-                life: 6.0,
-                rate: 75.0,
-                size: 0.4,
-                size_curve: vec![[0.0, 7.0], [1.0, 17.0]],
-                direction: Vec3::new(0.15, 1.0, 0.8),
-                speed: 2.75,
-                opacity: 0.05,
-                ..DataBitmap::default()
-            }],
-            ..HullEmitter::default()
-        };
-        HullSprays {
-            sprays: vec![
-                HullSpray {
-                    emitters: vec![bow, exhaust],
-                }
-                .sanitized(),
-            ],
-            layers: Vec::new(),
-        }
-    }
-
-    fn hull(speed: f32, exhaust: f32, kind: WakeKind) -> OwnedWake {
-        OwnedWake {
-            position: Vec3::ZERO,
-            heading: 0.0,
-            speed,
-            beam: 6.0,
-            length: 67.0,
-            kind,
-            hull_strip: None,
-            bow_spray: Some(BowSpray {
-                forward: 30.0,
-                life: 2.0,
-                rate: 1000.0,
-                speeds: None,
-                low: [1.0; 3],
-                spray: Some(HullSprayId(0)),
-                model_ahead: 0.0,
-                exhaust,
-                attitude: None,
-            }),
-            trail: Vec::new(),
-        }
-    }
-
-    fn run(wakes: &[OwnedWake], time: f64, camera: Vec3) -> (Vec<Vec<Particle>>, SprayCount) {
-        let mut out = ParticleGroups::default();
-        let flat = |_: f32, _: f32| 0.0;
-        let frame = SprayFrame {
-            time,
-            density: 1.0,
-            tint: Vec3::ONE,
-            wind: Vec3::ZERO,
-            camera,
-            per_px: 0.001,
-            sea: true,
-            surface: &flat,
-        };
-        let c = sprays(wakes, &spray(), frame, &mut out, &mut Vec::new());
-        (out.as_slice().to_vec(), c)
-    }
-
-    #[test]
-    fn the_bow_throws_spray_in_a_calm_sea_within_its_speed_window() {
-        let cam = Vec3::new(40.0, 5.0, -30.0);
-        // Below the window: nothing from the bow; the exhaust only with diesels running.
-        let (g, c) = run(&[hull(1.0, 0.0, WakeKind::Hull)], 50.0, cam);
-        assert_eq!(c.particles, 0, "{g:?}");
-        let (_, c) = run(&[hull(1.0, 1.0, WakeKind::Hull)], 50.0, cam);
-        assert!(c.particles > 0);
-        // At flank, a flat sea: a continuous plume at the stem, left behind as the hull runs.
-        let (g, c) = run(&[hull(8.7, 0.0, WakeKind::Hull)], 50.0, cam);
-        assert!(c.particles > 150, "{}", c.particles);
-        let bow: Vec<&Particle> = g.iter().flatten().collect();
-        let z_max = bow.iter().map(|p| p.pos.z).fold(f32::MIN, f32::max);
-        let z_min = bow.iter().map(|p| p.pos.z).fold(f32::MAX, f32::min);
-        assert!(z_min > -31.5 && z_max > -20.0, "{z_min} {z_max}");
-        // Thrown to both sides, a few metres out, lying on or above the sea.
-        assert!(bow.iter().any(|p| p.pos.x > 1.0) && bow.iter().any(|p| p.pos.x < -1.0));
-        assert!(bow.iter().all(|p| p.pos.x.abs() < 8.0 && p.pos.y >= 0.0));
-        // The same input, the same particles.
-        let (h, _) = run(&[hull(8.7, 0.0, WakeKind::Hull)], 50.0, cam);
-        assert_eq!(
-            g.iter().flatten().map(|p| p.pos).collect::<Vec<_>>(),
-            h.iter().flatten().map(|p| p.pos).collect::<Vec<_>>()
-        );
-        // A dived boat throws nothing.
-        let (_, c) = run(
-            &[hull(8.7, 1.0, WakeKind::Submerged { depth: 10.0 })],
-            50.0,
-            cam,
-        );
-        assert_eq!(c.particles, 0);
-    }
-
-    #[test]
-    fn a_beam_wind_leans_the_white_water_only_a_little() {
-        let mut out = ParticleGroups::default();
-        let flat = |_: f32, _: f32| 0.0;
-        let frame = SprayFrame {
-            time: 50.0,
-            density: 1.0,
-            tint: Vec3::ONE,
-            wind: Vec3::new(10.0, 0.0, 0.0),
-            camera: Vec3::new(40.0, 5.0, -30.0),
-            per_px: 0.001,
-            sea: true,
-            surface: &flat,
-        };
-        let wakes = [hull(8.7, 0.0, WakeKind::Hull)];
-        sprays(&wakes, &spray(), frame, &mut out, &mut Vec::new());
-        let xs: Vec<f32> = out.as_slice()[0].iter().map(|p| p.pos.x).collect();
-        let (lo, hi) = xs
-            .iter()
-            .fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(*x), b.max(*x)));
-        // Both sides alike, within a metre.
-        assert!(lo < -1.0 && hi > 1.0, "{lo} {hi}");
-        assert!((hi + lo).abs() < 1.0, "{lo} {hi}");
-    }
-
-    #[test]
-    fn far_hulls_keep_a_few_larger_sprites() {
-        let near = run(
-            &[hull(8.7, 0.0, WakeKind::Hull)],
-            50.0,
-            Vec3::new(40.0, 5.0, -30.0),
-        )
-        .0;
-        let far = run(
-            &[hull(8.7, 0.0, WakeKind::Hull)],
-            50.0,
-            Vec3::new(3000.0, 400.0, -30.0),
-        )
-        .0;
-        let count = |g: &[Vec<Particle>]| g.iter().map(Vec::len).sum::<usize>();
-        let mean_size = |g: &[Vec<Particle>]| {
-            g.iter().flatten().map(|p| p.size).sum::<f32>() / count(g).max(1) as f32
-        };
-        assert!(
-            count(&far) >= 1 && count(&far) < count(&near) / 10,
-            "{} {}",
-            count(&far),
-            count(&near)
-        );
-        assert!(mean_size(&far) > 3.0 * mean_size(&near));
-        assert!(far.iter().flatten().any(|p| p.opacity > 0.25));
-    }
-
-    #[test]
-    fn the_lattice_thins_without_popping() {
-        // Moving the camera a little changes the sprites a little: the survivors of a
-        // coarser octave are the same particles.
-        let a = run(
-            &[hull(8.7, 0.0, WakeKind::Hull)],
-            50.0,
-            Vec3::new(200.0, 20.0, 0.0),
-        )
-        .0;
-        let b = run(
-            &[hull(8.7, 0.0, WakeKind::Hull)],
-            50.0,
-            Vec3::new(203.0, 20.0, 0.0),
-        )
-        .0;
-        let cover = |g: &[Vec<Particle>]| {
-            g.iter()
-                .flatten()
-                .map(|p| p.opacity * p.size * p.size)
-                .sum::<f32>()
-        };
-        let (ca, cb) = (cover(&a), cover(&b));
-        assert!((ca - cb).abs() < 0.1 * ca, "{ca} {cb}");
-    }
-
-    #[test]
-    fn a_convoy_costs_a_few_sprites_a_ship() {
-        // The hull layers follow the fixed and data layers (the shader's `HULL_LAYER`).
-        assert_eq!(crate::effects::sprites::HULL_LAYER, 49);
-        // Forty ships 1–8 km off, slow, and the boat close by at flank.
-        let mut wakes: Vec<OwnedWake> = (0..40)
-            .map(|i| {
-                let mut w = hull(3.5, 0.0, WakeKind::Hull);
-                w.position = Vec3::new(1000.0 + 180.0 * i as f32, 0.0, -2000.0);
-                w
-            })
-            .collect();
-        let cam = Vec3::new(40.0, 5.0, -30.0);
-        let (_, alone) = run(&[hull(8.7, 1.0, WakeKind::Hull)], 50.0, cam);
-        wakes.push(hull(8.7, 1.0, WakeKind::Hull));
-        let start = std::time::Instant::now();
-        let (g, c) = run(&wakes, 50.0, cam);
-        let spent = start.elapsed();
-        let convoy = c.particles - alone.particles;
-        println!(
-            "boat {} particles, convoy of 40 {convoy}, {spent:?}",
-            alone.particles
-        );
-        assert_eq!(c.hulls, 41);
-        assert!((40..40 * 40).contains(&convoy), "{convoy}");
-        // Every far ship keeps a visible bright spot at its stem.
-        assert!(g.iter().flatten().filter(|p| p.pos.x > 900.0).count() >= 40);
-    }
 }

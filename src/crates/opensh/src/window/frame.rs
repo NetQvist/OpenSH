@@ -24,26 +24,7 @@ impl Game {
         surface: Option<&mut WindowSurface>,
         mut sound: Option<&mut GameAudio>,
     ) -> Result<()> {
-        let perf = crate::perf::scope(crate::perf::Stage::Sim);
-        if let Some(s) = sound.as_deref_mut() {
-            // No one-shot effects above the data's `SoundEffects` (the events' sounds
-            // start in the drain).
-            s.set_one_shot_max(Some(self.link.limits.sound_effects));
-        }
-        self.drain(sound.as_deref_mut());
-        self.run_script();
-        drop(perf);
-        if self.memory.tick(|| renderer.gpu_memory()) {
-            self.log_memory_details(renderer);
-        }
-        let now = Instant::now();
-        let dt = self.last_frame.map(|t| (now - t).as_secs_f32().min(0.25));
-        self.last_frame = Some(now);
-        self.move_cameras(dt);
-        // Behind the boat-lost results page the camera circles the wreck.
-        if self.behind_page {
-            self.view.ship_yaw += crate::loss::WRECK_ORBIT_RATE * dt.unwrap_or(0.0);
-        }
+        let (now, dt) = self.frame_start(renderer, sound.as_deref_mut());
         let Some(snap) = self.link.latest() else {
             return Ok(());
         };
@@ -78,25 +59,7 @@ impl Game {
         let size = self.size;
         let time = self.link.shown_time();
         let (w, h) = (size.width.max(1), size.height.max(1));
-        // The original HUD first: its optic opening sets the camera's field and aim.
-        // None behind the results page: the page is the interface then.
-        let hud_frame = if self.behind_page {
-            None
-        } else {
-            self.build_hud_frame(&snap, time, dt, (w, h))
-        };
-        // The original map page brings its own tool buttons (their clicks come as
-        // `MapTool` commands): the chart then drops OpenSH's strip, panel and scale bar.
-        self.map
-            .set_page(hud_frame.as_ref().and_then(|f| f.2.as_ref()));
-        let optic_area = hud_frame
-            .as_ref()
-            .and_then(|f| f.1)
-            .filter(|_| self.view.optic().is_some() && self.station_is_optic());
-        self.view.optic_radius = match &optic_area {
-            Some(a) => crate::game_hud::optic_radius_of(a, h),
-            None => crate::periscope::optic_radius(size.width, size.height),
-        };
+        let (hud_frame, optic_area) = self.hud_stage(&snap, time, dt, (w, h));
         self.scene.lay_guns(&mut self.view, &snap, &poses, time, dt);
         self.update_remote_camera(&poses, time);
         self.view.fit_ship_distance(&snap);
@@ -169,6 +132,68 @@ impl Game {
         }
         self.frame_stats.record(now.elapsed().as_secs_f32() * 1e3);
         Ok(())
+    }
+
+    /// The frame's start: the simulation's news, the script, the memory report and the
+    /// cameras moved by the held keys. Returns the frame's time and the time since the last.
+    fn frame_start(
+        &mut self,
+        renderer: &mut Renderer,
+        mut sound: Option<&mut GameAudio>,
+    ) -> (Instant, Option<f32>) {
+        let perf = crate::perf::scope(crate::perf::Stage::Sim);
+        if let Some(s) = sound.as_deref_mut() {
+            // No one-shot effects above the data's `SoundEffects` (the events' sounds
+            // start in the drain).
+            s.set_one_shot_max(Some(self.link.limits.sound_effects));
+        }
+        self.drain(sound);
+        self.run_script();
+        drop(perf);
+        if self.memory.tick(|| renderer.gpu_memory()) {
+            self.log_memory_details(renderer);
+        }
+        let now = Instant::now();
+        let dt = self.last_frame.map(|t| (now - t).as_secs_f32().min(0.25));
+        self.last_frame = Some(now);
+        self.move_cameras(dt);
+        // Behind the boat-lost results page the camera circles the wreck.
+        if self.behind_page {
+            self.view.ship_yaw += crate::loss::WRECK_ORBIT_RATE * dt.unwrap_or(0.0);
+        }
+        (now, dt)
+    }
+
+    /// The original HUD first: its draw list and the optic's opening; the map page and the
+    /// optic's radius follow it.
+    fn hud_stage(
+        &mut self,
+        snap: &Snapshot,
+        time: f64,
+        dt: Option<f32>,
+        (w, h): (u32, u32),
+    ) -> (Option<HudFrame>, Option<opensh_ui::hud::ViewArea>) {
+        let size = self.size;
+        // The original HUD first: its optic opening sets the camera's field and aim.
+        // None behind the results page: the page is the interface then.
+        let hud_frame = if self.behind_page {
+            None
+        } else {
+            self.build_hud_frame(snap, time, dt, (w, h))
+        };
+        // The original map page brings its own tool buttons (their clicks come as
+        // `MapTool` commands): the chart then drops OpenSH's strip, panel and scale bar.
+        self.map
+            .set_page(hud_frame.as_ref().and_then(|f| f.2.as_ref()));
+        let optic_area = hud_frame
+            .as_ref()
+            .and_then(|f| f.1)
+            .filter(|_| self.view.optic().is_some() && self.station_is_optic());
+        self.view.optic_radius = match &optic_area {
+            Some(a) => crate::game_hud::optic_radius_of(a, h),
+            None => crate::periscope::optic_radius(size.width, size.height),
+        };
+        (hud_frame, optic_area)
     }
 
     /// The free, ship and interior free cameras move with the held keys (every frame: an

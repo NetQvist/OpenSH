@@ -494,141 +494,8 @@ impl Snapshot {
     /// Builds a snapshot of `state`, sharing the units' [`UnitMeta`] through `cache`.
     pub fn capture_with(state: &SimState, cache: &mut SnapshotCache) -> Self {
         cache.meta.truncate(state.units.len());
-        let units = state
-            .ids()
-            .map(|id| {
-                let info = &state.units[id.index()];
-                let body = &state.bodies[id.index()];
-                let class = state.class_of(id);
-                // The calm-water pose plus the wave motion (`physics::waves`).
-                let wave = state.physics.waves(id).pose;
-                let (length, beam) = class.length_beam();
-                let meta = cache.meta(id.index(), &info.name, &class.name, &class.model);
-                UnitView {
-                    id,
-                    kind: info.kind,
-                    side: info.side,
-                    name: Arc::clone(&meta.name),
-                    class: Arc::clone(&meta.class),
-                    model: Arc::clone(&meta.model),
-                    position: body.position + DVec3::Y * wave.heave,
-                    heave: wave.heave,
-                    heading: body.heading,
-                    pitch: body.pitch + wave.pitch,
-                    roll: body.roll + wave.roll,
-                    speed: body.speed,
-                    alive: info.alive,
-                    integrity: state.damage.integrity(id) * state.air.health(id),
-                    launcher: state.weapons.run(id).map(|r| r.shooter),
-                    category: class.category(),
-                    length,
-                    beam,
-                    removed: info.removed,
-                    loss: state.damage.loss_mode(id),
-                    ramming: state.ram.target(id).is_some(),
-                    fires: state.fire.spots(id),
-                    burning_oil: state.fire.oil_of(id),
-                    periscopes: sensors::periscope::Scope::ALL.map(|s| {
-                        state
-                            .sensors
-                            .periscopes
-                            .mast(id, s)
-                            .map_or(0.0, |m| m.extension)
-                    }),
-                    rudder: state.physics.helm(id).rudder,
-                    planes: state.physics.planes(id),
-                    bow_planes_out: state.physics.bow_planes_out(id),
-                    tube_doors: state.weapons.doors(id),
-                    shaft_rpm: shaft_rpm(state, id),
-                    shaft_share: shaft_share(state, id),
-                    radar_aerial: state.sensors.radar.aerial(id),
-                    deck_cargo: info.deck_cargo.clone(),
-                    fit_date: info.fit_date,
-                }
-            })
-            .collect();
-        let player = state.player().map(|id| {
-            let helm = state.physics.helm(id);
-            let body = &state.bodies[id.index()];
-            let (depths, surfaced_max, submerged_max) = match &state.class_of(id).params {
-                ClassParams::Submarine(p) => (p.depths, p.ship.max_speed(), p.electric.max_speed),
-                ClassParams::Ship(p) => (NO_DEPTHS, p.max_speed(), 0.0),
-                ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => (NO_DEPTHS, 0.0, 0.0),
-            };
-            let on_diesels = state.physics.diesels_running(id);
-            // The plant driving now: its rated revolutions; the hull's top under at.
-            let (rated_rpm, hull_under_depth) = match &state.class_of(id).params {
-                ClassParams::Submarine(p) => (
-                    if on_diesels {
-                        p.ship.propulsion.rpm
-                    } else {
-                        p.electric.rpm
-                    },
-                    p.depths.datum() + p.tower_height(),
-                ),
-                ClassParams::Ship(p) => (p.propulsion.rpm, 0.0),
-                ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => (0.0, 0.0),
-            };
-            PlayerView {
-                id,
-                telegraph: helm.telegraph,
-                ordered_speed: helm.ordered_speed,
-                ordered_course: helm.ordered_course,
-                ordered_depth: helm.ordered_depth,
-                rudder: helm.rudder,
-                answered_telegraph: state.physics.answered(id).telegraph,
-                ordered_rudder: state.physics.ordered_rudder(id),
-                tubes: player_tubes(state, id),
-                stores: state.weapons.stores(id),
-                tdc: tdc::view(state, id),
-                keel_depth: depths.keel_depth(body.depth()),
-                depth_under_keel: crate::seabed::depth_under_keel(state, id),
-                seabed_depth: state.seabed.floor_under(id),
-                on_bottom: state.seabed.in_contact(id)
-                    && crate::seabed::depth_under_keel(state, id).is_some_and(|d| d < 0.1),
-                layer_quiet: crate::sensors::factors::interior_quiet(state),
-                surfaced: SubmarineParams::surfaced(body),
-                depths,
-                max_speed_surfaced: surfaced_max,
-                max_speed_submerged: submerged_max,
-                battery: state.physics.battery(id),
-                supplies: crate::supplies::view(state, id),
-                crash_diving: state.physics.crash_diving(id),
-                crew: crew::view(state, id),
-                silent_running: state.sensors.acoustic.silent_running(id),
-                snorkel_ordered: state.physics.snorkel_ordered(id),
-                periscopes: sensors::periscope::views(state, id),
-                snorkelling: state.physics.snorkelling(id),
-                on_diesels,
-                standard_propulsion: state.physics.standard_propulsion(id),
-                shaft_share: match &state.class_of(id).params {
-                    ClassParams::Submarine(p) => submarine_shaft_share(state, id, p),
-                    _ => state.physics.throttle(id).abs(),
-                },
-                rated_rpm: rated_rpm.max(0.0),
-                hull_under_depth,
-                pumping: state.physics.pumping(id) || state.damage.pumping(id),
-                noise: player_noise(state, id),
-                detection_time: crate::attention::player_detection_time(state),
-                sound_contacts: sensors::acoustic::sound_contacts(state, id),
-                sighted: crate::tdc::sight::plain_sight(state, id),
-                hydrophone: state.sensors.acoustic.heard().to_vec(),
-                radar: sensors::radar::view(state, id),
-                radar_warning: sensors::warning::view(state, id),
-                decoys: sensors::decoy::view(state, id),
-                fittings: state.fittings.get(id),
-                compartments: state.damage.compartment_views(id),
-                systems: state.damage.systems(id),
-                crush_depth: state.damage.crush_depth(id),
-                damage: damage::repair::view(state, id),
-                salvo_pending: state.tdc.salvo_pending(id),
-                reserves: state.weapons.reserves(id),
-                realism: state.effective_realism(),
-                sonar_fitted: state.sensors.acoustic.sonar_set(id).is_some(),
-                snorkel_fitted: state.snorkel_fitted(id),
-                fit: state.fit.clone(),
-            }
-        });
+        let units = state.ids().map(|id| unit_view(state, cache, id)).collect();
+        let player = state.player().map(|id| player_view(state, id));
         let contacts = match state.player() {
             Some(p) => state.sensors.contacts_of(p),
             None => Vec::new(),
@@ -648,6 +515,142 @@ impl Snapshot {
             land: crate::land::LandSiteView::capture(state),
             clock_shift_s: crate::debug::clock_shift_s(state),
         }
+    }
+}
+
+/// One unit as the snapshot shows it (a step of [`Snapshot::capture_with`]).
+fn unit_view(state: &SimState, cache: &mut SnapshotCache, id: UnitId) -> UnitView {
+    let info = &state.units[id.index()];
+    let body = &state.bodies[id.index()];
+    let class = state.class_of(id);
+    // The calm-water pose plus the wave motion (`physics::waves`).
+    let wave = state.physics.waves(id).pose;
+    let (length, beam) = class.length_beam();
+    let meta = cache.meta(id.index(), &info.name, &class.name, &class.model);
+    UnitView {
+        id,
+        kind: info.kind,
+        side: info.side,
+        name: Arc::clone(&meta.name),
+        class: Arc::clone(&meta.class),
+        model: Arc::clone(&meta.model),
+        position: body.position + DVec3::Y * wave.heave,
+        heave: wave.heave,
+        heading: body.heading,
+        pitch: body.pitch + wave.pitch,
+        roll: body.roll + wave.roll,
+        speed: body.speed,
+        alive: info.alive,
+        integrity: state.damage.integrity(id) * state.air.health(id),
+        launcher: state.weapons.run(id).map(|r| r.shooter),
+        category: class.category(),
+        length,
+        beam,
+        removed: info.removed,
+        loss: state.damage.loss_mode(id),
+        ramming: state.ram.target(id).is_some(),
+        fires: state.fire.spots(id),
+        burning_oil: state.fire.oil_of(id),
+        periscopes: sensors::periscope::Scope::ALL.map(|s| {
+            state
+                .sensors
+                .periscopes
+                .mast(id, s)
+                .map_or(0.0, |m| m.extension)
+        }),
+        rudder: state.physics.helm(id).rudder,
+        planes: state.physics.planes(id),
+        bow_planes_out: state.physics.bow_planes_out(id),
+        tube_doors: state.weapons.doors(id),
+        shaft_rpm: shaft_rpm(state, id),
+        shaft_share: shaft_share(state, id),
+        radar_aerial: state.sensors.radar.aerial(id),
+        deck_cargo: info.deck_cargo.clone(),
+        fit_date: info.fit_date,
+    }
+}
+
+/// The player's boat as the snapshot shows it (a step of [`Snapshot::capture_with`]).
+fn player_view(state: &SimState, id: UnitId) -> PlayerView {
+    let helm = state.physics.helm(id);
+    let body = &state.bodies[id.index()];
+    let (depths, surfaced_max, submerged_max) = match &state.class_of(id).params {
+        ClassParams::Submarine(p) => (p.depths, p.ship.max_speed(), p.electric.max_speed),
+        ClassParams::Ship(p) => (NO_DEPTHS, p.max_speed(), 0.0),
+        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => (NO_DEPTHS, 0.0, 0.0),
+    };
+    let on_diesels = state.physics.diesels_running(id);
+    // The plant driving now: its rated revolutions; the hull's top under at.
+    let (rated_rpm, hull_under_depth) = match &state.class_of(id).params {
+        ClassParams::Submarine(p) => (
+            if on_diesels {
+                p.ship.propulsion.rpm
+            } else {
+                p.electric.rpm
+            },
+            p.depths.datum() + p.tower_height(),
+        ),
+        ClassParams::Ship(p) => (p.propulsion.rpm, 0.0),
+        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => (0.0, 0.0),
+    };
+    PlayerView {
+        id,
+        telegraph: helm.telegraph,
+        ordered_speed: helm.ordered_speed,
+        ordered_course: helm.ordered_course,
+        ordered_depth: helm.ordered_depth,
+        rudder: helm.rudder,
+        answered_telegraph: state.physics.answered(id).telegraph,
+        ordered_rudder: state.physics.ordered_rudder(id),
+        tubes: player_tubes(state, id),
+        stores: state.weapons.stores(id),
+        tdc: tdc::view(state, id),
+        keel_depth: depths.keel_depth(body.depth()),
+        depth_under_keel: crate::seabed::depth_under_keel(state, id),
+        seabed_depth: state.seabed.floor_under(id),
+        on_bottom: state.seabed.in_contact(id)
+            && crate::seabed::depth_under_keel(state, id).is_some_and(|d| d < 0.1),
+        layer_quiet: crate::sensors::factors::interior_quiet(state),
+        surfaced: SubmarineParams::surfaced(body),
+        depths,
+        max_speed_surfaced: surfaced_max,
+        max_speed_submerged: submerged_max,
+        battery: state.physics.battery(id),
+        supplies: crate::supplies::view(state, id),
+        crash_diving: state.physics.crash_diving(id),
+        crew: crew::view(state, id),
+        silent_running: state.sensors.acoustic.silent_running(id),
+        snorkel_ordered: state.physics.snorkel_ordered(id),
+        periscopes: sensors::periscope::views(state, id),
+        snorkelling: state.physics.snorkelling(id),
+        on_diesels,
+        standard_propulsion: state.physics.standard_propulsion(id),
+        shaft_share: match &state.class_of(id).params {
+            ClassParams::Submarine(p) => submarine_shaft_share(state, id, p),
+            _ => state.physics.throttle(id).abs(),
+        },
+        rated_rpm: rated_rpm.max(0.0),
+        hull_under_depth,
+        pumping: state.physics.pumping(id) || state.damage.pumping(id),
+        noise: player_noise(state, id),
+        detection_time: crate::attention::player_detection_time(state),
+        sound_contacts: sensors::acoustic::sound_contacts(state, id),
+        sighted: crate::tdc::sight::plain_sight(state, id),
+        hydrophone: state.sensors.acoustic.heard().to_vec(),
+        radar: sensors::radar::view(state, id),
+        radar_warning: sensors::warning::view(state, id),
+        decoys: sensors::decoy::view(state, id),
+        fittings: state.fittings.get(id),
+        compartments: state.damage.compartment_views(id),
+        systems: state.damage.systems(id),
+        crush_depth: state.damage.crush_depth(id),
+        damage: damage::repair::view(state, id),
+        salvo_pending: state.tdc.salvo_pending(id),
+        reserves: state.weapons.reserves(id),
+        realism: state.effective_realism(),
+        sonar_fitted: state.sensors.acoustic.sonar_set(id).is_some(),
+        snorkel_fitted: state.snorkel_fitted(id),
+        fit: state.fit.clone(),
     }
 }
 

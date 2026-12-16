@@ -1,0 +1,174 @@
+use super::*;
+use crate::guns::AmmoDamage;
+use crate::guns::data::{AmmoSlot, ShellParams};
+use crate::physics::{HullDims, ShipParams};
+use crate::state::{Body, ClassParams, UnitClass};
+
+fn gun(name: &str, role: GunRole) -> GunParams {
+    GunParams {
+        name: name.into(),
+        role,
+        muzzle_speed: 800.0,
+        round_interval: 2.0,
+        clip: 1,
+        reload: 6.0,
+        max_range: 15_000.0,
+        traverse: (0.0, 360.0),
+        traverse_speed: 10.0,
+        elevation: (0.0, 45.0),
+        barrels: 2,
+        ammo: vec![AmmoSlot {
+            kind: AmmoKind::HighExplosive,
+            shell: Some(ShellParams {
+                name: "x".into(),
+                damage: AmmoDamage {
+                    min_effect: 100.0,
+                    max_effect: 200.0,
+                    ..AmmoDamage::SMALL
+                },
+                fuse_range: 50_000.0,
+            }),
+            amount: 100,
+        }],
+        table: crate::guns::ballistics::RangeTable::new(800.0, 15_000.0, 45.0, 45.0),
+        muzzle_effect: None,
+    }
+}
+
+fn spec(class: &str, side: Side, x: f64) -> LandSiteSpec {
+    LandSiteSpec {
+        name: class.into(),
+        class: class.into(),
+        side,
+        position: DVec3::new(x, 0.0, 0.0),
+        heading: 0.0,
+        crew_rating: 4,
+        loadout: None,
+        group: 7,
+    }
+}
+
+#[test]
+fn site_kinds_follow_guns_and_class() {
+    let cannon = Arc::new(gun("8InchDoubleT", GunRole::Surface));
+    let flak = Arc::new(gun("20mmGBDouble", GunRole::AntiAircraft));
+    let s = site_of(
+        &spec("CDBunkerMedium", Side::Allies, 0.0),
+        std::slice::from_ref(&cannon),
+    )
+    .unwrap();
+    assert_eq!(s.kind, SiteKind::Battery);
+    assert_eq!(s.guns[0].interval, 3.0);
+    assert_eq!(s.position.y, SITE_HEIGHT_M);
+    let s = site_of(&spec("CDAAPlatform", Side::Allies, 0.0), &[flak]).unwrap();
+    assert_eq!(s.kind, SiteKind::Flak);
+    let s = site_of(&spec("CDSearchLight", Side::Allies, 0.0), &[]).unwrap();
+    assert_eq!(s.kind, SiteKind::Searchlight);
+    assert!(site_of(&spec("NavalBase", Side::Allies, 0.0), &[]).is_none());
+    let mut house = spec("Light_House1", Side::Allies, 0.0);
+    house.heading = 1.25;
+    let s = site_of(&house, &[]).unwrap();
+    assert_eq!(s.kind, SiteKind::Structure);
+    assert!(!s.kind.is_defence());
+    assert_eq!(s.heading, 1.25);
+    assert!(is_searchlight("CDSearchLight") && !is_searchlight("CDBunkerLarge"));
+}
+
+/// A state with one surfaced boat at the origin and one battery `x` metres east.
+fn scene(x: f64, daylight: f64, side: Side) -> SimState {
+    let mut state = SimState::new(3);
+    let class = state.add_class(UnitClass {
+        name: "boat".into(),
+        model: String::new(),
+        params: ClassParams::Submarine(SubmarineParams {
+            ship: ShipParams {
+                hull: HullDims {
+                    length: 67.1,
+                    beam: 6.2,
+                    draught: 4.8,
+                },
+                mass: 761.0e3,
+                ..ShipParams::default()
+            },
+            submerged_mass: 865.0e3,
+            ..SubmarineParams::default()
+        }),
+    });
+    state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        class,
+        true,
+        Body::default(),
+    );
+    state.sensors.environment.daylight = daylight;
+    state.sensors.environment.visibility = 20_000.0;
+    let g = Arc::new(gun("8InchDoubleT", GunRole::Surface));
+    let s = site_of(&spec("CDBunkerMedium", side, x), &[g]).unwrap();
+    state.land.sites.push(s);
+    state
+}
+
+fn run(state: &mut SimState, seconds: u32) -> Vec<SimEvent> {
+    let mut events = Vec::new();
+    for _ in 0..seconds * TICKS_PER_SECOND {
+        update(state, &mut events);
+        state.tick = state.tick.next();
+    }
+    events
+}
+
+#[test]
+fn a_battery_fires_on_a_surfaced_enemy_boat_by_day() {
+    let mut state = scene(3000.0, 1.0, Side::Allies);
+    let events = run(&mut state, 120);
+    let fired = events
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::LandGunFired { .. }))
+        .count();
+    // 120 s at one round per 3 s plus the pause, up to stock's 12 s `Max fire wait`
+    // x the elite crew's 0.2 (a one-round volley): about 4.2 s a round, 28 rounds.
+    assert!((22..=36).contains(&fired), "{fired}");
+    let s = &state.land.sites[0];
+    assert_eq!(s.fired as usize, fired);
+    assert!(s.hits > 0, "no hit at 3 km from an elite crew");
+    assert!(state.damage.integrity(UnitId(0)) < 1.0);
+}
+
+#[test]
+fn no_fire_on_friends_at_night_or_out_of_range() {
+    let mut state = scene(3000.0, 1.0, Side::Axis);
+    assert!(run(&mut state, 30).is_empty());
+    // The night silhouette carries 3 km (the visual model's rule).
+    let mut state = scene(3500.0, 0.0, Side::Allies);
+    assert!(run(&mut state, 30).is_empty(), "dark, unlit, 3.5 km");
+    let mut state = scene(30_000.0, 1.0, Side::Allies);
+    assert!(run(&mut state, 30).is_empty(), "beyond the gun's range");
+}
+
+#[test]
+fn a_searchlight_does_not_let_the_battery_see_at_night() {
+    // The observer, 2026-12-13: the light comes on after the spotting, it does not help.
+    let mut state = scene(3500.0, 0.0, Side::Allies);
+    let light = site_of(&spec("CDSearchLight", Side::Allies, 1500.0), &[]).unwrap();
+    state.land.sites.push(light);
+    crate::searchlight::add_site(&mut state, 1);
+    // 1.5 km from the light, but its battery (3.5 km) cannot see her: no fire.
+    crate::searchlight::update(&mut state);
+    assert_eq!(
+        state.searchlights.lights[0].target,
+        Some(0),
+        "the light's site sees her"
+    );
+    assert!(run(&mut state, 30).is_empty(), "dark, 3.5 km, lit or not");
+}
+
+#[test]
+fn removed_groups_stop_firing() {
+    let mut state = scene(3000.0, 1.0, Side::Allies);
+    assert_eq!(remove_group(&mut state, 7), 1);
+    assert_eq!(remove_group(&mut state, 7), 0);
+    assert!(run(&mut state, 30).is_empty());
+    assert_eq!(state.land.active().count(), 0);
+}

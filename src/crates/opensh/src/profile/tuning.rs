@@ -1,0 +1,454 @@
+use super::*;
+
+/// The profile section of OpenSH's compression rules the data cannot express (radio, fog,
+/// the minimum key, the contact dialog, fatigue).
+pub(super) const RULES: &str = "COMPRESSION RULES";
+
+/// Key of the depth-charge disturbance time in a data set's global tuning file
+/// (`opensh_app::profile::GlobalTuning`; the OAE data, `notes/content/rules/misc.md`).
+pub(super) const DATA_DISTURBANCE_TIME: &str =
+    "Duration water disturbance of hydrophone and sonar after DC (sec)";
+/// Its on/off switch in the same file.
+pub(super) const DATA_DISTURBANCE_SWITCH: &str = "Switch impact DC Explosions on sensors on or off";
+/// The switch of the time-compression damping for fast units in the same file (OAE: off).
+pub(super) const DATA_FAST_UNIT_DAMPING_SWITCH: &str = "Switch TC fix on or off";
+
+/// The global tuning file's time-compression damping for fast units (`simulation/
+/// attention.md`): OAE's data switches it off, so nothing is damped. Switched on (by a mod
+/// layer), it is still not applied: the damping keeps fast units from stepping past the
+/// detection checks at high compression, and OpenSH's sensors check every tick at any
+/// compression (the simulation is the same at every compression level), so there is
+/// nothing to step past. Logged so the choice is visible.
+pub(super) fn check_fast_unit_damping(global: Option<&GlobalTuning>) {
+    if let Some(r) = global.and_then(|g| g.get_switch(DATA_FAST_UNIT_DAMPING_SWITCH))
+        && r.value
+    {
+        tracing::info!(
+            source = ?r.source,
+            "the data switches on the damping of fast units at high compression; not applied \
+             (sensors run every tick at any compression)"
+        );
+    }
+}
+
+/// The breathing-air model (`opensh_sim::supplies::AirModel`): the data has no answer
+/// (ADR 0019 step 3). `[AIR] OxygenModel=true` selects the packs' oxygen model with its
+/// duration factors `RenewableFactor` and `BottledFactor` (mod-pack documentation,
+/// clean-room rewrite, `oae/hsie-patch-v16b1`, `oae/oae-1.5-readme`, `gwx/kc-manual`;
+/// `notes/content/mods/oae-behaviour.md`, `notes/content/mods/gwx-behaviour.md`); otherwise stock's CO2 model.
+pub fn air_model(settings: &ProfileSettings) -> AirModel {
+    let oxygen = settings
+        .get_bool("AIR", "OxygenModel")
+        .inspect(|r| log_value("OxygenModel", r))
+        .is_some_and(|r| r.value);
+    if !oxygen {
+        return AirModel::default();
+    }
+    let factor = |key: &str| {
+        settings
+            .get_f64("AIR", key)
+            .filter(|r| r.value > 0.0)
+            .inspect(|r| log_value(key, r))
+            .map_or(1.0, |r| r.value)
+    };
+    AirModel::oxygen(factor("RenewableFactor"), factor("BottledFactor"))
+}
+
+/// The simulation's tuning for a data set (`opensh_sim::tuning`, ADR 0019): each value from
+/// the data where the data holds it, else the profile's key (`profiles/<id>.ini`, sections
+/// `[TIME COMPRESSION]`, `[SENSORS]`, `[REPAIR]`, `[TORPEDOES]`, `[AIR]`), else the stock default;
+/// each logged with its source. `limits` gives the attention caps the data names.
+pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLimits) -> Tuning {
+    let mut t = Tuning::default();
+    tuning_attention_crew(&mut t, vfs, settings, limits);
+    let global = GlobalTuning::find(vfs);
+    check_fast_unit_damping(global.as_ref());
+    // The packs' patch settings file (data) comes before the profile's stand-ins.
+    let patch = PatchSettings::find(vfs);
+    tuning_sensors(&mut t, settings, global.as_ref(), patch.as_ref());
+    tuning_repair(&mut t, settings, patch.as_ref());
+    tuning_torpedoes(&mut t, settings, patch.as_ref());
+    tuning_patch_limits(&mut t, patch.as_ref());
+    if let Some(r) = settings.get_bool("SENSORS", "RadarResumesAfterWaves") {
+        log_value("RadarResumesAfterWaves", &r);
+        t.radar_resumes_after_waves = r.value;
+    }
+    if let Some(g) = global.as_ref() {
+        t.sensor_factors = sensor_factors(g);
+        if let Some(d) = t.sensor_factors.night_fog_distance.as_mut() {
+            d.day = day_fog_distances(vfs);
+        }
+    }
+    load_random_options(&mut t, settings);
+    t.air = air_model(settings);
+    load_combat_rules(&mut t, global.as_ref(), settings);
+    tracing::info!("simulation tuning: {t:?}");
+    t
+}
+
+/// A value the packs' patch settings file (data) holds, as a resolved value.
+fn from_patch(v: f64) -> Resolved<f64> {
+    Resolved {
+        value: v,
+        source: Source::Data(PATCH_SETTINGS_FILE.to_string()),
+    }
+}
+
+/// The attention caps and the crew's rules.
+fn tuning_attention_crew(
+    t: &mut Tuning,
+    vfs: &Vfs,
+    settings: &ProfileSettings,
+    limits: &CompressionLimits,
+) {
+    t.attention.enemy_detected = limits.enemy_detected;
+    t.attention.damaged = limits.critical_damage;
+    if let Some(r) =
+        profile::time_compression_limit(vfs, settings, "RadioReport").filter(|r| r.value >= 1)
+    {
+        log_value("RadioReport", &r);
+        t.attention.order_completed = r.value;
+        t.attention.radio_report = r.value;
+    }
+    if let Some(r) = settings
+        .get_i64(RULES, "FogChange")
+        .filter(|r| r.value >= 1)
+    {
+        log_value("FogChange", &r);
+        t.attention.fog_change = u32::try_from(r.value).ok();
+        t.attention.fog_change_near_surface = settings
+            .get_bool(RULES, "FogChangeNearSurface")
+            .is_some_and(|r| r.value);
+    }
+    if let Some(r) = settings.get_bool("CREW", "IdleEnginesRest") {
+        log_value("IdleEnginesRest", &r);
+        t.crew.idle_engines_rest = r.value;
+    }
+    if let Some(r) = settings.get("CREW", "FatigueImmune") {
+        log_value("FatigueImmune", &r);
+        let qualified_only = settings
+            .get_bool("CREW", "FatigueImmuneQualified")
+            .inspect(|q| log_value("FatigueImmuneQualified", q))
+            .is_some_and(|q| q.value);
+        t.crew.fatigue_immunity = match r.value.trim() {
+            "officers" => Some(FatigueImmunity {
+                officers_only: true,
+                qualified_only,
+            }),
+            "all" => Some(FatigueImmunity {
+                officers_only: false,
+                qualified_only,
+            }),
+            _ => None,
+        };
+    }
+    if let Some(r) = settings
+        .get_f64("CREW", "KnightsCrossBoost")
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("KnightsCrossBoost", &r);
+        t.crew.knights_cross_boost = Some(r.value);
+    }
+}
+
+/// The sensors' disturbance, deafness and periscope and night limits.
+fn tuning_sensors(
+    t: &mut Tuning,
+    settings: &ProfileSettings,
+    global: Option<&GlobalTuning>,
+    patch: Option<&PatchSettings>,
+) {
+    // Depth-charge disturbance: the data's tuning file (off by its switch = no
+    // disturbance), else the profile.
+    let data_time = global.and_then(|g| {
+        let on = g
+            .get_switch(DATA_DISTURBANCE_SWITCH)
+            .is_none_or(|r| r.value);
+        g.get_f64(DATA_DISTURBANCE_TIME).map(|r| Resolved {
+            value: if on { r.value.max(0.0) } else { 0.0 },
+            source: r.source,
+        })
+    });
+    if let Some(r) = data_time.or_else(|| settings.get_f64("SENSORS", "DisturbanceTime")) {
+        log_value("DisturbanceTime", &r);
+        t.disturbance_time = r.value.max(0.0);
+    }
+    if let Some(r) = settings.get_bool("SENSORS", "HydrophoneDeafOnSnorkel") {
+        log_value("HydrophoneDeafOnSnorkel", &r);
+        t.hydrophone_deaf_on_snorkel = r.value;
+    }
+    if let Some(r) = patch
+        .as_ref()
+        .and_then(|h| h.periscope_lower_speed_kn)
+        .map(from_patch)
+        .or_else(|| settings.get_f64("SENSORS", "PeriscopeMaxSpeed"))
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("PeriscopeMaxSpeed", &r);
+        t.periscope_max_speed = Some(r.value * KNOT);
+    }
+    if let Some(r) = patch
+        .as_ref()
+        .and_then(|h| h.periscope_blur_speed_kn)
+        .map(from_patch)
+        .or_else(|| settings.get_f64("SENSORS", "PeriscopeBlurSpeed"))
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("PeriscopeBlurSpeed", &r);
+        t.periscope_blur_speed = Some(r.value * KNOT);
+    }
+    if let Some(r) = patch
+        .as_ref()
+        .and_then(|h| h.night_visibility)
+        .map(from_patch)
+        .or_else(|| settings.get_f64("SENSORS", "NightVisibility"))
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("NightVisibility", &r);
+        t.night_visibility = r.value;
+    }
+}
+
+/// The repair factors, estimate step and silent seepage.
+fn tuning_repair(t: &mut Tuning, settings: &ProfileSettings, patch: Option<&PatchSettings>) {
+    if let Some(r) = patch
+        .as_ref()
+        .and_then(|h| h.repair_factor)
+        .map(from_patch)
+        .or_else(|| settings.get_f64("REPAIR", "EquipmentFactor"))
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("EquipmentFactor", &r);
+        t.equipment_repair_factor = r.value;
+    }
+    if let Some(r) = patch
+        .as_ref()
+        .and_then(|h| h.collision_hull_factor)
+        .map(from_patch)
+        .or_else(|| settings.get_f64("REPAIR", "BoatCollisionFactor"))
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("BoatCollisionFactor", &r);
+        t.boat_collision_factor = r.value;
+    }
+    if let Some(r) = settings
+        .get_f64("REPAIR", "RealisticFactor")
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("RealisticFactor", &r);
+        t.realistic_repair_factor = r.value;
+    }
+    if let Some(r) = settings
+        .get_f64("REPAIR", "EstimateStep")
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("EstimateStep", &r);
+        t.repair_estimate_step = Some(r.value);
+    }
+    let seep_depth = settings.get_f64("REPAIR", "SilentSeepageDepth");
+    let seep_rate = settings.get_f64("REPAIR", "SilentSeepageRate");
+    if let (Some(d), Some(r)) = (seep_depth, seep_rate)
+        && d.value > 0.0
+        && r.value > 0.0
+    {
+        log_value("SilentSeepageDepth", &d);
+        log_value("SilentSeepageRate", &r);
+        t.silent_seepage = Some(SilentSeepage {
+            depth: d.value,
+            rate: r.value,
+        });
+    }
+}
+
+/// The torpedoes' failure periods, wave-depth failure, transfer wait and storm reloading.
+fn tuning_torpedoes(t: &mut Tuning, settings: &ProfileSettings, patch: Option<&PatchSettings>) {
+    if let Some(rows) = patch.and_then(PatchSettings::failure_periods) {
+        let periods: Vec<FailurePeriod> = rows
+            .iter()
+            .map(|&(from, impact_dud, magnetic_failure)| FailurePeriod {
+                from,
+                impact_dud,
+                magnetic_failure,
+            })
+            .collect();
+        log_value("FailurePeriods", &from_patch(periods.len() as f64));
+        t.torpedo.failure_periods = periods;
+    } else if let Some(r) = settings.get_list("TORPEDOES", "FailurePeriods") {
+        let periods = parse_failure_periods(&r.value);
+        if periods.len() != r.value.len() {
+            tracing::warn!(
+                "profile FailurePeriods: unreadable entries ignored: {:?}",
+                r.value
+            );
+        }
+        log_value(
+            "FailurePeriods",
+            &Resolved {
+                value: periods.len(),
+                source: r.source,
+            },
+        );
+        t.torpedo.failure_periods = periods;
+    }
+    if let Some(r) = settings.get_bool("TORPEDOES", "WaveDepthFailure") {
+        log_value("WaveDepthFailure", &r);
+        t.torpedo.wave_depth_failure = r.value;
+    }
+    if let Some(r) = settings.get_bool("TORPEDOES", "DiveWaitsForTransfer") {
+        log_value("DiveWaitsForTransfer", &r);
+        t.dive_waits_for_transfer = r.value;
+    }
+    let wind = settings.get_f64("TORPEDOES", "StormReloadWind");
+    let depth = patch
+        .as_ref()
+        .and_then(|h| h.storm_reload_depth)
+        .map(from_patch)
+        .or_else(|| settings.get_f64("TORPEDOES", "StormReloadDepth"));
+    if let (Some(w), Some(d)) = (wind, depth) {
+        log_value("StormReloadWind", &w);
+        t.storm_reload = Some(StormReload {
+            wind: w.value,
+            depth: d.value,
+        });
+    }
+}
+
+/// The patch settings file's snorkel, diesel and bad-weather limits.
+fn tuning_patch_limits(t: &mut Tuning, patch: Option<&PatchSettings>) {
+    // Snorkel wind limits, diesel overload and bad-weather lengths: the packs' patch settings file
+    // (data) only; stock has none of them.
+    if let Some(h) = patch {
+        if let (Some(slow), Some(max)) = (h.snorkel_slow_wind, h.snorkel_max_wind) {
+            log_value("SnorkelSlowWind", &from_patch(slow));
+            log_value("SnorkelMaxWind", &from_patch(max));
+            t.snorkel_wind = Some(SnorkelWind { slow, max });
+        }
+        if let Some(d) = h.diesel_damage {
+            log_value("DieselDamageBase", &from_patch(d.p0));
+            t.diesel_overload = Some(DieselOverload {
+                base: d.p0,
+                factor: d.factors,
+                exponent: d.exponents,
+                floor: d.threshold,
+            });
+        }
+        if let (Some(fog), Some(storm)) = (h.max_fog_intervals, h.max_storm_intervals) {
+            log_value("MaxFogIntervals", &from_patch(fog));
+            log_value("MaxStormIntervals", &from_patch(storm));
+            t.bad_weather = Some(BadWeatherLimit {
+                fog_intervals: fog.max(0.0).round() as u32,
+                storm_intervals: storm.max(0.0).round() as u32,
+            });
+        }
+    }
+}
+
+/// Key of the least water under the keel a crash dive leaves, in a data set's global
+/// tuning file (OAE: 4 m; `notes/content/rules/misc.md`).
+pub(super) const DATA_CRASH_DIVE_KEEL: &str = "Minimum depth under keel crash dive";
+/// Its on/off switch in the same file.
+pub(super) const DATA_CRASH_DIVE_SWITCH: &str = "Switch crash depth correction on or off";
+
+/// The packs' combat rules (`documentation/simulation/tuning.md`): deck-container
+/// reloads (`[TORPEDOES] ExternalReloadSlowOnly`, `ExternalReloadSecure` = shortest,
+/// longest seconds), the crash dive's least water under the keel (the data's global
+/// tuning file first, then `[DIVING] CrashDiveKeel`), the silent-running depth creep
+/// (`[DIVING] SilentDepthCreep`), the push of near charges (`[DIVING] ChargePush`, m),
+/// the aircraft's homing torpedoes (`[AIRCRAFT] HomingTorpedoFrom` = `YYYYMMDD`,
+/// `HomingTorpedoSearch` s, `HomingTorpedoHullShare`) and the fixed forward radar beside
+/// a rotating one (`[SENSORS] FixedFrontRadar`). Stock: none of them.
+pub(super) fn load_combat_rules(
+    t: &mut Tuning,
+    global: Option<&GlobalTuning>,
+    settings: &ProfileSettings,
+) {
+    let slow = settings.get_bool("TORPEDOES", "ExternalReloadSlowOnly");
+    let secure = settings
+        .get_list("TORPEDOES", "ExternalReloadSecure")
+        .filter(|r| !r.value.is_empty());
+    if slow.is_some() || secure.is_some() {
+        let secs: Vec<f64> = secure
+            .as_ref()
+            .map(|r| {
+                r.value
+                    .iter()
+                    .filter_map(|v| v.trim().parse().ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let lo = secs.first().copied().unwrap_or(0.0).max(0.0);
+        let hi = secs.get(1).copied().unwrap_or(lo).max(lo);
+        if let Some(r) = &slow {
+            log_value("ExternalReloadSlowOnly", r);
+        }
+        if let Some(r) = &secure {
+            log_value("ExternalReloadSecure", r);
+        }
+        t.external_reload = Some(opensh_sim::tuning::ExternalReload {
+            slow_only: slow.is_some_and(|r| r.value),
+            secure: (lo, hi),
+        });
+    }
+    let data_keel = global.and_then(|g| {
+        let on = g.get_switch(DATA_CRASH_DIVE_SWITCH).is_none_or(|r| r.value);
+        g.get_f64(DATA_CRASH_DIVE_KEEL).filter(|_| on)
+    });
+    if let Some(r) = data_keel
+        .or_else(|| settings.get_f64("DIVING", "CrashDiveKeel"))
+        .filter(|r| r.value >= 0.0)
+    {
+        log_value("CrashDiveKeel", &r);
+        t.crash_dive_keel = Some(r.value);
+    }
+    if let Some(r) = settings.get_bool("DIVING", "SilentDepthCreep") {
+        log_value("SilentDepthCreep", &r);
+        t.silent_depth_creep = r.value;
+    }
+    if let Some(r) = settings
+        .get_f64("DIVING", "ChargePush")
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("ChargePush", &r);
+        t.charge_push = r.value;
+    }
+    if let Some(from) = settings
+        .get_i64("AIRCRAFT", "HomingTorpedoFrom")
+        .filter(|r| r.value > 0)
+    {
+        log_value("HomingTorpedoFrom", &from);
+        let num = |key: &str, default: f64| {
+            settings
+                .get_f64("AIRCRAFT", key)
+                .inspect(|r| log_value(key, r))
+                .map_or(default, |r| r.value)
+        };
+        t.air_homing = Some(opensh_sim::tuning::AirHoming {
+            from: u32::try_from(from.value).unwrap_or(u32::MAX),
+            search: num("HomingTorpedoSearch", 600.0).max(0.0),
+            hull_share: num("HomingTorpedoHullShare", 0.75).clamp(0.0, 1.0),
+        });
+    }
+    if let Some(r) = settings.get_bool("SENSORS", "FixedFrontRadar") {
+        log_value("FixedFrontRadar", &r);
+        t.fixed_front_radar = r.value;
+    }
+}
+
+/// The pack launcher's random options (OAE, mod-pack documentation; the forms are *our
+/// choice*): a patrol's random starting weather (`[WEATHER] RandomStart`), the enemy's
+/// sonar and hydrophone ranges × 1 ± `[SENSORS] RandomSonar` and the thermal layer's depth
+/// × 1 ± `RandomThermocline` per patrol. Stock and GWX: none.
+pub(super) fn load_random_options(t: &mut Tuning, settings: &ProfileSettings) {
+    if let Some(r) = settings.get_bool("WEATHER", "RandomStart") {
+        log_value("RandomStart", &r);
+        t.random_start_weather = r.value;
+    }
+    if let Some(r) = settings.get_f64("SENSORS", "RandomSonar") {
+        log_value("RandomSonar", &r);
+        t.sensor_factors.random_sonar = r.value.clamp(0.0, 0.9);
+    }
+    if let Some(r) = settings.get_f64("SENSORS", "RandomThermocline") {
+        log_value("RandomThermocline", &r);
+        t.sensor_factors.random_thermocline = r.value.clamp(0.0, 0.9);
+    }
+}

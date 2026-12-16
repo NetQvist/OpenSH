@@ -1,0 +1,214 @@
+use super::*;
+
+fn event(kind: SimEventKind) -> SimEvent {
+    SimEvent {
+        tick: Default::default(),
+        kind,
+    }
+}
+
+#[test]
+fn in_port_the_watch_stands_idle() {
+    let mut t = CueTracker::new();
+    t.set_harbour(Some(Harbour::Neutral));
+    assert_eq!(t.state(true, false), BoatState::InHarborNeutral);
+    t.set_harbour(Some(Harbour::Base));
+    assert_eq!(t.state(true, false), BoatState::InHarbor);
+    // An alarm in port still counts.
+    t.on_events(
+        &[event(SimEventKind::Pinged {
+            target: UnitId(0),
+            by: UnitId(1),
+        })],
+        Some((UnitId(0), DVec3::ZERO)),
+    );
+    assert_eq!(t.state(true, false), BoatState::Prey);
+    t.set_harbour(None);
+    t.advance(PREY_SECONDS + 1.0);
+    assert_eq!(t.state(true, false), BoatState::Stalker);
+}
+
+#[test]
+fn a_docked_career_port_switches_the_watch_to_its_harbour() {
+    use crate::campaign::career::{BoardReader, PatrolBoard};
+    let board = std::sync::Arc::new(std::sync::Mutex::new(PatrolBoard::default()));
+    let reader = BoardReader::new(board.clone());
+    let mut t = CueTracker::new();
+    t.set_harbour(Harbour::of_port(reader.docked()));
+    assert_eq!(t.state(true, false), BoatState::Stalker);
+    board.lock().unwrap().port = Some("Base".into());
+    t.set_harbour(Harbour::of_port(reader.docked()));
+    assert_eq!(t.state(true, false), BoatState::InHarbor);
+    board.lock().unwrap().port_foreign = true;
+    t.set_harbour(Harbour::of_port(reader.docked()));
+    assert_eq!(t.state(true, false), BoatState::InHarborNeutral);
+}
+
+#[test]
+fn reaction_clocks_round_trip() {
+    use opensh_save::Persist;
+    let mut t = CueTracker::new();
+    t.advance(40.0);
+    t.last_alarm = Some(12.0);
+    t.last_charge = Some(30.5);
+    t.last_shock = Some(31.0);
+    t.running.insert(UnitId(7));
+    t.running.insert(UnitId(3));
+    t.shots.insert(1, 38.0);
+    t.watched = Some((UnitId(9), true));
+    let mut s = opensh_save::DocSection::new("game crew");
+    t.save(&mut s, "cues");
+    let mut back = CueTracker::new();
+    back.load(&s, "cues").unwrap();
+    assert_eq!(back.time, t.time);
+    assert_eq!(back.last_alarm, t.last_alarm);
+    assert_eq!(back.last_charge, t.last_charge);
+    assert_eq!(back.last_damage, None);
+    assert_eq!(back.last_shock, t.last_shock);
+    assert_eq!(back.running, t.running);
+    assert_eq!(back.shots, t.shots);
+    assert_eq!(back.watched, t.watched);
+    // The crew is still alarmed after the load.
+    assert_eq!(back.state(false, false), t.state(false, false));
+}
+
+#[test]
+fn orders_map_to_graph_names() {
+    let o = order_of(&Command::Rudder(35.0));
+    assert_eq!(o[0].name, "Set_rudder");
+    assert_eq!(o[0].value, Some(-35.0));
+    assert_eq!(o[1].name, "Rudder_hard_to_starboard");
+    assert_eq!(order_of(&Command::CrashDive)[0].group, "AnyManeuver");
+    assert_eq!(
+        order_of(&Command::Telegraph(EngineOrder::Stop))[0].name,
+        "All_stop"
+    );
+    assert_eq!(order_of(&Command::Depth(0.0))[0].name, "Surface");
+}
+
+#[test]
+fn own_torpedoes_cheer_or_disappoint() {
+    let me = UnitId(0);
+    let fish = UnitId(7);
+    let mut t = CueTracker::new();
+    let at = Some((me, DVec3::ZERO));
+    let fired = |torpedo| {
+        event(SimEventKind::TorpedoFired {
+            shooter: me,
+            torpedo,
+            tube: 0,
+        })
+    };
+    t.on_events(&[fired(fish)], at);
+    assert_eq!(t.outcome, None);
+    t.on_events(
+        &[event(SimEventKind::TorpedoHit {
+            torpedo: fish,
+            target: UnitId(3),
+            position: DVec3::new(900.0, 0.0, 0.0),
+        })],
+        at,
+    );
+    assert_eq!(t.outcome.take(), Some(AttackOutcome::Success));
+    // A torpedo of someone else's running out is nothing to us.
+    t.on_events(
+        &[event(SimEventKind::TorpedoRanOut { torpedo: UnitId(9) })],
+        at,
+    );
+    assert_eq!(t.outcome, None);
+    t.on_events(&[fired(UnitId(8))], at);
+    t.on_events(
+        &[event(SimEventKind::TorpedoRanOut { torpedo: UnitId(8) })],
+        at,
+    );
+    assert_eq!(t.outcome.take(), Some(AttackOutcome::Failed));
+}
+
+#[test]
+fn moods_average_the_living() {
+    use opensh_sim::crew::{
+        Compartment, CompartmentView, CrewMemberView, CrewType, CrewView, EfficiencyLevel, Health,
+    };
+    let man = |fatigue, morale, health| CrewMemberView {
+        name: String::new(),
+        crew_type: CrewType::Sailor,
+        grade: 0,
+        qualifications: Vec::new(),
+        morale,
+        fatigue,
+        health,
+        compartment: Some(Compartment::CommandRoom),
+    };
+    let crew = CrewView {
+        compartments: vec![
+            CompartmentView {
+                compartment: Compartment::CommandRoom,
+                capacity: 6,
+                crew: vec![0, 1, 2],
+                level: EfficiencyLevel::Normal,
+                efficiency: 1.0,
+                bar: 0.5,
+                fatigue: 0.0,
+            },
+            CompartmentView {
+                compartment: Compartment::RadioRoom,
+                capacity: 2,
+                crew: vec![],
+                level: EfficiencyLevel::None,
+                efficiency: 0.0,
+                bar: 0.0,
+                fatigue: 0.0,
+            },
+        ],
+        members: vec![
+            man(0.2, 0.4, Health::Healthy),
+            man(0.6, 0.8, Health::Wounded),
+            man(1.0, 0.0, Health::Dead),
+        ],
+        ashore: 0,
+        refusal: None,
+        away: Vec::new(),
+        labels: Vec::new(),
+        voices: [None; 6],
+    };
+    let m = moods(&crew);
+    assert_eq!(men(&crew), [(2, 2), (1, 0)]);
+    assert_eq!(m.len(), 1);
+    assert_eq!(m[0].compartment, 2);
+    assert!((m[0].fatigue - 0.4).abs() < 1e-6);
+    assert!((m[0].morale - 0.6).abs() < 1e-6);
+}
+
+#[test]
+fn charges_shake_then_the_state_decays() {
+    let me = UnitId(0);
+    let mut t = CueTracker::new();
+    let at = DVec3::ZERO;
+    t.on_events(
+        &[event(SimEventKind::DepthChargeDetonated {
+            position: DVec3::new(30.0, 0.0, 0.0),
+            strength: 1.0,
+            range: 20.0,
+        })],
+        Some((me, at)),
+    );
+    assert_eq!(t.state(false, false), BoatState::ReadyForShake);
+    assert_eq!(t.state(true, false), BoatState::ReadyForShakeSurface);
+    let shock = t.shock.expect("shock");
+    assert!((shock - 50.0).abs() < 1e-3, "{shock}");
+    t.advance(SHAKE_SECONDS + 1.0);
+    assert_eq!(t.state(false, false), BoatState::Prey);
+    assert_eq!(t.state(true, false), BoatState::Prey);
+    t.advance(PREY_SECONDS);
+    assert_eq!(t.state(false, false), BoatState::Stalker);
+    // A far charge shakes nobody.
+    t.on_events(
+        &[event(SimEventKind::DepthChargeDetonated {
+            position: DVec3::new(500.0, 0.0, 0.0),
+            strength: 1.0,
+            range: 20.0,
+        })],
+        Some((me, at)),
+    );
+    assert_eq!(t.state(false, false), BoatState::Stalker);
+}

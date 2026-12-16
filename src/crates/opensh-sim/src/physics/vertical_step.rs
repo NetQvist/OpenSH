@@ -136,11 +136,8 @@ fn ballast(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) {
         vert,
         depth,
         plane_flow,
-        holding,
-        to,
         surfacing,
         diving,
-        keel,
         ..
     } = *s;
     // Surfacing: the helmsman comes up on the planes and blows near the surface (or at
@@ -216,6 +213,29 @@ fn ballast(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) {
     if surfacing || row.flood >= 1.0 {
         row.crash_vents = false;
     }
+    dive_tank(s, row, body, hurt);
+    // The compressors run surfaced and on the snorkel (the diesels' air), a damaged one
+    // at its health's share.
+    if SubmarineParams::surfaced(body) || row.snorkelling {
+        row.air = (row.air + DT * v::AIR_RECHARGE * hurt.compressor).min(1.0);
+    }
+}
+
+/// The dive (negative) tank this tick (a step of [`ballast`]).
+fn dive_tank(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) {
+    use vertical as v;
+    let Phase {
+        p,
+        vert,
+        depth,
+        plane_flow,
+        holding,
+        to,
+        surfacing,
+        diving,
+        keel,
+        ..
+    } = *s;
     // The dive (negative) tank: full in a crash dive down to periscope depth, then back to
     // its trim; in an ordinary depth change full to go down, empty to come up, back to the
     // trim near the depth ([`dive::dive_tank_target`]).
@@ -274,11 +294,6 @@ fn ballast(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) {
         row.air = (row.air - cost * share).max(0.0);
         row.negative - step * share
     };
-    // The compressors run surfaced and on the snorkel (the diesels' air), a damaged one
-    // at its health's share.
-    if SubmarineParams::surfaced(body) || row.snorkelling {
-        row.air = (row.air + DT * v::AIR_RECHARGE * hurt.compressor).min(1.0);
-    }
 }
 
 /// The trim of [`trim`]: the pitch inertia, the helmsman's wanted vertical rate, the
@@ -427,28 +442,7 @@ fn planes(s: &Phase, t: &Trim, row: &mut Row, body: &mut Body, hurt: &Hurt) {
     }
     // The bow's reference depth: out of the water once above the awash depth.
     let bow_out = depth - body.pitch.sin() * 0.5 * ship.hull.length < v::AWASH_DEPTH;
-    let wanted_pitch = if crash_levelling(s, row) {
-        v::wanted_pitch(wanted, drift, body.speed, (down, up))
-    } else if surfacing && row.blowing {
-        // Blowing ballast she comes up at the full angle, the bow breaking first, then
-        // levels (the observer, 2026-12-13, screenshots: about 15° bow-up from 60 m to the
-        // surface, level within about 7 s of the bow breaking).
-        if bow_out || depth <= v::AWASH_DEPTH {
-            0.0
-        } else {
-            up
-        }
-    } else if surfacing {
-        // Up on the planes, easing towards the surface as the helmsman does towards any
-        // depth (the blow's lift counts); level once the deck is out.
-        if depth > v::AWASH_DEPTH {
-            v::wanted_pitch(wanted, drift, body.speed, (down, up)).max(0.0)
-        } else {
-            0.0
-        }
-    } else {
-        v::wanted_pitch(wanted, drift, body.speed, (down, up))
-    };
+    let wanted_pitch = wanted_path(s, row, body, wanted, drift, (down, up), bow_out);
     let pitching = authority / inertia;
     // The planesmen put the planes over by the share of the steepest path they want (both
     // sets alike; the bow planes only once rigged out), held while the order waits; the
@@ -530,6 +524,45 @@ fn planes(s: &Phase, t: &Trim, row: &mut Row, body: &mut Body, hurt: &Hurt) {
         DT,
         DT,
     );
+}
+
+/// The path angle the planesmen want (a step of [`planes`]): levelling off a crash dive,
+/// coming up blowing or on the planes, or the helmsman's path within `(down, up)`.
+fn wanted_path(
+    s: &Phase,
+    row: &Row,
+    body: &Body,
+    wanted: f64,
+    drift: f64,
+    (down, up): (f64, f64),
+    bow_out: bool,
+) -> f64 {
+    use vertical as v;
+    let Phase {
+        depth, surfacing, ..
+    } = *s;
+    if crash_levelling(s, row) {
+        v::wanted_pitch(wanted, drift, body.speed, (down, up))
+    } else if surfacing && row.blowing {
+        // Blowing ballast she comes up at the full angle, the bow breaking first, then
+        // levels (the observer, 2026-12-13, screenshots: about 15° bow-up from 60 m to the
+        // surface, level within about 7 s of the bow breaking).
+        if bow_out || depth <= v::AWASH_DEPTH {
+            0.0
+        } else {
+            up
+        }
+    } else if surfacing {
+        // Up on the planes, easing towards the surface as the helmsman does towards any
+        // depth (the blow's lift counts); level once the deck is out.
+        if depth > v::AWASH_DEPTH {
+            v::wanted_pitch(wanted, drift, body.speed, (down, up)).max(0.0)
+        } else {
+            0.0
+        }
+    } else {
+        v::wanted_pitch(wanted, drift, body.speed, (down, up))
+    }
 }
 
 /// The vertical speed and position, and the end of a blow or a crash dive.

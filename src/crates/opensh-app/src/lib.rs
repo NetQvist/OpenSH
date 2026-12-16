@@ -20,25 +20,20 @@
 //! - [`coast`]: the land in a frame: ground textures, streamed terrain tiles with an upload
 //!   cap.
 //! - [`harbour`]: harbours and settlements assembled from the library pieces.
-//! - [`sinking`]: hull halves, debris models and particle sprites for sinking ships.
-//! - [`combat_sprites`]: the data textures for the gunfire spray and glow sprites.
+//!
+//! The unit and effect data for the renderer (wake strips, sprays, effects, sinking, hull
+//! marks, `textures::load_tga`) live in `opensh-fxdata`; the `pub use` lines below keep
+//! their old `opensh_app::` paths for one round while the users switch over.
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
-pub mod air_effects;
 pub mod caustics;
-pub mod charge_bursts;
 pub mod clouds;
 pub mod coast;
-pub mod combat_sprites;
 pub mod data;
-pub mod data_effects;
 pub mod drag_look;
 pub mod foam;
-pub mod funnel_smoke;
 pub mod harbour;
 pub mod help;
-pub mod hull;
-pub mod hull_bubbles;
 pub mod image_io;
 pub mod keys;
 pub mod logging;
@@ -46,17 +41,26 @@ pub mod mod_options;
 pub mod options;
 pub mod patch_settings;
 pub mod profile;
-pub mod prop_wash;
 pub mod scene;
 pub mod sea;
-pub mod ship_spray;
-pub mod sinking;
 pub mod sky_banks;
 pub mod sky_data;
 pub mod splash;
 pub mod storm;
-pub mod textures;
-pub mod torpedo_bubbles;
-pub mod visual_damage;
-pub mod wake_strip;
 pub mod worker;
+
+// Moved to `opensh-fxdata`; re-exported at the old paths until the users switch over.
+pub use opensh_fxdata::air_effects;
+pub use opensh_fxdata::charge_bursts;
+pub use opensh_fxdata::combat_sprites;
+pub use opensh_fxdata::data_effects;
+pub use opensh_fxdata::funnel_smoke;
+pub use opensh_fxdata::hull;
+pub use opensh_fxdata::hull_bubbles;
+pub use opensh_fxdata::prop_wash;
+pub use opensh_fxdata::ship_spray;
+pub use opensh_fxdata::sinking;
+pub use opensh_fxdata::textures;
+pub use opensh_fxdata::torpedo_bubbles;
+pub use opensh_fxdata::visual_damage;
+pub use opensh_fxdata::wake_strip;

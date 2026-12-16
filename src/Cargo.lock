@@ -1663,6 +1663,7 @@ dependencies = [
  "opensh-assets",
  "opensh-core",
  "opensh-formats",
+ "opensh-fxdata",
  "opensh-memtrack",
  "opensh-ocean",
  "opensh-render",
@@ -1742,6 +1743,19 @@ dependencies = [
  "opensh-testkit",
  "opensh-vfs",
  "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "opensh-fxdata"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "opensh-assets",
+ "opensh-core",
+ "opensh-formats",
+ "opensh-render",
+ "opensh-vfs",
  "tracing",
 ]
 

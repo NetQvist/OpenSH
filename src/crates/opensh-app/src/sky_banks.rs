@@ -16,7 +16,7 @@ use opensh_formats::controllers::{self, Value};
 use opensh_render::scene::{ColorSpace, TextureData};
 use opensh_render::{SkyBank, SkyBanks};
 
-use crate::data_effects::data_bitmap;
+use opensh_fxdata::data_effects::data_bitmap;
 use opensh_vfs::Vfs;
 
 /// The sky scene's simulation file.

@@ -2,6 +2,16 @@
 
 use super::*;
 
+mod record;
+
+/// The light of a frame: the weather's lighting and uniforms, the shadow cascades.
+struct FrameLight {
+    weather_lighting: Lighting,
+    weather_uniforms: WeatherUniforms,
+    cascades: Vec<crate::shadow::Cascade>,
+    shadow_instances: u32,
+}
+
 impl Renderer {
     pub(super) fn ensure_targets(&mut self, width: u32, height: u32) {
         let levels = self.bloom_levels(width, height);
@@ -88,31 +98,14 @@ impl Renderer {
         let source;
         let mut out = out;
         if main {
-            let ((w3, h3), compose) = self.main_view_size(width, height);
-            self.ensure_targets(w3, h3);
-            if motion {
-                temporal.ensure_targets(
-                    &self.ctx.device,
-                    (w3, h3),
-                    (width, height),
-                    temporal_on,
-                    None,
-                );
-            }
-            if compose {
-                let write = temporal_on
-                    .then(|| temporal.histories().map(|(_, w)| w.clone()))
-                    .flatten();
-                let motion_view = (motion && g.motion_blur > 0.0)
-                    .then(|| temporal.targets().map(|t| t.motion.clone()))
-                    .flatten();
-                source = self.prepare_compose(
-                    (w3, h3),
-                    (width, height, out.format),
-                    write.as_ref(),
-                    motion_view.as_ref(),
-                    hdr,
-                );
+            let (composed, (w3, h3)) = self.prepare_main_view(
+                &mut temporal,
+                (width, height, out.format),
+                (motion, temporal_on),
+                hdr,
+            );
+            if let Some(composed) = composed {
+                source = composed;
                 post.finish = Some(out);
                 out = FrameOutput {
                     view: &source,
@@ -198,56 +191,16 @@ impl Renderer {
         let casters = self.prepare_draws(frame, &cull, scratch)?;
         let aspect = width as f32 / height as f32;
         let indoor = main && self.interior.is_some();
-        // The light under the weather and by the moon; the block for weather.wgsl.
-        let (weather_lighting, weather_uniforms) = if indoor {
-            (frame.lighting, WeatherUniforms::off())
-        } else {
-            self.weather.prepare(&frame.lighting)
-        };
+        let FrameLight {
+            weather_lighting,
+            weather_uniforms,
+            cascades,
+            shadow_instances,
+        } = self.prepare_light(frame, (aspect, casters), (main, indoor), scratch);
         let lighting = &weather_lighting;
-        let cascades = if main && !indoor && lighting.sun_color.max_element() > 0.0 {
-            fit_cascades(
-                &camera,
-                aspect,
-                lighting.direction_to_sun,
-                &self.shadow.settings(),
-                casters,
-            )
-        } else {
-            Vec::new()
-        };
-        let shadow_instances = self.prepare_shadow_draws(&cascades, scratch);
-        // The jitter and the motion vectors' inputs (`documentation/rendering/temporal.md`).
-        let output_size = post
-            .finish
-            .or(post.picture)
-            .map_or((width, height), |f| (f.width, f.height));
-        let peak = if self.hdr_frame[0] > 0.5 {
-            opensh_core::color::linear_to_srgb_unclamped(self.hdr_frame[1])
-        } else {
-            1.0
-        };
         let mut moving = std::mem::take(&mut self.moving);
-        let temporal_frame = post.motion.then(|| {
-            temporal.begin(
-                &camera,
-                self.render_origin,
-                ((width, height), output_size),
-                post.temporal,
-                peak,
-                frame.instances,
-                &self.morphed,
-                &mut moving,
-            )
-        });
-        self.jittered = temporal_frame.filter(|_| post.temporal).map(|t| t.jittered);
-        // Upscaling: the textures sample the level the output's size would (as FSR 2
-        // advises), so the history gathers their detail.
-        self.lod_bias = if post.temporal && output_size.1 > height {
-            (height as f32 / output_size.1 as f32).log2()
-        } else {
-            0.0
-        };
+        let temporal_frame =
+            self.begin_temporal(temporal, frame, &post, (width, height), &mut moving);
         let bloom_levels = match view {
             Some(v) => v.targets.bloom.as_ref(),
             None => self.targets.as_ref().and_then(|t| t.bloom.as_ref()),
@@ -255,97 +208,26 @@ impl Renderer {
         .map_or(0, |b| b.views.len() as u32);
 
         // Upload per-frame data.
-        let device = &self.ctx.device;
-        let queue = &self.ctx.queue;
-        // The night and twilight glow (direction-less, on top of the clear sky) for the water
-        // body's scale to the horizon.
-        let glow = glam::Vec3::from_slice(&weather_uniforms.night_sky[..3])
-            + glam::Vec3::from_slice(&weather_uniforms.moon_sky[..3]);
-        let ocean = !indoor
-            && self
-                .ocean
-                .prepare(device, queue, &camera, &frame.lighting, glow, {
-                    // The overcast deck's share of the sky (its cover × the overcast texture's).
-                    weather_uniforms.clouds[0] * weather_uniforms.clouds[3]
-                });
-        // The sea's grids of this frame's time, blended on the GPU (only when it is drawn).
-        if ocean {
-            self.ocean
-                .record_blend(device, queue, encoder, post.motion, main);
-        }
-        let terrain = !indoor && self.terrain.prepare(device, queue, &camera, aspect);
-        // Effects: wakes into the ocean's uniforms, particles into the effects pass. None
-        // indoors.
-        let mut fx = self.effects_settings;
-        if indoor {
-            fx.particles = false;
-            fx.wakes = false;
-        }
-        let v = FrameView {
-            camera: &camera,
-            width,
-            height,
-            indoor,
-            ocean,
-            lighting,
-            fx,
-        };
-        let slot = if main {
-            ReflectionSlot::Main
-        } else {
-            ReflectionSlot::Secondary
-        };
-        let reflection = if ocean {
-            self.prepare_reflection(&camera, (width, height), slot, scratch)
-        } else {
-            None
-        };
-        let mut sea = self.prepare_sea_effects(&v, scratch, encoder);
-        self.prepare_particles(&v, &mut sea, scratch);
-        self.write_frame_uniforms(
-            &v,
-            &cascades,
-            weather_uniforms,
-            &sea.ships,
-            reflection.as_ref(),
+        let (ocean, terrain) = self.prepare_sea_and_terrain(
+            encoder,
+            frame,
+            (&camera, aspect),
+            (main, indoor),
+            (post.motion, &weather_uniforms),
+        );
+        let (wakes, reflection_slot) = self.prepare_effects(
+            encoder,
+            (&camera, width, height),
+            (main, indoor, ocean),
+            (lighting, &cascades, weather_uniforms),
             scratch,
         );
-        // The main view's volumetric clouds (`documentation/rendering/clouds.md`).
-        let volumetric = main
-            && !indoor
-            && !self.camera_under_water
-            && matches!(lighting.background, Background::Sky(_))
-            && self.weather.settings.clouds == crate::weather::CloudQuality::Volumetric;
-        let volume = self.weather.volume;
-        self.clouds.prepare(
-            &self.ctx.device,
-            &self.ctx.queue,
-            volumetric.then_some(crate::pass::clouds::CloudsInput {
-                camera: &camera,
-                aspect,
-                origin: self.render_origin,
-                size: (width, height),
-                weather: &weather_uniforms,
-                volume: &volume,
-            }),
-        );
-        // The data's cloud banks (`documentation/rendering/sky-banks.md`): with any clouds.
-        let banks = main
-            && !indoor
-            && !self.camera_under_water
-            && matches!(lighting.background, Background::Sky(_))
-            && self.weather.settings.clouds.on();
-        let wake = opensh_core::color::srgb_to_linear_rgb_clamped(self.ocean.look().wake);
-        self.sky_banks.prepare(
-            &self.ctx.device,
-            &self.ctx.queue,
-            banks.then_some(crate::pass::sky_banks::BanksInput {
-                camera: &camera,
-                aspect,
-                size: (width, height),
-                time: self.effects.time,
-                tint: wake,
-            }),
+        self.prepare_sky_layers(
+            &camera,
+            (width, height),
+            (main, indoor),
+            lighting,
+            &weather_uniforms,
         );
         // The sky just above the horizon (all azimuths) and how much the sun can glitter
         // (its height, the clouds' mean transmittance): the meter's ceiling.
@@ -363,16 +245,7 @@ impl Renderer {
         self.tonemap
             .prepare(&self.ctx.device, out.format, post.encode);
         if let Some(t) = &temporal_frame {
-            self.velocity
-                .prepare(&self.ctx.device, &self.ctx.queue, &t.velocity, &moving);
-            if post.temporal {
-                self.taa.prepare(
-                    &self.ctx.device,
-                    &self.ctx.queue,
-                    &t.taa,
-                    post.picture.map(|p| p.format),
-                );
-            }
+            self.prepare_temporal_passes(t, &post, &moving);
         }
         self.moving = moving;
 
@@ -381,13 +254,13 @@ impl Renderer {
             Background::Sky(_) => (glam::Vec3::ZERO, true),
         };
         let mut stats = FrameStats {
-            wakes: sea.wakes,
+            wakes,
             culled_instances: (frame.instances.len() - scratch.batches.batches_instances()) as u32,
             shadow_instances,
             ..Default::default()
         };
         let passes = Passes {
-            reflection: reflection.is_some().then_some(slot),
+            reflection: reflection_slot,
             cascades: cascades.len(),
             clear,
             sky,
@@ -408,6 +281,278 @@ impl Renderer {
             temporal.finish();
         }
         Ok(stats)
+    }
+
+    /// The effects of the frame: wakes into the ocean's uniforms, particles into the effects
+    /// pass (none indoors), then the frame uniforms. Returns the number of wakes drawn and the
+    /// reflection's slot when it is drawn.
+    fn prepare_effects(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        (camera, width, height): (&Camera, u32, u32),
+        (main, indoor, ocean): (bool, bool, bool),
+        (lighting, cascades, weather_uniforms): (
+            &Lighting,
+            &[crate::shadow::Cascade],
+            WeatherUniforms,
+        ),
+        scratch: &mut FrameScratch,
+    ) -> (u32, Option<ReflectionSlot>) {
+        // Effects: wakes into the ocean's uniforms, particles into the effects pass. None
+        // indoors.
+        let mut fx = self.effects_settings;
+        if indoor {
+            fx.particles = false;
+            fx.wakes = false;
+        }
+        let v = FrameView {
+            camera,
+            width,
+            height,
+            indoor,
+            ocean,
+            lighting,
+            fx,
+        };
+        let slot = if main {
+            ReflectionSlot::Main
+        } else {
+            ReflectionSlot::Secondary
+        };
+        let reflection = if ocean {
+            self.prepare_reflection(camera, (width, height), slot, scratch)
+        } else {
+            None
+        };
+        let mut sea = self.prepare_sea_effects(&v, scratch, encoder);
+        self.prepare_particles(&v, &mut sea, scratch);
+        self.write_frame_uniforms(
+            &v,
+            cascades,
+            weather_uniforms,
+            &sea.ships,
+            reflection.as_ref(),
+            scratch,
+        );
+        (sea.wakes, reflection.is_some().then_some(slot))
+    }
+
+    /// The jitter and the motion vectors' inputs (`documentation/rendering/temporal.md`) of a
+    /// frame drawn at `(width, height)`; `moving` takes the instances that moved.
+    fn begin_temporal(
+        &mut self,
+        temporal: &mut crate::temporal::TemporalView,
+        frame: &FrameDesc<'_>,
+        post: &Post<'_>,
+        (width, height): (u32, u32),
+        moving: &mut Vec<(MeshHandle, crate::temporal::MovingRaw)>,
+    ) -> Option<crate::temporal::TemporalFrame> {
+        // The jitter and the motion vectors' inputs (`documentation/rendering/temporal.md`).
+        let output_size = post
+            .finish
+            .or(post.picture)
+            .map_or((width, height), |f| (f.width, f.height));
+        let peak = if self.hdr_frame[0] > 0.5 {
+            opensh_core::color::linear_to_srgb_unclamped(self.hdr_frame[1])
+        } else {
+            1.0
+        };
+        let temporal_frame = post.motion.then(|| {
+            temporal.begin(
+                &frame.camera,
+                self.render_origin,
+                ((width, height), output_size),
+                post.temporal,
+                peak,
+                frame.instances,
+                &self.morphed,
+                moving,
+            )
+        });
+        self.jittered = temporal_frame.filter(|_| post.temporal).map(|t| t.jittered);
+        // Upscaling: the textures sample the level the output's size would (as FSR 2
+        // advises), so the history gathers their detail.
+        self.lod_bias = if post.temporal && output_size.1 > height {
+            (height as f32 / output_size.1 as f32).log2()
+        } else {
+            0.0
+        };
+        temporal_frame
+    }
+
+    /// The main view's volumetric clouds (`documentation/rendering/clouds.md`) and the data's
+    /// cloud banks (`documentation/rendering/sky-banks.md`), prepared for this view.
+    fn prepare_sky_layers(
+        &mut self,
+        camera: &Camera,
+        (width, height): (u32, u32),
+        (main, indoor): (bool, bool),
+        lighting: &Lighting,
+        weather_uniforms: &WeatherUniforms,
+    ) {
+        let aspect = width as f32 / height as f32;
+        let volumetric = main
+            && !indoor
+            && !self.camera_under_water
+            && matches!(lighting.background, Background::Sky(_))
+            && self.weather.settings.clouds == crate::weather::CloudQuality::Volumetric;
+        let volume = self.weather.volume;
+        self.clouds.prepare(
+            &self.ctx.device,
+            &self.ctx.queue,
+            volumetric.then_some(crate::pass::clouds::CloudsInput {
+                camera,
+                aspect,
+                origin: self.render_origin,
+                size: (width, height),
+                weather: weather_uniforms,
+                volume: &volume,
+            }),
+        );
+        // The data's cloud banks (`documentation/rendering/sky-banks.md`): with any clouds.
+        let banks = main
+            && !indoor
+            && !self.camera_under_water
+            && matches!(lighting.background, Background::Sky(_))
+            && self.weather.settings.clouds.on();
+        let wake = opensh_core::color::srgb_to_linear_rgb_clamped(self.ocean.look().wake);
+        self.sky_banks.prepare(
+            &self.ctx.device,
+            &self.ctx.queue,
+            banks.then_some(crate::pass::sky_banks::BanksInput {
+                camera,
+                aspect,
+                size: (width, height),
+                time: self.effects.time,
+                tint: wake,
+            }),
+        );
+    }
+
+    /// The velocity and temporal passes' uniforms for the frame's temporal state.
+    fn prepare_temporal_passes(
+        &mut self,
+        t: &crate::temporal::TemporalFrame,
+        post: &Post<'_>,
+        moving: &[(MeshHandle, crate::temporal::MovingRaw)],
+    ) {
+        self.velocity
+            .prepare(&self.ctx.device, &self.ctx.queue, &t.velocity, moving);
+        if post.temporal {
+            self.taa.prepare(
+                &self.ctx.device,
+                &self.ctx.queue,
+                &t.taa,
+                post.picture.map(|p| p.format),
+            );
+        }
+    }
+
+    /// The sea (its grids of this frame's time, blended on the GPU) and the terrain for the
+    /// view; whether each is drawn.
+    fn prepare_sea_and_terrain(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &FrameDesc<'_>,
+        (camera, aspect): (&Camera, f32),
+        (main, indoor): (bool, bool),
+        (motion, weather_uniforms): (bool, &WeatherUniforms),
+    ) -> (bool, bool) {
+        let device = &self.ctx.device;
+        let queue = &self.ctx.queue;
+        // The night and twilight glow (direction-less, on top of the clear sky) for the water
+        // body's scale to the horizon.
+        let glow = glam::Vec3::from_slice(&weather_uniforms.night_sky[..3])
+            + glam::Vec3::from_slice(&weather_uniforms.moon_sky[..3]);
+        let ocean = !indoor
+            && self
+                .ocean
+                .prepare(device, queue, camera, &frame.lighting, glow, {
+                    // The overcast deck's share of the sky (its cover × the overcast texture's).
+                    weather_uniforms.clouds[0] * weather_uniforms.clouds[3]
+                });
+        // The sea's grids of this frame's time, blended on the GPU (only when it is drawn).
+        if ocean {
+            self.ocean
+                .record_blend(device, queue, encoder, motion, main);
+        }
+        let terrain = !indoor && self.terrain.prepare(device, queue, camera, aspect);
+        (ocean, terrain)
+    }
+
+    /// The light under the weather and by the moon (the block for weather.wgsl) and the sun's
+    /// shadow cascades for the view, with the shadow instances.
+    fn prepare_light(
+        &mut self,
+        frame: &FrameDesc<'_>,
+        (aspect, casters): (f32, Aabb),
+        (main, indoor): (bool, bool),
+        scratch: &mut FrameScratch,
+    ) -> FrameLight {
+        let camera = frame.camera;
+        let (weather_lighting, weather_uniforms) = if indoor {
+            (frame.lighting, WeatherUniforms::off())
+        } else {
+            self.weather.prepare(&frame.lighting)
+        };
+        let lighting = &weather_lighting;
+        let cascades = if main && !indoor && lighting.sun_color.max_element() > 0.0 {
+            fit_cascades(
+                &camera,
+                aspect,
+                lighting.direction_to_sun,
+                &self.shadow.settings(),
+                casters,
+            )
+        } else {
+            Vec::new()
+        };
+        let shadow_instances = self.prepare_shadow_draws(&cascades, scratch);
+        FrameLight {
+            weather_lighting,
+            weather_uniforms,
+            cascades,
+            shadow_instances,
+        }
+    }
+
+    /// The main view's targets at the render scale (and their temporal history): the compose
+    /// pass's source picture, when the display settings need that pass, and the render size.
+    fn prepare_main_view(
+        &mut self,
+        temporal: &mut crate::temporal::TemporalView,
+        (width, height, format): (u32, u32, wgpu::TextureFormat),
+        (motion, temporal_on): (bool, bool),
+        hdr: Option<(f32, f32)>,
+    ) -> (Option<wgpu::TextureView>, (u32, u32)) {
+        let g = self.graphics;
+        let ((w3, h3), compose) = self.main_view_size(width, height);
+        self.ensure_targets(w3, h3);
+        if motion {
+            temporal.ensure_targets(
+                &self.ctx.device,
+                (w3, h3),
+                (width, height),
+                temporal_on,
+                None,
+            );
+        }
+        let source = compose.then(|| {
+            let write = temporal_on
+                .then(|| temporal.histories().map(|(_, w)| w.clone()))
+                .flatten();
+            let motion_view = (motion && g.motion_blur > 0.0)
+                .then(|| temporal.targets().map(|t| t.motion.clone()))
+                .flatten();
+            self.prepare_compose(
+                (w3, h3),
+                (width, height, format),
+                write.as_ref(),
+                motion_view.as_ref(),
+                hdr,
+            )
+        });
+        (source, (w3, h3))
     }
 
     /// A main frame whose 3D scene a full-screen page hides ([`Self::set_world_hidden`]):
@@ -459,183 +604,6 @@ impl Renderer {
             self.compose.record(encoder, f.view, f.format);
         }
         stats
-    }
-
-    /// Records the pass sequence (the frame graph); `post.finish` is the output of the
-    /// compose pass when it runs (then `out` is its source), `post.picture` the secondary
-    /// view's picture written by the temporal pass (then `out` is its source).
-    #[allow(clippy::too_many_arguments)]
-    fn record_passes(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        batches: &crate::batch::Batches,
-        (out, post): (FrameOutput<'_>, Post<'_>),
-        view: Option<ViewTargets<'_>>,
-        passes: &Passes,
-        temporal: &crate::temporal::TemporalView,
-        stats: &mut FrameStats,
-    ) {
-        let main = view.is_none();
-        let device = &self.ctx.device;
-        let cx = PassContext {
-            targets: match view {
-                Some(v) => v.targets,
-                None => self.targets.as_ref().expect("targets created above"),
-            },
-            batches: &batches.batches,
-            shadow_batches: &batches.shadow,
-            meshes: &self.meshes,
-            materials: &self.materials,
-            instances: &self.instance_buffer,
-            frame_bind_group: &self.frame_bind_group,
-        };
-
-        // GPU timing (`gpu_timer::PASSES`): a stamp before the first pass and after each.
-        let timed = main && self.gpu_timer.begin(device);
-        let timer = &self.gpu_timer;
-        let mark = |encoder: &mut wgpu::CommandEncoder, i: u32| {
-            if timed {
-                timer.mark(encoder, i);
-            }
-        };
-
-        // The shadow cascades and the reflection read nothing the frame's other passes
-        // write: in a window frame they go into an encoder of their own, finished on a
-        // worker while the caller finishes the rest (`Self::take_early_commands`,
-        // `documentation/rendering/frame-survey.md`, proposal A (2)).
-        let mut early =
-            (main && self.split_finish && (passes.cascades > 0 || passes.reflection.is_some()))
-                .then(|| {
-                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("shadows and reflection"),
-                    })
-                });
-        let split = early.is_some();
-        {
-            let encoder = early.as_mut().unwrap_or(&mut *encoder);
-            // The frame graph: passes in order. Add a pass here and in documentation/rendering/README.md.
-            mark(encoder, 0);
-            self.shadow.record(encoder, &cx, passes.cascades, stats);
-            mark(encoder, 1);
-            if let Some(slot) = passes.reflection {
-                self.reflection.record(
-                    encoder,
-                    &cx,
-                    slot,
-                    &self.reflection_frame_bind_group,
-                    &batches.reflection,
-                    passes.terrain.then_some(&self.terrain),
-                    stats,
-                );
-            }
-            if !split {
-                mark(encoder, 2);
-            }
-        }
-        // Split: the stamp after the reflection is the main encoder's first, after the sea's
-        // blend recorded before the passes (so the forward pass's time is its own; the
-        // reflection's then holds the blend).
-        if split {
-            mark(encoder, 2);
-        }
-        let slot = if main {
-            ReflectionSlot::Main
-        } else {
-            ReflectionSlot::Secondary
-        };
-        let reflection = self
-            .reflection
-            .ocean_bind_group(slot, passes.reflection.is_some());
-        if main {
-            self.clouds.record(encoder, cx.frame_bind_group);
-            self.sky_banks.record(encoder);
-        }
-        self.forward.record(
-            device,
-            encoder,
-            &cx,
-            passes.clear,
-            passes
-                .sky
-                .then(|| (self.clouds.sky_group(main), self.sky_banks.sky_group(main))),
-            passes.terrain.then_some(&self.terrain),
-            passes.ocean.then_some((&self.ocean, reflection)),
-            self.effects_pass.count() > 0
-                || self.precip.count() > 0
-                || self.glare.active()
-                || post.motion,
-            main,
-            stats,
-        );
-        mark(encoder, 3);
-        // Motion vectors (`documentation/rendering/temporal.md`) right after the forward
-        // pass: the particles then write their coverage into the temporal mask (the
-        // reactive mask) under temporal anti-aliasing.
-        let targets = post.motion.then(|| temporal.targets()).flatten();
-        if let (Some(t), Some(sun)) = (targets, temporal.sun()) {
-            let into = crate::pass::velocity::VelocityTargets {
-                motion: &t.motion,
-                mask: &t.mask,
-                sun,
-            };
-            self.velocity.record(
-                device,
-                encoder,
-                (cx.frame_bind_group, &cx.targets.depth),
-                into,
-                passes.ocean.then_some(&self.ocean),
-                &self.meshes,
-                &|m| {
-                    self.morphed
-                        .contains(&m)
-                        .then(|| self.morphs.previous(m))
-                        .flatten()
-                },
-                &self.moving,
-            );
-        }
-        let reactive = targets.filter(|_| post.temporal).map(|t| &t.mask);
-        self.effects_pass
-            .record(device, encoder, &cx, reactive, stats);
-        mark(encoder, 4);
-        self.precip.record(device, encoder, &cx, reactive, stats);
-        self.glare.record(device, encoder, &cx, stats);
-        mark(encoder, 5);
-        self.exposure_pass
-            .record(encoder, &cx, passes.auto_exposure, stats);
-        mark(encoder, 6);
-        self.bloom_pass.record(encoder, &cx, stats);
-        mark(encoder, 7);
-        if main {
-            self.ui.record(encoder, stats);
-        }
-        mark(encoder, 8);
-        self.tonemap
-            .record(encoder, &cx, out.view, (out.format, post.encode));
-        mark(encoder, 9);
-        // The temporal pass, then the compose pass (`documentation/rendering/temporal.md`).
-        if post.temporal
-            && let (Some(t), Some((read, write))) = (targets, temporal.histories())
-        {
-            let targets = crate::pass::taa::TaaTargets {
-                current: out.view,
-                motion: &t.motion,
-                mask: &t.mask,
-                history: read,
-                output: write,
-                picture: post.picture.map(|p| (p.view, p.format)),
-            };
-            self.taa
-                .record(device, encoder, &targets, &self.linear_clamp);
-        }
-        if let Some(f) = post.finish {
-            self.compose.record(encoder, f.view, f.format);
-        }
-        mark(encoder, 10);
-        if timed {
-            self.gpu_timer.resolve(encoder);
-        }
-        self.early_commands = early;
     }
 }
 

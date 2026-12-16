@@ -1,0 +1,174 @@
+use super::*;
+use glam::DVec3;
+use opensh_sim::Tick;
+use opensh_sim::snapshot::{PlayerView, UnitView};
+
+fn unit(id: u32, kind: UnitKind, side: Side, category: ShipCategory) -> UnitView {
+    UnitView {
+        id: UnitId(id),
+        kind,
+        side,
+        category,
+        alive: true,
+        ..UnitView::default()
+    }
+}
+
+fn snap() -> Snapshot {
+    Snapshot {
+        units: vec![
+            unit(0, UnitKind::Submarine, Side::Axis, ShipCategory::Submarine),
+            unit(1, UnitKind::Ship, Side::Allies, ShipCategory::Warship),
+            unit(2, UnitKind::Ship, Side::Allies, ShipCategory::Merchant),
+        ],
+        player: Some(PlayerView {
+            id: UnitId(0),
+            ..PlayerView::default()
+        }),
+        tick: Tick(0),
+        contacts: Vec::new(),
+        depth_charges: Vec::new(),
+        weather: None,
+        hazards: Default::default(),
+        land: Vec::new(),
+        clock_shift_s: 0,
+        sea_scale: Default::default(),
+    }
+}
+
+fn at(seconds: f64, kind: SimEventKind) -> SimEvent {
+    SimEvent {
+        tick: Tick((seconds * f64::from(opensh_sim::TICKS_PER_SECOND)) as u64),
+        kind,
+    }
+}
+
+fn player(s: &mut Snapshot) -> &mut PlayerView {
+    s.player.as_mut().unwrap()
+}
+
+#[test]
+fn back_in_harbour_is_joy() {
+    let mut s = snap();
+    let mut d = MusicDirector::default();
+    player(&mut s).fittings.in_harbour = true;
+    assert_eq!(d.situation(&s, 0.0), Situation::Begin, "the patrol's start");
+    player(&mut s).fittings.in_harbour = false;
+    assert_eq!(d.situation(&s, 10.0), Situation::Normal);
+    player(&mut s).fittings.in_harbour = true;
+    assert_eq!(d.situation(&s, 5000.0), Situation::Joy, "home again");
+    // A threat in port still comes first.
+    player(&mut s).detection_time = Some(0.0);
+    assert_eq!(d.situation(&s, 5001.0), Situation::Tension);
+}
+
+#[test]
+fn mission_accomplished_is_joy_for_the_hold() {
+    let s = snap();
+    let mut d = MusicDirector::new(20.0);
+    let done = |status| SimEventKind::MissionStatusChanged { status };
+    d.on_events(&[at(100.0, done(MissionStatus::Failed))], &s);
+    assert_eq!(d.situation(&s, 101.0), Situation::Normal);
+    d.on_events(&[at(200.0, done(MissionStatus::Accomplished))], &s);
+    assert_eq!(d.situation(&s, 201.0), Situation::Joy);
+    assert_eq!(d.situation(&s, 219.0), Situation::Joy);
+    assert_eq!(d.situation(&s, 221.0), Situation::Normal);
+}
+
+#[test]
+fn harbour_then_patrol_with_no_hold() {
+    let mut s = snap();
+    let mut d = MusicDirector::default();
+    player(&mut s).fittings.in_harbour = true;
+    assert_eq!(d.situation(&s, 0.0), Situation::Begin);
+    player(&mut s).fittings.in_harbour = false;
+    assert_eq!(d.situation(&s, 1.0), Situation::Normal, "follows at once");
+}
+
+#[test]
+fn detected_is_tension_and_deep_is_high_tension() {
+    let mut s = snap();
+    let mut d = MusicDirector::default();
+    player(&mut s).detection_time = Some(0.0);
+    player(&mut s).keel_depth = 12.0;
+    assert_eq!(d.situation(&s, 10.0), Situation::Tension);
+    player(&mut s).keel_depth = TENSION_DEPTH + 5.0;
+    assert_eq!(d.situation(&s, 11.0), Situation::HighTension);
+    player(&mut s).keel_depth = 12.0;
+    assert_eq!(d.situation(&s, 12.0), Situation::Tension);
+    // Lost: back to the patrol music straight away (the player's timing smooths it).
+    player(&mut s).detection_time = Some(300.0);
+    assert_eq!(d.situation(&s, 13.0), Situation::Normal);
+}
+
+#[test]
+fn charges_in_the_water_and_torpedoes() {
+    let mut s = snap();
+    let mut d = MusicDirector::default();
+    s.depth_charges.push(opensh_sim::asw::DepthChargeView {
+        position: DVec3::new(0.0, -30.0, 300.0),
+        fall_speed: 3.0,
+        contact: false,
+        name: String::new(),
+    });
+    assert_eq!(d.situation(&s, 10.0), Situation::HighTension);
+    // A far pattern does not count.
+    s.depth_charges[0].position.z = 9000.0;
+    assert_eq!(d.situation(&s, 11.0), Situation::Normal);
+    // A running torpedo: battle, above every tension.
+    let mut torpedo = unit(3, UnitKind::Torpedo, Side::Axis, ShipCategory::Other);
+    torpedo.launcher = Some(UnitId(0));
+    s.units.push(torpedo);
+    player(&mut s).detection_time = Some(0.0);
+    assert_eq!(d.situation(&s, 12.0), Situation::Battle);
+    s.units[3].alive = false;
+    assert_eq!(d.situation(&s, 13.0), Situation::Tension);
+}
+
+#[test]
+fn warship_contact_is_tension() {
+    let mut s = snap();
+    let mut d = MusicDirector::default();
+    s.contacts.push(opensh_sim::sensors::ContactView {
+        target: UnitId(2),
+        bearing: 0.0,
+        range: 3000.0,
+    });
+    // A merchant in contact: no tension.
+    assert_eq!(d.situation(&s, 500.0), Situation::Normal);
+    s.contacts[0].target = UnitId(1);
+    assert_eq!(d.situation(&s, 500.0), Situation::Tension);
+}
+
+#[test]
+fn victory_only_for_the_players_hits_and_defeat_sticks() {
+    let mut s = snap();
+    let mut torpedo = unit(3, UnitKind::Torpedo, Side::Axis, ShipCategory::Other);
+    torpedo.launcher = Some(UnitId(0));
+    torpedo.alive = false;
+    s.units.push(torpedo);
+    let mut d = MusicDirector::new(20.0);
+    d.situation(&s, 0.0);
+    // Unit 1 sinks without a hit by the player: no victory.
+    d.on_events(&[at(100.0, SimEventKind::Sunk { unit: UnitId(1) })], &s);
+    assert_ne!(d.situation(&s, 101.0), Situation::Victory);
+    d.on_events(
+        &[
+            at(
+                300.0,
+                SimEventKind::TorpedoHit {
+                    torpedo: UnitId(3),
+                    target: UnitId(2),
+                    position: DVec3::ZERO,
+                },
+            ),
+            at(400.0, SimEventKind::Sunk { unit: UnitId(2) }),
+        ],
+        &s,
+    );
+    assert_eq!(d.situation(&s, 410.0), Situation::Victory);
+    assert_eq!(d.situation(&s, 421.0), Situation::Normal);
+    d.on_events(&[at(1000.0, SimEventKind::Sunk { unit: UnitId(0) })], &s);
+    assert_eq!(d.situation(&s, 1001.0), Situation::Defeat);
+    assert_eq!(d.situation(&s, 9000.0), Situation::Defeat);
+}

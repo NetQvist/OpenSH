@@ -140,92 +140,10 @@ impl CloudsPass {
         sky_layout: &wgpu::BindGroupLayout,
         compute: bool,
     ) -> Self {
-        let fragment = wgpu::ShaderStages::FRAGMENT;
-        let volume_entry = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: fragment,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D3,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let march_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("clouds march"),
-            entries: &[
-                uniform_entry(0, fragment),
-                volume_entry(1),
-                volume_entry(2),
-                sampler_entry(3),
-            ],
-        });
-        let resolve_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("clouds resolve"),
-            entries: &[
-                uniform_entry(0, fragment),
-                texture_entry(4, false),
-                texture_entry(5, false),
-                texture_entry(6, true),
-                texture_entry(7, true),
-                sampler_entry(8),
-            ],
-        });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("clouds.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(with_frame!("clouds.wgsl").into()),
-        });
-        let pipeline = |label, layout: &wgpu::BindGroupLayout, entry| {
-            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(label),
-                bind_group_layouts: &[Some(frame_layout), Some(layout)],
-                immediate_size: 0,
-            });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    targets: &[Some(COLOR_FORMAT.into()), Some(AUX_FORMAT.into())],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let march = pipeline("clouds march", &march_layout, "fs_march");
-        let resolve = pipeline("clouds resolve", &resolve_layout, "fs_resolve");
-
-        let volume = |label, size| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: size,
-                    height: size,
-                    depth_or_array_layers: size,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D3,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
-        };
-        let base = volume("cloud noise base", BASE_NOISE_SIZE).create_view(&Default::default());
-        let detail =
-            volume("cloud noise detail", DETAIL_NOISE_SIZE).create_view(&Default::default());
+        let (march_layout, resolve_layout) = march_layouts(device);
+        let (march, resolve) =
+            march_pipelines(device, frame_layout, (&march_layout, &resolve_layout));
+        let (base, detail) = noise_volumes(device);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("clouds uniforms"),
             size: std::mem::size_of::<CloudsUniforms>() as u64,
@@ -682,6 +600,109 @@ fn frame_key(input: &CloudsInput<'_>, world_eye: DVec3) -> Vec<u8> {
         v.extinction,
     ]));
     key
+}
+
+/// The march and resolve passes' bind group layouts.
+fn march_layouts(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGroupLayout) {
+    let fragment = wgpu::ShaderStages::FRAGMENT;
+    let volume_entry = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: fragment,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D3,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let march_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("clouds march"),
+        entries: &[
+            uniform_entry(0, fragment),
+            volume_entry(1),
+            volume_entry(2),
+            sampler_entry(3),
+        ],
+    });
+    let resolve_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("clouds resolve"),
+        entries: &[
+            uniform_entry(0, fragment),
+            texture_entry(4, false),
+            texture_entry(5, false),
+            texture_entry(6, true),
+            texture_entry(7, true),
+            sampler_entry(8),
+        ],
+    });
+    (march_layout, resolve_layout)
+}
+
+/// The march and resolve pipelines.
+fn march_pipelines(
+    device: &wgpu::Device,
+    frame_layout: &wgpu::BindGroupLayout,
+    (march_layout, resolve_layout): (&wgpu::BindGroupLayout, &wgpu::BindGroupLayout),
+) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("clouds.wgsl"),
+        source: wgpu::ShaderSource::Wgsl(with_frame!("clouds.wgsl").into()),
+    });
+    let pipeline = |label, layout: &wgpu::BindGroupLayout, entry| {
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(label),
+            bind_group_layouts: &[Some(frame_layout), Some(layout)],
+            immediate_size: 0,
+        });
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                targets: &[Some(COLOR_FORMAT.into()), Some(AUX_FORMAT.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    let march = pipeline("clouds march", march_layout, "fs_march");
+    let resolve = pipeline("clouds resolve", resolve_layout, "fs_resolve");
+    (march, resolve)
+}
+
+/// The base and detail noise volumes' views (filled by the noise work).
+fn noise_volumes(device: &wgpu::Device) -> (wgpu::TextureView, wgpu::TextureView) {
+    let volume = |label, size| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: size,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+    };
+    let base = volume("cloud noise base", BASE_NOISE_SIZE).create_view(&Default::default());
+    let detail = volume("cloud noise detail", DETAIL_NOISE_SIZE).create_view(&Default::default());
+    (base, detail)
 }
 
 #[cfg(test)]

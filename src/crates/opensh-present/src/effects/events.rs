@@ -1,0 +1,133 @@
+//! Bursts from the simulation's events.
+
+use super::*;
+
+impl EffectsTracker {
+    fn burst(
+        &mut self,
+        kind: PointEffectKind,
+        position: DVec3,
+        on_surface: bool,
+        start: f64,
+        strength: f32,
+    ) {
+        self.count = self.count.wrapping_add(1);
+        self.bursts.push(Burst {
+            kind,
+            position,
+            on_surface,
+            start,
+            strength,
+            seed: self.count.wrapping_mul(0x9E37_79B9),
+        });
+    }
+
+    /// Starts the bursts of `events`.
+    pub fn on_events(&mut self, events: &[SimEvent]) {
+        crate::launch::record(&mut self.launches, events);
+        for e in events {
+            let t = e.tick.seconds();
+            match e.kind {
+                SimEventKind::TorpedoHit {
+                    position,
+                    target,
+                    torpedo,
+                } => {
+                    // The water is thrown up outside the hull's side, towards where the
+                    // torpedo came from (its last heading), so the column stands in front
+                    // of the hull as seen from the shooter.
+                    let back = self
+                        .trails
+                        .get(&torpedo)
+                        .and_then(|t| t.front())
+                        .map_or(DVec3::ZERO, |&(_, _, h, _)| {
+                            -heading_vector(h) * IMPACT_STANDOFF
+                        });
+                    let column = position + back;
+                    self.burst(PointEffectKind::WaterColumn, column, true, t, IMPACT_COLUMN);
+                    if let Some(&h) = self.headings.get(&target) {
+                        for side in [-1.0, 1.0] {
+                            let p = column + heading_vector(h) * (side * IMPACT_SPREAD);
+                            self.burst(
+                                PointEffectKind::WaterColumn,
+                                p,
+                                true,
+                                t,
+                                IMPACT_SIDE_COLUMN,
+                            );
+                        }
+                    }
+                    // No fireball of its own: the data's torpedo explosion
+                    // (`@ref_torp_great_explosion`) is white water and a white splash; the
+                    // fire comes with a break (a fire burst there, below) and the fires it
+                    // starts. Where a break would burst: a few metres above the waterline.
+                    let up = DVec3::new(position.x, position.y.max(0.0) + 3.0, position.z);
+                    self.hits.insert(target, (t, up));
+                }
+                SimEventKind::Sunk { unit } => {
+                    if let Some((hit, at)) = self.hits.remove(&unit)
+                        && (0.0..=BREAK_BURST_WINDOW).contains(&(t - hit))
+                    {
+                        self.burst(PointEffectKind::Explosion, at, false, t, BREAK_FIRE);
+                        let along = self
+                            .headings
+                            .get(&unit)
+                            .map_or(DVec3::X, |&h| heading_vector(h));
+                        for (d, delay, strength) in BREAK_SECONDARIES {
+                            let p = at + along * d;
+                            self.burst(PointEffectKind::Explosion, p, false, t + delay, strength);
+                        }
+                        let (d, delay) = BREAK_FLASH;
+                        self.burst(
+                            PointEffectKind::Flash,
+                            at + along * d,
+                            false,
+                            t + delay,
+                            1.0,
+                        );
+                    }
+                }
+                SimEventKind::DepthChargeDetonated { position, .. }
+                | SimEventKind::MineDetonated { position, .. } => {
+                    // At its depth under water, then the sea's answer above it (a mine
+                    // goes off like a charge at its depth).
+                    for b in depth_charge_bursts(-position.y, self.charges.as_ref()) {
+                        self.burst(b.kind, position, b.on_surface, t + b.delay, b.strength);
+                    }
+                }
+                SimEventKind::StoreHit { position, .. } => {
+                    self.burst(
+                        PointEffectKind::Explosion,
+                        position,
+                        false,
+                        t,
+                        BOMB_STRENGTH,
+                    );
+                }
+                // A land site destroyed: its magazine or structure goes up (*our choice*:
+                // a bomb's explosion, the data has no land unit's).
+                SimEventKind::LandSiteDestroyed { position, .. } => {
+                    let up = position + DVec3::Y * SITE_FIRE_HEIGHT;
+                    self.burst(PointEffectKind::Explosion, up, false, t, BOMB_STRENGTH);
+                }
+                SimEventKind::DepthChargeLaunched { position, .. } => {
+                    match self.charges {
+                        // The data's splash, and its bubbles a little under the entry (*our
+                        // pairing*: the sinking charge's).
+                        Some(c) => {
+                            if let Some(id) = c.splash {
+                                self.burst(PointEffectKind::Data(id), position, true, t, 1.0);
+                            }
+                            if let Some(id) = c.bubbles {
+                                let below = position - DVec3::Y * CHARGE_BUBBLES_DEPTH;
+                                self.burst(PointEffectKind::Data(id), below, false, t, 1.0);
+                            }
+                        }
+                        None => self.burst(PointEffectKind::ShellSplash, position, true, t, 0.02),
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}

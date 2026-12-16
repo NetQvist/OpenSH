@@ -1,0 +1,170 @@
+use super::*;
+
+/// What [`BoardReader::sync`] found.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BoardSync {
+    /// Something changed (redraw the HUD).
+    pub changed: bool,
+    /// Radio messages new since the last sync (for the message log).
+    pub new_radio: Vec<String>,
+    /// The patrol ended (reported once).
+    pub ended: Option<PatrolEnd>,
+}
+
+/// Reads a [`PatrolBoard`] for the HUD: the orders page and the radio messages page.
+#[derive(Debug)]
+pub struct BoardReader {
+    pub(super) board: SharedBoard,
+    pub(super) revision: u64,
+    pub(super) radio_seen: usize,
+    pub(super) end_seen: bool,
+    /// The port the dock prompt was last shown for.
+    pub(super) port_seen: Option<String>,
+    /// Where requests go ([`Self::send_requests_to`]).
+    pub(super) requests: Option<std::sync::mpsc::Sender<crate::sim_thread::SimControl>>,
+}
+
+impl BoardReader {
+    /// A reader of `board`.
+    pub fn new(board: SharedBoard) -> Self {
+        BoardReader {
+            board,
+            revision: u64::MAX,
+            radio_seen: 0,
+            end_seen: false,
+            port_seen: None,
+            requests: None,
+        }
+    }
+
+    /// The orders page of the patrol now: the orders line and the objectives with their
+    /// states (`Complete`, `Incomplete`).
+    pub fn orders(&self) -> opensh_ui::hud::OrdersModel {
+        let Ok(b) = self.board.lock() else {
+            return opensh_ui::hud::OrdersModel::default();
+        };
+        orders_of(&b)
+    }
+
+    /// Counts the board's radio messages as shown already (a loaded save restored the
+    /// radio page and the message log with them).
+    pub fn mark_radio_seen(&mut self) {
+        if let Ok(b) = self.board.lock() {
+            self.radio_seen = b.radio.len();
+        }
+    }
+
+    /// Sends the requests to the simulation thread (`crate::sim_thread::SimThread::sender`).
+    pub fn send_requests_to(&mut self, to: std::sync::mpsc::Sender<crate::sim_thread::SimControl>) {
+        self.requests = Some(to);
+    }
+
+    /// Posts a request to the patrol (radio room, dock prompt): it goes to the simulation
+    /// thread with the orders and is carried out after the next tick (ignored before
+    /// [`Self::send_requests_to`]).
+    pub fn request(&self, req: PatrolRequest) {
+        match &self.requests {
+            Some(tx) => {
+                let _ = tx.send(crate::sim_thread::SimControl::Patrol(req));
+            }
+            None => tracing::warn!(?req, "career request without a simulation"),
+        }
+    }
+
+    /// The port the boat is docked at, where the patrol may end.
+    pub fn port(&self) -> Option<String> {
+        self.board.lock().ok().and_then(|b| b.port.clone())
+    }
+
+    /// Docked at a port: `Some(true)` a foreign one, `Some(false)` a home base; `None` at
+    /// sea (or beside a tanker or supply ship).
+    pub fn docked(&self) -> Option<bool> {
+        let b = self.board.lock().ok()?;
+        b.port.is_some().then_some(b.port_foreign)
+    }
+
+    /// The patrol's kills as victory pennants (kind, tonnage).
+    pub fn pennants(&self) -> Vec<(PennantKind, f64)> {
+        self.board
+            .lock()
+            .map(|b| b.pennants.clone())
+            .unwrap_or_default()
+    }
+
+    /// The port to show the dock prompt for: once each time the boat docks at a port where
+    /// the patrol may end.
+    pub fn take_dock_prompt(&mut self) -> Option<String> {
+        let port = self.port();
+        if port == self.port_seen {
+            return None;
+        }
+        self.port_seen = port.clone();
+        port
+    }
+
+    /// The requests and outcomes this data set offers.
+    pub fn switches(&self) -> CareerSwitches {
+        self.board.lock().map(|b| b.switches).unwrap_or_default()
+    }
+
+    /// The patrol grid square (marked on the navigation map).
+    pub fn goal(&self) -> Option<GridSquare> {
+        self.board.lock().ok().and_then(|b| b.goal.clone())
+    }
+
+    /// Updates `orders` and appends new radio messages to `radio` when the board changed.
+    pub fn sync(
+        &mut self,
+        orders: &mut Option<opensh_ui::hud::OrdersModel>,
+        radio: &mut opensh_ui::hud::SharedList<opensh_ui::hud::LogLine>,
+    ) -> BoardSync {
+        let mut out = BoardSync::default();
+        let Ok(b) = self.board.lock() else {
+            return out;
+        };
+        if b.revision == self.revision {
+            return out;
+        }
+        self.revision = b.revision;
+        out.changed = true;
+        *orders = Some(orders_of(&b));
+        for (t, text) in b.radio.iter().skip(self.radio_seen) {
+            let (_, _, _, h, m) = t.ymd_hm();
+            radio.push(opensh_ui::hud::LogLine {
+                time: (h as u8, m as u8),
+                role: String::new(),
+                text: text.clone(),
+            });
+            out.new_radio.push(text.clone());
+        }
+        self.radio_seen = b.radio.len();
+        if !self.end_seen && b.ended.is_some() {
+            self.end_seen = true;
+            out.ended = b.ended.clone();
+        }
+        out
+    }
+}
+
+/// A headquarters radio line: the sender's name (the set's line) before `line`.
+pub(crate) fn hq_line(texts: &WorldTexts, line: &str) -> String {
+    match texts.get(world_ids::BDU) {
+        Some(sender) => format!("{sender}: {line}"),
+        None => line.to_string(),
+    }
+}
+
+/// The orders page of a board.
+pub fn orders_of(b: &PatrolBoard) -> opensh_ui::hud::OrdersModel {
+    let grid = b.goal.as_ref().map_or("-", |g| g.name.as_str());
+    let [heading, done, open] = &b.words;
+    opensh_ui::hud::OrdersModel {
+        briefing: fill(heading.trim_start_matches('|'), &[grid.to_string()]),
+        objectives: b.objectives.iter().map(|(t, _)| t.clone()).collect(),
+        states: b
+            .objectives
+            .iter()
+            .map(|(_, d)| if *d { done } else { open }.clone())
+            .collect(),
+    }
+}

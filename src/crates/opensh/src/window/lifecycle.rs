@@ -4,6 +4,8 @@
 use super::scene::SceneStart;
 use super::*;
 
+mod parts;
+
 /// Where a mission starts with the original's HUD and no `--station` or `--view`: the
 /// command room (as the original's missions do; the observer, 2026-12-13).
 const START_STATION: &str = "command-room";
@@ -170,6 +172,21 @@ struct Conditions {
     visibility: f64,
 }
 
+/// What the scene of a mission is built from ([`Game::build_scene`]).
+struct SceneParts<'a> {
+    info: MissionInfo,
+    weather: &'a opensh_sim::mission::Weather,
+    sea_type: Option<i64>,
+    sea_state: SeaState,
+    land: Option<Arc<LandData>>,
+    ground: Option<
+        std::thread::JoinHandle<Result<Option<opensh_render::terrain::PreparedTerrainLook>>>,
+    >,
+    player_fit: Option<crate::world::fitted::PlayerFit>,
+    effects: EffectsTracker,
+    sea: SeaWorker,
+}
+
 impl Game {
     /// Starts a mission: weather and sea, the simulation thread (paused until
     /// [`Game::begin`]), maps, log and an empty world; waits for the first snapshot.
@@ -217,15 +234,7 @@ impl Game {
             sound,
             replay.is_play(),
         )?;
-        let mut view = start_view(args, rules)?;
-        if let Some(p) = Snapshot::capture(&scenario.state).player {
-            view.periscope_height = crate::session::periscope_camera_height(&p, view.mode);
-        }
-        let compression = level_at_least(args.compression);
-        let script = match &args.script {
-            Some(s) => crate::script::parse(s)?,
-            None => Vec::new(),
-        };
+        let (view, compression, script) = start_options(args, rules, &scenario)?;
         probe.at("weather and view");
         let mut sea = SeaWorker::spawn(scenario.state.seed)?;
         sea.set_uploader(Some(renderer.ocean_uploader()));
@@ -238,14 +247,7 @@ impl Game {
         probe.at("sea worker");
         crate::seabed::install(&mut scenario.state, land.as_ref());
         probe.at("sea floor");
-        let mut effects = EffectsTracker::default();
-        effects.set_torpedo_classes(crate::effects::torpedo_classes(&scenario.state));
-        effects.set_sea_seed(scenario.state.seed);
-        effects.set_hull_strips(
-            strips
-                .join()
-                .map_err(|_| anyhow::anyhow!("the hull strips failed"))?,
-        );
+        let effects = make_effects(&scenario.state, strips)?;
         // The career's fitted tower and guns on the player's model (before the state goes).
         probe.at("effects");
         let player_fit = crate::world::fitted::PlayerFit::of(vfs, &scenario.state);
@@ -265,32 +267,23 @@ impl Game {
         map.goal = board.as_ref().and_then(|b| b.goal());
         let mut log = EventLog::new(messages, rules.reports.clone());
         log.set_visibility(visibility);
-        let mut world = crate::memory::with_tag(crate::memory::Tag::MODELS, || {
-            World::new(renderer, info.date_yyyymmdd())
-        })?;
-        world.set_player_fit(player_fit);
-        probe.at("world");
-        let land = mission_land(renderer, vfs, land, ground, &info);
-        probe.at("land");
-        let data_effects = opensh_app::data_effects::DataEffectSet::load(
+        let scene = Self::build_scene(
+            renderer,
             vfs,
-            &mut opensh_assets::AssetCache::new(),
-        );
-        let mut scene = Scene3d::new(SceneStart {
-            world,
-            land,
-            sky: MissionSky::new(info, mission_weather(&weather, &info, sea_type))
-                .with_water(vfs, sea_type),
-            effects,
-            sea,
-            sea_state,
-            markers: args.markers,
-        });
-        crate::effects::use_data_effects(&data_effects, &mut scene.effects, &mut scene.combat);
-        scene
-            .event_cam
-            .set_impact(crate::event_cam::ImpactShake::load(vfs));
-        probe.at("sky and scene");
+            args,
+            &mut probe,
+            SceneParts {
+                info,
+                weather: &weather,
+                sea_type,
+                sea_state,
+                land,
+                ground,
+                player_fit,
+                effects,
+                sea,
+            },
+        )?;
         // The shell sets the settings' table right after (`Shell::key_map`).
         let keymap = crate::keymap::KeyMap::default();
         let attack_messages = log.messages().clone();
@@ -329,23 +322,84 @@ impl Game {
             debug: crate::debug_weather::DebugPanel::new(args.debug, &info),
             gramophone: (0, None),
         };
+        game.enter_station(args, rooms, &mut probe)?;
+        Ok(game)
+    }
+
+    /// The 3D scene of a mission: the world's models, the land, the sky and the effects.
+    fn build_scene(
+        renderer: &mut Renderer,
+        vfs: &Vfs,
+        args: &Args,
+        probe: &mut crate::bench::Probe,
+        parts: SceneParts<'_>,
+    ) -> Result<Scene3d> {
+        let SceneParts {
+            info,
+            weather,
+            sea_type,
+            sea_state,
+            land,
+            ground,
+            player_fit,
+            effects,
+            sea,
+        } = parts;
+        let mut world = crate::memory::with_tag(crate::memory::Tag::MODELS, || {
+            World::new(renderer, info.date_yyyymmdd())
+        })?;
+        world.set_player_fit(player_fit);
+        probe.at("world");
+        let land = mission_land(renderer, vfs, land, ground, &info);
+        probe.at("land");
+        let data_effects = opensh_app::data_effects::DataEffectSet::load(
+            vfs,
+            &mut opensh_assets::AssetCache::new(),
+        );
+        let mut scene = Scene3d::new(SceneStart {
+            world,
+            land,
+            sky: MissionSky::new(info, mission_weather(weather, &info, sea_type))
+                .with_water(vfs, sea_type),
+            effects,
+            sea,
+            sea_state,
+            markers: args.markers,
+        });
+        crate::effects::use_data_effects(&data_effects, &mut scene.effects, &mut scene.combat);
+        scene
+            .event_cam
+            .set_impact(crate::event_cam::ImpactShake::load(vfs));
+        probe.at("sky and scene");
+        Ok(scene)
+    }
+
+    /// A mission starts in the command room, as the original's does; `--station` or a
+    /// `--view` other than the default picks another start. Then the preload's rooms and the
+    /// first snapshot.
+    fn enter_station(
+        &mut self,
+        args: &Args,
+        rooms: Option<std::thread::JoinHandle<crate::interior::PreparedRooms>>,
+        probe: &mut crate::bench::Probe,
+    ) -> Result<()> {
         // A mission starts in the command room, as the original's does; `--station` or a
         // `--view` other than the default picks another start.
         let start = args.station.as_deref().or_else(|| {
-            (game.hud.ghud.is_some() && args.view == crate::cli::DEFAULT_VIEW)
+            (self.hud.ghud.is_some() && args.view == crate::cli::DEFAULT_VIEW)
                 .then_some(START_STATION)
         });
         if let Some(name) = start {
             match crate::game_hud::parse_station(name) {
-                Some(s) => game.set_station(s),
+                Some(s) => self.set_station(s),
                 None => anyhow::bail!("unknown station `{name}`"),
             }
         }
-        game.scene.preload.set_rooms(rooms);
+        self.scene.preload.set_rooms(rooms);
         probe.at("station");
-        game.wait_first_snapshot();
+        self.wait_first_snapshot();
         probe.at("first snapshot");
-        Ok(game)
+        Ok(())
     }
 
     /// The mission's start conditions: the weather drawn (`sound` follows it) and, unless a
@@ -580,123 +634,41 @@ impl Game {
             hud_texture_bytes: self.hud.ghud.as_ref().map(GameHud::texture_bytes),
         }
     }
+}
 
-    /// Writes the window's parts of a patrol save (`crate::saves`): the maps' drawings,
-    /// the message log, radio page and captain's log, the notepad and the TDC panel's
-    /// selection, the station and camera, the crew's reaction clocks.
-    pub(super) fn save_parts(&self, doc: &mut opensh_save::SaveDoc) {
-        use crate::saves;
-        saves::save_map(&self.map, doc.section_mut(saves::MAP_SECTION));
-        saves::save_log(
-            &self.log,
-            &self.hud.radio,
-            &self.hud.captains_log,
-            doc.section_mut(saves::LOG_SECTION),
-        );
-        let notepad = doc.section_mut(saves::NOTEPAD_SECTION);
-        saves::save_notepad(&self.attack.notepad, &self.fire, notepad);
-        let view = doc.section_mut(saves::VIEW_SECTION);
-        saves::save_view(self.station(), &self.view, view);
-        saves::save_crew(&self.scene.crews, doc.section_mut(saves::CREW_SECTION));
-        self.scene.marks.save(doc.section_mut(saves::MARKS_SECTION));
+/// The start's camera, time compression and script, from the arguments.
+fn start_options(
+    args: &Args,
+    rules: &crate::profile::SetRules,
+    scenario: &opensh_sim::mission::Scenario,
+) -> Result<(View, u32, Vec<crate::script::ScriptEntry>)> {
+    let mut view = start_view(args, rules)?;
+    if let Some(p) = Snapshot::capture(&scenario.state).player {
+        view.periscope_height = crate::session::periscope_camera_height(&p, view.mode);
     }
+    let compression = level_at_least(args.compression);
+    let script = match &args.script {
+        Some(s) => crate::script::parse(s)?,
+        None => Vec::new(),
+    };
+    Ok((view, compression, script))
+}
 
-    /// Restores what [`Self::save_parts`] wrote into the game just made from a save (a
-    /// part that does not read is logged and left as at a mission start).
-    pub(super) fn load_parts(&mut self, doc: &opensh_save::SaveDoc) {
-        use crate::saves;
-        if let Some(s) = doc.section(saves::MAP_SECTION)
-            && let Err(e) = saves::load_map(&mut self.map, s)
-        {
-            tracing::warn!("map drawings of the save not restored: {e}");
-        }
-        if let Some(s) = doc.section(saves::LOG_SECTION) {
-            match saves::load_log(
-                &mut self.log,
-                &mut self.hud.radio,
-                &mut self.hud.captains_log,
-                s,
-            ) {
-                // The career board's radio lines are in the restored log already.
-                Ok(()) => {
-                    if let Some(b) = self.board.as_mut() {
-                        b.mark_radio_seen();
-                    }
-                }
-                Err(e) => tracing::warn!("message log of the save not restored: {e}"),
-            }
-        }
-        if let Some(s) = doc.section(saves::NOTEPAD_SECTION)
-            && let Err(e) = saves::load_notepad(&mut self.attack.notepad, &mut self.fire, s)
-        {
-            tracing::warn!("notepad of the save not restored: {e}");
-        }
-        // Saves from before the hull marks lack the section: the hulls start clean.
-        if let Some(s) = doc.section(saves::MARKS_SECTION)
-            && let Err(e) = self.scene.marks.load(s)
-        {
-            tracing::warn!("hull marks of the save not restored: {e}");
-        }
-        // Saves from before the crew's clocks lack the section: the crew starts calm.
-        if let Some(s) = doc.section(saves::CREW_SECTION)
-            && let Err(e) = saves::load_crew(&mut self.scene.crews, s)
-        {
-            tracing::warn!("crew reaction clocks of the save not restored: {e}");
-        }
-        if let Some(s) = doc.section(saves::VIEW_SECTION) {
-            if let Some(station) = saves::saved_station(s) {
-                self.set_station(station);
-            }
-            let mut view = self.view.clone();
-            match saves::load_view(&mut view, s) {
-                Ok(()) => self.view = view,
-                Err(e) => tracing::warn!("view of the save not restored: {e}"),
-            }
-        }
-        self.hud.dirty = true;
-    }
-
-    /// The debriefing page's model as the mission stands (`None` without a script).
-    pub(super) fn mission_summary(&self) -> Option<opensh_ui::screens::debrief::DebriefModel> {
-        self.debriefing().as_ref().map(crate::menu::debrief_model)
-    }
-
-    /// The mission's debriefing with the time played up to the shown tick (the simulation
-    /// sends one only when the script changes, `crate::sim_thread::Published::mission`).
-    pub(super) fn debriefing(&self) -> Option<opensh_sim::mission::debrief::Debriefing> {
-        let d = self.mission.as_deref()?;
-        Some(match self.link.latest() {
-            Some(s) => d.at(s.tick),
-            None => d.clone(),
-        })
-    }
-
-    /// The debriefing to open now: the boat was lost [`LOST_DEBRIEF_DELAY`] ago (once).
-    pub(super) fn lost_debrief(&mut self) -> Option<opensh_ui::screens::debrief::DebriefModel> {
-        use opensh_sim::mission::script::EndReason;
-        let d = self.mission.as_deref()?;
-        if d.end != Some(EndReason::BoatLost) {
-            return None;
-        }
-        let now = Instant::now();
-        let (since, shown) = self.lost_seen.get_or_insert((now, false));
-        if *shown || now - *since < LOST_DEBRIEF_DELAY {
-            return None;
-        }
-        *shown = true;
-        let mut model = crate::menu::debrief_model(d);
-        model.lost = Some(self.loss.cause());
-        Some(model)
-    }
-
-    /// The game behind the boat-lost results page: the ship camera on the wreck, circling
-    /// it; the simulation goes on (the observed page lies over the live scene).
-    pub(super) fn show_wreck(&mut self) {
-        self.input.end_drag();
-        self.view.enter_ship();
-        self.view.ship_surface = true;
-        self.behind_page = true;
-    }
+/// The effects' tracker for a scenario: the torpedo classes, the sea's seed and the hull
+/// strips the worker made.
+fn make_effects(
+    state: &opensh_sim::SimState,
+    strips: std::thread::JoinHandle<crate::effects::HullStrips>,
+) -> Result<EffectsTracker> {
+    let mut effects = EffectsTracker::default();
+    effects.set_torpedo_classes(crate::effects::torpedo_classes(state));
+    effects.set_sea_seed(state.seed);
+    effects.set_hull_strips(
+        strips
+            .join()
+            .map_err(|_| anyhow::anyhow!("the hull strips failed"))?,
+    );
+    Ok(effects)
 }
 
 /// The terrain and harbours of the mission (`None` after a warning when they cannot be

@@ -415,6 +415,49 @@ impl MapState {
             );
         }
         // Info panel under the strip, right-aligned.
+        let lines = self.info_lines(p, screen, snap);
+        let width = lines
+            .iter()
+            .map(|l| Canvas::text_width(l, 1))
+            .max()
+            .unwrap_or(0)
+            + 12;
+        let x = p.size.x as i32 - width - 4;
+        let y = strip_bottom + 6;
+        let lh = Canvas::text_height(1) + 4;
+        c.fill_rect(x, y, width, lines.len() as i32 * lh + 8, PANEL);
+        for (i, l) in lines.iter().enumerate() {
+            let color = if i == 0 { PANEL_SELECTED } else { PANEL_TEXT };
+            c.text(x + 6, y + 4 + i as i32 * lh, l, color, 1);
+        }
+        if screen == MapScreen::Navigation {
+            // The navigation map's scale bar and rose: `draw_scale`.
+            return;
+        }
+        // Scale bar, bottom centre (the HUD's log takes the bottom left).
+        let (_, px, label) = scale_bar(p.cam.mpp, 0.2 * p.size.x);
+        let bx = (p.size.x * 0.42) as i32;
+        let by = p.size.y as i32 - 3 * th - 10;
+        let bar = px.round() as i32;
+        c.fill_rect(
+            bx - 6,
+            by - th - 8,
+            bar + 12 + Canvas::text_width(&label, s),
+            2 * th + 14,
+            LABEL_BACK,
+        );
+        c.fill_rect(bx, by, bar, 3, TEXT);
+        for k in 0..=4 {
+            c.fill_rect(bx + bar * k / 4, by - 4, 1, 7, TEXT);
+        }
+        c.text(bx, by - th - 8, "0", TEXT, s);
+        c.text(bx + bar + 6, by - th / 2, &label, TEXT, s);
+        self.draw_rose(c, p);
+    }
+
+    /// The info panel's lines: the screen and tool, the tool's hint, the cursor's place,
+    /// the course, the attack data and the last measurement.
+    fn info_lines(&self, p: &Plot, screen: MapScreen, snap: &Snapshot) -> Vec<String> {
         let m = &self.messages;
         let mut lines = vec![format!(
             "{}  ({})",
@@ -486,43 +529,7 @@ impl MapState {
                     .line(tx::MEASURED, &[&measurement_text(m, &self.messages)]),
             );
         }
-        let width = lines
-            .iter()
-            .map(|l| Canvas::text_width(l, 1))
-            .max()
-            .unwrap_or(0)
-            + 12;
-        let x = p.size.x as i32 - width - 4;
-        let y = strip_bottom + 6;
-        let lh = Canvas::text_height(1) + 4;
-        c.fill_rect(x, y, width, lines.len() as i32 * lh + 8, PANEL);
-        for (i, l) in lines.iter().enumerate() {
-            let color = if i == 0 { PANEL_SELECTED } else { PANEL_TEXT };
-            c.text(x + 6, y + 4 + i as i32 * lh, l, color, 1);
-        }
-        if screen == MapScreen::Navigation {
-            // The navigation map's scale bar and rose: `draw_scale`.
-            return;
-        }
-        // Scale bar, bottom centre (the HUD's log takes the bottom left).
-        let (_, px, label) = scale_bar(p.cam.mpp, 0.2 * p.size.x);
-        let bx = (p.size.x * 0.42) as i32;
-        let by = p.size.y as i32 - 3 * th - 10;
-        let bar = px.round() as i32;
-        c.fill_rect(
-            bx - 6,
-            by - th - 8,
-            bar + 12 + Canvas::text_width(&label, s),
-            2 * th + 14,
-            LABEL_BACK,
-        );
-        c.fill_rect(bx, by, bar, 3, TEXT);
-        for k in 0..=4 {
-            c.fill_rect(bx + bar * k / 4, by - 4, 1, 7, TEXT);
-        }
-        c.text(bx, by - th - 8, "0", TEXT, s);
-        c.text(bx + bar + 6, by - th / 2, &label, TEXT, s);
-        self.draw_rose(c, p);
+        lines
     }
 
     /// The compass rose, bottom right.

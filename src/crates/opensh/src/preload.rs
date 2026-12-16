@@ -385,29 +385,7 @@ impl Preload {
             // Nothing finished yet; the models' uploads go on meanwhile.
             return true;
         } else if let Part::Waiting = crews {
-            // The bridge watch and gun crews (seen from the deck stations and outside), as
-            // soon as the boat's model is in (the workers may still be busy): built on a
-            // worker, then uploaded in steps.
-            let job = p
-                .boat
-                .and_then(|boat| p.crews.prepare_job(p.vfs.roots().to_vec(), p.world, boat));
-            *crews = match job.and_then(|job| {
-                spawn("preload crews", move || {
-                    let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
-                    job()
-                })
-            }) {
-                Some(job) => Part::Building(job),
-                None => {
-                    // No boat (or nothing to build): as before, on the spot.
-                    crate::bench::slow("preload: deck crews", || {
-                        crate::memory::with_tag(crate::memory::Tag::MODELS, || {
-                            p.crews.prepare(p.renderer, p.vfs, p.world, p.boat)
-                        })
-                    });
-                    Part::Done
-                }
-            };
+            *crews = start_crews(&mut p);
         } else if let Part::Building(job) = crews
             && job.is_finished()
             && let Part::Building(job) = std::mem::replace(crews, Part::Uploading)
@@ -446,6 +424,34 @@ impl Preload {
         }
         self.spent += t.elapsed();
         true
+    }
+}
+
+/// The bridge watch and gun crews' job, started as soon as the boat's model is in (the
+/// workers may still be busy); built on a worker, or on the spot without a boat.
+fn start_crews(p: &mut Parts<'_>) -> Part<JoinHandle<PreparedCrew>> {
+    // The bridge watch and gun crews (seen from the deck stations and outside), as
+    // soon as the boat's model is in (the workers may still be busy): built on a
+    // worker, then uploaded in steps.
+    let job = p
+        .boat
+        .and_then(|boat| p.crews.prepare_job(p.vfs.roots().to_vec(), p.world, boat));
+    match job.and_then(|job| {
+        spawn("preload crews", move || {
+            let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
+            job()
+        })
+    }) {
+        Some(job) => Part::Building(job),
+        None => {
+            // No boat (or nothing to build): as before, on the spot.
+            crate::bench::slow("preload: deck crews", || {
+                crate::memory::with_tag(crate::memory::Tag::MODELS, || {
+                    p.crews.prepare(p.renderer, p.vfs, p.world, p.boat)
+                })
+            });
+            Part::Done
+        }
     }
 }
 

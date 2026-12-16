@@ -1,0 +1,19 @@
+[package]
+name = "opensh-fxdata"
+description = "Unit and effect data as renderer inputs: wake strips, sprays, hull bubbles, weapon and aircraft effects, propeller wash, funnel smoke, sinking ships, combat sprites, hull marks and hull extents."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+opensh-assets.workspace = true
+opensh-core.workspace = true
+opensh-formats.workspace = true
+opensh-render.workspace = true
+opensh-vfs.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

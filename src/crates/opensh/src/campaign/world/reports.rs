@@ -1,0 +1,137 @@
+use super::*;
+
+impl WorldRun {
+    /// An AI boat's report of the convoy it shadows in the bubble
+    /// (`opensh_sim::ai::boats`): heard as the other boats' radio reports, and headquarters'
+    /// order and pack follow as for any report ([`WorldOrders::on_report`]).
+    pub fn boat_report(&mut self, t: CampaignTime, centre: GeoPos, report: &world::ContactReport) {
+        self.stats.reports += 1;
+        self.heard.push(report.clone());
+        let line = report.text(&self.texts);
+        self.say(t, line);
+        let friends = self.friends.clone();
+        for e in self.orders.on_report(report, centre, &friends, &self.texts) {
+            self.order_event(t, e);
+        }
+    }
+
+    /// The player sent a radio message (a status, weather or grid request on the surface)
+    /// from `centre`: the enemy's air strike probability rises (*data*: `AirStrike.cfg`
+    /// `Enemy Air Strike Probability Increase on Radio Messages Sent`) and his direction
+    /// finding sends the aircraft to where it was sent (the stock readme, §5.6;
+    /// `AirPatrols::radio_fix`).
+    pub fn radio_sent(&mut self, centre: GeoPos) {
+        self.patrols
+            .radio_message_sent_at(&self.cover, PLAYER_SIDE, WorldPos::from_geo(centre));
+    }
+
+    /// A player's contact report of `report` (`None`: nothing in sight to report), sent
+    /// only `surfaced` and, in a set with a least interval between contact reports (the
+    /// profile's), not sooner after the last one. The message goes out in the data's words
+    /// ("Contact Reported. ...", 4195, then "Report sent!", 4811); headquarters' order and
+    /// pack follow as for any report ([`WorldOrders::on_report`]), else headquarters
+    /// answers within a few minutes (its acknowledgement, 4196;
+    /// [`REPORT_REPLY_MIN`]). As a radio message it raises the enemy's air strike
+    /// probability, as a contact report the friendly side's, whose aircraft then search at
+    /// the reported ships (*data*: `AirStrike.cfg`; the observer, 2026-12-14).
+    pub fn player_report(
+        &mut self,
+        t: CampaignTime,
+        centre: GeoPos,
+        report: Option<&world::ContactReport>,
+        surfaced: bool,
+    ) {
+        let too_soon = self
+            .world_rules
+            .contact_report_interval_min
+            .is_some_and(|m| {
+                self.last_player_report
+                    .is_some_and(|last| (t.minutes_since(last) as f64) < m)
+            });
+        let Some(report) = report.filter(|_| surfaced && !too_soon) else {
+            let line = self.texts.text(world::text_ids::REPORT_FAILED);
+            self.say(t, line);
+            return;
+        };
+        self.patrols
+            .radio_message_sent_at(&self.cover, PLAYER_SIDE, WorldPos::from_geo(centre));
+        let message = report.player_text(&self.texts);
+        self.say(t, message);
+        let sent = self.texts.text(world::text_ids::REPORT_SENT);
+        self.say(t, sent);
+        let (lo, hi) = REPORT_REPLY_MIN;
+        let k = (t.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ self.seed;
+        let share = (k >> 11) as f64 / (1u64 << 53) as f64;
+        let reply_at = t.plus_minutes(lo + share * (hi - lo));
+        // The packs: a report may be lost; headquarters asks for it again (4836), and it
+        // does not count against the least interval.
+        if self.orders.report_lost(t) {
+            self.reply_id = world::text_ids::TRANSMISSION_ERROR;
+            self.report_reply = Some(reply_at);
+            return;
+        }
+        self.last_player_report = Some(t);
+        self.patrols
+            .contact_report_sent(&self.cover, PLAYER_SIDE, report.position, report.ships);
+        let friends = self.friends.clone();
+        let events = self
+            .orders
+            .on_player_report(report, centre, &friends, &self.texts);
+        if events.is_empty() {
+            self.reply_id = world::text_ids::REPORT_ACKNOWLEDGED;
+            self.report_reply = Some(reply_at);
+        }
+        for e in events {
+            self.order_event(t, e);
+        }
+    }
+
+    /// Stock's "Report contacts" (2905): the radio man names the nearest radio contact
+    /// still standing, or that none was heard (`world::nearest_contact_line`); in a set
+    /// without those lines he says nothing.
+    pub fn nearest_contact(&mut self, t: CampaignTime, centre: GeoPos) {
+        let near = world::nearest_radio_contact(
+            &self.heard,
+            t,
+            WorldPos::from_geo(centre),
+            &self.reports.contacts,
+        );
+        if let Some(line) = world::nearest_contact_line(&self.texts, near) {
+            self.say(t, line);
+        }
+    }
+
+    /// The other boats' attacks away from the player.
+    pub(super) fn abstract_attacks(
+        &mut self,
+        vfs: &Vfs,
+        catalog: &UnitCatalog,
+        groups: &[SpawnGroup],
+        t: CampaignTime,
+        in_bubble: &BTreeSet<u64>,
+    ) {
+        let pack = world::attacks::pack_at(&self.orders, t);
+        let mut attacks = std::mem::take(&mut self.attacks);
+        let friends = std::mem::take(&mut self.friends);
+        let boats = world::Attackers {
+            friends: &friends,
+            pack: &pack,
+        };
+        let done = attacks.scan(
+            groups,
+            t,
+            boats,
+            |k| in_bubble.contains(&k),
+            PLAYER_SIDE,
+            |c| self.class_tonnage(vfs, catalog, c),
+        );
+        self.attacks = attacks;
+        self.friends = friends;
+        if self.world_rules.boat_kill_reports {
+            for a in done {
+                let line = a.text(&self.texts);
+                self.say(t, line);
+            }
+        }
+    }
+}

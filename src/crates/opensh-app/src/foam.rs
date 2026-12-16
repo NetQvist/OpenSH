@@ -12,8 +12,8 @@ use opensh_render::WakeFoamLayers;
 use opensh_render::scene::{ColorSpace, TextureData};
 use opensh_vfs::Vfs;
 
-use crate::textures::load_tga;
-use crate::wake_strip::{self, WakeData};
+use opensh_fxdata::textures::load_tga;
+use opensh_fxdata::wake_strip::{self, WakeData};
 
 /// Folder of the foam frames the wake strips name.
 pub const FOAM_FOLDER: &str = "data/Misc";

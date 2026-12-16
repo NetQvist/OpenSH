@@ -61,6 +61,7 @@ use crate::weather::{
 };
 use resources::{MarkTextures, SkyTextures};
 
+mod create;
 mod frame;
 mod graphics;
 mod inputs;
@@ -75,6 +76,7 @@ mod settings;
 mod storm;
 mod terrain_look;
 
+use create::{CorePasses, FrameBinds, Standins, flat_texel};
 use frame::FrameOutput;
 use prepare::{FrameScratch, FrameView};
 
@@ -470,131 +472,26 @@ impl Renderer {
         let device = &ctx.device;
         let samples = Self::usable_msaa(&ctx.adapter, options.msaa_samples);
         let graphics = options.graphics.sanitized();
-        let forward = ForwardPass::new(device, samples);
-        let shadow = ShadowPass::new(device, forward.material_layout(), options.shadows);
-        let bloom_pass = BloomPass::new(device);
-        let compute = ctx
-            .adapter
-            .get_downlevel_capabilities()
-            .flags
-            .contains(wgpu::DownlevelFlags::COMPUTE_SHADERS);
-        let exposure_pass = ExposurePass::new(device, compute);
-        let tonemap = TonemapPass::new(device);
-        let mut ui = Ui2dPass::new(device, &ctx.queue);
-        ui.set_options(&ctx.queue, graphics.ui_filter, graphics.crisp_text);
-        let reflection = ReflectionPass::new(
-            device,
-            &ctx.queue,
-            forward.frame_layout(),
-            forward.material_layout(),
-        );
-        let ocean = OceanPass::new(
-            device,
-            &ctx.queue,
-            forward.frame_layout(),
-            reflection.layout(),
-            samples,
-        );
-        let terrain = TerrainPass::new(device, &ctx.queue, forward.frame_layout(), samples);
-        let effects_pass = EffectsPass::new(device, &ctx.queue, forward.frame_layout(), samples);
-        let precip = PrecipPass::new(&ctx, forward.frame_layout(), samples);
-        let velocity = crate::pass::velocity::VelocityPass::new(
-            device,
-            forward.frame_layout(),
-            samples,
-            morph::supported(&ctx.adapter, device)
-                && ctx
-                    .adapter
-                    .get_downlevel_capabilities()
-                    .flags
-                    .contains(wgpu::DownlevelFlags::VERTEX_STORAGE),
-        );
-        let cloud_view = Self::upload_data_texture_view(&ctx, &cloud_map(None, None));
-        let cloud_sampler = create_sampler(device, wgpu::AddressMode::Repeat, 16);
-        let cloud_wipe = Self::upload_data_texture_view(
-            &ctx,
-            &TextureData {
-                label: "cloud transition (none)".into(),
-                width: 1,
-                height: 1,
-                pixels: vec![255; 4],
-                color_space: ColorSpace::Linear,
-            },
-        );
-        let cloud_thin = Self::upload_cloud_layers(&ctx, &[None, None, None]);
-        let caustics_texture = Self::upload_data_texture_view(
-            &ctx,
-            &TextureData {
-                label: "caustics (none)".into(),
-                width: 1,
-                height: 1,
-                pixels: vec![128, 128, 128, 255],
-                color_space: ColorSpace::Linear,
-            },
-        );
-        // A flat drop map (no shift, no water) until the data's is set.
-        let storm = crate::storm::StormState::new(
-            Self::upload_data_texture_view(
-                &ctx,
-                &TextureData {
-                    label: "lens droplets (none)".into(),
-                    width: 1,
-                    height: 1,
-                    pixels: vec![128, 128, 128, 0],
-                    color_space: ColorSpace::Linear,
-                },
-            ),
-            device,
-        );
+        let passes = CorePasses::new(&ctx, samples, &graphics, options.shadows);
+        let standins = Standins::new(&ctx);
         let sky_textures = SkyTextures::new(&ctx, None);
         let mark_textures = MarkTextures::new(&ctx, &[], &[]);
-        let glare = crate::pass::glare::GlarePass::new(device, forward.frame_layout(), samples);
+        let glare =
+            crate::pass::glare::GlarePass::new(device, passes.forward.frame_layout(), samples);
         let clouds = crate::pass::clouds::CloudsPass::new(
             device,
-            forward.frame_layout(),
-            forward.sky_clouds_layout(),
-            compute,
+            passes.forward.frame_layout(),
+            passes.forward.sky_clouds_layout(),
+            passes.compute,
         );
         let sky_banks =
-            crate::pass::sky_banks::SkyBanksPass::new(device, forward.sky_banks_layout());
-
-        let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("frame uniforms"),
-            size: std::mem::size_of::<FrameUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let sky_luts = SkyLuts::new(&ctx);
-        let frame_bind_group = Self::frame_bind_group(
-            device,
-            forward.frame_layout(),
-            &frame_buffer,
-            &shadow,
-            &sky_luts,
-            (
-                &cloud_view,
-                &cloud_wipe,
-                &caustics_texture,
-                &cloud_sampler,
-                &cloud_thin,
-            ),
-            (&sky_textures, &mark_textures),
-        );
-        let reflection_frame_bind_group = Self::frame_bind_group(
-            device,
-            forward.frame_layout(),
-            reflection.frame_buffer(),
-            &shadow,
-            &sky_luts,
-            (
-                &cloud_view,
-                &cloud_wipe,
-                &caustics_texture,
-                &cloud_sampler,
-                &cloud_thin,
-            ),
-            (&sky_textures, &mark_textures),
-        );
+            crate::pass::sky_banks::SkyBanksPass::new(device, passes.forward.sky_banks_layout());
+        let FrameBinds {
+            frame_buffer,
+            sky_luts,
+            frame_bind_group,
+            reflection_frame_bind_group,
+        } = FrameBinds::new(&ctx, &passes, &standins, &sky_textures, &mark_textures);
         let instance_buffer = Self::create_instance_buffer(device, 256);
         let sampler_repeat = create_sampler(device, wgpu::AddressMode::Repeat, graphics.anisotropy);
         let sampler_clamp =
@@ -608,29 +505,29 @@ impl Renderer {
             overlay_view,
             overlay_size: (0, 0),
             samples,
-            forward,
-            shadow,
-            bloom_pass,
-            exposure_pass,
+            forward: passes.forward,
+            shadow: passes.shadow,
+            bloom_pass: passes.bloom_pass,
+            exposure_pass: passes.exposure_pass,
             camera_under_water: false,
             display_exposure: None,
-            tonemap,
+            tonemap: passes.tonemap,
             compose,
             graphics,
-            ui,
-            ocean,
-            reflection,
+            ui: passes.ui,
+            ocean: passes.ocean,
+            reflection: passes.reflection,
             reflection_frame_bind_group,
-            terrain,
-            effects_pass,
-            precip,
+            terrain: passes.terrain,
+            effects_pass: passes.effects_pass,
+            precip: passes.precip,
             weather: WeatherState::default(),
-            cloud_map: cloud_view,
-            cloud_wipe,
-            cloud_thin,
-            caustics_texture,
-            cloud_sampler,
-            storm,
+            cloud_map: standins.cloud_view,
+            cloud_wipe: standins.cloud_wipe,
+            cloud_thin: standins.cloud_thin,
+            caustics_texture: standins.caustics_texture,
+            cloud_sampler: standins.cloud_sampler,
+            storm: standins.storm,
             sky_textures,
             data_sky: crate::data_sky::DataSkyState::default(),
             glare,
@@ -662,13 +559,7 @@ impl Renderer {
             sampler_clamp,
             white_srgb: Self::upload_texture_view(
                 &ctx,
-                &TextureData {
-                    label: "white".into(),
-                    width: 1,
-                    height: 1,
-                    pixels: vec![255; 4],
-                    color_space: ColorSpace::Srgb,
-                },
+                &flat_texel("white", [255; 4], ColorSpace::Srgb),
                 mipmap::AlphaUse::Coverage,
             ),
             frame_buffer,
@@ -693,7 +584,7 @@ impl Renderer {
             scratch: FrameScratch::default(),
             cull: crate::cull::CullSettings::default(),
             interior: None,
-            velocity,
+            velocity: passes.velocity,
             taa: crate::pass::taa::TaaPass::new(device),
             temporal: Default::default(),
             secondary_temporal: Default::default(),

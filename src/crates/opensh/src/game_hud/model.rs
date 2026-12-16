@@ -1,0 +1,655 @@
+use super::*;
+
+pub(super) fn degrees(radians: f64) -> f32 {
+    opensh_core::angle::compass_degrees(radians) as f32
+}
+
+pub(super) fn signed_degrees(radians: f64) -> f32 {
+    opensh_core::angle::signed_degrees(radians) as f32
+}
+
+/// The HUD telegraph of a simulation engine order.
+pub fn telegraph_of(t: EngineOrder) -> Telegraph {
+    match t {
+        EngineOrder::EmergencyAstern => Telegraph::EmergencyAstern,
+        EngineOrder::FullAstern => Telegraph::FullAstern,
+        EngineOrder::HalfAstern => Telegraph::HalfAstern,
+        EngineOrder::SlowAstern => Telegraph::SlowAstern,
+        EngineOrder::Stop => Telegraph::Stop,
+        EngineOrder::Slow => Telegraph::Slow,
+        EngineOrder::OneThird => Telegraph::OneThird,
+        EngineOrder::Standard => Telegraph::Standard,
+        EngineOrder::Full => Telegraph::Full,
+        EngineOrder::Flank => Telegraph::Flank,
+    }
+}
+
+/// The simulation engine order of a HUD telegraph position.
+pub fn engine_order(t: Telegraph) -> EngineOrder {
+    match t {
+        Telegraph::EmergencyAstern => EngineOrder::EmergencyAstern,
+        Telegraph::FullAstern => EngineOrder::FullAstern,
+        Telegraph::HalfAstern => EngineOrder::HalfAstern,
+        Telegraph::SlowAstern => EngineOrder::SlowAstern,
+        Telegraph::Stop => EngineOrder::Stop,
+        Telegraph::Slow => EngineOrder::Slow,
+        Telegraph::OneThird => EngineOrder::OneThird,
+        Telegraph::Standard => EngineOrder::Standard,
+        Telegraph::Full => EngineOrder::Full,
+        Telegraph::Flank => EngineOrder::Flank,
+    }
+}
+
+/// A log line split into the role code and the report (`"CE: Ahead flank"`); lines
+/// without a role (the game's own notices) get an empty role (the HUD then drops the role
+/// column).
+pub fn split_role(text: &str) -> (&str, &str) {
+    match text.split_once(": ") {
+        Some((role, rest))
+            if (2..=3).contains(&role.len()) && role.chars().all(|c| c.is_ascii_uppercase()) =>
+        {
+            (role, rest)
+        }
+        _ => ("", text),
+    }
+}
+
+/// The crew page's compartment name (menu strings 245–256, `bridge` … `damage control
+/// team`; the layout's check boxes carry the same strings).
+pub fn compartment_key(
+    m: &opensh_gamesound::messages::Messages,
+    c: opensh_sim::crew::Compartment,
+) -> String {
+    let i = c.id().min(11);
+    m.text(245 + i as u32).to_ascii_lowercase()
+}
+
+/// The crew page's boat line: the boat's name and its type from the class (`U-99`,
+/// `SSTypeVIIC` → `U-99 TypeVIIC`, observed; the class without its `SS` prefix, *ours*).
+pub fn boat_line(name: &str, class: &str) -> String {
+    let t = class.strip_prefix("SS").unwrap_or(class);
+    format!("{name} {t}").trim().to_string()
+}
+
+/// The cutaway picture of a boat class (0 Type II, 1 VII, 2 IX, 3 XXI in stock), from the
+/// class name (`…TypeVIIC…`).
+pub fn boat_type(class: &str) -> usize {
+    let c = class.to_ascii_uppercase();
+    let c = c.split("TYPE").nth(1).unwrap_or(&c);
+    if c.starts_with("XXI") {
+        3
+    } else if c.starts_with("IX") {
+        2
+    } else if c.starts_with("VII") {
+        1
+    } else {
+        0
+    }
+}
+
+pub(super) const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// The crew compartment a crew page box name stands for (`compartment_key` reversed).
+pub fn compartment_named(
+    m: &opensh_gamesound::messages::Messages,
+    name: &str,
+) -> Option<opensh_sim::crew::Compartment> {
+    opensh_sim::crew::Compartment::ALL
+        .into_iter()
+        .find(|&c| opensh_ui::hud::find::same_name(&compartment_key(m, c), name))
+}
+
+/// A crew page box's green bar: the effect against the box's need
+/// (`CompartmentView::bar`), the bridge officer's share included, also when the station
+/// does not work (the observer, 2026-12-13, screenshots: the empty flak's bar about 3/4
+/// green, the empty casing's a stub; the bar rule is still being investigated).
+pub fn crew_bar(v: &opensh_sim::crew::CompartmentView) -> f32 {
+    v.bar.clamp(0.0, 1.0) as f32
+}
+
+/// The crew page's model from the crew model (`None` without one): compartments with
+/// their efficiency, places and one figure per man (officer or sailor, wounded or dead:
+/// `opensh_ui::hud::crew_look`; the dead keep their place until buried), hull integrity,
+/// the boat line and the date.
+pub(super) fn crew_model(
+    c: &HudContext<'_>,
+    p: &opensh_sim::snapshot::PlayerView,
+) -> Option<CrewModel> {
+    use opensh_sim::crew::{CrewType, Health};
+    use opensh_ui::hud::{LOOK_SAILOR, crew_look};
+    let crew = p.crew.as_ref()?;
+    let m = c.log.messages();
+    let boat = c.snapshot.units.get(p.id.index());
+    let d = c.info.time_at(c.snapshot.tick.seconds());
+    Some(CrewModel {
+        date: format!(
+            "{} {}, {}",
+            MONTHS[usize::from(d.month.clamp(1, 12)) - 1],
+            d.day,
+            d.year
+        ),
+        boat: boat.map_or_else(String::new, |b| boat_line(&b.name, &b.class)),
+        hull_integrity: boat.map_or(1.0, |b| b.integrity as f32),
+        boat_type: boat.map_or(1, |b| boat_type(&b.class)),
+        tower: p.fit.as_ref().and_then(|f| f.tower),
+        guns: p.fit.as_ref().map_or_else(Vec::new, |f| {
+            f.guns
+                .iter()
+                .map(|(pos, &gun)| (pos.key().to_string(), gun))
+                .collect()
+        }),
+        labels: crew.labels.iter().map(|&c| compartment_key(m, c)).collect(),
+        compartments: crew
+            .compartments
+            .iter()
+            .map(|v| CompartmentModel {
+                name: compartment_key(m, v.compartment),
+                efficiency: crew_bar(v),
+                crew: v
+                    .crew
+                    .iter()
+                    .map(|&i| {
+                        crew.members.get(usize::from(i)).map_or(LOOK_SAILOR, |mm| {
+                            // Petty officers and officers in the brown figure
+                            // (observed); only officers take the portrait seats.
+                            crew_look(
+                                mm.crew_type != CrewType::Sailor,
+                                mm.health == Health::Wounded,
+                                mm.health == Health::Dead,
+                            )
+                        })
+                    })
+                    .collect(),
+                officers: v
+                    .crew
+                    .iter()
+                    .map(|&i| {
+                        crew.members
+                            .get(usize::from(i))
+                            .is_some_and(|mm| mm.crew_type == CrewType::Officer)
+                    })
+                    .collect(),
+                members: v.crew.clone(),
+                dead: v
+                    .crew
+                    .iter()
+                    .map(|&i| {
+                        crew.members
+                            .get(usize::from(i))
+                            .is_some_and(|mm| mm.health == Health::Dead)
+                    })
+                    .collect(),
+                // His qualification badge (`Qualification::badge`): the QSmall cell is
+                // the qualification's id.
+                badges: v
+                    .crew
+                    .iter()
+                    .map(|&i| {
+                        let mm = crew.members.get(usize::from(i))?;
+                        opensh_sim::crew::Qualification::badge(&mm.qualifications, mm.compartment)
+                            .map(|q| q as usize)
+                    })
+                    .collect(),
+                capacity: v.capacity as usize,
+            })
+            .collect(),
+    })
+}
+
+/// The HUD's instruments from the snapshot.
+pub fn model(c: &HudContext<'_>) -> HudModel {
+    let snap = c.snapshot;
+    let now = c.info.time_at(snap.tick.seconds());
+    let clock = f64::from(now.hour) * 3600.0 + f64::from(now.minute) * 60.0 + now.second;
+    let mut m = HudModel {
+        station: c.station,
+        clock,
+        compression: c.compression,
+        compression_limited: !c.paused && c.effective < f64::from(c.compression) * 0.9,
+        paused: c.paused,
+        periscope_raised: optic_open(c.station, c.snapshot.player.as_ref()),
+        zoom: c.view.magnification(),
+        night: c.night,
+        chronometer: c.chronometer,
+        recognition_manual: c.attack.book.open,
+        log: c.log_lines.clone(),
+        orders: c.orders.cloned(),
+        captains_log: c.captains_log.clone(),
+        radio_messages: c.radio.clone(),
+        unavailable: Station::ALL
+            .into_iter()
+            .filter(|&s| !station_available(s, c.snapshot.player.as_ref()))
+            .collect(),
+        officers_away: officers_away(c.snapshot.player.as_ref()),
+        ..HudModel::default()
+    };
+    model_gun(&mut m, c);
+    // The ship camera's own title (SHIP CAMERA) over the free camera's station title.
+    if let Some(t) = c
+        .view
+        .title_string()
+        .filter(|_| c.view.mode == ViewMode::Ship)
+    {
+        m.title = Some(t);
+    }
+    // The optic's aim for the UZO's bearing strip (relative to the bow; our reading: the
+    // observed boat headed north, so true and relative bearings were the same).
+    m.optic_look = c.view.optic().map(|_| degrees(c.view.look));
+    // The open manual page: the game's book page by class in the original's book.
+    if c.attack.book.open
+        && let Some(page) = c.attack.book.current()
+        && let Some(entry) = c
+            .book
+            .iter()
+            .find(|b| b.class.eq_ignore_ascii_case(&page.class))
+    {
+        m.recognition = Some(RecognitionModel {
+            entry: entry.entry.clone(),
+            selected: c.attack.notepad.ship == Some(c.attack.book.page),
+        });
+    }
+    m.stadimeter = Some(StadimeterModel {
+        mast: c.attack.notepad.mast.map(|v| v as f32),
+        angle: None,
+        range: c.attack.notepad.range.map(|v| v as f32),
+        measuring: c.attack.stadimeter.is_some(),
+    });
+    let Some(p) = snap.player.as_ref() else {
+        return m;
+    };
+    m.crew = crew_model(c, p);
+    let boat = snap.units.get(p.id.index()).filter(|u| u.id == p.id);
+    let heading = boat.map_or(0.0, |b| b.heading);
+    model_dials(&mut m, c, p, boat, heading);
+    model_visibility(&mut m, c, p);
+    model_tubes(&mut m, c, p);
+    model_tdc(&mut m, c, p, heading);
+    if c.view.optic().is_some() {
+        m.card = target_card(c);
+    }
+    if c.attack.weapons_screen {
+        m.weapons = Some(weapons_model(
+            p,
+            &m.tubes,
+            boat.map_or(1, |b| boat_type(&b.class)),
+            c.attack.torpedo_card,
+        ));
+    }
+    m.damage = p.damage.as_ref().map(|d| {
+        let ty = boat.map(|b| boat_type(&b.class));
+        damage_model(d, ty, has_repair_team(p), p.fit.as_ref())
+    });
+    m
+}
+
+/// The gun pages: the station's shells and counts; the flak gun's position names the page.
+fn model_gun(m: &mut HudModel, c: &HudContext<'_>) {
+    // The gun pages: the station's shells and counts; the flak gun's position names the
+    // page.
+    let gun_station = match c.station {
+        Station::DeckGun => Some(opensh_sim::guns::GunStation::Deck),
+        Station::FlakGun => Some(opensh_sim::guns::GunStation::Flak),
+        _ => None,
+    };
+    if let Some(gs) = gun_station {
+        let station = c.guns.iter().find(|v| v.station == gs);
+        let mut gun = crate::guns_ui::panel(station, c.view);
+        // The laid range: the horizontal distance to the station's target.
+        let pos = |id: opensh_sim::UnitId| {
+            c.snapshot
+                .units
+                .get(id.index())
+                .filter(|u| u.id == id && u.alive && !u.removed)
+                .map(|u| u.position)
+        };
+        gun.range = c.snapshot.player.as_ref().and_then(|p| {
+            let t = pos(station?.target?)?;
+            let own = pos(p.id)?;
+            let d = t - own;
+            Some(d.x.hypot(d.z) as f32)
+        });
+        m.gun = Some(gun);
+        if gs == opensh_sim::guns::GunStation::Flak {
+            m.title = c.view.flak().map(|f| f.seat.title());
+        }
+    }
+}
+
+/// The boat's dials: course, speed, rudder, depth, the scale marks and the supplies.
+fn model_dials(
+    m: &mut HudModel,
+    c: &HudContext<'_>,
+    p: &opensh_sim::snapshot::PlayerView,
+    boat: Option<&opensh_sim::snapshot::UnitView>,
+    heading: f64,
+) {
+    m.heading = degrees(heading);
+    m.speed = boat.map_or(0.0, |b| (b.speed * MS_TO_KNOTS) as f32);
+    m.ordered_course = p.ordered_course.map(degrees);
+    m.ordered_speed = p.ordered_speed.map(|s| (s * MS_TO_KNOTS) as f32);
+    m.telegraph = telegraph_of(p.telegraph);
+    m.answered_telegraph = telegraph_of(p.answered_telegraph);
+    m.rudder = p.rudder.to_degrees() as f32;
+    m.ordered_rudder = p.ordered_rudder.map(|r| r.to_degrees() as f32);
+    m.depth = p.keel_depth as f32;
+    m.ordered_depth = p.ordered_depth as f32;
+    m.periscope_depth = opensh_sim::orders::periscope_depth(p) as f32;
+    // At a periscope: the height scale's marker and the cover (`eyepiece`).
+    if matches!(c.station, Station::AttackPeriscope | Station::ObsPeriscope) {
+        let v = &p.periscopes[station_scope(c.station).index()];
+        m.periscope_depth = crate::eyepiece::scale_mark(p.keel_depth, v.head_height) as f32;
+        m.periscope_cover = Some(crate::eyepiece::cover_open(
+            v.extension * v.travel,
+            v.working,
+        ));
+    }
+    m.crush_depth = p.crush_depth.map(|d| d as f32);
+    m.battery = (p.max_speed_submerged > 0.0).then_some(p.battery as f32);
+    if let Some(s) = &p.supplies {
+        m.fuel = Some(s.fuel as f32);
+        m.compressed_air = Some(s.compressed_air as f32);
+        m.co2 = Some(s.air_gauge as f32);
+    }
+    m.silent_running = p.silent_running;
+    m.noise = p.noise as f32;
+    m.detection_time = p.detection_time.map(|t| t as f32);
+    m.noise_meter_hidden = p.realism.no_noise_meter;
+}
+
+/// The visibility report, the wind and the contact count.
+fn model_visibility(m: &mut HudModel, c: &HudContext<'_>, p: &opensh_sim::snapshot::PlayerView) {
+    let snap = c.snapshot;
+    // The mods' visibility report (`Fog_*` levels): the weather's sea-level visibility, the
+    // number the sensors and the renderer use (via the log, which follows the snapshot's
+    // weather), and its wind for the high-winds level.
+    // Deep, GWX's report hides and OAE's meter reads clear (the profile's `[REPORTS]`).
+    let rules = c.log.rules();
+    let deeper = |d: Option<f64>| d.is_some_and(|d| p.keel_depth > d);
+    m.visibility = if deeper(rules.visibility_clear_below) {
+        None
+    } else {
+        c.log.visibility().map(|v| v as f32)
+    };
+    m.visibility_hidden = deeper(rules.visibility_hidden_below);
+    m.wind_speed = snap
+        .weather
+        .as_ref()
+        .map(|w| w.conditions.wind_speed as f32);
+    m.contacts = snap.contacts.len().max(p.sound_contacts.len());
+}
+
+/// The tubes' lamps, the selected tube and the running torpedoes.
+fn model_tubes(m: &mut HudModel, c: &HudContext<'_>, p: &opensh_sim::snapshot::PlayerView) {
+    let snap = c.snapshot;
+    m.tubes = p
+        .tubes
+        .iter()
+        .map(|t| TubeModel {
+            stern: t.stern,
+            lamp: if t.reload_seconds > 0.0 {
+                TubeLamp::Loading
+            } else if t.loaded.is_some() {
+                TubeLamp::Ready
+            } else {
+                TubeLamp::Empty
+            },
+            torpedo: t.loaded.clone(),
+            torpedo_type: t
+                .loaded
+                .as_ref()
+                .and(t.type_index)
+                .and_then(|k| u8::try_from(k).ok()),
+        })
+        .collect();
+    m.selected_tube = usize::from(p.tdc.map_or(c.fire.tube, |t| t.tdc.tube));
+    m.attack_scale = c.attack_scale.map(|(px, m)| (px as f32, m as f32));
+    m.attack_target = c
+        .attack_target
+        .map(|(x, y, course)| opensh_ui::hud::AttackTarget {
+            x: x as f32,
+            y: y as f32,
+            course: course as f32,
+        });
+    m.torpedoes_running = snap
+        .units
+        .iter()
+        .filter(|u| {
+            u.kind == UnitKind::Torpedo && u.alive && !u.removed && u.launcher == Some(p.id)
+        })
+        .count();
+}
+
+/// The TDC's dials and the attack page.
+fn model_tdc(
+    m: &mut HudModel,
+    c: &HudContext<'_>,
+    p: &opensh_sim::snapshot::PlayerView,
+    heading: f64,
+) {
+    m.tdc = p.tdc.map(|t| {
+        let identified = c
+            .attack
+            .notepad
+            .ship
+            .and_then(|i| c.attack.book.get(i))
+            .map(|page| page.class.clone());
+        TdcModel {
+            bearing: degrees(t.tdc.bearing - heading),
+            range: t.tdc.range as f32,
+            angle_on_bow: signed_degrees(t.aob),
+            target_speed: (t.tdc.target_speed * MS_TO_KNOTS) as f32,
+            gyro_angle: t.solution.map_or(0.0, |s| degrees(s.gyro)),
+            unsolved: t.solution.is_none(),
+            torpedo_depth: t.tdc.depth as f32,
+            torpedo_speed_setting: t.tdc.speed_setting,
+            torpedo_speed: t.torpedo_speed.map_or(0.0, |s| (s * MS_TO_KNOTS) as f32),
+            magnetic: t.tdc.pistol == Pistol::Magnetic,
+            salvo: t.tdc.salvo,
+            salvo_tubes: t.tdc.salvo_tubes,
+            salvo_preset: t.salvo_preset(),
+            salvo_labels: t.salvo_presets.iter().map(salvo_label).collect(),
+            spread: t.tdc.spread.to_degrees() as f32,
+            auto_update: t.tdc.auto_update,
+            locked: t.tdc.lock.is_some(),
+            target_name: identified,
+            run_time: t.solution.map(|s| s.run_time as f32),
+        }
+    });
+    m.attack = p.tdc.map(|t| attack_model(p, &t));
+}
+
+/// The weapons screen (`HudModel.weapons`): tubes with their lamps (the HUD's tube
+/// lamps) and torpedo types, the stores place by place (the bow room's extra places
+/// last), the open card, the "Auto Loading" switch.
+pub fn weapons_model(
+    p: &opensh_sim::snapshot::PlayerView,
+    lamps: &[TubeModel],
+    boat_type: usize,
+    card: Option<u8>,
+) -> WeaponsModel {
+    let ty = |t: i32| u8::try_from(t).ok();
+    let tubes = |stern: bool| {
+        p.tubes
+            .iter()
+            .zip(lamps)
+            .filter(|(t, _)| t.stern == stern)
+            .map(|(t, l)| WeaponsTube {
+                torpedo: t.type_index.and_then(ty),
+                lamp: l.lamp,
+            })
+            .collect()
+    };
+    let list = |v: &[Option<i32>]| v.iter().map(|t| t.and_then(ty)).collect();
+    WeaponsModel {
+        boat_type,
+        auto_loading: p.stores.auto_loading,
+        fore_extra: p.stores.fore_extra,
+        fore_tubes: tubes(false),
+        aft_tubes: tubes(true),
+        fore_reserve: list(&p.stores.fore_reserve),
+        aft_reserve: list(&p.stores.aft_reserve),
+        fore_external: list(&p.stores.fore_external),
+        aft_external: list(&p.stores.aft_external),
+        card,
+    }
+}
+
+/// The simulation's place of a weapons-page place (group, place in the group); tubes are
+/// numbered bow first (`n_fore` bow tubes).
+pub fn store_place(
+    group: opensh_ui::hud::weapons::WeaponGroup,
+    place: u8,
+    n_fore: usize,
+) -> opensh_sim::weapons::StorePlace {
+    use opensh_sim::weapons::{Store, StorePlace};
+    use opensh_ui::hud::weapons::WeaponGroup as G;
+    match group {
+        G::ForeTubes => StorePlace::new(Store::Tube, place),
+        G::AftTubes => StorePlace::new(
+            Store::Tube,
+            u8::try_from(n_fore)
+                .unwrap_or(u8::MAX)
+                .saturating_add(place),
+        ),
+        G::ForeReserve => StorePlace::new(Store::ForeReserve, place),
+        G::AftReserve => StorePlace::new(Store::AftReserve, place),
+        G::ForeExternal => StorePlace::new(Store::ForeExternal, place),
+        G::AftExternal => StorePlace::new(Store::AftExternal, place),
+    }
+}
+
+/// The page's order for a dropped torpedo.
+pub fn move_command(
+    p: &opensh_sim::snapshot::PlayerView,
+    from: (opensh_ui::hud::weapons::WeaponGroup, u8),
+    to: (opensh_ui::hud::weapons::WeaponGroup, u8),
+) -> opensh_sim::Command {
+    let n_fore = p.tubes.iter().filter(|t| !t.stern).count();
+    opensh_sim::Command::Weapons(opensh_sim::weapons::WeaponsCommand::Move {
+        from: store_place(from.0, from.1, n_fore),
+        to: store_place(to.0, to.1, n_fore),
+    })
+}
+
+/// The optics' target card (`HudModel.card`): the crew's estimate of the ship under the
+/// crosshair or locked (assisted targeting), else the notepad; the class shown by its
+/// recognition-manual name.
+pub fn target_card(c: &HudContext<'_>) -> TargetCard {
+    let ctx = AttackContext {
+        snap: c.snapshot,
+        view_bearing: crate::headless::view_bearing(c.view, c.snapshot),
+        pick: TargetPick::of_view(c.view),
+    };
+    let card = c.attack.card(&ctx);
+    TargetCard {
+        ship: card.class.map(|class| {
+            c.book
+                .iter()
+                .find(|b| b.class.eq_ignore_ascii_case(&class))
+                .map(|b| b.entry.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or(class)
+        }),
+        range: card.range.map(|r| r as f32),
+        angle_on_bow: card.aob.map(signed_degrees),
+        speed: card.speed.map(|v| (v * MS_TO_KNOTS) as f32),
+    }
+}
+
+/// The TDC page's pattern dials and FaT/LuT buttons (`HudModel.attack`): which tubes hold
+/// a pattern torpedo (`TubeView.guidance`), the pattern settings of the TDC, the automatic
+/// straight run (the selected tube's solution run), the selected tube's validity.
+pub fn attack_model(
+    p: &opensh_sim::snapshot::PlayerView,
+    t: &opensh_sim::tdc::TdcView,
+) -> AttackModel {
+    use opensh_sim::weapons::{DEFAULT_LEG, DEFAULT_STRAIGHT_RUN, GuidanceKind};
+    let pattern = t.tdc.pattern;
+    let selected = p.tubes.iter().find(|tube| tube.index == t.tdc.tube);
+    let first_leg = selected
+        .and_then(|tube| tube.pattern_legs.first().copied())
+        .unwrap_or(DEFAULT_LEG);
+    let signed = signed_degrees;
+    AttackModel {
+        pattern_tubes: p
+            .tubes
+            .iter()
+            .map(|tube| matches!(tube.guidance, Some(GuidanceKind::Fat | GuidanceKind::Lut)))
+            .collect(),
+        pattern: PatternModel {
+            straight_run: pattern.straight_run.map(|m| m as f32),
+            auto_run: t.solution.map_or(DEFAULT_STRAIGHT_RUN, |s| s.run_distance) as f32,
+            second_gyro: signed(pattern.second_gyro),
+            leg: pattern.leg.unwrap_or(first_leg) as f32,
+            angle: if pattern.starboard {
+                pattern.angle.to_degrees() as f32
+            } else {
+                -(pattern.angle.to_degrees() as f32)
+            },
+        },
+        solution_valid: selected
+            .filter(|tube| tube.loaded.is_some())
+            .map(|tube| tube.solution_valid())
+            .or_else(|| t.solution.map(|s| s.gyro_ok && s.range_ok)),
+    }
+}
+
+/// The damage page (`HudModel.damage`) from the simulation's view: per location its
+/// colour, flooding, clocks and state, the equipment not functional (a sensor with the
+/// fitted set of `fit`, the player's), the team.
+pub fn damage_model(
+    d: &opensh_sim::damage::BoatDamageView,
+    boat_type: Option<usize>,
+    team: bool,
+    fit: Option<&opensh_sim::fit::BoatFit>,
+) -> DamageModel {
+    use opensh_sim::damage::SystemStatus;
+    DamageModel {
+        boat_type: boat_type.unwrap_or(1),
+        compartments: d
+            .locations
+            .iter()
+            .map(|l| DamageCompartmentModel {
+                id: l.location.id() as u8,
+                level: if l.destroyed { 3 } else { l.level.tint() },
+                flooding: l.flooding.clamp(0.0, 1.0) as f32,
+                repair_time: l.estimate.map(|t| t as f32),
+                flood_time: l.flood_time.map(|t| t as f32),
+                destroyed: l.destroyed,
+                state: l.level as u8,
+                recovery_time: l.recovery_time.map(|t| t as f32),
+            })
+            .collect(),
+        systems: d
+            .equipment
+            .iter()
+            .filter(|e| e.status != SystemStatus::Functional)
+            .map(|e| DamageSystemModel {
+                slot: e.slot,
+                status: e.status as u8,
+                health: e.health.clamp(0.0, 1.0) as f32,
+                fitted: opensh_sim::damage::equipment::fit_slot(&e.name).and_then(|s| fit?.get(s)),
+                location: e.location.id() as u8,
+                repair_time: e.repair_time.map(|t| t as f32),
+            })
+            .collect(),
+        team: d.team_at.map(|c| c.id() as u8),
+        team_order: d.team_order.map(|c| c.id() as u8),
+        team_available: team,
+        team_power: d.team_power as f32,
+        estimate_hours: d.estimate_step.is_some_and(|s| (s - 3600.0).abs() < 0.5),
+    }
+}
