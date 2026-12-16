@@ -62,6 +62,22 @@ struct Frame {
     data_sky: DataSky,
     // Hull damage marks (src/hull_marks.rs `HullMarkUniforms`; forward.wgsl `hull_marks`).
     marks: HullMarks,
+    // The fog patches (src/fog_patch_grid.rs `FogPatchUniforms`; weather.wgsl
+    // `wx_patch_depth_scale`).
+    fog_patches: FogPatchGrid,
+};
+
+// The fog patches' grid (src/fog_patch_grid.rs): the patch value -1 (thin) .. 1 (thick)
+// on a world-anchored lattice round the camera.
+struct FogPatchGrid {
+    // xy: the render origin's position in the grid (cells), z: 1 / spacing (1/m), w: 1 =
+    // drawn.
+    params: vec4<f32>,
+    // x: the exponent per unit patch value (patchiness x ln of the spread), y: ln of the
+    // factor at the reference point (the player's boat).
+    scale: vec4<f32>,
+    // 48 x 48 values, row-major (rows along z), four per vec4.
+    grid: array<vec4<f32>, 576>,
 };
 
 // Hull damage marks: up to 8 marked hull parts and 64 marks.
@@ -95,6 +111,18 @@ struct DataSky {
     rings: array<vec4<f32>, 8>,
     // The band's opacity at 8 elevations from 0 to grid.w degrees.
     band: array<vec4<f32>, 2>,
+    // rgb: the clouds' colour (the tables' `CloudsColor`, linear display); w: how much of
+    // the cloud layer the sea reflects (the data's `CloudsReflection`).
+    clouds: vec4<f32>,
+    // The cloud texture's axes over the unit horizontal direction (x, z): u = x x + y z,
+    // v = z x + w z.
+    cloud_axes: vec4<f32>,
+    // Texture repeats from the cloud dome's middle at 32 elevations from -10 to 90 degrees
+    // (all zero: no cloud dome).
+    cloud_rings: array<vec4<f32>, 8>,
+    // rgb: the sun's glitter on the sea against the set's clear midday (the tables'
+    // `SunReflectColor`, src/data_sky.rs `SkyLook::sun_reflect`).
+    sun_reflect: vec4<f32>,
 };
 
 // Weather block of the frame (src/weather.rs `WeatherUniforms`, field by field).
@@ -141,8 +169,11 @@ struct Weather {
     // the change sweeps along (x, z); w: 1 / the span of the mask (1/m).
     wipe: vec4<f32>,
     // The data's clear-weather cloud layer (weather.wgsl `wx_thin_depth`): x its share
-    // (0 = not drawn).
+    // (0 = not drawn); y: the fog's share, by which the data sky's clouds fade into it.
     thin: vec4<f32>,
+    // The data's cloud layer on the cloud dome (weather.wgsl `wx_layer_*`): x the weather
+    // type in force, y the share of the next, z the layer's mean opacity, w 1 = drawn.
+    layer: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var shadow_map: texture_depth_2d_array;
@@ -235,9 +266,27 @@ fn ds_dome(layer: f32, view: vec3<f32>) -> vec4<f32> {
     if layer > 0.5 {
         shown = min(shown, vec3<f32>(DS_REFLECTION_TOP));
     }
+    return vec4<f32>(ds_display(shown), pic.a);
+}
+
+// The radiance that shows the data's display colour `c` (linear, as stored) as it is: the
+// tonemap's curve undone, scaled so the haze band's luminance keeps its radiance (the
+// exposure shows the band as stored: src/data_sky.rs `display_exposure`).
+fn ds_display(c: vec3<f32>) -> vec3<f32> {
+    let ds = frame.data_sky;
     let band = dot(ds.band_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)) / max(ds.sun.z, 1e-30);
     let norm = band / max(ds_tone_inverse(vec3<f32>(band)).x, 1e-12);
-    return vec4<f32>(ds_tone_inverse(shown) * norm * ds.sun.z, pic.a);
+    return ds_tone_inverse(c) * norm * ds.sun.z;
+}
+
+// Texture repeats from the cloud dome's middle at an elevation (degrees): the dome's
+// mapping (src/data_sky.rs `cloud_rings`).
+fn ds_cloud_ring(el: f32) -> f32 {
+    let x = clamp((el + 10.0) / 100.0 * 31.0, 0.0, 31.0);
+    let i = u32(floor(x));
+    let j = min(i + 1u, 31u);
+    let r = frame.data_sky.cloud_rings;
+    return mix(r[i / 4u][i % 4u], r[j / 4u][j % 4u], x - f32(i));
 }
 
 // Brightest display value (linear) of the sea's reflection picture that is undone through the

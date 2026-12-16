@@ -125,6 +125,39 @@ pub enum UiCommand {
     },
 }
 
+/// Most source rectangles one texture's shape field can serve (the shader's table).
+pub const MAX_UI_FIELD_RECTS: usize = 256;
+
+/// One source rectangle of a texture with a shape field: where its field lies in the
+/// field atlas.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UiFieldRect {
+    /// The source rectangle in level-0 texels of the texture (a quad uses the field when its
+    /// source is this rectangle, mirrored or not, to 0.02 texel).
+    pub src: UiRect,
+    /// Field texel of the atlas at the rectangle's top-left corner; the field covers
+    /// `src` scaled by [`UiField::scale`].
+    pub at: [u32; 2],
+}
+
+/// Shape fields of a 2D interface texture ([`crate::Renderer::set_ui_texture_field`];
+/// `documentation/rendering/ui-scaling.md`, "Shape fields"): multi-channel signed distance
+/// fields of outlines in the texture, which replace the coverage of the texture's magnified
+/// quads (colour still sampled from the texture) when crisp text is on.
+#[derive(Debug, Clone, Copy)]
+pub struct UiField<'a> {
+    /// Atlas size in field texels.
+    pub size: (u32, u32),
+    /// Field texels per texture texel.
+    pub scale: f32,
+    /// Distance in texture texels from the outline (0.5) to either end of a channel (0, 1).
+    pub range: f32,
+    /// RGBA8, linear: three distance channels (their median is the distance).
+    pub pixels: &'a [u8],
+    /// The rectangles with a field (at most [`MAX_UI_FIELD_RECTS`]; more are ignored).
+    pub rects: &'a [UiFieldRect],
+}
+
 /// A frame of 2D interface for [`crate::Renderer::set_ui`]: commands for a layer of
 /// `width`×`height` pixels aligned to the output's top-left corner.
 #[derive(Debug, Clone, Copy)]

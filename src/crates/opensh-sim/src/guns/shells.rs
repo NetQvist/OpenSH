@@ -105,7 +105,8 @@ pub(crate) struct ShellScratch {
 
 /// A hit on a surfaced boat may wound a man where it strikes (`at`, the location
 /// `damage::shell_hit` reports): on the tower the bridge watch, at the flak its crew, on
-/// the deck casing the deck-gun crew, through the pressure hull the men in that
+/// the deck casing the deck-gun crew and the men on deck (`crew::Crew::on_deck`), through
+/// the pressure hull the men in that
 /// compartment; nobody where the round was held off (`None`).
 pub(crate) fn wound_crew(
     state: &mut SimState,
@@ -131,7 +132,10 @@ pub(crate) fn wound_crew(
     if unit_random(seed, tick, t, Stream::Wound.salt() + salt) >= chance {
         return;
     }
-    let men = crew.members_in(place);
+    let mut men = crew.members_in(place);
+    if place == Compartment::DeckGun {
+        men.extend_from_slice(crew.on_deck());
+    }
     if men.is_empty() {
         return;
     }

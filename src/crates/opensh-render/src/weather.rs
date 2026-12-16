@@ -17,6 +17,7 @@ use std::str::FromStr;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, Mat3, Vec2, Vec3};
+use opensh_core::fog_patches::FogPatches;
 use opensh_core::visibility;
 
 use crate::scene::{Background, ColorSpace, Lighting, TextureData};
@@ -120,6 +121,15 @@ pub struct Weather {
     /// World position (x, z, metres) of the render frame's origin, so the clouds stay put
     /// in the world when the origin is moved (ADR 0014). Zero for a fixed frame.
     pub origin: DVec2,
+    /// The fog patches (`opensh_core::fog_patches`, the simulation's): the fog layer is
+    /// thickened and thinned by position by them, relative to [`Self::fog_reference`]
+    /// (`documentation/rendering/weather.md`, "Fog patches"). [`FogPatches::NONE`]: one fog
+    /// everywhere.
+    pub fog_patches: FogPatches,
+    /// World position (x, z, metres) where [`Self::visibility_m`] is the fog's (the
+    /// player's boat, whose fog the weather gives): the drawn fog there is that
+    /// visibility, elsewhere that times `fog_patches.factor(p) / fog_patches.factor(this)`.
+    pub fog_reference: DVec2,
 }
 
 impl Default for Weather {
@@ -227,6 +237,8 @@ impl Weather {
             wind: Vec3::new(0.0, 0.0, -5.0),
             time_s: 0.0,
             origin: DVec2::ZERO,
+            fog_patches: FogPatches::NONE,
+            fog_reference: DVec2::ZERO,
         };
         let deck = |kind: CloudKind, cover: f32, w: Self| Self {
             cloud_cover: cover,
@@ -331,6 +343,8 @@ impl Weather {
             wind: Vec3::new(heading.sin(), 0.0, -heading.cos()) * speed,
             time_s: 0.0,
             origin: DVec2::ZERO,
+            fog_patches: FogPatches::NONE,
+            fog_reference: DVec2::ZERO,
         }
     }
 
@@ -610,6 +624,9 @@ pub struct WeatherSettings {
     pub rain_ripples: bool,
     /// Draw the stars.
     pub stars: bool,
+    /// Thicken and thin the fog by position (the fog patches, [`Weather::fog_patches`]);
+    /// off: the weather's fog everywhere.
+    pub fog_patches: bool,
 }
 
 impl Default for WeatherSettings {
@@ -619,18 +636,20 @@ impl Default for WeatherSettings {
             precipitation_density: 1.0,
             rain_ripples: true,
             stars: true,
+            fog_patches: true,
         }
     }
 }
 
 impl WeatherSettings {
-    /// The cheap path: the flat cloud deck, no particles, ripples or stars (fog and light
-    /// stay).
+    /// The cheap path: the flat cloud deck, no particles, ripples, stars or fog patches
+    /// (an even fog and the light stay).
     pub const LOW: Self = Self {
         clouds: CloudQuality::Flat,
         precipitation_density: 0.0,
         rain_ripples: false,
         stars: false,
+        fog_patches: false,
     };
 
     fn sanitized(self) -> Self {
@@ -709,6 +728,11 @@ pub(crate) struct WeatherUniforms {
     /// of the sky's look (0 = not drawn, [`thin_cloud_share`]); y: the fog's share
     /// ([`fog_share`]), by which the data sky's clouds fade into the fog; zw unused.
     pub thin: [f32; 4],
+    /// The data's cloud layer on the cloud dome (`weather.wgsl` `wx_layer`, under the
+    /// data's sky): x the weather type in force (its cloud texture's layer), y the share
+    /// of the next type (wiped through the transition mask), z the layer's mean opacity,
+    /// w 1 = drawn (the clouds' source for the sky, the sea's reflection and the shadows).
+    pub layer: [f32; 4],
 }
 
 impl WeatherUniforms {
@@ -746,8 +770,11 @@ pub(crate) struct WeatherState {
     /// ([`cloud_hue`]).
     pub clouds: Option<Vec3>,
     /// The mean opacity of the data's clear-weather cloud layer
-    /// ([`crate::Renderer::set_thin_clouds`]); `None`: no layer.
+    /// ([`crate::Renderer::set_cloud_layers`]); `None`: no layer.
     pub thin_clouds: Option<f32>,
+    /// The mean opacity of the data's cloud texture of each weather type (0 each without
+    /// it; [`crate::Renderer::set_cloud_layers`]); `None` until the layers are set.
+    pub layer_means: Option<[f32; 3]>,
     pub settings: WeatherSettings,
     moon_cache: MoonSkyCache,
     /// The last [`horizon_radiance`] by its sun direction and sky (the game changes its
@@ -769,6 +796,8 @@ pub(crate) struct WeatherState {
     pub flash: Vec3,
     /// The light and layer of the volumetric clouds this frame (set by [`Self::prepare`]).
     pub volume: CloudVolume,
+    /// The fog patches' grid (`fog_patch_grid`), refilled as the camera moves far.
+    pub fog_patch_grid: crate::fog_patch_grid::FogPatchGrid,
 }
 
 /// The volumetric clouds' layer and light (`pass::clouds`), from the same inputs as the
@@ -1673,39 +1702,39 @@ pub fn thin_cloud_share(cover: f32) -> f32 {
     (1.0 - 2.0 * cover.clamp(0.0, 1.0)).clamp(0.0, 1.0)
 }
 
-/// The clear-weather cloud layer for the shaders (`weather.wgsl` `cloud_thin_tex`): the
-/// data's `CloudTextures[0]` with its alpha (the layer's opacity) kept and its colour's
-/// luminance in R, linear, tiling; a 1×1 clear map without one.
-pub fn thin_cloud_map(layer: Option<&TextureData>) -> TextureData {
-    let usable = layer.filter(|t| {
+/// Largest edge of the cloud layers' texture array ([`cloud_layers`]): the largest of the
+/// data's cloud textures (GWX's overcast is 2048²).
+const CLOUD_LAYER_MAX_EDGE: u32 = 2048;
+
+/// The data's cloud textures for the shaders (`weather.wgsl` `cloud_layer_tex`): one
+/// square layer per weather type, as stored (sRGB colour, alpha the opacity), resampled to
+/// the largest one's size; a missing texture is a clear layer. Returns the edge and the
+/// layers' pixels.
+pub fn cloud_layers(layers: &[Option<&TextureData>; 3]) -> (u32, Vec<Vec<u8>>) {
+    let usable = |t: &&TextureData| {
         t.width > 0 && t.height > 0 && t.pixels.len() >= (t.width * t.height * 4) as usize
-    });
-    let Some(t) = usable else {
-        return TextureData {
-            label: "thin clouds (none)".into(),
-            width: 1,
-            height: 1,
-            pixels: vec![0; 4],
-            color_space: ColorSpace::Linear,
-        };
     };
-    let n = (t.width * t.height) as usize;
-    let mut pixels = Vec::with_capacity(n * 4);
-    for p in t.pixels[..n * 4].chunks_exact(4) {
-        let l = 0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2]);
-        pixels.extend_from_slice(&[l.round().clamp(0.0, 255.0) as u8, 0, 0, p[3]]);
-    }
-    TextureData {
-        label: "thin clouds".into(),
-        width: t.width,
-        height: t.height,
-        pixels,
-        color_space: ColorSpace::Linear,
-    }
+    let edge = layers
+        .iter()
+        .flatten()
+        .filter(|t| usable(t))
+        .map(|t| t.width.max(t.height))
+        .max()
+        .unwrap_or(1)
+        .next_power_of_two()
+        .min(CLOUD_LAYER_MAX_EDGE);
+    let pixels = layers
+        .iter()
+        .map(|l| match l.filter(usable) {
+            Some(t) => crate::terrain::resample(t, edge, edge),
+            None => vec![0; (edge * edge * 4) as usize],
+        })
+        .collect();
+    (edge, pixels)
 }
 
-/// The mean opacity of a [`thin_cloud_map`]; `None` when it has none anywhere (stock's
-/// `Senin.tga` is fully clear: no layer is drawn).
+/// The mean opacity (alpha) of a cloud texture; `None` when it has none anywhere (stock's
+/// clear-weather `Senin.tga` is fully clear: no layer is drawn).
 pub fn thin_cloud_mean(map: &TextureData) -> Option<f32> {
     let n = map.pixels.len() / 4;
     let sum: u64 = map.pixels.chunks_exact(4).map(|p| u64::from(p[3])).sum();
@@ -2306,25 +2335,29 @@ mod tests {
     }
 
     #[test]
-    fn thin_map_keeps_the_alpha_and_finds_an_empty_layer() {
-        let t = |a: [u8; 2]| TextureData {
+    fn cloud_layers_keep_the_textures_and_find_an_empty_layer() {
+        let t = |w: u32, a: [u8; 2]| TextureData {
             label: String::new(),
-            width: 2,
+            width: w,
             height: 1,
-            pixels: vec![200, 220, 240, a[0], 0, 0, 0, a[1]],
+            pixels: [[200, 220, 240, a[0]], [0, 0, 0, a[1]]]
+                .iter()
+                .cycle()
+                .take(w as usize)
+                .flatten()
+                .copied()
+                .collect(),
             color_space: ColorSpace::Srgb,
         };
-        let m = thin_cloud_map(Some(&t([0, 0])));
-        assert_eq!(thin_cloud_mean(&m), None);
-        let m = thin_cloud_map(Some(&t([255, 51])));
-        assert_eq!(
-            (m.width, m.height, m.color_space),
-            (2, 1, ColorSpace::Linear)
-        );
-        assert_eq!((m.pixels[3], m.pixels[7]), (255, 51));
-        assert!(m.pixels[0] > 200);
-        assert!((thin_cloud_mean(&m).unwrap() - 0.6).abs() < 1e-6);
-        assert_eq!(thin_cloud_mean(&thin_cloud_map(None)), None);
+        assert_eq!(thin_cloud_mean(&t(2, [0, 0])), None);
+        assert!((thin_cloud_mean(&t(2, [255, 51])).unwrap() - 0.6).abs() < 1e-6);
+        let (a, b) = (t(2, [255, 51]), t(4, [10, 20]));
+        let (edge, layers) = cloud_layers(&[Some(&a), None, Some(&b)]);
+        assert_eq!((edge, layers.len()), (4, 3));
+        assert!(layers.iter().all(|l| l.len() == 4 * 4 * 4));
+        // The missing type is clear; the stored ones keep their colour and alpha.
+        assert!(layers[1].iter().all(|&v| v == 0));
+        assert_eq!(&layers[2][..4], &[200, 220, 240, 10]);
     }
 
     #[test]

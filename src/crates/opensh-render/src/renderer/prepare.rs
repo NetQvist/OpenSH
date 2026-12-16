@@ -481,6 +481,28 @@ impl Renderer {
         Some(view)
     }
 
+    /// The data's cloud layer on the cloud dome (`WeatherUniforms::layer`): drawn under the
+    /// data's sky with the flat clouds (the volumetric clouds keep the deck's map) once the
+    /// cloud textures are set; the weather type from the data sky's look.
+    fn cloud_layer_uniform(&self, indoor: bool) -> [f32; 4] {
+        let Some(means) = self.weather.layer_means else {
+            return [0.0; 4];
+        };
+        let volumetric = self.weather.settings.clouds == crate::weather::CloudQuality::Volumetric;
+        let Some(look) = self.data_sky.look.filter(|_| !indoor && !volumetric) else {
+            return [0.0; 4];
+        };
+        if !self.data_sky.has_cloud_dome() {
+            return [0.0; 4];
+        }
+        let x = look.weather_type.clamp(0.0, 2.0);
+        let a = x.floor().min(1.0);
+        let share = x - a;
+        let (i, j) = (a as usize, (a as usize + 1).min(2));
+        let mean = means[i] + (means[j] - means[i]) * share;
+        [a, share, mean, 1.0]
+    }
+
     /// The frame uniform block (camera, light, shadows, weather, ship or lamp lights, the
     /// water at the camera), the precipitation and the shadow cascades; with `reflection`
     /// also the reflection pass's block for the mirrored view.
@@ -523,6 +545,20 @@ impl Renderer {
             // haze are its `FogColor` as stored: notes/observed/presentation/clouds.md).
             frame_uniforms.weather.stars_y[3] = 0.0;
             frame_uniforms.weather.fog_light[3] = 0.0;
+        }
+        frame_uniforms.weather.layer = self.cloud_layer_uniform(v.indoor);
+        // The fog patches (`fog_patch_grid`): outdoors, under a weather with patches.
+        if let Some(w) = self.weather.weather.filter(|_| !v.indoor) {
+            let camera_world = w.origin
+                + glam::DVec2::new(f64::from(camera.position.x), f64::from(camera.position.z));
+            let on = self.weather.settings.fog_patches;
+            frame_uniforms.fog_patches = self.weather.fog_patch_grid.uniforms(
+                &w.fog_patches,
+                w.fog_reference,
+                w.origin,
+                camera_world,
+                on,
+            );
         }
         self.glare.prepare(
             queue,

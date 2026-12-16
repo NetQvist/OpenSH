@@ -46,6 +46,7 @@
 mod batch;
 mod context;
 mod error;
+mod fog_patch_grid;
 mod frame_queue;
 mod gpu;
 mod gpu_timer;

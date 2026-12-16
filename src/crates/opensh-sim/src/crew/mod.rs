@@ -570,6 +570,11 @@ pub struct Crew {
     last_refusal: Option<CrewRefusal>,
     /// Effect sum of each compartment's starting crew, fresh and healthy ([`Crew::strength`]).
     full: [f64; COMPARTMENTS],
+    /// The men up on deck with the crew on deck ([`Crew::on_deck`]).
+    on_deck: Vec<u16>,
+    /// When the crew on deck last came up (the fitting's change tick) for the men in
+    /// `on_deck`; `None` while they are below.
+    deck_since: Option<crate::time::Tick>,
 }
 
 impl Crew {
@@ -593,6 +598,8 @@ impl Crew {
             hit: Vec::new(),
             last_refusal: None,
             full: [0.0; COMPARTMENTS],
+            on_deck: Vec::new(),
+            deck_since: None,
         };
         for entry in roster {
             if entry.compartment < 0 {
@@ -677,6 +684,50 @@ impl Crew {
     /// The reason the last crew order was refused, if it was.
     pub fn last_refusal(&self) -> Option<CrewRefusal> {
         self.last_refusal
+    }
+
+    /// The men up on deck with the crew on deck (`fittings`), indices into
+    /// [`Crew::members`]: men of the quarters, who keep their places there.
+    pub fn on_deck(&self) -> &[u16] {
+        &self.on_deck
+    }
+
+    /// Follows the boat's crew on deck: `up` the tick they last came up (`None`: below).
+    /// Coming up takes `men` (officers, men) healthy men from the quarters, in roster
+    /// order, as many as are there; a man ordered out of the quarters leaves the deck; the
+    /// wounded and the dead stay on it until the crew goes below.
+    pub(crate) fn follow_deck(&mut self, up: Option<crate::time::Tick>, men: [u8; 2]) {
+        let Some(since) = up else {
+            self.on_deck.clear();
+            self.deck_since = None;
+            return;
+        };
+        if self.deck_since != Some(since) {
+            self.deck_since = Some(since);
+            self.on_deck.clear();
+            for (want, officer) in [(men[0], true), (men[1], false)] {
+                let picks: Vec<u16> = self
+                    .members
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| {
+                        m.compartment.is_some_and(Compartment::is_quarters)
+                            && m.health == Health::Healthy
+                            && (m.crew_type == CrewType::Officer) == officer
+                    })
+                    .map(|(i, _)| i as u16)
+                    .take(usize::from(want))
+                    .collect();
+                self.on_deck.extend(picks);
+            }
+        }
+        let members = &self.members;
+        self.on_deck.retain(|&m| {
+            members
+                .get(usize::from(m))
+                .and_then(|m| m.compartment)
+                .is_some_and(Compartment::is_quarters)
+        });
     }
 
     /// The thresholds of a compartment.
@@ -927,8 +978,18 @@ pub fn update(state: &mut SimState, first: usize, events: &[SimEvent]) {
             continue;
         }
         let env = model::Env::of(state, unit);
+        let fittings = state.fittings.get(unit);
+        let deck = fittings.crew_on_deck.then(|| {
+            fittings.changed[crate::fittings::Fitting::CrewOnDeck.index()]
+                .unwrap_or(crate::time::Tick(0))
+        });
+        let men = match &state.class_of(unit).params {
+            crate::state::ClassParams::Submarine(p) => p.fittings.deck_men(),
+            _ => [0, 0],
+        };
         if let Some(crew) = state.crew.get_mut(unit) {
             crew.tick(&env, unit, events.get(first..).unwrap_or(&[]));
+            crew.follow_deck(deck, men);
         }
     }
 }

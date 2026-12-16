@@ -275,17 +275,19 @@ fn stress_weather_data_layers_cost() {
         sun: None,
         halo: None,
         reflection: reflection.then(|| picture(90)),
+        cloud_rings: Vec::new(),
+        cloud_axes: [1.0, 0.0, 0.0, 1.0],
     };
     r.set_weather(Some(&Weather::preset(WeatherPreset::Clear)));
     let mut t = [f64::MAX; 4];
     for _ in 0..3 {
         r.set_sky_images(None).unwrap();
         r.set_sky_look(None);
-        r.set_thin_clouds(None).unwrap();
+        r.set_cloud_layers(&[None, None, None]).unwrap();
         t[0] = t[0].min(time(&mut r));
-        r.set_thin_clouds(Some(&layer)).unwrap();
+        r.set_cloud_layers(&[Some(&layer), None, None]).unwrap();
         t[1] = t[1].min(time(&mut r));
-        r.set_thin_clouds(None).unwrap();
+        r.set_cloud_layers(&[None, None, None]).unwrap();
         r.set_sky_look(Some(SkyLook {
             tiles: (4, 4, 0.0),
             sun_half_angle: 0.02,
@@ -293,6 +295,10 @@ fn stress_weather_data_layers_cost() {
             halo_color: Vec3::ZERO,
             halo: 0.0,
             band_color: Vec3::splat(0.7),
+            weather_type: 0.0,
+            clouds_color: Vec3::ONE,
+            clouds_reflection: 0.0,
+            sun_reflect: Vec3::ONE,
         }));
         r.set_sky_images(Some(&images(false))).unwrap();
         t[2] = t[2].min(time(&mut r));

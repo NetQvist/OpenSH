@@ -49,8 +49,68 @@ struct Ocean {
     // per side; the corners' values, row-major, four per vec4 (12 x 12).
     scale: vec4<f32>,
     scale_grid: array<vec4<f32>, 36>,
+    // The wave-length levels (opensh_core::sea_scale::length_levels), three vec4 per level
+    // from the lowest (LEVEL_MIN): the camera's texture offsets in each cascade sampled at
+    // p / length (two per vec4), then the turned copy's offset, 1 / length, unused.
+    levels: array<vec4<f32>, 51>,
 };
 @group(1) @binding(0) var<uniform> ocean: Ocean;
+
+// The wave-length levels (opensh_core::sea_scale: LEVEL_STEP_LOG2, LEVEL_RANGE,
+// LEVEL_BLEND; the same function as `length_levels`).
+const LEVEL_STEP_LOG2: f32 = 0.25;
+const LEVEL_MIN: f32 = -8.0;
+const LEVEL_MAX: f32 = 8.0;
+const LEVEL_BLEND: vec2<f32> = vec2<f32>(0.25, 0.75);
+
+// The sea drawn at a point as up to two levels of the field, each x = level index, y =
+// length, z = amplitude (`second.z` 0: one level alone). The surface is
+// sum(amplitude * D(p / length)), its slopes sum(amplitude / length * grad D(p / length)).
+struct SeaLevels {
+    first: vec3<f32>,
+    second: vec3<f32>,
+};
+
+// The levels for the sea scale `s` (opensh_core::sea_scale::length_levels): the two
+// levels round `s`, cross-faded, the amplitudes keeping the RMS height `s`; at `s` = 1
+// the field alone at its own lengths.
+fn sea_levels(s: f32) -> SeaLevels {
+    if !(s > 0.0) {
+        return SeaLevels(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, exp2(LEVEL_STEP_LOG2), 0.0));
+    }
+    let x = clamp(log2(s) / LEVEL_STEP_LOG2, LEVEL_MIN, LEVEL_MAX);
+    let k0 = min(floor(x), LEVEL_MAX - 1.0);
+    let w1 = smoothstep(LEVEL_BLEND.x, LEVEL_BLEND.y, x - k0);
+    let l0 = exp2(k0 * LEVEL_STEP_LOG2);
+    let l1 = exp2((k0 + 1.0) * LEVEL_STEP_LOG2);
+    if w1 <= 0.0 {
+        return SeaLevels(vec3<f32>(k0, l0, s), vec3<f32>(k0 + 1.0, l1, 0.0));
+    }
+    if w1 >= 1.0 {
+        return SeaLevels(vec3<f32>(k0 + 1.0, l1, s), vec3<f32>(k0, l0, 0.0));
+    }
+    let w0 = 1.0 - w1;
+    let n = sqrt((w0 * l0) * (w0 * l0) + (w1 * l1) * (w1 * l1));
+    let e0 = vec3<f32>(k0, l0, s * w0 * l0 / n);
+    let e1 = vec3<f32>(k0 + 1.0, l1, s * w1 * l1 / n);
+    if w0 >= w1 {
+        return SeaLevels(e0, e1);
+    }
+    return SeaLevels(e1, e0);
+}
+
+// Row `r` of level `k`'s uniform rows.
+fn level_row(k: f32, r: u32) -> vec4<f32> {
+    return ocean.levels[u32(i32(k) - i32(LEVEL_MIN)) * 3u + r];
+}
+
+// Texture coordinates of cascade `c` at reference point `p` (relative to the camera) in
+// level `k` (1 / length `inv`): the field at world p / length, anchored to the world.
+fn level_uv(c: u32, k: f32, inv: f32, p: vec2<f32>) -> vec2<f32> {
+    let row = level_row(k, c / 2u);
+    let offset = select(row.xy, row.zw, c % 2u == 1u);
+    return p * (ocean.cascades[c].x * inv) + offset;
+}
 
 // One corner's scale (clamped to the block).
 fn sea_scale_corner(i: i32, j: i32) -> f32 {
@@ -242,6 +302,13 @@ const GLINT_NEUTRAL: f32 = 0.5;
 // camera (sRGB 72-104 about 12 degrees down at every sun height from 9.5 to 35 degrees),
 // where ours stayed at the cap down to the sun's mirror point (148 at 08:00, 205 at 18:00).
 const GLINT_CAP_VIEW_POWER: f32 = 8.0;
+// The moon's glitter path's soft upper limit (radiance) per unit of the moonlight's
+// illuminance (luminance of `weather.moon_light`), without the sun's fall towards steeper
+// views. *Our choice* (the original draws no moon, notes/observed/presentation/daylight.md):
+// under the sun's cap (2 x the night horizon, near black) the path was gone; at 0.5 a full
+// moon 21 degrees up over a 6 m/s sea draws a clear silver path (sRGB 56 against the sea's
+// 25) that never clips.
+const MOON_GLINT_OVER_LIGHT: f32 = 0.5;
 // Wakes: foam pattern tile (m), white of wake foam, light scattered by bubbly (aerated)
 // water under it.
 const WAKE_FOAM_TILE: f32 = 9.0;
@@ -359,19 +426,32 @@ fn cascade_uv(c: u32, ref_xz: vec2<f32>) -> vec2<f32> {
     return ref_xz * ocean.cascades[c].x + ocean.cascades[c].yz;
 }
 
+// The displacement of one level (`SeaLevels`) at reference point `grid`, amplitude
+// applied, each cascade at the mip level of the grid's `spacing` in that level's texels:
+// one texel per vertex step, waves shorter than two steps filtered out.
+fn level_displacement(level: vec3<f32>, grid: vec2<f32>, spacing: f32) -> vec3<f32> {
+    let count = u32(ocean.params.x);
+    let cells = ocean.params.y;
+    let inv = 1.0 / level.y;
+    var d = vec3<f32>(0.0);
+    for (var c = 0u; c < count; c++) {
+        let lod = max(log2(spacing * inv * ocean.cascades[c].x * cells) + 0.5, 0.0);
+        d += textureSampleLevel(displacement_tex, ocean_samp, level_uv(c, level.x, inv, grid), c, lod).xyz;
+    }
+    return d * level.z;
+}
+
 @vertex
 fn vs_main(@location(0) grid: vec2<f32>) -> VsOut {
     let count = u32(ocean.params.x);
     let cells = ocean.params.y;
     // Radial spacing of the polar grid here (3x the angular one, ocean::polar_grid).
     let spacing = grid_spacing(grid);
-    var d = vec3<f32>(0.0);
-    for (var c = 0u; c < count; c++) {
-        // One texel per vertex step: waves shorter than two steps are filtered out.
-        let lod = max(log2(spacing * ocean.cascades[c].x * cells) + 0.5, 0.0);
-        d += textureSampleLevel(displacement_tex, ocean_samp, cascade_uv(c, grid), c, lod).xyz;
+    let levels = sea_levels(sea_scale_at(grid));
+    var d = level_displacement(levels.first, grid, spacing);
+    if levels.second.z > 0.0 {
+        d += level_displacement(levels.second, grid, spacing);
     }
-    d *= sea_scale_at(grid);
     let horizontal = grid + d.xz;
     // The water raised and lowered round the hulls.
     d.y += hull_map_at(horizontal, hull_lod(spacing)).x;
@@ -435,19 +515,31 @@ fn foam_octave(c: u32, period: i32, ref_xz: vec2<f32>, footprint: f32) -> f32 {
 // WHITECAP_TEXEL: whitecaps break on the larger waves' crests, not on every short wave's
 // (the CPU's threshold samples the same levels, ocean::foam_samples).
 fn foam_jacobian_at(p: vec2<f32>, footprint: f32, bias: f32) -> f32 {
+    let levels = sea_levels(sea_scale_at(p));
+    var j = foam_jacobian_terms(levels.first, p, footprint, bias);
+    if levels.second.z > 0.0 {
+        j += foam_jacobian_terms(levels.second, p, footprint, bias);
+    }
+    return (1.0 + j.x) * (1.0 + j.y) - j.z * j.z;
+}
+
+// One level's share of the Jacobian's terms (dDx/dx, dDz/dz, dDx/dz), amplitude / length
+// applied: the level's texels are `length` times the field's.
+fn foam_jacobian_terms(level: vec3<f32>, p: vec2<f32>, footprint: f32, bias: f32) -> vec3<f32> {
     let count = u32(ocean.params.x);
     let foam_count = select(count, count - 1u, count > 1u);
+    let inv = 1.0 / level.y;
     var d = vec4<f32>(0.0);
     var dxz = 0.0;
     for (var c = 0u; c < foam_count; c++) {
-        let uv = cascade_uv(c, p);
-        let finest = max(round(log2(WHITECAP_TEXEL / ocean.cascades[c].w)), 0.0);
-        let lod = max(log2(footprint * ocean.cascades[c].x * ocean.params.y) + bias, finest);
+        let uv = level_uv(c, level.x, inv, p);
+        let finest = max(round(log2(WHITECAP_TEXEL / (ocean.cascades[c].w * level.y))), 0.0);
+        let lod = max(log2(footprint * inv * ocean.cascades[c].x * ocean.params.y) + bias, finest);
         d += textureSampleLevel(derivatives_tex, ocean_samp, uv, c, lod);
         dxz += textureSampleLevel(displacement_tex, ocean_samp, uv, c, lod).w;
     }
-    let k = sea_scale_at(p);
-    return (1.0 + k * d.z) * (1.0 + k * d.w) - k * k * dxz * dxz;
+    let g = level.z * inv;
+    return vec3<f32>(g * d.z, g * d.w, g * dxz);
 }
 
 // Whitecap foam texture at `p`: value noise in cells of about 4.2, 1.6 and 0.8 m, the
@@ -543,15 +635,20 @@ fn sky_radiance(dir: vec3<f32>, cone: f32) -> vec3<f32> {
 
 // The data's sky as the sea reflects it (documentation/rendering/sky.md, "Sky from the
 // data"): the dome's reflection picture (`reflex_*`, its alpha over the night sky's glow)
-// in the sky picture's place, the haze band over the horizon, the cloud deck and the fog
-// as the sky pass draws them over the picture (sky.wgsl).
+// in the sky picture's place, the haze band over the horizon, the data's cloud layer (by
+// its `CloudsReflection`) or the cloud deck and the fog as the sky pass draws them over the
+// picture (sky.wgsl).
 fn data_sky_reflected(dir: vec3<f32>, cone: f32) -> vec3<f32> {
     let w = frame.weather;
     let el = degrees(asin(clamp(dir.y, -1.0, 1.0)));
     let pic = ds_reflection(dir);
     var sky = pic.rgb * pic.a + wx_night_sky_mean() * (1.0 - pic.a);
     sky = mix(sky, frame.data_sky.band_color.rgb, ds_band(el));
-    if w.cloud_map.w > 0.5 {
+    if wx_layer_on() {
+        // The data's cloud layer as the sky shows it, by the data's `CloudsReflection`.
+        let c = wx_layer_level(wx_dome_uv(frame.camera_pos.xz, dir), wx_layer_lod(dir, cone));
+        sky = wx_layer_over(sky, c * frame.data_sky.clouds.w, dir);
+    } else if w.cloud_map.w > 0.5 {
         let clouded = wx_sky_with_clouds(sky, dir, cone);
         let cover = 1.0 - w.cloud_map2.z;
         sky = mix(clouded, wx_fog_ray(clouded, dir, WX_FAR), cover);
@@ -560,6 +657,15 @@ fn data_sky_reflected(dir: vec3<f32>, cone: f32) -> vec3<f32> {
         sky = wx_fog_ray(sky, dir, WX_FAR);
     }
     return sky;
+}
+
+// `glint` softly capped at `cap` (luminance; 0 = no cap), partly greyed (GLINT_NEUTRAL).
+fn soft_glint_cap(glint: vec3<f32>, cap: f32) -> vec3<f32> {
+    if cap <= 0.0 {
+        return glint;
+    }
+    let l = dot(glint, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return mix(glint, vec3<f32>(l), GLINT_NEUTRAL) * (cap / (cap + l));
 }
 
 // Reflected light of a directional source (sun or moon) of irradiance `e` along unit `l`:
@@ -1262,41 +1368,55 @@ fn reflected_objects(p: vec3<f32>, r: vec3<f32>, frag: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(seen * a, a);
 }
 
-@fragment
-fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+// The filtered wave grids at one level of the sea (`SeaLevels`), amplitude applied.
+struct FieldSample {
+    // (Dx, h, Dz, dDx/dz).
+    disp: vec4<f32>,
+    // (dh/dx, dh/dz, dDx/dx, dDz/dz), the short ripples' and the middle cascade's slopes
+    // weighted for the shading normal.
+    der: vec4<f32>,
+    // Slope variance the pixel does not resolve, and the cascades' whole.
+    unresolved: f32,
+    total: f32,
+    // Slope variance of the smaller cascades moved from the normal into the glint.
+    softened: f32,
+    // The short ripples' slopes and slope variance (resolved and not).
+    short_slopes: vec2<f32>,
+    short_variance: f32,
+};
+
+// The wave grids of level `level` at reference point `p`, filtered over the pixel (the
+// reference point's screen derivatives `dx`, `dy`; geometric mean `footprint`). Explicit
+// gradients: the level, and so the texture coordinates' scale, changes between pixels.
+fn sample_field(level: vec3<f32>, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, footprint: f32, turn_mix: f32) -> FieldSample {
     let count = u32(ocean.params.x);
     let cells = ocean.params.y;
-
-    // Filtered grids (implicit derivatives: sample before any non-uniform branch).
-    let footprint = sqrt(max(length(dpdx(in.ref_xz)) * length(dpdy(in.ref_xz)), 1e-12));
-    var disp = vec4<f32>(0.0);
-    var der = vec4<f32>(0.0);
-    var unresolved = 0.0;
-    var total = 0.0;
-    // Slope variance of the smallest cascade's ripples moved from the normal into the glint.
-    var softened = 0.0;
-    // Large-scale blend between the smallest cascade and its turned copy (world-anchored,
-    // tens of metres; tiles with the largest patch).
-    let turn_mix = tiled_noise(cascade_uv(0u, in.ref_xz), 40);
-    // The short ripples' slopes and slope variance (resolved and not), for the calm water a
-    // hull and its wake leave (`wake.slick`, below).
-    var short_slopes = vec2<f32>(0.0);
-    var short_variance = 0.0;
+    let inv = 1.0 / level.y;
+    // The normal is read NORMAL_BIAS levels coarser: gradients times 2^bias.
+    let bias = exp2(NORMAL_BIAS);
+    var f = FieldSample(vec4<f32>(0.0), vec4<f32>(0.0), 0.0, 0.0, 0.0, vec2<f32>(0.0), 0.0);
     for (var c = 0u; c < count; c++) {
-        let uv = cascade_uv(c, in.ref_xz);
-        let lod = log2(footprint * ocean.cascades[c].x * cells);
-        disp += textureSample(displacement_tex, ocean_samp, uv, c);
-        var g = textureSampleBias(derivatives_tex, ocean_samp, uv, c, NORMAL_BIAS);
+        let uv = level_uv(c, level.x, inv, p);
+        let scale = ocean.cascades[c].x * inv;
+        let gx = dx * scale;
+        let gy = dy * scale;
+        let lod = log2(footprint * inv * ocean.cascades[c].x * cells);
+        f.disp += textureSampleGrad(displacement_tex, ocean_samp, uv, c, gx, gy);
+        var g = textureSampleGrad(derivatives_tex, ocean_samp, uv, c, gx * bias, gy * bias);
         let u_c = unresolved_variance(c, lod + NORMAL_BIAS);
         if count > 1u && c + 1u == count {
             // The short ripples: shaded from two copies of the patch (the second turned and
-            // scaled, mixed by a large-scale noise with weights a² + b² = 1, so the slope
+            // scaled, mixed by a large-scale noise with weights a^2 + b^2 = 1, so the slope
             // statistics stay), at a reduced weight; the rest of their resolved slope
             // variance widens the glint (ocean::DETAIL_WEIGHT).
             let t = ocean.look[3];
-            let q = vec2<f32>(t.z * in.ref_xz.x - t.w * in.ref_xz.y, t.w * in.ref_xz.x + t.z * in.ref_xz.y);
-            let uv2 = q * (DETAIL_SCALE * ocean.cascades[c].x) + t.xy;
-            let g2 = textureSampleBias(derivatives_tex, ocean_samp, uv2, c, NORMAL_BIAS).xy;
+            let turn = mat2x2<f32>(t.z, t.w, -t.w, t.z);
+            let s2_scale = DETAIL_SCALE * scale;
+            let uv2 = (turn * p) * s2_scale + level_row(level.x, 2u).xy;
+            let g2 = textureSampleGrad(
+                derivatives_tex, ocean_samp, uv2, c,
+                (turn * dx) * (s2_scale * bias), (turn * dy) * (s2_scale * bias),
+            ).xy;
             // Slopes of the turned copy back in the world frame (R^T).
             let s2 = vec2<f32>(t.z * g2.x + t.w * g2.y, -t.w * g2.x + t.z * g2.y);
             let w = smoothstep(0.25, 0.75, turn_mix) * (0.5 * PI);
@@ -1304,27 +1424,72 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
             let k = ocean.look[0].w;
             g = vec4<f32>(slope * k, g.zw);
             let resolved = max(ocean.slope_variance[c * 4u + 3u].w - u_c, 0.0);
-            softened += (1.0 - k * k) * resolved;
-            short_slopes = g.xy;
-            short_variance = (1.0 - k * k) * resolved + u_c;
+            f.softened += (1.0 - k * k) * resolved;
+            f.short_slopes = g.xy;
+            f.short_variance = (1.0 - k * k) * resolved + u_c;
         } else if count > 2u && c + 2u == count {
             // The middle cascade's short waves, softened less: the swells read broad.
             let k = ocean.look[2].w;
             g = vec4<f32>(g.xy * k, g.zw);
             let resolved = max(ocean.slope_variance[c * 4u + 3u].w - u_c, 0.0);
-            softened += (1.0 - k * k) * resolved;
+            f.softened += (1.0 - k * k) * resolved;
         }
-        der += g;
-        unresolved += u_c;
-        total += ocean.slope_variance[c * 4u + 3u].w;
+        f.der += g;
+        f.unresolved += u_c;
+        f.total += ocean.slope_variance[c * 4u + 3u].w;
     }
-    // The sea by position: heights, displacements and slopes scaled, slope variances by
-    // the square.
-    let sea_k = sea_scale_at(in.ref_xz);
-    disp *= sea_k;
-    der *= sea_k;
-    unresolved *= sea_k * sea_k;
-    total *= sea_k * sea_k;
+    // Heights by the amplitude; slopes and the Jacobian's terms by amplitude / length,
+    // slope variances by its square.
+    let a = level.z;
+    let g = a * inv;
+    f.disp = vec4<f32>(f.disp.xyz * a, f.disp.w * g);
+    f.der *= g;
+    f.short_slopes *= g;
+    f.unresolved *= g * g;
+    f.total *= g * g;
+    f.softened *= g * g;
+    f.short_variance *= g * g;
+    return f;
+}
+
+@fragment
+fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let count = u32(ocean.params.x);
+    let cells = ocean.params.y;
+
+    // Filtered grids (implicit derivatives: sample before any non-uniform branch).
+    let footprint = sqrt(max(length(dpdx(in.ref_xz)) * length(dpdy(in.ref_xz)), 1e-12));
+    // Large-scale blend between the smallest cascade and its turned copy (world-anchored,
+    // tens of metres; tiles with the largest patch).
+    let turn_mix = tiled_noise(cascade_uv(0u, in.ref_xz), 40);
+    // The sea by position: the field at one or two wave-length levels, heights and
+    // displacements scaled by the amplitude, slopes by amplitude / length, slope variances
+    // by its square (opensh_core::sea_scale::length_levels). Gradients given (the levels
+    // change from pixel to pixel), so a second level is read only where it has weight.
+    let ref_dx = dpdx(in.ref_xz);
+    let ref_dy = dpdy(in.ref_xz);
+    let levels = sea_levels(sea_scale_at(in.ref_xz));
+    var field = sample_field(levels.first, in.ref_xz, ref_dx, ref_dy, footprint, turn_mix);
+    if levels.second.z > 0.0 {
+        let more = sample_field(levels.second, in.ref_xz, ref_dx, ref_dy, footprint, turn_mix);
+        field.disp += more.disp;
+        field.der += more.der;
+        field.unresolved += more.unresolved;
+        field.total += more.total;
+        field.softened += more.softened;
+        field.short_slopes += more.short_slopes;
+        field.short_variance += more.short_variance;
+    }
+    let disp = field.disp;
+    var der = field.der;
+    let unresolved = field.unresolved;
+    let total = field.total;
+    // Slope variance of the smallest cascade's ripples moved from the normal into the glint.
+    let softened = field.softened;
+    // The short ripples' slopes and slope variance (resolved and not), for the calm water a
+    // hull and its wake leave (`wake.slick`, below).
+    let short_slopes = field.short_slopes;
+    let short_variance = field.short_variance;
     // Share of the wave slopes this pixel no longer resolves (0 near, 1 far away).
     let filtered = clamp(unresolved / max(total, 1e-6), 0.0, 1.0);
     let small = max(count, 1u) - 1u;
@@ -1488,22 +1653,27 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let reflected = mirrored * fresnel;
     var glint = glint_of(n, v, l, a2, n_dot_v, e_sun)
         + GLINT_BROAD_WEIGHT * glint_of(n, v, l, a2 + GLINT_BROAD_A2, n_dot_v, e_sun);
+    if frame.data_sky.tiles.w > 0.5 {
+        // The data's glitter by sun height and weather type (`SunReflectColor`: dim with a
+        // low sun, none under the overcast's tables).
+        glint *= frame.data_sky.sun_reflect.rgb;
+    }
     // The moon's glint (its light dimmed by the deck), and its light in the water body.
     let lm = frame.weather.moon_dir.xyz;
     var e_moon = vec3<f32>(0.0);
+    var moon_glint = vec3<f32>(0.0);
     if frame.weather.moon_dir.w > 0.0 && lm.y > 0.0 {
         e_moon = frame.weather.moon_light.rgb * wx_cloud_shadow(surface_pos, lm);
-        glint += glint_of(n, v, lm, a2, n_dot_v, e_moon);
+        moon_glint = glint_of(n, v, lm, a2, n_dot_v, e_moon);
     }
     // Soft cap relative to the sky at the horizon: a broad silver sheen with the swell in it,
-    // never a clipped white column (and the meter no longer exposes for it); a low moon's
-    // path stays a faint grey sheen, not an orange column.
-    let glint_cap = GLINT_OVER_HORIZON * frame.weather.night_sky.w
-        * pow(1.0 - clamp(v.y, 0.0, 1.0), GLINT_CAP_VIEW_POWER);
-    if glint_cap > 0.0 {
-        let glint_l = dot(glint, vec3<f32>(0.2126, 0.7152, 0.0722));
-        glint = mix(glint, vec3<f32>(glint_l), GLINT_NEUTRAL) * (glint_cap / (glint_cap + glint_l));
-    }
+    // never a clipped white column (and the meter no longer exposes for it).
+    let view_falloff = pow(1.0 - clamp(v.y, 0.0, 1.0), GLINT_CAP_VIEW_POWER);
+    glint = soft_glint_cap(glint, GLINT_OVER_HORIZON * frame.weather.night_sky.w * view_falloff);
+    // The moon's path has its own cap, relative to the moonlight (the night's horizon is
+    // too dark to hold it): a grey sheen with the swell in it, not an orange column.
+    let moon_l = dot(frame.weather.moon_light.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    glint += soft_glint_cap(moon_glint, MOON_GLINT_OVER_LIGHT * moon_l);
 
     // Fires reflected in the water.
     if frame.lights_params.x > 0.5 {
@@ -1693,22 +1863,32 @@ fn sea_point(horizontal: vec2<f32>, height: f32) -> vec3<f32> {
     return vec3<f32>(horizontal.x, y, horizontal.y);
 }
 
+// `level_displacement` of the previous frame's grids.
+fn previous_level_displacement(level: vec3<f32>, grid: vec2<f32>, spacing: f32) -> vec3<f32> {
+    let count = u32(ocean.params.x);
+    let cells = ocean.params.y;
+    let inv = 1.0 / level.y;
+    var d = vec3<f32>(0.0);
+    for (var c = 0u; c < count; c++) {
+        let lod = max(log2(spacing * inv * ocean.cascades[c].x * cells) + 0.5, 0.0);
+        let uv = level_uv(c, level.x, inv, grid);
+        d += textureSampleLevel(previous_displacement_tex, ocean_samp, uv, c, lod).xyz;
+    }
+    return d * level.z;
+}
+
 @vertex
 fn vs_motion(@location(0) grid: vec2<f32>) -> MotionOut {
     let count = u32(ocean.params.x);
     let cells = ocean.params.y;
     let spacing = grid_spacing(grid);
-    var d = vec3<f32>(0.0);
-    var before = vec3<f32>(0.0);
-    for (var c = 0u; c < count; c++) {
-        let lod = max(log2(spacing * ocean.cascades[c].x * cells) + 0.5, 0.0);
-        let uv = cascade_uv(c, grid);
-        d += textureSampleLevel(displacement_tex, ocean_samp, uv, c, lod).xyz;
-        before += textureSampleLevel(previous_displacement_tex, ocean_samp, uv, c, lod).xyz;
+    let levels = sea_levels(sea_scale_at(grid));
+    var d = level_displacement(levels.first, grid, spacing);
+    var before = previous_level_displacement(levels.first, grid, spacing);
+    if levels.second.z > 0.0 {
+        d += level_displacement(levels.second, grid, spacing);
+        before += previous_level_displacement(levels.second, grid, spacing);
     }
-    let sea_k = sea_scale_at(grid);
-    d *= sea_k;
-    before *= sea_k;
     // The hulls' raised water as now in both (it moves with the hulls, slowly).
     let hull = hull_map_at(grid + d.xz, hull_lod(spacing)).x;
     let rel = sea_point(grid + d.xz, d.y + hull);

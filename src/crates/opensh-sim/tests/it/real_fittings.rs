@@ -81,6 +81,9 @@ fn real_fittings_graph_triggers_move_the_fittings() {
         }
         let oae = set == "oae";
         assert_eq!(has(aerial, true, FittingCue::Report), oae, "{set}");
+        // OAE's deck figures: three officers and sixteen men; the others have none.
+        let figures = if oae { [3, 16] } else { [0, 0] };
+        assert_eq!(r.deck_figures, figures, "{set}");
         for cue in [
             FittingCue::Hit,
             FittingCue::Collision,

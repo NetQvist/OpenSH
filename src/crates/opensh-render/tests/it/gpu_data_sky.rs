@@ -48,6 +48,8 @@ fn images(reflection: Option<[u8; 4]>) -> SkyImages {
         sun: Some(flat(8, 8, [255, 255, 255, 255])),
         halo: None,
         reflection: reflection.map(|c| flat(64, 32, c)),
+        cloud_rings: Vec::new(),
+        cloud_axes: [1.0, 0.0, 0.0, 1.0],
     }
 }
 
@@ -59,6 +61,10 @@ fn look() -> SkyLook {
         halo_color: Vec3::ZERO,
         halo: 0.0,
         band_color: Vec3::new(0.65, 0.69, 0.73),
+        weather_type: 0.0,
+        clouds_color: Vec3::ONE,
+        clouds_reflection: 0.0,
+        sun_reflect: Vec3::ONE,
     }
 }
 

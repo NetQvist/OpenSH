@@ -13,6 +13,8 @@ use opensh_render::ColorSpace;
 use opensh_render::mipmap::{self, MipLevel};
 use opensh_vfs::Vfs;
 
+use crate::field::{ShapeField, TexelRect};
+
 /// Handle of a texture in a [`TextureStore`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TextureId(pub u32);
@@ -75,6 +77,11 @@ pub struct TextureStore {
     by_path: HashMap<String, Option<TextureId>>,
     /// Font atlases of opaque, anti-aliased glyphs ([`TextureStore::is_text`]).
     text: std::collections::HashSet<TextureId>,
+    /// Source rectangles to give shape fields, by texture key ([`crate::field::requests`]),
+    /// built when the texture is added.
+    field_requests: std::sync::Arc<HashMap<String, Vec<[f32; 4]>>>,
+    /// Shape fields by texture ([`TextureStore::field`]).
+    fields: HashMap<TextureId, ShapeField>,
 }
 
 /// Decodes an interface TGA. A 32-bit image whose header declares no alpha bits still uses
@@ -204,6 +211,46 @@ pub fn decode_textures_on(
 }
 
 impl TextureStore {
+    /// An empty store that gives the textures under `requests`' keys shape fields of those
+    /// crops when they are added ([`crate::field::requests`]).
+    pub fn with_field_requests(requests: HashMap<String, Vec<[f32; 4]>>) -> TextureStore {
+        TextureStore {
+            field_requests: std::sync::Arc::new(requests),
+            ..TextureStore::default()
+        }
+    }
+
+    /// An empty store with the same field requests.
+    pub fn fresh(&self) -> TextureStore {
+        TextureStore {
+            field_requests: self.field_requests.clone(),
+            ..TextureStore::default()
+        }
+    }
+
+    /// Tries shape fields for the source rectangles `rects` of texture `id` (level-0
+    /// texels; [`crate::field`]); those that pass are drawn with one on the GPU when
+    /// magnified. Needs the texture's pixels (before [`Self::release_pixels`]); fills the
+    /// colour of the empty texels inside those rectangles ([`ShapeField::add`]).
+    pub fn add_fields(&mut self, id: TextureId, rects: &[TexelRect]) {
+        let Some(t) = self.textures.get_mut(id.0 as usize) else {
+            return;
+        };
+        let width = t.width();
+        let Some(level) = t.levels.first_mut().filter(|l| !l.pixels.is_empty()) else {
+            return;
+        };
+        self.fields
+            .entry(id)
+            .or_default()
+            .add(&mut level.pixels, width, rects);
+    }
+
+    /// The shape fields of texture `id`, if any were tried.
+    pub fn field(&self, id: TextureId) -> Option<&ShapeField> {
+        self.fields.get(&id)
+    }
+
     /// Loads (once) the TGA at `path`; `None` if missing or undecodable (logged once).
     pub fn load(&mut self, vfs: &Vfs, path: &str) -> Option<TextureId> {
         let key = opensh_vfs::normalise(path);
@@ -275,8 +322,21 @@ impl TextureStore {
 
     /// Adds a texture and returns its id.
     pub fn insert(&mut self, texture: Texture) -> TextureId {
+        let crops = self.field_requests.get(&texture.path).cloned();
+        let (tw, th) = (texture.width(), texture.height());
         self.textures.push(texture);
-        TextureId(self.textures.len() as u32 - 1)
+        let id = TextureId(self.textures.len() as u32 - 1);
+        if let Some(crops) = crops {
+            let rects: Vec<TexelRect> = crops
+                .iter()
+                .filter_map(|c| {
+                    let (w, h) = (tw as f32, th as f32);
+                    TexelRect::from_src(c[0] * w, c[1] * h, c[2] * w, c[3] * h, tw, th)
+                })
+                .collect();
+            self.add_fields(id, &rects);
+        }
+        id
     }
 
     /// A texture by id.
@@ -321,7 +381,8 @@ impl TextureStore {
 
     /// Bytes of all textures held (all levels).
     pub fn bytes(&self) -> usize {
-        self.textures.iter().map(Texture::bytes).sum()
+        self.textures.iter().map(Texture::bytes).sum::<usize>()
+            + self.fields.values().map(ShapeField::bytes).sum::<usize>()
     }
 
     /// Number of textures loaded (ids are `0..len`).
@@ -430,6 +491,23 @@ impl BitmapFont {
         self.glyphs[code as usize]
     }
 
+    /// The atlas rectangles of the glyphs (each once), in level-0 texels.
+    pub fn glyph_rects(&self) -> Vec<TexelRect> {
+        let mut out: Vec<TexelRect> = Vec::new();
+        for g in self.glyphs.iter().flatten() {
+            let r = TexelRect {
+                x: g.x as u32,
+                y: g.y as u32,
+                w: g.w as u32,
+                h: g.h as u32,
+            };
+            if !out.contains(&r) {
+                out.push(r);
+            }
+        }
+        out
+    }
+
     /// Advance of a code in font pixels (space or unknown codes advance by `space`).
     pub fn advance(&self, code: u8) -> f32 {
         match self.glyph(code) {
@@ -505,6 +583,8 @@ impl FontStore {
             .is_some_and(|l| crisp_text_atlas(&l.pixels))
         {
             textures.mark_text(tex);
+            // Glyphs drawn sharp when magnified (`crate::field`).
+            textures.add_fields(tex, &font.glyph_rects());
         }
         Some(font)
     }

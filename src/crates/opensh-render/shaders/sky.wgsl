@@ -155,6 +155,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let deck = wx_deck_point(view);
     let deck_dx = dpdx(deck.xy);
     let deck_dy = dpdy(deck.xy);
+    // The data's cloud layer's UV along the view (weather.wgsl `wx_dome_uv`).
+    let layer_uv = wx_dome_uv(frame.camera_pos.xz, view);
+    let layer_dx = dpdx(layer_uv);
+    let layer_dy = dpdy(layer_uv);
     if eye_underwater(view) {
         // Nothing in the way under water: the water's own light, out to infinity.
         let depth = max(frame.water.x - frame.camera_pos.y, 0.0);
@@ -205,15 +209,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // in the tables' fog colour, the stars behind the picture's transparent parts; no
         // haze or fog on the sky (the data's sky fog ends lie beyond the far distance), but
         // rain or snow veil it towards the band's colour as stored (the original's storm
-        // sky is the tables' `FogColor`, notes/observed/presentation/clouds.md). The sun
-        // disc in front of the clouds, small and crisp.
+        // sky is the tables' `FogColor`, notes/observed/presentation/clouds.md). The data's
+        // cloud layer over the sun (`wx_layer_*`); the flat deck under the sun disc.
         let el = degrees(asin(clamp(mu, -1.0, 1.0)));
         let pic = ds_sky(view);
         let air = transmittance(r, mu);
         let ray = vec3<f32>(view.x, mu, view.z);
         var sky = pic.rgb * pic.a + (wx_stars(view, pixel) + wx_moon_disc(view, pixel)) * air * (1.0 - pic.a);
         sky = mix(sky, frame.data_sky.band_color.rgb, ds_band(el));
-        if sky_has_clouds(deck) {
+        if wx_layer_on() {
+            sky += ds_sun(view);
+            sky = wx_layer_over(sky, wx_layer_grad(layer_uv, layer_dx, layer_dy), ray);
+        } else if sky_has_clouds(deck) {
             let clouded = sky_clouded(sky, view, deck, deck_dx, deck_dy, in.clip.xy);
             // The clouds fade into the fog towards the horizon (the data's clouds fog
             // ends lie inside the cloud dome), the sky behind them does not.
@@ -225,7 +232,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let mist = wx_layer_depth(w.fog.z, w.fog.w, frame.camera_pos.y, ray.y, WX_FAR);
             sky = mix(sky, frame.data_sky.band_color.rgb, 1.0 - exp(-mist));
         }
-        sky += ds_sun(view);
+        if !wx_layer_on() {
+            sky += ds_sun(view);
+        }
         // The data's cloud banks in front of the weather's clouds and the fog (as the
         // original draws them: readable over its overcast sky and in heavy fog).
         sky = sky_banked(sky, view, deck.z, in.clip.xy);

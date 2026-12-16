@@ -8,7 +8,7 @@
 //! `--list` prints the pages with their canvas and mode. `--gpu` draws with the renderer
 //! instead of the CPU raster; `--bench N` then times N frames (layer redrawn each frame,
 //! layer reused, no layer); `--ui-filter` and `--crisp-text` set the GPU's interface
-//! scaling options (`documentation/rendering/ui-scaling.md`).
+//! scaling options (`--no-fields` leaves the shape fields out) (`documentation/rendering/ui-scaling.md`).
 
 use std::path::PathBuf;
 
@@ -77,9 +77,13 @@ struct Args {
     /// With `--gpu`: the interface filter (`smooth`, `edges`, `pixels`).
     #[arg(long, default_value = "smooth")]
     ui_filter: String,
-    /// With `--gpu`: crisp text.
+    /// With `--gpu`: crisp text (with the glyphs' and needles' shape fields).
     #[arg(long)]
     crisp_text: bool,
+    /// With `--gpu`: upload no shape fields (`opensh_ui::field`; crisp text then re-cuts the
+    /// glyphs' coverage only, as before the fields).
+    #[arg(long)]
+    no_fields: bool,
     /// Writes only this part of the image: `x,y,w,h` in output pixels.
     #[arg(long)]
     crop: Option<String>,
@@ -247,7 +251,12 @@ fn main() -> Result<()> {
             crisp_text: args.crisp_text,
             ..Default::default()
         };
-        render_gpu(&list, &ui, (width, height), [r, g, b], args.bench, graphics)?
+        let gpu = if args.no_fields {
+            GpuUi::without_fields()
+        } else {
+            GpuUi::default()
+        };
+        render_gpu(&list, &ui, gpu, (width, height), [r, g, b], args.bench, graphics)?
     } else {
         raster::rasterize(&list, &ui.textures, width, height, [r, g, b, 255])
     };
@@ -299,6 +308,7 @@ fn crop(image: &opensh_render::RgbaImage, spec: &str) -> Result<opensh_render::R
 fn render_gpu(
     list: &DrawList,
     ui: &Ui,
+    mut gpu: GpuUi,
     (width, height): (u32, u32),
     background: [u8; 3],
     bench: u32,
@@ -309,7 +319,6 @@ fn render_gpu(
     renderer.set_bloom_settings(opensh_render::BloomSettings::OFF);
     renderer.set_exposure_settings(opensh_render::ExposureSettings::MANUAL);
     eprintln!("GPU: {:?}", renderer.adapter_summary());
-    let mut gpu = GpuUi::default();
     let t = std::time::Instant::now();
     let image = gpu::render_image(
         &mut renderer,

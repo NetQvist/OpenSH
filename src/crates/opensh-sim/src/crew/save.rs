@@ -4,7 +4,7 @@
 //! patrols, morale, fatigue, health, hit points, place, post, roster slot), the men ashore,
 //! the cached compartment status, the surfaced flag, the gun and repair flags, the men's
 //! movement lists (watch below, engine moved), the torpedoes and hits the crew has seen,
-//! the last refusal and the full-strength sums; whether fatigue is held.
+//! the last refusal and the full-strength sums, the men on deck; whether fatigue is held.
 //!
 //! Left out: the rules and the boat's layout (read from the data when the crew is made).
 //! A saved crew needs the rebuilt scenario to have a crew for that unit as well (the
@@ -237,6 +237,10 @@ persist_struct!(Crew {
     hit [vec UnitId(0)],
     last_refusal [option CrewRefusal::CompartmentFull],
     full,
+    // Saves before the deck men lack them (nobody on deck; the crew on deck, if up, take
+    // their men again at the next update).
+    on_deck [if_saved "n"],
+    deck_since [if_saved],
 } [skip: rules, layout]);
 
 /// Key of [`CrewState::fatigue_held`].

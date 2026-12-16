@@ -341,7 +341,7 @@ impl MuseumWorld {
         renderer.set_combat(None);
         renderer.set_screws(None);
         if let Some(w) = &snap.weather {
-            self.sky.follow(w);
+            self.sky.follow(w, crate::sky::player_xz(&snap));
         }
         self.sky.apply(renderer, time, frame.origin)
     }

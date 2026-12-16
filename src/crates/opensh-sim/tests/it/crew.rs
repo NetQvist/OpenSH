@@ -1048,3 +1048,33 @@ fn a_crash_dive_takes_the_deck_crews_below_as_she_goes_under() {
         );
     }
 }
+
+#[test]
+fn the_crew_on_deck_are_men_of_the_quarters() {
+    use opensh_sim::fittings::{DECK_MEN_WITHOUT_FIGURES, Fitting};
+    let mut w = world();
+    let boat = w.boat;
+    let order = |up| Order {
+        unit: boat,
+        command: Command::Fitting {
+            fitting: Fitting::CrewOnDeck,
+            up,
+        },
+    };
+    let up = order(true);
+    step(&mut w.state, &[up], &mut Vec::new());
+    run(&mut w, 2);
+    let deck = c(&w).on_deck().to_vec();
+    // No officer in the quarters: only the men come up.
+    assert_eq!(deck.len(), usize::from(DECK_MEN_WITHOUT_FIGURES[1]));
+    for &m in &deck {
+        assert_eq!(
+            c(&w).members[usize::from(m)].compartment,
+            Some(Compartment::BowQuarters)
+        );
+    }
+    let down = order(false);
+    step(&mut w.state, &[down], &mut Vec::new());
+    run(&mut w, 2);
+    assert!(c(&w).on_deck().is_empty());
+}

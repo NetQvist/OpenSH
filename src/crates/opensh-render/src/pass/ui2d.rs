@@ -18,7 +18,8 @@ use crate::mipmap::MipLevel;
 use crate::renderer::FrameStats;
 use crate::scene::{MAX_TEXTURE_SIZE, SceneError};
 use crate::ui2d::{
-    EdgeParams, Packed, QuadRaw, Step, UiCommand, UiFrame, UiTextureHandle, UiTextureKind,
+    EdgeParams, MAX_UI_FIELD_RECTS, Packed, QuadRaw, Step, UiCommand, UiField, UiFrame,
+    UiTextureHandle, UiTextureKind,
 };
 
 /// The layer's format: premultiplied sRGB-encoded values, blendable.
@@ -66,6 +67,91 @@ fn make_texture(
     })
 }
 
+/// A texture's shape field as bound with it (`ui2d.wgsl`, group 1 bindings 1 and 2): the
+/// field atlas and its table (`FieldTable`: count, scale, range; per rectangle its source
+/// window and atlas position); a 1×1 empty atlas with no rectangles for textures without
+/// one.
+#[derive(Debug, Clone)]
+struct FieldBinding {
+    view: wgpu::TextureView,
+    params: wgpu::Buffer,
+}
+
+impl FieldBinding {
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: (u32, u32),
+        pixels: &[u8],
+        table: &[[f32; 4]],
+    ) -> FieldBinding {
+        let texture = make_texture(
+            device,
+            "ui2d field",
+            size,
+            wgpu::TextureFormat::Rgba8Unorm,
+            1,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        );
+        queue.write_texture(
+            texture.as_image_copy(),
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.0 * 4),
+                rows_per_image: Some(size.1),
+            },
+            texture.size(),
+        );
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ui2d field table"),
+            size: FIELD_TABLE_BYTES,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut all = vec![[0.0f32; 4]; FIELD_TABLE_BYTES as usize / 16];
+        for (slot, row) in all.iter_mut().zip(table) {
+            *slot = *row;
+        }
+        queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&all));
+        FieldBinding {
+            view: texture.create_view(&Default::default()),
+            params: buffer,
+        }
+    }
+}
+
+/// Bytes of a field table: a header and two rows per rectangle (`ui2d.wgsl`, `FieldTable`).
+const FIELD_TABLE_BYTES: u64 = 16 * (1 + 2 * MAX_UI_FIELD_RECTS as u64);
+
+/// The bind group of an interface texture and its shape field.
+fn texture_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    label: &str,
+    view: &wgpu::TextureView,
+    field: &FieldBinding,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&field.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: field.params.as_entire_binding(),
+            },
+        ],
+    })
+}
+
 /// The layer and the edge textures of one size.
 #[derive(Debug)]
 struct Layer {
@@ -88,6 +174,8 @@ struct UiTexture {
     uploaded: Option<wgpu::Texture>,
     /// A font atlas: its glyphs get crisp text ([`Ui2dPass::set_text`]).
     text: bool,
+    /// Its shape field ([`Ui2dPass::set_field`]).
+    field: Option<FieldBinding>,
 }
 
 /// The pass: pipelines, uploaded textures, the layer and the prepared frame.
@@ -105,6 +193,8 @@ pub(crate) struct Ui2dPass {
     textures: Slots<UiTextureKind, UiTexture>,
     /// Bound for draws of fills only.
     blank: wgpu::BindGroup,
+    /// The empty field bound with textures that have none.
+    no_field: FieldBinding,
     /// Stands in for the layer in the tonemap pass when no interface is set.
     placeholder: wgpu::TextureView,
     layer: Option<Layer>,
@@ -146,7 +236,11 @@ impl Ui2dPass {
         });
         let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ui2d texture"),
-            entries: &[texture_entry(0, wgpu::ShaderStages::FRAGMENT)],
+            entries: &[
+                texture_entry(0, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT),
+                texture_entry(1, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT),
+                uniform_entry(2, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT),
+            ],
         });
         let edge_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ui2d edges"),
@@ -288,16 +382,14 @@ impl Ui2dPass {
             },
             blank_texture.size(),
         );
-        let blank = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ui2d blank"),
-            layout: &texture_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(
-                    &blank_texture.create_view(&Default::default()),
-                ),
-            }],
-        });
+        let no_field = FieldBinding::new(device, queue, (1, 1), &[0; 4], &[]);
+        let blank = texture_group(
+            device,
+            &texture_layout,
+            "ui2d blank",
+            &blank_texture.create_view(&Default::default()),
+            &no_field,
+        );
         let placeholder = make_texture(
             device,
             "ui2d layer placeholder",
@@ -320,6 +412,7 @@ impl Ui2dPass {
             mips: super::ui2d_mips::UiMips::new(device),
             textures: Slots::default(),
             blank,
+            no_field,
             placeholder,
             layer: None,
             instances: Self::instance_buffer(device, 256),
@@ -421,20 +514,18 @@ impl Ui2dPass {
                 },
             );
         }
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ui2d texture"),
-            layout: &self.texture_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(
-                    &texture.create_view(&Default::default()),
-                ),
-            }],
-        });
+        let group = texture_group(
+            device,
+            &self.texture_layout,
+            "ui2d texture",
+            &texture.create_view(&Default::default()),
+            &self.no_field,
+        );
         Ok(self.textures.insert(UiTexture {
             group,
             uploaded: Some(texture),
             text: false,
+            field: None,
         }))
     }
 
@@ -512,18 +603,18 @@ impl Ui2dPass {
     /// Registers a texture the renderer draws into itself (the secondary view's picture:
     /// RGBA8 sRGB, one level) so interface commands can show it.
     pub fn add_view(&mut self, device: &wgpu::Device, view: &wgpu::TextureView) -> UiTextureHandle {
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ui2d rendered texture"),
-            layout: &self.texture_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(view),
-            }],
-        });
+        let group = texture_group(
+            device,
+            &self.texture_layout,
+            "ui2d rendered texture",
+            view,
+            &self.no_field,
+        );
         self.textures.insert(UiTexture {
             group,
             uploaded: None,
             text: false,
+            field: None,
         })
     }
 
@@ -566,16 +657,13 @@ impl Ui2dPass {
         encoder.copy_texture_to_texture(old.as_image_copy(), texture.as_image_copy(), size);
         self.mips.record(device, &mut encoder, &texture);
         queue.submit([encoder.finish()]);
-        t.group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ui2d texture"),
-            layout: &self.texture_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(
-                    &texture.create_view(&Default::default()),
-                ),
-            }],
-        });
+        t.group = texture_group(
+            device,
+            &self.texture_layout,
+            "ui2d texture",
+            &texture.create_view(&Default::default()),
+            t.field.as_ref().unwrap_or(&self.no_field),
+        );
         t.uploaded = Some(texture);
         // Draws of it bind the new group.
         self.touch();
@@ -602,6 +690,56 @@ impl Ui2dPass {
             self.quads.clear();
             self.touch();
         }
+        true
+    }
+
+    /// Gives an uploaded texture its shape field (replacing any it had) and redraws the
+    /// layer on the next recording. `false` (nothing done) for a stale handle, a rendered
+    /// view, an empty or oversized field or pixels of another size.
+    pub fn set_field(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        handle: UiTextureHandle,
+        field: &UiField<'_>,
+    ) -> bool {
+        let (w, h) = field.size;
+        if w == 0
+            || h == 0
+            || w > self.max_edge_len
+            || h > self.max_edge_len
+            || field.pixels.len() != w as usize * h as usize * 4
+            || field.scale <= 0.0
+            || field.range <= 0.0
+            || field.rects.is_empty()
+        {
+            return false;
+        }
+        let Some(t) = self.textures.get_mut(handle) else {
+            return false;
+        };
+        let Some(texture) = t.uploaded.as_ref() else {
+            return false;
+        };
+        let rects = &field.rects[..field.rects.len().min(MAX_UI_FIELD_RECTS)];
+        let mut table = vec![[rects.len() as f32, field.scale, field.range, 0.0]];
+        for r in rects {
+            let src = r.src;
+            // Normalised (mirrored quads compare by their window).
+            let (x, y) = (src.x.min(src.x + src.w), src.y.min(src.y + src.h));
+            table.push([x, y, src.w.abs(), src.h.abs()]);
+            table.push([r.at[0] as f32, r.at[1] as f32, 0.0, 0.0]);
+        }
+        let binding = FieldBinding::new(device, queue, (w, h), field.pixels, &table);
+        t.group = texture_group(
+            device,
+            &self.texture_layout,
+            "ui2d texture",
+            &texture.create_view(&Default::default()),
+            &binding,
+        );
+        t.field = Some(binding);
+        self.touch();
         true
     }
 

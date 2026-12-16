@@ -47,7 +47,7 @@ pub use locations::{Location, Locations};
 pub use opensh_formats::bfd::CellId;
 pub use overview::{LandBits, ReliefOverview};
 pub use regions::{SeaRegion, SeaRegions};
-pub use sky::{CloudLayers, RgbaImage, SkyDome, SkyKey, SkyScene};
+pub use sky::{CloudDome, CloudLayers, RgbaImage, SkyDome, SkyKey, SkyScene};
 pub use storm::{DropletData, LightningData, LightningEffect, RainData, Strike};
 pub use streamer::{StreamEvents, StreamStats, TerrainStreamer};
 pub use terrain::{CellCache, TerrainCell, TerrainDatabase};

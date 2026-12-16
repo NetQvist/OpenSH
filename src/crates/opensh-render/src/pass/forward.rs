@@ -122,9 +122,10 @@ impl ForwardPass {
                 // Weather: the cloud map and its repeat sampler (weather.wgsl).
                 texture_entry(6, true),
                 sampler_entry(7),
-                // The data's sky picture and sun texture and their sampler (data_sky.rs).
+                // The data's sky picture and sun texture and their sampler (data_sky.rs);
+                // the data's cloud textures, one layer per weather type (weather.wgsl).
                 texture_entry(8, true),
-                texture_entry(9, true),
+                array_entry(9),
                 sampler_entry(10),
                 // Hull damage marks: the mask and dirt arrays and their sampler
                 // (hull_marks.rs).

@@ -323,8 +323,8 @@ pub struct Renderer {
     /// The data's cloud transition mask ([`Self::set_cloud_transition`]; 1×1 white
     /// without), in the frame group.
     cloud_wipe: wgpu::TextureView,
-    /// The data's clear-weather cloud layer ([`Self::set_thin_clouds`]; a 1×1 clear map
-    /// without), in the frame group.
+    /// The data's cloud textures, one array layer per weather type
+    /// ([`Self::set_cloud_layers`]; 1×1 clear layers without), in the frame group.
     cloud_thin: wgpu::TextureView,
     /// The data's caustics picture (`set_caustics_texture`; flat mid-grey until set).
     caustics_texture: wgpu::TextureView,
@@ -521,8 +521,7 @@ impl Renderer {
                 color_space: ColorSpace::Linear,
             },
         );
-        let cloud_thin =
-            Self::upload_data_texture_view(&ctx, &crate::weather::thin_cloud_map(None));
+        let cloud_thin = Self::upload_cloud_layers(&ctx, &[None, None, None]);
         let caustics_texture = Self::upload_data_texture_view(
             &ctx,
             &TextureData {

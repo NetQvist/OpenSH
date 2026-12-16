@@ -489,6 +489,7 @@ fn set_camera(view: &mut View, mode: crate::view::ViewMode, zoomed: bool, snap: 
         {
             view.set_mode(crate::view::ViewMode::External);
             view.enter_free_here(&snapshot_poses(snap), snap.player.as_ref().map(|p| p.id));
+            if let Some(h) = std::env::var("DBG_FREE_Y").ok().and_then(|v| v.parse::<f64>().ok()) { view.free_eye.y = h; }
         }
         return;
     }
@@ -745,12 +746,12 @@ fn still_scene(
     let sea_type = sky::sea_type(vfs, &session.info);
     // The simulation's weather now, else the mission's start.
     let sky_weather = match &snap.weather {
-        Some(w) => sky::view_weather(w),
+        Some(w) => sky::view_weather(w, sky::player_xz(snap)),
         None => mission_weather(weather, &session.info, sea_type),
     };
     let mut sky = MissionSky::new(session.info, sky_weather).with_water(vfs, sea_type);
     if let Some(w) = &snap.weather {
-        sky.follow(w);
+        sky.follow(w, sky::player_xz(snap));
     }
     let w = sky.weather();
     tracing::info!(

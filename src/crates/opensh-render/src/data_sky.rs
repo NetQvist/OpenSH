@@ -66,6 +66,13 @@ pub struct SkyImages {
     /// mapping as [`Self::picture`] and the same size; `None`: the sea reflects the
     /// atmosphere model's sky.
     pub reflection: Option<TextureData>,
+    /// The cloud dome's mapping of the weather's cloud texture: (elevation in degrees, the
+    /// texture repeats from the dome's middle to that elevation), ascending; empty: no
+    /// cloud dome (the flat deck is drawn instead).
+    pub cloud_rings: Vec<(f32, f32)>,
+    /// The cloud texture's axes over the unit horizontal direction (x, z): `u = a·x + b·z`,
+    /// `v = c·x + d·z` as `[a, b, c, d]`.
+    pub cloud_axes: [f32; 4],
 }
 
 /// The data's sky look for this frame (by sun height and weather).
@@ -83,9 +90,22 @@ pub struct SkyLook {
     pub halo: f32,
     /// The haze band's colour (sRGB, the tables' `FogColor`).
     pub band_color: Vec3,
+    /// The colour tables' weather type, continuous 0 … 2: the cloud texture in force
+    /// (`CloudTextures[floor]`) and the share of the next one.
+    pub weather_type: f32,
+    /// The clouds' colour (sRGB, the tables' `CloudsColor`): it multiplies the cloud
+    /// texture's colour.
+    pub clouds_color: Vec3,
+    /// How much of the cloud layer the sea reflects (the sky scene's `CloudsReflection`
+    /// of the weather type).
+    pub clouds_reflection: f32,
+    /// The sun's glitter on the sea (linear, per channel): the tables' `SunReflectColor`
+    /// against its luminance in the set's clear midday (1 by day; less towards the horizon,
+    /// none in the overcast's tables).
+    pub sun_reflect: Vec3,
 }
 
-/// The data sky block of the frame uniforms (`frame.wgsl` `DataSky`), 16 × vec4.
+/// The data sky block of the frame uniforms (`frame.wgsl` `DataSky`), 27 × vec4.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub(crate) struct DataSkyUniforms {
@@ -109,6 +129,16 @@ pub(crate) struct DataSkyUniforms {
     pub rings: [[f32; 4]; RING_SAMPLES / 4],
     /// The band's opacity at [`BAND_SAMPLES`] elevations evenly over 0 … the band's top.
     pub band: [[f32; 4]; BAND_SAMPLES / 4],
+    /// rgb: the clouds' colour (the tables' `CloudsColor`, linear display); w: how much
+    /// of the cloud layer the sea reflects.
+    pub clouds: [f32; 4],
+    /// The cloud texture's axes over the unit horizontal direction ([`SkyImages::cloud_axes`]).
+    pub cloud_axes: [f32; 4],
+    /// The cloud dome's ring table: texture repeats from the middle at [`RING_SAMPLES`]
+    /// elevations evenly over [`RING_RANGE_DEG`]; all zero: no cloud dome.
+    pub cloud_rings: [[f32; 4]; RING_SAMPLES / 4],
+    /// rgb: the sun's glitter on the sea ([`SkyLook::sun_reflect`]); w unused.
+    pub sun_reflect: [f32; 4],
 }
 
 /// The pictures' CPU side the uniforms need.
@@ -119,6 +149,9 @@ pub(crate) struct DataSkyState {
     pub rings: [f32; RING_SAMPLES],
     pub band: [f32; BAND_SAMPLES],
     pub band_top: f32,
+    /// The cloud dome's ring table ([`DataSkyUniforms::cloud_rings`]) and axes.
+    pub cloud_rings: [f32; RING_SAMPLES],
+    pub cloud_axes: [f32; 4],
     pub has_sun: bool,
     pub has_halo: bool,
     /// Where the pictures sit in the uploaded atlas ([`atlas`]).
@@ -147,6 +180,11 @@ impl DataSkyState {
             let el = self.band_top * k as f32 / (BAND_SAMPLES - 1) as f32;
             *a = piecewise(&i.band, el).clamp(0.0, 1.0);
         }
+        for (k, r) in self.cloud_rings.iter_mut().enumerate() {
+            let el = lo + (hi - lo) * k as f32 / (RING_SAMPLES - 1) as f32;
+            *r = piecewise(&i.cloud_rings, el).max(0.0);
+        }
+        self.cloud_axes = i.cloud_axes;
         self.layers = AtlasLayers::of(i);
         self.has_sun = self.layers.sun > 0;
         self.has_halo = i.halo.is_some();
@@ -190,11 +228,24 @@ impl DataSkyState {
         for (i, c) in self.band.chunks(4).enumerate() {
             u.band[i] = [c[0], c[1], c[2], c[3]];
         }
+        u.clouds = srgb_to_linear(look.clouds_color)
+            .extend(look.clouds_reflection.clamp(0.0, 1.0))
+            .to_array();
+        u.cloud_axes = self.cloud_axes;
+        u.sun_reflect = look.sun_reflect.max(Vec3::ZERO).extend(0.0).to_array();
+        for (i, c) in self.cloud_rings.chunks(4).enumerate() {
+            u.cloud_rings[i] = [c[0], c[1], c[2], c[3]];
+        }
         u
     }
 }
 
 impl DataSkyState {
+    /// Whether the data's cloud dome is known (its ring table is set and the look drawn).
+    pub fn has_cloud_dome(&self) -> bool {
+        self.grid.is_some() && self.look.is_some() && self.cloud_rings.iter().any(|r| *r > 0.0)
+    }
+
     /// The exposure that shows the haze band (the tables' `FogColor`) as stored, drawn at
     /// the horizon luminance `horizon` ([`horizon_scale`]): the data's colours are display
     /// colours, so the frame is exposed to put them on the screen as they are
@@ -376,6 +427,8 @@ mod tests {
             sun: None,
             halo: None,
             reflection: None,
+            cloud_rings: vec![(-6.0, 0.98), (0.0, 0.9), (90.0, 0.0)],
+            cloud_axes: [1.0, 0.0, 0.0, -1.0],
         }
     }
 
@@ -387,6 +440,10 @@ mod tests {
             halo_color: Vec3::splat(0.8),
             halo: 1.0,
             band_color: Vec3::new(0.65, 0.69, 0.73),
+            weather_type: 0.0,
+            clouds_color: Vec3::ONE,
+            clouds_reflection: 0.9,
+            sun_reflect: Vec3::ONE,
         }
     }
 

@@ -2,8 +2,10 @@
 //! "Weather and night"): the sky scene's `Clouds` controller's `CloudTextures` in
 //! `data/Misc`, one per weather type: the clear-weather layer (type 0, drawn by its alpha:
 //! OAE's wisps, GWX's light clouds, nothing in stock), partial cloud (type 1, density in
-//! alpha) and overcast (type 2). Without them the renderer keeps its procedural map and no
-//! clear-weather layer.
+//! alpha) and overcast (type 2). Under the data's sky the weather type's texture is drawn
+//! on the cloud dome as stored (`documentation/rendering/sky.md`, "Clouds from the data");
+//! the deck's map is derived from types 1 and 2 for the model sky and the volumetric
+//! clouds. Without them the renderer keeps its procedural map and no layer.
 
 use anyhow::Result;
 use opensh_render::Renderer;
@@ -33,15 +35,16 @@ pub struct CloudMaps {
     /// The deck's map of the broken and overcast textures
     /// (`opensh_render::weather::cloud_map`); `None` when both are missing.
     pub deck: Option<TextureData>,
-    /// The clear-weather layer (`CloudTextures[0]`), as read; `None` when missing.
-    pub thin: Option<TextureData>,
+    /// The cloud textures of weather types 0, 1, 2 (`CloudTextures`), as read; `None`
+    /// each when missing.
+    pub layers: [Option<TextureData>; 3],
 }
 
 impl CloudMaps {
     /// Hands the layers to `renderer` (`Renderer::set_cloud_map`,
-    /// `Renderer::set_thin_clouds`); returns whether the deck's map was set.
+    /// `Renderer::set_cloud_layers`); returns whether the deck's map was set.
     pub fn apply(&self, renderer: &mut Renderer) -> Result<bool> {
-        renderer.set_thin_clouds(self.thin.as_ref())?;
+        renderer.set_cloud_layers(&self.layers.each_ref().map(Option::as_ref))?;
         let Some(map) = &self.deck else {
             return Ok(false);
         };
@@ -59,10 +62,11 @@ pub fn apply(vfs: &Vfs, renderer: &mut Renderer) -> Result<bool> {
 /// The data's cloud layers, built without the renderer so a worker thread can do it while
 /// the renderer starts.
 pub fn load_map(vfs: &Vfs) -> CloudMaps {
-    let [thin, broken, overcast] = texture_paths(vfs).map(|p| load_texture(vfs, p.as_deref()?));
+    let layers = texture_paths(vfs).map(|p| load_texture(vfs, p.as_deref()?));
+    let [_, broken, overcast] = &layers;
     let deck = (broken.is_some() || overcast.is_some())
         .then(|| opensh_render::weather::cloud_map(broken.as_ref(), overcast.as_ref()));
-    CloudMaps { deck, thin }
+    CloudMaps { deck, layers }
 }
 
 /// A TGA from the data as an sRGB texture; `None` (with a log line) if missing or bad.

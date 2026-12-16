@@ -89,6 +89,22 @@ pub struct CloudLayers {
     /// The cloud dome mesh's texture scale: UV units per model unit of the planar mapping
     /// (`Clouds` node; 0 without the mesh).
     pub uv_per_unit: f32,
+    /// The cloud dome mesh's mapping by direction ([`CloudDome`]); `None` without the mesh.
+    pub dome: Option<CloudDome>,
+}
+
+/// How the cloud dome mesh (`Clouds` node) maps its texture, by view direction: the UV's
+/// distance from the middle by elevation (one value per ring of the mesh, growing steeply
+/// towards the rim: the texture is drawn out into flat streaks near the horizon) and the
+/// UV's axes over the horizontal direction (a mirror with a small turn).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CloudDome {
+    /// (elevation in degrees, the UV's distance from the middle), ascending elevation; one
+    /// texture repeat is a distance of 1 before `CloudsTilingFactor`.
+    pub rings: Vec<(f32, f32)>,
+    /// The UV's direction for a unit horizontal direction (x, z): `u = a·x + b·z`,
+    /// `v = c·x + d·z` as `[a, b, c, d]`.
+    pub axes: [f32; 4],
 }
 
 impl CloudLayers {
@@ -198,6 +214,7 @@ impl SkyScene {
             .unwrap_or_default();
         let mut layers = clouds.map(|c| cloud_layers(&c)).unwrap_or_default();
         layers.uv_per_unit = mesh_of("Clouds").map_or(0.0, |(m, _)| planar_uv_scale(m));
+        layers.dome = mesh_of("Clouds").and_then(|(m, _)| cloud_dome(m));
         Ok(SkyScene {
             keys,
             sun_radius: f("SkyObjRadius.SunRadius").unwrap_or(0.0),
@@ -370,7 +387,70 @@ fn cloud_layers(t: &opensh_formats::controllers::PropertyTree) -> CloudLayers {
         textures,
         scene_parameters,
         uv_per_unit: 0.0,
+        dome: None,
     }
+}
+
+/// The cloud dome's mapping by direction ([`CloudDome`]) from its mesh: per ring of
+/// vertices (their elevation to 0.1°) the mean UV distance from the middle, and the least
+/// squares fit of the UV's direction over the horizontal direction. `None` for a mesh
+/// with too few vertices off the axis.
+fn cloud_dome(m: &Mesh) -> Option<CloudDome> {
+    let mut rings: Vec<(i32, f32, u32)> = Vec::new();
+    // Sums for the fit t = M s (s the unit horizontal direction, t the UV's unit direction).
+    let (mut ts, mut ss) = ([0.0f64; 4], [0.0f64; 4]);
+    for f in &m.faces {
+        for k in 0..3 {
+            let (Some(p), Some(uv)) = (
+                m.positions.get(usize::from(f.positions[k])),
+                m.uvs.get(usize::from(f.uvs[k])),
+            ) else {
+                continue;
+            };
+            let h = p[0].hypot(p[2]);
+            let r = uv[0].hypot(uv[1]);
+            let key = (p[1].atan2(h).to_degrees() * 10.0).round() as i32;
+            match rings.iter_mut().find(|e| e.0 == key) {
+                Some(e) => {
+                    e.1 += r;
+                    e.2 += 1;
+                }
+                None => rings.push((key, r, 1)),
+            }
+            if h > 1e-3 && r > 1e-4 {
+                let s = [f64::from(p[0] / h), f64::from(p[2] / h)];
+                let t = [f64::from(uv[0] / r), f64::from(uv[1] / r)];
+                ts[0] += t[0] * s[0];
+                ts[1] += t[0] * s[1];
+                ts[2] += t[1] * s[0];
+                ts[3] += t[1] * s[1];
+                ss[0] += s[0] * s[0];
+                ss[1] += s[0] * s[1];
+                ss[3] += s[1] * s[1];
+            }
+        }
+    }
+    ss[2] = ss[1];
+    let det = ss[0] * ss[3] - ss[1] * ss[2];
+    if rings.len() < 2 || det.abs() < 1e-9 {
+        return None;
+    }
+    // M = (Σ t sᵀ) (Σ s sᵀ)⁻¹.
+    let inv = [ss[3] / det, -ss[1] / det, -ss[2] / det, ss[0] / det];
+    let axes = [
+        (ts[0] * inv[0] + ts[1] * inv[2]) as f32,
+        (ts[0] * inv[1] + ts[1] * inv[3]) as f32,
+        (ts[2] * inv[0] + ts[3] * inv[2]) as f32,
+        (ts[2] * inv[1] + ts[3] * inv[3]) as f32,
+    ];
+    rings.sort_by_key(|e| e.0);
+    Some(CloudDome {
+        rings: rings
+            .iter()
+            .map(|&(k, sum, n)| (k as f32 / 10.0, sum / n as f32))
+            .collect(),
+        axes,
+    })
 }
 
 /// UV units per model unit of a planar (top-down) mapping: the least-squares slope of the

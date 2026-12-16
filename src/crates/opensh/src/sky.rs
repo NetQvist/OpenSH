@@ -188,7 +188,13 @@ pub fn mission_weather(
 /// bases, fog layer from haze (400 m) to sea fog (200 m) as the fog thickens, wet surfaces
 /// fading in with the first rain. The visibility drawn is the fog's × the night's factor
 /// (`WeatherView::night`, a data set's night fog distances), as the watch's.
-pub fn view_weather(v: &opensh_sim::weather::WeatherView) -> Weather {
+///
+/// Fog patches: the view's conditions are the weather at the player's boat, its fog patch
+/// included; the renderer thickens and thins the fog by the view's `fog_patches` relative
+/// to `player` (world x/z of the player's boat, [`player_xz`]), so the drawn fog there is
+/// the view's and elsewhere the patches' ratio of it, as the lookouts see. Without a
+/// player position one fog everywhere.
+pub fn view_weather(v: &opensh_sim::weather::WeatherView, player: Option<DVec2>) -> Weather {
     use opensh_render::{CloudKind, PrecipitationKind};
     let c = &v.conditions;
     let (kind, mix) = Weather::deck_of(c.deck as f32);
@@ -228,7 +234,23 @@ pub fn view_weather(v: &opensh_sim::weather::WeatherView) -> Weather {
         wind: glam::Vec3::new(heading.sin(), 0.0, -heading.cos()) * speed,
         time_s: 0.0,
         origin: DVec2::ZERO,
+        fog_patches: if player.is_some() {
+            v.fog_patches
+        } else {
+            opensh_core::fog_patches::FogPatches::NONE
+        },
+        fog_reference: player.unwrap_or_default(),
     }
+}
+
+/// World x/z of the player's boat in a snapshot (the fog patches' reference,
+/// [`view_weather`]); `None` without a player.
+pub fn player_xz(snap: &opensh_sim::snapshot::Snapshot) -> Option<DVec2> {
+    let id = snap.player.as_ref()?.id;
+    snap.units
+        .iter()
+        .find(|u| u.id == id)
+        .map(|u| DVec2::new(u.position.x, u.position.z))
 }
 
 /// The colour tables' weather type as a continuous index 0..2 (see
@@ -598,10 +620,11 @@ impl MissionSky {
         self.weather = weather;
     }
 
-    /// Follows the simulation's weather: the weather drawn ([`view_weather`]) and the
-    /// night's moonlight (`WeatherView::night`, a data set's moon light multiplier).
-    pub fn follow(&mut self, v: &opensh_sim::weather::WeatherView) {
-        self.weather = view_weather(v);
+    /// Follows the simulation's weather: the weather drawn ([`view_weather`], its fog
+    /// patches relative to `player`, the player's boat) and the night's moonlight
+    /// (`WeatherView::night`, a data set's moon light multiplier).
+    pub fn follow(&mut self, v: &opensh_sim::weather::WeatherView, player: Option<DVec2>) {
+        self.weather = view_weather(v, player);
         self.moon_light = v.night.moon_light.max(0.0) as f32;
     }
 
@@ -657,7 +680,9 @@ impl MissionSky {
                 } else {
                     set
                 };
-                renderer.set_sky_look(sky.look(elevation, &set));
+                // The glitter's reference: the clear weather's set with the sun highest.
+                let day = colors.sample(0, 90.0);
+                renderer.set_sky_look(sky.look(elevation, &set, &day, x));
             }
         }
         lighting

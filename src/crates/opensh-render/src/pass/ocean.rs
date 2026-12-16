@@ -351,9 +351,10 @@ impl OceanPass {
         self.sea_scale = scale;
     }
 
-    /// The scale at world `p`.
-    fn scale_at(&self, p: DVec2) -> f32 {
-        self.sea_scale.at(p) as f32
+    /// The wave-length levels and amplitudes at world `p`
+    /// (`opensh_core::sea_scale::length_levels` of the scale there).
+    fn levels_at(&self, p: DVec2) -> [(f64, f64); 2] {
+        opensh_core::sea_scale::length_levels(self.sea_scale.at(p))
     }
 
     /// The wake uniforms' foam rows: the layers, the foam's hue and its colour from below,
@@ -778,6 +779,7 @@ impl OceanPass {
             wind: [state.foam.axis[0], state.foam.axis[1], state.streaks, 0.0],
             scale: sea_scale_params(&self.sea_scale, camera_world),
             scale_grid: sea_scale_grid(&self.sea_scale),
+            levels: level_offsets(&state.patches[..state.count], camera_world, n),
         };
         for i in 0..state.count {
             let patch = state.patches[i];
@@ -795,16 +797,30 @@ impl OceanPass {
     pub fn surface_height(&self, x: f32, z: f32) -> Option<f32> {
         let state = self.state.as_ref()?;
         let world = state.origin + DVec2::new(f64::from(x), f64::from(z));
-        Some(state.sea_level + self.blend.as_ref()?.height_at(world) * self.scale_at(world))
+        let blend = self.blend.as_ref()?;
+        let h: f64 = self
+            .levels_at(world)
+            .iter()
+            .filter(|(_, a)| *a != 0.0)
+            .map(|&(l, a)| f64::from(blend.height_at(world / l)) * a)
+            .sum();
+        Some(state.sea_level + h as f32)
     }
 
     /// Displacement `(Dx, h, Dz)` of the surface point whose undisplaced reference point is
     /// world `(x, z)`, if a sea is set (the crest spray, `effects::spray`).
     pub(crate) fn displacement_at(&self, world: DVec2) -> Option<[f32; 3]> {
-        let k = self.scale_at(world);
-        self.blend
-            .as_ref()
-            .map(|b| b.displacement_at(world).map(|d| d * k))
+        let blend = self.blend.as_ref()?;
+        let mut out = [0.0f32; 3];
+        for (l, a) in self.levels_at(world) {
+            if a != 0.0 {
+                let d = blend.displacement_at(world / l);
+                for (o, v) in out.iter_mut().zip(d) {
+                    *o += v * a as f32;
+                }
+            }
+        }
+        Some(out)
     }
 
     /// Standard deviation of the sea's height (m), if a sea is set.
@@ -1079,3 +1095,71 @@ fn sea_scale_grid(scale: &opensh_core::sea_scale::SeaScale) -> [[f32; 4]; SCALE_
 /// `vec4`s holding the scale block (`opensh_core::sea_scale::SIDE`² values).
 pub(crate) const SCALE_VEC4S: usize =
     opensh_core::sea_scale::SIDE * opensh_core::sea_scale::SIDE / 4;
+
+/// Wave-length levels in the uniform (`opensh_core::sea_scale::LEVEL_RANGE`, both ends).
+const LEVEL_COUNT: usize =
+    (opensh_core::sea_scale::LEVEL_RANGE.1 - opensh_core::sea_scale::LEVEL_RANGE.0 + 1) as usize;
+
+/// `vec4`s holding the levels' offsets (three per level).
+pub(crate) const LEVEL_VEC4S: usize = 3 * LEVEL_COUNT;
+
+/// The shader's rows for level `k` (`OceanUniforms::levels`): the camera's texture offset
+/// in each cascade sampled at `p / length` and in the turned copy, worked out in `f64`
+/// from the camera's world position divided by the length (so each level is anchored to
+/// the world as the field is), and 1 / length.
+fn level_offsets_at(patches: &[f64], camera_world: DVec2, n: u32, k: i32) -> [[f32; 4]; 3] {
+    let l = opensh_core::sea_scale::level_length(k);
+    let at = camera_world / l;
+    let mut rows = [[0.0f32; 4]; 3];
+    for (c, &patch) in patches.iter().enumerate().take(MAX_OCEAN_CASCADES) {
+        let [ox, oz] = cascade_offset(at, patch, n);
+        rows[c / 2][2 * (c % 2)] = ox;
+        rows[c / 2][2 * (c % 2) + 1] = oz;
+    }
+    if let Some(&smallest) = patches.last() {
+        let [dx, dz] = detail_offset(at, smallest, n);
+        rows[2] = [dx, dz, (1.0 / l) as f32, 0.0];
+    }
+    rows
+}
+
+/// [`level_offsets_at`] for every level, lowest first.
+fn level_offsets(patches: &[f64], camera_world: DVec2, n: u32) -> [[f32; 4]; LEVEL_VEC4S] {
+    let mut out = [[0.0f32; 4]; LEVEL_VEC4S];
+    let (lo, hi) = opensh_core::sea_scale::LEVEL_RANGE;
+    for (i, k) in (lo..=hi).enumerate() {
+        out[3 * i..3 * i + 3].copy_from_slice(&level_offsets_at(patches, camera_world, n, k));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn level_zero_is_the_field_and_levels_are_anchored_to_the_world() {
+        let patches = [500.0, 120.0, 37.5];
+        let camera = DVec2::new(2_512_345.25, -701_234.5);
+        // Level 0: the cascades' own offsets and the turned copy's, to the bit.
+        let rows = level_offsets_at(&patches, camera, 256, 0);
+        for (c, &patch) in patches.iter().enumerate() {
+            let o = cascade_offset(camera, patch, 256);
+            assert_eq!(&rows[c / 2][2 * (c % 2)..2 * (c % 2) + 2], &o[..]);
+        }
+        let d = detail_offset(camera, 37.5, 256);
+        assert_eq!(rows[2], [d[0], d[1], 1.0, 0.0]);
+        // A level samples the field at world p / length: moving the camera by a whole
+        // patch times the length leaves its offset unchanged.
+        let k = 3;
+        let l = opensh_core::sea_scale::level_length(k);
+        let a = level_offsets_at(&patches, camera, 256, k);
+        let b = level_offsets_at(&patches, camera + DVec2::new(500.0 * l, 0.0), 256, k);
+        assert!((a[0][0] - b[0][0]).abs() < 1e-5, "{a:?} {b:?}");
+        assert!((a[2][2] - (1.0 / l) as f32).abs() < 1e-7);
+        // Every level is in the table, lowest first.
+        let all = level_offsets(&patches, camera, 256);
+        let i = 3 * (k - opensh_core::sea_scale::LEVEL_RANGE.0) as usize;
+        assert_eq!(&all[i..i + 3], &a[..]);
+    }
+}

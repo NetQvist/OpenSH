@@ -16,9 +16,12 @@
 // The data's cloud transition mask (src/weather.rs `WeatherUniforms::wipe`): its alpha is
 // the share of the change at which a part of the deck turns to the new cloud texture.
 @group(0) @binding(14) var cloud_wipe_tex: texture_2d<f32>;
-// The data's clear-weather cloud layer (src/weather.rs `thin_cloud_map`): A its opacity,
-// R its brightness. Tiles as the cloud map; repeat sampler with mips.
-@group(0) @binding(9) var cloud_thin_tex: texture_2d<f32>;
+// The data's cloud textures (src/weather.rs `cloud_layers`), one layer per weather type
+// (clear, broken, overcast) as stored: sRGB colour, alpha the opacity. Under the data's sky
+// the weather type's layer is drawn on the cloud dome (`wx_layer_*`); under the model sky
+// layer 0's alpha is the clear-weather layer over the deck (`wx_thin_*`). Repeat sampler
+// with mips.
+@group(0) @binding(9) var cloud_thin_tex: texture_2d_array<f32>;
 
 const WX_PI: f32 = 3.14159265;
 const WX_EARTH_RADIUS: f32 = 6360000.0;
@@ -61,13 +64,74 @@ fn wx_layer_depth(sigma0: f32, h: f32, y0: f32, dy: f32, dist: f32) -> f32 {
 // Optical depth of fog, precipitation and spray from the camera along `dir` over `dist`.
 // The fog's own depth is drawn thinner near the camera (times d / (d + fog2.w), src/weather.rs
 // FOG_NEAR_SHARE): the near view keeps its contrast, far away it thickens to the shared
-// visibility.
+// visibility; and thicker or thinner by the fog patches along the ray.
 fn wx_fog_depth(dir: vec3<f32>, dist: f32) -> f32 {
     let w = frame.weather;
     let y0 = frame.camera_pos.y;
     return wx_layer_depth(w.fog.x, w.fog.y, y0, dir.y, dist) * (dist / (dist + w.fog2.w))
+            * wx_patch_depth_scale(dir, dist)
         + wx_layer_depth(w.fog.z, w.fog.w, y0, dir.y, dist)
         + wx_layer_depth(w.fog2.x, w.fog2.y, y0, dir.y, dist);
+}
+
+// ---- Fog patches -----------------------------------------------------------------------
+
+// Lattice points per side of the fog patches' grid (src/fog_patch_grid.rs SIDE).
+const WX_PATCH_SIDE: i32 = 48;
+// Farthest along a ray the patches are sampled (m): the grid's half width; beyond it the
+// fog is the mean of the part sampled.
+const WX_PATCH_REACH: f32 = 29000.0;
+// Samples along a ray.
+const WX_PATCH_SAMPLES: i32 = 4;
+
+// The patch value at render-frame position `xz` (bilinear on the world-anchored grid, the
+// edge's value beyond it).
+fn wx_patch_value(xz: vec2<f32>) -> f32 {
+    // (Fields read one by one: the grid is never copied.)
+    let params = frame.fog_patches.params;
+    let top = f32(WX_PATCH_SIDE - 1);
+    let q = clamp(params.xy + xz * params.z, vec2<f32>(0.0), vec2<f32>(top));
+    let ij = vec2<i32>(min(floor(q), vec2<f32>(top - 1.0)));
+    let t = q - vec2<f32>(ij);
+    let k = ij.y * WX_PATCH_SIDE + ij.x;
+    let a = mix(wx_patch_at(k), wx_patch_at(k + 1), t.x);
+    let b = mix(wx_patch_at(k + WX_PATCH_SIDE), wx_patch_at(k + WX_PATCH_SIDE + 1), t.x);
+    return mix(a, b, t.y);
+}
+
+fn wx_patch_at(k: i32) -> f32 {
+    return frame.fog_patches.grid[k / 4][k % 4];
+}
+
+// The fog layer's extinction multiplier at render-frame position `xz`: factor(reference)
+// / factor(p) (opensh_core::fog_patches; 1 at the player's boat).
+fn wx_patch_multiplier(xz: vec2<f32>) -> f32 {
+    let s = frame.fog_patches.scale;
+    return exp(s.y + s.x * wx_patch_value(xz));
+}
+
+// Mean of the patches' multiplier on the fog layer's optical depth along the ray from the
+// camera along `dir` over `dist` (up to WX_PATCH_REACH, and on an upward ray up to three
+// scale heights of the layer): WX_PATCH_SAMPLES points weighted by the layer's density
+// there. 1 without patches.
+fn wx_patch_depth_scale(dir: vec3<f32>, dist: f32) -> f32 {
+    if frame.fog_patches.params.w < 0.5 {
+        return 1.0;
+    }
+    let h = max(frame.weather.fog.y, 1.0);
+    var span = min(dist, WX_PATCH_REACH);
+    if dir.y > 1e-4 {
+        span = min(span, 3.0 * h / dir.y);
+    }
+    var sum = 0.0;
+    var weights = 0.0;
+    for (var i = 0; i < WX_PATCH_SAMPLES; i++) {
+        let p = frame.camera_pos.xyz + dir * ((f32(i) + 0.5) / f32(WX_PATCH_SAMPLES) * span);
+        let w = exp(-max(p.y, 0.0) / h);
+        sum += w * wx_patch_multiplier(p.xz);
+        weights += w;
+    }
+    return sum / max(weights, 1e-12);
 }
 
 // Henyey-Greenstein phase function.
@@ -125,21 +189,27 @@ fn wx_macro_uv(xz: vec2<f32>) -> vec2<f32> {
 // data's mask is a ramp across the sky, so this is a share of the front's crossing.
 const WX_WIPE_EDGE: f32 = 0.06;
 
-// The overcast texture's share of the deck at local (x, z). Without the data's transition
-// mask the whole deck blends by `clouds.w`; with it (`wipe.x` = 1) the change sweeps
-// across the sky as the data's mask has it: the mask is laid over the cloud dome around
-// the eye along the wind (`wipe.yz`, `wipe.w` = 1 / its span in metres) and a part of
-// the deck has turned where the mask's value lies below the share of the change.
+// The overcast texture's share of the deck at local (x, z) (`wx_wipe_share` of the
+// deck's blend `clouds.w`).
 fn wx_overcast_share(xz: vec2<f32>) -> f32 {
+    return wx_wipe_share(frame.weather.clouds.w, xz);
+}
+
+// The share of a change of cloud texture at local (x, z) when `share` of it is done.
+// Without the data's transition mask the whole sky blends by `share`; with it (`wipe.x` =
+// 1) the change sweeps across the sky as the data's mask has it: the mask is laid over
+// the cloud dome around the eye along the wind (`wipe.yz`, `wipe.w` = 1 / its span in
+// metres) and a part of the sky has turned where the mask's value lies below the share.
+fn wx_wipe_share(share: f32, xz: vec2<f32>) -> f32 {
     let w = frame.weather;
     if w.wipe.x < 0.5 {
-        return w.clouds.w;
+        return share;
     }
     let along = dot(xz - frame.camera_pos.xz, w.wipe.yz) * w.wipe.w + 0.5;
     let mask = textureSampleLevel(cloud_wipe_tex, cloud_samp, vec2<f32>(clamp(along, 0.0, 1.0), 0.5), 0.0).a;
     // The share runs a little past both ends so the change starts and ends with none and
-    // all of the deck turned.
-    let s = w.clouds.w * (1.0 + 2.0 * WX_WIPE_EDGE) - WX_WIPE_EDGE;
+    // all of the sky turned.
+    let s = share * (1.0 + 2.0 * WX_WIPE_EDGE) - WX_WIPE_EDGE;
     return smoothstep(mask - WX_WIPE_EDGE, mask + WX_WIPE_EDGE, s);
 }
 
@@ -158,7 +228,7 @@ fn wx_thin_level(xz: vec2<f32>, lod: f32) -> f32 {
     if frame.weather.thin.x <= 0.0 {
         return 0.0;
     }
-    return wx_thin_depth(textureSampleLevel(cloud_thin_tex, cloud_samp, wx_cloud_uv(xz), lod).a);
+    return wx_thin_depth(textureSampleLevel(cloud_thin_tex, cloud_samp, wx_cloud_uv(xz), 0, lod).a);
 }
 
 // Density (x, 0 … 1) and detail (y) of the deck from a map texel and the macro noise at
@@ -203,7 +273,7 @@ fn wx_cloud_grad(xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
     let m = textureSampleGrad(cloud_tex, cloud_samp, wx_macro_uv(xz), dx * (0.25 * s), dy * (0.25 * s)).b;
     var thin = 0.0;
     if frame.weather.thin.x > 0.0 {
-        thin = wx_thin_depth(textureSampleGrad(cloud_thin_tex, cloud_samp, wx_cloud_uv(xz), dx * s, dy * s).a);
+        thin = wx_thin_depth(textureSampleGrad(cloud_thin_tex, cloud_samp, wx_cloud_uv(xz), 0, dx * s, dy * s).a);
     }
     return wx_cloud_density(t, m, xz, thin);
 }
@@ -213,6 +283,9 @@ fn wx_cloud_grad(xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
 // transmittance when the deck is not drawn or the light is too low.
 fn wx_cloud_shadow(p: vec3<f32>, l: vec3<f32>) -> f32 {
     let w = frame.weather;
+    if wx_layer_on() {
+        return wx_layer_shadow(p, l);
+    }
     if w.cloud_map.w < 0.5 || l.y < 0.03 {
         return w.cloud_map2.z;
     }
@@ -286,6 +359,110 @@ fn wx_sky_with_clouds(behind: vec3<f32>, dir: vec3<f32>, cone: f32) -> vec3<f32>
     let lod = clamp(log2(footprint * w.cloud_map.z * 1024.0), 0.0, 12.0);
     let c = wx_cloud_shade(dir, wx_cloud_level_filtered(deck.xy, lod));
     return wx_over_sky(behind, c, deck.z);
+}
+
+// ---- The data's cloud layer ------------------------------------------------------------
+//
+// Under the data's sky with the flat clouds (`layer.w` = 1) the clouds are the weather
+// type's cloud texture as the data stores it, on the data's cloud dome around the eye
+// (documentation/rendering/sky.md, "Clouds from the data"): its colour times the tables'
+// `CloudsColor` (a display colour, as the sky picture's), its alpha the opacity, mapped by
+// the view's direction as the dome's mesh maps it (the texture drawn out into long flat
+// streaks towards the horizon), over the layer's place in the world (the deck's tile and
+// drift: it drifts with the wind and stays put as the eye moves). The sea's reflection and
+// the shadows read the same layer.
+
+fn wx_layer_on() -> bool {
+    return frame.weather.layer.w > 0.5;
+}
+
+// The cloud texture's UV seen from local (x, z) `origin` along unit `dir`.
+fn wx_dome_uv(origin: vec2<f32>, dir: vec3<f32>) -> vec2<f32> {
+    let h = length(dir.xz);
+    var d = vec2<f32>(1.0, 0.0);
+    if h > 1e-6 {
+        d = dir.xz / h;
+    }
+    let el = degrees(asin(clamp(dir.y, -1.0, 1.0)));
+    let a = frame.data_sky.cloud_axes;
+    let t = vec2<f32>(a.x * d.x + a.y * d.y, a.z * d.x + a.w * d.y) * ds_cloud_ring(el);
+    return t + wx_cloud_uv(origin);
+}
+
+// Local (x, z) of the layer's texel at `uv` (for the transition mask).
+fn wx_layer_xz(uv: vec2<f32>) -> vec2<f32> {
+    let w = frame.weather;
+    return (uv - w.cloud_map.xy) / max(w.cloud_map.z, 1e-9);
+}
+
+// The type in force and the next one blended (premultiplied: rgb the colour times the
+// opacity, a the opacity), the next one's share wiped through the transition mask; the
+// colour times the clouds' colour.
+fn wx_layer_mix(uv: vec2<f32>, c0: vec4<f32>, c1: vec4<f32>) -> vec4<f32> {
+    let w = frame.weather;
+    var c = vec4<f32>(c0.rgb * c0.a, c0.a);
+    if w.layer.y > 0.0 {
+        let s = wx_wipe_share(w.layer.y, wx_layer_xz(uv));
+        c = mix(c, vec4<f32>(c1.rgb * c1.a, c1.a), s);
+    }
+    return vec4<f32>(c.rgb * frame.data_sky.clouds.rgb, c.a);
+}
+
+// The layer at `uv` with the screen gradients `dx`, `dy` of the UV.
+fn wx_layer_grad(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+    let a = i32(frame.weather.layer.x);
+    let c0 = textureSampleGrad(cloud_thin_tex, cloud_samp, uv, a, dx, dy);
+    let c1 = textureSampleGrad(cloud_thin_tex, cloud_samp, uv, min(a + 1, 2), dx, dy);
+    return wx_layer_mix(uv, c0, c1);
+}
+
+// The layer at `uv`, mip level `lod`.
+fn wx_layer_level(uv: vec2<f32>, lod: f32) -> vec4<f32> {
+    let a = i32(frame.weather.layer.x);
+    let c0 = textureSampleLevel(cloud_thin_tex, cloud_samp, uv, a, lod);
+    let c1 = textureSampleLevel(cloud_thin_tex, cloud_samp, uv, min(a + 1, 2), lod);
+    return wx_layer_mix(uv, c0, c1);
+}
+
+// The mip level for the layer along `dir` averaged over a cone of `cone` radians (the
+// reflections): the dome's mapping's rate of texture repeats per radian there, across and
+// along the elevation (it is steep near the horizon).
+fn wx_layer_lod(dir: vec3<f32>, cone: f32) -> f32 {
+    let el = degrees(asin(clamp(dir.y, -1.0, 1.0)));
+    let across = ds_cloud_ring(el) / max(cos(radians(el)), 0.05);
+    let along = abs(ds_cloud_ring(el + 1.0) - ds_cloud_ring(el - 1.0)) * (90.0 / WX_PI);
+    let size = f32(textureDimensions(cloud_thin_tex).x);
+    return clamp(log2(max(cone, 0.002) * max(across, along) * size), 0.0, 12.0);
+}
+
+// `behind` with the layer `c` (premultiplied, `wx_layer_*`) in front along `dir`: its
+// colour shown as the data's sky picture is (`ds_display`), fading into the haze band's
+// colour by the fog along the view in fog and in rain or snow (as the banks, sky.wgsl).
+fn wx_layer_over(behind: vec3<f32>, c: vec4<f32>, dir: vec3<f32>) -> vec3<f32> {
+    if c.a <= 1e-5 {
+        return behind;
+    }
+    var col = ds_display(c.rgb / c.a);
+    let w = frame.weather;
+    if wx_on() {
+        let fogged = max(w.thin.y, step(1e-6, w.precip.y));
+        let veil = (1.0 - exp(-wx_fog_depth(dir, WX_FAR))) * fogged;
+        col = mix(col, frame.data_sky.band_color.rgb, veil);
+    }
+    return mix(behind, col, clamp(c.a, 0.0, 1.0));
+}
+
+// Transmittance of direct light along unit `l` at `p` through the layer: the layer's
+// opacity seen from `p` towards the light, scaled so its mean over the sky is the deck's
+// mean sun transmittance (cloud_map2.z: the light's level stays the weather's, the
+// pattern is the drawn clouds').
+fn wx_layer_shadow(p: vec3<f32>, l: vec3<f32>) -> f32 {
+    let w = frame.weather;
+    if l.y < 0.03 || w.layer.z < 1e-3 {
+        return w.cloud_map2.z;
+    }
+    let a = wx_layer_level(wx_dome_uv(p.xz, l), 3.0).a;
+    return clamp(1.0 - (1.0 - w.cloud_map2.z) * a / w.layer.z, 0.0, 1.0);
 }
 
 // ---- Moon and night sky ---------------------------------------------------------------

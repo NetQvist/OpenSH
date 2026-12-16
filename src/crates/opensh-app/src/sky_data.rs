@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use opensh_render::scene::{ColorSpace, TextureData};
 use opensh_render::{SkyImages, SkyLook};
 use opensh_vfs::Vfs;
+use glam::Vec3;
 use opensh_world::{EnvColorSet, RgbaImage, SeaRegion, SkyDome, SkyScene};
 
 use crate::textures::load_tga;
@@ -40,6 +41,15 @@ impl DataSky {
             .max()
             .context("the sky scene names no sky picture")?;
         let dome = SkyDome::load(vfs, region, max_tile).context("sky dome")?;
+        // The cloud dome's mapping in texture repeats (its UVs × `CloudsTilingFactor`).
+        let tiling = scene.clouds.tiling;
+        let (cloud_rings, cloud_axes) = scene.clouds.dome.as_ref().map_or_else(
+            || (Vec::new(), [1.0, 0.0, 0.0, 1.0]),
+            |d| {
+                let rings = d.rings.iter().map(|&(el, r)| (el, r * tiling)).collect();
+                (rings, d.axes)
+            },
+        );
         let images = SkyImages {
             picture: texture("sky picture", &dome.picture),
             columns: dome.columns,
@@ -53,6 +63,8 @@ impl DataSky {
                 .reflection
                 .as_ref()
                 .map(|r| texture("sky reflection", r)),
+            cloud_rings,
+            cloud_axes,
         };
         Ok(Self {
             scene,
@@ -75,17 +87,45 @@ impl DataSky {
     }
 
     /// The look at a sun elevation (degrees) with the colour set `colors` (the region's
-    /// colour table at that elevation and weather type); `None` if the scene names no
-    /// picture.
-    pub fn look(&self, sun_elevation_deg: f32, colors: &EnvColorSet) -> Option<SkyLook> {
-        look(&self.scene, sun_elevation_deg, colors)
+    /// colour table at that elevation and weather type) for the weather type
+    /// `weather_type` (continuous 0 … 2, as `colors` was blended); `day` is the table's
+    /// clear-weather set with the sun highest (the glitter's reference). `None` if the
+    /// scene names no picture.
+    pub fn look(
+        &self,
+        sun_elevation_deg: f32,
+        colors: &EnvColorSet,
+        day: &EnvColorSet,
+        weather_type: f32,
+    ) -> Option<SkyLook> {
+        look(&self.scene, sun_elevation_deg, colors, day, weather_type)
     }
 }
 
 /// The look from the sky scene and a colour set: the picture tiles and the sun's size by
-/// the sun's altitude, the sun, halo and band colours from the table (`SunColor`,
-/// `SunHaloColor`, `FogColor`), the halo faded by the sun's altitude.
-pub fn look(scene: &SkyScene, sun_elevation_deg: f32, colors: &EnvColorSet) -> Option<SkyLook> {
+/// the sun's altitude, the sun, halo, band and cloud colours from the table (`SunColor`,
+/// `SunHaloColor`, `FogColor`, `CloudsColor`), the halo faded by the sun's altitude; the
+/// weather type's cloud texture and its `CloudsReflection` (blended between the types);
+/// the sun's glitter as the table's `SunReflectColor` against the clear midday's (`day`).
+pub fn look(
+    scene: &SkyScene,
+    sun_elevation_deg: f32,
+    colors: &EnvColorSet,
+    day: &EnvColorSet,
+    weather_type: f32,
+) -> Option<SkyLook> {
+    let x = if weather_type.is_finite() {
+        weather_type.clamp(0.0, 2.0)
+    } else {
+        0.0
+    };
+    let reflection = |i: usize| {
+        let p = &scene.clouds.scene_parameters;
+        p.get(i.min(p.len().saturating_sub(1)))
+            .map_or(0.0, |v| v[0])
+    };
+    let lo = x.floor() as usize;
+    let t = x - lo as f32;
     Some(SkyLook {
         tiles: scene.sky_tiles(sun_elevation_deg)?,
         sun_half_angle: scene.sun_half_angle(sun_elevation_deg).unwrap_or(0.0),
@@ -93,7 +133,22 @@ pub fn look(scene: &SkyScene, sun_elevation_deg: f32, colors: &EnvColorSet) -> O
         halo_color: colors.sun_halo,
         halo: scene.halo_strength(sun_elevation_deg),
         band_color: colors.fog,
+        weather_type: x,
+        clouds_color: colors.clouds,
+        clouds_reflection: reflection(lo) + (reflection(lo + 1) - reflection(lo)) * t,
+        sun_reflect: relative_reflect(colors.sun_reflect, day.sun_reflect),
     })
+}
+
+/// A `SunReflectColor` (sRGB) as the glitter's strength per channel: linear, over the
+/// luminance of the reference `day` (0 when the reference is black).
+pub fn relative_reflect(reflect: Vec3, day: Vec3) -> Vec3 {
+    let lin = opensh_render::data_sky::srgb_to_linear;
+    let l = lin(day).dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    if l <= 1e-4 {
+        return Vec3::ZERO;
+    }
+    lin(reflect) / l
 }
 
 fn texture(label: &str, i: &RgbaImage) -> TextureData {

@@ -47,7 +47,11 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
   north pole at the latitude's elevation over north, rotated by the LST). The moon's phase
   is not passed: the disc is shaded from the true sun and moon directions.
 - `WeatherSettings` (`set_weather_settings`): clouds, precipitation density 0..1, rain
-  ripples, stars; `WeatherSettings::LOW` turns the costly parts off (fog and light stay).
+  ripples, stars, fog patches; `WeatherSettings::LOW` turns the costly parts off (an even
+  fog and the light stay).
+- `Weather::fog_patches` (`opensh_core::fog_patches::FogPatches`, default `NONE`) and
+  `Weather::fog_reference` (world x/z where `visibility_m` is the fog): the fog thickens and
+  thins by position ("Fog patches" below).
 - `weather_lighting(&Lighting, Option<&Weather>, Option<&NightSky>) -> Lighting`: the
   lighting the renderer uses under the weather (dimmer, greyer sky and ground light under
   a deck, moonlight); for callers that need the same values on the CPU.
@@ -120,6 +124,28 @@ during the mission) belong to the simulation; the renderer only draws the curren
   at 6.2 km; ours 0.05 and 0.69, a little more in between). The horizon stays a line in
   fog 1 and 2 and the sea keeps its teal near the boat, as observed
   (`notes/observed/presentation/daylight.md`).
+- <a id="fog-patches"></a>**Fog patches** (`fog_patch_grid`, `weather.wgsl`
+  `wx_patch_*`; `simulation/sensors.md`, "Weather"): the fog layer's extinction is
+  multiplied by `factor(reference) / factor(p)` of `opensh_core::fog_patches` (the same
+  field the lookouts' sighting ranges read), so the fog drawn at `Weather::fog_reference`
+  is `visibility_m` and elsewhere `visibility_m × factor(p) / factor(reference)`. The game
+  passes the simulation's weather at the player's boat (its fog patch included) as
+  `visibility_m`, the snapshot's `WeatherView::fog_patches` and the boat's position as the
+  reference (`opensh::sky::view_weather`, `sky::player_xz`); the fronts' own variation of
+  the fog between there and elsewhere is not drawn (one fog for the frame, as before). The
+  CPU fills a 48 × 48 grid of the patch value on a lattice of 1250 m in the pattern's own
+  coordinates (world less its drift) round the camera, in `f64`; it is refilled only when
+  the camera is 6 cells from its middle or the scenario's pattern changes (a refill never
+  changes a value; a drifting pattern needs none), and the frame uniform carries it with the
+  render origin's place in it, the patchiness × ln 3 and the reference's factor (so the
+  patches follow the weather every frame). The shader averages the multiplier at four
+  points along the view ray (out to 29 km, and on an upward ray to three of the layer's
+  scale heights), weighted by the layer's density there, and scales the fog layer's optical
+  depth by it: for geometry, terrain, the sea and its reflections, particles and the sky.
+  Precipitation and spray stay even. Off (`WeatherSettings::fog_patches` false, `LOW`, or
+  flat patches): one fog. Test `gpu_fog_patches_thicken_and_thin_the_fog_by_place` (two
+  blocks at 3 km behind thicker and thinner patches fade differently, alike without them;
+  the same picture through another render origin), `fog_patch_grid::tests`.
 - **Haze colour from the data** (`weather::haze_light`): with a water look set
   (`Renderer::set_water_look`, the game's colour tables by sun height and weather type) the
   isotropic in-scattered light takes 60 % of the hue of the look's `haze` (the tables'
@@ -233,6 +259,7 @@ during the mission) belong to the simulation; the renderer only draws the curren
 | `OVERCAST_DECK_RADIANCE`, `OVERCAST_EXPOSURE` | 1.2, 0.75 | art direction (daylight comparison) |
 | `OVERCAST_SKY_SEEN`, `OVERCAST_SUN` | 0.45 (model sky only); sun 15° → 35° | our fit (daylight comparison, overcast noon) |
 | `MOON_SUN_RATIO` | 2.1·10⁻⁶ | physics |
+| `fog_patch_grid::SIDE`, `SPACING_M`, `RECENTRE_TEXELS`; `WX_PATCH_SAMPLES`, `WX_PATCH_REACH` | 48, 1250 m, 6 cells; 4, 29 km | our choice (the grid follows the patches' finer octave within a few per cent) |
 
 ### Cost
 

@@ -16,6 +16,7 @@
 //! # Ok(()) }
 //! ```
 
+use opensh_render::ui2d::{UiField, UiFieldRect};
 use opensh_render::{
     RenderError, Renderer, RgbaImage, UiCommand, UiFrame, UiRect, UiTextureHandle,
 };
@@ -44,6 +45,8 @@ pub struct GpuUi {
     /// Upload every texture with its whole mip chain from the store (the behaviour before
     /// the chains were made on demand; for comparisons).
     full_chains: bool,
+    /// Leave the shape fields out ([`Self::without_fields`]; for comparisons).
+    no_fields: bool,
     commands: Vec<UiCommand>,
 }
 
@@ -72,6 +75,15 @@ impl GpuUi {
     pub fn with_full_chains() -> Self {
         Self {
             full_chains: true,
+            ..Self::default()
+        }
+    }
+
+    /// A backend that uploads no shape fields ([`crate::field`]): magnified glyphs and
+    /// needles drawn from their bitmaps alone (for comparisons).
+    pub fn without_fields() -> Self {
+        Self {
+            no_fields: true,
             ..Self::default()
         }
     }
@@ -122,6 +134,35 @@ impl GpuUi {
                 };
                 if textures.is_text(id) {
                     renderer.set_ui_texture_text(handle, true);
+                }
+                // The shape fields the store has for it when it is uploaded (fonts and
+                // turning pieces get theirs when they load, before any draw).
+                if let Some(atlas) = textures
+                    .field(id)
+                    .filter(|_| !self.no_fields)
+                    .and_then(crate::field::ShapeField::atlas)
+                {
+                    let rects: Vec<UiFieldRect> = atlas
+                        .rects
+                        .iter()
+                        .map(|(r, at)| UiFieldRect {
+                            src: UiRect::new(r.x as f32, r.y as f32, r.w as f32, r.h as f32),
+                            at: *at,
+                        })
+                        .collect();
+                    let ok = renderer.set_ui_texture_field(
+                        handle,
+                        &UiField {
+                            size: (atlas.width, atlas.height),
+                            scale: crate::field::FIELD_SCALE as f32,
+                            range: crate::field::FIELD_RANGE,
+                            pixels: &atlas.pixels,
+                            rects: &rects,
+                        },
+                    );
+                    if ok {
+                        self.bytes += atlas.pixels.len();
+                    }
                 }
                 Some(Slot {
                     handle,

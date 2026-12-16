@@ -435,19 +435,31 @@ impl Renderer {
         Ok(())
     }
 
-    /// Sets the data's clear-weather cloud layer (the sky scene's `CloudTextures[0]`,
-    /// `documentation/rendering/weather.md`, "Clouds from the data"): drawn at the deck's
-    /// height and tiling by its alpha while the weather is clear (cover below a half).
-    /// `None` (or a texture with no alpha anywhere, as stock's) draws none.
-    pub fn set_thin_clouds(&mut self, layer: Option<&TextureData>) -> Result<(), RenderError> {
-        if let Some(t) = layer {
+    /// Sets the data's cloud textures (the sky scene's `CloudTextures`, one per weather
+    /// type: clear, broken, overcast; `documentation/rendering/sky.md`, "Clouds from the
+    /// data"): under the data's sky the weather type's texture is drawn on the cloud dome
+    /// as stored; under the model sky the clear-weather one is drawn at the deck's height
+    /// and tiling by its alpha while the weather is clear (cover below a half). `None` (or
+    /// a texture with no alpha anywhere, as stock's clear one) draws no clouds of that type.
+    pub fn set_cloud_layers(&mut self, layers: &[Option<&TextureData>; 3]) -> Result<(), RenderError> {
+        for t in layers.iter().flatten() {
             t.validate()?;
         }
-        let map = crate::weather::thin_cloud_map(layer);
-        self.weather.thin_clouds = crate::weather::thin_cloud_mean(&map);
-        self.cloud_thin = Self::upload_data_texture_view(&self.ctx, &map);
+        let means = layers.map(|l| l.and_then(crate::weather::thin_cloud_mean));
+        self.weather.thin_clouds = means[0];
+        self.weather.layer_means = Some(means.map(|m| m.unwrap_or(0.0)));
+        self.cloud_thin = Self::upload_cloud_layers(&self.ctx, layers);
         self.rebuild_frame_bind_group();
         Ok(())
+    }
+
+    /// The cloud textures as one texture array of three layers (`weather::cloud_layers`).
+    pub(super) fn upload_cloud_layers(
+        ctx: &GpuContext,
+        layers: &[Option<&TextureData>; 3],
+    ) -> wgpu::TextureView {
+        let (edge, pixels) = crate::weather::cloud_layers(layers);
+        upload_array(ctx, "cloud layers", edge, &pixels, ColorSpace::Srgb)
     }
 
     /// Sets the data's cloud transition mask (the sky scene's `CloudsTransitionTextureName`,

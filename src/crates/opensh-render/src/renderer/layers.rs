@@ -109,6 +109,19 @@ impl Renderer {
         self.ui.set_text(handle, text)
     }
 
+    /// Gives a 2D interface texture a shape field (or replaces it): with
+    /// [`crate::GraphicsSettings::crisp_text`] its magnified quads whose source rectangle
+    /// lies on one tagged rectangle of the field take their coverage from it (sharp outlines
+    /// at any size; `documentation/rendering/ui-scaling.md`, "Shape fields"). `false`
+    /// (nothing done) for a stale handle, a rendered view or a malformed field.
+    pub fn set_ui_texture_field(
+        &mut self,
+        handle: UiTextureHandle,
+        field: &crate::ui2d::UiField<'_>,
+    ) -> bool {
+        self.ui.set_field(&self.ctx.device, &self.ctx.queue, handle, field)
+    }
+
     /// Writes new pixels (`width`×`height` RGBA8 sRGB, straight alpha) into a 2D interface
     /// texture uploaded with one level, of the same size, and redraws the interface layer with it on the next frame (even when the
     /// interface set is unchanged). `false` (nothing written) for a stale handle, a mip

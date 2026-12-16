@@ -8,6 +8,7 @@
 //! | [`placement`] | canvas → screen: uniform scale, centred screen pages, anchored HUD pieces |
 //! | [`assets`] | textures with mip chains, bitmap fonts, string tables |
 //! | [`draw`] | draw list (textured quads, fills) from pages and state; text layout |
+//! | [`field`] | shape fields: distance fields of glyph and needle outlines for sharp magnification |
 //! | [`raster`] | CPU backend: linear-light premultiplied blending, trilinear/bicubic sampling |
 //! | [`gpu`] | GPU backend glue: texture upload, draw list → `Renderer::set_ui` |
 //! | [`state`] | runtime item state (visibility, values, texts, lists, sliders, angles), input → `UiEvent` |
@@ -35,6 +36,7 @@
 pub mod assets;
 pub mod dials;
 pub mod draw;
+pub mod field;
 pub mod format;
 pub mod gpu;
 pub mod hud;
@@ -92,6 +94,7 @@ impl Ui {
     pub fn load(vfs: Vfs, lang: &str, policy: CanvasPolicy) -> Result<Ui, UiError> {
         let mut layout = MenuLayout::parse(&vfs.read(LAYOUT_PATH)?);
         assets::mark_material_blends(&mut layout);
+        let fields = field::requests(&layout);
         let strings = assets::load_strings(&vfs, lang);
         let own = opensh_assets::language::load_own(&vfs, lang);
         let help = opensh_assets::language::load_help(&vfs, lang);
@@ -100,7 +103,7 @@ impl Ui {
             strings,
             own,
             vfs,
-            textures: TextureStore::default(),
+            textures: TextureStore::with_field_requests(fields),
             fonts: FontStore::default(),
             help,
         };
@@ -111,7 +114,7 @@ impl Ui {
     /// Drops every texture and font loaded (both stores start anew; what is drawn next loads
     /// again). Pair it with [`gpu::GpuUi::release_all`]: the old texture ids are void.
     pub fn unload_textures(&mut self) {
-        self.textures = TextureStore::default();
+        self.textures = self.textures.fresh();
         self.fonts = FontStore::default();
     }
 

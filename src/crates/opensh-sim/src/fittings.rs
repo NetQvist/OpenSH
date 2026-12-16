@@ -329,7 +329,15 @@ pub struct FittingRule {
 pub struct FittingRules {
     /// The triggers, without repeats.
     pub rules: Vec<FittingRule>,
+    /// The model's deck figures: officers and men (*data*: OAE's placed `CoD_OF_…` and
+    /// `CoD_CR_…` figure graphs, 3 and 16); `[0, 0]` for a model without figure graphs
+    /// ([`Self::deck_men`]).
+    pub deck_figures: [u8; 2],
 }
+
+/// Officers and men who go on deck where the model has no figure graphs (GWX's figures
+/// are one static mesh, stock has none). *Guess.*
+pub const DECK_MEN_WITHOUT_FIGURES: [u8; 2] = [1, 5];
 
 impl Default for FittingRules {
     /// The packs' common ground (stock has no graphs): every depth order lowers the
@@ -345,11 +353,22 @@ impl Default for FittingRules {
                     cue: FittingCue::DepthOrder,
                 })
                 .collect(),
+            deck_figures: [0, 0],
         }
     }
 }
 
 impl FittingRules {
+    /// How many officers and men of the crew page go on deck with the crew: one per deck
+    /// figure of the model, else [`DECK_MEN_WITHOUT_FIGURES`].
+    pub fn deck_men(&self) -> [u8; 2] {
+        if self.deck_figures == [0, 0] {
+            DECK_MEN_WITHOUT_FIGURES
+        } else {
+            self.deck_figures
+        }
+    }
+
     /// The rules of a model's graphs: per fitting graph (`fittings::FittingPart`) and deck
     /// figure graph (`CoD_…`) its raising and lowering triggers
     /// (`opensh_assets::fittings::GraphTriggers`); officer orders are resolved by the
@@ -363,7 +382,15 @@ impl FittingRules {
         use opensh_assets::deck_crew::DECK_FIGURE_GRAPH_PREFIX;
         use opensh_assets::fittings::{FittingPart, GraphTriggers};
         let mut graphs = Vec::new();
+        let mut figures = [0u8; 2];
         for (_, name) in &model.graphs {
+            let lower = name.to_ascii_lowercase();
+            if let Some(kind) = lower.strip_prefix(DECK_FIGURE_GRAPH_PREFIX) {
+                // One figure per placed graph (the groups fore, amidships and aft reuse
+                // the names): `CoD_OF_…` an officer, every other figure (`CoD_CR_…`) a man.
+                let k = usize::from(!kind.starts_with("of"));
+                figures[k] = figures[k].saturating_add(1);
+            }
             let target = match FittingPart::of_graph(name) {
                 Some(FittingPart::Aerial) => FittingTarget::Fitting(Fitting::Aerial),
                 Some(FittingPart::Flag) => FittingTarget::Fitting(Fitting::Flag),
@@ -382,7 +409,10 @@ impl FittingRules {
                 graphs.push((target, GraphTriggers::of(&g)));
             }
         }
-        Self::of_triggers(&graphs)
+        FittingRules {
+            deck_figures: figures,
+            ..Self::of_triggers(&graphs)
+        }
     }
 
     /// The rules of graphs' triggers (see [`Self::of_model`]).
@@ -431,7 +461,10 @@ impl FittingRules {
                 }
             }
         }
-        FittingRules { rules }
+        FittingRules {
+            rules,
+            deck_figures: [0, 0],
+        }
     }
 
     /// The moves of cue `cue`: target and up.

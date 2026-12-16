@@ -6,12 +6,14 @@
 
 mod common;
 mod gpu_ui;
+mod gpu_ui_fields;
 mod real_ui;
 mod real_ui_crew;
 mod real_ui_crew_classes;
 mod real_ui_crew_team;
 mod real_ui_damage;
 mod real_ui_dockyard;
+mod real_ui_fields;
 mod real_ui_flow;
 mod real_ui_gpu;
 mod real_ui_help;
