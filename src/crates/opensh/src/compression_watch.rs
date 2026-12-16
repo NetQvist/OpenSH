@@ -107,19 +107,16 @@ pub fn player_contacts(state: &SimState) -> (bool, bool) {
     (ship, air)
 }
 
-/// Damage still going on aboard the player's boat: a fire, or water coming into a
-/// compartment (*our reading* of `CriticalDamage` held: the damage the attention event
-/// drops for, while it is not under control).
+/// Damage still going on aboard the player's boat: a fire, or flooding not under control
+/// (`DamageState::flooding_unchecked`: a leak or hole still being worked on, or water the
+/// pumps cannot keep up with; *our reading* of `CriticalDamage` held: the damage the
+/// attention event drops for, while it is not under control). A breach the pumps keep up
+/// with does not hold it: breaches are only sealed in port.
 pub fn critical_damage(state: &SimState) -> bool {
     let Some(player) = state.player() else {
         return false;
     };
-    state.fire.burning(player)
-        || state
-            .damage
-            .compartment_views(player)
-            .iter()
-            .any(|c| c.leaking)
+    state.fire.burning(player) || state.damage.flooding_unchecked(player)
 }
 
 /// A station of the player's boat worn out: a compartment other than the quarters, with

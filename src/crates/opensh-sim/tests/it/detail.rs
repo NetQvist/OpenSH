@@ -253,6 +253,61 @@ fn ships_out_of_reach_run_kinematic_and_near_ones_full() {
     assert_eq!((kinematic, group), (0, 0));
 }
 
+/// A lone ship far off with no helmsman: `turning` rad/s at first, then `rudder` ordered.
+fn far_turn(turning: f64, rudder: Option<f64>) -> (f64, f64, Option<f64>) {
+    let mut state = SimState::new(1);
+    let boat = state.add_class(boat_class());
+    let m = state.add_class(cargo());
+    state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        boat,
+        true,
+        Body::default(),
+    );
+    let body = Body {
+        position: DVec3::new(0.0, 0.0, -80_000.0),
+        speed: 5.0,
+        turn_rate: turning,
+        ..Body::default()
+    };
+    let ship = state.spawn("ship", UnitKind::Ship, Side::Allies, m, false, body);
+    let mut events = Vec::new();
+    let mut orders = vec![opensh_sim::Order {
+        unit: ship,
+        command: opensh_sim::Command::Speed(5.0),
+    }];
+    if let Some(r) = rudder {
+        orders.push(opensh_sim::Order {
+            unit: ship,
+            command: opensh_sim::Command::Rudder(r),
+        });
+    }
+    step(&mut state, &orders, &mut events);
+    for _ in 0..1200 {
+        step(&mut state, &[], &mut events);
+    }
+    assert_eq!(state.detail.level(ship), Detail::Kinematic);
+    let b = state.bodies[ship.index()];
+    (
+        b.turn_rate,
+        b.heading,
+        rudder.map(|_| state.physics.helm(ship).rudder),
+    )
+}
+
+#[test]
+fn a_far_ship_without_a_course_goes_straight_or_holds_her_rudder() {
+    // No order: the turn she had does not go on for ever.
+    let (rate, _, _) = far_turn(0.05, None);
+    assert_eq!(rate, 0.0);
+    // A rudder order: a steady turn, the rudder kept for full detail.
+    let (rate, _, rudder) = far_turn(0.0, Some(0.2));
+    assert!(rate > 0.0, "{rate}");
+    assert!((rudder.unwrap() - 0.2).abs() < 1e-9, "{rudder:?}");
+}
+
 #[test]
 fn in_and_out_of_play_with_hysteresis() {
     let mut w = world(3, 60_000.0, false);

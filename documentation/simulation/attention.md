@@ -72,7 +72,7 @@ one-off drops (above) stay as they are on top.
 | Hunted | an enemy holds the boat (`attention::player_detected`: on its sensors or radar, an escort hunting her, an aircraft attacking her; every second); held until 120 s without | `HunterState` *(data: 32 in all sets)* |
 | Ship contact | the player's boat holds a sensor track on a live enemy ship or submarine (`SensorState::contacts_of`; neutrals do not count; every second) | `EnemyDetected` *(data: 8)*, not below the player's minimum while it is on |
 | Aircraft contact | the same on an enemy aircraft | `AirEnemyDetected` *(data: 1)*, not below the player's minimum while it is on |
-| Damage | damage still going on: a fire aboard (`FireState::burning`) or water coming into a compartment (`CompartmentView::leaking`; every second; *our reading*) | `CriticalDamage` *(data: 1)* |
+| Damage | damage still going on: a fire aboard (`FireState::burning`) or flooding not under control (`DamageState::flooding_unchecked`: a leak or hole the crew is still working on, or water the pumps cannot keep up with; a breach the pumps hold does not count, as breaches are only sealed in port; every second; *our reading*) | `CriticalDamage` *(data: 1)* |
 | Worn-out crew | a compartment other than the quarters, with living men, at no efficiency (`EfficiencyLevel::None`) while the same men rested (fatigue at their rank's minimum) would work it (every 10 s; *our reading*) | `CrewEfficiency` *(data: 1)* |
 
 No message line: no set's strings have one for a drop (GWX's only compression lines are the

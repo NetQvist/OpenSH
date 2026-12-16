@@ -474,6 +474,18 @@ impl DamageState {
             .collect()
     }
 
+    /// Flooding not under control in unit `id`'s hull: a leak or a hole the crew is still
+    /// working on, or water the crew cannot stop coming in faster than the pumps clear it
+    /// (`RepairState::uncontrolled`). A breach the pumps keep up with is under control,
+    /// though it is not sealed at sea.
+    pub fn flooding_unchecked(&self, id: UnitId) -> bool {
+        let Some(row) = self.rows.get(id.index()) else {
+            return false;
+        };
+        row.repair.uncontrolled
+            || (0..row.zones.len()).any(|c| row.leak[c] > 1e-4 || row.hole_inflow(c) > 0.0)
+    }
+
     /// The boat's compartments for the damage screen (empty for ships).
     pub fn compartment_views(&self, id: UnitId) -> Vec<CompartmentView> {
         let Some(row) = self.rows.get(id.index()) else {

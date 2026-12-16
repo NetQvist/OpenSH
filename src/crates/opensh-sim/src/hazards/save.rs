@@ -63,6 +63,7 @@ impl Persist for HazardState {
         self.survivors.save(s, &join(key, "survivors"));
         self.launched.save(s, &join(key, "launched"));
         self.tally.save(s, &join(key, "tally"));
+        self.passing.save(s, &join(key, "passing"));
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
@@ -72,6 +73,12 @@ impl Persist for HazardState {
         self.net_contacts.load(s, &join(key, "net_contacts"))?;
         self.survivors.load(s, &join(key, "survivors"))?;
         self.launched.load(s, &join(key, "launched"))?;
+        // Older saves: nobody passing a field.
+        self.passing.clear();
+        let passing = join(key, "passing");
+        if s.get(&join(&passing, "n")).is_some() {
+            self.passing.load(s, &passing)?;
+        }
         let tally = join(key, "tally");
         if s.get(&join(&tally, "n")).is_some() {
             self.tally.load(s, &tally)?;

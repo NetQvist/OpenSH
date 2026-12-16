@@ -284,6 +284,10 @@ pub struct HazardState {
     launched: Vec<u32>,
     /// Each sunk ship's lifeboats counted (sorted by ship).
     tally: Vec<SurvivorTally>,
+    /// Units that came into play (`detail`) inside a minefield that threatens them, having
+    /// sailed into it out of play where no field is looked at: they pass its mines until
+    /// they are clear of every such field (unit ids, sorted).
+    passing: Vec<u32>,
     /// The fields' bounds and an index of them (derived, not saved).
     cache: FieldCache,
 }
@@ -638,6 +642,30 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     survivors::update(state, events);
 }
 
+/// A unit comes into play (`detail`): inside a minefield that threatens it (it sailed in
+/// out of play, where no field is looked at) it passes the field's mines until it is clear
+/// of every such field (`HazardState::passing`).
+pub(crate) fn enter_play(state: &mut SimState, id: UnitId) {
+    if state.hazards.fields.is_empty() {
+        return;
+    }
+    let Some(hull) = unit_hull(state, id) else {
+        return;
+    };
+    let side = state.units[id.index()].side;
+    let reach = hull.half.length() + state.hazards.config.mine_radius;
+    let now = state.tick.seconds();
+    let inside = state.hazards.fields.iter().any(|f| {
+        f.kind == FieldKind::Mines
+            && f.active_at(now)
+            && hull.threatened(f.owner, side)
+            && f.near(hull.centre, reach)
+    });
+    if let (true, Err(at)) = (inside, state.hazards.passing.binary_search(&id.0)) {
+        state.hazards.passing.insert(at, id.0);
+    }
+}
+
 /// Each field's bounds and the circle round them, and an index of the circles' centres:
 /// derived from the fields (which never change once added; rebuilt when one is added or
 /// the fields are loaded), not saved.
@@ -665,7 +693,6 @@ impl std::fmt::Debug for FieldCache {
 }
 
 impl HazardState {
-    /// Brings [`FieldCache`] up to the fields.
     /// The fields whose bounds come within `reach` of `c` (exactly [`Field::near`]), in
     /// field order, into `out`; from the cache (`refresh_cache` first).
     pub(crate) fn near_fields(&self, c: DVec2, reach: f64, out: &mut Vec<usize>) {
@@ -684,6 +711,7 @@ impl HazardState {
         out.dedup();
     }
 
+    /// Brings [`FieldCache`] up to the fields.
     pub(crate) fn refresh_cache(&mut self) {
         if self.cache.fields == self.fields.len() {
             return;
@@ -809,10 +837,17 @@ fn mines(
         let field = &state.hazards.fields[f as usize];
         field.kind == FieldKind::Mines && hull.threatened(field.owner, side)
     };
-    if !near
+    let inside = near
         .iter()
-        .any(|&(_, f)| threat(f) && bounds_near(bounds[f as usize], hull.centre, reach))
-    {
+        .any(|&(_, f)| threat(f) && bounds_near(bounds[f as usize], hull.centre, reach));
+    // Came into play inside a field (`enter_play`): no mines until clear of every one.
+    if let Ok(at) = state.hazards.passing.binary_search(&id.0) {
+        if !inside {
+            state.hazards.passing.remove(at);
+        }
+        return;
+    }
+    if !inside {
         return;
     }
     let mut found = Vec::new();

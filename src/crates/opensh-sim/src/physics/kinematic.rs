@@ -6,8 +6,10 @@
 //! telegraph) with the hull's own speed dynamics from the data (`SpeedDynamics`; the
 //! engines answer at once, no throttle or power ramp), less what the sea and the master's
 //! heavy-weather limit take; the heading turns towards the ordered course at the steady
-//! rate of a full rudder and the position moves along the arc; no rudder, heel, pitch or
-//! wave motion, and a boat keeps her depth. Far off only where a unit goes counts. The
+//! rate of a full rudder (with a rudder order and no course, at the steady rate of that
+//! rudder; with neither, straight on) and the position moves along the arc; no rudder
+//! movement, heel, pitch or wave motion, and a boat keeps her depth (a depth order waits
+//! until she is in play). Far off only where a unit goes counts. The
 //! engines and helm are left as the physics reads them, so the ship goes on at full detail
 //! without a jump.
 
@@ -65,11 +67,21 @@ pub(super) fn step_ship_far(
                 * dt;
             model::angle_diff(course, body.heading).clamp(-most, most)
         }
-        None => body.turn_rate * dt,
+        // A rudder order (no course): the steady turn of that rudder, the rudder kept.
+        None => {
+            let rudder = row
+                .rudder_order
+                .clamp(-handling.max_rudder, handling.max_rudder);
+            row.helm.rudder = rudder;
+            handling.steady_rate(rudder, body.speed, p.hull.length, false) * dt
+        }
     };
     body.turn_rate = turn / dt;
-    row.helm.rudder = 0.0;
-    row.rudder_order = 0.0;
+    if row.helm.ordered_course.is_some() {
+        // The helmsman sets the rudder again at full detail.
+        row.helm.rudder = 0.0;
+        row.rudder_order = 0.0;
+    }
     let mid = model::wrap_heading(body.heading + 0.5 * turn);
     let forward = opensh_core::angle::heading_vector(mid);
     body.position.x += forward.x * body.speed * dt;

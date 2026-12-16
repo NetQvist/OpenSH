@@ -26,8 +26,9 @@
 //! thresholds are guesses (`documentation/open-values.md`).
 //!
 //! A unit whose keel is already below the floor when it is first sampled (a ship in a
-//! harbour the 1 km relief makes too shallow, a unit placed on a source set late) is exempt
-//! until it has once been clear of the floor.
+//! harbour the 1 km relief makes too shallow, a unit placed on a source set late, or one
+//! that comes into play where it sailed out of play: `enter_play`) is exempt until it has
+//! once been clear of the floor.
 
 mod save;
 
@@ -213,6 +214,15 @@ impl SeabedState {
     /// True while the unit touches the floor (or has not been clear of it since).
     pub fn in_contact(&self, id: UnitId) -> bool {
         self.rows.get(id.index()).is_some_and(|r| r.contact)
+    }
+
+    /// The unit comes into play (`detail`): out of play no floor was looked at, so its
+    /// next sample decides afresh whether it is exempt (below the floor there: exempt until
+    /// clear once), as for a unit first seen.
+    pub(crate) fn enter_play(&mut self, id: UnitId) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            r.exempt = None;
+        }
     }
 
     /// True while the unit is exempt from the floor (below it at its first sample and

@@ -141,8 +141,11 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
 - *Visible under water*: `visible_under_water(vfs, file, node)` reads a node's (or its
   nearest descendant's) `VisibleUnderWater` `Under` flag for the renderer (mine and net:
   true).
+- *Coming into play*: out of play (`detail`) no field is looked at, so a unit may come into
+  play inside a minefield hostile to it; it passes that field's mines until it is clear of
+  every such field (`hazards::enter_play`, `HazardState::passing`).
 - *Saves*: section `hazards` (fields, set-off mines, net contacts, survivors, launched ships,
-  the lifeboat count; the config is rebuilt; a save without the count counts the boats
+  the lifeboat count, the units passing a field (older saves: none); the config is rebuilt; a save without the count counts the boats
   afloat).
 - *Reports*: the mine and net reports (`opensh_gamesound::speech`) are text only: no set's speech
   files have a mine or net line (searched).

@@ -308,7 +308,18 @@ pub fn update(state: &mut SimState) {
         } else {
             Detail::Kinematic
         };
+        if want && level != Detail::Full {
+            enter_play(state, id);
+        }
     }
+}
+
+/// A unit comes into play: out of play it looked at neither the floor nor the fields, so
+/// it may be where full detail would never have taken it (aground, in a minefield). Each
+/// lets it out unharmed as for a unit placed there (`seabed`, `hazards::enter_play`).
+fn enter_play(state: &mut SimState, id: UnitId) {
+    state.seabed.enter_play(id);
+    crate::hazards::enter_play(state, id);
 }
 
 /// Hands a grouped convoy back: every member on station at full detail on its station
@@ -324,6 +335,7 @@ pub fn ungroup(state: &mut SimState, id: ConvoyId) {
     *g = false;
     for u in crate::convoy::leave_group(state, id) {
         state.detail.levels[u.index()] = Detail::Full;
+        enter_play(state, u);
     }
 }
 

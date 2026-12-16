@@ -51,7 +51,8 @@ Module `seabed` (`src/crates/opensh-sim/src/seabed.rs`), run right after physics
   "Collision avoidance", Shoals).
 - *Exempt*: a unit already below the floor at its first sample (a ship in a harbour the 1 km
   relief makes too shallow, units present when the source is set) ignores the floor until
-  it has once been clear of it.
+  it has once been clear of it. So does a unit that comes into play (`detail`) below the
+  floor: out of play no floor is looked at (`SeabedState::enter_play`).
 - *Wrecks*: a lost unit comes to rest with its keel on the floor under it (`damage`,
   "Sinking motion"; without a floor at 150 m, `WRECK_REST_DEPTH`) and stays there; its oil
   slick and debris stay on the surface ("Hazards and aftermath", "Aftermath").

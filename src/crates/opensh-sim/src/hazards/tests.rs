@@ -189,6 +189,32 @@ fn a_boat_into_a_dense_minefield_sets_off_mines_and_is_damaged() {
 }
 
 #[test]
+fn a_boat_coming_into_play_inside_a_field_passes_it_until_clear() {
+    let mut w = World::new();
+    let id = w.boat(250.0, 3.0, 20.0);
+    // 400 m of dense mines round the boat: she came into play there (out of play no field is
+    // looked at).
+    w.state
+        .hazards
+        .add_field(minefield(300.0, 200.0, DENSE, 20.0, FieldOwner::Allies));
+    super::enter_play(&mut w.state, id);
+    assert_eq!(w.state.hazards.passing, vec![id.0]);
+    w.run(200.0);
+    let blasts = |w: &World| {
+        w.count(|k| matches!(k, SimEventKind::MineDetonated { unit, .. } if *unit == id))
+    };
+    assert_eq!(blasts(&w), 0, "she passes the field she came into play in");
+    assert!(
+        w.state.hazards.passing.is_empty(),
+        "clear of it: passing ends"
+    );
+    // Turned back into it: its mines are live for her again.
+    w.state.bodies[id.index()].position.x = -100.0;
+    w.run(200.0);
+    assert!(blasts(&w) >= 1, "no mine set off once clear");
+}
+
+#[test]
 fn own_and_out_of_depth_mines_do_nothing() {
     for (owner, depth) in [(FieldOwner::Axis, 20.0), (FieldOwner::Allies, 60.0)] {
         let mut w = World::new();

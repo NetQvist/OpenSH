@@ -396,6 +396,23 @@ fn a_breach_is_held_shallow_but_not_below_a_depth() {
     assert!(deep > shallow);
 }
 
+#[test]
+fn a_breach_the_pumps_hold_is_under_control() {
+    // Held at 30 m: under control once the crew is done with it (it stays until port).
+    let mut w = World::new(30.0);
+    w.run(5.0);
+    assert!(!w.state.damage.flooding_unchecked(w.boat));
+    w.state.damage.add_breach(w.boat, 4, 0.03);
+    w.run(900.0);
+    assert!(!w.state.damage.flooding_unchecked(w.boat));
+    // Past the pumps at 120 m: not under control.
+    let mut w = World::new(120.0);
+    w.run(5.0);
+    w.state.damage.add_breach(w.boat, 4, 0.03);
+    w.run(900.0);
+    assert!(w.state.damage.flooding_unchecked(w.boat));
+}
+
 /// Slot of the main pump (command room, three men in [`crew`]).
 const PUMP: u16 = 7;
 
