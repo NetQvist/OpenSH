@@ -115,14 +115,6 @@ fn ground(t: u32, uv: vec2<f32>, g: vec4<f32>, low_w: f32, slope_w: f32) -> vec3
     return mix(mix(plain, low, low_w), slope, slope_w);
 }
 
-fn hemisphere(dir_y: f32) -> vec3<f32> {
-    return mix(frame.ground_color.rgb, frame.sky_color.rgb, clamp(dir_y * 0.5 + 0.5, 0.0, 1.0));
-}
-
-fn luminance(c: vec3<f32>) -> f32 {
-    return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
-}
-
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);

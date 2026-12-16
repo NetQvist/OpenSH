@@ -3,25 +3,15 @@
 //! untouched by a hull's wake (a straight-edged foam patch there was once reported).
 //! Skips cleanly without a GPU adapter.
 
+use crate::common::renderer;
 use glam::{DVec2, Vec3};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::exposure::ExposureSettings;
 use opensh_render::sky::sun_direction;
 use opensh_render::{
-    EffectsFrame, EffectsSettings, Lighting, OceanCascade, OceanFrame, RenderError, Renderer,
-    RendererOptions, RgbaImage, SceneDesc, SkyDesc, Wake, WakeKind,
+    EffectsFrame, EffectsSettings, Lighting, OceanCascade, OceanFrame, Renderer, RgbaImage,
+    SceneDesc, SkyDesc, Wake, WakeKind,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 const HEIGHT: u32 = 216;
 const WIDTH: u32 = 384;

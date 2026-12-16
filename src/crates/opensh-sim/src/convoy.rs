@@ -320,10 +320,6 @@ impl ConvoyState {
     }
 }
 
-fn forward(course: f64) -> DVec3 {
-    heading_vector(course)
-}
-
 fn right(course: f64) -> DVec3 {
     DVec3::new(course.cos(), 0.0, course.sin())
 }
@@ -334,7 +330,7 @@ fn flat(d: DVec3) -> DVec3 {
 
 impl Convoy {
     fn station_point(&self, station: DVec2) -> DVec3 {
-        self.guide + right(self.axis) * station.x + forward(self.axis) * station.y
+        self.guide + right(self.axis) * station.x + heading_vector(self.axis) * station.y
     }
 
     fn offset(&self, tick: Tick) -> f64 {
@@ -380,7 +376,7 @@ impl Convoy {
     /// The rest of the route from the guide on, shifted by a station, for a ship leaving
     /// the formation.
     fn route_for(&self, station: DVec2, speed: f64) -> Route {
-        let shift = right(self.axis) * station.x + forward(self.axis) * station.y;
+        let shift = right(self.axis) * station.x + heading_vector(self.axis) * station.y;
         let points: Vec<Waypoint> = if self.finished {
             Vec::new()
         } else {
@@ -500,7 +496,7 @@ pub fn form(state: &mut SimState, ids: &[UnitId], leader: UnitId, date: u32) -> 
             let d = flat(state.bodies[u.index()].position) - origin;
             Member {
                 unit: u,
-                station: DVec2::new(d.dot(right(axis)), d.dot(forward(axis))),
+                station: DVec2::new(d.dot(right(axis)), d.dot(heading_vector(axis))),
                 merchant: is_merchant(state, u),
                 state: MemberState::OnStation,
                 behind: None,
@@ -530,7 +526,7 @@ pub fn form(state: &mut SimState, ids: &[UnitId], leader: UnitId, date: u32) -> 
         finished: false,
         leg_speed: speed,
         guide: origin,
-        velocity: forward(axis) * speed,
+        velocity: heading_vector(axis) * speed,
         axis,
         zigzag: None,
         started: state.tick,

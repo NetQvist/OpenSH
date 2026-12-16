@@ -129,7 +129,7 @@ fn real_combat_aircraft_classes_and_libraries() {
 
 #[test]
 #[ignore]
-fn real_combat_missions_spawn_aircraft() {
+fn real_combat_slow_missions_spawn_aircraft() {
     for (label, vfs) in data_sets() {
         let catalog = UnitCatalog::build(&vfs);
         let mut missions = 0;
@@ -261,7 +261,7 @@ fn scenario(vfs: &Vfs, catalog: &UnitCatalog, seed: u64, class: &str, body: Body
 
 #[test]
 #[ignore]
-fn real_combat_patrol_aircraft_attacks_surfaced_boat() {
+fn real_combat_slow_patrol_aircraft_attacks_surfaced_boat() {
     let Some((label, vfs)) = data_sets().into_iter().next() else {
         return;
     };

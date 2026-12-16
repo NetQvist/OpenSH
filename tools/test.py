@@ -150,14 +150,9 @@ def test_cmd(
 
 
 def slow_tests() -> list[str]:
-    """What `real-fast` leaves out, for the `cargo test` fallback: the slow list of
-    src/.config/nextest.toml plus `_slow_` and `stress_` names."""
-    try:
-        text = (SRC / ".config" / "nextest.toml").read_text(encoding="utf-8")
-    except OSError:
-        text = ""
-    section = text.split("[profile.real-fast]", 1)[-1].split("\n[profile.", 1)[0]
-    return ["_slow_", "stress_", *re.findall(r"test\(/\\b(\w+)\$/\)", section)]
+    """What `real-fast` leaves out, as name fragments for the `cargo test` fallback (the
+    filter of src/.config/nextest.toml: `_slow_` and `stress_` names)."""
+    return ["_slow_", "stress_"]
 
 
 # Dependency advisories: fails on a known vulnerability; unmaintained crates only warn.

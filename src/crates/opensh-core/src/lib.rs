@@ -3,9 +3,12 @@
 //! | Module | Content |
 //! |--------|---------|
 //! | [`coords`] | World positions and coordinate frames (ADR 0013) |
-//! | [`angle`] | Angle wrapping and differences, bearings, heading vectors, horizontal lengths |
+//! | [`angle`] | Angle wrapping and differences, bearings, heading vectors, compass degrees, horizontal lengths |
+//! | [`math`] | Small scalar helpers (smooth steps) |
+//! | [`color`] | sRGB transfer curve, relative luminance |
+//! | [`bounds`] | Axis-aligned bounding boxes |
 //! | [`units`] | Unit conversions (knots, nautical miles) |
-//! | [`rng`] | Deterministic random building blocks (SplitMix64, xorshift) |
+//! | [`rng`] | Deterministic random building blocks (SplitMix64, xorshift, 32-bit mixers) |
 //! | [`calendar`] | Gregorian dates as day counts from 1970-01-01 |
 //! | [`astro`] | Sun and moon positions from date, time and place |
 //! | [`visibility`] | Visibility at sea level from the mission's fog, precipitation and wind |
@@ -17,9 +20,13 @@
 
 pub mod angle;
 pub mod astro;
+pub mod bounds;
 pub mod calendar;
+pub mod color;
 pub mod coords;
+pub mod env;
 pub mod fog_patches;
+pub mod math;
 pub mod parallel;
 pub mod quiet;
 pub mod rng;

@@ -6,6 +6,7 @@
 //! ([`OverlayCanvas`]), drawn into a small canvas and blended in. ADR 0008 wants vector/SDF
 //! drawing on the GPU for the styled UI later; this is the plain stand-in.
 
+use font8x8::legacy::BASIC_LEGACY;
 use glam::DVec2;
 use opensh_render::RgbaImage;
 use opensh_render::overlay::{GLYPH, OverlayCanvas};
@@ -316,14 +317,35 @@ impl Canvas {
 
     /// One line of text with its top-left corner at (`x`, `y`).
     pub fn text(&mut self, x: i32, y: i32, text: &str, color: Rgba, scale: u32) {
-        let w = OverlayCanvas::text_width(text, scale);
-        let h = GLYPH * scale.max(1);
-        if w == 0 {
-            return;
+        // The built-in 8x8 face, straight onto the canvas (bit 0 is the leftmost pixel;
+        // non-ASCII shows as `?`).
+        let scale = scale.max(1) as i32;
+        let mut pen = x;
+        for ch in text.chars() {
+            let code = if ch.is_ascii() {
+                ch as usize
+            } else {
+                '?' as usize
+            };
+            for (gy, bits) in BASIC_LEGACY[code].iter().enumerate() {
+                for gx in 0..8 {
+                    if bits & (1 << gx) == 0 {
+                        continue;
+                    }
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            self.blend(
+                                pen + gx * scale + sx,
+                                y + gy as i32 * scale + sy,
+                                color,
+                                1.0,
+                            );
+                        }
+                    }
+                }
+            }
+            pen += GLYPH as i32 * scale;
         }
-        let mut glyphs = OverlayCanvas::new(w, h);
-        glyphs.text(0, 0, text, color, scale);
-        self.composite_at(glyphs.image(), x, y);
     }
 
     /// Text on a translucent box with `pad` pixels around it.

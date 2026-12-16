@@ -7,10 +7,10 @@ use super::draw::{Canvas, Rgba};
 use super::font::{ChartFont, chart_text, chart_text_height, chart_text_width};
 use super::palette::{DRAW, DRAW_TEXT, LABEL_BACK, PENDING};
 use super::render::Plot;
-use super::text::deg;
 use super::tools::{Drawing, Tool, speed_course};
 use super::view::duration_text;
 use super::{MapState, menu_id};
+use opensh_core::angle::compass_degrees;
 use opensh_core::units::MS_TO_KNOTS;
 use opensh_sim::mission_info::MissionInfo;
 
@@ -77,7 +77,7 @@ impl MapState {
                         let text = format!(
                             "{:.1} kn {:03.0} ({})",
                             speed * MS_TO_KNOTS,
-                            deg(course),
+                            compass_degrees(course),
                             duration_text(b.time - a.time)
                         );
                         ink.write(c, sb + DVec2::new(8.0, 4.0), &text);

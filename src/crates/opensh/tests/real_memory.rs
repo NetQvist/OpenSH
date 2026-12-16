@@ -88,7 +88,7 @@ fn build_near_models(
 
 #[test]
 #[ignore = "needs OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)"]
-fn real_memory_campaign_patrol_stays_within_budget() {
+fn real_memory_slow_campaign_patrol_stays_within_budget() {
     let roots = data_roots();
     if roots.is_empty() {
         eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");

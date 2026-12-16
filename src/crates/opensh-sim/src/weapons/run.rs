@@ -107,8 +107,10 @@ pub enum Outcome {
     },
 }
 
-/// Wraps an angle to (−π, π].
+/// [`wrap_pi`] under its former name, kept only for `tests/it/tdc.rs` (to call
+/// `opensh_core::angle::wrap_pi` directly).
 pub use opensh_core::angle::wrap_pi as wrap_angle;
+use opensh_core::angle::wrap_pi;
 
 /// Advances a torpedo by `dt` seconds in `substeps` equal steps: turn as its programme
 /// steers (toward the gyro course, pattern turns, homing; [`pattern::steer`]) at most at
@@ -152,7 +154,7 @@ pub fn advance(
             } else {
                 -1.0
             };
-            run.course = wrap_angle(body.heading + side * limit);
+            run.course = wrap_pi(body.heading + side * limit);
             side * limit
         } else {
             let at = pattern::Step {
@@ -164,7 +166,7 @@ pub fn advance(
             };
             pattern::steer(&run.program, &mut run.steering, &mut run.course, &at, limit)
         };
-        body.heading = wrap_angle(body.heading + turn);
+        body.heading = wrap_pi(body.heading + turn);
         body.turn_rate = turn / h;
         let max_dz = step * params.max_dive_angle.sin();
         let dz = (run.depth - body.depth()).clamp(-max_dz, max_dz);
@@ -278,8 +280,8 @@ mod tests {
 
     #[test]
     fn wrap() {
-        assert!((wrap_angle(3.0 * PI / 2.0) + PI / 2.0).abs() < 1e-12);
-        assert!((wrap_angle(-PI) - PI).abs() < 1e-12);
+        assert!((wrap_pi(3.0 * PI / 2.0) + PI / 2.0).abs() < 1e-12);
+        assert!((wrap_pi(-PI) - PI).abs() < 1e-12);
     }
 
     #[test]

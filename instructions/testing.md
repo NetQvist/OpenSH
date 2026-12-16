@@ -42,9 +42,11 @@ or tool is introduced.
   `stock_root()`, `shared(key, || load())`), not from a copied `data_sets()` helper.
   Synthetic boats shared by a test binary live in its `tests/it/common.rs` (opensh-sim:
   `viic_hull`, `viic_at`, `boat_class`, `viic_boat`, `target_scenario`); a test that needs a
-  different boat builds on them with struct update instead of copying the literal. Only
-  `opensh-ui` keeps its own `data_sets()` (`tests/it/common/data.rs`): a `Ui` takes its VFS
-  by value, which the shared `Arc<Vfs>` does not allow.
+  different boat builds on them with struct update instead of copying the literal. A test
+  that takes its `Vfs` by value (a `Ui` does) or wants the root paths uses
+  `opensh_testkit::fresh_sets()` / `set_roots()`. A synthetic test that cannot run under
+  about 1 s is a stress test: `#[ignore = "slow: ..."]`, named `stress_<area>_<what>`, in
+  its area's module.
 - **Keep real-data tests fast**: how (sets and items in parallel, loading only what is
   checked, budgeting simulated time) and what costs time: `test-speed.md`.
 - Real-data and stress tests run in `--release` and print timings for their group, so

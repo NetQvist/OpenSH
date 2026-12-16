@@ -219,7 +219,7 @@ times (`Time` is one value), tonnage by side (`TonnageType` only; survey:
 
 Tests: `tests/mission_script.rs` (one per trigger and action kind on synthetic missions,
 end states, debriefing, determinism; key accounting, random radii by the seed, a group's
-start radius, leaving at the last waypoint, entry and exit times, dangling triggers); real data `real_missions_script_kinds` (every single,
+start radius, leaving at the last waypoint, entry and exit times, dangling triggers); real data `real_missions_slow_script_kinds` (every single,
 academy and multiplayer mission of the three sets loads with its script; kinds listed),
 `real_missions_scripted_win_and_loss` (the stock battleship mission won by scripted torpedo
 hits on the objective's ship and lost by the boat being sunk; stock, OAE, GWX),

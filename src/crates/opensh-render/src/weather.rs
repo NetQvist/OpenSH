@@ -17,7 +17,9 @@ use std::str::FromStr;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, Mat3, Vec2, Vec3};
+use opensh_core::color::{luminance, luminance_rgb, srgb_to_linear_rgb_clamped};
 use opensh_core::fog_patches::FogPatches;
+use opensh_core::math::smoothstep;
 use opensh_core::visibility;
 
 use crate::scene::{Background, ColorSpace, Lighting, TextureData};
@@ -545,11 +547,7 @@ const TWILIGHT_SKY_GAIN: f32 = 5.0;
 /// 1 by 10° (the original's 04:00 and 03:00 skies need none).
 pub fn twilight_sky_gain(sun_y: f32) -> f32 {
     let e = sun_y.clamp(-1.0, 1.0).asin().to_degrees();
-    let smooth = |a: f32, b: f32, x: f32| {
-        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    let bump = (1.0 - smooth(-6.5, -3.0, e)) * smooth(-10.0, -7.7, e);
+    let bump = (1.0 - smoothstep(-6.5, -3.0, e)) * smoothstep(-10.0, -7.7, e);
     1.0 + (TWILIGHT_SKY_GAIN - 1.0) * bump
 }
 
@@ -562,11 +560,8 @@ pub fn twilight_sky_gain(sun_y: f32) -> f32 {
 /// [`TWILIGHT_END_DEG`].
 pub fn twilight_glow(sun_y: f32, haze: Option<Vec3>) -> Vec3 {
     let e = sun_y.clamp(-1.0, 1.0).asin().to_degrees();
-    let smooth = |a: f32, b: f32, x: f32| {
-        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    let fade = smooth(TWILIGHT_END_DEG.0, TWILIGHT_END_DEG.1, e) * (1.0 - smooth(-2.0, 2.0, e));
+    let fade =
+        smoothstep(TWILIGHT_END_DEG.0, TWILIGHT_END_DEG.1, e) * (1.0 - smoothstep(-2.0, 2.0, e));
     if fade <= 0.0 {
         return Vec3::ZERO;
     }
@@ -910,14 +905,14 @@ impl WeatherState {
         if self.flash.max_element() > 0.0 && self.weather.is_some() {
             add_flash(&mut l, &mut u, self.flash);
         }
-        let haze = luma(Vec3::new(u.fog_light[0], u.fog_light[1], u.fog_light[2]));
+        let haze = luminance(Vec3::new(u.fog_light[0], u.fog_light[1], u.fog_light[2]));
         self.sky_horizon = if haze > 0.0 {
             haze
         } else if u.night_sky[3] > 0.0 {
-            let glow = luma(Vec3::new(u.night_sky[0], u.night_sky[1], u.night_sky[2]));
+            let glow = luminance(Vec3::new(u.night_sky[0], u.night_sky[1], u.night_sky[2]));
             u.night_sky[3] + glow * u.cloud_map2[3].max(0.0)
         } else {
-            luma(horizon_clear)
+            luminance(horizon_clear)
         };
         let s = self.settings;
         if !s.clouds.on() {
@@ -992,11 +987,6 @@ fn add_flash(l: &mut Lighting, u: &mut WeatherUniforms, flash: Vec3) {
     add(&mut u.cloud_light, flash * (PI * FLASH_DECK_GAIN));
 }
 
-/// Relative luminance (Rec. 709).
-fn luma(c: Vec3) -> f32 {
-    c.dot(Vec3::new(0.2126, 0.7152, 0.0722))
-}
-
 /// The lighting under `weather` and by the `night` sky, from the clear-sky `lighting`
 /// (e.g. `Lighting::daylight`), plus the uniform block. Without either input it returns
 /// `lighting` unchanged and a block that switches every weather term off.
@@ -1045,17 +1035,13 @@ fn horizon_radiance(sun: Vec3, desc: &SkyDesc) -> Vec3 {
 /// [`fog_share`]) it is also no brighter than that sky ([`HAZE_OVER_HORIZON`]). Unchanged for
 /// a black haze colour.
 pub fn haze_light(iso: Vec3, haze_srgb: Vec3, horizon: f32, fog_share: f32) -> Vec3 {
-    let lin = Vec3::new(
-        srgb_channel_to_linear(haze_srgb.x),
-        srgb_channel_to_linear(haze_srgb.y),
-        srgb_channel_to_linear(haze_srgb.z),
-    );
-    let l = luma(lin);
+    let lin = srgb_to_linear_rgb_clamped(haze_srgb);
+    let l = luminance(lin);
     if l < 1e-4 {
         return iso;
     }
     let horizon = horizon.max(0.0);
-    let clear = luma(iso).max(horizon);
+    let clear = luminance(iso).max(horizon);
     let capped = if horizon > 0.0 {
         clear.min(HAZE_OVER_HORIZON * horizon)
     } else {
@@ -1095,12 +1081,8 @@ fn haze_hue(haze_srgb: Vec3) -> Vec3 {
 
 /// [`haze_hue`] with `share` of the colour's hue.
 fn haze_hue_share(haze_srgb: Vec3, share: f32) -> Vec3 {
-    let lin = Vec3::new(
-        srgb_channel_to_linear(haze_srgb.x),
-        srgb_channel_to_linear(haze_srgb.y),
-        srgb_channel_to_linear(haze_srgb.z),
-    );
-    let l = luma(lin);
+    let lin = srgb_to_linear_rgb_clamped(haze_srgb);
+    let l = luminance(lin);
     if l < 1e-4 {
         return Vec3::ONE;
     }
@@ -1138,7 +1120,7 @@ pub fn low_sun_hue(sun_color: Vec3, to_sun: Vec3, sun_srgb: Vec3) -> Vec3 {
         .to_degrees();
     let t = ((SUN_HUE_FROM_DEG - e) / (SUN_HUE_FROM_DEG - SUN_HUE_FULL_DEG)).clamp(0.0, 1.0);
     let w = SUN_HUE * t * t * (3.0 - 2.0 * t);
-    let l = luma(sun_color);
+    let l = luminance(sun_color);
     if w <= 0.0 || l <= 0.0 {
         return sun_color;
     }
@@ -1164,12 +1146,8 @@ const SUN_HUE_FULL_DEG: f32 = 4.0;
 
 /// A colour's hue (sRGB in, linear out, luminance 1); `None` for black.
 fn unit_hue(srgb: Vec3) -> Option<Vec3> {
-    let lin = Vec3::new(
-        srgb_channel_to_linear(srgb.x),
-        srgb_channel_to_linear(srgb.y),
-        srgb_channel_to_linear(srgb.z),
-    );
-    let l = luma(lin);
+    let lin = srgb_to_linear_rgb_clamped(srgb);
+    let l = luminance(lin);
     (l >= 1e-5).then(|| lin / l)
 }
 
@@ -1193,15 +1171,6 @@ const HAZE_FULL_HUE_LUMA: (f32, f32) = (0.005, 0.03);
 
 /// Share of the haze colour's hue the fog takes ([`haze_light`]).
 const HAZE_HUE: f32 = 0.6;
-
-fn srgb_channel_to_linear(c: f32) -> f32 {
-    let c = c.clamp(0.0, 1.0);
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
 
 /// The least ambient multiplier of the fill light, per unit of [`Lighting::ambient_fill`]:
 /// with the game's share of 0.5 the ambient on objects is at least 1.7 times the physical,
@@ -1278,8 +1247,8 @@ pub fn object_fill(
     if share <= 0.0 {
         return 0.0;
     }
-    let sun = luma(lighting.sun_color) * sun_transmittance.clamp(0.0, 1.0);
-    let vertical = luma(PI * 0.5 * (lighting.sky_color + lighting.ground_color));
+    let sun = luminance(lighting.sun_color) * sun_transmittance.clamp(0.0, 1.0);
+    let vertical = luminance(PI * 0.5 * (lighting.sky_color + lighting.ground_color));
     let (from_sun, from_horizon) = if vertical > 1e-12 {
         (
             share * sun / vertical - 1.0,
@@ -1336,11 +1305,7 @@ const DAWN_FILL_FLOOR: f32 = 3.0;
 /// above the horizon and from 5.5° below.
 pub(crate) fn dawn_share(sun_y: f32) -> f32 {
     let e = sun_y.clamp(-1.0, 1.0).asin().to_degrees();
-    let smooth = |a: f32, b: f32, x: f32| {
-        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    smooth(-5.5, -3.0, e) * (1.0 - smooth(-1.0, 0.5, e))
+    smoothstep(-5.5, -3.0, e) * (1.0 - smoothstep(-1.0, 0.5, e))
 }
 
 /// How far into the night the sun's height `sun_y` (sine of its elevation) is: 0 with the
@@ -1480,7 +1445,7 @@ fn prepare_with_volume(
         Background::Color(_) => SkyDesc::default(),
     };
     let sun = lighting.direction_to_sun.try_normalize().unwrap_or(Vec3::Y);
-    let sun_top = luma(sky_desc.sun_illuminance).max(0.0);
+    let sun_top = luminance(sky_desc.sun_illuminance).max(0.0);
 
     // Night: moon, its sky, the glow of the moonless sky, stars.
     let mut moon_ground = Vec3::ZERO;
@@ -1508,7 +1473,7 @@ fn prepare_with_volume(
         u.moon_light = moon_ground
             .extend(sun_top * MOON_SUN_RATIO / solid_angle)
             .to_array();
-        u.moon_sky = moon_sky.extend(luma(moon_top)).to_array();
+        u.moon_sky = moon_sky.extend(luminance(moon_top)).to_array();
         let m = n.celestial_to_world;
         u.stars_x = m.x_axis.extend(sun_top * STAR_RATIO).to_array();
         u.stars_y = m.y_axis.extend(0.0).to_array();
@@ -1549,7 +1514,7 @@ fn prepare_with_volume(
         let under = top * diffuse / PI;
         // Cloud light is grey with a little blue left: the storm observation samples the
         // overcast at about RGB 80, 85, 97 (notes/observed/presentation/storm.md; tint = observation).
-        let grey = Vec3::splat(luma(under)) * OVERCAST_TINT;
+        let grey = Vec3::splat(luminance(under)) * OVERCAST_TINT;
         let under = under.lerp(grey, 0.75);
         under_deck = under;
         sky_color = clear_sky.lerp(under, cover);
@@ -1560,7 +1525,7 @@ fn prepare_with_volume(
         // `notes/observed/presentation/daylight.md`). Physically the deck would dim it
         // 10-20 times, more than the exposure can make up, and the frame went black.
         let glow = lighting.sky_color + night_sky;
-        let night_deck = glow.lerp(Vec3::splat(luma(glow)) * OVERCAST_TINT, cover);
+        let night_deck = glow.lerp(Vec3::splat(luminance(glow)) * OVERCAST_TINT, cover);
         sky_color = sky_color.lerp(night_deck, night_share(sun.y));
         let drift = w.wind * CLOUD_DRIFT_FACTOR as f32;
         let tile = f64::from(cloud_tile_m.unwrap_or_else(|| w.cloud_kind.tile_m()));
@@ -1583,7 +1548,7 @@ fn prepare_with_volume(
             0.0,
         ];
         // Multiple scattering in the deck greys its underside like the light under it.
-        let top_grey = Vec3::splat(luma(top)) * OVERCAST_TINT;
+        let top_grey = Vec3::splat(luminance(top)) * OVERCAST_TINT;
         // The overcast deck seen is dimmer than the light it lets through
         // ([`OVERCAST_DECK_RADIANCE`]); broken clouds keep their white.
         let seen = 1.0 + (OVERCAST_DECK_RADIANCE - 1.0) * w.overcast_blend();
@@ -1603,7 +1568,7 @@ fn prepare_with_volume(
             Vec3::ZERO
         };
         let (light_dir, direct) =
-            if luma(moon_at_deck) * moon_up > luma(sun_at_deck) * sun.y.max(0.0) {
+            if luminance(moon_at_deck) * moon_up > luminance(sun_at_deck) * sun.y.max(0.0) {
                 (moon_dir, moon_at_deck)
             } else {
                 (sun, sun_at_deck)
@@ -1623,8 +1588,8 @@ fn prepare_with_volume(
     let ground_color = match lighting.background {
         Background::Sky(_) => albedo * ground_light / PI,
         Background::Color(_) => {
-            let before = luma(lighting.sun_color * sun.y.max(0.0) + PI * lighting.sky_color);
-            lighting.ground_color * (luma(ground_light) / before.max(1e-9))
+            let before = luminance(lighting.sun_color * sun.y.max(0.0) + PI * lighting.sky_color);
+            lighting.ground_color * (luminance(ground_light) / before.max(1e-9))
         }
     };
     l.sky_color = sky_color;
@@ -1634,7 +1599,7 @@ fn prepare_with_volume(
     }
     // The clear sky just above the horizon (mean of four azimuths, `horizon_clear`), with
     // the night glow: the fill's floor through twilight and the haze's least brightness.
-    let horizon = luma((horizon_clear + night_sky + moon_sky).lerp(under_deck, cover));
+    let horizon = luminance((horizon_clear + night_sky + moon_sky).lerp(under_deck, cover));
     l.ambient_fill = object_fill(&l, mean_t, lighting.ambient_fill, horizon, cover);
     if let Some(w) = weather {
         l.ambient_fill *= overcast_fill_scale(w, sun.y);
@@ -1661,7 +1626,12 @@ fn prepare_with_volume(
         let diffuse_sun = (lighting.sun_color * sun.y.max(0.0) + moon_ground * moon_up) * mean_t;
         let mut iso = ALBEDO * (0.7 * sky_color + 0.3 * ground_color + diffuse_sun / (2.0 * PI));
         if let (Some(h), Background::Sky(_)) = (haze, lighting.background) {
-            iso = haze_light(iso, h, luma(horizon_clear) * mean_t, fog_share(fog_shared));
+            iso = haze_light(
+                iso,
+                h,
+                luminance(horizon_clear) * mean_t,
+                fog_share(fog_shared),
+            );
         }
         // The sun forward-scattered round its direction only in fog: the clear day's haze
         // is as bright towards the sun as away from it, as the original's horizon is
@@ -1752,12 +1722,12 @@ pub fn cloud_hue(light: Vec3, clouds_srgb: Vec3) -> Vec3 {
         return light;
     };
     let tinted = light * Vec3::ONE.lerp(hue, CLOUD_HUE);
-    let l = luma(tinted);
+    let l = luminance(tinted);
     if l <= 1e-12 {
         return light;
     }
-    let out = tinted * (luma(light) / l);
-    out.min(Vec3::splat(CLOUD_HUE_MAX * luma(light)))
+    let out = tinted * (luminance(light) / l);
+    out.min(Vec3::splat(CLOUD_HUE_MAX * luminance(light)))
 }
 
 /// Share of the cloud colour's hue the deck takes ([`cloud_hue`]). *Data*: all of it.
@@ -1815,7 +1785,7 @@ pub fn cloud_map(broken: Option<&TextureData>, overcast: Option<&TextureData>) -
                 .map(|i| {
                     let (x, y) = (i as u32 % size, i as u32 / size);
                     let rgb = [0, 1, 2].map(|c| f32::from(sample(t, x, y, c)));
-                    0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+                    luminance_rgb(rgb)
                 })
                 .collect(),
             None => fbm(size, 0x0c3a, 2, 0.6),
@@ -1912,7 +1882,7 @@ fn hash_pair(x: u32, y: u32, seed: u32) -> f32 {
     h ^= h >> 15;
     h = h.wrapping_mul(0x846c_a68b);
     h ^= h >> 16;
-    (h >> 8) as f32 / (1u32 << 24) as f32
+    opensh_core::rng::unit_f32_of_u32(h)
 }
 
 /// Tiling fractal value noise on a `size`² grid: octaves from `base` cells per edge up,
@@ -1940,11 +1910,6 @@ fn fbm(size: u32, seed: u32, base: u32, gain: f32) -> Vec<f32> {
         amp *= gain;
     }
     out
-}
-
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 #[cfg(test)]
@@ -2105,9 +2070,9 @@ mod tests {
         let storm = weather_lighting(&l, Some(&Weather::preset(WeatherPreset::Storm)), None);
         assert_eq!(clear.sky_color, l.sky_color);
         // The light under the deck: less than clear sky plus sun, grey, storms darker.
-        let total = luma(l.sun_color * l.direction_to_sun.y + PI * l.sky_color);
-        assert!(PI * luma(over.sky_color) < 0.5 * total);
-        assert!(luma(storm.sky_color) < luma(over.sky_color));
+        let total = luminance(l.sun_color * l.direction_to_sun.y + PI * l.sky_color);
+        assert!(PI * luminance(over.sky_color) < 0.5 * total);
+        assert!(luminance(storm.sky_color) < luminance(over.sky_color));
         let blue = |c: Vec3| c.z / c.x;
         assert!(blue(over.sky_color) < blue(clear.sky_color));
         assert!(over.ground_color.max_element() < clear.ground_color.max_element());
@@ -2148,13 +2113,13 @@ mod tests {
         let (dark, _) = s.prepare(&l);
         // The moonless glow is tuned to the observed night sky and the original draws no
         // moonlit scene, so the full moon adds far less than in nature (about 1.3× here).
-        assert!(luma(lit.sky_color) > 1.15 * luma(dark.sky_color));
+        assert!(luminance(lit.sky_color) > 1.15 * luminance(dark.sky_color));
         assert!(u.moon_light[0] > 0.0 && u.moon_dir[3] > 0.99);
         // Even a moonless night is not pitch black (the glow of the night sky).
         assert!(dark.sky_color.min_element() > 0.0);
         // And far below daylight.
         let day = Lighting::daylight(sun_direction(0.0, 40.0), SkyDesc::default());
-        assert!(luma(lit.sky_color) < 0.01 * luma(day.sky_color));
+        assert!(luminance(lit.sky_color) < 0.01 * luminance(day.sky_color));
     }
 
     #[test]
@@ -2261,10 +2226,10 @@ mod tests {
         let haze = Vec3::new(0.65, 0.69, 0.73);
         let bright = Vec3::splat(2.0);
         // Clear day: never darker than the horizon, may be brighter.
-        assert!(luma(haze_light(bright, haze, 1.0, 0.0)) > 1.5);
-        assert!(luma(haze_light(Vec3::splat(0.2), haze, 1.0, 0.0)) > 0.99);
+        assert!(luminance(haze_light(bright, haze, 1.0, 0.0)) > 1.5);
+        assert!(luminance(haze_light(Vec3::splat(0.2), haze, 1.0, 0.0)) > 0.99);
         // In fog: the horizon's brightness.
-        assert!((luma(haze_light(bright, haze, 1.0, 1.0)) - 1.0).abs() < 1e-4);
+        assert!((luminance(haze_light(bright, haze, 1.0, 1.0)) - 1.0).abs() < 1e-4);
         assert_eq!(fog_share(0.0), 0.0);
         let k = visibility::KOSCHMIEDER as f32;
         let clear = visibility::CLEAR_AIR_EXTINCTION as f32;
@@ -2299,19 +2264,22 @@ mod tests {
         assert!(dawn.x > 1.2 && dawn.x > dawn.y && dawn.y > dawn.z, "{dawn}");
         let night = fill_hue(c(13, 19, 30)).unwrap();
         assert!(night.z > night.y && night.y > night.x, "{night}");
-        assert!((luma(night) - 1.0).abs() < 0.2);
+        assert!((luminance(night) - 1.0).abs() < 0.2);
         assert!(fill_hue(Vec3::ZERO).is_none());
         // A deep red low sun takes the table's orange; same luminance; a high sun keeps its
         // colour.
         let red = Vec3::new(3.0, 1.0, 0.2);
         let sun = c(221, 171, 130);
         let low = low_sun_hue(red, Vec3::new(0.0, deg(2.0), 1.0), sun);
-        assert!((luma(low) - luma(red)).abs() < 1e-4);
+        assert!((luminance(low) - luminance(red)).abs() < 1e-4);
         assert!(low.x / low.z < red.x / red.z, "{low}");
         assert_eq!(low_sun_hue(red, Vec3::new(0.0, deg(30.0), 1.0), sun), red);
         // All of the table's hue from 4° down, part of it at 12°, none from 20° up.
         let hue = unit_hue(sun).unwrap();
-        assert!((low / luma(low) - hue).abs().max_element() < 1e-4, "{low}");
+        assert!(
+            (low / luminance(low) - hue).abs().max_element() < 1e-4,
+            "{low}"
+        );
         let mid = low_sun_hue(red, Vec3::new(0.0, deg(12.0), 1.0), sun);
         assert!(
             mid.x / mid.z < red.x / red.z && mid.x / mid.z > hue.x / hue.z,
@@ -2368,7 +2336,7 @@ mod tests {
         assert!((day - light).abs().max_element() < 1e-5, "{day}");
         // The tables' sunset pink: redder, same luminance.
         let dusk = cloud_hue(light, Vec3::new(175.0, 124.0, 122.0) / 255.0);
-        assert!((luma(dusk) - luma(light)).abs() < 1e-4);
+        assert!((luminance(dusk) - luminance(light)).abs() < 1e-4);
         assert!(dusk.x > dusk.y && dusk.y < light.y, "{dusk}");
         // Black: no tint.
         assert_eq!(cloud_hue(light, Vec3::ZERO), light);

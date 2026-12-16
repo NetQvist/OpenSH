@@ -897,17 +897,29 @@ fn hunt_after_loss(lost_contact_min: f64, date: u32, rating: i64) -> Option<f64>
 #[test]
 fn escorts_give_up_a_lost_hunt_by_data_date_and_crew() {
     // Stock (15 min lost-contact time), the usual veteran crew (`CrewRating` 3).
+    // Five independent hunts, one per thread: the three stock dates, then a poor crew and
+    // an elite crew with the packs' 30 min and the 1943 doctrine, which keeps at it far
+    // longer (with the attack runs, hours).
+    let hunts = opensh_testkit::par_map(
+        &[
+            (15.0, 19400601, 3),
+            (15.0, 19410601, 3),
+            (15.0, 19430901, 3),
+            (15.0, 19410601, 0),
+            (30.0, 19430901, 4),
+        ],
+        |&(minutes, date, rating)| hunt_after_loss(minutes, date, rating),
+    );
     let mut stock = Vec::new();
-    for date in [19400601, 19410601, 19430901] {
-        let t = hunt_after_loss(15.0, date, 3).expect("stock escort gives up") / 60.0;
+    for (date, hunt) in [19400601, 19410601, 19430901].into_iter().zip(&hunts) {
+        let t = hunt.expect("stock escort gives up") / 60.0;
         println!("stock, veteran, {date}: gives up {t:.1} min after losing the boat");
         assert!((10.0..=32.0).contains(&t), "{date}: {t:.1} min");
         stock.push(t);
     }
-    // A poor crew gives up sooner; an elite crew with the packs' 30 min and the 1943
-    // doctrine keeps at it far longer (with the attack runs, hours).
-    let poor = hunt_after_loss(15.0, 19410601, 0).expect("poor gives up") / 60.0;
-    let elite = hunt_after_loss(30.0, 19430901, 4).expect("elite gives up") / 60.0;
+    // A poor crew gives up sooner.
+    let poor = hunts[3].expect("poor gives up") / 60.0;
+    let elite = hunts[4].expect("elite gives up") / 60.0;
     println!("stock poor 1941: {poor:.1} min; pack elite 1943: {elite:.1} min");
     assert!(poor < stock[1]);
     assert!(elite >= 80.0, "{elite:.1} min");

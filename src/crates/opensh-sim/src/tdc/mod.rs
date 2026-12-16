@@ -32,7 +32,8 @@ use crate::command::{Command, Order};
 use crate::event::SimEvent;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId};
 use crate::time::{DT, TICKS_PER_SECOND, Tick};
-use crate::weapons::{self, PatternSettings, SalvoPreset, Shot, run::wrap_angle};
+use crate::weapons::{self, PatternSettings, SalvoPreset, Shot};
+use opensh_core::angle::wrap_pi;
 
 pub use solve::{Launch, Solution, Track};
 
@@ -465,7 +466,7 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
             tdc.pattern.leg = l.filter(|l| l.is_finite()).map(|l| l.max(1.0));
         }
         TdcCommand::PatternStarboard(on) => tdc.pattern.starboard = on,
-        TdcCommand::SecondGyro(g) if finite(g) => tdc.pattern.second_gyro = wrap_angle(g),
+        TdcCommand::SecondGyro(g) if finite(g) => tdc.pattern.second_gyro = wrap_pi(g),
         TdcCommand::PatternAngle(a) if finite(a) => tdc.pattern.angle = a.clamp(0.0, PI),
         _ => {}
     }

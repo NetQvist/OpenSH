@@ -151,7 +151,7 @@ pub fn room_click(c: &Clickable) -> Option<RoomClick> {
     let target = target_of(&c.focusable);
     let tooltip = u32::try_from(c.focusable.tooltip).unwrap_or(0);
     let bounds = match (c.bounds, &target) {
-        (Some((min, max)), _) => Aabb::new(min, max),
+        (Some(b), _) => b,
         (None, Some(_)) => {
             let h = Vec3::new(FIGURE_HALF_WIDTH, 0.0, FIGURE_HALF_WIDTH);
             Aabb::new(c.position - h, c.position + h + Vec3::Y * FIGURE_HEIGHT)
@@ -186,14 +186,14 @@ pub fn dial_grips(room: &Interior) -> Vec<RoomClick> {
         .iter()
         .filter_map(|d| {
             let grip = Grip::of_command(&d.command)?;
-            let (min, max) = d.bounds?;
+            let bounds = d.bounds?;
             Some(RoomClick {
                 target: Some(Target::Hydrophone(grip)),
                 tooltip: GRIP_TOOLTIPS
                     .iter()
                     .find(|(g, _)| *g == grip)
                     .map_or(0, |t| t.1),
-                bounds: Aabb::new(min, max),
+                bounds,
                 cameras: vec![CAMERA_HYDROPHONE],
                 figure: false,
             })
@@ -264,7 +264,7 @@ mod tests {
                 param: 0,
                 cameras,
             },
-            bounds,
+            bounds: bounds.map(|(a, b)| Aabb::new(a, b)),
             position: Vec3::new(0.0, -1.0, -3.0),
         }
     }

@@ -130,7 +130,7 @@ fn draw(
 fn save(img: &RgbaImage, name: &str) {
     let dir = common::data::repo_root().join("tools/local/msdf");
     std::fs::create_dir_all(&dir).expect("output folder");
-    opensh_app::image_io::save_image(&dir.join(name), img).expect("png");
+    crate::common::save_image(&dir.join(name), img).expect("png");
 }
 
 #[test]

@@ -50,7 +50,7 @@ impl TaaPass {
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("taa.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/taa.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(with_common!("taa.wgsl").into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("temporal"),

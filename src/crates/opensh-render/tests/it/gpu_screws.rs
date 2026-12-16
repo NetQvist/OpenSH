@@ -6,26 +6,15 @@
 //! test skips cleanly
 //! when no GPU adapter is available. Without a sea the surface is at y = 0.
 
+use crate::common::renderer;
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::primitives::cuboid;
 use opensh_render::sky::sun_direction;
 use opensh_render::{
-    ColorSpace, EffectSprite, EffectsSettings, Lighting, MaterialDesc, PropWash, RenderError,
-    Renderer, RendererOptions, RgbaImage, SceneDesc, ScrewVisual, ScrewsFrame, SkyDesc,
-    SpriteAlpha, TextureData, WashBitmap,
+    ColorSpace, EffectSprite, EffectsSettings, Lighting, MaterialDesc, PropWash, Renderer,
+    RgbaImage, SceneDesc, ScrewVisual, ScrewsFrame, SkyDesc, SpriteAlpha, TextureData, WashBitmap,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 /// A camera beside the wash, looking across it (the sky behind, so differences are bubbles).
 fn camera() -> Camera {

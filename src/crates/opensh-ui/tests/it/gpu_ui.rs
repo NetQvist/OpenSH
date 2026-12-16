@@ -199,8 +199,8 @@ fn gpu_ui_matches_cpu_raster() {
             .join("../../..")
             .join(dir);
         std::fs::create_dir_all(&dir).unwrap();
-        opensh_app::image_io::save_image(&dir.join("synthetic-cpu.png"), &cpu).unwrap();
-        opensh_app::image_io::save_image(&dir.join("synthetic-gpu.png"), &gpu).unwrap();
+        crate::common::save_image(&dir.join("synthetic-cpu.png"), &cpu).unwrap();
+        crate::common::save_image(&dir.join("synthetic-gpu.png"), &gpu).unwrap();
     }
     assert!(d.mean < 0.25, "{d:?}");
     assert!(d.max <= 4, "{d:?}");

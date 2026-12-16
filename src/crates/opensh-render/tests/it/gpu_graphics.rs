@@ -1,22 +1,10 @@
 //! Display quality settings (`opensh_render::graphics`): the compose pass, render scale,
 //! gamma, FXAA and anisotropy on a headless frame. Skips without a GPU adapter.
 
+use crate::common::renderer;
 use opensh_render::camera::{DEFAULT_FOV_Y, Orbit};
 use opensh_render::exposure::ExposureSettings;
-use opensh_render::{
-    GraphicsSettings, PostAa, RenderError, Renderer, RendererOptions, RgbaImage, demo,
-};
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
+use opensh_render::{GraphicsSettings, PostAa, Renderer, RendererOptions, RgbaImage, demo};
 
 /// Largest channel difference and mean luma of `b` minus `a`.
 fn compare(a: &RgbaImage, b: &RgbaImage) -> (u8, f64) {

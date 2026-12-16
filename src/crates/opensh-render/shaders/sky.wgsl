@@ -42,7 +42,7 @@ fn sky_clouded(behind: vec3<f32>, view: vec3<f32>, deck: vec3<f32>, deck_dx: vec
         let uv = frag * sky_clouds.on.yz;
         let c = textureSampleLevel(sky_cloud_color, sky_cloud_samp, uv, 0.0);
         let hidden_air = textureSampleLevel(sky_cloud_aux, sky_cloud_samp, uv, 0.0).r;
-        let grey = vec3<f32>(dot(behind, vec3<f32>(0.2126, 0.7152, 0.0722)));
+        let grey = vec3<f32>(luminance(behind));
         let hazed = mix(behind, grey, 0.75) * frame.weather.cloud_map2.z;
         let t = clamp(c.a, 0.0, 1.0);
         return behind * t + c.rgb + hazed * max(1.0 - t - hidden_air, 0.0);

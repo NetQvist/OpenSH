@@ -364,7 +364,7 @@ fn wx_cloud_shade(dir: vec3<f32>, cd: vec3<f32>) -> vec4<f32> {
 // by the deck's mean transmittance, not into the clear sky.
 fn wx_over_sky(behind: vec3<f32>, cloud: vec4<f32>, dist: f32) -> vec3<f32> {
     let air = exp(-dist / WX_AIR_SCALE);
-    let grey = vec3<f32>(dot(behind, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let grey = vec3<f32>(luminance(behind));
     let hazed = mix(behind, grey, 0.75) * frame.weather.cloud_map2.z;
     return behind * (1.0 - cloud.a) + cloud.rgb * air + hazed * cloud.a * (1.0 - air);
 }

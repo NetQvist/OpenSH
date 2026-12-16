@@ -4,6 +4,7 @@
 //! free cameras no collision of their own in stock; OpenSH's choice.
 
 use glam::Vec3;
+use opensh_core::bounds::Aabb;
 
 use super::Interior;
 
@@ -108,9 +109,12 @@ impl RoomCollider {
         self.triangles.is_empty()
     }
 
-    /// The box of the room's triangles (min, max).
-    pub fn bounds(&self) -> (Vec3, Vec3) {
-        (self.min, self.max)
+    /// The box of the room's triangles.
+    pub fn bounds(&self) -> Aabb {
+        Aabb {
+            min: self.min,
+            max: self.max,
+        }
     }
 
     /// The distance from `p` to the nearest triangle, or `radius` when none is closer.

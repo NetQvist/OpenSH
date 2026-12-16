@@ -409,10 +409,10 @@ impl FrontEnd {
         // The window sets the careers and saves folders from its settings path
         // ([`FrontEndData::careers_dir`]); scripted runs and tests get a careers folder only
         // from `OPENSH_CONFIG` (never the user's own folder by default).
-        let careers_dir = std::env::var_os("OPENSH_CONFIG")
+        let careers_dir = opensh_core::env::path("OPENSH_CONFIG")
             .and_then(|_| crate::campaign::career::careers_dir(None));
         let replays_dir =
-            std::env::var_os("OPENSH_CONFIG").and_then(|_| crate::replay::replays_dir(None));
+            opensh_core::env::path("OPENSH_CONFIG").and_then(|_| crate::replay::replays_dir(None));
         let career_desk = match crate::campaign::desk::GameDesk::new(&vfs, profile) {
             Ok(d) => Some(opensh_ui::screens::career_desk::DeskRef::new(d)),
             Err(e) => {

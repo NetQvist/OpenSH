@@ -4,6 +4,7 @@
 //! (`crate::periscope`), the TDC panel (`crate::tdc_panel`) and the recognition manual
 //! (`crate::recognition_ui`).
 
+use opensh_core::angle::compass_degrees;
 use opensh_render::RgbaImage;
 use opensh_render::overlay::{GLYPH, OverlayCanvas};
 use opensh_sim::sensors::acoustic::ContactClass;
@@ -53,10 +54,6 @@ pub struct HudInput<'a> {
     pub log: &'a EventLog,
 }
 
-fn deg(radians: f64) -> f64 {
-    radians.to_degrees().rem_euclid(360.0)
-}
-
 fn range_text(metres: f64) -> String {
     if metres >= 1000.0 {
         format!("{:.1} km", metres / 1000.0)
@@ -101,7 +98,7 @@ fn tdc_line(t: &opensh_sim::tdc::TdcView, snap: &Snapshot, m: &Messages) -> Stri
         tx::TDC_LINE,
         &[
             &lock,
-            &format!("{:.0}", deg(t.tdc.bearing)),
+            &format!("{:.0}", compass_degrees(t.tdc.bearing)),
             &range_text(t.tdc.range),
             &format!("{:.0}{side}", t.aob.abs().to_degrees()),
             &format!("{:.1}", t.tdc.target_speed * MS_TO_KNOTS),
@@ -144,7 +141,7 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
         Some((p, boat)) => {
             let course = p
                 .ordered_course
-                .map_or("-".to_string(), |c| format!("{:03.0}", deg(c)));
+                .map_or("-".to_string(), |c| format!("{:03.0}", compass_degrees(c)));
             let rudder = p.rudder.to_degrees();
             let rudder = if rudder.abs() < 0.5 {
                 m.text(tx::AMIDSHIPS).to_string()
@@ -160,7 +157,7 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
                 tx::HELM_LINE,
                 &[
                     &format!("{:.1}", boat.speed * MS_TO_KNOTS),
-                    &format!("{:03.0}", deg(boat.heading)),
+                    &format!("{:03.0}", compass_degrees(boat.heading)),
                     &course,
                     &rudder,
                 ],
@@ -219,7 +216,11 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
                 .get(c.target.index())
                 .filter(|u| u.kind != UnitKind::Torpedo)
                 .map_or("?", |u| &*u.name);
-            format!("{name} {:03.0} {}", deg(c.bearing), range_text(c.range))
+            format!(
+                "{name} {:03.0} {}",
+                compass_degrees(c.bearing),
+                range_text(c.range)
+            )
         })
         .collect();
     lines.push(if contacts.is_empty() {
@@ -240,7 +241,7 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
                     };
                     format!(
                         "{class} {:03.0} {} {}",
-                        deg(c.bearing),
+                        compass_degrees(c.bearing),
                         m.range_class_word(c.range),
                         m.text(if c.closing {
                             id::CLOSING
@@ -286,7 +287,7 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
         &[
             m.text(h.view.mode.text_id()),
             &zoom,
-            &format!("{:03.0}", deg(h.view_bearing)),
+            &format!("{:03.0}", compass_degrees(h.view_bearing)),
         ],
     ));
     lines

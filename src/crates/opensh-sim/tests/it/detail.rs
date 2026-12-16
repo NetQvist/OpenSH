@@ -423,7 +423,8 @@ fn first_contacts(w: &World, player: UnitId) -> BTreeMap<u32, u64> {
 }
 
 #[test]
-fn a_far_convoy_runs_as_a_group_and_matches_full_detail_in_sight() {
+#[ignore = "slow: three simulated hours of two convoys"]
+fn stress_detail_far_convoy_runs_as_a_group_and_matches_full_detail_in_sight() {
     let north = 52_000.0;
     let mut full = world(5, north, true);
     let mut lod = world(5, north, false);
@@ -575,7 +576,8 @@ fn a_far_convoy_runs_as_a_group_and_matches_full_detail_in_sight() {
 }
 
 #[test]
-fn save_round_trips_at_every_level_and_runs_deterministically() {
+#[ignore = "slow: runs a convoy into play, then twice again"]
+fn stress_detail_save_round_trips_at_every_level_and_runs_deterministically() {
     let north = 52_000.0;
     let mut w = world(9, north, false);
     w.run(20 * 30);

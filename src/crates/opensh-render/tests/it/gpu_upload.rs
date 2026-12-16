@@ -1,29 +1,16 @@
 //! Incremental scene upload (`instructions/testing.md`, tier "gpu"): a harbour-sized scene
 //! uploads in several short steps. Skips cleanly without a GPU adapter.
 
+use crate::common::renderer;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use glam::{Mat4, Vec3};
 use opensh_render::primitives::cuboid;
-use opensh_render::{
-    ColorSpace, MaterialDesc, RenderError, Renderer, RendererOptions, SceneDesc, SceneUpload,
-    TextureData, TextureRef,
-};
+use opensh_render::{ColorSpace, MaterialDesc, SceneDesc, SceneUpload, TextureData, TextureRef};
 
 /// The tests time GPU work, so they run one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 /// About a harbour square: 4000 instances over 300 meshes, 120 textures, 200 materials.
 fn harbour_sized_scene() -> SceneDesc {

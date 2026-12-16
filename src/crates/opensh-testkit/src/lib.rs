@@ -129,9 +129,89 @@ pub fn data_sets() -> Vec<DataSet> {
     sets.clone()
 }
 
+/// The configured data roots as (label, path), in the order stock, OAE, GWX, read through
+/// [`data_root`] (so [`REQUIRE_VAR`] is honoured). Empty (with a message) when none is set.
+pub fn set_roots() -> Vec<(&'static str, PathBuf)> {
+    let roots: Vec<_> = SETS
+        .iter()
+        .filter_map(|&(label, var)| Some((label, data_root(var)?)))
+        .collect();
+    if roots.is_empty() {
+        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
+    }
+    roots
+}
+
+/// The configured data sets as (label, VFS), each indexed afresh on every call: for tests
+/// that take their VFS by value (a `Ui`, a game session) and so cannot share the
+/// `Arc<Vfs>` of [`data_sets`]. Empty (with a message) when none is set.
+///
+/// # Panics
+/// When a configured root is not a readable directory.
+pub fn fresh_sets() -> Vec<(&'static str, Vfs)> {
+    set_roots()
+        .into_iter()
+        .map(|(label, root)| {
+            let vfs = Vfs::new([root]).unwrap_or_else(|e| panic!("{label}: {e}"));
+            (label, vfs)
+        })
+        .collect()
+}
+
 /// The first configured data set (stock when set), for tests that need one set only.
 pub fn first_set() -> Option<DataSet> {
     data_sets().into_iter().next()
+}
+
+/// Writes an 8-bit RGBA image (`width * height * 4` bytes, row by row) as PNG or JPEG, by the
+/// extension of `path` (JPEG drops the alpha), creating the folder; for the stills of
+/// rendering tests. Needs the `image` feature.
+///
+/// # Errors
+/// An unsupported extension, a size that does not match the bytes, or a write failure.
+#[cfg(feature = "image")]
+pub fn save_image(path: &Path, width: u32, height: u32, rgba: &[u8]) -> image::ImageResult<()> {
+    use image::{ExtendedColorType, ImageFormat};
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => image::save_buffer_with_format(
+            path,
+            rgba,
+            width,
+            height,
+            ExtendedColorType::Rgba8,
+            ImageFormat::Png,
+        ),
+        "jpg" | "jpeg" => {
+            let rgb: Vec<u8> = rgba
+                .chunks_exact(4)
+                .flat_map(|p| [p[0], p[1], p[2]])
+                .collect();
+            image::save_buffer_with_format(
+                path,
+                &rgb,
+                width,
+                height,
+                ExtendedColorType::Rgb8,
+                ImageFormat::Jpeg,
+            )
+        }
+        other => Err(image::ImageError::Unsupported(
+            image::error::UnsupportedError::from_format_and_kind(
+                image::error::ImageFormatHint::Name(other.to_owned()),
+                image::error::UnsupportedErrorKind::Format(image::error::ImageFormatHint::Name(
+                    other.to_owned(),
+                )),
+            ),
+        )),
+    }
 }
 
 /// Runs `check` once per configured data set, each set on a thread of its own, and returns
@@ -332,6 +412,38 @@ mod tests {
         assert!(requires("OPENSH_DATA_OAE", "OPENSH_DATA_OAE"));
         // Only the data-set variables are ever required.
         assert!(!requires("1", "OPENSH_GAME"));
+    }
+
+    #[test]
+    fn set_roots_and_fresh_sets_agree_with_data_root() {
+        let roots = set_roots();
+        for (label, var) in SETS {
+            assert_eq!(
+                roots
+                    .iter()
+                    .find(|(l, _)| *l == label)
+                    .map(|(_, p)| p.clone()),
+                data_root(var)
+            );
+        }
+        assert_eq!(fresh_sets().len(), roots.len());
+    }
+
+    #[cfg(feature = "image")]
+    #[test]
+    fn save_image_writes_png_and_jpg_and_rejects_other() {
+        let dir = std::env::temp_dir().join("opensh-testkit-save-image");
+        let px = vec![255u8; 16];
+        save_image(&dir.join("sub").join("a.png"), 2, 2, &px).unwrap();
+        save_image(&dir.join("a.JPG"), 2, 2, &px).unwrap();
+        assert!(save_image(&dir.join("a.bmp"), 2, 2, &px).is_err());
+        assert!(
+            std::fs::metadata(dir.join("sub").join("a.png"))
+                .unwrap()
+                .len()
+                > 0
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

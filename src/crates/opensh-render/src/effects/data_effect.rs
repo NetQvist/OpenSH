@@ -15,6 +15,7 @@
 //! and colour follow their curves over its own life.
 
 use glam::{Quat, Vec3};
+use opensh_core::math::smoothstep;
 
 use super::particles::{G, Particle};
 use super::rand3;
@@ -842,10 +843,6 @@ pub(crate) fn emit_along(
             out.push(p);
         }
     }
-}
-
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    super::particles::smoothstep(e0, e1, x)
 }
 
 #[cfg(test)]

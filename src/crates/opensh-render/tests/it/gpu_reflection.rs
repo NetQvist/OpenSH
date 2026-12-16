@@ -2,35 +2,18 @@
 //! above a calm sea shows mirrored below the horizon line with reflections on; off, the
 //! frame is the same as one that never had them. Skips without a GPU adapter.
 
+use crate::common::renderer_manual_no_bloom as renderer;
 use glam::{DVec2, Mat4, Vec3, Vec4};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
-use opensh_render::exposure::ExposureSettings;
 use opensh_render::primitives::cuboid;
 use opensh_render::sky::sun_direction;
 use opensh_render::{
-    BloomSettings, GraphicsSettings, Lighting, MaterialDesc, OceanCascade, OceanFrame, Reflections,
-    RenderError, Renderer, RendererOptions, RgbaImage, SceneDesc, SecondaryView, SkyDesc,
+    GraphicsSettings, Lighting, MaterialDesc, OceanCascade, OceanFrame, Reflections, Renderer,
+    RgbaImage, SceneDesc, SecondaryView, SkyDesc,
 };
 
 const W: u32 = 320;
 const H: u32 = 180;
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(mut r) => {
-            // A fixed exposure: frames compare pixel for pixel, whatever came before.
-            r.set_exposure_settings(ExposureSettings::MANUAL);
-            // No glare: what changes above the waterline is only the reflection's.
-            r.set_bloom_settings(BloomSettings::OFF);
-            Some(r)
-        }
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 /// A red box hull, 60 m long and 10 m above the sea (4 m below it), 150 m ahead, under a
 /// noon sky behind the camera.

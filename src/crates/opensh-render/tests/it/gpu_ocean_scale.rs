@@ -4,27 +4,14 @@
 //! world: the same world point seen through two render origins renders the same.
 //! Skips cleanly without a GPU adapter.
 
+use crate::common::renderer;
 use std::sync::Arc;
 
 use glam::{DVec2, Vec3};
 use opensh_core::sea_scale::SeaScale;
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::sky::sun_direction;
-use opensh_render::{
-    Lighting, OceanCascade, OceanFrame, RenderError, Renderer, RendererOptions, RgbaImage,
-    SceneDesc, SkyDesc,
-};
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
+use opensh_render::{Lighting, OceanCascade, OceanFrame, Renderer, RgbaImage, SceneDesc, SkyDesc};
 
 const ORIGIN: DVec2 = DVec2::new(2_500_000.0, -700_000.0);
 

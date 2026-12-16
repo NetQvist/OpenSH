@@ -245,7 +245,7 @@ pub fn split_voice_path(path: &str) -> Option<(String, u32, String)> {
         return None;
     }
     let file = parts[n - 1];
-    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    let stem = opensh_vfs::without_extension(file);
     let voice = parts[n - 2].parse().ok()?;
     Some((parts[n - 3].to_string(), voice, stem.to_string()))
 }

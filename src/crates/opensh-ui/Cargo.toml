@@ -21,7 +21,7 @@ anyhow.workspace = true
 clap.workspace = true
 opensh-app.workspace = true
 opensh-sim.workspace = true
-opensh-testkit.workspace = true
+opensh-testkit = { workspace = true, features = ["image"] }
 winit.workspace = true
 
 [lints]

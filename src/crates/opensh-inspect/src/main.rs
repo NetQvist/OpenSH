@@ -116,8 +116,8 @@ fn main() -> Result<()> {
     }
     let mut roots = cli.data;
     if roots.is_empty() {
-        match std::env::var_os("OPENSH_DATA") {
-            Some(r) => roots.push(PathBuf::from(r)),
+        match opensh_vfs::env_root("OPENSH_DATA") {
+            Some(r) => roots.push(r),
             None => bail!("no data root: pass --data <dir> or set OPENSH_DATA"),
         }
     }

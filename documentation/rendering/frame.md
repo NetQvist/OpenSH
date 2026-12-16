@@ -219,7 +219,9 @@ encode stage falls from ≈ 3.6 ms to 0.01 ms and the draws from 310 (192 shadow
 Group 0 of the forward, sky and ocean shaders is the frame (`shaders/frame.wgsl`, prepended
 to each because WGSL has no includes; it also holds the `sun_shadow` lookup; the sky and
 ocean shaders also get `shaders/atmosphere.wgsl`, the GPU copy of the atmosphere model;
-every pass shader also gets `shaders/weather.wgsl`, see "Weather and night"): the `Frame`
+every pass shader also gets `shaders/weather.wgsl`, see "Weather and night"; in front of all
+of them comes `shaders/common.wgsl`: `PI`, the sRGB conversions, `luminance` and the GGX
+terms, which stand-alone post-process shaders take through `with_common!`): the `Frame`
 uniform (`gpu::FrameUniforms`, 1792 bytes: camera, sun, ambient, cascade matrices and splits,
 sky ray matrix, sky inputs, water, weather block of 17 vec4, up to 8 fire lights and 8 wet
 hull boxes, "Sinking ships"), the shadow map

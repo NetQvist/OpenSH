@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use opensh_core::rng::fmix64;
 use opensh_formats::controllers::{
     self, ControllerBody, MorphFrames, MorphTrack, TrackKeys, Value,
 };
@@ -76,7 +77,7 @@ impl Blink {
             return 0.0;
         }
         let k = (t / slot).floor();
-        let h = hash(seed ^ (k as i64 as u64).wrapping_mul(0x2545_F491_4F6C_DD1D));
+        let h = fmix64(seed ^ (k as i64 as u64).wrapping_mul(0x2545_F491_4F6C_DD1D));
         let start = k * slot + (h as f64 / u64::MAX as f64) * (slot - length);
         let x = (t - start) as f32;
         if x < 0.0 {
@@ -91,14 +92,6 @@ impl Blink {
             0.0
         }
     }
-}
-
-fn hash(mut x: u64) -> u64 {
-    x ^= x >> 33;
-    x = x.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
-    x ^= x >> 33;
-    x = x.wrapping_mul(0xC4CE_B9FE_1A85_EC53);
-    x ^ (x >> 33)
 }
 
 /// Morale (fraction of the maximum) below which a calm face looks scared (*guess*; the

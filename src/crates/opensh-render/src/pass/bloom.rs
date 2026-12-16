@@ -151,7 +151,7 @@ fn bloom_pipelines(
 ) -> [wgpu::RenderPipeline; 3] {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("bloom.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/bloom.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(with_common!("bloom.wgsl").into()),
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("bloom"),

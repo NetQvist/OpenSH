@@ -14,6 +14,7 @@ use opensh_vfs::Vfs;
 use super::{BOAT_COMPARTMENTS, BoatSystem, CompartmentZone, OUTER_ZONES, OuterZone};
 use crate::crew::{BoatLayout, Compartment};
 use crate::data::DataError;
+use crate::weapons::load::{BASIC_CFG, read_basic};
 
 /// `Zones.cfg` (zone hit points and `Destructible`).
 pub const ZONES_CFG: &str = "data/Zones.cfg";
@@ -190,7 +191,7 @@ pub fn colisionable_object(
     model: &str,
 ) -> Option<opensh_formats::controllers::PropertyTree> {
     use opensh_formats::controllers;
-    let stem = model.rsplit_once('.').map_or(model, |(s, _)| s);
+    let stem = opensh_vfs::without_extension(model);
     // Shared with the unit's other readers during a load (`opensh_assets::shared::unit_scene`).
     let zon = opensh_assets::shared::unit_scene(vfs, &format!("{stem}.zon")).ok()?;
     let dat = opensh_assets::shared::unit_scene(vfs, model).ok();
@@ -531,18 +532,16 @@ impl BoatEquipment {
     /// The equipment of a submarine class: the `[SUBMARINEn]` section chosen as for the
     /// crew (`BoatLayout::for_class`), with `Zones.cfg`.
     pub fn load(vfs: &Vfs, class_name: &str) -> Result<Self, DataError> {
-        let read = |path: &str| {
-            vfs.read(path)
-                .map(|b| Ini::parse(&b, Comments::Inline))
-                .map_err(|e| DataError::NotFound(format!("{path}: {e}")))
-        };
-        let basic = read(crate::crew::data::BASIC_CFG)?;
-        let zones = read(ZONES_CFG)?;
+        let basic = read_basic(vfs)?;
+        let zones = vfs
+            .read(ZONES_CFG)
+            .map(|b| Ini::parse(&b, Comments::Inline))
+            .map_err(|e| DataError::NotFound(format!("{ZONES_CFG}: {e}")))?;
         let type_index = BoatLayout::for_class(&basic, class_name).type_index;
         let eq = Self::from_ini(&basic, &zones, type_index);
         if eq.items.is_empty() {
             return Err(DataError::Invalid {
-                path: crate::crew::data::BASIC_CFG.into(),
+                path: BASIC_CFG.into(),
                 message: format!("no equipment in [SUBMARINE{type_index}]"),
             });
         }

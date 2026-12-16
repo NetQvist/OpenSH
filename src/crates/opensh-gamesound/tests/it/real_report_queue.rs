@@ -18,7 +18,7 @@ fn raw_entries(files: &dyn SoundFiles) -> BTreeMap<(String, u32), (u8, f32)> {
         let bytes = files
             .read(&path)
             .unwrap_or_else(|| panic!("{path} is missing"));
-        let text = String::from_utf8_lossy(&bytes);
+        let text = opensh_formats::text::decode_cp1252(&bytes);
         for section in text.split('[').skip(1) {
             let value = |key: &str| {
                 section.lines().find_map(|l| {

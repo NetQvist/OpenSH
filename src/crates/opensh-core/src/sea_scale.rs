@@ -161,8 +161,7 @@ pub fn length_levels(scale: f64) -> [(f64, f64); 2] {
     let k0 = x.floor().min(hi - 1.0);
     let t = x - k0;
     let (a, b) = LEVEL_BLEND;
-    let u = ((t - a) / (b - a)).clamp(0.0, 1.0);
-    let w1 = u * u * (3.0 - 2.0 * u);
+    let w1 = crate::math::smoothstep_f64(a, b, t);
     let (l0, l1) = (level_length(k0 as i32), level_length(k0 as i32 + 1));
     if w1 <= 0.0 {
         return [(l0, s), (l1, 0.0)];

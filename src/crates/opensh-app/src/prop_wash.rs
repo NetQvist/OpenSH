@@ -8,6 +8,7 @@
 use glam::{Vec2, Vec3};
 use opensh_assets::frame::UNIT_METRES;
 use opensh_assets::{AssetCache, frame};
+use opensh_core::color::srgb_u8_to_linear;
 use opensh_formats::controllers::{self, PropertyTree, Value};
 use opensh_render::{PropWash, Renderer, WASH_BITMAPS, WashBitmap, WashFade};
 use opensh_vfs::Vfs;
@@ -113,7 +114,11 @@ fn bitmap(b: &Value, global: &dyn Fn(&str) -> f32) -> WashBitmap {
         })
         .map_or(Vec3::ONE, |c| {
             let [r, g, b, _] = c.components();
-            Vec3::new(srgb(r), srgb(g), srgb(b))
+            Vec3::new(
+                srgb_u8_to_linear(r),
+                srgb_u8_to_linear(g),
+                srgb_u8_to_linear(b),
+            )
         });
     let colour_scale = b
         .get("GlobalColorScale")
@@ -149,15 +154,6 @@ fn curve(v: Option<&Value>) -> Vec<Vec2> {
         }
     }
     out
-}
-
-fn srgb(c: u8) -> f32 {
-    let c = f32::from(c) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
 }
 
 #[cfg(test)]

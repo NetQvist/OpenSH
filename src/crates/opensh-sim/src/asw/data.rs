@@ -248,10 +248,8 @@ impl AswLibrary {
         // library `.sim` (the stock files first), charges before launchers.
         let files = vfs.files_in("data/Library");
         let has_sim = |dat: &str| {
-            let stem = dat.strip_suffix(".dat").unwrap_or(dat);
-            files
-                .iter()
-                .any(|e| e.path.eq_ignore_ascii_case(&format!("{stem}.sim")))
+            let sim = opensh_vfs::sibling(dat, "sim");
+            files.iter().any(|e| e.path.eq_ignore_ascii_case(&sim))
         };
         // `.sim` files, and the `.dat` files without one whose name says depth charges
         // (GWX keeps its charge and launcher controllers in such a `.dat`).
@@ -286,8 +284,8 @@ impl AswLibrary {
                 {
                     return None;
                 }
-                match sim.strip_suffix(".sim") {
-                    Some(stem) => scenes(vfs, sim, &format!("{stem}.dat")),
+                match opensh_vfs::sibling_of(sim, "sim", "dat") {
+                    Some(dat) => scenes(vfs, sim, &dat),
                     None => scenes(vfs, sim, sim),
                 }
             })
@@ -465,15 +463,16 @@ impl AswLibrary {
     /// part by part.
     pub fn fit(&self, vfs: &Vfs, class: &UnitClass, date: u32) -> AswFit {
         let default = AswFit::default_for(class);
-        let Some(stem) = class.model.strip_suffix(".dat") else {
+        let model = &class.model;
+        if !opensh_vfs::extension_of(model).eq_ignore_ascii_case("dat") {
             return default;
-        };
+        }
         let options = UnitOptions {
             date: Some(date),
             ..UnitOptions::default()
         };
         let mut fit = default.clone();
-        if let Ok(bytes) = vfs.read(&format!("{stem}.sns")) {
+        if let Ok(bytes) = vfs.read(&opensh_vfs::sibling(model, "sns")) {
             fit.hydrophone = None;
             fit.sonar = None;
             for e in select_equipment(&bytes, &options) {
@@ -501,7 +500,7 @@ impl AswLibrary {
         if !matches!(class.params, ClassParams::Ship(_)) {
             return fit;
         }
-        if let Ok(bytes) = vfs.read(&format!("{stem}.eqp")) {
+        if let Ok(bytes) = vfs.read(&opensh_vfs::sibling(model, "eqp")) {
             fit.launchers = select_equipment(&bytes, &options)
                 .into_iter()
                 .filter(|e| e.node.to_ascii_uppercase().starts_with('W'))

@@ -24,10 +24,11 @@ use std::f32::consts::TAU;
 use glam::{Quat, Vec3};
 
 use crate::effects::data_effect::{self, DataBitmap, DataEffectId, DataEffects};
-use crate::effects::particles::{Particle, random_dir, scaled, smoothstep};
+use crate::effects::particles::{Particle, random_dir, scaled};
 use crate::effects::rand3;
 use crate::effects::sprites::SpriteLayer;
 use crate::refill;
+use opensh_core::math::smoothstep;
 
 /// Seconds after the shot when the torpedo's nose reaches the mouth (observed: it shows
 /// at 0.75 s).

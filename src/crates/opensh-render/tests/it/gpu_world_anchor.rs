@@ -6,26 +6,15 @@
 //! `OPENSH_SEACAM_DUMP` set to a folder, the frames are written there (PPM).
 //! Skips cleanly without a GPU adapter.
 
+use crate::common::renderer;
 use glam::{DVec2, Vec3};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::exposure::ExposureSettings;
 use opensh_render::sky::sun_direction;
 use opensh_render::{
-    EffectsFrame, EffectsSettings, Lighting, OceanCascade, OceanFrame, RenderError, Renderer,
-    RendererOptions, RgbaImage, SceneDesc, SkyDesc, Wake, WakeKind, Weather, WeatherPreset,
-    WeatherSettings,
+    EffectsFrame, EffectsSettings, Lighting, OceanCascade, OceanFrame, Renderer, RgbaImage,
+    SceneDesc, SkyDesc, Wake, WakeKind, Weather, WeatherPreset, WeatherSettings,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 const WIDTH: u32 = 384;
 const HEIGHT: u32 = 216;

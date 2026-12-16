@@ -2,26 +2,16 @@
 //! (`documentation/rendering/ocean.md`, "Upload") looks like the sea from the same grids
 //! blended and prepared on the CPU (the path every frame took before).
 
+use crate::common::renderer;
 use std::sync::Arc;
 
 use glam::{DVec2, Vec3};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::sky::sun_direction;
 use opensh_render::{
-    Lighting, OceanBlend, OceanCascade, OceanFrame, OceanSet, RenderError, Renderer,
-    RendererOptions, RgbaImage, SceneDesc, SkyDesc,
+    Lighting, OceanBlend, OceanCascade, OceanFrame, OceanSet, Renderer, RgbaImage, SceneDesc,
+    SkyDesc,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 const ORIGIN: DVec2 = DVec2::new(2_500_000.0, -700_000.0);
 const WIND: f64 = 11.0;

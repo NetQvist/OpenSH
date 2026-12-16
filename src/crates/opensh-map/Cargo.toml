@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 glam.workspace = true
+font8x8.workspace = true
 opensh-campaign.workspace = true
 opensh-core.workspace = true
 opensh-formats.workspace = true

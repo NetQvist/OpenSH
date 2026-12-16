@@ -20,7 +20,7 @@ fn single_missions(vfs: &Vfs) -> Vec<String> {
 
 #[test]
 #[ignore]
-fn real_missions_single_all_load() {
+fn real_missions_slow_single_all_load() {
     for (label, vfs) in data_sets() {
         let start = Instant::now();
         let paths = single_missions(&vfs);
@@ -360,7 +360,7 @@ fn scripted_missions(vfs: &Vfs) -> Vec<String> {
 /// with counts (`notes/formats/mis/overview.md`, "Mission script").
 #[test]
 #[ignore]
-fn real_missions_script_kinds() {
+fn real_missions_slow_script_kinds() {
     use opensh_sim::mission::mis::{EventAction, ObjectiveKind, TriggerKind};
     for (label, vfs) in data_sets() {
         let catalog = opensh_sim::data::UnitCatalog::build(&vfs);

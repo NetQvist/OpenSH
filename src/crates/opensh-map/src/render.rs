@@ -5,6 +5,7 @@ use crate::text_ids as tx;
 use std::time::Duration;
 
 use glam::DVec2;
+use opensh_formats::lines::display_part;
 use opensh_render::RgbaImage;
 use opensh_sim::Snapshot;
 
@@ -30,6 +31,11 @@ const FRAME_GAP: f64 = 3.0;
 const FRAME_INK: [u8; 4] = [0, 0, 0, 255];
 
 impl MapState {
+    /// The shown part of string `id` (before a `;` comment; the entry "KM;kilometers").
+    pub(super) fn shown_text(&self, id: u32) -> &str {
+        display_part(self.messages.text(id))
+    }
+
     /// [`Self::render`] handing over the image (stills and tests; the next render then
     /// allocates its buffer afresh).
     pub fn draw(
@@ -240,8 +246,7 @@ impl MapState {
         }
         let r = self.chart_rect_now();
         let ls = self.layout_scale();
-        let text = self.messages.text(menu_id::TITLE);
-        let text = text.split(';').next().unwrap_or(text).trim();
+        let text = self.shown_text(menu_id::TITLE);
         let font = self.art.font.as_ref();
         let at = DVec2::new(r[0] + 24.0 * ls, r[1] + 18.0 * ls);
         chart_text(c, font, at, text, SCALE_INK, self.text_scale() * 1.5);
@@ -323,9 +328,7 @@ impl MapState {
         );
         let (labels, unit) = scale_labels(part);
         let unit = if unit == "KM" {
-            // The entry carries a comment after `;` ("KM;kilometers").
-            let t = self.messages.text(menu_id::KM);
-            t.split(';').next().unwrap_or(t).trim().to_string()
+            self.shown_text(menu_id::KM).to_string()
         } else {
             unit.to_string()
         };

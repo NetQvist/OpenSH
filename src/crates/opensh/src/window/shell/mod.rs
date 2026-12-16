@@ -377,9 +377,7 @@ impl Shell {
             tracing::warn!("no settings folder: the keys are not saved");
             return;
         };
-        let old = std::fs::read(&path)
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .unwrap_or_default();
+        let old = crate::keymap::read_overrides(&path).unwrap_or_default();
         let changed: Vec<_> = changed
             .into_iter()
             .map(|(name, keys)| {

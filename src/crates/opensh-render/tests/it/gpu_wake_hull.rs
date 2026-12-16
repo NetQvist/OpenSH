@@ -6,13 +6,15 @@
 //! the hull (two detached sheets, and foam ahead of the bow). No hull model is drawn: the
 //! sea itself is measured. Skips cleanly without a GPU adapter.
 
+use crate::common::luma;
+use crate::common::renderer;
 use glam::{DVec2, Vec3, Vec4};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::exposure::ExposureSettings;
 use opensh_render::sky::sun_direction;
 use opensh_render::{
-    EffectsFrame, EffectsSettings, Lighting, OceanCascade, OceanFrame, RenderError, Renderer,
-    RendererOptions, RgbaImage, SceneDesc, SkyDesc, Wake, WakeKind,
+    EffectsFrame, EffectsSettings, Lighting, OceanCascade, OceanFrame, Renderer, RgbaImage,
+    SceneDesc, SkyDesc, Wake, WakeKind,
 };
 
 const SIZE: u32 = 512;
@@ -21,17 +23,6 @@ const SIZE: u32 = 512;
 const LENGTH: f32 = 67.0;
 const BEAM: f32 = 6.2;
 const SPEED: f32 = 5.7;
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 fn camera() -> Camera {
     Camera::look_at(
@@ -104,10 +95,6 @@ fn pixel_of(x: f32, z: f32) -> Option<(u32, u32)> {
     let py = (0.5 - ndc.y * 0.5) * SIZE as f32;
     ((0.0..SIZE as f32).contains(&px) && (0.0..SIZE as f32).contains(&py))
         .then_some((px as u32, py as u32))
-}
-
-fn luma(p: [u8; 4]) -> f32 {
-    0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])
 }
 
 /// Waterline half breadth `x` m behind the stem (as the renderer's hull wash).

@@ -70,7 +70,7 @@ fn model(ui: &Ui, team: Option<u8>) -> HudModel {
 fn save(img: &opensh_render::RgbaImage, label: &str, name: &str) {
     let dir = data::repo_root().join("tools/local/team");
     std::fs::create_dir_all(&dir).expect("output folder");
-    opensh_app::image_io::save_image(&dir.join(format!("{label}-{name}.png")), img).expect("still");
+    crate::common::save_image(&dir.join(format!("{label}-{name}.png")), img).expect("still");
 }
 
 fn near(a: Rect, b: Rect) -> bool {

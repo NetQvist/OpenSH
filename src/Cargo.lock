@@ -1778,6 +1778,7 @@ dependencies = [
 name = "opensh-map"
 version = "0.1.0"
 dependencies = [
+ "font8x8",
  "glam",
  "opensh-campaign",
  "opensh-core",
@@ -1885,6 +1886,7 @@ dependencies = [
 name = "opensh-testkit"
 version = "0.1.0"
 dependencies = [
+ "image",
  "opensh-vfs",
 ]
 

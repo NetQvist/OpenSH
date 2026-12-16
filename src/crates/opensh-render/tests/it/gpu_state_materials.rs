@@ -2,26 +2,16 @@
 //! (`CityLights`) glow by night and leave the day's look alone, a bulb's own colour is not
 //! tinted by the room light, and a still tile offset moves the base texture.
 
+use crate::common::renderer;
 use glam::{Mat4, Vec2, Vec3};
 use opensh_assets::statetex::CityLights;
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::exposure::ExposureSettings;
 use opensh_render::primitives::quad;
 use opensh_render::{
-    Background, BloomSettings, ColorSpace, InteriorFrame, Lighting, MaterialDesc, RenderError,
-    Renderer, RendererOptions, SceneDesc, TextureData, TextureRef,
+    Background, BloomSettings, ColorSpace, InteriorFrame, Lighting, MaterialDesc, Renderer,
+    SceneDesc, TextureData, TextureRef,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 const SIZE: u32 = 128;
 

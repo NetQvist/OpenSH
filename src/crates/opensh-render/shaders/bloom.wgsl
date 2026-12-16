@@ -30,7 +30,7 @@ fn tap(uv: vec2<f32>, texel: vec2<f32>, x: f32, y: f32) -> vec3<f32> {
 }
 
 fn karis(c: vec3<f32>) -> f32 {
-    return 1.0 / (1.0 + dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    return 1.0 / (1.0 + luminance(c));
 }
 
 @fragment

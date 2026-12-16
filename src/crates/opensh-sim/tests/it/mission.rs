@@ -332,12 +332,24 @@ fn malformed_input_never_panics() {
             );
         }
     }
-    // Every prefix of the sample.
-    for end in 0..SAMPLE.len() {
+    // Every 16th prefix of the sample (all of them: `stress_mission_every_prefix_never_panics`).
+    for end in (0..SAMPLE.len()).step_by(16) {
         if let Ok(f) = mis::parse(&SAMPLE.as_bytes()[..end]) {
             let _ = build_scenario(&f, 0, hand_class, |_| None);
         }
     }
+}
+
+/// Every prefix of the sample parses without a panic and builds without one.
+#[test]
+#[ignore = "slow: builds a scenario from every prefix of the sample"]
+fn stress_mission_every_prefix_never_panics() {
+    let ends: Vec<usize> = (0..SAMPLE.len()).collect();
+    opensh_testkit::par_map(&ends, |&end| {
+        if let Ok(f) = mis::parse(&SAMPLE.as_bytes()[..end]) {
+            let _ = build_scenario(&f, 0, hand_class, |_| None);
+        }
+    });
 }
 
 #[test]

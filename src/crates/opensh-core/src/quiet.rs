@@ -8,16 +8,12 @@ pub const ENV: &str = "OPENSH_QUIET";
 /// Whether `OPENSH_QUIET` asks for quiet mode: set and not empty, `0`, `false`, `no` or
 /// `off`.
 pub fn from_env() -> bool {
-    std::env::var(ENV).is_ok_and(|v| is_on(&v))
+    crate::env::flag(ENV)
 }
 
 /// Whether a value of `OPENSH_QUIET` turns quiet mode on.
 pub fn is_on(value: &str) -> bool {
-    let v = value.trim();
-    !(v.is_empty()
-        || ["0", "false", "no", "off"]
-            .iter()
-            .any(|o| v.eq_ignore_ascii_case(o)))
+    crate::env::is_on(value)
 }
 
 #[cfg(test)]

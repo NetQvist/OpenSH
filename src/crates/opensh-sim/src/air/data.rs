@@ -535,10 +535,9 @@ impl AirLibrary {
             let Ok(sim) = Scene::parse(&bytes) else {
                 continue;
             };
-            let dat = e
-                .path
-                .rsplit_once('.')
-                .and_then(|(s, _)| vfs.read(&format!("{s}.dat")).ok())
+            let dat = vfs
+                .read(&opensh_vfs::sibling(&e.path, "dat"))
+                .ok()
                 .and_then(|b| Scene::parse_names(&b).ok());
             for c in sim.controllers.iter().filter(|c| c.class == "amun_Bomb") {
                 let Some(t) = tree(c) else { continue };
@@ -732,13 +731,8 @@ fn torpedo_racks(vfs: &Vfs, guns: &GunLibrary, scan: &LibraryScan) -> BTreeMap<S
         if e.extension() != "dat" || !scan.may_hold(&e.path, &[Mark::Cannon]) {
             continue;
         }
-        let Some((stem, _)) = e.path.rsplit_once('.') else {
-            continue;
-        };
-        if !entries
-            .iter()
-            .any(|o| o.path.eq_ignore_ascii_case(&format!("{stem}.sim")))
-        {
+        let sim = opensh_vfs::sibling(&e.path, "sim");
+        if !entries.iter().any(|o| o.path.eq_ignore_ascii_case(&sim)) {
             continue;
         }
         let Ok(bytes) = vfs.read(&e.path) else {

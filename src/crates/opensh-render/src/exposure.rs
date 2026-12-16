@@ -154,8 +154,7 @@ pub const GLITTER_SUN_SIN: (f32, f32) = (0.0349, 0.2079);
 /// ([`GLITTER_SUN_SIN`], smooth) times the mean share of the sun the clouds let through.
 pub fn glitter_weight(sun_sin: f32, sun_transmittance: f32) -> f32 {
     let (lo, hi) = GLITTER_SUN_SIN;
-    let t = ((sun_sin - lo) / (hi - lo)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t) * sun_transmittance.clamp(0.0, 1.0)
+    opensh_core::math::smoothstep(lo, hi, sun_sin) * sun_transmittance.clamp(0.0, 1.0)
 }
 
 /// The ceiling of the metered log2 luminance for a horizon sky of luminance `horizon` and a
@@ -191,11 +190,6 @@ pub fn tone_curve_inverse(y: f32) -> f32 {
 /// as stored, through the tonemap's curve; `None` for a radiance of 0 or less.
 pub fn display_exposure(display: f32, radiance: f32) -> Option<f32> {
     (radiance > 0.0 && radiance.is_finite()).then(|| tone_curve_inverse(display) / radiance)
-}
-
-/// Relative luminance of linear Rec. 709 RGB.
-pub fn luminance(rgb: [f32; 3]) -> f32 {
-    0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
 }
 
 /// Histogram bin of a luminance: 0 below the range (and for zero, negative or NaN), else

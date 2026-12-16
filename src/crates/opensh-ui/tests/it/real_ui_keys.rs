@@ -38,7 +38,7 @@ fn shot(ui: &mut Ui, hud: &mut Hud, label: &str, what: &str) {
     let dir = data::repo_root().join("tools/local/keyspages");
     std::fs::create_dir_all(&dir).expect("output folder");
     let path = dir.join(format!("{label}-{what}.png"));
-    opensh_app::image_io::save_image(&path, &img).expect("still");
+    crate::common::save_image(&path, &img).expect("still");
 }
 
 /// Every set's layout has the console page: Scroll Lock's page shows over the HUD, takes

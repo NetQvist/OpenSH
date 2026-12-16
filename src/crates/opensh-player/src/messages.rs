@@ -3,6 +3,7 @@
 //! `Menu/en_menu.txt` (ids in [`id`]) over OpenSH's own table (ids in [`own`]); a line no
 //! table has is not shown ([`opensh_formats::lines`]).
 
+use opensh_formats::ini::value_part;
 use opensh_formats::lines::LineTable;
 use opensh_formats::menu::StringTable;
 use opensh_formats::text::decode_cp1252;
@@ -351,7 +352,7 @@ fn parse_ranges(bytes: &[u8]) -> Option<[f64; 3]> {
     let mut out = DEFAULT_RANGES;
     let mut found = false;
     for line in text.lines() {
-        let line = line.split(';').next().unwrap_or("").trim();
+        let line = value_part(line);
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             in_section = name.trim().eq_ignore_ascii_case("ContactRange");
         } else if in_section && let Some((key, value)) = line.split_once('=') {

@@ -8,7 +8,12 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+image = { workspace = true, optional = true }
 opensh-vfs.workspace = true
+
+[features]
+# `save_image`: writes a screenshot as PNG or JPEG (only the crates that save images enable it).
+image = ["dep:image"]
 
 [lints]
 workspace = true

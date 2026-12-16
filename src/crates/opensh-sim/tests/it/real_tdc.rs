@@ -443,7 +443,7 @@ const CASES: [(u32, f64, bool, f64, f64); 7] = [
 
 #[test]
 #[ignore]
-fn real_tdc_dud_rates_by_period_and_angle() {
+fn real_tdc_slow_dud_rates_by_period_and_angle() {
     for (label, vfs) in data_sets() {
         let t0 = Instant::now();
         let classes = load_torpedo_classes(&vfs).expect("torpedo classes");

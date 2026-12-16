@@ -451,7 +451,7 @@ impl SoundBank {
 /// The number at the end of a file stem (`u32::MAX` if none).
 fn trailing_number(path: &str) -> u32 {
     let file = path.rsplit('/').next().unwrap_or(path);
-    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    let stem = opensh_vfs::without_extension(file);
     let digits = stem.len() - stem.trim_end_matches(|c: char| c.is_ascii_digit()).len();
     stem[stem.len() - digits..].parse().unwrap_or(u32::MAX)
 }

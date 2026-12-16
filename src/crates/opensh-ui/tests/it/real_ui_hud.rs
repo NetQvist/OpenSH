@@ -189,7 +189,7 @@ impl Run {
             self.label,
             format!("{:?}", model.station).to_ascii_lowercase()
         ));
-        opensh_app::image_io::save_image(&path, &img).expect("screenshot");
+        crate::common::save_image(&path, &img).expect("screenshot");
         if let Some(v) = self.hud.view_area(&self.ui) {
             println!(
                 "[{}] {state} {:?}: view {:.0},{:.0} {:.0}x{:.0}{}",
@@ -889,7 +889,7 @@ fn real_ui_hud_dial_closeups() {
             let (x0, y0) = (w * 64 / 100, h * 80 / 100);
             let crop = crop(&img, x0, y0, w - x0, h - y0);
             let path = dir.join(format!("{}-dials-{t:?}.png", run.label).to_ascii_lowercase());
-            opensh_app::image_io::save_image(&path, &crop).expect("close-up");
+            crate::common::save_image(&path, &crop).expect("close-up");
         }
         // The alternative instruments and the gauges pop-up, deep.
         let m = deep();
@@ -909,11 +909,10 @@ fn real_ui_hud_dial_closeups() {
         let img = raster::rasterize(&list, &run.ui.textures, w, h, [40, 60, 72, 255]);
         let (x0, y0) = (w * 64 / 100, h * 80 / 100);
         let path = dir.join(format!("{}-dials-alternative.png", run.label));
-        opensh_app::image_io::save_image(&path, &crop(&img, x0, y0, w - x0, h - y0))
-            .expect("close-up");
+        crate::common::save_image(&path, &crop(&img, x0, y0, w - x0, h - y0)).expect("close-up");
         let (x0, y0) = (w * 20 / 100, h * 50 / 100);
         let path = dir.join(format!("{}-gauges.png", run.label));
-        opensh_app::image_io::save_image(&path, &crop(&img, x0, y0, w * 60 / 100, h * 50 / 100))
+        crate::common::save_image(&path, &crop(&img, x0, y0, w * 60 / 100, h * 50 / 100))
             .expect("close-up");
     });
 }
@@ -1056,7 +1055,7 @@ fn real_ui_hud_strip_dials_wide() {
                 let dir = data::repo_root().join("tools/local/game/gwx-hud");
                 std::fs::create_dir_all(&dir).expect("output folder");
                 let name = format!("{label}-{station:?}-{w}x{h}.png").to_ascii_lowercase();
-                opensh_app::image_io::save_image(&dir.join(name), &img).expect("still");
+                crate::common::save_image(&dir.join(name), &img).expect("still");
                 let px = |x: f32, y: f32| -> [u8; 4] {
                     let (x, y) = (
                         (x as u32).min(img.width - 1),
@@ -1483,7 +1482,7 @@ fn real_ui_hud_fire_button_down_only_when_pressed() {
                     let (x, y) = (r.x.max(0.0) as u32, r.y.max(0.0) as u32);
                     let (w, h) = ((r.w as u32).min(W - x), (r.h as u32).min(H - y));
                     let name = format!("{label}-{station:?}-{look}.png").to_ascii_lowercase();
-                    opensh_app::image_io::save_image(&dir.join(name), &crop(img, x, y, w, h))
+                    crate::common::save_image(&dir.join(name), &crop(img, x, y, w, h))
                         .expect("close-up");
                 };
                 let (cx, cy) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
@@ -1656,7 +1655,7 @@ fn real_ui_hud_officer_bar_shots() {
             let dir = data::repo_root().join("tools/local/portraits");
             std::fs::create_dir_all(&dir).expect("output folder");
             let name = format!("{}-{:?}{tag}.png", run.label, o).to_ascii_lowercase();
-            opensh_app::image_io::save_image(&dir.join(name), &crop).expect("shot");
+            crate::common::save_image(&dir.join(name), &crop).expect("shot");
         }
     });
 }
@@ -1777,7 +1776,7 @@ fn real_ui_hud_optics_keep_their_view_clear() {
                 let list = run.hud.draw(&mut run.ui, Viewport::new(SW, SH));
                 let img = raster::rasterize(&list, &run.ui.textures, SW, SH, BG);
                 let name = format!("{label}-{station:?}-{state}.png").to_ascii_lowercase();
-                opensh_app::image_io::save_image(&dir.join(name), &img).expect("image");
+                crate::common::save_image(&dir.join(name), &img).expect("image");
                 (img, run.hud.view_area(&run.ui))
             };
             let base = HudModel {
@@ -1945,7 +1944,7 @@ fn real_ui_hud_binoculars_show_their_view() {
                 let img = raster::rasterize(&list, &run.ui.textures, sw, sh, BG);
                 let time = if night { "night" } else { "day" };
                 let name = format!("{label}-{sw}x{sh}-{time}.png");
-                opensh_app::image_io::save_image(&dir.join(name), &img).expect("image");
+                crate::common::save_image(&dir.join(name), &img).expect("image");
                 let view = run.hud.view_area(&run.ui);
                 let Some(v) = view else {
                     panic!("[{label}] {sw}x{sh} {time}: no binocular view");

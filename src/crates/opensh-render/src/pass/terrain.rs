@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, DVec3, Mat4, Vec3, Vec4};
+use opensh_core::color::srgb_u8_to_linear;
 use wgpu::util::DeviceExt;
 
 use super::{DEPTH_FORMAT, HDR_FORMAT, uniform_entry};
@@ -550,16 +551,6 @@ impl TerrainPass {
     }
 }
 
-/// sRGB byte to linear light.
-fn srgb(c: u8) -> f32 {
-    let c = f32::from(c) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
 /// False if the box lies entirely outside one clip plane (reverse-Z: depth in 0..=w).
 fn box_visible(view_proj: &Mat4, lo: Vec3, hi: Vec3) -> bool {
     let corners: [Vec4; 8] = std::array::from_fn(|i| {
@@ -665,7 +656,12 @@ impl TerrainLook {
                 // the detail modulates the ground around its own brightness.
                 let sum: f32 = pixels
                     .chunks_exact(4)
-                    .map(|p| (srgb(p[0]) + srgb(p[1]) + srgb(p[2])) / 3.0)
+                    .map(|p| {
+                        (srgb_u8_to_linear(p[0])
+                            + srgb_u8_to_linear(p[1])
+                            + srgb_u8_to_linear(p[2]))
+                            / 3.0
+                    })
                     .sum();
                 detail_mean = (sum / (size * size) as f32).max(1e-3);
             }

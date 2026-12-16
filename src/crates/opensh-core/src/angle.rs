@@ -7,7 +7,7 @@
 
 use std::f64::consts::{PI, TAU};
 
-use glam::DVec3;
+use glam::{DVec2, DVec3};
 
 /// An angle wrapped into `(−π, π]` (`a mod 2π`, then the upper half shifted down).
 pub fn wrap_pi(a: f64) -> f64 {
@@ -33,6 +33,37 @@ pub fn wrap_tau(h: f64) -> f64 {
     if w >= TAU { 0.0 } else { w }
 }
 
+/// An `f32` angle wrapped into `[−π, π)` by shifting (`(a + π) mod 2π − π`), as
+/// [`wrap_pi_shifted`]; angles already in `[−π, π]` are returned unchanged (so `π` stays `π`).
+pub fn wrap_pi_f32(a: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    if (-PI..=PI).contains(&a) {
+        a
+    } else {
+        (a + PI).rem_euclid(TAU) - PI
+    }
+}
+
+/// An `f32` angle wrapped into `[−π, π)` by shifting (`(a + π) mod 2π − π`); not finite
+/// gives 0. Differs from [`wrap_pi_f32`] at `π` and for finite inputs just inside the range.
+pub fn wrap_pi_shifted_f32(a: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    if !a.is_finite() {
+        return 0.0;
+    }
+    (a + PI).rem_euclid(TAU) - PI
+}
+
+/// Radians as compass degrees in `[0, 360)` (`to_degrees`, then `mod 360`).
+pub fn compass_degrees(radians: f64) -> f64 {
+    radians.to_degrees().rem_euclid(360.0)
+}
+
+/// Radians as signed degrees in `[−180, 180)` (`(deg + 180) mod 360 − 180`).
+pub fn signed_degrees(radians: f64) -> f64 {
+    (radians.to_degrees() + 180.0).rem_euclid(360.0) - 180.0
+}
+
 /// Compass bearing (radians, `[0, 2π)`) of the horizontal part of `d`.
 pub fn bearing_of(d: DVec3) -> f64 {
     d.x.atan2(-d.z).rem_euclid(TAU)
@@ -42,6 +73,12 @@ pub fn bearing_of(d: DVec3) -> f64 {
 /// [`crate::coords::bearing_vector`] is the same for degrees.
 pub fn heading_vector(h: f64) -> DVec3 {
     DVec3::new(h.sin(), 0.0, -h.cos())
+}
+
+/// The world `(x, z)` unit vector of a compass heading: `(sin h, −cos h)`, the horizontal
+/// part of [`heading_vector`].
+pub fn heading_xz(h: f64) -> DVec2 {
+    DVec2::new(h.sin(), -h.cos())
 }
 
 /// Horizontal length of `d`: `√(x² + z²)`.
@@ -71,5 +108,26 @@ mod tests {
         assert!((v - DVec3::X).length() < 1e-12);
         assert_eq!(horizontal(DVec3::new(3.0, 9.0, 4.0)), 5.0);
         assert_eq!(horizontal_hypot(DVec3::new(3.0, 9.0, 4.0)), 5.0);
+        assert!((heading_xz(PI / 2.0) - DVec2::X).length() < 1e-12);
+        assert_eq!(compass_degrees(-PI / 2.0), 270.0);
+        assert_eq!(signed_degrees(1.5 * PI), -90.0);
+        assert_eq!(signed_degrees(PI), -180.0);
+    }
+
+    #[test]
+    fn f32_wraps_keep_their_edges() {
+        use std::f32::consts::{PI as PI32, TAU as TAU32};
+        // In range: unchanged (π stays π); outside: shifted.
+        assert_eq!(wrap_pi_f32(PI32), PI32);
+        assert_eq!(wrap_pi_f32(0.3), 0.3);
+        assert!((wrap_pi_f32(TAU32 + 0.5) - 0.5).abs() < 1e-5);
+        // Always shifted (π becomes −π); not finite gives 0.
+        assert_eq!(wrap_pi_shifted_f32(PI32), -PI32);
+        assert_eq!(wrap_pi_shifted_f32(f32::NAN), 0.0);
+        assert_eq!(wrap_pi_shifted_f32(f32::INFINITY), 0.0);
+        for a in [-7.0f32, -1.0, 0.25, 3.0, 9.5] {
+            let old = (a + PI32).rem_euclid(TAU32) - PI32;
+            assert_eq!(wrap_pi_shifted_f32(a).to_bits(), old.to_bits());
+        }
     }
 }

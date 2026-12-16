@@ -35,6 +35,7 @@ pub const BOAT_SENSORS_SIM: &str = "data/Library/Sensors.sim";
 pub const AI_SENSORS_DAT: &str = "data/Library/AI_Sensors.dat";
 /// The career's equipment tables.
 pub use crate::weapons::load::BASIC_CFG;
+use crate::weapons::load::read_basic;
 /// The library folder searched for sets missing from [`BOAT_SENSORS_DAT`].
 const LIBRARY_DIR: &str = "data/Library";
 
@@ -557,7 +558,7 @@ pub struct EquipmentTable {
 impl EquipmentTable {
     /// Reads `Basic.cfg` (empty when missing, logged).
     pub fn load(vfs: &Vfs) -> Self {
-        Self::parse(&read_basic(vfs).unwrap_or_default())
+        Self::parse(&basic_or_default(vfs))
     }
 
     /// From a parsed `Basic.cfg`.
@@ -697,10 +698,11 @@ impl EquipmentTable {
     }
 }
 
-fn read_basic(vfs: &Vfs) -> Option<Ini> {
-    crate::weapons::load::read_basic(vfs)
+/// The parsed `Basic.cfg` (the shared reader), empty with a warning if unreadable.
+fn basic_or_default(vfs: &Vfs) -> Ini {
+    read_basic(vfs)
         .map_err(|e| tracing::warn!("{e}; no equipment tables"))
-        .ok()
+        .unwrap_or_default()
 }
 
 /// The data's equipment tables (`Basic.cfg`) and electronics library, which do not depend
@@ -717,7 +719,7 @@ impl Equipment {
     /// Reads the tables and the library (the sets the tables name but the library lacks
     /// resolved too).
     pub fn read(vfs: &Vfs) -> Self {
-        let basic = read_basic(vfs).unwrap_or_default();
+        let basic = basic_or_default(vfs);
         let table = EquipmentTable::parse(&basic);
         let mut lib = ElectronicsLibrary::load(vfs);
         lib.resolve_missing(vfs, &table.names());

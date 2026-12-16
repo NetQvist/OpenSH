@@ -11,7 +11,6 @@
 //! voices and that every report the data names is in the table.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use glam::DVec3;
@@ -26,21 +25,8 @@ use opensh_sim::state::ClassParams;
 use opensh_sim::{
     Body, Command, Order, Side, SimEventKind, Snapshot, TICKS_PER_SECOND, UnitKind, step,
 };
-use opensh_testkit::{SETS, data_root};
+use opensh_testkit::set_roots as data_sets;
 use opensh_vfs::Vfs;
-
-/// The configured data roots as (label, path); the differing part of the shared `data_sets`
-/// is that this test opens its own VFS per root.
-fn data_sets() -> Vec<(&'static str, PathBuf)> {
-    let out: Vec<_> = SETS
-        .iter()
-        .filter_map(|&(label, var)| Some((label, data_root(var)?)))
-        .collect();
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 const DATE: u32 = 19420601;
 const SECONDS: u64 = 90;

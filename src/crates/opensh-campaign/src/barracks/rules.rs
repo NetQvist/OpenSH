@@ -60,12 +60,6 @@ impl Default for MedalRules {
     }
 }
 
-fn num(s: &Section, k: &str) -> Option<f64> {
-    s.get(k)
-        .map(|v| v.split(';').next().unwrap_or(v).trim())
-        .and_then(|v| v.parse().ok())
-}
-
 impl Default for BarracksRules {
     fn default() -> Self {
         BarracksRules {
@@ -86,7 +80,7 @@ impl BarracksRules {
         };
         if let Some(s) = basic.section("PROMOTIONS") {
             let steps: Vec<f64> = (0..8)
-                .map_while(|k| num(s, &format!("RenownStep{k}")))
+                .map_while(|k| s.num(&format!("RenownStep{k}")))
                 .collect();
             if !steps.is_empty() {
                 r.promotion_steps = steps;
@@ -95,7 +89,7 @@ impl BarracksRules {
         if let Some(s) = basic.section("MEDALS_CREW") {
             let m = &mut r.medals;
             let set = |k: &str, v: &mut f64| {
-                if let Some(x) = num(s, k) {
+                if let Some(x) = s.num(k) {
                     *v = x;
                 }
             };
@@ -116,8 +110,8 @@ impl BarracksRules {
             .map(|s| {
                 let p = |a: &str, b: &str| {
                     (
-                        num(s, a).unwrap_or(0.0).max(0.0) as u32,
-                        num(s, b).unwrap_or(0.0).max(0.0) as u32,
+                        s.num(a).unwrap_or(0.0).max(0.0) as u32,
+                        s.num(b).unwrap_or(0.0).max(0.0) as u32,
                     )
                 };
                 [

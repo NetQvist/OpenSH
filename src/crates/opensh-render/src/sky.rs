@@ -445,8 +445,7 @@ pub const TWILIGHT_SCATTER_DEG: (f32, f32) = (-3.5, 0.0);
 pub fn twilight_scatter(sun_y: f32) -> f32 {
     let (a, b) = TWILIGHT_SCATTER_DEG;
     let e = sun_y.clamp(-1.0, 1.0).asin().to_degrees();
-    let t = ((e - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+    opensh_core::math::smoothstep(a, b, e)
 }
 
 /// Radiance of the sky (or the ground below the horizon, seen through the air) towards a

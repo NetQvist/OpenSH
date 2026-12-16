@@ -82,11 +82,11 @@ pub(super) fn step_ship_far(
         row.helm.rudder = 0.0;
         row.rudder_order = 0.0;
     }
-    let mid = model::wrap_heading(body.heading + 0.5 * turn);
+    let mid = opensh_core::angle::wrap_tau(body.heading + 0.5 * turn);
     let forward = opensh_core::angle::heading_vector(mid);
     body.position.x += forward.x * body.speed * dt;
     body.position.z += forward.z * body.speed * dt;
-    body.heading = model::wrap_heading(body.heading + turn);
+    body.heading = opensh_core::angle::wrap_tau(body.heading + turn);
     body.pitch = 0.0;
     body.roll = 0.0;
 }

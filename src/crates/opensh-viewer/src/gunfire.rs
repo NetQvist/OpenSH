@@ -64,7 +64,7 @@ fn hash(a: u32, b: u32) -> f32 {
     h ^= h >> 15;
     h = h.wrapping_mul(0x2c1b_3c6d);
     h ^= h >> 12;
-    ((h >> 8) as f32) / 16_777_216.0
+    opensh_core::rng::unit_f32_of_u32(h)
 }
 
 /// An owned combat frame.

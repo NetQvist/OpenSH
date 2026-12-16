@@ -70,9 +70,7 @@ fn parse_radius(text: &str) -> Option<f64> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     let roots = if args.data.is_empty() {
-        vec![PathBuf::from(
-            std::env::var_os("OPENSH_DATA").ok_or("give --data or set OPENSH_DATA")?,
-        )]
+        vec![opensh_core::env::path("OPENSH_DATA").ok_or("give --data or set OPENSH_DATA")?]
     } else {
         args.data.clone()
     };

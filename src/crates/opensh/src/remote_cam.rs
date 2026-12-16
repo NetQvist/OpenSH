@@ -12,6 +12,7 @@
 //! camera was not observed: every shot here is *ours*.
 
 use glam::DVec3;
+use opensh_core::angle::{bearing_of, heading_vector};
 use opensh_sim::pose::UnitPose;
 use opensh_sim::snapshot::Snapshot;
 use opensh_sim::{SimEvent, SimEventKind, UnitId, UnitKind};
@@ -101,7 +102,7 @@ impl RemoteCam {
                     torpedo, position, ..
                 } => {
                     if self.follow == Some(Remote::Torpedo(*torpedo)) {
-                        let heading = self.last.map_or(0.0, |l| compass(l.1));
+                        let heading = self.last.map_or(0.0, |l| bearing_of(l.1));
                         self.end_with(e.tick.seconds(), Some((*position, heading)));
                     }
                     self.torpedoes.retain(|t| t.0 != *torpedo);
@@ -253,7 +254,7 @@ impl RemoteCam {
                     // Not yet in the frame's poses (launched in a newer snapshot than the
                     // one shown): still followed, no shot yet.
                     let p = pose_of(poses, id)?;
-                    let dir = heading_dir(p.heading);
+                    let dir = heading_vector(p.heading);
                     self.last = Some((p.position, dir));
                     return Some(torpedo_shot(p.position, dir, sea));
                 }
@@ -303,17 +304,6 @@ fn pose_of(poses: &[UnitPose], id: UnitId) -> Option<&UnitPose> {
         .get(id.index())
         .filter(|p| p.id == id)
         .or_else(|| poses.iter().find(|p| p.id == id))
-}
-
-/// The horizontal direction of a compass heading (north = −Z, east = +X).
-fn heading_dir(heading: f64) -> DVec3 {
-    let (s, c) = heading.sin_cos();
-    DVec3::new(s, 0.0, -c)
-}
-
-/// The compass heading of a direction.
-fn compass(dir: DVec3) -> f64 {
-    dir.x.atan2(-dir.z).rem_euclid(std::f64::consts::TAU)
 }
 
 /// The chase shot of a torpedo at `position` running along `dir`.

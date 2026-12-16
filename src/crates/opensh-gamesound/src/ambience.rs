@@ -87,7 +87,7 @@ impl Gusts {
     }
 
     fn random(&mut self) -> f32 {
-        (opensh_core::rng::xorshift64_star(&mut self.rng) >> 40) as f32 / (1u64 << 24) as f32
+        opensh_core::rng::unit_f32(opensh_core::rng::xorshift64_star(&mut self.rng))
     }
 
     fn next(&mut self) {
@@ -105,8 +105,7 @@ impl Gusts {
 
     /// The envelope now, 0 (lull) .. 1 (gust peak).
     pub fn envelope(&self) -> f32 {
-        let t = (self.at / self.length.max(1e-3)).clamp(0.0, 1.0);
-        let s = t * t * (3.0 - 2.0 * t);
+        let s = opensh_core::math::smooth01(self.at / self.length.max(1e-3));
         self.from + (self.to - self.from) * s
     }
 

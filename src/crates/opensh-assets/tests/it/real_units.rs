@@ -45,7 +45,7 @@ fn funnel_controllers(vfs: &Vfs, dat: &str) -> usize {
 
 #[test]
 #[ignore]
-fn real_units_ships_assemble_fully() {
+fn real_units_slow_ships_assemble_fully() {
     par_sets(|set, vfs| {
         let t = Instant::now();
         let mut cache = AssetCache::new();
@@ -173,7 +173,7 @@ fn playable_boats(vfs: &Vfs) -> Vec<String> {
 /// listed. Every gun turret's barrel points along the elevating node's −z.
 #[test]
 #[ignore]
-fn real_units_playable_guns_by_date() {
+fn real_units_slow_playable_guns_by_date() {
     let dates: Vec<u32> = (1939..=1945)
         .flat_map(|y| [y * 10000 + 101, y * 10000 + 701])
         .filter(|&d| d >= 19390901 || d == 19390701)

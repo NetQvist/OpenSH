@@ -1,26 +1,15 @@
 //! Animated material textures (`documentation/rendering/texture-animation.md`): a 2 × 2
 //! sheet steps one tile a second with the material clock; still materials are not tracked.
 
+use crate::common::renderer;
 use glam::{Mat4, Vec3};
 use opensh_assets::texanim::{PlayMode, TexUnit, TextureAnimation};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::exposure::ExposureSettings;
 use opensh_render::primitives::quad;
 use opensh_render::{
-    BloomSettings, ColorSpace, Lighting, MaterialDesc, RenderError, Renderer, RendererOptions,
-    SceneDesc, TextureData, TextureRef,
+    BloomSettings, ColorSpace, Lighting, MaterialDesc, Renderer, SceneDesc, TextureData, TextureRef,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 /// A quad facing the camera showing an 8 × 8 texture of four 4 × 4 tiles: red, green
 /// (top row), blue, white (bottom row); `animated` plays them at a tile a second.

@@ -25,6 +25,7 @@ use clap::ValueEnum;
 use glam::{Mat4, Vec3};
 use opensh_app::sinking::{data_sprites, debris_models, load_halves};
 use opensh_assets::{AssetCache, Model, TextureAsset, UnitOptions, load_unit};
+use opensh_core::math::smoothstep;
 use opensh_render::import::SceneImporter;
 use opensh_render::sinking::{FireSpot, HullBox, HullHalf, ShipLoss, ShipVisual};
 use opensh_render::{
@@ -64,11 +65,6 @@ impl SinkMode {
 
 /// Seconds the oil and fires had before the loss began in the demo.
 pub const DAMAGED_BEFORE_LOSS: f32 = 240.0;
-
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
 
 /// Depth gained after the settling phase: 0.15 m/s² up to 3 m/s (`documentation/simulation/damage.md`).
 fn descent(t: f32) -> f32 {

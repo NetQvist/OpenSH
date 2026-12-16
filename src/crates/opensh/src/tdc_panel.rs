@@ -13,10 +13,10 @@
 use crate::text_ids as tx;
 use std::f64::consts::PI;
 
+use opensh_core::angle::wrap_pi;
 use opensh_sim::snapshot::PlayerView;
 use opensh_sim::tdc::{MAX_SPREAD, Pistol, Solution, TdcView, notepad, solve};
 use opensh_sim::weapons::GuidanceKind;
-use opensh_sim::weapons::run::wrap_angle;
 use opensh_sim::{Command, Snapshot, TdcCommand, UnitId};
 
 use crate::controls::{FireControl, Instruments, TORPEDO_DEPTH_RANGE, tdc_fire_commands};
@@ -349,7 +349,7 @@ impl AttackUi {
             AttackAction::StepRange(d) => {
                 note.range = Some((note.range.unwrap_or(0.0) + d).max(0.0))
             }
-            AttackAction::SetAob(a) => note.aob = Some(wrap_angle(a)),
+            AttackAction::SetAob(a) => note.aob = Some(wrap_pi(a)),
             AttackAction::StepAob(d) => {
                 let a = note.aob.unwrap_or(0.0);
                 let side = if a < 0.0 { -1.0 } else { 1.0 };
@@ -607,7 +607,7 @@ impl AttackUi {
             AttackAction::StepSecondGyro(d) => {
                 let g = tdc.map_or(0.0, |t| t.tdc.pattern.second_gyro) + d;
                 out.commands
-                    .push(tdc_cmd(TdcCommand::SecondGyro(wrap_angle(g))));
+                    .push(tdc_cmd(TdcCommand::SecondGyro(wrap_pi(g))));
             }
             AttackAction::StepPatternAngle(d) => {
                 let a = tdc.map_or(0.0, |t| t.tdc.pattern.angle) + d;

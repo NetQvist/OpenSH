@@ -1,11 +1,24 @@
 //! The frame's render passes (`documentation/rendering/frame.md`, "Frame and passes"). Each pass
 //! owns its bind-group layouts and pipelines and records itself from a [`PassContext`].
 
-/// `frame.wgsl` and `weather.wgsl` followed by shader files in order (WGSL has no
-/// includes).
+/// `common.wgsl` (the helpers several shaders share) followed by shader files in order (WGSL
+/// has no includes). For stand-alone shaders without the frame bindings; `with_frame!` already
+/// carries `common.wgsl`, so a shader never gets it twice.
+macro_rules! with_common {
+    ($($file:literal),+) => {
+        concat!(
+            include_str!("../../shaders/common.wgsl"),
+            $("\n", include_str!(concat!("../../shaders/", $file))),+
+        )
+    };
+}
+
+/// `common.wgsl`, `frame.wgsl` and `weather.wgsl` followed by shader files in order.
 macro_rules! with_frame {
     ($($file:literal),+) => {
         concat!(
+            include_str!("../../shaders/common.wgsl"),
+            "\n",
             include_str!("../../shaders/frame.wgsl"),
             "\n",
             include_str!("../../shaders/weather.wgsl"),

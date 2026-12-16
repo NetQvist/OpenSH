@@ -19,11 +19,7 @@ pub const SEARCH_VAR: &str = "OPENSH_IMPORT_CAREERS";
 /// The folders searched for careers of the original: [`SEARCH_VAR`], then the documents
 /// folder (`USERPROFILE`/`HOME` + `Documents`), where the original keeps its user data.
 pub fn search_roots() -> Vec<PathBuf> {
-    let var = |k: &str| {
-        std::env::var_os(k)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
+    let var = opensh_core::env::path;
     let mut roots: Vec<PathBuf> = var(SEARCH_VAR)
         .map(|v| std::env::split_paths(&v).collect())
         .unwrap_or_default();

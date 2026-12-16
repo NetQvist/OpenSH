@@ -205,7 +205,7 @@ pub fn tube_rows(
                         tube.index,
                         format!(
                             "{head} {name:<7} {:+6.1} {:>4.0}s {}",
-                            wrap_angle(s.gyro + offset).to_degrees(),
+                            wrap_pi(s.gyro + offset).to_degrees(),
                             s.run_time,
                             m.text(flag)
                         ),

@@ -91,9 +91,7 @@ impl Section {
 
     /// The value of `key` before any `;` (even inside quotes), trimmed; `None` if empty.
     pub fn value(&self, key: &str) -> Option<&str> {
-        self.get(key)
-            .map(|v| v.split(';').next().unwrap_or(v).trim())
-            .filter(|v| !v.is_empty())
+        self.get(key).map(value_part).filter(|v| !v.is_empty())
     }
 
     /// [`Section::value`] as a float.
@@ -338,6 +336,12 @@ pub fn parse_bool(s: &str) -> Option<bool> {
     }
 }
 
+/// A raw value's text before any `;` (even inside quotes), trimmed: [`Section::value`] for text
+/// that is not in a [`Section`] (a hand-split line).
+pub fn value_part(s: &str) -> &str {
+    s.split(';').next().unwrap_or(s).trim()
+}
+
 /// A float, with or without a decimal point (`1`, `1.5`, `.5`, `-2.`).
 pub fn parse_f64(s: &str) -> Option<f64> {
     s.trim().parse::<f64>().ok()
@@ -376,6 +380,14 @@ pub fn split_list(s: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn value_part_stops_at_the_first_semicolon() {
+        assert_eq!(value_part("  12.5 ; km"), "12.5");
+        assert_eq!(value_part("\"a;b\""), "\"a");
+        assert_eq!(value_part(";x"), "");
+        assert_eq!(value_part("plain"), "plain");
+    }
 
     #[test]
     fn repeated_keys_of_large_sections_are_found_as_in_small_ones() {

@@ -8,7 +8,6 @@ Building blocks of `opensh-render` (layer 2), the wgpu renderer. Rules: `instruc
 |------|-----|-------|
 | A bitmap's outline as a distance field (tracing the half-coverage line, restoring cut corners, multi-channel field, the check against the bitmap); a texture's fields as an atlas for the GPU | `field::{rect_field, ShapeField, TexelRect, sample}`; `TextureStore::add_fields`; the renderer side `Renderer::set_ui_texture_field` (`ui2d::UiField`) | `opensh-ui`, `opensh-render` |
 | Mission weather → render weather (fog visibility, clouds, rain/snow), effective visibility for sensors, moon and stars | `weather::{Weather::from_mission, Weather::effective_visibility_m, NightSky::new}`, `Renderer::{set_weather, set_night_sky}` | `opensh-render` |
-| Bounding boxes | `bounds::Aabb` (still in the renderer; move to `opensh-core` when a lower crate needs it) | `opensh-render` |
 | Camera, orbit, framing a box | `camera::{Camera, Orbit}` | `opensh-render` |
 | Box against a view or shadow volume; projected size of a box | `cull::{Frustum, ViewCull}` (crate-private; `Frustum::from_matrix` for any clip volume with depth 0..w) | `opensh-render` |
 | Writing a GPU buffer in the renderer: an upload ring copied ahead of the submission; uniform blocks skipped when unchanged | `ctx.queue` (`frame_queue::FrameQueue`: `write_buffer`, `write_uniform`, `submit`; `write_buffer_direct` only for large one-off uploads into bytes the ring has not written since the last submission; crate-private; never a raw `wgpu::Queue` write to a buffer) | `opensh-render` |
@@ -42,3 +41,4 @@ Building blocks of `opensh-render` (layer 2), the wgpu renderer. Rules: `instruc
 | A running generator emitting along a moving source's path (time lattice, `MaxParticles` cap, each particle from where the source was at its birth) | `effects::data_effect::emit_along` (crate-private; torpedo trails, hull bubbles, aircraft trails) | `opensh-render` |
 | Fires close together sharing their smoke | `effects::particles::smoke_shares` (crate-private) | `opensh-render` |
 | The CPU half of a scene upload on any thread (mip chains, spread over the cores for texture-heavy scenes; vertices), the GPU half in budgeted steps | `SceneUpload::prepare`, `Renderer::step_scene_upload` (`Duration::MAX`: all at once) | `opensh-render` |
+| Shader helpers shared by every pipeline (`PI`, sRGB conversions, `luminance`, GGX terms; never copy one into a `.wgsl` file) | `shaders/common.wgsl`, prepended by `pass::with_frame!` (frame-based shaders) or `pass::with_common!` (stand-alone ones) | `opensh-render` |

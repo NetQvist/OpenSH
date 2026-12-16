@@ -19,6 +19,12 @@ pub fn plain(name: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// True when two names are the same (both trimmed, case-insensitive): the compare for names
+/// held as text (a page a command opens, a box's name against a message line).
+pub fn same_name(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
+}
+
 /// True when the node's layout name equals `name` (trimmed, case-insensitive).
 pub fn is_named(tree: &UiTree, n: NodeIndex, name: &str) -> bool {
     tree.layout.items[n]

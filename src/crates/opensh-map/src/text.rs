@@ -1,17 +1,18 @@
 //! Numbers as the maps write them: degrees, angle on bow, latitude and longitude,
 //! measurements, ages, scale bar labels.
 
-use super::tools::{Measurement, wrap_signed};
+use super::tools::Measurement;
 use super::view::distance_text;
+use opensh_core::angle::{compass_degrees, wrap_pi};
 use opensh_core::units::MS_TO_KNOTS;
 
-pub(super) fn deg(radians: f64) -> f64 {
-    radians.to_degrees().rem_euclid(360.0)
-}
+/// Compass degrees under the maps' old name, for `overlays.rs` and `render.rs` (to call
+/// [`compass_degrees`] directly).
+pub(super) use opensh_core::angle::compass_degrees as deg;
 
 /// Signed AOB as the TDC dial shows it: `60 S` / `60 P`.
 pub(super) fn aob_text(aob: f64) -> String {
-    let a = wrap_signed(aob);
+    let a = wrap_pi(aob);
     format!(
         "{:.0} {}",
         a.abs().to_degrees(),
@@ -34,7 +35,10 @@ pub(super) fn measurement_text(
     match m {
         Measurement::RangeBearing { range, bearing, .. } => words.line(
             tx::AT_BEARING,
-            &[&distance_text(range), &format!("{:03.0}", deg(bearing))],
+            &[
+                &distance_text(range),
+                &format!("{:03.0}", compass_degrees(bearing)),
+            ],
         ),
         Measurement::Radius(r) => words.line(tx::RADIUS, &[&distance_text(r)]),
         Measurement::AngleOnBow(a) => words.line(tx::AOB_MEASURED, &[&aob_text(a)]),
@@ -42,7 +46,7 @@ pub(super) fn measurement_text(
             tx::SPEED_ON,
             &[
                 &format!("{:.1}", speed * MS_TO_KNOTS),
-                &format!("{:03.0}", deg(course)),
+                &format!("{:03.0}", compass_degrees(course)),
             ],
         ),
     }

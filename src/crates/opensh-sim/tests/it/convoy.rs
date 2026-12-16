@@ -145,7 +145,8 @@ impl Convoy {
 }
 
 #[test]
-fn convoy_keeps_formation_through_a_turn() {
+#[ignore = "slow: 2.5 simulated hours"]
+fn stress_convoy_keeps_formation_through_a_turn() {
     let mut c = convoy(3, 3, 4, 8.0, 19_410_601, 5);
     let mut worst = 0.0f64;
     let merchants = c.merchants.clone();
@@ -187,7 +188,8 @@ fn convoy_keeps_formation_through_a_turn() {
 }
 
 #[test]
-fn a_convoy_keeps_station_at_its_slowest_ship_in_a_gale() {
+#[ignore = "slow: an hour in a gale"]
+fn stress_convoy_keeps_station_at_its_slowest_ship_in_a_gale() {
     let mut c = convoy(2, 2, 2, 9.0, 19_410_601, 8);
     c.state.sea = opensh_sim::sea::Sea::new(
         opensh_ocean::SeaState::wind(17.0, opensh_sim::sea::wind_direction(0.0)),
@@ -383,7 +385,8 @@ fn add_boat(state: &mut SimState, at: DVec3, heading_deg: f64, speed_kn: f64) ->
 }
 
 #[test]
-fn escort_hunts_a_contact_then_rejoins_its_station() {
+#[ignore = "slow: up to 3 simulated hours of a hunt and return"]
+fn stress_convoy_escort_hunts_a_contact_then_rejoins_its_station() {
     // 1940: no partner, 15 min search (× crew); the boat goes deep and slips away.
     let mut c = convoy(2, 2, 3, 7.0, 19_400_601, 21);
     let lead = c.escorts[0];
@@ -443,7 +446,8 @@ fn flood(state: &mut SimState, id: UnitId, share: f64) {
 }
 
 #[test]
-fn escort_regains_its_station_from_the_rejoin_boundary() {
+#[ignore = "slow: twelve rejoin runs"]
+fn stress_convoy_escort_regains_its_station_from_the_rejoin_boundary() {
     // An escort placed just outside and just inside `rejoin_distance` behind (and ahead
     // of) its station, whole or flooded down to about half its flank speed, regains its
     // station while the convoy steams on at 7 kn, within a time bounded by the speed it

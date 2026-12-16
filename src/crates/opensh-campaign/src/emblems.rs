@@ -95,7 +95,7 @@ pub fn list(vfs: &Vfs, flotillas: Option<&Ini>) -> Vec<EmblemOffer> {
 /// The file stem of a path, trimmed (`Die Steigende Sonne .tga` → `Die Steigende Sonne`).
 fn stem(path: &str) -> String {
     let file = path.rsplit('/').next().unwrap_or(path);
-    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    let stem = opensh_vfs::without_extension(file);
     stem.trim().to_string()
 }
 

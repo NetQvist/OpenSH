@@ -21,6 +21,11 @@ pub fn renderer() -> Option<Renderer> {
     }
 }
 
+/// Writes a rendered image as PNG or JPEG (by extension), creating the folder.
+pub fn save_image(path: &std::path::Path, img: &RgbaImage) -> Result<(), impl std::fmt::Debug> {
+    opensh_testkit::save_image(path, img.width, img.height, &img.pixels)
+}
+
 /// Differences of two same-sized images over RGB.
 #[derive(Debug, Clone, Copy)]
 pub struct Diff {

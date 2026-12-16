@@ -360,8 +360,7 @@ fn shot(hud: &mut Hud, ui: &mut Ui, label: &str, name: &str) {
     let img = raster::rasterize(&list, &ui.textures, W, H, [40, 60, 72, 255]);
     let dir = data::repo_root().join("tools/local/game/crewlife");
     std::fs::create_dir_all(&dir).expect("output folder");
-    opensh_app::image_io::save_image(&dir.join(format!("{label}-{name}.jpg")), &img)
-        .expect("screenshot");
+    crate::common::save_image(&dir.join(format!("{label}-{name}.jpg")), &img).expect("screenshot");
 }
 
 fn centre(r: opensh_ui::tree::Rect) -> (f32, f32) {

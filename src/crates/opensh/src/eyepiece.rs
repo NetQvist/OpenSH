@@ -203,13 +203,8 @@ impl Eyepiece {
 
 /// A fixed pseudo-random number in `[0, 1)` for `n`.
 fn hash01(n: u32) -> f32 {
-    let mut x = n.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x2C1B_3C6D);
-    x ^= x >> 12;
-    x = x.wrapping_mul(0x297A_2D39);
-    x ^= x >> 15;
-    (x >> 8) as f32 / (1u32 << 24) as f32
+    use opensh_core::rng::{mix32, unit_f32_of_u32};
+    unit_f32_of_u32(mix32(n.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B))
 }
 
 const STREAK_W: u32 = 128;

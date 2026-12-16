@@ -17,9 +17,10 @@ use std::f32::consts::TAU;
 
 use glam::{DVec2, Vec2, Vec3};
 
-use super::particles::{G, Particle, ParticleGroups, smoothstep};
+use super::particles::{G, Particle, ParticleGroups};
 use super::rand3;
 use super::sprites::SpriteLayer;
+use opensh_core::math::smoothstep;
 
 /// Wind (m/s) above which spray flies off the crests, and where it is full. *Our fit*
 /// (Beaufort 7–8: "foam begins to be blown in streaks", "edges of crests break into

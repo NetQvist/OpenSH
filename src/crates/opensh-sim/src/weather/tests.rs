@@ -29,6 +29,14 @@ fn state(seed: u64, w: DynamicWeather) -> SimState {
     s
 }
 
+/// As [`state`] without the modelled sea: each sea-wind step would rebuild the wave spectrum
+/// (about 1 ms per update), which a test of the levels alone need not pay for.
+fn state_no_sea(seed: u64, w: DynamicWeather) -> SimState {
+    let mut s = state(seed, w);
+    s.sea = crate::sea::Sea::default();
+    s
+}
+
 /// Runs the weather alone for `hours` in steps of `step_s` seconds (a multiple of 1 s);
 /// calls `each` after every step.
 fn run(s: &mut SimState, hours: f64, step_s: u64, mut each: impl FnMut(&SimState, &[SimEvent])) {
@@ -123,7 +131,7 @@ fn mission_weather_stays_within_its_variation() {
     let start = levels(1, 1, 0, 6.0);
     for (v, seed) in [(Variation::Small, 3), (Variation::Large, 4)] {
         let w = DynamicWeather::new(start, mission_rules(v, 2.0));
-        let mut s = state(seed, w);
+        let mut s = state_no_sea(seed, w);
         let mut changes = std::collections::BTreeSet::new();
         run(&mut s, 400.0, 60, |s, _| {
             let l = *s.weather.as_ref().unwrap().levels();
@@ -194,7 +202,7 @@ fn the_packs_cut_fog_and_storms_short() {
     for seed in 0..12 {
         let w = DynamicWeather::new(levels(1, 1, 0, 13.0), WeatherRules::patrol(5.0))
             .with_region(Some(150), Some(1));
-        let mut s = state(seed, w);
+        let mut s = state_no_sea(seed, w);
         s.tuning.bad_weather = Some(limit);
         let (mut fog, mut storm, mut changes) = (1u32, 1u32, 0u64);
         let mut first = None;
@@ -222,7 +230,7 @@ fn patrols_wander_and_are_deterministic() {
     let history = |seed: u64| {
         let w = DynamicWeather::new(levels(0, 0, 0, 5.0), WeatherRules::patrol(5.0))
             .with_region(Some(0), Some(12));
-        let mut s = state(seed, w);
+        let mut s = state_no_sea(seed, w);
         let mut out = Vec::new();
         run(&mut s, 24.0 * 30.0, 300, |s, _| {
             let w = s.weather.as_ref().unwrap();

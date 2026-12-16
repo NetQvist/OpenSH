@@ -397,14 +397,7 @@ impl SplashLook {
     /// The spray albedo of an sRGB hue: its linear colour scaled so that its brightest
     /// channel is [`Self::SPRAY_BRIGHTNESS`] (black: white).
     pub fn spray_albedo_of(srgb: [u8; 3]) -> Vec3 {
-        let linear = Vec3::from_array(srgb.map(|c| {
-            let c = f32::from(c) / 255.0;
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        }));
+        let linear = Vec3::from_array(srgb.map(opensh_core::color::srgb_u8_to_linear));
         let max = linear.max_element();
         if max > 0.0 {
             linear / max * Self::SPRAY_BRIGHTNESS
@@ -755,22 +748,17 @@ pub(crate) fn heading_forward(heading: f32) -> Vec2 {
 
 /// Deterministic hash of three integers to 32 bits (a PCG-style mix; no global state).
 pub(crate) fn hash_triple(a: u32, b: u32, c: u32) -> u32 {
-    let mut h = a
-        .wrapping_mul(0x9e37_79b1)
-        .wrapping_add(b.wrapping_mul(0x85eb_ca77))
-        .wrapping_add(c.wrapping_mul(0xc2b2_ae3d))
-        .wrapping_add(0x27d4_eb2f);
-    h ^= h >> 15;
-    h = h.wrapping_mul(0x2c1b_3c6d);
-    h ^= h >> 12;
-    h = h.wrapping_mul(0x297a_2d39);
-    h ^= h >> 15;
-    h
+    opensh_core::rng::mix32(
+        a.wrapping_mul(0x9e37_79b1)
+            .wrapping_add(b.wrapping_mul(0x85eb_ca77))
+            .wrapping_add(c.wrapping_mul(0xc2b2_ae3d))
+            .wrapping_add(0x27d4_eb2f),
+    )
 }
 
 /// Uniform random number in [0, 1) from three integers.
 pub(crate) fn rand3(a: u32, b: u32, c: u32) -> f32 {
-    (hash_triple(a, b, c) >> 8) as f32 * (1.0 / 16_777_216.0)
+    opensh_core::rng::unit_f32_of_u32(hash_triple(a, b, c))
 }
 
 #[cfg(test)]

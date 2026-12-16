@@ -53,7 +53,7 @@ use winit::keyboard::KeyCode as K;
 
 pub use opensh_app::keys::{
     Binding, Chord, Command, PackKeys, aliases, binding_name, chord, file_commands, overrides_path,
-    parse_binding, parse_overrides, parse_wheel, pressed, write_overrides,
+    parse_binding, parse_overrides, parse_wheel, pressed, read_overrides, write_overrides,
 };
 use opensh_player::controls::Action;
 use opensh_player::view::FreeMove;
@@ -287,9 +287,7 @@ impl KeyMap {
             }
         };
         let text = opensh_formats::text::decode_cp1252(&bytes);
-        let overrides = overrides_path(settings_file)
-            .and_then(|p| std::fs::read(p).ok())
-            .map(|b| String::from_utf8_lossy(&b).into_owned());
+        let overrides = overrides_path(settings_file).and_then(|p| read_overrides(&p));
         let map = Self::build_with(&text, aliases, overrides.as_deref());
         tracing::info!("key table: {} keys bound", map.bound.len());
         map

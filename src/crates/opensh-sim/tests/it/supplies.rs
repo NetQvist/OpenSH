@@ -253,12 +253,13 @@ fn stock_co2_builds_up_and_is_vented() {
 
 #[test]
 fn pack_oxygen_timelines() {
-    for (label, model, renewable, bottled) in [
+    let packs = [
         ("oae", AirModel::oxygen(3.5, 1.0), 21.0, 50.0),
         ("gwx", AirModel::oxygen(2.0, 2.5), 12.0, 125.0),
-    ] {
+    ];
+    // One pack per thread: each needs two dived hours.
+    let runs = opensh_testkit::par_map(&packs, |&(_, model, _, _)| {
         let a = dived(model, true, Atmosphere::default(), 1.0);
-        let to17 = (O2_NORMAL - O2_BOTTLED) / (O2_NORMAL - a.oxygen);
         let b = dived(
             model,
             true,
@@ -268,6 +269,10 @@ fn pack_oxygen_timelines() {
             },
             1.0,
         );
+        (a, b)
+    });
+    for ((label, _, renewable, bottled), (a, b)) in packs.into_iter().zip(runs) {
+        let to17 = (O2_NORMAL - O2_BOTTLED) / (O2_NORMAL - a.oxygen);
         let bottles = 1.0 / (1.0 - b.bottled);
         println!("{label}: 17 % after {to17:.1} h, bottles {bottles:.1} h");
         assert!(
@@ -337,13 +342,14 @@ fn foul(oxygen: f64, hours: f64) -> (f64, usize) {
 
 #[test]
 fn foul_air_tires_and_then_costs_men() {
-    let (fresh_fatigue, fresh_hurt) = foul(O2_NORMAL, 1.0);
-    let (tired, tired_hurt) = foul(15.0, 1.0);
+    let runs = opensh_testkit::par_map(&[(O2_NORMAL, 1.0), (15.0, 1.0), (9.0, 1.0)], |&(o, h)| {
+        foul(o, h)
+    });
+    let ((fresh_fatigue, fresh_hurt), (tired, tired_hurt), (_, hurt)) = (runs[0], runs[1], runs[2]);
     println!("fatigue fresh {fresh_fatigue:.3}, at 15 % {tired:.3}");
     assert!(tired > fresh_fatigue + 0.1, "{tired} vs {fresh_fatigue}");
     assert_eq!((fresh_hurt, tired_hurt), (0, 0));
-    let (_, hurt) = foul(9.0, 4.0);
-    println!("at 9 % for 4 h: {hurt} men hurt");
+    println!("at 9 % for 1 h: {hurt} men hurt");
     assert!(hurt > 0);
 }
 

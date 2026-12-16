@@ -17,26 +17,7 @@ use opensh::session::open_vfs;
 use opensh_core::coords::{GeoPos, WorldPos};
 use opensh_sim::seabed::SeabedSource;
 use opensh_sim::{SimEventKind, TICKS_PER_SECOND, step};
-use opensh_testkit::{data_root, par_map};
-use opensh_vfs::Vfs;
-
-/// The data sets that are set, each on its own (the mods are complete installs).
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("OAE", "OPENSH_DATA_OAE"),
-        ("GWX", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(r) = data_root(var) {
-            out.push((label, open_vfs(&[r]).expect("data root")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
+use opensh_testkit::{data_root, fresh_sets as data_sets, par_map};
 
 /// (name, longitude, latitude, expected depth range in metres). Depths from general
 /// geography, widened for the relief's 1 km grid and the Low-confidence byte mapping
@@ -87,7 +68,7 @@ fn real_seabed_depths_at_known_places() {
 
 #[test]
 #[ignore]
-fn real_seabed_single_missions() {
+fn real_seabed_slow_single_missions() {
     for (label, vfs) in data_sets() {
         let Some(data) = LandData::open(&vfs) else {
             panic!("{label}: no terrain database");

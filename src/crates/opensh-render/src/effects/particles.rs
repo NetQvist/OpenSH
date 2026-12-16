@@ -22,6 +22,7 @@ use std::f32::consts::TAU;
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
+use opensh_core::math::smoothstep;
 
 use super::sprites::SpriteLayer;
 use super::{
@@ -123,11 +124,6 @@ impl Particle {
             sheet: Vec3::ZERO,
         }
     }
-}
-
-pub(crate) fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// Colour of glowing gas from hot (1) to cooling (0): white-yellow, orange, dark red

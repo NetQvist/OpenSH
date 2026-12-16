@@ -223,7 +223,7 @@ impl Renderer {
             .or(post.picture)
             .map_or((width, height), |f| (f.width, f.height));
         let peak = if self.hdr_frame[0] > 0.5 {
-            crate::pass::compose::encoded(self.hdr_frame[1])
+            opensh_core::color::linear_to_srgb_unclamped(self.hdr_frame[1])
         } else {
             1.0
         };
@@ -335,7 +335,7 @@ impl Renderer {
             && !self.camera_under_water
             && matches!(lighting.background, Background::Sky(_))
             && self.weather.settings.clouds.on();
-        let wake = crate::data_sky::srgb_to_linear(self.ocean.look().wake);
+        let wake = opensh_core::color::srgb_to_linear_rgb_clamped(self.ocean.look().wake);
         self.sky_banks.prepare(
             &self.ctx.device,
             &self.ctx.queue,

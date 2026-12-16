@@ -57,7 +57,7 @@ stock classes; one stock torpedo 4 m down on the starboard side; against the rev
 | `COFlower`, `DDFletcher` | 1 amidships | 0.5–1.0 / 0.7–1.3 min | break | 1–5 min |
 | `BBKingGeorgeV` | 3 / 4 on one side | 7.1 / 2.6 min (8.5 / 3.1 under) | capsize / break (critical roll) | capsize in 4–15 min |
 
-One torpedo amidships on every ship class (`real_damage_one_hit_survey`, 15 min): stock 57 %
+One torpedo amidships on every ship class (`real_damage_slow_one_hit_survey`, 15 min): stock 57 %
 of 44 classes lost, OAE 56 % of 188, GWX 60 % of 163, nearly all by break (history: about half
 the ships hit once sank). Two hits apart on a C2-like hull break it (loss in 22 s, under
 water in about 80 s).

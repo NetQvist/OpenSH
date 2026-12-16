@@ -197,7 +197,7 @@ fn real_keys_tables() {
 /// itself nor through the profile's aliases), with their keys' help labels.
 fn unimplemented(vfs: &Vfs, a: &PackKeys) -> Vec<(String, Vec<String>)> {
     let bytes = vfs.read("data/Cfg/Commands_en.cfg").expect("keyboard file");
-    let text = String::from_utf8_lossy(&bytes);
+    let text = opensh_formats::text::decode_cp1252(&bytes);
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
     for line in text.lines().map(str::trim) {
         if let Some(name) = line.strip_prefix("Name=") {
@@ -410,8 +410,10 @@ fn real_keys_every_command_handled() {
             );
         }
         // Every value command has a dial in the set's dial file that sends it.
-        let dials = String::from_utf8_lossy(&vfs.read("data/Menu/cfg/Dials.cfg").expect("dials"))
-            .to_ascii_lowercase();
+        let dials = opensh_formats::text::decode_cp1252(
+            &vfs.read("data/Menu/cfg/Dials.cfg").expect("dials"),
+        )
+        .to_ascii_lowercase();
         for cmd in [
             "set_course",
             "set_depth",

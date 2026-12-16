@@ -51,7 +51,7 @@ Module `data` (`src/crates/opensh-sim/src/data.rs`; notes: `notes/content/units/
   and the resupply boat carry a bare `unit_Ship` `.sim` tree (no `E_propulsion`) and no cfg
   `MaxSpeedSubmerged`; DLF and HBW (both mods) have no submerged speed either. They cannot
   move submerged yet.
-- Telegraph speeds (`real_submarine_telegraph_speeds`, `tests/real_submarines.rs`, all
+- Telegraph speeds (`real_submarine_slow_telegraph_speeds`, `tests/real_submarines.rs`, all
   three sets): every submarine class from rest, 900 s at each ahead step,
   surfaced and at 30 m; the eight playable boats (`HumanPlayable=YES`) are asserted within
   0.5 kt of `fraction × max` and all reach it (OAE's table has AheadSlow 0.20 / Full 0.85,

@@ -13,7 +13,8 @@
 use glam::DVec2;
 use opensh_sim::Command;
 
-use crate::tools::{range_bearing, wrap_signed};
+use crate::tools::range_bearing;
+use opensh_core::angle::wrap_pi;
 
 /// Arrival radius of a waypoint in metres (the AI's default).
 pub const ARRIVAL_RADIUS: f64 = 250.0;
@@ -240,7 +241,7 @@ impl PlottedCourse {
         }
         while let Some(&w) = self.remaining().first() {
             let (dist, bearing) = range_bearing(boat, w);
-            let abaft = wrap_signed(bearing - heading).abs() > std::f64::consts::FRAC_PI_2;
+            let abaft = wrap_pi(bearing - heading).abs() > std::f64::consts::FRAC_PI_2;
             if dist <= ARRIVAL_RADIUS || (abaft && dist <= 4.0 * ARRIVAL_RADIUS) {
                 self.next += 1;
             } else {
@@ -253,7 +254,7 @@ impl PlottedCourse {
         };
         let (dist, bearing) = range_bearing(boat, w);
         let tolerance = course_tolerance(dist);
-        let off = ordered.is_none_or(|c| wrap_signed(bearing - c).abs() > tolerance);
+        let off = ordered.is_none_or(|c| wrap_pi(bearing - c).abs() > tolerance);
         (off.then_some(Command::Course(bearing)), None)
     }
 }

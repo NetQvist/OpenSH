@@ -57,8 +57,7 @@ pub struct TorpedoSystem {
 /// Reads the torpedo system from the same-stem `.sim` of `dat_path` (default when there is
 /// none or it has no `wpn_SubTorpedoSys`).
 pub fn torpedo_system(vfs: &Vfs, cache: &mut AssetCache, dat_path: &str) -> TorpedoSystem {
-    let stem = dat_path.rsplit_once('.').map_or(dat_path, |(s, _)| s);
-    let sim = format!("{stem}.sim");
+    let sim = opensh_vfs::sibling(dat_path, "sim");
     let mut out = TorpedoSystem::default();
     if !vfs.exists(&sim) {
         return out;

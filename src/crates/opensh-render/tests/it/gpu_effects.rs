@@ -3,26 +3,17 @@
 //! deterministic and carry no hidden state between frames, wakes and fire show up. Every
 //! test skips cleanly when no GPU adapter is available.
 
+use crate::common::mean_luminance;
+use crate::common::renderer;
 use glam::{DVec2, Vec3};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::exposure::ExposureSettings;
 use opensh_render::sky::sun_direction;
 use opensh_render::{
     EffectsFrame, EffectsSettings, Lighting, OceanCascade, OceanFrame, PointEffect,
-    PointEffectKind, RenderError, Renderer, RendererOptions, RgbaImage, SceneDesc, SkyDesc,
-    SmokeEmitter, SmokeKind, Wake, WakeKind,
+    PointEffectKind, Renderer, RgbaImage, SceneDesc, SkyDesc, SmokeEmitter, SmokeKind, Wake,
+    WakeKind,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 fn grids() -> opensh_ocean::FieldGrids {
     let sea = opensh_ocean::SeaState::wind(6.0, DVec2::new(0.8, -0.6));
@@ -126,17 +117,6 @@ fn render(r: &mut Renderer, lighting: Lighting) -> RgbaImage {
 
 fn noon() -> Lighting {
     Lighting::daylight(sun_direction(160.0, 50.0), SkyDesc::default())
-}
-
-fn mean_luminance(img: &RgbaImage, x0: u32, y0: u32, x1: u32, y1: u32) -> f32 {
-    let mut sum = 0.0;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let p = img.pixel(x, y);
-            sum += 0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2]);
-        }
-    }
-    sum / ((x1 - x0) * (y1 - y0)) as f32
 }
 
 #[test]

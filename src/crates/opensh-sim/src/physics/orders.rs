@@ -257,7 +257,7 @@ pub(super) fn shown_order(state: &SimState, order: Order) -> orders::Shown {
                 speed_fraction(telegraph, v, plant_max),
             ));
         }
-        Command::Course(c) => shown.course = Some(model::wrap_heading(c)),
+        Command::Course(c) => shown.course = Some(opensh_core::angle::wrap_tau(c)),
         Command::Depth(d) => shown.depth = Some(d.max(0.0)),
         Command::BlowBallast if !held => shown.depth = Some(0.0),
         Command::CrashDive => {
@@ -408,7 +408,7 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
                 row.telegraph_ordered = true;
             }
         }
-        Command::Course(c) => row.helm.ordered_course = Some(model::wrap_heading(c)),
+        Command::Course(c) => row.helm.ordered_course = Some(opensh_core::angle::wrap_tau(c)),
         Command::Rudder(r) => {
             row.helm.ordered_course = None;
             row.rudder_order = r;

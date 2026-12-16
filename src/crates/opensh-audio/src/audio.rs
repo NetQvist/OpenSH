@@ -250,8 +250,7 @@ impl Audio {
     }
 
     fn random(&mut self) -> f32 {
-        let v = opensh_core::rng::xorshift64_star(&mut self.rng) >> 40;
-        v as f32 / (1u64 << 24) as f32 * 2.0 - 1.0 // -1..1
+        opensh_core::rng::unit_f32(opensh_core::rng::xorshift64_star(&mut self.rng)) * 2.0 - 1.0 // -1..1
     }
 
     fn send(&mut self, cmd: Command) -> Result<(), AudioError> {

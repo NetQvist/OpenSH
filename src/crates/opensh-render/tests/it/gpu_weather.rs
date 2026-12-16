@@ -2,29 +2,16 @@
 //! far object, overcast darkens and greys the sky, rain draws its particles, the night is
 //! dark with stars and a bright moon disc. Skip without a GPU adapter.
 
+use crate::common::renderer_manual as renderer;
+use crate::common::{luma, mean_luma};
 use glam::{Mat4, Vec3, Vec4};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
-use opensh_render::exposure::ExposureSettings;
 use opensh_render::primitives::cuboid;
 use opensh_render::sky::sun_direction;
 use opensh_render::{
-    FrameDesc, Lighting, MaterialDesc, NightSky, RenderError, Renderer, RendererOptions, RgbaImage,
-    SceneDesc, SkyDesc, Weather, WeatherPreset,
+    FrameDesc, Lighting, MaterialDesc, NightSky, Renderer, RgbaImage, SceneDesc, SkyDesc, Weather,
+    WeatherPreset,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(mut r) => {
-            r.set_exposure_settings(ExposureSettings::MANUAL);
-            Some(r)
-        }
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 /// A dark 40 m block 3 km in front of a camera 5 m above y = 0, under the sky.
 fn scene(sun_elevation: f32) -> SceneDesc {
@@ -62,10 +49,6 @@ fn render(r: &mut Renderer, s: &SceneDesc, exposure: f32) -> RgbaImage {
     let img = r.render_image(&frame, 320, 180).unwrap();
     r.release_scene(up);
     img
-}
-
-fn luma(p: [u8; 4]) -> f32 {
-    0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])
 }
 
 #[test]
@@ -170,16 +153,6 @@ fn gpu_weather_stars_are_points() {
 }
 
 /// The mean brightness of an image.
-fn mean_luma(img: &RgbaImage) -> f32 {
-    let mut sum = 0.0;
-    for y in 0..img.height {
-        for x in 0..img.width {
-            sum += luma(img.pixel(x, y));
-        }
-    }
-    sum / (img.width * img.height) as f32
-}
-
 #[test]
 fn gpu_weather_lightning_lights_the_storm_and_draws_its_bolt() {
     use glam::Vec2;

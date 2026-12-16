@@ -432,8 +432,6 @@ pub fn lag(value: f64, target: f64, tau: f64, dt: f64) -> f64 {
 
 /// Signed angle from `from` to `to` in (−π, π]: `angle_diff(to, from)`.
 pub use opensh_core::angle::angle_diff;
-/// Heading normalised to [0, 2π).
-pub use opensh_core::angle::wrap_tau as wrap_heading;
 
 /// Froude number `|u|/√(g·L)`.
 pub fn froude(speed: f64, length: f64) -> f64 {

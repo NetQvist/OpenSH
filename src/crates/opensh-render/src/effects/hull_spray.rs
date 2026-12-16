@@ -27,9 +27,10 @@ use std::f32::consts::TAU;
 use glam::{Vec2, Vec3};
 
 use super::data_effect::{DataBitmap, curve_at};
-use super::particles::{G, Particle, ParticleGroups, emitted, smoothstep};
+use super::particles::{G, Particle, ParticleGroups, emitted};
 use super::sprites::SpriteLayer;
 use super::{OwnedWake, WakeKind, hash_triple, heading_forward, rand3};
+use opensh_core::math::smoothstep;
 
 /// A registered class's hull spray ([`crate::Renderer::set_hull_sprays`]): its index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

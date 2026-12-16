@@ -660,7 +660,7 @@ fn check_set(set: &str, vfs: &Vfs) -> Tally {
             let boat = boats.iter().find(|p| {
                 let eqp = format!("{}.eqp", p.trim_end_matches(".dat"));
                 vfs.read(&eqp).is_ok_and(|b| {
-                    String::from_utf8_lossy(&b)
+                    opensh_formats::text::decode_cp1252(&b)
                         .to_ascii_lowercase()
                         .contains(&tower.to_ascii_lowercase())
                 })

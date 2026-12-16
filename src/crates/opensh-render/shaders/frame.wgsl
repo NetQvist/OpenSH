@@ -284,7 +284,7 @@ fn ds_dome_stored(layer: f32, view: vec3<f32>) -> vec4<f32> {
 // exposure shows the band as stored: src/data_sky.rs `display_exposure`).
 fn ds_display(c: vec3<f32>) -> vec3<f32> {
     let ds = frame.data_sky;
-    let band = dot(ds.band_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)) / max(ds.sun.z, 1e-30);
+    let band = luminance(ds.band_color.rgb) / max(ds.sun.z, 1e-30);
     let norm = band / max(ds_tone_inverse(vec3<f32>(band)).x, 1e-12);
     return ds_tone_inverse(c) * norm * ds.sun.z;
 }
@@ -443,12 +443,12 @@ fn water_inscatter(dir: vec3<f32>, dist: f32, depth: f32) -> vec3<f32> {
     let e = e_sun * phase_sun + e_sky;
     // At least the dark-adapted night's light (the original's water stays a dim blue at
     // midnight; documentation/rendering/under-water.md, "Night").
-    let e_lum = max(dot(e, vec3<f32>(0.2126, 0.7152, 0.0722)), WATER_NIGHT_LIGHT);
+    let e_lum = max(luminance(e), WATER_NIGHT_LIGHT);
     let source = water_scattering() / (4.0 * 3.14159265) * e_lum;
     // Depth along the ray: depth − s·dir.y; integrand exp(−K_d·depth(s) − c·s). The
     // water's own glow fades with depth by the falloff's luminance, so its hue stays the
     // albedo's (the data's fog colour); lit surfaces take the falloff's tint (water_light).
-    let kd = vec3<f32>(dot(water_kd(), vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let kd = vec3<f32>(luminance(water_kd()));
     let k = max(c - kd * dir.y, vec3<f32>(1e-4));
     let along = (vec3<f32>(1.0) - exp(-k * dist)) / k;
     return source * exp(-kd * depth) * along;
@@ -506,4 +506,9 @@ fn water_glow(dir: vec3<f32>) -> vec3<f32> {
     // reflection seen along the water keeps its fitted brightness.
     let steep = smoothstep(0.35, 0.75, -dir.y);
     return mix(water_inscatter(dir, 1e4, 0.0), water_inscatter(flat_dir, 1e4, 0.0), WATER_GLOW_FLOOR * steep);
+}
+
+// The ambient light for a direction's height: the ground colour up to the sky colour.
+fn hemisphere(dir_y: f32) -> vec3<f32> {
+    return mix(frame.ground_color.rgb, frame.sky_color.rgb, clamp(dir_y * 0.5 + 0.5, 0.0, 1.0));
 }

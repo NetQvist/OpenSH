@@ -42,7 +42,8 @@ fn path(offset: DVec3) -> Vec<DVec3> {
 }
 
 #[test]
-fn convoy_with_weaving_escorts_runs_two_hours_without_collision() {
+#[ignore = "slow: two simulated hours of 22 ships"]
+fn stress_avoid_convoy_with_weaving_escorts_runs_two_hours_without_collision() {
     let mut state = SimState::new(11);
     let merchant = state.add_class(cargo());
     let escort = state.add_class(asw::stand_in_escort_class());

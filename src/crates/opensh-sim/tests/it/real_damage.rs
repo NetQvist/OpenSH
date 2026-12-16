@@ -145,7 +145,7 @@ fn real_damage_stock_sinking_times() {
 /// 15 minutes, and how (history: about half the ships hit once sank, most within 15 min).
 #[test]
 #[ignore]
-fn real_damage_one_hit_survey() {
+fn real_damage_slow_one_hit_survey() {
     for (label, vfs) in data_sets() {
         let start = Instant::now();
         let catalog = UnitCatalog::build(&vfs);

@@ -4,23 +4,13 @@
 //! interface as a texture and goes away when cleared. Every test skips cleanly when no GPU
 //! adapter is available.
 
+use crate::common::renderer;
 use glam::{DVec2, Vec3};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y, Orbit};
 use opensh_render::{
-    OceanCascade, OceanFrame, RenderError, Renderer, RendererOptions, RgbaImage, SecondaryView,
-    SecondaryWorld, UiCommand, UiFrame, UiRect, demo,
+    OceanCascade, OceanFrame, RenderError, Renderer, RgbaImage, SecondaryView, SecondaryWorld,
+    UiCommand, UiFrame, UiRect, demo,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 fn set_sea(r: &mut Renderer, grids: &opensh_ocean::FieldGrids) {
     let frame = OceanFrame {

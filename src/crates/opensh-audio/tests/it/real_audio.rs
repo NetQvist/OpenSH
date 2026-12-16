@@ -127,7 +127,7 @@ fn real_audio_decode_all_table_sounds() {
 
 #[test]
 #[ignore]
-fn real_audio_decode_every_sound_file() {
+fn real_audio_slow_decode_every_sound_file() {
     // Every .ogg and .wav of each set (speech, music, sea, UI ...), not only the table's;
     // the files are decoded on all cores.
     let mut failures = Vec::new();

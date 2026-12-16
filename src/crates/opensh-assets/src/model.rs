@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
+use opensh_core::color::srgb_to_linear;
 use opensh_formats::container::ObjectId;
 use opensh_formats::controllers::{self, Value};
 use opensh_formats::scene::{Mesh, Node, Scene, TextureRef};
@@ -1589,7 +1590,7 @@ fn paint_scheme(vfs: &Vfs, name: &str, path: &str, variant: u32) -> Option<Strin
         return None;
     }
     let (dir, file) = path.rsplit_once(['/', '\\']).unwrap_or(("", path));
-    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    let stem = opensh_vfs::without_extension(file);
     [variant, 1].into_iter().find_map(|n| {
         let candidate = format!("{stem}_T{n:02}.tga");
         vfs.exists(&format!("{dir}/{candidate}"))
@@ -1743,15 +1744,6 @@ fn texel_linear(map: &TextureAsset, u: f32, v: f32) -> Vec3 {
     }
 }
 
-/// sRGB transfer function to linear.
-pub fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
 /// Converts a raw mesh to an engine mesh: one vertex per distinct (position, UV, UV1)
 /// index triple, angle-weighted normals per position index (or stored `NORM`), triangles
 /// grouped by material.
@@ -1883,7 +1875,7 @@ pub(crate) fn angle_weighted_normals(positions: &[Vec3], mesh: &Mesh) -> Vec<Vec
 
 /// Whether a texture file name is a bump map (`<name>_B.<ext>`).
 fn is_bump_map(name: &str) -> bool {
-    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    let stem = opensh_vfs::without_extension(name);
     stem.len() > 2 && stem.to_ascii_lowercase().ends_with("_b")
 }
 
@@ -2006,12 +1998,6 @@ mod tests {
         // Missing slot → fallback material.
         let built = build_mesh(&m, &[], 9, None);
         assert_eq!(built.submeshes[0].material, 9);
-    }
-
-    #[test]
-    fn srgb_curve() {
-        assert!((srgb_to_linear(1.0) - 1.0).abs() < 1e-6);
-        assert!((srgb_to_linear(0.5) - 0.214).abs() < 1e-3);
     }
 
     /// A 2×1 light map: black (an atlas gap) and white.

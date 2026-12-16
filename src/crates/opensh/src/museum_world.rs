@@ -416,22 +416,7 @@ impl MuseumWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The data sets from `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` (relative
-    /// roots against `src/`).
-    fn data_sets() -> Vec<(&'static str, Vfs)> {
-        [
-            ("stock", "OPENSH_DATA"),
-            ("oae", "OPENSH_DATA_OAE"),
-            ("gwx", "OPENSH_DATA_GWX"),
-        ]
-        .into_iter()
-        .filter_map(|(label, var)| {
-            let root = opensh_testkit::data_root(var)?;
-            Some((label, Vfs::new([root]).ok()?))
-        })
-        .collect()
-    }
+    use opensh_testkit::fresh_sets as data_sets;
 
     /// Every set's museum mission loads with its three units (a VIIC, the Liberator, the
     /// merchant) and its traffic moves: the merchant steams its laps, the aircraft flies

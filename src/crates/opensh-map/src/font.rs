@@ -7,6 +7,7 @@
 
 use glam::DVec2;
 use opensh_formats::off;
+use opensh_formats::text::encode_cp1252_char;
 use opensh_ui::assets::{BitmapFont, TextureId};
 use opensh_vfs::Vfs;
 
@@ -197,10 +198,10 @@ impl ChartFont {
     }
 }
 
-/// Text as cp1252 codes (non-Latin-1 characters become `?`).
+/// Text as cp1252 codes (characters outside cp1252 become `?`).
 fn codes(text: &str) -> Vec<u8> {
     text.chars()
-        .map(|ch| u8::try_from(u32::from(ch)).unwrap_or(b'?'))
+        .map(|ch| encode_cp1252_char(ch).unwrap_or(b'?'))
         .collect()
 }
 

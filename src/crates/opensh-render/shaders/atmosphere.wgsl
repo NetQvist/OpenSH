@@ -3,7 +3,6 @@
 // aerial perspective (ocean.wgsl). Keep constants and formulas in step with src/sky.rs.
 // Needs the frame bindings (frame.wgsl) for the look-up tables.
 
-const PI: f32 = 3.14159265;
 const EARTH_RADIUS: f32 = 6360000.0;
 const ATMOSPHERE_RADIUS: f32 = 6460000.0;
 const MIN_ALTITUDE: f32 = 1.0;

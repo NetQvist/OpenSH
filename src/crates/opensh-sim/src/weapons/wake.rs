@@ -139,7 +139,7 @@ pub fn comb_course(heading: f64, torpedo_heading: f64) -> f64 {
     use std::f64::consts::{PI, TAU};
     let along = torpedo_heading.rem_euclid(TAU);
     let against = (torpedo_heading + PI).rem_euclid(TAU);
-    let turn = |to: f64| super::run::wrap_angle(to - heading).abs();
+    let turn = |to: f64| opensh_core::angle::wrap_pi(to - heading).abs();
     if turn(along) <= turn(against) {
         along
     } else {

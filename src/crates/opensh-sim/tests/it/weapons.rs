@@ -827,7 +827,8 @@ fn failure_counts(
 }
 
 #[test]
-fn dated_failures_follow_the_period_and_the_switch() {
+#[ignore = "slow: 800 torpedo shots"]
+fn stress_weapons_dated_failures_follow_the_period_and_the_switch() {
     use opensh_sim::tdc::Pistol;
     // Stock model (observer, 2026-12-12): a hit at right angles fails about 1/100 before and
     // after mid-1943; the dated bands are checked in `weapons::reliability`.

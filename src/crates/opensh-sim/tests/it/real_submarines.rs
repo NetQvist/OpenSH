@@ -149,7 +149,7 @@ fn real_submarine_dive_angles() {
 /// bare `unit_Ship` tree and no cfg `MaxSpeedSubmerged`) have no submerged row.
 #[test]
 #[ignore]
-fn real_submarine_telegraph_speeds() {
+fn real_submarine_slow_telegraph_speeds() {
     use glam::DVec3;
     use opensh_sim::{Body, Command, EngineOrder, Order, Side, SimState, TICKS_PER_SECOND, step};
     const STEPS: [EngineOrder; 5] = [
@@ -173,7 +173,7 @@ fn real_submarine_telegraph_speeds() {
                 continue;
             };
             let playable = vfs.read(&entry.cfg).is_ok_and(|b| {
-                String::from_utf8_lossy(&b)
+                opensh_formats::text::decode_cp1252(&b)
                     .lines()
                     .any(|l| l.replace(' ', "").eq_ignore_ascii_case("HumanPlayable=YES"))
             });

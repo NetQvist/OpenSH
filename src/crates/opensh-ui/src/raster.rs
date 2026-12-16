@@ -11,6 +11,7 @@
 //! Quad edges are anti-aliased by pixel coverage. Side areas of centred full-screen pages
 //! are filled by [`extend_edges`] (`DrawCmd::ExtendEdges`).
 
+use opensh_core::color::{linear_to_srgb, srgb_to_linear};
 use opensh_render::mipmap::MipLevel;
 use opensh_render::{RgbaImage, UiRect};
 
@@ -19,23 +20,6 @@ use crate::draw::{DrawCmd, DrawList};
 use crate::tree::Rect;
 
 type Px = [f32; 4];
-
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn linear_to_srgb(c: f32) -> f32 {
-    let c = c.clamp(0.0, 1.0);
-    if c <= 0.003_130_8 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    }
-}
 
 /// A premultiplied RGBA float image of sRGB-encoded (gamma) values: what the interface
 /// layers blend in.

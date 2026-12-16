@@ -22,7 +22,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use glam::{DVec2, DVec3, Mat4, Vec3};
-use opensh_app::sea::{SeaGrids, SeaUpload, compass_xz};
+use opensh_app::sea::{SeaGrids, SeaUpload};
+use opensh_core::angle::heading_xz;
 use opensh_ocean::SeaState;
 use opensh_render::{
     DrawInstance, EffectsFrame, PointEffect, PointEffectKind, Renderer, SmokeEmitter, SmokeKind,
@@ -135,7 +136,7 @@ impl SeaSettings {
     pub fn sea_state(&self) -> SeaState {
         SeaState::wind(
             self.wind.clamp(0.0, MAX_WIND),
-            compass_xz(self.wind_heading.to_radians()),
+            heading_xz(self.wind_heading.to_radians()),
         )
     }
 
@@ -160,7 +161,7 @@ impl SeaSettings {
     }
 
     fn relative_wind(&self) -> Vec3 {
-        let w = compass_xz(self.wind_heading.to_radians()) * self.wind.max(0.0);
+        let w = heading_xz(self.wind_heading.to_radians()) * self.wind.max(0.0);
         let ship = DVec2::new(0.0, -self.speed());
         let rel = w - ship;
         Vec3::new(rel.x as f32, 0.0, rel.y as f32)

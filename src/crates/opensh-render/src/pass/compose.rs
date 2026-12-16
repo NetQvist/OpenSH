@@ -91,7 +91,7 @@ impl ComposePass {
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("compose.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/compose.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(with_common!("compose.wgsl").into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("compose"),
@@ -224,7 +224,12 @@ impl ComposePass {
                 0.0,
             ],
             hdr: match inputs.hdr {
-                Some((peak, scale)) => [1.0, scale, encoded(peak), 0.0],
+                Some((peak, scale)) => [
+                    1.0,
+                    scale,
+                    opensh_core::color::linear_to_srgb_unclamped(peak),
+                    0.0,
+                ],
                 None => [0.0, 1.0, 1.0, 0.0],
             },
         };
@@ -325,14 +330,5 @@ impl ComposePass {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, bind_group, &[]);
         pass.draw(0..3, 0..1);
-    }
-}
-
-/// The sRGB encoding of a linear value (above 1 too: the curve continues).
-pub(crate) fn encoded(linear: f32) -> f32 {
-    if linear <= 0.003_130_8 {
-        linear * 12.92
-    } else {
-        1.055 * linear.powf(1.0 / 2.4) - 0.055
     }
 }

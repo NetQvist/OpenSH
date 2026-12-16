@@ -61,10 +61,7 @@ impl TorpedoBubbles {
 /// A virtual path without its extension, lower case (`.dat` and `.sim` share it).
 fn model_stem(path: &str) -> String {
     let lower = path.replace('\\', "/").to_ascii_lowercase();
-    match lower.rsplit_once('.') {
-        Some((stem, ext)) if !ext.contains('/') => stem.to_string(),
-        _ => lower,
-    }
+    opensh_vfs::without_extension(&lower).to_string()
 }
 
 /// The designation part of a torpedo root's name: the text after `_Torpedo_` (the

@@ -385,7 +385,7 @@ pub fn keel_of(vfs: &Vfs, table: &KeelTable, model: &str) -> KeelData {
         scale: table.scale,
         ..KeelData::default()
     };
-    let Some(stem) = model.strip_suffix(".dat") else {
+    let Some(zon_path) = opensh_vfs::sibling_of(model, "dat", "zon") else {
         return out;
     };
     // Shared with the unit's other readers during a load (`opensh_assets::shared::unit_scene`).
@@ -395,7 +395,7 @@ pub fn keel_of(vfs: &Vfs, table: &KeelTable, model: &str) -> KeelData {
     let halves = halves(&dat);
     out.sections = halves.0;
     out.break_z = halves.1;
-    let Ok(zon) = opensh_assets::shared::unit_scene(vfs, &format!("{stem}.zon")) else {
+    let Ok(zon) = opensh_assets::shared::unit_scene(vfs, &zon_path) else {
         return out;
     };
     for c in zon

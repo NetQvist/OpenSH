@@ -158,8 +158,8 @@ impl RadioContacts {
         };
         let ini = Ini::parse(&bytes, Comments::for_extension("cfg"));
         let get = |key: &str| {
-            ini.get("ContactSettings", key)
-                .and_then(|v| v.split(';').next()?.trim().parse::<f64>().ok())
+            ini.section("ContactSettings")
+                .and_then(|s| s.num(key))
                 .filter(|v| *v > 0.0)
         };
         if let Some(km) = get("Display Range To Important Radio Contacts") {
@@ -185,8 +185,8 @@ impl RadioContacts {
             }
         }
         if let Some(m) = ini
-            .get("ContactRange", "Long")
-            .and_then(|v| v.split(';').next()?.trim().parse::<f64>().ok())
+            .section("ContactRange")
+            .and_then(|s| s.num("Long"))
             .filter(|v| *v > 0.0)
         {
             out.long_range_m = m;

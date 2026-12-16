@@ -17,8 +17,9 @@ use std::f64::consts::PI;
 use glam::DVec3;
 
 use super::KNOT;
-use super::run::{Target, wrap_angle};
+use super::run::Target;
 use crate::state::{Body, UnitId};
+use opensh_core::angle::wrap_pi;
 
 /// GUESS: acquisition range of the acoustic seeker in metres for a target at or above
 /// [`NOISY_SPEED`] (no figure in the data, the manual or our history notes). To be measured.
@@ -108,7 +109,7 @@ impl Program {
             Program::Ladder { starboard, .. } => {
                 let side = if starboard { 1.0 } else { -1.0 };
                 let angle = side * alternate * PI;
-                (wrap_angle(course + angle), angle)
+                (wrap_pi(course + angle), angle)
             }
             Program::Zigzag {
                 base,
@@ -117,9 +118,9 @@ impl Program {
                 ..
             } => {
                 let side = if starboard { 1.0 } else { -1.0 };
-                let to = wrap_angle(base + side * alternate * angle);
+                let to = wrap_pi(base + side * alternate * angle);
                 let turn = if k == 0 {
-                    wrap_angle(to - course)
+                    wrap_pi(to - course)
                 } else {
                     2.0 * side * alternate * angle
                 };
@@ -195,7 +196,7 @@ pub fn steer(
             id
         });
     }
-    wrap_angle(*course - body.heading).clamp(-limit, limit)
+    wrap_pi(*course - body.heading).clamp(-limit, limit)
 }
 
 /// The loudest target the seeker hears: (unit, compass bearing). Heard if within the cone
@@ -219,7 +220,7 @@ pub fn seek(
             continue;
         }
         let bearing = d.x.atan2(-d.z);
-        if dist > 1e-6 && wrap_angle(bearing - body.heading).abs() > SEEKER_HALF_ANGLE {
+        if dist > 1e-6 && wrap_pi(bearing - body.heading).abs() > SEEKER_HALF_ANGLE {
             continue;
         }
         let score = heard / dist.max(1e-6);

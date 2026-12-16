@@ -22,7 +22,7 @@ fn save(list: &opensh_ui::draw::DrawList, ui: &Ui, name: &str) {
     let img = raster::rasterize(list, &ui.textures, W, H, [40, 46, 52, 255]);
     let dir = data::repo_root().join("tools/local/credits");
     std::fs::create_dir_all(&dir).expect("output folder");
-    opensh_app::image_io::save_image(&dir.join(format!("{name}.png")), &img).expect("still");
+    crate::common::save_image(&dir.join(format!("{name}.png")), &img).expect("still");
 }
 
 fn click(hud: &mut Hud, ui: &Ui, id: ItemId) {

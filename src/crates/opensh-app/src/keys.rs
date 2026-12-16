@@ -10,6 +10,8 @@
 
 use std::path::Path;
 
+use opensh_formats::ini::value_part;
+
 use winit::keyboard::KeyCode as K;
 
 /// A key with its modifiers.
@@ -354,7 +356,7 @@ pub fn file_commands(text: &str) -> Vec<Command> {
             continue;
         };
         let k = k.trim().to_ascii_lowercase();
-        let value = v.split(';').next().unwrap_or("").trim();
+        let value = value_part(v);
         if k == "name" {
             cur.display = value.to_string();
             cur.name = value.to_ascii_lowercase();
@@ -403,12 +405,7 @@ pub fn parse_wheel(text: &str) -> Vec<(String, bool, bool)> {
         };
         let k = k.trim().to_ascii_lowercase();
         if k == "name" {
-            name = v
-                .split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_ascii_lowercase();
+            name = value_part(v).to_ascii_lowercase();
         } else if k.starts_with("key") && !name.is_empty() {
             let mut parts = v.splitn(3, ',');
             let code = parts.next().unwrap_or("").trim().to_ascii_lowercase();
@@ -425,7 +422,7 @@ pub fn parse_wheel(text: &str) -> Vec<(String, bool, bool)> {
 pub fn parse_overrides(text: &str) -> Vec<(String, String, Vec<Binding>)> {
     text.lines()
         .filter_map(|line| {
-            let line = line.split(';').next().unwrap_or("");
+            let line = value_part(line);
             let (name, keys) = line.split_once('=')?;
             let name = name.trim();
             (!name.is_empty()).then(|| {
@@ -443,10 +440,8 @@ pub fn write_overrides(old: &str, changed: &[(String, Option<Vec<Binding>>)]) ->
     let mut out = String::new();
     let mut done = vec![false; changed.len()];
     for line in old.lines() {
-        let key = line
-            .split(';')
-            .next()
-            .and_then(|l| l.split_once('='))
+        let key = value_part(line)
+            .split_once('=')
             .map(|(n, _)| n.trim().to_ascii_lowercase());
         let hit = key.and_then(|k| changed.iter().position(|(n, _)| n.eq_ignore_ascii_case(&k)));
         match hit {
@@ -529,6 +524,13 @@ pub fn overrides_path(settings_file: Option<&Path>) -> Option<std::path::PathBuf
     settings_file
         .and_then(Path::parent)
         .map(|d| d.join("keys.ini"))
+}
+
+/// The text of the overrides file at `path` (invalid UTF-8 replaced); `None` if unreadable.
+pub fn read_overrides(path: &Path) -> Option<String> {
+    std::fs::read(path)
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 #[cfg(test)]

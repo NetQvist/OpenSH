@@ -1,25 +1,16 @@
 //! Hull damage marks (`documentation/rendering/hull-marks.md`): a mark darkens the struck
 //! side where it is, not the other side, and goes when cleared.
 
+use crate::common::mean_luminance;
+use crate::common::renderer;
 use glam::{Mat4, Vec3, Vec4};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::exposure::ExposureSettings;
 use opensh_render::primitives::cuboid;
 use opensh_render::{
     BloomSettings, ColorSpace, HullMark, HullMarkSet, HullMarksFrame, Lighting, MarkStyle,
-    MaterialDesc, RenderError, Renderer, RendererOptions, RgbaImage, SceneDesc, TextureData,
+    MaterialDesc, Renderer, RgbaImage, SceneDesc, TextureData,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 /// A black mask whose alpha falls off from the middle (like the data's), 32².
 fn mask() -> TextureData {
@@ -48,17 +39,6 @@ fn dirt() -> TextureData {
         pixels: [0, 0, 0, 255].repeat(4),
         color_space: ColorSpace::Srgb,
     }
-}
-
-fn mean_luminance(img: &RgbaImage, x0: u32, y0: u32, x1: u32, y1: u32) -> f32 {
-    let mut sum = 0.0;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let p = img.pixel(x, y);
-            sum += 0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2]);
-        }
-    }
-    sum / ((x1 - x0) * (y1 - y0)) as f32
 }
 
 #[test]

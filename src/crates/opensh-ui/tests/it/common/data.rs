@@ -7,26 +7,13 @@ use opensh_ui::screens::FrontEndData;
 use opensh_ui::settings::{Profile, RealismModel, Settings};
 use opensh_vfs::Vfs;
 
+/// The configured data sets as (label, VFS), each indexed afresh: a `Ui` takes its VFS by
+/// value, so the shared `Arc<Vfs>` of `opensh_testkit::data_sets` does not do.
+pub use opensh_testkit::fresh_sets as data_sets;
+
 /// The repository root (outputs go under its `tools/local/`, never relative to the crate).
 pub fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
-
-/// The configured data sets as (label, VFS), each indexed afresh: a `Ui` takes its VFS by
-/// value, so the shared `Arc<Vfs>` of `opensh_testkit::data_sets` does not do. Empty (with a
-/// message) if none is set.
-pub fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let out: Vec<_> = opensh_testkit::SETS
-        .iter()
-        .filter_map(|&(label, var)| {
-            let root = opensh_testkit::data_root(var)?;
-            Some((label, Vfs::new([root]).expect("data root readable")))
-        })
-        .collect();
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
 }
 
 /// Runs `f` for every configured data set with its own VFS (a `Ui` takes the VFS by value),

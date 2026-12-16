@@ -87,25 +87,8 @@ fn vs_main(in: VsIn) -> VsOut {
     return out;
 }
 
-const PI: f32 = 3.14159265;
-
-fn d_ggx(n_dot_h: f32, a2: f32) -> f32 {
-    let d = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
-    return a2 / (PI * d * d);
-}
-
-fn v_smith_ggx_correlated(n_dot_v: f32, n_dot_l: f32, a2: f32) -> f32 {
-    let gv = n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - a2) + a2);
-    let gl = n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - a2) + a2);
-    return 0.5 / max(gv + gl, 1e-5);
-}
-
 fn f_schlick(f0: vec3<f32>, cos_theta: f32) -> vec3<f32> {
     return f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - cos_theta, 5.0);
-}
-
-fn hemisphere(dir_y: f32) -> vec3<f32> {
-    return mix(frame.ground_color.rgb, frame.sky_color.rgb, clamp(dir_y * 0.5 + 0.5, 0.0, 1.0));
 }
 
 // Cosine of Snell's window's half-angle seen from the water (sin = 1 / WATER_IOR).
@@ -416,7 +399,7 @@ fn surface_detail(uv: vec2<f32>, world_pos: vec3<f32>) -> Detail {
 
 fn detail_height(uv: vec2<f32>, d: Detail) -> f32 {
     let c = textureSampleGrad(base_tex, base_samp, uv, d.duvx, d.duvy).rgb;
-    return sqrt(max(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0));
+    return sqrt(max(luminance(c), 0.0));
 }
 
 fn detail_normal(n: vec3<f32>, uv: vec2<f32>, d: Detail) -> vec3<f32> {
@@ -576,7 +559,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if frame.interior[0].w < 0.5 {
         // Outdoors: the art-directed fill light (src/weather.rs `object_fill`), greyer
         // than the sky's blue.
-        let fill_luma = dot(sky_fill, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let fill_luma = luminance(sky_fill);
         // At night the fill (and the moonlight above) takes the night's blue
         // (NIGHT_FILL_TINT): faces and hands read blue-grey as on the hull, not in their
         // daylight colours.

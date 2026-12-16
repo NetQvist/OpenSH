@@ -218,8 +218,5 @@ fn node_position(scene: &Scene, id: ObjectId) -> Option<Vec3> {
 
 /// The `.dsd` path of a model (`data/Sea/X/X.dat` → `data/Sea/X/X.dsd`).
 pub fn dsd_path(model: &str) -> Option<String> {
-    let stem = model
-        .strip_suffix(".dat")
-        .or_else(|| model.strip_suffix(".DAT"))?;
-    Some(format!("{stem}.dsd"))
+    opensh_vfs::sibling_of(model, "dat", "dsd")
 }

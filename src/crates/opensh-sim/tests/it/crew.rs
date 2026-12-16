@@ -257,7 +257,7 @@ fn fatigue_rates_and_recovery() {
     let s = crew.status(Compartment::CommandRoom);
     assert!((s.effect - 5.0 * (1.0 - 0.5 * 0.03)).abs() < 1e-9);
     // Clamped at the rank's maximum.
-    run(&mut w, 4 * 3600 * 20);
+    run(&mut w, 3600 * 20);
     let crew = c(&w);
     let m = &crew.members[usize::from(crew.members_in(Compartment::CommandRoom)[0])];
     assert_eq!(m.fatigue, 0.8);
@@ -276,7 +276,8 @@ fn rest_in_quarters() {
 /// Real timing from the stock rank table: hard station 0.05 per 10 min wears a man out
 /// (0.5) in 100 min; resting recovers one `FatigueStep` per 10 min.
 #[test]
-fn fatigue_timing_per_ten_minutes() {
+#[ignore = "slow: 200 simulated minutes of a crew"]
+fn stress_crew_fatigue_timing_per_ten_minutes() {
     let mut w = world();
     let mut r = w.state.crew.get(w.boat).unwrap().rules.clone();
     for rk in &mut r.ranks {

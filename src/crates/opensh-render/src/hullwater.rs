@@ -31,10 +31,11 @@ use std::f32::consts::TAU;
 
 use glam::{Vec2, Vec3};
 
-use crate::effects::particles::{Particle, ParticleGroups, emitted, smoothstep};
+use crate::effects::particles::{Particle, ParticleGroups, emitted};
 use crate::effects::sprites::SpriteLayer;
 use crate::effects::{heading_forward, rand3};
 use crate::refill;
+use opensh_core::math::smoothstep;
 
 /// Texels along each side of the map.
 pub const MAP_SIZE: usize = 256;

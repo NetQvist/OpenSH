@@ -105,7 +105,8 @@ fn tick(state: &mut SimState) -> Vec<SimEvent> {
 }
 
 #[test]
-fn broad_phase_matches_every_pair() {
+#[ignore = "slow: 270 units against brute force for 400 ticks"]
+fn stress_broad_phase_matches_every_pair() {
     let mut brute = scenario(31);
     brute.set_brute_force_pairs(true);
     let mut broad = scenario(31);
@@ -152,7 +153,8 @@ fn broad_phase_matches_every_pair() {
 /// The scenario with the player's boat in the middle of it: most units out of play
 /// (`detail`), a few in play round her, so collisions look only round those few.
 #[test]
-fn with_few_in_play_the_broad_phase_matches_every_pair() {
+#[ignore = "slow: 270 units against brute force for 600 ticks"]
+fn stress_broad_with_few_in_play_matches_every_pair() {
     let with_player = || {
         let mut state = scenario(17);
         // One side round her: only her reach keeps them in play.

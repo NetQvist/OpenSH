@@ -27,7 +27,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use glam::{DVec2, DVec3, Vec2, Vec3};
-use opensh_core::angle::heading_vector;
+use opensh_core::angle::{heading_vector, wrap_pi_shifted};
 use opensh_render::HullWater;
 use opensh_render::effects::{
     EffectsFrame, FIRE_SMOKE_LIFE, HullStrip, MAX_TRAIL_POINTS, PointEffect, PointEffectKind,
@@ -705,16 +705,6 @@ pub fn torpedo_classes(state: &SimState) -> impl Iterator<Item = &UnitClass> {
     state.classes.iter().chain(state.weapons.torpedo_kinds())
 }
 
-/// Compass heading → horizontal unit vector (mission frame `x` east, `z` south).
-/// `a` wrapped into `[−π, π)`.
-fn wrap_pi(a: f64) -> f64 {
-    (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
-}
-
-fn forward(heading: f64) -> DVec3 {
-    heading_vector(heading)
-}
-
 /// The sea's height above `p` (its `x, z`): the grids' reference point whose displaced
 /// surface point lies there (in a steep sea the drawn surface over a point is several
 /// metres of horizontal displacement away from the grid sample at the point itself).
@@ -1186,7 +1176,7 @@ impl EffectsTracker {
             // Every TRAIL_INTERVAL, and more often while the unit turns (a hard-over boat,
             // a torpedo's gyro turn), so the renderer's curve keeps the arc; on the lattice
             // of simulation time between the last snapshot and this one.
-            let turn = wrap_pi(u.heading - h0);
+            let turn = wrap_pi_shifted(u.heading - h0);
             let start = t0.max(now - TRAIL_LIFETIME);
             let mut k = (start / TRAIL_LATTICE).floor() + 1.0;
             while k * TRAIL_LATTICE <= now {
@@ -1197,7 +1187,7 @@ impl EffectsTracker {
                 if trail.front().is_none_or(|(t, _, h, _)| {
                     tau - t >= TRAIL_INTERVAL
                         || (tau - t >= TRAIL_TURN_MIN_INTERVAL
-                            && wrap_pi(heading - h).abs() >= TRAIL_TURN_STEP)
+                            && wrap_pi_shifted(heading - h).abs() >= TRAIL_TURN_STEP)
                 }) {
                     trail.push_front(trail_sample(tau, p0.lerp(u.position, a), heading));
                 }
@@ -1251,12 +1241,14 @@ impl EffectsTracker {
                         .trails
                         .get(&torpedo)
                         .and_then(|t| t.front())
-                        .map_or(DVec3::ZERO, |&(_, _, h, _)| -forward(h) * IMPACT_STANDOFF);
+                        .map_or(DVec3::ZERO, |&(_, _, h, _)| {
+                            -heading_vector(h) * IMPACT_STANDOFF
+                        });
                     let column = position + back;
                     self.burst(PointEffectKind::WaterColumn, column, true, t, IMPACT_COLUMN);
                     if let Some(&h) = self.headings.get(&target) {
                         for side in [-1.0, 1.0] {
-                            let p = column + forward(h) * (side * IMPACT_SPREAD);
+                            let p = column + heading_vector(h) * (side * IMPACT_SPREAD);
                             self.burst(
                                 PointEffectKind::WaterColumn,
                                 p,
@@ -1278,7 +1270,10 @@ impl EffectsTracker {
                         && (0.0..=BREAK_BURST_WINDOW).contains(&(t - hit))
                     {
                         self.burst(PointEffectKind::Explosion, at, false, t, BREAK_FIRE);
-                        let along = self.headings.get(&unit).map_or(DVec3::X, |&h| forward(h));
+                        let along = self
+                            .headings
+                            .get(&unit)
+                            .map_or(DVec3::X, |&h| heading_vector(h));
                         for (d, delay, strength) in BREAK_SECONDARIES {
                             let p = at + along * d;
                             self.burst(PointEffectKind::Explosion, p, false, t + delay, strength);
@@ -1651,7 +1646,7 @@ impl EffectsTracker {
                         // front), nothing ahead of it.
                         for (head, width) in mast_heads(u, pose, shape, input.periscope) {
                             if head.y > surface(input.sea, head) {
-                                let fwd = forward(pose.heading);
+                                let fwd = heading_vector(pose.heading);
                                 let at = DVec3::new(head.x, 0.0, head.z)
                                     - fwd * (0.5 * f64::from(FEATHER_LENGTH) + FEATHER_SET_BACK);
                                 let beam = width.max(FEATHER_BEAM);
@@ -1737,7 +1732,7 @@ impl EffectsTracker {
                 && let Some(set) = self.hull_strips.bubble_set(&u.class)
             {
                 let turn = opensh_sim::pose::pose_rotation(pose.heading, pose.pitch, pose.roll);
-                let velocity = (forward(pose.heading) * u.speed).as_vec3();
+                let velocity = (heading_vector(pose.heading) * u.speed).as_vec3();
                 for (i, n) in set.nodes.iter().enumerate() {
                     out.bubbles.push(opensh_render::HullBubble {
                         spray: set.spray,
@@ -1755,7 +1750,7 @@ impl EffectsTracker {
                 continue;
             }
             let top = shape.top.max(2.0);
-            let velocity = (forward(pose.heading) * u.speed).as_vec3();
+            let velocity = (heading_vector(pose.heading) * u.speed).as_vec3();
             let seed = u.id.0.wrapping_mul(7919);
             let density = (0.25 + 0.75 * u.shaft_share).clamp(0.2, 1.0) as f32;
             let size = (0.22 * beam).clamp(1.5, 6.0);
@@ -2131,12 +2126,13 @@ mod tests {
                 .map(|(w, _)| {
                     assert_eq!(w.beam, FEATHER_BEAM);
                     assert_eq!(w.length, FEATHER_LENGTH);
-                    f64::from(w.position.dot(forward(0.0).as_vec3())) + 0.5 * f64::from(w.length)
+                    f64::from(w.position.dot(heading_vector(0.0).as_vec3()))
+                        + 0.5 * f64::from(w.length)
                 })
                 .collect()
         };
         let pose = UnitPose::of(&unit(0, UnitKind::Submarine, 4.0, -9.0));
-        let along = |z: f32| pose_point(&pose, Vec3::new(0.0, 0.0, z)).dot(forward(0.0));
+        let along = |z: f32| pose_point(&pose, Vec3::new(0.0, 0.0, z)).dot(heading_vector(0.0));
         let both = feathers(&masts_frame(-9.0, 0.0, two_scopes(), [1.0, 1.0]));
         assert_eq!(both.len(), 2, "{both:?}");
         for (stem, z) in both.iter().zip([-1.4, -3.9]) {
@@ -2169,7 +2165,7 @@ mod tests {
             pitch,
             ..UnitPose::of(&unit(0, UnitKind::Submarine, 4.0, y))
         };
-        let fwd = forward(0.0);
+        let fwd = heading_vector(0.0);
         let mut last = f64::INFINITY;
         let mut report = Vec::new();
         for y in [0.5, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -5.0, -7.0] {
@@ -2319,7 +2315,7 @@ mod tests {
         // stem a little behind the head, nothing of the hull's wake or footprint ahead.
         let head = DVec3::new(0.0, 12.0, 2.0);
         let b = dive_frame(-11.0, 0.0, Some(head));
-        let fwd = forward(0.0);
+        let fwd = heading_vector(0.0);
         let head_along = pose_point(
             &UnitPose::of(&unit(0, UnitKind::Submarine, 4.0, -11.0)),
             head.as_vec3(),

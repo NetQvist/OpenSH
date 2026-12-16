@@ -365,6 +365,41 @@ pub fn extension_of(path: &str) -> String {
     }
 }
 
+/// `path` without the extension of its file name (the text after the last `.` of the part
+/// after the last `/` or `\`, and that dot); `path` itself if the file name has no dot.
+/// Dots in folder names are not extensions.
+pub fn without_extension(path: &str) -> &str {
+    let name_at = path.rfind(['/', '\\']).map_or(0, |i| i + 1);
+    match path[name_at..].rfind('.') {
+        Some(i) => &path[..name_at + i],
+        None => path,
+    }
+}
+
+/// The companion file of `path` with extension `ext` (given without the dot): the extension
+/// of the file name is replaced, whatever its case (`data/a.b/X.DAT`, `"eqp"` →
+/// `data/a.b/X.eqp`), or added if there is none. The rest of the path keeps its case and
+/// separators. For a unit's `.dat`/`.cfg` → `.val .sim .eqp .dsd .zon .cam`.
+pub fn sibling(path: &str, ext: &str) -> String {
+    format!("{}.{ext}", without_extension(path))
+}
+
+/// [`sibling`] only if the extension of `path` is `from` (any case): `None` otherwise (a
+/// model path that is not a `.dat` has no companions).
+pub fn sibling_of(path: &str, from: &str, ext: &str) -> Option<String> {
+    extension_of(path)
+        .eq_ignore_ascii_case(from)
+        .then(|| sibling(path, ext))
+}
+
+/// The root folder named by the environment variable `var` (`OPENSH_DATA`): `None` if it is
+/// unset or empty. Relative values are returned as they are (the caller resolves them).
+pub fn env_root(var: &str) -> Option<PathBuf> {
+    std::env::var_os(var)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
 /// Counters of the process's data access, for the load benchmark (`opensh::bench`,
 /// `documentation/game/load-benchmark/README.md`): root indexes (each [`Vfs::new`] walks its roots'
 /// folders) and whole-file reads through [`Vfs::read`]; with [`stats::enable_per_file`]
@@ -597,6 +632,22 @@ mod tests {
         assert_eq!(extension_of("data/a.b/C.Dat"), "dat");
         assert_eq!(extension_of("data/noext"), "");
         assert_eq!(extension_of("data/trailing."), "");
+    }
+
+    #[test]
+    fn siblings_replace_the_extension_of_the_file_name_in_any_case() {
+        assert_eq!(sibling("data/Sea/X/X.dat", "eqp"), "data/Sea/X/X.eqp");
+        assert_eq!(sibling("data/Sea/X/X.DAT", "val"), "data/Sea/X/X.val");
+        assert_eq!(sibling("data\\a.b\\X.Dat", "sim"), "data\\a.b\\X.sim");
+        assert_eq!(sibling("data/a.b/noext", "sim"), "data/a.b/noext.sim");
+        assert_eq!(without_extension("data/a.b/noext"), "data/a.b/noext");
+        assert_eq!(without_extension("x.tar.gz"), "x.tar");
+        assert_eq!(
+            sibling_of("a/B.DAT", "dat", "dsd").as_deref(),
+            Some("a/B.dsd")
+        );
+        assert_eq!(sibling_of("a/B.cfg", "dat", "dsd"), None);
+        assert_eq!(sibling_of("a/B", "dat", "dsd"), None);
     }
 
     #[test]

@@ -478,7 +478,8 @@ fn leak_stopped_after(w: &mut World) -> Option<f64> {
 }
 
 #[test]
-fn leaks_are_stopped_faster_by_a_manned_team_and_not_while_silent() {
+#[ignore = "slow: three runs of 1.5 simulated hours or more"]
+fn stress_wiring_leaks_are_stopped_faster_by_a_manned_team_and_not_while_silent() {
     let team = leak_stopped_after(&mut World::new(true, 0.0, 30_000.0)).unwrap();
     let mut w = World::new(true, 0.0, 30_000.0);
     w.crew_order(CrewCommand::ToQuarters(Compartment::DamageControl));

@@ -12,7 +12,7 @@ use std::f64::consts::{PI, TAU};
 use glam::DVec2;
 
 use super::solve::{compass, direction};
-use crate::weapons::run::wrap_angle;
+use opensh_core::angle::wrap_pi;
 
 /// Reticle graduations (manual p. 39): (small mark, large mark) in radians.
 pub mod reticle {
@@ -53,7 +53,7 @@ pub fn read_reticle(alpha: f64, mark: f64, fraction: f64) -> f64 {
 /// Angle on bow of a target on true `course` seen on true `bearing`, in (−π, π]; positive
 /// = the boat is on the target's starboard side (as the TDC keeps it).
 pub fn aob(bearing: f64, course: f64) -> f64 {
-    wrap_angle(bearing + PI - course)
+    wrap_pi(bearing + PI - course)
 }
 
 /// The target's true course from an AOB taken on `bearing` (inverse of [`aob`]), [0, 2π).
@@ -65,7 +65,7 @@ pub fn course_from_aob(bearing: f64, aob: f64) -> f64 {
 /// parallel to the target, the AOB from the target's `relative` bearing off the bow
 /// (positive to starboard), signed like [`aob`].
 pub fn aob_matching_course(relative: f64) -> f64 {
-    wrap_angle(relative - PI)
+    wrap_pi(relative - PI)
 }
 
 /// One timed sighting: when, the target's true bearing and range, and where the boat was.

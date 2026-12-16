@@ -270,7 +270,7 @@ impl StormLook {
             return Flash::default();
         };
         let at = Self::strike_point(anchor, s);
-        let color = srgb_to_linear(effect.light_color);
+        let color = opensh_core::color::srgb_to_linear_rgb(effect.light_color);
         let intensity = effect.intensity_at(age);
         let [bolt_layer, sky_layer, water_layer] = self.layers[s.effect];
         let mut sprites = Vec::new();
@@ -389,17 +389,6 @@ fn flash_light(
     let range = e.light_range.unwrap_or(100.0) * UNIT_METRES;
     let falloff = (range / distance_m.max(range)).powi(2);
     color * (intensity * envelope * falloff * FLASH_AMBIENT)
-}
-
-fn srgb_to_linear(c: Vec3) -> Vec3 {
-    let f = |v: f32| {
-        if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    Vec3::new(f(c.x), f(c.y), f(c.z))
 }
 
 fn texture(label: &str, i: &RgbaImage) -> TextureData {

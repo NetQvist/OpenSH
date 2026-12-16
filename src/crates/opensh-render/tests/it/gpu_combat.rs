@@ -4,24 +4,14 @@
 //! state between them, a muzzle flash lights its surroundings and expires. Every test
 //! skips cleanly when no GPU adapter is available.
 
+use crate::common::renderer;
 use glam::Vec3;
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::sky::sun_direction;
 use opensh_render::{
-    Burst, BurstKind, CombatFrame, EffectsSettings, Lighting, MuzzleFlash, RenderError, Renderer,
-    RendererOptions, RgbaImage, SceneDesc, ShellVisual, SkyDesc,
+    Burst, BurstKind, CombatFrame, EffectsSettings, Lighting, MuzzleFlash, Renderer, RgbaImage,
+    SceneDesc, ShellVisual, SkyDesc,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 fn camera() -> Camera {
     Camera::look_at(

@@ -23,10 +23,10 @@ use crate::text_ids as tx;
 use opensh_gamesound::messages::Messages;
 use std::f64::consts::TAU;
 
+use opensh_core::angle::wrap_pi;
 use opensh_render::RgbaImage;
 use opensh_render::overlay::{GLYPH, OverlayCanvas};
 use opensh_sim::sensors::ContactView;
-use opensh_sim::weapons::run::wrap_angle;
 use opensh_sim::{Snapshot, UnitKind};
 
 use crate::view::{View, ViewMode};
@@ -305,7 +305,7 @@ pub fn target_under_crosshair(
 ) -> Option<&ContactView> {
     lockable(snap)
         .filter(|c| target_kind(snap, c))
-        .map(|c| (c, wrap_angle(c.bearing - view_bearing).abs()))
+        .map(|c| (c, wrap_pi(c.bearing - view_bearing).abs()))
         .filter(|(_, off)| half_field.is_none_or(|h| *off <= h))
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(c, _)| c)
@@ -594,7 +594,7 @@ fn draw_bearing_scale(c: &mut OverlayCanvas, g: &OpticGeometry, relative: f64, t
     let last = (centre + span).ceil() as i64;
     let tick = (g.radius * 0.02).max(3.0);
     for d in (first..=last).step_by(step as usize) {
-        let off = wrap_angle((d as f64).to_radians() - relative);
+        let off = wrap_pi((d as f64).to_radians() - relative);
         if off.abs() >= std::f64::consts::FRAC_PI_2 {
             continue;
         }
@@ -648,7 +648,7 @@ fn draw_lock(
     let Some(contact) = lockable_view(m.snap, lock) else {
         return;
     };
-    let off = wrap_angle(contact.bearing - m.view_bearing);
+    let off = wrap_pi(contact.bearing - m.view_bearing);
     if off.abs() > g.half_field {
         return;
     }

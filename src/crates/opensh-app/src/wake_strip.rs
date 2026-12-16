@@ -237,10 +237,7 @@ fn strip_of(c: &opensh_formats::scene::Controller) -> Option<WakeData> {
 
 /// The `.val` path next to a unit's model `dat_path`.
 pub fn val_path(dat_path: &str) -> Option<String> {
-    let stem = dat_path
-        .strip_suffix(".dat")
-        .or_else(|| dat_path.strip_suffix(".DAT"))?;
-    Some(format!("{stem}.val"))
+    opensh_vfs::sibling_of(dat_path, "dat", "val")
 }
 
 /// Reads the wake strip of the unit whose model is `dat_path`; `None` when its `.val` is
@@ -274,8 +271,7 @@ pub fn read_unit(vfs: &Vfs, dat_path: &str) -> Vec<WakeData> {
         .and_then(|p| parse(&p))
         .map(|val| all_from_scenes(&val, Some(&dat), Some(lift)))
         .unwrap_or_default();
-    let stem = dat_path.rsplit_once('.').map_or(dat_path, |(s, _)| s);
-    if let Ok(eqp) = vfs.read(&format!("{stem}.eqp")) {
+    if let Ok(eqp) = vfs.read(&opensh_vfs::sibling(dat_path, "eqp")) {
         let options = opensh_assets::unit::UnitOptions::default();
         for e in opensh_assets::unit::select_equipment(&eqp, &options) {
             let link = e.link.replace('\\', "/");

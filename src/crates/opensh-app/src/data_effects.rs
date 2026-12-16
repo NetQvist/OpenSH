@@ -23,6 +23,7 @@ use glam::Vec3;
 use opensh_assets::frame::UNIT_METRES;
 use opensh_assets::particle_gen::{self, Blending, EffectGen, MATERIAL_LIBRARY, PARTICLE_LIBRARY};
 use opensh_assets::{AssetCache, TextureAsset};
+use opensh_core::color::srgb_u8_to_linear;
 use opensh_formats::container::ObjectId;
 use opensh_formats::controllers::{self, PropertyTree, Value};
 use opensh_render::scene::{ColorSpace, TextureData};
@@ -618,7 +619,7 @@ pub fn data_bitmap(
             Some((*t, *c))
         })
         .map(|(t, c)| {
-            let lin = |v: u8| srgb_to_linear(f32::from(v) / 255.0);
+            let lin = srgb_u8_to_linear;
             (
                 t,
                 Vec3::new(lin(c[0]), lin(c[1]), lin(c[2])) * b.colour_scale,
@@ -673,19 +674,11 @@ fn texture_mean(rgba: &[u8]) -> Option<Vec3> {
     let (mut sum, mut w) = (Vec3::ZERO, 0.0f64);
     for p in rgba.chunks_exact(4) {
         let a = f32::from(p[3]) / 255.0;
-        let lin = |v: u8| srgb_to_linear(f32::from(v) / 255.0);
+        let lin = srgb_u8_to_linear;
         sum += Vec3::new(lin(p[0]), lin(p[1]), lin(p[2])) * a;
         w += f64::from(a);
     }
     (w > 0.0).then(|| sum / w as f32)
-}
-
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
 }
 
 #[cfg(test)]

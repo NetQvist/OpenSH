@@ -87,7 +87,7 @@ fn real_fire_zones_survey() {
 
 #[test]
 #[ignore]
-fn real_fire_tanker_torpedoed_in_a_convoy() {
+fn real_fire_slow_tanker_torpedoed_in_a_convoy() {
     for (label, vfs) in data_sets() {
         let catalog = UnitCatalog::build(&vfs);
         let (mut burned, mut oil, mut lost, mut still, mut runs) = (0, 0, 0, 0, 0);

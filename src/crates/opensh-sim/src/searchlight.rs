@@ -92,8 +92,7 @@ pub fn fit_unit(
     if state.units[id.index()].kind != UnitKind::Ship {
         return;
     }
-    let stem = model.rsplit_once('.').map_or(model, |(s, _)| s);
-    let Ok(bytes) = vfs.read(&format!("{stem}.eqp")) else {
+    let Ok(bytes) = vfs.read(&opensh_vfs::sibling(model, "eqp")) else {
         return;
     };
     let options = opensh_assets::unit::UnitOptions {

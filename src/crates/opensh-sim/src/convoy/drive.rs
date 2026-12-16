@@ -212,7 +212,7 @@ pub(super) fn advance_guide(
         c.reaction = Reaction::Steady;
     }
     let offset = c.offset(tick);
-    let fwd = forward(c.axis);
+    let fwd = heading_vector(c.axis);
     let (mut lag, mut n) = (0.0, 0.0);
     for m in c
         .members
@@ -225,7 +225,7 @@ pub(super) fn advance_guide(
     }
     let lag = if n > 0.0 { lag / n } else { 0.0 };
     let pace = (1.0 - lag / cfg.catch_up).clamp(0.3, 1.0);
-    c.velocity = forward(c.axis + offset) * soa * pace;
+    c.velocity = heading_vector(c.axis + offset) * soa * pace;
     c.guide += c.velocity * DT;
     offset
 }
@@ -282,7 +282,7 @@ pub(super) fn steer_members(
         let err = target - pos;
         let (course, speed) = station_course(&cfg, f, escort, target, pos, top, k);
         if m.merchant {
-            let (behind, out) = straggling(&cfg, m.behind, err.dot(forward(axis)), tick);
+            let (behind, out) = straggling(&cfg, m.behind, err.dot(heading_vector(axis)), tick);
             m.behind = behind;
             if out {
                 straggle.push(k);

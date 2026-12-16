@@ -4,6 +4,7 @@
 //! nextest filters and `tools/test.py area` rely on.
 #![allow(clippy::float_cmp, clippy::unwrap_used)]
 
+mod common;
 mod gpu_combat;
 mod gpu_cull;
 mod gpu_data_sky;

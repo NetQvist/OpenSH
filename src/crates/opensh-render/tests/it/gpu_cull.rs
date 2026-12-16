@@ -5,24 +5,13 @@
 //! unculled one, and the event camera's inset culls for its own camera. Every test skips
 //! cleanly when no GPU adapter is available.
 
+use crate::common::renderer;
 use glam::{Mat4, Vec3, Vec4};
 use opensh_render::primitives::{cuboid, quad};
 use opensh_render::scene::{MaterialDesc, SceneDesc};
 use opensh_render::{
-    Camera, CullSettings, DrawInstance, FrameDesc, Lighting, RenderError, Renderer,
-    RendererOptions, SecondaryView, UploadedScene,
+    Camera, CullSettings, DrawInstance, FrameDesc, Lighting, SecondaryView, UploadedScene,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 const W: u32 = 320;
 const H: u32 = 240;

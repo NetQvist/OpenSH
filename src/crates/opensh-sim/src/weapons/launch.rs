@@ -88,7 +88,7 @@ pub fn program(
         }
         Guidance::Programmed { straight_run } => Program::Zigzag {
             straight_run: straight(Some(*straight_run)),
-            base: run::wrap_angle(launch_heading + settings.second_gyro),
+            base: opensh_core::angle::wrap_pi(launch_heading + settings.second_gyro),
             leg: settings.leg.unwrap_or(DEFAULT_LEG).max(1.0),
             angle: settings.angle.clamp(0.0, std::f64::consts::PI),
             starboard: settings.starboard,
@@ -283,7 +283,7 @@ pub fn fire(
     } else {
         body.heading
     };
-    let gyro = run::wrap_angle(course - launch_heading)
+    let gyro = opensh_core::angle::wrap_pi(course - launch_heading)
         .clamp(-params.max_gyro_angle, params.max_gyro_angle);
     let half_length = state.weapons.hulls[shooter.index()].map_or(0.0, |h| h.length / 2.0);
     let dir = heading_vector(launch_heading);
@@ -291,7 +291,7 @@ pub fn fire(
     position.y = -(body.depth().max(0.0) + TUBE_DEPTH);
     let torpedo_body = Body {
         position,
-        heading: run::wrap_angle(launch_heading),
+        heading: opensh_core::angle::wrap_pi(launch_heading),
         speed,
         ..Body::default()
     };
@@ -304,7 +304,7 @@ pub fn fire(
     );
     let mut run = TorpedoRun {
         shooter,
-        course: run::wrap_angle(launch_heading + gyro),
+        course: opensh_core::angle::wrap_pi(launch_heading + gyro),
         depth: depth.clamp(MIN_RUNNING_DEPTH, MAX_RUNNING_DEPTH),
         speed,
         range,

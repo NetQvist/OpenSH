@@ -15,6 +15,8 @@
 //! Lighting using Seamless Transitions from Geometry to BRDF", Eurographics 2010).
 
 use glam::DVec2;
+use opensh_core::color::{luminance, luminance_rgb, srgb_to_linear, srgb_to_linear_rgb};
+use opensh_core::math::smoothstep;
 use thiserror::Error;
 
 /// Most cascades the ocean pass samples.
@@ -333,13 +335,7 @@ impl UnderwaterLook {
     /// luminance (the glow's fade) from the first two, its spread between the channels
     /// (the light's colour on surfaces) from the third.
     pub fn from_fog(fog: glam::Vec3, extinction: f32) -> Self {
-        let lin = |c: glam::Vec3| {
-            glam::Vec3::new(
-                srgb_to_linear(c.x),
-                srgb_to_linear(c.y),
-                srgb_to_linear(c.z),
-            )
-        };
+        let lin = srgb_to_linear_rgb;
         // Brightness from the fog colour's luminance in linear light, hue from its display
         // values raised to UNDERWATER_HUE_GAMMA (the linear values' hue came out far too
         // saturated after tone mapping, the display values' too grey).
@@ -438,11 +434,7 @@ impl WaterLook {
     /// luminance of [`Self::wake`] over that of [`Self::light`] in linear light (stock: about
     /// 23 by day, 10 at night). 0 without a water colour.
     pub fn wake_over_body(&self) -> f32 {
-        let lum = |c: glam::Vec3| {
-            0.2126 * srgb_to_linear(c.x)
-                + 0.7152 * srgb_to_linear(c.y)
-                + 0.0722 * srgb_to_linear(c.z)
-        };
+        let lum = |c: glam::Vec3| luminance_rgb(c.to_array().map(srgb_to_linear));
         let (w, b) = (lum(self.wake), lum(self.light));
         if b > 1e-5 && w.is_finite() {
             (w / b).min(200.0)
@@ -454,11 +446,7 @@ impl WaterLook {
     /// The wake foam's colour seen from under the water ([`Self::wake_under`]) in linear
     /// light: the share of the light through the surface its underside sends down.
     pub fn wake_under_linear(&self) -> glam::Vec3 {
-        glam::Vec3::new(
-            srgb_to_linear(self.wake_under.x),
-            srgb_to_linear(self.wake_under.y),
-            srgb_to_linear(self.wake_under.z),
-        )
+        srgb_to_linear_rgb(self.wake_under)
     }
 
     /// The wake foam's hue: [`Self::wake`] in linear light over its luminance (Rec. 709),
@@ -466,12 +454,8 @@ impl WaterLook {
     /// 50, 75, 101 about 0.5, 1.05, 2.0, the dusk 202, 172, 159 about 1.35, 0.94, 0.82).
     /// Black or invalid: white.
     pub fn wake_chroma(&self) -> glam::Vec3 {
-        let lin = glam::Vec3::new(
-            srgb_to_linear(self.wake.x),
-            srgb_to_linear(self.wake.y),
-            srgb_to_linear(self.wake.z),
-        );
-        let lum = lin.dot(glam::Vec3::new(0.2126, 0.7152, 0.0722));
+        let lin = srgb_to_linear_rgb(self.wake);
+        let lum = luminance(lin);
         if lum.is_finite() && lum > 1e-4 {
             (lin / lum).min(glam::Vec3::splat(2.5))
         } else {
@@ -482,13 +466,7 @@ impl WaterLook {
     /// The body colours as linear reflectances relative to the haze: each colour in
     /// linear light divided by the haze's luminance (at most 1 per channel).
     pub(crate) fn relative_body(&self) -> (glam::Vec3, glam::Vec3) {
-        let lin = |c: glam::Vec3| {
-            glam::Vec3::new(
-                srgb_to_linear(c.x),
-                srgb_to_linear(c.y),
-                srgb_to_linear(c.z),
-            )
-        };
+        let lin = srgb_to_linear_rgb;
         let haze = luminance(lin(self.haze)).max(HAZE_LUMINANCE_FLOOR);
         let rel = |c| (lin(c) / haze).min(glam::Vec3::ONE);
         (rel(self.light), rel(self.dark))
@@ -573,19 +551,6 @@ fn clear_body_scale(lighting: &crate::scene::Lighting, glow: glam::Vec3) -> f32 
     }
 }
 
-/// Relative luminance (Rec. 709) of a linear colour.
-pub(crate) fn luminance(c: glam::Vec3) -> f32 {
-    c.dot(glam::Vec3::new(0.2126, 0.7152, 0.0722))
-}
-
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
 /// Total mean-square slope of a clean sea surface at wind speed `u` (m/s, at 12.5 m), from
 /// C. Cox and W. Munk, "Measurement of the roughness of the sea surface from photographs
 /// of the sun's glitter", J. Opt. Soc. Am. 44 (1954): `0.003 + 5.12·10⁻³ U`.
@@ -634,8 +599,7 @@ const WHITECAP_COVERAGE: [(f32, f32); 6] = [
 /// up to 10 m/s, full from 17 m/s (Beaufort 6 to 8: "foam blown in streaks along the
 /// wind", `notes/history/weather-and-sea.md`; the original's storm, 15 m/s, shows them).
 pub fn foam_streaks(u: f32) -> f32 {
-    let t = ((u - 10.0) / 7.0).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+    smoothstep(10.0, 17.0, u)
 }
 
 /// Widest Jacobian range over which whitecap foam ramps in around the threshold.

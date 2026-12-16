@@ -373,7 +373,7 @@ fn shelled(
 /// armour, comes out lighter.
 #[test]
 #[ignore]
-fn real_shelling_ten_minutes_at_900_m() {
+fn real_shelling_slow_ten_minutes_at_900_m() {
     let verbose = std::env::var_os("OPENSH_VERBOSE").is_some();
     let mut failures = Vec::new();
     for (label, vfs) in data_sets() {

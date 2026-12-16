@@ -6,6 +6,7 @@
 
 use glam::{Vec2, Vec3};
 use opensh_assets::AssetCache;
+use opensh_core::color::srgb_u8_to_linear;
 use opensh_formats::controllers::{self, Value};
 use opensh_render::{FUNNEL_CURVE_KEYS, FunnelSmokeLook, Renderer};
 use opensh_vfs::Vfs;
@@ -91,7 +92,11 @@ pub fn look(vfs: &Vfs, cache: &mut AssetCache) -> Option<FunnelSmokeLook> {
         .filter_map(|k| match k {
             Value::Tuple(v) if v.len() == 3 => {
                 let [r, g, b, _] = v[1].as_rgba()?.components();
-                let c = Vec3::new(srgb(r), srgb(g), srgb(b));
+                let c = Vec3::new(
+                    srgb_u8_to_linear(r),
+                    srgb_u8_to_linear(g),
+                    srgb_u8_to_linear(b),
+                );
                 Some((v[0].as_f32()?, c, v[2].as_f32()?))
             }
             _ => None,
@@ -136,21 +141,16 @@ pub fn look(vfs: &Vfs, cache: &mut AssetCache) -> Option<FunnelSmokeLook> {
     Some(out.sanitized())
 }
 
-fn srgb(c: u8) -> f32 {
-    let c = f32::from(c) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
 /// Mean linear colour of RGBA8 sRGB pixels, weighted by alpha.
 fn mean_colour(rgba: &[u8]) -> Option<Vec3> {
     let (mut sum, mut w) = (Vec3::ZERO, 0.0f64);
     for p in rgba.chunks_exact(4) {
         let a = f32::from(p[3]) / 255.0;
-        sum += Vec3::new(srgb(p[0]), srgb(p[1]), srgb(p[2])) * a;
+        sum += Vec3::new(
+            srgb_u8_to_linear(p[0]),
+            srgb_u8_to_linear(p[1]),
+            srgb_u8_to_linear(p[2]),
+        ) * a;
         w += f64::from(a);
     }
     (w > 0.0).then(|| sum / w as f32)

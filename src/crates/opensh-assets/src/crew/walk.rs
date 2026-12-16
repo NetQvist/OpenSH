@@ -11,6 +11,7 @@
 //! the way he walks ([`Stride`]).
 
 use glam::{Mat4, Vec3};
+use opensh_core::angle::wrap_pi_shifted_f32;
 
 /// Walking speed (m/s; *guess*: an unhurried walk in a narrow boat).
 pub const WALK_SPEED: f32 = 1.2;
@@ -56,20 +57,11 @@ impl Stride {
     /// Turns toward the heading (or back to none) at [`WALK_TURN_DEGREES`] over `dt`
     /// seconds, the shortest way round; `own` is the figure's own turn.
     pub fn turn_step(&mut self, own: f32, dt: f32) {
-        let want = self.heading.map_or(0.0, |h| wrap_angle(h - own));
+        let want = self.heading.map_or(0.0, |h| wrap_pi_shifted_f32(h - own));
         let step = WALK_TURN_DEGREES.to_radians() * dt.max(0.0);
-        let d = wrap_angle(want - self.turn);
-        self.turn = wrap_angle(self.turn + d.clamp(-step, step));
+        let d = wrap_pi_shifted_f32(want - self.turn);
+        self.turn = wrap_pi_shifted_f32(self.turn + d.clamp(-step, step));
     }
-}
-
-/// An angle wrapped into −π..π.
-fn wrap_angle(a: f32) -> f32 {
-    use std::f32::consts::{PI, TAU};
-    if !a.is_finite() {
-        return 0.0;
-    }
-    (a + PI).rem_euclid(TAU) - PI
 }
 
 /// Where a figure is.

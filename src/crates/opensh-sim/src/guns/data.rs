@@ -408,11 +408,7 @@ impl GunLibrary {
     pub fn load(vfs: &Vfs) -> Self {
         let mut lib = Self::default();
         let entries = vfs.files_in("data/Library");
-        let stem = |p: &str| {
-            p.rsplit_once('.')
-                .map_or(p, |(s, _)| s)
-                .to_ascii_lowercase()
-        };
+        let stem = |p: &str| opensh_vfs::without_extension(p).to_ascii_lowercase();
         let sims: std::collections::BTreeSet<String> = entries
             .iter()
             .filter(|e| e.extension() == "sim")
@@ -456,11 +452,9 @@ impl GunLibrary {
                     continue;
                 }
             };
-            let dat = path
-                .rsplit_once('.')
-                .filter(|(_, ext)| !ext.eq_ignore_ascii_case("dat"))
-                .map(|(stem, _)| format!("{stem}.dat"))
-                .and_then(|d| vfs.read(&d).ok())
+            let dat = Some(path)
+                .filter(|p| !opensh_vfs::extension_of(p).eq_ignore_ascii_case("dat"))
+                .and_then(|p| vfs.read(&opensh_vfs::sibling(p, "dat")).ok())
                 .and_then(|b| Scene::parse_names(&b).ok());
             scenes.push((path.clone(), scene, dat));
         }
@@ -649,11 +643,11 @@ impl GunLibrary {
         date: u32,
         loadout: Option<&str>,
     ) -> Vec<Arc<GunParams>> {
-        let Some(stem) = model.strip_suffix(".dat") else {
+        if !opensh_vfs::extension_of(model).eq_ignore_ascii_case("dat") {
             return Vec::new();
-        };
+        }
         let mut out = Vec::new();
-        if let Ok(bytes) = vfs.read(&format!("{stem}.eqp")) {
+        if let Ok(bytes) = vfs.read(&opensh_vfs::sibling(model, "eqp")) {
             let options = opensh_assets::unit::UnitOptions {
                 date: Some(date),
                 loadout: loadout.map(str::to_string),
@@ -667,7 +661,9 @@ impl GunLibrary {
         }
         // The unit's files are shared with its other readers during a load
         // (`opensh_assets::shared::unit_scene`).
-        if let Ok(scene) = opensh_assets::shared::unit_scene(vfs, &format!("{stem}.sim")) {
+        if let Ok(scene) =
+            opensh_assets::shared::unit_scene(vfs, &opensh_vfs::sibling(model, "sim"))
+        {
             let dat = opensh_assets::shared::unit_scene(vfs, model).ok();
             for c in scene.controllers.iter().filter(|c| c.class == "wpn_Cannon") {
                 let Some(t) = tree(c) else { continue };

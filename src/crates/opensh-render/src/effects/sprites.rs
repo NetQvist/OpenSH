@@ -5,7 +5,7 @@
 //! ([`crate::Renderer::set_wake_foam_texture`], [`crate::Renderer::set_effect_sprite`],
 //! converted by [`sprite_from_texture`]). Deterministic: integer hashes only.
 
-use super::hash_triple;
+use super::rand3;
 
 /// Edge of each particle sprite (texels).
 pub(crate) const SPRITE_SIZE: u32 = 128;
@@ -97,7 +97,7 @@ fn value_noise(u: f32, v: f32, period: u32, seed: u32) -> f32 {
     let wrap = |i: f32| (i as i64).rem_euclid(i64::from(period)) as u32;
     let (x0, y0) = (wrap(xi), wrap(yi));
     let (x1, y1) = ((x0 + 1) % period, (y0 + 1) % period);
-    let h = |a: u32, b: u32| (hash_triple(a, b, seed) >> 8) as f32 / 16_777_216.0;
+    let h = |a: u32, b: u32| rand3(a, b, seed);
     let top = h(x0, y0) + (h(x1, y0) - h(x0, y0)) * fx;
     let bottom = h(x0, y1) + (h(x1, y1) - h(x0, y1)) * fx;
     top + (bottom - top) * fy
@@ -127,8 +127,8 @@ fn worley(u: f32, v: f32, cells: u32, seed: u32) -> (f32, f32) {
                 cx.rem_euclid(i64::from(cells)) as u32,
                 cy.rem_euclid(i64::from(cells)) as u32,
             );
-            let jx = (hash_triple(wx, wy, seed) >> 8) as f32 / 16_777_216.0;
-            let jy = (hash_triple(wx, wy, seed ^ 0x5bd1_e995) >> 8) as f32 / 16_777_216.0;
+            let jx = rand3(wx, wy, seed);
+            let jy = rand3(wx, wy, seed ^ 0x5bd1_e995);
             let (px, py) = (cx as f32 + jx, cy as f32 + jy);
             let d = ((px - x).powi(2) + (py - y).powi(2)).sqrt();
             if d < d1 {
@@ -287,7 +287,7 @@ pub(crate) fn sprite_from_texture(
             }
             let k = (tx * ty) as f32;
             let [r, g, b, a] = acc.map(|c| c / k);
-            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let lum = opensh_core::color::luminance_rgb([r, g, b]);
             texels.push(match mode {
                 SpriteAlpha::Alpha => (lum, a),
                 SpriteAlpha::Luminance => (1.0, lum.max(r.max(g).max(b))),

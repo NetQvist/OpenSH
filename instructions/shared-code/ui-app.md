@@ -7,7 +7,7 @@ Building blocks of `opensh-ui`, `opensh-app`, `opensh-present`, `opensh-map`, `o
 | Need | Use | Crate |
 |------|-----|-------|
 | Original 2D screens: page lookup, canvas, ADR 0008 placement, bitmap fonts, draw list, CPU 2D raster, hit-testing | `Ui`, `tree::UiTree`, `placement::PagePlacement`, `draw::DrawList`, `raster::rasterize`, `state::UiState` | `opensh-ui` |
-| Interface item lookup by layout name (trimmed, case-insensitive; the only name compare): under a node, a direct child, across a screen's pages | `hud::find::{is_named, node, id, path, child, children, in_pages}`; screens use `ScreenCtx::{item_named, items_named, is_named}` | `opensh-ui` |
+| Interface item lookup by layout name (trimmed, case-insensitive; the only name compare): under a node, a direct child, across a screen's pages | `hud::find::{is_named, same_name (two names held as text), node, id, path, child, children, in_pages}`; screens use `ScreenCtx::{item_named, items_named, is_named}` | `opensh-ui` |
 | Menu string as shown (first `;` alternative, trailing blanks trimmed); the first alternative of any `;` value | `Ui::menu_string`, `format::first_alternative` (never re-split `;` by hand) | `opensh-ui` |
 | A line's width in a layout font; the pointer tooltip box (front-end hotspots; a screen opts in with `Screen::cursor_tooltips`) | `Ui::text_width`, `Ui::cursor_tooltip`, `Ui::tooltip_font` | `opensh-ui` |
 | Officer face pictures (`Off0<a><b>`: photo, portrait strip) | `assets::officer_face_stem` | `opensh-ui` |
@@ -22,7 +22,7 @@ Building blocks of `opensh-ui`, `opensh-app`, `opensh-present`, `opensh-map`, `o
 | Need | Use | Crate |
 |------|-----|-------|
 | Mouse-look drags: cursor hidden and held at the drag's start, raw motion turns the view, a click without travel stays a click (never grab the cursor by hand) | `drag_look::DragLook` (`press`, `raw_motion`, `cursor_moved`, `release`, `cancel`, `apply`) | `opensh-app` |
-| Key bindings: the data's keyboard command files, chords with mouse flags, key names, the `keys.ini` overrides (read, written), the profile's pack keys | `keys::{file_commands, parse_binding, binding_name, write_overrides, aliases, Binding, Chord}` (`opensh_present::keymap` re-exports them and adds what each command does) | `opensh-app` |
+| Key bindings: the data's keyboard command files, chords with mouse flags, key names, the `keys.ini` overrides (read, written), the profile's pack keys | `keys::{file_commands, parse_binding, binding_name, read_overrides, write_overrides, aliases, Binding, Chord}` (`opensh_present::keymap` re-exports them and adds what each command does) | `opensh-app` |
 | Background loading with one observer thread, newest request wins | `worker::{LoadWorker, Done}` (generic over the request key; the viewer's models and the game's museum models) | `opensh-app` |
 | Logging setup in a binary | `logging::init_logging` | `opensh-app` |
 | Open data roots and mod layers from flags / `OPENSH_DATA` / `OPENSH_MODS` | `data::{open_layers, try_open_layers, open_vfs, try_open_vfs}` | `opensh-app` |

@@ -6,6 +6,7 @@
 
 use anyhow::{Context, Result};
 use glam::Vec3;
+use opensh_core::color::{luminance, srgb_to_linear_rgb_clamped};
 use opensh_render::scene::{ColorSpace, TextureData};
 use opensh_render::{SkyImages, SkyLook};
 use opensh_vfs::Vfs;
@@ -178,8 +179,7 @@ pub fn cloud_fog_ends(scene: &SkyScene, fog_level: f32) -> Option<(f32, f32)> {
 /// glint keeps the sun's colour; *our reading*); 0 when the reference is black (the data
 /// gives no glitter in clear weather either).
 pub fn relative_reflect(reflect: Vec3, clear: Vec3) -> Vec3 {
-    let lin = opensh_render::data_sky::srgb_to_linear;
-    let luma = |c: Vec3| lin(c).dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    let luma = |c: Vec3| luminance(srgb_to_linear_rgb_clamped(c));
     let l = luma(clear);
     if l <= 1e-6 {
         return Vec3::ZERO;

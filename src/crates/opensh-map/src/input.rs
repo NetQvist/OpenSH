@@ -10,13 +10,14 @@ use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
 use super::draw::Canvas;
-use super::text::{aob_text, deg};
-use super::tools::{Measurement, Tool, ToolAction, nearest, wrap_signed};
+use super::text::aob_text;
+use super::tools::{Measurement, Tool, ToolAction, nearest};
 use super::view::distance_text;
 use super::{
     DRAG_THRESHOLD, FROM_BOAT, MapOutput, MapScreen, MapState, PICK_PX, Press, STRIP_PAD,
     STRIP_SCALE, WHEEL_ZOOM,
 };
+use opensh_core::angle::{compass_degrees, wrap_pi};
 use opensh_core::units::MS_TO_KNOTS;
 
 /// A button of the tool strip.
@@ -246,7 +247,10 @@ impl MapState {
                 vec![TdcCommand::Bearing(bearing), TdcCommand::Range(range)],
                 self.messages.line(
                     tx::TDC_RANGE_BEARING,
-                    &[&format!("{:03.0}", deg(bearing)), &distance_text(range)],
+                    &[
+                        &format!("{:03.0}", compass_degrees(bearing)),
+                        &distance_text(range),
+                    ],
                 ),
             ),
             Measurement::AngleOnBow(a) => (
@@ -259,7 +263,7 @@ impl MapState {
                 // AOB = bearing + 180 - course).
                 let mut orders = vec![TdcCommand::TargetSpeed(speed)];
                 if let Some(bearing) = self.tdc_bearing {
-                    orders.push(TdcCommand::AngleOnBow(wrap_signed(
+                    orders.push(TdcCommand::AngleOnBow(wrap_pi(
                         bearing + std::f64::consts::PI - course,
                     )));
                 }
@@ -269,7 +273,7 @@ impl MapState {
                         tx::TDC_SPEED_SENT,
                         &[
                             &format!("{:.1}", speed * MS_TO_KNOTS),
-                            &format!("{:03.0}", deg(course)),
+                            &format!("{:03.0}", compass_degrees(course)),
                         ],
                     ),
                 )

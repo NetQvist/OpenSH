@@ -22,6 +22,7 @@
 use glam::{Mat4, Quat, Vec3};
 use opensh_assets::crew::{CrewCues, CrewFigure, CrewSet, CrewTimeline, CrewWork};
 use opensh_assets::interior::{Eye, HullAttitude, Interior, InteriorPose, InteriorState};
+use opensh_core::color::luminance_rgb;
 
 use crate::camera::Camera;
 use crate::import::{CrewInstances, ModelInstances, SceneImporter};
@@ -748,7 +749,7 @@ fn room_light_level(model: &opensh_assets::Model) -> Vec3 {
         for px in map.rgba.chunks_exact(4) {
             if px[..3].iter().any(|&c| c > 4) {
                 sum += Vec3::new(px[0] as f32, px[1] as f32, px[2] as f32)
-                    .map(|c| opensh_assets::model::srgb_to_linear(c / 255.0));
+                    .map(|c| opensh_core::color::srgb_to_linear(c / 255.0));
                 n += 1;
             }
         }
@@ -800,7 +801,7 @@ fn light_crew_like_room(scene: &mut SceneDesc, first: usize, level: &Vec3) {
     // Grey (the maps' warm tint would turn the uniforms brown), and four times the mean:
     // the men stand in the lit middle of the room (matched to the original's crew,
     // `notes/observed/presentation/interior-look.md`).
-    let grey = CREW_LIGHT * level.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    let grey = CREW_LIGHT * opensh_core::color::luminance(*level);
     for m in scene.materials.iter_mut().skip(first) {
         if m.light_map.is_none() && m.emissive == Vec3::ZERO {
             let a = m.base_color_factor.w;
@@ -848,10 +849,8 @@ fn glow_texture_data(t: &opensh_assets::TextureAsset) -> crate::scene::TextureDa
         .rgba
         .chunks_exact(4)
         .flat_map(|p| {
-            let lum =
-                (0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2]))
-                    / 255.0;
-            let a = opensh_assets::model::srgb_to_linear(lum) * f32::from(p[3]) / 255.0;
+            let lum = luminance_rgb([0, 1, 2].map(|c| f32::from(p[c]))) / 255.0;
+            let a = opensh_core::color::srgb_to_linear(lum) * f32::from(p[3]) / 255.0;
             [255, 255, 255, (a * 255.0).round().clamp(0.0, 255.0) as u8]
         })
         .collect();

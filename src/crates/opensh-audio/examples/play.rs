@@ -67,7 +67,7 @@ fn main() -> Result<()> {
     let root = args
         .data
         .clone()
-        .or_else(|| std::env::var_os("OPENSH_DATA").map(PathBuf::from))
+        .or_else(|| opensh_core::env::path("OPENSH_DATA"))
         .context("give --data or set OPENSH_DATA")?;
     let t0 = Instant::now();
     let vfs = Arc::new(Vfs::new([root]).context("open data root")?);

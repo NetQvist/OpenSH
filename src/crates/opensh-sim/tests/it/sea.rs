@@ -189,8 +189,7 @@ fn natural_periods_from_the_hull() {
 #[test]
 #[allow(clippy::needless_range_loop)] // indices name units, winds and motions
 fn motion_grows_with_wind_and_long_ships_pitch_less() {
-    let mut table = Vec::new();
-    for wind in [5.0, 10.0, 15.0] {
+    let table = opensh_testkit::par_map(&[5.0, 10.0, 15.0], |&wind| {
         let (mut state, ids) = ships_in(wind, 11);
         let s = run(&mut state, &ids, 60.0, 300.0);
         eprintln!(
@@ -208,8 +207,8 @@ fn motion_grows_with_wind_and_long_ships_pitch_less() {
             s[3].sig(2),
             s[3].max[2],
         );
-        table.push(s);
-    }
+        s
+    });
     // Heave and pitch grow with the wind. Roll grows too, except that a short-period hull
     // (the VIIC rolls in 4.4 s) saturates: in a fully developed sea the wave slope at a
     // fixed period above the peak no longer grows with the wind.
@@ -279,9 +278,8 @@ fn head_seas_slow_a_ship_down() {
         }
         state.bodies[id.index()].speed / (15.5 * KNOT)
     };
-    let head = steady(180.0);
-    let following = steady(0.0);
-    let beam = steady(90.0);
+    let speeds = opensh_testkit::par_map(&[180.0, 0.0, 90.0], |&towards| steady(towards));
+    let (head, following, beam) = (speeds[0], speeds[1], speeds[2]);
     eprintln!("C2 flank in 15 m/s: head {head:.3}, beam {beam:.3}, following {following:.3}");
     assert!(head < beam && beam < following && following < 1.0);
     assert!(head > 0.75 && head < 0.9, "{head}");
@@ -492,52 +490,54 @@ fn real_sea_slice_classes() {
 /// "Sea").
 #[test]
 fn dived_boats_do_not_ride_the_waves() {
-    for wind in [10.0, 15.0] {
-        for keel in [0.0, 12.0, 25.0, 50.0] {
-            let mut state = sea_state(wind, 180.0, 11);
-            let p = viic();
-            let reference = if keel > 0.0 {
-                p.depths.reference_depth(keel)
-            } else {
-                0.0
-            };
-            let mut ids = Vec::new();
-            for (k, heading) in [0.0, 90.0].into_iter().enumerate() {
-                let mut body = at(3000.0 * k as f64, heading);
-                body.position.y = -reference;
-                ids.push(spawn(
-                    &mut state,
-                    ClassParams::Submarine(p.clone()),
-                    UnitKind::Submarine,
-                    body,
-                ));
-            }
-            let orders: Vec<_> = ids
-                .iter()
-                .map(|&unit| Order {
-                    unit,
-                    command: Command::Depth(keel),
-                })
-                .collect();
-            let mut events = Vec::new();
-            step(&mut state, &orders, &mut events);
-            let s = run(&mut state, &ids, 30.0, 120.0);
-            let wave = state.physics.waves(ids[0]);
-            eprintln!(
-                "{wind:>4} m/s keel {keel:>4} m: heave RMS {:.3} m, pitch RMS {:.3}°, roll RMS {:.3}°; water sampled {} ({:.2} m)",
-                s[0].rms[0], s[0].rms[1], s[1].rms[2], wave.active, wave.surface
-            );
-            if keel == 0.0 {
-                assert!(s[0].rms[0] > 0.1 && s[0].rms[1] > 0.3 && s[1].rms[2] > 1.0);
-            } else {
-                assert_eq!(s[0].max, [0.0; 3], "{wind} {keel}");
-                assert_eq!(s[1].max, [0.0; 3], "{wind} {keel}");
-                // The periscopes still meet the waves at periscope depth; deeper nothing
-                // is sampled.
-                assert_eq!(wave.active, keel == 12.0, "{wind} {keel}");
-            }
+    let cases: Vec<(f64, f64)> = [10.0, 15.0]
+        .into_iter()
+        .flat_map(|wind| [0.0, 12.0, 25.0, 50.0].map(|keel| (wind, keel)))
+        .collect();
+    opensh_testkit::par_map(&cases, |&(wind, keel)| {
+        let mut state = sea_state(wind, 180.0, 11);
+        let p = viic();
+        let reference = if keel > 0.0 {
+            p.depths.reference_depth(keel)
+        } else {
+            0.0
+        };
+        let mut ids = Vec::new();
+        for (k, heading) in [0.0, 90.0].into_iter().enumerate() {
+            let mut body = at(3000.0 * k as f64, heading);
+            body.position.y = -reference;
+            ids.push(spawn(
+                &mut state,
+                ClassParams::Submarine(p.clone()),
+                UnitKind::Submarine,
+                body,
+            ));
         }
-    }
+        let orders: Vec<_> = ids
+            .iter()
+            .map(|&unit| Order {
+                unit,
+                command: Command::Depth(keel),
+            })
+            .collect();
+        let mut events = Vec::new();
+        step(&mut state, &orders, &mut events);
+        let s = run(&mut state, &ids, 30.0, 120.0);
+        let wave = state.physics.waves(ids[0]);
+        eprintln!(
+            "{wind:>4} m/s keel {keel:>4} m: heave RMS {:.3} m, pitch RMS {:.3}°, roll RMS {:.3}°; water sampled {} ({:.2} m)",
+            s[0].rms[0], s[0].rms[1], s[1].rms[2], wave.active, wave.surface
+        );
+        if keel == 0.0 {
+            assert!(s[0].rms[0] > 0.1 && s[0].rms[1] > 0.3 && s[1].rms[2] > 1.0);
+        } else {
+            assert_eq!(s[0].max, [0.0; 3], "{wind} {keel}");
+            assert_eq!(s[1].max, [0.0; 3], "{wind} {keel}");
+            // The periscopes still meet the waves at periscope depth; deeper nothing
+            // is sampled.
+            assert_eq!(wave.active, keel == 12.0, "{wind} {keel}");
+        }
+    });
 }
 
 /// Heave, pitch and roll statistics of a C2 lying still at `ship` in a 12 m/s beam-to-quarter

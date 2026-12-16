@@ -92,7 +92,7 @@ impl HullCreaks {
     }
 
     fn rand(&mut self) -> f32 {
-        (opensh_core::rng::xorshift64_star(&mut self.rng) >> 40) as f32 / (1u64 << 24) as f32 // 0..1
+        opensh_core::rng::unit_f32(opensh_core::rng::xorshift64_star(&mut self.rng)) // 0..1
     }
 
     /// Stress of the hull: depth as a fraction of the reference depth, plus diving speed

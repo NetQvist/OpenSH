@@ -48,10 +48,7 @@ pub fn medal_scores(basic: &Ini) -> Vec<f64> {
     let scores: Vec<f64> = s
         .map(|s| {
             (0..16)
-                .map_while(|k| {
-                    s.get(&format!("MedalScore{k}"))
-                        .and_then(|v| v.split(';').next()?.trim().parse().ok())
-                })
+                .map_while(|k| s.num(&format!("MedalScore{k}")))
                 .collect()
         })
         .unwrap_or_default();

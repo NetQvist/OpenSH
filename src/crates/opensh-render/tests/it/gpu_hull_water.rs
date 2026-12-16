@@ -3,27 +3,17 @@
 //! the sea round it and leaves the sea far ahead of its stem untouched; a long-settled,
 //! stopped hull changes nothing. Skips cleanly without a GPU adapter.
 
+use crate::common::renderer;
 use glam::{DVec2, Vec3, Vec4};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::exposure::ExposureSettings;
 use opensh_render::sky::sun_direction;
 use opensh_render::{
-    HullWater, HullWaterFrame, Lighting, OceanCascade, OceanFrame, RenderError, Renderer,
-    RendererOptions, RgbaImage, SceneDesc, SkyDesc,
+    HullWater, HullWaterFrame, Lighting, OceanCascade, OceanFrame, Renderer, RgbaImage, SceneDesc,
+    SkyDesc,
 };
 
 const SIZE: u32 = 384;
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 fn camera() -> Camera {
     Camera::look_at(

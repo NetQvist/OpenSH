@@ -23,7 +23,7 @@ fn shot(stack: &mut ScreenStack, ui: &mut Ui, name: &str) {
     let img = raster::rasterize(&list, &ui.textures, W, H, [0, 0, 0, 255]);
     let dir = data::repo_root().join("tools/local/front");
     std::fs::create_dir_all(&dir).expect("output folder");
-    opensh_app::image_io::save_image(&dir.join(format!("{name}.png")), &img).expect("still");
+    crate::common::save_image(&dir.join(format!("{name}.png")), &img).expect("still");
 }
 
 #[test]

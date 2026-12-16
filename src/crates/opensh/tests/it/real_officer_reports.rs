@@ -60,7 +60,7 @@ const COMMAND_ROOM: usize = 4;
 fn real_officer_reports_commands_and_reports() {
     par_sets(|label, vfs| {
         let bytes = vfs.read("data/Cfg/Commands_en.cfg").expect("keyboard file");
-        let file = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
+        let file = opensh_formats::text::decode_cp1252(&bytes).to_ascii_lowercase();
         for (name, op) in expected() {
             assert!(
                 file.contains(&format!("name={}", name.to_ascii_lowercase())),

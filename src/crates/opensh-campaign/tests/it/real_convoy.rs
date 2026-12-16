@@ -246,7 +246,7 @@ fn check_escorts(state: &SimState, escorts: &[UnitId]) {
 
 #[test]
 #[ignore]
-fn real_convoy_escorts_by_year() {
+fn real_convoy_slow_escorts_by_year() {
     let Some((_, vfs)) = data_sets().into_iter().find(|(label, _)| *label == "stock") else {
         eprintln!("skipped: set OPENSH_DATA");
         return;

@@ -154,7 +154,7 @@ fn real_anim_all_clips() {
 
 #[test]
 #[ignore]
-fn real_anim_units() {
+fn real_anim_slow_units() {
     par_sets(|set, vfs| {
         let t0 = Instant::now();
         let mut cache = AssetCache::new();

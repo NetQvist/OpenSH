@@ -294,56 +294,68 @@ fn every() -> f64 {
         .unwrap_or(0.0)
 }
 
+/// The sinking times that a simulated hour or two settles, one hull per thread: each bound
+/// is checked over the shortest run that can decide it (a ship not lost by 10 minutes was
+/// not lost before them).
 #[test]
 fn sinking_times_by_type_follow_history() {
     use opensh_sim::damage::LossMode::*;
     let e = every();
+    let cases: [(&str, &[f64], f64); 8] = [
+        ("small ore ship", &[0.0], 600.0),
+        ("C2", &[10.0], 600.0),
+        ("Liberty", &[0.0], 600.0),
+        ("corvette", &[0.0], 900.0),
+        ("destroyer", &[0.0], 900.0),
+        ("liner", &[60.0, 75.0], 7300.0),
+        ("battleship", &[-40.0, 0.0, 40.0], 1200.0),
+        ("battleship", &[-60.0, -20.0, 20.0, 60.0], 1200.0),
+    ];
+    let o = opensh_testkit::par_map(&cases, |&(name, hits, seconds)| {
+        timeline(5, stock_like(name), hits, seconds, e)
+    });
     // Dense cargo: under water within 1–3 min.
-    let ore = timeline(5, stock_like("small ore ship"), &[0.0], 600.0, e);
     assert!(
-        ore.under.is_some_and(|t| (40.0..=180.0).contains(&t)),
-        "{ore:?}"
+        o[0].under.is_some_and(|t| (40.0..=180.0).contains(&t)),
+        "{:?}",
+        o[0]
     );
     // Laden general cargo, one hit: survives or sinks within about 10–30 min.
-    let c2 = timeline(5, stock_like("C2"), &[10.0], 3600.0, e);
-    assert!(c2.lost.is_none_or(|t| t > 600.0), "{c2:?}");
-    let liberty = timeline(5, stock_like("Liberty"), &[0.0], 3600.0, e);
-    assert!(liberty.lost.is_none_or(|t| t > 600.0), "{liberty:?}");
-    // Tanker: floats for hours on one hit.
-    let t2 = timeline(5, stock_like("T2 tanker"), &[0.0], 4.0 * 3600.0, e);
-    assert!(t2.lost.is_none(), "{t2:?}");
-    // Liner: one hit hours; two forward hits sink her by the bow (history about 1 h).
-    let liner = timeline(5, stock_like("liner"), &[0.0], 16.0 * 3600.0, e);
-    assert!(liner.lost.is_some_and(|t| t > 3600.0), "{liner:?}");
-    let liner2 = timeline(5, stock_like("liner"), &[60.0, 75.0], 4.0 * 3600.0, e);
-    assert!(
-        liner2.mode == Some(PlungeBow)
-            && liner2.lost.is_some_and(|t| (600.0..=7200.0).contains(&t)),
-        "{liner2:?}"
-    );
+    assert!(o[1].lost.is_none_or(|t| t > 600.0), "{:?}", o[1]);
+    assert!(o[2].lost.is_none_or(|t| t > 600.0), "{:?}", o[2]);
     // Small escorts hit amidships break and sink within 1–5 min.
-    for name in ["corvette", "destroyer"] {
-        let o = timeline(5, stock_like(name), &[0.0], 900.0, e);
+    for (name, o) in ["corvette", "destroyer"].into_iter().zip(&o[3..5]) {
         assert!(
             o.mode == Some(Break) && o.under.is_some_and(|t| t <= 300.0),
             "{name}: {o:?}"
         );
     }
-    // A battleship capsizes after three or four hits on one side, in minutes.
-    let bb3 = timeline(5, stock_like("battleship"), &[-40.0, 0.0, 40.0], 3600.0, e);
-    let bb4 = timeline(
-        5,
-        stock_like("battleship"),
-        &[-60.0, -20.0, 20.0, 60.0],
-        3600.0,
-        e,
+    // Liner: two forward hits sink her by the bow (history about 1 h).
+    assert!(
+        o[5].mode == Some(PlungeBow) && o[5].lost.is_some_and(|t| (600.0..=7200.0).contains(&t)),
+        "{:?}",
+        o[5]
     );
-    for o in [bb3, bb4] {
+    // A battleship capsizes after three or four hits on one side, in minutes.
+    for o in &o[6..] {
         assert!(
             o.mode == Some(Capsize) && o.under.is_some_and(|t| (120.0..=900.0).contains(&t)),
             "{o:?}"
         );
     }
+}
+
+/// The long sinking times: a tanker floats for hours on one hit, a liner is lost after one
+/// only in hours.
+#[test]
+#[ignore = "slow: 4 and 16 simulated hours"]
+fn stress_damage_sinking_times_of_tanker_and_liner() {
+    let e = every();
+    let o = opensh_testkit::par_map(&[("T2 tanker", 4.0), ("liner", 16.0)], |&(name, hours)| {
+        timeline(5, stock_like(name), &[0.0], hours * 3600.0, e)
+    });
+    assert!(o[0].lost.is_none(), "{:?}", o[0]);
+    assert!(o[1].lost.is_some_and(|t| t > 3600.0), "{:?}", o[1]);
 }
 
 #[test]

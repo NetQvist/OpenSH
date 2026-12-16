@@ -507,11 +507,8 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
         };
         let fit_date = state.fit_date(id, date);
         let wanted = state.units[id.index()].loadout.as_deref();
-        let eqp = state
-            .class_of(id)
-            .model
-            .strip_suffix(".dat")
-            .and_then(|stem| vfs.read(&format!("{stem}.eqp")).ok());
+        let eqp = opensh_vfs::sibling_of(&state.class_of(id).model, "dat", "eqp")
+            .and_then(|path| vfs.read(&path).ok());
         let mut stores = match (p.loadout_for(wanted), lib.as_deref(), eqp.as_deref()) {
             // The loadout's bombs and charges on the fit's date, from the bomb and the
             // underwing pylons (OAE dates both; its rockets fire as guns, `guns`).

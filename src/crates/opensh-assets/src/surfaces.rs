@@ -132,8 +132,7 @@ impl PlaneFold {
 /// Reads the control surfaces' node names from the same-stem `.sim` of `dat_path` (empty
 /// when there is none or it lists none).
 pub fn surface_names(vfs: &Vfs, cache: &mut AssetCache, dat_path: &str) -> SurfaceNames {
-    let stem = dat_path.rsplit_once('.').map_or(dat_path, |(s, _)| s);
-    let sim = format!("{stem}.sim");
+    let sim = opensh_vfs::sibling(dat_path, "sim");
     let mut out = SurfaceNames::default();
     if !vfs.exists(&sim) {
         return out;

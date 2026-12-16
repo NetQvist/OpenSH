@@ -21,7 +21,7 @@ Shelling of the boat (`tests/shelling.rs`, synthetic 4-inch on a C2-sized mercha
 900 m, 10 min, 4 seeds, default veteran crew): afloat at 6 min; a boat still afloat at 10 min
 is level with no compartment destroyed (one seed of four is lost between 6 and 10 min, which
 is judged right against a veteran crew). Real data
-(`real_shelling_ten_minutes_at_900_m`, seeds 1–4, the slice's VIIC and C2, stopped broadside
+(`real_shelling_slow_ten_minutes_at_900_m`, seeds 1–4, the slice's VIIC and C2, stopped broadside
 at 900 m, the boat surfaced and stopped; the C2 sees the boat, is alerted about 15 s in and
 makes 7 kt 60 s later; a stock C2 has no gun in its `.eqp`, so the stock Liberty's 4.7-inch
 stands in, as the observed stock merchant had one deck gun; each boat with its set's
@@ -58,7 +58,7 @@ first casualty; then integrity, flooding and men down at 3, 5 and 10 min:
   angle, pause up to 0.4 of `Max fire wait`): stock 89–90 rounds, 22–29 hits, integrity
   1.00; OAE 895–1531 rounds, 338–558 hits, first hit 17–18 s, leak 39–109 s, integrity
   0.65–0.69 at 3 min, **sunk on every seed: 234, 263, 461, 491 s** (two before 5 min, the
-  test's ceiling, so `real_shelling_ten_minutes_at_900_m` fails on OAE; a
+  test's ceiling, so `real_shelling_slow_ten_minutes_at_900_m` fails on OAE; a
   loss after 6–9 min is judged right; the stopgap is not tuned to it); GWX 1100–1717 rounds, 416–506
   hits, integrity 0.70–0.77 / 0.50–0.59 / 0.05–0.25, afloat. Dive test: stock 5–10 hits
   before she is under; OAE 152–162, every boat lost after the dive (316–605 s; the test's
@@ -116,7 +116,7 @@ first casualty; then integrity, flooding and men down at 3, 5 and 10 min:
   first hit 28–43 s, integrity 0.30–0.41 at 10 min, afloat. Dive test: stock 0–1 hits
   before she is under, hull 1.00; OAE one seed lost; GWX none. All checks pass.
 
-Escort rates of fire (`real_gunfire_escort_rates`: every escort class, cfg `UnitType` 3–4,
+Escort rates of fire (`real_gunfire_slow_escort_rates`: every escort class, cfg `UnitType` 3–4,
 its 1942-06 fit, stopped broadside 900 m from the stopped, surfaced boat, 120 s; every
 mount stays within its data's ceiling, fires at least the full loads the slowest (green)
 crew would fire between its first and last round, and props fire nothing).

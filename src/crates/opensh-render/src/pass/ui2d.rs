@@ -225,7 +225,7 @@ impl Ui2dPass {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ui2d.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/ui2d.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(with_common!("ui2d.wgsl").into()),
         });
         let screen_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ui2d screen"),

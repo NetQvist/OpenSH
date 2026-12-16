@@ -160,7 +160,7 @@ fn real_ui_damage_page() {
         let img = raster::rasterize(&list, &ui.textures, W, H, [40, 60, 72, 255]);
         let dir = data::repo_root().join("tools/local/ui-hud");
         std::fs::create_dir_all(&dir).expect("output folder");
-        opensh_app::image_io::save_image(&dir.join(format!("{label}-damage-crew.png")), &img)
+        crate::common::save_image(&dir.join(format!("{label}-damage-crew.png")), &img)
             .expect("screenshot");
         // A click on the stern torpedo room of the small silhouette sends the team there.
         let icon = opensh_formats::menu::ItemId(0x27A6_0009);

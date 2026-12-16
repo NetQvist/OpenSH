@@ -11,7 +11,7 @@
 //! `notes/content/rules/career.md`). Rules marked *ours* are not in the data
 //! (`documentation/open-values.md`, "Career").
 
-use opensh_formats::ini::{Ini, Section};
+use opensh_formats::ini::Ini;
 use opensh_sim::crew::data::{BoatLayout, CrewRules, RosterEntry};
 use opensh_sim::crew::{Compartment, CrewType, Health, Qualification};
 

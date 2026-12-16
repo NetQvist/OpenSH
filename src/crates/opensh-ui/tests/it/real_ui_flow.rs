@@ -35,7 +35,7 @@ impl Run {
         std::fs::create_dir_all(&dir).expect("output folder");
         self.step += 1;
         let path = dir.join(format!("{}-{:02}-{name}.png", self.label, self.step));
-        opensh_app::image_io::save_image(&path, &img).expect("screenshot");
+        crate::common::save_image(&path, &img).expect("screenshot");
         let lit = img.pixels.chunks_exact(4).filter(|p| p[0] > 30).count();
         assert!(
             lit > (W * H / 20) as usize,

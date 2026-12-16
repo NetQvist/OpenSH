@@ -15,6 +15,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
+use opensh_core::color::{luminance, srgb_to_linear_rgb_clamped};
 
 use crate::scene::TextureData;
 
@@ -230,10 +231,10 @@ impl DataSkyState {
             (look.sun_half_angle * HALO_SIZE).clamp(0.0, 1.2).tan(),
         ];
         let layers = self.layers;
-        u.sun_color = (srgb_to_linear(look.sun_color) * k * SUN_DISC_GAIN)
+        u.sun_color = (srgb_to_linear_rgb_clamped(look.sun_color) * k * SUN_DISC_GAIN)
             .extend(layers.count as f32)
             .to_array();
-        u.band_color = (srgb_to_linear(look.band_color) * k)
+        u.band_color = (srgb_to_linear_rgb_clamped(look.band_color) * k)
             .extend(layers.sun as f32)
             .to_array();
         u.halo_color = look
@@ -247,7 +248,7 @@ impl DataSkyState {
         for (i, c) in self.band.chunks(4).enumerate() {
             u.band[i] = [c[0], c[1], c[2], c[3]];
         }
-        u.clouds = srgb_to_linear(look.clouds_color)
+        u.clouds = srgb_to_linear_rgb_clamped(look.clouds_color)
             .extend(look.clouds_reflection.clamp(0.0, 1.0))
             .to_array();
         u.cloud_axes = self.cloud_axes;
@@ -285,7 +286,7 @@ impl DataSkyState {
     pub fn display_exposure(&self, horizon: f32) -> Option<f32> {
         let look = self.look?;
         self.grid?;
-        let display = luma(srgb_to_linear(look.band_color));
+        let display = luminance(srgb_to_linear_rgb_clamped(look.band_color));
         crate::exposure::display_exposure(
             display,
             horizon_scale(horizon, look.band_color) * display,
@@ -404,7 +405,7 @@ pub fn cloud_fog_share(depth: f32, (start, end): (f32, f32)) -> f32 {
 /// luminance `horizon` (the band colour's luminance floored so a near-black night colour
 /// does not blow the scale up).
 pub fn horizon_scale(horizon: f32, band_srgb: Vec3) -> f32 {
-    let l = luma(srgb_to_linear(band_srgb)).max(BAND_LUMA_FLOOR);
+    let l = luminance(srgb_to_linear_rgb_clamped(band_srgb)).max(BAND_LUMA_FLOOR);
     (horizon.max(0.0) / l).min(1.0e6)
 }
 
@@ -413,23 +414,6 @@ pub fn horizon_scale(horizon: f32, band_srgb: Vec3) -> f32 {
 /// night sky blue and three times the original's (observed 4, 5, 6 above the horizon and
 /// 0, 2, 9 at it); the twilight colours (from about 0.03) are not touched.
 const BAND_LUMA_FLOOR: f32 = 2.0e-3;
-
-fn luma(c: Vec3) -> f32 {
-    c.dot(Vec3::new(0.2126, 0.7152, 0.0722))
-}
-
-/// sRGB `0..1` to linear, per channel.
-pub fn srgb_to_linear(c: Vec3) -> Vec3 {
-    let f = |c: f32| {
-        let c = c.clamp(0.0, 1.0);
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    Vec3::new(f(c.x), f(c.y), f(c.z))
-}
 
 /// Linear interpolation through `(x, y)` points sorted by `x`, clamped at the ends.
 fn piecewise(pts: &[(f32, f32)], x: f32) -> f32 {
@@ -531,7 +515,7 @@ mod tests {
         let u = s.uniforms(2.0, 1.0);
         assert_eq!(u.tiles, [4.0, 5.0, 0.25, 1.0]);
         let band = Vec3::from_slice(&u.band_color[..3]);
-        assert!((luma(band) - 2.0).abs() < 1e-3);
+        assert!((luminance(band) - 2.0).abs() < 1e-3);
         // Rings: the zenith in the middle, the horizon near the rim.
         assert!(u.rings[RING_SAMPLES / 4 - 1][3] < 1e-6);
         assert!(u.rings[0][0] > 0.46);
@@ -562,9 +546,9 @@ mod tests {
             });
             let x = s.display_exposure(horizon).unwrap();
             let u = s.uniforms(horizon, 1.0);
-            let drawn = luma(Vec3::from_slice(&u.band_color[..3]));
+            let drawn = luminance(Vec3::from_slice(&u.band_color[..3]));
             let shown = crate::exposure::tone_curve(x * drawn);
-            let stored = luma(srgb_to_linear(s.look.unwrap().band_color));
+            let stored = luminance(srgb_to_linear_rgb_clamped(s.look.unwrap().band_color));
             assert!((shown - stored).abs() < 2e-3 * stored.max(0.05), "{band:?}");
         }
         s.set_images(None);

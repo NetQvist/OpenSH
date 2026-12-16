@@ -140,7 +140,7 @@ pub fn is_loop_track(name: &str) -> bool {
 /// Placeholder tracks of the mod packs (`Empty.ogg`) are silence: such entries are skipped.
 fn is_placeholder(name: &str) -> bool {
     let stem = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s);
+    let stem = opensh_vfs::without_extension(stem);
     stem.eq_ignore_ascii_case("empty")
 }
 

@@ -1,24 +1,13 @@
 //! Headless terrain checks (`instructions/testing.md`, tier "gpu", group `gpu_terrain`).
 //! Every test skips cleanly when no GPU adapter is available.
 
+use crate::common::renderer;
 use glam::{DVec2, DVec3, Vec3};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::sky::sun_direction;
 use opensh_render::{
-    FrameDesc, Lighting, RenderError, Renderer, RendererOptions, SkyDesc, TerrainFrame,
-    TerrainLook, TerrainTileDesc,
+    FrameDesc, Lighting, Renderer, SkyDesc, TerrainFrame, TerrainLook, TerrainTileDesc,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 /// A round hill of `peak` metres on a 33 × 33 grid with 100 m spacing.
 struct Hill {

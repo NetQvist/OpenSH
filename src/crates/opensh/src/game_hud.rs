@@ -17,6 +17,7 @@ use opensh_sim::{EngineOrder, Snapshot, TdcCommand, UnitKind};
 use opensh_ui::Ui;
 use opensh_ui::draw::DrawList;
 use opensh_ui::gpu::{GpuUi, textures_of};
+use opensh_ui::hud::find::same_name;
 use opensh_ui::hud::{
     AttackCommand, AttackModel, CompartmentModel, CrewModel, DamageCommand, DamageCompartmentModel,
     DamageModel, DamageSystemModel, Hud, HudCommand, HudModel, LogLine, MapView, Officer,
@@ -96,11 +97,11 @@ pub struct HudContext<'a> {
 }
 
 fn degrees(radians: f64) -> f32 {
-    radians.to_degrees().rem_euclid(360.0) as f32
+    opensh_core::angle::compass_degrees(radians) as f32
 }
 
 fn signed_degrees(radians: f64) -> f32 {
-    ((radians.to_degrees() + 180.0).rem_euclid(360.0) - 180.0) as f32
+    opensh_core::angle::signed_degrees(radians) as f32
 }
 
 /// The HUD telegraph of a simulation engine order.
@@ -202,11 +203,9 @@ pub fn compartment_named(
     m: &opensh_gamesound::messages::Messages,
     name: &str,
 ) -> Option<opensh_sim::crew::Compartment> {
-    opensh_sim::crew::Compartment::ALL.into_iter().find(|&c| {
-        compartment_key(m, c)
-            .trim()
-            .eq_ignore_ascii_case(name.trim())
-    })
+    opensh_sim::crew::Compartment::ALL
+        .into_iter()
+        .find(|&c| opensh_ui::hud::find::same_name(&compartment_key(m, c), name))
 }
 
 /// A crew page box's green bar: the effect against the box's need
@@ -369,10 +368,7 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
     }
     // The optic's aim for the UZO's bearing strip (relative to the bow; our reading: the
     // observed boat headed north, so true and relative bearings were the same).
-    m.optic_look = c
-        .view
-        .optic()
-        .map(|_| c.view.look.to_degrees().rem_euclid(360.0) as f32);
+    m.optic_look = c.view.optic().map(|_| degrees(c.view.look));
     // The open manual page: the game's book page by class in the original's book.
     if c.attack.book.open
         && let Some(page) = c.attack.book.current()
@@ -641,7 +637,7 @@ pub fn attack_model(
     let first_leg = selected
         .and_then(|tube| tube.pattern_legs.first().copied())
         .unwrap_or(DEFAULT_LEG);
-    let signed = |r: f64| ((r.to_degrees() + 180.0).rem_euclid(360.0) - 180.0) as f32;
+    let signed = signed_degrees;
     AttackModel {
         pattern_tubes: p
             .tubes
@@ -1011,8 +1007,7 @@ pub fn ops(cmd: &HudCommand) -> Vec<HudOp> {
         // The weapons officer's and the watch officer's "Weapons management" (the manual:
         // one screen for torpedoes, deck gun and flak ammunition).
         HudCommand::OpenPage(page)
-            if page.trim().eq_ignore_ascii_case("page torpedo")
-                || page.trim().eq_ignore_ascii_case("page shell") =>
+            if same_name(page, "page torpedo") || same_name(page, "page shell") =>
         {
             attack(AttackAction::WeaponsScreen(Some(true)))
         }

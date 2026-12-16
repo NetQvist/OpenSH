@@ -589,11 +589,7 @@ impl ScreenStack {
             // the item in focus; it starts hidden (ours).
             for n in ui.tree.subtree(p) {
                 let item = &ui.tree.layout.items[n];
-                if item
-                    .name
-                    .as_deref()
-                    .is_some_and(|n| n.trim().eq_ignore_ascii_case("sel"))
-                {
+                if find::is_named(&ui.tree, n, "sel") {
                     state.set_visible(item.id, false);
                 }
             }
@@ -996,12 +992,9 @@ pub(crate) fn dialog_slots(ui: &Ui, n: usize) -> Vec<usize> {
 /// The back button of a page: an item named `BackB` (every stock sub-page has one, a
 /// left-pointing arrow at the bottom left; observed).
 fn is_back_button(ui: &Ui, id: ItemId) -> bool {
-    ui.tree.node(id).is_some_and(|n| {
-        ui.tree.layout.items[n]
-            .name
-            .as_deref()
-            .is_some_and(|s| s.trim().eq_ignore_ascii_case("backb"))
-    })
+    ui.tree
+        .node(id)
+        .is_some_and(|n| find::is_named(&ui.tree, n, "backb"))
 }
 
 /// Moves a drawn message box to the centre of the viewport. The box's layout position is

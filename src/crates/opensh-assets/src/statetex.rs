@@ -16,7 +16,7 @@ use glam::{Vec2, Vec3};
 use opensh_formats::controllers::{self, PropertyTree, Value};
 use opensh_formats::scene::Controller;
 
-use crate::model::srgb_to_linear;
+use opensh_core::color::srgb_to_linear;
 
 /// The bulb class.
 pub const SELF_COLOR_CLASS: &str = "SelfColor";

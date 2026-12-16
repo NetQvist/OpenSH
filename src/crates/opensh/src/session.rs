@@ -322,7 +322,7 @@ impl Session {
         let mut state = scenario.state;
         // `OPENSH_FULL_DETAIL=1`: every unit at full detail, out of play or not
         // (`documentation/simulation/core.md`, "Detail levels"; tests and debugging).
-        if std::env::var("OPENSH_FULL_DETAIL").is_ok_and(|v| !v.is_empty() && v != "0") {
+        if opensh_core::env::flag("OPENSH_FULL_DETAIL") {
             state.detail.set_force_full(true);
         }
         Ok(Self {

@@ -18,6 +18,8 @@
 //!   seconds. Only the picture moves: the simulation's track and hits are untouched.
 
 use glam::{DVec3, Vec3};
+use opensh_core::angle::wrap_pi_shifted;
+use opensh_core::math::smooth01_f64;
 use opensh_render::DataEffectId;
 use opensh_render::launch::{
     LAUNCH_LIFE, LaunchFrame, LaunchVisual, MAX_TRAILS, TrackPoint, TrailVisual, launch_direction,
@@ -188,7 +190,7 @@ pub fn visuals(
                     let drawn = mouth + tube.direction.as_dvec3() * along;
                     tail = drawn.lerp(
                         tail,
-                        smooth((since - BLEND_START) / (BLEND_END - BLEND_START)),
+                        smooth01_f64((since - BLEND_START) / (BLEND_END - BLEND_START)),
                     );
                 }
             }
@@ -238,7 +240,7 @@ fn sim_tail(samples: &[(f64, DVec3, f64)], at: f64) -> Option<DVec3> {
         let (n, o) = (w[0], w[1]);
         (at >= o.0 && at <= n.0).then(|| {
             let s = (at - o.0) / (n.0 - o.0).max(1e-6);
-            back(o.1.lerp(n.1, s), o.2 + wrap(n.2 - o.2) * s)
+            back(o.1.lerp(n.1, s), o.2 + wrap_pi_shifted(n.2 - o.2) * s)
         })
     })
 }
@@ -271,21 +273,12 @@ pub fn adjust_poses(
         let d = tube.direction;
         let heading = f64::from(d.x).atan2(-f64::from(d.z));
         let pitch = f64::from(d.y.clamp(-1.0, 1.0).asin());
-        let w = smooth((age - BLEND_START) / (BLEND_END - BLEND_START));
+        let w = smooth01_f64((age - BLEND_START) / (BLEND_END - BLEND_START));
         pose.position = drawn.lerp(pose.position, w);
-        pose.heading = heading + wrap(pose.heading - heading) * w;
+        pose.heading = heading + wrap_pi_shifted(pose.heading - heading) * w;
         pose.pitch = pitch + (pose.pitch - pitch) * w;
     }
 }
-
-/// Smoothstep on 0..1.
-fn smooth(x: f64) -> f64 {
-    let t = x.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-// An angle wrapped into −π..π.
-use opensh_core::angle::wrap_pi_shifted as wrap;
 
 #[cfg(test)]
 mod tests {
@@ -293,7 +286,9 @@ mod tests {
 
     #[test]
     fn launch_paths_wrap_and_blend_smoothly() {
-        assert!((wrap(3.5 * std::f64::consts::PI) + 0.5 * std::f64::consts::PI).abs() < 1e-9);
-        assert!((smooth(0.5) - 0.5).abs() < 1e-12);
+        assert!(
+            (wrap_pi_shifted(3.5 * std::f64::consts::PI) + 0.5 * std::f64::consts::PI).abs() < 1e-9
+        );
+        assert!((smooth01_f64(0.5) - 0.5).abs() < 1e-12);
     }
 }

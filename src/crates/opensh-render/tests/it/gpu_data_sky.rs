@@ -2,29 +2,14 @@
 //! sea reflects the dome's reflection picture (`reflex_*`) where the data gives one, the
 //! sky picture and the sun disc come from the one atlas. Skip without a GPU adapter.
 
+use crate::common::renderer_manual as renderer;
 use glam::{DVec2, Vec3};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
-use opensh_render::exposure::ExposureSettings;
 use opensh_render::scene::{ColorSpace, TextureData};
 use opensh_render::sky::sun_direction;
 use opensh_render::{
-    Lighting, OceanCascade, OceanFrame, RenderError, Renderer, RendererOptions, RgbaImage,
-    SceneDesc, SkyDesc, SkyImages, SkyLook,
+    Lighting, OceanCascade, OceanFrame, Renderer, RgbaImage, SceneDesc, SkyDesc, SkyImages, SkyLook,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(mut r) => {
-            r.set_exposure_settings(ExposureSettings::MANUAL);
-            Some(r)
-        }
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 fn flat(w: u32, h: u32, rgba: [u8; 4]) -> TextureData {
     TextureData {

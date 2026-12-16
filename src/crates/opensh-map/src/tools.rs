@@ -88,14 +88,13 @@ pub fn direction(bearing: f64) -> DVec2 {
     DVec2::new(bearing.sin(), bearing.cos())
 }
 
-/// An angle wrapped to (−π, π].
-pub use opensh_core::angle::wrap_pi as wrap_signed;
+use opensh_core::angle::wrap_pi;
 
 /// The angle on bow from the protractor: the target at `target`, a point `ahead` on its
 /// course, the observer at `observer`. Signed, (−π, π]: positive = the observer is on the
 /// target's starboard side (the TDC's convention, `opensh_sim::tdc`).
 pub fn angle_on_bow(target: DVec2, ahead: DVec2, observer: DVec2) -> f64 {
-    wrap_signed(compass(observer - target) - compass(ahead - target))
+    wrap_pi(compass(observer - target) - compass(ahead - target))
 }
 
 /// Speed (m/s) and course (compass radians) between two timed fixes. `None` if no time
@@ -328,7 +327,7 @@ mod tests {
         // Agrees with the TDC: AOB = bearing(observer → target) + 180 − course.
         let course = 0.0;
         let bearing = compass(v(0.0, 0.0) - o);
-        assert!((wrap_signed(bearing + PI - course) - aob).abs() < 1e-9);
+        assert!((wrap_pi(bearing + PI - course) - aob).abs() < 1e-9);
     }
 
     #[test]

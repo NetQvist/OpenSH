@@ -1,6 +1,7 @@
 //! A figure placed on a socket with its animation state, and sets of figures.
 
 use super::*;
+use opensh_core::angle::wrap_pi_f32;
 
 /// A cross-fade from the clip a figure played when its clip changed. The pose it fades
 /// from is that clip at that time, sampled again when posed (logic state only, so a crew
@@ -409,7 +410,7 @@ impl CrewFigure {
     fn sweep(&mut self, dt: f32) {
         let half = SWEEP_HALF_DEGREES.to_radians();
         let centre = self.scan_yaw();
-        let off = wrap_pi(self.yaw - centre);
+        let off = wrap_pi_f32(self.yaw - centre);
         match self.runner.sweep {
             // (A tolerance: the yaw is kept about the centre, whose rounding must not
             // read as being beyond the sweep.)
@@ -432,7 +433,7 @@ impl CrewFigure {
             }
             Sweep::Rest => {
                 let step = REST_TURN_DEGREES.to_radians() * dt;
-                self.yaw -= wrap_pi(self.yaw).clamp(-step, step);
+                self.yaw -= wrap_pi_f32(self.yaw).clamp(-step, step);
             }
             Sweep::Target(turn) => {
                 // Positive yaw turns counter-clockwise seen from above (about the socket's
@@ -440,7 +441,7 @@ impl CrewFigure {
                 // `crew::tests::starboard_contact_turns_the_lookouts`.
                 let want = -turn;
                 let step = TARGET_TURN_DEGREES.to_radians() * dt;
-                self.yaw += wrap_pi(want - self.yaw).clamp(-step, step);
+                self.yaw += wrap_pi_f32(want - self.yaw).clamp(-step, step);
             }
             Sweep::Hold => {}
         }
@@ -537,16 +538,6 @@ impl CrewFigure {
         self.pose
             .part_transforms(&self.figure.model)
             .map(move |m| base * m)
-    }
-}
-
-/// An angle wrapped into `-π..π` (radians).
-fn wrap_pi(a: f32) -> f32 {
-    use std::f32::consts::{PI, TAU};
-    if (-PI..=PI).contains(&a) {
-        a
-    } else {
-        (a + PI).rem_euclid(TAU) - PI
     }
 }
 

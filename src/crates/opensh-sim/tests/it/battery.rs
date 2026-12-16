@@ -62,13 +62,19 @@ fn endurance_at_each_telegraph_step() {
         (EngineOrder::Full, 0.94),
         (EngineOrder::Flank, 1.0),
     ];
-    let mut table = Vec::new();
-    for (step_order, fraction) in steps {
-        let (h, nm) = endurance(Command::Telegraph(step_order), fraction * 7.6);
+    // The runs are independent: one per thread, the 4 kt creep last.
+    let runs = opensh_testkit::par_map(
+        &[Some(0), Some(1), Some(2), Some(3), Some(4), None],
+        |&k| match k {
+            Some(k) => endurance(Command::Telegraph(steps[k].0), steps[k].1 * 7.6),
+            None => endurance(Command::Speed(4.0 * KNOT), 4.0),
+        },
+    );
+    let table: Vec<(f64, f64)> = runs[..5].to_vec();
+    for ((step_order, _), (h, nm)) in steps.iter().zip(&table) {
         println!("{step_order:?}: {h:.1} h, {nm:.0} nm");
-        table.push((h, nm));
     }
-    let (creep_h, creep_nm) = endurance(Command::Speed(4.0 * KNOT), 4.0);
+    let (creep_h, creep_nm) = runs[5];
     println!("4 kt: {creep_h:.1} h, {creep_nm:.0} nm");
     // The observer: one-third about 16 h / 68 nm, standard about 5½ h, flank about 2¾ h /
     // 20 nm, 4 kt the rated 20 h / 80 nm.
@@ -104,7 +110,8 @@ fn stopped_motors_draw_nothing() {
 }
 
 #[test]
-fn recharge_curve_on_the_surface_at_any_speed() {
+#[ignore = "slow: two 5.6 h recharges"]
+fn stress_battery_recharge_curve_on_the_surface_at_any_speed() {
     let mut marks = Vec::new();
     for (telegraph, kt) in [(EngineOrder::Stop, 0.0), (EngineOrder::Flank, 17.0)] {
         let (mut s, id) = boat(0.0, kt);

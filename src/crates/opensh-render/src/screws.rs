@@ -24,11 +24,12 @@ use std::f32::consts::TAU;
 
 use glam::{Vec2, Vec3};
 
-use crate::effects::particles::{Particle, emitted, horizontal, scaled, smoothstep};
+use crate::effects::particles::{Particle, emitted, horizontal, scaled};
 use crate::effects::rand3;
 use crate::effects::sprites::SpriteLayer;
 use crate::refill;
 use crate::sinking::{Patch, PatchKind};
+use opensh_core::math::smoothstep;
 
 /// Most screws drawn (nearest kept).
 pub const MAX_SCREWS: usize = 16;

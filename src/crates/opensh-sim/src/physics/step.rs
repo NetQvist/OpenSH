@@ -478,7 +478,7 @@ pub(super) fn step_steering(
 
 /// Moves the reference point along the heading and turns (and up/down if `vertical`).
 pub(super) fn advance(body: &mut Body, vertical: bool) {
-    body.heading = model::wrap_heading(body.heading + body.turn_rate * DT);
+    body.heading = opensh_core::angle::wrap_tau(body.heading + body.turn_rate * DT);
     let forward = body.forward();
     body.position.x += forward.x * body.speed * DT;
     body.position.z += forward.z * body.speed * DT;

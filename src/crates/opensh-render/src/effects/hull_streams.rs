@@ -20,9 +20,10 @@ use glam::{Mat3, Vec3};
 
 use super::data_effect::curve_at;
 use super::hull_spray::{HullSprayId, HullSprays, SprayFrame, in_cone};
-use super::particles::{G, Particle, ParticleGroups, emitted, smoothstep};
+use super::particles::{G, Particle, ParticleGroups, emitted};
 use super::sprites::SpriteLayer;
 use super::{hash_triple, rand3};
+use opensh_core::math::smoothstep;
 
 /// One node of a stream set this frame ([`crate::Renderer::set_hull_streams`]).
 #[derive(Debug, Clone, Copy, PartialEq)]

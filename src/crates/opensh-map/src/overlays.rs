@@ -416,14 +416,8 @@ impl MapState {
         // The labels are written in the pencil face (observed).
         let font = self.art.pencil.as_ref().or(self.art.font.as_ref());
         let th = chart_text_height(font, ts);
-        let km = {
-            let t = self.messages.text(menu_id::KM);
-            t.split(';').next().unwrap_or(t).trim().to_string()
-        };
-        let na = {
-            let t = self.messages.text(menu_id::NOT_AVAILABLE);
-            t.split(';').next().unwrap_or(t).trim().to_string()
-        };
+        let km = self.shown_text(menu_id::KM).to_string();
+        let na = self.shown_text(menu_id::NOT_AVAILABLE).to_string();
         let mut from = self.own.map(|o| o.pos);
         let speed = self.own.map_or(0.0, |o| o.speed);
         let mut dist = 0.0;

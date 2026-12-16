@@ -39,8 +39,7 @@ impl StormLimit {
 /// Reads the storm limit from the `.cfg` beside a unit's model (`<folder>/<name>.dat` →
 /// `<name>.cfg`); `None` (logged) if missing.
 pub fn load_storm_limit(vfs: &Vfs, model: &str) -> Option<StormLimit> {
-    let stem = model.rsplit_once('.').map_or(model, |(s, _)| s);
-    let path = format!("{stem}.cfg");
+    let path = opensh_vfs::sibling(model, "cfg");
     let bytes = vfs.read(&path).ok()?;
     let ini = Ini::parse(&bytes, Comments::Inline);
     let limit = ini

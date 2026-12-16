@@ -58,7 +58,7 @@ fn real_ini_all_files() {
 
 #[test]
 #[ignore]
-fn real_tga_all_files() {
+fn real_tga_slow_all_files() {
     par_sets(|label, vfs| {
         let mut ok = 0;
         let mut failures = Vec::new();

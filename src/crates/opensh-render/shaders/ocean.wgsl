@@ -577,17 +577,6 @@ fn streak_noise(p: vec2<f32>, axis: vec2<f32>, footprint: f32) -> f32 {
     return mix(n, 0.5, clamp(footprint / cell - 0.5, 0.0, 1.0));
 }
 
-fn d_ggx(n_dot_h: f32, a2: f32) -> f32 {
-    let d = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
-    return a2 / (PI * d * d);
-}
-
-fn v_smith_ggx_correlated(n_dot_v: f32, n_dot_l: f32, a2: f32) -> f32 {
-    let gv = n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - a2) + a2);
-    let gl = n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - a2) + a2);
-    return 0.5 / max(gv + gl, 1e-5);
-}
-
 fn fresnel_water(cos_theta: f32) -> f32 {
     return WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - clamp(cos_theta, 0.0, 1.0), 5.0);
 }
@@ -631,7 +620,7 @@ fn sky_radiance(dir: vec3<f32>, cone: f32) -> vec3<f32> {
     let gain = frame.weather.cloud_map2.w;
     let clear = clamp(gain * TWILIGHT_REFLECTION_CLEAR, 0.0, 1.0);
     let glow = TWILIGHT_REFLECTION_TINT
-        * dot(frame.weather.night_sky.rgb, vec3<f32>(0.2126, 0.7152, 0.0722))
+        * luminance(frame.weather.night_sky.rgb)
         * gain * TWILIGHT_REFLECTION_EXTRA;
     return mix(fogged, sky + glow, clear);
 }
@@ -667,7 +656,7 @@ fn soft_glint_cap(glint: vec3<f32>, cap: f32) -> vec3<f32> {
     if cap <= 0.0 {
         return glint;
     }
-    let l = dot(glint, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let l = luminance(glint);
     return mix(glint, vec3<f32>(l), GLINT_NEUTRAL) * (cap / (cap + l));
 }
 
@@ -1325,9 +1314,8 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
         var lit = wakes.foam[5].rgb * UNDERSIDE_FOAM_GAIN * e / PI * water_light(dist);
         // At most UNDERSIDE_FOAM_OVER_WATER times as bright as the water beside it (a set
         // whose under-water wake colour is near white drew white blotches overhead).
-        let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
-        let cap = UNDERSIDE_FOAM_OVER_WATER * dot(color, luma);
-        lit *= min(1.0, cap / max(dot(lit, luma), 1e-6));
+        let cap = UNDERSIDE_FOAM_OVER_WATER * luminance(color);
+        lit *= min(1.0, cap / max(luminance(lit), 1e-6));
         color = mix(color, lit, foam);
     }
     return water_fog(color, ray, dist);
@@ -1716,7 +1704,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     glint = soft_glint_cap(glint, GLINT_OVER_HORIZON * frame.weather.night_sky.w * view_falloff);
     // The moon's path has its own cap, relative to the moonlight (the night's horizon is
     // too dark to hold it): a grey sheen with the swell in it, not an orange column.
-    let moon_l = dot(frame.weather.moon_light.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let moon_l = luminance(frame.weather.moon_light.rgb);
     glint += soft_glint_cap(moon_glint, MOON_GLINT_OVER_LIGHT * moon_l);
 
     // Fires reflected in the water.
@@ -1744,7 +1732,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // (observed by an agent playing the original stock game, 2026-12-13: overcast, the sea
     // grey-teal near the camera; at sunset the sea stays dusky blue under an orange sun).
     let e_body = e_sun_body * sun_up + e_moon * max(lm.y, 0.0) + e_sky;
-    let e_grey = vec3<f32>(dot(e_body, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let e_grey = vec3<f32>(luminance(e_body));
     var body_light = mix(e_body, e_grey, BODY_NEUTRAL_LIGHT);
     if frame.weather.fill_tint.w > 0.5 {
         // At night the body's light takes the ambient's (blue) hue.
@@ -1856,7 +1844,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // shadow only greys it (fully shadowed, it read as a band of dark water beside the
         // hull; observed, the foam along the hull stays white).
         let e_foam = WAKE_FOAM_SUN * frame.sun_color.rgb * max(shadow, 0.55 * open_sun);
-        let e_foam_sky = mix(e_sky, vec3<f32>(dot(e_sky, vec3<f32>(0.2126, 0.7152, 0.0722))), WAKE_FOAM_NEUTRAL);
+        let e_foam_sky = mix(e_sky, vec3<f32>(luminance(e_sky)), WAKE_FOAM_NEUTRAL);
         var wake_light = FOAM_ALBEDO * (0.75 + 0.25 * pattern) / PI
             * (e_foam * max(dot(n, l), 0.0) + e_foam_sky);
         // Towards grazing views the bare sea mirrors the bright horizon about as brightly as
@@ -1864,18 +1852,18 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // Foam is a rough, standing layer that catches that low sky light too: at least a
         // little brighter than the sky it replaces (the original's foam reads white beside
         // the hull from near the water: notes/observed/presentation/wake.md, 16–17 kn).
-        let sky_r_grey = vec3<f32>(dot(sky_r, vec3<f32>(0.2126, 0.7152, 0.0722)));
+        let sky_r_grey = vec3<f32>(luminance(sky_r));
         wake_light = max(wake_light, WAKE_FOAM_OVER_SKY * mix(sky_r, sky_r_grey, WAKE_FOAM_NEUTRAL)
             * smoothstep(0.0, 0.6, 1.0 - n_dot_v));
         // The data's wake colour gives the foam its hue (white by day, warm at dusk, blue
         // at night); its brightness stays the light on it.
-        wake_light = dot(wake_light, vec3<f32>(0.2126, 0.7152, 0.0722)) * wakes.foam[4].xyz;
+        wake_light = luminance(wake_light) * wakes.foam[4].xyz;
         // At least the data's wake colour against its water colour, times the foam
         // texture (the original draws the foam in that colour, about as bright against the
         // water as the tables give: at night a pale blue-white wake brighter than the sea,
         // observed in the original stock game, notes/observed/presentation/environment.md).
-        let body_lum = BODY_GAIN / PI * dot(ocean.look[0].rgb, vec3<f32>(0.2126, 0.7152, 0.0722))
-            * dot(body_light, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let body_lum = BODY_GAIN / PI * luminance(ocean.look[0].rgb)
+            * luminance(body_light);
         wake_light = max(wake_light, body_lum * wakes.foam[4].w * pattern * wakes.foam[4].xyz);
         color = mix(color, wake_light, cover * 0.95);
     }

@@ -38,5 +38,5 @@ fn real_ui_main_menu_in_german() {
     let img = raster::rasterize(&list, &ui.textures, w, h, [0, 0, 0, 255]);
     let dir = data::repo_root().join("tools/local/lang");
     std::fs::create_dir_all(&dir).expect("output folder");
-    opensh_app::image_io::save_image(&dir.join("main-menu-de.jpg"), &img).expect("screenshot");
+    crate::common::save_image(&dir.join("main-menu-de.jpg"), &img).expect("screenshot");
 }

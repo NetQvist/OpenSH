@@ -172,7 +172,7 @@ pub fn torpedo_path(
     pattern: &weapons::PatternSettings,
     aim_run: Option<f64>,
 ) -> Vec<DVec2> {
-    let gyro = run::wrap_angle(course - launch.heading)
+    let gyro = opensh_core::angle::wrap_pi(course - launch.heading)
         .clamp(-params.max_gyro_angle, params.max_gyro_angle);
     let program = weapons::program(
         &params.guidance,
@@ -183,13 +183,13 @@ pub fn torpedo_path(
     );
     let body = Body {
         position: DVec3::new(launch.origin.x, 0.0, -launch.origin.y),
-        heading: run::wrap_angle(launch.heading),
+        heading: opensh_core::angle::wrap_pi(launch.heading),
         speed: launch.speed,
         ..Body::default()
     };
     let r = TorpedoRun {
         shooter: UnitId(u32::MAX),
-        course: run::wrap_angle(launch.heading + gyro),
+        course: opensh_core::angle::wrap_pi(launch.heading + gyro),
         depth: params.default_depth,
         speed: launch.speed,
         range: launch.range,

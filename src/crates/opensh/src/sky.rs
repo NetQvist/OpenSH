@@ -23,6 +23,7 @@ use glam::{DVec2, DVec3};
 use opensh_app::sea::WaterTables;
 use opensh_core::astro::{Observer, Refraction, greenwich_mean_sidereal_time_deg, sky_state};
 use opensh_core::coords::{GeoPos, WorldPos};
+use opensh_core::math::smoothstep;
 use opensh_render::sky::SkyDesc;
 use opensh_render::{Lighting, MissionWeather, NightSky, Renderer, WaterLook, Weather};
 use opensh_vfs::Vfs;
@@ -65,8 +66,7 @@ pub const LOW_SUN_RANGE: (f32, f32) = (10.0, 15.0);
 /// [`LOW_SUN_OBJECT_SUN`] up to 10°, [`OBJECT_SUN`] from 15° (smooth between).
 pub fn object_sun(sun_elevation_deg: f32) -> f32 {
     let (a, b) = LOW_SUN_RANGE;
-    let t = ((sun_elevation_deg - a) / (b - a)).clamp(0.0, 1.0);
-    let t = t * t * (3.0 - 2.0 * t);
+    let t = smoothstep(a, b, sun_elevation_deg);
     LOW_SUN_OBJECT_SUN + (OBJECT_SUN - LOW_SUN_OBJECT_SUN) * t
 }
 
@@ -84,8 +84,7 @@ pub const NIGHT_EXPOSURE_RANGE: (f32, f32) = (-10.5, -12.5);
 /// falling smoothly to [`NIGHT_EXPOSURE`] at night.
 pub fn night_exposure(sun_elevation_deg: f32) -> f32 {
     let (a, b) = NIGHT_EXPOSURE_RANGE;
-    let t = ((sun_elevation_deg - a) / (b - a)).clamp(0.0, 1.0);
-    let t = t * t * (3.0 - 2.0 * t);
+    let t = smoothstep(a, b, sun_elevation_deg);
     1.0 + (NIGHT_EXPOSURE - 1.0) * t
 }
 

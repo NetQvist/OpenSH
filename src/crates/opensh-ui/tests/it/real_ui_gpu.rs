@@ -70,7 +70,7 @@ fn real_ui_gpu_matches_cpu() {
                 );
                 for (kind, img) in [("cpu", &cpu), ("gpu", &gpu)] {
                     let path = out_dir.join(format!("{label}-{stem}-{w}x{h}-{kind}.png"));
-                    opensh_app::image_io::save_image(&path, img).expect("save");
+                    crate::common::save_image(&path, img).expect("save");
                 }
                 assert!(d.mean < 0.5, "[{label}] {stem} {w}x{h}: {d:?}");
                 assert!(

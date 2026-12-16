@@ -109,7 +109,8 @@ fn a_torpedoed_tanker_often_burns_and_spills_burning_oil() {
 }
 
 #[test]
-fn deck_cargo_catches_fire_from_a_shell_burst_and_burns_out() {
+#[ignore = "slow: 6 simulated hours of burning"]
+fn stress_fire_deck_cargo_catches_fire_from_a_shell_burst_and_burns_out() {
     let (mut state, t) = scenario(3, ship_class("freighter", 120.0, 17.0, 7.5, 9000.0, 102));
     // A burst on deck amidships (a hold's deck cargo zone at 1.5 m).
     let zone = state

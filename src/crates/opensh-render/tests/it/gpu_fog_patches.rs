@@ -3,30 +3,17 @@
 //! fade differently; without patches alike; the picture does not move with the render
 //! origin. Skips without a GPU adapter.
 
+use crate::common::luma;
+use crate::common::renderer_manual as renderer;
 use glam::{DVec2, Mat4, Vec3, Vec4};
 use opensh_core::fog_patches::{FogPatches, raw};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
-use opensh_render::exposure::ExposureSettings;
 use opensh_render::primitives::cuboid;
 use opensh_render::sky::sun_direction;
 use opensh_render::{
-    FrameDesc, Lighting, MaterialDesc, RenderError, Renderer, RendererOptions, RgbaImage,
-    SceneDesc, SkyDesc, Weather, WeatherPreset, WeatherSettings,
+    FrameDesc, Lighting, MaterialDesc, Renderer, RgbaImage, SceneDesc, SkyDesc, Weather,
+    WeatherPreset, WeatherSettings,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(mut r) => {
-            r.set_exposure_settings(ExposureSettings::MANUAL);
-            Some(r)
-        }
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 /// World x/z of the camera.
 const EYE: DVec2 = DVec2::new(2_503_000.0, -701_500.0);
@@ -120,10 +107,6 @@ fn render(r: &mut Renderer, origin: DVec2, bearings: [f64; 2], patches: FogPatch
 
 const W: u32 = 400;
 const H: u32 = 200;
-
-fn luma(p: [u8; 4]) -> f32 {
-    0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])
-}
 
 /// Pixel of render-frame point `p`.
 fn pixel(origin: DVec2, p: Vec3) -> (u32, u32) {

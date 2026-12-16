@@ -17,7 +17,7 @@ fn main() {
     let root = args
         .next()
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("OPENSH_DATA").map(PathBuf::from));
+        .or_else(|| opensh_core::env::path("OPENSH_DATA"));
     let Some(root) = root else {
         eprintln!("usage: units <data root> [filter]  (or set OPENSH_DATA)");
         std::process::exit(2);

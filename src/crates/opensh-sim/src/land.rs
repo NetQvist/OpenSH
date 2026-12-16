@@ -430,7 +430,6 @@ impl LandCatalog {
             let Some(class) = ini.get("Unit", "ClassName") else {
                 continue;
             };
-            let stem = e.path.rsplit_once('.').map_or(e.path.as_str(), |(s, _)| s);
             let key = class.trim().to_ascii_lowercase();
             let dim = |k: &str| {
                 ini.section("Unit")
@@ -441,7 +440,9 @@ impl LandCatalog {
             sizes
                 .entry(key.clone())
                 .or_insert([dim("Length"), dim("Width")]);
-            models.entry(key).or_insert_with(|| format!("{stem}.dat"));
+            models
+                .entry(key)
+                .or_insert_with(|| opensh_vfs::sibling(&e.path, "dat"));
         }
         let sight = crate::sensors::sensor_set_value(
             vfs,

@@ -1,6 +1,7 @@
 //! The sinking wreck's motion: founder, plunge, capsize and break (part of [`super`]).
 
 use super::*;
+use opensh_core::math::smooth01_f64;
 
 impl Sinking {
     /// The wreck's motion from its pose at the loss (`body`) and the loss mode: founder
@@ -106,11 +107,6 @@ impl Sinking {
     }
 }
 
-pub(super) fn smoothstep(t: f64) -> f64 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 /// Drives a lost unit's body: founder (settles to deck awash, trims and lists), plunge
 /// (accelerates down to a terminal speed, trim steepens), rest.
 pub(super) fn sink_motion(state: &mut SimState, id: UnitId) {
@@ -137,7 +133,7 @@ pub(super) fn sink_motion(state: &mut SimState, id: UnitId) {
             if s.y0 < s.awash_y {
                 s.phase = Phase::Plunge;
             } else {
-                let k = smoothstep(t / s.founder_seconds);
+                let k = smooth01_f64(t / s.founder_seconds);
                 body.position.y = s.y0 + (s.awash_y - s.y0) * k;
                 body.pitch = s.pitch0 + (s.trim - s.pitch0) * k;
                 body.roll = s.roll0 + (s.list - s.roll0) * k;

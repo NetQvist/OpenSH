@@ -9,7 +9,7 @@ use std::f64::consts::TAU;
 
 use glam::{DVec2, DVec3};
 
-use crate::weapons::run::wrap_angle;
+use opensh_core::angle::wrap_pi;
 
 /// Iterations of the turn correction (converges in 3–6 for every practical geometry).
 const ITERATIONS: usize = 24;
@@ -135,7 +135,7 @@ pub fn solve(launch: &Launch, target: &Track) -> Option<Solution> {
     let mut course = compass(target.position + target.velocity * tau - launch.origin);
     let mut result = None;
     for _ in 0..ITERATIONS {
-        let gyro = wrap_angle(course - launch.heading);
+        let gyro = wrap_pi(course - launch.heading);
         let (exit, arc) = turn_exit(launch.origin, launch.heading, gyro, launch.turn_radius);
         let arc_time = arc / launch.speed;
         let offset = target.position + target.velocity * arc_time - exit;
@@ -149,14 +149,14 @@ pub fn solve(launch: &Launch, target: &Track) -> Option<Solution> {
         let run_time = arc_time + tau;
         result = Some(Solution {
             course: next,
-            gyro: wrap_angle(next - launch.heading),
+            gyro: wrap_pi(next - launch.heading),
             run_distance: run_time * launch.speed,
             run_time,
             hit: exit + leg,
             gyro_ok: false,
             range_ok: false,
         });
-        let done = wrap_angle(next - course).abs() < EPSILON;
+        let done = wrap_pi(next - course).abs() < EPSILON;
         course = next;
         if done {
             break;
@@ -173,7 +173,7 @@ pub fn solve(launch: &Launch, target: &Track) -> Option<Solution> {
 /// `range` metres (0 if unknown).
 pub fn straight(launch: &Launch, bearing: f64, range: f64) -> Solution {
     let course = bearing.rem_euclid(TAU);
-    let gyro = wrap_angle(course - launch.heading);
+    let gyro = wrap_pi(course - launch.heading);
     let run_distance = range.max(0.0);
     Solution {
         course,

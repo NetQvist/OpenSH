@@ -27,11 +27,7 @@ pub fn path(flag: Option<&Path>) -> Option<PathBuf> {
     if let Some(p) = flag {
         return Some(p.to_path_buf());
     }
-    let var = |k: &str| {
-        std::env::var_os(k)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
+    let var = opensh_core::env::path;
     if let Some(p) = var("OPENSH_CONFIG") {
         return Some(p);
     }

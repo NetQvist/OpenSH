@@ -125,7 +125,7 @@ with the gun. Axes (Likely, checked on the models): the barrel points along the 
 node's −z, the training turns about the training node's up axis and the elevation about
 the elevating node's x axis. Every turret of the eight playable boats at 13 dates 1939–1945
 (stock 222, OAE 243, GWX 237 turret placements) has its barrel's geometry centred on −z of
-that node (`real_units_playable_guns_by_date`). The 2 cm guns on the type VIIC's tower
+that node (`real_units_slow_playable_guns_by_date`). The 2 cm guns on the type VIIC's tower
 platform rest facing aft (their slot is turned half round), matching the flak view
 observed by an agent playing the original stock game (2026-12-12, `notes/observed/ui/stations.md`).
 The controller's `Fire.barrel` names a mesh node under the `Barrel` node (stock

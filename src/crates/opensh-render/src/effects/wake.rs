@@ -18,12 +18,13 @@ use glam::{DVec2, Vec2, Vec3};
 
 use std::f32::consts::TAU;
 
-use super::particles::{Particle, ParticleGroups, emitted, smoothstep};
+use super::particles::{Particle, ParticleGroups, emitted};
 use super::sprites::SpriteLayer;
 use super::{
     HullStrip, OwnedWake, StripFoam, WakeKind, WakeStrip, hash_triple, heading_forward, rand3,
 };
 use crate::sinking::{MAX_PATCHES, Patch};
+use opensh_core::math::smoothstep;
 
 /// Most wakes drawn at once (the nearest are kept).
 pub(crate) const MAX_WAKES: usize = 32;
@@ -167,7 +168,7 @@ pub(crate) fn foam_frame_stats(frames: &[crate::scene::TextureData]) -> [f32; 2]
     for px in t.pixels.chunks_exact(4) {
         let rgb = glam::Vec3::new(px[0] as f32, px[1] as f32, px[2] as f32) / 255.0;
         let rgb = if srgb {
-            crate::data_sky::srgb_to_linear(rgb)
+            opensh_core::color::srgb_to_linear_rgb_clamped(rgb)
         } else {
             rgb
         };

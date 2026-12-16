@@ -18,13 +18,13 @@
 use glam::Vec3;
 
 use crate::effects::particles::{
-    G, Particle, emitted, explosion, fire_color, horizontal, random_dir, scaled, smoothstep,
-    water_column,
+    G, Particle, emitted, explosion, fire_color, horizontal, random_dir, scaled, water_column,
 };
 use crate::effects::sprites::SpriteLayer;
 use crate::effects::{PointEffect, PointEffectKind, rand3};
 use crate::refill;
 use crate::sinking::FireLight;
+use opensh_core::math::smoothstep;
 
 /// Most muzzle flashes drawn (nearest kept).
 pub const MAX_FLASHES: usize = 64;

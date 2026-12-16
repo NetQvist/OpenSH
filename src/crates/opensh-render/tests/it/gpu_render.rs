@@ -1,6 +1,8 @@
 //! Headless render checks (`instructions/testing.md`, tier "gpu"). Every test skips cleanly
 //! when no GPU adapter is available (CI).
 
+use crate::common::renderer;
+use crate::common::{luma, mean_luma};
 use glam::{Mat4, Vec3, Vec4};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y, Orbit};
 use opensh_render::exposure::{ExposureSettings, adapt, target_ev};
@@ -11,17 +13,6 @@ use opensh_render::{
     OceanCascade, OceanFrame, RenderError, Renderer, RendererOptions, SceneDesc, ShadowSettings,
     SkyDesc, TextureData, TextureRef, Weather, WeatherPreset, demo,
 };
-
-fn renderer() -> Option<Renderer> {
-    match Renderer::new(RendererOptions::default()) {
-        Ok(r) => Some(r),
-        Err(RenderError::NoAdapter(why)) => {
-            eprintln!("skipping GPU test: {why}");
-            None
-        }
-        Err(e) => panic!("renderer setup failed: {e}"),
-    }
-}
 
 /// A red quad facing the camera whose texture's left half is transparent (mask).
 fn masked_quad_scene() -> SceneDesc {
@@ -173,10 +164,6 @@ fn gpu_render_overlay_composited() {
     assert_eq!(img.pixel(2, 2), img.pixel(20, 2));
 }
 
-fn luminance(p: [u8; 4]) -> f32 {
-    0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])
-}
-
 /// A large ground plane with a box floating 6 m above it, lit by a nearly overhead sun
 /// and a dim ambient (so a shadow is unmistakable).
 fn shadow_scene() -> SceneDesc {
@@ -235,7 +222,7 @@ fn gpu_render_shadow_darkens_ground() {
     let (far_lit, far_dark) = (lit.pixel(32, 62), shadowed.pixel(32, 62));
     eprintln!("under: {under_lit:?} -> {under_dark:?}; far: {far_lit:?} -> {far_dark:?}");
     assert!(
-        luminance(under_dark) < 0.4 * luminance(under_lit),
+        luma(under_dark) < 0.4 * luma(under_lit),
         "ground under the box is shadowed: {under_lit:?} vs {under_dark:?}"
     );
     for c in 0..3 {
@@ -312,7 +299,7 @@ fn gpu_render_bloom_spreads_the_sun() {
     let (near_glare, near_plain) = (glare.pixel(64 + 12, 64), plain.pixel(64 + 12, 64));
     eprintln!("12 px from the sun: {near_plain:?} -> {near_glare:?}");
     assert!(
-        luminance(near_glare) > luminance(near_plain) + 10.0,
+        luma(near_glare) > luma(near_plain) + 10.0,
         "bloom brightens the sky around the sun: {near_plain:?} vs {near_glare:?}"
     );
     assert_eq!(plain.pixel(64, 64)[0], 255, "the disc is at the centre");
@@ -343,15 +330,6 @@ fn wall_scene(scale: f32) -> SceneDesc {
     });
     s.add_instance(wall, mat, Mat4::IDENTITY);
     s
-}
-
-fn mean_luminance(img: &opensh_render::RgbaImage) -> f32 {
-    let n = (img.width * img.height) as f32;
-    img.pixels
-        .chunks_exact(4)
-        .map(|p| luminance([p[0], p[1], p[2], p[3]]))
-        .sum::<f32>()
-        / n
 }
 
 #[test]
@@ -389,9 +367,9 @@ fn gpu_render_exposure_brightens_dark_scenes() {
     let dark_manual = r.render_image(&dark.frame(cam), 64, 64).unwrap();
     assert!(!r.last_frame_stats().auto_exposure);
     let (b, d, dm) = (
-        mean_luminance(&bright_img),
-        mean_luminance(&dark_img),
-        mean_luminance(&dark_manual),
+        mean_luma(&bright_img),
+        mean_luma(&dark_img),
+        mean_luma(&dark_manual),
     );
     eprintln!("mean luminance: bright {b}, dark auto {d}, dark manual {dm}");
     assert!(d > 1.2 * dm, "auto brightens the dark scene: {d} vs {dm}");
@@ -420,7 +398,7 @@ fn gpu_render_exposure_manual_is_plain_multiplier() {
     let mut frame = scene.frame(cam);
     frame.lighting.exposure = 2.0;
     let brighter = r.render_image(&frame, 64, 64).unwrap();
-    assert!(mean_luminance(&brighter) > mean_luminance(&manual) + 10.0);
+    assert!(mean_luma(&brighter) > mean_luma(&manual) + 10.0);
 }
 
 #[test]
@@ -508,10 +486,7 @@ fn sea_camera(height: f32) -> Camera {
 }
 
 fn row_luminance(img: &opensh_render::RgbaImage, y: u32) -> f32 {
-    (0..img.width)
-        .map(|x| luminance(img.pixel(x, y)))
-        .sum::<f32>()
-        / img.width as f32
+    (0..img.width).map(|x| luma(img.pixel(x, y))).sum::<f32>() / img.width as f32
 }
 
 #[test]
@@ -555,7 +530,7 @@ fn hard_edge_share(img: &opensh_render::RgbaImage, y0: u32, y1: u32, step: f32) 
     let (mut hard, mut all) = (0u32, 0u32);
     for y in y0..y1 {
         for x in 1..img.width {
-            let d = (luminance(img.pixel(x, y)) - luminance(img.pixel(x - 1, y))).abs();
+            let d = (luma(img.pixel(x, y)) - luma(img.pixel(x - 1, y))).abs();
             hard += u32::from(d > step);
             all += 1;
         }
@@ -737,7 +712,7 @@ fn underwater_plate_contrast(below: bool) -> (f32, f32) {
     // The plate fills the centre: its light and dark squares must stay apart.
     let mut lum: Vec<f32> = (30..60)
         .flat_map(|y| (50..110).map(move |x| (x, y)))
-        .map(|(x, y)| luminance(img.pixel(x, y)))
+        .map(|(x, y)| luma(img.pixel(x, y)))
         .collect();
     lum.sort_by(f32::total_cmp);
     let lo = lum[lum.len() / 10];
@@ -817,7 +792,7 @@ fn caustic_plate_row(caustics: bool, t: f64) -> Vec<f32> {
         10_000.0,
     );
     let img = r.render_image(&scene.frame(cam), 160, 90).unwrap();
-    (30..130).map(|x| luminance(img.pixel(x, 45))).collect()
+    (30..130).map(|x| luma(img.pixel(x, 45))).collect()
 }
 
 #[test]

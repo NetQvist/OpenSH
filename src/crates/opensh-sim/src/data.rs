@@ -62,11 +62,7 @@ pub struct UnitEntry {
 impl UnitEntry {
     /// Virtual path of a companion file with extension `ext` (same stem as the cfg).
     fn companion(&self, ext: &str) -> String {
-        let stem = self
-            .cfg
-            .rsplit_once('.')
-            .map_or(self.cfg.as_str(), |(s, _)| s);
-        format!("{stem}.{ext}")
+        opensh_vfs::sibling(&self.cfg, ext)
     }
 
     /// Virtual path of the unit's recognition-manual picture, `<folder>/<Folder>_sil.tga`
@@ -288,10 +284,7 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
         message: "no [Unit] section".into(),
     })?;
     if entry.kind == UnitKind::Aircraft {
-        let stem = entry
-            .cfg
-            .rsplit_once('.')
-            .map_or(entry.cfg.as_str(), |(s, _)| s);
+        let stem = opensh_vfs::without_extension(&entry.cfg);
         let dat = entry.companion("dat");
         return Ok(UnitClass {
             name: entry.class_name.clone(),
@@ -707,7 +700,7 @@ fn submarine_params(
 /// File stem of a virtual path.
 fn stem_of(path: &str) -> &str {
     let file = path.rsplit('/').next().unwrap_or(path);
-    file.rsplit_once('.').map_or(file, |(s, _)| s)
+    opensh_vfs::without_extension(file)
 }
 
 #[cfg(test)]

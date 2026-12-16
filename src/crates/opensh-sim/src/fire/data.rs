@@ -286,11 +286,11 @@ pub struct PlacedBox {
 /// when the target is not in the `.dat`), in file order; empty without a `.zon`. Shared by
 /// the fire zones and the collision hulls (`collision::hull`).
 pub fn placed_boxes(vfs: &Vfs, model: &str) -> Vec<PlacedBox> {
-    let Some(stem) = model.strip_suffix(".dat") else {
+    let Some(zon_path) = opensh_vfs::sibling_of(model, "dat", "zon") else {
         return Vec::new();
     };
     // Shared with the unit's other readers during a load (`opensh_assets::shared::unit_scene`).
-    let Ok(zon) = opensh_assets::shared::unit_scene(vfs, &format!("{stem}.zon")) else {
+    let Ok(zon) = opensh_assets::shared::unit_scene(vfs, &zon_path) else {
         return Vec::new();
     };
     let dat = opensh_assets::shared::unit_scene(vfs, model).ok();

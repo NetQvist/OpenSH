@@ -18,6 +18,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use clap::Parser;
+use opensh_core::color::{linear_to_srgb, srgb_to_linear};
 use opensh_render::RgbaImage;
 use opensh_render::overlay::OverlayCanvas;
 
@@ -39,23 +40,6 @@ struct Args {
 
 /// Backdrop the tiles are composited over (linear).
 const BACKDROP: [f32; 3] = [0.03, 0.035, 0.04];
-
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn linear_to_srgb(c: f32) -> f32 {
-    let c = c.clamp(0.0, 1.0);
-    if c <= 0.003_130_8 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    }
-}
 
 /// A premultiplied linear RGBA image.
 #[derive(Clone)]
@@ -874,7 +858,7 @@ fn main() -> Result<()> {
     let data = args
         .data
         .clone()
-        .or_else(|| std::env::var_os("OPENSH_DATA").map(PathBuf::from))
+        .or_else(|| opensh_core::env::path("OPENSH_DATA"))
         .context("no data root (--data or OPENSH_DATA)")?;
     std::fs::create_dir_all(&args.out)?;
     if let Some(rel) = &args.dump {

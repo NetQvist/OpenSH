@@ -32,8 +32,10 @@ mod collide;
 pub use collide::RoomCollider;
 
 use crate::anim::Pose;
-use crate::model::{AlphaMode, AssetCache, Focusable, Model, ModelBuilder, srgb_to_linear};
+use crate::model::{AlphaMode, AssetCache, Focusable, Model, ModelBuilder};
 use crate::{AssetError, frame};
+use opensh_core::bounds::Aabb;
+use opensh_core::color::{srgb_to_linear, srgb_u8_to_linear};
 
 /// The main view of each room, by camera index: the command room looking forward (3; the
 /// original's command room key shows this view: observed by an agent playing the original
@@ -258,7 +260,7 @@ pub struct Dial {
     pub command: String,
     /// Bounds of the node's geometry (room space, like [`Clickable::bounds`]) for a dial
     /// with a command (the hand wheels and knobs the player turns); `None` otherwise.
-    pub bounds: Option<(Vec3, Vec3)>,
+    pub bounds: Option<Aabb>,
 }
 
 impl Dial {
@@ -595,7 +597,7 @@ pub struct Clickable {
     pub focusable: Focusable,
     /// Bounds of the node's geometry, its invisible pick meshes included (`pick_…`, not
     /// drawn); `None` for a mesh-less node (the officers' crew sockets).
-    pub bounds: Option<(Vec3, Vec3)>,
+    pub bounds: Option<Aabb>,
     /// The node's origin.
     pub position: Vec3,
 }
@@ -889,13 +891,17 @@ impl Interior {
         let mut clickables: Vec<Clickable> = focusables
             .into_iter()
             .map(|f| Clickable {
-                bounds: model.subtree_bounds(f.node),
+                bounds: model
+                    .subtree_bounds(f.node)
+                    .map(|(lo, hi)| Aabb::new(lo, hi)),
                 position: world[f.node].w_axis.truncate(),
                 focusable: f,
             })
             .collect();
         for d in dials.iter_mut().filter(|d| !d.command.is_empty()) {
-            d.bounds = model.subtree_bounds(d.node);
+            d.bounds = model
+                .subtree_bounds(d.node)
+                .map(|(lo, hi)| Aabb::new(lo, hi));
         }
         model.parts.retain(|p| !is_helper(&p.name));
         let billboards: Vec<usize> = model
@@ -924,15 +930,15 @@ impl Interior {
         for l in &mut lamps {
             l.position -= origin;
         }
-        for (lo, hi) in dials.iter_mut().filter_map(|d| d.bounds.as_mut()) {
-            *lo -= origin;
-            *hi -= origin;
+        for b in dials.iter_mut().filter_map(|d| d.bounds.as_mut()) {
+            b.min -= origin;
+            b.max -= origin;
         }
         for c in &mut clickables {
             c.position -= origin;
-            if let Some((lo, hi)) = &mut c.bounds {
-                *lo -= origin;
-                *hi -= origin;
+            if let Some(b) = &mut c.bounds {
+                b.min -= origin;
+                b.max -= origin;
             }
         }
         let free_index = library
@@ -1478,8 +1484,11 @@ fn tree_of(c: &opensh_formats::scene::Controller) -> Option<PropertyTree> {
 /// An `rgba` colour as linear RGB (the bytes read as sRGB).
 fn rgba_linear(v: Option<&Value>) -> Option<Vec3> {
     let [r, g, b, _] = v?.as_rgba()?.components();
-    let c = |x: u8| srgb_to_linear(f32::from(x) / 255.0);
-    Some(Vec3::new(c(r), c(g), c(b)))
+    Some(Vec3::new(
+        srgb_u8_to_linear(r),
+        srgb_u8_to_linear(g),
+        srgb_u8_to_linear(b),
+    ))
 }
 
 /// A scene file that may be missing or empty (mods): `None` instead of an error.

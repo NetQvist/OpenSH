@@ -56,7 +56,7 @@ fn data_ceiling(g: &GunParams, window: f64) -> f64 {
 
 #[test]
 #[ignore]
-fn real_gunfire_escort_rates() {
+fn real_gunfire_slow_escort_rates() {
     for (label, vfs) in data_sets() {
         let catalog = UnitCatalog::build(&vfs);
         let mut total_rounds = 0usize;

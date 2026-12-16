@@ -27,7 +27,6 @@ struct Effects {
 @group(1) @binding(2) var sprites: texture_2d_array<f32>;
 @group(1) @binding(3) var sprite_samp: sampler;
 
-const PI: f32 = 3.14159265;
 const HG_G: f32 = 0.6;
 // First sprite layer of the hull sprays (src/effects/sprites.rs, HULL_LAYER; 9 procedural
 // and 40 data effect layers before it).

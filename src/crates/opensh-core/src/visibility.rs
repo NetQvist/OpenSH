@@ -144,8 +144,7 @@ pub fn extinctions(
     } else {
         0.0
     };
-    let t = ((wind - SPRAY_WIND.0) / (SPRAY_WIND.1 - SPRAY_WIND.0)).clamp(0.0, 1.0);
-    let spray = t * t * (3.0 - 2.0 * t);
+    let spray = crate::math::smoothstep_f64(SPRAY_WIND.0, SPRAY_WIND.1, wind);
     (
         fog,
         precip,

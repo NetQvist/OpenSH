@@ -10,7 +10,7 @@
 //! waves. Hull wave motion (heave, pitch, roll) comes from the simulation in the snapshot
 //! poses; the simulation's sea is set from the same weather (`opensh_sim::sea`).
 
-pub use opensh_app::sea::{SeaGrids, SeaUpload, SeaWorker, compass_xz, evaluate, field_threads};
+pub use opensh_app::sea::{SeaGrids, SeaUpload, SeaWorker, evaluate, field_threads};
 use opensh_sim::mission::Weather;
 
 /// Wind speed (m/s) for the built-in slice scenario, which sets no weather: the mission

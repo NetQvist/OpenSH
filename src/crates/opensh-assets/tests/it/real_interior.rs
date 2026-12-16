@@ -149,7 +149,7 @@ fn real_interior_survey() {
 
 #[test]
 #[ignore]
-fn real_interior_rooms() {
+fn real_interior_slow_rooms() {
     use opensh_assets::interior::{self, Interior};
     use opensh_assets::{AssetCache, DialRole};
     par_sets(|set, vfs| {

@@ -242,7 +242,7 @@ fn real_ui_modes_academy_manuals_fit() {
                         "data/NavalAcademy/{}/NavalAcademyManual_en.log",
                         c.folder
                     ))
-                    .is_ok_and(|b| b.windows(9).any(|w| w == b"EntryText"));
+                    .is_ok_and(|b| opensh_formats::search::contains(&b, b"EntryText"));
                 assert!(
                     c.manual.is_empty() == empty,
                     "{label} {lang} course {course}"

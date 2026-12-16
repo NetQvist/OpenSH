@@ -14,7 +14,7 @@ const BFD: &str = "data/Terrain/Data/TerrainData.BFD";
 /// 0/1; prints the cell statistics of the note.
 #[test]
 #[ignore]
-fn real_bfd_all_cells() {
+fn real_bfd_slow_all_cells() {
     par_sets(|label, vfs| {
         let t = Instant::now();
         let index = BfdIndex::parse(&vfs.read(BFI).unwrap()).unwrap();

@@ -156,7 +156,10 @@ pub(super) fn scatter(state: &mut SimState, ci: usize, events: &mut Vec<SimEvent
         let from = flat(state.bodies[u.index()].position);
         let top = max_speed(state, u);
         let mut route = Route::new(
-            vec![Waypoint::new(from + forward(course) * 200_000.0, top)],
+            vec![Waypoint::new(
+                from + heading_vector(course) * 200_000.0,
+                top,
+            )],
             top,
         );
         route.end = PathEnd::Hold;

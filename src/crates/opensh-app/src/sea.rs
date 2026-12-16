@@ -32,11 +32,6 @@ use opensh_render::{
 use opensh_vfs::Vfs;
 use opensh_world::{EnvColors, SeaConstants, SeaRegion};
 
-/// World `(x, z)` unit vector of a compass bearing in radians (north = −z, east = +x).
-pub fn compass_xz(bearing: f64) -> DVec2 {
-    DVec2::new(bearing.sin(), -bearing.cos())
-}
-
 /// Threads for one grid evaluation: half the cores, 1–8 (the render thread keeps the
 /// rest). The result does not depend on it.
 pub fn field_threads() -> usize {
@@ -978,14 +973,8 @@ mod tests {
     }
 
     #[test]
-    fn compass_bearings() {
-        assert!((compass_xz(0.0) - DVec2::new(0.0, -1.0)).length() < 1e-12);
-        assert!((compass_xz(std::f64::consts::FRAC_PI_2) - DVec2::X).length() < 1e-12);
-    }
-
-    #[test]
     fn worker_matches_synchronous_evaluation() {
-        let sea = SeaState::wind(8.0, compass_xz(0.5));
+        let sea = SeaState::wind(8.0, opensh_core::angle::heading_xz(0.5));
         let direct = evaluate(sea, 7, 12.5).unwrap();
         let mut w = SeaWorker::spawn(7).unwrap();
         w.update(sea, 12.5);

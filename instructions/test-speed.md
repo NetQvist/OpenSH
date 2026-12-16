@@ -51,9 +51,10 @@ Several agents and builds share this machine, so wall-clock timings drift with t
 - Tests never assert on wall-clock time.
 
 ## What costs time
-**Unit run** (2026-12-16, loaded machine): 2,146 unit tests in 38 test binaries, 45 s wall,
-328 s CPU, after a 50 s build. opensh-sim's integration binary took 163 s CPU, its inline
-tests 73 s of that; 27 tests took over 1 s each (being moved to an ignored slow group).
+**Unit run** (loaded machine): 2,141 unit tests in 38 test binaries, 11 s wall after a
+build of about a minute (it was 45 s wall and 328 s CPU while 27 tests took over 1 s each:
+the wall time of a run is at least its longest test). Keep every unit test under about
+1 s; a longer synthetic test is a `stress_` test (`testing.md`).
 
 **Real-data runs** (measured 2026-12-13, when there were 226 ignored tests; `realtest`, three
 sets, the settings of `src/.config/nextest.toml`: 10 real-data tests at once, longest first,

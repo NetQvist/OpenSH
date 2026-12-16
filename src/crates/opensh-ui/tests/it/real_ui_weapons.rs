@@ -63,7 +63,7 @@ fn drag(hud: &mut Hud, ui: &mut Ui, from: &str, to: &str, shot: Option<&str>) {
     if let Some(path) = shot {
         let list = hud.draw(ui, Viewport::new(W, H));
         let img = raster::rasterize(&list, &ui.textures, W, H, [40, 60, 72, 255]);
-        opensh_app::image_io::save_image(std::path::Path::new(path), &img).expect("shot");
+        crate::common::save_image(std::path::Path::new(path), &img).expect("shot");
     }
     hud.handle(ui, &Input::PointerMoved { x: x1, y: y1 });
     hud.handle(ui, &Input::PointerUp { x: x1, y: y1 });

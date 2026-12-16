@@ -258,14 +258,14 @@ pub fn load_unit(
     b.set_emblem(options.emblem.clone());
     let lift = waterline_lift(&*b.scene(dat_path)?);
     b.add_file(dat_path, Mat4::from_translation(Vec3::NEG_Y * lift))?;
-    let stem = dat_path.rsplit_once('.').map_or(dat_path, |(s, _)| s);
-    add_funnels(&mut b, dat_path, &format!("{stem}.sim"));
-    add_own_turrets(&mut b, dat_path, &format!("{stem}.sim"));
+    let sim_path = opensh_vfs::sibling(dat_path, "sim");
+    add_funnels(&mut b, dat_path, &sim_path);
+    add_own_turrets(&mut b, dat_path, &sim_path);
     add_extensibles(&mut b, dat_path);
     add_focusables(&mut b, dat_path);
     add_camera_positions(&mut b, dat_path, 0);
     add_fitting_placements(&mut b, dat_path);
-    let eqp_path = format!("{stem}.eqp");
+    let eqp_path = opensh_vfs::sibling(dat_path, "eqp");
     if !vfs.exists(&eqp_path) {
         return Ok(with_muzzles(b.finish()));
     }
@@ -556,8 +556,7 @@ fn add_library_turret(b: &mut ModelBuilder<'_>, path: &str, node: ObjectId) {
     let Some(root) = b.node_from(path, node) else {
         return;
     };
-    let stem = path.rsplit_once('.').map_or(path, |(s, _)| s);
-    let sim = format!("{stem}.sim");
+    let sim = opensh_vfs::sibling(path, "sim");
     let holder = if b.vfs().exists(&sim) {
         sim
     } else {
@@ -583,8 +582,7 @@ fn add_library_turret(b: &mut ModelBuilder<'_>, path: &str, node: ObjectId) {
 /// Adds the extensible parts of the `obj_Extensible` / `obj_Snorkel` controllers in the
 /// same-stem `.sim` of `path` (else in `path` itself) whose targets are nodes of the model.
 fn add_extensibles(b: &mut ModelBuilder<'_>, path: &str) {
-    let stem = path.rsplit_once('.').map_or(path, |(s, _)| s);
-    let sim = format!("{stem}.sim");
+    let sim = opensh_vfs::sibling(path, "sim");
     let holder = if b.vfs().exists(&sim) {
         sim
     } else {
@@ -632,8 +630,7 @@ fn add_extensibles(b: &mut ModelBuilder<'_>, path: &str) {
 /// instead of its modelled place (the gun stations' eyes: the stock 2 cm and 3.7 cm flak
 /// cameras sit at their sights; `notes/formats/cam.md`, `EditObjPos`).
 fn add_camera_positions(b: &mut ModelBuilder<'_>, path: &str, first: usize) {
-    let stem = path.rsplit_once('.').map_or(path, |(s, _)| s);
-    let cam = format!("{stem}.cam");
+    let cam = opensh_vfs::sibling(path, "cam");
     if b.vfs().entry(&cam).is_none_or(|e| e.size == 0) {
         return;
     }
@@ -661,8 +658,7 @@ fn add_camera_positions(b: &mut ModelBuilder<'_>, path: &str, first: usize) {
 /// `Focusable3DObj` controllers whose targets are nodes of the model (a conning tower's
 /// UZO, `notes/formats/cam.md`).
 fn add_focusables(b: &mut ModelBuilder<'_>, path: &str) {
-    let stem = path.rsplit_once('.').map_or(path, |(s, _)| s);
-    let cam = format!("{stem}.cam");
+    let cam = opensh_vfs::sibling(path, "cam");
     if b.vfs().entry(&cam).is_none_or(|e| e.size == 0) {
         return;
     }
