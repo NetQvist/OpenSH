@@ -84,6 +84,9 @@ impl World {
                 ..Body::default()
             },
         );
+        // A neutral escort has no hostile to watch for (`detail`, watching): full detail
+        // forced keeps its sensors working, measured as a hostile's.
+        state.detail.set_force_full(escort_side == Side::Neutral);
         let mut w = World {
             state,
             boat: boat_id,

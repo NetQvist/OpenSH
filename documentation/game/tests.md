@@ -166,3 +166,8 @@ other); each ship sunk with the last events that named it (for the causes of kil
 career credits). `tools/soak.py` builds it and runs the matrix in parallel with a summary table
 (`tools/README.md`).
 
+`stress_soak_harbour_profile` (same file, `#[ignore]`, no checks) launches the same career
+start (`OPENSH_SOAK_RUN`), runs a simulated minute alongside and prints the units in the
+state by kind, detail level and motion and the simulation's systems per tick (µs, three
+rounds of 200 ticks): the harbour's cost, the busiest place of a patrol's start.
+

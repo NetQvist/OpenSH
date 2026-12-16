@@ -303,6 +303,37 @@ fn in_and_out_of_play_with_hysteresis() {
     assert_eq!(w.level(id), Detail::Kinematic, "released after the hold");
 }
 
+/// A ship of the player's own side stopped 2 km off is in play (in sight) but does not
+/// watch: no hostile within reach of it. A hostile ship brought within reach makes it watch
+/// from the next check; the player's boat watches throughout.
+#[test]
+fn an_own_ship_watches_only_with_a_hostile_within_reach() {
+    let mut w = world(3, 60_000.0, false);
+    w.state.detail.config.hold = 0.0;
+    let class = w.state.add_class(cargo());
+    let mate = w.state.spawn(
+        "mate",
+        UnitKind::Ship,
+        Side::Axis,
+        class,
+        false,
+        Body {
+            position: DVec3::new(0.0, 0.0, 2000.0),
+            ..Body::default()
+        },
+    );
+    let near = w.near;
+    w.state.bodies[near.index()].position = DVec3::new(0.0, 0.0, 120_000.0);
+    let player = w.state.player().unwrap();
+    w.run(41);
+    assert_eq!(w.level(mate), Detail::Full, "in sight");
+    assert!(!w.state.detail.observes(mate), "no hostile within reach");
+    assert!(w.state.detail.observes(player));
+    w.state.bodies[near.index()].position = DVec3::new(3000.0, 0.0, 2000.0);
+    w.run(21);
+    assert!(w.state.detail.observes(mate), "a hostile 3 km off");
+}
+
 #[test]
 fn engagement_keeps_a_ship_in_play() {
     let mut w = world(3, 60_000.0, false);

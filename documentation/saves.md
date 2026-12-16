@@ -117,8 +117,10 @@ from named fields, one section per subsystem, never from memory (ADR 0021 point 
 [sim realism]     the realism switches
 [sim <name>]      one section per simulation subsystem (physics, weapons, sensors, crew, ...)
 [sim detail]      the detail levels (`simulation/core.md`, "Detail levels"): each unit's
-                  level and last check in play, the convoys run as a group, the switch;
-                  optional (a save without it starts at full detail)
+                  level and last check in play, who watches and the last check with a
+                  reason to, the convoys run as a group, the switch; optional (a save
+                  without it starts at full detail; one without the watching table with
+                  every unit watching)
 [game <name>]     one section per game-side part (map, log, notepad, view, campaign
                   streaming, career run)
 [career <name>]   a career patrol: the career save's own sections, renamed

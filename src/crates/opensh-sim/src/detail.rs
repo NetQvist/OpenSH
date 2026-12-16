@@ -22,8 +22,20 @@
 //! decides anything here (`instructions/code-conventions.md`, "Camera state never feeds
 //! world state"); without a player boat every unit runs at full detail.
 //!
-//! Levels, the last check each unit was in play and the grouped convoys are saved
-//! (`[sim detail]`), so a loaded patrol goes on exactly as the saved one.
+//! A ship or submarine in play (at full detail) *watches* only while a hostile unit is
+//! within reach of it or it of one (the same reaches and margins), or while it is engaged:
+//! otherwise its sensors neither look nor listen and its contacts fade as out of sight. A
+//! moored harbour full of own ships in the player's sight then costs its physics, not
+//! every observer's look at every other unit. Nothing but its own sensors reads a unit's
+//! contacts of units that are not hostile to it (the AI, escorts, guns, convoys, ramming,
+//! searchlights and aircraft all pick hostile targets; the player's boat always watches),
+//! and a unit that does not watch has no hostile within reach, so the fight goes on
+//! exactly as with every unit watching. The player's boat, aircraft and torpedoes always
+//! watch.
+//!
+//! Levels, the last check each unit was in play, who watches and the last check each had a
+//! reason to, and the grouped convoys are saved (`[sim detail]`), so a loaded patrol goes on
+//! exactly as the saved one.
 
 mod save;
 
@@ -102,6 +114,11 @@ pub struct DetailState {
     last_in: Vec<Option<Tick>>,
     /// The convoys run as a group, by convoy index.
     grouped: Vec<bool>,
+    /// Whether each unit's sensors look and listen (module docs; true until a check says
+    /// otherwise).
+    watching: Vec<bool>,
+    /// The last check that found a reason for each unit to watch.
+    last_watch: Vec<Option<Tick>>,
 }
 
 impl DetailState {
@@ -111,6 +128,10 @@ impl DetailState {
         if self.levels.len() < n {
             self.levels.resize(n, Detail::Full);
             self.last_in.resize(n, None);
+        }
+        if self.watching.len() < n {
+            self.watching.resize(n, true);
+            self.last_watch.resize(n, None);
         }
     }
 
@@ -124,9 +145,15 @@ impl DetailState {
         self.level(id) == Detail::Full
     }
 
-    /// True when the unit's sensors look and listen (full detail).
+    /// True when the unit's sensors look and listen: full detail, and watching (module
+    /// docs).
     pub fn observes(&self, id: UnitId) -> bool {
-        self.full(id)
+        self.full(id) && self.watches(id)
+    }
+
+    /// True while the unit watches (module docs; whatever its level).
+    pub fn watches(&self, id: UnitId) -> bool {
+        self.watching.get(id.index()).copied().unwrap_or(true)
     }
 
     /// True while convoy `id` runs as a group.
@@ -163,7 +190,7 @@ impl DetailState {
     }
 
     fn any_reduced(&self) -> bool {
-        self.levels.iter().any(|&l| l != Detail::Full)
+        self.levels.iter().any(|&l| l != Detail::Full) || self.watching.contains(&false)
     }
 }
 
@@ -182,6 +209,10 @@ pub fn update(state: &mut SimState) {
     if d.levels.len() < n {
         d.levels.resize(n, Detail::Full);
         d.last_in.resize(n, None);
+    }
+    if d.watching.len() < n {
+        d.watching.resize(n, true);
+        d.last_watch.resize(n, None);
     }
     let convoys = state.convoy.count();
     if d.grouped.len() < convoys {
@@ -204,9 +235,18 @@ pub fn update(state: &mut SimState) {
         }
         return;
     };
-    let in_play = perceive(state, player);
+    let (in_play, watch) = perceive(state, player);
     let tick = state.tick;
     let hold = (cfg.hold / DT) as u64;
+    for (i, &reason) in watch.iter().enumerate() {
+        let always = !watcher(state, UnitId(i as u32));
+        let d = &mut state.detail;
+        if reason {
+            d.last_watch[i] = Some(tick);
+        }
+        d.watching[i] =
+            reason || always || d.last_watch[i].is_some_and(|t| tick.0.saturating_sub(t.0) < hold);
+    }
     let mut wanted: Vec<bool> = (0..n)
         .map(|i| {
             if in_play[i] {
@@ -286,14 +326,24 @@ fn restore_all(state: &mut SimState) {
         ungroup(state, ConvoyId(ci as u32));
     }
     state.detail.levels.fill(Detail::Full);
+    state.detail.watching.fill(true);
+}
+
+/// The units that watch only with a reason (module docs): live ships and submarines other
+/// than the player's.
+fn watcher(state: &SimState, id: UnitId) -> bool {
+    let u = &state.units[id.index()];
+    u.alive && !u.removed && !u.player && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
 }
 
 fn flat_distance(a: DVec3, b: DVec3) -> f64 {
     (a.x - b.x).hypot(a.z - b.z)
 }
 
-/// Which units are in play now (module docs); units the rules do not manage are.
-fn perceive(state: &SimState, player: UnitId) -> Vec<bool> {
+/// Which units are in play now (module docs; units the rules do not manage are), and which
+/// have a reason to watch ([`watcher`]s with a hostile within reach either way, or engaged;
+/// false for the others, which always watch).
+fn perceive(state: &SimState, player: UnitId) -> (Vec<bool>, Vec<bool>) {
     let n = state.units.len();
     let cfg = &state.detail.config;
     let look = ReachLook::new(state);
@@ -356,6 +406,28 @@ fn perceive(state: &SimState, player: UnitId) -> Vec<bool> {
         })
         .collect();
     let hostiles: Vec<usize> = (0..n).filter(|&i| live(i)).collect();
+    let near_hostile = |i: usize, m: f64| {
+        let at = pos(i);
+        let mine = state.units[i].side;
+        hostiles.iter().any(|&h| {
+            crate::sensors::acoustic::hostile(mine, state.units[h].side)
+                && flat_distance(at, pos(h)) <= any[h].max(any[i]) + m
+        })
+    };
+    let watch: Vec<bool> = (0..n)
+        .map(|i| {
+            let id = UnitId(i as u32);
+            if !watcher(state, id) {
+                return false;
+            }
+            let m = if state.detail.watches(id) {
+                cfg.leave_margin
+            } else {
+                cfg.enter_margin
+            };
+            near_hostile(i, m) || engaged(state, id)
+        })
+        .collect();
     for i in 0..n {
         if in_play[i] {
             continue;
@@ -363,19 +435,16 @@ fn perceive(state: &SimState, player: UnitId) -> Vec<bool> {
         let id = UnitId(i as u32);
         let m = margin(i);
         let at = pos(i);
-        let mine = state.units[i].side;
         in_play[i] = perceivers.iter().any(|&q| {
             let d = flat_distance(at, pos(q));
             d <= any[q].max(any[i]) + m
                 && (d <= reach[q].sets().max(reach[i].sets()) + m
                     || d <= reach[q].visual_to(state, &look, id) + m)
-        }) || hostiles.iter().any(|&h| {
-            crate::sensors::acoustic::hostile(mine, state.units[h].side)
-                && flat_distance(at, pos(h)) <= any[h].max(any[i]) + m
-        }) || engaged(state, id)
+        }) || near_hostile(i, m)
+            || engaged(state, id)
             || near_hazards(state, id);
     }
-    in_play
+    (in_play, watch)
 }
 
 /// The unit is in a fight or its aftermath (module docs).

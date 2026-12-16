@@ -357,6 +357,19 @@ A unit comes into play at the reach + `enter_margin` and leaves only beyond the 
 `open-values.md`, "Detail levels"). A formation comes into play whole: when any member on
 station is wanted, all are.
 
+**Watching.** A ship or submarine at full detail other than the player's boat *watches*
+(its sensors look and listen, `DetailState::observes`) only while a hostile unit is within
+either's reach of any target (the same test, reaches and margins as for play) or while it
+is engaged, and for `hold` after the last such check. Otherwise it stays a target for
+everyone and its own contacts fade as out of sight. Nothing but a unit's own sensors reads
+its contacts of units that are not hostile to it: the AI, escorts, guns, convoy reactions,
+ramming, searchlights and aircraft all pick hostile targets, and the game reads only the
+player's contacts and the enemy's of the player. A unit that does not watch has no hostile
+within reach, so nothing changes in any fight; a harbour full of own ships in the
+player's sight costs their physics, not every observer's look at every other unit. The
+player's boat, aircraft and torpedoes always watch; full detail forced (below) makes every
+unit watch (tests that measure a neutral observer's sensors force it).
+
 **Convoys as a group.** A convoy runs as a group when every member on station is out of
 play, it is not scattered or alerted, no escort is away hunting, and every member is within
 `group_settle` of its station (a convoy that comes out of play unsettled keeps station
@@ -368,8 +381,9 @@ hands the group back first. Stations do not overlap, so no member is placed on a
 
 **Switch, saves, determinism.** `DetailState::set_force_full` (the game:
 `OPENSH_FULL_DETAIL=1`) keeps every unit at full detail (tests, debugging, comparisons).
-The levels, the last check each unit was in play and the grouped convoys are saved
-(`[sim detail]`, `saves.md`): a loaded patrol decides and moves exactly as the saved one.
+The levels, the last check each unit was in play, who watches and the last check each had
+a reason to, and the grouped convoys are saved (`[sim detail]`, `saves.md`; a save without
+the watching table loads with every unit watching until the next check): a loaded patrol decides and moves exactly as the saved one.
 Everything is decided from the state, in unit order, with no clock or camera.
 
 **Against full detail** (`tests/it/detail.rs`, the same synthetic scenario with full detail
@@ -400,6 +414,13 @@ OAE 0.35 → 0.26 ms (sensors 0.06 → 0.03), and at 14 h at sea OAE 0.18 → 0.
 0.25 → 0.11 ms. Near Brest about half the ships stay in play: the boat sees the
 roads, and harbour traffic moves over shallow water. The convoy mission with every ship
 in sight (`stress_sim_tick_41_units`) keeps its contacts exactly and its cost.
+Watching, in the GWX harbour at the start of a 1942 career patrol
+(`stress_soak_harbour_profile`, 83 units, 46 at full detail and most of them moored):
+140 → 125 µs per tick, sensors 31 → 18 µs. What is left there is the hulls' samples of the
+sea (about 33 µs), the AI boats' damage control upkeep (about 12 µs), orders, hazards and
+guns. One simulated day of that patrol (`stress_soak`, seed 1) ends in the same state as with
+every unit watching (every section of the save but the watching table, in GWX and stock);
+GWX reached ×263 asking for ×1024 against ×224, 8.3 against 8.9 s per simulated hour.
 
 ## Who moves what
 - `physics`: ships and submarines (engines, rudder, speed, turning, depth, diving, pitch/roll).

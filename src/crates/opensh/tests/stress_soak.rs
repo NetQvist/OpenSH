@@ -2554,3 +2554,86 @@ fn print_map(state: &SimState, start: (f64, f64), exit: (f64, f64)) {
         println!("|{line}|");
     }
 }
+
+/// The harbour at the start of a career patrol (`OPENSH_SOAK_RUN`, as the soak): the
+/// simulation's systems per tick and the units in the state by kind, detail level and
+/// motion, after a simulated minute alongside.
+#[test]
+#[ignore = "needs a data set; a profile, no checks"]
+fn stress_soak_harbour_profile() {
+    let spec = spec();
+    let Some(root) = root_of(&spec.set) else {
+        eprintln!("skipped: no data root for `{}`", spec.set);
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("opensh-harbour-{}", std::process::id()));
+    let careers = tmp.join("careers");
+    let _ = std::fs::create_dir_all(&careers);
+    let args = opensh::cli::Args::try_parse_from([
+        "opensh".into(),
+        "--data".into(),
+        root.as_os_str().to_owned(),
+        "--config".into(),
+        tmp.join("settings.ini").into_os_string(),
+    ])
+    .unwrap();
+    let (vfs, profile) = opensh::session::open_data(&args).unwrap();
+    let rules = opensh::profile::SetRules::of(&vfs, &profile);
+    let data = CareerData::load(&vfs);
+    let start = career_start(&data, spec.year).expect("a career start for the year");
+    let model = realism_model(&vfs);
+    let launch = Launch::Career(CareerLaunch {
+        start,
+        realism: opensh::config::defaults(&model).realism,
+        career: None,
+        captain: format!("Harbour {}", spec.seed),
+        language: "en".into(),
+    });
+    let loaded = launch
+        .load(&vfs, &rules, Some(&careers), spec.seed)
+        .expect("the career patrol loads");
+    let land = opensh::land::LandData::open(&vfs);
+    let mut session = session_of(&vfs, &profile, land.as_ref(), loaded);
+    let mut events = Vec::new();
+    for _ in 0..60 * TICKS_PER_SECOND {
+        events.clear();
+        opensh_sim::step(&mut session.state, &[], &mut events);
+    }
+    let state = &session.state;
+    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    for id in state.live_ids() {
+        let u = &state.units[id.index()];
+        let b = &state.bodies[id.index()];
+        let key = format!(
+            "{:?} {:?} {}",
+            u.kind,
+            state.detail.level(id),
+            if b.speed.abs() > 0.25 {
+                "moving"
+            } else {
+                "still"
+            }
+        );
+        *kinds.entry(key).or_default() += 1;
+    }
+    println!(
+        "{}: {} rows; live units: {kinds:?}",
+        spec.set,
+        state.units.len()
+    );
+    for round in 0..3 {
+        let systems = profile_systems(state);
+        let total: f64 = systems.iter().map(|(_, t)| t).sum();
+        let top: Vec<String> = systems
+            .iter()
+            .filter(|(_, t)| *t >= 0.0005)
+            .map(|(n, t)| format!("{n} {:.1}", t * 1000.0))
+            .collect();
+        println!(
+            "round {round}: {:.1} µs per tick; {}",
+            total * 1000.0,
+            top.join(", ")
+        );
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
