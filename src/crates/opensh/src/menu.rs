@@ -438,6 +438,7 @@ impl FrontEnd {
             mission_summary: None,
             detected: false,
             keys: Vec::new(),
+            help_keys: Vec::new(),
             display: Default::default(),
             mod_options: Default::default(),
             careers_dir,
@@ -540,6 +541,7 @@ impl FrontEnd {
             self.ui.strings = opensh_ui::assets::load_strings(&self.ui.vfs, lang);
             self.ui.own = opensh_assets::language::load_own(&self.ui.vfs, lang);
             self.ui.help = opensh_assets::language::load_help(&self.ui.vfs, lang);
+            opensh_ui::hud::help::ensure_buttons(&mut self.ui);
             self.stack.data.missions = list_single_missions(&self.ui.vfs, lang);
         }
         self.stack.data.settings = settings.clone();

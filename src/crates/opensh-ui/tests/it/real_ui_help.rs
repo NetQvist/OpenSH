@@ -50,8 +50,13 @@ fn real_ui_help_pages() {
             let mut hud = Hud::new(&ui);
             assert!(hud.has_help(), "[{label}] Page help");
             let (buttons, close) = hud.help_buttons();
-            let want = if label == "stock" { 4 } else { 8 };
-            assert_eq!(buttons.len(), want, "[{label}] section buttons");
+            // A button for every section of the file: the layout's (stock 4, the packs 8) and
+            // the one added for GWX's ninth English section.
+            assert_eq!(
+                buttons.len(),
+                help.sections.len(),
+                "[{label}] section buttons"
+            );
             let close = close.expect("Close");
             let item = |id: ItemId| {
                 let n = ui.tree.node(id).expect("node");
@@ -64,7 +69,18 @@ fn real_ui_help_pages() {
             }
             for &(id, n) in &buttons {
                 assert!(n <= help.sections.len(), "[{label} {lang}] section {n}");
-                let text = item(id).text.expect("label");
+                let Some(text) = item(id).text else {
+                    // The added button: the section's own title, no string 3959.
+                    assert!(n > 8, "[{label} {lang}] only the ninth lacks a string");
+                    assert!(ui.strings.get(TITLE + n as u32).is_none());
+                    hud.set_help(&ui, true);
+                    assert_eq!(
+                        hud.state().text(id),
+                        Some(help.sections[n - 1].title.as_str())
+                    );
+                    hud.set_help(&ui, false);
+                    continue;
+                };
                 assert_eq!(text, TITLE + n as u32, "[{label}] label of section {n}");
                 assert!(!ui.menu_string(text).is_empty(), "[{label} {lang}] {text}");
             }
@@ -92,6 +108,64 @@ fn real_ui_help_pages() {
             click(&mut hud, &ui, close);
             assert!(!hud.help_open(), "[{label}] closed");
         }
+    });
+}
+
+/// The help page opens over a front-end screen on the table's `Help` key and closes again;
+/// its buttons choose the sections (every set, English: GWX's ninth included).
+#[test]
+#[ignore]
+fn real_ui_help_over_the_museum() {
+    use opensh_ui::screens::museum::Museum;
+    data::par_data_sets(|label, vfs| {
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let mut data = data::front_end_data(&ui.vfs, "en");
+        data.help_keys = vec!["F1".to_string()];
+        let mut s = ScreenStack::new(&mut ui, data, Box::new(Museum::default()));
+        s.draw(&mut ui, Viewport::new(W, H));
+        assert!(!s.help_open());
+        s.handle(&mut ui, Input::Chord("F2".into()));
+        assert!(!s.help_open(), "[{label}] another key");
+        s.handle(&mut ui, Input::Chord("F1".into()));
+        assert!(s.help_open(), "[{label}] F1 opens the help page");
+        let list = s.draw(&mut ui, Viewport::new(W, H));
+        let page = ui.tree.find_page("Page help").expect("page");
+        let list_item = opensh_ui::hud::find::id(&ui.tree, page, "Help list").expect("list");
+        let (buttons, _) = {
+            let hud = Hud::new(&ui);
+            hud.help_buttons()
+        };
+        assert_eq!(buttons.len(), ui.help.sections.len(), "[{label}]");
+        save(&list, &ui, &format!("{label}-museum-help-1"));
+        // Every section's button shows its text.
+        for &(id, n) in buttons.iter().rev() {
+            let rect = s.item_rect(id, &ui).expect("button placed");
+            eprintln!("[{label}] button {n}: {rect:?}");
+            let (x, y) = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+            for input in [
+                Input::PointerMoved { x, y },
+                Input::PointerDown { x, y },
+                Input::PointerUp { x, y },
+            ] {
+                s.handle(&mut ui, input);
+            }
+            let shown = s.help_text(list_item).unwrap_or_default();
+            assert_eq!(
+                shown,
+                ui.help.sections[n - 1].lines.join("|"),
+                "[{label}] {n}"
+            );
+            let list = s.draw(&mut ui, Viewport::new(W, H));
+            if n == buttons.len() {
+                save(&list, &ui, &format!("{label}-museum-help-{n}"));
+            }
+        }
+        s.handle(&mut ui, Input::Chord("F1".into()));
+        assert!(!s.help_open(), "[{label}] F1 closes it");
+        s.handle(&mut ui, Input::Chord("F1".into()));
+        s.handle(&mut ui, Input::Key(opensh_ui::state::Key::Escape));
+        assert!(!s.help_open(), "[{label}] Escape closes it");
+        assert_eq!(s.current(), "museum", "[{label}] still on the museum");
     });
 }
 

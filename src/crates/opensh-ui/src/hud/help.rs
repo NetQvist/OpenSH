@@ -34,7 +34,7 @@ pub(crate) enum HelpHot {
 
 /// The help page's items and state.
 #[derive(Debug, Default)]
-pub(crate) struct HelpView {
+pub struct HelpView {
     /// The page, if the layout has it.
     pub page: Option<NodeIndex>,
     /// The text item the section shows in (`Help list`).
@@ -51,7 +51,10 @@ pub(crate) struct HelpView {
 
 impl HelpView {
     /// Binds the page's list, buttons and close button (by name; the sections by id).
-    pub fn bind(tree: &UiTree, hot: &mut std::collections::HashMap<ItemId, Hot>) -> HelpView {
+    pub(crate) fn bind(
+        tree: &UiTree,
+        hot: &mut std::collections::HashMap<ItemId, Hot>,
+    ) -> HelpView {
         let Some(page) = tree.find_page(PAGE) else {
             tracing::debug!("hud: no `{PAGE}` in the layout");
             return HelpView::default();
@@ -82,11 +85,19 @@ impl HelpView {
         }
     }
 
-    /// Shows section `n` of `ui`'s help text in the list and lights its button.
-    fn show(&mut self, ui: &Ui, state: &mut UiState, n: usize) {
+    /// Shows section `n` of `ui`'s help text in the list and lights its button. A button
+    /// without a section in the help file is hidden; one the layout gives no label
+    /// (string 3950 + its number, the GWX ninth) shows its section's own title.
+    pub(crate) fn show(&mut self, ui: &Ui, state: &mut UiState, n: usize) {
         self.section = n;
         for &(id, k) in &self.sections {
             state.set_lit(id, k == n);
+            state.set_visible(id, k <= ui.help.sections.len());
+            if ui.strings.get(TITLE + k as u32).is_none()
+                && let Some(section) = ui.help.section(k)
+            {
+                state.set_text(id, section.title.clone());
+            }
         }
         let Some(list) = self.list else {
             return;
@@ -98,6 +109,54 @@ impl HelpView {
             .unwrap_or_default();
         state.set_text(list, text);
         state.set_text_tab(list, (ui.help.tab > 0.0).then_some(ui.help.tab));
+    }
+}
+
+/// Adds the section buttons the layout lacks for the help file's sections: the file may
+/// have more sections than the page has buttons (GWX's English file has nine, its layout
+/// eight buttons). Each extra button copies the last one and continues the column at the
+/// step between the last two (ours: the data gives no position); its id continues the
+/// numbering, its label is the section's own title ([`HelpView::show`]). Safe to call
+/// again (after a language change): existing buttons are kept.
+pub fn ensure_buttons(ui: &mut Ui) {
+    let Some(page) = ui.tree.find_page(PAGE) else {
+        return;
+    };
+    let close = super::find::id(&ui.tree, page, "Close");
+    let mut buttons: Vec<(usize, usize)> = ui
+        .tree
+        .subtree(page)
+        .into_iter()
+        .filter(|&n| {
+            let i = &ui.tree.layout.items[n];
+            i.kind == ItemKind::Button && Some(i.id) != close && i.id.0 & 0xFF > 0
+        })
+        .map(|n| ((ui.tree.layout.items[n].id.0 & 0xFF) as usize, n))
+        .collect();
+    buttons.sort_unstable();
+    let [.., (_, prev), (have, last)] = buttons[..] else {
+        return;
+    };
+    let (prev, last) = (
+        ui.tree.layout.items[prev].clone(),
+        ui.tree.layout.items[last].clone(),
+    );
+    let (Some(a), Some(b)) = (prev.pos, last.pos) else {
+        return;
+    };
+    for n in have + 1..=ui.help.sections.len().min(0xFF) {
+        let mut item = last.clone();
+        item.id = ItemId((last.id.0 & !0xFF) | n as u32);
+        item.name = Some(format!("Section {n}"));
+        item.text = None;
+        item.keys.clear();
+        item.pos = Some(opensh_formats::menu::Pos {
+            y: b.y + (b.y - a.y) * (n - have) as f32,
+            ..b
+        });
+        if let Some(node) = ui.tree.push_item(item) {
+            ui.tree.bring_to_front(node);
+        }
     }
 }
 

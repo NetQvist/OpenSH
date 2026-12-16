@@ -3,7 +3,10 @@
 ## Controls
 
 The original's default keys (`notes/manual/controls.md`, `notes/observed/ui/stations.md`) are
-kept where the function exists. F1 shows the data's help page (`ui/screens.md`, "Help page").
+kept where the function exists. F1 shows the data's help page (`ui/screens.md`, "Help page"):
+`Help` is one command listed in ten contexts, and each context OpenSH has opens the page
+(none is left in `keymap::UNHANDLED`); the contact dialog alone swallows it (observed: no key
+works until a line is clicked).
 
 **The data's own keys** (`opensh_present::keymap`, re-exported as `opensh::keymap`; the files read as bindings by `opensh_app::keys`): the game reads the data set's keyboard command file
 (`Cfg/Commands_<language>.cfg`, `notes/content/rules/commands.md`) into one table, command to
@@ -288,7 +291,7 @@ hand OpenSH's own Fire, above) and `Cam_wheel_zoom` (the wheel: OpenSH's zoom ha
 | Del / Shift+Del (navigation map open) | Del removes the selected waypoint; Shift+Del, with the plot tool in hand, clears the route (the boat's start stays) | yes (the data's help page: "Delete Object", "Delete all objects for selected tool"; no command-table entry) |
 | Ctrl+click (plot tool, a waypoint selected) | inserts a waypoint after the selected one (a plain click drops the points after it; a click on the boat selects her start, which Del never removes) | yes (the help page: "Insert Waypoint") |
 | Shift+PgUp / Shift+PgDn | master volume ±10 % (unmutes) | new (PgUp/PgDn raise/lower the periscope there; Shift is unbound) |
-| F1 | the data's help page (OpenSH's own controls list without the page or with the text HUD) | yes |
+| F1 (the table's `Help`) | the data's help page in the game, over the open console, and over every front-end screen (the museum, the final page, message boxes; `ui/screens.md`, "Help page"); OpenSH's own controls list without the page or with the text HUD | yes |
 | Esc | cancel the stadimeter, close the manual or the list, quit | Esc opens the options there |
 
 **Guns** (`guns_ui.rs`, `gun_hand.rs`, `window/gun_hand.rs`; at the deck gun F10 or the

@@ -438,6 +438,16 @@ impl KeyMap {
             .collect()
     }
 
+    /// The names (as [`binding_name`] writes them) of the keys now bound to command `name`
+    /// (any case); empty when it has none or OpenSH does not implement it.
+    pub fn key_names(&self, name: &str) -> Vec<String> {
+        self.commands
+            .iter()
+            .filter(|c| c.name.eq_ignore_ascii_case(name))
+            .flat_map(|c| c.keys.iter().map(|&b| binding_name(b)))
+            .collect()
+    }
+
     /// The same commands with the data set's own keys.
     pub fn defaults(&self) -> &[Command] {
         &self.defaults

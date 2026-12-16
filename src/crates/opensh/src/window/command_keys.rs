@@ -202,6 +202,19 @@ impl Game {
             self.toggle_console();
             return Some(GameSignal::None);
         }
+        // The table's `Help` has the console in its contexts: the help page opens over it
+        // (and closes again; its own buttons take the pointer).
+        if let PhysicalKey::Code(code) = key.physical_key
+            && let crate::keymap::Resolved::Key(c) =
+                self.input
+                    .keymap
+                    .resolve(code, self.input.shift, self.input.ctrl, false)
+            && c == crate::keymap::chord(KeyCode::F1, false, false)
+        {
+            self.toggle_help();
+            self.hud.dirty = true;
+            return Some(GameSignal::None);
+        }
         let input = match &key.logical_key {
             WKey::Named(NamedKey::Escape) => Some(Input::Key(UiKey::Escape)),
             WKey::Named(NamedKey::Enter) => Some(Input::Key(UiKey::Enter)),

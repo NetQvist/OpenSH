@@ -354,15 +354,6 @@ pub(crate) struct WaveRow {
     /// as [`SAMPLE_TICKS`]).
     every: u64,
 }
-impl WaveRow {
-    /// A row with `response` and no running state (no sample yet).
-    pub(crate) fn of(response: Option<HullResponse>) -> Self {
-        Self {
-            response,
-            ..Self::default()
-        }
-    }
-}
 
 /// How a unit is treated this tick.
 #[derive(Debug, Clone, Copy, PartialEq)]

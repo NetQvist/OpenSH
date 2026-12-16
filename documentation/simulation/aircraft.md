@@ -11,7 +11,7 @@ hull: damage, collisions, sonar, hydrophones and torpedoes ignore them. `AirStat
 
 | Item | Rule |
 |------|------|
-| Class data | cfg `MaxSpeed`/`MinSpeed` (knots; unit Unknown), `MaxRadius` (km), `Length`, `Width` (span), `UnitType`; `.sim` `cmdr_AIAirplane` `min_height`, `level_bomber`; `.zon` largest `Hit_Points` *(data: Catalina 50)*; cfg `[Loadout N]` + `.eqp` pylons (`B01`.., `T01`..) = stores per loadout, on the unit's fit date ("Underwing stores"); `.sns` `R01` dated radars. Cruise speed = 0.7 × max *(historical: patrol aircraft cruised at 60–75 % of top speed)*; presented area = 0.3 × length × span *(guess)*. |
+| Class data | cfg `MaxSpeed`/`MinSpeed` (knots; unit Unknown), `MaxRadius` (km), `Length`, `Width` (span), `UnitType`; `.sim` `cmdr_AIAirplane` `min_height`, `level_bomber`; `.zon` largest `Hit_Points` *(data: Catalina 50)*; cfg `[Loadout N]` + `.eqp` pylons (`B01`..) = stores per loadout; `.sns` `R01` dated radars. Cruise speed = 0.7 × max *(historical: patrol aircraft cruised at 60–75 % of top speed)*; presented area = 0.3 × length × span *(guess)*. |
 | Missions | `.mis` `Type` 300..305 spawn aircraft at the unit's `Height` and `Speed`; waypoints keep their `Height`, `Speed` (knots, 0 = keep) and `Loop` jumps; `DeleteOnLastWaypoint` lands the aircraft at its last waypoint. `Type` 406 units are air bases (`mission::AIR_BASE_TYPE`; reading Likely). The mission `Loadout` (`MisUnit::loadout` → `UnitInfo::loadout`) picks the class's loadout of that name (case-insensitive; an empty one such as `No Bombs` leaves it unarmed); absent or unknown: its first loadout with depth charges, else the one with the most stores (`AircraftParams::loadout_for`). |
 | Flight | `air::flight::fly`: turn at a bank angle (patrol 30°, attack 45° *(guess)*; rate g·tan φ / v), roll 20°/s, climb 5 m/s, descend 12 m/s, accelerate 1.5 m/s² *(guesses, typical of the era's twin-engined aircraft)*, speed between the class's min and max. |
 | Patrol | The route's waypoints, then an expanding-square search from the last point (legs 10, 10, 20, 20, 30 km ... *(guess)*, 16 legs, repeated). |
@@ -45,30 +45,12 @@ as for a charge). Saved with the air table. The watch officer says
 "Enemy aircraft dropped a homing torpedo, sir!" when it is the player's boat (`Report::
 HomingTorpedoDropped`; no data string, ours).
 
-### Underwing stores
-
-An aircraft's bombs and depth charges are its loadout's `B` and `T` pylon links on its fit
-date (`air::data::store_links`, `air::equip_units`; "Fit date" in `missions.md`), torpedoes
-left to the next section (*data*: OAE dates both kinds of pylon). A link is a store
-(`data::is_store_link`) when the air library has it or its name says bomb or depth charge
-(an unknown one takes a stand-in, `AirLibrary::store`); a link that is a gun of the gun
-library is not: OAE's `3InchRocketGB` rails (a `wpn_Cannon` of its gun library: 4 rounds a
-rail, its own shell) are fitted as the aircraft's guns on the same date
-(`GunLibrary::unit_guns`, `GunLibrary::is_gun`) and fire as the aircraft's guns do (Guns:
-at the target of its run, within the strafing reach), never dropped. OAE's `Rocket_rack1`
-is a bare mesh with no weapon in the data: carried as nothing. A class without a `.eqp`
-keeps its undated loadout list. In OAE the Beaufighter's `Bomb100Kg` pair gives way to
-rockets on 2 November 1942, the Martlet's and Wildcat's to rocket rails, the Swordfish's
-bombs to rockets on 2 April 1943; GWX has rocket guns on four classes and no dated stores;
-stock neither. Test `real_combat_aircraft_underwing_stores_follow_the_fit_date` (all
-three sets: no gun carried as a store; OAE's dated loadouts and rocket classes).
-
 ### Aircraft torpedoes
 
 The aircraft's own torpedoes (`air::torpedo`; data notes
 `notes/content/units/air-torpedoes.md`). A loadout's torpedoes are the `.eqp`'s `T` pylon
 links that name a torpedo (`data::names_torpedo`: `torp` or a homing name; OAE hangs bombs
-and rockets on `T` pylons too: "Underwing stores" below), dated per pylon and chosen by the
+and rockets on `T` pylons too, which are not carried), dated per pylon and chosen by the
 unit's fit date ("Fit date" in `missions.md`); a class without cfg loadouts carries its
 `.eqp`'s basic set. Only GWX has any: the `AirTorpedo` record (`Bombs.zon`: 100–200, AP 15,
 radius 0.5–20 m) and the racks of the torpedo-bomber library (`wpn_Cannon` nodes whose

@@ -95,7 +95,7 @@ impl Ui {
         let strings = assets::load_strings(&vfs, lang);
         let own = opensh_assets::language::load_own(&vfs, lang);
         let help = opensh_assets::language::load_help(&vfs, lang);
-        Ok(Ui {
+        let mut ui = Ui {
             tree: UiTree::new(layout, policy),
             strings,
             own,
@@ -103,7 +103,9 @@ impl Ui {
             textures: TextureStore::default(),
             fonts: FontStore::default(),
             help,
-        })
+        };
+        hud::help::ensure_buttons(&mut ui);
+        Ok(ui)
     }
 
     /// Drops every texture and font loaded (both stores start anew; what is drawn next loads

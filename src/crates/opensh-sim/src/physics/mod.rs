@@ -558,11 +558,6 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     // The hulls due a sample of the sea are sampled after the loop, side by side.
     let mut scratch = std::mem::take(&mut state.scratch.waves);
     scratch.due.clear();
-    // Every step taken when comparing with the brute force (`set_brute_force_pairs`).
-    if state.scratch.brute_force {
-        scratch.rest.clear();
-    }
-    let rests = !state.scratch.brute_force;
     for i in state.live_ids().map(|id| id.index()) {
         let info = &state.units[i];
         if !info.alive || matches!(info.kind, UnitKind::Torpedo | UnitKind::Aircraft) {
@@ -613,11 +608,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     speed_factor: hurt.speed_factor * sea.speed_factor(p, body, scale),
                     ..hurt
                 };
-                if rests {
-                    step_ship_unless_at_rest(p, row, body, hurt, &mut scratch.rest, i);
-                } else {
-                    step_ship(p, row, body, hurt);
-                }
+                step_ship(p, row, body, hurt);
                 let mode = if hurt.sinking || hurt.flooding {
                     waves::Mode::Off
                 } else {
@@ -676,79 +667,6 @@ pub(crate) struct WaveScratch {
     points: Vec<(glam::DVec2, glam::Vec2)>,
     heights: Vec<(f32, glam::Vec2)>,
     drawn: Vec<glam::Vec2>,
-    /// Each ship's rest ([`step_ship_unless_at_rest`]): the row (its waves aside), body and
-    /// allowance a step left unchanged. A cloned or loaded state starts without, and only
-    /// steps once more.
-    rest: Vec<Option<(Row, Body, Hurt)>>,
-}
-
-/// A ship's step, skipped while she is at rest: when a step changed nothing (to the bit),
-/// and her row (its waves aside: they step on their own), body and allowance are still
-/// those, the next step would change nothing either (`step_ship` reads nothing else). A
-/// moored ship costs nothing; anything that moves her (an order, a push, damage) steps
-/// her again.
-fn step_ship_unless_at_rest(
-    p: &ShipParams,
-    row: &mut Row,
-    body: &mut Body,
-    hurt: Hurt,
-    rest: &mut Vec<Option<(Row, Body, Hurt)>>,
-    i: usize,
-) {
-    // The waves' running state is theirs; only the hull's response is read here.
-    let key = |row: &Row| Row {
-        waves: waves::WaveRow::of(row.waves.response),
-        ..*row
-    };
-    if rest.len() <= i {
-        rest.resize(i + 1, None);
-    }
-    if let Some((r, b, h)) = &rest[i]
-        && h == &hurt
-        && same_bits(b, body)
-        && same_row(r, &key(row))
-    {
-        return;
-    }
-    let (row0, body0) = (key(row), *body);
-    step_ship(p, row, body, hurt);
-    let row1 = key(row);
-    rest[i] = (same_bits(&body0, body) && same_row(&row0, &row1)).then_some((row1, *body, hurt));
-}
-
-/// The bodies are the same to the bit (`-0.0` is not `0.0`).
-fn same_bits(a: &Body, b: &Body) -> bool {
-    let f = |b: &Body| {
-        [
-            b.position.x,
-            b.position.y,
-            b.position.z,
-            b.heading,
-            b.speed,
-            b.vertical_speed,
-            b.turn_rate,
-            b.pitch,
-            b.roll,
-        ]
-        .map(f64::to_bits)
-    };
-    f(a) == f(b)
-}
-
-/// The rows are equal, and to the bit in what a ship's step writes.
-fn same_row(a: &Row, b: &Row) -> bool {
-    let f = |r: &Row| {
-        [
-            r.helm.rudder,
-            r.helm.ordered_speed.unwrap_or(f64::NAN),
-            r.rudder_order,
-            r.throttle,
-            r.engine_dir,
-            r.reversing,
-        ]
-        .map(f64::to_bits)
-    };
-    a == b && f(a) == f(b)
 }
 
 /// The waves' tick of the hull of `row` (unit index `i`), or its place in `due` when it
@@ -779,7 +697,6 @@ fn sample_waves(state: &mut SimState, scratch: &mut WaveScratch) {
         points,
         heights,
         drawn,
-        ..
     } = scratch;
     if due.is_empty() {
         return;
@@ -1006,7 +923,7 @@ const ALL_ORDERS: [EngineOrder; 10] = [
 ];
 
 /// What the damage system and the crew allow a unit this tick.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 struct Hurt {
     /// Share of the engines' speed still available (`DamageState::speed_factor`).
     speed_factor: f64,

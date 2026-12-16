@@ -205,3 +205,57 @@ fn real_ui_modes_certificate_and_museum_page() {
         assert!(rect.h > 300.0 && rect.w > 800.0, "{label}: {rect:?}");
     }
 }
+
+/// Every course's manual of every set and language is read, and each page fits the page's
+/// `ManualText` box (wrapped in its font, clipped otherwise).
+#[test]
+#[ignore]
+fn real_ui_modes_academy_manuals_fit() {
+    use opensh_ui::draw::wrap_lines;
+    use opensh_ui::screens::academy::load_course;
+    for (label, vfs) in data_sets() {
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let item = ui
+            .tree
+            .layout
+            .items
+            .iter()
+            .find(|i| i.id == ItemId(0x1900_0007))
+            .expect("ManualText");
+        let pos = item.pos.expect("ManualText position");
+        let (w, h, font_id) = (pos.w, pos.h, item.font.unwrap_or(0));
+        let font = ui
+            .fonts
+            .load(&ui.vfs, &ui.tree.layout, &mut ui.textures, font_id)
+            .cloned()
+            .expect("font");
+        let rows = (h / font.line_height).floor() as usize;
+        for lang in ["en", "de", "fr"] {
+            for course in 0..5 {
+                let c = load_course(&ui.vfs, course, lang, &|t| {
+                    wrap_lines(&font, t, w, true).len() <= rows
+                });
+                // OAE's Naval Artillery manual is a file with no entry (17 bytes).
+                let empty = !ui
+                    .vfs
+                    .read(&format!(
+                        "data/NavalAcademy/{}/NavalAcademyManual_en.log",
+                        c.folder
+                    ))
+                    .is_ok_and(|b| b.windows(9).any(|w| w == b"EntryText"));
+                assert!(
+                    c.manual.is_empty() == empty,
+                    "{label} {lang} course {course}"
+                );
+                for (n, page) in c.manual.iter().enumerate() {
+                    let lines = wrap_lines(&font, page, w, true).len();
+                    println!("{label} {lang} c{course} p{n}: {lines}/{rows} lines");
+                    assert!(
+                        lines <= rows,
+                        "{label} {lang} c{course} p{n}: {lines}>{rows}"
+                    );
+                }
+            }
+        }
+    }
+}

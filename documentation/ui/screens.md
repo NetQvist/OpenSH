@@ -97,7 +97,7 @@ course buttons, strings 1350–1354, and the certificate's five result lines, it
 `0x0B000016`..`0x0B00001A` in course order, each the profile's best grade, strings
 1411–1414, or "No exam yet", 1410) → `AcademyCourse` (`Page Academy`: course title,
 Training/Exam radio pair, the course manual `NavalAcademyManual_<en|ge|fr>.log` in pages
-of a heading and up to two paragraphs with Prev/Next, "Results: %s" with the course's
+with Prev/Next (below), "Results: %s" with the course's
 grade, Start → `StartMission` with the course's `.mis` from
 `data/NavalAcademy/<course>/<language>/<title>/` and `exam: Some(course)` when Exam is
 checked; View Tutorial → `NotAvailable`). The rules (`AcademyRules`: levels, bonus, side
@@ -105,6 +105,19 @@ multipliers from `Basic.cfg`), grades, results and the per-profile certificates
 (`AcademyRecords` in `Settings::academy`) live there too; the game scores the exam
 (`game/front-end.md`, "Naval academy"); `academy::career_bonus` adds `AcademyBonus` to a new
 career's renown when every course is passed.
+
+The manual (`academy::manual_pages`, shown in the page's `ManualText` item, canvas 769 x 244,
+font 1): each `[Log Entry n]`'s `EntryText` is one paragraph, `|` a line break inside it
+(`notes/formats/log.md`); a short entry without a full stop is a heading and starts a page, the
+page holds the heading and up to two paragraphs (the observed panel), a blank line between
+them. The pages are cut to the box: the text is wrapped in the item's font and a page takes
+paragraphs only while the lines fit the item's height (13 lines; the longest navigation page
+would need 16); a paragraph too long for a page alone is cut at its own `|` breaks, then at
+a word gap, and the rest goes on the next page under the same heading. The panel's height
+and font come from the layout (`academy::manual_box`), so a mod's layout repaginates. A
+course whose manual has no entries (OAE's Naval Artillery file is 17 bytes) shows an empty
+panel, both page buttons hidden. Real-data test `real_ui_modes_academy_manuals_fit` (every
+set, English, German, French: no page overflows).
 
 `screens::museum` (`Page Museum`, `notes/observed/ui/museum.md`): `MuseumCatalog::load` joins
 the roster's class files of `Sea`, `Submarine` and `Air` per country with the unit folders
@@ -322,6 +335,31 @@ readable (`notes/formats/crd.md`), so its text is not shown. Real-data test
 (stock 4 buttons, the packs 8; each label is string 3950 + the number), the chosen button lit.
 It opens on section 1. While open only its buttons take the pointer; keys still reach the game.
 A layout without the page (or the text HUD) shows OpenSH's own controls list instead.
+
+The key table's `Help` has contexts Game, Pause, Spectator, Console, Museum, Effects, Final, Edit,
+Replay and ModalMsg (`Cfg/Commands_<lang>.cfg`, command 1, `game/controls.md`). In the game
+(Game, Pause, Replay) the page is the HUD's, above; with the console open the key opens it over
+the console (`window/command_keys.rs`); the contact dialog keeps its observed rule that no key
+works. In the front end `ScreenStack::open_help` shows the same page over the top screen and its
+message box (`HelpOverlay`: the page's own state, Close, Escape or the key again close it; every
+other input goes to it): the museum, the final page (the mission summary) and the message
+boxes of the menus are the data's contexts there, and it works on every other front-end screen
+too (a screen that captures keys, the controls page, takes the key first). The keys come from
+the table (`FrontEndData::help_keys`, `KeyMap::key_names("help")`, set when the front end opens
+and after `keys.ini` changes), so a rebound Help key works. Spectator, Effects and Edit
+belong to multiplayer, the effects viewer and the mission editor, out of scope.
+
+**Sections beyond the layout's buttons.** The packs' layouts have eight section buttons
+(`0x22000001`..`0x22000008`, string 3950 + n), stock four; GWX's English help file has a ninth
+section ("FLOTILLA NEWS III"; its German and French files have eight) for which the layout has
+no button and the string table no label (3959). `hud::help::ensure_buttons` (run when the
+interface loads and when the text language changes) adds a button for every section of the file
+beyond the last: a copy of the last button, id continuing the numbering (`0x22000009`),
+placed one step further along the column, the step being the one between the last two buttons
+(the layout's own pattern: 35 canvas units in GWX), labelled with the section's own title
+because no string exists (`HelpView::show`). A button whose section the file lacks (the
+German file after switching language) is hidden. Real-data tests `real_ui_help_pages` (a
+button per section), `real_ui_help_over_the_museum` (the key, every section, Close, Escape).
 
 Help text markup (`draw::layout_text`, any text item): `` `C0xRRGGBBAA` `` colours the text
 after it (as the layout's colours), `` `C0x0` `` back to the item's colour; a backtick that

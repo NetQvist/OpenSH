@@ -55,7 +55,11 @@ The help page's text (`ui/screens.md`, "Help page") follows the text language to
 `opensh_assets::language::load_help`). The credits files (`credits.crd`, stock
 `credits_ge.crd`, GWX `credits_fr.crd`) are byte for byte the same and not readable
 (`notes/formats/crd.md`); the credits page rolls OpenSH's own credits (line 90480, English
-and German). The naval academy manual logs (`NavalAcademyManual_<suffix>.log`) are not read.
+and German). The naval academy manual logs (`NavalAcademyManual_<en|ge|fr>.log` in each course's folder,
+`notes/formats/log.md`) follow the text language too (the French file in GWX only, else the
+English one) and are read by the course page (`ui/screens.md`, "Academy"). The help file's
+sections follow the same language rule; GWX's English file has nine, its German and French
+files eight (`ui/screens.md`, "Help page").
 
 ## OpenSH's own German table
 

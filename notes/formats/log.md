@@ -60,6 +60,14 @@ Same dialect, different sections (6 files in the three sets, one per language pe
 | `[Log Entry N]` (N from 0, 26 in the Convoy Attack lesson) | `Type=0` (always 0 in 870 entries), `EntryText=<line>` (list-separator form `\|` in 311 of 870 entries) | one paragraph/heading of the lesson text, in order |
 | `[PageImg]` | `Nb=8`, `Mat0..7=`, `Crop0..7=` (always empty in all 29 sections) | image slots of the lesson pages, unused in data |
 
+Layout of a lesson (`opensh_ui::screens::academy::manual_pages`, from the bytes and the observed
+panel): a short entry (at most 48 bytes) without a full stop is a heading, the entries after it
+(up to the next heading) its paragraphs; `|` inside an entry is a line break (the shortcut lists:
+"1 key Ahead Slow|2 key ..."). The longest page by this grouping is 16 to 17 lines
+(navigation lesson, GWX), more than the panel's 13: pages are cut to the panel. One file is empty:
+OAE's Naval Artillery lesson is 17 bytes, `[Log Entry 0]` and nothing else (all other lessons
+of the three sets have entries); stock has English and German lessons only, GWX also French.
+
 Referenced by `Cfg/Localization.cfg` `[NavalAcademyManual]` (`0=NavalAcademyManual_en.log`, `1=..._ge.log`, `2=..._fr.log`).
 Not to be confused with `NavalAcademy/**/Media.cfg` (loading screen map).
 

@@ -287,3 +287,13 @@ fn free_camera_keys_move_it() {
     assert!(is_free_camera_key(K::ArrowLeft) && is_free_camera_key(K::Home));
     assert!(!is_free_camera_key(K::F12) && !is_free_camera_key(K::Enter));
 }
+
+#[test]
+fn a_commands_key_names_follow_the_table_and_overrides() {
+    let set = "[Cmd1]\nName=Help\nCtxt=1,5\nKey0=0x70,,\"F1\"\n";
+    let m = KeyMap::build(set, None);
+    assert_eq!(m.key_names("Help"), vec!["F1".to_string()]);
+    assert!(m.key_names("nothing").is_empty());
+    let o = KeyMap::build(set, Some("help=F8\n"));
+    assert_eq!(o.key_names("help"), vec!["F8".to_string()]);
+}

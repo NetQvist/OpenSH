@@ -25,9 +25,7 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
   the hulls' bounds that have a hull in play (`detail`; two hulls out of play pass through
   each other), in the order of a loop over every pair: each hull in play looks up the others
   in an index of every hull (`broad::SweepIndex::query`), or, with at most 8 hulls in play
-  (`FEW_IN_PLAY`, *our choice*), tests directly the hulls out of play close enough to touch
-  one (a hull's bound lies within its class's extent of its origin; only those get a
-  shape); then the pair's horizontal distance, then separating axes on the two bounds (the bound of
+  (`FEW_IN_PLAY`, *our choice*), tests every hull directly; then the pair's horizontal distance, then separating axes on the two bounds (the bound of
   each hull's boxes) plus the vertical overlap. Only such a close pair tests boxes: each
   hull's boxes that reach the other's bound, against each other (separating axes on the
   two rectangles and the vertical overlap). Two ships out of play never collide

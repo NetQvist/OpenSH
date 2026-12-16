@@ -163,6 +163,9 @@ pub struct FrontEndData {
     pub detected: bool,
     /// The key bindings the controls page edits ([`controls::KeyRow`]).
     pub keys: Vec<controls::KeyRow>,
+    /// The keys (their names in the key overrides file, as [`Input::Chord`] carries them)
+    /// bound to the data's `Help` command: they open the help page over any screen.
+    pub help_keys: Vec<String>,
     /// What the display and GPU offer the graphics page ([`graphics::DisplayCaps`]).
     pub display: graphics::DisplayCaps,
     /// The data set's optional mods for the mod options page ([`mod_options`]).
@@ -407,6 +410,13 @@ pub(crate) mod message {
     pub const BUTTONS: [u32; 4] = [0x7, 0x8, 0x9, 0xA];
 }
 
+/// The help page shown over a screen (the key table's `Help` in the front end's contexts).
+#[derive(Debug)]
+struct HelpOverlay {
+    view: crate::hud::help::HelpView,
+    state: UiState,
+}
+
 #[derive(Debug)]
 struct Entry {
     screen: Box<dyn Screen>,
@@ -420,6 +430,8 @@ struct Entry {
 pub struct ScreenStack {
     stack: Vec<Entry>,
     dialog: Option<(Dialog, UiState)>,
+    /// The help page over the top screen (and its message box), if open.
+    help: Option<HelpOverlay>,
     placed: Vec<Placed>,
     hovered: Option<ItemId>,
     /// The pointer's last position (screen pixels), for tooltips.
@@ -434,6 +446,7 @@ impl ScreenStack {
         let mut s = ScreenStack {
             stack: Vec::new(),
             dialog: None,
+            help: None,
             placed: Vec::new(),
             hovered: None,
             pointer: None,
@@ -462,7 +475,91 @@ impl ScreenStack {
         {
             pages.push(n);
         }
+        if let Some(n) = self.help.as_ref().and_then(|h| h.view.page) {
+            pages.push(n);
+        }
         pages
+    }
+
+    /// The help page is open over the screen.
+    pub fn help_open(&self) -> bool {
+        self.help.is_some()
+    }
+
+    /// Opens the data's help page over the screen (and its message box), on its first
+    /// section; the page closes with its Close button, Escape or the help key again. Does
+    /// nothing when the layout has no help page or it is open.
+    pub fn open_help(&mut self, ui: &Ui) {
+        if self.help.is_some() || self.stack.is_empty() {
+            return;
+        }
+        let mut hot = std::collections::HashMap::new();
+        let mut view = crate::hud::help::HelpView::bind(&ui.tree, &mut hot);
+        let Some(page) = view.page else {
+            return;
+        };
+        let mut state = Self::fresh_state(ui, &[page]);
+        view.show(ui, &mut state, 1);
+        self.help = Some(HelpOverlay { view, state });
+        self.placed.clear();
+    }
+
+    /// The text the help page's list shows (for scripted input and tests).
+    pub fn help_text(&self, list: ItemId) -> Option<String> {
+        self.help
+            .as_ref()
+            .and_then(|h| h.state.text(list).map(str::to_string))
+    }
+
+    fn is_help_key(&self, chord: &str) -> bool {
+        self.data.help_keys.iter().any(|k| k == chord)
+    }
+
+    /// Input while the help page is open: it takes everything; its section buttons choose
+    /// a section, Close, Escape and the help key close it.
+    fn handle_help(&mut self, ui: &Ui, input: Input) {
+        let help_key = matches!(&input, Input::Chord(name) if self.is_help_key(name));
+        let Some(h) = self.help.as_mut() else {
+            return;
+        };
+        let group = h.view.page;
+        let placed: Vec<Placed> = self
+            .placed
+            .iter()
+            .filter(|p| Some(ui.tree.nodes[p.node].root) == group)
+            .copied()
+            .collect();
+        let tree = &ui.tree;
+        let clicked = match input {
+            Input::PointerMoved { x, y } => {
+                h.state.pointer_moved(tree, &placed, x, y);
+                None
+            }
+            Input::PointerDown { x, y } => {
+                h.state.pointer_pressed(tree, &placed, x, y);
+                None
+            }
+            Input::PointerUp { x, y } => match h.state.pointer_released(tree, &placed, x, y) {
+                Some(UiEvent::Clicked(id)) => Some(id),
+                _ => None,
+            },
+            Input::Wheel { x, y, lines } => {
+                h.state.wheel(tree, &placed, x, y, lines);
+                None
+            }
+            Input::Key(Key::Escape) => h.view.close,
+            Input::Chord(_) if help_key => h.view.close,
+            _ => None,
+        };
+        let Some(id) = clicked else {
+            return;
+        };
+        if Some(id) == h.view.close {
+            self.help = None;
+            self.placed.clear();
+        } else if let Some(&(_, n)) = h.view.sections.iter().find(|(i, _)| *i == id) {
+            h.view.show(ui, &mut h.state, n);
+        }
     }
 
     /// The top screen's item state (for tests and debugging).
@@ -603,6 +700,18 @@ impl ScreenStack {
             }
             return actions;
         }
+        if self.help.is_some() {
+            self.handle_help(ui, input);
+            return actions;
+        }
+        if let Input::Chord(name) = &input
+            && self.dialog.is_some()
+        {
+            if self.is_help_key(name) {
+                self.open_help(ui);
+            }
+            return actions;
+        }
         if self.dialog.is_some() {
             self.handle_dialog(ui, input, &mut actions);
             return actions;
@@ -613,6 +722,9 @@ impl ScreenStack {
                 .flatten()
             {
                 self.apply(ui, nav, &mut actions);
+            } else if self.is_help_key(name) {
+                // A key no screen used: the table's `Help` opens the help page.
+                self.open_help(ui);
             }
             return actions;
         }
@@ -761,7 +873,7 @@ impl ScreenStack {
             &top.state,
             &Default::default(),
         );
-        if self.dialog.is_none() && top.screen.cursor_tooltips() {
+        if self.dialog.is_none() && self.help.is_none() && top.screen.cursor_tooltips() {
             cursor_tooltip(
                 ui,
                 &list.placed,
@@ -771,9 +883,16 @@ impl ScreenStack {
                 &mut list.cmds,
             );
         }
+        let mut next = top.pages.len();
         if let Some((_, st)) = &self.dialog {
-            let mut d = ui.draw(&pages[top.pages.len()..], viewport, st, &Default::default());
+            let mut d = ui.draw(&pages[next..=next], viewport, st, &Default::default());
             centre_dialog(ui, &mut d, viewport);
+            list.cmds.append(&mut d.cmds);
+            list.placed.append(&mut d.placed);
+            next += 1;
+        }
+        if let Some(h) = &self.help {
+            let mut d = ui.draw(&pages[next..], viewport, &h.state, &Default::default());
             list.cmds.append(&mut d.cmds);
             list.placed.append(&mut d.placed);
         }

@@ -500,38 +500,25 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
     }
     state.air.date = date;
     let lib = state.air.library.clone();
-    let guns = state.guns.library.clone();
     for &id in ids {
         let ClassParams::Aircraft(p) = &state.class_of(id).params else {
             continue;
         };
         let fit_date = state.fit_date(id, date);
         let wanted = state.units[id.index()].loadout.as_deref();
-        let eqp = state
-            .class_of(id)
-            .model
-            .strip_suffix(".dat")
-            .and_then(|stem| vfs.read(&format!("{stem}.eqp")).ok());
-        let mut stores = match (p.loadout_for(wanted), lib.as_deref(), eqp.as_deref()) {
-            // The loadout's bombs and charges on the fit's date, from the bomb and the
-            // underwing pylons (OAE dates both; its rockets fire as guns, `guns`).
-            (Some(l), Some(lib), Some(eqp)) => {
-                let is_gun = |link: &str| guns.as_deref().is_some_and(|g| g.is_gun(link));
-                data::store_links(eqp, &l.name, Some(fit_date))
-                    .iter()
-                    .filter(|link| data::is_store_link(link, lib, is_gun))
-                    .map(|link| lib.store(link))
-                    .collect()
-            }
-            _ => stores_of(p, lib.as_deref(), wanted),
-        };
+        let mut stores = stores_of(p, lib.as_deref(), wanted);
         // The loadout's torpedoes on the fit's date (`T` pylons; GWX's racks are dated).
         if let (Some(l), Some(lib)) = (p.loadout_for(wanted), lib.as_deref())
             && !l.torpedoes.is_empty()
         {
-            let links = eqp.as_deref().map_or_else(
+            let eqp = state
+                .class_of(id)
+                .model
+                .strip_suffix(".dat")
+                .and_then(|stem| vfs.read(&format!("{stem}.eqp")).ok());
+            let links = eqp.map_or_else(
                 || l.torpedoes.clone(),
-                |b| data::torpedo_links(b, &l.name, Some(fit_date)),
+                |b| data::torpedo_links(&b, &l.name, Some(fit_date)),
             );
             stores.extend(links.iter().map(|t| lib.torpedo_store(t, &l.name)));
         }

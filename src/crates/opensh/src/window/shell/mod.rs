@@ -163,7 +163,9 @@ impl Shell {
                     self.game.is_some(),
                     self.rules.profile,
                 )?;
-                f.stack.data.keys = self.key_map().rows();
+                let map = self.key_map();
+                f.stack.data.keys = map.rows();
+                f.stack.data.help_keys = map.key_names("help");
                 f.stack.data.display = self.display_caps();
                 f.stack.data.mod_options = self.mod_options.clone();
                 f.stack.data.careers_dir = self.careers_dir.clone();

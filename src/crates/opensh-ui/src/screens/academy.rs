@@ -20,6 +20,8 @@ use opensh_vfs::Vfs;
 
 use super::frontend::text_of;
 use super::{Action, MissionLaunch, Nav, Screen, ScreenCtx};
+use crate::Ui;
+use crate::assets::BitmapFont;
 use crate::format::{Arg, format};
 use crate::missions::{MissionEntry, language_folder, read_entry};
 use crate::state::UiEvent;
@@ -388,12 +390,18 @@ fn manual_suffix(lang: &str) -> &'static str {
     }
 }
 
+/// Most paragraphs on a manual page (the observed panel: a heading and two paragraphs).
+const PARAS_PER_PAGE: usize = 2;
+
 /// Splits a course manual (`[Log Entry n]` sections, `EntryText`) into pages: a short
 /// entry without a full stop is a heading and starts a page; a page holds the heading and
-/// at most two paragraphs (the observed panel: "Speed Control" and two paragraphs).
-pub fn manual_pages(bytes: &[u8]) -> Vec<String> {
+/// up to two paragraphs (the observed panel: "Speed Control" and two paragraphs) as long
+/// as `fits` says the page's text (`|` line breaks, `||` a blank line) fits the page's
+/// box; a paragraph that does not fit alone on a page is cut at its own `|` breaks, then
+/// at word gaps, and carried over to the next page under the same heading.
+pub fn manual_pages(bytes: &[u8], fits: &dyn Fn(&str) -> bool) -> Vec<String> {
     let ini = Ini::parse(bytes, Comments::LineOnly);
-    let mut pages: Vec<(Option<String>, Vec<String>)> = Vec::new();
+    let mut blocks: Vec<(Option<String>, Vec<String>)> = Vec::new();
     for s in ini
         .sections
         .iter()
@@ -403,31 +411,73 @@ pub fn manual_pages(bytes: &[u8]) -> Vec<String> {
             continue;
         };
         let heading = text.len() <= 48 && !text.contains('.');
-        match pages.last_mut() {
-            _ if heading => pages.push((Some(text.to_string()), Vec::new())),
-            Some((_, paras)) if paras.len() < 2 => paras.push(text.to_string()),
-            _ => {
-                let title = pages.last().and_then(|(h, _)| h.clone());
-                pages.push((title, vec![text.to_string()]));
-            }
+        match blocks.last_mut() {
+            _ if heading => blocks.push((Some(text.to_string()), Vec::new())),
+            Some((_, paras)) => paras.push(text.to_string()),
+            None => blocks.push((None, vec![text.to_string()])),
         }
     }
-    pages
-        .into_iter()
-        .filter(|(_, p)| !p.is_empty())
-        .map(|(h, p)| {
-            let body = p.join("||");
-            match h {
-                Some(h) => format!("{h}||{body}"),
-                None => body,
+    let compose = |h: &Option<String>, paras: &[String]| match h {
+        Some(h) => format!("{h}||{}", paras.join("||")),
+        None => paras.join("||"),
+    };
+    let mut pages = Vec::new();
+    for (heading, paras) in &blocks {
+        let mut cur: Vec<String> = Vec::new();
+        let flush = |cur: &mut Vec<String>, pages: &mut Vec<String>| {
+            if !cur.is_empty() {
+                pages.push(compose(heading, cur));
+                cur.clear();
             }
-        })
-        .collect()
+        };
+        for para in paras {
+            let mut queue = vec![para.clone()];
+            while let Some(p) = queue.pop() {
+                cur.push(p.clone());
+                if cur.len() <= PARAS_PER_PAGE && fits(&compose(heading, &cur)) {
+                    continue;
+                }
+                cur.pop();
+                if !cur.is_empty() {
+                    flush(&mut cur, &mut pages);
+                    queue.push(p);
+                    continue;
+                }
+                // Alone on a page and still too long: cut it.
+                match cut_to_fit(&p, &|t: &str| fits(&compose(heading, &[t.to_string()]))) {
+                    Some((head, rest)) => {
+                        pages.push(compose(heading, &[head]));
+                        queue.push(rest);
+                    }
+                    None => pages.push(compose(heading, &[p])),
+                }
+            }
+        }
+        flush(&mut cur, &mut pages);
+    }
+    pages
+}
+
+/// The longest start of `text` that fits (cut at a `|` break, else at a space) and the
+/// rest; `None` when nothing is left to cut or not even the first piece fits.
+fn cut_to_fit(text: &str, fits: &dyn Fn(&str) -> bool) -> Option<(String, String)> {
+    for sep in ['|', ' '] {
+        let cuts: Vec<usize> = text.match_indices(sep).map(|(i, _)| i).collect();
+        let best = cuts.iter().rev().find(|&&i| i > 0 && fits(&text[..i]));
+        if let Some(&i) = best {
+            let rest = text[i + 1..].trim_start().to_string();
+            if rest.is_empty() {
+                return None;
+            }
+            return Some((text[..i].trim_end().to_string(), rest));
+        }
+    }
+    None
 }
 
 /// Reads the course `index` (0..5) for a menu language: the mission of the language
-/// folder (else English) and the manual pages.
-pub fn load_course(vfs: &Vfs, index: usize, lang: &str) -> Course {
+/// folder (else English) and the manual pages (`manual_pages`, cut by `fits`).
+pub fn load_course(vfs: &Vfs, index: usize, lang: &str, fits: &dyn Fn(&str) -> bool) -> Course {
     let folder = COURSES.get(index).copied().unwrap_or(COURSES[0]);
     let base = format!("data/NavalAcademy/{folder}");
     let mission = [language_folder(lang), "English"]
@@ -448,13 +498,31 @@ pub fn load_course(vfs: &Vfs, index: usize, lang: &str) -> Course {
     let manual = [manual_suffix(lang), "en"]
         .into_iter()
         .find_map(|s| vfs.read(&format!("{base}/NavalAcademyManual_{s}.log")).ok())
-        .map(|b| manual_pages(&b))
+        .map(|b| manual_pages(&b, fits))
         .unwrap_or_default();
     Course {
         folder: folder.to_string(),
         mission,
         manual,
     }
+}
+
+/// The manual panel's measure: the font of the layout's `ManualText` item, its width (canvas
+/// units) and the lines that fit its height; `None` without the item or its font.
+fn manual_box(ui: &mut Ui) -> Option<(BitmapFont, f32, usize)> {
+    let item = ui
+        .tree
+        .layout
+        .items
+        .iter()
+        .find(|i| i.id == ItemId(ids::MANUAL_TEXT))?;
+    let (pos, font_id) = (item.pos?, item.font?);
+    let font = ui
+        .fonts
+        .load(&ui.vfs, &ui.tree.layout, &mut ui.textures, font_id)
+        .cloned()?;
+    let rows = (pos.h / font.line_height.max(1.0)).floor() as usize;
+    Some((font, pos.w, rows.max(1)))
 }
 
 /// The NAVAL ACADEMY menu: five courses and the certificate.
@@ -561,7 +629,13 @@ impl Screen for AcademyCourse {
             return;
         }
         let lang = cx.data.settings.languages.text.clone();
-        self.course = load_course(&cx.ui.vfs, self.index, &lang);
+        let fit = manual_box(cx.ui);
+        let fits = |t: &str| {
+            fit.as_ref().is_none_or(|(font, w, rows)| {
+                crate::draw::wrap_lines(font, t, *w, true).len() <= *rows
+            })
+        };
+        self.course = load_course(&cx.ui.vfs, self.index, &lang, &fits);
         let name = cx.string(COURSE_STRING + self.index as u32);
         let title = cx.item(ids::NAME);
         cx.set_text(title, name);
@@ -644,7 +718,7 @@ mod tests {
             [Log Entry 3]\r\nType=0\r\nEntryText=Third paragraph.\r\n\
             [Log Entry 4]\r\nType=0\r\nEntryText=Direction Control\r\n\
             [Log Entry 5]\r\nType=0\r\nEntryText=Turn it.\r\n";
-        let p = manual_pages(log);
+        let p = manual_pages(log, &|_| true);
         assert_eq!(
             p,
             vec![
@@ -655,6 +729,23 @@ mod tests {
         );
         assert_eq!(manual_suffix("de"), "ge");
         assert_eq!(manual_suffix("xx"), "en");
+    }
+
+    #[test]
+    fn manual_pages_cut_what_does_not_fit() {
+        let log = b"[Log Entry 0]\r\nEntryText=Head\r\n\
+            [Log Entry 1]\r\nEntryText=aa bb cc|dd ee ff.\r\n\
+            [Log Entry 2]\r\nEntryText=gg.\r\n";
+        // At most 9 characters a page after the heading.
+        let p = manual_pages(log, &|t| t.len() <= "Head||".len() + 9);
+        assert_eq!(
+            p,
+            vec![
+                "Head||aa bb cc".to_string(),
+                "Head||dd ee ff.".to_string(),
+                "Head||gg.".to_string(),
+            ]
+        );
     }
 
     #[test]
