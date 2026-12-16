@@ -18,6 +18,20 @@ pub(crate) struct ReachLook {
     /// A visibility field (`weather::visibility_at`) varies the visibility by place.
     field: bool,
     realistic: bool,
+    /// The data set's moonlight and the moon's weight (`moonlit`).
+    moonlit: Option<(factors::Moonlight, f64)>,
+    /// The largest daylight a target has by the light where it is or a bright backdrop
+    /// (`daylight::place`; 0 without a mission clock).
+    brightest: f64,
+}
+
+/// [`ReachLook::brightest`] of `state`.
+fn brightest(state: &SimState) -> f64 {
+    let moon = moonlit(state);
+    state.sensors.places.skies().fold(0.0, |m: f64, s| {
+        let lit = s.light.lux.max(s.backlight_max_lux());
+        m.max(as_seen(daylight::daylight_of_lux(lit), moon))
+    })
 }
 
 impl ReachLook {
@@ -33,8 +47,10 @@ impl ReachLook {
             field: state
                 .weather
                 .as_ref()
-                .is_some_and(|w| w.field_amplitude() > 0.0),
+                .is_some_and(|w| w.varies_by_position()),
             realistic: state.realism.realistic_sensors,
+            moonlit: moonlit(state),
+            brightest: brightest(state),
         }
     }
 }
@@ -156,6 +172,7 @@ impl Reach {
                 crate::weather::visibility_at(state, state.bodies[ti].position)
                     * look.visibility_scale
             }),
+            moonlit: look.moonlit,
         };
         let Some(s) = shown_target(state, &look.cfg, look.env, ti, lit, look.night_visibility)
         else {
@@ -176,6 +193,8 @@ impl Reach {
         if look.field {
             env.visibility = f64::INFINITY;
         }
+        // The brightest light any place gives a target, its backdrop included.
+        env.daylight = env.daylight.max(look.brightest);
         let shown = Shown {
             // The area term's largest value (its clamp at 3).
             shape: Shape::Fixed(9.0 * cfg.enemy_surface.abs()),
@@ -184,6 +203,7 @@ impl Reach {
             masking: 1.0,
             env,
             outline: true,
+            backdrop: None,
             periscope: false,
             reach: f64::INFINITY,
             post: f64::INFINITY,

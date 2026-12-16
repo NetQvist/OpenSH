@@ -16,6 +16,7 @@
 //! recomputes the light every [`UPDATE_SECONDS`] of simulated time (deterministic: from the
 //! tick count). Without a clock the environment's daylight stays as set (tests, scripts).
 
+pub mod place;
 mod save;
 
 use opensh_core::astro::{
@@ -230,8 +231,9 @@ impl SkyClock {
 }
 
 /// Per tick, first: with a [`SkyClock`], recomputes the light every [`UPDATE_SECONDS`] at
-/// the player's position (else the mission origin) and sets the sensors' daylight. The sun
-/// moves a fraction of a degree across a tactical scene, so one light serves every unit.
+/// the player's position (else the mission origin) and sets the sensors' daylight (the
+/// environment's: what the escorts' night tactics, periscope heads and wakes read), and the
+/// light by place ([`place`]) that lights each target for the lookouts.
 pub fn update(state: &mut SimState) {
     let Some(mut clock) = state.sensors.sky else {
         return;
@@ -255,6 +257,7 @@ pub fn update(state: &mut SimState) {
     clock.light = Some(light);
     state.sensors.sky = Some(clock);
     state.sensors.environment.daylight = light.daylight;
+    place::refresh(state, &clock, bucket);
 }
 
 #[cfg(test)]

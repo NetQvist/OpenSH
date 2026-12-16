@@ -34,8 +34,6 @@ pub const SNORKEL_ECHO: f64 = 0.5;
 /// A surfaced boat's radar is swamped from this sea state (WMO; waves over the aerial).
 /// *Guess* (the packs' documents: the radar goes off in high waves).
 pub const SWAMP_SEA_STATE: f64 = 6.0;
-/// Share of the range lost at full sea clutter ([`RadarState::clutter`] 1). *Guess.*
-pub const CLUTTER_LOSS: f64 = 0.5;
 /// In focus mode the beam rests on one bearing and looks again this often (s). *Guess.*
 pub const FOCUS_DWELL: f64 = 1.0;
 /// Sweep period used when a set gives none (s; the data's common value).
@@ -185,6 +183,10 @@ pub struct RadarView {
     pub revolving: bool,
     /// Held contacts.
     pub contacts: Vec<RadarContactView>,
+    /// The weather's clutter at the set (`super::clutter`): the scope's speckle.
+    pub clutter: super::clutter::Clutter,
+    /// How far the sea's clutter reaches from the aerial (m, its 1/e range).
+    pub clutter_range: f64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -210,10 +212,6 @@ pub struct RadarState {
     rows: Vec<Row>,
     /// Constants (`Sensors.cfg`, `Contacts.cfg`); set by `sensors::library::equip`.
     pub family: RadarFamily,
-    /// Sea clutter 0..1 (weather hook: 0 none, 1 a full gale's clutter), set by the
-    /// weather; shortens the range by up to [`CLUTTER_LOSS`]. The data's own `Radar waves
-    /// factor` is 0 in every set.
-    pub clutter: f64,
 }
 
 impl RadarState {
@@ -310,15 +308,10 @@ impl RadarState {
 
 /// The radar's range against an echo of `area` m² (m): the set's range at its reference
 /// echo `Surface`, falling with the fourth root of the area below it (radar equation,
-/// as the enemy radars' `air::radar_range`), × the family's range factor, × (1 −
-/// [`CLUTTER_LOSS`] × clutter), × health (set and aerial; crew where the data says so).
-pub fn radar_range(
-    set: &ElectronicSet,
-    family: &RadarFamily,
-    area: f64,
-    clutter: f64,
-    health: f64,
-) -> f64 {
+/// as the enemy radars' `air::radar_range`), × the family's range factor, × health (set
+/// and aerial; crew where the data says so). The weather's clutter lowers the echo
+/// (`super::clutter`) before it comes here.
+pub fn radar_range(set: &ElectronicSet, family: &RadarFamily, area: f64, health: f64) -> f64 {
     if area <= 0.0 || set.max_range <= 0.0 {
         return 0.0;
     }
@@ -326,7 +319,6 @@ pub fn radar_range(
     set.max_range
         * family.range_factor
         * (area / reference).powf(0.25).min(1.0)
-        * (1.0 - CLUTTER_LOSS * clutter.clamp(0.0, 1.0))
         * health.clamp(0.0, 1.0)
 }
 
@@ -496,7 +488,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let sea = crate::weather::local_sea::unit_sea_state(state, id)
             .unwrap_or(state.sensors.environment.sea_state);
         let waves = (1.0 - 0.5 * family.waves * (sea / 9.0)).clamp(0.0, 1.0);
-        let clutter = crate::weather::radar_clutter_at(state, at);
+        let clutter = super::clutter::at_unit(state, id, at);
         // High waves over a surfaced boat's aerial: the set goes off; it stays off until
         // ordered on again, unless the data set brings it back when the waves pass.
         let swamped = state.units[i].kind == UnitKind::Submarine
@@ -604,7 +596,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
 struct Look {
     aerial: f64,
     hp: f64,
-    clutter: f64,
+    clutter: super::clutter::Clutter,
     waves: f64,
 }
 
@@ -655,7 +647,12 @@ fn scan(
         let Some((area, height)) = echo(state, t, body.position, family.aspect) else {
             continue;
         };
-        let reach = (radar_range(set, &family, area, look.clutter, look.hp) * look.waves)
+        // The boats' own sets work on metre waves (`warning::Band`).
+        let band = super::warning::Band::Metre;
+        let area = look.clutter.through(band, area, range, look.aerial);
+        let reach = (radar_range(set, &family, area, look.hp)
+            * look.clutter.range_factor(band)
+            * look.waves)
             .min(radar_horizon(look.aerial, height));
         if range > reach {
             continue;
@@ -688,6 +685,10 @@ pub fn view(state: &SimState, id: UnitId) -> Option<RadarView> {
         max_range: set.max_range * state.sensors.radar.family.range_factor,
         windows: set.windows.clone(),
         revolving: set.revolving,
+        clutter: super::clutter::at_unit(state, id, from),
+        clutter_range: super::clutter::Clutter::sea_range(
+            aerial_height(state, id).unwrap_or(AERIAL_HEIGHT),
+        ),
         contacts: row
             .tracks
             .iter()
@@ -718,8 +719,8 @@ impl Default for RadarTrack {
 }
 
 /// The radars' part of a patrol save (`crate::save`, `documentation/saves.md`): per unit
-/// on/off, mode, sweep phase and beam (the fixed forward set's too), the contacts; and the
-/// clutter. The sets come back
+/// on/off, mode, sweep phase and beam (the fixed forward set's too), the contacts (older
+/// saves' `clutter` is ignored: the weather gives it). The sets come back
 /// from the fit (`library::equip`), the constants from the data.
 mod save {
     use opensh_save::persist::{join, load_slice, raw, save_slice};
@@ -770,11 +771,9 @@ mod save {
     impl Persist for RadarState {
         fn save(&self, s: &mut DocSection, key: &str) {
             save_slice(s, &join(key, "rows"), &self.rows);
-            self.clutter.save(s, &join(key, "clutter"));
         }
         fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-            load_slice(s, &join(key, "rows"), &mut self.rows)?;
-            self.clutter.load(s, &join(key, "clutter"))
+            load_slice(s, &join(key, "rows"), &mut self.rows)
         }
     }
 }
@@ -784,17 +783,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn range_follows_the_echo_and_clutter() {
+    fn range_follows_the_echo() {
         let set = ElectronicSet::stock_gema();
         let f = RadarFamily::default();
         // At or above the reference echo: the full range.
-        assert!((radar_range(&set, &f, 400.0, 0.0, 1.0) - 7500.0).abs() < 1e-6);
-        assert!((radar_range(&set, &f, 40.0, 0.0, 1.0) - 7500.0).abs() < 1e-6);
-        // A sixteenth of it: half the range.
-        assert!((radar_range(&set, &f, 2.5, 0.0, 1.0) - 3750.0).abs() < 1e-6);
-        // Full clutter halves it; a broken set sees nothing.
-        assert!((radar_range(&set, &f, 400.0, 1.0, 1.0) - 3750.0).abs() < 1e-6);
-        assert_eq!(radar_range(&set, &f, 400.0, 0.0, 0.0), 0.0);
+        assert!((radar_range(&set, &f, 400.0, 1.0) - 7500.0).abs() < 1e-6);
+        assert!((radar_range(&set, &f, 40.0, 1.0) - 7500.0).abs() < 1e-6);
+        // A sixteenth of it: half the range; a broken set sees nothing.
+        assert!((radar_range(&set, &f, 2.5, 1.0) - 3750.0).abs() < 1e-6);
+        assert_eq!(radar_range(&set, &f, 400.0, 0.0), 0.0);
         // The horizon from the bridge to a 2.5 m hull.
         assert!((radar_horizon(6.0, 2.5) - 4120.0 * (6f64.sqrt() + 2.5f64.sqrt())).abs() < 1e-6);
     }

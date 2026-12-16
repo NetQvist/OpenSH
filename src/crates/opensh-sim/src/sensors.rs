@@ -15,6 +15,7 @@
 //! tower breaks the surface, and crests hide low targets ([`wave_masking`]).
 
 pub mod acoustic;
+pub mod clutter;
 pub mod daylight;
 pub mod decoy;
 pub mod factors;
@@ -377,6 +378,8 @@ pub struct SensorState {
     /// The mission's clock for the daylight (sun, moon, clouds; [`daylight::update`]), set
     /// by the mission loader; `None` keeps the environment's daylight as set by hand.
     pub sky: Option<daylight::SkyClock>,
+    /// The light by place for this light update (`daylight::place`; not saved).
+    pub(crate) places: daylight::place::PlaceLights,
     /// Visual constants (stock defaults; `VisualConfig::load` for a data set).
     pub visual: VisualConfig,
     tracks: TrackTable,
@@ -753,6 +756,8 @@ struct Shown {
     env: SensorEnvironment,
     /// A hull above the water: seen against the night horizon close in.
     outline: bool,
+    /// The bright background it may be seen against (only where it could raise the light).
+    backdrop: Option<Backdrop>,
     /// A submerged boat shown by its periscopes.
     periscope: bool,
     /// Upper bound of the range before the fog, per unit of eye gain (culling only;
@@ -786,6 +791,7 @@ impl Shown {
             } else {
                 env.daylight
             },
+            self.backdrop.map_or(env.daylight, |b| b.max),
         ];
         let (mut night_max, mut lit_max) = (0.0f64, 0.0f64);
         let mut bounded = true;
@@ -934,7 +940,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     if state
         .weather
         .as_ref()
-        .is_some_and(|w| w.field_amplitude() > 0.0)
+        .is_some_and(|w| w.varies_by_position())
     {
         // Units streamed out of the patrol (`removed`) are never looked at.
         let visibility_at = crate::weather::visibility_field(state);
@@ -982,6 +988,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
     });
     let night_visibility = state.tuning.night_visibility;
+    let moonlit = moonlit(state);
     // What each target shows, whoever looks (nothing, removed or out of play).
     fill_live(shown, n, None, state.live_ids(), |id| {
         let t = id.index();
@@ -998,6 +1005,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 glow: glow.get(t).copied().unwrap_or(0.0),
                 flare: flare.get(t).copied().unwrap_or(0.0),
                 visibility: local_visibility.get(t).copied(),
+                moonlit,
             },
             night_visibility,
         )
@@ -1129,16 +1137,55 @@ fn light(state: &SimState) -> (SensorEnvironment, VisualConfig, f64) {
     // night's fog distance (`factors::NightFogDistance`, the drawn fog's too:
     // `factors::night_look`).
     let night = factors::night_look(state);
-    if let Some(m) = state.tuning.sensor_factors.moonlight
-        && state.sensors.sky.is_some_and(|c| c.light.is_some())
-    {
+    if let Some((m, moon)) = moonlit(state) {
         if let Some(fog) = state.tuning.sensor_factors.night_fog.as_ref() {
-            cfg.family_fog = fog.factor(night.fog_level, night.moon, env.daylight, cfg.family_fog);
+            cfg.family_fog = fog.factor(night.fog_level, moon, env.daylight, cfg.family_fog);
         }
-        env.daylight = m.lit(env.daylight, night.moon);
+        env.daylight = m.lit(env.daylight, moon);
     }
     env.visibility *= night.visibility_scale;
     (env, cfg, night.visibility_scale)
+}
+
+/// The data set's moonlight on the visual detection and the moon's weight now
+/// (`factors::Moonlight`; `None` without it or without the sky's light).
+fn moonlit(state: &SimState) -> Option<(factors::Moonlight, f64)> {
+    let m = state.tuning.sensor_factors.moonlight?;
+    state
+        .sensors
+        .sky
+        .is_some_and(|c| c.light.is_some())
+        .then(|| (m, factors::night_look(state).moon))
+}
+
+/// Daylight `raw` as the visual model reads it under the data set's moonlight `moonlit`.
+fn as_seen(raw: f64, moonlit: Option<(factors::Moonlight, f64)>) -> f64 {
+    match moonlit {
+        Some((m, moon)) => m.lit(raw, moon),
+        None => raw,
+    }
+}
+
+/// The bright background a hull above the water may be seen against
+/// (`daylight::place`): the twilight glow over the sun, the moon's glitter path.
+#[derive(Debug, Clone, Copy)]
+struct Backdrop {
+    sky: daylight::place::PlaceSky,
+    /// The wind at the target (m/s): the glitter path's width.
+    wind: f64,
+    /// The largest daylight it can give (culling).
+    max: f64,
+    moonlit: Option<(factors::Moonlight, f64)>,
+}
+
+impl Backdrop {
+    /// The daylight a hull is seen by against it along compass bearing `bearing_deg`.
+    fn daylight(&self, bearing_deg: f64) -> f64 {
+        as_seen(
+            daylight::daylight_of_lux(self.sky.backlight_lux(bearing_deg, self.wind)),
+            self.moonlit,
+        )
+    }
 }
 
 /// What lights a target and where it stands in the weather (`shown_target`): its raised
@@ -1150,6 +1197,8 @@ struct Lit {
     glow: f64,
     flare: f64,
     visibility: Option<f64>,
+    /// The data set's moonlight and the moon's weight ([`moonlit`]).
+    moonlit: Option<(factors::Moonlight, f64)>,
 }
 
 /// What target `t` shows this tick, whoever looks (`None`: nothing to see).
@@ -1197,6 +1246,28 @@ fn shown_target(
     if let Some(v) = lit.visibility {
         env.visibility = v;
     }
+    // The light where the target is (`daylight::place`; the environment's without a
+    // mission clock).
+    let place = daylight::place::sky_at(state, tb.position);
+    if let Some(p) = place {
+        env.daylight = as_seen(p.light.daylight, lit.moonlit);
+    }
+    // A hull above the water stands out against the night sky's horizon (a periscope
+    // head does not), and against the twilight glow and the moon's glitter behind it.
+    let outline = info.kind == UnitKind::Ship
+        || (info.kind == UnitKind::Submarine && tb.depth() <= SURFACED_MAX_DEPTH);
+    let backdrop = place.filter(|_| outline).and_then(|sky| {
+        let max = as_seen(
+            daylight::daylight_of_lux(sky.backlight_max_lux()),
+            lit.moonlit,
+        );
+        (max > env.daylight).then(|| Backdrop {
+            sky,
+            wind: crate::weather::wind_at(state, tb.position).unwrap_or(0.0),
+            max,
+            moonlit: lit.moonlit,
+        })
+    });
     let env = if lit_by > 0.0 || flared > 0.0 {
         let mut e = env;
         e.daylight += (1.0 - e.daylight.clamp(0.0, 1.0))
@@ -1211,10 +1282,8 @@ fn shown_target(
         top_root: top.max(0.0).sqrt(),
         masking,
         env,
-        // A hull above the water stands out against the night sky's horizon (a
-        // periscope head does not).
-        outline: info.kind == UnitKind::Ship
-            || (info.kind == UnitKind::Submarine && tb.depth() <= SURFACED_MAX_DEPTH),
+        outline,
+        backdrop,
         periscope: info.kind == UnitKind::Submarine
             && tb.depth() > SURFACED_MAX_DEPTH
             && lit.scope.is_some(),
@@ -1422,6 +1491,17 @@ fn observe(
                 })
                 .min(SILHOUETTE_NIGHT_RANGE);
                 max = max.max(outline);
+            }
+            // Against the twilight glow over the sun or in the moon's glitter path the
+            // hull is seen by the background's light, to the horizon.
+            if let Some(b) = s.backdrop {
+                let backlit = b.daylight(opensh_core::angle::bearing_of(d).to_degrees());
+                if backlit > s.env.daylight {
+                    max = max.max(lit_range(&SensorEnvironment {
+                        daylight: backlit,
+                        ..target_env
+                    }));
+                }
             }
             max *= if unlimited { 1.0 } else { s.masking } * lookout;
             if aircraft_observer {

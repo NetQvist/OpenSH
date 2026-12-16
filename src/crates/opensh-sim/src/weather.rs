@@ -443,6 +443,9 @@ pub struct WeatherView {
     pub changing: bool,
     /// Values held by the debug panel ([`held`]), if any.
     pub held: Option<HeldWeather>,
+    /// The fog patches (`opensh_core::fog_patches`), as patchy as the fog here: the
+    /// renderer thickens and thins its fog by them where the sensors do.
+    pub fog_patches: opensh_core::fog_patches::FogPatches,
     /// The night's look (the data set's moonlight and night fog distances,
     /// `sensors::factors::night_look`; the snapshot fills it): the drawn moonlight's
     /// multiple and the factor on the drawn fog's visibility, as the watch's.
@@ -591,13 +594,44 @@ impl DynamicWeather {
         }
     }
 
-    /// The conditions at world position `x`/`z` (m).
+    /// The conditions at world position `x`/`z` (m): the fronts' ([`field`]), then the fog
+    /// patches (`opensh_core::fog_patches`; none under held weather).
     pub fn conditions_at(&self, x: f64, z: f64) -> Conditions {
+        if self.held.is_some() {
+            return self.now;
+        }
+        let p = DVec2::new(x, z);
+        let fronts = self.fronts_at(p);
+        match self.field.patch_anchor {
+            Some(_) => field::with_patches(&fronts, &self.field.patches(1.0), p),
+            None => fronts,
+        }
+    }
+
+    /// The conditions at `p` from the fronts alone (no fog patches).
+    fn fronts_at(&self, p: DVec2) -> Conditions {
         let k = self.field_amplitude();
         if k == 0.0 {
             return self.now;
         }
-        field::apply(&self.now, k * self.field.anomaly(DVec2::new(x, z)))
+        field::apply(&self.now, k * self.field.anomaly(p))
+    }
+
+    /// Whether the conditions differ by position: fronts, or fog patches once anchored (not
+    /// under held weather).
+    pub fn varies_by_position(&self) -> bool {
+        self.held.is_none() && (self.field_amplitude() > 0.0 || self.field.patch_anchor.is_some())
+    }
+
+    /// The fog patches now, as patchy as the fog of the fronts here (at the player): what
+    /// the renderer draws (`WeatherView::fog_patches`). None under held weather.
+    pub fn fog_patches(&self) -> opensh_core::fog_patches::FogPatches {
+        if self.held.is_some() {
+            return opensh_core::fog_patches::FogPatches::NONE;
+        }
+        let fog = self.fronts_at(self.field.at).fog_visibility_m;
+        self.field
+            .patches(opensh_core::fog_patches::patchiness(fog))
     }
 
     /// The conditions "here": at the player's position at the last update.
@@ -733,6 +767,7 @@ impl DynamicWeather {
             month: self.month,
             changing: self.rules.changes() || !self.forced.is_empty() || self.held.is_some(),
             held: self.held,
+            fog_patches: self.fog_patches(),
             night: crate::sensors::factors::NightLook::NONE,
         }
     }
@@ -975,7 +1010,6 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let here = w.here();
     let visibility = w.visibility_of(&here);
     let cover = here.cloud_cover;
-    let clutter = radar_clutter(&here);
     let applied = w.applied;
     w.applied = (visibility, cover);
     let (sea_wind, sea_heading) = (here.sea_wind_speed, here.sea_wind_heading_deg);
@@ -1003,7 +1037,6 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     {
         state.sea = sea::Sea::new(sea_state, seed, state.sea.config());
     }
-    state.sensors.radar.clutter = clutter;
 }
 
 /// The sea wind (m/s) to build the simulation's sea for, from the `built` one and the
@@ -1019,31 +1052,6 @@ fn sea_step(built: f64, now: f64) -> f64 {
         built + SEA_STEP.copysign(moved)
     } else {
         built
-    }
-}
-
-/// Wind (m/s) from which radar sees sea clutter, and the wind of full clutter. *Guesses*
-/// (white caps form from about Beaufort 3-4; a full gale fills the near screen).
-pub const CLUTTER_WIND: (f64, f64) = (5.0, 15.0);
-/// Clutter added by heavy precipitation (rain echoes). *Guess.*
-pub const CLUTTER_PRECIP: f64 = 0.3;
-
-/// The radar's sea and rain clutter 0..1 (`sensors::radar::RadarState::clutter`) in
-/// conditions `c`: rising linearly with the wind over [`CLUTTER_WIND`], plus
-/// [`CLUTTER_PRECIP`] × precipitation intensity.
-pub fn radar_clutter(c: &Conditions) -> f64 {
-    let (lo, hi) = CLUTTER_WIND;
-    let sea = ((c.wind_speed - lo) / (hi - lo)).clamp(0.0, 1.0);
-    (sea + CLUTTER_PRECIP * c.precip_intensity.clamp(0.0, 1.0)).clamp(0.0, 1.0)
-}
-
-/// The radar's clutter at world position `p` ([`radar_clutter`] of the conditions there,
-/// where the weather varies by position); else the one written here
-/// (`sensors::radar::RadarState::clutter`, so a hand-set value holds).
-pub fn radar_clutter_at(state: &SimState, p: glam::DVec3) -> f64 {
-    match state.weather.as_ref().filter(|w| w.field_amplitude() > 0.0) {
-        Some(w) => radar_clutter(&w.conditions_at(p.x, p.z)),
-        None => state.sensors.radar.clutter,
     }
 }
 
@@ -1065,7 +1073,7 @@ pub fn visibility_field(state: &SimState) -> impl Fn(glam::DVec3) -> f64 + '_ {
     let field = state
         .weather
         .as_ref()
-        .filter(|w| w.field_amplitude() > 0.0)
+        .filter(|w| w.varies_by_position())
         .map(|w| (w, w.visibility_m()))
         .filter(|&(_, here)| here > 0.0);
     move |p: glam::DVec3| match field {

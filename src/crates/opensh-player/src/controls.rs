@@ -577,6 +577,8 @@ mod tests {
             windows: Vec::new(),
             revolving: true,
             contacts: Vec::new(),
+            clutter: Default::default(),
+            clutter_range: 0.0,
         });
         let focus = |bearing: f64| Some(Command::Radar(RadarCommand::Focus { bearing }));
         assert_eq!(run(&p, Action::RadarFocusToggle), focus(0.5));

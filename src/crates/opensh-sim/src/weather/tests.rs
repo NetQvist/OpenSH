@@ -271,36 +271,53 @@ fn snow_in_the_arctic_winter() {
 }
 
 #[test]
-fn radar_clutter_follows_the_wind_where_the_set_is() {
+fn fog_lies_in_patches_that_start_at_the_mission_fog_and_drift() {
+    // A fixed foggy mission: one weather everywhere but for the fog patches.
     let mut s = state(
-        11,
-        DynamicWeather::new(levels(0, 0, 0, 9.0), WeatherRules::patrol(5.0)),
+        5,
+        DynamicWeather::new(levels(1, 0, 0, 6.0), WeatherRules::default()),
     );
     let mut events = Vec::new();
     update(&mut s, &mut events);
     let w = s.weather.as_ref().expect("weather");
-    let at = |k: i64| glam::DVec3::new(k as f64 * 23_000.0, 0.0, -(k as f64) * 9_000.0);
-    let (windy, still) = (-20..=20)
-        .map(|k| (w.conditions_at(at(k).x, at(k).z).wind_speed, k))
-        .fold(((f64::MIN, 0), (f64::MAX, 0)), |(hi, lo), v| {
-            (
-                if v.0 > hi.0 { v } else { hi },
-                if v.0 < lo.0 { v } else { lo },
-            )
-        });
-    let (a, b) = (
-        radar_clutter_at(&s, at(windy.1)),
-        radar_clutter_at(&s, at(still.1)),
-    );
+    let fog = visibility::fog_level_visibility(1);
+    // Exactly the mission's fog at the player's start.
+    assert!((w.conditions_at(0.0, 0.0).fog_visibility_m - fog).abs() < 1e-6);
+    let around: Vec<f64> = (0..40)
+        .map(|k| {
+            w.conditions_at(k as f64 * 1700.0, -(k as f64) * 900.0)
+                .fog_visibility_m
+        })
+        .collect();
+    let (lo, hi) = around
+        .iter()
+        .fold((f64::MAX, 0.0f64), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+    assert!(lo < 0.8 * fog && hi > 1.2 * fog, "{lo} {hi}");
     assert!(
-        windy.0 > still.0 + 2.0 && a > b,
-        "{windy:?} {still:?}: {a} {b}"
+        hi <= visibility::fog_level_visibility(0) + 1e-6,
+        "never clearer than clear air"
     );
-    // Without fronts: the value written here.
-    let mut fixed = state(
-        11,
-        DynamicWeather::new(levels(0, 0, 0, 9.0), WeatherRules::default()),
+    assert!(w.varies_by_position());
+    assert!(w.fog_patches().strength > 0.99);
+    // Clear air has no patches.
+    let mut clear = state(
+        5,
+        DynamicWeather::new(levels(0, 0, 0, 6.0), WeatherRules::default()),
     );
-    fixed.sensors.radar.clutter = 0.42;
-    assert_eq!(radar_clutter_at(&fixed, at(7)), 0.42);
+    update(&mut clear, &mut events);
+    let c = clear.weather.as_ref().expect("weather");
+    assert_eq!(c.fog_patches().strength, 0.0);
+    assert_eq!(
+        c.conditions_at(30_000.0, 5_000.0).fog_visibility_m,
+        c.conditions().fog_visibility_m
+    );
+    // The patches drift over a boat lying still: the fog here changes with time.
+    let before = s.weather.as_ref().unwrap().visibility_m();
+    run(&mut s, 2.0, 60, |_, _| {});
+    let after = s.weather.as_ref().unwrap().visibility_m();
+    assert!((after / before - 1.0).abs() > 0.01, "{before} {after}");
+    // Held weather: no patches.
+    let mut held = s.weather.clone().unwrap();
+    held.hold(Some(HeldWeather::default()));
+    assert!(!held.varies_by_position());
 }

@@ -373,3 +373,49 @@ fn an_escort_in_a_gale_front_hears_and_sees_worse() {
     assert!(worse(see[0], see[1]), "sight {see:?}");
     assert!(worse(hear[0], hear[1]), "hearing {hear:?}");
 }
+
+#[test]
+fn a_ship_against_the_twilight_glow_is_seen_farther() {
+    use opensh_core::astro::UtcDateTime;
+    use opensh_core::coords::{GeoPos, WorldPos};
+    use opensh_sim::sensors::daylight::{SkyClock, place};
+    // 50 N 20 W, 1941-06-01, the sun 8–10° under the horizon after sunset: the same
+    // merchant 6.5 km off towards the set sun stands black against the glow and is
+    // sighted; on the opposite bearing it is lost in the dark sea.
+    let start = (0..120)
+        .map(|m| {
+            UtcDateTime::new(1941, 6, 1, 21, 30, 0.0)
+                .unwrap()
+                .julian_day()
+                .add_seconds(m * 60)
+        })
+        .find(|&t| {
+            place::place_sky(t, 50.0, -20.0, 0.0)
+                .light
+                .sun_elevation_deg
+                < -8.0
+        })
+        .expect("dusk");
+    let sky = place::place_sky(start, 50.0, -20.0, 0.0);
+    let origin = WorldPos::from_geo(GeoPos::new(-20.0, 50.0, 0.0));
+    let sighted = |towards_sun: bool| {
+        let (mut state, boat, merchant) = scenario(6500.0, 0.0);
+        let az = if towards_sun {
+            sky.sun_azimuth_deg
+        } else {
+            sky.sun_azimuth_deg + 180.0
+        };
+        state.bodies[merchant.index()].position = opensh_core::coords::bearing_vector(az) * 6500.0;
+        state.sensors.sky = Some(SkyClock::new(start, origin, 0.0));
+        let mut events = Vec::new();
+        run(&mut state, 120.0, &mut events);
+        first(&events, true, boat, merchant)
+    };
+    let west = sighted(true);
+    let east = sighted(false);
+    eprintln!(
+        "sun {:.1}° at {:.0}°, daylight {:.2}: towards the sun {west:?}, away {east:?}",
+        sky.light.sun_elevation_deg, sky.sun_azimuth_deg, sky.light.daylight
+    );
+    assert!(west.is_some() && east.is_none());
+}

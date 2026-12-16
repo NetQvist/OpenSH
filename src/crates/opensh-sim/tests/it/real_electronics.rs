@@ -198,7 +198,7 @@ fn real_electronics_detection_ranges() {
         // (67 × 2.5), a periscope head 0.1.
         let mut lines = Vec::new();
         for s in lib.sets().filter(|s| s.kind == SetKind::Radar) {
-            let r = |a: f64| radar_range(s, &family, a, 0.0, 1.0);
+            let r = |a: f64| radar_range(s, &family, a, 1.0);
             lines.push(format!(
                 "{label} {}: merchant {:.0} m, boat {:.0} m, periscope {:.0} m",
                 s.name,

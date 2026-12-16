@@ -27,15 +27,12 @@ Constants that observation could confirm, by priority: `open-values.md`.
    from the sun and its glitter into the sun weaker; the night sea's hue; the towers' lit
    sides darker than the original's by day; the overcast hulls darker. M (tuning);
    `opensh-render`.
-10. **Campaign air rules** (`campaign/air-patrols.md`): air patrols ignore weather other than
-    fog. S; `opensh-campaign`, `opensh-sim`. (The lines 4609 and 4612–4614 stay unused for want of a
-    rule or a button: `campaign/living-world.md`, "Resupply".)
 11. **Credits page** (`game/languages.md`): the page rolls only OpenSH's own credits; the
     data's `credits.crd` is not readable (`notes/formats/crd.md`), **Blocked** (see the
     questions).
 18. **Radar, warning receivers, decoys, partial** (`simulation/sensors.md` "Radar, warning
     receivers and decoys"): the radar page is OpenSH's own scope (the data has no layout for
-    it, only the radio room's view); weather clutter works by a rule of our own. (The enemy's
+    it, only the radio room's view). (Weather clutter, the enemy's
     reaction to the boat's radar and decoys plotted apart read what the data has; no set's
     data has more, see the questions.) M; `opensh-sim`, `opensh-ui`.
 19. **Weather and sea, partial** (`simulation/sensors.md` "Weather", `simulation/sea.md`):
@@ -182,3 +179,8 @@ Gathered from the blocked items above; answers go to `notes/observed/` and then 
   `rendering/weather.md`).
 - The WATCH view (3725): what it shows, if the original has it at all.
 - A mod's 1024x768 pages on a wide screen.
+- Weather (`open-values.md`, all ours): whether the original's fog lies in banks or is even;
+  whether a ship is sighted farther against the afterglow after sunset or in the moon's path
+  on the sea than on the dark side; whether air patrols still come in a storm, in heavy rain
+  or under a low deck; when the radar screen fills with sea or rain clutter and whether a
+  periscope or snorkel is lost in it.

@@ -6,6 +6,9 @@
 //! title string), so the scope is OpenSH's own, in the map's style: heading up, rings
 //! at a quarter of the range, the beam, and the echoes as squares. The range scales are
 //! the set's range, a half and a quarter of it (*guess*, `documentation/open-values.md`).
+//! The weather's clutter at the set (`opensh_sim::sensors::clutter`) shows as speckle:
+//! the sea's thick round the centre and thinning out to its reach, the rain's over the
+//! whole scope; it changes once a second of game time (*our choice*).
 
 use crate::map::draw::{Canvas, Rgba};
 use crate::text_ids as tx;
@@ -23,6 +26,11 @@ const BEAM: Rgba = [90, 255, 120, 230];
 const BLIP: Rgba = [170, 255, 130, 255];
 const TEXT: Rgba = [140, 255, 150, 255];
 const DIM: Rgba = [90, 160, 100, 255];
+const SPECKLE: Rgba = [80, 200, 100, 150];
+/// Speckle dots of a full sea's clutter and of the heaviest rain. *Our choice.*
+const SEA_SPECKLE: f64 = 400.0;
+/// See [`SEA_SPECKLE`].
+const RAIN_SPECKLE: f64 = 160.0;
 
 /// The next range scale after `index`.
 pub fn next_scale(index: usize) -> usize {
@@ -100,6 +108,11 @@ pub fn draw(
         1,
     );
     if radar.on && radar.working {
+        let second = snap.tick.0 / u64::from(opensh_sim::time::TICKS_PER_SECOND);
+        for (at, r) in speckle(radar, range, second) {
+            let p = centre + at * radius * r;
+            c.fill_rect(p.x as i32, p.y as i32, 2, 2, SPECKLE);
+        }
         let b = radar.beam;
         c.line(
             centre,
@@ -129,6 +142,31 @@ pub fn draw(
     Some(c.into_image())
 }
 
+/// The clutter's speckle on a scope of range `range` (m) in game second `second`: unit
+/// directions and radii as shares of the scope (≤ 1). The sea's dots fall off as its
+/// clutter does (radius `R·√(−ln u)` for the sea's reach `R`), the rain's spread evenly.
+fn speckle(
+    radar: &opensh_sim::sensors::radar::RadarView,
+    range: f64,
+    second: u64,
+) -> impl Iterator<Item = (DVec2, f64)> {
+    use opensh_core::rng::{splitmix64, unit_f64};
+    let sea = (SEA_SPECKLE * radar.clutter.sea).round() as u64;
+    let rain = (RAIN_SPECKLE * radar.clutter.rain).round() as u64;
+    let reach = radar.clutter_range / range.max(1.0);
+    (0..sea + rain).filter_map(move |k| {
+        let h = splitmix64(second.wrapping_mul(0x9E37) ^ k);
+        let (u, v) = (unit_f64(h), unit_f64(splitmix64(h)));
+        let r = if k < sea {
+            reach * (-(1.0 - u).ln()).sqrt()
+        } else {
+            u.sqrt()
+        };
+        let a = v * std::f64::consts::TAU;
+        (r <= 1.0).then(|| (DVec2::new(a.sin(), -a.cos()), r))
+    })
+}
+
 /// Text centred on `x`.
 fn centred(c: &mut Canvas, x: f64, y: i32, text: &str, color: Rgba, scale: u32) {
     let w = Canvas::text_width(text, scale);
@@ -146,5 +184,40 @@ mod tests {
             i = next_scale(i);
         }
         assert_eq!(i, 0);
+    }
+
+    #[test]
+    fn the_clutter_speckles_the_scope_near_the_set_and_in_rain() {
+        use opensh_sim::sensors::clutter::Clutter;
+        let mut radar = opensh_sim::sensors::radar::RadarView {
+            name: String::new(),
+            on: true,
+            working: true,
+            beam: 0.0,
+            beam_width: 0.1,
+            mode: opensh_sim::sensors::radar::RadarMode::Sweep,
+            max_range: 10_000.0,
+            windows: Vec::new(),
+            revolving: true,
+            contacts: Vec::new(),
+            clutter: Clutter::NONE,
+            clutter_range: 3000.0,
+        };
+        assert_eq!(speckle(&radar, 10_000.0, 7).count(), 0, "calm and dry");
+        radar.clutter = Clutter::of(6.0, 0.0);
+        let sea: Vec<f64> = speckle(&radar, 10_000.0, 7).map(|(_, r)| r).collect();
+        let near = sea.iter().filter(|&&r| r < 0.45).count();
+        assert!(near > sea.len() * 3 / 4, "{near} of {}", sea.len());
+        // It changes from one second to the next, and is the same within one.
+        let again: Vec<f64> = speckle(&radar, 10_000.0, 7).map(|(_, r)| r).collect();
+        let next: Vec<f64> = speckle(&radar, 10_000.0, 8).map(|(_, r)| r).collect();
+        assert_eq!(sea, again);
+        assert_ne!(sea, next);
+        // Rain covers the whole scope.
+        radar.clutter = Clutter::of(0.0, 1.0);
+        let far = speckle(&radar, 10_000.0, 7)
+            .filter(|(_, r)| *r > 0.7)
+            .count();
+        assert!(far > 30, "{far}");
     }
 }

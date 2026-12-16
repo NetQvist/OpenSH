@@ -83,6 +83,9 @@ pub(crate) fn sweep(state: &mut SimState) {
             _ => DEFAULT_AERIAL,
         };
         let from = state.bodies[i].position;
+        // The weather's clutter at the escort (`sensors::clutter`).
+        let clutter = crate::sensors::clutter::at_unit(state, me, from);
+        let band = crate::sensors::warning::Band::of_enemy_set(&set);
         let mut seen = std::mem::take(&mut state.scratch.asw.seen);
         seen.clear();
         for t in state.live_ids() {
@@ -96,7 +99,8 @@ pub(crate) fn sweep(state: &mut SimState) {
             let b = &state.bodies[t.index()];
             let d = b.position - from;
             let range = d.x.hypot(d.z);
-            let r = ship_radar_range(&set, aerial, area, height);
+            let area = clutter.through(band, area, range, aerial);
+            let r = ship_radar_range(&set, aerial, area, height) * clutter.range_factor(band);
             if r > 0.0 && range <= r {
                 seen.push((
                     t,

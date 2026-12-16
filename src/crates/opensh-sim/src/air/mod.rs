@@ -859,6 +859,9 @@ fn radar_sweep(state: &mut SimState, id: UnitId) {
     let tick = state.tick;
     let me = state.bodies[i].position;
     let side = state.units[i].side;
+    // The weather's clutter under the aircraft (`sensors::clutter`).
+    let clutter = crate::sensors::clutter::at_unit(state, id, me);
+    let band = crate::sensors::warning::Band::of_enemy_set(&set);
     let mut scratch = std::mem::take(&mut state.scratch.air);
     let seen = &mut scratch.seen;
     seen.clear();
@@ -883,7 +886,8 @@ fn radar_sweep(state: &mut SimState, id: UnitId) {
             1.0
         };
         let horizon = RADAR_HORIZON * (me.y.max(0.0).sqrt() + target_height.sqrt());
-        let r_eff = radar_range(&set, area).min(horizon);
+        let area = clutter.through(band, area, range, me.y.max(1.0));
+        let r_eff = (radar_range(&set, area) * clutter.range_factor(band)).min(horizon);
         if range <= r_eff && r_eff > 0.0 {
             seen.push((t, RADAR_TIME * (1.0 + range / r_eff)));
         }

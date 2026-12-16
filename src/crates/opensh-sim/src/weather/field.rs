@@ -11,6 +11,7 @@
 //! (`documentation/open-values.md`).
 
 use glam::DVec2;
+use opensh_core::fog_patches::{self, FogPatches};
 use opensh_core::visibility;
 
 use super::{Conditions, MAX_WIND};
@@ -48,6 +49,9 @@ pub struct FieldState {
     pub at: DVec2,
     /// The scenario seed (set at each update).
     pub seed: u64,
+    /// The raw fog-patch value at the player's start (`opensh_core::fog_patches`); `None`
+    /// until the first update.
+    pub patch_anchor: Option<f64>,
 }
 
 impl FieldState {
@@ -74,6 +78,23 @@ impl FieldState {
         if self.anchor.is_none() {
             self.anchor = Some(noise(self.seed, p - self.offset));
         }
+        if self.patch_anchor.is_none() {
+            self.patch_anchor = Some(fog_patches::raw(self.seed, p - self.offset));
+        }
+    }
+
+    /// The fog patches of this field with patchiness `strength` (none before the first
+    /// update): they drift with the fronts and are anchored at the player's start.
+    pub fn patches(&self, strength: f64) -> FogPatches {
+        match self.patch_anchor {
+            Some(anchor) => FogPatches {
+                seed: self.seed,
+                offset: self.offset,
+                anchor,
+                strength,
+            },
+            None => FogPatches::NONE,
+        }
     }
 }
 
@@ -87,9 +108,11 @@ pub fn apply(base: &Conditions, x: f64) -> Conditions {
     let wind = (base.wind_speed + x * WIND_SPREAD).clamp(0.0, MAX_WIND);
     let sea_wind = (base.sea_wind_speed + x * WIND_SPREAD).clamp(0.0, MAX_WIND);
     Conditions {
-        fog_visibility_m: (base.fog_visibility_m * FOG_SPREAD.powf(-x)).clamp(
-            thick.min(base.fog_visibility_m),
-            clear.max(base.fog_visibility_m),
+        fog_visibility_m: within_fog_range(
+            base.fog_visibility_m * FOG_SPREAD.powf(-x),
+            base.fog_visibility_m,
+            clear,
+            thick,
         ),
         cloud_cover: (base.cloud_cover + x * CLOUD_SPREAD).clamp(0.0, 1.0),
         deck: base.deck,
@@ -98,6 +121,36 @@ pub fn apply(base: &Conditions, x: f64) -> Conditions {
         wind_heading_deg: base.wind_heading_deg,
         sea_wind_speed: sea_wind,
         sea_wind_heading_deg: base.sea_wind_heading_deg,
+    }
+}
+
+/// `v` kept between the thickest fog level `thick` and clear air `clear`, or `base` where
+/// that lies outside them.
+fn within_fog_range(v: f64, base: f64, clear: f64, thick: f64) -> f64 {
+    v.clamp(thick.min(base), clear.max(base))
+}
+
+/// `c` with its fog thickened or thinned by the fog patches `patches` at `p` (x/z, m),
+/// patchy as its own fog is ([`fog_patches::patchiness`]); kept between the thickest fog
+/// level and clear air.
+pub fn with_patches(c: &Conditions, patches: &FogPatches, p: DVec2) -> Conditions {
+    let strength = fog_patches::patchiness(c.fog_visibility_m);
+    if strength <= 0.0 {
+        return *c;
+    }
+    let f = FogPatches {
+        strength,
+        ..*patches
+    }
+    .factor(p);
+    Conditions {
+        fog_visibility_m: within_fog_range(
+            c.fog_visibility_m * f,
+            c.fog_visibility_m,
+            visibility::fog_level_visibility(0),
+            visibility::fog_level_visibility(3),
+        ),
+        ..*c
     }
 }
 

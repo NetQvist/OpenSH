@@ -68,6 +68,7 @@ impl opensh_save::Persist for super::field::FieldState {
         self.at.x.save(s, &join(key, "at_x"));
         self.at.y.save(s, &join(key, "at_z"));
         self.seed.save(s, &join(key, "seed"));
+        self.patch_anchor.save(s, &join(key, "patch_anchor"));
     }
     fn load(
         &mut self,
@@ -84,6 +85,10 @@ impl opensh_save::Persist for super::field::FieldState {
         self.at.x.load(s, &join(key, "at_x"))?;
         self.at.y.load(s, &join(key, "at_z"))?;
         self.seed.load(s, &join(key, "seed"))?;
+        // Saves from before the fog patches lack it: anchored afresh at the next update.
+        if s.get(&join(key, "patch_anchor")).is_some() {
+            self.patch_anchor.load(s, &join(key, "patch_anchor"))?;
+        }
         Ok(())
     }
 }
