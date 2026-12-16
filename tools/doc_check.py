@@ -12,8 +12,20 @@ Checks `documentation/`, `notes/` and `instructions/` (never `assets/`):
           own root (documentation/ inside documentation/, notes/ inside notes/)
   date    an ISO date (YYYY-MM-DD) in `documentation/` outside `decisions/`: the engine
           documentation describes the current state; dates belong in `notes/`
+  attrib  an attribution phrase in `documentation/` outside `decisions/` ("the observer's
+          account / decision / choice / priority", "as the observer ..."): the documentation
+          keeps the fact and its status tag, provenance lives in `notes/`. The sensor sense of
+          "observer" (a unit that observes a target) is not matched
+  crate   a backticked `src/crates/...` path that does not exist (checked in all three trees)
 
-Fenced code blocks are skipped for `link` and `date`.
+Inside `instructions/` a path may also be relative to `documentation/`. A token that is only an
+extension (`.md`) is not a path. Fenced code blocks are skipped for `link`, `date`, `attrib`
+and `crate`.
+
+Allow-list: known-harmless findings are listed in the `ALLOW` table below (repository-relative
+file -> {token: reason}). A `link` or `crate` finding whose path token is listed for its file is
+not reported; `size`, `index`, `date` and `attrib` findings are never allowed (fix them). Add an
+entry only with a reason (history links to removed folders, gitignored local files, examples).
 
 Usage (from anywhere inside the repository):
   python tools/doc_check.py                 # every check, all three trees
@@ -35,6 +47,29 @@ TICKED = re.compile(r"`([^`\n]+)`")
 LINKED = re.compile(r"\]\(([^)\s]+)\)")
 ROOT_PREFIXES = ("instructions/", "documentation/", "notes/", "tools/")
 SKIP_PARTS = ("tools/local/", "assets/", "src/target/")
+ATTRIB = re.compile(r"\bthe observer's (account|decision|choice|priority)\b|\bas the observer\b", re.I)
+CRATE_TOKEN = re.compile(r"^src/crates/[\w./-]*$")
+
+# file -> {token: reason}: findings of kind link/crate on these tokens are known-harmless.
+ALLOW: dict[str, dict[str, str]] = {
+    "documentation/decisions/0022-remove-enforcement-tooling.md": {
+        "tools/claude-hooks/": "history: the removed tool folder",
+        "tools/git-hooks/": "history: the removed tool folder",
+    },
+    "instructions/agents.md": {
+        "brief-code.md": "gitignored local brief (tools/local/)",
+        "brief-common.md": "gitignored local brief (tools/local/)",
+    },
+    "instructions/testing.md": {
+        "src/crates/tools": "history: a removed stray folder named as the cause of a mistake",
+    },
+    "instructions/build-folders.md": {
+        "tools/src/target": "example of a build folder to avoid",
+    },
+    "instructions/documentation-workflow.md": {
+        "simulation/core.md": "example of a documentation-relative path",
+    },
+}
 
 
 def md_files(tree: str) -> list[Path]:
@@ -102,6 +137,8 @@ def candidate(token: str) -> str | None:
         return None
     t = re.sub(r":\d+(?::\d+)?$", "", t)  # file.md:12
     t = t.rstrip(".:,;")
+    if t == ".md" or t.startswith("."):
+        return None
     if not (t.endswith(".md") or t.startswith(ROOT_PREFIXES)):
         return None
     if t.startswith(("/", "~")):
@@ -129,12 +166,19 @@ def exists(path: str, src: Path, tree: str) -> bool:
     clean = path.rstrip("/")
     if "NNNN" in clean:
         return True
-    for b in (ROOT, src.parent, ROOT / tree):
+    bases = [ROOT, src.parent, ROOT / tree]
+    if tree == "instructions":
+        bases.append(ROOT / "documentation")
+    for b in bases:
         if (b / clean).exists():
             return True
     if "/" not in clean and clean.endswith(".md"):
         return clean in known_names()
     return False
+
+
+def allowed(p: Path, token: str) -> bool:
+    return token in ALLOW.get(rel(p), {})
 
 
 def check_links(files: list[Path], tree: str, out: list[str]) -> None:
@@ -149,8 +193,20 @@ def check_links(files: list[Path], tree: str, out: list[str]) -> None:
                 if path is None or (n, path) in seen:
                     continue
                 seen.add((n, path))
-                if not exists(path, p, tree):
+                if not exists(path, p, tree) and not allowed(p, path):
                     out.append(f"{rel(p)}:{n}: link: `{path}` does not exist")
+
+
+def check_crates(files: list[Path], out: list[str]) -> None:
+    for p in files:
+        text = p.read_text(encoding="utf-8", errors="replace")
+        for n, line in prose_lines(text):
+            for m in TICKED.finditer(line):
+                tok = re.split(r":", m.group(1).strip())[0].rstrip("/")
+                if not CRATE_TOKEN.match(tok) or tok.endswith(("/", ".")) or allowed(p, tok):
+                    continue
+                if not (ROOT / tok).exists():
+                    out.append(f"{rel(p)}:{n}: crate: `{tok}` does not exist")
 
 
 def check_dates(files: list[Path], out: list[str]) -> None:
@@ -165,9 +221,21 @@ def check_dates(files: list[Path], out: list[str]) -> None:
                 out.append(f"{r}:{n}: date: {m.group(0)} (provenance belongs in notes/)")
 
 
+def check_attrib(files: list[Path], out: list[str]) -> None:
+    for p in files:
+        r = rel(p)
+        if r.startswith("documentation/decisions/"):
+            continue
+        text = p.read_text(encoding="utf-8", errors="replace")
+        for n, line in prose_lines(text):
+            m = ATTRIB.search(line)
+            if m:
+                out.append(f"{r}:{n}: attrib: \"{m.group(0)}\" (state the fact with its status tag; provenance belongs in notes/)")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--kind", default="size,index,link,date", help="comma-separated checks to run")
+    ap.add_argument("--kind", default="size,index,link,date,attrib,crate", help="comma-separated checks to run")
     ap.add_argument("--tree", choices=TREES, help="only this tree")
     args = ap.parse_args()
     kinds = {k.strip() for k in args.kind.split(",") if k.strip()}
@@ -180,11 +248,15 @@ def main() -> int:
             check_index(tree, out)
         if "link" in kinds:
             check_links(files, tree, out)
+        if "crate" in kinds:
+            check_crates(files, out)
         if "date" in kinds and tree == "documentation":
             check_dates(files, out)
+        if "attrib" in kinds and tree == "documentation":
+            check_attrib(files, out)
     for line in out:
         print(line)
-    counts = {k: sum(1 for o in out if f": {k}:" in o) for k in ("size", "index", "link", "date")}
+    counts = {k: sum(1 for o in out if f": {k}:" in o) for k in ("size", "index", "link", "date", "attrib", "crate")}
     print(f"doc_check: {len(out)} findings " + " ".join(f"{k}={v}" for k, v in counts.items()), file=sys.stderr)
     return 1 if out else 0
 

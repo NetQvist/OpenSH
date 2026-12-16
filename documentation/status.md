@@ -83,7 +83,7 @@ Decision records: `decisions/README.md` (0001 onwards).
 
 - The ranked work list, with sizes and the crates each item touches: `missing.md`
   (actionable items first, then items blocked on an observation of the original, with the
-  questions for the observer at the end).
+  open questions at the end).
 - Constants that only an observation can settle: `open-values.md`, priority A first.
 - Later phases, designed for but not built: video playback, multiplayer, mission editor
   (`roadmap.md`).

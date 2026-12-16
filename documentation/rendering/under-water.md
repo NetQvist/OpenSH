@@ -171,13 +171,13 @@ from the data ("From the data").
 - **The dived boat close up** (`tools/local/uwhull/`, game headless, the VIIC at periscope
   depth at slow, the external camera 24 m out and 14° below; sheets before | after with
   numbers; sRGB box means): at 08:00 the upper hull 114,137,141 (before 188,191,183; the
-  observer's screenshot of the original 92,101,104), the lower hull 40,67,78 (before 42,59,55
+  screenshot of the original 92,101,104), the lower hull 40,67,78 (before 42,59,55
   green; original 46,60,63), saturation 0.19 / 0.49 (before 0.04 / 0.29; original 0.12 / 0.27).
   Rain, heavy rain, storm and overcast at noon and dusk keep the hull's texture
   (`gpu_render_underwater_hull_keeps_texture_in_rain`).
 - **Academy start** (`tools/local/underwater-compare/academy_after.png`, game headless,
   stock navigation course, `--ticks 2 --yaw 0 --pitch -8 --distance 70`): the whole hull and
-  the floor 20 m down; far water 63,87,97 against the observer's screenshot of the original,
+  the floor 20 m down; far water 63,87,97 against the screenshot of the original,
   15,24,29 (before the full under-water metering: 14,25,30). The open-Atlantic views and
   this one disagree by about 2 stops; which table or depth makes the academy's water dark
   is open (`open-values.md`), so the academy is now much too bright and its floor pale.

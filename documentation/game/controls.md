@@ -24,7 +24,7 @@ modifiers (stock: Up/Down and numpad 8/2 forward/back, Left/Right turn, Ctrl+Lef
 captured Left/Right strafe, Home/End and numpad 7/1 up/down, numpad 9/3 tilt; the `_fast`
 commands, Shift, move five times as fast; the data's Ctrl variants are the same commands at
 normal speed); the wheel moves it 10 m a line along the view direction, so looking down and
-scrolling back climbs as it backs away (the observer). **Mouse look (never inverted):** in every look and orbit view (external, ship and
+scrolling back climbs as it backs away (*observed*). **Mouse look (never inverted):** in every look and orbit view (external, ship and
 free cameras, bridge, binoculars, UZO, both periscopes, the deck and flak guns and a gun
 laid by hand, the rooms' eye points and free camera, the viewer's orbit and fly cameras) a
 held-button drag turns the view the way the mouse moves: left turns the view left, right
@@ -32,7 +32,7 @@ turns it right, up looks up, down looks down. An orbit camera swings its eye so 
 that way (a drag down lifts the eye over the target to look down at it). The arrow keys at an
 optic turn it the same way. There is no invert option. One place does the sign: `view::drag_turn` (first-person views and the laid
 gun), `Orbit::drag` and `FlyCamera::drag` (`opensh-render::camera`). **The cursor during a
-drag (the observer):** once the mouse moves with the button down the cursor disappears and
+drag (*observed*):** once the mouse moves with the button down the cursor disappears and
 stays where the drag started (locked where the platform has a lock, else confined and put
 back at the start after each move, as on Windows); the view turns by the mouse's raw motion,
 so a drag is not stopped by the screen edge. Letting the button go, losing the focus,

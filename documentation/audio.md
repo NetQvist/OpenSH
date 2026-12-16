@@ -218,11 +218,11 @@ player.stop_all(&mut audio, 0.2);                      // new mission: everythin
 | Order | the most urgent waiting utterance first, then the oldest | *observed* (priority); age ours |
 | Whole utterances | a chosen report's voice lines play in order, back to back, never mixed with another of the same speaker | *observed* |
 | Speakers at once | 2 (`QueueSettings::max_speakers`); never two utterances of one speaker | *observed* (the original allows two voices at once) |
-| Interrupt | an utterance of priority 1 (`urgent_priority`) stops a running less urgent one when no voice is free or its speaker talks (fade 0.12 s); the interrupted one is dropped | ours (keeps the crash dive's call immediate; the observer heard no interrupts otherwise) |
+| Interrupt | an utterance of priority 1 (`urgent_priority`) stops a running less urgent one when no voice is free or its speaker talks (fade 0.12 s); the interrupted one is dropped | ours (keeps the crash dive's call immediate; no other interrupts are observed) |
 | List size | at most 4 per speaker (`QueueSettings::max_pending`); on overflow the least urgent, then the oldest, of his list goes (the newcomer if it is the least urgent) | ours |
 | Duplicates | a report whose speaker already waits with one of the same first voice line (the same report, perhaps with newer numbers) is merged: the newer words, the more urgent of the two priorities, the waiting one's place among equals, its age restarted from the newer | ours |
 | Pause after an utterance | 0.4 s | ours |
-| Intercom | off by default (`SpeechSettings::filter_intercom`; the observer: no intercom filter in the original). When on: 2 × second-order high-pass at 350 Hz and low-pass at 3.2 kHz, `tanh` saturation (drive 2.5), input peak kept; filtered buffers cached (64) and played with `Audio::play_buffer` | ours |
+| Intercom | off by default (`SpeechSettings::filter_intercom`; *observed*: no intercom filter in the original). When on: 2 × second-order high-pass at 350 Hz and low-pass at 3.2 kHz, `tanh` saturation (drive 2.5), input peak kept; filtered buffers cached (64) and played with `Audio::play_buffer` | ours |
 | Volume | `SpeechSettings::volume` per utterance × the Speech bus × master | ours |
 
 The parts of an utterance are scheduled back to back with start delays (no gap); the
@@ -266,7 +266,7 @@ state: a loaded game starts with none.
 ## Open items
 
 - Whether the original shuffles and cross-fades the way `MusicPlayer` does (the config only gives
-  three timing values); the situation rules beyond the observer's account
+  three timing values); the situation rules beyond what is observed
   (`documentation/game/sound.md`, "Music").
 - Exact meaning of `Play`, `Priority`, `Category` 1/5/6, mood letters.
 - Hull-creak intervals deeper than the first level and the volumes are guesses (see above), engine pitch curve and hydrophone bearing model

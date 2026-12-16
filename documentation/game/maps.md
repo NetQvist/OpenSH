@@ -150,7 +150,7 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   point, a ring of small dots, a larger dot between points). A waypoint's flag is a 12 px staff with a
   hollow outlined pennant (observed). With the course tool a press on a waypoint drags it (*ours*); with no tool a
   drag pans, waypoints and all (observed).
-- **Editing the course** (`PlottedCourse::selected`, the observer's account): pressing a
+- **Editing the course** (`PlottedCourse::selected`, *observed*): pressing a
   waypoint with the course tool in hand selects it (its flag and text turn red; the drag
   moves it live). Del removes the selected waypoint (`delete_key`); Shift+Del, with the course tool in hand,
   clears the whole route. The boat's own starting point is not a waypoint (the course starts

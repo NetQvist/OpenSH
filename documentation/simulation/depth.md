@@ -317,7 +317,7 @@ well as the crest.
   minute after surfacing, within 2.2 m point by point from its recorded start state
   (tolerance 3.5); a clean surfaced VIIC from 17 kt at
   periscope depth after 22.7 s, observed about 20 s; from flank the IXC 4.0 m behind the VIIC at 75 s and under
-  5 s later, the IIA 1.9 m behind and under 2 s sooner (the observer: the IXC a few metres
+  5 s later, the IIA 1.9 m behind and under 2 s sooner (*observed*: the IXC a few metres
   behind, the IIA level or slightly ahead, under first); was 5.72 s, 13 s at a flat rate, 10 s, observed in the original
   stock game, `notes/observed/handling/diving.md`, and before that 22 s)*. Until the deck
   is under, the main tanks set how deep she floats (the planes add only their lift); she
@@ -343,7 +343,7 @@ well as the crest.
   0.05 m/s (`EXHAUST_RISE`), easing off as `√(sinkage / 1.3 m)` (`EXHAUST_EASE`;
   `vertical::exhaust_rate`) *(tuning to the recorded surfacing, `notes/observed/handling/diving.md`:
   from 12 m at 4 kt, surface and ahead full, the gauge at 12, 11, 8, 7, 6, 6, 6 m every
-  10 s; the observer's reading of it, `notes/observed/handling/surfacing.md`: back at her
+  10 s; *observed*, `notes/observed/handling/surfacing.md`: back at her
   waterline within about 30-40 s, anything left under 0.5 m; was 30 % → empty in 1 min,
   0.7 m low at 40 s)*. Model (test `surfacing_back_at_trim_within_forty_seconds`, stock
   VIIC; ahead full / stopped): 0.23 / 0.16 m low at 40 s, at her trim by about 60 s; the

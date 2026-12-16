@@ -321,7 +321,7 @@ CREDITS title, and the page's animated scroll (`Scroll`, kind 1043, `0x1E000002`
 set: font 5, centred, cream) filled with OpenSH's own credits (own line 90480, English and
 German; `|` breaks lines). The scroll wraps its text to the box and rolls it up from below the
 box through its top, then again, one font line height per 0.5 s
-(`draw::ANIM_SCROLL_LINE_SECONDS`, the observer's account); lines fade in over one line height at
+(`draw::ANIM_SCROLL_LINE_SECONDS`, *observed*); lines fade in over one line height at
 the box's bottom edge and out at its top (`draw::scroll_fade`); no user scrolling. The data's credits file is not
 readable (`notes/formats/crd.md`), so its text is not shown. Real-data test
 `real_ui_help::real_ui_help_credits`, stills `tools/local/credits/<set>-<lang>-credits.png`.
@@ -365,7 +365,7 @@ Help text markup (`draw::layout_text`, any text item): `` `C0xRRGGBBAA` `` colou
 after it (as the layout's colours), `` `C0x0` `` back to the item's colour; a backtick that
 starts no tag is dropped (GWX's German file lacks one). With a tab length set on the item
 (`UiState::set_text_tab`: the help file's header number, 120 stock, 210 OAE, 250 GWX canvas
-px) a run of TABs puts the pen at that column from the line's start (the observer: a fixed
+px) a run of TABs puts the pen at that column from the line's start (*observed*: a fixed
 column, not an advance; TABs in a row land on one column, as OAE's doubled and tripled ones;
 text already past it is overdrawn by the next word drawn back at the column). Real-data test `real_ui_help::real_ui_help_pages`
 (every set, English and German: sections, labels, clicks, Close), stills

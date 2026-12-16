@@ -340,3 +340,28 @@ Phrases that carried the observation date in `documentation/`; each statement ke
 
 ### `documentation/ui/hud/crew-and-damage.md`
 - (the observer, 2026-12-15)
+
+## Undated attributions removed
+
+Phrases removed from the files below in a later pass; the statements keep their status tag. No date recorded (undated).
+
+### `documentation/simulation/ai-behaviours.md`
+- no (the observer: unarmed
+
+### `documentation/simulation/crew.md`
+- the observer's "practically full"
+- our reading of the observer's account
+
+### `documentation/simulation/depth.md`
+- (the observer: the IXC a few
+- the observer's reading of it, `notes
+
+### `documentation/simulation/hazards.md`
+- (the observer's reading, untested)
+- the observer expects about 0.05
+
+### `documentation/simulation/orders-and-power.md`
+- not followed, the observer's rule above
+
+### `documentation/simulation/sea.md`
+- (the observer: "the boat does not

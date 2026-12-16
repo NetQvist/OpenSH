@@ -80,7 +80,7 @@ radioman's patrol report (Send weather report 2907). In none of the three sets d
 layout give the hidden twins an order row or an order, and no equipment or date in the data
 names them: OpenSH shows the visible button of each slot only (the twins, fully
 transparent in the data, stay hidden). The chief engineer's "Maneuvers" shows surfaced and
-submerged alike; "Dive modes" never shows (the observer: same position, transparent, no order
+submerged alike; "Dive modes" never shows (*observed*: same position, transparent, no order
 panel). The three transparent
 buttons labelled "None" (2800) on the helmsman's row are never drawn or bound. The
 rows are full whatever the boat has; missing equipment is refused when ordered (above).

@@ -139,10 +139,9 @@ contact report", 2906): the group in play nearest the boat within the long conta
 reported. The message goes out in the data's words, "Contact Reported. %s %s , %s , Course
 %s, Speed %d KTS!" (4195; *observed*: the player's message), then "Report sent!"
 (4811). In the packs the order and pack rules follow (with the contact holder's replies and
-lost reports above); otherwise (stock, or a single ship) headquarters answers 1–5 minutes later (`REPORT_REPLY_MIN`, ours from the observer's "within a
+lost reports above); otherwise (stock, or a single ship) headquarters answers 1–5 minutes later (`REPORT_REPLY_MIN`, ours from the *observed* "within a
 few minutes") with "Contact report received. Good work!" (4196; the packs' own wording of
-4196). It goes out only surfaced (kept until a recording shows otherwise: the observer is not
-sure) and, in the packs, not sooner than the profile's `[REPORTS] ContactReportInterval`
+4196). It goes out only surfaced (kept until a recording shows otherwise: unconfirmed) and, in the packs, not sooner than the profile's `[REPORTS] ContactReportInterval`
 after the last (documents: OAE 55 min, GWX about 25 min); else, or with nothing in reach,
 "Could not send report!" (4812). Run: OAE,
 56 N 29 W, 1942-09-15 12:00: after 1 h "Type VIIC/41#35: Radio Report Received! Convoy (29

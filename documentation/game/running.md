@@ -86,7 +86,7 @@ For automated runs (agents, `tools/` scripts): `OPENSH_QUIET=1` (any value but e
   platform calls (`unsafe`), which only `opensh-memtrack` may contain.
 
 Agents run headless by default and set `OPENSH_QUIET=1` for any windowed run; the game is
-launched visibly only when the observer asks (`instructions/test-runs.md`).
+launched visibly only when asked (`instructions/test-runs.md`).
 
 The state dump (stdout; logs go to stderr) lists the tick and the mission clock (`UTC`, or a mission file's zone such as `UTC-1`), every unit
 (position, heading, speed in knots, reference-point depth, integrity), the player's helm

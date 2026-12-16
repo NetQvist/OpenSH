@@ -103,7 +103,7 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
   out, in a 0.5 m grid; 262k triangles in about 20 ms) keeps a sphere clear of the room:
   `slide(from, to, radius)` moves in steps of half the radius, sliding along walls axis by
   axis, never closer than it started, inside the room's box.
-- Matching the observer's screenshots: the original's views at the command room's main eye
+- Matching observed screenshots: the original's views at the command room's main eye
   are camera 3 turned by about −12° (forward, the planesmen), +52° (the telegraph wall) and
   168° (the chart table), unzoomed (`notes/observed/presentation/interior-look.md`).
 

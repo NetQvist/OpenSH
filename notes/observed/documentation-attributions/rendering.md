@@ -93,3 +93,52 @@ Phrases that carried the observation date in `documentation/`; each statement ke
 
 ### `documentation/rendering/under-water.md`
 - (the observer, 2026-12-13)
+
+## Undated attributions removed
+
+Phrases removed from the files below in a later pass; the statements keep their status tag. No date recorded (undated).
+
+### `documentation/rendering/animation-crew.md`
+- (the observer's rule: the camera does not affect
+- the observer's account of the original
+- *fitted to the observer's account*
+- (the observer's account; the watch officer's
+
+### `documentation/rendering/effects/particles.md`
+- where the observer's burning merchant
+
+### `documentation/rendering/effects/wake-foam-trail.md`
+- fit* to the observer's external views
+- fit* to the observer's views of the original from under
+
+### `documentation/rendering/effects/wake-wash-and-cost.md`
+- (the observer on our build)
+
+### `documentation/rendering/effects/wakes.md`
+- fit* to the observer's photographs
+- fit* to the observer's views of
+
+### `documentation/rendering/frame-cost.md`
+- The observer's overlay in
+- the observer's `[Video]` values
+
+### `documentation/rendering/hulls-in-water.md`
+- fit* to the observer's screenshots
+
+### `documentation/rendering/interiors.md`
+- Matching the observer's screenshots
+
+### `documentation/rendering/propeller-wash.md`
+- against the observer's picture
+
+### `documentation/rendering/sinking.md`
+- fit* to the observer's view from under water
+- the observer's pieces in the original are
+
+### `documentation/rendering/storm.md`
+- (the observer's external rain shots
+- Against the observer's rain and storm shots
+
+### `documentation/rendering/under-water.md`
+- the observer's screenshot of the original 92
+- against the observer's screenshot of the original,

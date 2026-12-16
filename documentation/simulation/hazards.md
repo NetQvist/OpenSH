@@ -23,7 +23,7 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   `Field::active_at`). A field with no
   line (or no density) is dropped: 2 stock, 2 OAE, 8 GWX of 124 / 503 / 580
   (`notes/formats/mis/README.md`).
-- *Field shape and density* (the observer's reading, untested): a minefield is the band a
+- *Field shape and density* (*observed* reading, untested): a minefield is the band a
   circle sweeps along its line, the waypoint `Radius` the circle's radius (km; the band is
   twice as wide), with round ends; a one-point field is a disc. `Density` is mines per km².
   Where two segments' circles overlap (at a waypoint) a mine is the earlier segment's
@@ -67,7 +67,7 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   0.066 (`#26`) mines surfaced (9.1 m swept, 10 a km², only mines between 4 m and the 4.6 m
   keel), 0.69 / 0.94 at periscope depth (the hull from 1.3 to 12 m), none with its keel at
   30 m (the tower top below 15 m), and 0.091 through Brest's small `Minefield#36` surfaced
-  (test `real_hazards_brest_field_crossings`; the observer expects about 0.05 / 0.08, 1–1.5
+  (test `real_hazards_brest_field_crossings`; *observed*: about 0.05 / 0.08, 1–1.5
   and none). No
   detection: no report, no sound contact, not on the map; the crew learns of a
   mine when it goes off.

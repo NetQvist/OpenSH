@@ -50,7 +50,7 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
   greys with the water showing through (foam of density 1 covers 0.15 to 0.9, on average
   about 0.45) and the texture's mips and the far mean agree; only dense foam closes into
   solid white (against the hull at the waterline, right behind the stern at flank). *Our
-  fit* to the observer's external views of the original (`notes/observed/presentation/wake.md`,
+  fit* to observed external views of the original (`notes/observed/presentation/wake.md`,
   "External views at flank and a slow convoy": a fine-grained, semi-transparent lace, white
   only in its core, edges feathering out). Where the grain (a sixteenth of the 9 m tile) is
   below the pixel (far off, grazing views) `g` fades into its mean 0.4 (no shimmer).
@@ -88,7 +88,7 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
   same hue (the generators' `UseShipWakeColor`), never brighter than white.
 - *Foam from below* (`underside` in `ocean.wgsl`): with the eye under water the wake's foam
   (its lace in the still pattern, at 0.6 of the cover seen from above, `UNDERSIDE_FOAM_COVER`,
-  *our fit* to the observer's views of the original from under a boat and a ship at speed:
+  *our fit* to observed views of the original from under a boat and a ship at speed:
   a subtle grey mottle a little brighter than the surface round it, not a sheet) lies over
   the surface in the
   environment's `ShipWakeUnderWaterColor` for the sun's height and weather

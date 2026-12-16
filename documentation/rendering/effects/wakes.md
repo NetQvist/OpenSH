@@ -91,10 +91,10 @@ has none:
   ones). `open` is `smoothstep(0, 0.45 L, x)`. `surge` is noise in the flow frame (cells
   13 m along, 6 m across, so the two sides differ), which stays with the water: the surges
   run aft along the hull at the boat's speed. `shoulder` widens it at the bow shoulders
-  (0.02–0.1 L in, out by 0.2–0.5 L). The width is *our fit* to the observer's photographs
+  (0.02–0.1 L in, out by 0.2–0.5 L). The width is *our fit* to observed photographs
   of surfaced submarines at speed (a hull in white water some three beams wide; half a beam
   each side read as too narrow, and a band of one width and one density as a painted
-  stripe. The wash stays continuous through hard turns (*our fit* to the observer's views of
+  stripe. The wash stays continuous through hard turns (*our fit* to observed views of
   the original from straight above, from ahead and close at the bow,
   `notes/observed/presentation/wake.md`). A little white at the stem's waterline
   (`e^(−x/0.04 L)`; the bright splash there is the bow's spray particles). Nothing ahead of

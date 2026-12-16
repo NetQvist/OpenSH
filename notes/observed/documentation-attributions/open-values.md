@@ -85,3 +85,64 @@ Phrases that carried the observation date in `documentation/`; each statement ke
 - no message of ours (the observer, 2026-12-14; the campaign
 - the observer's views, 2026-12-15; after the data's wake
 - *our fit* to the observer's external views of the original with the GWX set, 2026-12-15, notes
+
+## Undated attributions removed
+
+Phrases removed from the files below in a later pass; the statements keep their status tag. No date recorded (undated).
+
+### `documentation/open-values/audio-ui-campaign.md`
+- the observer's "up to about three weeks"
+- fitted to the observer's estimate of arrivals
+- the file has none, the observer knows none)
+- (the observer: friendly aircraft;
+- (the observer: those texts;
+- 4195 (the observer), answered
+- (*ours*, the observer's "within a few minutes")
+- (kept: the observer is unsure)
+- (the observer: well within 3 km;
+- (the observer: moving away or enemies arriving)
+- (the observer, estimate for the weather)
+- one-shots the observer did not name
+
+### `documentation/open-values/career.md`
+- the observer: about 10 May;
+- (the observer, estimate)
+
+### `documentation/open-values/constants.md`
+- (the observer's "about 99 %";
+- from the observer's account)
+
+### `documentation/open-values/damage.md`
+- outline across (the observer's reading)
+- (the observer's reading, untested)
+- (observer: 0.05 / 0.08
+
+### `documentation/open-values/guesses-audit.md`
+- (the observer's account: crew-based
+- *our fit* to the observer's view at flank
+
+### `documentation/open-values/motion.md`
+- (the observer's estimates about 15 / 25 s)
+- follow the observer's relation
+- (the observer: IIA level
+- dived (the observer),
+- (the observer's ruling; ours 0.2 m)
+
+### `documentation/open-values/rendering-effects-crew.md`
+- against the observer's GWX screenshots
+- silent (the observer's statement)
+- (the observer's impression)
+- fitted to the observer's account)
+
+### `documentation/open-values/rendering-world.md`
+- *fits* to the observer's screenshot of the original's dived boat close up and the observer's reports of the window
+- camera as the observer's screenshot
+
+### `documentation/open-values/sensors.md`
+- of the observer's "hunt until satisfied"
+
+### `documentation/open-values/weapons.md`
+- `BELL_RING`, the observer's estimate;
+- (the observer's less sure estimate)
+- the observer heard them start together
+- (the observer: maybe only on patrol;

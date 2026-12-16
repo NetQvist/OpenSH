@@ -73,7 +73,7 @@ Part of [effects](README.md); see also [wakes.md](wakes.md) and [wake-foam-trail
   sprites stretched over 0.12 s of flight, opacity 0.75, breaking up by 0.7 of the life)
   and 6 % a thin veil (puffs at opacity 0.12, gone within 0.9 s). No round puffs: clumps
   and mist puffs of 0.25–2 m (the earlier burst) read as cotton balls hanging over the
-  casing and a grey haze drifting aft (the observer on our build). Extinction 0.02 (white
+  casing and a grey haze drifting aft (*observed* on our build). Extinction 0.02 (white
   water scatters on, it hardly shadows the rest of the burst). The spray and droplet
   sprite layers take the sky's light from all round (`effects.wgsl`: not the sphere
   normal's upper share, which left a camera-facing burst at 65 % of the sky light, grey

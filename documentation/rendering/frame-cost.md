@@ -146,11 +146,11 @@ whose red channel is now worked out from the data's hue (0.868 for the stock 0.8
 
 ## Wake trails at a high render scale (fixed)
 
-The observer's overlay in the stock fleet mission (a carrier group and its screen; the
+The overlay in the stock fleet mission (a carrier group and its screen; the
 free camera near a ship the boat's torpedoes hit) showed a 33 ms forward pass at
 `RenderScale=200` with MSAA 4. Reproduced in `frame_bench.py`'s `fleet-wakes` scene
 (outside, 300 m from the leading carrier, ×8 time compression; 3440×1392 window, the
-observer's `[Video]` values, so a 6880×2784 picture with 4 samples). The forward pass grew
+`[Video]` values, so a 6880×2784 picture with 4 samples). The forward pass grew
 with time, not with the hits: about 9 ms at the start, 22–44 ms once the trails had grown
 (two runs; the escorts' manoeuvres differ from run to run), with the draws steady at about
 320. With the wakes off it stayed at 7.5–8 ms: the sea shader's wakes were the rest.

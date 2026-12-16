@@ -67,7 +67,7 @@ into recharge mode on surfacing). The order acts at once (*ours*: the engine roo
 no crew delay); the chief answers "Standard propulsion!" / "Recharging batteries!" (strings
 4406 / 4407, his voice lines). The mode does not change the speed: one diesel charges while
 the other drives, as above (the pack's document calls recharge mode a nuisance when chasing
-a target, which suggests the original slows the boat; not followed, the observer's rule above
+a target, which suggests the original slows the boat; not followed, the rule above
 stands). The OAE and GWX
 classes have their own `Ranges.Submerged` (*data*; e.g. GWX VIIC 59 nm at 4 kt), so their
 table scales with it. A career boat's fitted batteries divide the drain by their `Energy`

@@ -80,7 +80,7 @@ ring of six samples at the data's `MaxBlurMipMap` texel size.
 
 Wetness (`opensh::sky::LensWater`, *our choice*): the rain's intensity in the views through
 a lens in the open — the periscopes, the bridge (camera and binoculars), the UZO, the guns'
-sights; the outside cameras stay dry (the observer's external rain shots show no drops).
+sights; the outside cameras stay dry (the observed external rain shots show no drops).
 A periscope dipped under the sea comes up fully wet and sheds it over 4 s (`LENS_DRY_S`); a
 crest rising within 1 m below the lens (`LENS_WAVE_REACH`, *our choice*: a wave washing
 over the bridge, a periscope head just clearing the sea) wets it as far as it came near
@@ -152,7 +152,7 @@ opensh --data ../assets/stock --scenario slice --ticks 150000 --view bridge --st
 
 Images (not tracked) in `tools/local/rain/`: the storm at night from the bridge with and
 without a flash, by day with a flash, the external camera in a storm, rain at the bridge,
-the attack periscope and the UZO. Against the observer's rain and storm shots of the
+the attack periscope and the UZO. Against the observed rain and storm shots of the
 original (external camera, day, `notes/observed/presentation/storm.md`): the same slanted
 streaks and grey haze; no drops on the external camera on either side; the original's shots
 show no lightning (none was caught), ours strikes only in a full storm.

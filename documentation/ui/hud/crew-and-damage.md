@@ -62,7 +62,7 @@
   and preloaded with the page (`tower_picture_paths`). The page's dark `bb00` swatches (2x2 texels, `No stretch`) are stretched over
   their items (`UiState::set_image`): the boxes, the team's panel and the panels below the
   row show dark as observed; the page's swatches are `TexFmt=0x5` items, so their alpha
-  127 loads as 7/15 and they keep 8/15 of the background (matches the observer's eight crew
+  127 loads as 7/15 and they keep 8/15 of the background (matches the eight observed crew
   screens within a level). Each figure shows the man's qualification badge at his feet
   (`CompartmentModel::badges`, a `QSmall` cell: the figure's partner item `0x276…` for
   figure `0x277…`, moved with a placed figure 8 px right and 29.5 px down; the game fills

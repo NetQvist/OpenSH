@@ -43,7 +43,7 @@ view are left out before they are lit, see "Lighting"):
   optic); then rising smoke: 96 overlapping black puffs 4–7 m × ∛strength across, each
   turned and swinging on its own slow tones, opacity 0.55, lit orange from below for the
   first half second (*our fit*: 36 puffs of 7–11 m at 0.85 drew round black balloons
-  where the observer's burning merchant shows ragged billowing smoke); strength ≥ 0.5 also throws 5 × ∛strength
+  where the original's burning merchant shows ragged billowing smoke); strength ≥ 0.5 also throws 5 × ∛strength
   burning fragments on ballistic arcs (35–75°, 14–26 m/s × ∛strength), each a flame
   trailing black puffs, burning 4–10 s where it falls (`particles::fragments`, *our fit* to
   the observed C2 break). Underwater blast (`particles::underwater_blast`, at the given

@@ -101,7 +101,7 @@ course there, with the rest of its route. When a convoy comes into play its zig-
 starts at its age (`opensh_sim::convoy::set_under_way`, saved with the convoy), so the
 phase follows from when it set out. Only the groups in the streaming bubble are spawned;
 the rest stay abstract until they enter (see "Streaming"). No set's data has a head start or
-pre-roll setting (searched: the layers' header and group keys, `data/Cfg`); the observer's
+pre-roll setting (searched: the layers' header and group keys, `data/Cfg`); the *observed*
 "up to about three weeks" (`notes/observed/career/campaign-world.md`) is met by the routes'
 own durations (most under three weeks) and sets the chance loops' cap.
 

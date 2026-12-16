@@ -119,7 +119,7 @@ strings of single small bubbles rising off a dived boat's casing, tower and fore
 - **Checked**: unit tests of the reader (units in metres) and of the drawing (capped,
   under the sea, left behind under way, same input same bubbles); stills of a dived Type
   VII from beside and from behind (`tools/local/effects5/bubbles-*.png`, local) against
-  the observer's picture of the original (`notes/observed/presentation/underwater.md`).
+  the observed picture of the original (`notes/observed/presentation/underwater.md`).
 
 **Game call** (`opensh` crate): each frame, for every screw of every visible ship or
 submarine (the model's propeller nodes posed with the hull; the player's and AI units),

@@ -36,7 +36,7 @@ different seed, wind direction mapping or cascade set makes the hulls ride invis
 
 | Key | Stock / OAE / GWX | Reading in OpenSH |
 |-----|-------------------|-------------------|
-| `Waves amplitude` | 0.5 / 0.7 / 0.5, [0,1] | Loaded, not applied (*our choice*, ADR 0015 amended). Read as a gain on the hull response it halved heave, pitch and roll, so the hulls no longer rode the drawn waves (the observer: "the boat does not seem to be affected by huge waves that much"). Its meaning in the original is Unknown; it may belong to the original's own drawn sea, which ours does not use. |
+| `Waves amplitude` | 0.5 / 0.7 / 0.5, [0,1] | Loaded, not applied (*our choice*, ADR 0015 amended). Read as a gain on the hull response it halved heave, pitch and roll, so the hulls no longer rode the drawn waves (*observed*: "the boat does not seem to be affected by huge waves that much"). Its meaning in the original is Unknown; it may belong to the original's own drawn sea, which ours does not use. |
 | `Waves attenuation` | 0.03 / 0.06 / 0.03, >= 0 | The smallest decay rate with depth (1/m): a hull's motion × `exp(−max(a, k_p)·d)` of the reference-point depth (≈ 1 afloat; an awash boat a little less). *Assumption:* the file gives no unit and the note leaves depth or speed open; 0.03 /m is the wavenumber `k = 2π/λ` of a 210 m wave, the longest waves of the strongest mission wind, whose orbital motion decays exactly as `exp(−k·d)`; a speed reading has no physical counterpart. |
 
 **Hull response** (`HullResponse::for_ship`, per class at spawn). From the data: cfg

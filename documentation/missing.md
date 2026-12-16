@@ -7,7 +7,7 @@ documentation (ADR 0020), never from how the packs patch the original program.
 
 Each item: what is missing, where it is recorded, size (**S** a day or less, **M** a few days,
 **L** more), the crates it touches, and **Blocked** when only an observation of the original
-can settle it (the questions are gathered in "Questions for the observer" at the end).
+can settle it (the questions are gathered in "Open questions" at the end).
 Constants that observation could confirm, by priority: `open-values.md`.
 
 ## Actionable (not blocked), most value first
@@ -65,7 +65,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
 23. **Keys** (`game/controls.md`, "The rest of the key table"): every command of the data's
     keyboard files has a function except `keymap::UNHANDLED`: the multiplayer pages, the
     museum's camera, `Watch_view` (blocked: the data names it only),
-    the observation periscope's Insert / Delete (OpenSH's own there, the observer's decision),
+    the observation periscope's Insert / Delete (OpenSH's own there),
     `Fire_gun` and `Cam_wheel_zoom` (OpenSH's Space and wheel). The console's commands are
     OpenSH's own (the data gives its page and key only).
 24. **Interiors and crew** (`game/interiors.md`, `simulation/fittings.md`): the control room,
@@ -96,7 +96,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
   `opensh-campaign`, `opensh-ui`. Blocked.
 - **Campaign world** (`campaign/living-world.md`): air patrols, shore batteries and flak,
   contact reports, intercept orders (packs only), U-tanker and port resupply, other boats
-  attacking, ending a patrol at a port and the career requests follow the observer's answers
+  attacking, ending a patrol at a port and the career requests follow the *observed* answers
   for stock, with estimates for the docking distances and the air traffic; the supply's
   duration, the air coverage formula and the AI boats' tactics are ours; the friendly aircraft
   a contact report brings only search; the packs' wolfpack rules use numbers of our own. No
@@ -145,7 +145,7 @@ screen), kept possible (`instructions/code-conventions.md`, `roadmap.md`).
   install; the launcher's other settings (Commander tool) are not offered; some naval-grid
   squares guessed.
 
-## Questions for the observer
+## Open questions
 Gathered from the blocked items above; answers go to `notes/observed/` and then here.
 - Career: the barracks at the other starts, the dockyard's other tabs, the awards mode, the
   personnel files; how a later patrol's grid is picked; how emblem rights are earned and shown.

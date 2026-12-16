@@ -198,3 +198,65 @@ Phrases that carried the observation date in `documentation/`; each statement ke
 - quickly: the observer, 2026-12-15)
 - ambience::hydrophone_bed; the observer, 2026-12-14: the background
 - While he listens (the observer, 2026-12-15; sound_map
+
+## Undated attributions removed
+
+Phrases removed from the files below in a later pass; the statements keep their status tag. No date recorded (undated).
+
+### `documentation/audio.md`
+- the observer heard no interrupts otherwise
+- the observer: no intercom filter in the original
+- beyond the observer's account
+
+### `documentation/campaign/air-patrols.md`
+- fitted to the observer's estimates from play
+- fitted to the observer's estimate:
+
+### `documentation/campaign/layers.md`
+- the observer's "up to about
+
+### `documentation/campaign/living-world.md`
+- from the observer's "within a few
+- otherwise: the observer is not sure)
+
+### `documentation/game/controls-stations.md`
+- stay there, the observer's decision)
+- (*ours*, the observer's request)
+
+### `documentation/game/controls.md`
+- backs away (the observer)
+- drag (the observer):**
+
+### `documentation/game/maps.md`
+- `PlottedCourse::selected`, the observer's account)
+
+### `documentation/game/running.md`
+- only when the observer asks
+
+### `documentation/game/sound.md`
+- no intercom filter, the observer;
+- the observer saw both called together after
+
+### `documentation/missing.md`
+- "Questions for the observer"
+- ## Questions for the observer
+- (OpenSH's own there, the observer's decision)
+- follow the observer's answers
+
+### `documentation/status.md`
+- questions for the observer at the end
+
+### `documentation/ui/hud/crew-and-damage.md`
+- (matches the observer's eight crew
+
+### `documentation/ui/hud/strip.md`
+- `STEALTH_PERIOD`, the observer's account)
+- (the observer's orange)
+- (the observer: 0 is never
+
+### `documentation/ui/officer-orders.md`
+- (the observer: same position
+
+### `documentation/ui/screens.md`
+- `draw::ANIM_SCROLL_LINE_SECONDS`, the observer's account)
+- (the observer: a fixed column

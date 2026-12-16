@@ -52,13 +52,11 @@
   `tools/local/portraits/`).
 - Tube lamps: the lamp sheet's cells are grey (slot 0), red (1) and green (2): loaded
   green, reloading red, nothing to load grey; the "sel" twin is the selected tube's ring.
-- Stealth meter: the level is taken again every 0.5 s of HUD time (`STEALTH_PERIOD`, the
-  observer's account), not every frame; the layout's five tinted entries show one at a time.
+- Stealth meter: the level is taken again every 0.5 s of HUD time (`STEALTH_PERIOD`, *observed*), not every frame; the layout's five tinted entries show one at a time.
 - Time compression readout: the factor as a whole number (`X times val green` / `X times val
   red`, the layout's colour pair): the green item while the factor can still go up, the red
-  one (the observer's orange) at the highest allowed (`HudModel::compression_at_max`, set by
-  the window from the data set's limit). Paused shows 0 in green (the
-  observer: 0 is never the top factor); unpausing returns to 1x, not the earlier factor
+  one (*observed*: orange) at the highest allowed (`HudModel::compression_at_max`, set by
+  the window from the data set's limit). Paused shows 0 in green (*observed*: 0 is never the top factor); unpausing returns to 1x, not the earlier factor
   (`SimLink::toggle_pause`). The P button (`Pause`, `MnID` 0x3F010009) is bound to `TogglePause`,
   the Backspace order. `compression_limited` is carried but picks nothing.
 - Instrument pairs: telegraph/speed, compass/rudder, fine/coarse depth switch with the
