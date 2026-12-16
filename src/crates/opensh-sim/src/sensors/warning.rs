@@ -467,8 +467,6 @@ pub fn apply(state: &mut SimState, unit: UnitId, on: bool) {
 
 /// Runs every receiver (in `sensors::update`, after the radars).
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
-    let tick = state.tick;
-    let family = state.sensors.warning.family;
     if !state
         .sensors
         .warning
@@ -482,123 +480,178 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     fill_emitters(state, &mut scratch.emitters);
     let all = &scratch.emitters;
     for i in 0..state.sensors.warning.rows.len().min(state.units.len()) {
-        let id = UnitId(i as u32);
-        // On the snorkel the snorkel head's set listens when the main one cannot.
-        let row = &state.sensors.warning.rows[i];
-        let use_snorkel = row.snorkel.is_some()
-            && state.physics.snorkelling(id)
-            && (row.set.is_none() || !row.set_on_snorkel);
-        let (set, set_on_snorkel) = if use_snorkel {
-            (row.snorkel.as_ref(), row.snorkel_on_snorkel)
-        } else {
-            (row.set.as_ref(), row.set_on_snorkel)
-        };
-        let Some(set) = set else {
-            continue;
-        };
-        let (max_range, sweep_period) = (set.max_range, set.sweep_period);
-        let alive = state.units[i].alive;
-        let aerial = aerial_height(state, id, set, set_on_snorkel);
-        let mut health = state.damage.equipment_health(id, RECEIVER_SLOT);
-        if family.uses_crew {
-            health *= crate::crew::efficiency(state, id, crate::crew::System::Radio);
-        }
-        let side = state.units[i].side;
-        let from = state.bodies[i].position;
-        let row = &mut state.sensors.warning.rows[i];
-        row.working = row.on && alive && aerial.is_some() && health > 0.0;
-        let bands: &[Band] = if use_snorkel {
-            &row.snorkel_bands
-        } else {
-            &row.bands
-        };
-        let period = if sweep_period > 0.0 {
-            sweep_period
-        } else {
-            DEFAULT_SCAN
-        };
-        let scan_ticks = (period / DT).round().max(1.0) as u64;
-        if row.working && (tick.0 + i as u64).is_multiple_of(scan_ticks) {
-            let aerial = aerial.unwrap_or(AERIAL_HEIGHT);
-            let mut strongest: f64 = 0.0;
-            for e in all {
-                if e.unit == id || !hostile(side, state.units[e.unit.index()].side) {
-                    continue;
-                }
-                let d = e.position - from;
-                let range = d.x.hypot(d.z);
-                let reach = range_of(max_range, bands, &family, e.band, health)
-                    .min(super::radar::radar_horizon(aerial, e.height));
-                if range > reach {
-                    continue;
-                }
-                strongest = strongest.max((1.0 - range / reach.max(1.0)).clamp(0.0, 1.0));
-                match row.signals.iter_mut().find(|s| s.emitter == e.unit) {
-                    Some(s) => {
-                        s.last = tick;
-                        s.position = e.position;
-                        s.band = e.band;
-                    }
-                    None => row.signals.push(Signal {
-                        emitter: e.unit,
-                        band: e.band,
-                        position: e.position,
-                        first: tick,
-                        last: tick,
-                    }),
-                }
-            }
-            let heard_now = row.signals.iter().any(|s| s.last == tick);
-            if heard_now {
-                let was = row.reference;
-                let trend = if row.strength <= 0.0 {
-                    SignalTrend::New
-                } else if strongest >= was + TREND_STEP {
-                    SignalTrend::Stronger
-                } else if strongest <= was - TREND_STEP {
-                    SignalTrend::Weaker
-                } else {
-                    SignalTrend::Steady
-                };
-                row.strength = strongest;
-                row.trend = trend;
-                if trend == SignalTrend::Weaker {
-                    row.reference = strongest;
-                }
-                let quiet = row
-                    .last_report
-                    .is_none_or(|t| (tick.0 - t.0) as f64 * DT >= REPORT_INTERVAL);
-                if trend == SignalTrend::New || (trend == SignalTrend::Stronger && quiet) {
-                    row.last_report = Some(tick);
-                    row.reference = strongest;
-                    events.push(SimEvent {
-                        tick,
-                        kind: SimEventKind::RadarSignal {
-                            observer: id,
-                            signal: RadarSignalView {
-                                signals: row.signals.len(),
-                                strength: strongest,
-                                trend,
-                            },
-                        },
-                    });
-                }
-            }
-        }
-        let keep = family.decay.max(period);
-        let row = &mut state.sensors.warning.rows[i];
-        if !row.working {
-            row.signals.clear();
-        }
-        row.signals
-            .retain(|s| (tick.0.saturating_sub(s.last.0)) as f64 * DT <= keep);
-        if row.signals.is_empty() {
-            row.strength = 0.0;
-            row.reference = 0.0;
-            row.trend = SignalTrend::New;
-        }
+        receiver(state, i, all, events);
     }
     state.scratch.warning = scratch;
+}
+
+/// A receiver's ear for one scan ([`hear`]).
+struct Ear<'a> {
+    id: UnitId,
+    side: crate::state::Side,
+    from: DVec3,
+    aerial: f64,
+    max_range: f64,
+    health: f64,
+    bands: &'a [Band],
+    family: &'a WarningFamily,
+}
+
+/// [`update`], one unit's receiver: which set listens, whether it works, a scan on its
+/// period ([`hear`], [`report`]) and the signals that fade.
+fn receiver(state: &mut SimState, i: usize, all: &[Emitter], events: &mut Vec<SimEvent>) {
+    let tick = state.tick;
+    let family = state.sensors.warning.family;
+    let id = UnitId(i as u32);
+    // On the snorkel the snorkel head's set listens when the main one cannot.
+    let row = &state.sensors.warning.rows[i];
+    let use_snorkel = row.snorkel.is_some()
+        && state.physics.snorkelling(id)
+        && (row.set.is_none() || !row.set_on_snorkel);
+    let (set, set_on_snorkel) = if use_snorkel {
+        (row.snorkel.as_ref(), row.snorkel_on_snorkel)
+    } else {
+        (row.set.as_ref(), row.set_on_snorkel)
+    };
+    let Some(set) = set else {
+        return;
+    };
+    let (max_range, sweep_period) = (set.max_range, set.sweep_period);
+    let alive = state.units[i].alive;
+    let aerial = aerial_height(state, id, set, set_on_snorkel);
+    let mut health = state.damage.equipment_health(id, RECEIVER_SLOT);
+    if family.uses_crew {
+        health *= crate::crew::efficiency(state, id, crate::crew::System::Radio);
+    }
+    let side = state.units[i].side;
+    let from = state.bodies[i].position;
+    let row = &mut state.sensors.warning.rows[i];
+    row.working = row.on && alive && aerial.is_some() && health > 0.0;
+    let bands: &[Band] = if use_snorkel {
+        &row.snorkel_bands
+    } else {
+        &row.bands
+    };
+    let period = if sweep_period > 0.0 {
+        sweep_period
+    } else {
+        DEFAULT_SCAN
+    };
+    let scan_ticks = (period / DT).round().max(1.0) as u64;
+    if row.working && (tick.0 + i as u64).is_multiple_of(scan_ticks) {
+        let aerial = aerial.unwrap_or(AERIAL_HEIGHT);
+        let ear = Ear {
+            id,
+            side,
+            from,
+            aerial,
+            max_range,
+            health,
+            bands,
+            family: &family,
+        };
+        let strongest = hear(&state.units, &ear, all, &mut row.signals, tick);
+        report(row, id, strongest, tick, events);
+    }
+    let keep = family.decay.max(period);
+    fade(&mut state.sensors.warning.rows[i], keep, tick);
+}
+
+/// [`receiver`]'s scan: the hostile radars in reach join or refresh the signals; the
+/// strongest heard (0..1).
+fn hear(
+    units: &[crate::state::UnitInfo],
+    ear: &Ear,
+    all: &[Emitter],
+    signals: &mut Vec<Signal>,
+    tick: Tick,
+) -> f64 {
+    let mut strongest: f64 = 0.0;
+    for e in all {
+        if e.unit == ear.id || !hostile(ear.side, units[e.unit.index()].side) {
+            continue;
+        }
+        let d = e.position - ear.from;
+        let range = d.x.hypot(d.z);
+        let reach = range_of(ear.max_range, ear.bands, ear.family, e.band, ear.health)
+            .min(super::radar::radar_horizon(ear.aerial, e.height));
+        if range > reach {
+            continue;
+        }
+        strongest = strongest.max((1.0 - range / reach.max(1.0)).clamp(0.0, 1.0));
+        match signals.iter_mut().find(|s| s.emitter == e.unit) {
+            Some(s) => {
+                s.last = tick;
+                s.position = e.position;
+                s.band = e.band;
+            }
+            None => signals.push(Signal {
+                emitter: e.unit,
+                band: e.band,
+                position: e.position,
+                first: tick,
+                last: tick,
+            }),
+        }
+    }
+    strongest
+}
+
+/// [`receiver`] after a scan that heard something: the strength and trend, and the radio
+/// man's report of a new or growing signal.
+fn report(row: &mut Row, id: UnitId, strongest: f64, tick: Tick, events: &mut Vec<SimEvent>) {
+    let heard_now = row.signals.iter().any(|s| s.last == tick);
+    if !heard_now {
+        return;
+    }
+    let was = row.reference;
+    let trend = if row.strength <= 0.0 {
+        SignalTrend::New
+    } else if strongest >= was + TREND_STEP {
+        SignalTrend::Stronger
+    } else if strongest <= was - TREND_STEP {
+        SignalTrend::Weaker
+    } else {
+        SignalTrend::Steady
+    };
+    row.strength = strongest;
+    row.trend = trend;
+    if trend == SignalTrend::Weaker {
+        row.reference = strongest;
+    }
+    let quiet = row
+        .last_report
+        .is_none_or(|t| (tick.0 - t.0) as f64 * DT >= REPORT_INTERVAL);
+    if trend == SignalTrend::New || (trend == SignalTrend::Stronger && quiet) {
+        row.last_report = Some(tick);
+        row.reference = strongest;
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::RadarSignal {
+                observer: id,
+                signal: RadarSignalView {
+                    signals: row.signals.len(),
+                    strength: strongest,
+                    trend,
+                },
+            },
+        });
+    }
+}
+
+/// [`receiver`], last: a receiver not working loses its signals; signals not heard for
+/// `keep` seconds fade.
+fn fade(row: &mut Row, keep: f64, tick: Tick) {
+    if !row.working {
+        row.signals.clear();
+    }
+    row.signals
+        .retain(|s| (tick.0.saturating_sub(s.last.0)) as f64 * DT <= keep);
+    if row.signals.is_empty() {
+        row.strength = 0.0;
+        row.reference = 0.0;
+        row.trend = SignalTrend::New;
+    }
 }
 
 /// The receiver of a unit for the HUD.

@@ -15,7 +15,10 @@ use opensh_ui::screens::Action;
 use opensh_vfs::Vfs;
 
 fn basic(vfs: &Vfs) -> Ini {
-    Ini::parse(&vfs.read("data/Cfg/Basic.cfg").unwrap(), Comments::Inline)
+    Ini::parse(
+        &vfs.read(opensh_sim::weapons::load::BASIC_CFG).unwrap(),
+        Comments::Inline,
+    )
 }
 
 /// Every set lists the boat versions of its `Basic.cfg` in each of their years (stock 60

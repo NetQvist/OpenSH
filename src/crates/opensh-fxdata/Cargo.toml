@@ -15,5 +15,8 @@ opensh-render.workspace = true
 opensh-vfs.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+opensh-testkit.workspace = true
+
 [lints]
 workspace = true

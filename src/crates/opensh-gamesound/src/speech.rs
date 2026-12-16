@@ -22,6 +22,7 @@
 
 use opensh_audio::speaker::{Channel, SpeechRequest};
 use opensh_audio::{MessageTable, SHARED_SET, SpeechIndex};
+use opensh_core::angle::compass_degrees;
 use opensh_sim::EngineOrder;
 use opensh_sim::crew::{CrewRefusal, CrewView, Post};
 use opensh_sim::damage::BoatSystem;
@@ -771,7 +772,7 @@ impl Utterance {
 
 /// A whole compass bearing in degrees from radians (360 reads as 0).
 pub fn whole_degrees(radians: f64) -> u32 {
-    radians.to_degrees().rem_euclid(360.0).round() as u32 % 360
+    compass_degrees(radians).round() as u32 % 360
 }
 
 /// The report for a depth order: surface, periscope depth, snorkel depth or a new depth.

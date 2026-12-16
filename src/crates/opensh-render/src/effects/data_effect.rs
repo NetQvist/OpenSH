@@ -1,7 +1,7 @@
 //! Particle effects described by the data's generators (`documentation/rendering/effects/particles.md`,
 //! "Effects from the data"): the game hands the renderer once, at load, a list of
 //! [`DataEffect`]s (each the generators of one particle-library effect, converted to metres
-//! and seconds by `opensh_app::data_effects`) and their sprite textures
+//! and seconds by `opensh_fxdata::data_effects`) and their sprite textures
 //! ([`crate::Renderer::set_data_effects`]); a [`super::PointEffect`] of kind
 //! [`super::PointEffectKind::Data`], a combat burst or a muzzle flash then names one by its
 //! [`DataEffectId`].

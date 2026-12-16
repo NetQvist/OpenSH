@@ -11,9 +11,9 @@ use std::time::Instant;
 
 use anyhow::{Result, anyhow};
 use glam::Mat4;
-use opensh_app::sinking::{DataSprite, data_sprites, debris_kinds};
 use opensh_assets::unit::EquipmentEntry;
 use opensh_assets::{AssetCache, UnitOptions};
+use opensh_fxdata::sinking::{DataSprite, data_sprites, debris_kinds};
 use opensh_render::SceneUpload;
 use opensh_render::import::SceneImporter;
 use opensh_vfs::Vfs;

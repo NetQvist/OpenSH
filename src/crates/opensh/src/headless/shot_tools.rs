@@ -25,12 +25,10 @@ pub(super) fn time_frames(
 /// Where the next in-game screenshot goes: `$OPENSH_BUILD/screenshots/`, else
 /// `tools/local/screenshots/`, named by the time.
 pub fn screenshot_path() -> PathBuf {
-    let dir = std::env::var_os("OPENSH_BUILD")
-        .filter(|v| !v.is_empty())
-        .map_or_else(
-            || PathBuf::from("tools/local/screenshots"),
-            |b| PathBuf::from(b).join("screenshots"),
-        );
+    let dir = opensh_core::env::path("OPENSH_BUILD").map_or_else(
+        || PathBuf::from("tools/local/screenshots"),
+        |b| b.join("screenshots"),
+    );
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());

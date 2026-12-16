@@ -23,7 +23,7 @@ use crate::text_ids as tx;
 use opensh_gamesound::messages::Messages;
 use std::f64::consts::TAU;
 
-use opensh_core::angle::wrap_pi;
+use opensh_core::angle::{compass_degrees, wrap_pi};
 use opensh_render::RgbaImage;
 use opensh_render::overlay::{GLYPH, OverlayCanvas};
 use opensh_sim::sensors::ContactView;
@@ -488,8 +488,8 @@ pub fn draw_optic(
     let readout = words.line(
         tx::BEARING_LINE,
         &[
-            &format!("{:05.1}", m.view_bearing.to_degrees().rem_euclid(360.0)),
-            &format!("{:05.1}", m.relative.to_degrees().rem_euclid(360.0)),
+            &format!("{:05.1}", compass_degrees(m.view_bearing)),
+            &format!("{:05.1}", compass_degrees(m.relative)),
             &format!("{:.1}", m.magnification),
         ],
     );

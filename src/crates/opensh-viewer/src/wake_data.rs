@@ -5,17 +5,17 @@
 use opensh_assets::AssetCache;
 use opensh_vfs::Vfs;
 
-pub use opensh_app::wake_strip::WakeData;
+pub use opensh_fxdata::wake_strip::WakeData;
 
 /// Reads the first `ShipWake` controller of the unit's `.val` next to `dat_path`; `None`
 /// when the unit has none (logged at debug level).
 pub fn load(vfs: &Vfs, cache: &mut AssetCache, dat_path: &str) -> Option<WakeData> {
-    let val = opensh_app::wake_strip::val_path(dat_path)?;
+    let val = opensh_fxdata::wake_strip::val_path(dat_path)?;
     let scene = cache
         .scene(vfs, &val)
         .map_err(|e| tracing::debug!("{val}: {e}"))
         .ok()?;
-    let data = opensh_app::wake_strip::from_scene(&scene)?;
+    let data = opensh_fxdata::wake_strip::from_scene(&scene)?;
     tracing::info!("{val}: wake strip {data:?}");
     Some(data)
 }

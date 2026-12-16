@@ -204,7 +204,7 @@ fn real_fittings_flag_waves() {
                 "{set} {path}: the waving flag moves {moved} m"
             );
             assert!(normals.iter().all(|n| (n.length() - 1.0).abs() < 1e-3));
-            let (lo, hi) = morph.bounds();
+            let opensh_core::bounds::Aabb { min: lo, max: hi } = morph.bounds();
             assert!((hi - lo).max_element() < 3.0, "{set} {path}: flag-sized");
             assert_eq!(
                 wave.morph.remap.len(),

@@ -1,4 +1,4 @@
-//! Real-data test for the ships' bow spray generators (`opensh_app::ship_spray`,
+//! Real-data test for the ships' bow spray generators (`opensh_fxdata::ship_spray`,
 //! `notes/formats/val.md`, "Spray generators"): a stock destroyer's bow generators sit at its
 //! stem with a 1 s `Life` and the boat's with 2 s (the renderer's default), and every surface
 //! class of each set has a bow group ahead of its origin. Ignored by default; run with
@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use opensh_app::ship_spray;
+use opensh_fxdata::ship_spray;
 use opensh_vfs::Vfs;
 
 /// The root an environment variable names (relative roots against `src/`).

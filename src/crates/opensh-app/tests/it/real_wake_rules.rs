@@ -1,12 +1,12 @@
 //! Real-data tests for the units' wake strips and bow spray windows
-//! (`opensh_app::wake_strip`, `opensh_app::ship_spray`; `notes/formats/val.md`, `ShipWake`,
+//! (`opensh_fxdata::wake_strip`, `opensh_fxdata::ship_spray`; `notes/formats/val.md`, `ShipWake`,
 //! "Units"): every strip of a unit with its node, the boats' tower strips (the awash trail
 //! and a feather per periscope) and the data's speed windows. Ignored by default; run with
 //! `cargo test -p opensh-app --test it real_wake_rules:: -- --ignored --nocapture`.
 
 use std::path::PathBuf;
 
-use opensh_app::wake_strip::{self, WakeData};
+use opensh_fxdata::wake_strip::{self, WakeData};
 use opensh_vfs::Vfs;
 
 /// The root an environment variable names (relative roots against `src/`).
@@ -106,14 +106,14 @@ fn real_wake_rules_boat_and_merchant_strips() {
 
     // The bow spray windows: the boat's thrown pair from 0.2 to 0.5 (2 to 5 m/s), weak
     // below the top (`MinParameters`); the tower's own generator only awash.
-    let gens = opensh_app::ship_spray::read(&vfs, "data/Submarine/NSS_Uboat7c/NSS_Uboat7c.dat");
-    let bow = opensh_app::ship_spray::bow_spray(&gens).expect("a bow");
+    let gens = opensh_fxdata::ship_spray::read(&vfs, "data/Submarine/NSS_Uboat7c/NSS_Uboat7c.dat");
+    let bow = opensh_fxdata::ship_spray::bow_spray(&gens).expect("a bow");
     assert_eq!(bow.speed_window, Some([0.2, 0.5]));
     let render = bow.to_render(30.0);
     assert!(close(render.speeds.unwrap()[0], 2.0) && close(render.speeds.unwrap()[1], 5.0));
     println!("VIIC bow spray low-speed scales {:?}", bow.low_scale);
     assert!(bow.low_scale.is_some());
-    let tower = opensh_app::ship_spray::read(&vfs, "data/Objects/Turm7c_1_hd.dat");
+    let tower = opensh_fxdata::ship_spray::read(&vfs, "data/Objects/Turm7c_1_hd.dat");
     assert_eq!(tower.len(), 1);
     assert_eq!(tower[0].height_window, Some([-0.58, -0.18]));
     assert_eq!(tower[0].speed_window, Some([0.18, 0.5]));

@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
+use opensh_core::angle::compass_degrees;
 use opensh_core::astro::UtcDateTime;
 use opensh_sim::mission::{self, Scenario, Weather};
 use opensh_sim::orders::periscope_depth;
@@ -119,12 +120,12 @@ pub fn air_scenario(vfs: &Vfs, seed: u64) -> Result<Scenario> {
 }
 
 /// Hands the simulation the values it uses that live in files it does not read itself
-/// (the particle library's burning-oil life, `opensh_app::sinking::BURNING_OIL`). Called
+/// (the particle library's burning-oil life, `opensh_fxdata::sinking::BURNING_OIL`). Called
 /// once per loaded scenario.
 pub fn hand_over_data(vfs: &Vfs, state: &mut opensh_sim::SimState) {
     let mut cache = opensh_assets::AssetCache::default();
-    let effect = opensh_app::sinking::BURNING_OIL;
-    match opensh_app::sinking::generator_life(vfs, &mut cache, effect) {
+    let effect = opensh_fxdata::sinking::BURNING_OIL;
+    match opensh_fxdata::sinking::generator_life(vfs, &mut cache, effect) {
         Some(life) => state.fire.set_oil_life(life),
         None => tracing::debug!("no {effect} life in the particle library: the stock oil life"),
     }
@@ -631,7 +632,7 @@ pub fn dump(snap: &Snapshot, info: &MissionInfo, log: &EventLog) -> String {
             u.position.x,
             u.position.y,
             u.position.z,
-            u.heading.to_degrees().rem_euclid(360.0),
+            compass_degrees(u.heading),
             u.speed * MS_TO_KNOTS,
             -u.position.y,
             u.integrity
@@ -681,7 +682,7 @@ pub fn dump(snap: &Snapshot, info: &MissionInfo, log: &EventLog) -> String {
             out,
             "contact unit {} bearing={:.1} range={:.0}m",
             c.target.0,
-            c.bearing.to_degrees().rem_euclid(360.0),
+            compass_degrees(c.bearing),
             c.range
         );
     }

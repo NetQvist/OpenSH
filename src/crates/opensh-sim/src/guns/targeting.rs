@@ -69,58 +69,11 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
     let side = state.units[id.index()].side;
     let kind = state.units[id.index()].kind;
     if kind == UnitKind::Aircraft {
-        let reach = crate::air::STRAFE_RANGE.min(m.gun.max_range);
-        let within = |t: UnitId| (state.bodies[t.index()].position - me).length() <= reach;
-        // Strafe the boat or ship under attack, or shoot at the aircraft a fighter chases.
-        if let Some(t) = state.air.strafing(id) {
-            let u = &state.units[t.index()];
-            let fit = u.alive
-                && match u.kind {
-                    UnitKind::Submarine => surfaced_boat(state, t),
-                    UnitKind::Ship | UnitKind::Aircraft => true,
-                    UnitKind::Torpedo => false,
-                };
-            if fit && within(t) {
-                return Some(t);
-            }
-        }
-        // Otherwise the gunners defend: the nearest hostile aircraft held within reach
-        // (*our choice*: bombers' and patrol aircraft's turrets against fighters).
-        return nearest(
-            state,
-            me,
-            state.sensors.held_by(id).filter(|&t| {
-                let u = &state.units[t.index()];
-                t != id
-                    && u.alive
-                    && u.kind == UnitKind::Aircraft
-                    && hostile(side, u.side)
-                    && within(t)
-            }),
-        );
+        return aircraft_target(state, id, m, me, side);
     }
     let player_side = row.player || state.units[id.index()].player;
     if let Some(t) = row.ordered[s] {
-        let u = &state.units[t.index()];
-        let ok = u.alive
-            && match u.kind {
-                UnitKind::Aircraft => m.gun.role == GunRole::AntiAircraft,
-                UnitKind::Ship => true,
-                UnitKind::Submarine => surfaced_boat(state, t),
-                UnitKind::Torpedo => false,
-            };
-        // The officer's engagement range holds the crew until the target closes.
-        let held = player_side
-            && row.engage[s].is_some_and(|e| {
-                let d = state.bodies[t.index()].position - me;
-                let d = if u.kind == UnitKind::Aircraft {
-                    d.length()
-                } else {
-                    horizontal(d)
-                };
-                d > e
-            });
-        return (ok && !held).then_some(t);
+        return ordered_target(state, id, m, t, me, player_side);
     }
     if row.mode[s] != FireMode::FireAtWill {
         return None;
@@ -194,6 +147,76 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
             })
             .filter(|t| horizontal(state.bodies[t.index()].position - me) <= range),
     )
+}
+
+/// [`choose_target`] for an aircraft's guns: the boat or ship it strafes, or the aircraft a
+/// fighter chases, else the nearest hostile aircraft held within reach.
+fn aircraft_target(
+    state: &SimState,
+    id: UnitId,
+    m: &Mount,
+    me: DVec3,
+    side: crate::state::Side,
+) -> Option<UnitId> {
+    let reach = crate::air::STRAFE_RANGE.min(m.gun.max_range);
+    let within = |t: UnitId| (state.bodies[t.index()].position - me).length() <= reach;
+    // Strafe the boat or ship under attack, or shoot at the aircraft a fighter chases.
+    if let Some(t) = state.air.strafing(id) {
+        let u = &state.units[t.index()];
+        let fit = u.alive
+            && match u.kind {
+                UnitKind::Submarine => surfaced_boat(state, t),
+                UnitKind::Ship | UnitKind::Aircraft => true,
+                UnitKind::Torpedo => false,
+            };
+        if fit && within(t) {
+            return Some(t);
+        }
+    }
+    // Otherwise the gunners defend: the nearest hostile aircraft held within reach
+    // (*our choice*: bombers' and patrol aircraft's turrets against fighters).
+    nearest(
+        state,
+        me,
+        state.sensors.held_by(id).filter(|&t| {
+            let u = &state.units[t.index()];
+            t != id && u.alive && u.kind == UnitKind::Aircraft && hostile(side, u.side) && within(t)
+        }),
+    )
+}
+
+/// [`choose_target`] for a mount given target `t` by order: `t` if the gun can take it
+/// and, for the player's side, it has closed within the officer's engagement range.
+fn ordered_target(
+    state: &SimState,
+    id: UnitId,
+    m: &Mount,
+    t: UnitId,
+    me: DVec3,
+    player_side: bool,
+) -> Option<UnitId> {
+    let row = &state.guns.rows[id.index()];
+    let s = m.station.index();
+    let u = &state.units[t.index()];
+    let ok = u.alive
+        && match u.kind {
+            UnitKind::Aircraft => m.gun.role == GunRole::AntiAircraft,
+            UnitKind::Ship => true,
+            UnitKind::Submarine => surfaced_boat(state, t),
+            UnitKind::Torpedo => false,
+        };
+    // The officer's engagement range holds the crew until the target closes.
+    let held = player_side
+        && row.engage[s].is_some_and(|e| {
+            let d = state.bodies[t.index()].position - me;
+            let d = if u.kind == UnitKind::Aircraft {
+                d.length()
+            } else {
+                horizontal(d)
+            };
+            d > e
+        });
+    (ok && !held).then_some(t)
 }
 
 /// Which surface targets a mount takes ([`choose_target`]).

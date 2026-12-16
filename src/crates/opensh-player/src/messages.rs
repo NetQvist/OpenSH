@@ -3,6 +3,7 @@
 //! `Menu/en_menu.txt` (ids in [`id`]) over OpenSH's own table (ids in [`own`]); a line no
 //! table has is not shown ([`opensh_formats::lines`]).
 
+use opensh_core::angle::compass_degrees;
 use opensh_formats::ini::value_part;
 use opensh_formats::lines::LineTable;
 use opensh_formats::menu::StringTable;
@@ -690,10 +691,7 @@ pub fn zone_compartment(zone: &str) -> Option<Compartment> {
 
 /// A compass bearing (radians) as three digits ("014").
 pub fn bearing_digits(bearing: f64) -> String {
-    format!(
-        "{:03}",
-        bearing.to_degrees().rem_euclid(360.0).round() as u32 % 360
-    )
+    format!("{:03}", compass_degrees(bearing).round() as u32 % 360)
 }
 
 /// The set's line naming engine order `t` (the telegraph echo, [`id::ALL_STOP`] and

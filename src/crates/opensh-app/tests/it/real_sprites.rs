@@ -9,8 +9,8 @@
 
 use std::path::PathBuf;
 
-use opensh_app::sinking::{self, SPRITES};
 use opensh_assets::AssetCache;
+use opensh_fxdata::sinking::{self, SPRITES};
 use opensh_render::{EffectSprite, SpriteAlpha};
 use opensh_vfs::Vfs;
 
@@ -69,7 +69,7 @@ fn data_sprites_follow_blending_and_alpha() {
     }
 }
 
-/// The funnel smoke look read from the data (`opensh_app::funnel_smoke`): the stock
+/// The funnel smoke look read from the data (`opensh_fxdata::funnel_smoke`): the stock
 /// generator's life (12 s × 0.7), opacity (rate-weighted 0.24 × 0.5) and curves, and a dark
 /// albedo (a thin brown-black wisp, as observed); sets without the generator keep the
 /// renderer's default.
@@ -83,7 +83,7 @@ fn funnel_smoke_look_from_data() {
         };
         let vfs = Vfs::new([root]).expect("data root readable");
         let mut cache = AssetCache::new();
-        let Some(look) = opensh_app::funnel_smoke::look(&vfs, &mut cache) else {
+        let Some(look) = opensh_fxdata::funnel_smoke::look(&vfs, &mut cache) else {
             eprintln!("{var}: no funnel smoke generator");
             continue;
         };
@@ -183,7 +183,7 @@ fn ship_fire_effects_from_data() {
         };
         let vfs = Vfs::new([root]).expect("data root readable");
         let mut cache = AssetCache::new();
-        let set = opensh_app::data_effects::DataEffectSet::load(&vfs, &mut cache);
+        let set = opensh_fxdata::data_effects::DataEffectSet::load(&vfs, &mut cache);
         for id in [set.ship_fire.small, set.ship_fire.big] {
             let id = id.unwrap_or_else(|| panic!("{var}: a ship fire effect"));
             let (name, e) = &set.effects[usize::from(id.0)];

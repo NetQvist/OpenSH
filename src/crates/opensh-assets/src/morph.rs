@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
+use opensh_core::bounds::Aabb;
 use opensh_formats::container::ObjectId;
 use opensh_formats::controllers::{self, ControllerBody, MorphTrack, TrackKeys};
 use opensh_formats::scene::{Mesh, Scene};
@@ -172,7 +173,7 @@ impl MorphBase {
         Some(MorphData {
             keys,
             frames: out,
-            bounds: (lo, hi),
+            bounds: Aabb { min: lo, max: hi },
             stored_frames: frames.len(),
         })
     }
@@ -311,7 +312,7 @@ pub struct MorphData {
     /// per stored position.
     pub frames: Vec<MorphFrame>,
     /// Bounds over every frame (engine frame).
-    pub bounds: (Vec3, Vec3),
+    pub bounds: Aabb,
     /// Frames the track stores (before thinning to [`MAX_MORPH_RATE`]).
     pub stored_frames: usize,
 }
@@ -345,7 +346,7 @@ impl MeshMorph {
     }
 
     /// The bounds over every frame (engine frame).
-    pub fn bounds(&self) -> (Vec3, Vec3) {
+    pub fn bounds(&self) -> Aabb {
         self.data.bounds
     }
 

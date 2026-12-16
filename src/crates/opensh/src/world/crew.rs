@@ -21,6 +21,7 @@
 
 pub mod cues;
 
+use opensh_core::angle::compass_degrees;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -700,7 +701,7 @@ fn mount_turn(
             }
             let value = f.driver.map(|d| {
                 if d.max.max(d.min) > 90.0 {
-                    lay.train.to_degrees().rem_euclid(360.0) as f32
+                    compass_degrees(lay.train) as f32
                 } else {
                     lay.elevation.to_degrees() as f32
                 }

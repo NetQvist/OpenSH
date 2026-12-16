@@ -1,7 +1,7 @@
 //! Patrol-save of the sensor table (ADR 0021; `crate::save`).
 //!
 //! Saved: the environment (daylight, visibility, sea state), the sky clock's changing part
-//! (`daylight/save.rs`), every observer's visual tracks and last positions, and the
+//! and the light by place of its last update (`daylight/save.rs`), every observer's visual tracks and last positions, and the
 //! hydrophone/sonar, periscope, radar, warning, decoy and radar-intercept tables (each in
 //! its module).
 //!
@@ -42,6 +42,7 @@ impl Persist for SensorState {
                 sky.save(s, &k("sky"));
             }
         }
+        self.places.save(s, &k("places"));
         self.tracks.save(s, &k("tracks"));
         self.positions.save(s, &k("positions"));
         self.acoustic.save(s, &k("acoustic"));
@@ -65,6 +66,13 @@ impl Persist for SensorState {
                     s.name
                 )));
             }
+        }
+        // Saves from before the light by place lack it: none until the next light update
+        // (a place's sky is then worked out afresh, `daylight::place::sky_at`).
+        if s.get(&join(&k("places"), "bucket")).is_some() {
+            self.places.load(s, &k("places"))?;
+        } else {
+            self.places = Default::default();
         }
         self.tracks.load(s, &k("tracks"))?;
         self.positions.load(s, &k("positions"))?;

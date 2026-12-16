@@ -1,8 +1,8 @@
-//! Real-data tests of the weapons' effects from the data (`opensh_app::data_effects`;
+//! Real-data tests of the weapons' effects from the data (`opensh_fxdata::data_effects`;
 //! group `real_data_effects`).
 
-use opensh_app::data_effects::DataEffectSet;
 use opensh_assets::AssetCache;
+use opensh_fxdata::data_effects::DataEffectSet;
 
 /// Every set links its charges, shells and guns to effects of the particle library, and
 /// the effects keep their generators and textures.

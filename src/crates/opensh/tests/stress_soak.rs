@@ -41,6 +41,7 @@ use opensh::recognition_ui::RecognitionBook;
 use opensh::saves::{self, Source};
 use opensh::session::{Loaded, MissionInfo, Session};
 use opensh_campaign::career::{CareerData, PatrolPhase};
+use opensh_core::angle::compass_degrees;
 use opensh_core::coords::{GeoPos, WorldPos};
 use opensh_gamesound::events::EventLog;
 use opensh_gamesound::messages::Messages;
@@ -333,7 +334,7 @@ fn geo_of(state: &SimState, x: f64, z: f64) -> GeoPos {
 
 /// Compass course (degrees) from (x, z) to (tx, tz): north is −z.
 fn course_to((x, z): (f64, f64), (tx, tz): (f64, f64)) -> f64 {
-    (tx - x).atan2(-(tz - z)).to_degrees().rem_euclid(360.0)
+    compass_degrees((tx - x).atan2(-(tz - z)))
 }
 
 fn step_along((x, z): (f64, f64), course_deg: f64, d: f64) -> (f64, f64) {
@@ -468,7 +469,7 @@ impl Pilot {
         };
         let body = &state.bodies[boat.index()];
         let here = (body.position.x, body.position.z);
-        let heading = body.heading.to_degrees().rem_euclid(360.0);
+        let heading = compass_degrees(body.heading);
         let snap = Snapshot::capture(state);
         let player = snap.player.as_ref();
         let keel = player.map_or(0.0, |p| p.keel_depth);
@@ -1194,7 +1195,7 @@ fn step(session: &mut Session, pilot: &mut Pilot, home: GeoPos, start_at: (f64, 
             g.lat,
             g.lon,
             dist((b.position.x, b.position.z), start_at) / 1000.0,
-            b.heading.to_degrees().rem_euclid(360.0),
+            compass_degrees(b.heading),
             b.speed * 1.943_844,
             b.depth(),
             pilot.mode,

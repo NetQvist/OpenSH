@@ -107,9 +107,6 @@ pub enum Outcome {
     },
 }
 
-/// [`wrap_pi`] under its former name, kept only for `tests/it/tdc.rs` (to call
-/// `opensh_core::angle::wrap_pi` directly).
-pub use opensh_core::angle::wrap_pi as wrap_angle;
 use opensh_core::angle::wrap_pi;
 
 /// Advances a torpedo by `dt` seconds in `substeps` equal steps: turn as its programme

@@ -157,10 +157,7 @@ fn real_menu_starts_career_patrol() {
     assert!(loaded.patrol.is_some());
     let state = &loaded.scenario.state;
     let player = state.player().expect("the boat loaded");
-    let heading = state.bodies[player.index()]
-        .heading
-        .to_degrees()
-        .rem_euclid(360.0);
+    let heading = opensh_core::angle::compass_degrees(state.bodies[player.index()].heading);
     assert!(
         (heading - patrol.heading_deg.rem_euclid(360.0)).abs() < 0.5,
         "{heading} vs {}",

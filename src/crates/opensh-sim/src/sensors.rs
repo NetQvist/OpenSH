@@ -254,7 +254,8 @@ pub struct SensorState {
     /// The mission's clock for the daylight (sun, moon, clouds; [`daylight::update`]), set
     /// by the mission loader; `None` keeps the environment's daylight as set by hand.
     pub sky: Option<daylight::SkyClock>,
-    /// The light by place for this light update (`daylight::place`; not saved).
+    /// The light by place for this light update (`daylight::place`; saved with the sky
+    /// clock).
     pub(crate) places: daylight::place::PlaceLights,
     /// Visual constants (stock defaults; `VisualConfig::load` for a data set).
     pub visual: VisualConfig,

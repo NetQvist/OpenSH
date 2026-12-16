@@ -14,8 +14,8 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use glam::{DVec2, DVec3};
-use opensh_app::sinking::DataSprite;
 use opensh_assets::AssetCache;
+use opensh_fxdata::sinking::DataSprite;
 use opensh_ocean::SeaState;
 use opensh_render::{DrawInstance, Lighting, Renderer};
 use opensh_sim::{SimEvent, SimState, Snapshot, UnitKind};
@@ -148,7 +148,7 @@ fn spawn_builders(
                     Some(path) => Built::Model(Box::new(PreparedModel::build(
                         &vfs, &mut cache, &path, date,
                     ))),
-                    None => Built::Sprites(opensh_app::sinking::data_sprites(&vfs, &mut cache)),
+                    None => Built::Sprites(opensh_fxdata::sinking::data_sprites(&vfs, &mut cache)),
                 };
                 let _ = out.send(piece);
             });

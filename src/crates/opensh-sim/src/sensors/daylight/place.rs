@@ -137,14 +137,16 @@ fn cell_centre(cell: [i64; 2]) -> glam::DVec3 {
     )
 }
 
-/// The light of every cell holding a live unit, for one light update (`SensorState`; not
-/// saved: rebuilt from the clock, which is).
+/// The light of every cell holding a live unit, for one light update (`SensorState`).
+/// Saved with the sky clock (`super::save`): the cells are those the units held at the
+/// update's first tick, which a restored state cannot work out again, and the culling
+/// bound (`sensors::reach`) reads them until the next update.
 #[derive(Debug, Clone, Default)]
 pub struct PlaceLights {
     /// The update the cells were worked out for.
-    bucket: Option<u64>,
+    pub(super) bucket: Option<u64>,
     /// Cells, sorted.
-    cells: Vec<([i64; 2], PlaceSky)>,
+    pub(super) cells: Vec<([i64; 2], PlaceSky)>,
 }
 
 impl PlaceLights {

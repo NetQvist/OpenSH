@@ -23,9 +23,9 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use clap::ValueEnum;
 use glam::{Mat4, Vec3};
-use opensh_app::sinking::{data_sprites, debris_models, load_halves};
 use opensh_assets::{AssetCache, Model, TextureAsset, UnitOptions, load_unit};
 use opensh_core::math::smoothstep;
+use opensh_fxdata::sinking::{data_sprites, debris_models, load_halves};
 use opensh_render::import::SceneImporter;
 use opensh_render::sinking::{FireSpot, HullBox, HullHalf, ShipLoss, ShipVisual};
 use opensh_render::{

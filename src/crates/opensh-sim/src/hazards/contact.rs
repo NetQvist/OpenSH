@@ -132,65 +132,7 @@ pub(super) fn nets(
         {
             continue;
         }
-        let top = (field.height + net_top).min(0.0);
-        let mut held: Option<(DVec3, f64)> = None;
-        let segments: Vec<(FieldPoint, FieldPoint)> =
-            field.segments().map(|(_, a, b)| (a, b)).collect();
-        for (a, b) in segments {
-            let p0 = DVec2::new(a.position.x, a.position.z);
-            let p1 = DVec2::new(b.position.x, b.position.z);
-            let len = p0.distance(p1);
-            if len <= 1e-6 {
-                continue;
-            }
-            let dir = (p1 - p0) / len;
-            let n = dir.perp();
-            // The net's bottom: its drop, or the sea floor where that is shallower.
-            let mid = (p0 + p1) / 2.0;
-            let floor = state
-                .seabed
-                .depth_at(mid.x, mid.y)
-                .filter(|f| f.is_finite() && *f > 0.0)
-                .map_or(f64::NEG_INFINITY, |f| -f);
-            let bottom = (field.height - net_drop).max(floor);
-            if hull.top.min(top) - hull.bottom.max(bottom) <= 0.0 {
-                continue;
-            }
-            // The hull's extent across the net and along it.
-            let across = |s: f64| hull.half.x * s * hull.forward.dot(n);
-            let half_across =
-                hull.half.x * hull.forward.dot(n).abs() + hull.half.y * hull.right.dot(n).abs();
-            let half_along =
-                hull.half.x * hull.forward.dot(dir).abs() + hull.half.y * hull.right.dot(dir).abs();
-            let rel = hull.centre - p0;
-            let (dc, ac) = (rel.dot(n), rel.dot(dir));
-            if ac + half_along < 0.0 || ac - half_along > len || dc.abs() >= half_across {
-                continue;
-            }
-            // The boat belongs to the side its centre is on (it cannot have passed half
-            // way through a net that holds it); push it back clear.
-            let s = if dc != 0.0 {
-                dc.signum()
-            } else {
-                -across(1.0).signum()
-            };
-            let push = half_across - dc * s;
-            let n3 = DVec3::new(n.x, 0.0, n.y) * s;
-            let body = &mut state.bodies[id.index()];
-            body.position += n3 * push;
-            hull.centre += n * (s * push);
-            let fwd = body.forward();
-            let closing = -(fwd * body.speed).dot(n3);
-            if closing > 0.0 {
-                body.speed = 0.0;
-            }
-            let point = DVec3::new(
-                (p0 + dir * ac.clamp(0.0, len)).x,
-                (hull.top.min(top) + hull.bottom.max(bottom)) / 2.0,
-                (p0 + dir * ac.clamp(0.0, len)).y,
-            );
-            held = Some((point, closing.max(0.0)));
-        }
+        let held = push_clear(state, id, &mut hull, fi, (net_top, net_drop));
         let Some((point, closing)) = held else {
             continue;
         };
@@ -221,4 +163,77 @@ pub(super) fn nets(
             );
         }
     }
+}
+
+/// [`nets`], one net field `fi` that may hold the hull: each segment the hull meets
+/// between the net's top and bottom pushes it back clear (the body and `hull`) and stops
+/// it if it was closing; where and how fast it met the last one.
+fn push_clear(
+    state: &mut SimState,
+    id: UnitId,
+    hull: &mut Hull,
+    fi: usize,
+    (net_top, net_drop): (f64, f64),
+) -> Option<(DVec3, f64)> {
+    let field = &state.hazards.fields[fi];
+    let top = (field.height + net_top).min(0.0);
+    let mut held: Option<(DVec3, f64)> = None;
+    let segments: Vec<(FieldPoint, FieldPoint)> =
+        field.segments().map(|(_, a, b)| (a, b)).collect();
+    for (a, b) in segments {
+        let p0 = DVec2::new(a.position.x, a.position.z);
+        let p1 = DVec2::new(b.position.x, b.position.z);
+        let len = p0.distance(p1);
+        if len <= 1e-6 {
+            continue;
+        }
+        let dir = (p1 - p0) / len;
+        let n = dir.perp();
+        // The net's bottom: its drop, or the sea floor where that is shallower.
+        let mid = (p0 + p1) / 2.0;
+        let floor = state
+            .seabed
+            .depth_at(mid.x, mid.y)
+            .filter(|f| f.is_finite() && *f > 0.0)
+            .map_or(f64::NEG_INFINITY, |f| -f);
+        let bottom = (field.height - net_drop).max(floor);
+        if hull.top.min(top) - hull.bottom.max(bottom) <= 0.0 {
+            continue;
+        }
+        // The hull's extent across the net and along it.
+        let across = |s: f64| hull.half.x * s * hull.forward.dot(n);
+        let half_across =
+            hull.half.x * hull.forward.dot(n).abs() + hull.half.y * hull.right.dot(n).abs();
+        let half_along =
+            hull.half.x * hull.forward.dot(dir).abs() + hull.half.y * hull.right.dot(dir).abs();
+        let rel = hull.centre - p0;
+        let (dc, ac) = (rel.dot(n), rel.dot(dir));
+        if ac + half_along < 0.0 || ac - half_along > len || dc.abs() >= half_across {
+            continue;
+        }
+        // The boat belongs to the side its centre is on (it cannot have passed half
+        // way through a net that holds it); push it back clear.
+        let s = if dc != 0.0 {
+            dc.signum()
+        } else {
+            -across(1.0).signum()
+        };
+        let push = half_across - dc * s;
+        let n3 = DVec3::new(n.x, 0.0, n.y) * s;
+        let body = &mut state.bodies[id.index()];
+        body.position += n3 * push;
+        hull.centre += n * (s * push);
+        let fwd = body.forward();
+        let closing = -(fwd * body.speed).dot(n3);
+        if closing > 0.0 {
+            body.speed = 0.0;
+        }
+        let point = DVec3::new(
+            (p0 + dir * ac.clamp(0.0, len)).x,
+            (hull.top.min(top) + hull.bottom.max(bottom)) / 2.0,
+            (p0 + dir * ac.clamp(0.0, len)).y,
+        );
+        held = Some((point, closing.max(0.0)));
+    }
+    held
 }

@@ -268,7 +268,7 @@ pub fn mission_boost(vfs: &Vfs, state: &mut SimState) {
     let Some(fit) = state.fit.clone() else {
         return;
     };
-    let Ok(bytes) = vfs.read("data/Cfg/Basic.cfg") else {
+    let Ok(bytes) = vfs.read(opensh_sim::weapons::load::BASIC_CFG) else {
         return;
     };
     let basic = opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::Inline);

@@ -162,7 +162,7 @@ pub fn patrol_scenario_with(
     crate::hazards::add_campaign_fields(&mut scenario.state, &campaign, start.time);
     if let Some((data, o)) = career {
         outfit::equip_player(vfs, data, &mut scenario.state, o);
-    } else if let Ok(bytes) = vfs.read("data/Cfg/Basic.cfg") {
+    } else if let Ok(bytes) = vfs.read(opensh_sim::weapons::load::BASIC_CFG) {
         // Without a career the class's fit of the year (tower, guns, the crew screen's
         // tower and gun places), as a single mission's chosen boat.
         let basic = opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::Inline);

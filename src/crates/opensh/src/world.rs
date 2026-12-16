@@ -6,7 +6,7 @@
 //! placeholder only where a model fails to load), and (debug only) surface markers over
 //! submerged torpedoes and boats. The sea itself is the renderer's ocean pass (`crate::sea`).
 //!
-//! Ship models also carry their hidden hull halves (`opensh_app::sinking::load_halves`): a
+//! Ship models also carry their hidden hull halves (`opensh_fxdata::sinking::load_halves`): a
 //! ship broken in two (`crate::sinking`) shows the halves instead of the whole hull, every
 //! part following the half it hangs under. The debris library's pieces float where the
 //! renderer's debris poses put them.
@@ -25,11 +25,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use glam::{DVec2, DVec3, Mat4, Quat, Vec3, Vec4};
-use opensh_app::sinking::{
+use opensh_assets::{AssetCache, Model, UnitOptions, load_unit};
+use opensh_fxdata::sinking::{
     DataSprite, DebrisSwimmer, apply_sprites, break_z, data_sprites, debris_kinds, load_halves,
     node_transforms,
 };
-use opensh_assets::{AssetCache, Model, UnitOptions, load_unit};
 use opensh_render::import::SceneImporter;
 use opensh_render::primitives::cuboid;
 use opensh_render::sinking::{DebrisPiece, HullHalf};

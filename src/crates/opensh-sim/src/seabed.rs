@@ -393,45 +393,7 @@ fn contact(state: &mut SimState, id: UnitId, h: &Hull, events: &mut Vec<SimEvent
     let ahead = pen[2].unwrap_or(f64::MIN) >= pen[0].unwrap_or(f64::MIN);
     // Ships and surfaced boats cannot rise off the floor: aground (they keep their trim).
     let surfaced = h.submarine && crate::physics::SubmarineParams::surfaced(&body);
-    let mut aground = !h.submarine || surfaced;
-    let mut wall = false;
-    if h.submarine && !surfaced {
-        // Settling (not rising): pivot on the touching station onto the floor's slope (its
-        // keel stays where it is), no steeper than her crash-dive angle. Rising off the
-        // bottom (the planes or the tanks lifting her) she keeps the angle physics gives
-        // her: pivoting her back onto the floor every tick would hold her down there
-        // (bow-up her stern is the end that touches). Then lift the keel onto the floor
-        // (not above the surface).
-        if body.vertical_speed <= 0.0 {
-            let pivot = (0..3)
-                .filter(|&k| pen[k].is_some())
-                .max_by(|&a, &b| {
-                    pen[a]
-                        .unwrap_or(f64::MIN)
-                        .total_cmp(&pen[b].unwrap_or(f64::MIN))
-                })
-                .unwrap_or(1);
-            let before = keel_at(&body, h, pivot);
-            let steepest = crate::physics::vertical::CRASH_PITCH_CAP;
-            let target = slope.atan().clamp(-steepest, steepest);
-            let turn = PITCH_RATE.to_radians() * DT;
-            body.pitch += (target - body.pitch).clamp(-turn, turn);
-            body.position.y += keel_at(&body, h, pivot) - before;
-        }
-        let lift = deepest(&penetration(&row, &body, h))
-            .unwrap_or(0.0)
-            .max(0.0);
-        let top = body.position.y.max(0.0);
-        let y = body.position.y + lift;
-        if y > top {
-            aground = true;
-        }
-        body.position.y = y.min(top);
-        body.vertical_speed = body.vertical_speed.max(0.0);
-        wall = slope.abs() > STEEP_SLOPE && u * slope > 0.0;
-    } else if surfaced {
-        body.vertical_speed = body.vertical_speed.max(0.0);
-    }
+    let (aground, wall) = settle(&row, &mut body, h, &pen, (slope, u), surfaced);
     let stopped = aground || wall;
     if stopped {
         // No way towards the shallower end; she can back off.
@@ -486,6 +448,58 @@ fn contact(state: &mut SimState, id: UnitId, h: &Hull, events: &mut Vec<SimEvent
     if damaged {
         strike(state, id, h, impact, &touching, events);
     }
+}
+
+/// [`contact`] for a hull touching the floor: a submerged boat settling pivots onto the
+/// floor's `slope` (rise per metre ahead; `u` her speed at the start of the tick) and is
+/// lifted onto it; a surfaced boat does not sink into it. Whether she is aground and
+/// whether she runs into a wall of the floor.
+fn settle(
+    row: &Row,
+    body: &mut Body,
+    h: &Hull,
+    pen: &[Option<f64>; 3],
+    (slope, u): (f64, f64),
+    surfaced: bool,
+) -> (bool, bool) {
+    let mut aground = !h.submarine || surfaced;
+    let mut wall = false;
+    if h.submarine && !surfaced {
+        // Settling (not rising): pivot on the touching station onto the floor's slope (its
+        // keel stays where it is), no steeper than her crash-dive angle. Rising off the
+        // bottom (the planes or the tanks lifting her) she keeps the angle physics gives
+        // her: pivoting her back onto the floor every tick would hold her down there
+        // (bow-up her stern is the end that touches). Then lift the keel onto the floor
+        // (not above the surface).
+        if body.vertical_speed <= 0.0 {
+            let pivot = (0..3)
+                .filter(|&k| pen[k].is_some())
+                .max_by(|&a, &b| {
+                    pen[a]
+                        .unwrap_or(f64::MIN)
+                        .total_cmp(&pen[b].unwrap_or(f64::MIN))
+                })
+                .unwrap_or(1);
+            let before = keel_at(body, h, pivot);
+            let steepest = crate::physics::vertical::CRASH_PITCH_CAP;
+            let target = slope.atan().clamp(-steepest, steepest);
+            let turn = PITCH_RATE.to_radians() * DT;
+            body.pitch += (target - body.pitch).clamp(-turn, turn);
+            body.position.y += keel_at(body, h, pivot) - before;
+        }
+        let lift = deepest(&penetration(row, body, h)).unwrap_or(0.0).max(0.0);
+        let top = body.position.y.max(0.0);
+        let y = body.position.y + lift;
+        if y > top {
+            aground = true;
+        }
+        body.position.y = y.min(top);
+        body.vertical_speed = body.vertical_speed.max(0.0);
+        wall = slope.abs() > STEEP_SLOPE && u * slope > 0.0;
+    } else if surfaced {
+        body.vertical_speed = body.vertical_speed.max(0.0);
+    }
+    (aground, wall)
 }
 
 /// One pounding hit of a surfaced boat aground ([`POUND_INTERVAL`]) on the `touching`

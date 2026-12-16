@@ -2,7 +2,7 @@
 //! "Hull spray"): the white water thrown off the stem, the churn at the stern and a boat's
 //! diesel exhaust, emitted all the time the hull runs within each generator's speed and height
 //! windows. Each class's generators are handed over once ([`crate::Renderer::set_hull_sprays`],
-//! read by `opensh_app::ship_spray::hull_spray`) and each hull names its class in its
+//! read by `opensh_fxdata::ship_spray::hull_spray`) and each hull names its class in its
 //! [`super::BowSpray::spray`].
 //!
 //! Stateless like every effect here: each emitter has a fixed lattice of birth times; a

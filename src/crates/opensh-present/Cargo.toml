@@ -12,6 +12,7 @@ opensh-app.workspace = true
 opensh-assets.workspace = true
 opensh-core.workspace = true
 opensh-formats.workspace = true
+opensh-fxdata.workspace = true
 opensh-player.workspace = true
 opensh-render.workspace = true
 opensh-save.workspace = true

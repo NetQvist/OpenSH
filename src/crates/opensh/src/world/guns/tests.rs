@@ -71,7 +71,7 @@ fn rigs_rest_aft_and_lay_on_a_bearing() {
 fn the_camera_rides_with_the_gun() {
     let model = aft_gun();
     let rig = &GunRig::of(&model, &[])[0];
-    let world = opensh_app::sinking::node_transforms(&model);
+    let world = opensh_fxdata::sinking::node_transforms(&model);
     let cam = world[3].transform_point3(Vec3::ZERO);
     // At rest the gun looks aft; the camera 1 m behind the pivot sits forward of it.
     assert!(cam.abs_diff_eq(Vec3::new(2.0, 6.0, -1.0), 1e-5), "{cam}");

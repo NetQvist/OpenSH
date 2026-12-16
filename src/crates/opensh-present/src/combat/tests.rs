@@ -94,7 +94,7 @@ fn events_become_bursts_and_end() {
 
 #[test]
 fn flak_and_aircraft_show_the_data_effects() {
-    use opensh_app::air_effects::{AircraftEffects, AircraftTrail};
+    use opensh_fxdata::air_effects::{AircraftEffects, AircraftTrail};
     use opensh_render::DataEffectId;
     let plane = UnitView {
         kind: UnitKind::Aircraft,
@@ -112,7 +112,7 @@ fn flak_and_aircraft_show_the_data_effects() {
         land: Vec::new(),
         clock_shift_s: 0,
     };
-    let roles = opensh_app::data_effects::WeaponEffects {
+    let roles = opensh_fxdata::data_effects::WeaponEffects {
         flak: vec![(0.02, DataEffectId(1))],
         aircraft: AircraftEffects {
             trails: vec![AircraftTrail {

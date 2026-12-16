@@ -87,7 +87,7 @@ fn generator(
     lib: &Scene,
     lib_path: &str,
     id: ObjectId,
-    book: &mut opensh_app::ship_spray::HullSprayBook,
+    book: &mut opensh_fxdata::ship_spray::HullSprayBook,
 ) -> Option<Generator> {
     use opensh_render::{HullEmitter, HullPart, SprayScales};
     let on = |class: &str| lib.controllers_of(id).find(|c| c.class == class);
@@ -107,11 +107,11 @@ fn generator(
         .iter()
         .zip(items)
         .map(|(b, item)| {
-            let mode = opensh_app::data_effects::sprite_mode(b);
+            let mode = opensh_fxdata::data_effects::sprite_mode(b);
             let sprite = b
                 .material
                 .and_then(|m| book.sprite(vfs, lib, lib_path, m, mode));
-            let mut out = opensh_app::data_effects::data_bitmap(b, &p.global, sprite);
+            let mut out = opensh_fxdata::data_effects::data_bitmap(b, &p.global, sprite);
             // In the node's frame, as long as the data gives it (as the hull sprays').
             let [x, y, z] = vec3(item.path("Velocity.SpeedDirection"));
             out.direction = Vec3::new(x, y, -z);
@@ -179,7 +179,7 @@ fn vec3(v: Option<&controllers::Value>) -> [f32; 3] {
 pub fn read(
     vfs: &opensh_vfs::Vfs,
     dat_path: &str,
-    book: &mut opensh_app::ship_spray::HullSprayBook,
+    book: &mut opensh_fxdata::ship_spray::HullSprayBook,
 ) -> Option<StreamSet> {
     let dat = opensh_assets::shared::unit_scene(vfs, dat_path).ok()?;
     let links: Vec<_> = dat

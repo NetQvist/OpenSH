@@ -11,7 +11,7 @@
 //!   and comes back from the bottom when it is lowered ([`cover_open`]).
 //! - Just after the head breaks the surface a sheet of water runs down the lens and clears
 //!   in about a second ([`WET_SECONDS`]). The bubbles seen under water are the hull's own in
-//!   the 3D view (the data's generators, `opensh_app::hull_bubbles`), nothing on the lens. Drawn under the page (its cover and reticle stay on top) and inside
+//!   the 3D view (the data's generators, `opensh_fxdata::hull_bubbles`), nothing on the lens. Drawn under the page (its cover and reticle stay on top) and inside
 //!   the optic's opening ([`Eyepiece::commands`]).
 
 use opensh_render::mipmap::MipLevel;

@@ -245,7 +245,7 @@ pub struct CombatTracker {
     count: u32,
     /// The guns' and shells' effects from the data and each registered effect's duration
     /// ([`CombatTracker::set_data_effects`]; `None`: OpenSH's own flashes and bursts).
-    data: Option<(opensh_app::data_effects::WeaponEffects, Vec<f32>)>,
+    data: Option<(opensh_fxdata::data_effects::WeaponEffects, Vec<f32>)>,
 }
 
 /// Everything [`CombatTracker::build`] needs of a frame.
@@ -366,15 +366,15 @@ fn life(kind: BurstKind) -> f64 {
 }
 
 impl CombatTracker {
-    /// Takes the weapons' effects of the data (`opensh_app::data_effects`, registered with
+    /// Takes the weapons' effects of the data (`opensh_fxdata::data_effects`, registered with
     /// the renderer) and the registered effects' durations (s, by id): the guns' flashes
     /// show their fire effect, the shells' splashes and hits their `splash` and
     /// `explosion` (the shell nearest the round's bore), flak its round's `Detonation`
     /// effect; the aircraft their zones' trails and splinter bursts and their crash effect
-    /// (`opensh_app::air_effects`).
+    /// (`opensh_fxdata::air_effects`).
     pub fn set_data_effects(
         &mut self,
-        roles: opensh_app::data_effects::WeaponEffects,
+        roles: opensh_fxdata::data_effects::WeaponEffects,
         durations: Vec<f32>,
     ) {
         self.data = Some((roles, durations));
@@ -403,12 +403,12 @@ impl CombatTracker {
     }
 
     /// The aircraft's data effects, if any.
-    fn air(&self) -> Option<&opensh_app::air_effects::AircraftEffects> {
+    fn air(&self) -> Option<&opensh_fxdata::air_effects::AircraftEffects> {
         self.data.as_ref().map(|(roles, _)| &roles.aircraft)
     }
 
     /// A splinter burst at aircraft `unit` when its health falls from its last to `after`
-    /// past the data's share (`opensh_app::air_effects`).
+    /// past the data's share (`opensh_fxdata::air_effects`).
     fn splinter(&mut self, unit: UnitId, after: f64, time: f64, snap: &Snapshot) {
         let before = self.health.insert(unit, after).unwrap_or(1.0);
         let Some(effect) = self

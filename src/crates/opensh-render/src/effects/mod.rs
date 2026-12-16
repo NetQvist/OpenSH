@@ -161,7 +161,7 @@ pub struct WakeStrip {
 /// A surface hull's wake strip from its class's data (`ShipWake` of the unit's `.val`,
 /// `notes/formats/val.md`): what sizes and times its foam band and trail
 /// (`documentation/rendering/effects/wakes.md`, "Wakes"). The data's lengths and speeds
-/// are in units of 10 m and 10 m/s (`opensh_app::wake_strip::DATA_UNIT`); these are
+/// are in units of 10 m and 10 m/s (`opensh_fxdata::wake_strip::DATA_UNIT`); these are
 /// metres and metres a second.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HullStrip {
@@ -460,7 +460,7 @@ pub struct FunnelSmokeLook {
 impl Default for FunnelSmokeLook {
     /// The stock funnel smoke generator (`notes/formats/controllers/dat-effects.md`, "Funnel
     /// smoke"): life 12 s × 0.7, opacity 0.24 × 0.5, the first bitmap's curves; the colour
-    /// as `opensh_app::funnel_smoke` derives it from the stock texture.
+    /// as `opensh_fxdata::funnel_smoke` derives it from the stock texture.
     fn default() -> Self {
         let mut alpha = [Vec2::ZERO; FUNNEL_CURVE_KEYS];
         let a = [(0.0, 0.0), (0.05, 0.7), (0.4, 1.0), (0.8, 0.3), (1.0, 0.0)];

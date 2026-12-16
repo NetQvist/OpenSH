@@ -290,7 +290,10 @@ fn start_session(
         .effects
         .set_hull_strips(crate::effects::hull_strips(vfs, &session.state));
     crate::effects::use_data_effects(
-        &opensh_app::data_effects::DataEffectSet::load(vfs, &mut opensh_assets::AssetCache::new()),
+        &opensh_fxdata::data_effects::DataEffectSet::load(
+            vfs,
+            &mut opensh_assets::AssetCache::new(),
+        ),
         &mut session.effects,
         &mut session.combat,
     );

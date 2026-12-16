@@ -1,4 +1,4 @@
-//! Real-data test for the hull damage marks' data (`opensh_app::visual_damage`,
+//! Real-data test for the hull damage marks' data (`opensh_fxdata::visual_damage`,
 //! `notes/formats/val.md`, `VisualDamage`): a stock merchant's controller and its two
 //! textures from `data/Misc`, and in every set each ship and boat class with a complete
 //! controller whose textures load (a few mod units name files their set lacks). Ignored by
@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use opensh_app::visual_damage::{self, VisualDamage};
+use opensh_fxdata::visual_damage::{self, VisualDamage};
 use opensh_vfs::Vfs;
 
 fn root(var: &str) -> Option<PathBuf> {

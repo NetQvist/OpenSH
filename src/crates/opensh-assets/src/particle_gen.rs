@@ -6,7 +6,7 @@
 //!
 //! The values are the data's as read (seconds, the data's sizes and speeds); only the
 //! emission direction is turned into the engine frame ([`crate::frame::direction`]). What
-//! they mean on screen is decided where they are used (`opensh_app::data_effects`).
+//! they mean on screen is decided where they are used (`opensh_fxdata::data_effects`).
 
 use glam::Vec3;
 use opensh_formats::container::ObjectId;

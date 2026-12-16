@@ -39,7 +39,7 @@ use opensh_sim::{SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
 
 use crate::shape::{HullShape, TORPEDO_HALF};
 use opensh_app::sea::SeaGrids;
-use opensh_app::ship_spray::BowSpray;
+use opensh_fxdata::ship_spray::BowSpray;
 use opensh_sim::pose::UnitPose;
 use opensh_sim::pose::pose_point;
 
@@ -264,14 +264,14 @@ pub struct EffectsTracker {
     launches: Vec<crate::launch::Launch>,
     /// The data's bubbles of the tubes and torpedoes (`crate::launch`;
     /// [`EffectsTracker::set_torpedo_bubbles`]).
-    torpedo_bubbles: opensh_app::torpedo_bubbles::TorpedoBubbles,
+    torpedo_bubbles: opensh_fxdata::torpedo_bubbles::TorpedoBubbles,
     /// Patches of burning oil seen on the sea, by ship and spill time, with their index in
     /// the ship's list: their smoke lingers after the simulation has put them out
     /// ([`oil_fires`]).
     spills: HashMap<(UnitId, u64), (opensh_sim::fire::BurningOil, u32)>,
     /// The depth charges' effects from the data ([`EffectsTracker::set_charge_effects`];
     /// `None`: OpenSH's own blast, dome and column).
-    charges: Option<opensh_app::data_effects::ChargeEffects>,
+    charges: Option<opensh_fxdata::data_effects::ChargeEffects>,
     /// Land sites hit, by site index: their smoke and fire ([`site_fires`]).
     sites: std::collections::BTreeMap<u32, SiteDamage>,
     /// The player's boat and whether its diesels run ([`EffectsTracker::set_player_diesels`]).
@@ -506,10 +506,10 @@ impl EffectsTracker {
         self.hull_strips = strips;
     }
 
-    /// Takes the depth charges' effects of the data (`opensh_app::data_effects`; registered
+    /// Takes the depth charges' effects of the data (`opensh_fxdata::data_effects`; registered
     /// with the renderer): with the blast and the sea's answer the charges show them instead
     /// of OpenSH's own ([`depth_charge_bursts`]).
-    pub fn set_charge_effects(&mut self, charges: opensh_app::data_effects::ChargeEffects) {
+    pub fn set_charge_effects(&mut self, charges: opensh_fxdata::data_effects::ChargeEffects) {
         self.charges = charges.complete().then_some(charges);
     }
 
@@ -564,13 +564,13 @@ impl EffectsTracker {
         &self.launches
     }
 
-    /// Sets the data's bubbles of the tubes and torpedoes (`opensh_app::torpedo_bubbles`).
-    pub fn set_torpedo_bubbles(&mut self, bubbles: opensh_app::torpedo_bubbles::TorpedoBubbles) {
+    /// Sets the data's bubbles of the tubes and torpedoes (`opensh_fxdata::torpedo_bubbles`).
+    pub fn set_torpedo_bubbles(&mut self, bubbles: opensh_fxdata::torpedo_bubbles::TorpedoBubbles) {
         self.torpedo_bubbles = bubbles;
     }
 
     /// The data's bubbles of the tubes and torpedoes ([`Self::set_torpedo_bubbles`]).
-    pub fn torpedo_bubbles(&self) -> &opensh_app::torpedo_bubbles::TorpedoBubbles {
+    pub fn torpedo_bubbles(&self) -> &opensh_fxdata::torpedo_bubbles::TorpedoBubbles {
         &self.torpedo_bubbles
     }
 
@@ -597,15 +597,15 @@ impl EffectsTracker {
     }
 }
 
-pub use opensh_app::charge_bursts::{
+pub use opensh_fxdata::charge_bursts::{
     CHARGE_BUBBLES_DEPTH, COLUMN_DEPTH, ChargeBurst, DEPTH_CHARGE_STRENGTH, DOME_DEPTH,
     SILENT_DEPTH, depth_charge_bursts,
 };
 
-/// Hands the weapons' effects of the data (`opensh_app::data_effects`; the same set the
+/// Hands the weapons' effects of the data (`opensh_fxdata::data_effects`; the same set the
 /// renderer was given) to the effects and combat trackers.
 pub fn use_data_effects(
-    set: &opensh_app::data_effects::DataEffectSet,
+    set: &opensh_fxdata::data_effects::DataEffectSet,
     effects: &mut EffectsTracker,
     combat: &mut crate::combat::CombatTracker,
 ) {

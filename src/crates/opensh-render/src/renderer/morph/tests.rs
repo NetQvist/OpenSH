@@ -55,7 +55,7 @@ fn grid() -> (Arc<MeshAsset>, MeshMorph) {
     let data = MorphData {
         keys: vec![(0.0, 0), (0.5, 1), (1.0, 2)],
         frames,
-        bounds: (Vec3::ZERO, Vec3::new(2.0, 2.0, 0.7)),
+        bounds: Aabb::new(Vec3::ZERO, Vec3::new(2.0, 2.0, 0.7)),
         stored_frames: 3,
     };
     let morph = MeshMorph {
@@ -78,7 +78,7 @@ fn sliding_grid() -> (Arc<MeshAsset>, MeshMorph) {
     let data = MorphData {
         keys: vec![(0.0, 0), (0.5, 1), (1.0, 2)],
         frames: vec![frame(0.0), frame(1.0), frame(2.0)],
-        bounds: (Vec3::ZERO, Vec3::new(2.8, 2.0, 0.0)),
+        bounds: Aabb::new(Vec3::ZERO, Vec3::new(2.8, 2.0, 0.0)),
         stored_frames: 3,
     };
     (

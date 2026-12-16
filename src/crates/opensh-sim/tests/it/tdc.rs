@@ -144,7 +144,7 @@ fn truth(state: &SimState, boat: UnitId, target: UnitId) -> (f64, f64, f64, f64)
     let t = state.bodies[target.index()];
     let rel = solve::plane(t.position) - solve::plane(own.position);
     let bearing = solve::compass(rel);
-    let aob = opensh_sim::weapons::run::wrap_angle(bearing + PI - t.heading);
+    let aob = opensh_core::angle::wrap_pi(bearing + PI - t.heading);
     (bearing, rel.length(), aob, t.speed)
 }
 
@@ -251,7 +251,7 @@ fn moving_boat_dead_reckons_and_still_hits() {
         300.0,
     );
     let after = Snapshot::capture(&state).player.unwrap().tdc.unwrap();
-    assert!((opensh_sim::weapons::run::wrap_angle(after.aob - aob)).abs() < 0.02);
+    assert!((opensh_core::angle::wrap_pi(after.aob - aob)).abs() < 0.02);
     assert!(hit(&events, ship), "{events:#?}");
 }
 
@@ -468,7 +468,7 @@ fn salvo_fires_at_the_interval_and_fans_over_the_spread() {
     for (&(_, _, t), want) in shots.iter().zip([-5.0, 0.0, 5.0]) {
         let r = state.weapons.run(t).unwrap();
         assert_eq!(r.depth, 6.0);
-        let c = opensh_sim::weapons::run::wrap_angle(r.course).to_degrees();
+        let c = opensh_core::angle::wrap_pi(r.course).to_degrees();
         assert!((c - want).abs() < 1e-9, "{c} vs {want}");
     }
     // The tubes are empty now: a second salvo fires nothing.

@@ -440,6 +440,44 @@ pub struct StruckZone {
     pub centre: DVec3,
 }
 
+/// [`hull_collision_hit`] on a boat, one struck zone `z`: the structure it loads (a
+/// compartment, or a zone outside the pressure hull: tower, casing, flak) and the item zone
+/// struck.
+fn struck_target(
+    state: &SimState,
+    unit: UnitId,
+    z: &StruckZone,
+) -> (Option<Structure>, Option<u32>) {
+    let row = &state.damage.rows[unit.index()];
+    let by_id = z
+        .zone
+        .and_then(|id| row.zones.iter().position(|c| u32::from(c.zone) == id));
+    let outer = z.zone.and_then(|id| {
+        (0..row.outer.len()).find(|&o| row.outer[o].is_some_and(|zone| u32::from(zone.zone) == id))
+    });
+    let item = z
+        .zone
+        .filter(|id| row.equipment.iter().any(|e| e.zone == Some(*id)));
+    // An item's zone lies in its parent zone (`Father`): the compartment that
+    // hosts the item, or the tower, casing or flak it stands on.
+    let host = item.and_then(|id| {
+        let loc = row.equipment.iter().find(|e| e.zone == Some(id))?.location;
+        match equipment::outer_index(loc).filter(|&o| row.outer[o].is_some()) {
+            Some(o) => Some(Structure::Outer(o)),
+            None => equipment::host_index(loc).map(Structure::Compartment),
+        }
+    });
+    match (by_id, outer, item) {
+        (Some(c), ..) => (Some(Structure::Compartment(c)), None),
+        (None, Some(o), _) => (Some(Structure::Outer(o)), None),
+        (None, None, Some(id)) => (host, Some(id)),
+        (None, None, None) => (
+            boat_compartment(state, unit, z.centre).map(Structure::Compartment),
+            None,
+        ),
+    }
+}
+
 /// Damage from a collision between hulls (`collision`): [`collision_hit`] at `position`
 /// (the hull's hit points, a hole), and the `struck` zones (the data's boxes that touched
 /// the other hull) share `charge` among them, one equal share each (zones of one id count
@@ -515,37 +553,7 @@ pub(crate) fn hull_collision_hit(
         // pressure hull: tower, casing, flak) and the item zone struck.
         let targets: Vec<(Option<Structure>, Option<u32>)> = zones
             .iter()
-            .map(|z| {
-                let row = &state.damage.rows[i];
-                let by_id = z
-                    .zone
-                    .and_then(|id| row.zones.iter().position(|c| u32::from(c.zone) == id));
-                let outer = z.zone.and_then(|id| {
-                    (0..row.outer.len())
-                        .find(|&o| row.outer[o].is_some_and(|zone| u32::from(zone.zone) == id))
-                });
-                let item = z
-                    .zone
-                    .filter(|id| row.equipment.iter().any(|e| e.zone == Some(*id)));
-                // An item's zone lies in its parent zone (`Father`): the compartment that
-                // hosts the item, or the tower, casing or flak it stands on.
-                let host = item.and_then(|id| {
-                    let loc = row.equipment.iter().find(|e| e.zone == Some(id))?.location;
-                    match equipment::outer_index(loc).filter(|&o| row.outer[o].is_some()) {
-                        Some(o) => Some(Structure::Outer(o)),
-                        None => equipment::host_index(loc).map(Structure::Compartment),
-                    }
-                });
-                match (by_id, outer, item) {
-                    (Some(c), ..) => (Some(Structure::Compartment(c)), None),
-                    (None, Some(o), _) => (Some(Structure::Outer(o)), None),
-                    (None, None, Some(id)) => (host, Some(id)),
-                    (None, None, None) => (
-                        boat_compartment(state, unit, z.centre).map(Structure::Compartment),
-                        None,
-                    ),
-                }
-            })
+            .map(|z| struck_target(state, unit, z))
             .collect();
         let row = &mut state.damage.rows[i];
         let mut systems: Vec<BoatSystem> = Vec::new();

@@ -426,12 +426,15 @@ fn start_workers(
             .map_err(|_| anyhow::anyhow!("reading the cloud and foam textures failed"))?;
         clouds.apply(&mut renderer)?;
         foam.apply(&mut renderer)?;
-        opensh_app::funnel_smoke::apply(vfs, &mut renderer);
+        opensh_fxdata::funnel_smoke::apply(vfs, &mut renderer);
         opensh_app::splash::apply(vfs, &mut renderer);
-        opensh_app::prop_wash::apply(vfs, &mut renderer);
+        opensh_fxdata::prop_wash::apply(vfs, &mut renderer);
         opensh_app::sky_banks::apply(vfs, &mut renderer);
-        opensh_app::data_effects::DataEffectSet::load(vfs, &mut opensh_assets::AssetCache::new())
-            .apply(&mut renderer);
+        opensh_fxdata::data_effects::DataEffectSet::load(
+            vfs,
+            &mut opensh_assets::AssetCache::new(),
+        )
+        .apply(&mut renderer);
         drop(render_tag);
         crate::bench::mark("renderer ready");
         let ready = match ready {

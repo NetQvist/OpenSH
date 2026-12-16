@@ -352,7 +352,7 @@ impl Game {
         probe.at("world");
         let land = mission_land(renderer, vfs, land, ground, &info);
         probe.at("land");
-        let data_effects = opensh_app::data_effects::DataEffectSet::load(
+        let data_effects = opensh_fxdata::data_effects::DataEffectSet::load(
             vfs,
             &mut opensh_assets::AssetCache::new(),
         );

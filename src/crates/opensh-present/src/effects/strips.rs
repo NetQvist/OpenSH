@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// A class's wake strips from the data by role (`opensh_app::wake_strip::read_unit`; the
+/// A class's wake strips from the data by role (`opensh_fxdata::wake_strip::read_unit`; the
 /// roles by each strip's height band, `notes/formats/val.md`, "Units"): the hull's (laid
 /// with its waterline point at the sea, the surfaced trail), the awash one (a boat's
 /// tower strip, laid while the hull is under and the tower cuts the water) and the masts'
@@ -29,7 +29,7 @@ pub struct StripRule {
 }
 
 impl StripRule {
-    fn of(w: &opensh_app::wake_strip::WakeData) -> Option<Self> {
+    fn of(w: &opensh_fxdata::wake_strip::WakeData) -> Option<Self> {
         Some(Self {
             strip: w.hull_strip()?,
             depths: w
@@ -49,8 +49,8 @@ impl StripRule {
 impl ClassStrips {
     /// The roles of a unit's strips: the hull's is laid with its node at the sea (the
     /// widest such), the awash one only below it, the masts' are on masts.
-    pub fn of(strips: &[opensh_app::wake_strip::WakeData]) -> Self {
-        let widest = |f: &dyn Fn(&opensh_app::wake_strip::WakeData) -> bool| {
+    pub fn of(strips: &[opensh_fxdata::wake_strip::WakeData]) -> Self {
+        let widest = |f: &dyn Fn(&opensh_fxdata::wake_strip::WakeData) -> bool| {
             strips
                 .iter()
                 .filter(|w| f(w))
@@ -71,7 +71,7 @@ impl ClassStrips {
 }
 
 /// The ship and boat classes' wake strips from the data, by class name: their model's
-/// `.val` and its mounted parts' (`opensh_app::wake_strip::read_unit`; a boat's conning
+/// `.val` and its mounted parts' (`opensh_fxdata::wake_strip::read_unit`; a boat's conning
 /// tower carries its awash and periscope strips), each read once, when the class's first
 /// unit is seen (a class first met later in a campaign included).
 #[derive(Debug, Clone, Default)]
@@ -79,21 +79,21 @@ pub struct HullStrips {
     /// The classes looked at so far: their strips by role.
     read: HashMap<String, ClassStrips>,
     /// The classes looked at so far: their bow spray generators
-    /// (`opensh_app::ship_spray`), `None` without any (the renderer's defaults).
+    /// (`opensh_fxdata::ship_spray`), `None` without any (the renderer's defaults).
     bows: HashMap<String, Option<BowSpray>>,
     /// The classes looked at so far: all their spray generators (bow, stern, exhaust) as
     /// registered in [`Self::sprays`], `None` without any.
     spray_ids: HashMap<String, Option<opensh_render::HullSprayId>>,
     /// The classes' hull sprays for the renderer ([`EffectsTracker::apply_hull_sprays`]).
-    sprays: opensh_app::ship_spray::HullSprayBook,
+    sprays: opensh_fxdata::ship_spray::HullSprayBook,
     /// The book's version last handed to the renderer.
     applied: Option<u64>,
     /// The boat classes looked at so far: their stream sets (`crate::hull_streams`), `None`
     /// without any.
     streams: HashMap<String, Option<std::sync::Arc<crate::hull_streams::StreamSet>>>,
     /// The boat classes looked at so far: their hull bubble nodes
-    /// (`opensh_app::hull_bubbles`), `None` without any.
-    bubbles: HashMap<String, Option<std::sync::Arc<opensh_app::hull_bubbles::BubbleSet>>>,
+    /// (`opensh_fxdata::hull_bubbles`), `None` without any.
+    bubbles: HashMap<String, Option<std::sync::Arc<opensh_fxdata::hull_bubbles::BubbleSet>>>,
 }
 
 impl HullStrips {
@@ -110,7 +110,7 @@ impl HullStrips {
             }
             let hull = matches!(kind, UnitKind::Ship | UnitKind::Submarine);
             let strips = if hull {
-                ClassStrips::of(&opensh_app::wake_strip::read_unit(vfs, model))
+                ClassStrips::of(&opensh_fxdata::wake_strip::read_unit(vfs, model))
             } else {
                 ClassStrips::default()
             };
@@ -118,7 +118,9 @@ impl HullStrips {
             self.read.insert(class.to_owned(), strips);
             let bow = hull
                 .then(|| {
-                    opensh_app::ship_spray::bow_spray(&opensh_app::ship_spray::read(vfs, model))
+                    opensh_fxdata::ship_spray::bow_spray(&opensh_fxdata::ship_spray::read(
+                        vfs, model,
+                    ))
                 })
                 .flatten();
             tracing::debug!("bow spray of {class} from the data: {bow:?}");
@@ -131,7 +133,7 @@ impl HullStrips {
                 .map(std::sync::Arc::new);
             self.streams.insert(class.to_owned(), streams);
             let bubbles = (kind == UnitKind::Submarine)
-                .then(|| opensh_app::hull_bubbles::read(vfs, model, &mut self.sprays))
+                .then(|| opensh_fxdata::hull_bubbles::read(vfs, model, &mut self.sprays))
                 .flatten()
                 .map(std::sync::Arc::new);
             self.bubbles.insert(class.to_owned(), bubbles);
@@ -139,7 +141,7 @@ impl HullStrips {
     }
 
     /// The hull bubble nodes of boat class `class`, if read and in the data.
-    pub fn bubble_set(&self, class: &str) -> Option<&opensh_app::hull_bubbles::BubbleSet> {
+    pub fn bubble_set(&self, class: &str) -> Option<&opensh_fxdata::hull_bubbles::BubbleSet> {
         self.bubbles.get(class).and_then(Option::as_deref)
     }
 

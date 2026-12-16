@@ -14,7 +14,7 @@
 //! rescue; the player's boat cannot help survivors, as the packs' documents say). The men
 //! in the water are not the simulation's: in the packs' data the debris pieces put them out
 //! where they land, so the game draws them with the debris, drifting with it
-//! (`opensh_app::sinking::debris_swimmers`). [`SurvivorKind::Swimmer`] stays for saves that
+//! (`opensh_fxdata::sinking::debris_swimmers`). [`SurvivorKind::Swimmer`] stays for saves that
 //! hold men from before. Each sunk ship's lifeboats are counted ([`SurvivorTally`]: put
 //! out, taken aboard, gone).
 

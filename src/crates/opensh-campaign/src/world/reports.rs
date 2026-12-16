@@ -29,6 +29,7 @@
 
 use std::collections::BTreeMap;
 
+use opensh_core::angle::compass_degrees;
 use opensh_core::coords::{GeoPos, WorldPos};
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
@@ -366,7 +367,7 @@ pub fn nearest_radio_contact(
         })
         .min_by(|a, b| a.2.total_cmp(&b.2))
         // East is +x, south +z: north is -z.
-        .map(|(dx, dz, d)| (dx.atan2(-dz).to_degrees().rem_euclid(360.0), d / 1000.0))
+        .map(|(dx, dz, d)| (compass_degrees(dx.atan2(-dz)), d / 1000.0))
 }
 
 /// The radio man's answer to the report-contacts order: the nearest radio contact's

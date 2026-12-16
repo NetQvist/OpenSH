@@ -40,8 +40,8 @@ fn check_set(var: &str) {
     let s = size(NET_NODE, &net);
     assert!(s.x > 50.0 && s.y > 20.0, "{var}: net panel {s}");
     let sets_lifeboats = vfs.exists(opensh_sim::hazards::LIFEBOAT_MODEL.0);
-    let men = opensh_app::sinking::debris_swimmers(&vfs, &mut cache, &SWIMMER_NODES);
-    let kinds = opensh_app::sinking::debris_models(&vfs, &mut cache).len();
+    let men = opensh_fxdata::sinking::debris_swimmers(&vfs, &mut cache, &SWIMMER_NODES);
+    let kinds = opensh_fxdata::sinking::debris_models(&vfs, &mut cache).len();
     println!("  debris men per kind: {men:?}");
     assert_eq!(men.len(), kinds, "{var}: one list per debris kind");
     let linked = men.iter().flatten().count();
@@ -123,9 +123,12 @@ fn real_hazards_models_load() {
 fn real_hazards_burning_oil_life_from_the_particle_library() {
     for (label, vfs) in opensh_testkit::data_sets() {
         let mut cache = AssetCache::default();
-        let life =
-            opensh_app::sinking::generator_life(&vfs, &mut cache, opensh_app::sinking::BURNING_OIL)
-                .unwrap_or_else(|| panic!("{label}: no burning-oil life"));
+        let life = opensh_fxdata::sinking::generator_life(
+            &vfs,
+            &mut cache,
+            opensh_fxdata::sinking::BURNING_OIL,
+        )
+        .unwrap_or_else(|| panic!("{label}: no burning-oil life"));
         let mut state = opensh_sim::SimState::new(1);
         opensh::session::hand_over_data(&vfs, &mut state);
         println!("{label}: burning oil lasts {life} s");

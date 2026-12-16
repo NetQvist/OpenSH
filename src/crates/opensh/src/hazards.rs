@@ -16,9 +16,9 @@ use std::f64::consts::FRAC_PI_2;
 
 use anyhow::{Context, Result};
 use glam::{DVec2, DVec3, Mat4, Quat, Vec3};
-use opensh_app::sinking::DebrisSwimmer;
 use opensh_assets::{AssetCache, Model, ModelBuilder};
 use opensh_campaign::{Campaign, CampaignTime};
+use opensh_fxdata::sinking::DebrisSwimmer;
 use opensh_render::import::SceneImporter;
 use opensh_render::{DrawInstance, Renderer, SceneDesc, UploadedScene};
 use opensh_sim::hazards::{self, HazardView, Ordnance, SurvivorKind};
@@ -133,7 +133,7 @@ fn swimmer_lift(m: &Model) -> f32 {
 }
 
 /// The men in the water the debris pieces put out where they land
-/// (`opensh_app::sinking::debris_swimmers`, `documentation/simulation/hazards.md`,
+/// (`opensh_fxdata::sinking::debris_swimmers`, `documentation/simulation/hazards.md`,
 /// "Hazards and aftermath"): per debris kind, and the men's models ([`SWIMMER_NODES`]
 /// order) as scenes with their lifts. Empty in stock (no piece puts out anyone).
 #[derive(Debug, Default)]
@@ -146,7 +146,7 @@ pub struct DebrisMen {
 
 impl DebrisMen {
     /// Builds the men's models when any piece puts out a man: `per_kind` are the links
-    /// (`opensh_app::sinking::debris_kinds`' swimmers for [`SWIMMER_NODES`]).
+    /// (`opensh_fxdata::sinking::debris_kinds`' swimmers for [`SWIMMER_NODES`]).
     pub fn with_links(
         vfs: &Vfs,
         cache: &mut AssetCache,

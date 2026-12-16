@@ -6,7 +6,8 @@ use opensh_vfs::Vfs;
 
 use crate::time::MINUTES_PER_DAY;
 
-pub const BASIC_CFG: &str = "data/Cfg/Basic.cfg";
+/// Virtual path of the boat and career rules (the one constant, in the simulation).
+pub use opensh_sim::weapons::load::BASIC_CFG;
 /// Hours on station of the patrol objective (observed "Patrol grid AN47 for 24 hours").
 pub const STATION_HOURS: u32 = 24;
 /// A patrol ends when the boat comes within this distance of its base's departure point,

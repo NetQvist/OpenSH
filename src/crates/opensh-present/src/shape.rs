@@ -2,8 +2,8 @@
 //! render transform ([`pose_transform`]).
 
 use glam::{DVec3, Mat4, Vec3};
-use opensh_app::hull::HullExtent;
 use opensh_assets::Model;
+use opensh_fxdata::hull::HullExtent;
 use opensh_sim::pose::{UnitPose, pose_rotation};
 
 /// Torpedo placeholder half extents (metres): about 7 m long, 0.53 m across.
@@ -64,7 +64,7 @@ impl HullShape {
         }
     }
 
-    /// From a built model (extent and funnels: [`opensh_app::hull`], shared with the
+    /// From a built model (extent and funnels: [`opensh_fxdata::hull`], shared with the
     /// viewer).
     pub fn of(model: &Model) -> Self {
         let extent = HullExtent::of(model);
@@ -81,7 +81,7 @@ impl HullShape {
             beam: extent.beam,
             top: extent.top,
             bottom: extent.bottom,
-            funnels: opensh_app::hull::funnel_outlets(model),
+            funnels: opensh_fxdata::hull::funnel_outlets(model),
             uzo: uzo_eye(model).or_else(|| mount(&|n| n == "dmy_uzo")),
             watch: mount(&|n| n.starts_with("dmy") && n.contains("watch")),
             stations: crate::station_eye::StationEyes::of(model),

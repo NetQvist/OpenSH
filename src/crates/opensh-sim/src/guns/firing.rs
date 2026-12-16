@@ -517,21 +517,7 @@ fn lay_round(state: &mut SimState, r: &Round) -> Option<Laid> {
     };
     // AI guns on a surfaced boat lay on a random point of what she shows above the
     // water, a new one each volley (the observer, 2026-12-13); the rounds scatter round it.
-    let boat_aim = match ai_class {
-        Some(_) if r.target_kind == UnitKind::Submarine => {
-            let volley = state.guns.rows[i].mounts[mi].volleys;
-            let v = |k: u64| {
-                unit_random(
-                    state.seed,
-                    Tick(u64::from(volley)),
-                    id,
-                    Stream::BoatAimPoint.salt() + mi as u64 * 4 + k,
-                )
-            };
-            Some(silhouette_aim(l, tower_height, v(0), v(1), v(2)))
-        }
-        _ => None,
-    };
+    let boat_aim = boat_aim(state, r, l, tower_height);
     let lateral = lateral + boat_aim.map_or(0.0, |(a, _)| a * fwd.dot(perp));
     // A range set by hand: the round falls where it is laid, whatever the target's range.
     let by_hand =
@@ -544,7 +530,57 @@ fn lay_round(state: &mut SimState, r: &Round) -> Option<Laid> {
     };
     m.bias *= 0.5;
     // ... with an error in elevation.
-    let z = match boat_aim {
+    let z = lay_height(state, r, boat_aim, along, &traj, ranging);
+    Some(Laid {
+        traj,
+        beyond,
+        los,
+        perp,
+        future,
+        lateral,
+        along,
+        z,
+        l,
+        b,
+        tower_height,
+    })
+}
+
+/// [`lay_round`], an AI gun on a surfaced boat: the point of what she shows above the water
+/// it lays on, along her length and in height (`l`: her length; a new one each volley).
+fn boat_aim(state: &SimState, r: &Round, l: f64, tower_height: f64) -> Option<(f64, f64)> {
+    let (mi, i) = (r.mi, r.id.index());
+    match r.ai_class {
+        Some(_) if r.target_kind == UnitKind::Submarine => {
+            let volley = state.guns.rows[i].mounts[mi].volleys;
+            let v = |k: u64| {
+                unit_random(
+                    state.seed,
+                    Tick(u64::from(volley)),
+                    r.id,
+                    Stream::BoatAimPoint.salt() + mi as u64 * 4 + k,
+                )
+            };
+            Some(silhouette_aim(l, tower_height, v(0), v(1), v(2)))
+        }
+        _ => None,
+    }
+}
+
+/// [`lay_round`], the height (`z`) a round reaches at the target: the AI's aim point on a
+/// boat with its elevation error, else the aim height (the officer's on a ship for the
+/// player's deck gun), plus the fall over the error `along` the line of fire.
+fn lay_height(
+    state: &SimState,
+    r: &Round,
+    boat_aim: Option<(f64, f64)>,
+    along: f64,
+    traj: &ballistics::TrajectoryPoint,
+    ranging: f64,
+) -> f64 {
+    let (id, t, i, ai_class, rnd) = (r.id, r.t, r.id.index(), r.ai_class, |k| r.rnd(k));
+    let range = traj.range;
+    match boat_aim {
         Some((_, height)) => {
             let skill = crate::asw::crew_skill(state, id);
             height
@@ -567,20 +603,7 @@ fn lay_round(state: &mut SimState, r: &Round) -> Option<Laid> {
             };
             base + along * traj.descent.tan()
         }
-    };
-    Some(Laid {
-        traj,
-        beyond,
-        los,
-        perp,
-        future,
-        lateral,
-        along,
-        z,
-        l,
-        b,
-        tower_height,
-    })
+    }
 }
 
 /// Where a laid round lands: on the hull when it falls within the target's outline and

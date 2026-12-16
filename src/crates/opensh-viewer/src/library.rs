@@ -33,20 +33,20 @@ pub struct LoadedModel {
     /// Hull halves, debris and sprites for `--sink` (`None` otherwise).
     pub sink: Option<SinkParts>,
     /// Data sprites for `--gunfire` (empty otherwise).
-    pub gun_sprites: Vec<opensh_app::sinking::DataSprite>,
+    pub gun_sprites: Vec<opensh_fxdata::sinking::DataSprite>,
     /// The weapons' effects of the data for `--gunfire` and `--charge` (`None` otherwise
     /// and with `--own-effects`).
-    pub data_effects: Option<std::sync::Arc<opensh_app::data_effects::DataEffectSet>>,
+    pub data_effects: Option<std::sync::Arc<opensh_fxdata::data_effects::DataEffectSet>>,
     /// The data's wake foam frames for `--wake` (empty: the renderer's procedural foam).
     pub wake_foam: opensh_app::foam::WakeFoam,
     /// The data's wake strip for `--wake` (its `.val` `ShipWake` with the `.cfg`'s flank
     /// speed; `None`: the renderer's size rule).
     pub wake_strip: Option<opensh_render::HullStrip>,
     /// The data's bow spray generators for `--wake` (`None`: the renderer's defaults).
-    pub bow_spray: Option<opensh_app::ship_spray::BowSpray>,
+    pub bow_spray: Option<opensh_fxdata::ship_spray::BowSpray>,
     /// All the model's spray generators for `--wake` (bow, stern, exhaust; `None`: none).
     pub hull_spray: Option<(
-        opensh_app::ship_spray::HullSprayBook,
+        opensh_fxdata::ship_spray::HullSprayBook,
         opensh_render::HullSprayId,
     )>,
 }
@@ -182,7 +182,7 @@ impl ModelLoader {
                 gun_sprites: Vec::new(),
                 // The slicks' oil spots.
                 data_effects: self.data_effects.then(|| {
-                    std::sync::Arc::new(opensh_app::data_effects::DataEffectSet::load(
+                    std::sync::Arc::new(opensh_fxdata::data_effects::DataEffectSet::load(
                         &self.vfs,
                         &mut self.cache,
                     ))
@@ -217,7 +217,7 @@ impl ModelLoader {
             hull.fire
         );
         let gun_sprites = if self.gunfire {
-            opensh_app::combat_sprites::load_sprites(&self.vfs, &mut self.cache)
+            opensh_fxdata::combat_sprites::load_sprites(&self.vfs, &mut self.cache)
         } else {
             Vec::new()
         };
@@ -236,7 +236,7 @@ impl ModelLoader {
             sink: None,
             gun_sprites,
             data_effects: self.data_effects.then(|| {
-                std::sync::Arc::new(opensh_app::data_effects::DataEffectSet::load(
+                std::sync::Arc::new(opensh_fxdata::data_effects::DataEffectSet::load(
                     &self.vfs,
                     &mut self.cache,
                 ))
@@ -244,12 +244,14 @@ impl ModelLoader {
             wake_foam,
             wake_strip,
             bow_spray: if self.wake {
-                opensh_app::ship_spray::bow_spray(&opensh_app::ship_spray::read(&self.vfs, path))
+                opensh_fxdata::ship_spray::bow_spray(&opensh_fxdata::ship_spray::read(
+                    &self.vfs, path,
+                ))
             } else {
                 None
             },
             hull_spray: if self.wake {
-                let mut book = opensh_app::ship_spray::HullSprayBook::default();
+                let mut book = opensh_fxdata::ship_spray::HullSprayBook::default();
                 book.add(&self.vfs, path).map(|id| (book, id))
             } else {
                 None

@@ -1,5 +1,5 @@
 //! Real-data test for the propeller wash read from the particle library
-//! (`opensh_app::prop_wash`, `documentation/rendering/propeller-wash.md`, "Propeller wash"):
+//! (`opensh_fxdata::prop_wash`, `documentation/rendering/propeller-wash.md`, "Propeller wash"):
 //! every set has `#Propeller_wake` with three bubble bitmaps (stock: 20 / 35 / 10 a second
 //! × `DensityScale` 0.5, `Life` 1.5 s × `LifeScale` 1.4, `Size` 0.06 × `SizeScale` 4.5, light
 //! blue, rising), the packs fading it out between 10 and 35 m from the camera, and each
@@ -8,8 +8,8 @@
 
 use std::path::PathBuf;
 
-use opensh_app::{prop_wash, sinking};
 use opensh_assets::AssetCache;
+use opensh_fxdata::{prop_wash, sinking};
 use opensh_render::SpriteAlpha;
 use opensh_vfs::Vfs;
 

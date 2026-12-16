@@ -1,6 +1,7 @@
 //! [`MapState`]'s life cycle: construction, opening and closing, the snapshot update
 //! (tracks, contacts, the navigator), cameras and zoom.
 
+use opensh_core::angle::compass_degrees;
 use std::time::Instant;
 
 use glam::DVec2;
@@ -402,7 +403,7 @@ impl MapState {
         let s = self
             .camera(MapScreen::Attack)
             .to_screen(t.position, self.size);
-        Some((s.x, s.y, t.course.to_degrees().rem_euclid(360.0)))
+        Some((s.x, s.y, compass_degrees(t.course)))
     }
 
     /// The attack map's scale bar: its length in layout pixels (one map unit,

@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
 use opensh_campaign::{Campaign, CampaignTime, GroupKey, SpawnGroup, Streamer};
+use opensh_core::angle::compass_degrees;
 use opensh_core::coords::{GeoPos, WorldPos};
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::mission::mis::{DEFAULT_CREW_RATING, MisFile, MisHeader, MisUnit};
@@ -664,7 +665,7 @@ fn group_report(
         position,
         grid: opensh_campaign::grid::GridSquare::name_at(position.wrapped().to_geo(), 4)
             .unwrap_or_else(|| "?".into()),
-        course_deg: b.heading.to_degrees().rem_euclid(360.0),
+        course_deg: compass_degrees(b.heading),
         speed_kn: b.speed * 3600.0 / 1852.0,
         kind,
         ships: alive.len(),

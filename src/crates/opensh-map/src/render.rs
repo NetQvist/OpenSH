@@ -18,10 +18,11 @@ use super::palette::{
 };
 use super::style::Art;
 use super::symbols::blit_tinted;
-use super::text::{angle_minutes, aob_text, deg, measurement_text, scale_labels};
+use super::text::{angle_minutes, aob_text, measurement_text, scale_labels};
 use super::tools::{Tool, direction, range_bearing};
 use super::view::{MapCamera, distance_text, duration_text, scale_bar};
 use super::{MapScreen, MapState, STRIP_PAD, STRIP_SCALE, menu_id};
+use opensh_core::angle::compass_degrees;
 use opensh_core::units::MS_TO_KNOTS;
 use opensh_sim::mission_info::MissionInfo;
 
@@ -480,7 +481,7 @@ impl MapState {
                 let (r, b) = range_bearing(own.pos, q);
                 line.push_str(&m.line(
                     tx::CURSOR_RANGE,
-                    &[&format!("{:03.0}", deg(b)), &distance_text(r)],
+                    &[&format!("{:03.0}", compass_degrees(b)), &distance_text(r)],
                 ));
             }
             lines.push(line);
@@ -516,7 +517,7 @@ impl MapState {
             lines.push(m.line(
                 tx::MAP_TDC,
                 &[
-                    &format!("{:03.0}", deg(t.tdc.bearing)),
+                    &format!("{:03.0}", compass_degrees(t.tdc.bearing)),
                     &distance_text(t.tdc.range),
                     &aob_text(t.aob),
                     &format!("{:.1}", t.tdc.target_speed * MS_TO_KNOTS),

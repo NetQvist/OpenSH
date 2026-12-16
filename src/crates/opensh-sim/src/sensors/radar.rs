@@ -505,37 +505,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             continue;
         }
         let aerial = aerial.unwrap_or(AERIAL_HEIGHT);
-        // Move the beam.
-        let period = if set.sweep_period > 0.0 {
-            set.sweep_period
-        } else {
-            DEFAULT_SWEEP
-        };
-        let previous = row.beam;
-        let (beam, dwell) = match row.mode {
-            RadarMode::Sweep => {
-                row.phase = (row.phase + DT / period).rem_euclid(1.0);
-                (beam_at(&set, row.phase), false)
-            }
-            RadarMode::Focus { bearing } => {
-                let dwell_ticks = (FOCUS_DWELL / DT).round().max(1.0) as u64;
-                (bearing, (tick.0 + i as u64).is_multiple_of(dwell_ticks))
-            }
-        };
-        row.beam = beam;
-        let focus = matches!(row.mode, RadarMode::Focus { .. });
-        // A fixed forward set beside it sweeps its own window at its own period.
-        let front = row.front.clone().map(|f| {
-            let period = if f.sweep_period > 0.0 {
-                f.sweep_period
-            } else {
-                DEFAULT_SWEEP
-            };
-            let before = row.front_beam;
-            row.front_phase = (row.front_phase + DT / period).rem_euclid(1.0);
-            row.front_beam = beam_at(&f, row.front_phase);
-            (f, before, row.front_beam)
-        });
+        let (previous, beam, dwell, focus, front) = move_beams(row, &set, tick, i);
         let body = state.bodies[i];
         let look = Look {
             aerial,
@@ -552,43 +522,103 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             }
         }
         let row = &mut state.sensors.radar.rows[i];
-        for (t, position, velocity) in echoes {
-            match row.tracks.iter_mut().find(|k| k.target == t) {
-                Some(k) => {
-                    k.position = position;
-                    k.velocity = velocity;
-                    k.last_echo = tick;
-                }
-                None => {
-                    row.tracks.push(RadarTrack {
-                        target: t,
-                        position,
-                        velocity,
-                        first: tick,
-                        last_echo: tick,
-                    });
-                    let d = position - body.position;
-                    events.push(SimEvent {
-                        tick,
-                        kind: SimEventKind::RadarContact {
-                            observer: id,
-                            contact: RadarContactView {
-                                target: t,
-                                bearing: bearing_of(d),
-                                range: d.x.hypot(d.z),
-                                kind: state.units[t.index()].kind,
-                                age: 0.0,
-                            },
-                        },
-                    });
-                }
-            }
-        }
+        note_echoes(row, &state.units, (id, body.position), echoes, tick, events);
         let units = &state.units;
         state.sensors.radar.rows[i].tracks.retain(|k| {
             units.get(k.target.index()).is_some_and(|u| u.alive)
                 && (tick.0.saturating_sub(k.last_echo.0)) as f64 * DT <= decay
         });
+    }
+}
+
+/// A fixed forward set and its beam before and now ([`move_beams`]).
+type FrontBeam = (Arc<ElectronicSet>, f64, f64);
+
+/// [`update`], a working radar: moves its beam (sweeping, or resting on its focus bearing
+/// with a look every [`FOCUS_DWELL`]) and a fixed forward set's beside it; the beam before
+/// and now, whether this is a focus look, whether it is in focus mode, and the forward set
+/// with its beam before and now.
+fn move_beams(
+    row: &mut Row,
+    set: &ElectronicSet,
+    tick: Tick,
+    i: usize,
+) -> (f64, f64, bool, bool, Option<FrontBeam>) {
+    // Move the beam.
+    let period = if set.sweep_period > 0.0 {
+        set.sweep_period
+    } else {
+        DEFAULT_SWEEP
+    };
+    let previous = row.beam;
+    let (beam, dwell) = match row.mode {
+        RadarMode::Sweep => {
+            row.phase = (row.phase + DT / period).rem_euclid(1.0);
+            (beam_at(set, row.phase), false)
+        }
+        RadarMode::Focus { bearing } => {
+            let dwell_ticks = (FOCUS_DWELL / DT).round().max(1.0) as u64;
+            (bearing, (tick.0 + i as u64).is_multiple_of(dwell_ticks))
+        }
+    };
+    row.beam = beam;
+    let focus = matches!(row.mode, RadarMode::Focus { .. });
+    // A fixed forward set beside it sweeps its own window at its own period.
+    let front = row.front.clone().map(|f| {
+        let period = if f.sweep_period > 0.0 {
+            f.sweep_period
+        } else {
+            DEFAULT_SWEEP
+        };
+        let before = row.front_beam;
+        row.front_phase = (row.front_phase + DT / period).rem_euclid(1.0);
+        row.front_beam = beam_at(&f, row.front_phase);
+        (f, before, row.front_beam)
+    });
+    (previous, beam, dwell, focus, front)
+}
+
+/// [`update`], the echoes of a scan: each refreshes its track, or starts one with a
+/// `RadarContact` (`(id, from)`: the observer and where it is).
+fn note_echoes(
+    row: &mut Row,
+    units: &[crate::state::UnitInfo],
+    (id, from): (UnitId, DVec3),
+    echoes: Vec<(UnitId, DVec3, DVec3)>,
+    tick: Tick,
+    events: &mut Vec<SimEvent>,
+) {
+    for (t, position, velocity) in echoes {
+        match row.tracks.iter_mut().find(|k| k.target == t) {
+            Some(k) => {
+                k.position = position;
+                k.velocity = velocity;
+                k.last_echo = tick;
+            }
+            None => {
+                row.tracks.push(RadarTrack {
+                    target: t,
+                    position,
+                    velocity,
+                    first: tick,
+                    last_echo: tick,
+                });
+                let d = position - from;
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::RadarContact {
+                        observer: id,
+                        contact: RadarContactView {
+                            target: t,
+                            bearing: bearing_of(d),
+                            range: d.x.hypot(d.z),
+                            kind: units[t.index()].kind,
+                            age: 0.0,
+                        },
+                    },
+                });
+            }
+        }
     }
 }
 

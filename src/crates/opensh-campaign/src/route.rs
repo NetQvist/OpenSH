@@ -12,6 +12,7 @@
 //! Positions are map metres (`Long` east, `Lat` north; ADR 0014: map space is flat and is
 //! the gameplay metric), so dead reckoning matches what the sim does with the same route.
 
+use opensh_core::angle::compass_degrees;
 use opensh_sim::physics::KNOT;
 
 /// One waypoint of a route, already placed (radius applied), in map metres.
@@ -66,7 +67,7 @@ pub(crate) struct Motion {
 
 /// Compass bearing in degrees from `a` to `b` (map metres; east, north).
 pub(crate) fn bearing_deg(a: (f64, f64), b: (f64, f64)) -> f64 {
-    (b.0 - a.0).atan2(b.1 - a.1).to_degrees().rem_euclid(360.0)
+    compass_degrees((b.0 - a.0).atan2(b.1 - a.1))
 }
 
 /// Legs walked at most per call; a route this long in one query is a data error.

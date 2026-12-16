@@ -1,13 +1,13 @@
 //! Where a model's effects attach: hull size, funnel tops and a point on deck, in model
 //! space (engine frame: bow towards −Z, waterline at y = 0 for ships, `notes/formats/dat/README.md`).
 //!
-//! The extent and the funnels are the game's ([`opensh_app::hull`]: the data's funnels, else
+//! The extent and the funnels are the game's ([`opensh_fxdata::hull`]: the data's funnels, else
 //! by node name). Without a funnel, smoke rises above the hull centre.
 
 use glam::Vec3;
-use opensh_app::hull::{HullExtent, funnel_outlets};
-pub(crate) use opensh_app::sinking::node_transforms;
 use opensh_assets::Model;
+use opensh_fxdata::hull::{HullExtent, funnel_outlets};
+pub(crate) use opensh_fxdata::sinking::node_transforms;
 use opensh_render::bounds::Aabb;
 
 /// Effect anchors of the shown model (model space, metres).

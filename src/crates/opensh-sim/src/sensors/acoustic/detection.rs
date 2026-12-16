@@ -91,7 +91,6 @@ impl Near {
 
 /// The per-tick precompute of [`update`], filling the buffers of `buf`.
 pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hearing<'a> {
-    use crate::scratch::{fill_live, refill};
     let tick = state.tick;
     let n = state.units.len();
     let mut env = state.sensors.environment;
@@ -114,6 +113,55 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
     // The units that listen or make a target (not gone): the per-unit values below are
     // worked out for them only; every other row gets what a gone unit gets.
     let play: Vec<UnitId> = state.live_ids().filter(|&id| !gone(id)).collect();
+    let factors = fill_listeners(state, buf, known, &play, gone);
+    // `RealisticSensors` off: the player's hydrophone and sonar are not limited by the sea
+    // or their own speed (`documentation/simulation/sensors.md`, "Realistic sensors").
+    let realistic = state.realism.realistic_sensors;
+    let calm = SensorEnvironment {
+        sea_state: 0.0,
+        ..env
+    };
+    // The data set's tuning (`tuning`): disturbance time, deaf hydrophone on the snorkel.
+    let disturbance_time = state.tuning.disturbance_time;
+    crate::scratch::fill_live(&mut buf.deaf, n, false, play.iter().copied(), |id| {
+        state.tuning.hydrophone_deaf_on_snorkel && !gone(id) && state.physics.snorkelling(id)
+    });
+    let seed = state.seed;
+    fill_targets(state, buf, env.sea_state, &play, gone);
+    Hearing {
+        tick,
+        n,
+        env,
+        calm,
+        player,
+        classes: &buf.classes,
+        operators: &buf.operators,
+        factors,
+        floors: &buf.floors,
+        boats: &buf.boats,
+        ai: &buf.ai,
+        realistic,
+        disturbance_time,
+        deaf: &buf.deaf,
+        seed,
+        targets: &buf.targets,
+        velocities: &buf.velocities,
+        seas: &buf.seas,
+    }
+}
+
+/// [`hearing`], the listeners' values: operators, radiated noise, the data set's sensor
+/// factors (returned) and the floor under each boat, which units are boats and which AI
+/// (`known`: the rows whose kind is already filled; `play`, `gone`: as in [`hearing`]).
+fn fill_listeners(
+    state: &SimState,
+    buf: &mut AcousticScratch,
+    known: usize,
+    play: &[UnitId],
+    gone: impl Fn(UnitId) -> bool + Copy,
+) -> crate::sensors::factors::AcousticFactors {
+    use crate::scratch::{fill_live, refill};
+    let n = state.units.len();
     // The radio room's efficiency (1.0 without a crew) scales both sets' ranges.
     fill_live(&mut buf.operators, n, 1.0, play.iter().copied(), |id| {
         if gone(id) {
@@ -147,19 +195,20 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
             .map(|u| u.kind == UnitKind::Submarine),
     );
     refill(&mut buf.ai, state.units.iter().map(|u| !u.player));
-    // `RealisticSensors` off: the player's hydrophone and sonar are not limited by the sea
-    // or their own speed (`documentation/simulation/sensors.md`, "Realistic sensors").
-    let realistic = state.realism.realistic_sensors;
-    let calm = SensorEnvironment {
-        sea_state: 0.0,
-        ..env
-    };
-    // The data set's tuning (`tuning`): disturbance time, deaf hydrophone on the snorkel.
-    let disturbance_time = state.tuning.disturbance_time;
-    fill_live(&mut buf.deaf, n, false, play.iter().copied(), |id| {
-        state.tuning.hydrophone_deaf_on_snorkel && !gone(id) && state.physics.snorkelling(id)
-    });
-    let seed = state.seed;
+    factors
+}
+
+/// [`hearing`], the targets' values: body, hull, keel and noise of every unit that can be
+/// heard, the velocities and the sea where each unit is (`sea_state`: the sea's own).
+fn fill_targets(
+    state: &SimState,
+    buf: &mut AcousticScratch,
+    sea_state: f64,
+    play: &[UnitId],
+    gone: impl Fn(UnitId) -> bool + Copy,
+) {
+    use crate::scratch::fill_live;
+    let n = state.units.len();
     // Per-unit values needed as targets.
     let noises = &buf.noises;
     fill_live(&mut buf.targets, n, None, play.iter().copied(), |id| {
@@ -189,39 +238,13 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
             b.forward() * b.speed
         },
     );
-    fill_live(
-        &mut buf.seas,
-        n,
-        env.sea_state,
-        play.iter().copied(),
-        |id| {
-            if gone(id) {
-                env.sea_state
-            } else {
-                local_sea::unit_sea_state(state, id).unwrap_or(env.sea_state)
-            }
-        },
-    );
-    Hearing {
-        tick,
-        n,
-        env,
-        calm,
-        player,
-        classes: &buf.classes,
-        operators: &buf.operators,
-        factors,
-        floors: &buf.floors,
-        boats: &buf.boats,
-        ai: &buf.ai,
-        realistic,
-        disturbance_time,
-        deaf: &buf.deaf,
-        seed,
-        targets: &buf.targets,
-        velocities: &buf.velocities,
-        seas: &buf.seas,
-    }
+    fill_live(&mut buf.seas, n, sea_state, play.iter().copied(), |id| {
+        if gone(id) {
+            sea_state
+        } else {
+            local_sea::unit_sea_state(state, id).unwrap_or(sea_state)
+        }
+    });
 }
 
 /// One listening unit this tick: its body and keel depth, whether its own position is
@@ -254,107 +277,10 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             let (b, ..) = x.as_ref()?;
             Some((t as u32, b.position.x, b.position.z))
         }));
-    let (tick, n, player) = (h.tick, h.n, h.player);
-    let acoustic = &mut state.sensors.acoustic;
-    acoustic.heard.clear();
-    // Decoys in the water may be taken for the boat that launched them (`decoy`).
-    let decoys = &state.sensors.decoys;
-    acoustic
-        .disturbances
-        .retain(|(_, t)| (tick.0.saturating_sub(t.0)) as f64 * DT <= h.disturbance_time);
-    let cfg = acoustic.config.clone();
-    crate::scratch::refill(
-        &mut stirred,
-        h.targets.iter().map(|x| {
-            x.as_ref()
-                .is_some_and(|(b, ..)| acoustic.disturbed(b.position, tick, h.disturbance_time))
-        }),
-    );
+    let (tick, n) = (h.tick, h.n);
+    let cfg = prepare(&mut state.sensors.acoustic, &h, &mut stirred);
     for o in 0..n {
-        let observer = UnitId(o as u32);
-        acoustic.hydro.widen(o, n);
-        acoustic.sonar.widen(o, n);
-        let alive = state.units[o].alive
-            && !matches!(state.units[o].kind, UnitKind::Torpedo | UnitKind::Aircraft);
-        let Some((ob, _, okeel, _)) = h.targets[o].filter(|_| state.detail.observes(observer))
-        else {
-            drop_all(&mut acoustic.hydro, o, tick, alive, cfg.hydrophone_decay);
-            drop_all(&mut acoustic.sonar, o, tick, alive, cfg.sonar_decay);
-            continue;
-        };
-        let disturbed = acoustic.disturbed(ob.position, tick, h.disturbance_time);
-        let unlimited = !h.ai[o] && !h.realistic;
-        let (env, speed) = if unlimited {
-            (h.calm, 0.0)
-        } else {
-            (
-                SensorEnvironment {
-                    sea_state: h.seas[o],
-                    ..h.env
-                },
-                ob.speed,
-            )
-        };
-        let l = Listener {
-            o,
-            observer,
-            ob,
-            okeel,
-            disturbed,
-            unlimited,
-            env,
-            speed,
-        };
-        let hhealth = state.damage.system_health(observer, BoatSystem::Hydrophone) * h.operators[o];
-        let ears = Ears {
-            near: &mut near,
-            stirred: &stirred,
-        };
-        hydrophone_pass(&h, &cfg, acoustic, decoys, &l, hhealth, ears, events);
-        let shealth = state.damage.system_health(observer, BoatSystem::Sonar) * h.operators[o];
-        let ears = Ears {
-            near: &mut near,
-            stirred: &stirred,
-        };
-        sonar_pass(&h, &cfg, acoustic, decoys, &l, shealth, ears, &mut taken);
-        // The active sonar's pings, one per the data's sonar detection time; each one the
-        // player's boat hears is a `PingHeard`, and "Enemy is pinging us" is reported with
-        // a heard ping at most every `PING_REPORT_INTERVAL`.
-        let Some(heard) = active_sonar(acoustic, o, okeel).map(|s| s.max_range * PING_HEARD_FACTOR)
-        else {
-            acoustic.last_ping[o] = None;
-            continue;
-        };
-        if !ping_due(acoustic.last_ping[o], tick, cfg.sonar.detection_time) {
-            continue;
-        }
-        acoustic.last_ping[o] = Some(tick);
-        if let Some(p) = player
-            && p != observer
-            && hostile(state.units[o].side, state.units[p.index()].side)
-            && let Some((pb, ..)) = h.targets[p.index()]
-            && horizontal_hypot(pb.position - ob.position) <= heard
-        {
-            events.push(SimEvent {
-                tick,
-                kind: SimEventKind::PingHeard {
-                    by: observer,
-                    target: p,
-                },
-            });
-            if acoustic.last_pinged[p.index()]
-                .is_none_or(|t| (tick.0 - t.0) as f64 * DT >= PING_REPORT_INTERVAL)
-            {
-                acoustic.last_pinged[p.index()] = Some(tick);
-                events.push(SimEvent {
-                    tick,
-                    kind: SimEventKind::Pinged {
-                        by: observer,
-                        target: p,
-                    },
-                });
-            }
-        }
+        listen(state, &h, &cfg, o, &mut near, &stirred, &mut taken, events);
     }
     for &(observer, decoy) in &taken {
         state.sensors.decoys.note_taken(observer, decoy, tick);
@@ -363,6 +289,141 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     buf.near = near;
     buf.stirred = stirred;
     state.scratch.acoustic = buf;
+}
+
+/// [`update`] before the listeners: clears the signals heard, lets the depth-charge
+/// disturbances older than the disturbance time go, marks the targets in disturbed water
+/// (`stirred`); the acoustic constants.
+fn prepare(acoustic: &mut AcousticState, h: &Hearing, stirred: &mut Vec<bool>) -> AcousticConfig {
+    let tick = h.tick;
+    acoustic.heard.clear();
+    acoustic
+        .disturbances
+        .retain(|(_, t)| (tick.0.saturating_sub(t.0)) as f64 * DT <= h.disturbance_time);
+    let cfg = acoustic.config.clone();
+    crate::scratch::refill(
+        stirred,
+        h.targets.iter().map(|x| {
+            x.as_ref()
+                .is_some_and(|(b, ..)| acoustic.disturbed(b.position, tick, h.disturbance_time))
+        }),
+    );
+    cfg
+}
+
+/// [`update`], one listener `o`: its hydrophone and sonar passes (or its tracks dropped
+/// when it cannot listen), then its pings ([`pings`]).
+#[allow(clippy::too_many_arguments)]
+fn listen(
+    state: &mut SimState,
+    h: &Hearing,
+    cfg: &AcousticConfig,
+    o: usize,
+    near: &mut Near,
+    stirred: &[bool],
+    taken: &mut Vec<(UnitId, u32)>,
+    events: &mut Vec<SimEvent>,
+) {
+    let (tick, n) = (h.tick, h.n);
+    let acoustic = &mut state.sensors.acoustic;
+    // Decoys in the water may be taken for the boat that launched them (`decoy`).
+    let decoys = &state.sensors.decoys;
+    let observer = UnitId(o as u32);
+    acoustic.hydro.widen(o, n);
+    acoustic.sonar.widen(o, n);
+    let alive = state.units[o].alive
+        && !matches!(state.units[o].kind, UnitKind::Torpedo | UnitKind::Aircraft);
+    let Some((ob, _, okeel, _)) = h.targets[o].filter(|_| state.detail.observes(observer)) else {
+        drop_all(&mut acoustic.hydro, o, tick, alive, cfg.hydrophone_decay);
+        drop_all(&mut acoustic.sonar, o, tick, alive, cfg.sonar_decay);
+        return;
+    };
+    let disturbed = acoustic.disturbed(ob.position, tick, h.disturbance_time);
+    let unlimited = !h.ai[o] && !h.realistic;
+    let (env, speed) = if unlimited {
+        (h.calm, 0.0)
+    } else {
+        (
+            SensorEnvironment {
+                sea_state: h.seas[o],
+                ..h.env
+            },
+            ob.speed,
+        )
+    };
+    let l = Listener {
+        o,
+        observer,
+        ob,
+        okeel,
+        disturbed,
+        unlimited,
+        env,
+        speed,
+    };
+    let hhealth = state.damage.system_health(observer, BoatSystem::Hydrophone) * h.operators[o];
+    let ears = Ears {
+        near: &mut *near,
+        stirred,
+    };
+    hydrophone_pass(h, cfg, acoustic, decoys, &l, hhealth, ears, events);
+    let shealth = state.damage.system_health(observer, BoatSystem::Sonar) * h.operators[o];
+    let ears = Ears {
+        near: &mut *near,
+        stirred,
+    };
+    sonar_pass(h, cfg, acoustic, decoys, &l, shealth, ears, taken);
+    pings(acoustic, &state.units, h, cfg, &l, events);
+}
+
+/// [`listen`], last: the active sonar's pings, one per the data's sonar detection time;
+/// each one the player's boat hears is a `PingHeard`, and "Enemy is pinging us" is
+/// reported with a heard ping at most every `PING_REPORT_INTERVAL`.
+fn pings(
+    acoustic: &mut AcousticState,
+    units: &[crate::state::UnitInfo],
+    h: &Hearing,
+    cfg: &AcousticConfig,
+    l: &Listener,
+    events: &mut Vec<SimEvent>,
+) {
+    let (tick, player) = (h.tick, h.player);
+    let (o, observer, ob, okeel) = (l.o, l.observer, l.ob, l.okeel);
+    let Some(heard) = active_sonar(acoustic, o, okeel).map(|s| s.max_range * PING_HEARD_FACTOR)
+    else {
+        acoustic.last_ping[o] = None;
+        return;
+    };
+    if !ping_due(acoustic.last_ping[o], tick, cfg.sonar.detection_time) {
+        return;
+    }
+    acoustic.last_ping[o] = Some(tick);
+    if let Some(p) = player
+        && p != observer
+        && hostile(units[o].side, units[p.index()].side)
+        && let Some((pb, ..)) = h.targets[p.index()]
+        && horizontal_hypot(pb.position - ob.position) <= heard
+    {
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::PingHeard {
+                by: observer,
+                target: p,
+            },
+        });
+        if acoustic.last_pinged[p.index()]
+            .is_none_or(|t| (tick.0 - t.0) as f64 * DT >= PING_REPORT_INTERVAL)
+        {
+            acoustic.last_pinged[p.index()] = Some(tick);
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::Pinged {
+                    by: observer,
+                    target: p,
+                },
+            });
+        }
+    }
 }
 
 /// Unit `o`'s sonar when it is pinging and at a depth it works at.

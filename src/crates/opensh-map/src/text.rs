@@ -6,10 +6,6 @@ use super::view::distance_text;
 use opensh_core::angle::{compass_degrees, wrap_pi};
 use opensh_core::units::MS_TO_KNOTS;
 
-/// Compass degrees under the maps' old name, for `overlays.rs` and `render.rs` (to call
-/// [`compass_degrees`] directly).
-pub(super) use opensh_core::angle::compass_degrees as deg;
-
 /// Signed AOB as the TDC dial shows it: `60 S` / `60 P`.
 pub(super) fn aob_text(aob: f64) -> String {
     let a = wrap_pi(aob);

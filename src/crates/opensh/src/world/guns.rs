@@ -92,7 +92,7 @@ impl GunRig {
     /// The rigs of a model's turrets; `parts` are the scene instances of each model part
     /// (`SceneImporter::add_model`).
     pub fn of(model: &Model, parts: &[Range<usize>]) -> Vec<GunRig> {
-        let world = opensh_app::sinking::node_transforms(model);
+        let world = opensh_fxdata::sinking::node_transforms(model);
         model
             .turrets
             .iter()

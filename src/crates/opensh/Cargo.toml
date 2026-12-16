@@ -15,6 +15,7 @@ opensh-audio.workspace = true
 opensh-campaign.workspace = true
 opensh-core.workspace = true
 opensh-formats.workspace = true
+opensh-fxdata.workspace = true
 opensh-gamesound.workspace = true
 opensh-map.workspace = true
 opensh-memtrack.workspace = true

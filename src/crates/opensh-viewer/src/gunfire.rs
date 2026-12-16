@@ -8,11 +8,11 @@
 //! below (a 30 s cycle repeated) the way the game's events would arrive. The renderer's
 //! [`CombatFrame`] does the rest.
 //!
-//! Data sprites: `opensh_app::combat_sprites` finds the data textures that replace the
+//! Data sprites: `opensh_fxdata::combat_sprites` finds the data textures that replace the
 //! procedural spray and glow sprites.
 
 use glam::{DVec2, Vec3};
-use opensh_app::sinking::{DataSprite, apply_sprites};
+use opensh_fxdata::sinking::{DataSprite, apply_sprites};
 use opensh_render::{
     Burst, BurstKind, CombatFrame, Crash, FallingStore, MuzzleFlash, PropDisc, Renderer,
     ShellVisual, SmokeTrail, StoreKind,
@@ -36,7 +36,7 @@ pub struct Gunfire {
     /// Wind (m/s, render frame) for smoke.
     pub wind: Vec3,
     /// The data's weapon effects (`None`: OpenSH's own flashes and bursts).
-    pub roles: Option<opensh_app::data_effects::WeaponEffects>,
+    pub roles: Option<opensh_fxdata::data_effects::WeaponEffects>,
 }
 
 /// Seconds of one cycle of the script.

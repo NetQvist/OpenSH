@@ -35,7 +35,7 @@ use opensh_core::angle::{angle_diff, bearing_of, heading_vector, horizontal};
 use crate::command::{Command, Order};
 use crate::physics::SubmarineParams;
 use crate::sensors::acoustic::hostile;
-use crate::state::{ClassParams, SimState, UnitId, UnitKind};
+use crate::state::{Body, ClassParams, SimState, UnitId, UnitKind};
 use crate::time::{TICKS_PER_SECOND, Tick};
 
 /// A hostile aircraft held this close sends a surfaced boat down (m). *Guess* (a lookout's
@@ -301,116 +301,169 @@ pub(crate) fn update(state: &mut SimState, orders: &mut Vec<Order>) {
         };
         let p = p.clone();
         let body = state.bodies[i];
-        let surfaced = SubmarineParams::surfaced(&body);
         let mut row = state.ai.boats.rows[i].clone();
         let was = row.mode;
-        let seconds = |since: Option<Tick>| {
-            since.map_or(f64::INFINITY, |t| {
-                tick.0.saturating_sub(t.0) as f64 / f64::from(TICKS_PER_SECOND)
-            })
+        let crash = choose_mode(state, id, &body, &mut row, dark, orders);
+        let look = Look {
+            was,
+            crash,
+            visibility,
         };
-        // Threats first.
-        let mut crash = false;
-        if let Some((at, air)) = threat(state, id, surfaced) {
-            row.threat_at = Some(tick);
-            row.threat = Some(at);
-            if was != BoatMode::Evade && air && surfaced {
-                crash = true;
+        steer(state, id, &p, &body, &mut row, look, orders);
+        state.ai.boats.rows[i] = row;
+    }
+}
+
+/// Seconds from `since` to `tick` (infinite for never).
+fn seconds_since(tick: Tick, since: Option<Tick>) -> f64 {
+    since.map_or(f64::INFINITY, |t| {
+        tick.0.saturating_sub(t.0) as f64 / f64::from(TICKS_PER_SECOND)
+    })
+}
+
+/// [`update`], one boat: the threats first (a crash dive ordered at once), then the
+/// shadowing and attacking; sets the row's mode. True when it crash dived.
+fn choose_mode(
+    state: &SimState,
+    id: UnitId,
+    body: &Body,
+    row: &mut Row,
+    dark: bool,
+    orders: &mut Vec<Order>,
+) -> bool {
+    let tick = state.tick;
+    let surfaced = SubmarineParams::surfaced(body);
+    let was = row.mode;
+    let seconds = |since: Option<Tick>| seconds_since(tick, since);
+    // Threats first.
+    let mut crash = false;
+    if let Some((at, air)) = threat(state, id, surfaced) {
+        row.threat_at = Some(tick);
+        row.threat = Some(at);
+        if was != BoatMode::Evade && air && surfaced {
+            crash = true;
+            orders.push(Order {
+                unit: id,
+                command: Command::CrashDive,
+            });
+        }
+        row.mode = BoatMode::Evade;
+    } else if was == BoatMode::Evade && seconds(row.threat_at) >= QUIET_S {
+        row.mode = BoatMode::Patrol;
+    }
+    // Shadowing and attacking.
+    if row.mode != BoatMode::Evade {
+        let seen = merchant_in_sight(state, id).filter(|_| armed(state, id));
+        if let Some(t) = seen {
+            row.target = Some(t.0);
+            row.seen_at = Some(tick);
+        }
+        let target = row.target.map(UnitId).filter(|t| {
+            state
+                .units
+                .get(t.index())
+                .is_some_and(|u| u.alive && !u.removed)
+        });
+        row.mode = match target {
+            Some(_) if seconds(row.seen_at) < LOST_S => {
+                if dark {
+                    BoatMode::Attack
+                } else {
+                    BoatMode::Shadow
+                }
+            }
+            _ => {
+                row.target = None;
+                BoatMode::Patrol
+            }
+        };
+    }
+    crash
+}
+
+/// What [`steer`] needs besides the boat: its mode before this second, whether it crash
+/// dived, the visibility.
+#[derive(Clone, Copy)]
+struct Look {
+    was: BoatMode,
+    crash: bool,
+    visibility: f64,
+}
+
+/// [`update`], one boat: the orders of its mode.
+fn steer(
+    state: &mut SimState,
+    id: UnitId,
+    p: &SubmarineParams,
+    body: &Body,
+    row: &mut Row,
+    look: Look,
+    orders: &mut Vec<Order>,
+) {
+    let tick = state.tick;
+    let Look {
+        was,
+        crash,
+        visibility,
+    } = look;
+    let seconds = |since: Option<Tick>| seconds_since(tick, since);
+    let surface_flank = p.ship.max_speed().max(1.0);
+    match row.mode {
+        BoatMode::Patrol => {
+            if was != BoatMode::Patrol {
+                // Back to the route: its depth (or the surface) and its orders.
+                let depth = state
+                    .ai
+                    .helmsman(id)
+                    .and_then(|h| h.route.depth)
+                    .unwrap_or(0.0);
                 orders.push(Order {
                     unit: id,
-                    command: Command::CrashDive,
+                    command: Command::Depth(depth),
+                });
+                state.ai.resume(id);
+            }
+        }
+        BoatMode::Evade => {
+            let from = row.threat.unwrap_or(body.position);
+            let away = bearing_of(body.position - from);
+            let speed = EVADE_SPEED_SHARE * p.electric.max_speed.max(0.5);
+            let depth = (!crash).then_some(p.depths.crash);
+            give(state, id, away, speed, depth, orders);
+        }
+        BoatMode::Shadow => {
+            let t = UnitId(row.target.unwrap_or_default());
+            let (guide, course, speed) = formation(state, t);
+            let station = shadow_station(body.position, guide, course, visibility);
+            let to = station - body.position;
+            let (c, s) = if horizontal(to) <= STATION_RADIUS {
+                (course, speed)
+            } else {
+                (bearing_of(to), surface_flank)
+            };
+            give(state, id, c, s, Some(0.0), orders);
+            if seconds(row.reported) >= REPORT_S || was != BoatMode::Shadow {
+                row.reported = Some(tick);
+                state.ai.boats.reports.push(ShadowReport {
+                    boat: id,
+                    target: t,
                 });
             }
-            row.mode = BoatMode::Evade;
-        } else if was == BoatMode::Evade && seconds(row.threat_at) >= QUIET_S {
-            row.mode = BoatMode::Patrol;
         }
-        // Shadowing and attacking.
-        if row.mode != BoatMode::Evade {
-            let seen = merchant_in_sight(state, id).filter(|_| armed(state, id));
-            if let Some(t) = seen {
-                row.target = Some(t.0);
-                row.seen_at = Some(tick);
-            }
-            let target = row.target.map(UnitId).filter(|t| {
-                state
-                    .units
-                    .get(t.index())
-                    .is_some_and(|u| u.alive && !u.removed)
-            });
-            row.mode = match target {
-                Some(_) if seconds(row.seen_at) < LOST_S => {
-                    if dark {
-                        BoatMode::Attack
-                    } else {
-                        BoatMode::Shadow
-                    }
-                }
-                _ => {
-                    row.target = None;
-                    BoatMode::Patrol
-                }
+        BoatMode::Attack => {
+            let t = UnitId(row.target.unwrap_or_default());
+            let tb = state.bodies[t.index()];
+            let to = tb.position - body.position;
+            let d = horizontal(to);
+            let (c, s) = if d <= ATTACK_RANGE {
+                (tb.heading, tb.speed.max(0.0))
+            } else {
+                let lead =
+                    tb.position + heading_vector(tb.heading) * tb.speed * (d / surface_flank);
+                (bearing_of(lead - body.position), surface_flank)
             };
+            give(state, id, c, s, Some(0.0), orders);
         }
-        let surface_flank = p.ship.max_speed().max(1.0);
-        match row.mode {
-            BoatMode::Patrol => {
-                if was != BoatMode::Patrol {
-                    // Back to the route: its depth (or the surface) and its orders.
-                    let depth = state
-                        .ai
-                        .helmsman(id)
-                        .and_then(|h| h.route.depth)
-                        .unwrap_or(0.0);
-                    orders.push(Order {
-                        unit: id,
-                        command: Command::Depth(depth),
-                    });
-                    state.ai.resume(id);
-                }
-            }
-            BoatMode::Evade => {
-                let from = row.threat.unwrap_or(body.position);
-                let away = bearing_of(body.position - from);
-                let speed = EVADE_SPEED_SHARE * p.electric.max_speed.max(0.5);
-                let depth = (!crash).then_some(p.depths.crash);
-                give(state, id, away, speed, depth, orders);
-            }
-            BoatMode::Shadow => {
-                let t = UnitId(row.target.unwrap_or_default());
-                let (guide, course, speed) = formation(state, t);
-                let station = shadow_station(body.position, guide, course, visibility);
-                let to = station - body.position;
-                let (c, s) = if horizontal(to) <= STATION_RADIUS {
-                    (course, speed)
-                } else {
-                    (bearing_of(to), surface_flank)
-                };
-                give(state, id, c, s, Some(0.0), orders);
-                if seconds(row.reported) >= REPORT_S || was != BoatMode::Shadow {
-                    row.reported = Some(tick);
-                    state.ai.boats.reports.push(ShadowReport {
-                        boat: id,
-                        target: t,
-                    });
-                }
-            }
-            BoatMode::Attack => {
-                let t = UnitId(row.target.unwrap_or_default());
-                let tb = state.bodies[t.index()];
-                let to = tb.position - body.position;
-                let d = horizontal(to);
-                let (c, s) = if d <= ATTACK_RANGE {
-                    (tb.heading, tb.speed.max(0.0))
-                } else {
-                    let lead =
-                        tb.position + heading_vector(tb.heading) * tb.speed * (d / surface_flank);
-                    (bearing_of(lead - body.position), surface_flank)
-                };
-                give(state, id, c, s, Some(0.0), orders);
-            }
-        }
-        state.ai.boats.rows[i] = row;
     }
 }
 

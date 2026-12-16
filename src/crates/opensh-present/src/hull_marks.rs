@@ -3,7 +3,7 @@
 //! with the share of the hull's integrity it took; every frame the hits become the
 //! renderer's marks, sized and darkened by the damage where they are (the hits within a
 //! mark's reach add to it, so it grows as hits land beside it) after the unit's data
-//! (`opensh_app::visual_damage`). The hits are the record: they are saved (`[game marks]`,
+//! (`opensh_fxdata::visual_damage`). The hits are the record: they are saved (`[game marks]`,
 //! [`MarkTracker::save`]) and the marks follow from them again on load.
 //!
 //! The hit points come from the simulation's events (`ShellHit`, `TorpedoHit`,
@@ -15,8 +15,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use glam::{DVec3, Mat4, Vec3};
-use opensh_app::visual_damage::{self, VisualDamage};
 use opensh_core::angle::heading_vector;
+use opensh_fxdata::visual_damage::{self, VisualDamage};
 use opensh_render::{HullMark, HullMarkSet, HullMarksFrame, MarkStyle, Renderer};
 use opensh_save::{DocSection, SaveError};
 use opensh_sim::pose::UnitPose;

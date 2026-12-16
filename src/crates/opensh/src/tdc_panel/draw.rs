@@ -1,6 +1,7 @@
 //! The TDC panel's drawing: the notepad, the TDC's dials, the tube rows and the buttons
 //! ([`draw_panel`]).
 
+use opensh_core::angle::compass_degrees;
 use opensh_render::overlay::{GLYPH, OverlayCanvas};
 
 use super::*;
@@ -343,7 +344,7 @@ fn draw_dials(wr: &mut Writer<'_>, input: &PanelInput<'_>, t: &TdcView) {
         });
     wr.text(&format!("TDC  {lock}"), TITLE);
     wr.next();
-    let bearing = format!("{:05.1}", t.tdc.bearing.to_degrees().rem_euclid(360.0));
+    let bearing = format!("{:05.1}", compass_degrees(t.tdc.bearing));
     let range = format!("{:.1}", t.tdc.range / 100.0);
     wr.text(&m.line(tx::TDC_BEARING, &[&bearing, &range]), TEXT);
     wr.next();

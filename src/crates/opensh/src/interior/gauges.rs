@@ -1,4 +1,5 @@
 use super::*;
+use opensh_core::angle::compass_degrees;
 
 /// The data's telegraph step (0..10) of an order. *Guess*: stop in the middle (5), the
 /// ahead steps above, astern below (the data does not order the steps; the viewer's slow
@@ -64,7 +65,7 @@ pub fn gauges(p: &PlayerView, boat: Option<&UnitView>, clock_hours: f64) -> Inte
         rpm: [rpm, rpm],
         rudder_deg: p.rudder.to_degrees() as f32,
         planes_deg: [0.0, 0.0],
-        course_deg: boat.map_or(0.0, |b| b.heading.to_degrees().rem_euclid(360.0) as f32),
+        course_deg: boat.map_or(0.0, |b| compass_degrees(b.heading) as f32),
         telegraph: [step, step],
         battery: p.battery.clamp(0.0, 1.0) as f32,
         compressed_air: p.supplies.map_or(1.0, |s| s.compressed_air) as f32,

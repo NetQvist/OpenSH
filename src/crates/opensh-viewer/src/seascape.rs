@@ -389,7 +389,7 @@ pub struct SeaView {
     /// A depth charge (`--charge`).
     pub charge: Option<ChargeDemo>,
     /// The weapons' effects of the data, handed to the renderer at the first prepare.
-    pub data_effects: Option<std::sync::Arc<opensh_app::data_effects::DataEffectSet>>,
+    pub data_effects: Option<std::sync::Arc<opensh_fxdata::data_effects::DataEffectSet>>,
     data_effects_applied: bool,
     /// Propeller wash (`--screws`).
     pub screws: Option<crate::screws::ScrewsDemo>,
@@ -404,11 +404,11 @@ pub struct SeaView {
     /// The data's wake strip of the model (`None`: the renderer's size rule).
     pub wake_strip: Option<opensh_render::HullStrip>,
     /// The data's bow spray generators of the model (`None`: the renderer's defaults).
-    pub bow_spray: Option<opensh_app::ship_spray::BowSpray>,
+    pub bow_spray: Option<opensh_fxdata::ship_spray::BowSpray>,
     /// All the model's spray generators (bow, stern, exhaust), handed to the renderer at
     /// the first prepare.
     pub hull_spray: Option<(
-        opensh_app::ship_spray::HullSprayBook,
+        opensh_fxdata::ship_spray::HullSprayBook,
         opensh_render::HullSprayId,
     )>,
     hull_spray_applied: bool,
@@ -596,9 +596,10 @@ impl SeaView {
                     origin.z + f64::from(at.z),
                 )) as f32
             });
-            for (k, b) in opensh_app::charge_bursts::depth_charge_bursts(c.depth, charges.as_ref())
-                .into_iter()
-                .enumerate()
+            for (k, b) in
+                opensh_fxdata::charge_bursts::depth_charge_bursts(c.depth, charges.as_ref())
+                    .into_iter()
+                    .enumerate()
             {
                 let age = clock - b.delay;
                 if age < 0.0 {

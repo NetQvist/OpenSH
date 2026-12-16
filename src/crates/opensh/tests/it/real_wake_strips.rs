@@ -33,10 +33,10 @@ fn real_a_class_spawned_mid_mission_gets_its_data_strip() {
         .filter(|e| e.kind == UnitKind::Ship)
         .filter(|e| !state.classes.iter().any(|c| c.name == e.class_name))
         .filter_map(|e| opensh_sim::data::load_entry(&vfs, e).ok())
-        .find(|c| opensh_app::wake_strip::read(&vfs, &c.model).is_some())
+        .find(|c| opensh_fxdata::wake_strip::read(&vfs, &c.model).is_some())
         .expect("a ship class with a wake strip");
     let want =
-        opensh::effects::ClassStrips::of(&opensh_app::wake_strip::read_unit(&vfs, &class.model))
+        opensh::effects::ClassStrips::of(&opensh_fxdata::wake_strip::read_unit(&vfs, &class.model))
             .hull
             .map(|r| r.strip)
             .expect("its strip");

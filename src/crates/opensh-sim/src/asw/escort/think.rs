@@ -334,70 +334,15 @@ pub(super) fn change_mode(
     events: &mut Vec<SimEvent>,
 ) {
     let (tick, cfg, doctrine) = (ctx.tick, &ctx.cfg, &ctx.doctrine);
-    let (id, body) = (s.id, s.body);
+    let id = s.id;
     let (fresh_quality, fix_age) = fix;
     let armed = row.ammo() > 0;
     let search_time = cfg.lost_contact_time * doctrine.persistence * row.skill.persistence();
     let mut give_up = false;
     match row.mode {
-        EscortMode::Patrol => {
-            // A contact once reported is acted on after the reaction delay, on its
-            // last fix: a brief one (a boat heard for a few seconds as she passes)
-            // used to be forgotten the moment it faded and was never investigated.
-            if let Some(q) = fresh_quality {
-                let n = row.noticed.get_or_insert((tick, q));
-                n.1 = n.1.max(q);
-            }
-            if row
-                .target
-                .is_none_or(|t| !units.get(t.index()).is_some_and(|u| u.alive))
-            {
-                row.noticed = None;
-            }
-            if let Some((since, q)) = row.noticed {
-                if age(tick, since) >= row.skill.reaction() {
-                    row.noticed = None;
-                    let mode = if q >= 1 && armed && fix_age <= cfg.attack_fix_age {
-                        EscortMode::Attack
-                    } else {
-                        EscortMode::Investigate
-                    };
-                    row.set_mode(mode, tick);
-                    if doctrine.coordinated && row.partner.is_none() {
-                        pending.calls.push(id);
-                    }
-                }
-            } else if let Some(a) = row.alarm.take() {
-                row.noticed = None;
-                row.datum = flat(a);
-                row.velocity = DVec3::ZERO;
-                row.fix_at = Some(tick);
-                row.set_mode(EscortMode::Investigate, tick);
-            } else {
-                row.noticed = None;
-            }
-        }
+        EscortMode::Patrol => on_patrol(row, units, s, ctx, fix, armed, pending),
         EscortMode::Investigate | EscortMode::Search => {
-            if fresh_quality.is_some_and(|q| q >= 1) && armed {
-                row.set_mode(EscortMode::Attack, tick);
-                if doctrine.coordinated && row.partner.is_none() {
-                    pending.calls.push(id);
-                }
-            } else if row.mode == EscortMode::Investigate
-                && horizontal_hypot(row.datum - body.position) <= cfg.datum_radius
-            {
-                row.set_mode(EscortMode::Search, tick);
-            } else if row.mode == EscortMode::Search && fresh_quality == Some(0) {
-                row.set_mode(EscortMode::Investigate, tick);
-            } else if fix_age > search_time
-                && (row.mode == EscortMode::Search && age(tick, row.since) > search_time
-                    || age(tick, row.since) > INVESTIGATE_LIMIT + search_time)
-            {
-                // Hunted out: the clock runs from the start of the search at the datum.
-                // An escort still on its way to a datum keeps going (it used to give up on
-                // the way, a green crew after 4.5 minutes), unless it cannot get there.
-                give_up = true;
-            }
+            give_up = hunting(row, s, ctx, fix, (armed, search_time), pending);
         }
         EscortMode::Attack => {
             if !armed && row.run.is_none() {
@@ -446,6 +391,92 @@ pub(super) fn change_mode(
         });
     }
     row.alarm = None;
+}
+
+/// [`change_mode`] on patrol: a contact once reported is acted on after the reaction
+/// delay (attack or investigate), an alarm sends the escort to investigate.
+fn on_patrol(
+    row: &mut Escort,
+    units: &[crate::state::UnitInfo],
+    s: &Situation,
+    ctx: &ThinkCtx,
+    (fresh_quality, fix_age): (Option<u8>, f64),
+    armed: bool,
+    pending: &mut Pending,
+) {
+    let (tick, cfg, doctrine) = (ctx.tick, &ctx.cfg, &ctx.doctrine);
+    let id = s.id;
+    // A contact once reported is acted on after the reaction delay, on its
+    // last fix: a brief one (a boat heard for a few seconds as she passes)
+    // used to be forgotten the moment it faded and was never investigated.
+    if let Some(q) = fresh_quality {
+        let n = row.noticed.get_or_insert((tick, q));
+        n.1 = n.1.max(q);
+    }
+    if row
+        .target
+        .is_none_or(|t| !units.get(t.index()).is_some_and(|u| u.alive))
+    {
+        row.noticed = None;
+    }
+    if let Some((since, q)) = row.noticed {
+        if age(tick, since) >= row.skill.reaction() {
+            row.noticed = None;
+            let mode = if q >= 1 && armed && fix_age <= cfg.attack_fix_age {
+                EscortMode::Attack
+            } else {
+                EscortMode::Investigate
+            };
+            row.set_mode(mode, tick);
+            if doctrine.coordinated && row.partner.is_none() {
+                pending.calls.push(id);
+            }
+        }
+    } else if let Some(a) = row.alarm.take() {
+        row.noticed = None;
+        row.datum = flat(a);
+        row.velocity = DVec3::ZERO;
+        row.fix_at = Some(tick);
+        row.set_mode(EscortMode::Investigate, tick);
+    } else {
+        row.noticed = None;
+    }
+}
+
+/// [`change_mode`] investigating or searching: attack on a good fresh fix, search at the
+/// datum, investigate again on a faint one; true when hunted out (`search_time` past both
+/// the fix and the search).
+fn hunting(
+    row: &mut Escort,
+    s: &Situation,
+    ctx: &ThinkCtx,
+    (fresh_quality, fix_age): (Option<u8>, f64),
+    (armed, search_time): (bool, f64),
+    pending: &mut Pending,
+) -> bool {
+    let (tick, cfg, doctrine) = (ctx.tick, &ctx.cfg, &ctx.doctrine);
+    let (id, body) = (s.id, s.body);
+    if fresh_quality.is_some_and(|q| q >= 1) && armed {
+        row.set_mode(EscortMode::Attack, tick);
+        if doctrine.coordinated && row.partner.is_none() {
+            pending.calls.push(id);
+        }
+    } else if row.mode == EscortMode::Investigate
+        && horizontal_hypot(row.datum - body.position) <= cfg.datum_radius
+    {
+        row.set_mode(EscortMode::Search, tick);
+    } else if row.mode == EscortMode::Search && fresh_quality == Some(0) {
+        row.set_mode(EscortMode::Investigate, tick);
+    } else if fix_age > search_time
+        && (row.mode == EscortMode::Search && age(tick, row.since) > search_time
+            || age(tick, row.since) > INVESTIGATE_LIMIT + search_time)
+    {
+        // Hunted out: the clock runs from the start of the search at the datum.
+        // An escort still on its way to a datum keeps going (it used to give up on
+        // the way, a green crew after 4.5 minutes), unless it cannot get there.
+        return true;
+    }
+    false
 }
 
 /// Course and speed of a hunting escort (not on patrol) by its mode, and whether its sonar

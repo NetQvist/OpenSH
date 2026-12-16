@@ -417,7 +417,7 @@ pub fn morph_desc(data: &opensh_assets::morph::MorphData) -> crate::MorphDesc {
         positions: positions as u32,
         headers,
         words,
-        bounds: crate::bounds::Aabb::new(data.bounds.0, data.bounds.1),
+        bounds: data.bounds,
     }
 }
 

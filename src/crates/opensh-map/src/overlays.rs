@@ -2,6 +2,7 @@
 //! tracks, the plotted course, the TDC's solution and the player's boat.
 
 use glam::DVec2;
+use opensh_core::angle::compass_degrees;
 use opensh_sim::weapons::GuidanceKind;
 use opensh_sim::{Snapshot, UnitKind};
 
@@ -16,7 +17,7 @@ use super::palette::{
 use super::render::Plot;
 use super::style::SymbolKind;
 use super::symbols::{blit_tinted, fade, fading_tail, hull, side_color, symbol};
-use super::text::{age_text, deg};
+use super::text::age_text;
 use super::tools::direction;
 use super::view::{distance_text, duration_text};
 use super::{MapScreen, MapState, OWN_LENGTH, VECTOR_SECONDS, menu_id};
@@ -584,7 +585,7 @@ impl MapState {
                 });
                 let mut text = format!(
                     "{kind} {:03.0} {}",
-                    deg(contact.bearing),
+                    compass_degrees(contact.bearing),
                     distance_text(contact.range)
                 );
                 if self.realism.contact_vectors && u.alive {

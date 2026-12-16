@@ -13,9 +13,9 @@
 
 use anyhow::{Context, Result, bail};
 use glam::{DVec3, Mat4, Quat, Vec3};
-use opensh_app::sinking::node_transforms;
 use opensh_assets::{AssetCache, Model, ModelBuilder, ModelNode, MountPoint, Part};
 use opensh_formats::container::ObjectId;
+use opensh_fxdata::sinking::node_transforms;
 use opensh_sim::asw::DepthChargeView;
 use opensh_sim::weapons::load::torpedo_designation;
 use opensh_vfs::Vfs;

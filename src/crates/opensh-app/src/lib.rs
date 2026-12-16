@@ -22,8 +22,7 @@
 //! - [`harbour`]: harbours and settlements assembled from the library pieces.
 //!
 //! The unit and effect data for the renderer (wake strips, sprays, effects, sinking, hull
-//! marks, `textures::load_tga`) live in `opensh-fxdata`; the `pub use` lines below keep
-//! their old `opensh_app::` paths for one round while the users switch over.
+//! marks, `textures::load_tga`) live in `opensh-fxdata`.
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod caustics;
@@ -48,19 +47,3 @@ pub mod sky_data;
 pub mod splash;
 pub mod storm;
 pub mod worker;
-
-// Moved to `opensh-fxdata`; re-exported at the old paths until the users switch over.
-pub use opensh_fxdata::air_effects;
-pub use opensh_fxdata::charge_bursts;
-pub use opensh_fxdata::combat_sprites;
-pub use opensh_fxdata::data_effects;
-pub use opensh_fxdata::funnel_smoke;
-pub use opensh_fxdata::hull;
-pub use opensh_fxdata::hull_bubbles;
-pub use opensh_fxdata::prop_wash;
-pub use opensh_fxdata::ship_spray;
-pub use opensh_fxdata::sinking;
-pub use opensh_fxdata::textures;
-pub use opensh_fxdata::torpedo_bubbles;
-pub use opensh_fxdata::visual_damage;
-pub use opensh_fxdata::wake_strip;

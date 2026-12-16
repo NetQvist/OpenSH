@@ -7,11 +7,11 @@ pub(super) fn still_renderer(args: &Args, vfs: &opensh_vfs::Vfs) -> Result<Rende
     tracing::info!("adapter: {}", renderer.adapter_summary());
     opensh_app::clouds::apply(vfs, &mut renderer)?;
     opensh_app::foam::apply(vfs, &mut renderer)?;
-    opensh_app::funnel_smoke::apply(vfs, &mut renderer);
+    opensh_fxdata::funnel_smoke::apply(vfs, &mut renderer);
     opensh_app::splash::apply(vfs, &mut renderer);
-    opensh_app::prop_wash::apply(vfs, &mut renderer);
+    opensh_fxdata::prop_wash::apply(vfs, &mut renderer);
     opensh_app::sky_banks::apply(vfs, &mut renderer);
-    opensh_app::data_effects::DataEffectSet::load(vfs, &mut opensh_assets::AssetCache::new())
+    opensh_fxdata::data_effects::DataEffectSet::load(vfs, &mut opensh_assets::AssetCache::new())
         .apply(&mut renderer);
     Ok(renderer)
 }
