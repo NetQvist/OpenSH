@@ -8,6 +8,7 @@
 | Tree | `tree` | `UiTree`: parents from `ParentID` (fallback: the id's group, then page), canvas per page, absolute top-down canvas rectangles |
 | Place | `placement` | `PagePlacement`: uniform scale, centred screen pages, anchored HUD pieces |
 | Assets | `assets` | `TextureStore` (TGA → RGBA8 + sRGB-correct mip chain), `FontStore`/`BitmapFont`, `load_strings` |
+| Shape fields | `field` | distance fields of glyph and turning-piece outlines, made at load (`ShapeField`, see "Shape fields") |
 | Draw | `draw` | `Ui::draw(pages, viewport, state, overrides) -> DrawList` (quads, fills, placed rects) |
 | Raster | `raster` | CPU backend: `rasterize(list, textures, w, h, background) -> RgbaImage` |
 | GPU | `gpu` | GPU backend glue: `GpuUi::set(renderer, list, textures, w, h)` → `Renderer::set_ui`; `gpu::render_image` (headless) |
@@ -88,7 +89,7 @@ their 1920x1080 HUD with no wide item, and on 768 lines OAE's frame runs off the
 - An item tinted fully transparent at run time (`UiState::set_tint` with alpha 0) draws
   nothing but stays placed (its rectangle still counts, e.g. for an optic's opening).
 - Bitmap fonts: the atlas glyph rectangles (clamped to the atlas) drawn like any other
-  sprite. Metrics not in the files: line height = tallest glyph; advance = the glyph
+  sprite (magnified, with their shape fields: "Shape fields"). Metrics not in the files: line height = tallest glyph; advance = the glyph
   rectangle's width, no letter spacing (fitted to the original's station titles:
   `notes/observed/ui/hud.md`, "Station title label"); space = the common width of
   a fixed-pitch face, else the width of the digit `0` (fitted), else 40 % of the line
@@ -97,7 +98,49 @@ their 1920x1080 HUD with no wide item, and on 768 lines OAE's frame runs off the
   Typographic quotes no face has (cp1252 „ ‘ ’ “ ”, used by some German and French
   strings) borrow the plain `"` / `'` glyphs (ours); a code without a glyph (the no-break
   space) advances by a space (`game/languages.md`, "Fonts").
-- Not yet: MSDF fonts, procedural redraw of dials/needles (ADR 0008 preference 1 and 2).
+
+## Shape fields
+ADR 0008 preferences 1 and 2 for the art that is an outline: the font glyphs and the
+turning pieces (`Display=5`: dial needles, pointers, rings, knobs). The data's art is
+bitmaps with anti-aliased edges; OpenSH keeps drawing the data's pictures (colours, layout,
+advances, line heights, TABs, `TextStyle` all unchanged) and only redraws their outline:
+
+- **Outline** (`field::contour`): the half-coverage line of the rectangle's alpha, traced
+  by marching squares between texel centres (the rectangle continues as its edge texels,
+  as its quad's sampling does). Corners the anti-aliasing cut off (a cut of at most 1.5
+  texels between straight runs of at least 1.5 texels turning by 35° or more) are restored
+  where the runs' lines meet, within a texel of the cut.
+- **Field** (`field::msdf`): a multi-channel signed distance field of the outline at 2
+  field texels per texel, saturating 2 texels from it (after Chlumský's MSDF: edges
+  between corners coloured so the two at a corner share one channel, distances extended
+  past a corner along the edge's line; texels whose channels disagree with the outline
+  fall back to the plain distance). Built on all cores when the texture loads (the
+  turning pieces' crops, `field::requests`) or the font loads (its glyph rectangles, for
+  the atlases crisp text takes, `assets::crisp_text_atlas`): 0.05–0.25 s for a set's fonts,
+  0.03–1.4 s for its turning pieces; 2–8 MB per set.
+- **Check, per rectangle** (`field::Verdict`): a rectangle gets a field only if the field
+  gives back the bitmap: every partly covered texel (alpha 0.1–0.9) lies on an edge (a
+  neighbour across one half), else the art is a fade, glow, shadow or see-through stroke
+  (`Soft`); and the field's outline covers each texel as the bitmap's own half-cut
+  (bilinear alpha above one half) does to within a quarter of the texel
+  (`MAX_AREA_DIFF`, else `Mismatch`; tried with and without restored corners). All
+  others keep their bitmap. `real_ui_fields_census` prints every verdict.
+- **Drawing** (GPU only; `documentation/rendering/ui-scaling.md`, "Shape fields"): with
+  crisp text on, a quad whose source is a rectangle with a field and that is magnified
+  takes its coverage from the field (one-pixel ramp at any size) and its colour from the
+  texture as before (empty texels inside the rectangle carry their neighbours' colour for
+  the restored corners; premultiplied sampling never sees them otherwise). Drawn 1:1 or
+  smaller the bitmap is drawn unchanged. The CPU raster draws bitmaps only. Crisp text
+  off draws every bitmap as before.
+
+What the stock set gets (`real_ui_fields_census` lists every rectangle of all three sets):
+
+| Art | Field | Bitmap kept |
+|-----|-------|-------------|
+| Glyphs of the 13 faces crisp text takes | 690 of 1 009 glyph rectangles | glyphs with faint strokes or see-through parts (`Soft`, 186), small faces' one-texel diagonals whose outline differs (`Mismatch`, 133); faces crisp text does not take |
+| HUD gauge needles (`Indicators.tga`: battery, compressed air, CO2 and the like), the compass's ordered-course needle, the depth gauge's needle face, the hammer pointer, one TDC pointer (`tdc1.tga`, the 24-texel crop) | all of these | – |
+| The other TDC needles and pointers (`tdc.tga`, `tdc1.tga`), the chronometer hands, the large indicator pointer, the periscope's glass and needle, the volume knob, the map's target mark, the logo | – | drawn with soft shadows, fading tails or see-through glass (`Soft`) |
+| Dial faces, scales, tick marks, rims, bars and frames | – | painted into opaque pictures with the rest of the art: no outline to redraw |
 
 ## Headless tool
 ```

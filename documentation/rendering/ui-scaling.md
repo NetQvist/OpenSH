@@ -16,7 +16,7 @@ never written.
 | Option (`GraphicsSettings`) | Values | Renderer default | Game default | Why the game default |
 |---|---|---|---|---|
 | `ui_filter` | `Smooth` (Catmull-Rom), `Edges` (edge-directed), `Pixels` (sharp bilinear) | `Smooth` | `Edges` | the same art with cleaner arcs, rings and diagonals; no ringing; not dearer (below) |
-| `crisp_text` | on/off | off | on | same glyph shapes, sharp edges at 1440 and 2160 lines |
+| `crisp_text` | on/off | off | on | same glyph shapes, sharp edges at 1440 and 2160 lines; also the shape fields of glyphs and needles (off: every bitmap drawn as before) |
 | `sharpen` | 0–1 | 0 | 0 | a matter of taste; changes the 3D look |
 | `surface_detail` | 0–1 (the page: on/off) | 0 | off | adds relief the art does not have; kept opt-in for a faithful default |
 
@@ -105,7 +105,8 @@ compared (`ui_scaling` text samples):
   re-cut with a one-pixel ramp. Sharp, but 16× the atlas memory and load-time work, and
   its shapes are those of the cut upsampled coverage, so it adds no information.
   A multi-channel distance field (MSDF) keeps sharp corners only when built from vector
-  outlines, which bitmap fonts do not have.
+  outlines, which bitmap fonts do not have: OpenSH traces them from the coverage (below,
+  "Shape fields").
 - **Crisp coverage** (built): the bicubic coverage itself re-cut at one half with a ramp
   one screen pixel wide, `a' = clamp((a − ½) · scale + ½)`. Anti-aliased glyph coverage
   changes by about one per texel, so `(a − ½) · scale` is about the distance to the outline
@@ -120,6 +121,43 @@ when its glyphs are opaque with anti-aliased rims: of its texels with coverage a
 passes but one whose strokes are mostly half transparent (a stencil-like face; re-cutting
 at one half would thin it out), which keeps the soft filter. A mod pack's coloured face
 with hard alpha passes and is only smoothed.
+
+## Shape fields
+
+The outlines of the glyphs and of the turning pieces (dial needles, pointers) are traced
+from the data's pictures at load into multi-channel distance fields
+(`documentation/ui/pipeline.md`, "Shape fields", which also lists what gets one and what
+keeps its bitmap). The interface hands each texture's fields to the renderer as an atlas
+with a table of source rectangles (`Renderer::set_ui_texture_field`, `ui2d::UiField`, at
+most `MAX_UI_FIELD_RECTS` = 256 a texture); they sit in the texture's bind group (binding
+1 the atlas, RGBA8 linear; binding 2 the table, a uniform of 8 KB; textures without fields
+share a 1×1 empty one). The vertex shader looks the quad's source window up in the table
+(to 0.02 texel, mirrored or not) and passes the field's atlas position on. With crisp text
+on, a magnified quad (footprint below 1) with a field takes its coverage from the field:
+the median of the three channels, bilinear and clamped to the rectangle's field, as a
+distance in screen pixels through a one-pixel ramp. Its colour is the magnifying filter's
+as before, blended toward the texels' straight bilinear colour where the filtered sample
+has little coverage (at a restored corner just past the covered texels). Drawn 1:1 or
+smaller, or with crisp text off, nothing changes; quads without a field keep crisp
+coverage (glyphs) or the plain filter.
+
+Checks: `gpu_ui_fields` (synthetic art: identical at 1:1 with both filters; magnified 6×
+the square's rim pixels down to a third and its corner sharp, the turned needle's rim
+halved, both in the same place and with the same light); comparison images by the `page`
+example with `--crisp-text` and `--no-fields` (`documentation/ui/pipeline.md`).
+
+Cost: GPU time of the interface pass redrawn every frame at 2880×2160 with crisp text
+(the `page` example's `--bench 40`, median, four interleaved rounds; the spread within a
+case 0.002 ms but for single loaded runs):
+
+| Page | Before the fields | Fields off (`--no-fields`) | Fields |
+|------|-------------------|----------------------------|--------|
+| TDC (172 items) | 0.168 ms | 0.179 ms | 0.179 ms |
+| HUD layout (271 items) | 0.363 ms | 0.389 ms | 0.390 ms |
+
+The step of about 7 % comes with the wider bind group and the table lookup in the vertex
+shader, whether a texture has fields or not; drawing from the fields adds nothing
+measurable. Most frames reuse the layer (`ui-backend.md`) and pay none of it.
 
 ## 3D textures
 
