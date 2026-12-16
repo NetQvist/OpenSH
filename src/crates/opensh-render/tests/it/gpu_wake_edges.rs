@@ -134,7 +134,8 @@ fn gpu_wake_leaves_the_sea_ahead_of_the_stem_untouched() {
 
 /// The wake's foam seen from under the water (`documentation/rendering/effects/wakes.md`,
 /// "Foam from below"): a pale sheet over the dark surface outside Snell's window, in the
-/// look's colour from below.
+/// look's colour from below, a little brighter than the surface round it (not a sheet:
+/// `UNDERSIDE_FOAM_COVER`, `UNDERSIDE_FOAM_OVER_WATER`).
 #[test]
 fn gpu_wake_foam_shows_pale_from_below() {
     let Some(mut r) = renderer() else { return };
@@ -213,9 +214,10 @@ fn gpu_wake_foam_shows_pale_from_below() {
     for y in 0..HEIGHT / 2 {
         for x in WIDTH * 2 / 5..WIDTH * 3 / 5 {
             let d = lum(with.pixel(x, y)) - lum(without.pixel(x, y));
-            if d > 4.0 {
+            // (A subtle mottle: a level or more on a surface of about 17 of 255.)
+            if d > 0.9 {
                 brighter += 1;
-            } else if d < -4.0 {
+            } else if d < -0.9 {
                 darker += 1;
             }
         }

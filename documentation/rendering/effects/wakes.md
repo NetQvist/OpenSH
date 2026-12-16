@@ -199,7 +199,7 @@ has none:
   the stock foam frames' mean grey being 0.62), where our lit foam went darker than the water. The hull wash's spray takes the
   same hue (the generators' `UseShipWakeColor`), never brighter than white.
 - *Foam from below* (`underside` in `ocean.wgsl`): with the eye under water the wake's foam
-  (its lace in the still pattern, at 0.2 of the cover seen from above, `UNDERSIDE_FOAM_COVER`,
+  (its lace in the still pattern, at 0.6 of the cover seen from above, `UNDERSIDE_FOAM_COVER`,
   *our fit* to the observer's views of the original from under a boat and a ship at speed:
   a subtle grey mottle a little brighter than the surface round it, not a sheet) lies over
   the surface in the
@@ -210,7 +210,8 @@ has none:
   like the window's light: brighter than the water beside it, a shadow where it hides the
   bright window. Observed in the original stock game: the wake overhead a pale grey-blue,
   about 1.6 times as bright as the water beside it (`notes/observed/presentation/environment.md`,
-  "Wakes, spray and particles"; ours about 1.7).
+  "Wakes, spray and particles"; ours at most 1.6, `UNDERSIDE_FOAM_OVER_WATER`, where the
+  lace is thick, a level or two of 255 over most of it; `gpu_wake_foam_shows_pale_from_below`).
 - *Calm water beside the hull* (`slick`): out to about a beam and a half past the band
   (`1 − smoothstep(H + 0.5 beam, H + 1.5 beam + 4 m, |y|)`, from the stem to 1.3 L,
   from 0.5 to 3 m/s) and along the trail (`min(4 × intensity, 1)`) the short ripples are
