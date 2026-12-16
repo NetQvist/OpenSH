@@ -3,8 +3,7 @@
 //! briefing, boat, realism) → start; options with language, video and sound pages; the
 //! difficulty (realism) page; credits; quit confirmation. The Naval Academy is in
 //! [`super::academy`], the career set-up in [`super::career`], the museum in
-//! [`super::museum`]; multiplayer shows its first page as a stub with a working back
-//! button.
+//! [`super::museum`]; the multiplayer pages in [`net`].
 //!
 //! Items are found by their string id (`Text=`) where they have one, else by name or stock
 //! item id: the mods move and renumber some items but keep the string ids.
@@ -21,6 +20,7 @@ use crate::settings::{
 use crate::state::UiEvent;
 
 mod missions;
+pub mod net;
 mod options;
 mod settings;
 
@@ -209,7 +209,7 @@ impl Screen for MainMenu {
             Some(strings::ACADEMY) => Nav::Push(Box::new(super::academy::AcademyMenu)),
             // CAREER opens the profiles page first (observed).
             Some(strings::CAREER) => Nav::Push(Box::new(super::career::Profiles::default())),
-            Some(strings::MULTIPLAYER) => stub(cx, "multiplayer", &["Net Main"]),
+            Some(strings::MULTIPLAYER) => Nav::Push(Box::new(net::NetName::default())),
             Some(strings::MUSEUM) => Nav::Push(Box::new(super::museum::Museum::default())),
             // Over a running mission with a script, leaving goes through its summary first
             // (the observed page shown on leaving a mission; *ours*: reached by EXIT GAME).
@@ -237,14 +237,6 @@ impl Screen for MainMenu {
     fn back(&mut self, _cx: &mut ScreenCtx<'_>) -> Nav {
         Nav::Stay
     }
-}
-
-fn stub(cx: &mut ScreenCtx<'_>, name: &'static str, pages: &[&'static str]) -> Nav {
-    cx.emit(Action::NotAvailable(name));
-    Nav::Push(Box::new(Stub {
-        name,
-        pages: pages.to_vec(),
-    }))
 }
 
 /// A page OpenSH does not drive yet: shown as laid out, back returns.

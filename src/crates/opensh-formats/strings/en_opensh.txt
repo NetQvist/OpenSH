@@ -192,6 +192,13 @@
 90471=The weather's clouds. Flat: a painted layer. Volumetric: clouds with depth and light
 ; Credits page (90480-90499): OpenSH's own credits, rolled in the page's scroll
 90480=OPENSH||An open-source engine for the original game's data||Engine, tools and documentation|The OpenSH contributors||Written in Rust|Drawn with wgpu, windows by winit|and the crates named in the source||The original game and its data|belong to their makers||Thank you for playing
+; Multiplayer pages (90500-90519): the join page (OpenSH joins by address), the mission list
+90500=Host address
+90501=Hosts joined before
+90502=Connecting to %s ...
+90503=Not a host address: '%s'
+90504=This data set has no multiplayer missions: choose Generated on the session settings page.
+90505=Type the host's address (IP or name, optional :port) and choose Join game, or Create game to host.
 ; Text HUD (90600-90649)
 90600=PAUSED
 90601=x%s (running x%s)

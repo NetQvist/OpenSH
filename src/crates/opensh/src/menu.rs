@@ -437,6 +437,7 @@ impl FrontEnd {
             game_running,
             mission_summary: None,
             detected: false,
+            net: Default::default(),
             keys: Vec::new(),
             help_keys: Vec::new(),
             display: Default::default(),

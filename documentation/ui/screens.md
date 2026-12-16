@@ -52,7 +52,7 @@ rows for a mission without a player boat; Start sends the row as `MissionLaunch:
 Accept after "Are you sure?" (Yes keeps the switches and leaves); observed; ticked labels
 keep the normal colour, only the tick shows the check), `Options` (three language selectors listing the languages the set has, `game/languages.md`) → `Video` (check boxes, particle
 slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB) / `Controls` / `Graphics` / `Mod options`, `Credits`
-(below), `Stub` page for multiplayer.
+(below), the multiplayer pages (below).
 
 `screens::controls` (OpenSH's own page, *ours*: the original's options have no key
 remapping, only the keyboard language): the options page gets a "Controls" button (a narrowed
@@ -314,6 +314,12 @@ Window demo: `cargo run --release -p opensh-ui --example frontend -- --data ../a
 `cargo test -p opensh-ui --release --test real_ui_flow -- --ignored --nocapture`
 (stock 10, OAE 7, GWX 57 missions; Normal realism 29/32/36 %).
 
+## Multiplayer pages
+
+`screens::frontend::net` drives the data's `Net …` pages (name, join by address, the
+host's settings, the session room, results and ranking, the battle chat, the final and status
+pages) with plain models: `multiplayer-pages.md`.
+
 ## Credits page
 
 `screens::frontend::Credits`: the porthole scene (`background`, `Page Credits`), the data's
@@ -346,8 +352,9 @@ other input goes to it): the museum, the final page (the mission summary) and th
 boxes of the menus are the data's contexts there, and it works on every other front-end screen
 too (a screen that captures keys, the controls page, takes the key first). The keys come from
 the table (`FrontEndData::help_keys`, `KeyMap::key_names("help")`, set when the front end opens
-and after `keys.ini` changes), so a rebound Help key works. Spectator, Effects and Edit
-belong to multiplayer, the effects viewer and the mission editor, out of scope.
+and after `keys.ini` changes), so a rebound Help key works. Spectator (multiplayer's
+observer, whose page has no items) is not wired to the key; Effects and Edit belong to the
+effects viewer and the mission editor, out of scope.
 
 **Sections beyond the layout's buttons.** The packs' layouts have eight section buttons
 (`0x22000001`..`0x22000008`, string 3950 + n), stock four; GWX's English help file has a ninth

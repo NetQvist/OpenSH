@@ -140,6 +140,8 @@ pub enum Action {
     /// The controls page's new keys: per changed command (name as in the data), its keys
     /// (names as in the overrides file), `None` for the data set's own keys.
     KeysChanged(Vec<(String, Option<Vec<String>>)>),
+    /// A multiplayer page's choice ([`frontend::net`]).
+    Net(frontend::net::NetAction),
 }
 
 /// The data the front end works on: settings, realism presets, mission list.
@@ -189,6 +191,8 @@ pub struct FrontEndData {
     /// open; [`museum::MuseumView`]). The game draws it while the museum is the current
     /// screen.
     pub museum_view: Option<museum::MuseumView>,
+    /// What the multiplayer pages show, set by the game ([`frontend::net::NetData`]).
+    pub net: frontend::net::NetData,
 }
 
 /// The hovered item's tooltip beside the `pointer` ([`Screen::cursor_tooltips`]).

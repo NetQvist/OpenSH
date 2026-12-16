@@ -187,6 +187,13 @@
 90471=Die Wolken des Wetters. Flach: eine gemalte Schicht. Volumetrisch: Wolken mit Tiefe und Licht
 ; Credits page (90480-90499)
 90480=OPENSH||Eine quelloffene Engine für die Daten des Originalspiels||Engine, Werkzeuge und Dokumentation|Die Mitwirkenden von OpenSH||Geschrieben in Rust|Gezeichnet mit wgpu, Fenster mit winit|und den im Quelltext genannten Crates||Das Originalspiel und seine Daten|gehören ihren Urhebern||Danke fürs Spielen
+; Multiplayer pages (90500-90519)
+90500=Adresse des Hosts
+90501=Zuletzt verbundene Hosts
+90502=Verbinde mit %s ...
+90503=Keine Host-Adresse: '%s'
+90504=Dieser Datensatz hat keine Mehrspieler-Missionen: auf der Seite der Sitzungseinstellungen Generiert wählen.
+90505=Adresse des Hosts eingeben (IP oder Name, optional :Port) und Beitreten wählen, oder Erstellen, um ein Spiel zu leiten.
 ; Text HUD (90600-90649)
 90600=PAUSE
 90601=x%s (läuft x%s)
