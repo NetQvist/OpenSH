@@ -162,6 +162,15 @@ impl Game {
         {
             return;
         }
+        // A ping without an active sonar: the sound man's "sonar off" line, as his menu's
+        // sonar orders get (`officer_gate`), and nothing is sent.
+        if !player.sonar_fitted && matches!(action, Action::SonarPing) {
+            self.log.report_asked(
+                snap.tick,
+                opensh_gamesound::speech::Report::Refusal(opensh_sim::crew::CrewRefusal::SonarOff),
+            );
+            return;
+        }
         let helm_held = player
             .crew
             .as_ref()

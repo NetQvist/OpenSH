@@ -39,8 +39,6 @@
   per knot of flank speed (28 boats, 8 ships) only where the data has no `eng_rpm`, and
   one rate for all of a unit's shafts (no set's data has more than one `Propulsion` per
   unit: one plant, its screws a list of nodes).
-- Sonar ping is sent without knowing whether the boat has active sonar (no field in
-  `PlayerView`); the simulation decides.
 - Sound: the escort's ping interval is our reading of the data's sonar detection time
   (not observed); no periscope/bridge up-down sounds (the table has none outside the 2D menu
   sounds); a career crew's men carry no voice (the barracks keep no `VoiceIdx`: our cast

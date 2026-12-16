@@ -271,7 +271,7 @@ hand OpenSH's own Fire, above) and `Cam_wheel_zoom` (the wheel: OpenSH's zoom ha
 | OAE Ctrl+`W` / Ctrl+`Q` | the weather report / the nearest visual contact | yes (the pack's `Report_weather`, `Report_nearest_visual_contact`) |
 | GWX Shift+`L` | the weapons officer identifies the target | yes (the pack's `WP_Identify_target`) |
 | `Z` | silent running on / off | yes |
-| Shift+`H` | active sonar ping along the view bearing (sent even if the boat has no sonar; the snapshot does not say) | new |
+| Shift+`H` | active sonar ping along the view bearing; a boat without an active sonar (`PlayerView::sonar_fitted`) sends nothing and the sound man answers "sonar off" (the data's line and voice, as his menu's sonar orders) | new |
 | `R` | the radar page: a heading-up scope over the 3D view (the data's `Radar_view`; the data has no layout for it, only the radio room's view; `opensh::radar_page`): rings at quarters of the range, the beam, the echoes; `Esc` closes | new |
 | Ctrl+`R` | on the radar page, the next range scale (the data's `Radar_toggle_range`, no key in any set; the set's range, a half, a quarter: *guess*) | new |
 | Shift+`R` | radar on / off (the data binds no key to `Radar_toggle_on_off`; ours); the HUD line shows the set, its contacts, the warning receiver's state (no bearing) and the decoys left | new |
