@@ -219,6 +219,9 @@ const RANGE: f32 = 12_000.0;
 const MAX_HULLS: usize = 64;
 /// Steps of the integration of a particle's flight over its curves.
 const STEPS: usize = 6;
+/// How far (m) a hull lies below its mean waterline before its generators' heights follow
+/// it down (*our fit*: a seaway's heave and pitch are within it).
+const SINK_SLACK: f32 = 0.5;
 /// Soft edge (m) of a height window.
 const HEIGHT_SOFT: f32 = 0.3;
 /// Share of the hull's run a particle that moves with the hull (`LocalMovement`) still
@@ -380,7 +383,13 @@ fn hull_emitter(
         .sum::<f32>()
         / 3.0;
     let node2 = centre + fwd * (bow.model_ahead - e.position.z) + side * e.position.x;
-    let node = Vec3::new(node2.x, mean + e.position.y, node2.y);
+    // The node rides at its place over the hull's mean waterline; a hull that has sunk
+    // or trimmed below that (a boat diving, bow first) takes it down with it, past half a metre
+    // of slack (a surfaced hull's heave and pitch in a seaway stay as they were).
+    let sunk = bow.attitude.map_or(0.0, |[origin, rise]| {
+        (mean - (origin - rise * e.position.z) - SINK_SLACK).max(0.0)
+    });
+    let node = Vec3::new(node2.x, mean + e.position.y - sunk, node2.y);
     // The stem (the waterline's fore end) the bow's spray is kept outside of.
     let stem = centre + fwd * bow.forward.clamp(0.0, 0.5 * l);
     let lag = if e.local { LOCAL_LAG } else { 1.0 };
@@ -663,6 +672,7 @@ mod tests {
                 spray: Some(HullSprayId(0)),
                 model_ahead: 0.0,
                 exhaust,
+                attitude: None,
             }),
             trail: Vec::new(),
         }

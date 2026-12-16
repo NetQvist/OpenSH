@@ -60,6 +60,14 @@ const WASH_SPLIT: f32 = 3.0;
 /// the data's length unit and hundreds overlap; drawn as given the cloud was a white blob, the
 /// observed one a soft pale veil the hull shows through).
 const WASH_DATA_OPACITY: f32 = 0.12;
+/// The data bubbles' rise against the data's velocity and weight read in the 10 m unit
+/// (*our fit*: at 2 m/s and more the cloud stood up from the screws like a column at flank
+/// where a fast boat's wash should stream aft; the observer, 2026-12-16).
+const WASH_DATA_RISE: f32 = 0.35;
+/// Share of the boat's speed at which the slipstream carries the data bubbles aft at full
+/// throttle (*our fit*, as above: the cloud reaches half as far again behind the screws at
+/// flank; none at rest).
+const WASH_DATA_PUSH: f32 = 1.5;
 /// Gravity (m/s²): a bitmap's `Weight` is read as a share of it (negative: buoyant).
 const GRAVITY: f32 = 9.81;
 
@@ -407,8 +415,15 @@ fn data_bubbles(
             let theta = TAU * r(2) + phi;
             // Born anywhere on the disc; the jet widens as it slows (ours).
             let rho = s.radius * (r(3).sqrt() + 0.3 * a.sqrt());
-            let rise = b.velocity * a + Vec3::Y * 0.5 * accel * a * a;
-            let pos = s.hub - s.velocity * a + (e1 * theta.cos() + e2 * theta.sin()) * rho + rise;
+            let rise = (b.velocity * a + Vec3::Y * 0.5 * accel * a * a) * WASH_DATA_RISE;
+            // The slipstream carries the cloud aft with the boat's speed and the throttle
+            // (none at rest), relaxing over [`WASH_TAU`].
+            let aft =
+                WASH_DATA_PUSH * s.velocity.length() * WASH_TAU * (1.0 - (-a / WASH_TAU).exp());
+            let pos = s.hub - s.velocity * a
+                + w * aft
+                + (e1 * theta.cos() + e2 * theta.sin()) * rho
+                + rise;
             if pos.y > level - 0.15 {
                 continue;
             }
@@ -714,14 +729,18 @@ mod tests {
             assert!(off.z.abs() < 1e-3, "not pushed aft: {off}");
             assert!(Vec2::new(off.x, off.z).length() < 1.5 * s.radius, "{off}");
         }
-        // Under way the cloud trails by the boat's speed over the life only.
+        // Under way the cloud trails by the boat's speed over the life
         let moving = ScrewVisual {
             velocity: Vec3::new(0.0, 0.0, -3.5),
             ..s
         };
         let d = derive(&data_state(vec![moving], 30.0), 1.0, Vec3::ZERO, &flat);
         let far = d.groups[0].iter().map(|p| p.pos.z).fold(f32::MIN, f32::max);
-        assert!(far < 3.5 * 2.02 + 0.1, "{far}");
+        // (and as far again as the slipstream carries it at full throttle).
+        assert!(
+            far > 3.5 * 2.02 * 0.9 && far < 3.5 * (2.02 + 1.5 * 1.2),
+            "{far}"
+        );
     }
 
     #[test]

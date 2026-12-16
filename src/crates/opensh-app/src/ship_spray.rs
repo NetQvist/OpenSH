@@ -78,6 +78,7 @@ impl BowSpray {
             spray: None,
             model_ahead: 0.0,
             exhaust: 0.0,
+            attitude: None,
         }
     }
 

@@ -237,8 +237,10 @@ has none:
   × 6 m); foam `0.85·min(intensity·(0.85 + 0.3 s)(0.9 + 0.2 n_L), 1.6)` with `s` the streak
   noise stretched along the trail (cells ≈ 16 m × 1.6 m) and `n_L` the large patches: an
   even band of soft lace (below), as bright as the band along the hull, never holes;
-  intensity `opacity·(0.7 + 0.3 smoothstep(1, 8 m/s, U))·max(white(a/T), 0.5·share(κ)·(1
-  − smoothstep(2T, 6T, a)))` with `white(f) = 1 − smoothstep(0.3, 0.8, f)` (`wake::white_strip`,
+  intensity `opacity·(0.7 + 0.3 smoothstep(1, 8 m/s, U))·max(white(a/T), 0.25·share(κ)·(1
+  − smoothstep(0.8T, T_end, a)))`, `T_end = min(6T, 180 s)` (`wake::hull_lifetime`: the
+  stock boat's three minutes, kept for the packs' longer strips, or a turn at flank left
+  kilometres of band) with `white(f) = 1 − smoothstep(0.3, 0.8, f)` (`wake::white_strip`,
   `trail_speed_share`): full over the first 0.3 of the strip time, half gone by 0.55, gone by
   0.8 (*our fit*: the boat at flank leaves an even band about 0.6 of the strip time long,
   fading softly over its last part, about 5–6 hull lengths with the GWX set's 70 s; the
@@ -246,7 +248,7 @@ has none:
   length; a slow convoy's trails a soft grey speckle where the boat's at flank is a bright
   band, though the merchants' data opacity is full from 2.7 m/s: the speed share), then a
   pale band (sub-grid ripple variance × (1 − 0.6 slick), so the sun glitter shows it) that
-  holds for about a minute and is gone by `6T` (*our fit* to the observed old arcs).
+  fades from the white's end and is gone by `T_end` (*our fit* to the observed old arcs).
   `share(κ) = 0.2 + 0.8 smoothstep(0.0008, 0.0033, κ)` of the path's curvature κ (rad/m,
   mean over a hull
   length): a turn's band is broad and plain, a straight run's faint (*guess*). No round
@@ -283,6 +285,9 @@ has none:
      there is wider by `w_sweep = 0.5·(0.5 L)·sin β` (the after body, half the length,
      swept sideways; none for torpedoes): most where the rudder is reversed (`κ₁ = −κ₂`),
      the broad smeared patch behind the stern observed (`reversing_the_rudder_lays_a_hook`).
+     Within a quarter length of the curve's ends there is no path on one side to compare:
+     no sweep there (the stern's own point in a steady turn laid a round patch wider than
+     the band).
   3. *Resampling*: by arc length, a point every `step` metres or every 6° of turning
      (`MAX_STEP_TURN`), whichever comes first, `step = max(length/63, length/16)`, both
      grown ×1.3 until the points fit the 64 of a wake: the same curve for fast and slow,

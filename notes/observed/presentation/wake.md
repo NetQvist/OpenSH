@@ -309,6 +309,18 @@ The data behind these (read from the GWX set's bytes, 2026-12-15): the Type VIIC
 wake strips carries a distance or detail value. The Type VIIC's start half width (9 m in
 both sets) is 1.45 of its 6.2 m beam: three beams across, the band observed from above.
 
+## OpenSH's wake against the original's (the observer, 2026-12-16, screenshots of ours)
+
+The observer's judgement of OpenSH's views with the GWX set, as differences from the
+original's:
+
+- Turning at flank, from above: a round patch wider than the band at the stern. Wrong.
+- Turning at flank, from afar: the trail far too long (an arc of well over a kilometre).
+- Diving at flank: white water still thrown at the surface over the bow with the bow long
+  under (seen from above and from below), while the tower is still out.
+- Dived at flank, from astern under water: the screws' bubble cloud rises too steeply; at
+  speed it should stream further aft.
+
 ## What it means for OpenSH (our note)
 
 - Wake strength and length grow with speed: little at 5 kn, full white from about 10 kn.

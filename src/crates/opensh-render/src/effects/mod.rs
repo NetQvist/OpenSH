@@ -267,6 +267,10 @@ pub struct BowSpray {
     /// How hard the boat's diesels run, 0 … 1 (0: stopped or on the motors): its exhaust
     /// generators draw while above 0.
     pub exhaust: f32,
+    /// Where the hull is now: the height (m) of the model's origin and its rise per metre
+    /// ahead (the trim), so a generator's height window sees a bow that has gone under in
+    /// a dive. `None`: the hull lies at its waterline.
+    pub attitude: Option<[f32; 2]>,
 }
 
 /// A short-lived event at a point.

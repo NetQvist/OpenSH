@@ -230,7 +230,9 @@ for every surface hull, not only the nearest (`opensh_render::effects::hull_spra
   10 m/s, `MinParameters`: velocity, weight, size, opacity, life, density and `LocalWind`
   at `Min`, rising linearly to the generator's own at `Max`; none outside) and the height
   window (`FastGenHeightControl` × 10 m, the node's height over the sea now, soft over
-  0.3 m). A bitmap's material is looked up in the `.val`, then the material library,
+  0.3 m; the node rides over the hull's mean waterline and follows a hull that lies more
+  than 0.5 m below it, `BowSpray::attitude`: a diving boat's bow generators stop once the
+  stem is about 3 m under, the tower still out). A bitmap's material is looked up in the `.val`, then the material library,
   then any library file that holds a textured material of that id
   (`LibraryIndex::material_file`: the packs' boats name materials of their effect
   libraries; unresolved, their stems drew untextured, opaque discs). Up to 24 textures

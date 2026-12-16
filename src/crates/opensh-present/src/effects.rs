@@ -1528,6 +1528,11 @@ impl EffectsTracker {
                         let mut r = b.to_render(ahead(pose_point(pose, b.position)));
                         r.spray = class_spray;
                         r.model_ahead = ahead(pose_point(pose, glam::Vec3::ZERO));
+                        // Where the hull is now (a diving boat's bow goes under before
+                        // its tower): the origin's height and the rise ahead of it.
+                        let origin = pose_point(pose, glam::Vec3::ZERO).y;
+                        let ahead10 = pose_point(pose, glam::Vec3::new(0.0, 0.0, -10.0)).y;
+                        r.attitude = Some([origin as f32, ((ahead10 - origin) / 10.0) as f32]);
                         r.exhaust = exhaust;
                         r
                     })

@@ -45,10 +45,13 @@ renderer.set_effect_sprite(EffectSprite::Wash(i), Some((&texture, SpriteAlpha::A
   100 m and 350 m, *Likely*; read as metres the cloud was gone at 35 m, where it is seen). A particle lives `Life × LifeScale`
   (2.1 s ± its variation), is born anywhere on the disc (radius from the node's mesh) and
   left in the water (`hub − velocity·a`, the data's `InertiaCoef` 0), swirled round the axis
-  (the jet's widening `0.3 r √a` and the swirl of the procedural bubbles below: ours) but not
-  pushed aft (the data gives no aft velocity; with the procedural jet's push the sprites
-  streamed out into a long, sparse cone of single "snowflakes" where the original's cloud is
-  compact round the stern), rising by its `Velocity` (in the data's 10 m unit: 2 m/s up) and `Weight` (−0.1 × 9.81
+  (the jet's widening `0.3 r √a` and the swirl of the procedural bubbles below: ours),
+  carried aft by the slipstream at 1.5 × the boat's speed relaxing over 1.5 s
+  (`WASH_DATA_PUSH`, *our fit*: none at rest, at flank the cloud reaches about twice as far
+  behind the screws as the boat's speed over the life alone; the procedural jet's push by
+  the tip speed streamed the sprites out into a long, sparse cone of single "snowflakes"),
+  rising by 0.35 (`WASH_DATA_RISE`, *our fit*: as given the cloud stood up from the screws
+  at flank) of its `Velocity` (in the data's 10 m unit: 2 m/s up) and `Weight` (−0.1 × 9.81
   m/s²); its width is `Size × SizeScale` (± variation) × the size curve in the same unit
   (2.7 m growing to 6.75 m: at 8 kn dived the cloud reaches 15–20 m aft and a few metres
   up, as observed), its opacity `Opacity` (± variation) × the opacity curve × 0.12

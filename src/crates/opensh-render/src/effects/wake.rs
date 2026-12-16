@@ -324,8 +324,23 @@ pub const BUBBLE_DECAY: f32 = 25.0;
 /// arcs lie beside the new trail as wide faint bands, slowly fading, still there two to
 /// three minutes later; `notes/observed/presentation/wake.md`).
 const HULL_LIFETIME_STRIPS: f32 = 6.0;
-/// Intensity of that pale band (per foam opacity; the white strip starts at 1).
-const PALE_BAND: f32 = 0.5;
+/// Longest life (s) of a surface hull's trail: the observed old arcs are of the stock set's
+/// 30 s strips (gone by about three minutes); a set with longer strips (GWX's boat 70 s)
+/// keeps that time, or a turn at flank left kilometres of band behind it (the observer,
+/// 2026-12-16: far too long). *Our fit*.
+const HULL_LIFETIME_MAX: f32 = 180.0;
+/// Intensity of that pale band (per foam opacity; the white strip starts at 1): faint, a
+/// trace of lace where the white was (*our fit*; 0.5 read as the white strip going on).
+const PALE_BAND: f32 = 0.25;
+
+/// Seconds a surface hull's trail lasts: [`HULL_LIFETIME_STRIPS`] strip times, at most
+/// [`HULL_LIFETIME_MAX`] and at least the strip's own time and a half.
+fn hull_lifetime(w: &OwnedWake) -> f32 {
+    let t = hull_strip_time(w);
+    (HULL_LIFETIME_STRIPS * t)
+        .min(HULL_LIFETIME_MAX)
+        .max(1.5 * t)
+}
 
 /// Share of the pale band left where the path curls by `curl` rad/m: a turn's band shows
 /// (observed: the old arcs of a hard turn lie as broad pale bands), a straight run's
@@ -340,7 +355,7 @@ fn pale_share(curl: f32) -> f32 {
 /// Lifetime (s) of a wake's trail: points older than this are dropped.
 fn lifetime(w: &OwnedWake) -> f32 {
     match w.kind {
-        WakeKind::Hull => HULL_LIFETIME_STRIPS * hull_strip_time(w),
+        WakeKind::Hull => hull_lifetime(w),
         WakeKind::Submerged { .. } => 300.0,
         WakeKind::Bubbles { .. } => BUBBLE_LIFETIME,
     }
@@ -391,8 +406,9 @@ pub(crate) fn trail_intensity(w: &OwnedWake, a: f32, speed: f32, curl: f32) -> f
     match w.kind {
         WakeKind::Hull => {
             let f = a / hull_strip_time(w);
-            let pale =
-                PALE_BAND * pale_share(curl) * (1.0 - smoothstep(2.0, HULL_LIFETIME_STRIPS, f));
+            // The pale band fades from the white strip's end to the trail's.
+            let last = hull_lifetime(w) / hull_strip_time(w);
+            let pale = PALE_BAND * pale_share(curl) * (1.0 - smoothstep(0.8, last, f));
             hull_opacity(w, speed) * trail_speed_share(speed) * white_strip(f).max(pale)
         }
         WakeKind::Submerged { depth } => {
@@ -715,7 +731,11 @@ fn curve_trail_into(
             }
         };
         curl[j] = mean(lo, hi).abs();
-        let k = (mean(lo, j) - mean(j, hi)).abs() * h;
+        // (At the curve's ends one side has no path to average: no sweep there. The
+        // stern's own point compared a steady turn with nothing and laid a round patch
+        // wider than the band behind the stern.)
+        let known = ((arc[j] - arc[lo]).min(arc[hi] - arc[j]) / (0.5 * h)).clamp(0.0, 1.0);
+        let k = (mean(lo, j) - mean(j, hi)).abs() * h * known * known * (3.0 - 2.0 * known);
         sweep[j] = k / (1.0 + k * k).sqrt();
     }
     // 3. Resample by arc length and turning.
@@ -1645,7 +1665,7 @@ mod tests {
         assert!(trail_intensity(&w, 0.0, w.speed, TURN) > 1.0);
         assert!(trail_intensity(&w, 0.65 * t, w.speed, TURN) < 0.7);
         let pale = trail_intensity(&w, 1.2 * t, w.speed, TURN);
-        assert!(pale > 0.4 && pale < 0.8, "{pale}");
+        assert!(pale > 0.2 && pale < 0.4, "{pale}");
         assert!(trail_intensity(&w, 3.0 * t, w.speed, TURN) < pale);
         assert_eq!(trail_intensity(&w, lifetime(&w), w.speed, TURN), 0.0);
         // On a straight run the pale band is faint: the white fades into the sea.
@@ -2148,6 +2168,13 @@ mod tests {
             worst = worst.max((p.pos.length() - r).abs());
         }
         assert!(worst < 0.3, "off the circle by {worst:.2} m");
+        // No sweep at the stern's own point (it laid a round patch behind the stern in a
+        // steady turn) nor at the old end.
+        assert!(
+            c[0].sweep < 1e-3 && c[c.len() - 1].sweep < 1e-3,
+            "{}",
+            c[0].sweep
+        );
         for pair in c.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             // The chord's sagitta on this circle.
@@ -2462,6 +2489,7 @@ mod tests {
                 spray: None,
                 model_ahead: 0.0,
                 exhaust: 0.0,
+                attitude: None,
             }),
             ..plain.clone()
         };
