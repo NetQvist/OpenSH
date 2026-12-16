@@ -81,15 +81,19 @@ has none:
   (`(0.85 + 0.3 streak)(0.9 + 0.2 n_L)`), 0.65 as dense alongside as behind the stern
   (`WAKE_STRIP_ALONGSIDE`, full from 1.1 L), its strength the trail's at the stern
   (`opacity × (0.7 + 0.3 smoothstep(1, 8 m/s, U))`, `wake::bow_strength` = `trail_intensity`
-  at age 0), drawn at 0.85. From 3 to 5.7 m/s, a churned wash builds against the waterline,
-  about half a beam of white each side and never the same along the hull: its reach is
-  `beam · (0.22 + 0.5 surge + 0.3 shoulder)(0.75 + 0.5 streak)` (full to a fifth of the
-  reach, then fading out; the distance bent ±15 % each by the foam pattern and the patches),
-  its density `0.55 + 0.5 n_L + 0.45 streak` (lace in the thin stretches, closing to white
-  in the thick ones). `surge` is noise in the flow frame (cells 13 m along, 6 m across, so
-  the two sides differ), which stays with the water: the surges run aft along the hull at
-  the boat's speed. `shoulder` widens it at the bow shoulders (0.02–0.1 L in, out by
-  0.2–0.5 L). A band of one width and one density along the whole hull read as a painted
+  at age 0), drawn at 0.85. From 3 to 5.7 m/s, a churned wash builds round the hull,
+  opening out from the stem like the bow wave that lays it to about a beam of white each
+  side by mid-length, and never the same along the hull: its reach from the waterline is
+  `beam · (0.3 + 0.8 open + 0.3 shoulder)(0.55 + 0.9 surge)(0.75 + 0.5 streak)` (full to a
+  fifth of the reach, then fading out; the distance bent ±15 % each by the foam pattern and
+  the patches), going over to the trail's width between 0.85 and 1.15 L; its density
+  `0.55 + 0.5 n_L + 0.45 streak` (lace in the thin stretches, closing to white in the thick
+  ones). `open` is `smoothstep(0, 0.45 L, x)`. `surge` is noise in the flow frame (cells
+  13 m along, 6 m across, so the two sides differ), which stays with the water: the surges
+  run aft along the hull at the boat's speed. `shoulder` widens it at the bow shoulders
+  (0.02–0.1 L in, out by 0.2–0.5 L). The width is *our fit* to the observer's photographs
+  of surfaced submarines at speed (a hull in white water some three beams wide; half a beam
+  each side read as too narrow, and a band of one width and one density as a painted
   stripe. The wash stays continuous through hard turns (*our fit* to the observer's views of
   the original from straight above, from ahead and close at the bow,
   `notes/observed/presentation/wake.md`). A little white at the stem's waterline
