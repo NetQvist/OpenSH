@@ -162,7 +162,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     and small-scale waves therefore widen the glitter path instead of flickering (after
     Bruneton, Neyret & Holzschuch, "Real-time Realistic Ocean Lighting using Seamless
     Transitions from Geometry to BRDF", 2010), plus a broad, faint lobe (`α² + 0.03`, weight
-    0.35: the sheen round the glitter). The sum, the moon's glint included, is softly capped
+    0.35: the sheen round the glitter). The sum is softly capped
     at 2 × the luminance of the sky just above the horizon, falling towards steeper views as
     `(1 − sin depression)^8` (`g·C/(C + g)`, `GLINT_OVER_HORIZON`, `GLINT_CAP_VIEW_POWER`: the
     original's glitter is brightest just under the horizon and a dim sheen near the camera,
@@ -173,8 +173,17 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     half grey (`GLINT_NEUTRAL`: the stock tables' `SunReflectColor` is grey from 15° up).
     *Our fit* to the daylight comparison (`notes/observed/presentation/daylight.md`): the
     original's glitter is a broad silver sheen, never clipped; ours was a clipped white
-    column at a low sun with the hull a black cut-out in it (the meter exposed for it), and
-    a low moon drew an orange column. Fires' glints are not capped;
+    column at a low sun with the hull a black cut-out in it (the meter exposed for it). Fires'
+    glints are not capped;
+  - moon glint (the moon's glitter path): the same GGX lobe for the moon's light (dimmed by
+    the deck), softly capped on its own at 0.5 × the moonlight's illuminance (luminance of
+    `frame.weather.moon_light`, `MOON_GLINT_OVER_LIGHT`, no fall towards steeper views) and
+    made half grey: a silver column with the swell in it from the horizon to below the
+    moon, a ship in it a dark cut-out. Under the sun's cap (2 × the night horizon, which is
+    near black) the path was gone: full moon 21° up, 6 m/s, clear, the path 34 against the
+    sea's 22 sRGB just under the horizon, now 56 against 25 with a boat at 700 m in it at
+    2–3. *Our choice* (the original draws no moon, `notes/observed/presentation/daylight.md`):
+    a clearly visible path that never clips; a low moon's path stays grey, not orange;
   - water body: mostly the water look's light colour, its dark colour mixed in looking
     straight down (mixed by `1 − 0.35 (n·v)²`, `STEEP_DARK`: the original's sea right below
     the camera is grey-teal, not dark), times 0.7–1.3 by the wave faces turned to or from
@@ -244,28 +253,57 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   - From the data (`opensh_app::sea::WaterTables`, `notes/formats/env.md`): the sea
     region's `EnvColors` table (`WaterLightColor` → `light`, `WaterDarkColor` → `dark`,
     `FogColor` → `haze`, blended by sun altitude; weather type 0 clear, 1 broken cloud, 2
-    overcast/storm, our mapping), `EnvData.ReflBias` → `reflect_min`, the wind band's
+    overcast/storm, our mapping), `EnvData.ReflBias` × `REFLECT_BIAS_SCALE` (0.1, our fit: OAE's 0.5 read as the reflectance itself made the whole sea a pale mirror of the sky) → `reflect_min`, the wind band's
     `ReflIntensity` → `reflect_max`, `EnvData.FresnelCoef` → `fresnel_power` (our reading,
     fitted to observed screenshots of the original above; stock: 0, 0.9, 10).
   - The game sets it every frame in `sky::MissionSky::apply` (region at the mission origin,
     sun elevation, wind); the viewer once from the Atlantic table at the `--sun-*` or
     `--clock` sun.
 - <a id="sea-by-position"></a>**Sea by position** (`Renderer::set_sea_scale`,
-  `opensh_core::sea_scale`; `simulation/sea.md` "Sea by position"): the field is scaled in
-  height where the weather's fronts give another sea than the field's. The uniform carries the
-  12 × 12 corner values of a world lattice of 5 km cells round the player's boat (the
-  snapshot's `sea_scale`) and the camera's position in it (`f64` on the CPU, so the scale is
-  anchored to the world, never to the camera or the render origin); the shader blends the
-  corners bilinearly at each vertex and pixel (`sea_scale_at`) and scales the displacement
-  (drawn surface and motion vectors), the slopes and the Jacobian (foam), and the slope
-  variances by the square. The CPU's heights scale alike (`surface_height`,
-  `displacement_at`, the game's `SeaGrids::sample_reference`, set from the snapshot through
-  `SeaWorker::set_scale` and `SeaUpload::apply`), so markers, spray and hulls agree with the
-  drawn sea. A uniform lattice (the default) draws the field byte for byte as before. Cost: one
-  bilinear lookup of the uniform per vertex and per foam or shading sample (no textures, no
-  second field). Test `gpu_ocean_scale_is_drawn_and_anchored_to_the_world` (uniform = as
-  before; a rougher lattice changes the picture; the same world point through two render
-  origins renders the same).
+  `opensh_core::sea_scale`; `simulation/sea.md` "Sea by position"): where the weather's
+  fronts give another sea than the field's, the sea there is the field scaled by `s` in
+  height *and* in length. The uniform carries the 12 × 12 corner values of a world lattice
+  of 5 km cells round the player's boat (the snapshot's `sea_scale`) and the camera's
+  position in it (`f64` on the CPU, so the scale is anchored to the world, never to the
+  camera or the render origin); the shader blends the corners bilinearly at each vertex and
+  pixel (`sea_scale_at`).
+  - *Own wave lengths*: a fully developed sea of another wind is, to a good approximation,
+    the same field scaled uniformly (Pierson–Moskowitz: the significant height and the peak
+    wave length both go with the wind speed squared), so where the scale is `s` the waves
+    are about `s` times longer as well as higher. `opensh_core::sea_scale::length_levels(s)`
+    quantises the length to levels 2^(k/4) (`k` −8..8: ¼ to 4 times the field's,
+    `LEVEL_RANGE`; beyond, the end level and only the height scales) and returns
+    `[(length, amplitude); 2]`: the surface at world `p` is `Σ amplitude × D(p / length)`
+    (the field's displacement `D` at the world position divided by the level's length,
+    anchored to the world's origin), its slopes and the Jacobian's derivative terms
+    `Σ amplitude / length × ∇D`, slope variances by the square. Nearer a level than a
+    quarter of the step only that level is drawn (one sample; `LEVEL_BLEND`); between, the
+    two levels round `s` are cross-faded by a smoothstep with weights `w`, and the
+    amplitudes `s × w × length / √((w₀ length₀)² + (w₁ length₁)²)` keep the RMS height `s`
+    (the two fields taken as independent). The first entry carries the larger weight; the
+    second's amplitude is 0 where one level is drawn alone. At `s` = 1 (and within about
+    ±4 % of it) the field is drawn at its own lengths: near the player's boat nothing
+    changes. *Our simplification*: the time stays the field's, so a level's phase speed is
+    off by √length (a longer level's waves run too slowly), and a level's foam threshold is
+    the field's (the shape is similar, so whitecaps cover about the same share).
+  - *Shader*: the uniform's `levels` hold, per level, the camera's texture offset in each
+    cascade at `camera / length` and in the turned copy of the smallest cascade (worked out
+    in `f64`, so every level is anchored to the world as the field is), and 1 / length. The
+    vertex shader, the motion vectors and the foam's Jacobian read each level at its own
+    mip (`log2(spacing / length …)`); the pixel shader reads the cascades with explicit
+    gradients (`textureSampleGrad`; the level and the texture scale change from pixel to
+    pixel) and reads the second level only where it has weight. The CPU's heights follow
+    the same levels (`surface_height`, `displacement_at`, the game's
+    `SeaGrids::sample_reference` and `displacement_reference`, set from the snapshot through
+    `SeaWorker::set_scale` and `SeaUpload::apply`), so markers, spray and hulls agree with
+    the drawn sea.
+  - *Cost*: one bilinear lookup of the uniform per vertex and per foam or shading sample;
+    the cascades are read twice only in the cross-fade bands between levels (no textures,
+    no second field). Tests `gpu_ocean_scale_is_drawn_and_anchored_to_the_world` (uniform =
+    as before; a rougher lattice changes the picture; the same world point through two
+    render origins renders the same), `sea_scale::tests` (the levels' contract),
+    `pass::ocean::tests` (level 0 is the field's offsets; each level anchored to the
+    world).
 - **Sky at the edge**: with the ocean drawn, the sky shader clamps rays below the horizon to
   just above it, so MSAA edge samples at the horizon show horizon sky, not the sky's ground.
 - **Boats** intersect the water through the depth test; water inside an open hull is not

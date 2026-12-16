@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use glam::{DVec2, DVec3};
-use opensh_core::sea_scale::SeaScale;
+use opensh_core::sea_scale::{SeaScale, length_levels};
 use opensh_ocean::{FieldGrids, OceanParams, SeaState, WaveField};
 use opensh_render::{
     OceanBlend, OceanCascade, OceanFrame, OceanSet, OceanTexels, OceanUploader, Renderer,
@@ -96,13 +96,28 @@ impl SeaGrids {
     }
 
     /// The surface at a reference point ([`FieldGrids::sample_reference`]) of these grids,
-    /// blended when they are a blend, scaled in height by the scale there.
+    /// blended when they are a blend, as the sea of the scale there: the field at its
+    /// wave-length levels (`opensh_core::sea_scale::length_levels`), as the renderer draws it.
+    #[expect(
+        clippy::float_cmp,
+        reason = "the field's own level exactly, and an unused second level"
+    )]
     pub fn sample_reference(&self, reference: DVec2) -> opensh_ocean::SurfaceSample {
-        let sample = match &self.toward {
-            Some((b, w)) => self.grids.sample_reference_mix(b, *w, reference),
-            None => self.grids.sample_reference(reference),
+        let sample = |p: DVec2| match &self.toward {
+            Some((b, w)) => self.grids.sample_reference_mix(b, *w, p),
+            None => self.grids.sample_reference(p),
         };
-        scaled(sample, self.scale.at(reference) as f32)
+        let [(l0, a0), (l1, a1)] = length_levels(self.scale.at(reference));
+        if a1 == 0.0 && l0 == 1.0 {
+            return scaled(sample(reference), a0 as f32);
+        }
+        let first = level_sample(sample(reference / l0), l0, a0);
+        let out = if a1 == 0.0 {
+            first
+        } else {
+            sum_samples(first, level_sample(sample(reference / l1), l1, a1))
+        };
+        opensh_ocean::SurfaceSample { reference, ..out }
     }
 
     /// The surface's horizontal displacement `(Dx, Dz)` and height at a reference point:
@@ -114,17 +129,31 @@ impl SeaGrids {
         reason = "the neutral scale exactly: nothing to scale"
     )]
     pub fn displacement_reference(&self, reference: DVec2) -> (glam::Vec2, f32) {
-        let d = match &self.toward {
-            Some((b, w)) => self.grids.displacement_reference_mix(b, *w, reference),
-            None => self.grids.displacement_reference(reference),
+        let at = |p: DVec2| match &self.toward {
+            Some((b, w)) => self.grids.displacement_reference_mix(b, *w, p),
+            None => self.grids.displacement_reference(p),
         };
-        let (shift, height) = (glam::Vec2::new(d[0], d[2]), d[1]);
-        let k = self.scale.at(reference) as f32;
-        if k == 1.0 {
-            (shift, height)
-        } else {
-            (shift * k, height * k)
+        let [(l0, a0), (l1, a1)] = length_levels(self.scale.at(reference));
+        if a1 == 0.0 && l0 == 1.0 {
+            let d = at(reference);
+            let (shift, height) = (glam::Vec2::new(d[0], d[2]), d[1]);
+            let k = a0 as f32;
+            return if k == 1.0 {
+                (shift, height)
+            } else {
+                (shift * k, height * k)
+            };
         }
+        let mut sum = (glam::Vec2::ZERO, 0.0);
+        for (l, a) in [(l0, a0), (l1, a1)] {
+            if a != 0.0 {
+                let d = at(reference / l);
+                let k = a as f32;
+                sum.0 += glam::Vec2::new(d[0], d[2]) * k;
+                sum.1 += d[1] * k;
+            }
+        }
+        sum
     }
 
     /// Whether these are two sets blended.
@@ -179,6 +208,51 @@ fn scaled(sample: opensh_ocean::SurfaceSample, k: f32) -> opensh_ocean::SurfaceS
         velocity: sample.velocity * k,
         jacobian: 1.0 + (sample.jacobian - 1.0) * k,
         ..sample
+    }
+}
+
+/// One wave-length level's share of the surface: `sample`, taken at the reference point /
+/// `length`, with its heights and displacements times `amplitude` and its slopes, normal
+/// tilt and the Jacobian's departure from 1 times `amplitude / length`
+/// (`opensh_core::sea_scale::length_levels`).
+fn level_sample(
+    sample: opensh_ocean::SurfaceSample,
+    length: f64,
+    amplitude: f64,
+) -> opensh_ocean::SurfaceSample {
+    let (a, g) = (amplitude as f32, (amplitude / length) as f32);
+    let n = sample.normal;
+    opensh_ocean::SurfaceSample {
+        displacement: sample.displacement * a,
+        height: sample.height * a,
+        slope: sample.slope * g,
+        normal: glam::Vec3::new(n.x * g, n.y, n.z * g)
+            .try_normalize()
+            .unwrap_or(glam::Vec3::Y),
+        velocity: sample.velocity * a,
+        jacobian: 1.0 + (sample.jacobian - 1.0) * g,
+        ..sample
+    }
+}
+
+/// Two levels' shares ([`level_sample`]) added: heights, displacements, slopes and
+/// velocities summed, the normals' tilts summed, the Jacobians' departures from 1 summed.
+fn sum_samples(
+    a: opensh_ocean::SurfaceSample,
+    b: opensh_ocean::SurfaceSample,
+) -> opensh_ocean::SurfaceSample {
+    let tilt = |n: glam::Vec3| glam::Vec2::new(n.x, n.z) / n.y.max(1e-6);
+    let t = tilt(a.normal) + tilt(b.normal);
+    opensh_ocean::SurfaceSample {
+        displacement: a.displacement + b.displacement,
+        height: a.height + b.height,
+        slope: a.slope + b.slope,
+        normal: glam::Vec3::new(t.x, 1.0, t.y)
+            .try_normalize()
+            .unwrap_or(glam::Vec3::Y),
+        velocity: a.velocity + b.velocity,
+        jacobian: a.jacobian + b.jacobian - 1.0,
+        ..a
     }
 }
 
@@ -264,7 +338,7 @@ impl WaterTables {
             .unwrap_or(UNDERWATER_EXTINCTION);
         look.underwater = UnderwaterLook::from_fog(set.underwater_fog, extinction);
         if let Some(sea) = &self.sea {
-            look.reflect_min = sea.refl_bias;
+            look.reflect_min = sea.refl_bias * REFLECT_BIAS_SCALE;
             look.reflect_max = sea.refl_intensity;
             look.fresnel_power = sea.fresnel_coef;
             if let Some(band) = sea.wave_band(wind_speed) {
@@ -274,6 +348,12 @@ impl WaterTables {
         look.sanitized()
     }
 }
+
+/// How much of `EnvData.ReflBias` is the reflectance straight down (our fit: 0 stock, 0.027
+/// GWX, 0.5 OAE). Read as the reflectance itself, OAE's 0.5 turns the whole sea into a pale
+/// mirror of the sky; as a tenth of it the sea keeps its dark body colour looking down and
+/// still brightens a little (0.05 straight down, water's own is about 0.02).
+pub const REFLECT_BIAS_SCALE: f32 = 0.1;
 
 /// Under-water extinction (1/m) when the sky scene gives none: the stock `Underwater.Fog`
 /// density (`notes/formats/env.md`).
@@ -879,6 +959,11 @@ mod tests {
         assert_eq!(look.reflect_max, 0.7);
         assert_eq!(look.fresnel_power, 10.0);
         assert_eq!(look.reflect_min, 0.0);
+        // OAE's bias of 0.5 is a tenth of that straight down, not a half-mirror sea.
+        let mut biased = t;
+        biased.sea.as_mut().unwrap().refl_bias = 0.5;
+        let look = biased.look(2, 45.0, 10.0);
+        assert!((look.reflect_min - 0.05).abs() < 1e-6);
         // Under water: the fallback extinction in every channel, a black fog colour gives
         // no in-scattering.
         assert_eq!(

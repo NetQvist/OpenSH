@@ -191,7 +191,7 @@ seen at those winds: `../observed/presentation/sea-state.md`.
 
 Our reading (Likely, fitted to the observer's screenshots of the original, 2026-12-11,
 `notes/observed/presentation/environment.md`, and to the wake and station views observed by an agent
-playing the original stock game, 2026-12-12, `notes/observed/presentation/wake.md`, `notes/observed/ui/stations.md`; not confirmed): the sea's reflectance rises from `ReflBias` straight down to
+playing the original stock game, 2026-12-12, `notes/observed/presentation/wake.md`, `notes/observed/ui/stations.md`; not confirmed): the sea's reflectance rises from a tenth of `ReflBias` straight down (read at full value OAE's 0.5 turns the sea into a pale sky mirror, so the factor is our fit; the true use is Unknown) to
 the band's `ReflIntensity` at grazing angles with `EnvData.FresnelCoef` as the exponent of
 `(1 − cos θ)`. With the band's `FresnelCoef` (5) as the exponent the sea at a few hundred
 metres came out much brighter than observed; its meaning is Unknown. Steep views of the
