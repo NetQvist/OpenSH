@@ -40,6 +40,7 @@ use crate::time::{DT, Tick};
 use crate::tuning::SnorkelLimit;
 
 pub use handling::{Handling, Machinery};
+pub use kinematic::FAR_TICKS;
 use model::SpeedDynamics;
 pub use waves::{HullResponse, WavePose, WaveView};
 
@@ -565,18 +566,29 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let class = &state.classes[info.class.0 as usize];
         let player = info.player;
         let id = UnitId(i as u32);
-        // Out of play (`detail`): a convoy's group places its members; a ship alone runs
-        // kinematically, without the sea's motion.
+        // Out of play (`detail`): a convoy's group places its members; a ship or boat alone
+        // runs kinematically, without the sea's motion (a boat at the depth she is at).
         match state.detail.level(id) {
             crate::detail::Detail::Full => {}
             crate::detail::Detail::Group => continue,
             crate::detail::Detail::Kinematic => {
-                if let ClassParams::Ship(p) = &class.params {
+                let p = match &class.params {
+                    ClassParams::Ship(p) => Some((p, 0.0)),
+                    ClassParams::Submarine(s) => Some((&s.ship, s.keel_depth(&state.bodies[i]))),
+                    _ => None,
+                };
+                if let Some((p, keel)) = p {
+                    // Once a second (spread by unit id): far off only where it goes counts.
+                    if !(tick.0 + i as u64).is_multiple_of(kinematic::FAR_TICKS) {
+                        continue;
+                    }
                     let body = &mut state.bodies[i];
                     let row = &mut state.physics.rows[i];
                     let factor = state.damage.speed_factor(id).clamp(0.0, 1.0)
                         * sea.speed_factor(p, body, row.sea_scale);
-                    kinematic::step_ship_kinematic(p, row, body, factor);
+                    body.vertical_speed = 0.0;
+                    let dt = kinematic::FAR_TICKS as f64 * crate::time::DT;
+                    kinematic::step_ship_far(p, row, body, factor, keel, dt);
                     continue;
                 }
             }

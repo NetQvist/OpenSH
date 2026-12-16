@@ -326,12 +326,12 @@ system whether or not anything could perceive it. Each unit now has a level
 
 | Level | Who | What it gets |
 |-------|-----|--------------|
-| `Full` | every unit in play; submarines, aircraft and torpedoes always; every unit when there is no player boat | every system |
-| `Kinematic` | a surface ship out of play | the helmsman's or the convoy's course and speed orders followed with the hull's own speed dynamics and the physics' course helmsman and turn response (`physics::kinematic`: engines answering at once, no heel, pitch or wave motion); no sensors as an observer (its contacts fade as out of sight; it stays a target for everyone else), no avoidance, ramming, escort AI or radar sweep, no guns, no floor or minefield checks, no collisions with another ship out of play |
+| `Full` | every unit in play; the player's boat, aircraft and torpedoes always; every unit when there is no player boat | every system |
+| `Kinematic` | a ship or AI submarine out of play | once a simulated second (`physics::kinematic::FAR_TICKS`, spread by unit id; its helmsman steers on that tick): the helmsman's or the convoy's course and speed orders, the speed with the hull's own speed dynamics and the turn's drag, the heading turned towards the ordered course at the steady rate of a full rudder, the position along the arc (`step_ship_far`: engines answering at once, no rudder, heel, pitch or wave motion; a boat keeps her depth). Far off only where it goes counts: over an hour and a half a lone ship ends within a few hundred metres (about 1 % of the way) of where full detail puts it (`tests/it/detail.rs`). No sensors as an observer (its contacts fade as out of sight) and nothing shown to any observer's eyes or ears (it is beyond every reach), no damage upkeep (it is whole: any damage brings it into play), no avoidance, ramming, escort AI or radar sweep, no guns, no floor or minefield checks, no collisions with another ship out of play |
 | `Group` | the members on station of a convoy out of play | nothing of their own: the convoy's guide runs the route with its zig-zag, wheels, emergency turns and storm limit (`convoy`), and the members ride their stations at the formation's course and speed |
 
 **In play** (checked every simulated second, `DetailConfig::check_ticks`, at the start of
-the tick after the light; `detail::update`): a ship is in play when any of these holds,
+the tick after the light; `detail::update`): a ship or submarine is in play when any of these holds,
 each reach plus a margin:
 - the player's sensors reach it, or its sensors reach the player: the visual pass's own
   culling bound for the pair (`sensors::Reach::visual_to`: the target's silhouette and
@@ -350,7 +350,8 @@ each reach plus a margin:
   `torpedo_margin`;
 - it is under way (faster than `moving`, or ordered to be) over water shallower than
   `shallow` or within `hazard_margin` of a minefield's or net's bounds (the floor and the
-  hazards need their checks).
+  hazards need their checks), within `hazard_reach` of the player's boat: farther off
+  whether it grounds or meets a mine does not count.
 
 A unit comes into play at the reach + `enter_margin` and leaves only beyond the reach +
 `leave_margin`, and only after `hold` without any reason (all *ours*,

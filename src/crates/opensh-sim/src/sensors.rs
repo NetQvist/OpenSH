@@ -905,7 +905,10 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     // Units streamed out of the patrol (`removed`) neither look nor show: their terms are
     // the ones a removed unit gets (`fill_live`), and a patrol keeps a row for every unit
     // it ever streamed in.
-    let gone = |state: &SimState, id: UnitId| state.units[id.index()].removed;
+    // Units out of play (`detail`) are out of every observer's reach (a hostile within
+    // reach brings them into play): they show nothing either.
+    let gone =
+        |state: &SimState, id: UnitId| state.units[id.index()].removed || !state.detail.full(id);
     // The watch's efficiency (bridge surfaced, command room submerged; 1.0 without a crew)
     // scales the visual range.
     fill_live(lookouts, n, 1.0, state.live_ids(), |id| {
@@ -955,7 +958,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let realistic = state.realism.realistic_sensors;
     let scoped = |id: UnitId| {
         let u = &state.units[id.index()];
-        u.kind == UnitKind::Submarine && !u.removed
+        u.kind == UnitKind::Submarine && !gone(state, id)
     };
     fill_live(scope_eyes, n, None, state.live_ids(), |id| {
         scoped(id).then(|| periscope::eye(state, id)).flatten()
@@ -979,9 +982,12 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
     });
     let night_visibility = state.tuning.night_visibility;
-    // What each target shows, whoever looks (nothing, removed).
+    // What each target shows, whoever looks (nothing, removed or out of play).
     fill_live(shown, n, None, state.live_ids(), |id| {
         let t = id.index();
+        if gone(state, id) {
+            return None;
+        }
         shown_target(
             state,
             &cfg,

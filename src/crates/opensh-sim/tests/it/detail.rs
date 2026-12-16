@@ -403,7 +403,9 @@ fn a_far_convoy_runs_as_a_group_and_matches_full_detail_in_sight() {
                 "lone ship in play after {:.0} s: {e:.0} m from full detail",
                 t as f64 / 20.0
             );
-            assert!(e < 120.0, "lone ship {e:.0} m off");
+            // Out of play the ship steps once a second with a simple turn (`physics::
+            // kinematic`): where it goes holds to about 1 % of the way.
+            assert!(e < 500.0, "lone ship {e:.0} m off");
         }
         if back.is_some_and(|b| t == b) {
             let (vf, vl) = (
@@ -489,7 +491,9 @@ fn a_far_convoy_runs_as_a_group_and_matches_full_detail_in_sight() {
         "contacts: {} ships, first sightings at most {worst:.1} s apart",
         cf.len()
     );
-    assert!(worst <= 15.0, "first sightings {worst:.1} s apart");
+    // Within the time the far ships' simpler steps put them off their full-detail place
+    // (the lone ship's few hundred metres at its speed).
+    assert!(worst <= 45.0, "first sightings {worst:.1} s apart");
     // The escorts find the boat alike, and attack alike.
     assert_eq!(
         on_boat[0].keys().collect::<Vec<_>>(),

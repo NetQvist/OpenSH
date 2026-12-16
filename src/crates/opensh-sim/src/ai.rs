@@ -453,6 +453,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         ai,
         asw,
         convoy,
+        detail,
         ..
     } = state;
     for (index, row) in ai.rows.iter_mut().enumerate() {
@@ -469,6 +470,11 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         }
         if asw.controls(id) || convoy.steers(id) || ai.boats.controls(id) {
             h.suspended = true;
+            continue;
+        }
+        // Out of play (`detail`) a ship moves once a second (`physics::kinematic`): its
+        // helmsman steers on that tick only.
+        if !detail.full(id) && !(tick.0 + index as u64).is_multiple_of(crate::physics::FAR_TICKS) {
             continue;
         }
         let evade = evasions.get(index).copied().flatten();

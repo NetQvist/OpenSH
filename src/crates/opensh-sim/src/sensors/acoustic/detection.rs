@@ -102,8 +102,10 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
     // Units streamed out of the patrol (`removed`) neither listen nor make a target: their
     // operators, noise, floor, sea, deafness and velocity are never read and get the
     // values a removed unit gets (`fill_live`: a patrol keeps a row for every unit it ever
-    // streamed in). Their class is: a fading held track still describes its target.
-    let gone = |id: UnitId| state.units[id.index()].removed;
+    // streamed in). Their class is: a fading held track still describes its target. Units
+    // out of play (`detail`) are beyond every listener's reach (a hostile set within reach
+    // brings them into play): they neither listen nor make a target either.
+    let gone = |id: UnitId| state.units[id.index()].removed || !state.detail.full(id);
     refill(
         &mut buf.classes,
         state.ids().map(|id| contact_class(state.class_of(id))),
@@ -130,7 +132,7 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
     let factors = crate::sensors::factors::acoustic(state);
     fill_live(&mut buf.floors, n, None, state.live_ids(), |id| {
         let (b, u) = (&state.bodies[id.index()], &state.units[id.index()]);
-        (factors.shallow_water.is_some() && u.kind == UnitKind::Submarine && !u.removed)
+        (factors.shallow_water.is_some() && u.kind == UnitKind::Submarine && !gone(id))
             .then(|| state.seabed.depth_at(b.position.x, b.position.z))
             .flatten()
     });
@@ -159,6 +161,7 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         {
             let info = &state.units[t];
             if !info.alive
+                || gone(id)
                 || matches!(info.kind, UnitKind::Torpedo | UnitKind::Aircraft)
                 || !super::super::is_contact(&state.classes[info.class.0 as usize].params)
             {

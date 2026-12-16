@@ -869,6 +869,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     state.scratch.damage = scratch;
     overload::update(state, events);
     for id in state.ids() {
+        // A unit out of play (`detail`) is whole (any damage brings it into play): nothing
+        // to flood or keep up.
+        if state.units[id.index()].alive && !state.detail.full(id) {
+            continue;
+        }
         if state.units[id.index()].alive {
             boat_upkeep(state, id, events);
             flood(state, id, events);

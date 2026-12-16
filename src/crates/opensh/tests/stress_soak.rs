@@ -1708,6 +1708,12 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
     // Ticks over 1 ms by their slowest system: count, their time, the system's time (µs).
     let mut slow_by: BTreeMap<&'static str, (u64, f64, f64)> = BTreeMap::new();
     let dump = std::env::var_os("OPENSH_SOAK_DUMP").map(PathBuf::from);
+    // `OPENSH_SOAK_SAVE_AT=<hour>` with `OPENSH_SOAK_SAVE_FILE`: the save at that hour, for
+    // `stress_soak_save_profile`.
+    let save_at = std::env::var("OPENSH_SOAK_SAVE_AT")
+        .ok()
+        .and_then(|h| h.trim().parse::<usize>().ok())
+        .zip(std::env::var_os("OPENSH_SOAK_SAVE_FILE").map(PathBuf::from));
     let mut hashes: Vec<u64> = Vec::new();
     let mut pilot = Pilot::new();
     let mut hours: Vec<Hour> = Vec::new();
@@ -1974,6 +1980,14 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
                     profile_systems(&session.state),
                     opensh_sim::detail::DetailState::counts(&session.state),
                 ));
+            }
+            if let Some((_, path)) = save_at.as_ref().filter(|(h, _)| *h == hours.len()) {
+                let rules = opensh::profile::SetRules::of(&vfs, &profile);
+                let save_profile = opensh::campaign::career::save_profile(&vfs, rules.profile);
+                if let Ok(body) = saves::capture(&session.state, session.patrol.as_ref(), true) {
+                    let text = saves::compose(&Source::Career, "soak", &body, &save_profile);
+                    let _ = std::fs::write(path, text);
+                }
             }
             // The state's hash every hour (`OPENSH_SOAK_DUMP`: builds compared).
             if dump.is_some() {
@@ -2560,6 +2574,82 @@ fn print_map(state: &SimState, start: (f64, f64), exit: (f64, f64)) {
 /// The harbour at the start of a career patrol (`OPENSH_SOAK_RUN`, as the soak): the
 /// simulation's systems per tick and the units in the state by kind, detail level and
 /// motion, after a simulated minute alongside.
+/// Where a tick's time goes in a saved soak state (`OPENSH_SOAK_SAVE_FILE`, written by a
+/// soak run with `OPENSH_SOAK_SAVE_AT=<hour>`): the live units by kind, detail level and
+/// motion, then three rounds of the systems' times.
+#[test]
+#[ignore = "needs a data set and a soak save"]
+fn stress_soak_save_profile() {
+    let spec = spec();
+    let (Some(root), Some(file)) = (
+        root_of(&spec.set),
+        std::env::var_os("OPENSH_SOAK_SAVE_FILE").map(PathBuf::from),
+    ) else {
+        eprintln!("skipped: no data root for `{}` or no save file", spec.set);
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("opensh-saveprof-{}", std::process::id()));
+    let args = opensh::cli::Args::try_parse_from([
+        "opensh".into(),
+        "--data".into(),
+        root.as_os_str().to_owned(),
+        "--config".into(),
+        tmp.join("settings.ini").into_os_string(),
+    ])
+    .unwrap();
+    let (vfs, profile) = opensh::session::open_data(&args).unwrap();
+    let rules = opensh::profile::SetRules::of(&vfs, &profile);
+    let save_profile = opensh::campaign::career::save_profile(&vfs, rules.profile);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let parsed = saves::parse(&text, &save_profile).unwrap();
+    let loaded = saves::rebuild(&vfs, &rules, None, &parsed).unwrap();
+    let land = opensh::land::LandData::open(&vfs);
+    let mut session = session_of(&vfs, &profile, land.as_ref(), loaded);
+    let mut events = Vec::new();
+    for _ in 0..200 * TICKS_PER_SECOND {
+        events.clear();
+        opensh_sim::step(&mut session.state, &[], &mut events);
+    }
+    print_profile(&spec.set, &session.state);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// The live units by kind, detail level and motion, then three rounds of the systems'
+/// times per tick.
+fn print_profile(set: &str, state: &SimState) {
+    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    for id in state.live_ids() {
+        let u = &state.units[id.index()];
+        let b = &state.bodies[id.index()];
+        let key = format!(
+            "{:?} {:?} {}",
+            u.kind,
+            state.detail.level(id),
+            if b.speed.abs() > 0.25 {
+                "moving"
+            } else {
+                "still"
+            }
+        );
+        *kinds.entry(key).or_default() += 1;
+    }
+    println!("{set}: {} rows; live units: {kinds:?}", state.units.len());
+    for round in 0..3 {
+        let systems = profile_systems(state);
+        let total: f64 = systems.iter().map(|(_, t)| t).sum();
+        let top: Vec<String> = systems
+            .iter()
+            .filter(|(_, t)| *t >= 0.0005)
+            .map(|(n, t)| format!("{n} {:.1}", t * 1000.0))
+            .collect();
+        println!(
+            "round {round}: {:.1} µs per tick; {}",
+            total * 1000.0,
+            top.join(", ")
+        );
+    }
+}
+
 #[test]
 #[ignore = "needs a data set; a profile, no checks"]
 fn stress_soak_harbour_profile() {

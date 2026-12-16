@@ -2,15 +2,17 @@
 //! `documentation/simulation/core.md`, "Detail levels").
 //!
 //! Every check ([`DetailConfig::check_ticks`], at the start of the tick after the light)
-//! decides for each surface ship but the player's whether it is *in play*: within reach of
+//! decides for each ship and submarine but the player's whether it is *in play*: within reach of
 //! the player's sensors or of its own sensors on the player (visual by the visual pass's
 //! own bound for the pair, hydrophone, active sonar as heard, radar, radar warning; from the
 //! data's sets, the light and the weather), within reach of an own-side unit in play, within
 //! reach of a hostile unit or it of one, engaged (damaged, burning, sinking, firing, hunting
 //! or alarmed, alerted, a torpedo within its run), or under way over shallow water or near a
-//! minefield or net. A margin on every reach and a hold time keep units from flapping.
+//! minefield or net within [`DetailConfig::hazard_reach`] of the player's boat (farther off
+//! only where a unit goes counts). A margin on every reach and a hold time keep units from flapping.
 //!
-//! A ship out of play runs [`Detail::Kinematic`]: the helmsman's (or the convoy's) course
+//! A ship or submarine out of play runs [`Detail::Kinematic`] (a boat at the depth she is
+//! at): the helmsman's (or the convoy's) course
 //! and speed orders followed kinematically (`physics::kinematic`), no wave sampling, no
 //! sensors as an observer (its contacts fade as out of sight), no avoidance, collisions with
 //! other ships out of play, sea-floor or hazard checks, no guns or escort AI. A convoy whose
@@ -74,6 +76,9 @@ pub struct DetailConfig {
     pub shallow: f64,
     /// Under way within this of a minefield's or net's bounds (m).
     pub hazard_margin: f64,
+    /// Shallows and hazards keep a unit in play only this close to the player's boat (m):
+    /// farther off only where it goes counts, not whether it grounds or meets a mine.
+    pub hazard_reach: f64,
     /// A ship faster than this is under way (m/s).
     pub moving: f64,
     /// An alerted ship stays in play this long after the alarm (s).
@@ -93,6 +98,7 @@ impl Default for DetailConfig {
             hold: 120.0,
             shallow: 40.0,
             hazard_margin: 2000.0,
+            hazard_reach: 20_000.0,
             moving: 0.25,
             alert_hold: 1800.0,
             group_settle: 250.0,
@@ -194,11 +200,11 @@ impl DetailState {
     }
 }
 
-/// The units the rules manage: live surface ships other than the player's. Submarines,
-/// aircraft and torpedoes always run at full detail.
+/// The units the rules manage: live ships and submarines other than the player's.
+/// Aircraft and torpedoes always run at full detail.
 pub fn managed(state: &SimState, id: UnitId) -> bool {
     let u = &state.units[id.index()];
-    u.alive && !u.removed && !u.player && u.kind == UnitKind::Ship
+    u.alive && !u.removed && !u.player && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
 }
 
 /// Decides the levels (every [`DetailConfig::check_ticks`]; at once when forced to full)
@@ -442,7 +448,7 @@ fn perceive(state: &SimState, player: UnitId) -> (Vec<bool>, Vec<bool>) {
                     || d <= reach[q].visual_to(state, &look, id) + m)
         }) || near_hostile(i, m)
             || engaged(state, id)
-            || near_hazards(state, id);
+            || (flat_distance(at, pos(p)) <= cfg.hazard_reach && near_hazards(state, id));
     }
     (in_play, watch)
 }

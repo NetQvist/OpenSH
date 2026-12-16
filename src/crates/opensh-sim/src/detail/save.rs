@@ -22,7 +22,8 @@ persist_struct!(DetailConfig {
     moving,
     alert_hold,
     group_settle,
-    torpedo_margin
+    torpedo_margin,
+    hazard_reach[if_saved]
 });
 
 impl Persist for DetailState {
