@@ -106,12 +106,16 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
     // out of play (`detail`) are beyond every listener's reach (a hostile set within reach
     // brings them into play): they neither listen nor make a target either.
     let gone = |id: UnitId| state.units[id.index()].removed || !state.detail.full(id);
-    refill(
-        &mut buf.classes,
-        state.ids().map(|id| contact_class(state.class_of(id))),
-    );
+    // A unit's class and kind never change: only new rows are worked out.
+    let known = buf.classes.len().min(buf.boats.len()).min(n);
+    buf.classes.truncate(known);
+    buf.classes
+        .extend((known..n).map(|i| contact_class(state.class_of(UnitId(i as u32)))));
+    // The units that listen or make a target (not gone): the per-unit values below are
+    // worked out for them only; every other row gets what a gone unit gets.
+    let play: Vec<UnitId> = state.live_ids().filter(|&id| !gone(id)).collect();
     // The radio room's efficiency (1.0 without a crew) scales both sets' ranges.
-    fill_live(&mut buf.operators, n, 1.0, state.live_ids(), |id| {
+    fill_live(&mut buf.operators, n, 1.0, play.iter().copied(), |id| {
         if gone(id) {
             1.0
         } else {
@@ -119,7 +123,7 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         }
     });
     // Radiated noise of every unit (snorkel diesels, pumps).
-    fill_live(&mut buf.noises, n, 0.0, state.live_ids(), |id| {
+    fill_live(&mut buf.noises, n, 0.0, play.iter().copied(), |id| {
         if gone(id) {
             return 0.0;
         }
@@ -130,15 +134,17 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
     // The data set's sensor factors (`factors`: year, near the surface, shallow water,
     // thermal layers; stock none) and the sea floor under each boat they need.
     let factors = crate::sensors::factors::acoustic(state);
-    fill_live(&mut buf.floors, n, None, state.live_ids(), |id| {
+    fill_live(&mut buf.floors, n, None, play.iter().copied(), |id| {
         let (b, u) = (&state.bodies[id.index()], &state.units[id.index()]);
         (factors.shallow_water.is_some() && u.kind == UnitKind::Submarine && !gone(id))
             .then(|| state.seabed.depth_at(b.position.x, b.position.z))
             .flatten()
     });
-    refill(
-        &mut buf.boats,
-        state.units.iter().map(|u| u.kind == UnitKind::Submarine),
+    buf.boats.truncate(known);
+    buf.boats.extend(
+        state.units[known..n]
+            .iter()
+            .map(|u| u.kind == UnitKind::Submarine),
     );
     refill(&mut buf.ai, state.units.iter().map(|u| !u.player));
     // `RealisticSensors` off: the player's hydrophone and sonar are not limited by the sea
@@ -150,13 +156,13 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
     };
     // The data set's tuning (`tuning`): disturbance time, deaf hydrophone on the snorkel.
     let disturbance_time = state.tuning.disturbance_time;
-    fill_live(&mut buf.deaf, n, false, state.live_ids(), |id| {
+    fill_live(&mut buf.deaf, n, false, play.iter().copied(), |id| {
         state.tuning.hydrophone_deaf_on_snorkel && !gone(id) && state.physics.snorkelling(id)
     });
     let seed = state.seed;
     // Per-unit values needed as targets.
     let noises = &buf.noises;
-    fill_live(&mut buf.targets, n, None, state.live_ids(), |id| {
+    fill_live(&mut buf.targets, n, None, play.iter().copied(), |id| {
         let t = id.index();
         {
             let info = &state.units[t];
@@ -183,13 +189,19 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
             b.forward() * b.speed
         },
     );
-    fill_live(&mut buf.seas, n, env.sea_state, state.live_ids(), |id| {
-        if gone(id) {
-            env.sea_state
-        } else {
-            local_sea::unit_sea_state(state, id).unwrap_or(env.sea_state)
-        }
-    });
+    fill_live(
+        &mut buf.seas,
+        n,
+        env.sea_state,
+        play.iter().copied(),
+        |id| {
+            if gone(id) {
+                env.sea_state
+            } else {
+                local_sea::unit_sea_state(state, id).unwrap_or(env.sea_state)
+            }
+        },
+    );
     Hearing {
         tick,
         n,

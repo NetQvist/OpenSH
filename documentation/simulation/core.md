@@ -72,7 +72,11 @@ ticks a second and a snapshot 0.10 ms, off the render thread.
   index of fields (`hazards::near_fields`). Searchlights gather the ships and surfaced
   boats once a tick, not once per light. The weather's visibility at each unit works out
   the conditions "here" once a tick (`weather::visibility_field`). The detail check finds
-  hostiles within reach from an index of the units and lists the running torpedoes once.
+  hostiles within reach from an index of the units and lists the running torpedoes once,
+  and works out the sight terms between the player and a unit only within either's reach
+  of any target. The sensors' and acoustics' per-unit values are worked out for the units
+  in play only (every other row gets what a unit out of play gets), and a unit's contact
+  class and kind once, when its row is added.
   A ship at rest is not stepped: when a step left her row and body unchanged to the bit,
   and nothing it reads has changed since, the next would too
   (`physics::step_ship_unless_at_rest`; the brute-force comparison steps every ship).

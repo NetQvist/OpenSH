@@ -406,6 +406,11 @@ fn perceive(state: &SimState, player: UnitId) -> (Vec<bool>, Vec<bool>) {
         let id = UnitId(i as u32);
         let d = flat_distance(pos(i), pos(p));
         let m = margin(i);
+        // Beyond either's reach of any target (`any`, which bounds the terms below): out,
+        // without working out the visual terms.
+        if d.partial_cmp(&(any[p].max(any[i]) + m)) == Some(std::cmp::Ordering::Greater) {
+            continue;
+        }
         let sets = reach[p].sets().max(reach[i].sets());
         in_play[i] = d <= sets + m
             || d <= reach[p].visual_to(state, &look, id) + m

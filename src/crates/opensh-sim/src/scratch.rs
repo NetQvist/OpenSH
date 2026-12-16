@@ -78,7 +78,7 @@ pub(crate) fn fill_live<T: Clone>(
     buf: &mut Vec<T>,
     n: usize,
     rest: T,
-    live: crate::LiveIds,
+    live: impl IntoIterator<Item = crate::UnitId>,
     mut f: impl FnMut(crate::UnitId) -> T,
 ) {
     buf.clear();

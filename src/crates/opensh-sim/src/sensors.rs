@@ -915,9 +915,12 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     // reach brings them into play): they show nothing either.
     let gone =
         |state: &SimState, id: UnitId| state.units[id.index()].removed || !state.detail.full(id);
+    // The units that look or are seen (not gone): the per-unit values below are worked out
+    // for them only; every other row gets what a gone unit gets.
+    let play: Vec<UnitId> = state.live_ids().filter(|&id| !gone(state, id)).collect();
     // The watch's efficiency (bridge surfaced, command room submerged; 1.0 without a crew)
     // scales the visual range.
-    fill_live(lookouts, n, 1.0, state.live_ids(), |id| {
+    fill_live(lookouts, n, 1.0, play.iter().copied(), |id| {
         if gone(state, id) {
             1.0
         } else {
@@ -925,7 +928,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
     });
     // A burning unit lights itself: less of the darkness loss (`fire::FIRE_NIGHT_LIGHT`).
-    fill_live(glow, n, 0.0, state.live_ids(), |id| {
+    fill_live(glow, n, 0.0, play.iter().copied(), |id| {
         if gone(state, id) {
             0.0
         } else {
@@ -948,7 +951,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             local_visibility,
             n,
             env.visibility,
-            state.live_ids(),
+            play.iter().copied(),
             |id| {
                 if gone(state, id) {
                     env.visibility
@@ -966,11 +969,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let u = &state.units[id.index()];
         u.kind == UnitKind::Submarine && !gone(state, id)
     };
-    fill_live(scope_eyes, n, None, state.live_ids(), |id| {
+    fill_live(scope_eyes, n, None, play.iter().copied(), |id| {
         scoped(id).then(|| periscope::eye(state, id)).flatten()
     });
     // A periscope's feather by the sea where the boat is.
-    fill_live(scopes, n, None, state.live_ids(), |id| {
+    fill_live(scopes, n, None, play.iter().copied(), |id| {
         if !scoped(id) {
             return None;
         }
@@ -978,7 +981,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         periscope::exposure(state, id, sea)
     });
     // Star shells light the targets under them (`asw::AswState::illumination`).
-    fill_live(flare, n, 0.0, state.live_ids(), |id| {
+    fill_live(flare, n, 0.0, play.iter().copied(), |id| {
         if gone(state, id) {
             0.0
         } else {
@@ -990,7 +993,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let night_visibility = state.tuning.night_visibility;
     let moonlit = moonlit(state);
     // What each target shows, whoever looks (nothing, removed or out of play).
-    fill_live(shown, n, None, state.live_ids(), |id| {
+    fill_live(shown, n, None, play.iter().copied(), |id| {
         let t = id.index();
         if gone(state, id) {
             return None;
