@@ -70,7 +70,7 @@ moon-phase fog distances and visual fog factors; northern lights (on/off, bright
 duration, opacity, altitude zone); convoy lane spacing used when a convoy is rearranged (metres);
 switches (underwater tile anomaly fix, voice commands, crash depth correction, crew visual correction,
 time-compression damping for fast units: factor 0.5, speed 50 kt, 16 km inner circle, maximum 64 /
-128 / 1024 compression); crash-depth randomisation per mission (5 %); depth-charge disturbance of
+128 / 1024 compression, its switch `Switch TC fix on or off` 0.0, off); crash-depth randomisation per mission (5 %); depth-charge disturbance of
 hydrophone and sonar (duration 60 s, effects per charge 3.0 / 0.3), near-surface and shallow-water sensor
 effects, thermal layers by region (polar, season, tropical: depth offset, amplitude, spread, sensor impact
 0.5-3.5, sound-deflection k-factors -0.015, -0.085, -0.040; its comments: a layer moves at

@@ -449,6 +449,26 @@ const DATA_DISTURBANCE_TIME: &str =
     "Duration water disturbance of hydrophone and sonar after DC (sec)";
 /// Its on/off switch in the same file.
 const DATA_DISTURBANCE_SWITCH: &str = "Switch impact DC Explosions on sensors on or off";
+/// The switch of the time-compression damping for fast units in the same file (OAE: off).
+const DATA_FAST_UNIT_DAMPING_SWITCH: &str = "Switch TC fix on or off";
+
+/// The global tuning file's time-compression damping for fast units (`simulation/
+/// attention.md`): OAE's data switches it off, so nothing is damped. Switched on (by a mod
+/// layer), it is still not applied: the damping keeps fast units from stepping past the
+/// detection checks at high compression, and OpenSH's sensors check every tick at any
+/// compression (the simulation is the same at every compression level), so there is
+/// nothing to step past. Logged so the choice is visible.
+fn check_fast_unit_damping(global: Option<&GlobalTuning>) {
+    if let Some(r) = global.and_then(|g| g.get_switch(DATA_FAST_UNIT_DAMPING_SWITCH))
+        && r.value
+    {
+        tracing::info!(
+            source = ?r.source,
+            "the data switches on the damping of fast units at high compression; not applied \
+             (sensors run every tick at any compression)"
+        );
+    }
+}
 
 /// The breathing-air model (`opensh_sim::supplies::AirModel`): the data has no answer
 /// (ADR 0019 step 3). `[AIR] OxygenModel=true` selects the packs' oxygen model with its
@@ -528,6 +548,7 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
         t.crew.knights_cross_boost = Some(r.value);
     }
     let global = GlobalTuning::find(vfs);
+    check_fast_unit_damping(global.as_ref());
     // The packs' patch settings file (data) comes before the profile's stand-ins.
     let patch = PatchSettings::find(vfs);
     let from_patch = |v: f64| Resolved {

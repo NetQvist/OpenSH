@@ -79,7 +79,7 @@ No message line: no set's strings have one for a drop (GWX's only compression li
 minimum key's). Without land data (`--no-land`) the land ceiling never holds. `PrayState`
 (8 in all sets) is read but not applied: the situation it names is not known, and with
 `EnemyDetected` at the same level a contact already holds 8 (`documentation/open-values.md`).
-OAE's damping for fast units (its global tuning file) is not done. Ranges, shallows depth,
+OAE's damping of fast units at high compression (its global tuning file: units above 50 kt slowed by 0.5 per doubling past a ceiling near the boat) is switched off by its own data (`Switch TC fix on or off` 0) and is not applied when a mod layer switches it on: it keeps fast units from stepping past the detection checks, and OpenSH's sensors check every tick at any compression (the profile logs the switch, `opensh::profile`). Ranges, shallows depth,
 the hunt's quiet spell and the readings of damage and crew are our choices
 (`documentation/open-values.md`). Tests: `compression_watch` and `sim_thread` unit tests.
 
