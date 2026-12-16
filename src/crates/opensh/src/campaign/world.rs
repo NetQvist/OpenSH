@@ -79,6 +79,22 @@ pub fn fog_level(state: &SimState) -> i64 {
         .map_or(0, |c| opensh_sim::weather::levels_of(&c).fog)
 }
 
+/// The weather at the player's boat the enemy's air sessions fly into (wind, rain, the
+/// cloud deck); calm and clear without a dynamic weather.
+pub fn air_weather(state: &SimState) -> opensh_campaign::air::AirWeather {
+    let Some(player) = state.player() else {
+        return Default::default();
+    };
+    opensh_sim::weather::conditions_at(state, state.bodies[player.index()].position).map_or(
+        Default::default(),
+        |c| opensh_campaign::air::AirWeather {
+            wind: c.wind_speed,
+            precip: c.precip_intensity,
+            deck: c.deck,
+        },
+    )
+}
+
 /// The wind speed (m/s) of the weather at the player's boat; 0 without a dynamic weather.
 pub fn wind_speed(state: &SimState) -> f64 {
     let Some(player) = state.player() else {
@@ -173,6 +189,8 @@ pub struct WorldRun {
     fog: i64,
     /// The wind at the boat at the last update ([`wind_speed`]; the packs' storm rule).
     wind: f64,
+    /// The weather at the boat for the air sessions at the last update ([`air_weather`]).
+    air_weather: opensh_campaign::air::AirWeather,
     /// An enemy had the boat detected at the last update (the air strike increase comes
     /// once per detection).
     detected: bool,
@@ -257,6 +275,7 @@ impl WorldRun {
             last_shot: HashMap::new(),
             fog: 0,
             wind: 0.0,
+            air_weather: Default::default(),
             detected: false,
             last_player_report: None,
             report_reply: None,
@@ -387,6 +406,7 @@ impl WorldRun {
         let boat = WorldPos::from_geo(centre);
         self.fog = fog_level(state);
         self.wind = wind_speed(state);
+        self.air_weather = air_weather(state);
         // The enemy detecting the boat raises its air strike probability (*data*:
         // `AirStrike.cfg` `Enemy Air Strike Probability Increase on Player Detection`),
         // once per detection.
@@ -806,6 +826,7 @@ impl WorldRun {
     ) {
         let carriers = carriers_at_sea(state, &self.cover);
         self.patrols.fog_level = self.fog;
+        self.patrols.weather = self.air_weather;
         let launches =
             self.patrols
                 .update_with_carriers(&self.cover, t, boat, PLAYER_SIDE, &carriers);

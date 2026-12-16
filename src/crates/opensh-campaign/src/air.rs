@@ -614,6 +614,47 @@ impl AirLaunch {
     }
 }
 
+/// Wind (m/s) up to which the weather keeps no aircraft down, and the wind that keeps them
+/// all down. *Guesses* (`documentation/open-values.md`): a fresh breeze is no bar to
+/// flying; a gale grounds flying boats and makes take-off and the search impossible. The
+/// data's weather tops out at 15 m/s, where a third of the sessions still launch.
+pub const AIR_WIND: (f64, f64) = (10.0, 18.0);
+/// Share of the sessions the heaviest rain or snow at the boat keeps down. *Guess.*
+pub const AIR_RAIN_LOSS: f64 = 0.5;
+/// Share of the sessions that launch under the cloud deck at the boat: broken cloud,
+/// overcast, the low storm deck (`opensh_sim::weather::Conditions::deck` 0..2, linear
+/// between). *Guesses*: a low ceiling hampers the search more than any cloud.
+pub const AIR_DECK: [f64; 3] = [1.0, 0.85, 0.5];
+
+/// The weather at the boat the enemy's aircraft would fly into (the game sets it before
+/// each update from the weather there; not saved). The default is calm and clear.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct AirWeather {
+    /// Wind (m/s).
+    pub wind: f64,
+    /// Rain or snow, intensity 0..1.
+    pub precip: f64,
+    /// The cloud deck 0 (broken) .. 2 (storm deck).
+    pub deck: f64,
+}
+
+impl AirWeather {
+    /// The share 0..1 of the sessions' chance this weather leaves: the wind's
+    /// ([`AIR_WIND`], linear), the rain's ([`AIR_RAIN_LOSS`]) and the deck's ([`AIR_DECK`])
+    /// together. Our rule: no set's data ties the air sessions to the weather (only GWX's
+    /// fog, [`AirPatrols::grounding_fog_level`]).
+    pub fn factor(&self) -> f64 {
+        let (lo, hi) = AIR_WIND;
+        let wind = (1.0 - (self.wind - lo) / (hi - lo)).clamp(0.0, 1.0);
+        let rain = 1.0 - AIR_RAIN_LOSS * self.precip.clamp(0.0, 1.0);
+        let d = self.deck.clamp(0.0, 2.0);
+        let k = (d.floor() as usize).min(1);
+        let deck = AIR_DECK[k] + (AIR_DECK[k + 1] - AIR_DECK[k]) * (d - k as f64);
+        let f = wind * rain * deck;
+        if f.is_nan() { 1.0 } else { f }
+    }
+}
+
 /// The air sessions of a patrol: call [`AirPatrols::update`] as campaign time passes; it
 /// runs every session since the last call and returns the aircraft launched at the player.
 #[derive(Debug, Clone, PartialEq)]
@@ -633,6 +674,9 @@ pub struct AirPatrols {
     /// airbases in medium fog"; `None` in stock and OAE: the data has no fog term and the
     /// observer (2026-12-14) knows none: in fog aircraft fly but often do not find the boat).
     pub grounding_fog_level: Option<i64>,
+    /// The weather at the boat (wind, rain, the cloud deck; the game sets it before each
+    /// update, not saved): it lowers every base's chance ([`AirWeather::factor`]).
+    pub weather: AirWeather,
     /// Where the player's last contact report placed the enemy: the friendly bases' sessions
     /// search there while the friendly side's increase lasts (saved; older saves load
     /// without it).
@@ -664,7 +708,7 @@ opensh_save::persist_struct!(AirPatrols {
     friendly_target_ships [if_saved],
     radio_fix [if_saved],
     radio_fix_sessions [if_saved],
-} [skip: fog_level, grounding_fog_level]);
+} [skip: fog_level, grounding_fog_level, weather]);
 
 /// A launch waiting for its take-off as saved: what [`AirLaunch::to_mis_group`] and the
 /// game use. The base keeps its name, class, origin, side, place and rating; its window
@@ -765,6 +809,7 @@ impl AirPatrols {
             increase: [0.0; 3],
             fog_level: 0,
             grounding_fog_level: None,
+            weather: AirWeather::default(),
             friendly_target: None,
             friendly_target_ships: 1,
             radio_fix: None,
@@ -938,7 +983,8 @@ impl AirPatrols {
         let date = t.date_code();
         let night = is_night(t, target.to_geo());
         let mut out = Vec::new();
-        if self.grounded() {
+        let weather = self.weather.factor();
+        if self.grounded() || weather <= 0.0 {
             return out;
         }
         let land = cover
@@ -958,7 +1004,8 @@ impl AirPatrols {
                 continue;
             }
             let d = base.position.horizontal_distance(target);
-            let chance = cover.launch_chance(base, date, d, self.percent(cover, side), night);
+            let chance =
+                cover.launch_chance(base, date, d, self.percent(cover, side), night) * weather;
             if chance <= 0.0 {
                 continue;
             }
@@ -1262,6 +1309,43 @@ mod tests {
         // GWX: from medium fog nothing.
         assert!(run(1, Some(2)) > 0);
         assert_eq!(run(2, Some(2)), 0);
+    }
+
+    #[test]
+    fn wind_rain_and_a_low_deck_keep_aircraft_down() {
+        let calm = AirWeather::default();
+        assert_eq!(calm.factor(), 1.0);
+        let breeze = AirWeather { wind: 9.0, ..calm };
+        assert_eq!(breeze.factor(), 1.0);
+        let storm = AirWeather {
+            wind: 15.0,
+            precip: 1.0,
+            deck: 2.0,
+        };
+        assert!(
+            storm.factor() < 0.1 && storm.factor() > 0.0,
+            "{}",
+            storm.factor()
+        );
+        let gale = AirWeather { wind: 20.0, ..calm };
+        assert_eq!(gale.factor(), 0.0);
+        let overcast = AirWeather { deck: 1.0, ..calm };
+        assert!((overcast.factor() - AIR_DECK[1]).abs() < 1e-12);
+        // Fewer launches over two days in a storm at the boat, none in a gale.
+        let c = cover();
+        let target = WorldPos::from_geo(GeoPos::new(-7.0, 47.0, 0.0));
+        let t0 = CampaignTime::from_ymd_hm(1943, 6, 1, 0, 0).unwrap();
+        let run = |w: AirWeather| {
+            let mut p = AirPatrols::new(5);
+            p.weather = w;
+            p.update(&c, t0, target, 2);
+            (1..=48)
+                .flat_map(|h| p.update(&c, t0.plus_minutes(60.0 * f64::from(h)), target, 2))
+                .count()
+        };
+        let (fair, stormy) = (run(calm), run(storm));
+        assert!(fair > 0 && stormy < fair, "{fair} {stormy}");
+        assert_eq!(run(gale), 0);
     }
 
     #[test]

@@ -19,7 +19,16 @@ layers' own air groups (RND/SCR category 1, mods only) are streamed like sea gro
 | Large target | The file's step 3.4 ("more aircraft probabilistically for a large target"; no values in any set). OpenSH (`air::large_target`, *ours*): the target's size class under the data's contact sizes (`Contacts.cfg` `[ContactSettings]` `Single` / `Small` / `Medium` / `Large Contact Min Size`, `AirCover::contact_sizes`) gives 0 / 1 / 2 / 3 more rolls, each won at the launch's own chance sending one more aircraft of its type, no more in all than the base has of it (`AirLaunch::count`, saved; older saves one). The boat alone is a single target, so only friendly sessions at reported ships send flights: `contact_report_sent` takes the report's ship count (`AirPatrols::friendly_target_ships`, saved). The flight's other aircraft are the launch group's wingmen, 300 m abreast to starboard at take-off (`WINGMAN_SPACING_M`, *ours*: the data's smallest group `Spacing`), flying the leader's route (an air group, `simulation/missions.md` "Air groups"). Test `a_large_reported_convoy_draws_flights_of_several_aircraft`. |
 | Launch | One aircraft of a type that reaches the boat, chosen by squadron size, with a search point inside the 10 km detection area around the boat (*data*: the file's 10 km). `AirLaunch::to_mis_group()` gives a `MisGroup`: the aircraft at the base at 300 m heading for the search point (one waypoint; then the sim's expanding-square search, attack, and the flight home on fuel) and the base itself (`Type` 406: not spawned; the sim adds it to `air.bases` once, the aircraft's home). |
 
-Not modelled: weather other than fog (wind, rain, a storm).
+The weather at the boat (`AirPatrols::weather`, `AirWeather`; the game sets it before each
+update from the weather where the boat is, `opensh::campaign::world::air_weather`; not saved)
+lowers every base's chance, the friendly sessions' included (`AirWeather::factor`, *ours*:
+no set's data ties the sessions to wind, rain or cloud; `open-values.md`): the wind's term 1
+up to 10 m/s and 0 from 18 m/s (`AIR_WIND`; the data's weather reaches 15 m/s, a third of
+the chance), the rain's 1 − 0.5 × intensity (`AIR_RAIN_LOSS`), the deck's 1 under broken
+cloud, 0.85 overcast, 0.5 under the low storm deck (`AIR_DECK`, linear between), all three
+multiplied. A full storm at the boat (15 m/s, heavy rain, storm deck) leaves about 9 % of
+the chance; GWX's fog rule above stays on top. Test
+`wind_rain_and_a_low_deck_keep_aircraft_down`.
 
 ### Carriers
 
@@ -48,8 +57,8 @@ API for the game:
    streaming radius with `remove_units` like sea groups.
 4. Call `radio_message_sent_at` (with the boat's position), `player_detected`,
    `contact_report_sent` on those events, set
-   `grounding_fog_level` from the profile once and `fog_level`
-   (`opensh::campaign::world::fog_level`) before each update.
+   `grounding_fog_level` from the profile once, and `fog_level`
+   (`opensh::campaign::world::fog_level`) and `weather` (`air_weather`) before each update.
 
 Numbers (`tests/it/real_campaign.rs`, `real_campaign_air_biscay_1943`, a boat at 46 N 8 W, 24 h, seed 1):
 
