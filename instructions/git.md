@@ -31,6 +31,10 @@
   `git reset -- <files>`; commit with `git commit -- <files>` or a freshly staged set of named
   files. Check `git diff --cached --stat` before committing and `git show --stat HEAD` after
   each commit for files that aren't yours.
+- Never commit through a private index (`GIT_INDEX_FILE`, `git read-tree`): its tree is HEAD
+  as it was when you read it, so a commit from it reverts whatever other sessions committed
+  in the meantime (for example during a long gate). To gate a clean copy, export your files
+  any way you like, then commit with `git commit -- <your files>` on the shared index.
 
 ## Commands
 - Never run `git clean -x/-X` or `git stash --all`: `assets/` is gitignored and would be

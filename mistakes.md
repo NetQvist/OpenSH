@@ -18,18 +18,6 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
-### 2026-12-16 — a UI commit reverted two other sessions' committed work
-- What happened: 35fcb15 (help pages) also carried older versions of e96c6f8's perf files
-  (collision, detail, physics, waves, the broad test, two docs) and of d427b35's underwing
-  stores, undoing both in HEAD; `missing.md` got item 13 back.
-- Cause: the commit was made from a stale shared index, with entries for files that weren't
-  the session's own; `git show --stat HEAD` after the commit wasn't checked.
-- Fix: 78c4e7e restored the underwing stores, 439c7c6 removed item 13 again, 2443c73 restored
-  e96c6f8's files unchanged from the working tree.
-- Prevention: commit only with `git commit -- <your files>`; before committing check that
-  `git diff --cached --stat` lists only your files, and after it, that `git show --stat HEAD`
-  does too (`instructions/git.md`, "Staging").
-
 ### 2026-12-15 — the torpedo icons drew the whole sprite sheet at the top left
 - What happened: with torpedoes running outside the optics pages, the event camera's
   icons showed a tall stack of every torpedo picture at the top left.
