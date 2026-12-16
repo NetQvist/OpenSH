@@ -34,6 +34,11 @@ pub const CLEAR_AIR_EXTINCTION: f64 = 1.8e-5;
 pub const RAIN_VISIBILITY_M: (f64, f64) = (12_000.0, 1_500.0);
 /// Visibility in snow at intensity 0 → 1 (m). *Guess*: snow hides more than rain.
 pub const SNOW_VISIBILITY_M: (f64, f64) = (4_000.0, 500.0);
+/// Intensity up to which the rain's or snow's extinction grows from none to its table's
+/// (`RAIN_VISIBILITY_M`, `SNOW_VISIBILITY_M`): a trace of rain, as the weather fronts' small
+/// anomalies leave, is no 12 km rain haze. *Our choice* (the wetness fades in alike); the
+/// mission levels (0.5, 1) are above it and unchanged.
+pub const PRECIP_FADE_IN: f64 = 0.2;
 /// Wind (m/s) where spray haze starts and where it is full. *Guess* (whitecaps and blown
 /// spray from about a strong breeze up to storm force, `notes/history/weather-and-sea.md`).
 pub const SPRAY_WIND: (f64, f64) = (11.0, 25.0);
@@ -90,6 +95,23 @@ pub fn nearest_fog_level(visibility_m: f64) -> usize {
         .map_or(0, |(i, _)| i)
 }
 
+/// The fog level 0 … 3 of a visibility (m), continuous: log-linear between the levels'
+/// visibilities ([`FOG_LEVEL_VISIBILITY_M`]), clamped to the ends.
+pub fn fog_level_of(visibility_m: f64) -> f64 {
+    if !visibility_m.is_finite() {
+        return 0.0;
+    }
+    let v = visibility_m.max(1.0).ln();
+    let t = FOG_LEVEL_VISIBILITY_M;
+    for i in 0..t.len() - 1 {
+        let (a, b) = (t[i].ln(), t[i + 1].ln());
+        if v >= b {
+            return i as f64 + ((a - v) / (a - b)).clamp(0.0, 1.0);
+        }
+    }
+    (t.len() - 1) as f64
+}
+
 /// The precipitation intensity 0..1 of a mission `Precip` level (out of range clamped).
 pub fn precip_level_intensity(precip: i64) -> f64 {
     PRECIP_LEVEL_INTENSITY[precip.clamp(0, PRECIP_LEVEL_INTENSITY.len() as i64 - 1) as usize]
@@ -110,11 +132,12 @@ pub fn extinctions(
         0.0
     };
     let lerp = |(a, b): (f64, f64)| a + (b - a) * i;
+    let fade_in = (i / PRECIP_FADE_IN).min(1.0);
     let precip = match precipitation {
         _ if i <= 0.0 => 0.0,
         Precipitation::None => 0.0,
-        Precipitation::Rain => KOSCHMIEDER / lerp(RAIN_VISIBILITY_M),
-        Precipitation::Snow => KOSCHMIEDER / lerp(SNOW_VISIBILITY_M),
+        Precipitation::Rain => KOSCHMIEDER / lerp(RAIN_VISIBILITY_M) * fade_in,
+        Precipitation::Snow => KOSCHMIEDER / lerp(SNOW_VISIBILITY_M) * fade_in,
     };
     let wind = if wind_speed.is_finite() {
         wind_speed.abs()
@@ -202,5 +225,28 @@ mod tests {
         let both = mission_visibility_m(1, 2, 15.0, None, None);
         assert!(both < rain && both < 5_000.0);
         assert!(effective_visibility_m(f64::NAN, Precipitation::Rain, f64::NAN, f64::NAN) > 0.0);
+    }
+
+    #[test]
+    fn fog_level_is_continuous_in_the_visibility() {
+        for (level, v) in FOG_LEVEL_VISIBILITY_M.iter().enumerate() {
+            assert!((fog_level_of(*v) - level as f64).abs() < 1e-9, "{v}");
+        }
+        assert_eq!(fog_level_of(50_000.0), 0.0);
+        assert_eq!(fog_level_of(100.0), 3.0);
+        let mid = fog_level_of((20_000.0f64 * 12_000.0).sqrt());
+        assert!((mid - 0.5).abs() < 1e-9, "{mid}");
+        assert_eq!(fog_level_of(f64::NAN), 0.0);
+    }
+
+    #[test]
+    fn a_trace_of_rain_is_no_rain_haze() {
+        let v = |i| effective_visibility_m(20_000.0, Precipitation::Rain, i, 2.0);
+        assert!(v(1e-6) > 19_900.0, "{}", v(1e-6));
+        // Thickening without a step up to the table's light rain.
+        assert!(v(0.05) < v(0.01) && v(0.1) < v(0.05) && v(0.2) < v(0.1));
+        let light =
+            KOSCHMIEDER / (KOSCHMIEDER / 20_000.0 + KOSCHMIEDER / (12_000.0 - 0.2 * 10_500.0));
+        assert!((v(0.2) - light).abs() < 1.0, "{}", v(0.2));
     }
 }

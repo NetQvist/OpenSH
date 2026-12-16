@@ -105,6 +105,9 @@ pub struct CloudDome {
     /// The UV's direction for a unit horizontal direction (x, z): `u = a·x + b·z`,
     /// `v = c·x + d·z` as `[a, b, c, d]`.
     pub axes: [f32; 4],
+    /// (elevation in degrees, the mesh's mean distance from its origin there, model
+    /// units), ascending elevation: the same rings as [`Self::rings`].
+    pub distances: Vec<(f32, f32)>,
 }
 
 impl CloudLayers {
@@ -148,6 +151,10 @@ pub struct SkyScene {
     pub horizon_band: Vec<(f32, f32)>,
     /// The `Clouds` controller and the cloud dome's mapping.
     pub clouds: CloudLayers,
+    /// `EnvSim.FogDistances[]` `CloudsRelativeZMin` / `…ZMax`, in file order (one entry per
+    /// fog level 0 … 3, Likely): the clouds' fog start and end relative to the far distance
+    /// ([`Self::camera`]`[1]`; our reading, `notes/formats/sky-scene.md`, "Fog distances").
+    pub cloud_fog: Vec<(f32, f32)>,
 }
 
 impl SkyScene {
@@ -212,6 +219,16 @@ impl SkyScene {
         let horizon_band = mesh_of("fog")
             .and_then(|(m, t)| horizon_band(m, t.as_ref()?))
             .unwrap_or_default();
+        let cloud_fog = sim
+            .get("FogDistances")
+            .and_then(Value::as_array)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|d| {
+                let g = |p: &str| d.path(p).and_then(Value::as_f32);
+                Some((g("CloudsRelativeZMin")?, g("CloudsRelativeZMax")?))
+            })
+            .collect();
         let mut layers = clouds.map(|c| cloud_layers(&c)).unwrap_or_default();
         layers.uv_per_unit = mesh_of("Clouds").map_or(0.0, |(m, _)| planar_uv_scale(m));
         layers.dome = mesh_of("Clouds").and_then(|(m, _)| cloud_dome(m));
@@ -234,6 +251,7 @@ impl SkyScene {
             sun_texture,
             horizon_band,
             clouds: layers,
+            cloud_fog,
         })
     }
 
@@ -396,7 +414,8 @@ fn cloud_layers(t: &opensh_formats::controllers::PropertyTree) -> CloudLayers {
 /// squares fit of the UV's direction over the horizontal direction. `None` for a mesh
 /// with too few vertices off the axis.
 fn cloud_dome(m: &Mesh) -> Option<CloudDome> {
-    let mut rings: Vec<(i32, f32, u32)> = Vec::new();
+    // (elevation key, UV distance sum, distance sum, count).
+    let mut rings: Vec<(i32, f32, f32, u32)> = Vec::new();
     // Sums for the fit t = M s (s the unit horizontal direction, t the UV's unit direction).
     let (mut ts, mut ss) = ([0.0f64; 4], [0.0f64; 4]);
     for f in &m.faces {
@@ -409,13 +428,15 @@ fn cloud_dome(m: &Mesh) -> Option<CloudDome> {
             };
             let h = p[0].hypot(p[2]);
             let r = uv[0].hypot(uv[1]);
+            let d = h.hypot(p[1]);
             let key = (p[1].atan2(h).to_degrees() * 10.0).round() as i32;
             match rings.iter_mut().find(|e| e.0 == key) {
                 Some(e) => {
                     e.1 += r;
-                    e.2 += 1;
+                    e.2 += d;
+                    e.3 += 1;
                 }
-                None => rings.push((key, r, 1)),
+                None => rings.push((key, r, d, 1)),
             }
             if h > 1e-3 && r > 1e-4 {
                 let s = [f64::from(p[0] / h), f64::from(p[2] / h)];
@@ -447,9 +468,13 @@ fn cloud_dome(m: &Mesh) -> Option<CloudDome> {
     Some(CloudDome {
         rings: rings
             .iter()
-            .map(|&(k, sum, n)| (k as f32 / 10.0, sum / n as f32))
+            .map(|&(k, sum, _, n)| (k as f32 / 10.0, sum / n as f32))
             .collect(),
         axes,
+        distances: rings
+            .iter()
+            .map(|&(k, _, sum, n)| (k as f32 / 10.0, sum / n as f32))
+            .collect(),
     })
 }
 
@@ -751,6 +776,7 @@ mod tests {
             sun_texture: None,
             horizon_band: vec![(0.06, 1.0), (0.61, 0.43), (2.7, 0.0)],
             clouds: CloudLayers::default(),
+            cloud_fog: Vec::new(),
         }
     }
 

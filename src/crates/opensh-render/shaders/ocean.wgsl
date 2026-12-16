@@ -1658,6 +1658,13 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // low sun, none under the overcast's tables).
         glint *= frame.data_sky.sun_reflect.rgb;
     }
+    if wx_on() {
+        // In fog (level 1 and up, its share in thin.y) the sun's light reaches the sea
+        // through the fog layer along its own direction: a low sun in heavy fog leaves no
+        // glitter (*our fit* to an agent playing the original with GWX).
+        let w = frame.weather;
+        glint *= exp(-w.thin.y * wx_layer_depth(w.fog.x, w.fog.y, frame.camera_pos.y, max(l.y, 0.0), WX_FAR));
+    }
     // The moon's glint (its light dimmed by the deck), and its light in the water body.
     let lm = frame.weather.moon_dir.xyz;
     var e_moon = vec3<f32>(0.0);

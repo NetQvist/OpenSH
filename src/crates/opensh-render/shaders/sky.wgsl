@@ -90,7 +90,8 @@ fn sky_banked(behind: vec3<f32>, view: vec3<f32>, deck_dist: f32, frag: vec2<f32
         var puff = albedo * frame.data_sky.sun.z;
         let w = frame.weather;
         if wx_on() {
-            let fogged = max(w.thin.y, step(1e-6, w.precip.y));
+            // (The rain's share as its haze fades in: opensh_core::visibility::PRECIP_FADE_IN.)
+            let fogged = max(w.thin.y, clamp(w.precip.y / 0.2, 0.0, 1.0));
             let veil = (1.0 - exp(-wx_fog_depth(view, WX_FAR))) * fogged;
             puff = mix(puff, frame.data_sky.band_color.rgb, veil);
         }

@@ -2,8 +2,9 @@
 // as a sprite round the sun, added to the resolved HDR image after the particles. The
 // vertex shader reads the scene depth over the sun's disc: the halo shows by the share of
 // the disc nothing covers (sky pixels keep the reverse-Z far depth 0), so it disappears
-// when a hull, a mast or the sea's horizon stands in front of the sun. Group 0 (`frame`)
-// comes from frame.wgsl; DEPTH_TEXTURE_TYPE is replaced by the depth binding's type.
+// when a hull, a mast or the sea's horizon stands in front of the sun; and by the data's
+// cloud layer's clear share towards the sun. Group 0 (`frame`) and the weather come from
+// frame.wgsl and weather.wgsl; DEPTH_TEXTURE_TYPE is replaced by the depth binding's type.
 
 struct Glare {
     // x, y: output size (pixels).
@@ -98,10 +99,41 @@ fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {
     return out;
 }
 
+fn to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let x = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(1.055 * pow(x, vec3<f32>(1.0 / 2.4)) - 0.055, x * 12.92, x <= vec3<f32>(0.0031308));
+}
+
+fn from_srgb(c: vec3<f32>) -> vec3<f32> {
+    let x = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(pow((x + 0.055) / 1.055, vec3<f32>(2.4)), x / 12.92, x <= vec3<f32>(0.04045));
+}
+
+// The halo adds its colour (the texture × the tables' `SunHaloColor`, as stored) to the sky
+// picture's display colour behind it, in the stored (sRGB) values, clipped at white; drawn
+// as the radiance that shows that sum (`ds_display`) less the sky's own. *Our reading*: the
+// data's colours are display colours, so the halo is added as one; near a low sun its warm
+// colour then saturates the sky round the disc into a broad glare.
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let halo = textureSampleLevel(halo_tex, halo_samp, in.uv, 0.0).r;
     let ds = frame.data_sky;
-    let c = ds.halo_color.rgb * halo * ds.sun.y * in.seen;
+    let sun = frame.sun_dir.xyz;
+    let basis = sun_basis(sun);
+    let s = in.uv * 2.0 - 1.0;
+    let dir = normalize(sun + (basis[0] * s.x + basis[1] * s.y) * ds.sun.w);
+    // The sky behind as stored: the picture over black, the haze band over it.
+    let pic = ds_dome_stored(0.0, dir);
+    let band = ds.band_color.rgb / max(ds.sun.z, 1e-30);
+    let el = degrees(asin(clamp(dir.y, -1.0, 1.0)));
+    let behind = mix(pic.rgb * pic.a, band, ds_band(el));
+    var seen = in.seen;
+    if wx_layer_on() && sun.y > 0.0 {
+        // The data's cloud layer in front of the sun (its opacity there, blurred).
+        seen *= 1.0 - clamp(wx_layer_level(wx_dome_uv(frame.camera_pos.xz, sun), 3.0).a, 0.0, 1.0);
+    }
+    let added = to_srgb(vec3<f32>(halo)) * ds.halo_color.rgb * ds.sun.y * seen;
+    let shown = from_srgb(to_srgb(behind) + added);
+    let c = max(ds_display(shown) - ds_display(behind), vec3<f32>(0.0));
     return vec4<f32>(c, 0.0);
 }

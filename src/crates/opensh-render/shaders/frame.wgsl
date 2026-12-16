@@ -105,7 +105,8 @@ struct DataSky {
     sun_color: vec4<f32>,
     // w: the atlas layer of the sun texture.
     band_color: vec4<f32>,
-    // w: the atlas layer of the sea's reflection picture (0 = none).
+    // rgb: the halo's colour as stored (sRGB 0 … 1, the tables' `SunHaloColor`); w: the
+    // atlas layer of the sea's reflection picture (0 = none).
     halo_color: vec4<f32>,
     // Distance from a tile's middle at 32 elevations from -10 to 90 degrees.
     rings: array<vec4<f32>, 8>,
@@ -121,8 +122,12 @@ struct DataSky {
     // (all zero: no cloud dome).
     cloud_rings: array<vec4<f32>, 8>,
     // rgb: the sun's glitter on the sea against the set's clear midday (the tables'
-    // `SunReflectColor`, src/data_sky.rs `SkyLook::sun_reflect`).
+    // `SunReflectColor`, src/data_sky.rs `SkyLook::sun_reflect`); w: 1 = the cloud layer's
+    // fog is the data's (`cloud_fog`).
     sun_reflect: vec4<f32>,
+    // The cloud layer's fog share (towards the band's colour) at 32 elevations from -10 to
+    // 90 degrees (src/data_sky.rs `cloud_fog_share`).
+    cloud_fog: array<vec4<f32>, 8>,
 };
 
 // Weather block of the frame (src/weather.rs `WeatherUniforms`, field by field).
@@ -243,6 +248,21 @@ fn ds_reflection(dir: vec3<f32>) -> vec4<f32> {
 
 // Atlas layer `layer` mapped over the dome as the sky picture is.
 fn ds_dome(layer: f32, view: vec3<f32>) -> vec4<f32> {
+    let pic = ds_dome_stored(layer, view);
+    // The picture's colours are display colours: drawn through the tonemap's curve undone,
+    // scaled so the haze band's luminance keeps its radiance, they show as stored at the
+    // exposure that shows the band so (src/data_sky.rs `display_exposure`).
+    // The sea's reflection is undone up to DS_REFLECTION_TOP only: its painted glitter,
+    // undone in full, outshone everything.
+    var shown = pic.rgb;
+    if layer > 0.5 {
+        shown = min(shown, vec3<f32>(DS_REFLECTION_TOP));
+    }
+    return vec4<f32>(ds_display(shown), pic.a);
+}
+
+// Atlas layer `layer` over the dome as stored (linear display colour, alpha its opacity).
+fn ds_dome_stored(layer: f32, view: vec3<f32>) -> vec4<f32> {
     let ds = frame.data_sky;
     let el = degrees(asin(clamp(view.y, -1.0, 1.0)));
     let r = ds_ring(el);
@@ -256,17 +276,7 @@ fn ds_dome(layer: f32, view: vec3<f32>) -> vec4<f32> {
     let s = sun_h.x * v_h.y - sun_h.y * v_h.x;
     let phi = atan2(s, c) * ds.grid.z;
     let uv = vec2<f32>(0.5) + r * vec2<f32>(cos(phi), sin(phi));
-    let pic = mix(ds_tile(layer, ds.tiles.x, uv), ds_tile(layer, ds.tiles.y, uv), ds.tiles.z);
-    // The picture's colours are display colours: drawn through the tonemap's curve undone,
-    // scaled so the haze band's luminance keeps its radiance, they show as stored at the
-    // exposure that shows the band so (src/data_sky.rs `display_exposure`).
-    // The sea's reflection is undone up to DS_REFLECTION_TOP only: its painted glitter,
-    // undone in full, outshone everything.
-    var shown = pic.rgb;
-    if layer > 0.5 {
-        shown = min(shown, vec3<f32>(DS_REFLECTION_TOP));
-    }
-    return vec4<f32>(ds_display(shown), pic.a);
+    return mix(ds_tile(layer, ds.tiles.x, uv), ds_tile(layer, ds.tiles.y, uv), ds.tiles.z);
 }
 
 // The radiance that shows the data's display colour `c` (linear, as stored) as it is: the
@@ -287,6 +297,16 @@ fn ds_cloud_ring(el: f32) -> f32 {
     let j = min(i + 1u, 31u);
     let r = frame.data_sky.cloud_rings;
     return mix(r[i / 4u][i % 4u], r[j / 4u][j % 4u], x - f32(i));
+}
+
+// The cloud layer's fog share at an elevation (degrees): the data's clouds fog ends over the
+// cloud dome (src/data_sky.rs `cloud_fog_share`).
+fn ds_cloud_fog(el: f32) -> f32 {
+    let x = clamp((el + 10.0) / 100.0 * 31.0, 0.0, 31.0);
+    let i = u32(floor(x));
+    let j = min(i + 1u, 31u);
+    let f = frame.data_sky.cloud_fog;
+    return mix(f[i / 4u][i % 4u], f[j / 4u][j % 4u], x - f32(i));
 }
 
 // Brightest display value (linear) of the sea's reflection picture that is undone through the

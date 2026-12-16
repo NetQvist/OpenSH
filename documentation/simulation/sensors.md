@@ -99,7 +99,9 @@ its contrast), the one mapping the renderer draws its fog with
 visibility (`Fog` 0..3 = 20, 12, 10, 2.1 km: level 0 a guess, level 1 observed in the
 original, levels 2 and 3 from the data's sea fog ends; `rendering/weather.md`), rain or snow by `Precip` (heavy
 rain 1.5 km, heavy snow 0.5 km *(guesses)*; snow in the Arctic sea type outside June to
-September) and wind spray (from 11 m/s, full at 25 m/s: 2.5 km *(guesses)*) add as
+September; its extinction grows from none to the table's over the first fifth of the
+intensity, `visibility::PRECIP_FADE_IN`, *our choice*, so a trace of rain from the
+weather's anomalies is no rain haze) and wind spray (from 11 m/s, full at 25 m/s: 2.5 km *(guesses)*) add as
 extinctions. The mission loader sets it (`mission::weather_visibility`, the header's
 `SeaType` and month); the game sets the renderer's own number (`opensh::sky::
 sensor_visibility`: the sea region at the origin, the wind after `--wind`) in the headless

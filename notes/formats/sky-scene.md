@@ -190,6 +190,16 @@ would be all fog from 2.3 km (0.23 × 1000 units × 10 m), but the original's cl
 darker than its sky up to the horizon (`../observed/presentation/daylight.md`). The scale of
 the relative distances is Unknown.
 
+All three sets (real-data test `real_world_sky_data`, 2026-12-16), `CloudsRelativeZMin/Max`
+for levels 0–3: stock (0.86, 0.872), (0.86, 0.872), (0.79, 0.87), (0.75, 0.85); OAE (2.0,
+2.1), (0.86, 0.885), (0.8, 0.88), (0.333, 0.85); GWX (0.86, 0.885), (0.86, 0.885), (0.8,
+0.88), (0.8, 0.86). The cloud dome's mean distance by elevation over the far distance
+(`EnvData.Camera[1]`: stock 1000, OAE 2700, GWX 3000): stock 0.947 at the rim to 0.90
+straight up, OAE 0.78 to 0.745, GWX 0.71 to 0.63. *Our reading* (drawn so,
+`documentation/rendering/weather.md`): a range fog over the dome, so stock's layer is all
+fog (its overcast sky the tables' `FogColor`, as observed), GWX's never fogged (its streaks
+keep their contrast in heavy fog, as observed), OAE's only at level 3 (from 0.333).
+
 ## Cloud banks (`data/scene.sim`)
 
 Provenance: the bytes of `data/scene.sim` in stock, OAE and GWX (one file each, 2026-12-16),

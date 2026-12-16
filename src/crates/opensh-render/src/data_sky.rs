@@ -30,11 +30,6 @@ pub const SUN_DISC_GAIN: f32 = 12.0;
 /// 0.84 of the sun texture and the halo fades out at 0.81 of its texture's half-size.
 pub const HALO_SIZE: f32 = 6.5;
 
-/// The halo's radiance over the horizon's for the data's halo colour at the texture's
-/// brightest. *Fit* to the observed halo (400–600 px across at 1920 px round an 80 px
-/// disc): at 1 the halo was lost in the bright sky beside the sun.
-pub const HALO_GAIN: f32 = 6.0;
-
 /// Elevation range (degrees) of the dome's ring table in the uniforms.
 pub const RING_RANGE_DEG: (f32, f32) = (-10.0, 90.0);
 /// Samples of the ring table.
@@ -73,6 +68,10 @@ pub struct SkyImages {
     /// The cloud texture's axes over the unit horizontal direction (x, z): `u = a·x + b·z`,
     /// `v = c·x + d·z` as `[a, b, c, d]`.
     pub cloud_axes: [f32; 4],
+    /// The cloud dome's distance by elevation relative to the far distance: (elevation in
+    /// degrees, distance / far), ascending; empty: not known (the layer is seen through
+    /// the weather's fog instead).
+    pub cloud_depth: Vec<(f32, f32)>,
 }
 
 /// The data's sky look for this frame (by sun height and weather).
@@ -103,9 +102,12 @@ pub struct SkyLook {
     /// against the clear weather's at the same sun height (1 in clear weather; less, or
     /// none, in the other weather types' tables).
     pub sun_reflect: Vec3,
+    /// The clouds' fog start and end relative to the far distance for the weather's fog
+    /// level (the sky scene's `CloudsRelativeZMin` / `…ZMax`); `None`: not in the data.
+    pub cloud_fog: Option<(f32, f32)>,
 }
 
-/// The data sky block of the frame uniforms (`frame.wgsl` `DataSky`), 27 × vec4.
+/// The data sky block of the frame uniforms (`frame.wgsl` `DataSky`), 35 × vec4.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub(crate) struct DataSkyUniforms {
@@ -114,15 +116,17 @@ pub(crate) struct DataSkyUniforms {
     /// Columns, rows, azimuth sign, the band's top (degrees).
     pub grid: [f32; 4],
     /// x: tan of the sun quad's half-angle (0 = no sun texture), y: halo strength × the
-    /// deck's sun transmittance, z: radiance per linear unit of the data's colours, w: the
-    /// halo's half-size (tan).
+    /// deck's sun transmittance (1 under the data's cloud layer, whose own opacity towards
+    /// the sun the glare pass applies), z: radiance per linear unit of the data's colours,
+    /// w: the halo's half-size (tan).
     pub sun: [f32; 4],
     /// rgb: the sun disc's radiance (linear); w: the atlas's layer count ([`atlas`]).
     pub sun_color: [f32; 4],
     /// rgb: the band's radiance (linear); w: the atlas layer of the sun texture.
     pub band_color: [f32; 4],
-    /// rgb: the halo's radiance at the texture's full white (linear); w: the atlas layer of
-    /// the sea's reflection picture (0 = none: the sea reflects the model's sky).
+    /// rgb: the halo's colour as stored (sRGB `0..1`: the glare pass adds it to the sky's
+    /// display colour, `glare.wgsl`); w: the atlas layer of the sea's reflection picture
+    /// (0 = none: the sea reflects the model's sky).
     pub halo_color: [f32; 4],
     /// The ring table: distance from a tile's middle at [`RING_SAMPLES`] elevations evenly
     /// over [`RING_RANGE_DEG`].
@@ -137,8 +141,12 @@ pub(crate) struct DataSkyUniforms {
     /// The cloud dome's ring table: texture repeats from the middle at [`RING_SAMPLES`]
     /// elevations evenly over [`RING_RANGE_DEG`]; all zero: no cloud dome.
     pub cloud_rings: [[f32; 4]; RING_SAMPLES / 4],
-    /// rgb: the sun's glitter on the sea ([`SkyLook::sun_reflect`]); w unused.
+    /// rgb: the sun's glitter on the sea ([`SkyLook::sun_reflect`]); w: 1 = the cloud
+    /// layer's fog is the data's ([`Self::cloud_fog`]).
     pub sun_reflect: [f32; 4],
+    /// The cloud layer's fog share (0 … 1, towards the band's colour) at [`RING_SAMPLES`]
+    /// elevations evenly over [`RING_RANGE_DEG`] ([`cloud_fog_share`]).
+    pub cloud_fog: [[f32; 4]; RING_SAMPLES / 4],
 }
 
 /// The pictures' CPU side the uniforms need.
@@ -152,6 +160,9 @@ pub(crate) struct DataSkyState {
     /// The cloud dome's ring table ([`DataSkyUniforms::cloud_rings`]) and axes.
     pub cloud_rings: [f32; RING_SAMPLES],
     pub cloud_axes: [f32; 4],
+    /// The cloud dome's distance over the far distance at the ring samples; `None`: not
+    /// known.
+    pub cloud_depth: Option<[f32; RING_SAMPLES]>,
     pub has_sun: bool,
     pub has_halo: bool,
     /// Where the pictures sit in the uploaded atlas ([`atlas`]).
@@ -185,6 +196,12 @@ impl DataSkyState {
             *r = piecewise(&i.cloud_rings, el).max(0.0);
         }
         self.cloud_axes = i.cloud_axes;
+        self.cloud_depth = (!i.cloud_depth.is_empty()).then(|| {
+            std::array::from_fn(|k| {
+                let el = lo + (hi - lo) * k as f32 / (RING_SAMPLES - 1) as f32;
+                piecewise(&i.cloud_depth, el)
+            })
+        });
         self.layers = AtlasLayers::of(i);
         self.has_sun = self.layers.sun > 0;
         self.has_halo = i.halo.is_some();
@@ -219,7 +236,9 @@ impl DataSkyState {
         u.band_color = (srgb_to_linear(look.band_color) * k)
             .extend(layers.sun as f32)
             .to_array();
-        u.halo_color = (srgb_to_linear(look.halo_color) * k * HALO_GAIN)
+        u.halo_color = look
+            .halo_color
+            .clamp(Vec3::ZERO, Vec3::ONE)
             .extend(layers.reflection as f32)
             .to_array();
         for (i, c) in self.rings.chunks(4).enumerate() {
@@ -232,7 +251,20 @@ impl DataSkyState {
             .extend(look.clouds_reflection.clamp(0.0, 1.0))
             .to_array();
         u.cloud_axes = self.cloud_axes;
-        u.sun_reflect = look.sun_reflect.max(Vec3::ZERO).extend(0.0).to_array();
+        let mut fog = [0.0; RING_SAMPLES];
+        let data_fog = match (self.cloud_depth, look.cloud_fog) {
+            (Some(depth), Some(ends)) => {
+                for (f, d) in fog.iter_mut().zip(depth) {
+                    *f = cloud_fog_share(d, ends);
+                }
+                1.0
+            }
+            _ => 0.0,
+        };
+        for (i, c) in fog.chunks(4).enumerate() {
+            u.cloud_fog[i] = [c[0], c[1], c[2], c[3]];
+        }
+        u.sun_reflect = look.sun_reflect.max(Vec3::ZERO).extend(data_fog).to_array();
         for (i, c) in self.cloud_rings.chunks(4).enumerate() {
             u.cloud_rings[i] = [c[0], c[1], c[2], c[3]];
         }
@@ -354,6 +386,20 @@ pub(crate) fn atlas(images: &SkyImages) -> TextureData {
     }
 }
 
+/// The cloud layer's fog share at a point of the cloud dome `depth` (its distance over the
+/// far distance) for the clouds' fog ends `(start, end)` (the same scale): none before the
+/// start, all from the end, linear between. *Our reading* of the sky scene's
+/// `CloudsRelativeZMin/Max` as a range fog on the dome (`notes/formats/sky-scene.md`, "Fog
+/// distances"): stock's dome lies beyond every level's end (the layer is the fog's colour,
+/// as the original's overcast sky is its `FogColor`), GWX's before every start (its streaks
+/// unfogged even in heavy fog), OAE's fogs only in heavy fog.
+pub fn cloud_fog_share(depth: f32, (start, end): (f32, f32)) -> f32 {
+    if end <= start {
+        return if depth >= start { 1.0 } else { 0.0 };
+    }
+    ((depth - start) / (end - start)).clamp(0.0, 1.0)
+}
+
 /// Radiance per linear unit of the data's colours: the band colour drawn at the horizon's
 /// luminance `horizon` (the band colour's luminance floored so a near-black night colour
 /// does not blow the scale up).
@@ -429,6 +475,7 @@ mod tests {
             reflection: None,
             cloud_rings: vec![(-6.0, 0.98), (0.0, 0.9), (90.0, 0.0)],
             cloud_axes: [1.0, 0.0, 0.0, -1.0],
+            cloud_depth: vec![(-6.0, 0.95), (90.0, 0.9)],
         }
     }
 
@@ -444,7 +491,36 @@ mod tests {
             clouds_color: Vec3::ONE,
             clouds_reflection: 0.9,
             sun_reflect: Vec3::ONE,
+            cloud_fog: None,
         }
+    }
+
+    #[test]
+    fn cloud_fog_follows_the_dome_through_the_data_ends() {
+        let mut s = DataSkyState::default();
+        s.set_images(Some(&images()));
+        s.look = Some(look());
+        // Without the data's ends the layer keeps the weather's fog.
+        assert_eq!(s.uniforms(1.0, 1.0).sun_reflect[3], 0.0);
+        // Stock's ends (0.86, 0.872) lie before the whole dome: all fog.
+        s.look = Some(SkyLook {
+            cloud_fog: Some((0.86, 0.872)),
+            ..look()
+        });
+        let u = s.uniforms(1.0, 1.0);
+        assert_eq!(u.sun_reflect[3], 1.0);
+        assert!(u.cloud_fog.iter().flatten().all(|&f| f == 1.0));
+        // Ends inside the dome's range: fogged towards the rim (farther), clear overhead.
+        s.look = Some(SkyLook {
+            cloud_fog: Some((0.91, 0.95)),
+            ..look()
+        });
+        let u = s.uniforms(1.0, 1.0);
+        let top = u.cloud_fog[RING_SAMPLES / 4 - 1][3];
+        let rim = u.cloud_fog[0][0];
+        assert!(top == 0.0 && rim > 0.5, "{top} {rim}");
+        assert_eq!(cloud_fog_share(0.5, (2.0, 2.1)), 0.0);
+        assert_eq!(cloud_fog_share(0.5, (0.4, 0.4)), 1.0);
     }
 
     #[test]

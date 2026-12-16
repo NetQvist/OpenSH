@@ -496,7 +496,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
         assert_eq!(
             std::mem::size_of::<FrameUniforms>(),
-            2400 + std::mem::size_of::<crate::hull_marks::HullMarkUniforms>()
+            2528 + std::mem::size_of::<crate::hull_marks::HullMarkUniforms>()
                 + std::mem::size_of::<crate::fog_patch_grid::FogPatchUniforms>()
         );
         assert_eq!(

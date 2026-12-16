@@ -173,8 +173,10 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     half grey (`GLINT_NEUTRAL`: the stock tables' `SunReflectColor` is grey from 15° up).
     *Our fit* to the daylight comparison (`notes/observed/presentation/daylight.md`): the
     original's glitter is a broad silver sheen, never clipped; ours was a clipped white
-    column at a low sun with the hull a black cut-out in it (the meter exposed for it). Fires'
-    glints are not capped;
+    column at a low sun with the hull a black cut-out in it (the meter exposed for it). In
+    fog (level 1 and up, × the fog share `thin.y`) the sun's glint is dimmed by the fog
+    layer's transmittance along the sun's direction from the eye (*our fit*: the original
+    shows no glitter in GWX heavy fog with the sun 6.8° up). Fires' glints are not capped;
   - moon glint (the moon's glitter path): the same GGX lobe for the moon's light (dimmed by
     the deck), softly capped on its own at 0.5 × the moonlight's illuminance (luminance of
     `frame.weather.moon_light`, `MOON_GLINT_OVER_LIGHT`, no fall towards steeper views) and

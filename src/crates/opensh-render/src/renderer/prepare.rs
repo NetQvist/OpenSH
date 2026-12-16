@@ -552,12 +552,20 @@ impl Renderer {
             self.shadow.settings().resolution,
         );
         frame_uniforms.weather = weather;
-        // The data's sky (`data_sky`): its brightness from the horizon the sky pass draws.
+        let layer = self.cloud_layer_uniform(v.indoor);
+        // The data's sky (`data_sky`): its brightness from the horizon the sky pass draws;
+        // the halo dimmed by the deck, or under the data's cloud layer by the layer's own
+        // opacity towards the sun (the glare pass).
+        let sun_through = if layer[3] > 0.5 {
+            1.0
+        } else {
+            weather.cloud_map2[2]
+        };
         frame_uniforms.data_sky = if v.indoor {
             bytemuck::Zeroable::zeroed()
         } else {
             self.data_sky
-                .uniforms(self.weather.sky_horizon, weather.cloud_map2[2])
+                .uniforms(self.weather.sky_horizon, sun_through)
         };
         self.display_exposure = if v.indoor {
             None
@@ -572,7 +580,7 @@ impl Renderer {
             frame_uniforms.weather.stars_y[3] = 0.0;
             frame_uniforms.weather.fog_light[3] = 0.0;
         }
-        frame_uniforms.weather.layer = self.cloud_layer_uniform(v.indoor);
+        frame_uniforms.weather.layer = layer;
         // The fog patches (`fog_patch_grid`): outdoors, under a weather with patches.
         if let Some(w) = self.weather.weather.filter(|_| !v.indoor) {
             let camera_world = w.origin

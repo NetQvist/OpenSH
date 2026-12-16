@@ -50,6 +50,12 @@ impl DataSky {
                 (rings, d.axes)
             },
         );
+        // The cloud dome's distance over the far distance (the clouds' fog ends' scale).
+        let far = scene.camera[1];
+        let cloud_depth = match scene.clouds.dome.as_ref() {
+            Some(d) if far > 0.0 => d.distances.iter().map(|&(el, r)| (el, r / far)).collect(),
+            _ => Vec::new(),
+        };
         let images = SkyImages {
             picture: texture("sky picture", &dome.picture),
             columns: dome.columns,
@@ -65,6 +71,7 @@ impl DataSky {
                 .map(|r| texture("sky reflection", r)),
             cloud_rings,
             cloud_axes,
+            cloud_depth,
         };
         Ok(Self {
             scene,
@@ -89,16 +96,20 @@ impl DataSky {
     /// The look at a sun elevation (degrees) with the colour set `colors` (the region's
     /// colour table at that elevation and weather type) for the weather type
     /// `weather_type` (continuous 0 … 2, as `colors` was blended); `clear` is the table's
-    /// clear-weather set at the same sun elevation (the glitter's reference). `None` if
-    /// the scene names no picture.
+    /// clear-weather set at the same sun elevation (the glitter's reference); `fog_level`
+    /// the weather's fog level, continuous 0 … 3 (`opensh_core::visibility::fog_level_of`).
+    /// `None` if the scene names no picture.
     pub fn look(
         &self,
         sun_elevation_deg: f32,
         colors: &EnvColorSet,
         clear: &EnvColorSet,
         weather_type: f32,
+        fog_level: f32,
     ) -> Option<SkyLook> {
-        look(&self.scene, sun_elevation_deg, colors, clear, weather_type)
+        let mut l = look(&self.scene, sun_elevation_deg, colors, clear, weather_type)?;
+        l.cloud_fog = cloud_fog_ends(&self.scene, fog_level);
+        Some(l)
     }
 }
 
@@ -138,7 +149,28 @@ pub fn look(
         clouds_color: colors.clouds,
         clouds_reflection: reflection(lo) + (reflection(lo + 1) - reflection(lo)) * t,
         sun_reflect: relative_reflect(colors.sun_reflect, clear.sun_reflect),
+        cloud_fog: cloud_fog_ends(scene, 0.0),
     })
+}
+
+/// The clouds' fog start and end (relative to the far distance) at a continuous fog level
+/// (0 … 3): the sky scene's `CloudsRelativeZMin/Max` of the two levels around it, blended;
+/// `None` without them.
+pub fn cloud_fog_ends(scene: &SkyScene, fog_level: f32) -> Option<(f32, f32)> {
+    let f = &scene.cloud_fog;
+    let last = f.len().checked_sub(1)?;
+    let x = if fog_level.is_finite() {
+        fog_level.clamp(0.0, last as f32)
+    } else {
+        0.0
+    };
+    let i = (x.floor() as usize).min(last);
+    let j = (i + 1).min(last);
+    let t = x - i as f32;
+    Some((
+        f[i].0 + (f[j].0 - f[i].0) * t,
+        f[i].1 + (f[j].1 - f[i].1) * t,
+    ))
 }
 
 /// A `SunReflectColor` (sRGB) as the glitter's strength: its linear luminance over the

@@ -86,10 +86,18 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
     along the dome's UV axes over the horizontal direction (`CloudDome::axes`), drifting
     with the wind as the deck; so overhead one repeat spans much of the sky and towards the
     horizon the texture is squeezed into long flat streaks;
-  - seen through the fog along the view to the far distance (the data's clouds fog ends
-    lie inside the cloud dome), the sky picture behind it is not fogged: an opaque
-    overcast layer becomes the fog's colour, as the original's overcast sky is its
-    `FogColor`;
+  - faded into the band's colour (the tables' `FogColor`) by the data's clouds fog: the
+    sky scene's `CloudsRelativeZMin/Max` of the weather's fog level (continuous,
+    `opensh_core::visibility::fog_level_of`, the two levels around it blended) as a range
+    fog over the cloud dome's own distance by elevation (`CloudDome::distances` over the
+    far distance `EnvData.Camera[1]`; `data_sky::cloud_fog_share`, a table of 32
+    elevations, `ds_cloud_fog`; *our reading*, `notes/formats/sky-scene.md`, "Fog
+    distances"). Stock's dome lies beyond every level's end, so its layer is all fog and an
+    opaque overcast becomes the fog's colour, as the original's overcast sky is its
+    `FogColor`; GWX's dome lies before every level's start, so its streaks keep their
+    contrast even in heavy fog, as in the original; OAE's fogs only in heavy fog. Without
+    the data's ends (no dome or no table) the layer is seen through the weather's fog along
+    the view instead. The sky picture behind it is not fogged;
   - in front of the sun disc; the cloud banks in front of it.
   The sea reflects it × `CloudsReflection` (`SceneParameters[type][0]`, lerped by weather
   type); the sun's light and the cloud shadows take its opacity towards the sun at

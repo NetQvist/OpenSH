@@ -436,16 +436,20 @@ fn wx_layer_lod(dir: vec3<f32>, cone: f32) -> f32 {
 }
 
 // `behind` with the layer `c` (premultiplied, `wx_layer_*`) in front along `dir`: its
-// colour shown as the data's sky picture is (`ds_display`), seen through the fog along the
-// view to the far distance (the data's clouds fog ends lie inside the cloud dome; the sky
-// picture behind the clouds is not fogged). The original's overcast sky is its `FogColor`
-// (notes/observed/presentation/clouds.md): an opaque layer fogged away.
+// colour shown as the data's sky picture is (`ds_display`), faded into the band's colour
+// (the tables' `FogColor`) by the data's clouds fog over the cloud dome (`ds_cloud_fog`;
+// stock's layer is all fog, so its overcast sky is its `FogColor` as the original's is,
+// notes/observed/presentation/clouds.md); without the data's fog ends, seen through the
+// weather's fog along the view. The sky picture behind the clouds is not fogged.
 fn wx_layer_over(behind: vec3<f32>, c: vec4<f32>, dir: vec3<f32>) -> vec3<f32> {
     if c.a <= 1e-5 {
         return behind;
     }
     var col = ds_display(c.rgb / c.a);
-    if wx_on() {
+    if frame.data_sky.sun_reflect.w > 0.5 {
+        let el = degrees(asin(clamp(dir.y, -1.0, 1.0)));
+        col = mix(col, frame.data_sky.band_color.rgb, ds_cloud_fog(el));
+    } else if wx_on() {
         col = wx_fog_ray(col, dir, WX_FAR);
     }
     return mix(behind, col, clamp(c.a, 0.0, 1.0));

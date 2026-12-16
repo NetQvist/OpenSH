@@ -86,8 +86,13 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
   disc is not drawn.
 - **Halo and glare** (`pass/glare.rs`, `shaders/glare.wgsl`): `data/Misc/sunhalo.tga` as a
   sprite round the sun (half-size `HALO_SIZE` 6.5 sun quads, *fit to the observation*: disc
-  about 80 px, halo 400–600 px at 1920 px) in `SunHaloColor` × `HALO_GAIN` 6 (*fit*: the data's colours are display colours added near white; at 1 the halo vanished in the bright sky) × the data's halo fade (full
-  at the sun's 0°, gone at −1°) × the deck's mean sun transmittance, added to the HDR image
+  about 80 px, halo 400–600 px at 1920 px) in `SunHaloColor` as stored × the data's halo fade (full at the sun's 0°, gone at −1°) ×
+  the sun's transmittance (the data's cloud layer's opacity at the sun when it is drawn,
+  else the deck's mean), added in display colours: the halo's sRGB value is added to the
+  sRGB value of the sky behind it (the sky picture and band at the pixel, `ds_dome_stored`)
+  and the pass adds the radiance that takes the pixel there (*our reading*: the original's
+  halo brightens a sunset's sky as a screen-colour addition, a soft glow that runs into
+  white near the sun; added as radiance the stored colours vanished in a bright sky). Drawn
   after the particles. The vertex shader reads the scene depth at 13 points over the sun's
   disc: the halo shows by the share nothing covers, so a hull, mast or the sea's horizon in
   front of the sun takes it away whole; the disc itself is hidden per pixel.

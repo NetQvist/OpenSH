@@ -15,10 +15,11 @@ use crate::scene::TextureData;
 /// The puffs' opacity against the data's. *Our fit* to an agent playing the original with
 /// the GWX mod pack (`notes/observed/presentation/clouds.md`): read as the data gives it,
 /// the overhead bank's hundreds of flat puffs (each wider than its height above the eye)
-/// sum to an even pale veil (straight up sRGB 150, 163, 172 in heavy fog at 19:35) where
-/// the original's sky is its picture with soft grey blotches (106-110, 128-132, 143-146);
-/// at this share 133, 149, 160.
-const OPACITY_FIT: f32 = 0.15;
+/// sum to an even pale veil that hides the data's cloud layer (straight up in heavy fog at
+/// 19:35 sRGB 156, 165, 172 ± 2 even at 0.15 of it) where the original's sky is its picture
+/// and cloud layer with soft grey blotches (106, 129, 143 ± 14); without the banks 96, 118,
+/// 132 ± 7; at this share 116, 134, 145 ± 5, the layer's streaks seen through the banks.
+const OPACITY_FIT: f32 = 0.03;
 
 /// The cloud banks of a data set, with the textures their puffs use.
 #[derive(Debug, Clone, Default)]

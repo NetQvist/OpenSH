@@ -92,8 +92,11 @@ spread is still short and the overcast and clear skies of stock would then be th
 texture's colour, which the original's are not (stock overcast noon is the tables'
 `FogColor` exactly, 84, 97, 107, an agent playing the original stock game, 2026-12-16).
 *Our reading*: the alpha is the opacity (the opaque overcast textures, the alpha
-following the luminance); the original's extra contrast comes from something not yet
-known (its lighting of the layer, or a blend we do not reproduce). Unknown.
+following the luminance). The missing spread in GWX heavy fog was OpenSH's own cloud banks
+(read from the data, faded into `FogColor` in fog) lying as an even pale veil over the
+layer: with the banks off the layer alone gives straight up 96, 118, 132 ± 7 and level
+97, 119, 132 ± 12 above the horizon (original 106, 129, 143 ± 14 and 101, 125, 141 ± 8;
+OpenSH, 2026-12-16).
 
 ## OpenSH against these
 
@@ -123,3 +126,19 @@ known (its lighting of the layer, or a blend we do not reproduce). Unknown.
   the lilac sky): towards the sun 145, 152, 160 / 153, 147, 143 against the original's 172,
   184, 187 / 213, 202, 184; straight up 91, 104, 121 against 67, 99, 120. Storms
   unchanged (GWX 59, 73, 84; OAE 162, 178, 181; stock 82, 98, 112).
+- Later (2026-12-16; OpenSH stills against the same observations, sRGB mean ± spread):
+  - Stock sunset: the lilac wash was a trace of rain from the weather's anomalies switching
+    on the rain's 12 km visibility (effective 7 500 m where the mission gives 20 km) and
+    its mist on the sky; with the rain's haze fading in over the first fifth of its
+    intensity the sky is the data's picture: straight up 68, 97, 119 ± 7 (original 67, 99,
+    121 ± 3), the pink-orange streaks show, towards the sun top 163, 182, 191 (152, 168,
+    178), the sun's side 250, 237, 219 (233, 216, 184). The halo added in display colours
+    gives a soft glow running into white near the sun like the original's (ours whiter and
+    with a faint edge some 100 px out). The sea stays a teal body with a narrow glitter
+    (106, 113, 119 against the original's warm silvery 140, 140, 131).
+  - GWX heavy fog 19:35, with the clouds' fog ends from the sky scene and the banks at 0.03
+    of their data opacity: level top 106, 126, 138 ± 10 (original 101, 125, 141 ± 8),
+    upper 113, 133, 146 ± 10 (111, 135, 149 ± 15), straight up 116, 134, 145 ± 5 (106, 129,
+    143 ± 14); the sun's glitter gone, the sea under the sun 80, 95, 104 (111, 125, 134).
+  - Storms unchanged: GWX 59, 72, 84 (original 55, 58, 58), OAE 161, 177, 180 (179, 205,
+    209), stock 81, 97, 111 (`FogColor`-like, original 84, 97, 107 overcast).

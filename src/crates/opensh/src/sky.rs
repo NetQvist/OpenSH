@@ -682,7 +682,11 @@ impl MissionSky {
                 };
                 // The glitter's reference: the clear weather's set at this sun height.
                 let clear = colors.sample(0, elevation);
-                renderer.set_sky_look(sky.look(elevation, &set, &clear, x));
+                // The clouds' fog by the fog level of the weather's fog.
+                let fog =
+                    opensh_core::visibility::fog_level_of(f64::from(self.weather.visibility_m))
+                        as f32;
+                renderer.set_sky_look(sky.look(elevation, &set, &clear, x, fog));
             }
         }
         lighting

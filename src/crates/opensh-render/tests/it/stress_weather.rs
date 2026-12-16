@@ -277,6 +277,7 @@ fn stress_weather_data_layers_cost() {
         reflection: reflection.then(|| picture(90)),
         cloud_rings: Vec::new(),
         cloud_axes: [1.0, 0.0, 0.0, 1.0],
+        cloud_depth: Vec::new(),
     };
     r.set_weather(Some(&Weather::preset(WeatherPreset::Clear)));
     let mut t = [f64::MAX; 4];
@@ -299,6 +300,7 @@ fn stress_weather_data_layers_cost() {
             clouds_color: Vec3::ONE,
             clouds_reflection: 0.0,
             sun_reflect: Vec3::ONE,
+            cloud_fog: None,
         }));
         r.set_sky_images(Some(&images(false))).unwrap();
         t[2] = t[2].min(time(&mut r));

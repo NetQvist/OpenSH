@@ -488,6 +488,25 @@ fn real_world_sky_data() {
         assert_eq!(c.scene_parameters.len(), 3, "[{label}]");
         assert!(!c.transition_texture.is_empty(), "[{label}]");
         let repeat = c.repeat_units().expect("cloud repeat");
+        // The clouds' fog ends per fog level and the cloud dome's distance by elevation
+        // relative to the far distance (`notes/formats/sky-scene.md`, "Fog distances").
+        assert_eq!(
+            s.cloud_fog.len(),
+            4,
+            "[{label}] cloud fog {:?}",
+            s.cloud_fog
+        );
+        let dome = c.dome.as_ref().expect("cloud dome");
+        let rel: Vec<(f32, f32)> = dome
+            .distances
+            .iter()
+            .map(|&(el, d)| (el, d / s.camera[1]))
+            .collect();
+        assert!(
+            rel.iter().all(|r| (0.5..1.0).contains(&r.1)),
+            "[{label}] {rel:?}"
+        );
+        println!("[{label}] cloud fog {:?}; dome / far {rel:?}", s.cloud_fog);
         assert!(
             (300.0..10_000.0).contains(&repeat),
             "[{label}] cloud repeat {repeat}"

@@ -50,6 +50,7 @@ fn images(reflection: Option<[u8; 4]>) -> SkyImages {
         reflection: reflection.map(|c| flat(64, 32, c)),
         cloud_rings: Vec::new(),
         cloud_axes: [1.0, 0.0, 0.0, 1.0],
+        cloud_depth: Vec::new(),
     }
 }
 
@@ -65,6 +66,7 @@ fn look() -> SkyLook {
         clouds_color: Vec3::ONE,
         clouds_reflection: 0.0,
         sun_reflect: Vec3::ONE,
+        cloud_fog: None,
     }
 }
 

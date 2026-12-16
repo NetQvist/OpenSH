@@ -42,10 +42,12 @@ the opacity curve, colour from the keys, a random turn. Positions are the sky sc
   over the level view, the overhead bank's puffs are wide soft patches straight up.
   Sizes, the textures' own alpha (mean 0.1–0.35) and the size and opacity curves are
   applied as read; the blend mode is alpha (`Blending` 0).
-- Opacity × `OPACITY_FIT` 0.15 (*our fit*): as read, the overhead bank's hundreds of flat
-  puffs, each wider than its height, sum to an even pale veil straight up (sRGB 150, 163,
-  172 in GWX's heavy fog at 19:35, where the original shows its sky picture with soft grey
-  blotches, 106–110, 128–132, 143–146); at 0.15 it is 133, 149, 160.
+- Opacity × `OPACITY_FIT` 0.03 (*our fit*): as read, the overhead bank's hundreds of flat
+  puffs, each wider than its height, sum to an even pale veil straight up that hides the
+  data's cloud layer (sRGB 156, 165, 172 ± 2 in GWX's heavy fog at 19:35 even at 0.15,
+  where the original shows its sky picture and cloud layer with soft grey blotches, 106,
+  129, 143 ± 14); without the banks 96, 118, 132 ± 7, at 0.03 116, 134, 145 ± 5 with the
+  layer's streaks seen through.
 - The puffs keep their data spin (0 in every bank: no random turn).
 - The wake's colour (`UseShipWakeColor`; the colour tables' `ShipWakeAboveWaterColor`,
   linear, as the foam takes it) multiplies the puffs of the banks that ask for it.
