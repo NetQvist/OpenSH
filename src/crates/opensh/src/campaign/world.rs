@@ -501,7 +501,7 @@ impl WorldRun {
         }
         self.last_player_report = Some(t);
         self.patrols
-            .contact_report_sent(&self.cover, PLAYER_SIDE, report.position);
+            .contact_report_sent(&self.cover, PLAYER_SIDE, report.position, report.ships);
         let friends = self.friends.clone();
         let events = self
             .orders

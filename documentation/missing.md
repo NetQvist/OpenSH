@@ -27,9 +27,8 @@ Constants that observation could confirm, by priority: `open-values.md`.
    from the sun and its glitter into the sun weaker; the night sea's hue; the towers' lit
    sides darker than the original's by day; the overcast hulls darker. M (tuning);
    `opensh-render`.
-10. **Campaign air rules** (`campaign/air-patrols.md`): more aircraft for a large target (the
-    air strike file's step 3.4); air patrols ignore weather other than fog. S each;
-    `opensh-campaign`, `opensh-sim`. (The lines 4609 and 4612–4614 stay unused for want of a
+10. **Campaign air rules** (`campaign/air-patrols.md`): air patrols ignore weather other than
+    fog. S; `opensh-campaign`, `opensh-sim`. (The lines 4609 and 4612–4614 stay unused for want of a
     rule or a button: `campaign/living-world.md`, "Resupply".)
 11. **Academy manuals and the rest of the help** (`game/languages.md`, `ui/screens.md`): the
     academy manual logs are not read; the help page is bound in the game only (the key

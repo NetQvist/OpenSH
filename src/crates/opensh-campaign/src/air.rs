@@ -22,6 +22,8 @@
 //! The exact coverage and close-to-base formulas are not in the data; OpenSH's are marked
 //! *guess* below.
 
+pub mod large_target;
+
 use std::collections::BTreeMap;
 
 use opensh_core::astro::{DayPhase, Observer, Refraction, UtcDateTime, sky_state};
@@ -36,6 +38,7 @@ use crate::campaign::Campaign;
 use crate::layers::Window;
 use crate::rng::{Purpose, Roll};
 use crate::time::CampaignTime;
+use crate::world::reports::{ContactSizes, RadioContacts};
 
 /// Mission `Type` of an air base (`opensh_sim::mission::AIR_BASE_TYPE`).
 pub const AIR_BASE_TYPE: i64 = opensh_sim::mission::AIR_BASE_TYPE;
@@ -293,6 +296,8 @@ pub struct AirCover {
     pub types: BTreeMap<String, AirType>,
     /// `AirStrike.cfg`.
     pub settings: AirStrikeSettings,
+    /// The data's contact sizes (`Contacts.cfg`): how large a target is ([`large_target`]).
+    pub contact_sizes: ContactSizes,
     sides: Option<crate::roster::Roster>,
 }
 
@@ -407,6 +412,7 @@ impl AirCover {
             carriers,
             types,
             settings: AirStrikeSettings::load(vfs),
+            contact_sizes: RadioContacts::load(vfs).sizes,
             sides: Some(campaign.roster().clone()),
         }
     }
@@ -511,6 +517,13 @@ pub fn is_night(t: CampaignTime, at: GeoPos) -> bool {
     )
 }
 
+/// What a session sends aircraft at: a place and how many ships are there.
+#[derive(Debug, Clone, Copy)]
+struct Target {
+    at: WorldPos,
+    ships: usize,
+}
+
 /// A patrol aircraft sent by an air session.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AirLaunch {
@@ -536,6 +549,8 @@ pub struct AirLaunch {
     /// The loadout it carries (the mission's `Loadout`): the anti-ship one for friendly
     /// aircraft sent at reported ships; `None`, the class's anti-submarine loadout.
     pub loadout: Option<String>,
+    /// Aircraft in the flight (at least 1): more for a large target ([`large_target`]).
+    pub count: u32,
 }
 
 impl AirLaunch {
@@ -584,11 +599,11 @@ impl AirLaunch {
             crew_rating: self.base.rating,
             ..MisUnit::default()
         };
-        let units = if self.carrier.is_some() {
-            vec![aircraft]
-        } else {
-            vec![aircraft, base]
-        };
+        let mut units = vec![aircraft];
+        units.extend(large_target::wingmen(self, &units[0]));
+        if self.carrier.is_none() {
+            units.push(base);
+        }
         MisGroup {
             name,
             command_unit_name: aircraft_name,
@@ -622,6 +637,9 @@ pub struct AirPatrols {
     /// search there while the friendly side's increase lasts (saved; older saves load
     /// without it).
     pub friendly_target: Option<WorldPos>,
+    /// Ships the player's last contact report counted at [`Self::friendly_target`]: the
+    /// friendly flights grow with them ([`large_target`]; saved; older saves: 1).
+    pub friendly_target_ships: usize,
     /// The enemy's direction-finding fix of the player's last radio message: where it was
     /// sent. The enemy's sessions search there, not at the boat, for [`Self::radio_fix_sessions`]
     /// more sessions (the stock readme, §5.6: the Allies' long-range direction finding sends
@@ -643,6 +661,7 @@ opensh_save::persist_struct!(AirPatrols {
     increase,
     pending [if_saved "n"],
     friendly_target [if_saved],
+    friendly_target_ships [if_saved],
     radio_fix [if_saved],
     radio_fix_sessions [if_saved],
 } [skip: fog_level, grounding_fog_level]);
@@ -668,6 +687,7 @@ impl opensh_save::Persist for AirLaunch {
         self.chance.save(s, &join(key, "chance"));
         self.carrier.save(s, &join(key, "carrier"));
         self.loadout.save(s, &join(key, "loadout"));
+        self.count.save(s, &join(key, "count"));
     }
 
     fn load(
@@ -690,7 +710,13 @@ impl opensh_save::Persist for AirLaunch {
         self.search_at.0.load(s, &join(key, "search_at"))?;
         self.chance.load(s, &join(key, "chance"))?;
         self.carrier.load(s, &join(key, "carrier"))?;
-        self.loadout.load(s, &join(key, "loadout"))
+        self.loadout.load(s, &join(key, "loadout"))?;
+        // Saves from before the flights: one aircraft.
+        self.count = 1;
+        if s.get(&join(key, "count")).is_some() {
+            self.count.load(s, &join(key, "count"))?;
+        }
+        Ok(())
     }
 }
 
@@ -719,6 +745,7 @@ impl Default for AirLaunch {
             chance: 0.0,
             carrier: None,
             loadout: None,
+            count: 1,
         }
     }
 }
@@ -739,6 +766,7 @@ impl AirPatrols {
             fog_level: 0,
             grounding_fog_level: None,
             friendly_target: None,
+            friendly_target_ships: 1,
             radio_fix: None,
             radio_fix_sessions: 0,
             pending: Vec::new(),
@@ -775,12 +803,20 @@ impl AirPatrols {
     /// The player sent a contact report of ships at `at`: the friendly side's strike
     /// probability rises, and while it stands the friendly bases' sessions send aircraft
     /// there (the observer, 2026-12-14: a contact report brings friendly aircraft; their
-    /// attack on ships is the simulation's, which has none yet).
-    pub fn contact_report_sent(&mut self, cover: &AirCover, player_side: i64, at: WorldPos) {
+    /// attack on ships is the simulation's, which has none yet). `ships`: how many the
+    /// report counts (a large target draws more aircraft, [`large_target`]).
+    pub fn contact_report_sent(
+        &mut self,
+        cover: &AirCover,
+        player_side: i64,
+        at: WorldPos,
+        ships: usize,
+    ) {
         if let Some(v) = self.increase.get_mut(player_side.clamp(0, 2) as usize) {
             *v += cover.settings.contact_increase;
         }
         self.friendly_target = Some(at);
+        self.friendly_target_ships = ships.max(1);
     }
 
     /// True when fog at the boat keeps the bases' aircraft down ([`Self::grounding_fog_level`]).
@@ -846,7 +882,12 @@ impl AirPatrols {
                 Some(fix) if self.radio_fix_sessions > 0 => fix,
                 _ => target,
             };
-            let mut new = self.session(cover, session, ts, search, player_side, &at_sea);
+            // The boat alone is a single target.
+            let target = Target {
+                at: search,
+                ships: 1,
+            };
+            let mut new = self.session(cover, session, ts, target, player_side, &at_sea);
             self.radio_fix_sessions = self.radio_fix_sessions.saturating_sub(1);
             if self.radio_fix_sessions == 0 {
                 self.radio_fix = None;
@@ -856,8 +897,12 @@ impl AirPatrols {
             {
                 // Sent at reported ships: bombs, not depth charges (the class's anti-ship
                 // loadout, *our choice*; `opensh_sim::air` keeps depth charges for boats).
+                let target = Target {
+                    at,
+                    ships: self.friendly_target_ships,
+                };
                 let friendly = self
-                    .session(cover, session, ts, at, enemy_of(player_side), &[])
+                    .session(cover, session, ts, target, enemy_of(player_side), &[])
                     .into_iter()
                     .map(|mut l| {
                         l.loadout = cover
@@ -885,10 +930,11 @@ impl AirPatrols {
         cover: &AirCover,
         session: i64,
         t: CampaignTime,
-        target: WorldPos,
+        target: Target,
         player_side: i64,
         carriers: &[(u32, AirBase)],
     ) -> Vec<AirLaunch> {
+        let Target { at: target, ships } = target;
         let date = t.date_code();
         let night = is_night(t, target.to_geo());
         let mut out = Vec::new();
@@ -924,7 +970,7 @@ impl AirPatrols {
             let total: u32 = strikers.iter().map(|(_, n)| n).sum();
             let pick = Roll::new(self.seed, Purpose::AirLaunch, &[session as u64, i as u64]);
             let mut k = (pick.unit(2) * f64::from(total.max(1))) as u32;
-            let Some((ty, _)) = strikers.iter().find(|(_, n)| {
+            let Some((ty, available)) = strikers.iter().find(|(_, n)| {
                 if k < *n {
                     true
                 } else {
@@ -949,6 +995,15 @@ impl AirPatrols {
                 chance,
                 carrier,
                 loadout: None,
+                count: large_target::flight_size(
+                    self.seed,
+                    session,
+                    i,
+                    &cover.contact_sizes,
+                    ships,
+                    chance,
+                    *available,
+                ),
             });
         }
         out
@@ -1088,6 +1143,7 @@ mod tests {
             carriers: BTreeMap::new(),
             types,
             settings: AirStrikeSettings::default(),
+            contact_sizes: ContactSizes::default(),
             sides: None,
         }
     }
@@ -1303,7 +1359,7 @@ mod tests {
             let mut p = AirPatrols::new(7);
             p.update(&c, t0, boat, 2);
             if report {
-                p.contact_report_sent(&c, 2, ships);
+                p.contact_report_sent(&c, 2, ships, 1);
             }
             (1..=48)
                 .flat_map(|q| p.update(&c, t0.plus_minutes(15.0 * f64::from(q)), boat, 2))
@@ -1322,6 +1378,38 @@ mod tests {
         );
         let group = sent[0].to_mis_group();
         assert_eq!(group.units[0].loadout.as_deref(), Some("8x250Kg Bombs"));
+    }
+
+    #[test]
+    fn a_large_reported_convoy_draws_flights_of_several_aircraft() {
+        let mut c = cover();
+        c.bases[0].origin = "German".into();
+        c.bases[0].file_side = 2;
+        let ships = WorldPos::from_geo(GeoPos::new(-5.0, 47.3, 0.0));
+        let boat = WorldPos::from_geo(GeoPos::new(-5.0, 47.2, 0.0));
+        let t0 = CampaignTime::from_ymd_hm(1943, 6, 1, 10, 0).unwrap();
+        let run = |count: usize| {
+            let mut p = AirPatrols::new(7);
+            p.update(&c, t0, boat, 2);
+            p.contact_report_sent(&c, 2, ships, count);
+            (1..=48)
+                .flat_map(|q| p.update(&c, t0.plus_minutes(15.0 * f64::from(q)), boat, 2))
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            run(1).iter().all(|l| l.count == 1),
+            "a single ship: one aircraft"
+        );
+        let large = run(c.contact_sizes.large + 10);
+        assert!(large.iter().all(|l| (1..=4).contains(&l.count)));
+        let flight = large.iter().find(|l| l.count > 1).expect("a flight");
+        let group = flight.to_mis_group();
+        // The flight's aircraft, then the base.
+        assert_eq!(group.units.len(), flight.count as usize + 1);
+        assert!(
+            group.units[1].waypoints.is_empty(),
+            "wingmen fly the leader's route"
+        );
     }
 
     #[test]
