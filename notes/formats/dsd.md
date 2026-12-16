@@ -5,7 +5,7 @@
 | **Status** | Container Confirmed; every property tree parses with the schemas below (stock 100%); property meanings Likely or Unknown as stated |
 | **Provenance** | Byte inspection of every `.dsd` in `assets/{stock,oae,gwx}/data` (2026-12-11), cross-checked against the paired `.dat` files. |
 | **Files** | stock 98 / OAE 289 / GWX 304 |
-| **OpenSH parser** | `opensh-formats::container` (framing) and `opensh-formats::scene` (records; controller bodies kept raw); `opensh_gamesound::unit_sounds::parse_dsd` reads `SoundSource` (name, identifier), `AmbientVolume` gains and `ShipSound.StdByMaxRpm` for the game's unit sounds (stock: all 57 unit `.dsd` under `data/Sea` and `data/Submarine` parse, 382 sources) |
+| **OpenSH parser** | `opensh-formats::container` (framing) and `opensh-formats::scene` (records; controller bodies kept raw); `opensh_assets::dsd::parse_dsd` reads `SoundSource` (name, identifier), `AmbientVolume` gains and `ShipSound.StdByMaxRpm` for the game's unit sounds (stock: all 57 unit `.dsd` under `data/Sea` and `data/Submarine` parse, 382 sources) |
 
 Container, controller records and property-tree encoding: see [dat/README.md](dat/README.md).
 

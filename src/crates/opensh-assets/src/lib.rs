@@ -14,6 +14,7 @@ pub mod caustics;
 pub mod crew;
 pub mod deck_crew;
 pub mod doors;
+pub mod dsd;
 pub mod fittings;
 pub mod frame;
 pub mod interior;
