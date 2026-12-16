@@ -680,9 +680,9 @@ impl MissionSky {
                 } else {
                     set
                 };
-                // The glitter's reference: the clear weather's set with the sun highest.
-                let day = colors.sample(0, 90.0);
-                renderer.set_sky_look(sky.look(elevation, &set, &day, x));
+                // The glitter's reference: the clear weather's set at this sun height.
+                let clear = colors.sample(0, elevation);
+                renderer.set_sky_look(sky.look(elevation, &set, &clear, x));
             }
         }
         lighting

@@ -21,7 +21,7 @@ things run at once (`std::thread::scope`):
   worker (`session::load_from_args`); its errors still end the run before the window opens.
 
 The main thread then hands the cloud layers (`CloudMaps::apply`: `Renderer::set_cloud_map`,
-`set_thin_clouds`) and the foam frames to
+`set_cloud_layers`) and the foam frames to
 the renderer, reads the funnel smoke look and opens the window.
 
 Reading a mission (`opensh_sim::mission::load_mission_with`) reads the combat libraries

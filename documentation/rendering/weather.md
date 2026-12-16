@@ -70,15 +70,32 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
 
 ### Clouds from the data
 
-- **Clear-weather layer** (`Renderer::set_thin_clouds`, `opensh_app::clouds::CloudMaps`):
-  the sky scene's `CloudTextures[0]` (weather type 0; `notes/formats/sky-scene.md`) drawn at
-  the deck's height, tiling and drift by its alpha: OAE's thin wisps, GWX's light clouds;
-  stock's texture is fully clear, so no layer is drawn (`weather::thin_cloud_mean` is
-  `None`). Its share is 1 in clear weather and falls to 0 at half cover, the broken deck's
-  weather type (`weather::thin_cloud_share`, *our reading*). In the shaders (`cloud_thin_tex`,
-  binding 9 of the frame group) its opacity `a × share` becomes an optical depth
-  `−ln(1 − a)` added to the deck's, so it is lit, shades the sun and shows in the sea's
-  reflection as the deck does; its mean opacity lowers the deck's mean sun transmittance.
+- **The data's cloud layer** (`Renderer::set_cloud_layers`, `opensh_app::clouds::CloudMaps`,
+  `weather::cloud_layers`): the sky scene's `CloudTextures[0..3]` (`Senin`, `Nori00`,
+  `Nori01`, one per weather type; `notes/formats/sky-scene.md`) as a texture array (binding 9
+  of the frame group, `cloud_thin_tex`; resampled to the largest edge, at most 2048; a
+  missing or fully clear texture is a clear layer). Under the data's sky with the flat
+  clouds it replaces the deck (`weather.wgsl` `wx_layer_*`, `WeatherUniforms::layer`):
+  - the texture of the weather type in force (`SkyLook::weather_type`, the same continuous
+    index as the colour tables: cover from 0.4 → type 1, the overcast deck → type 2), its
+    own RGB × the tables' `CloudsColor` shown as the sky picture's colours are
+    (`ds_display`), its opacity its alpha as stored; blended to the next type through the
+    data's `CloudsTransition` wipe (`wx_wipe_share`, as the deck's change);
+  - mapped as the data's cloud dome maps it: the dome mesh's UV radius by elevation
+    (`CloudDome::rings` × `CloudsTilingFactor`, a table of 32 elevations, `ds_cloud_ring`)
+    along the dome's UV axes over the horizontal direction (`CloudDome::axes`), drifting
+    with the wind as the deck; so overhead one repeat spans much of the sky and towards the
+    horizon the texture is squeezed into long flat streaks;
+  - seen through the fog along the view to the far distance (the data's clouds fog ends
+    lie inside the cloud dome), the sky picture behind it is not fogged: an opaque
+    overcast layer becomes the fog's colour, as the original's overcast sky is its
+    `FogColor`;
+  - in front of the sun disc; the cloud banks in front of it.
+  The sea reflects it × `CloudsReflection` (`SceneParameters[type][0]`, lerped by weather
+  type); the sun's light and the cloud shadows take its opacity towards the sun at
+  `p` (`wx_layer_shadow`), scaled so the mean is the deck's mean sun transmittance. The
+  volumetric clouds keep the deck's map (`clouds.md`); the model sky (no data) keeps the
+  deck.
 - **Cloud colour** (`WaterLook::clouds`, the tables' `CloudsColor` by sun height and weather
   type): the light on the deck takes that colour's hue at its own luminance
   (`weather::cloud_hue`, all of the hue, each channel at most 2 × the luminance): white by
@@ -306,7 +323,7 @@ than the sky.
 ### Not yet
 
 Cloud tops from above and god rays (the volumetric layer, `clouds.md`, is drawn in the main
-view only), snow cover on surfaces, the data's cloud dome as a mesh (the deck
-stays our sphere shell at the cloud base; its textures, tiling and colour are the data's,
-"Clouds from the data"), the clear-weather texture's own colour (only its alpha is used),
-the sea's night colour (above).
+view only), snow cover on surfaces, the volumetric clouds drawing the data's cloud layer
+(they keep the deck's map), the contrast of the original's cloud layer (GWX's streaks and
+storm masses are about twice ours, "Clouds from the data"; `missing.md`), the sea's night
+colour (above).

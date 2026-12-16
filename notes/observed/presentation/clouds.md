@@ -74,6 +74,27 @@ sun: blue-grey with pale pink wisps, darker grey layers low over the horizon, a 
 horizon line. Straight up: blue (66–70, 98–102, 120–124) with large faint lighter and darker
 patches, no edges.
 
+## Cloud layer: contrast against the data's textures
+
+Measured on the observation stills (an agent playing the original with the GWX mod pack,
+2026-12-16) and on OpenSH's data cloud layer (the weather type's texture by its alpha,
+mapped by the cloud dome; banks off, so only the layer differs): the upper 500 rows' mean
+and spread (standard deviation, sRGB):
+
+| View | Original | OpenSH, alpha as stored | OpenSH, the layer drawn opaque (test only) |
+|---|---|---|---|
+| GWX heavy fog 19:35, straight up | 104, 127, 141 ± 18, 16, 15 | 108, 130, 144 ± 7 | 124, 142, 159 ± 10, 8, 7 |
+| GWX heavy fog 19:35, level | 115, 138, 152 ± 14, 13, 12 | 122, 143, 156 ± 7 | 126, 146, 159 ± 7 |
+
+The layer drawn by its alpha has about half the original's spread; drawn opaque the
+streaks near the horizon take the original's character (long pale streaks) but the
+spread is still short and the overcast and clear skies of stock would then be the
+texture's colour, which the original's are not (stock overcast noon is the tables'
+`FogColor` exactly, 84, 97, 107, an agent playing the original stock game, 2026-12-16).
+*Our reading*: the alpha is the opacity (the opaque overcast textures, the alpha
+following the luminance); the original's extra contrast comes from something not yet
+known (its lighting of the layer, or a blend we do not reproduce). Unknown.
+
 ## OpenSH against these
 
 - Volumetric (ours, our graphics option): broken clouds are rounded, billowing bodies
@@ -90,3 +111,15 @@ patches, no edges.
 - Stock sunset in OpenSH: the flat deck's hard-edged patches over a dim lilac sky (sky 123,
   115, 125 towards the sun, straight up 100, 104, 119), far from the soft bright streaks
   above.
+- With the data's cloud layer (flat clouds; 2026-12-16): stock clouds-1 at noon shows soft
+  grey-blue streaks over a pale horizon in the character of the original's drag view (the
+  deck's hard white patches are gone); the daylight comparison's weather sky moved from
+  3.1 to 2.8 (sky low) and 5.0 to 5.1 (sky high) mean sRGB error, the stock overcast sky
+  91, 101, 110 against the original's `FogColor` 84, 97, 107. GWX heavy fog at 19:35: level
+  122, 143, 156 / 125, 145, 159 (original 106, 130, 145 / 120, 144, 158), straight up 132,
+  149, 160 (original 109–113, 132–134, 146–148), faint streaks; the original's broad pale
+  streaks and dark blotches are about twice our spread. Stock sunset (sun 6.8°, type 1):
+  the layer is invisible (stock `Nori00` × the pink `CloudsColor` at 19 % mean opacity on
+  the lilac sky): towards the sun 145, 152, 160 / 153, 147, 143 against the original's 172,
+  184, 187 / 213, 202, 184; straight up 91, 104, 121 against 67, 99, 120. Storms
+  unchanged (GWX 59, 73, 84; OAE 162, 178, 181; stock 82, 98, 112).

@@ -12,12 +12,13 @@ Constants that observation could confirm, by priority: `open-values.md`.
 
 ## Actionable (not blocked), most value first
 
-1. **Data presentation not read** (main rule): the clear-weather cloud layer's own colour
-   (only its alpha is drawn) and the data's cloud-dome mesh (`rendering/weather.md`), the
-   boats' hull bubble generators (`rendering/moving-parts.md`), the flak and aircraft effects
+1. **Data presentation not read** (main rule): the volumetric clouds drawing the data's
+   cloud layer (they keep the deck's map; `rendering/weather.md`, "Clouds from the data"),
+   the boats' hull bubble generators (`rendering/moving-parts.md`), the flak and aircraft effects
    of the particle library (`effects/particles.md`, "Effects from the data"). The charges',
    shells' and guns' effect links, the shells' traces, the oil spots on a slick, the rooms'
-   lamp glow, the clear cloud layer and the `CloudsColor` tint, the sky scene's cloud banks
+   lamp glow, the data's cloud layer (each weather type's texture, its colour, the dome's
+   mapping, `CloudsReflection`) and the `CloudsColor` tint, the sky scene's cloud banks
    (GWX, `rendering/sky-banks.md`; their reflection and `SphereRadius` not yet), the sky's
    `reflex_*` picture on the sea, the generator reader, the impact shake and blur and the storm's droplet keys
    are read. M; `opensh-app`, `opensh-render`.
@@ -25,8 +26,11 @@ Constants that observation could confirm, by priority: `open-values.md`.
    "Open"): the sky is the data's picture as stored at every hour; the sea is not yet: at
    twilight brighter and bluer than the original's, by day darker near the horizon away
    from the sun and its glitter into the sun weaker; the night sea's hue; the towers' lit
-   sides darker than the original's by day; the overcast hulls darker. M (tuning);
-   `opensh-render`.
+   sides darker than the original's by day; the overcast hulls darker; the data's cloud
+   layer has about half the contrast of the original's (GWX fog and storm skies, stock
+   sunset streaks; `notes/observed/presentation/clouds.md`, "Cloud layer"); the stock
+   sunset sky is lilac where the original's is peach towards the sun, and the sun's
+   glitter remains in GWX heavy fog. M (tuning); `opensh-render`.
 11. **Credits page** (`game/languages.md`): the page rolls only OpenSH's own credits; the
     data's `credits.crd` is not readable (`notes/formats/crd.md`), **Blocked** (see the
     questions).

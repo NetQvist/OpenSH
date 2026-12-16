@@ -100,8 +100,8 @@ pub struct SkyLook {
     /// of the weather type).
     pub clouds_reflection: f32,
     /// The sun's glitter on the sea (linear, per channel): the tables' `SunReflectColor`
-    /// against its luminance in the set's clear midday (1 by day; less towards the horizon,
-    /// none in the overcast's tables).
+    /// against the clear weather's at the same sun height (1 in clear weather; less, or
+    /// none, in the other weather types' tables).
     pub sun_reflect: Vec3,
 }
 

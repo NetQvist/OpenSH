@@ -18,7 +18,7 @@ The colour tables keyed by sun height: `env.md`.
 | Node | Mesh | Material, texture | What it is (Confirmed from the geometry) |
 |---|---|---|---|
 | `fog` | 184 vertices: a ring of radius 920 from the horizon up to 2.5–3° and an apron at height 0 from radius 233 to 921 (stock) | `fog`, embedded `fog.tga` 64×128, white, alpha a vertical ramp | the haze band over the horizon; controllers `FogDistance` (`ZMin` 0, `ZMax` 10), `RangeFog`, `DisableTransparentSorting` |
-| `Clouds` | 1013 vertices: a dome, radius 900 at the zenith to 947 at its rim (stock), down to −6.9° | `Nori`, embedded `N00.tga` 16×16 (fully transparent: a placeholder) | the cloud layer; UVs planar from above, 5.25·10⁻⁴ UV per unit (stock); controllers `Clouds`, `WaterReflection`, `Environment` |
+| `Clouds` | 1013 vertices: a dome, radius 900 at the zenith to 947 at its rim (stock), down to −6.9° | `Nori`, embedded `N00.tga` 16×16 (fully transparent: a placeholder) | the cloud layer; UVs planar near the top, 5.25·10⁻⁴ UV per unit (stock), steeply growing towards the rim ("Cloud dome mapping"); controllers `Clouds`, `WaterReflection`, `Environment` |
 | `Moon` | a quad, half edge 23.39, UVs one quarter of the texture each way | `Moon`, embedded `Moon.tga` 256² | the moon (a 4 × 4 atlas, Likely phases) |
 | `Sun` | a quad, half edge 40.39 (stock, OAE), 121.16 (GWX) | `Sun`, embedded `sun_b.tga` 32² (stock, OAE) | the sun disc: white, alpha a round disc filling 0.84 of the texture with a soft 3-texel rim |
 
@@ -101,6 +101,63 @@ at 10 m a unit), OAE 6285, GWX 3245.
 
 Our reading: the cloud texture of the weather in force, wiped to the next one through the
 transition mask's threshold.
+
+Pictures (RGB and alpha viewed apart, 2026-12-16): GWX's `Senin` RGB is a photograph of a
+blue sky with long streaky cirrus (mean 138, 168, 196, luminance spread 14.5), its alpha a
+faint copy of the bright streaks (mean 21, at most 109); `Nori00` a blue sky with white
+cumulus (158, 176, 202; alpha mean 52, at most 133); `Nori01` (2048²) an opaque dark grey
+(98, 101, 102). Stock's `Nori00` is pale blue-white (195, 216, 223) with soft blotches,
+alpha mean 49 (at most 199). OAE's `Senin` and `Nori00` RGB are flat (white, grey 200):
+all the pattern is in the alpha. In every non-flat texture the alpha follows the
+luminance (correlation 0.83–0.98): the bright parts are the opaque ones. Against g1/g3
+(the GWX overcast stills): their long pale streaks near the horizon and the soft blotches
+overhead have the character of `Senin` mapped by the dome (below), not of `Nori00`'s
+cumulus; GWX at 19:35 in the clear tables is weather type 0, so `Senin` is the texture in
+force there.
+
+### Cloud dome mapping
+
+The `Clouds` mesh's UVs (bytes, `opensh_world::sky::CloudDome`, test `real_sky_layers`):
+grouped by elevation, the UV distance from the dome's middle (texture repeats before
+`CloudsTilingFactor`):
+
+| Elevation | Stock | GWX |
+|---|---|---|
+| zenith | 0.0055 | ≈ 0 |
+| 47.5° (stock) / above 45° (GWX) | 0.087 | planar, 6.2·10⁻⁵ per unit of height |
+| 6.9° / 6.2° | 0.486 | 0.413 |
+| 1.1° | — | 0.57 |
+| 0.3° | 0.877 | — |
+| rim (−0.6° GWX, −6.9° stock) | 0.986 | 0.66 |
+
+The UV direction is the horizontal direction mirrored (u ≈ +x, v ≈ −z), turned by about
+5°; fitted by least squares over the vertices (`CloudDome::axes`). So overhead one repeat
+spans a large part of the sky (soft blotches), and towards the horizon the texture is
+squeezed about threefold along the radius: long flat streaks. *Confirmed* (bytes).
+
+### Weather type of the cloud layer
+
+The colour tables' weather type (`env.md`) chooses the texture: `Clouds` 0/1/2 of a
+mission → type 0/1/2; OpenSH's continuous index (`opensh/src/sky.rs` `weather_index`)
+gives type 1 from 0.4 cover and type 2 with the overcast deck, blending between them as
+the tables do. The texture follows the same index so the colours and the texture agree
+(*our reading*). Evidence: GWX at 19:35 with heavy fog matched the type-0 `FogColor`
+(`../observed/presentation/clouds.md`); the stock sunset at half cover showed clouds,
+although stock's type-0 texture is empty, so that run was type 1.
+
+### Sun glitter by weather (`SunReflectColor`)
+
+The colour tables' `SunReflectColor` (EnvColors, by weather type and sun height; read by
+`opensh_world` with the other colours) is the data's strength of the sun's glitter on the
+sea: GWX type 0: 65, 68, 69 at 90°, 28, 30, 30 at 6°, 0 at 1° and below; GWX type 2: 0 at
+every height. Stock types 0 and 1: 100, 136, 155 at 90° and 45°, 89, 98, 97 at 15°, 11, 13,
+13 at 2°; stock type 2: 50, 65, 78. OAE type 0: 69, 70, 71 at 20°, 68, 67, 56 at 6°; OAE
+type 2: 0. *Likely* (the name, the zeros in overcast). OpenSH scales the glitter by its
+linear luminance over the clear weather's at the same sun height, at most 1, keeping the
+sun's colour (`SkyLook::sun_reflect`; against the clear midday's the into-sun glitter of
+the daylight series grew weaker and bluer than the original's warm glitter, so the clear
+weather keeps our fitted glint).
+`SunLightScale` (`Clouds` controller) is one value per set (0 / 0.2 / 0.5), not per type.
 
 The clear-weather texture (`CloudTextures[0]`, `Senin.tga`; bytes 2026-12-15, test
 `real_sky_layers`): stock 2 × 2 with alpha 0 everywhere (*Confirmed*: no clouds in clear
