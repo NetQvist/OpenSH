@@ -104,8 +104,11 @@ view are left out before they are lit, see "Lighting"):
   11 m/s (full at `SPRAY_FULL` 18 m/s; 0.63 at the original's storm, 15 m/s) the wind tears
   white spray off the highest crests within `SPRAY_RANGE` 200 m of the camera and carries
   it downwind: puffs of 0.8–2 m growing to about twice that, thrown up 1.5–3.5 m/s and
-  falling back (0.45 g), carried from the crest's speed to 0.55–0.8 of the wind (relaxing
-  over 0.4 s), stretched along their flight, opacity 0.6 × crest × strength, gone within
+  falling under gravity with linear drag. Both axes share a response time of
+  0.18–0.4 s. Fine mist approaches 0.8 of wind speed sooner, heavier spray
+  approaches 0.55 more slowly. Vertical velocity tends to −g times the response
+  time. Spray fades over the first 0.5 m below launch height, stretched along
+  its flight, opacity 0.6 × crest × strength, gone within
   `SPRAY_LIFE` 1.8 s. A crest throws from 1.3 standard deviations of the sea's height up,
   fully from 2.1 (about the highest 5 %). Stateless and anchored to the world: the sea is
   cut into 12 m cells on a world lattice (the render origin's world position from the

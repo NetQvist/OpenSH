@@ -20,7 +20,11 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   water over the whole casing in very heavy seas), the tower's offset and height
   a seed and the waves' wash at the waterline (`wash`, below). Stateless: the caller times the crossing, so a frame renders the same after
   any history. Up to 16 hulls within 900 m, nearest first.
-- **The map.** 256² texels of height, foam and aerated water (`Rgba16Float`), centred on
+- **Contact shading.** The fourth channel stores the strongest nearby hull's
+  waterline mask, fading over 45% of the beam (2–5 m) and with deck immersion.
+  The displaced sea darkens by up to 22% before foam lighting, fading with
+  unresolved waves. It ramps up from rest to 2 m/s with the wash.
+- **The map.** 256² texels of height, foam, aerated water and contact (`Rgba16Float`), centred on
   the hull nearest the camera, `clamp(3.2 L, 160, 420)` m across, its texels anchored to
   that hull (centred on it, not snapped to the render frame: a steady hull rasterises the
   same wherever the camera and the render origin are, `map_texels_follow_the_hull_not_the_camera_or_origin`),

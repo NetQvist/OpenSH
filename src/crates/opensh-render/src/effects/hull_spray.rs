@@ -555,6 +555,18 @@ fn hull_emitter(
                 continue;
             }
             let mut p = Particle::new(start, size, layer);
+            if e.part == HullPart::Bow {
+                // Follow the throw relative to the moving stem. Once the spray
+                // lands, flatten its downward motion into a surface streak.
+                let mut velocity = throw * curve_at(&b.speed_curve, t) + carry
+                    - Vec3::new(fwd.x, 0.0, fwd.y) * w.speed;
+                velocity.y += vy;
+                if start.y <= sea {
+                    velocity.y = velocity.y.max(0.0);
+                }
+                p.streak = (velocity * 0.06).clamp_length_max(0.45 * size);
+                p.edge_fade = 0.35;
+            }
             p.albedo = if e.part == HullPart::Exhaust {
                 b.colour_at(t)
             } else {

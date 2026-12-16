@@ -81,8 +81,9 @@ has none:
   (`(0.85 + 0.3 streak)(0.9 + 0.2 n_L)`), 0.65 as dense alongside as behind the stern
   (`WAKE_STRIP_ALONGSIDE`, full from 1.1 L), its strength the trail's at the stern
   (`opacity × (0.7 + 0.3 smoothstep(1, 8 m/s, U))`, `wake::bow_strength` = `trail_intensity`
-  at age 0), drawn at 0.85 as the trail: no brighter rim at the waterline, no arms opening
-  outward, no step where the band becomes the trail (*our fit* to the observer's views of
+  at age 0), drawn at 0.85. From 3 to 5.7 m/s, a denser band builds against the waterline,
+  at full strength to 0.12 beam outside it and fading out by 0.36 beam. This keeps
+  the wash continuous through hard turns (*our fit* to the observer's views of
   the original from straight above, from ahead and close at the bow,
   `notes/observed/presentation/wake.md`). A little white at the stem's waterline
   (`e^(−x/0.04 L)`; the bright splash there is the bow's spray particles). Nothing ahead of
@@ -101,11 +102,18 @@ has none:
   jumps when the focus changes (`hull_foam_breakup_is_anchored_to_the_world`,
   `gpu_sea_and_wake_do_not_move_with_the_render_origin`). It only thickens and thins the
   foam, it never cuts holes: drawn as soft foam (below), the band is an even, finely
-  speckled lace, white only right at the stem (a band cut into crisp patches read as torn
+  speckled lace, brightest near the moving hull (a band cut into crisp patches read as torn
   white paper beside the hull; a narrow rim at the waterline with lace opening outward in a
   V and a narrower trail from the stern did not look like the original's one band). The
   white on the water the hull map heaps along the fore body is drawn as soft foam too, at
   the band's 0.65 alongside (`hulls-in-water.md`). The bow wave stays low (no tall sheet).
+- *Bow particle shape.* Class emitters stretch bow sprites along their velocity
+  relative to the stem (60 ms of travel, capped at 45% of sprite size for the
+  half-length). Downward stretch stops at the sea. The texture and emission
+  curves still come from the active data.
+- *Thin foam.* As wash density falls below the dense core, the shader increases
+  contrast in the sheet's normalised grain by up to 65%. It still fades to
+  the mean cover when individual strands become too small to resolve.
 - *Soft foam* (every wake's foam on the sea, the hull map's and the sinking patches'; `wake_lace`
   and `fs_main` in `ocean.wgsl`): the data's animated foam (`Renderer::set_wake_foam_frames`: the twelve
   frames `foam01..12` the wake strips name, one array texture; else one procedural frame)
@@ -234,9 +242,17 @@ has none:
   edges as the band along the hull (`1 − smoothstep(0.45, 1, r)` of the relative distance
   `r`, which is scaled by `1 + 0.25 (s − ½) + 0.05 (texture − ½) + 0.1 (patches − ½) + 0.2
   (n_L − ½)`: the streaks, the foam pattern and large patches along the trail, cells ≈ 32 m
-  × 6 m); foam `0.85·min(intensity·(0.85 + 0.3 s)(0.9 + 0.2 n_L), 1.6)` with `s` the streak
-  noise stretched along the trail (cells ≈ 16 m × 1.6 m) and `n_L` the large patches: an
-  even band of soft lace (below), as bright as the band along the hull, never holes;
+  × 6 m). The large patches bend the streaks sideways by up to 0.9 m and the
+  water's world-anchored patch noise by another metre to break up parallel lines.
+  Streak cells run about 18 m × 1.6 m along the curve with a finer octave.
+  Cover is `gain · min(intensity · (1 + breakup), 1.6)`. From 0.65 to 1.15
+  deposited intensity, gain rises from 0.85 to 1.07 and breakup falls to 28%
+  of its strength. This leaves fresh wash bright while the thinner edges and
+  fading arcs separate into strands. Breakup combines centred streak contrast
+  (weight 0.54) and large patches (0.46), fading to zero over pixel footprints
+  of 0.5–2 m and 2–7 m respectively, with filtered world-anchored noise (0.65).
+  The underlying foam layers still come
+  from the active data. The deposited strength is
   intensity `opacity·(0.7 + 0.3 smoothstep(1, 8 m/s, U))·max(white(a/T), 0.25·share(κ)·(1
   − smoothstep(0.8T, T_end, a)))`, `T_end = min(6T, 180 s)` (`wake::hull_lifetime`: the
   stock boat's three minutes, kept for the packs' longer strips, or a turn at flank left
@@ -292,7 +308,13 @@ has none:
      (`MAX_STEP_TURN`), whichever comes first, `step = max(length/63, length/16)`, both
      grown ×1.3 until the points fit the 64 of a wake: the same curve for fast and slow,
      long and short trails, an arc kept round, a straight trail in about 17 points. Age,
-     speed and distance are carried along.
+     speed and distance are carried along. For a surface hull, `turn_spread` uses
+     signed curvature on this history to shift the strip outward and add the same
+     distance to its half-width before computing the drawing bounds. The inner
+     edge stays in place. Each bend keeps its own direction through a reversal.
+     The shift grows over the first 8 s, with speed at deposition (3–7 m/s)
+     and curvature (0.0008–0.006 rad/m), to the smaller of 32% of beam and
+     30% of local half-width. These are visual choices. The stern stays fixed.
   4. *Drawing*: the shader takes the distance to the nearest segment of the polyline
      (equivalent to a triangle strip with round joins, and it cannot fold on the inside of a
      tight curl, where a strip's inner edge would cross itself) and the half width and

@@ -52,9 +52,7 @@ const SNOW_BOX: f32 = 16.0;
 // observation*: the original's rain is many short thin streaks,
 // notes/observed/presentation/daylight.md, "Rain streaks").
 const STREAK_TIME: f32 = 0.03;
-// Drift of the drops with the wind: the horizontal speed is wind × |wind| / this (m/s).
-// *Fit to the observation*: near-vertical streaks at 3 m/s, about 35° from the vertical in
-// the 15 m/s storm (5 m/s across a 7 m/s fall).
+// Light-wind drift scale (m/s). In stronger winds the response depends on drop speed.
 const RAIN_SLANT_WIND: f32 = 45.0;
 // Distance (m) from the eye over which streaks fade in: nearer ones would draw as long
 // strokes across the picture.
@@ -93,7 +91,12 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     if snow {
         vel = vec3<f32>(w.wind.x * 0.7, -(0.7 + 0.6 * r2.x), w.wind.z * 0.7);
     } else {
-        let drift = w.wind.xz * (length(w.wind.xz) / RAIN_SLANT_WIND);
+        // Faster, heavier drops follow the air less closely. Keep the
+        // response fixed per drop so advancing time never changes its path.
+        let speed = length(w.wind.xz);
+        let exposure = smoothstep(6.0, 15.0, speed);
+        let response = mix(speed / RAIN_SLANT_WIND, 0.8 - 0.3 * r2.x, exposure);
+        let drift = w.wind.xz * response;
         vel = vec3<f32>(drift.x, -(5.5 + 3.5 * r2.x), drift.y);
     }
     var p = r.xyz * box_size + vel * t;

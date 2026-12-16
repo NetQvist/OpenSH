@@ -554,8 +554,11 @@ fn whitecap_pattern(p: vec2<f32>, footprint: f32) -> f32 {
     let uv2 = q * (DETAIL_SCALE * ocean.cascades[small].x) + t.xy;
     let cell2 = 1.0 / (DETAIL_SCALE * ocean.cascades[small].x * 24.0);
     let turned = mix(tiled_noise(uv2, 24), 0.5, clamp(footprint / cell2 - 0.5, 0.0, 1.0));
-    return 0.45 * foam_octave(mid, 64, p, footprint) + 0.35 * turned
-        + 0.2 * foam_octave(small, 48, p, footprint);
+    // Bend the fine gaps across the crest with the larger cells. The offset is
+    // in world metres and vanishes with the turned octave at distance.
+    let across = ocean.wind.xy * (turned - 0.5);
+    let fine = foam_octave(small, 48, p + across, footprint);
+    return 0.3 * foam_octave(mid, 64, p, footprint) + 0.3 * turned + 0.4 * fine;
 }
 
 // Streak noise at `p`: the smallest cascade's noise (cells about 1.6 m) averaged over
@@ -809,7 +812,11 @@ fn foam_layers_234(base: vec2<f32>, dbx: vec2<f32>, dby: vec2<f32>, patch_tiles:
 // below the pixel.
 fn wake_lace(f: f32, sheet: f32, far: f32) -> f32 {
     let z = (sheet - wakes.foam[5].w) / max(wakes.foam[0].x, 0.02);
-    let g = mix(clamp(WAKE_LACE_MEAN + WAKE_LACE_CONTRAST * z, 0.0, 1.0), WAKE_LACE_MEAN, far);
+    // Open gaps between strands as the wash thins. Use the sheet's own
+    // normalized grain, retaining its mean once individual strands disappear.
+    let thin = 1.0 - smoothstep(0.0, WAKE_LACE_CORE.x, f);
+    let strand = WAKE_LACE_MEAN + WAKE_LACE_CONTRAST * z * (1.0 + 0.65 * thin);
+    let g = mix(clamp(strand, 0.0, 1.0), WAKE_LACE_MEAN, far);
     let core = smoothstep(WAKE_LACE_CORE.x, WAKE_LACE_CORE.y, f);
     return clamp(f * mix(WAKE_LACE_THIN + (1.0 - WAKE_LACE_THIN - 0.1) * g, 1.0, core), 0.0, 1.0);
 }
@@ -946,6 +953,11 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             // The wash at the stem: a little white round its waterline.
             let stem = exp(-xp / (0.04 * hull_len)) * (1.0 - smoothstep(0.2, 0.5 + 0.9 * sp, max(ay - hb, 0.0)));
             dens = max(dens, stem * (0.4 + 0.6 * sp));
+            // A continuous churned strip follows the moving waterline at speed.
+            // Keep the wider ragged fringe, even when the stern swings out.
+            let churn = smoothstep(3.0, 5.7, speed);
+            let rim = 1.0 - smoothstep(0.12 * beam, 0.36 * beam, max(ay - hb, 0.0));
+            dens = max(dens, churn * rim * (1.15 + 0.2 * streak));
             // Fade in behind the stem's waterline point (the wake's bow is the hull's
             // foremost point; the stem meets the water a little aft of it) and out past
             // the stern, under the trail of the same width.
@@ -1030,11 +1042,14 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
                 }
             }
         }
-        // (Stretched along the trail: long streaks, as observed behind a hull at speed.)
-        let trail_streak = wake_streaks_at(uv * vec2<f32>(0.45, 1.0));
         // Large patches along the trail (tens of metres long, a few across): the churned
         // water is thicker and thinner in places.
         let trail_large = wake_value_noise(uv * vec2<f32>(1.0 / 32.0, 1.0 / 6.0) + vec2<f32>(7.1, 2.9));
+        // Bend the strands across the trail with the same eddies that shape
+        // its edges. Fade their contrast where pixels span several strands.
+        let strand_uv = vec2<f32>(0.38 * uv.x, uv.y + 1.8 * (trail_large - 0.5) + 2.0 * (patches - 0.5));
+        let resolved = 1.0 - smoothstep(0.5, 2.0, footprint);
+        let trail_streak = mix(0.5, wake_streaks_at(strand_uv), resolved);
         // Ragged, meandering edges from the streaks, the foam pattern and the large patches
         // (a hull's trail: gently, its edges feathered rather than torn).
         var ragged = 1.0 + 0.4 * (pattern - 0.5) + 0.7 * (patches - 0.5);
@@ -1120,8 +1135,13 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             // trail: evenly bright and finely textured along most of its length, fading
             // softly at its end; notes/observed/presentation/wake.md, "External views at
             // flank").
-            let laced = (0.85 + 0.3 * trail_streak) * (0.9 + 0.2 * trail_large);
-            trail_foam = 0.85 * min(best * laced, 1.6);
+            // Dense new foam holds together. As the recorded intensity
+            // falls, open gaps first between strands and then across eddies.
+            let churn = smoothstep(0.65, 1.15, best);
+            let strand = smoothstep(0.2, 0.8, trail_streak) - 0.5;
+            let eddy = (trail_large - 0.5) * (1.0 - smoothstep(2.0, 7.0, footprint));
+            let breakup = mix(1.0, 0.28, churn) * (0.54 * strand + 0.46 * eddy + 0.65 * (patches - 0.5));
+            trail_foam = (0.85 + 0.22 * churn) * min(best * (1.0 + breakup), 1.6);
             out.foam = max(out.foam, trail_foam);
             out.aerated = max(out.aerated, 0.3 * min(best, 1.0));
             out.slick = max(out.slick, min(best * 4.0, 1.0));
@@ -1461,7 +1481,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let footprint = sqrt(max(length(dpdx(in.ref_xz)) * length(dpdy(in.ref_xz)), 1e-12));
     // Large-scale blend between the smallest cascade and its turned copy (world-anchored,
     // tens of metres; tiles with the largest patch).
-    let turn_mix = tiled_noise(cascade_uv(0u, in.ref_xz), 40);
+    let broad = tiled_noise(cascade_uv(0u, in.ref_xz), 40);
+    // Break up uniform runs of ripples within each large patch.
+    let turn_mix = broad + 0.4 * (foam_octave(0u, 128, in.ref_xz, footprint) - 0.5);
     // The sea by position: the field at one or two wave-length levels, heights and
     // displacements scaled by the amplitude, slopes by amplitude / length, slope variances
     // by its square (opensh_core::sea_scale::length_levels). Gradients given (the levels
@@ -1528,8 +1550,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Hulls in the water: the slopes of their waves (central differences over a texel of
     // the level the mesh draws here, so the shading follows the drawn surface), their
     // white and aerated water (full detail).
+    var contact = 0.0;
     if hull_map.w > 0.5 {
         let hm = hull_map_at(in.rel.xz, 0.0);
+        contact = hm.w;
         let lod = hull_lod(grid_spacing(in.ref_xz));
         let e = hull_map.z * exp2(floor(lod));
         let hx = hull_map_at(in.rel.xz + vec2<f32>(e, 0.0), lod).x - hull_map_at(in.rel.xz - vec2<f32>(e, 0.0), lod).x;
@@ -1596,6 +1620,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let t_x = vec3<f32>(1.0 + der.z, der.x, disp.w);
     let t_z = vec3<f32>(disp.w, der.y, 1.0 + der.w);
     var n = normalize(cross(t_z, t_x));
+    // Measure the wave before the view-dependent grazing correction.
+    let steep = smoothstep(0.025, 0.16, 1.0 - n.y);
     // Normals facing away from the eye (grazing views over filtered slopes): bend back.
     let n_dot_v_raw = dot(n, v);
     if n_dot_v_raw < 0.01 {
@@ -1721,6 +1747,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let through = CREST_COLOR * ocean.look[1].w * e_sun * crest * (0.2 + towards_sun);
     var color = reflected * (1.0 - 0.45 * sea_patch.oil) + glint
         + (1.0 - fresnel) * (body + through * (1.0 - sea_patch.oil));
+    // A rough trough sees less sky between the swells. Approximate the
+    // occlusion from signed elevation in units of local wave height.
+    let trough = smoothstep(0.0, 1.5, -disp.y / max(ocean.surface.w, 0.05));
+    color *= 1.0 - 0.25 * trough * ocean.wind.z * (1.0 - filtered);
     if wake.aerated > 0.0 {
         // Bubbly water scatters light back up: pale turquoise.
         color += (1.0 - fresnel) * AERATED_ALBEDO / PI * (e_sun * sun_up + e_sky) * wake.aerated;
@@ -1748,14 +1778,28 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // used to survive everywhere as small white cracks.
     // Soft-edged patches, denser towards the fold's core, mottled throughout by the
     // pattern (thin, translucent foam between thicker lumps).
-    let cover = smoothstep(0.25, 0.95, local);
-    let grain = smoothstep(0.2, 0.8, wpat + 0.35 * (local - 0.5));
-    var lacy = cover * mix(0.25, 1.0, grain);
+    // Let compressed water spill farther down high crests, but leave gaps
+    // in the troughs. Keep both the fold gate and the far coverage intact.
+    let breaking = smoothstep(0.15, 0.9, crest);
+    let lip = local * (1.0 - local) * (breaking - 0.35);
+    let cover = smoothstep(0.25, 0.95, local + lip);
+    let grain = smoothstep(0.3, 0.7, wpat + 0.16 * (local - 0.5));
+    var lacy = cover * mix(0.12, 1.0, grain);
     // High winds: foam streaks along the wind over the wave faces round the whitecaps.
     if ocean.wind.z > 0.0 {
         let reach = clamp(fold / STREAK_REACH + 1.0, 0.0, 1.0);
         let streak = smoothstep(0.58, 0.8, streak_noise(in.ref_xz, axis, footprint));
-        lacy = max(lacy, 0.7 * ocean.wind.z * reach * streak);
+        // A steep, compressed crest sheds a torn veil down the face.
+        // It collapses with the wave even if wind stays high.
+        let spill = steep * breaking * smoothstep(-1.5, 0.55, fold);
+        let torn = smoothstep(0.27, 0.74, wpat + 0.18 * streak);
+        // Thin out windrows below the crest. Resolve smaller holes near
+        // the eye, returning to the mean where the pixel spans a cell.
+        let flecks = foam_octave(count - 1u, 128, in.ref_xz, footprint);
+        let gaps = smoothstep(0.25, 0.75, flecks + 0.45 * (wpat - 0.5));
+        let windrow = reach * streak * (0.25 + 0.45 * breaking);
+        lacy = max(lacy, ocean.wind.z * max(windrow, spill * torn));
+        lacy *= 1.0 + ocean.wind.z * (gaps - 0.5);
     }
     // Far away the mean cover: the whitecaps' coverage, more with their halo and streaks.
     let far_cover = ocean.micro.z * (1.2 + 2.0 * ocean.wind.z);
@@ -1763,6 +1807,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Foam lit as a diffuse surface, thinner (darker, more transparent) in the pattern's gaps.
     let foam_light = FOAM_ALBEDO * (0.7 + 0.3 * wpat) / PI
         * (e_sun * max(dot(n, l), 0.0) + e_sky);
+    // The hull blocks part of the sky at the waterline. Leave the bright
+    // scattering foam above this shaded water and fade with distance.
+    color *= 1.0 - 0.22 * contact * (1.0 - filtered);
     color = mix(color, foam_light, foam * WHITECAP_OPACITY);
     if wake.foam > 0.0 {
         // Wake foam: dense where strong, lacy towards its edges (the pattern decides which

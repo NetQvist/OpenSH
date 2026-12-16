@@ -64,7 +64,7 @@ fn outline_distance(l: f32, b: f32, x: f32, y: f32) -> f32 {
 }
 
 // `hullwater::hull_sample` at hull-frame (x m behind the stem, y m to the side).
-fn hull_sample(h: Hull, x: f32, y: f32) -> vec3<f32> {
+fn hull_sample(h: Hull, x: f32, y: f32) -> vec4<f32> {
     let l = h.size.x;
     let b = h.size.y;
     let speed = h.size.z;
@@ -92,7 +92,7 @@ fn hull_sample(h: Hull, x: f32, y: f32) -> vec3<f32> {
     let transient_out = (age >= SETTLE_TIME || outside > 25.0 + 3.3 * age)
         && (!rising || outside > 2.5 * b + 0.3 * l);
     if steady_out && transient_out {
-        return vec3<f32>(0.0);
+        return vec4<f32>(0.0);
     }
     let inside = 1.0 - step3(-0.4, 0.3, o);
     var height = 0.0;
@@ -214,11 +214,14 @@ fn hull_sample(h: Hull, x: f32, y: f32) -> vec3<f32> {
     if has_film {
         height = max(height, film * inside);
     }
-    return vec3<f32>(height, clamp(foam, 0.0, 1.0), clamp(aerated, 0.0, 1.0));
+    // Visual only. The fourth channel follows the displaced hull footprint,
+    // growing with the wash and fading away as the deck submerges.
+    let contact = steady * step3(0.0, 2.0, u) * (1.0 - step3(0.0, clamp(0.45 * b, 2.0, 5.0), outside));
+    return vec4<f32>(height, clamp(foam, 0.0, 1.0), clamp(aerated, 0.0, 1.0), contact);
 }
 
 // The hull's value at the even texel `(i, j)` of the coarse lattice.
-fn lattice(h: Hull, i: u32, j: u32) -> vec3<f32> {
+fn lattice(h: Hull, i: u32, j: u32) -> vec4<f32> {
     let p = vec2<f32>(f32(i), f32(j)) * params.map.x - vec2<f32>(params.map.y);
     let q = p - h.frame.xy;
     let fwd = h.frame.zw;
@@ -241,7 +244,7 @@ fn build(@builtin(global_invocation_id) gid: vec3<u32>) {
     if i >= MAP_SIZE || j >= MAP_SIZE {
         return;
     }
-    var cell = vec3<f32>(0.0);
+    var cell = vec4<f32>(0.0);
     let count = u32(params.map.z);
     let ie = i & ~1u;
     let je = j & ~1u;
@@ -267,10 +270,10 @@ fn build(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
             v = top + (bottom - top) * fj;
         }
-        cell = vec3<f32>(cell.x + v.x, max(cell.yz, v.yz));
+        cell = vec4<f32>(cell.x + v.x, max(cell.yzw, v.yzw));
     }
     cell *= edge(j) * edge(i);
-    textureStore(dst, vec2<i32>(vec2<u32>(i, j)), vec4<f32>(cell, 0.0));
+    textureStore(dst, vec2<i32>(vec2<u32>(i, j)), cell);
 }
 
 // A coarser level: the mean of four texels of the level below.

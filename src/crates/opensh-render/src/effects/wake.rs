@@ -539,8 +539,23 @@ pub(crate) struct CurvePoint {
     /// Sine of the angle between the after body and its path there (the stern swinging
     /// across as the turn changes, [`curve_trail`]).
     pub sweep: f32,
-    /// Curvature of the path there (rad/m, unsigned; mean over a hull length).
+    /// Signed curvature along the path from newest to oldest (rad/m, mean over a hull length).
     pub curl: f32,
+}
+
+/// Spread churned water outwards on a bend. Shift the centre by the added
+/// half-width so the inside edge stays put. The stern itself stays attached.
+fn turn_spread(path: &[CurvePoint], i: usize, beam: f32, half_width: f32) -> Vec2 {
+    let c = &path[i];
+    if i == 0 || c.curl.abs() <= 0.0008 {
+        return Vec2::ZERO;
+    }
+    let tangent = path[(i + 1).min(path.len() - 1)].pos - path[i - 1].pos;
+    let spread = (0.32 * beam).min(0.3 * half_width)
+        * smoothstep(0.0008, 0.006, c.curl.abs())
+        * smoothstep(3.0, 7.0, c.speed)
+        * smoothstep(0.0, 8.0, c.age);
+    tangent.normalize_or_zero().perp() * (-c.curl.signum() * spread)
 }
 
 /// Unit tangents of a polyline for a Hermite spline (Bessel tangents: the slope of the
@@ -730,7 +745,7 @@ fn curve_trail_into(
                 0.0
             }
         };
-        curl[j] = mean(lo, hi).abs();
+        curl[j] = mean(lo, hi);
         // (At the curve's ends one side has no path to average: no sweep there. The
         // stern's own point compared a steady turn with nothing and laid a round patch
         // wider than the band behind the stern.)
@@ -904,11 +919,21 @@ pub(crate) fn pack(
         let mut lo = bow - Vec2::splat(hull_half);
         let mut hi = bow + Vec2::splat(hull_half);
         for (k, c) in trail.iter().enumerate() {
-            let rel = c.pos - cam;
-            let hw = trail_half_width(w, c.age, c.dist, c.speed) + sweep_width(w, c.sweep);
+            let mut rel = c.pos - cam;
+            let mut hw = trail_half_width(w, c.age, c.dist, c.speed) + sweep_width(w, c.sweep);
+            if w.kind == WakeKind::Hull {
+                let offset = turn_spread(trail, k, w.beam, hw);
+                rel += offset;
+                hw += offset.length();
+            }
             lo = lo.min(rel - Vec2::splat(2.0 * hw));
             hi = hi.max(rel + Vec2::splat(2.0 * hw));
-            u.points[used + k] = [rel.x, rel.y, hw, trail_intensity(w, c.age, c.speed, c.curl)];
+            u.points[used + k] = [
+                rel.x,
+                rel.y,
+                hw,
+                trail_intensity(w, c.age, c.speed, c.curl.abs()),
+            ];
             let j = used + k;
             u.along[j / 4][j % 4] = along(time, c.age, c.speed);
             u.drift[j / 4][j % 4] = drift_at(w, c.age, c.speed);
@@ -2231,6 +2256,15 @@ mod tests {
             (b.pos - a.pos).perp_dot(d.pos - b.pos)
         };
         let split = c.iter().position(|p| p.age > 30.0).unwrap();
+        assert_eq!(turn_spread(&c, 0, 6.0, 8.0), Vec2::ZERO);
+        for age in [15.0, 60.0] {
+            let i = c.iter().position(|p| p.age >= age).unwrap();
+            let a = c[i].pos - c[i - 1].pos;
+            let b = c[i + 1].pos - c[i].pos;
+            let offset = turn_spread(&c, i, 6.0, 8.0);
+            assert!(offset.dot(b.normalize() - a.normalize()) < 0.0);
+            assert!(offset.length() <= 0.32 * 6.0 + 1e-5);
+        }
         let new: Vec<f32> = c[..split]
             .windows(3)
             .map(|q| turning(&q[0], &q[1], &q[2]))

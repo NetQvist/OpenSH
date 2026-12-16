@@ -199,7 +199,7 @@ impl HullWaterState {
 
 /// The height and foam map of a frame on the CPU (the reference the GPU's build and
 /// [`HullField`] are checked against): `MAP_SIZE²` texels of (height m, foam 0 … 1,
-/// aerated water 0 … 1, 0), row-major from `origin` (render frame x, z of texel (0, 0)'s
+/// aerated water 0 … 1, contact 0 … 1), row-major from `origin` (render frame x, z of texel (0, 0)'s
 /// centre) along +x then +z, `texel` metres apart; `mips` are the coarser levels 1 …
 /// `MAP_LEVELS − 1` (each texel the mean of four of the level below, as the GPU's mip
 /// chain).
@@ -361,7 +361,7 @@ fn gauss(t: f32) -> f32 {
 /// the side). Zero far ahead of the stem; zero everywhere when stopped and long settled.
 /// `amp` is the hull's bow wave height ([`bow_wave_height`]). `shaders/hull_map.wgsl`
 /// (`hull_sample`) computes the same: keep both in step.
-fn hull_sample_amp(h: &HullWater, amp: f32, x: f32, y: f32) -> [f32; 3] {
+fn hull_sample_amp(h: &HullWater, amp: f32, x: f32, y: f32) -> [f32; 4] {
     let (l, b) = (h.length, h.beam);
     // Most of the map lies outside every term below; this is most of its cost.
     let ay = y.abs();
@@ -385,7 +385,7 @@ fn hull_sample_amp(h: &HullWater, amp: f32, x: f32, y: f32) -> [f32; 3] {
     let transient_out = (age >= SETTLE_TIME || outside > 25.0 + 3.3 * age)
         && (!rising || outside > 2.5 * b + 0.3 * l);
     if steady_out && transient_out {
-        return [0.0; 3];
+        return [0.0; 4];
     }
     let inside = 1.0 - smoothstep(-0.4, 0.3, o);
     let (mut height, mut foam, mut aerated) = (0.0f32, 0.0f32, 0.0f32);
@@ -545,7 +545,15 @@ fn hull_sample_amp(h: &HullWater, amp: f32, x: f32, y: f32) -> [f32; 3] {
     if let Some(level) = film {
         height = height.max(level * inside);
     }
-    [height, foam.clamp(0.0, 1.0), aerated.clamp(0.0, 1.0)]
+    let contact = steady
+        * smoothstep(0.0, 2.0, u)
+        * (1.0 - smoothstep(0.0, (0.45 * b).clamp(2.0, 5.0), outside));
+    [
+        height,
+        foam.clamp(0.0, 1.0),
+        aerated.clamp(0.0, 1.0),
+        contact,
+    ]
 }
 
 /// The height (m) hull `h` alone adds to the sea at render-frame (x, z): its footprint as the
@@ -703,7 +711,7 @@ impl MapLayout {
     }
 
     /// Hull `k`'s value at the even texel `(i, j)` of its lattice.
-    fn lattice(&self, k: usize, i: usize, j: usize) -> [f32; 3] {
+    fn lattice(&self, k: usize, i: usize, j: usize) -> [f32; 4] {
         let p = &self.hulls[k];
         let side = Vec2::new(-p.fwd.y, p.fwd.x);
         let q = Vec2::new(i as f32, j as f32) * self.texel - Vec2::splat(0.5 * self.extent) - p.bow;
@@ -720,9 +728,9 @@ impl MapLayout {
         &self,
         i: usize,
         j: usize,
-        mut lattice: impl FnMut(usize, usize, usize) -> [f32; 3],
-    ) -> [f32; 3] {
-        let mut cell = [0.0f32; 3];
+        mut lattice: impl FnMut(usize, usize, usize) -> [f32; 4],
+    ) -> [f32; 4] {
+        let mut cell = [0.0f32; 4];
         let (ie, je) = (i / STEP * STEP, j / STEP * STEP);
         let inv = 1.0 / STEP as f32;
         let (fi, fj) = ((i - ie) as f32 * inv, (j - je) as f32 * inv);
@@ -733,24 +741,25 @@ impl MapLayout {
             // (A weight of zero leaves the nearer point exactly: the far one is not needed.)
             let a = lattice(k, ie, je);
             let top = if fi > 0.0 {
-                lerp3(a, lattice(k, ie + STEP, je), fi)
+                lerp4(a, lattice(k, ie + STEP, je), fi)
             } else {
                 a
             };
             let v = if fj > 0.0 {
                 let c = lattice(k, ie, je + STEP);
                 let bottom = if fi > 0.0 {
-                    lerp3(c, lattice(k, ie + STEP, je + STEP), fi)
+                    lerp4(c, lattice(k, ie + STEP, je + STEP), fi)
                 } else {
                     c
                 };
-                lerp3(top, bottom, fj)
+                lerp4(top, bottom, fj)
             } else {
                 top
             };
             cell[0] += v[0];
             cell[1] = cell[1].max(v[1]);
             cell[2] = cell[2].max(v[2]);
+            cell[3] = cell[3].max(v[3]);
         }
         let f = edge_weight(j) * edge_weight(i);
         cell.map(|c| c * f)
@@ -782,7 +791,7 @@ impl MapLayout {
     }
 }
 
-fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+fn lerp4(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
     std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t)
 }
 
@@ -821,7 +830,7 @@ pub(crate) struct HullField {
     pub layout: MapLayout,
     set: bool,
     /// Each hull's lattice from `starts[k]`, row-major (`NaN`: not evaluated yet).
-    memo: std::cell::RefCell<Vec<[f32; 3]>>,
+    memo: std::cell::RefCell<Vec<[f32; 4]>>,
     starts: Vec<usize>,
 }
 
@@ -836,7 +845,7 @@ impl HullField {
             for p in &self.layout.hulls {
                 self.starts.push(memo.len());
                 let (ni, nj) = p.lattice_size();
-                memo.resize(memo.len() + ni * nj, [f32::NAN; 3]);
+                memo.resize(memo.len() + ni * nj, [f32::NAN; 4]);
             }
         }
         self.set
@@ -848,7 +857,7 @@ impl HullField {
     }
 
     /// Texel `(i, j)` of level 0.
-    fn texel(&self, memo: &mut [[f32; 3]], i: usize, j: usize) -> [f32; 3] {
+    fn texel(&self, memo: &mut [[f32; 4]], i: usize, j: usize) -> [f32; 4] {
         let layout = &self.layout;
         layout.texel_with(i, j, |k, i, j| {
             let p = &layout.hulls[k];
@@ -909,8 +918,7 @@ pub(crate) fn build_map(state: &HullWaterState, camera: Vec3) -> Option<HullMap>
     let mut data = vec![[0.0f32; 4]; MAP_SIZE * MAP_SIZE];
     for j in 0..MAP_SIZE {
         for i in 0..MAP_SIZE {
-            let [h, f, a] = field.texel(memo, i, j);
-            data[j * MAP_SIZE + i] = [h, f, a, 0.0];
+            data[j * MAP_SIZE + i] = field.texel(memo, i, j);
         }
     }
     let mips = mip_chain(&data);

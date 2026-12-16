@@ -113,7 +113,9 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     (`NORMAL_BIAS`; the slopes it drops count as unresolved), the smallest cascade's slopes
     at weight 0.55 and the middle one's at 0.7 (`ocean::DETAIL_WEIGHT`, `MID_WEIGHT`; the
     rest of their variance widens the glint). The smallest cascade is read twice, the second
-    copy turned by 1.1 rad and scaled by 0.77, blended by a 50 m value noise with weights
+    copy turned by 1.1 rad and scaled by 0.77, blended by 50 m value noise plus a
+    finer world-anchored variation (128 cells per large patch, amplitude 0.4,
+    filtered to zero with distance). The blend uses weights
     `a² + b² = 1` (slope statistics kept), so its 37.5 m patch does not repeat visibly.
     Together these replace the fine, high-contrast pattern of dashes and the bright/dark
     pixel speckle the full-resolution slopes drew at mid distance with soft, broad waves;
@@ -214,12 +216,20 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     the cover's edge by up to 0.4 of a ramp (`WHITECAP_EDGE_NOISE` 0.8 × (pattern − ½)): the
     edge of a threshold on bilinearly read 4 m texels runs straight across each texel, and
     seen from above at 8 m/s the whitecaps drew as flat white triangles and diamonds. Inside,
-    the cover ramps in softly with the fold (`smoothstep(0.25, 0.95)`, *our fit*: small soft
-    patches on the crests, fewer than before) and is mottled by value noise in cells of about 4.2, 1.6 and
-    0.8 m, the middle octave in the turned frame of the smallest cascade's copy so no cell
-    edges line up (thin foam at 0.25 between thicker lumps; the earlier cut of three
-    axis-aligned octaves drew hard-edged white blocks). Above 10 m/s, foam streaks along
-    the wind over the wave faces round the whitecaps, up to three ramps beyond the fold:
+    the cover ramps in softly with the fold. The normalised crest height shifts
+    intermediate folds toward more cover at the lip and less in troughs, leaving
+    zero and full folds unchanged (`smoothstep(0.25, 0.95)`, *our fit*: small soft
+    patches on the crests) and is mottled by value noise in cells of about 4.2, 1.6 and
+    0.8 m (weights 0.3, 0.3, 0.4). The turned middle octave offsets the finest by up
+    to half a metre along the wave axis. Thin gaps retain 12% of the cover even in
+    a dense fold. Above 10 m/s, foam streaks along
+    the wind over the wave faces round the whitecaps. High, steep faces also
+    shed foam as compression builds. Steepness uses the displaced normal before
+    the grazing correction so looking away cannot trigger a breaker. Rough
+    troughs lose up to 25% of surface light as a proxy for sky occlusion,
+    fading with distance. Windrows thin in troughs, with a filtered 128-cell
+    noise layer on the shortest cascade breaking up nearby foam. Streaks
+    reach up to three ramps beyond the fold:
     the smallest cascade's noise averaged over 14 m along the axis, cut at 0.58–0.8,
     strength `ocean::foam_streaks` (0 at 10 m/s to 1 at 17 m/s, *our fit*; Beaufort 7–8:
     foam blown in streaks). Where the waves are filtered away, the average cover instead
@@ -314,9 +324,9 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
 - **Quality** (`OceanSettings`): `segments` 256 (cheap) / 512 (default) / 1024; `foam` 0
   turns foam off; `curvature`; no ocean at all = `set_ocean(None)`.
 - **Cost of the water look**: one more derivative sample (the turned copy), a
-  value noise and a few ALU per pixel, paid for by 8 instead of 12 reflection steps;
+  pair of value noises and a few ALU per pixel, with 8 instead of 12 reflection steps;
   `body_scale` 4 CPU sky evaluations when the lighting changes. Measured on a GPU shared
-  with other jobs (no ocean 3.6–9 ms between runs), so only bounds: the sea's share at 512
+  with other jobs before the finer noise (no ocean 3.6–9 ms between runs), so only bounds: the sea's share at 512
   segments was 0.9–1.1 ms before and 0.6–1.4 ms after in the same test; no change beyond
   that noise.
 - **Cost** (RTX 4090, Vulkan, 1920×1080, MSAA 4x, 10 m/s, eye 10 m; `stress_render_ocean_cost`):

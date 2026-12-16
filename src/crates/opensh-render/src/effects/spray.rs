@@ -126,7 +126,7 @@ pub(crate) fn crest_spray(
                         }
                         let at = now - sea.origin;
                         let start = Vec2::new(at.x as f32 + d[0], at.y as f32 + d[2]) - run;
-                        group.push(puff(
+                        let mut spray = puff(
                             start,
                             level + d[1],
                             age,
@@ -135,7 +135,12 @@ pub(crate) fn crest_spray(
                             sea.crest_speed,
                             crest * strength,
                             r,
-                        ));
+                        );
+                        // Mist mixes back into the breaking water as it falls.
+                        spray.opacity *= smoothstep(-0.5, 0.0, spray.pos.y - level - d[1]);
+                        if spray.opacity > 0.0 {
+                            group.push(spray);
+                        }
                     }
                 }
             }
@@ -146,7 +151,7 @@ pub(crate) fn crest_spray(
 
 /// One puff of spray thrown off a crest at `start` (render x, z) and height `y0`, `age`
 /// seconds ago: carried downwind from the crest's speed up to most of the wind's
-/// (relaxing over 0.4 s), thrown up 1.5–3.5 m/s and falling back slowed by the air,
+/// (relaxing over 0.18–0.4 s), thrown up 1.5–3.5 m/s and falling back slowed by the air,
 /// growing and thinning out.
 #[allow(clippy::too_many_arguments)]
 fn puff(
@@ -159,24 +164,25 @@ fn puff(
     strength: f32,
     r: impl Fn(u32) -> f32,
 ) -> Particle {
-    let tau = 0.4;
     let carry = 0.55 + 0.25 * r(2);
+    // Fine mist follows the air sooner and settles more slowly. Integrate
+    // linear drag on both axes with the same response time for each puff.
+    let tau = 0.4 - 0.22 * r(2);
+    let decay = (-age / tau).exp();
+    let travel = tau * (1.0 - decay);
     let gain = carry * wind - crest_speed;
-    let along = crest_speed * age + gain * (age - tau * (1.0 - (-age / tau).exp()));
-    let side = Vec2::new(-dir.y, dir.x) * ((r(3) - 0.5) * (2.0 + 2.0 * age));
-    let xz = start + dir * along + side;
+    let along = crest_speed * age + gain * (age - travel);
+    let lateral = Vec2::new(-dir.y, dir.x) * (2.0 * r(3) - 1.0);
+    let xz = start + dir * along + lateral * (1.0 + age);
     let up = 1.5 + 2.0 * r(4);
-    let y = y0 + up * age - 0.5 * 0.45 * G * age * age;
+    let terminal = G * tau;
+    let y = y0 + (up + terminal) * travel - terminal * age;
     let size = (0.8 + 1.2 * r(5)) * (1.0 + 0.8 * age);
-    let mut p = Particle::new(
-        Vec3::new(xz.x, y.max(y0 - 0.5), xz.y),
-        size,
-        SpriteLayer::Spray,
-    );
+    let mut p = Particle::new(Vec3::new(xz.x, y, xz.y), size, SpriteLayer::Spray);
     // Stretched along its flight (a streak of spindrift), seen side-on.
-    let speed = crest_speed + gain * (1.0 - (-age / tau).exp());
-    let v = dir * speed;
-    p.streak = Vec3::new(v.x, up - 0.45 * G * age, v.y) * 0.15;
+    let speed = crest_speed + gain * (1.0 - decay);
+    let v = dir * speed + lateral;
+    p.streak = Vec3::new(v.x, (up + terminal) * decay - terminal, v.y) * 0.15;
     p.edge_fade = 0.3;
     p.albedo = Vec3::splat(0.9);
     p.opacity = 0.6
@@ -222,6 +228,17 @@ mod tests {
         let mut out = ParticleGroups::default();
         crest_spray(&sea, Vec3::new(wind, 0.0, 0.0), time, 1.0, camera, &mut out);
         out.as_slice().concat()
+    }
+
+    #[test]
+    fn spray_turns_down_and_falls_past_its_launch_height() {
+        let at = |age| puff(Vec2::ZERO, 0.0, age, Vec2::X, 15.0, 6.0, 1.0, |_| 0.4);
+        assert!(at(0.1).pos.y > 0.0);
+        assert!(at(1.0).pos.y < -0.5);
+        for age in [0.1, 0.8] {
+            let velocity = (at(age + 0.001).pos - at(age - 0.001).pos) / 0.002;
+            assert!((velocity - at(age).streak / 0.15).length() < 0.01);
+        }
     }
 
     #[test]

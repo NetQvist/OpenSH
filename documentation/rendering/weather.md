@@ -222,9 +222,10 @@ during the mission) belong to the simulation; the renderer only draws the curren
   fog towards the sun is not brighter: `notes/observed/presentation/clouds.md`).
 - **Rain and snow**: GPU particles (no buffers; position from a hash of the instance
   index, wrapped in a 24 m (rain) or 16 m (snow) box around the camera, falling at
-  5.5–9 m/s or 0.7–1.3 m/s; snow drifts with 0.7 × the wind, rain with wind × |wind| / 45 m/s
-  (`RAIN_SLANT_WIND`: near vertical at 3 m/s, about 35° in a 15 m/s storm, *fit to the
-  observed streaks*). Rain: camera-facing streaks the length of 30 ms of motion
+  5.5–9 m/s or 0.7–1.3 m/s. Snow drifts with 0.7 × the wind. Rain starts with
+  wind × |wind| / 45 m/s (`RAIN_SLANT_WIND`). From 6 to 15 m/s it blends to
+  50–80% of wind speed, fastest-falling drops drifting least. These response
+  fractions are visual approximations. Rain: camera-facing streaks the length of 30 ms of motion
   (`STREAK_TIME`), fading in from 1.5 to 4 m from the eye (`RAIN_NEAR`), so they stay short
   (a few per cent of the picture's height), core opacity 0.5 (`RAIN_ALPHA`), radiance 1.6 ×
   the sky's, rising by 16 × at night (`RAIN_NIGHT_GAIN`, full with the sun 12° down: the
