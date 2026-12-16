@@ -38,9 +38,13 @@ Part of [effects](README.md); see also [wakes.md](wakes.md) and [wake-foam-trail
   screenshots; the data's bow spray generators: `Life` 0.75–4 s, `Size` 0.2–0.4 m growing
   to 1.5 ×, rates 250–1000 a second each, white and opaque early in life, emitting only within
   a height window of the sea, `FastGenHeightControl`). Each particle flies ballistically:
-  thrown up at `(5 + 4 r)·h` m/s and out to its side at `(1.5 + 3 r)·h` m/s (`h = 0.6 +
+  thrown up at `(3.5 + 5.5 r)·h` m/s and out to its side at `(1.5 + 3 r)·h` m/s (`h = 0.6 +
   0.5 slam`), a little forward with the bow, slowed by air drag (0.6/s), gone where it
-  meets the sea. The bow generators' speed window sets when they throw
+  meets the sea. Each has its own share of the life (0.4 to all of it, `BURST_OWN_LIFE`)
+  and spreads as it flies: up to 2.5 × wider (`BURST_SPREAD`), thinner by as much, less
+  of a streak, and thinner still as it falls back (*our fit*: the burst ends as thinning
+  mist; with one life for all, its last drops hung over the deck as a row of like
+  upright streaks at one height). The bow generators' speed window sets when they throw
   (`FastGenSpeedControl` `Min`, `Max` in 10 m/s: the Type VIIC's 2–5 m/s, destroyers'
   2.5–10, merchants' 1.5–4): none below `Min`, at `Min` the opacity, life and size scaled
   by its `MinParameters` (the VIIC's opacity 0.2), growing linearly to full at `Max`

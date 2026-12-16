@@ -21,6 +21,12 @@ const BURST_SLAM: (f32, f32) = (0.25, 1.2);
 /// particles (`Size` 0.2–0.3 m, rates 500–2000 a second, white, opaque early in life).
 const BURST_FANS: f32 = 0.18;
 const BURST_VEIL: f32 = 0.06;
+/// Least share of the burst's life a thrown particle has (each its own, up to all of it).
+/// *Our fit*: the burst thins out drop by drop.
+const BURST_OWN_LIFE: f32 = 0.4;
+/// How much wider a thrown particle is at its end than when thrown (it thins by as much:
+/// water breaking into drops and mist). *Our fit*.
+const BURST_SPREAD: f32 = 1.5;
 /// Spacing (m) of the sea's heights read along the stem's track for the bursts' gate,
 /// linearly interpolated in between ([`SeaTrack`]): the slots are a centimetre or two apart
 /// along the track, and the sea's finest waves bend it over decimetres (interpolating over
@@ -237,7 +243,13 @@ fn burst_particle(c: &BowBurst<'_>, track: &SeaTrack, k: u32, a: f32) -> Option<
     // little forward with the bow; air drag slows the droplets (*guess*, 0.6 /s).
     let sign = if r(0) < 0.5 { 1.0 } else { -1.0 };
     let hard = 0.6 + 0.5 * slam;
-    let up = (5.0 + 4.0 * r(1)) * hard;
+    // Each has its own share of the life (a burst thins out drop by drop: with one life
+    // for all, its last drops hung over the deck as a row of like streaks at one height).
+    let t = t / (BURST_OWN_LIFE + (1.0 - BURST_OWN_LIFE) * r(8));
+    if t >= 1.0 {
+        return None;
+    }
+    let up = (3.5 + 5.5 * r(1)) * hard;
     let out = (1.5 + 3.0 * r(3)) * hard;
     let ahead = 0.25 * v * r(4);
     let drag = (1.0 - (-0.6 * a).exp()) / 0.6;
@@ -255,21 +267,29 @@ fn burst_particle(c: &BowBurst<'_>, track: &SeaTrack, k: u32, a: f32) -> Option<
     let vel = Vec3::new(vel2.x, up * damp - G * a, vel2.y);
     let land = smoothstep(-0.1, 0.4, pos.y - sea);
     let fan = kind < BURST_VEIL + BURST_FANS;
+    // The water spreads as it flies, into drops and then mist: wider, thinner, and less
+    // of a streak; what falls back thins out faster still.
+    let spread = 1.0 + BURST_SPREAD * t;
+    let falling = 1.0 - 0.6 * smoothstep(0.0, 5.0, -vel.y);
     let mut p = if fan {
         // A fan of water: a wide streak, breaking up as it flies.
-        let mut p = Particle::new(pos, (0.9 + 0.7 * r(2)) * scale, SpriteLayer::Spray);
-        p.streak = vel * 0.12;
-        p.opacity = 0.75 * gate * (1.0 - smoothstep(0.25, 0.7, t));
+        let mut p = Particle::new(pos, (0.9 + 0.7 * r(2)) * scale * spread, SpriteLayer::Spray);
+        p.streak = vel * 0.12 * (1.0 - 0.5 * t);
+        p.opacity = 0.75 * gate * (1.0 - smoothstep(0.2, 1.0, t));
         p
     } else {
         // A streak of droplets: the data's 0.2–0.3 m particles, stretched along their
         // flight.
-        let mut p = Particle::new(pos, (0.3 + 0.3 * r(2)) * scale, SpriteLayer::Droplets);
-        p.streak = vel * 0.07;
-        p.opacity = 0.95 * gate * (1.0 - smoothstep(0.55, 1.0, t));
+        let mut p = Particle::new(
+            pos,
+            (0.2 + 0.4 * r(2)) * scale * spread,
+            SpriteLayer::Droplets,
+        );
+        p.streak = vel * 0.07 * (1.0 - 0.6 * t);
+        p.opacity = 0.95 * gate * (1.0 - smoothstep(0.3, 1.0, t));
         p
     };
-    p.opacity *= smoothstep(0.0, 0.04, a) * land;
+    p.opacity *= smoothstep(0.0, 0.04, a) * land * falling / spread;
     p.albedo = tint;
     p.forward = 0.3;
     // White water scatters light on rather than absorbing it: hardly any shadow on

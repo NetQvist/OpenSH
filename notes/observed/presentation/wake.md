@@ -361,3 +361,5 @@ original's:
   observer's judgement of our build goes first here.)
 - The spray thrown up is blue-white where the foam under it is cream: the two colours
   have to agree. The spray's sprites themselves could be better.
+  (Seen in our renders: a bow burst ended as a row of like upright streaks over the
+  foredeck.)
