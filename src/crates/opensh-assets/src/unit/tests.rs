@@ -13,7 +13,7 @@ fn muzzles_sit_at_the_barrel_tip() {
     let barrel_world = body * barrel_local;
     let mesh = Arc::new(MeshAsset {
         positions: vec![Vec3::new(0.0, 0.0, 0.5), Vec3::new(0.0, 0.0, -2.5)],
-        bounds: (Vec3::new(0.0, 0.0, -2.5), Vec3::new(0.0, 0.0, 0.5)),
+        bounds: opensh_core::bounds::Aabb::new(Vec3::new(0.0, 0.0, -2.5), Vec3::new(0.0, 0.0, 0.5)),
         ..MeshAsset::default()
     });
     let node = |name: &str, parent, local| ModelNode {

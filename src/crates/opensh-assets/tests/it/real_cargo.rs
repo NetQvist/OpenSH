@@ -113,8 +113,8 @@ fn real_cargo_mounts() {
                 .filter(|(_, n)| n.name.eq_ignore_ascii_case(cargo))
                 .map(|(i, _)| i)
                 .collect();
-            let fmt = |b: Option<(glam::Vec3, glam::Vec3)>| {
-                b.map_or("-".to_string(), |(lo, hi)| format!("{lo:.1}..{hi:.1}"))
+            let fmt = |b: Option<opensh_core::bounds::Aabb>| {
+                b.map_or("-".to_string(), |b| format!("{:.1}..{:.1}", b.min, b.max))
             };
             let places: Vec<String> = roots
                 .iter()
@@ -132,13 +132,14 @@ fn real_cargo_mounts() {
                 assert!(is_cargo_node(&laden.nodes[parent].name), "{label} {cargo}");
                 // On deck (the waterline is at 0, the packs' freighters' decks 6 to 10 m
                 // up), within the hull's length.
-                let (lo, hi) = laden.subtree_bounds(r).expect("cargo geometry");
+                let opensh_core::bounds::Aabb { min: lo, max: hi } =
+                    laden.subtree_bounds(r).expect("cargo geometry");
                 assert!(lo.y > 4.0 && hi.y < 25.0, "{label} {cargo}: {lo} .. {hi}");
                 assert!(lo.z > -73.0 && hi.z < 78.0, "{label} {cargo}: {lo} .. {hi}");
             }
             assert!(laden.parts.len() > bare.parts.len(), "{label} {cargo}");
             // One forward, one aft (the bow's node hangs in the fore half).
-            let z = |r: usize| laden.subtree_bounds(r).map(|(lo, hi)| 0.5 * (lo.z + hi.z));
+            let z = |r: usize| laden.subtree_bounds(r).map(|b| 0.5 * (b.min.z + b.max.z));
             assert!(
                 z(roots[0]).unwrap() * z(roots[1]).unwrap() < 0.0,
                 "{label} {cargo}"

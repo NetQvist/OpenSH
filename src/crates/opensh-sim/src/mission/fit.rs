@@ -59,7 +59,7 @@ pub fn finish_scenario_with(
 
 /// Puts the rest of the chosen boat's fit on the player (after [`finish_scenario`]): the
 /// electronics of its version, its tower's guns (`guns::fitted`) and an active sonar when
-/// the fit holds one (as a career's boat, `documentation/campaign/README.md`, "Boat fit").
+/// the fit holds one (as a career's boat, `documentation/campaign/careers.md`, "Boat fit").
 /// Fits the player's boat of a scenario built without a chosen boat (a campaign patrol
 /// without a career) as a chosen one: its class's version ([`crate::fit::class_boat`]) with
 /// the fit of `year` (tower, guns, electronics, the places at the guns). Nothing when the

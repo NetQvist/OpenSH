@@ -3,7 +3,7 @@
 //! `data/Misc`, one per weather type: the clear-weather layer (type 0, drawn by its alpha:
 //! OAE's wisps, GWX's light clouds, nothing in stock), partial cloud (type 1, density in
 //! alpha) and overcast (type 2). Under the data's sky the weather type's texture is drawn
-//! on the cloud dome as stored (`documentation/rendering/sky.md`, "Clouds from the data");
+//! on the cloud dome as stored (`documentation/rendering/weather.md`, "Clouds from the data");
 //! the deck's map is derived from types 1 and 2 for the model sky and the volumetric
 //! clouds. Without them the renderer keeps its procedural map and no layer.
 

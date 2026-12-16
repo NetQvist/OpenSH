@@ -90,7 +90,8 @@ fn real_every_tower_uzo_is_clickable() {
                 }
                 let c = b.bounds.center();
                 let near = uzo.iter().any(|&i| {
-                    let (lo, hi) = model.subtree_bounds(i).unwrap();
+                    let opensh_core::bounds::Aabb { min: lo, max: hi } =
+                        model.subtree_bounds(i).unwrap();
                     ((lo + hi) * 0.5).distance(c) < 1.5
                 });
                 assert!(near, "{var} {path} {date}: box {:?} off the UZO", b.bounds);

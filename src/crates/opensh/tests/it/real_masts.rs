@@ -99,7 +99,10 @@ fn real_periscope_masts_follow_the_tower_data() {
                 // One scene instance per part is enough for the rigs' bookkeeping.
                 let parts: Vec<_> = (0..model.parts.len()).map(|i| i..i + 1).collect();
                 let rigs = MastRig::of(&model, &parts);
-                let (bottom, top) = model.bounds().unwrap();
+                let opensh_core::bounds::Aabb {
+                    min: bottom,
+                    max: top,
+                } = model.bounds().unwrap();
                 for r in &rigs {
                     let g = &r.geometry;
                     println!(

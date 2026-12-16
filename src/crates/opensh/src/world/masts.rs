@@ -208,13 +208,19 @@ mod tests {
         let tube = |z: f32| {
             Arc::new(MeshAsset {
                 positions: vec![Vec3::new(-0.08, -3.5, z), Vec3::new(0.08, 5.26, z)],
-                bounds: (Vec3::new(-0.08, -3.5, z), Vec3::new(0.08, 5.26, z)),
+                bounds: opensh_core::bounds::Aabb::new(
+                    Vec3::new(-0.08, -3.5, z),
+                    Vec3::new(0.08, 5.26, z),
+                ),
                 ..MeshAsset::default()
             })
         };
         let standard = Arc::new(MeshAsset {
             positions: vec![Vec3::new(-1.0, 4.0, -2.0), Vec3::new(1.0, 5.3, 0.0)],
-            bounds: (Vec3::new(-1.0, 4.0, -2.0), Vec3::new(1.0, 5.3, 0.0)),
+            bounds: opensh_core::bounds::Aabb::new(
+                Vec3::new(-1.0, 4.0, -2.0),
+                Vec3::new(1.0, 5.3, 0.0),
+            ),
             ..MeshAsset::default()
         });
         let node = |name: &str, parent| ModelNode {

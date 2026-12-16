@@ -1,4 +1,4 @@
-//! Men walking between stations (`documentation/rendering/animation.md`, "Crew figures"):
+//! Men walking between stations (`documentation/rendering/animation-crew.md`, "Crew figures"):
 //! when the crew page moves men or a station is manned or left, figures walk on a straight
 //! line between seats (*our choice*: the rooms and conning towers have no walk paths in
 //! the data, only the `DMY_Soclu…` seats). A man leaving one seat of a set while another

@@ -321,7 +321,7 @@ fn real_crew_body_morphs_decode() {
                 let body = c.body(i).expect("pose fits the body");
                 assert_eq!(body.positions.len(), rest.mesh.positions.len());
                 assert!(body.positions.iter().all(|p| p.is_finite()));
-                let (lo, hi) = body.bounds;
+                let opensh_core::bounds::Aabb { min: lo, max: hi } = body.bounds;
                 let size = hi - lo;
                 assert!(
                     size.max_element() > 0.9 && size.max_element() < 2.2,
@@ -352,7 +352,7 @@ fn real_crew_body_morphs_decode() {
                 "{set}: {name}: {} baked frames over {:.2} s, mean edge change {mean:.3}, size {:.2?}",
                 c.bodies.len(),
                 c.duration(),
-                posed.bounds.1 - posed.bounds.0
+                posed.bounds.max - posed.bounds.min
             );
             assert!(mean < 0.25, "{set} {name}: edges change by {mean}");
             checked += 1;
@@ -657,7 +657,8 @@ fn real_crew_walking_clip() {
         assert!(!c.bodies.is_empty(), "{set}: walking clip without a body");
         let centres: Vec<_> = (0..c.bodies.len())
             .map(|i| {
-                let (lo, hi) = c.body(i).expect("pose").bounds;
+                let opensh_core::bounds::Aabb { min: lo, max: hi } =
+                    c.body(i).expect("pose").bounds;
                 (lo + hi) * 0.5
             })
             .collect();

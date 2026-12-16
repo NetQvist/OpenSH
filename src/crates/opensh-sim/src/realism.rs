@@ -80,7 +80,7 @@ pub struct Realism {
     /// (fog, rain, spray, waves, sea noise, the boat's own speed, the data set's sensor
     /// factors); off, the lookouts, periscope, hydrophone and sonar ignore them (*our
     /// reading* of the key and the menus' "detection with weather/noise effects";
-    /// `documentation/simulation/sensors.md`, "Realistic sensors"). The enemy's sensors are
+    /// `documentation/simulation/sensor-factors.md`, "Realistic sensors"). The enemy's sensors are
     /// the same either way.
     pub realistic_sensors: bool,
     /// `DudTorpedoes`: torpedoes can fail (rate unknown: `weapons::WeaponsConfig`).

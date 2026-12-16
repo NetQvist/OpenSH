@@ -48,7 +48,7 @@ fn real_doors_every_tube_of_every_boat() {
             assert_eq!(system.auto_open, Some(true), "{set} {folder}");
             let model = load_unit(vfs, &mut cache, &e.path, &options).expect("model");
             let doors = tube_doors(vfs, &mut cache, &e.path, &model, &system);
-            let (lo, hi) = model.bounds().expect("bounds");
+            let opensh_core::bounds::Aabb { min: lo, max: hi } = model.bounds().expect("bounds");
             for t in 0..system.tubes.len() {
                 let label = format!("{set} {folder} {t}");
                 let door = doors.iter().find(|d| d.tube == t);

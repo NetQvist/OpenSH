@@ -31,7 +31,7 @@ use crate::tiles::{
 /// Cells the workers keep decoded together (about 0.45 MB each, so about 22 MB). A tile
 /// needs the few cells under it; the cache saves decoding them again for its neighbours,
 /// which the other workers are building at the same time. *Our choice*
-/// (`documentation/architecture.md`, "Memory").
+/// (`documentation/audio.md`, "Memory").
 const SHARED_CELLS: usize = 48;
 
 /// Cells from the database through the workers' shared cache. The lock is held only to look

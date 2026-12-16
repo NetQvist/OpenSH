@@ -21,14 +21,14 @@ fn root(var: &str) -> Option<PathBuf> {
 const STORES: [&str; 4] = ["Bomb100Kg", "Bomb250Kg", "Bomb500Kg", "AirDepthCharge"];
 
 fn size(m: &Model) -> Vec3 {
-    let (lo, hi) = m.bounds().expect("bounds");
+    let opensh_core::bounds::Aabb { min: lo, max: hi } = m.bounds().expect("bounds");
     hi - lo
 }
 
 /// The mean distance from the body's axis of the vertices in the front (−Z) and the rear
 /// half (the warhead end is the fuller one).
 fn ends(m: &Model) -> String {
-    let (lo, hi) = m.bounds().unwrap();
+    let opensh_core::bounds::Aabb { min: lo, max: hi } = m.bounds().unwrap();
     let mid = 0.5 * (lo + hi);
     let (mut f, mut r) = ((0.0, 0), (0.0, 0));
     for p in &m.parts {
@@ -60,7 +60,7 @@ fn check_set(var: &str) {
     for c in &classes {
         let m = torpedo_model(&vfs, &mut cache, &c.model, &c.name)
             .unwrap_or_else(|e| panic!("{var} {}: {e:#}", c.name));
-        let (lo, hi) = m.bounds().unwrap();
+        let opensh_core::bounds::Aabb { min: lo, max: hi } = m.bounds().unwrap();
         let props = opensh::world::propeller_axes(&m);
         println!(
             "{var} torpedo {}: {} parts, {} triangles, bounds {lo:.2} .. {hi:.2}, {} screw(s)",
@@ -119,7 +119,7 @@ fn check_set(var: &str) {
     for name in STORES {
         let m = weapon_model(&vfs, &mut cache, WeaponKind::Store, name)
             .unwrap_or_else(|e| panic!("{var} store {name}: {e:#}"));
-        let (lo, hi) = m.bounds().unwrap();
+        let opensh_core::bounds::Aabb { min: lo, max: hi } = m.bounds().unwrap();
         println!(
             "{var} store {name}: {} parts, bounds {lo:.2} .. {hi:.2}, {}",
             m.parts.len(),

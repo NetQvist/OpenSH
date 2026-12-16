@@ -14,7 +14,7 @@
 //! A purchase ([`Catalogue::buy`]) changes the career's [`BoatFit`] (the same description
 //! the simulation reads, `opensh_sim::fit`), its torpedo load or its boat, takes the price
 //! from the renown and adds the category's days in the yard to the stay. Rules marked
-//! *ours* are not in the data (`documentation/open-values.md`, "Career").
+//! *ours* are not in the data (`documentation/saves.md`, "Career").
 
 mod items;
 mod offers;

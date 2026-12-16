@@ -1,6 +1,6 @@
 //! The sound station on the stock, OAE and GWX data (`#[ignore]`, `OPENSH_DATA`,
 //! `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`; each set skipped if unset;
-//! `documentation/game/controls.md`, "Hydrophone station"):
+//! `documentation/game/sound.md`, "Hydrophone station"):
 //! - the rooms: every boat type has the hydrophone's eye point (camera 22); the room parts
 //!   that turn it map (the dials with a hydrophone command become grips at camera 22, the
 //!   type 2 room's buttons and GWX's object turn the dial), and the bearing dials show the

@@ -3,8 +3,8 @@
 use glam::{Mat4, Vec3};
 
 /// Axis-aligned bounding box. The empty box has `min > max` and is the identity of
-/// [`Aabb::union`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// [`Aabb::union`]. `Default` is the zero-size box at the origin, not the empty box.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Aabb {
     /// Minimum corner.
     pub min: Vec3,

@@ -25,7 +25,7 @@ fn kept_vertex_order_writes_what_compacting_writes() {
                 index_count: 6,
             },
         ],
-        bounds: (Vec3::ZERO, Vec3::ONE),
+        bounds: crate::bounds::Aabb::new(Vec3::ZERO, Vec3::ONE),
     };
     let mut posed = mesh.clone();
     for (i, p) in posed.positions.iter_mut().enumerate() {
@@ -74,7 +74,7 @@ fn splits_submeshes_and_shares_meshes() {
                 index_count: 3,
             },
         ],
-        bounds: (Vec3::ZERO, Vec3::ONE),
+        bounds: crate::bounds::Aabb::new(Vec3::ZERO, Vec3::ONE),
     });
     let part = |name: &str| Part {
         name: name.into(),
@@ -124,7 +124,7 @@ fn sharing_geometry_converts_equal_meshes_once() {
                 first_index: 0,
                 index_count: 3,
             }],
-            bounds: (Vec3::ZERO, Vec3::ONE),
+            bounds: crate::bounds::Aabb::new(Vec3::ZERO, Vec3::ONE),
         })
     };
     let part = |mesh| Part {
@@ -186,7 +186,7 @@ fn bad_submesh_data_is_skipped_not_fatal() {
             sub(0, 3, 3),   // vertex 9 does not exist
             sub(0, 3, 300), // range past the index buffer
         ],
-        bounds: (Vec3::ZERO, Vec3::ONE),
+        bounds: crate::bounds::Aabb::new(Vec3::ZERO, Vec3::ONE),
     });
     let model = Model {
         parts: vec![Part {

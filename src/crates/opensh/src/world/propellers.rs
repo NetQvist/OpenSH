@@ -66,7 +66,7 @@ pub fn propeller_axes(model: &Model) -> Vec<PropellerAxis> {
         {
             continue;
         }
-        let Some((min, max)) = model.subtree_bounds(i) else {
+        let Some(opensh_core::bounds::Aabb { min, max }) = model.subtree_bounds(i) else {
             continue;
         };
         let name = &names[i];
@@ -135,9 +135,7 @@ pub fn propeller_axes(model: &Model) -> Vec<PropellerAxis> {
 /// along; a screw whose node name ends in `2` (`…_propeller02`) turns the other way.
 pub(super) fn propellers(model: &Model, parts: &[Range<usize>], contra: bool) -> Vec<Propeller> {
     let mut out = Vec::new();
-    let body = model
-        .bounds()
-        .map_or(Vec3::ZERO, |(lo, hi)| 0.5 * (lo + hi));
+    let body = model.bounds().map_or(Vec3::ZERO, |b| 0.5 * (b.min + b.max));
     for a in propeller_axes(model) {
         let (hub, axis, sense) = if contra {
             let second = model.nodes[a.node].name.trim_end().ends_with('2');

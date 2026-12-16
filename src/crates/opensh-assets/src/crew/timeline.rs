@@ -1,4 +1,4 @@
-//! A crew's timeline (`documentation/rendering/animation.md`, "Crew figures"): what the
+//! A crew's timeline (`documentation/rendering/animation-crew.md`, "Crew figures"): what the
 //! game told a crew, kept cheaply while nobody looks, and the crew brought up to the game's
 //! time when it is drawn.
 //!

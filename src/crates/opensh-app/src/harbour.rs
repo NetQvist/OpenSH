@@ -239,7 +239,7 @@ impl HarbourKit {
 
     /// Drops the built library files (meshes and the textures they hold); the next build
     /// builds the ones it needs again. For a long-lived builder that builds now and then
-    /// (`documentation/architecture.md`, "Memory").
+    /// (`documentation/audio.md`, "Memory").
     pub fn trim(&mut self) {
         self.kits.clear();
     }

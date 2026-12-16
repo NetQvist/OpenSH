@@ -129,7 +129,7 @@ pub struct HazardModels {
 /// How far up a man in the water's model goes so that its middle is at [`SWIMMER_FLOAT`].
 fn swimmer_lift(m: &Model) -> f32 {
     m.bounds()
-        .map_or(0.0, |(lo, hi)| SWIMMER_FLOAT - 0.5 * (lo.y + hi.y))
+        .map_or(0.0, |b| SWIMMER_FLOAT - 0.5 * (b.min.y + b.max.y))
 }
 
 /// The men in the water the debris pieces put out where they land

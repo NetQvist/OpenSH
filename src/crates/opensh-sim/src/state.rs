@@ -450,7 +450,7 @@ impl SimState {
     /// Releases units taken out of the scenario for good. Ids are never reused and every
     /// table keeps a row per unit, so what a removed unit holds would stay for the rest of
     /// the patrol (a long patrol grew its heap with every unit it ever streamed in;
-    /// `documentation/simulation/core.md`, "Long patrols"). Each system frees the unit's
+    /// `documentation/simulation/performance.md`, "Long patrols"). Each system frees the unit's
     /// row down to its inline values (guns: mounts; damage: compartments, equipment and
     /// the flooding model; sensors: tracks, sets, radar and receiver; AI: helmsman and
     /// route; escorts: launchers, radar and tracks; weapons: tubes and stores; fire: zones;

@@ -16,7 +16,7 @@ pub(crate) struct GpuTexture {
 /// What makes two uploaded textures the same: their pixels (a hash), size, colour space and
 /// the mip filter their alpha asks for. Scenes built apart (a unit and the room it is seen
 /// from, the crews of the rooms and the deck) often bring the same image; it is uploaded once
-/// (`documentation/architecture.md`, "Memory").
+/// (`documentation/audio.md`, "Memory").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct TextureKey {
     hash: u64,

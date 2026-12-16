@@ -322,7 +322,7 @@ impl Session {
         effects.set_sea_seed(scenario.state.seed);
         let mut state = scenario.state;
         // `OPENSH_FULL_DETAIL=1`: every unit at full detail, out of play or not
-        // (`documentation/simulation/core.md`, "Detail levels"; tests and debugging).
+        // (`documentation/simulation/detail-levels.md`, "Detail levels"; tests and debugging).
         if opensh_core::env::flag("OPENSH_FULL_DETAIL") {
             state.detail.set_force_full(true);
         }

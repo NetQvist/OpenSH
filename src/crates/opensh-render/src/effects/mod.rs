@@ -104,7 +104,7 @@ pub struct Wake<'a> {
     /// `documentation/rendering/effects/wakes.md`, "Wakes"); ignored for other kinds.
     pub hull_strip: Option<HullStrip>,
     /// A surface hull's bow spray from its class's generators (`None`: the defaults;
-    /// `documentation/rendering/effects/wakes.md`, "Hull wash"); ignored for other kinds.
+    /// `documentation/rendering/effects/wake-wash-and-cost.md`, "Hull wash"); ignored for other kinds.
     pub bow_spray: Option<BowSpray>,
     /// Recent track, newest first: hull-centre positions with their age. Empty = a straight
     /// track along the current heading at the current speed. Points older than the wake's

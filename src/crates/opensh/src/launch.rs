@@ -1,4 +1,4 @@
-//! Torpedo launches (`documentation/game/rendering.md`, "Effects"; `documentation/rendering/moving-parts.md`,
+//! Torpedo launches (`documentation/game/rendering-effects.md`, "Effects"; `documentation/rendering/moving-parts.md`,
 //! "Torpedo launches"): what the renderer draws while a torpedo leaves its tube, and where
 //! the torpedo is drawn meanwhile.
 //!

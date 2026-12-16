@@ -1,4 +1,4 @@
-//! The sea by position (`documentation/simulation/sensors.md`, "Weather", Sea by position).
+//! The sea by position (`documentation/simulation/sensors-light-weather.md`, "Weather", Sea by position).
 //!
 //! The simulation's [`crate::sea::Sea`] is one wave field, built for the sea's wind at the
 //! player's boat. Where the fronts ([`super::field`]) give another sea wind, the sea there

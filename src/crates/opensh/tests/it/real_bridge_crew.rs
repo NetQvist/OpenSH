@@ -1,6 +1,6 @@
 //! The bridge crew stays out of the bridge's optics and out of the bridge view's middle
 //! (`#[ignore]`, `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`; each set skipped if
-//! unset; `documentation/rendering/animation.md`, "Bridge watch").
+//! unset; `documentation/rendering/animation-crew.md`, "Bridge watch").
 //!
 //! Every German boat's model (1941) with a bridge eye: its outdoor crew is built as the game
 //! builds it (every socket manned) and run as the game runs it, scanning for a minute, then
@@ -262,26 +262,31 @@ fn real_no_crew_in_the_bridge_optics() {
             let uzo = shape.uzo.is_some().then(|| Eye::of(&view));
             // The UZO's head (its top [`UZO_HEAD`]; the mods' UZO nodes take in the pillar)
             // as a box on the bridge view's screen.
-            let uzo_box = opensh::world::uzo_bounds(&m).and_then(|(mut lo, hi)| {
-                lo.y = lo.y.max(hi.y - UZO_HEAD);
-                let mut b = ScreenBox {
-                    x: (f32::MAX, f32::MIN),
-                    y: (f32::MAX, f32::MIN),
-                    near: f32::MAX,
-                };
-                for i in 0..8 {
-                    let c = Vec3::new(
-                        if i & 1 == 0 { lo.x } else { hi.x },
-                        if i & 2 == 0 { lo.y } else { hi.y },
-                        if i & 4 == 0 { lo.z } else { hi.z },
-                    );
-                    let (d, x, y) = bridge.project(c)?;
-                    b.x = (b.x.0.min(x), b.x.1.max(x));
-                    b.y = (b.y.0.min(y), b.y.1.max(y));
-                    b.near = b.near.min(d);
-                }
-                Some(b)
-            });
+            let uzo_box = opensh::world::uzo_bounds(&m).and_then(
+                |opensh_core::bounds::Aabb {
+                     min: mut lo,
+                     max: hi,
+                 }| {
+                    lo.y = lo.y.max(hi.y - UZO_HEAD);
+                    let mut b = ScreenBox {
+                        x: (f32::MAX, f32::MIN),
+                        y: (f32::MAX, f32::MIN),
+                        near: f32::MAX,
+                    };
+                    for i in 0..8 {
+                        let c = Vec3::new(
+                            if i & 1 == 0 { lo.x } else { hi.x },
+                            if i & 2 == 0 { lo.y } else { hi.y },
+                            if i & 4 == 0 { lo.z } else { hi.z },
+                        );
+                        let (d, x, y) = bridge.project(c)?;
+                        b.x = (b.x.0.min(x), b.x.1.max(x));
+                        b.y = (b.y.0.min(y), b.y.1.max(y));
+                        b.near = b.near.min(d);
+                    }
+                    Some(b)
+                },
+            );
             let eyes = Eyes {
                 bridge,
                 binoculars,

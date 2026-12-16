@@ -1,4 +1,4 @@
-//! What the player's crew reacts to (`documentation/rendering/animation.md`, "Crew figures"): the
+//! What the player's crew reacts to (`documentation/rendering/animation-crew.md`, "Crew figures"): the
 //! simulation's events and state turned into the [`CrewCues`] the stations' state graphs
 //! read. Orders are the acknowledged commands under the graphs' order names; shocks the
 //! depth charges, explosions and hits near the boat; the boat's state the graphs'

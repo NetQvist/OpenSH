@@ -296,7 +296,7 @@ pub(super) fn muzzles_of(model: &Model, fire: usize, aim: usize, offsets: &[Vec3
         .filter(|p| model.is_descendant(p.node, aim))
     {
         let m = to_fire * p.transform;
-        let (lo, hi) = p.mesh.bounds;
+        let opensh_core::bounds::Aabb { min: lo, max: hi } = p.mesh.bounds;
         let corners = (0..8).map(|i| {
             Vec3::new(
                 if i & 1 == 0 { lo.x } else { hi.x },

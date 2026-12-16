@@ -495,7 +495,11 @@ fn add_funnels(b: &mut ModelBuilder<'_>, dat_path: &str, sim_path: &str) {
             .and_then(|id| library(b).name_of(id).map(str::to_string));
         let model = b.model();
         let outlet = match model.subtree_bounds(node) {
-            Some((lo, hi)) => Vec3::new((lo.x + hi.x) * 0.5, hi.y, (lo.z + hi.z) * 0.5),
+            Some(b) => Vec3::new(
+                (b.min.x + b.max.x) * 0.5,
+                b.max.y,
+                (b.min.z + b.max.z) * 0.5,
+            ),
             None => model_space_origin(model, node),
         };
         b.push_funnel(Funnel {

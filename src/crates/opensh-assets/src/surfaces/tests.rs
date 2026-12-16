@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::model::{MeshAsset, ModelNode, Part};
+use opensh_core::bounds::Aabb;
 
 /// A box mesh from `lo` to `hi` (local space).
 fn slab(lo: Vec3, hi: Vec3) -> Arc<MeshAsset> {
@@ -12,7 +13,7 @@ fn slab(lo: Vec3, hi: Vec3) -> Arc<MeshAsset> {
             Vec3::new(lo.x, hi.y, lo.z),
             Vec3::new(hi.x, lo.y, hi.z),
         ],
-        bounds: (lo, hi),
+        bounds: Aabb::new(lo, hi),
         ..MeshAsset::default()
     })
 }

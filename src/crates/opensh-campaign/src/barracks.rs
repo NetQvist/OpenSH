@@ -9,7 +9,7 @@
 //! hit points), `[SUBMARINEn] NrMin*/NrMax*` (crew size), `[PROMOTIONS] RenownStep0..3`,
 //! `[MEDALS_CREW]` and the menu strings of every refusal (`notes/content/rules/crew.md`,
 //! `notes/content/rules/career.md`). Rules marked *ours* are not in the data
-//! (`documentation/open-values.md`, "Career").
+//! (`documentation/saves.md`, "Career").
 
 use opensh_formats::ini::Ini;
 use opensh_sim::crew::data::{BoatLayout, CrewRules, RosterEntry};

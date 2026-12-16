@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
+use opensh_core::bounds::Aabb;
 use opensh_core::color::srgb_to_linear;
 use opensh_formats::container::ObjectId;
 use opensh_formats::controllers::{self, Value};
@@ -127,8 +128,8 @@ pub struct MeshAsset {
     pub indices: Vec<u32>,
     /// Material ranges of `indices`.
     pub submeshes: Vec<Submesh>,
-    /// Local bounding box (min, max).
-    pub bounds: (Vec3, Vec3),
+    /// Local bounding box.
+    pub bounds: Aabb,
 }
 
 /// A node of the model's hierarchy (every node visited while building, drawn or not).
@@ -295,7 +296,7 @@ impl Model {
     }
 
     /// Model-space bounding box at rest of the parts hanging on `node` or below it.
-    pub fn subtree_bounds(&self, node: usize) -> Option<(Vec3, Vec3)> {
+    pub fn subtree_bounds(&self, node: usize) -> Option<Aabb> {
         bounds_of(
             self.parts
                 .iter()
@@ -316,7 +317,7 @@ impl Model {
     }
 
     /// Model-space bounding box of all parts, if any.
-    pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
+    pub fn bounds(&self) -> Option<Aabb> {
         bounds_of(self.parts.iter())
     }
 
@@ -327,10 +328,10 @@ impl Model {
 }
 
 /// Model-space bounding box of `parts` at rest, if any.
-pub(crate) fn bounds_of<'p>(parts: impl Iterator<Item = &'p Part>) -> Option<(Vec3, Vec3)> {
-    let mut acc: Option<(Vec3, Vec3)> = None;
+pub(crate) fn bounds_of<'p>(parts: impl Iterator<Item = &'p Part>) -> Option<Aabb> {
+    let mut acc: Option<Aabb> = None;
     for p in parts {
-        let (lo, hi) = p.mesh.bounds;
+        let Aabb { min: lo, max: hi } = p.mesh.bounds;
         for i in 0..8 {
             let c = Vec3::new(
                 if i & 1 == 0 { lo.x } else { hi.x },
@@ -339,8 +340,11 @@ pub(crate) fn bounds_of<'p>(parts: impl Iterator<Item = &'p Part>) -> Option<(Ve
             );
             let w = p.transform.transform_point3(c);
             acc = Some(match acc {
-                Some((a, b)) => (a.min(w), b.max(w)),
-                None => (w, w),
+                Some(b) => Aabb {
+                    min: b.min.min(w),
+                    max: b.max.max(w),
+                },
+                None => Aabb { min: w, max: w },
             });
         }
     }

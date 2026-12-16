@@ -605,7 +605,7 @@ impl Renderer {
 
     /// GPU memory held through wgpu's allocator: bytes in live allocations and bytes of
     /// the memory blocks reserved for them; `None` when the backend does not report it
-    /// (memory reports, `documentation/architecture.md` "Memory").
+    /// (memory reports, `documentation/audio.md` "Memory").
     pub fn gpu_memory(&self) -> Option<(u64, u64)> {
         self.ctx
             .device

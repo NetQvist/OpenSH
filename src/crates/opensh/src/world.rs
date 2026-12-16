@@ -234,13 +234,19 @@ mod tests {
                     c + Vec3::Y * 0.2,
                     c - Vec3::Y * 0.2,
                 ],
-                bounds: (c - Vec3::new(0.2, 0.2, 0.0), c + Vec3::new(0.2, 0.2, 0.0)),
+                bounds: opensh_core::bounds::Aabb::new(
+                    c - Vec3::new(0.2, 0.2, 0.0),
+                    c + Vec3::new(0.2, 0.2, 0.0),
+                ),
                 ..MeshAsset::default()
             })
         };
         let body = Arc::new(MeshAsset {
             positions: vec![Vec3::new(-0.27, -0.27, -3.5), Vec3::new(0.27, 0.27, 3.3)],
-            bounds: (Vec3::new(-0.27, -0.27, -3.5), Vec3::new(0.27, 0.27, 3.3)),
+            bounds: opensh_core::bounds::Aabb::new(
+                Vec3::new(-0.27, -0.27, -3.5),
+                Vec3::new(0.27, 0.27, 3.3),
+            ),
             ..MeshAsset::default()
         });
         let off = Mat4::from_translation(shift);

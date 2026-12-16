@@ -39,7 +39,7 @@ fn grid() -> (Arc<MeshAsset>, MeshMorph) {
             index_count: built.indices.len() as u32 - start,
         });
     }
-    built.bounds = (Vec3::ZERO, Vec3::new(2.0, 2.0, 0.0));
+    built.bounds = Aabb::new(Vec3::ZERO, Vec3::new(2.0, 2.0, 0.0));
     let frame = |k: f32| {
         let p: Vec<Vec3> = stored
             .iter()

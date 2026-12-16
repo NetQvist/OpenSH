@@ -1,5 +1,5 @@
 //! The player's boat fit: the conning tower, the gun on each mount position and the fitted
-//! equipment (`documentation/campaign/README.md`, "Boat fit"). One shared description for every
+//! equipment (`documentation/campaign/careers.md`, "Boat fit"). One shared description for every
 //! reader: the career's purchases write it (`opensh_campaign::refit`), the game puts it on
 //! [`crate::SimState::fit`] at the start of a patrol, and the systems that depend on fitted
 //! equipment (snorkel, sonar, radar, radar warning, decoys) read it from there.

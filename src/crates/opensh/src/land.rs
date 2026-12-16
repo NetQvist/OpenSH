@@ -1,4 +1,4 @@
-//! The land around the player (`documentation/game/README.md`, "Land and harbours"): terrain
+//! The land around the player (`documentation/game/rendering.md`, "Land and harbours"): terrain
 //! tiles streamed from the world data on worker threads ([`opensh_app::coast`]) and the
 //! harbours and settlements near the eye, built on a worker thread per area
 //! ([`opensh_app::harbour`]) and uploaded once, released when far.

@@ -1,5 +1,5 @@
 //! Detail levels for the units nobody can perceive (owner: core; model, rules and costs:
-//! `documentation/simulation/core.md`, "Detail levels").
+//! `documentation/simulation/detail-levels.md`, "Detail levels").
 //!
 //! Every check ([`DetailConfig::check_ticks`], at the start of the tick after the light)
 //! decides for each ship and submarine but the player's whether it is *in play*: within reach of

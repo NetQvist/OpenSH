@@ -82,7 +82,7 @@ pub(super) fn build_room(
 }
 
 /// The crew figures of a room: every station manned, the men from the type's first
-/// roster (`documentation/rendering/animation.md`, "Crew figures"; the simulation's crew has no
+/// roster (`documentation/rendering/animation-crew.md`, "Crew figures"; the simulation's crew has no
 /// looks, so the roster's are used).
 pub(super) fn crew_of(
     vfs: &Vfs,

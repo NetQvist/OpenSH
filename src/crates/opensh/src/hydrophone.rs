@@ -1,7 +1,7 @@
 //! The sound station (the data's `Hydrophone_view`, key H: the radio room's eye point at
 //! the hydrophone, library camera 22, with the interior page's notepad): the bearing the
 //! player listens on, the volume knob and the notepad's contact type
-//! (`documentation/game/controls.md`, "Hydrophone station").
+//! (`documentation/game/sound.md`, "Hydrophone station").
 //!
 //! The station is presentation only: it turns the room's dials (`Rotate hydrophone`,
 //! `Sonar_rotate`, `Change_hydrophone_volume`), sets the headphones

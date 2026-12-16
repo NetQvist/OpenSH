@@ -433,7 +433,7 @@ const MODEL_KEEL_SHARE: (f64, f64) = (0.02, 0.15);
 /// implausible against `length` ([`MODEL_KEEL_SHARE`]; OAE/GWX: a model without geometry).
 fn model_keel(m: &opensh_assets::Model, length: f64) -> Option<f64> {
     let span = |p: &opensh_assets::model::Part| {
-        let (a, b) = p.mesh.bounds;
+        let opensh_core::bounds::Aabb { min: a, max: b } = p.mesh.bounds;
         let (a, b) = (
             p.transform.transform_point3(a),
             p.transform.transform_point3(b),
@@ -461,7 +461,7 @@ fn model_screws(m: &opensh_assets::Model) -> Option<([f64; 2], f64)> {
         .filter(|&i| screw(i))
         .filter(|&i| !(0..m.nodes.len()).any(|j| j != i && screw(j) && m.is_descendant(j, i)))
         .filter_map(|i| m.subtree_bounds(i))
-        .map(|(lo, hi)| (0.5 * (lo + hi), 0.5 * (hi.y - lo.y)))
+        .map(|b| (0.5 * (b.min + b.max), 0.5 * (b.max.y - b.min.y)))
         .collect();
     if hubs.is_empty() {
         return None;
@@ -492,7 +492,7 @@ fn model_tower_top(m: &opensh_assets::Model, length: f64) -> Option<f64> {
             m.is_descendant(p.node, tower) && !masts.iter().any(|g| g.nodes.contains(&p.node))
         })
         .map(|p| {
-            let (a, b) = p.mesh.bounds;
+            let opensh_core::bounds::Aabb { min: a, max: b } = p.mesh.bounds;
             p.transform
                 .transform_point3(a)
                 .y
@@ -744,7 +744,7 @@ mod tests {
             node: 0,
             transform: Mat4::IDENTITY,
             mesh: Arc::new(MeshAsset {
-                bounds: (lo, hi),
+                bounds: opensh_core::bounds::Aabb::new(lo, hi),
                 ..MeshAsset::default()
             }),
         };
@@ -779,7 +779,7 @@ mod tests {
             node,
             transform: Mat4::IDENTITY,
             mesh: Arc::new(MeshAsset {
-                bounds: (lo, hi),
+                bounds: opensh_core::bounds::Aabb::new(lo, hi),
                 ..MeshAsset::default()
             }),
         };

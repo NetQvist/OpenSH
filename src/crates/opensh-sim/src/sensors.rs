@@ -91,7 +91,7 @@ pub const MERCHANT_PERISCOPE_LOOKOUT: f64 = 0.5;
 /// target), and taken as still in sight in between: a contact leaving sight is noticed up to
 /// 0.2 s late, against the 60 s it is kept out of sight (`Contacts.cfg`). Contacts being
 /// gained are evaluated every tick, so detection times are unchanged. Performance only
-/// (`documentation/simulation/core.md`, "Performance").
+/// (`documentation/simulation/performance.md`, "Performance").
 pub const HELD_RECHECK_TICKS: u64 = 5;
 
 /// Time (s) over which an interrupted detection's full progress fades away. *Guess.*
@@ -302,7 +302,7 @@ impl SensorState {
     /// A unit taken out of the scenario (`mission::remove_units`, a landed aircraft): the
     /// tracks it held are freed. Units are never removed from the tables, so a patrol that
     /// streams units in and out grew these rows with the square of the units it had ever
-    /// streamed in (`documentation/simulation/core.md`, "Long patrols").
+    /// streamed in (`documentation/simulation/performance.md`, "Long patrols").
     pub fn release(&mut self, id: UnitId) {
         self.tracks.release_row(id.index());
         self.acoustic.release(id);

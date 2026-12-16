@@ -115,7 +115,7 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
     let play: Vec<UnitId> = state.live_ids().filter(|&id| !gone(id)).collect();
     let factors = fill_listeners(state, buf, known, &play, gone);
     // `RealisticSensors` off: the player's hydrophone and sonar are not limited by the sea
-    // or their own speed (`documentation/simulation/sensors.md`, "Realistic sensors").
+    // or their own speed (`documentation/simulation/sensor-factors.md`, "Realistic sensors").
     let realistic = state.realism.realistic_sensors;
     let calm = SensorEnvironment {
         sea_state: 0.0,

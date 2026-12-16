@@ -12,6 +12,7 @@
 use std::ops::Range;
 
 use glam::Vec3;
+use opensh_core::bounds::Aabb;
 
 use crate::model::Model;
 
@@ -81,7 +82,7 @@ pub fn periscope_masts(model: &Model) -> Vec<MastGeometry> {
         if out.iter().any(|m| m.scope == scope) {
             continue;
         }
-        let Some((_, max)) = model.subtree_bounds(e.node) else {
+        let Some(Aabb { max, .. }) = model.subtree_bounds(e.node) else {
             continue;
         };
         let w = world.get(e.node).copied().unwrap_or_default();
@@ -95,7 +96,7 @@ pub fn periscope_masts(model: &Model) -> Vec<MastGeometry> {
                 .parts
                 .iter()
                 .filter(|p| model.is_descendant(p.node, t) && !on_mast(p.node))
-                .map(|p| p.transform.transform_point3(p.mesh.bounds.1).y)
+                .map(|p| p.transform.transform_point3(p.mesh.bounds.max).y)
                 .reduce(f32::max)
         });
         let drop = tower_top
@@ -129,7 +130,7 @@ pub enum MastRaise {
 }
 
 /// A mast that leaves its own feather on the sea where its head stands above the water
-/// (`documentation/rendering/effects/wakes.md`, "Mast feathers").
+/// (`documentation/rendering/effects/wake-wash-and-cost.md`, "Mast feathers").
 #[derive(Debug, Clone, PartialEq)]
 pub struct WaterlineMast {
     /// What raises it.
@@ -160,7 +161,7 @@ pub fn waterline_masts(model: &Model) -> Vec<WaterlineMast> {
     let own_width = |node: usize| {
         crate::model::bounds_of(model.parts.iter().filter(|p| p.node == node))
             .or_else(|| model.subtree_bounds(node))
-            .map_or(0.0, |(lo, hi)| hi.x - lo.x)
+            .map_or(0.0, |b| b.max.x - b.min.x)
     };
     let periscopes = periscope_masts(model);
     let mut out: Vec<WaterlineMast> = periscopes
@@ -180,7 +181,7 @@ pub fn waterline_masts(model: &Model) -> Vec<WaterlineMast> {
             continue;
         }
         seen.push(e.node);
-        let Some((lo, hi)) = model.subtree_bounds(e.node) else {
+        let Some(Aabb { min: lo, max: hi }) = model.subtree_bounds(e.node) else {
             continue;
         };
         out.push(WaterlineMast {
@@ -207,13 +208,13 @@ mod tests {
         let tube = |z: f32, top: f32| {
             Arc::new(MeshAsset {
                 positions: vec![Vec3::new(-0.08, top - 8.76, z), Vec3::new(0.08, top, z)],
-                bounds: (Vec3::new(-0.08, top - 8.76, z), Vec3::new(0.08, top, z)),
+                bounds: Aabb::new(Vec3::new(-0.08, top - 8.76, z), Vec3::new(0.08, top, z)),
                 ..MeshAsset::default()
             })
         };
         let standard = Arc::new(MeshAsset {
             positions: vec![Vec3::new(-1.0, 4.0, -2.0), Vec3::new(1.0, 5.3, 0.0)],
-            bounds: (Vec3::new(-1.0, 4.0, -2.0), Vec3::new(1.0, 5.3, 0.0)),
+            bounds: Aabb::new(Vec3::new(-1.0, 4.0, -2.0), Vec3::new(1.0, 5.3, 0.0)),
             ..MeshAsset::default()
         });
         let node = |name: &str, parent| ModelNode {

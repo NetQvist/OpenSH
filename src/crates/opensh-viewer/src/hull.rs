@@ -33,7 +33,7 @@ impl HullInfo {
         } else {
             (bounds.min, bounds.max)
         };
-        let e = HullExtent::of_bounds(Some((min, max)));
+        let e = HullExtent::of_bounds(Some(Aabb { min, max }));
         Self {
             centre: e.centre,
             length: e.length,
@@ -46,10 +46,10 @@ impl HullInfo {
     /// From a built model: the data's funnels (else by node name), the fire at the deck height found under
     /// a point a quarter length forward of the centre.
     pub fn from_model(model: &Model) -> Self {
-        let Some((min, max)) = model.bounds() else {
+        let Some(bounds) = model.bounds() else {
             return Self::from_bounds(Aabb::EMPTY);
         };
-        let mut hull = Self::from_bounds(Aabb { min, max });
+        let mut hull = Self::from_bounds(bounds);
         hull.funnels = funnel_outlets(model);
         if let Some(deck) = top_surface(model, hull.fire.x, hull.fire.z) {
             hull.fire.y = deck.max(0.0);
@@ -131,7 +131,7 @@ mod tests {
         assert!(HullInfo::from_model(&model).funnels.is_empty());
         let mesh = std::sync::Arc::new(opensh_assets::MeshAsset {
             positions: vec![Vec3::new(-5.0, -6.0, -40.0), Vec3::new(5.0, 10.0, 40.0)],
-            bounds: (Vec3::new(-5.0, -6.0, -40.0), Vec3::new(5.0, 10.0, 40.0)),
+            bounds: Aabb::new(Vec3::new(-5.0, -6.0, -40.0), Vec3::new(5.0, 10.0, 40.0)),
             ..Default::default()
         });
         model.parts.push(opensh_assets::Part {

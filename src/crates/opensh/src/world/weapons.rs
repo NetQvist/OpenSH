@@ -216,7 +216,7 @@ fn named_model(vfs: &Vfs, cache: &mut AssetCache, name: &str, centre: bool) -> R
         let Some(node) = nodes[0] else { continue };
         let base = if centre {
             match model.subtree_bounds(node) {
-                Some((lo, hi)) => Mat4::from_translation(0.5 * (lo + hi)),
+                Some(b) => Mat4::from_translation(0.5 * (b.min + b.max)),
                 None => continue,
             }
         } else {

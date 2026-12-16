@@ -364,8 +364,9 @@ pub fn control_surfaces(model: &Model, names: &SurfaceNames) -> Vec<ControlSurfa
             continue;
         };
         // A node placed far from its own hull (some mod ships) is not turned.
-        if bounds.is_some_and(|(lo, hi)| {
-            hinge.cmplt(lo - Vec3::splat(1.0)).any() || hinge.cmpgt(hi + Vec3::splat(1.0)).any()
+        if bounds.is_some_and(|b| {
+            hinge.cmplt(b.min - Vec3::splat(1.0)).any()
+                || hinge.cmpgt(b.max + Vec3::splat(1.0)).any()
         }) {
             tracing::debug!(
                 "control surface {:?} outside its model",

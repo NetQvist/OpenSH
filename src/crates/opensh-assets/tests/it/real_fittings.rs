@@ -93,7 +93,8 @@ fn real_fittings_every_playable_boat() {
                     if meshes == 0 {
                         missing.push(format!("{folder} {date} {:?} (no mesh)", rig.part));
                     }
-                    let (lo, hi) = model.subtree_bounds(rig.node).unwrap_or_default();
+                    let opensh_core::bounds::Aabb { min: lo, max: hi } =
+                        model.subtree_bounds(rig.node).unwrap_or_default();
                     parts.push(format!(
                         "{:?} {} on {} ({meshes} meshes, y {:.1}..{:.1}) up {:.1}s hold {:.1}s down {:.1}s moves {moved:.2}",
                         rig.part,

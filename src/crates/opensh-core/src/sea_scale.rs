@@ -1,4 +1,4 @@
-//! The sea's height scale by position (`documentation/simulation/sensors.md`, "Weather",
+//! The sea's height scale by position (`documentation/simulation/sensors-light-weather.md`, "Weather",
 //! Sea by position).
 //!
 //! The whole scene has one wave field: the sea of the wind at the player's boat. Where the

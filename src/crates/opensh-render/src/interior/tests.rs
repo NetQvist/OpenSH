@@ -116,7 +116,7 @@ fn switched_parts_draw_their_state() {
             first_index: 0,
             index_count: 3,
         }],
-        bounds: (Vec3::ZERO, Vec3::ONE),
+        bounds: crate::bounds::Aabb::new(Vec3::ZERO, Vec3::ONE),
     });
     let model = Model {
         nodes: vec![ModelNode {

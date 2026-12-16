@@ -330,7 +330,7 @@ fn real_periscope_head_at_periscope_depth() {
 /// data the fallback's), no rule cancels it, and
 /// the raised attack head clears the calm water (observer's report
 /// 2026-12-13: "can't raise the periscope on a XXI": the pack's periscope speed limit; the
-/// game now says so, `documentation/simulation/sensors.md` "Periscopes").
+/// game now says so, `documentation/simulation/sensors-periscopes-acoustic.md` "Periscopes").
 #[test]
 #[ignore]
 fn real_periscopes_rise_on_every_boat() {

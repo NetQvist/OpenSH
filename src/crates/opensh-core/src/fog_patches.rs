@@ -1,4 +1,4 @@
-//! Fog patches (`documentation/simulation/sensors.md`, "Weather", Fog patches).
+//! Fog patches (`documentation/simulation/sensors-light-weather.md`, "Weather", Fog patches).
 //!
 //! Sea fog is seldom even: banks a few kilometres across, with thinner lanes between them.
 //! Over the weather's own fog (the scenario's, varied by the coarse fronts) this field

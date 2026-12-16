@@ -144,9 +144,7 @@ pub struct SinkParts {
 /// The hull box of a model from its bounds: waterplane centre and size, keel below,
 /// deck at the fire anchor's height (the deck forward of midships).
 pub fn hull_box(model: &Model, hull: &HullInfo) -> HullBox {
-    let (min, _) = model
-        .bounds()
-        .unwrap_or((Vec3::splat(-1.0), Vec3::splat(1.0)));
+    let min = model.bounds().map_or(Vec3::splat(-1.0), |b| b.min);
     HullBox {
         centre: hull.centre,
         length: hull.length,

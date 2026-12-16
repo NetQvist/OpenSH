@@ -1,4 +1,4 @@
-//! Torpedo launches as the effects keep them (`documentation/game/rendering.md`, "Effects"):
+//! Torpedo launches as the effects keep them (`documentation/game/rendering-effects.md`, "Effects"):
 //! [`record`] keeps each `TorpedoFired` event of the last [`LAUNCH_LIFE`] seconds (the
 //! effects tracker calls it, so the window and the headless run see the same launches). What
 //! is drawn from them is the game's (`opensh::launch`).

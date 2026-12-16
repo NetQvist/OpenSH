@@ -1,5 +1,5 @@
 //! The boats' electronic sets and decoys from the data, and which boat carries which on a
-//! date (`documentation/simulation/sensors.md`, "Radar, warning receivers and decoys").
+//! date (`documentation/simulation/sensors-radar.md`, "Radar, warning receivers and decoys").
 //!
 //! - Sets: `SensorData` controllers of `data/Library/Sensors.dat` (`SensorType` 1 radar, 4
 //!   radar warning receiver). A set is named by the root node of the controller's node (the

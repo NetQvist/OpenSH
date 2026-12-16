@@ -98,7 +98,7 @@ pub fn build_mesh(
         .copied()
         .reduce(Vec3::max)
         .unwrap_or(Vec3::ZERO);
-    out.bounds = (lo, hi);
+    out.bounds = opensh_core::bounds::Aabb { min: lo, max: hi };
     out
 }
 

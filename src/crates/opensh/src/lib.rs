@@ -1,10 +1,10 @@
 //! OpenSH game executable library: everything `main.rs` wires together to play the
-//! vertical slice (`documentation/game/README.md`).
+//! game (`documentation/game/README.md`).
 //!
 //! The simulation (`opensh-sim`) runs on its own thread at 20 Hz × time compression and
 //! publishes snapshots ([`sim_thread`], ADR 0010); the main thread renders the newest two
-//! interpolated ([`interp`]), turns keys into orders ([`controls`]) and draws a text HUD
-//! ([`hud`]). Headless runs ([`headless`]) step the same simulation directly from a scripted
+//! interpolated ([`interp`]), turns keys into orders ([`controls`]) and draws the data's
+//! stations and HUD ([`game_hud`]; the interim text HUD of `--overlay-hud` is [`hud`]). Headless runs ([`headless`]) step the same simulation directly from a scripted
 //! order list ([`script`]) for deterministic screenshots and state dumps.
 //!
 //! | Module | Content |

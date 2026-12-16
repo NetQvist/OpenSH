@@ -394,7 +394,7 @@ fn wx_sky_with_clouds(behind: vec3<f32>, dir: vec3<f32>, cone: f32) -> vec3<f32>
 //
 // Under the data's sky with the flat clouds (`layer.w` = 1) the clouds are the weather
 // type's cloud texture as the data stores it, on the data's cloud dome around the eye
-// (documentation/rendering/sky.md, "Clouds from the data"): its colour times the tables'
+// (documentation/rendering/weather.md, "Clouds from the data"): its colour times the tables'
 // `CloudsColor` (a display colour, as the sky picture's), its alpha the opacity, mapped by
 // the view's direction as the dome's mesh maps it (the texture drawn out into long flat
 // streaks towards the horizon), over the layer's place in the world (the deck's tile and

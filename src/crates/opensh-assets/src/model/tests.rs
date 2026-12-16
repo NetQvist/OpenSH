@@ -88,7 +88,7 @@ fn engine_faces_are_ccw_outward_and_normals_point_out() {
     }
     assert_eq!(
         built.bounds,
-        (Vec3::new(0.0, 0.0, -10.0), Vec3::new(10.0, 10.0, 0.0))
+        Aabb::new(Vec3::new(0.0, 0.0, -10.0), Vec3::new(10.0, 10.0, 0.0))
     );
 }
 

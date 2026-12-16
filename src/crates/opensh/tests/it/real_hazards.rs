@@ -19,7 +19,8 @@ fn root(var: &str) -> Option<PathBuf> {
 }
 
 fn size(label: &str, m: &Model) -> glam::Vec3 {
-    let (lo, hi) = m.bounds().unwrap_or_else(|| panic!("{label}: no bounds"));
+    let opensh_core::bounds::Aabb { min: lo, max: hi } =
+        m.bounds().unwrap_or_else(|| panic!("{label}: no bounds"));
     let s = hi - lo;
     println!("  {label}: {:.2} x {:.2} x {:.2} m", s.x, s.y, s.z);
     s

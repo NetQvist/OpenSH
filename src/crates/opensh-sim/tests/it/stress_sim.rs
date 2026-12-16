@@ -44,7 +44,7 @@ impl StepProbe for Timer {
 }
 
 /// Whole-tick budget (µs, release) on the convoy mission; well above the measured cost
-/// (`documentation/simulation/core.md`, "Performance") so that only a regression fails.
+/// (`documentation/simulation/performance.md`, "Performance") so that only a regression fails.
 const TICK_BUDGET_US: f64 = 400.0;
 
 /// The convoy mission, 30 simulated minutes without orders: µs per tick by system, and the
@@ -102,7 +102,7 @@ fn stress_sim_tick_41_units() {
     }
 }
 
-/// The detail levels (`documentation/simulation/core.md`, "Detail levels") on a large
+/// The detail levels (`documentation/simulation/detail-levels.md`, "Detail levels") on a large
 /// synthetic convoy (8 × 6 merchants, 12 escorts) 45 km off the player's boat, steaming
 /// past her at 12 kn for 75 simulated minutes: out of play (a group) for about the first
 /// 50, in sight after. Full detail forced and the detail levels, alternately, twice each:
@@ -162,7 +162,7 @@ fn stress_sim_detail_convoy() {
 /// boat alone at sea after a long patrol. ×1024 is 20 480 ticks a second, 49 µs each with
 /// the streaming; the budget leaves room for a shared machine and catches the rows of
 /// removed units costing the tick again (80 µs before `SimState::live_ids`;
-/// `documentation/simulation/core.md`, "Performance").
+/// `documentation/simulation/performance.md`, "Performance").
 const QUIET_TICK_BUDGET_US: f64 = 60.0;
 
 /// Rows a long patrol leaves behind: units streamed in and out again (a GWX patrol has

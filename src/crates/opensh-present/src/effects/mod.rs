@@ -1,4 +1,4 @@
-//! The game's visual effects (`documentation/game/README.md`, "Effects"): what the simulation
+//! The game's visual effects (`documentation/game/rendering-effects.md`, "Effects"): what the simulation
 //! reports becomes `opensh_render::effects` input every frame.
 //!
 //! - Wakes: ships, a surfaced boat (Kelvin waves, bow wave, foam trail: the hull's strip of

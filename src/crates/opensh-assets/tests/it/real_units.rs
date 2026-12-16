@@ -121,7 +121,7 @@ fn real_units_merchant_superstructure_and_paint() {
     let f = &nkc3.funnels()[0];
     assert_eq!(f.smoke.as_deref(), Some("#funnel_smoke"));
     // The outlet is on top of the funnel, well above the deck.
-    let (lo, hi) = nkc3.bounds().unwrap();
+    let opensh_core::bounds::Aabb { min: lo, max: hi } = nkc3.bounds().unwrap();
     assert!(
         f.outlet.y > lo.y + 0.6 * (hi.y - lo.y),
         "{f:?} in {lo}..{hi}"
@@ -227,7 +227,9 @@ fn real_units_slow_playable_guns_by_date() {
                 for t in &m.turrets {
                     turrets += 1;
                     let aim = t.barrel.unwrap_or(t.train);
-                    let Some((lo, hi)) = m.subtree_bounds(aim) else {
+                    let Some(opensh_core::bounds::Aabb { min: lo, max: hi }) =
+                        m.subtree_bounds(aim)
+                    else {
                         continue;
                     };
                     let rest = node_world(&m, aim);

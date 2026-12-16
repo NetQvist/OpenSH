@@ -234,7 +234,7 @@ fn real_sensors_visual_config() {
 
 /// The sensors' sea terms read the sea where each unit is (`weather::local_sea`): an
 /// escort in a gale front hears and sees worse than one in calm water, against the same
-/// target at the same range (`documentation/simulation/sensors.md`, "Weather").
+/// target at the same range (`documentation/simulation/sensors-light-weather.md`, "Weather").
 #[test]
 fn an_escort_in_a_gale_front_hears_and_sees_worse() {
     use glam::DVec2;

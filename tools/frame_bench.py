@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rendered-frame benchmark (documentation/rendering/frame-cost.md, "Benchmark").
+"""Rendered-frame benchmark (documentation/rendering/frame-survey.md, "Benchmark").
 
 Runs the game's window on a list of scenes with `--perf-log` and `--bench play:<n>`, and
 summarises the measured frames of each run: CPU work by stage, `encode`, `finish`,

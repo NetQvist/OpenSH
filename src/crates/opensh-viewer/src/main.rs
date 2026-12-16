@@ -332,7 +332,7 @@ pub struct Args {
     /// Interior view: the gauge glass cracked (`TextureChanger`).
     #[arg(long)]
     cracked_glass: bool,
-    /// Crew figures at their stations (`documentation/rendering/animation.md`, "Crew figures"): in a
+    /// Crew figures at their stations (`documentation/rendering/animation-crew.md`, "Crew figures"): in a
     /// room (`--interior`) every station; on a boat (`--unit`) the bridge watch and the gun
     /// crews. The men come from the type's first roster.
     #[arg(long)]

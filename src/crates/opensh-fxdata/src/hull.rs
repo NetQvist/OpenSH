@@ -10,6 +10,7 @@
 
 use glam::Vec3;
 use opensh_assets::Model;
+use opensh_core::bounds::Aabb;
 
 use crate::sinking::node_transforms;
 
@@ -30,8 +31,11 @@ pub struct HullExtent {
 
 impl HullExtent {
     /// From bounds; a 2 m cube about the origin when there are none.
-    pub fn of_bounds(bounds: Option<(Vec3, Vec3)>) -> Self {
-        let (min, max) = bounds.unwrap_or((Vec3::splat(-1.0), Vec3::splat(1.0)));
+    pub fn of_bounds(bounds: Option<Aabb>) -> Self {
+        let Aabb { min, max } = bounds.unwrap_or(Aabb {
+            min: Vec3::splat(-1.0),
+            max: Vec3::splat(1.0),
+        });
         Self {
             centre: Vec3::new(0.5 * (min.x + max.x), 0.0, 0.5 * (min.z + max.z)),
             length: (max.z - min.z).max(1.0),
@@ -141,7 +145,7 @@ mod tests {
 
     #[test]
     fn extent_of_bounds() {
-        let e = HullExtent::of_bounds(Some((
+        let e = HullExtent::of_bounds(Some(Aabb::new(
             Vec3::new(-5.0, -6.0, -40.0),
             Vec3::new(5.0, 10.0, 30.0),
         )));

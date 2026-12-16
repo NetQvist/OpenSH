@@ -29,7 +29,7 @@ fn real_assets_type_viic_unit() {
         &options,
     )
     .unwrap();
-    let (lo, hi) = model.bounds().unwrap();
+    let opensh_core::bounds::Aabb { min: lo, max: hi } = model.bounds().unwrap();
     println!(
         "VIIC: {} parts, {} triangles, {} materials, {} textures, missing {:?}, bounds {lo} .. {hi}, {:?}",
         model.parts.len(),

@@ -48,20 +48,20 @@ pub fn click_boxes(model: &Model) -> Vec<ClickBox> {
         .iter()
         .filter_map(|f| {
             let station = station_of_command(&f.command)?;
-            let (min, max) = model.subtree_bounds(f.node)?;
+            let bounds = model.subtree_bounds(f.node)?;
             Some(ClickBox {
                 station,
-                bounds: Aabb::new(min, max),
+                bounds,
                 tooltip: u32::try_from(f.tooltip).unwrap_or(0),
             })
         })
         .collect();
     if !boxes.iter().any(|b| b.station == Station::Uzo)
-        && let Some((min, max)) = crate::shape::uzo_bounds(model)
+        && let Some(bounds) = crate::shape::uzo_bounds(model)
     {
         boxes.push(ClickBox {
             station: Station::Uzo,
-            bounds: Aabb::new(min, max),
+            bounds,
             tooltip: 0,
         });
     }

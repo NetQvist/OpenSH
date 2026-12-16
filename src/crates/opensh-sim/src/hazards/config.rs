@@ -26,7 +26,7 @@ pub(super) fn model_bounds(
         m = model.nodes[p].local * m;
         at = model.nodes[p].parent.filter(|&q| q < p);
     }
-    Some((bounds.0, bounds.1, m.w_axis.truncate()))
+    Some((bounds.min, bounds.max, m.w_axis.truncate()))
 }
 
 impl HazardConfig {

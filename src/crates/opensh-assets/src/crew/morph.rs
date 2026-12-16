@@ -1,5 +1,7 @@
 //! Body morphs decoded and baked into clips shared by every figure.
 
+use opensh_core::bounds::Aabb;
+
 use super::*;
 
 /// A body's vertex-morph track decoded (`anm.md`, "Body morphs"): absolute positions of
@@ -256,7 +258,7 @@ impl BakedClip {
     /// Quantises poses (stored positions, engine frame) over their bounds.
     pub fn quantise(poses: &[Vec<Vec3>]) -> (Vec<BodyFrame>, (Vec3, Vec3)) {
         let all: Vec<Vec3> = poses.iter().flatten().copied().collect();
-        let Some((lo, hi)) = bounds_of(&all) else {
+        let Some(Aabb { min: lo, max: hi }) = bounds_of(&all) else {
             return (Vec::new(), (Vec3::ZERO, Vec3::ZERO));
         };
         let step = ((hi - lo) / f32::from(u16::MAX)).max(Vec3::splat(1e-9));
@@ -290,10 +292,10 @@ impl BakedClip {
 }
 
 /// The bounds of some points (`None` when empty or not finite).
-pub fn bounds_of(points: &[Vec3]) -> Option<(Vec3, Vec3)> {
+pub fn bounds_of(points: &[Vec3]) -> Option<Aabb> {
     let lo = points.iter().fold(Vec3::splat(f32::MAX), |m, p| m.min(*p));
     let hi = points.iter().fold(Vec3::splat(f32::MIN), |m, p| m.max(*p));
-    (lo.is_finite() && hi.is_finite() && !points.is_empty()).then_some((lo, hi))
+    (lo.is_finite() && hi.is_finite() && !points.is_empty()).then_some(Aabb { min: lo, max: hi })
 }
 
 /// Approximate bytes of a mesh asset.

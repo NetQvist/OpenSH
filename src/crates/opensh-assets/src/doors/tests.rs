@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use glam::Quat;
+use opensh_core::bounds::Aabb;
 
 use super::*;
 use crate::anim::Key;
@@ -30,7 +31,7 @@ fn door_names_pick_shutters_and_caps() {
 fn slab(lo: Vec3, hi: Vec3) -> Arc<MeshAsset> {
     Arc::new(MeshAsset {
         positions: vec![lo, hi],
-        bounds: (lo, hi),
+        bounds: Aabb::new(lo, hi),
         ..MeshAsset::default()
     })
 }

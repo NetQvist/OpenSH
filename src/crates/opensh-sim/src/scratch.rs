@@ -1,4 +1,4 @@
-//! Reusable per-tick buffers (`documentation/simulation/core.md`, "Performance"): the
+//! Reusable per-tick buffers (`documentation/simulation/performance.md`, "Performance"): the
 //! systems fill them afresh every tick instead of allocating, so they carry no state from
 //! one tick to the next. Not saved, not compared ([`crate::save::differences`]), and a
 //! cloned state starts with empty buffers.

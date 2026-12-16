@@ -3,6 +3,7 @@
 
 use glam::{DVec3, Mat4, Vec3};
 use opensh_assets::Model;
+use opensh_core::bounds::Aabb;
 use opensh_fxdata::hull::HullExtent;
 use opensh_sim::pose::{UnitPose, pose_rotation};
 
@@ -95,12 +96,12 @@ impl HullShape {
 /// ([`uzo_bounds`]) and a little aft of it, so the instrument itself stays out of view.
 /// *Our placement.*
 fn uzo_eye(model: &Model) -> Option<Vec3> {
-    uzo_bounds(model).map(|(min, max)| Vec3::new(0.5 * (min.x + max.x), max.y + 0.1, max.z + 0.3))
+    uzo_bounds(model).map(|b| Vec3::new(0.5 * (b.min.x + b.max.x), b.max.y + 0.1, b.max.z + 0.3))
 }
 
 /// The UZO's geometry bounds (model space): of the drawn node named `…uzo…` (not its
 /// shadow or reflection helpers) that reaches highest.
-pub fn uzo_bounds(model: &Model) -> Option<(Vec3, Vec3)> {
+pub fn uzo_bounds(model: &Model) -> Option<Aabb> {
     model
         .nodes
         .iter()
@@ -110,7 +111,7 @@ pub fn uzo_bounds(model: &Model) -> Option<(Vec3, Vec3)> {
             name.contains("uzo") && !name.starts_with("shd_") && !name.starts_with("reflect_")
         })
         .filter_map(|(i, _)| model.subtree_bounds(i))
-        .max_by(|a, b| a.1.y.total_cmp(&b.1.y))
+        .max_by(|a, b| a.max.y.total_cmp(&b.max.y))
 }
 
 #[cfg(test)]

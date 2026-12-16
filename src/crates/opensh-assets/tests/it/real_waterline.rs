@@ -65,7 +65,11 @@ fn real_waterline_hulls_sit_at_their_reference_point() {
             let Ok(model) = load_unit(vfs, &mut cache, &path, &options) else {
                 continue;
             };
-            let Some((bottom, top)) = model.bounds() else {
+            let Some(opensh_core::bounds::Aabb {
+                min: bottom,
+                max: top,
+            }) = model.bounds()
+            else {
                 continue;
             };
             let cfg = Ini::parse(

@@ -17,7 +17,7 @@
 //!
 //! Water colours: with the data's environment tables ([`MissionSky::with_water`]) each
 //! frame sets the renderer's water look for the sea region, the weather type and the sun's
-//! elevation (`opensh_app::sea::WaterTables`; `documentation/rendering/README.md`, "Water look").
+//! elevation (`opensh_app::sea::WaterTables`; `documentation/rendering/ocean.md`, "Water look").
 
 use glam::{DVec2, DVec3};
 use opensh_app::sea::WaterTables;

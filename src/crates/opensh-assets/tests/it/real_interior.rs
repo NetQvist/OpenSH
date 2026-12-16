@@ -216,7 +216,8 @@ fn real_interior_slow_rooms() {
                 }
                 for e in &i.eyes {
                     let p = e.position();
-                    let (lo, hi) = i.model.bounds().expect("parts");
+                    let opensh_core::bounds::Aabb { min: lo, max: hi } =
+                        i.model.bounds().expect("parts");
                     assert!(
                         p.is_finite()
                             && (set != "stock"

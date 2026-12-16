@@ -1,5 +1,5 @@
 //! Light by place, and the bright backgrounds a hull stands out against
-//! (`documentation/simulation/sensors.md`, "Daylight", Light by place and Backlight).
+//! (`documentation/simulation/sensors-light-weather.md`, "Daylight", Light by place and Backlight).
 //!
 //! The sun and the moon stand differently over places a few tens of kilometres apart, and
 //! the clouds differ under the weather's fronts: each target is lit by the light where it

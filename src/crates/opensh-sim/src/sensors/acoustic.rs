@@ -183,7 +183,7 @@ pub struct SoundContactView {
 }
 
 /// A unit the player's hydrophone hears this tick, by the acoustic model (the sound
-/// station's headphones, `documentation/simulation/sensors.md`, "Player's hydrophone"):
+/// station's headphones, `documentation/simulation/sensors-periscopes-acoustic.md`, "Player's hydrophone"):
 /// the target lies inside the set's arcs and depth window, in undisturbed water, within
 /// the effective range the model gives it. Made again every tick; saved, so a restored
 /// game shows what the saved one heard until its next tick.

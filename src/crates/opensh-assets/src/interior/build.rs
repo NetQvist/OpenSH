@@ -82,17 +82,13 @@ pub(super) fn load(
     let mut clickables: Vec<Clickable> = focusables
         .into_iter()
         .map(|f| Clickable {
-            bounds: model
-                .subtree_bounds(f.node)
-                .map(|(lo, hi)| Aabb::new(lo, hi)),
+            bounds: model.subtree_bounds(f.node),
             position: world[f.node].w_axis.truncate(),
             focusable: f,
         })
         .collect();
     for d in dials.iter_mut().filter(|d| !d.command.is_empty()) {
-        d.bounds = model
-            .subtree_bounds(d.node)
-            .map(|(lo, hi)| Aabb::new(lo, hi));
+        d.bounds = model.subtree_bounds(d.node);
     }
     model.parts.retain(|p| !is_helper(&p.name));
     let billboards: Vec<usize> = model
@@ -110,7 +106,7 @@ pub(super) fn load(
         .iter()
         .find(|e| !e.free)
         .map(Eye::position)
-        .or_else(|| model.bounds().map(|(lo, hi)| (lo + hi) * 0.5))
+        .or_else(|| model.bounds().map(|b| b.center()))
         .unwrap_or(Vec3::ZERO);
     rebase(&mut model, origin);
     shift_to_origin(origin, &mut eyes, &mut lamps, &mut dials, &mut clickables);

@@ -1,5 +1,5 @@
 //! The boat's radar, radar warning receivers and sonar decoys (synthetic scenarios, no
-//! data; `documentation/simulation/sensors.md`, "Radar, warning receivers and decoys").
+//! data; `documentation/simulation/sensors-radar.md`, "Radar, warning receivers and decoys").
 
 use crate::common::boat_class;
 use glam::DVec3;

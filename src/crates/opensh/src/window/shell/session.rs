@@ -135,7 +135,7 @@ impl Shell {
     }
 
     /// Frees the front end's pictures and fonts (GPU and CPU) while a game runs; the menus
-    /// load what they draw again when they open (`documentation/architecture.md`, "Memory").
+    /// load what they draw again when they open (`documentation/audio.md`, "Memory").
     pub(in crate::window) fn drop_menu_art(&mut self) {
         if let Some(f) = self.front.as_mut() {
             f.ui.unload_textures();

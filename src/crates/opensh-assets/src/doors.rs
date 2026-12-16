@@ -341,7 +341,7 @@ pub fn tube_doors(
 /// [`tube_doors`] from the tubes' node names and the model file's node tracks.
 pub fn doors_from(model: &Model, tubes: &[TubeDoorNames], tracks: &[NodeTrack]) -> Vec<TubeDoor> {
     let worlds = node_worlds(model);
-    let centre = model.bounds().map_or(0.0, |(lo, hi)| 0.5 * (lo.z + hi.z));
+    let centre = model.bounds().map_or(0.0, |b| 0.5 * (b.min.z + b.max.z));
     let mut out = Vec::new();
     for (tube, names) in tubes.iter().enumerate() {
         let mut leaves = Vec::new();
