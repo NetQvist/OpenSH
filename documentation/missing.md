@@ -72,8 +72,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
     conning tower and radio room are the original's only walk-around rooms; the torpedo rooms,
     engines and quarters are 2D (the crew page's boxes, the weapons page). Some crew reports are
     text only (the data has no voice line); the walking clip is the deck-gun crew's (the data
-    has no other); the crew on deck are not men of the crew page; the hatches change nothing in
-    flooding. S each; `opensh`, `opensh-sim`.
+    has no other). S each; `opensh`, `opensh-sim`.
 
 ## Partial, waiting on observation (Blocked)
 
