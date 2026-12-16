@@ -427,7 +427,35 @@ impl PatrolStreamer {
                 }
             }
         }
-        let update = self.streamer.update(&self.campaign, t, centre);
+        // A group in play leaves by where the sim has its units (the living, else its
+        // wrecks), not by the campaign's dead reckoning (`documentation/campaign/layers.md`,
+        // "Streaming").
+        let groups = &self.groups;
+        let in_play = |key: opensh_campaign::GroupKey| {
+            let ids = &groups.get(&key)?.1;
+            let mean = |alive: bool| {
+                let at: Vec<glam::DVec3> = ids
+                    .iter()
+                    .filter(|id| {
+                        let u = &state.units[id.index()];
+                        !u.removed && (u.alive || !alive)
+                    })
+                    .map(|id| state.bodies[id.index()].position)
+                    .collect();
+                (!at.is_empty()).then(|| at.iter().copied().sum::<glam::DVec3>() / at.len() as f64)
+            };
+            let (p, alive) = match mean(true) {
+                Some(p) => (p, true),
+                None => (mean(false)?, false),
+            };
+            Some(opensh_campaign::InPlay {
+                position: origin.offset(p).wrapped(),
+                alive,
+            })
+        };
+        let update = self
+            .streamer
+            .update_with(&self.campaign, t, centre, in_play);
         self.stats.updates += 1;
         let date = t.date_code();
         for key in &update.left {

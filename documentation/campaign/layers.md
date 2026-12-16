@@ -12,7 +12,7 @@
 | `SpawnGroup` | `key: GroupKey` (layer, template index, spawn attempt), name, category (sea/air/land), start time, reference position (`WorldPos`), course, speed, `MotionState`, units, remaining route (`Vec<MisWaypoint>`, placed, loop indices rebased), report settings. |
 | `SpawnUnit` | Class, type code and kind, origin, side at `t` (from `DefSide.cfg`, else the file's), escort/docked flags, position, heading, speed, crew rating, cargo, loadout, formation station. |
 | `SpawnGroup::to_mis_group()`, `to_mis_file(groups, header)` | The group(s) in the sim's mission types: the command unit carries the rest of the route, the others keep station (the mission loader's group rule). |
-| `Streamer::new(radius_m, seed)`, `update(&campaign, t, centre)` | Groups entering the radius (placed) and keys of groups leaving 1.2 x the radius or ending. `forget(key)` drops a group the game removed. |
+| `Streamer::new(radius_m, seed)`, `update(&campaign, t, centre)`, `update_with(.., in_play)` | Groups entering the radius (placed) and keys of groups leaving 1.2 x the radius or ending; with `in_play`, groups in the game judged by their units' position ("Streaming"). `forget(key)` drops a group the game removed. |
 | `AirCover::load(&vfs, &campaign)`, `AirPatrols::update(&cover, t, boat, side)` | Air bases and their squadrons; the air sessions that launch patrol aircraft at the boat (`AirLaunch::to_mis_group()`). See "Air patrols". |
 | `world::*` | Contact reports, intercept orders and packs, supply points and docking, land defence specs. See "The living world". |
 | `layers::parse_layer`, `roster::Roster` | The typed templates and the roster index, for tools. |
@@ -125,8 +125,14 @@ A 200 km bubble query takes 0.5–17 ms (release, loaded machine).
 `Streamer` queries a circle of 1.2 x its radius each update. A group enters when its
 reference point is inside the radius and leaves beyond 1.2 x (hysteresis) or when the
 campaign no longer has it. Once entered, the game owns the units (the sim moves, damages
-and sinks them); `left` is based on the campaign's own dead reckoning, so the game should
-use its own distance test for groups it simulates and call `forget` for removed ones.
+and sinks them): `update_with` takes where the game has each group (`InPlay`: the mean
+position of its living units, else of its wrecks), and such a group leaves when that
+position is beyond 1.2 x the radius, or, while some of its units live, when the campaign
+has it nowhere within 3 x the radius (`STILL_THERE_FACTOR`, *ours*: its route ended or its
+exit date passed). A group of wrecks only stays while its wrecks are near, so sunk ships do
+not vanish in sight when the campaign's reckoning moves on. Groups the game has nothing of
+(land groups, aircraft) go by the campaign's dead reckoning; `forget` drops a group the
+game removed.
 
 A placement dead-reckons a group from its start, which for a route with chance loops walks
 every leg since the group put to sea (no cycle to fast-forward): months into the war,

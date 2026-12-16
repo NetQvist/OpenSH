@@ -29,9 +29,6 @@
   supplies, the air dial full at the larger end of its own `RealVal` range); the telegraph step order (stop 5, ahead 6-10, astern
   2-4) and the shaft rpm (470 at flank) are guesses; the conning tower is only the fall
   back of Shift+F2.
-- Campaign: streaming leaves are judged by the campaign's
-  dead reckoning, not by where the sim moved the group; sunk groups' wrecks are removed
-  when the group leaves.
 - Models load on the main thread (at start one per loading-screen frame; a model that
   first appears in play stalls a frame); move to a loader thread when missions have many
   classes.
