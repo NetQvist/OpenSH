@@ -20,6 +20,7 @@ mod campaign;
 pub mod career;
 pub mod emblems;
 pub mod flotilla;
+pub mod generated;
 pub mod grid;
 pub mod import;
 pub mod layers;

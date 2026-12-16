@@ -19,3 +19,4 @@ mission parser and unit/route types). Depends on `opensh-core`, `opensh-formats`
 | `careers.md` | Careers, requests and outcomes at sea (grid change, abandon ship, surrender, headquarters' replies), between patrols, career save file. | changing a career, its requests, refits, awards or the career save. |
 | `career-import.md` | Importing a career of the original game (menu and `--import-career`): what is carried over, the rules of ours, the report. | changing the import or the career fields it fills. |
 | `statistics.md` | Statistics from the real data. | checking spawn counts. |
+| `generated.md` | Generated multiplayer battles (`opensh_campaign::generated`): the host's choices (year, time, weather, target, escorts, air cover, range) become a complete mission text with one seat per player. | changing the generated mode or its choices. |
