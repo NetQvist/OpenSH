@@ -354,7 +354,7 @@ fn launch(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let excess = h.survivors.len().saturating_sub(MAX_SURVIVORS);
     let dropped: Vec<Survivor> = h.survivors.drain(..excess).collect();
     count_gone(&mut h.tally, dropped);
-    let seen = state.player().is_some_and(|p| state.sensors.holds(p, id));
+    let seen = state.players().any(|p| state.sensors.holds(p, id));
     events.push(SimEvent {
         tick,
         kind: SimEventKind::SurvivorsLaunched {

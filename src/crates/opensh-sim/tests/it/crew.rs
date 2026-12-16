@@ -67,8 +67,9 @@ fn man(rules: &CrewRules, grade: u8, qual: Option<Qualification>, at: i64) -> Ro
 }
 
 /// A Type VII layout (bridge 6, radio 2, command 6, diesel 10, electric 10, bow torpedo 15,
-/// quarters 14 + 7, stern torpedo 6, deck gun 3, flak 4) with a working start crew.
-fn crew() -> Crew {
+/// quarters 14 + 7, stern torpedo 6, deck gun 3, flak 4) with a working start crew (also
+/// the crews of the multiplayer tests).
+pub(crate) fn crew() -> Crew {
     let r = rules();
     let mut roster = Vec::new();
     let mut add = |n: usize, grade: u8, q: Option<Qualification>, c: Compartment| {

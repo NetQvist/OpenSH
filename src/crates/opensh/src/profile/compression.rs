@@ -167,6 +167,7 @@ impl CompressionLimits {
                 SimEventKind::Attention {
                     reason,
                     max_compression,
+                    ..
                 } => {
                     let cap = self.attention(&reason, max_compression, |id| {
                         state

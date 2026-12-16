@@ -8,7 +8,7 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         return;
     };
     let id = order.unit;
-    if state.player() == Some(id) {
+    if state.is_player(id) {
         state.guns.set_player(id);
     }
     let _ = events;

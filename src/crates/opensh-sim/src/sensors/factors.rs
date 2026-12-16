@@ -576,7 +576,13 @@ pub fn layer_here(state: &crate::state::SimState) -> Option<(f64, ThermalRegion)
 /// The share (0..1) by which the player's interior ambience is lowered below the thermal
 /// layer ([`ThermalLayers::interior_quiet`]); 0 without layers or a player.
 pub fn interior_quiet(state: &crate::state::SimState) -> f64 {
-    let (Some(t), Some(p)) = (state.tuning.sensor_factors.thermal, state.player()) else {
+    state.player().map_or(0.0, |p| interior_quiet_for(state, p))
+}
+
+/// [`interior_quiet`] of player boat `p` (any of a multiplayer battle's; the layer is the
+/// one at the first player boat's latitude, [`layer_here`]).
+pub fn interior_quiet_for(state: &crate::state::SimState, p: crate::state::UnitId) -> f64 {
+    let Some(t) = state.tuning.sensor_factors.thermal else {
         return 0.0;
     };
     let Some((layer, region)) = layer_here(state) else {

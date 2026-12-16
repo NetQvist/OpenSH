@@ -183,6 +183,28 @@ Real data (`tests/it/real_missions.rs`, release): every single mission loads. St
 found, 9 out of service). The gun and air libraries load once per `UnitCatalog`
 (`UnitCatalog::combat_libraries`) and gun fits once per class per mission.
 
+### Multiplayer seats
+
+Module `mission::seats` (ADR 0025). A multiplayer mission
+(`data/MultiMissions/<language>/<name>/<name>.mis`) is an ordinary mission whose commander
+submarines (`Commander=1`, a submarine `Type`) are the seats, in the loader's spawn order
+(group units, then single units, each by index; the data puts them in `[Unit 1]`…`[Unit 8]`,
+file order). Stock: 8 missions (English and German), 7 or 8 seats; GWX 63, 1 to 8 seats;
+OAE none (`real_missions_multiplayer`).
+
+| Part | Rule |
+|------|------|
+| Seats | `seats(text)`, `seat_count`, `seat_classes` (each seat's own `Class`, the default boat). |
+| Choice | `apply_seats(text, &[SeatChoice { seat, class }])`: the chosen seats' units stay (the others and their waypoints are removed: an empty seat is not spawned), a chosen `class` replaces the seat's `Class=`; everything else is kept byte for byte. Refused: no seat, a seat out of range or chosen twice, a class name with other than letters, digits, `_`, `-`. |
+| Loading | `load_mission_bytes(vfs, catalog, label, &mission_bytes(text), seed, LoadOptions { seated: true, .. })` (or `build_scenario_with(.., BuildOptions { seated: true })`): every commander submarine spawns as a player boat, each with its crew, in seat order, so `seat_units(state, seats)` maps each chosen seat to its unit (an error when a seat's class did not load). Without `seated` only the first commander submarine plays (single missions). |
+| Texts | Mission texts are the file decoded from cp1252 (`opensh_formats::text::decode_cp1252`); `mission_bytes` encodes one back for loading. |
+
+Tests: `mission::seats` unit tests (seat order, removal, class swap, refusals, the seat map);
+real data `real_missions_multiplayer_seats_load_and_run` (the first three missions of each
+set) and `real_missions_slow_multiplayer_every_mission_seated` (every mission): each loads
+with 1, 4 and 8 seats (fewer where it has fewer), every seat a crewed player boat, and runs
+5 s.
+
 ### Mission script
 
 Module `mission::script` (`MissionScript` in `SimState::mission`, built by `build_scenario`;
@@ -195,21 +217,23 @@ and id order, without randomness.
 |------|------|
 | Names | Resolved once at load: zones (centre in the mission frame, `Radius` in km *(Likely)*, optional `MinHeight`/`MaxHeight` band), objectives and triggers by name, unit `Name`s and `GroupName`s to the ids they spawned as. A name that resolves to nothing makes its trigger never fire and its event never run; listed in `ScriptReport::unresolved` (GWX: 20, translations naming the English objective); an event naming a trigger the file does not define never runs (`event trigger 'X'`; data: none). Triggers no event lists still fire but nothing follows: `ScriptReport::unreferenced_triggers` (GWX: 14). Unknown kinds go to `ScriptReport::unknown_kinds` (data: none). All three lists are logged once, at load. |
 | Deaths | Every ship, boat or aircraft that is not alive and not `removed` is recorded once (`KillRecord`: name, class, kind, category, side, tons, tick). Tons: the class cfg `Displacement` (as the career counts it; `class_displacement`), else the hull mass. Removed units (dormant, landed, streamed out, deleted) are not deaths. |
-| Credit | A death is the player's (`by_player`) when the player's torpedo (`TorpedoFired` by the player, or its run's shooter), shell (`ShellHit` shooter: deck and anti-aircraft guns alike) or hull (`Collision`) ever hit it, or the player shot the aircraft down (`AircraftDestroyed by`); a later death from that damage (fire, flooding) counts, a death only the sea, a mine, a grounding or others caused does not. Shared kills: any hit of the player's credits the whole sinking *(ours: the data has no rule for shared kills)*. One tracker, `opensh_sim::credit::PlayerCredit`, serves the mission script and the career's kill count. |
+| Credit | A death is the player's (`by_player`) when the player's torpedo (`TorpedoFired` by the player, or its run's shooter), shell (`ShellHit` shooter: deck and anti-aircraft guns alike) or hull (`Collision`) ever hit it, or the player shot the aircraft down (`AircraftDestroyed by`); a later death from that damage (fire, flooding) counts, a death only the sea, a mine, a grounding or others caused does not. Shared kills: any hit of the player's credits the whole sinking *(ours: the data has no rule for shared kills)*. With several player boats (multiplayer seats) a hit of any boat counts and the kill is credited to the boat whose hit came last (`PlayerCredit::note_all`, `by`; `MissionScript::killer`) *(ours: the finishing blow)*. One tracker, `opensh_sim::credit::PlayerCredit`, serves the mission script and the career's kill count. |
 | Dormant | Held-back units (a 99-day delay only with a spawn event, "Missions") wake when `DelayMin` minutes have passed or an instance event with `Cmd` bit 1 names them or their group: alive, not removed, `spawned` = now, where they were placed, with their route; `MissionUnitsEntered`. `Cmd` bit 2 removes them (`remove_units`; never in the data). |
 | Leaving | A ship or boat with `DeleteOnLastWaypoint` and a route leaves when the route ends: in a convoy when the convoy's route ended (`ConvoyState::route_finished`), else when its helmsman finished the mission route (not a route given later, such as a merchant running from the boat): not alive, `removed` (`remove_units`), `MissionUnitsLeft`, not a loss. A route that loops for ever never ends; docked ships and units without waypoints stay. Units that can leave (group members on their command unit's path included): stock 462, OAE 147, GWX 3197 over all playable files. |
-| Objectives | Complete by their own goal: destroy `No` units of a class (any cause, class name case-insensitive), the player's boat inside the zone, or the player's tonnage of the `TonnageType` (0 any ship, 1 merchants, 2 warships and submarines; *Likely*) reaching `Tonnage`. Events can show (`Cmd` bit 1), fail (bit 2, *Likely*) or complete (bit 4) them. `ObjType` 0 primary, 1 secondary, 2 hidden until shown, 3 bonus: hidden until completed *(Likely)*. Each change: `ObjectiveChanged`. |
+| Objectives | Complete by their own goal: destroy `No` units of a class (any cause, class name case-insensitive), the player's boat (any player boat) inside the zone, or the player's tonnage of the `TonnageType` (0 any ship, 1 merchants, 2 warships and submarines; *Likely*) reaching `Tonnage`. Events can show (`Cmd` bit 1), fail (bit 2, *Likely*) or complete (bit 4) them. `ObjType` 0 primary, 1 secondary, 2 hidden until shown, 3 bonus: hidden until completed *(Likely)*. Each change: `ObjectiveChanged`. |
 | Triggers | Latch when their condition first holds *(ours)*: zone (the player's boat in the circle and band), time (`Time` minutes since the start, *Likely*; negative fires at once), objective (`ObjState` 0 = completed *(Likely)*, 1 = failed *(guess)*, -1 = unset, never fires *(Likely)*: the data's one -1 names the mission's title, not an objective), unit destroyed (any unit of that name), class destroyed (`No` of the class), tonnage (the player's, by `TonnageType`). |
 | Events | Run once *(ours; the data has no repeat count or interval)* when **all** their triggers have fired *(Likely, strong: `notes/formats/mis/README.md`)*, in file order. Objectives, triggers and events repeat in the tick until nothing changes, so chains settle at once. |
 | Messages | `MissionMessage` and `MissionScript::messages`. `RepeatedUntilReceived`: held until the boat can listen (surfaced or within 1 m of periscope depth, the career radio's rule, *ours*) with her radio aerial up (`script::can_receive`, `fittings.md`); otherwise delivered at once. `Critical` is passed on. |
-| Status | `BoatLost` (the player's boat dead: the mission ends, `ended = BoatLost`, nothing more is evaluated), else `Failed` (a primary failed), else `Accomplished` (at least one primary, all complete; play may go on), else `InProgress`; changes give `MissionStatusChanged`. The player leaving: `MissionScript::end(EndReason::Quit, tick)`. |
+| Status | `BoatLost` (the player's boat dead, with several player boats every one: the mission ends, `ended = BoatLost`, nothing more is evaluated), else `Failed` (a primary failed), else `Accomplished` (at least one primary, all complete; play may go on), else `InProgress`; changes give `MissionStatusChanged`. The player leaving: `MissionScript::end(EndReason::Quit, tick)`. |
 | Renown | The sum of `RenownAwarded` of the completed objectives (`renown()`); each class's cfg `RenownAwarded` (`class_renown`, `renown_awarded(unit)`) for the debriefing's `kill_awards` (the academy's exam score, `game/front-end.md`). |
 
 `mission::debrief::Debriefing::of(state, end)` gathers what the end page shows: status and
 end reason, time played, the shown objectives (primary first) with their state, the player's
 kills, tons sunk and units lost per side (every loss, whoever caused it, as the summary page
 lists them), the player's crew at the start and now (healthy / wounded / dead), renown
-(`documentation/game/patrols.md`, "Debriefing").
+(`documentation/game/patrols.md`, "Debriefing"). `Debriefing::of_boat(state, end, boat)` is
+one seated boat's: the kills credited to it and its crew; the objectives and totals are the
+pack's (`of` gives the pack's kills and the first boat's crew).
 
 What the data does not carry, and so the script does not have: repeating events (no count
 or interval key), zone shapes other than the circle with its height band, leave or stay-inside

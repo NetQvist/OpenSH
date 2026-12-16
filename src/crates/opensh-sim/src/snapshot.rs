@@ -493,10 +493,24 @@ impl Snapshot {
 
     /// Builds a snapshot of `state`, sharing the units' `UnitMeta` through `cache`.
     pub fn capture_with(state: &SimState, cache: &mut SnapshotCache) -> Self {
+        Self::capture_for(state, cache, state.player())
+    }
+
+    /// [`Self::capture_with`] seen from player boat `viewer` (a multiplayer machine's own
+    /// boat, ADR 0025; `None`: no player view, no contacts): [`Self::player`], the
+    /// contacts, the sea's scale grid and the mines and nets shown are the viewer's. A
+    /// sunk viewer (an observer after a loss) still gets its player view, of the wreck, as
+    /// a single player whose boat was lost does.
+    pub fn capture_for(
+        state: &SimState,
+        cache: &mut SnapshotCache,
+        viewer: Option<UnitId>,
+    ) -> Self {
         cache.meta.truncate(state.units.len());
         let units = state.ids().map(|id| unit_view(state, cache, id)).collect();
-        let player = state.player().map(|id| player_view(state, id));
-        let contacts = match state.player() {
+        let viewer = viewer.filter(|v| v.index() < state.units.len());
+        let player = viewer.map(|id| player_view(state, id));
+        let contacts = match viewer {
             Some(p) => state.sensors.contacts_of(p),
             None => Vec::new(),
         };
@@ -510,8 +524,10 @@ impl Snapshot {
                 night: crate::sensors::factors::night_look(state),
                 ..w.view(state.sea.sea_state())
             }),
-            sea_scale: std::sync::Arc::new(crate::weather::local_sea::sea_scale_grid(state)),
-            hazards: crate::hazards::HazardView::capture(state),
+            sea_scale: std::sync::Arc::new(crate::weather::local_sea::sea_scale_grid_for(
+                state, viewer,
+            )),
+            hazards: crate::hazards::HazardView::capture_for(state, viewer),
             land: crate::land::LandSiteView::capture(state),
             clock_shift_s: crate::debug::clock_shift_s(state),
         }
@@ -610,7 +626,7 @@ fn player_view(state: &SimState, id: UnitId) -> PlayerView {
         seabed_depth: state.seabed.floor_under(id),
         on_bottom: state.seabed.in_contact(id)
             && crate::seabed::depth_under_keel(state, id).is_some_and(|d| d < 0.1),
-        layer_quiet: crate::sensors::factors::interior_quiet(state),
+        layer_quiet: crate::sensors::factors::interior_quiet_for(state, id),
         surfaced: SubmarineParams::surfaced(body),
         depths,
         max_speed_surfaced: surfaced_max,
@@ -633,10 +649,10 @@ fn player_view(state: &SimState, id: UnitId) -> PlayerView {
         hull_under_depth,
         pumping: state.physics.pumping(id) || state.damage.pumping(id),
         noise: player_noise(state, id),
-        detection_time: crate::attention::player_detection_time(state),
+        detection_time: crate::attention::detection_time(state, id),
         sound_contacts: sensors::acoustic::sound_contacts(state, id),
         sighted: crate::tdc::sight::plain_sight(state, id),
-        hydrophone: state.sensors.acoustic.heard().to_vec(),
+        hydrophone: state.sensors.acoustic.heard_by(id, state.player()),
         radar: sensors::radar::view(state, id),
         radar_warning: sensors::warning::view(state, id),
         decoys: sensors::decoy::view(state, id),

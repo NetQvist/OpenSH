@@ -55,7 +55,36 @@ pub fn load_mission_as(
         VfsError::NotFound(_) => MissionError::NotFound(path.to_string()),
         other => MissionError::Invalid(other.to_string()),
     })?;
-    let mut file = mis::parse(&bytes).map_err(|e| MissionError::Invalid(format!("{path}: {e}")))?;
+    let options = LoadOptions {
+        player,
+        ..LoadOptions::default()
+    };
+    load_mission_bytes(vfs, catalog, path, &bytes, seed, options)
+}
+
+/// How [`load_mission_bytes`] loads a mission.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LoadOptions<'a> {
+    /// The player's boat in place of the mission's ([`load_mission_as`]).
+    pub player: Option<&'a PlayerBoat>,
+    /// Every commander submarine is a player boat ([`BuildOptions::seated`]): a
+    /// multiplayer mission's seats ([`seats::apply_seats`]); each gets its crew.
+    pub seated: bool,
+}
+
+/// Loads a mission from its file's bytes (`label` names it in messages and logs: its path,
+/// or a multiplayer mission's text made by [`seats::apply_seats`]): the one loader behind
+/// [`load_mission_as`].
+pub fn load_mission_bytes(
+    vfs: &Vfs,
+    catalog: &UnitCatalog,
+    label: &str,
+    bytes: &[u8],
+    seed: u64,
+    options: LoadOptions,
+) -> Result<Scenario, MissionError> {
+    let (path, player) = (label, options.player);
+    let mut file = mis::parse(bytes).map_err(|e| MissionError::Invalid(format!("{path}: {e}")))?;
     if let Some(p) = player {
         choose_player_boat(&mut file, p);
     }
@@ -77,7 +106,7 @@ pub fn load_mission_as(
             .spawn_scoped(s, || Equipment::shared(vfs))
             .inspect_err(|e| tracing::debug!("electronics read in turn: {e}"))
             .ok();
-        let scenario = build_scenario(
+        let scenario = build_scenario_with(
             &file,
             seed,
             |name| catalog.load(vfs, name),
@@ -92,6 +121,9 @@ pub fn load_mission_as(
                 }
                 _ => submarine_fit(vfs, name, year),
             }
+            },
+            BuildOptions {
+                seated: options.seated,
             },
         );
         (scenario, equipment.and_then(|h| h.join().ok()))
@@ -132,7 +164,7 @@ pub fn load_mission_as(
     if let Some((p, basic, Some(fit))) = chosen {
         fit_chosen_boat(&mut scenario.state, p, &basic, &fit);
     }
-    crate::hazards::add_mission_fields(&mut scenario.state, &bytes, i64::from(date));
+    crate::hazards::add_mission_fields(&mut scenario.state, bytes, i64::from(date));
     // The land units as land sites (placed as the units are).
     if let Some(origin) = scenario.state.mission_origin {
         let specs = land::site_specs(&placement::scatter(&file, seed).0, origin);

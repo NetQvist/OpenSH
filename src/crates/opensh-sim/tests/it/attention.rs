@@ -131,6 +131,7 @@ fn reasons(events: &[SimEvent]) -> Vec<(AttentionReason, u32)> {
             SimEventKind::Attention {
                 reason,
                 max_compression,
+                ..
             } => Some((reason, max_compression)),
             _ => None,
         })

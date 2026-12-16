@@ -99,7 +99,12 @@ pub fn unit_sea_state(state: &SimState, id: UnitId) -> Option<f64> {
 /// The lattice block round the player's boat (uniform without one, or where the sea is
 /// one everywhere): what the snapshot hands the renderer.
 pub fn sea_scale_grid(state: &SimState) -> SeaScale {
-    let player = state.player().map(|p| state.bodies[p.index()].position);
+    sea_scale_grid_for(state, state.player())
+}
+
+/// [`sea_scale_grid`] round `viewer` (a multiplayer machine's own boat).
+pub fn sea_scale_grid_for(state: &SimState, viewer: Option<UnitId>) -> SeaScale {
+    let player = viewer.map(|p| state.bodies[p.index()].position);
     match (LocalSea::of(state), player) {
         (Some(l), Some(p)) => l.grid(DVec2::new(p.x, p.z)),
         _ => SeaScale::default(),

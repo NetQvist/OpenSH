@@ -3,19 +3,35 @@
 use super::*;
 
 /// Loads the player's crew from the roster of its boat type and the tier of its mission
-/// `CrewRating` ([`tier_for_crew_rating`]) and assigns it. `Ok(None)` if there is no player
-/// submarine.
+/// `CrewRating` ([`tier_for_crew_rating`]) and assigns it; with several player boats
+/// (multiplayer seats, ADR 0025) each gets the crew of its own type, in id order. Returns
+/// the first player boat crewed (`state.player()` in single play); `Ok(None)` if there is
+/// no player submarine. The first error stops the loading.
 pub fn load_player_crew(
     vfs: &Vfs,
     state: &mut SimState,
     crew_rating: i64,
 ) -> Result<Option<UnitId>, DataError> {
-    let Some(player) = state.player() else {
-        return Ok(None);
-    };
+    let players: Vec<UnitId> = state.players().collect();
+    let mut first = None;
+    for player in players {
+        if load_boat_crew(vfs, state, player, crew_rating)? {
+            first = first.or(Some(player));
+        }
+    }
+    Ok(first)
+}
+
+/// [`load_player_crew`] of one player boat; `Ok(false)` if it is not a submarine.
+pub fn load_boat_crew(
+    vfs: &Vfs,
+    state: &mut SimState,
+    player: UnitId,
+    crew_rating: i64,
+) -> Result<bool, DataError> {
     let class = state.class_of(player);
     if !matches!(class.params, ClassParams::Submarine(_)) {
-        return Ok(None);
+        return Ok(false);
     }
     // The boat's equipment comes from the same `[SUBMARINEn]` section (damage control).
     if let Err(e) = crate::damage::load_equipment(vfs, state, player) {
@@ -24,7 +40,7 @@ pub fn load_player_crew(
     let class = state.class_of(player);
     let crew = load_crew(vfs, &class.name.clone(), tier_for_crew_rating(crew_rating))?;
     state.crew.assign(player, crew);
-    Ok(Some(player))
+    Ok(true)
 }
 
 /// Efficiency of the unit's crew for a system: 1.0 = normal; 0 = not manned; 1.0 for a

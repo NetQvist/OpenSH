@@ -55,6 +55,17 @@ impl Persist for AcousticState {
         }
         self.pings.save(s, &k("pings"));
         self.heard.save(s, &k("heard"));
+        // The other player boats' (multiplayer only: a single-player save is unchanged).
+        if !self.heard_others.is_empty() {
+            let (boats, signals): (Vec<UnitId>, Vec<HydrophoneSignal>) =
+                self.heard_others.iter().copied().unzip();
+            boats
+                .iter()
+                .map(|b| b.0)
+                .collect::<Vec<u32>>()
+                .save(s, &k("heard_others_boat"));
+            signals.save(s, &k("heard_others"));
+        }
         self.last_ping.save(s, &k("last_ping"));
     }
 
@@ -87,6 +98,14 @@ impl Persist for AcousticState {
         self.heard.clear();
         if s.get(&join(&k("heard"), "n")).is_some() {
             self.heard.load(s, &k("heard"))?;
+        }
+        self.heard_others.clear();
+        if s.get(&join(&k("heard_others"), "n")).is_some() {
+            let mut boats: Vec<u32> = Vec::new();
+            let mut signals: Vec<HydrophoneSignal> = Vec::new();
+            boats.load(s, &k("heard_others_boat"))?;
+            signals.load(s, &k("heard_others"))?;
+            self.heard_others = boats.into_iter().map(UnitId).zip(signals).collect();
         }
         // Saves before the pings were timed: each pinging sonar pings again at once.
         self.last_ping = vec![None; self.last_pinged.len()];

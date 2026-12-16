@@ -100,10 +100,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     if player {
                         let depth = row.helm.ordered_depth.clamp(p.depths.surface, p.depths.max);
                         let depth = if p.depths.surfaces(depth) { 0.0 } else { depth };
-                        events.push(
-                            AttentionReason::DepthReached { depth }
-                                .event_with(state.tick, &state.tuning.attention),
-                        );
+                        events.push(AttentionReason::DepthReached { depth }.event_with(
+                            UnitId(i as u32),
+                            state.tick,
+                            &state.tuning.attention,
+                        ));
                     }
                 }
             }

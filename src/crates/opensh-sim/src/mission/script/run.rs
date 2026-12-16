@@ -22,6 +22,12 @@ pub(super) fn run(s: &mut MissionScript, state: &mut SimState, events: &mut Vec<
         s.start = tick;
         s.player = state.player();
         s.crew_start = Some(CrewCount::of(state, s.player));
+        s.others = state.players().filter(|&p| Some(p) != s.player).collect();
+        s.others_crew_start = s
+            .others
+            .iter()
+            .map(|&p| CrewCount::of(state, Some(p)))
+            .collect();
     }
     s.dead.resize(n, false);
 
@@ -54,15 +60,16 @@ pub(super) fn run(s: &mut MissionScript, state: &mut SimState, events: &mut Vec<
     settle_status(s, state, events);
 }
 
-/// The player's hits of this tick (events of the current tick, read back from the end;
-/// `crate::credit`).
+/// The player boats' hits of this tick (events of the current tick, read back from the
+/// end; `crate::credit`).
 pub(super) fn note_hits(s: &mut MissionScript, state: &SimState, events: &[SimEvent]) {
-    let Some(player) = s.player else {
+    if s.player.is_none() {
         return;
-    };
+    }
+    let players: Vec<UnitId> = s.players().collect();
     let now = state.tick;
     let first = events.len() - events.iter().rev().take_while(|e| e.tick == now).count();
-    s.credit.note(state, player, &events[first..]);
+    s.credit.note_all(state, &players, &events[first..]);
 }
 
 /// Every ship, boat or aircraft that is dead and was not counted yet (removed units —
@@ -98,6 +105,12 @@ pub(super) fn note_deaths(s: &mut MissionScript, state: &SimState) {
             tick: state.tick,
             by_player: !u.player && s.credit.hit(id),
         });
+        if !s.others.is_empty() {
+            // Several boats: which one it is credited to (kept beside the kills).
+            s.kill_by.resize(s.kills.len() - 1, None);
+            s.kill_by
+                .push((!u.player).then(|| s.credit.by(id)).flatten());
+        }
     }
 }
 
@@ -201,6 +214,11 @@ pub(super) fn instance(
     if command & CMD_DELETE != 0 {
         super::super::remove_units_unless(state, units, |id| s.may_return(id));
     }
+}
+
+/// Whether any player boat of `s` ([`MissionScript::players`]) is inside zone `z`.
+pub(super) fn any_in_zone(state: &SimState, s: &MissionScript, z: &Zone) -> bool {
+    s.players().any(|p| in_zone(state, Some(p), z))
 }
 
 /// Whether the player's boat is inside zone `z`.

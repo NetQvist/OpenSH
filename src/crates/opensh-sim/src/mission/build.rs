@@ -37,6 +37,14 @@ pub(super) fn side_of(code: i64) -> Side {
     }
 }
 
+/// How [`build_scenario_with`] builds a scenario.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BuildOptions {
+    /// Every commander submarine (`Commander=1`) spawns as a player boat, in spawn order
+    /// (the seats of a multiplayer mission, [`seats`]); otherwise only the first.
+    pub seated: bool,
+}
+
 /// Builds a scenario from a parsed mission; `load_class` resolves class names and
 /// `load_fit` the torpedo fits of submarine classes (the VFS loaders in [`load_mission`],
 /// hand-built values in tests). Never fails: whatever cannot be used is counted in the
@@ -44,8 +52,19 @@ pub(super) fn side_of(code: i64) -> Side {
 pub fn build_scenario(
     file: &MisFile,
     seed: u64,
+    load_class: impl FnMut(&str) -> Result<UnitClass, DataError>,
+    load_fit: impl FnMut(&str) -> Option<SubmarineFit>,
+) -> Scenario {
+    build_scenario_with(file, seed, load_class, load_fit, BuildOptions::default())
+}
+
+/// [`build_scenario`] with `options` (the multiplayer seats).
+pub fn build_scenario_with(
+    file: &MisFile,
+    seed: u64,
     mut load_class: impl FnMut(&str) -> Result<UnitClass, DataError>,
     mut load_fit: impl FnMut(&str) -> Option<SubmarineFit>,
+    options: BuildOptions,
 ) -> Scenario {
     // Random radii first: everything below sees the placed positions.
     let (placed, scattered) = placement::scatter(file, seed);
@@ -80,6 +99,7 @@ pub fn build_scenario(
         start_hhmm: i64::from(h.hour) * 100 + i64::from(h.minute),
         classes: HashMap::new(),
         player_taken: false,
+        seated: options.seated,
         hold_delayed: true,
         dormant: Vec::new(),
         named: Vec::new(),

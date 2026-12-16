@@ -17,7 +17,11 @@ pub(super) struct Hearing<'a> {
     env: SensorEnvironment,
     /// `env` without the sea, for the player's sets when `RealisticSensors` is off.
     calm: SensorEnvironment,
+    /// The first player boat ([`SimState::player`]): its hydrophone fills `heard`.
     player: Option<UnitId>,
+    /// Every player boat ([`SimState::players`]; several in multiplayer, ADR 0025): pings
+    /// heard, sound-contact reports and signals heard are theirs.
+    players: Vec<UnitId>,
     classes: &'a [ContactClass],
     operators: &'a [f64],
     factors: crate::sensors::factors::AcousticFactors,
@@ -98,6 +102,7 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         env.sea_state = s;
     }
     let player = state.player();
+    let players: Vec<UnitId> = state.players().collect();
     // Units streamed out of the patrol (`removed`) neither listen nor make a target: their
     // operators, noise, floor, sea, deafness and velocity are never read and get the
     // values a removed unit gets (`fill_live`: a patrol keeps a row for every unit it ever
@@ -134,6 +139,7 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         env,
         calm,
         player,
+        players,
         classes: &buf.classes,
         operators: &buf.operators,
         factors,
@@ -297,6 +303,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
 fn prepare(acoustic: &mut AcousticState, h: &Hearing, stirred: &mut Vec<bool>) -> AcousticConfig {
     let tick = h.tick;
     acoustic.heard.clear();
+    acoustic.heard_others.clear();
     acoustic
         .disturbances
         .retain(|(_, t)| (tick.0.saturating_sub(t.0)) as f64 * DT <= h.disturbance_time);
@@ -387,7 +394,7 @@ fn pings(
     l: &Listener,
     events: &mut Vec<SimEvent>,
 ) {
-    let (tick, player) = (h.tick, h.player);
+    let tick = h.tick;
     let (o, observer, ob, okeel) = (l.o, l.observer, l.ob, l.okeel);
     let Some(heard) = active_sonar(acoustic, o, okeel).map(|s| s.max_range * PING_HEARD_FACTOR)
     else {
@@ -398,12 +405,16 @@ fn pings(
         return;
     }
     acoustic.last_ping[o] = Some(tick);
-    if let Some(p) = player
-        && p != observer
-        && hostile(units[o].side, units[p.index()].side)
-        && let Some((pb, ..)) = h.targets[p.index()]
-        && horizontal_hypot(pb.position - ob.position) <= heard
-    {
+    for &p in &h.players {
+        if p == observer || !hostile(units[o].side, units[p.index()].side) {
+            continue;
+        }
+        let Some((pb, ..)) = h.targets[p.index()] else {
+            continue;
+        };
+        if horizontal_hypot(pb.position - ob.position) > heard {
+            continue;
+        }
         events.push(SimEvent {
             tick,
             kind: SimEventKind::PingHeard {
@@ -453,7 +464,8 @@ pub(super) fn hydrophone_pass(
     ears: Ears,
     events: &mut Vec<SimEvent>,
 ) {
-    let (tick, n, player, seed) = (h.tick, h.n, h.player, h.seed);
+    let (tick, n, seed) = (h.tick, h.n, h.seed);
+    let player = h.players.contains(&l.observer);
     let any_decoys = !decoys.decoys().is_empty();
     let (o, observer, ob, okeel) = (l.o, l.observer, l.ob, l.okeel);
     let hset = acoustic.hydrophones[o]
@@ -487,7 +499,7 @@ pub(super) fn hydrophone_pass(
             let r = hydrophone_range(cfg, &l.env, set, l.speed, noise, hhealth) * fh;
             let real = acoustic_detection_time(&cfg.hydrophone, g.range, r)
                 .map(|time| (time, tb.position, h.velocities[t]));
-            if real.is_some() && Some(observer) == player {
+            if real.is_some() && player {
                 signal = Some(HydrophoneSignal {
                     target: UnitId(t as u32),
                     bearing: g.bearing,
@@ -518,7 +530,11 @@ pub(super) fn hydrophone_pass(
             lure.map(|l| (l.time, l.position, l.velocity)).or(real)
         });
         if let Some(s) = signal {
-            acoustic.heard.push(s);
+            if Some(observer) == h.player {
+                acoustic.heard.push(s);
+            } else {
+                acoustic.heard_others.push((observer, s));
+            }
         }
         let (gained, track) = step(row, busy, &mut cursor, t, |track| {
             track_step(track, det, tick, &cfg.hydrophone, cfg.hydrophone_decay)
@@ -527,7 +543,7 @@ pub(super) fn hydrophone_pass(
         let Some(track) = track else {
             continue;
         };
-        if gained && Some(observer) == player {
+        if gained && player {
             let view = describe(cfg, h.classes[t], &ob, UnitId(t as u32), track);
             acoustic.reports.insert(
                 (observer.0, t as u32),
@@ -540,7 +556,7 @@ pub(super) fn hydrophone_pass(
                     contact: view,
                 },
             });
-        } else if Some(observer) == player && track.held {
+        } else if player && track.held {
             // Re-report a held contact whose description changed.
             let view = describe(cfg, h.classes[t], &ob, UnitId(t as u32), track);
             let key = (observer.0, t as u32);

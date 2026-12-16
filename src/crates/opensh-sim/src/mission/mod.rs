@@ -18,6 +18,7 @@ mod load;
 pub mod mis;
 pub mod placement;
 pub mod script;
+pub mod seats;
 mod slice;
 mod spawn;
 
@@ -210,7 +211,8 @@ pub const AIR_BASE_TYPE: i64 = 406;
 pub const UNTIL_SPAWNED_MIN: i64 = 142_560;
 
 /// The spawning loop shared by [`build_scenario`] and [`spawn_group`]: date and type
-/// filters, class cache, the player (first commander submarine), group routes.
+/// filters, class cache, the player (first commander submarine; every one when
+/// `seated`), group routes.
 struct Spawner {
     origin: WorldPos,
     /// Date code `YYYYMMDD` for the entry/exit filters.
@@ -219,6 +221,8 @@ struct Spawner {
     start_hhmm: i64,
     classes: HashMap<String, Option<ClassId>>,
     player_taken: bool,
+    /// Every commander submarine is a player boat (multiplayer seats, [`seats`]).
+    seated: bool,
     /// Units with a start delay are spawned and held back (missions); otherwise skipped.
     hold_delayed: bool,
     /// Units held back: a group whole (its delay is its command unit's) or one unit.

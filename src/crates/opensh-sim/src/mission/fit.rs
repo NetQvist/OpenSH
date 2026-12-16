@@ -63,32 +63,51 @@ pub fn finish_scenario_with(
 /// Fits the player's boat of a scenario built without a chosen boat (a campaign patrol
 /// without a career) as a chosen one: its class's version ([`crate::fit::class_boat`]) with
 /// the fit of `year` (tower, guns, electronics, the places at the guns). Nothing when the
-/// class has no version in `Basic.cfg`.
+/// class has no version in `Basic.cfg`. Several player boats (multiplayer seats) are each
+/// fitted for their own class; [`SimState::fit`] is the first fitted boat's (one fit for
+/// the state).
 pub fn fit_class_boat(state: &mut SimState, basic: &opensh_formats::ini::Ini, year: i32) {
-    let Some(id) = state.player() else {
-        return;
-    };
-    let class = state.class_of(id).name.clone();
-    let Some(boat) = crate::fit::class_boat(basic, &class) else {
-        return;
-    };
-    let Some(fit) = crate::fit::BoatFit::year_default(basic, boat, year) else {
-        return;
-    };
-    state.fit = Some(fit.clone());
-    let p = PlayerBoat { class, boat, year };
-    fit_chosen_boat(state, &p, basic, &fit);
+    let players: Vec<UnitId> = state.players().collect();
+    let mut first = true;
+    for id in players {
+        let class = state.class_of(id).name.clone();
+        let Some(boat) = crate::fit::class_boat(basic, &class) else {
+            continue;
+        };
+        let Some(fit) = crate::fit::BoatFit::year_default(basic, boat, year) else {
+            continue;
+        };
+        if first {
+            state.fit = Some(fit.clone());
+            first = false;
+        }
+        let p = PlayerBoat { class, boat, year };
+        fit_boat(state, id, &p, basic, &fit);
+    }
 }
 
+/// Fits every player boat as the chosen boat `p` ([`fit_boat`]).
 pub(super) fn fit_chosen_boat(
     state: &mut SimState,
     p: &PlayerBoat,
     basic: &opensh_formats::ini::Ini,
     fit: &crate::fit::BoatFit,
 ) {
-    let Some(id) = state.player() else {
-        return;
-    };
+    let players: Vec<UnitId> = state.players().collect();
+    for id in players {
+        fit_boat(state, id, p, basic, fit);
+    }
+}
+
+/// Fits player boat `id` as boat `p` with `fit`: the electronics of its version, its
+/// tower's guns, the places at them and an active sonar when the fit holds one.
+fn fit_boat(
+    state: &mut SimState,
+    id: UnitId,
+    p: &PlayerBoat,
+    basic: &opensh_formats::ini::Ini,
+    fit: &crate::fit::BoatFit,
+) {
     if let (Some(lib), Some(table)) = (
         state.sensors.electronics.clone(),
         state.sensors.equipment.clone(),

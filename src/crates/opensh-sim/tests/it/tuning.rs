@@ -70,6 +70,7 @@ fn contact_caps(events: &[SimEvent]) -> Vec<u32> {
             SimEventKind::Attention {
                 reason: AttentionReason::EnemyContact { .. },
                 max_compression,
+                ..
             } => Some(max_compression),
             _ => None,
         })

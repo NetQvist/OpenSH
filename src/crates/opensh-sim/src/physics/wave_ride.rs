@@ -125,22 +125,26 @@ pub(super) fn sample_waves(state: &mut SimState, scratch: &mut WaveScratch) {
 impl WaveSea {
     pub(super) fn new(state: &SimState) -> Self {
         let config = state.sea.config();
-        let player = state.player().map(|p| state.bodies[p.index()].position);
+        let viewers = state
+            .players()
+            .map(|id| {
+                let p = state.bodies[id.index()].position;
+                let visibility = crate::weather::visibility_at(state, p) * waves::SIGHT_MARGIN;
+                let sight = if visibility > 0.0 {
+                    visibility.min(waves::DETAIL_RANGE)
+                } else {
+                    waves::DETAIL_RANGE
+                };
+                (p, sight)
+            })
+            .collect();
         Self {
             waves: state.sea.has_waves(),
             hs: state.sea.significant_height(),
             peak_period: state.sea.peak_period(),
             direction: state.sea.wave_direction(),
             config,
-            player,
-            sight: player.map_or(waves::DETAIL_RANGE, |p| {
-                let visibility = crate::weather::visibility_at(state, p) * waves::SIGHT_MARGIN;
-                if visibility > 0.0 {
-                    visibility.min(waves::DETAIL_RANGE)
-                } else {
-                    waves::DETAIL_RANGE
-                }
-            }),
+            viewers,
         }
     }
 
@@ -190,20 +194,25 @@ impl WaveSea {
         self.sampled(body, player, ride)
     }
 
-    /// `ride` when in the player's sight and the motion (gain × `H_s`) is visible or the
-    /// hull senses the water, sampled less often the farther it is
-    /// ([`waves::RATES`]); otherwise idle (not sampled).
+    /// `ride` when in a player boat's sight and the motion (gain × `H_s`) is visible or
+    /// the hull senses the water, sampled less often the farther it is from the nearest
+    /// player boat ([`waves::RATES`]); otherwise idle (not sampled).
     pub(super) fn sampled(&self, body: &Body, player: bool, ride: waves::Ride) -> waves::Mode {
-        let distance = match self.player {
-            Some(p) if !player => waves::horizontal_distance(p, body.position),
-            _ => 0.0,
+        let (distance, near) = if player || self.viewers.is_empty() {
+            (0.0, true)
+        } else {
+            self.viewers
+                .iter()
+                .fold((f64::INFINITY, false), |(d, n), &(p, sight)| {
+                    let dp = waves::horizontal_distance(p, body.position);
+                    (d.min(dp), n || dp <= sight)
+                })
         };
-        let near = distance <= self.sight;
-        // The player's boat rides the detailed sea (every hull when there is no player):
-        // its periscopes and the bridge meet the very waves drawn. Other hulls ride the
-        // cheap one (a quarter of the components; `documentation/simulation/sea.md`).
+        // A player boat rides the detailed sea (every hull when there is no player): its
+        // periscopes and the bridge meet the very waves drawn. Other hulls ride the cheap
+        // one (a quarter of the components; `documentation/simulation/sea.md`).
         let ride = waves::Ride {
-            fine: player || self.player.is_none(),
+            fine: player || self.viewers.is_empty(),
             rate: waves::rate_at(distance),
             ..ride
         };

@@ -49,7 +49,7 @@ pub(super) fn settle_objectives(
                 .zones
                 .iter()
                 .find(|z| z.name == *zone)
-                .is_some_and(|z| in_zone(state, s.player, z)),
+                .is_some_and(|z| any_in_zone(state, s, z)),
             ObjectiveKind::SinkTonnage {
                 tonnage,
                 tonnage_type,
@@ -70,7 +70,7 @@ pub(super) fn fire_triggers(s: &mut MissionScript, state: &SimState) {
             continue;
         }
         let holds = match &s.triggers[t].condition {
-            Condition::Zone(z) => in_zone(state, s.player, &s.zones[*z]),
+            Condition::Zone(z) => any_in_zone(state, s, &s.zones[*z]),
             Condition::Time(ticks) => elapsed >= *ticks,
             Condition::Objective(i, want) => {
                 let status = s.objectives[*i].status;
@@ -170,7 +170,8 @@ pub(super) fn deliver(s: &mut MissionScript, state: &SimState, events: &mut Vec<
     if s.pending.is_empty() {
         return;
     }
-    let listen = can_receive(state, s.player);
+    // Any player boat that can listen receives it (the pack shares one message list).
+    let listen = s.player.is_none() || s.players().any(|p| can_receive(state, Some(p)));
     let mut waiting = Vec::new();
     for e in std::mem::take(&mut s.pending) {
         let Action::Message {
@@ -206,9 +207,10 @@ pub(super) fn deliver(s: &mut MissionScript, state: &SimState, events: &mut Vec<
 /// The mission's status: boat lost (ends the mission), a primary failed, or every
 /// primary complete (at least one primary objective).
 pub(super) fn settle_status(s: &mut MissionScript, state: &SimState, events: &mut Vec<SimEvent>) {
-    let lost = s
-        .player
-        .is_some_and(|p| !state.units[p.index()].alive && !state.units[p.index()].removed);
+    // Lost when every player boat is (multiplayer: the others play on, observers).
+    let lost = s.player.is_some()
+        && s.players()
+            .all(|p| !state.units[p.index()].alive && !state.units[p.index()].removed);
     let primaries = || {
         s.objectives
             .iter()

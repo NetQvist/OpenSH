@@ -288,6 +288,9 @@ pub struct SimState {
     /// `player`, kept by [`SimState::spawn`] and refreshed at the start of every tick. A
     /// cache, not saved.
     player_index: Option<UnitId>,
+    /// Every unit flagged `player` as last found ([`SimState::players`]), in id order; kept
+    /// with [`Self::player_index`]. A cache, not saved.
+    player_ids: Vec<UnitId>,
     /// The units not removed when last refreshed ([`SimState::live_ids`]). A cache, not
     /// saved.
     live: LiveRows,
@@ -431,11 +434,45 @@ impl SimState {
         }
     }
 
+    /// Every player boat: each unit flagged `player`, in id order (multiplayer seats several
+    /// in one state, ADR 0025; single play has one, [`SimState::player`] is the first).
+    /// Dead boats are included (as [`SimState::player`] gives a sunk boat). Cached as
+    /// [`SimState::player`]: a cache whose units all keep the flag is used, otherwise the
+    /// units are scanned.
+    pub fn players(&self) -> impl Iterator<Item = UnitId> + '_ {
+        let flagged = |id: &UnitId| self.units.get(id.index()).is_some_and(|u| u.player);
+        let valid = !self.player_ids.is_empty() && self.player_ids.iter().all(flagged);
+        let cached = valid.then(|| self.player_ids.iter().copied());
+        let scan = (!valid).then(|| {
+            self.units
+                .iter()
+                .enumerate()
+                .filter(|(_, u)| u.player)
+                .map(|(i, _)| UnitId(i as u32))
+        });
+        cached
+            .into_iter()
+            .flatten()
+            .chain(scan.into_iter().flatten())
+    }
+
+    /// True when `id` is a player boat ([`SimState::players`]).
+    pub fn is_player(&self, id: UnitId) -> bool {
+        self.units.get(id.index()).is_some_and(|u| u.player)
+    }
+
     /// Finds the player's boat again after the `player` flags were changed directly on
     /// [`SimState::units`] ([`SimState::player`]; every tick does this first), and the
     /// units not removed ([`SimState::live_ids`]).
     pub fn refresh_player(&mut self) {
         self.player_index = self.find_player();
+        self.player_ids = self
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.player)
+            .map(|(i, _)| UnitId(i as u32))
+            .collect();
         self.refresh_live();
     }
 

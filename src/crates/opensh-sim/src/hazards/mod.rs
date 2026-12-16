@@ -426,14 +426,20 @@ impl std::fmt::Debug for FieldCache {
 }
 
 impl HazardView {
-    /// The hazards of `state` the renderer needs.
+    /// The hazards of `state` the renderer needs, near the player's boat.
     pub fn capture(state: &SimState) -> Self {
+        Self::capture_for(state, state.player())
+    }
+
+    /// [`HazardView::capture`] with the mines and nets near `viewer` (a multiplayer
+    /// machine's own boat; `None`: none shown).
+    pub fn capture_for(state: &SimState, viewer: Option<UnitId>) -> Self {
         let h = &state.hazards;
         let mut view = HazardView {
             survivors: h.survivors.iter().map(Survivor::view).collect(),
             ..HazardView::default()
         };
-        let Some(player) = state.player() else {
+        let Some(player) = viewer else {
             return view;
         };
         if h.fields.is_empty() {

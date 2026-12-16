@@ -4,8 +4,9 @@
 //! The simulation decides, the game applies: at the end of every tick [`update`] looks at
 //! the tick's events (and physics reports completed depth orders) and appends a
 //! [`SimEventKind::Attention`] with the highest compression the situation allows. The game
-//! drops its compression to that value if it is higher ([`limit`]). Only situations of the
-//! player's boat raise attention. The simulation never reads the compression itself, so
+//! drops its compression to that value if it is higher ([`limit`]). Only situations of a
+//! player boat raise attention; with several player boats (multiplayer, ADR 0025) each
+//! raises its own, naming the boat. The simulation never reads the compression itself, so
 //! runs stay identical at any compression.
 
 use crate::event::{SimEvent, SimEventKind};
@@ -138,16 +139,17 @@ impl AttentionReason {
         .max(1)
     }
 
-    /// The event for this reason at `tick` with the stock caps.
-    pub fn event(self, tick: Tick) -> SimEvent {
-        self.event_with(tick, &AttentionCaps::default())
+    /// The event for this reason of player boat `boat` at `tick` with the stock caps.
+    pub fn event(self, boat: UnitId, tick: Tick) -> SimEvent {
+        self.event_with(boat, tick, &AttentionCaps::default())
     }
 
-    /// The event for this reason at `tick` with a data set's caps.
-    pub fn event_with(self, tick: Tick, caps: &AttentionCaps) -> SimEvent {
+    /// The event for this reason of player boat `boat` at `tick` with a data set's caps.
+    pub fn event_with(self, boat: UnitId, tick: Tick, caps: &AttentionCaps) -> SimEvent {
         SimEvent {
             tick,
             kind: SimEventKind::Attention {
+                boat,
                 reason: self,
                 max_compression: self.max_compression_with(caps),
             },
@@ -158,28 +160,43 @@ impl AttentionReason {
 /// The lowest `max_compression` of the attention events in `events`, if any: the game
 /// lowers its compression to this when it is higher.
 pub fn limit(events: &[SimEvent]) -> Option<u32> {
+    limit_where(events, |_| true)
+}
+
+/// [`limit`] of the attention events of the player boats `boat` accepts (a multiplayer
+/// host: every seated boat; a machine's own boat only, for its own display).
+pub fn limit_where(events: &[SimEvent], boat: impl Fn(UnitId) -> bool) -> Option<u32> {
     events
         .iter()
         .filter_map(|e| match e.kind {
             SimEventKind::Attention {
-                max_compression, ..
-            } => Some(max_compression),
+                boat: b,
+                max_compression,
+                ..
+            } if boat(b) => Some(max_compression),
             _ => None,
         })
         .min()
 }
 
 /// Appends attention events for this tick's events `events[first..]` (called last in the
-/// tick, after sensors). Does nothing without a live player boat (except its own sinking).
+/// tick, after sensors): for each player boat in id order ([`SimState::players`]), its
+/// situations. Does nothing without a player boat.
 pub fn update(state: &SimState, first: usize, events: &mut Vec<SimEvent>) {
-    let Some(player) = state.player() else {
-        return;
-    };
+    let players: Vec<UnitId> = state.players().collect();
+    let mut raised = Vec::new();
+    for player in players {
+        raise_for(state, player, &events[first..], &mut raised);
+    }
+    events.extend(raised);
+}
+
+/// The attention events of player boat `player` among `events` (a step of [`update`]).
+fn raise_for(state: &SimState, player: UnitId, events: &[SimEvent], raised: &mut Vec<SimEvent>) {
     let here = state.bodies[player.index()].position;
     let own_side = state.units[player.index()].side;
     let distance = |p: glam::DVec3| (p.x - here.x).hypot(p.z - here.z);
-    let mut raised = Vec::new();
-    for event in &events[first..] {
+    for event in events {
         let reason = match event.kind {
             SimEventKind::ContactGained { observer, target }
                 if observer == player && state.units[target.index()].side != own_side =>
@@ -247,10 +264,9 @@ pub fn update(state: &SimState, first: usize, events: &mut Vec<SimEvent>) {
             _ => None,
         };
         if let Some(r) = reason {
-            raised.push(r.event_with(event.tick, &state.tuning.attention));
+            raised.push(r.event_with(player, event.tick, &state.tuning.attention));
         }
     }
-    events.extend(raised);
 }
 
 fn shot_by(state: &SimState, torpedo: UnitId, shooter: UnitId) -> bool {
@@ -266,9 +282,11 @@ fn shot_by(state: &SimState, torpedo: UnitId, shooter: UnitId) -> bool {
 /// sonar, hydrophone), an escort hunts it, or an aircraft attacks it or holds it on radar.
 /// *Ours*: the original only shows that "the enemy has detected you" decides.
 pub fn player_detected(state: &SimState) -> bool {
-    let Some(player) = state.player() else {
-        return false;
-    };
+    state.player().is_some_and(|p| boat_detected(state, p))
+}
+
+/// [`player_detected`] of player boat `player` (any of a multiplayer battle's).
+pub fn boat_detected(state: &SimState, player: UnitId) -> bool {
     let side = state.units[player.index()].side;
     state.units.iter().enumerate().any(|(i, u)| {
         let id = UnitId(i as u32);
@@ -294,10 +312,14 @@ pub fn player_detected(state: &SimState) -> bool {
 /// meter's lowest level). Observed: green at flank with nothing near, orange then red
 /// about 30 s after flank with destroyers near.
 pub fn player_detection_time(state: &SimState) -> Option<f64> {
-    if player_detected(state) {
+    detection_time(state, state.player()?)
+}
+
+/// [`player_detection_time`] of player boat `player` (any of a multiplayer battle's).
+pub fn detection_time(state: &SimState, player: UnitId) -> Option<f64> {
+    if boat_detected(state, player) {
         return Some(0.0);
     }
-    let player = state.player()?;
     let side = state.units[player.index()].side;
     state
         .units

@@ -234,14 +234,15 @@ pub fn update(state: &mut SimState) {
     if !state.tick.0.is_multiple_of(cfg.check_ticks.max(1)) {
         return;
     }
-    let Some(player) = state.player() else {
+    let players: Vec<UnitId> = state.players().collect();
+    if players.is_empty() {
         // Nobody to perceive anything: every unit at full detail (as the sea's sampling).
         if state.detail.any_reduced() {
             restore_all(state);
         }
         return;
-    };
-    let (in_play, watch) = perceive(state, player);
+    }
+    let (in_play, watch) = perceive(state, &players);
     let tick = state.tick;
     let hold = (cfg.hold / DT) as u64;
     for (i, &reason) in watch.iter().enumerate() {
@@ -361,7 +362,7 @@ fn flat_distance(a: DVec3, b: DVec3) -> f64 {
 /// Which units are in play now (module docs; units the rules do not manage are), and which
 /// have a reason to watch ([`watcher`]s with a hostile within reach either way, or engaged;
 /// false for the others, which always watch).
-fn perceive(state: &SimState, player: UnitId) -> (Vec<bool>, Vec<bool>) {
+fn perceive(state: &SimState, players: &[UnitId]) -> (Vec<bool>, Vec<bool>) {
     let n = state.units.len();
     let cfg = &state.detail.config;
     let look = ReachLook::new(state);
@@ -378,36 +379,42 @@ fn perceive(state: &SimState, player: UnitId) -> (Vec<bool>, Vec<bool>) {
     };
     let (reach, any) = sensor_reach(state, &look, live);
     let pos = |i: usize| state.bodies[i].position;
-    let p = player.index();
     let mut in_play: Vec<bool> = (0..n).map(|i| !managed(state, UnitId(i as u32))).collect();
-    // The player's sensors on the unit and the unit's on the player.
-    for i in 0..n {
-        if in_play[i] {
-            continue;
+    // Each player boat's sensors on the unit and the unit's on the boat (several boats in
+    // multiplayer, ADR 0025: in play for any of them).
+    for &player in players {
+        let p = player.index();
+        for i in 0..n {
+            if in_play[i] {
+                continue;
+            }
+            let id = UnitId(i as u32);
+            let d = flat_distance(pos(i), pos(p));
+            let m = margin(i);
+            // Beyond either's reach of any target (`any`, which bounds the terms below):
+            // out, without working out the visual terms.
+            if d.partial_cmp(&(any[p].max(any[i]) + m)) == Some(std::cmp::Ordering::Greater) {
+                continue;
+            }
+            let sets = reach[p].sets().max(reach[i].sets());
+            in_play[i] = d <= sets + m
+                || d <= reach[p].visual_to(state, &look, id) + m
+                || d <= reach[i].visual_to(state, &look, player) + m;
         }
-        let id = UnitId(i as u32);
-        let d = flat_distance(pos(i), pos(p));
-        let m = margin(i);
-        // Beyond either's reach of any target (`any`, which bounds the terms below): out,
-        // without working out the visual terms.
-        if d.partial_cmp(&(any[p].max(any[i]) + m)) == Some(std::cmp::Ordering::Greater) {
-            continue;
-        }
-        let sets = reach[p].sets().max(reach[i].sets());
-        in_play[i] = d <= sets + m
-            || d <= reach[p].visual_to(state, &look, id) + m
-            || d <= reach[i].visual_to(state, &look, player) + m;
     }
-    // Own-side units in the player's reach look on his behalf; hostile units within
+    // Own-side units in a player boat's reach look on its behalf; hostile units within
     // reach of each other may fight.
-    let side = state.units[p].side;
+    let is_player = |i: usize| players.iter().any(|q| q.index() == i);
     let perceivers: Vec<usize> = (0..n)
         .filter(|&i| {
-            i != p
+            !is_player(i)
                 && live(i)
-                && state.units[i].side == side
                 && in_play[i]
-                && flat_distance(pos(i), pos(p)) <= any[p].max(any[i]) + cfg.leave_margin
+                && players.iter().any(|q| {
+                    let p = q.index();
+                    state.units[i].side == state.units[p].side
+                        && flat_distance(pos(i), pos(p)) <= any[p].max(any[i]) + cfg.leave_margin
+                })
         })
         .collect();
     // The live units by position, looked up within the widest reach of any.
@@ -466,7 +473,10 @@ fn perceive(state: &SimState, player: UnitId) -> (Vec<bool>, Vec<bool>) {
                     || d <= reach[q].visual_to(state, &look, id) + m)
         }) || near_hostile(i, m)
             || engaged(state, id, &torpedoes)
-            || (flat_distance(at, pos(p)) <= cfg.hazard_reach && near_hazards(state, id));
+            || (players
+                .iter()
+                .any(|p| flat_distance(at, pos(p.index())) <= cfg.hazard_reach)
+                && near_hazards(state, id));
     }
     (in_play, watch)
 }

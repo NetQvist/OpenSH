@@ -8,7 +8,7 @@
 //! reason when the player leaves.
 
 use super::script::{CrewCount, EndReason, Importance, KillRecord, MissionStatus, ObjectiveStatus};
-use crate::state::{Side, SimState, UnitKind};
+use crate::state::{Side, SimState, UnitId, UnitKind};
 
 /// One objective as the debriefing lists it.
 #[derive(Debug, Clone, PartialEq)]
@@ -80,8 +80,21 @@ pub struct Debriefing {
 
 impl Debriefing {
     /// The debriefing of `state`'s mission at its current tick; `end` overrides the end
-    /// reason recorded by the script (the player quitting). `None` without a script.
+    /// reason recorded by the script (the player quitting). `None` without a script. With
+    /// several player boats (multiplayer) the kills are the whole pack's and the crews the
+    /// first boat's; [`Self::of_boat`] gives one boat's.
     pub fn of(state: &SimState, end: Option<EndReason>) -> Option<Debriefing> {
+        Self::build(state, end, None)
+    }
+
+    /// [`Self::of`] of player boat `boat` of a multiplayer battle: the kills credited to
+    /// it (`MissionScript::killer`) and its crew at the start and now; the objectives,
+    /// totals and renown are the pack's.
+    pub fn of_boat(state: &SimState, end: Option<EndReason>, boat: UnitId) -> Option<Debriefing> {
+        Self::build(state, end, Some(boat))
+    }
+
+    fn build(state: &SimState, end: Option<EndReason>, boat: Option<UnitId>) -> Option<Debriefing> {
         let s = state.mission.as_deref()?;
         let (primary, other): (Vec<_>, Vec<_>) = s
             .objectives
@@ -106,7 +119,16 @@ impl Debriefing {
                 tonnage_sunk.add(k.side, k.tonnage);
             }
         }
-        let kills: Vec<KillRecord> = s.kills.iter().filter(|k| k.by_player).cloned().collect();
+        let kills: Vec<KillRecord> = s
+            .kills
+            .iter()
+            .enumerate()
+            .filter(|(i, k)| match boat {
+                None => k.by_player,
+                Some(b) => s.killer(*i) == Some(b),
+            })
+            .map(|(_, k)| k.clone())
+            .collect();
         let kill_awards = kills
             .iter()
             .map(|k| s.renown_awarded(state, k.unit))
@@ -124,8 +146,12 @@ impl Debriefing {
             kill_awards,
             tonnage_sunk,
             units_lost,
-            crew_start: s.crew_start.unwrap_or_default(),
-            crew_end: CrewCount::of(state, state.player()),
+            crew_start: match boat {
+                None => s.crew_start,
+                Some(b) => s.crew_start_of(b),
+            }
+            .unwrap_or_default(),
+            crew_end: CrewCount::of(state, boat.or(state.player())),
             renown: s.renown(),
         })
     }
@@ -145,6 +171,10 @@ impl Debriefing {
         s.kills.len().hash(&mut h);
         (s.status, s.ended, s.crew_start).hash(&mut h);
         CrewCount::of(state, state.player()).hash(&mut h);
+        // The other boats of a multiplayer battle (none in single play).
+        for b in s.players().skip(1) {
+            CrewCount::of(state, Some(b)).hash(&mut h);
+        }
         Some(h.finish())
     }
 

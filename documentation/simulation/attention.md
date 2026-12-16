@@ -4,11 +4,15 @@
 
 Module `attention` (`src/crates/opensh-sim/src/attention.rs`; ADR 0010 "event-driven
 slow-down"). The simulation decides, the game applies: at the end of each tick
-`attention::update` reads the tick's events and appends `SimEventKind::Attention { reason,
-max_compression }`; physics adds the depth report. The game lowers its compression to
+`attention::update` reads the tick's events and appends `SimEventKind::Attention { boat,
+reason, max_compression }`; physics adds the depth report. The game lowers its compression to
 `attention::limit(events)` (the lowest `max_compression`) when it is higher. Only the
 player's situation counts; the simulation never reads the compression, so runs are equal at
-any compression. Values: *(data)* = OAE/GWX `Main.cfg` `[TIME COMPRESSION]` (stock ships no
+any compression. With several player boats (multiplayer, ADR 0025) each boat's situations
+raise their own events, `boat` naming it, in id order (`attention::limit_where(events,
+boat)` keeps the boats wanted: a host all, a display its own); the stealth reading per boat
+is `attention::boat_detected` / `detection_time` (`player_detected` / `player_detection_time`:
+the first boat's). Values: *(data)* = OAE/GWX `Main.cfg` `[TIME COMPRESSION]` (stock ships no
 such file; the keys read as the highest compression per situation, Likely;
 `notes/content/rules/career.md`).
 

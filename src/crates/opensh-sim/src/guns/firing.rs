@@ -7,11 +7,14 @@ use super::*;
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let sea = sea_state(state);
-    let mut firing_player = [false; 2];
-    let player = state.player();
-    if let Some(p) = player {
+    // Every player boat (several in multiplayer, ADR 0025): holds fire until ordered, and
+    // its gun crews tire while their guns fire.
+    let players: Vec<UnitId> = state.players().collect();
+    let mut firing_player = vec![[false; 2]; players.len()];
+    for &p in &players {
         state.guns.set_player(p);
     }
+    let seat = |id: UnitId| players.iter().position(|&p| p == id);
     for i in 0..state.guns.rows.len() {
         if state.guns.rows[i].mounts.is_empty() {
             continue;
@@ -46,8 +49,10 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             // The player lays this mount himself: no target of the crew's (`hand`).
             if hand::is_hand(state, i, mi) {
                 let crew = crate::crew::efficiency(state, id, station.system()).max(0.0);
-                if hand::update(state, id, mi, sea, crew, events) && Some(id) == player {
-                    firing_player[station.index()] = true;
+                if hand::update(state, id, mi, sea, crew, events)
+                    && let Some(k) = seat(id)
+                {
+                    firing_player[k][station.index()] = true;
                 }
                 continue;
             }
@@ -61,9 +66,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 }
                 if let Some(si) = site
                     && engage_site(state, id, mi, si, sea, events)
-                    && Some(id) == player
+                    && let Some(k) = seat(id)
                 {
-                    firing_player[station.index()] = true;
+                    firing_player[k][station.index()] = true;
                 }
                 continue;
             };
@@ -111,15 +116,15 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     break;
                 }
             }
-            if Some(id) == player {
-                firing_player[station.index()] = true;
+            if let Some(k) = seat(id) {
+                firing_player[k][station.index()] = true;
             }
         }
     }
-    if let Some(p) = player
-        && let Some(c) = state.crew.get_mut(p)
-    {
-        c.set_guns_firing(firing_player[0], firing_player[1]);
+    for (&p, firing) in players.iter().zip(&firing_player) {
+        if let Some(c) = state.crew.get_mut(p) {
+            c.set_guns_firing(firing[0], firing[1]);
+        }
     }
     land_shells(state, events);
 }

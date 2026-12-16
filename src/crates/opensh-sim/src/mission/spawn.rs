@@ -55,9 +55,12 @@ impl Spawner {
                 self.named.push((unit.name.clone(), id));
             }
             if player {
-                // Not followed: the player's course, shown on the navigation map.
-                let route = route_from(&unit.waypoints, origin, DVec3::ZERO, 0.0);
-                state.player_course = route.waypoints.iter().map(|w| w.position).collect();
+                // Not followed: the player's course, shown on the navigation map (the first
+                // player boat's when several are seated).
+                if state.player() == Some(id) {
+                    let route = route_from(&unit.waypoints, origin, DVec3::ZERO, 0.0);
+                    state.player_course = route.waypoints.iter().map(|w| w.position).collect();
+                }
                 continue;
             }
             let air_leader = leader.filter(|_| category == mis::AIR_CATEGORY);
@@ -164,7 +167,8 @@ impl Spawner {
         if kind != type_kind {
             tracing::debug!(class = %unit.class, ?kind, ?type_kind, "class kind differs from the mission type code");
         }
-        let player = unit.commander && kind == UnitKind::Submarine && !self.player_taken;
+        let player =
+            unit.commander && kind == UnitKind::Submarine && (self.seated || !self.player_taken);
         self.player_taken |= player;
         Some(Admitted {
             class_id,
@@ -366,6 +370,7 @@ pub fn spawn_group(
             .map(|(i, c)| (c.name.clone(), Some(ClassId(i as u32))))
             .collect(),
         player_taken: true,
+        seated: false,
         hold_delayed: false,
         dormant: Vec::new(),
         named: Vec::new(),

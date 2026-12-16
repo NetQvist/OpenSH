@@ -571,6 +571,9 @@ pub enum SimEventKind {
     /// Something the player should see: the game lowers time compression to at most
     /// `max_compression` (ADR 0010; `crate::attention`).
     Attention {
+        /// The player boat it concerns (every player boat raises its own, ADR 0025; the
+        /// game applies the limits of the boats it runs).
+        boat: UnitId,
         /// Why.
         reason: AttentionReason,
         /// Highest time compression the situation allows (1 = real time).

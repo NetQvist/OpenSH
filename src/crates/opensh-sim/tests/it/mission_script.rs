@@ -750,3 +750,67 @@ fn dangling_triggers_are_reported_and_harmless() {
     assert_eq!(sc.fired_triggers().len(), 1);
     assert!(sc.events_run().is_empty());
 }
+
+/// [`BASE`] with a second commander boat 2 km east, both seated (multiplayer).
+fn load_seated(extra: &str) -> Scenario {
+    let second = "[Unit 3]\r\nName=Boat#2\r\nClass=Boat\r\nType=200\r\nSide=2\r\nCommander=1\r\nLong=2000.000000\r\nLat=0.000000\r\n";
+    let f = mis::parse(format!("{BASE}{second}{extra}").as_bytes()).unwrap();
+    opensh_sim::mission::build_scenario_with(
+        &f,
+        7,
+        class,
+        |_| None,
+        opensh_sim::mission::BuildOptions { seated: true },
+    )
+}
+
+#[test]
+fn seated_boats_share_zones_kills_and_the_loss() {
+    let mut s = load_seated(
+        "[MapZone 1]\r\nName=Area\r\nRadius=1.0\r\nLong=2000\r\nLat=3000\r\nHeight=0\r\n\
+         [Objective 1]\r\nObjName=Reach the area\r\nObj=1\r\nObjType=0\r\nRenownAwarded=0\r\nZoneName=Area\r\n",
+    );
+    let (a, b) = (id(&s.state, "Boat"), id(&s.state, "Boat#2"));
+    assert_eq!(s.state.players().collect::<Vec<_>>(), [a, b]);
+    run(&mut s.state, 0.5);
+    assert_eq!(
+        script(&s.state).players().collect::<Vec<_>>(),
+        [a, b],
+        "both boats are the script's"
+    );
+    // The second boat reaches the zone: the pack's objective is complete.
+    s.state.bodies[b.index()].position = DVec3::new(2000.0, 0.0, -2500.0);
+    run(&mut s.state, 0.1);
+    assert_eq!(
+        script(&s.state).objectives[0].status,
+        ObjectiveStatus::Complete
+    );
+    // The second boat's shell kills the escort: the pack's kill, credited to it.
+    let esc = id(&s.state, "Escort#1");
+    step_with(
+        &mut s.state,
+        vec![SimEventKind::ShellHit {
+            shooter: b,
+            target: esc,
+            position: DVec3::ZERO,
+        }],
+    );
+    kill(&mut s.state, esc);
+    run(&mut s.state, 0.1);
+    let sc = script(&s.state);
+    let k = sc.kills.iter().position(|k| k.unit == esc).unwrap();
+    assert!(sc.kills[k].by_player);
+    assert_eq!(sc.killer(k), Some(b));
+    let da = Debriefing::of_boat(&s.state, None, a).unwrap();
+    let db = Debriefing::of_boat(&s.state, None, b).unwrap();
+    assert!(da.kills.is_empty());
+    assert_eq!(db.kills.len(), 1);
+    assert_eq!(Debriefing::of(&s.state, None).unwrap().kills.len(), 1);
+    // One boat lost: the others play on; both lost: the mission's boat is lost.
+    kill(&mut s.state, a);
+    run(&mut s.state, 0.1);
+    assert_ne!(script(&s.state).status, MissionStatus::BoatLost);
+    kill(&mut s.state, b);
+    run(&mut s.state, 0.1);
+    assert_eq!(script(&s.state).status, MissionStatus::BoatLost);
+}

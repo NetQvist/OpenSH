@@ -256,8 +256,12 @@ pub struct AcousticState {
     reports: BTreeMap<(u32, u32), (SpeedClass, bool, RangeClass, Tick)>,
     /// Manual pings on (pinger, target).
     pings: BTreeMap<(u32, u32), u32>,
-    /// What the player's hydrophone hears this tick ([`HydrophoneSignal`]).
+    /// What the player's hydrophone hears this tick ([`HydrophoneSignal`]): the first
+    /// player boat's ([`SimState::player`]).
     heard: Vec<HydrophoneSignal>,
+    /// What the other player boats' hydrophones hear this tick (multiplayer, ADR 0025),
+    /// by boat; empty in single play.
+    heard_others: Vec<(UnitId, HydrophoneSignal)>,
 }
 
 impl AcousticState {
@@ -359,6 +363,19 @@ impl AcousticState {
     /// not yet held); empty when it hears nothing (deaf, out of its depth, disturbed).
     pub fn heard(&self) -> &[HydrophoneSignal] {
         &self.heard
+    }
+
+    /// [`AcousticState::heard`] of player boat `boat`: the first player boat's
+    /// (`first`, [`SimState::player`]) or another's (multiplayer).
+    pub fn heard_by(&self, boat: UnitId, first: Option<UnitId>) -> Vec<HydrophoneSignal> {
+        if Some(boat) == first {
+            return self.heard.clone();
+        }
+        self.heard_others
+            .iter()
+            .filter(|(b, _)| *b == boat)
+            .map(|(_, s)| *s)
+            .collect()
     }
 
     /// True if `observer` hears `target` on its hydrophone (contact held).

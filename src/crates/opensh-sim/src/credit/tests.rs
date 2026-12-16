@@ -204,3 +204,86 @@ fn the_players_hits_are_credited() {
     assert!(c.hit(s.ai_boat));
     assert!(!c.hit(s.player) && !c.hit(UnitId(99)));
 }
+
+/// Two player boats (multiplayer): each one's hits count, and a kill goes to the boat
+/// whose hit came last; one boat alone is exactly `note`.
+#[test]
+fn several_boats_credit_the_last_hit() {
+    let mut s = scene();
+    // The AI boat becomes the second player boat.
+    s.state.units[s.ai_boat.index()].player = true;
+    s.state.refresh_player();
+    let players = [s.player, s.ai_boat];
+    let p = DVec3::ZERO;
+    let mut c = PlayerCredit::default();
+    c.note_all(
+        &s.state,
+        &players,
+        &[
+            at(
+                1,
+                SimEventKind::TorpedoFired {
+                    shooter: s.ai_boat,
+                    torpedo: s.torpedo,
+                    tube: 0,
+                },
+            ),
+            at(
+                2,
+                SimEventKind::ShellHit {
+                    shooter: s.player,
+                    target: s.merchant,
+                    position: p,
+                },
+            ),
+        ],
+    );
+    assert!(c.hit(s.merchant));
+    assert_eq!(c.by(s.merchant), Some(s.player));
+    c.note_all(
+        &s.state,
+        &players,
+        &[at(
+            50,
+            SimEventKind::TorpedoHit {
+                torpedo: s.torpedo,
+                target: s.merchant,
+                position: p,
+            },
+        )],
+    );
+    assert_eq!(
+        c.by(s.merchant),
+        Some(s.ai_boat),
+        "the second boat's torpedo"
+    );
+    c.note_all(
+        &s.state,
+        &players,
+        &[at(
+            60,
+            SimEventKind::Collision {
+                a: s.escort,
+                b: s.ai_boat,
+                speed: 2.0,
+            },
+        )],
+    );
+    assert_eq!(c.by(s.escort), Some(s.ai_boat));
+    assert!(!c.hit(s.friend));
+    // One boat: the single-player bookkeeping, no boats named.
+    let mut one = PlayerCredit::default();
+    let mut two = PlayerCredit::default();
+    let events = [at(
+        3,
+        SimEventKind::ShellHit {
+            shooter: s.player,
+            target: s.escort,
+            position: p,
+        },
+    )];
+    one.note(&s.state, s.player, &events);
+    two.note_all(&s.state, &[s.player], &events);
+    assert_eq!(one, two);
+    assert!(two.by.is_empty());
+}

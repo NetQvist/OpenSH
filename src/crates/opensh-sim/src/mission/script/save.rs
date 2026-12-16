@@ -3,7 +3,9 @@
 //! trigger the tick it fired; per event whether it ran; the dormant groups' wake state;
 //! the deaths and messages recorded, the messages waiting, the mission status and end,
 //! the crew count at the start, the start tick, the dead / hit-by-player / player-weapon
-//! flags and the player's unit.
+//! flags and the player's unit; with several player boats (multiplayer) also the other
+//! boats, their crews at the start and which boat each kill, hit and weapon is credited
+//! to (left out in single play, whose save stays as it was).
 //!
 //! Left out: the parsed definitions (names, objective kinds, trigger conditions, event
 //! actions, zones, class tonnage, the load report), which the rebuild makes identically
@@ -131,6 +133,13 @@ impl Persist for MissionScript {
         self.credit.hit.save(s, &k("hit_by_player"));
         self.credit.weapon.save(s, &k("player_weapon"));
         save_option(s, &k("player"), &self.player);
+        if !self.others.is_empty() {
+            ids(&self.others).save(s, &k("other_players"));
+            self.others_crew_start.save(s, &k("other_crew_start"));
+            options(&self.kill_by).save(s, &k("kill_by"));
+            options(&self.credit.by).save(s, &k("hit_by_boat"));
+            options(&self.credit.weapon_by).save(s, &k("weapon_by_boat"));
+        }
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
@@ -151,8 +160,45 @@ impl Persist for MissionScript {
         self.dead.load(s, &k("dead"))?;
         self.credit.hit.load(s, &k("hit_by_player"))?;
         self.credit.weapon.load(s, &k("player_weapon"))?;
-        load_option_with(s, &k("player"), &mut self.player, || UnitId(0))
+        load_option_with(s, &k("player"), &mut self.player, || UnitId(0))?;
+        self.others.clear();
+        self.others_crew_start.clear();
+        self.kill_by.clear();
+        self.credit.by.clear();
+        self.credit.weapon_by.clear();
+        if s.get(&join(&k("other_players"), "n")).is_some() {
+            let mut raw: Vec<u32> = Vec::new();
+            raw.load(s, &k("other_players"))?;
+            self.others = raw.into_iter().map(UnitId).collect();
+            self.others_crew_start.load(s, &k("other_crew_start"))?;
+            for (key, slot) in [
+                ("kill_by", &mut self.kill_by),
+                ("hit_by_boat", &mut self.credit.by),
+                ("weapon_by_boat", &mut self.credit.weapon_by),
+            ] {
+                let mut raw: Vec<u32> = Vec::new();
+                raw.load(s, &k(key))?;
+                *slot = raw
+                    .into_iter()
+                    .map(|v| (v != NO_BOAT).then_some(UnitId(v)))
+                    .collect();
+            }
+        }
+        Ok(())
     }
+}
+
+/// A missing boat in the saved lists of boats ([`options`]).
+const NO_BOAT: u32 = u32::MAX;
+
+/// Unit ids as numbers, for a save.
+fn ids(v: &[UnitId]) -> Vec<u32> {
+    v.iter().map(|u| u.0).collect()
+}
+
+/// Optional unit ids as numbers ([`NO_BOAT`] for none), for a save.
+fn options(v: &[Option<UnitId>]) -> Vec<u32> {
+    v.iter().map(|u| u.map_or(NO_BOAT, |u| u.0)).collect()
 }
 
 #[cfg(test)]

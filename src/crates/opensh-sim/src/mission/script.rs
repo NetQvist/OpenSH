@@ -8,6 +8,8 @@
 //!
 //! 1. notes the player's hits of the tick (torpedoes, shells, aircraft shot down, rams)
 //!    and every ship, boat or aircraft that died since the last tick ([`KillRecord`]);
+//!    with several player boats (multiplayer, ADR 0025) the hits of any of them, each
+//!    kill credited to one boat ([`MissionScript::killer`]);
 //! 2. wakes dormant units whose start delay ran out, and takes out the units whose route
 //!    ended that leave at its end (`DeleteOnLastWaypoint`);
 //! 3. completes objectives whose own goal is met (class destroyed, zone reached, tonnage);
@@ -18,6 +20,11 @@
 //! 5. delivers messages (a message to be repeated until received waits until the boat can
 //!    listen: surfaced or at periscope depth);
 //! 6. settles the mission's status (boat lost, failed, accomplished).
+//!
+//! The player boats are the units flagged `player` at the first tick: the first is the
+//! player's boat of single play; with several (multiplayer seats) a zone is reached when
+//! any boat is in it, a repeated message waits until any boat can listen, and the boat is
+//! lost when every one is.
 //!
 //! Everything iterates in file or id order; no randomness: the script is deterministic.
 //! Outputs are [`SimEventKind`] mission events and the script's own state, read by
@@ -369,6 +376,14 @@ pub struct MissionScript {
     dead: Vec<bool>,
     credit: crate::credit::PlayerCredit,
     player: Option<UnitId>,
+    /// The player boats beside `player` (multiplayer seats, in id order; set at the first
+    /// tick); empty in single play.
+    others: Vec<UnitId>,
+    /// Their crews when the mission started (same order as `others`).
+    others_crew_start: Vec<CrewCount>,
+    /// The boat each kill of [`Self::kills`] is credited to when several boats play
+    /// (`credit::PlayerCredit::by`; same order as the kills; empty in single play).
+    kill_by: Vec<Option<UnitId>>,
 }
 
 impl MissionScript {
@@ -475,6 +490,33 @@ impl MissionScript {
             .filter(|e| e.done)
             .map(|e| e.name.as_str())
             .collect()
+    }
+
+    /// The player boats: the player's boat, then the others of a multiplayer battle in id
+    /// order (set at the first tick; none before it).
+    pub fn players(&self) -> impl Iterator<Item = UnitId> + '_ {
+        self.player.into_iter().chain(self.others.iter().copied())
+    }
+
+    /// The player boat kill `i` of [`Self::kills`] is credited to: with several boats the
+    /// last to hit it (`credit::PlayerCredit::by`), in single play the player's boat;
+    /// `None` when it is not the player's.
+    pub fn killer(&self, i: usize) -> Option<UnitId> {
+        let k = self.kills.get(i)?;
+        if !k.by_player {
+            return None;
+        }
+        self.kill_by.get(i).copied().flatten().or(self.player)
+    }
+
+    /// The crew of player boat `boat` when the mission started (`None` before the first
+    /// tick or for a unit that is no player boat).
+    pub fn crew_start_of(&self, boat: UnitId) -> Option<CrewCount> {
+        if Some(boat) == self.player {
+            return self.crew_start;
+        }
+        let i = self.others.iter().position(|&b| b == boat)?;
+        self.others_crew_start.get(i).copied()
     }
 
     /// Units destroyed of a class (case-insensitive).
