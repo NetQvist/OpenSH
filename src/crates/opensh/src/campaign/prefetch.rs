@@ -150,6 +150,51 @@ impl ClassPrefetch {
         &self.vfs
     }
 
+    /// Asks for `classes` ([`Requests::request`]).
+    pub fn request<'a>(&self, classes: impl IntoIterator<Item = (&'a str, bool)>) {
+        self.requests().request(classes);
+    }
+
+    /// A handle that asks for classes from another thread ([`super::ahead`]).
+    pub fn requests(&self) -> Requests {
+        Requests {
+            inner: Arc::clone(&self.inner),
+            tx: self.tx.clone(),
+        }
+    }
+
+    /// Waits until every class asked for is read.
+    pub fn wait(&self) {
+        let mut s = self.inner.lock();
+        while s.pending > 0 && self.tx.is_some() {
+            s = self
+                .inner
+                .done
+                .wait(s)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Classes held and the bytes of their held files (tests, the benchmark).
+    pub fn held(&self) -> (usize, usize) {
+        (self.inner.lock().classes.len(), self.inner.preread.size().1)
+    }
+}
+
+/// Asks the read-ahead worker for classes ([`ClassPrefetch::requests`]).
+#[derive(Clone)]
+pub struct Requests {
+    inner: Arc<Inner>,
+    tx: Option<Sender<(String, bool)>>,
+}
+
+impl std::fmt::Debug for Requests {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Requests").finish_non_exhaustive()
+    }
+}
+
+impl Requests {
     /// Asks for `classes` (class ids as the campaign and the cover name them, each with
     /// whether its class may still be loaded: a submarine's whole model is then read
     /// too); a class already read ahead stays. Classes not asked for in [`KEEP_UPDATES`]
@@ -192,23 +237,6 @@ impl ClassPrefetch {
                 self.inner.preread.forget(f);
             }
         }
-    }
-
-    /// Waits until every class asked for is read.
-    pub fn wait(&self) {
-        let mut s = self.inner.lock();
-        while s.pending > 0 && self.tx.is_some() {
-            s = self
-                .inner
-                .done
-                .wait(s)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-
-    /// Classes held and the bytes of their held files (tests, the benchmark).
-    pub fn held(&self) -> (usize, usize) {
-        (self.inner.lock().classes.len(), self.inner.preread.size().1)
     }
 }
 

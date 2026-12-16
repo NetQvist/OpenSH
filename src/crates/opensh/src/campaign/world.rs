@@ -296,6 +296,11 @@ impl WorldRun {
         out
     }
 
+    /// Whether headquarters' report scan runs at an update at simulation second `at`.
+    pub fn report_due(&self, at: f64) -> bool {
+        at >= self.next_report
+    }
+
     /// The data set's switches this world runs under.
     pub fn rules(&self) -> &world::WorldRules {
         &self.world_rules

@@ -86,6 +86,21 @@ Coast defences are read ahead the same way: the worker builds its own `LandCatal
 reads a land class's `data/Land` folder (`.eqp`, `.sim`, `.zon` and the model `.dat`, which a
 site's strength reads as bytes), and the damage zones table (`Zones.cfg`) at the start, so
 `land::add_sites` of a land group entering reads nothing.
+**Streaming ahead** (`campaign::ahead::PlacementsAhead`): a streaming update (once a game
+minute) used to place the campaign's groups for the next update's time on the ticking
+thread, to know which classes to read ahead (the groups within 1.25 × the leave radius), and
+every tenth update headquarters' report scan placed every group in its reach (GWX, 1942:
+about 8 ms an update and 55 ms a scan). Both now run on a worker of the patrol: after an
+update the streamer hands it the next update's time, the area of the entering groups and,
+when the scan is due then, its reach (5 km wider: more than the boat's way in a minute); the
+worker places the groups (`Campaign::spawns_in`, kept in the campaign's placement memo),
+asks the class read-ahead for their classes and places the scan's groups. The next update
+waits for it first, then for the class reads, and finds the placements kept. Deterministic:
+a placement is a pure function of the entry, the time and the seed (`campaign/layers.md`,
+"Streaming"), so the worker only moves where it is made; a group outside the areas placed
+ahead is placed on the thread as before. The update keeps what needs the state (the groups
+leaving and entering, spawning their units, the air cover, the scan's reports).
+
 `real_campaign_ticks_read_no_files` runs two patrols of six hours on every configured set
 (stock, OAE, GWX), one off the Western Approaches and one along the Brittany coast (land
 sites met on the packs' sets), and checks that nothing is read on the ticking thread.

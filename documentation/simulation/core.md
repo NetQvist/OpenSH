@@ -250,6 +250,19 @@ lost unchanged (1289/96).
   The test asserts the best window under 60 µs. What the removed rows still cost (some
   20 µs at 281 rows) is spread over the systems' per-unit tables (fire, damage, crew,
   ASW, guns), each a few nanoseconds a row.
+- **Streaming ahead** (a patrol's streaming update, once a game minute; `game/threads.md`,
+  "Data on the simulation thread"): the update placed the campaign's groups for the next
+  update's time to read their classes ahead, and every tenth update headquarters' report
+  scan placed every group in its reach, both on the ticking thread (GWX 1942, timed inside
+  the update: about 16 ms an update, of it 7.8 for the read-ahead's placements and 5.4 for
+  the scans, each scan some 55 ms). A worker now makes both for the next update's time; the
+  update finds them in the campaign's placement memo: 2.6 ms left on the thread (spawning
+  the units 1.2, the streamer's own query 0.6, the rest of the world update 0.5). The
+  career soak, one day, 1942 seed 1, HEAD and the change side by side: the state's hash
+  every simulated hour and the end state's save text identical in both sets; the ticks
+  over 1 ms whose slowest part is the streaming GWX 1491 (20.1 s in all) → 720 (1.7 s),
+  stock 292 (9.4 s) → 169 (2.1 s); stock reached ×730 → ×783 asking for ×1024. The first
+  day of a GWX patrol is the harbour's (×160–163 either way).
 
 ## Detail levels (`detail`)
 

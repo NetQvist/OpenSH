@@ -258,3 +258,12 @@ has the history. With no open entries, the section just says _None._
 - Prevention / migrated to: when another session works in the same crate or docs, stage
   every file as a patch of the hunks checked (`git apply --cached`), docs included, and
   read `git diff --cached` just before committing.
+
+### 2026-12-16 — `soak.py --no-build` built the working tree into a baseline's folder
+- What happened: an A/B of two worktrees ran the same code twice (identical state dumps that
+  proved nothing); the times showed it, the baseline as cheap as the change.
+- Cause: with a fresh `--out` there was no stamp of a built binary, so `--no-build` quietly
+  built from the default `--src` (the working tree) into the baseline's target folder.
+- Fix: the A/B rerun with `--src <worktree>/src` per build.
+- Prevention / migrated to: `tools/soak.py` now fails on `--no-build` without a stamp; an
+  A/B gives every build its own `--src`, `--target-dir` and `--out`.

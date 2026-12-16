@@ -137,7 +137,9 @@ again; so `Campaign::spawns_in` keeps the placements of the last two times asked
 entry, made when an area first touches it (`PlacementMemo`; a placement is a pure function
 of the entry, the time and the seed, so a kept one is the one made again). GWX off Brest,
 4.8 simulated hours: 266,000 scripted placements walked 168 million legs (5.4 s) before;
-each entry is now walked once per update.
+each entry is now walked once per update. The memo is shared between threads (a lock), so
+the game makes the next update's placements on a worker and the update finds them kept
+(`game/threads.md`, "Data on the simulation thread").
 
 ## What the sim and game must do to use it
 1. At campaign start: `Campaign::load` once per data set (stock 0.3-0.7 s, OAE/GWX about

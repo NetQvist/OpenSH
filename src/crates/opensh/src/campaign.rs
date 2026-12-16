@@ -14,6 +14,7 @@
 //! ships sunk, the return to base, the report and the save), checked once per game second
 //! after the streaming.
 
+pub mod ahead;
 pub mod career;
 pub mod desk;
 pub mod import;
@@ -39,6 +40,11 @@ pub const STREAM_INTERVAL: f64 = 60.0;
 /// The read-ahead looks this much beyond the leave radius (`prefetch`; our choice: a
 /// quarter more, 60 km at the usual 200 km radius, far more than a minute's way).
 const READ_AHEAD_MARGIN: f64 = 1.25;
+
+/// The report scan's reach placed ahead this much wider (`ahead`; our choice: more than the
+/// boat's way in a game minute, so the scan finds its groups placed).
+const REPORT_AHEAD_MARGIN_M: f64 = 5_000.0;
+
 /// Mission `Type` code given to the player's boat (submarines are 200..299; the class
 /// decides the rest).
 const PLAYER_TYPE_CODE: i64 = 200;
@@ -105,6 +111,9 @@ pub struct PatrolStreamer {
     /// The data, its spawned classes' files read ahead (`prefetch`).
     vfs: Vfs,
     catalog: UnitCatalog,
+    /// The next update's placements made ahead (`ahead`). Before `prefetch`: it holds a
+    /// handle on the read-ahead, which ends only once this has gone.
+    ahead: ahead::PlacementsAhead,
     prefetch: prefetch::ClassPrefetch,
     start: PatrolStart,
     next_update: f64,
@@ -342,7 +351,8 @@ impl PatrolStreamer {
             .offset(state.bodies[player.index()].position)
             .wrapped()
             .to_geo();
-        let next = self.time_at(self.next_update.max(state.tick.seconds()));
+        let at = self.next_update.max(state.tick.seconds());
+        let next = self.time_at(at);
         // Groups enter within the radius and stay to the leave factor; a margin for the
         // boat's and the groups' way until the next update. (The other boats' reports
         // reach farther, but read only the classes' `.cfg`s, all read ahead at the start.)
@@ -354,13 +364,6 @@ impl PatrolStreamer {
             .map(str::to_string)
             .collect();
         classes.insert(state.class_of(player).name.clone());
-        for g in self.campaign.spawns_in(
-            next,
-            &opensh_campaign::Area::around(centre, reach),
-            self.seed,
-        ) {
-            classes.extend(g.units.into_iter().map(|u| u.class));
-        }
         // A class the scenario has loaded is not loaded again (only its units' files are
         // read): its whole model is not needed.
         let loaded: BTreeSet<String> = state
@@ -368,11 +371,21 @@ impl PatrolStreamer {
             .iter()
             .map(|c| c.name.to_ascii_lowercase())
             .collect();
-        self.prefetch.request(
-            classes
-                .iter()
-                .map(|c| (c.as_str(), !loaded.contains(&c.to_ascii_lowercase()))),
-        );
+        let reports = self.world.report_due(at).then(|| {
+            opensh_campaign::Area::around(
+                centre,
+                self.world.reports.contacts.reach_m() + REPORT_AHEAD_MARGIN_M,
+            )
+        });
+        // The groups' placements and the classes they need are made on a worker.
+        self.ahead.send(ahead::Job {
+            t: next,
+            seed: self.seed,
+            entering: opensh_campaign::Area::around(centre, reach),
+            reports,
+            classes,
+            loaded,
+        });
     }
 
     /// The read-ahead's classes held and the bytes of their held files.
@@ -382,7 +395,9 @@ impl PatrolStreamer {
 
     /// One streaming update around the player's boat now.
     pub fn update(&mut self, state: &mut SimState) {
-        // The classes asked for after the last update are in memory (`prefetch`).
+        // The placements made ahead are kept and the classes asked for after the last
+        // update are in memory (`ahead`, `prefetch`).
+        self.ahead.wait();
         self.prefetch.wait();
         self.update_now(state);
         self.read_ahead(state);
@@ -856,6 +871,7 @@ pub fn patrol_scenario_with(
         streamer: Streamer::new(start.radius_m, seed),
         vfs: prefetch.vfs().clone(),
         catalog,
+        ahead: ahead::PlacementsAhead::new(Arc::clone(&campaign_arc), prefetch.requests()),
         prefetch,
         start: start.clone(),
         next_update: 0.0,

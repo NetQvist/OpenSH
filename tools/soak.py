@@ -15,7 +15,7 @@ every warning. Prints one line per run and the problems found.
 Options: --jobs N (parallel runs, default half the cores), --target-dir DIR (default
 $OPENSH_BUILD/soak, else src/target), --src DIR (the workspace to build, default src/; e.g. a
 clean worktree's), --out DIR (logs and summaries, default tools/local/soak), --no-build (use
-the last built binary). Data sets come from OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX,
+the binary last built into the same --out; fails when there is none). Data sets come from OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX,
 else ../assets/<set> relative to src/. Exit code 1 when a run failed or found a problem.
 """
 
@@ -145,7 +145,11 @@ def main() -> int:
         target = Path(os.environ["OPENSH_BUILD"]) / "soak"
     a.out.mkdir(parents=True, exist_ok=True)
     stamp = a.out / "exe.txt"
-    if a.no_build and stamp.exists():
+    if a.no_build:
+        # Never build behind --no-build: a fresh --out has no stamp, and building would take
+        # the default --src (the working tree), not the build meant.
+        if not stamp.exists():
+            sys.exit(f"--no-build: no {stamp} (run once without --no-build into this --out)")
         exe = Path(stamp.read_text().strip())
     else:
         exe = build(a.src.resolve(), target)
