@@ -489,7 +489,12 @@ fn set_camera(view: &mut View, mode: crate::view::ViewMode, zoomed: bool, snap: 
         {
             view.set_mode(crate::view::ViewMode::External);
             view.enter_free_here(&snapshot_poses(snap), snap.player.as_ref().map(|p| p.id));
-            if let Some(h) = std::env::var("DBG_FREE_Y").ok().and_then(|v| v.parse::<f64>().ok()) { view.free_eye.y = h; }
+            if let Some(h) = std::env::var("DBG_FREE_Y")
+                .ok()
+                .and_then(|v| v.parse::<f64>().ok())
+            {
+                view.free_eye.y = h;
+            }
         }
         return;
     }

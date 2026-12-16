@@ -119,7 +119,8 @@ impl Renderer {
         handle: UiTextureHandle,
         field: &crate::ui2d::UiField<'_>,
     ) -> bool {
-        self.ui.set_field(&self.ctx.device, &self.ctx.queue, handle, field)
+        self.ui
+            .set_field(&self.ctx.device, &self.ctx.queue, handle, field)
     }
 
     /// Writes new pixels (`width`×`height` RGBA8 sRGB, straight alpha) into a 2D interface

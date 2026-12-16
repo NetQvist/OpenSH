@@ -352,7 +352,8 @@ fn gpu_weather_thin_clouds_show_in_clear_weather() {
     };
     r.set_cloud_layers(&[Some(&layer(0)), None, None]).unwrap();
     assert_eq!(render(&mut r, &s, 1.0), clear);
-    r.set_cloud_layers(&[Some(&layer(160)), None, None]).unwrap();
+    r.set_cloud_layers(&[Some(&layer(160)), None, None])
+        .unwrap();
     let thin = render(&mut r, &s, 1.0);
     let zenith = |img: &RgbaImage| img.pixel(160, 2);
     let blueness = |p: [u8; 4]| f32::from(p[2]) - f32::from(p[0]);

@@ -5,10 +5,10 @@
 //! the colour tables by sun height and weather type.
 
 use anyhow::{Context, Result};
+use glam::Vec3;
 use opensh_render::scene::{ColorSpace, TextureData};
 use opensh_render::{SkyImages, SkyLook};
 use opensh_vfs::Vfs;
-use glam::Vec3;
 use opensh_world::{EnvColorSet, RgbaImage, SeaRegion, SkyDome, SkyScene};
 
 use crate::textures::load_tga;

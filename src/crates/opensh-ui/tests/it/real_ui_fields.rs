@@ -38,7 +38,11 @@ fn real_ui_fields_census() {
             let Some(sf) = ui.textures.field(id) else {
                 continue;
             };
-            let path = ui.textures.get(id).map(|t| t.path.clone()).unwrap_or_default();
+            let path = ui
+                .textures
+                .get(id)
+                .map(|t| t.path.clone())
+                .unwrap_or_default();
             let stem = path.rsplit('/').next().unwrap_or(&path).to_string();
             let is_font = font_textures.contains(&id);
             let mut counts = [0usize; 4];
@@ -56,7 +60,10 @@ fn real_ui_fields_census() {
                 };
                 counts[k] += 1;
                 if !is_font || (label == "stock" && stem == "fphunt12.tga") {
-                    println!("[{label}]   {stem} {:>3},{:>3} {:>3}x{:<3} {verdict:?}", rect.x, rect.y, rect.w, rect.h);
+                    println!(
+                        "[{label}]   {stem} {:>3},{:>3} {:>3}x{:<3} {verdict:?}",
+                        rect.x, rect.y, rect.w, rect.h
+                    );
                 }
             }
             bytes += sf.bytes();

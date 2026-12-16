@@ -256,7 +256,15 @@ fn main() -> Result<()> {
         } else {
             GpuUi::default()
         };
-        render_gpu(&list, &ui, gpu, (width, height), [r, g, b], args.bench, graphics)?
+        render_gpu(
+            &list,
+            &ui,
+            gpu,
+            (width, height),
+            [r, g, b],
+            args.bench,
+            graphics,
+        )?
     } else {
         raster::rasterize(&list, &ui.textures, width, height, [r, g, b, 255])
     };

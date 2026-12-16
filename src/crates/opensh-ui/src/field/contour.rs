@@ -58,11 +58,7 @@ impl Grid<'_> {
             ((0.5 - a0) / (a1 - a0)).clamp(0.0, 1.0)
         };
         let (x0, y0) = (i as f32 + 0.5, j as f32 + 0.5);
-        if vertical {
-            [x0, y0 + t]
-        } else {
-            [x0 + t, y0]
-        }
+        if vertical { [x0, y0 + t] } else { [x0 + t, y0] }
     }
 }
 

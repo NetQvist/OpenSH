@@ -165,7 +165,12 @@ pub fn sample(rgb: &[[u8; 3]], fw: usize, fh: usize, x: f32, y: f32) -> f32 {
         let j = (j as i64).clamp(0, fh as i64 - 1) as usize;
         rgb[j * fw + i].map(|c| f32::from(c) / 255.0)
     };
-    let (a, b, c, d) = (at(bx, by), at(bx + 1.0, by), at(bx, by + 1.0), at(bx + 1.0, by + 1.0));
+    let (a, b, c, d) = (
+        at(bx, by),
+        at(bx + 1.0, by),
+        at(bx, by + 1.0),
+        at(bx + 1.0, by + 1.0),
+    );
     let v: [f32; 3] = std::array::from_fn(|k| {
         let top = a[k] + (b[k] - a[k]) * tx;
         let bottom = c[k] + (d[k] - c[k]) * tx;
@@ -191,7 +196,9 @@ fn bilinear(alpha: &[f32], w: usize, h: usize, x: f32, y: f32) -> f32 {
 /// True if a partly covered texel lies away from every edge (no 8-neighbour, or itself, on
 /// the other side of one half than the rest).
 fn is_soft(alpha: &[f32], w: usize, h: usize) -> bool {
-    let at = |i: i64, j: i64| alpha[(j.clamp(0, h as i64 - 1) as usize) * w + i.clamp(0, w as i64 - 1) as usize];
+    let at = |i: i64, j: i64| {
+        alpha[(j.clamp(0, h as i64 - 1) as usize) * w + i.clamp(0, w as i64 - 1) as usize]
+    };
     for j in 0..h as i64 {
         for i in 0..w as i64 {
             let a = at(i, j);
@@ -280,7 +287,13 @@ fn build(alpha: &[f32], w: usize, h: usize, restore: bool) -> RectField {
     for j in 0..h {
         for i in 0..w {
             let a = alpha[j * w + i];
-            let d = sample(&rgb, fw, fh, (i as f32 + 0.5) * s as f32, (j as f32 + 0.5) * s as f32);
+            let d = sample(
+                &rgb,
+                fw,
+                fh,
+                (i as f32 + 0.5) * s as f32,
+                (j as f32 + 0.5) * s as f32,
+            );
             let diff = ((d + 0.5).clamp(0.0, 1.0) - a).abs() * 255.0;
             sum += diff;
             max = max.max(diff);
@@ -367,11 +380,12 @@ impl ShapeField {
             a
         };
         let tag = opensh_memtrack::current();
-        let built = opensh_core::parallel::map(new.len(), opensh_core::parallel::all_cores(), |i| {
-            let _tag = opensh_memtrack::scope(tag);
-            let r = &new[i];
-            rect_field(&alpha_of(r), r.w as usize, r.h as usize)
-        });
+        let built =
+            opensh_core::parallel::map(new.len(), opensh_core::parallel::all_cores(), |i| {
+                let _tag = opensh_memtrack::scope(tag);
+                let r = &new[i];
+                rect_field(&alpha_of(r), r.w as usize, r.h as usize)
+            });
         for (rect, result) in new.into_iter().zip(built) {
             let (verdict, rgb) = match result {
                 Ok(f) => (Verdict::Field(f.stats), f.rgb),
@@ -401,12 +415,19 @@ impl ShapeField {
     /// atlas about as wide as tall; `None` if there are none.
     pub fn atlas(&self) -> Option<FieldAtlas> {
         let s = FIELD_SCALE;
-        let mut order: Vec<&Entry> = self.entries.iter().filter(|e| e.verdict.is_field()).collect();
+        let mut order: Vec<&Entry> = self
+            .entries
+            .iter()
+            .filter(|e| e.verdict.is_field())
+            .collect();
         if order.is_empty() {
             return None;
         }
         order.sort_by_key(|e| std::cmp::Reverse(e.rect.h));
-        let area: u64 = order.iter().map(|e| u64::from(e.rect.w * s) * u64::from(e.rect.h * s)).sum();
+        let area: u64 = order
+            .iter()
+            .map(|e| u64::from(e.rect.w * s) * u64::from(e.rect.h * s))
+            .sum();
         let widest = order.iter().map(|e| e.rect.w * s).max().unwrap_or(1);
         let width = widest.max((area as f64).sqrt().ceil() as u32);
         let (mut x, mut y, mut row) = (0u32, 0u32, 0u32);

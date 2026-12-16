@@ -287,7 +287,10 @@ pub(super) fn build(segs: &[Segment], l: &Lattice, range: f32) -> (Vec<[f32; 3]>
                     continue;
                 }
                 let p = l.at(i, j);
-                let mid = [p[0] + 0.5 * l.step * di as f32, p[1] + 0.5 * l.step * dj as f32];
+                let mid = [
+                    p[0] + 0.5 * l.step * di as f32,
+                    p[1] + 0.5 * l.step * dj as f32,
+                ];
                 let t = plain_at(mid, inside_at(2 * i + di, 2 * j + dj));
                 if (m > 0.0) != (t > 0.0) && t.abs() > tiny {
                     bad[k] = true;

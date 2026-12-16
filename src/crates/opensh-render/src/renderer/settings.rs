@@ -441,7 +441,10 @@ impl Renderer {
     /// as stored; under the model sky the clear-weather one is drawn at the deck's height
     /// and tiling by its alpha while the weather is clear (cover below a half). `None` (or
     /// a texture with no alpha anywhere, as stock's clear one) draws no clouds of that type.
-    pub fn set_cloud_layers(&mut self, layers: &[Option<&TextureData>; 3]) -> Result<(), RenderError> {
+    pub fn set_cloud_layers(
+        &mut self,
+        layers: &[Option<&TextureData>; 3],
+    ) -> Result<(), RenderError> {
         for t in layers.iter().flatten() {
             t.validate()?;
         }

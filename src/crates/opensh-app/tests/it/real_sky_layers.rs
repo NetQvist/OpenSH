@@ -43,8 +43,14 @@ fn real_sky_layers_clear_clouds_and_sea_reflection() {
             let rings = &images.cloud_rings;
             let rim = rings.first().map_or(0.0, |r| r.1);
             let top = rings.last().map_or(1.0, |r| r.1);
-            println!("[{label}] {region:?} cloud dome: {} rings, rim {rim}", rings.len());
-            assert!(rings.len() > 10 && rim > 0.5 && top < 0.05, "[{label}] {rings:?}");
+            println!(
+                "[{label}] {region:?} cloud dome: {} rings, rim {rim}",
+                rings.len()
+            );
+            assert!(
+                rings.len() > 10 && rim > 0.5 && top < 0.05,
+                "[{label}] {rings:?}"
+            );
             let r = images.reflection.as_ref().expect("reflection picture");
             assert_eq!(
                 (r.width, r.height),

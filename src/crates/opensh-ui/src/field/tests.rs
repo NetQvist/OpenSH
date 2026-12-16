@@ -25,17 +25,29 @@ fn coverage(w: usize, h: usize, inside: impl Fn(f32, f32) -> bool) -> Vec<f32> {
 
 fn field_at(f: &RectField, w: usize, h: usize, x: f32, y: f32) -> f32 {
     let s = FIELD_SCALE as f32;
-    sample(&f.rgb, w * FIELD_SCALE as usize, h * FIELD_SCALE as usize, x * s, y * s)
+    sample(
+        &f.rgb,
+        w * FIELD_SCALE as usize,
+        h * FIELD_SCALE as usize,
+        x * s,
+        y * s,
+    )
 }
 
 #[test]
 fn a_square_keeps_its_place_and_gets_sharp_corners() {
     let (w, h) = (12, 12);
-    let a = coverage(w, h, |x, y| (3.0..9.0).contains(&x) && (3.0..9.0).contains(&y));
+    let a = coverage(w, h, |x, y| {
+        (3.0..9.0).contains(&x) && (3.0..9.0).contains(&y)
+    });
     let f = rect_field(&a, w, h).expect("a square gets a field");
     assert_eq!(f.stats.corners, 4, "{:?}", f.stats);
     assert!(f.stats.max_area <= MAX_AREA_DIFF, "{:?}", f.stats);
-    assert!(f.stats.mean_1x < 8.0 && f.stats.max_1x < 40.0, "{:?}", f.stats);
+    assert!(
+        f.stats.mean_1x < 8.0 && f.stats.max_1x < 40.0,
+        "{:?}",
+        f.stats
+    );
     // The edges where the art has them.
     for &(x, y) in &[(6.0, 3.0), (9.0, 6.0), (6.0, 9.0), (3.0, 6.0)] {
         assert!(field_at(&f, w, h, x, y).abs() < 0.08, "edge at {x},{y}");
@@ -72,7 +84,9 @@ fn soft_art_and_plain_pictures_keep_their_bitmaps() {
     let fade: Vec<f32> = (0..10 * 4).map(|k| (k % 10) as f32 / 9.0).collect();
     assert_eq!(rect_field(&fade, 10, 4).err(), Some(Verdict::Soft));
     // A see-through stroke (alpha 0.4 everywhere on it).
-    let glass: Vec<f32> = (0..8 * 8).map(|k| if (3..5).contains(&(k % 8)) { 0.4 } else { 0.0 }).collect();
+    let glass: Vec<f32> = (0..8 * 8)
+        .map(|k| if (3..5).contains(&(k % 8)) { 0.4 } else { 0.0 })
+        .collect();
     assert_eq!(rect_field(&glass, 8, 8).err(), Some(Verdict::Soft));
     // Fully opaque or empty: no outline.
     assert_eq!(rect_field(&[1.0; 16], 4, 4).err(), Some(Verdict::NoEdge));
@@ -82,7 +96,9 @@ fn soft_art_and_plain_pictures_keep_their_bitmaps() {
 #[test]
 fn a_one_texel_stroke_survives() {
     let (w, h) = (7, 10);
-    let a: Vec<f32> = (0..w * h).map(|k| if k % w == 3 { 1.0 } else { 0.0 }).collect();
+    let a: Vec<f32> = (0..w * h)
+        .map(|k| if k % w == 3 { 1.0 } else { 0.0 })
+        .collect();
     let f = rect_field(&a, w, h).expect("a stroke gets a field");
     // Two field texels per texel: the middle of a one-texel stroke reads a quarter texel.
     assert!(field_at(&f, w, h, 3.5, 5.0) > 0.2);
@@ -139,11 +155,17 @@ fn a_needle_keeps_its_shape_pivot_and_tip() {
     let (bx, by) = (bx / bn, by / bn);
     // As the bitmap's own half-cut (what the GPU draws magnified without a field): the
     // same place to 1/20 texel, the same area to 2 %.
-    assert!((fx - bx).abs() < 0.05 && (fy - by).abs() < 0.05, "field {fx},{fy} cut {bx},{by}");
+    assert!(
+        (fx - bx).abs() < 0.05 && (fy - by).abs() < 0.05,
+        "field {fx},{fy} cut {bx},{by}"
+    );
     assert!((fn_ - bn).abs() / bn < 0.02, "area {fn_} against {bn}");
     // As the shape the art was drawn from: within a fifth of a texel (a cut of
     // anti-aliased coverage widens strokes thinner than two texels a little).
-    assert!((fx - ax).abs() < 0.2 && (fy - ay).abs() < 0.2, "field {fx},{fy} art {ax},{ay}");
+    assert!(
+        (fx - ax).abs() < 0.2 && (fy - ay).abs() < 0.2,
+        "field {fx},{fy} art {ax},{ay}"
+    );
     // The hub's centre (the pivot) is the deepest point of the field there.
     assert!(field_at(&f, w, h, 6.0, 24.0) > 2.0 * FIELD_RANGE / 2.0 - 0.1);
     // The tip ends where the art's does (within half a texel).
@@ -173,10 +195,26 @@ fn a_hair_thin_tip_keeps_its_bitmap() {
 #[test]
 fn rectangles_from_sources() {
     let r = TexelRect::from_src(480.0, 93.0002, 30.0, 122.0, 512, 512).expect("whole texels");
-    assert_eq!(r, TexelRect { x: 480, y: 93, w: 30, h: 122 });
+    assert_eq!(
+        r,
+        TexelRect {
+            x: 480,
+            y: 93,
+            w: 30,
+            h: 122
+        }
+    );
     // Mirrored.
     let m = TexelRect::from_src(40.0, 0.0, -10.0, 8.0, 64, 64).expect("mirrored");
-    assert_eq!(m, TexelRect { x: 30, y: 0, w: 10, h: 8 });
+    assert_eq!(
+        m,
+        TexelRect {
+            x: 30,
+            y: 0,
+            w: 10,
+            h: 8
+        }
+    );
     assert!(TexelRect::from_src(1.5, 0.0, 4.0, 4.0, 64, 64).is_none());
     assert!(TexelRect::from_src(60.0, 0.0, 8.0, 4.0, 64, 64).is_none());
 }
@@ -197,20 +235,38 @@ fn a_texture_field_packs_its_rectangles_and_fills_empty_colours() {
         }
     }
     let mut field = ShapeField::default();
-    let a = TexelRect { x: 0, y: 0, w: 8, h: 8 };
-    let b = TexelRect { x: 8, y: 0, w: 8, h: 8 };
+    let a = TexelRect {
+        x: 0,
+        y: 0,
+        w: 8,
+        h: 8,
+    };
+    let b = TexelRect {
+        x: 8,
+        y: 0,
+        w: 8,
+        h: 8,
+    };
     field.add(&mut rgba, w, &[a, b]);
     assert!(field.verdict(&a).is_some_and(|v| v.is_field()));
     assert_eq!(field.verdict(&b), Some(Verdict::Soft));
     let atlas = field.atlas().expect("one field");
-    assert_eq!((atlas.width, atlas.height), (8 * FIELD_SCALE, 8 * FIELD_SCALE));
+    assert_eq!(
+        (atlas.width, atlas.height),
+        (8 * FIELD_SCALE, 8 * FIELD_SCALE)
+    );
     assert_eq!(atlas.rects, vec![(a, [0, 0])]);
     // The empty texel in the corner took the square's colour; its alpha stayed 0.
     assert_eq!(&rgba[0..4], &[200, 10, 10, 0]);
     // The fade's texels are untouched.
     assert_eq!(&rgba[(8 * 4)..(8 * 4 + 4)], &[0, 0, 0, 0]);
     // A crop of the same cell one texel narrower has a field of its own beside it.
-    let a2 = TexelRect { x: 1, y: 0, w: 7, h: 8 };
+    let a2 = TexelRect {
+        x: 1,
+        y: 0,
+        w: 7,
+        h: 8,
+    };
     field.add(&mut rgba, w, &[a2]);
     assert!(field.verdict(&a2).is_some_and(|v| v.is_field()));
     let atlas = field.atlas().expect("two fields");

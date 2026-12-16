@@ -17,7 +17,10 @@ fn cover(x: u32, y: u32, inside: &impl Fn(f32, f32) -> bool) -> u8 {
     let mut n = 0u32;
     for sj in 0..16 {
         for si in 0..16 {
-            if inside(x as f32 + (si as f32 + 0.5) / 16.0, y as f32 + (sj as f32 + 0.5) / 16.0) {
+            if inside(
+                x as f32 + (si as f32 + 0.5) / 16.0,
+                y as f32 + (sj as f32 + 0.5) / 16.0,
+            ) {
                 n += 1;
             }
         }
@@ -25,8 +28,18 @@ fn cover(x: u32, y: u32, inside: &impl Fn(f32, f32) -> bool) -> u8 {
     ((n as f32 / 256.0) * 255.0).round() as u8
 }
 
-const SQUARE: TexelRect = TexelRect { x: 0, y: 0, w: 16, h: 16 };
-const NEEDLE: TexelRect = TexelRect { x: 16, y: 0, w: 12, h: 30 };
+const SQUARE: TexelRect = TexelRect {
+    x: 0,
+    y: 0,
+    w: 16,
+    h: 16,
+};
+const NEEDLE: TexelRect = TexelRect {
+    x: 16,
+    y: 0,
+    w: 12,
+    h: 30,
+};
 
 /// A 32×32 texture: a light square with sharp corners (texels 4–12) and a two-tone needle
 /// on a hub (pivot at 22, 24), both anti-aliased, with their shape fields.
@@ -167,7 +180,10 @@ fn gpu_fields_sharpen_magnified_art_in_place() {
     save(&with, "gpu-fields-square-field.png");
     save(&without, "gpu-fields-square-bitmap.png");
     let (cw, cb) = (centroid(&with), centroid(&without));
-    assert!((cw.0 - cb.0).abs() < 0.25 && (cw.1 - cb.1).abs() < 0.25, "{cw:?} {cb:?}");
+    assert!(
+        (cw.0 - cb.0).abs() < 0.25 && (cw.1 - cb.1).abs() < 0.25,
+        "{cw:?} {cb:?}"
+    );
     assert!((cw.2 - cb.2).abs() / cb.2 < 0.03, "light {cw:?} {cb:?}");
     let (sw, sb) = (soft(&with, 180), soft(&without, 180));
     assert!(sw * 3 < sb, "rim {sw} vs {sb}");
@@ -196,7 +212,10 @@ fn gpu_fields_sharpen_magnified_art_in_place() {
     save(&without, "gpu-fields-needle-bitmap.png");
     let (cw, cb) = (centroid(&with), centroid(&without));
     // Within an eighth of a texel (the bitmap's blur spreads the faint tip's light).
-    assert!((cw.0 - cb.0).abs() < 0.5 && (cw.1 - cb.1).abs() < 0.5, "{cw:?} {cb:?}");
+    assert!(
+        (cw.0 - cb.0).abs() < 0.5 && (cw.1 - cb.1).abs() < 0.5,
+        "{cw:?} {cb:?}"
+    );
     assert!((cw.2 - cb.2).abs() / cb.2 < 0.04, "light {cw:?} {cb:?}");
     // The hub is 40 at its darkest.
     let (sw, sb) = (soft(&with, 36), soft(&without, 36));
@@ -208,5 +227,8 @@ fn gpu_fields_sharpen_magnified_art_in_place() {
         .filter(|p| p[0] > 150)
         .map(|p| (p[1], p[2]))
         .max();
-    assert!(reddest.is_some_and(|(g, b)| g < 70 && b < 60), "{reddest:?}");
+    assert!(
+        reddest.is_some_and(|(g, b)| g < 70 && b < 60),
+        "{reddest:?}"
+    );
 }
