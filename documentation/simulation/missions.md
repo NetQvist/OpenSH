@@ -54,7 +54,13 @@ positions in the scenario's frame (`SimState::mission_origin`, set by the loader
 fits for the date (`asw::equip_units`); never a player unit; new ids follow the existing
 ones. `mission::remove_units(state, &ids)` takes units out: not alive, `UnitInfo::removed` /
 `UnitView::removed` set, no `Sunk` event; the snapshot keeps their entries so
-`units[id.index()]` stays valid (the game skips removed units). Ids are never reused. Test
+`units[id.index()]` stays valid (the game skips removed units). Ids are never reused. A
+removed unit is released for good (`SimState::release_units`, `UnitInfo::released`: the
+systems free its rows, `core.md`, "Long patrols") unless the mission script can still bring
+it back: a held-back (dormant) unit whose group has not entered yet
+(`MissionScript::may_return`; an instance event's delete before its spawn, never in the
+data). Nothing else brings a removed unit back: groups that leave the campaign's radius
+come back as new units with new ids, and a landed aircraft is done. Test
 `real_missions_spawn_and_remove_groups` (all three sets: a mission's groups added again,
 run, removed, run; bit-identical twice).
 

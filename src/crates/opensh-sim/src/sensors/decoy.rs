@@ -160,6 +160,14 @@ impl DecoyState {
         }
     }
 
+    /// A unit taken out of the scenario for good (`SimState::release_unit`): its decoy
+    /// type is freed (the decoys it launched carry their own).
+    pub(super) fn release(&mut self, id: UnitId) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            r.kind = None;
+        }
+    }
+
     /// A unit's decoy type.
     pub fn launcher(&self, id: UnitId) -> Option<&DecoyType> {
         self.rows.get(id.index())?.kind.as_ref()

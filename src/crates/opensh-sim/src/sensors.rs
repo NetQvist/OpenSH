@@ -426,6 +426,17 @@ impl SensorState {
     pub fn release(&mut self, id: UnitId) {
         self.tracks.release_row(id.index());
         self.acoustic.release(id);
+        self.radar.release(id);
+        self.warning.release(id);
+        self.decoys.release(id);
+    }
+
+    /// Drops the other observers' idle visual, hydrophone and sonar tracks of the targets
+    /// `gone` names (units released for good, `SimState::release_unit`): no pass visits
+    /// them again and nothing reads a track that is not held (`table::TrackTable::forget`).
+    pub fn forget_released(&mut self, gone: impl Fn(usize) -> bool) {
+        self.tracks.forget(&gone);
+        self.acoustic.forget(&gone);
     }
 
     /// The contacts an observer currently holds, in target order, with bearing and range

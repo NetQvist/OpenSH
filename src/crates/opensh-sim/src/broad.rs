@@ -293,6 +293,24 @@ impl<T> SparseRow<T> {
         self.ids.iter().map(|&i| i as usize).zip(self.values.iter())
     }
 
+    /// Keeps the ids for which `keep` returns true (called once per id held, in
+    /// increasing order); gives the room back when the row ends up empty.
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(usize, &T) -> bool) {
+        let mut k = 0;
+        for i in 0..self.ids.len() {
+            if keep(self.ids[i] as usize, &self.values[i]) {
+                self.ids.swap(k, i);
+                self.values.swap(k, i);
+                k += 1;
+            }
+        }
+        self.ids.truncate(k);
+        self.values.truncate(k);
+        if k == 0 {
+            *self = Self::default();
+        }
+    }
+
     /// Moves `cursor` (a pass's position, starting at 0, ids increasing from one call to
     /// the next) to where `id` is or would go, and gives its value if the row has one.
     pub(crate) fn seek(&mut self, cursor: &mut usize, id: usize) -> Option<&mut T> {
@@ -376,6 +394,10 @@ mod tests {
         *row.get_mut(3).unwrap() = 8;
         assert_eq!(row.get(3), Some(&8));
         assert!(row.get_mut(4).is_none());
+        row.retain(|id, &v| id != 9 && v != 3);
+        assert_eq!(row.iter().collect::<Vec<_>>(), vec![(3, &8), (40, &5)]);
+        row.retain(|_, _| false);
+        assert!(row.is_empty() && row.end() == 0);
     }
 
     #[test]

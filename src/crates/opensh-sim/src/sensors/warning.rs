@@ -249,6 +249,18 @@ impl WarningState {
         self.rows.push(Row::default());
     }
 
+    /// A unit taken out of the scenario for good (`SimState::release_unit`): its sets,
+    /// bands and signals are freed (a removed unit's receiver does not work, [`update`]).
+    pub(super) fn release(&mut self, id: UnitId) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            r.set = None;
+            r.bands = Vec::new();
+            r.snorkel = None;
+            r.snorkel_bands = Vec::new();
+            r.signals = Vec::new();
+        }
+    }
+
     /// Fits (or removes) a unit's receiver; it starts switched on.
     pub fn set_receiver(&mut self, id: UnitId, set: Option<ElectronicSet>) {
         if let Some(r) = self.rows.get_mut(id.index()) {

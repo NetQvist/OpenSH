@@ -36,6 +36,32 @@ impl DamageState {
         self.keel.on_spawn();
     }
 
+    /// A unit taken out of the scenario for good (`SimState::release_unit`): its
+    /// compartments, equipment, zones, flooding model and keel strain are freed. The hull,
+    /// the hull damage, the loss and the sinking motion stay (a removed wreck goes on
+    /// settling as before); only live units are hit, flooded or repaired.
+    pub(crate) fn release(&mut self, id: UnitId) {
+        if let Some(row) = self.rows.get_mut(id.index()) {
+            row.flooded = Vec::new();
+            row.inflow = Vec::new();
+            row.capacity = Vec::new();
+            row.leak = Vec::new();
+            row.breach = Vec::new();
+            row.zone_damage = Vec::new();
+            row.hole = Vec::new();
+            row.destroyed = Vec::new();
+            row.equipment = Vec::new();
+            row.item_damage = Vec::new();
+            row.zones = Vec::new();
+            row.item_destroyed = Vec::new();
+            row.item_status = Vec::new();
+            row.flood_level = Vec::new();
+            row.spans = Vec::new();
+            row.flood = None;
+        }
+        self.keel.release(id);
+    }
+
     /// Repairs a share (0..1) of a unit's hull damage, flooding, leaks and equipment damage
     /// (a supply boat's quick repair, a port's full one; `opensh_campaign::world`). A share of
     /// 1 also restores destroyed equipment and compartments.

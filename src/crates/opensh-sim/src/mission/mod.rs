@@ -1229,17 +1229,38 @@ pub fn spawn_group(
 
 /// Removes units from a running scenario (campaign traffic streaming out): they stop
 /// taking part (marked not alive and [`crate::state::UnitInfo::removed`], left out of the
-/// snapshot) without a `Sunk` event. Ids stay stable: the slots are never reused.
+/// snapshot) without a `Sunk` event. Ids stay stable: the slots are never reused. A unit
+/// the mission script can still bring back (held back and not yet entered,
+/// [`script::MissionScript::may_return`]) keeps its rows; every other one is released for
+/// good ([`SimState::release_units`]: the systems free what they keep for it).
 pub fn remove_units(state: &mut SimState, ids: &[UnitId]) {
-    for id in ids {
+    let script = state.mission.take();
+    remove_units_unless(state, ids, |id| {
+        script.as_ref().is_some_and(|s| s.may_return(id))
+    });
+    state.mission = script;
+}
+
+/// [`remove_units`], with `may_return` telling the units a script can bring back (kept
+/// whole); the others are released for good ([`SimState::release_units`]).
+pub(crate) fn remove_units_unless(
+    state: &mut SimState,
+    ids: &[UnitId],
+    may_return: impl Fn(UnitId) -> bool,
+) {
+    let mut gone = Vec::new();
+    for &id in ids {
         if let Some(u) = state.units.get_mut(id.index())
             && !u.player
         {
             u.alive = false;
             u.removed = true;
-            state.release_unit(*id);
+            if !may_return(id) {
+                gone.push(id);
+            }
         }
     }
+    state.release_units(&gone);
 }
 
 /// An AI route from mission waypoints. A waypoint `Speed` of 0 keeps the current speed

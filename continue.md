@@ -35,10 +35,15 @@ Hand-off note, 2026-12-16. Not part of the documentation; update or remove it as
     printed); only engine faults fail. Stock 1940, 1942 and 1943 (seed 1) pass.
   - OAE 1943:1 passes (lost in combat to a destroyer 175 km off Brest; "InBase" after a
     loss is the soak's label, not a docking). Its save round trips are fixed (joining
-    traffic keeps its fit date). The heap still grows +4.0 MB per simulated day (was 5.5),
-    just under the soak's limit: the rows of units in play are as wide as all units ever
-    streamed in (about 20 KB per streamed unit); fixing that needs sparse track rows or
-    reused unit slots (`documentation/simulation/core.md`, "Long patrols").
+    traffic keeps its fit date). Heap growth is down to +2.4 MB per simulated day (was 5.5):
+    sparse sensor track rows, and every system frees a unit removed for good
+    (`SimState::release_units`). The heap is flat while the patrol is quiet; what is left
+    follows the traffic, plus about 6 KB of fixed-size row per unit ever streamed in (only
+    sparse or boxed tables would free it). Open: spent torpedoes and sunk ships still in a
+    group keep their rows; removed ships' searchlights and survivors' lifeboats were not
+    checked (`documentation/simulation/core.md`, "Long patrols").
+  - Two GPU wake tests in opensh-render fail at HEAD (the other session's effects work):
+    `gpu_wake_foam_shows_pale_from_below`, `gpu_hull_wash_hugs_the_hull_in_a_choppy_sea`.
   - Not finished (cut at 90 min wall on a loaded machine, no fault seen): OAE and GWX 1940
     and 1942. GWX 1943 never ran. Run them one or two at a time.
   - Side finding: the pumps keep running with a flat battery.

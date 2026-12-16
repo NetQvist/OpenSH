@@ -401,6 +401,16 @@ impl MissionScript {
         }
     }
 
+    /// Whether the script can still bring unit `id` back after it is removed: a unit held
+    /// back (dormant) whose group has not entered yet, which a spawn event or its delay
+    /// wakes even after a delete event took it out. Every other removal is for good
+    /// (`SimState::release_unit`).
+    pub fn may_return(&self, id: UnitId) -> bool {
+        self.dormant
+            .iter()
+            .any(|d| !d.woken && d.units.contains(&id))
+    }
+
     /// Ends the mission (the player quits); the status stays as it is. A mission already
     /// ended keeps its first reason.
     pub fn end(&mut self, reason: EndReason, tick: Tick) {
@@ -850,7 +860,7 @@ fn leave(s: &MissionScript, state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
     }
     if !gone.is_empty() {
-        super::remove_units(state, &gone);
+        super::remove_units_unless(state, &gone, |id| s.may_return(id));
         tracing::debug!(
             units = gone.len(),
             "mission: units left at their last waypoint"
@@ -880,7 +890,7 @@ fn instance(
         }
     }
     if command & CMD_DELETE != 0 {
-        super::remove_units(state, units);
+        super::remove_units_unless(state, units, |id| s.may_return(id));
     }
 }
 

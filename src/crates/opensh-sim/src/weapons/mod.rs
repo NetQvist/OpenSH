@@ -535,6 +535,14 @@ impl WeaponsState {
         self.hulls.push(hull);
     }
 
+    /// A unit taken out of the scenario for good (`SimState::release_unit`): its tubes,
+    /// stores and torpedo classes are freed (only live boats load and fire).
+    pub(crate) fn release(&mut self, id: UnitId) {
+        if let Some(l) = self.launchers.get_mut(id.index()) {
+            *l = None;
+        }
+    }
+
     /// The default running depth (`depth`) of the torpedo class a unit's boat carries
     /// most (tubes and stores), `None` for units without torpedoes.
     pub fn default_depth(&self, id: UnitId) -> Option<f64> {

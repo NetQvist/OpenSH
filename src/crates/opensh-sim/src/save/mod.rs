@@ -180,6 +180,10 @@ pub fn save(state: &SimState, doc: &mut SaveDoc) {
         u.alive.save(units, &key("alive"));
         u.spawned.save(units, &key("spawned"));
         u.removed.save(units, &key("removed"));
+        // Only a released unit says so (saves before the release have none).
+        if u.released {
+            u.released.save(units, &key("released"));
+        }
         u.loadout.save(units, &key("loadout"));
         u.cargo.save(units, &key("cargo"));
         u.cargo_ext.save(units, &key("cargo_ext"));
@@ -258,7 +262,32 @@ pub fn restore(
     if let Some(s) = doc.section(DETAIL_SECTION) {
         state.detail.load(s, "")?;
     }
+    release_loaded(state);
     Ok(())
+}
+
+/// Frees the rows of the released units in a restored state, which the rebuild filled
+/// again and the save left empty or did not hold (the sets and fits from the data); the
+/// same rows as in the state that was saved. A save from before the release
+/// ([`crate::state::UnitInfo::released`] absent) kept every removed unit whole: the units removed then
+/// that no script can bring back are released now.
+fn release_loaded(state: &mut SimState) {
+    let script = state.mission.as_deref();
+    let (flagged, removed): (Vec<UnitId>, Vec<UnitId>) = state
+        .ids()
+        .filter(|id| {
+            let u = &state.units[id.index()];
+            u.released || (u.removed && !u.player)
+        })
+        .partition(|id| state.units[id.index()].released);
+    let old: Vec<UnitId> = removed
+        .into_iter()
+        .filter(|&id| !script.is_some_and(|s| s.may_return(id)))
+        .collect();
+    for id in flagged {
+        state.release_rows(id);
+    }
+    state.release_units(&old);
 }
 
 fn restore_classes(
@@ -428,6 +457,10 @@ fn restore_units(
         u.alive.load(s, &key("alive"))?;
         u.spawned.load(s, &key("spawned"))?;
         u.removed.load(s, &key("removed"))?;
+        u.released = false;
+        if s.get(&key("released")).is_some() {
+            u.released.load(s, &key("released"))?;
+        }
         u.loadout.load(s, &key("loadout"))?;
         u.cargo.load(s, &key("cargo"))?;
         // Saves from before the deck cargo have none (the scenario's stays).
@@ -444,6 +477,23 @@ fn restore_units(
         state.bodies[i].load(s, &key("body"))?;
     }
     Ok(())
+}
+
+/// Reads a list of a unit's row that has the shape the rebuild gives it (as
+/// [`opensh_save::persist::load_slice`]), or none: the row of a unit released for good
+/// ([`SimState::release_unit`]) is saved with the list empty, and the rebuilt row's list
+/// is emptied (the release after loading frees the rest, [`restore`]).
+pub(crate) fn load_slice_or_released<T: Persist>(
+    s: &DocSection,
+    key: &str,
+    items: &mut Vec<T>,
+) -> Result<(), SaveError> {
+    let n: usize = opensh_save::persist::parse_key(s, &opensh_save::persist::join(key, "n"))?;
+    if n == 0 {
+        *items = Vec::new();
+        return Ok(());
+    }
+    opensh_save::persist::load_slice(s, key, items)
 }
 
 /// Saves `value` into a section, writes the section as text and reads it back into

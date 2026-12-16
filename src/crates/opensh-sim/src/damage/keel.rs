@@ -278,6 +278,14 @@ impl KeelState {
         }
     }
 
+    /// Frees the keel strain of a unit taken out of the scenario for good (its keel data
+    /// is the class's, shared).
+    pub(crate) fn release(&mut self, id: UnitId) {
+        if let Some(t) = self.taken.get_mut(id.index()) {
+            *t = Vec::new();
+        }
+    }
+
     /// Loads a unit's keel with an explosion of `charge` at model-space `point`: every box
     /// adds its strain ([`KeelData`]'s effect × multiplier / hit points) to what it has
     /// taken (the zone's `HitPoints` are a pool that hits use up, *data reading, Likely*).

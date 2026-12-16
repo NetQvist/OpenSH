@@ -141,6 +141,9 @@ pub struct UnitInfo {
     /// Taken out of the scenario (`mission::remove_units`): not alive, not in the
     /// snapshot, no sinking.
     pub removed: bool,
+    /// Removed for good ([`SimState::release_unit`]): nothing can bring it back, and the
+    /// systems have freed what they kept for it.
+    pub released: bool,
     /// The mission's `Loadout` for the unit (aircraft stores, ships' `.eqp` loadout
     /// label), if any; set by the mission loader before the fits (`air::equip`,
     /// `guns::equip`).
@@ -436,15 +439,52 @@ impl SimState {
         self.refresh_live();
     }
 
-    /// Frees what the subsystems keep per unit for a unit taken out of the scenario
-    /// (`mission::remove_units`, a landed aircraft): its sensor tracks and its aircraft
-    /// row's stores, route and radar. Ids are never reused and every table keeps its row,
-    /// so what a removed unit holds would stay for the rest of the patrol (a long patrol
-    /// grew its heap with every unit it ever streamed in; `documentation/simulation/core.md`,
-    /// "Long patrols"). Not for a unit a script may bring back.
+    /// Releases a unit taken out of the scenario for good (`mission::remove_units` for a
+    /// unit no script can bring back, a landed aircraft): marks it
+    /// [`UnitInfo::released`] and frees what the systems keep for it
+    /// ([`SimState::release_units`]).
     pub fn release_unit(&mut self, id: UnitId) {
+        self.release_units(&[id]);
+    }
+
+    /// Releases units taken out of the scenario for good. Ids are never reused and every
+    /// table keeps a row per unit, so what a removed unit holds would stay for the rest of
+    /// the patrol (a long patrol grew its heap with every unit it ever streamed in;
+    /// `documentation/simulation/core.md`, "Long patrols"). Each system frees the unit's
+    /// row down to its inline values (guns: mounts; damage: compartments, equipment and
+    /// the flooding model; sensors: tracks, sets, radar and receiver; AI: helmsman and
+    /// route; escorts: launchers, radar and tracks; weapons: tubes and stores; fire: zones;
+    /// aircraft: stores, route and radar), and the other observers drop their idle tracks of
+    /// released targets. Nothing that runs reads these rows again: every system acts on
+    /// live units only, so the units in play go on exactly as before. Not for a unit a
+    /// script may bring back ([`crate::mission::script::MissionScript::may_return`]).
+    pub fn release_units(&mut self, ids: &[UnitId]) {
+        let mut any = false;
+        for &id in ids {
+            let Some(u) = self.units.get_mut(id.index()) else {
+                continue;
+            };
+            u.released = true;
+            any = true;
+            self.release_rows(id);
+        }
+        if any {
+            let units = &self.units;
+            self.sensors
+                .forget_released(|t| units.get(t).is_some_and(|u| u.released));
+        }
+    }
+
+    /// Frees the rows of released unit `id` in every system (idempotent).
+    pub(crate) fn release_rows(&mut self, id: UnitId) {
+        self.weapons.release(id);
+        self.damage.release(id);
         self.sensors.release(id);
+        self.ai.release(id);
+        self.asw.release(id);
         self.air.release(id);
+        self.guns.release(id);
+        self.fire.release(id);
     }
 
     /// Takes the units not removed again ([`SimState::live_ids`]): after a removed unit
@@ -505,6 +545,7 @@ impl SimState {
             alive: true,
             spawned: self.tick,
             removed: false,
+            released: false,
             loadout: None,
             cargo: None,
             cargo_ext: None,
@@ -617,5 +658,64 @@ mod tests {
         // A state with fewer rows than the list (a restore) gives only its own.
         state.units.truncate(2);
         assert_eq!(ids(state.live_ids()), [0]);
+    }
+
+    /// Ships on routes (a helmsman each) with their class's fire zones.
+    fn routed(n: usize) -> SimState {
+        let mut state = ships(n);
+        for id in state.ids().collect::<Vec<_>>() {
+            let to = glam::DVec3::new(0.0, 0.0, -5000.0);
+            let route = crate::ai::Route::new(vec![crate::ai::Waypoint::new(to, 4.0)], 4.0);
+            state.ai.set_route(id, route);
+        }
+        state
+    }
+
+    #[test]
+    fn removing_releases_the_rows_and_leaves_the_others() {
+        let mut state = routed(3);
+        assert!(!state.fire.zones(UnitId(1)).is_empty());
+        crate::mission::remove_units(&mut state, &[UnitId(1)]);
+        let u = &state.units[1];
+        assert!(u.removed && u.released && !u.alive);
+        assert!(state.ai.helmsman(UnitId(1)).is_none());
+        assert!(state.fire.zones(UnitId(1)).is_empty());
+        // The id and every table's row stay; the others keep theirs.
+        assert_eq!(state.units.len(), 3);
+        for live in [UnitId(0), UnitId(2)] {
+            assert!(!state.units[live.index()].released);
+            assert!(state.ai.helmsman(live).is_some());
+            assert!(!state.fire.zones(live).is_empty());
+        }
+        // Releasing again changes nothing.
+        let before = format!("{state:?}");
+        state.release_unit(UnitId(1));
+        assert_eq!(format!("{state:?}"), before);
+    }
+
+    #[test]
+    fn a_unit_the_script_may_bring_back_keeps_its_rows() {
+        use crate::mission::script::{Dormant, MissionScript};
+        let mut state = routed(3);
+        let mut script = MissionScript::default();
+        script.dormant.push(Dormant {
+            units: vec![UnitId(2)],
+            at: crate::Tick(u64::MAX),
+            woken: false,
+            convoy: None,
+        });
+        state.mission = Some(Box::new(script));
+        // A delete event before its group entered: a spawn event can still wake it.
+        crate::mission::remove_units(&mut state, &[UnitId(1), UnitId(2)]);
+        assert!(state.units[1].released);
+        let held = &state.units[2];
+        assert!(held.removed && !held.released);
+        assert!(state.ai.helmsman(UnitId(2)).is_some());
+        assert!(!state.fire.zones(UnitId(2)).is_empty());
+        // Once its group has entered, a removal is for good.
+        state.mission.as_mut().unwrap().dormant[0].woken = true;
+        crate::mission::remove_units(&mut state, &[UnitId(2)]);
+        assert!(state.units[2].released);
+        assert!(state.ai.helmsman(UnitId(2)).is_none());
     }
 }

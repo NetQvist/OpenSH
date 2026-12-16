@@ -113,7 +113,8 @@ impl Persist for Row {
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
         let k = |f: &str| join(key, f);
-        load_slice(s, &k("mounts"), &mut self.mounts)?;
+        // A released unit's row has none (`SimState::release_unit`).
+        crate::save::load_slice_or_released(s, &k("mounts"), &mut self.mounts)?;
         for i in 0..2 {
             let i_s = i.to_string();
             self.mode[i].load(s, &join(&k("mode"), &i_s))?;

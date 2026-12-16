@@ -287,6 +287,18 @@ impl AswState {
             .push(escort::Escort::new(AswFit::default_for(class).launchers));
     }
 
+    /// A unit taken out of the scenario for good (`SimState::release_unit`): its
+    /// launchers, radar set and tracks and any salvo it held back are freed (only live
+    /// escorts hunt; the charges it dropped carry their own records).
+    pub(crate) fn release(&mut self, id: UnitId) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            r.launchers = Vec::new();
+            r.radar = None;
+            r.radar_tracks = Vec::new();
+            r.release();
+        }
+    }
+
     /// The charges in the water.
     pub fn charges(&self) -> &[DepthCharge] {
         &self.charges

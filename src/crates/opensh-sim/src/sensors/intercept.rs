@@ -233,7 +233,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 }),
             }
         }
-        row.retain(|k| row_live && (tick.0.saturating_sub(k.last.0)) as f64 * DT <= HOLD_TIME);
+        if row_live {
+            row.retain(|k| (tick.0.saturating_sub(k.last.0)) as f64 * DT <= HOLD_TIME);
+        } else {
+            // A listener out of play (sunk, removed) holds nothing; its room goes too (a
+            // patrol keeps a row for every unit it ever streamed in).
+            *row = Vec::new();
+        }
     }
     for (n, &(boat, by)) in noticed.iter().enumerate() {
         let first = !held.contains(&boat) && !noticed[..n].iter().any(|(b, _)| *b == boat);

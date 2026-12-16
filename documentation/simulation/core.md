@@ -159,8 +159,8 @@ lost unchanged (1289/96).
     were when it last looked, some 100 bytes a track), its entries in the sound-report and
     ping maps and, for an aircraft, its stores, route and radar tracks.
     `SimState::release_unit` (called by `mission::remove_units` and when an aircraft lands)
-    frees them (`SensorState::release`, `AirState::release`); the rows and ids stay, and so
-    does a row's saved width. After: no `MEMORY` problem, the heap follows the units in play
+    frees them (now every system's rows, "Every system's rows" below); the rows and ids
+    stay, and so does a row's saved width. After: no `MEMORY` problem, the heap follows the units in play
     (hour 24: 72.8 → 69.4 MB, hour 42 with 9 units in play 67.9 MB), +4.0 MB a day in the
     second half (the patrol ended in a loss in a busy last day), heap per unit in play 0.69
     → 1.04 MB first to last quarter (the limit is 1.5×). The presentation's trackers
@@ -180,15 +180,45 @@ lost unchanged (1289/96).
     `stress_sim_tick_41_units` (two rounds, quiet machine): sensors 31.4–34.6 →
     32.6–36.4 µs a tick (the visual pass +1.5–2 µs, the acoustic passes −0.3 µs), the tick
     93.6–98.6 → 94.8–100.6 µs; contacts gained and lost unchanged in every set.
-  - *What still grows* (dropping each part of the state at day 1 and at the end of the
-    same run, 221 → 389 units ever): +4.0 MB, nearly all of it the simulation's per-unit
-    rows kept for units no longer in play (ids are never reused): guns +1.4 MB, damage
-    +0.5, sensors +0.4 (per-unit sets, the touched tracks of removed targets), AI +0.26,
-    ASW, aircraft, collisions, physics, weapons and fires +0.13–0.19 each; about 22 KB
-    per unit ever streamed in, linear. The patrol streamer (30 MB, 17.6 of it the campaign
-    data), the sea (10.5 MB) and the sea floor (7 MB) stay flat. The soak's heap per unit
-    in play rises mostly with the traffic: the quarters' mean heaps are 70.7 and 71.8 MB,
-    the units in play 54 and 19 (a flat heap would show 1.5× too).
+  - *Every system's rows* (the same run): each system kept a row per unit ever streamed
+    in, its lists and fits included (dropping each part of the state at day 1 and at the
+    end, 221 → 389 units ever: +4.0 MB, guns +1.4, damage +0.5, sensors +0.4, AI +0.26,
+    escorts, aircraft, collisions, physics, weapons and fires +0.13–0.19 each; about 22 KB
+    a unit). A unit removed for good is now *released* (`SimState::release_units`,
+    `UnitInfo::released`): every system frees its row down to the inline values (guns:
+    the mounts; damage: compartments, equipment, zones, the ship flooding model, keel
+    strain; sensors: tracks, hydrophone and sonar sets, radar, warning receiver, decoy
+    type; AI: helmsman and route; escorts: launchers, radar, tracks, a held salvo;
+    weapons: tubes and stores; fire: zones and fires; aircraft: stores, route, radar), the
+    other observers drop their idle visual, hydrophone and sonar tracks of released
+    targets, and a listener out of play keeps no room for radar intercepts. Every system
+    acts on live units only, so nothing that runs reads these rows again; a sinking wreck
+    keeps its sinking motion and hull damage, and a gun's mounts wait for its last round
+    in flight to land (the round takes its calibre from the mount). Not released: a unit
+    the mission script can still bring back (held back, its group not yet entered,
+    `MissionScript::may_return`; a delete event before the spawn, never in the data).
+    Nothing else brings a removed unit back: campaign groups that leave come back as new
+    units with new ids, and a landed aircraft is done. Collisions keep per class, not per
+    unit, and physics, sea floor, avoidance, ramming, TDC, supplies, fittings and detail
+    rows have no lists: those stay, and so do the freed rows' inline values (damage
+    1.15 KB, an escort's 0.64 KB, …; about 6 KB a unit, the tables' widths). At the end
+    of the run (389 units ever, 331 released, 19 in play) the systems' tables (their
+    clones, MB): damage 0.66, sensors 0.55, escorts 0.30, weapons 0.23, physics 0.22,
+    aircraft 0.18, AI 0.15, hazards 0.14, guns 0.12, fire 0.10, the rest below 0.06 each;
+    about 3 MB in all, 7.6 KB a unit ever with the live units' lists.
+
+    Before → after, the same run (two runs, one each): heap at the end 73.1 → 69.8 MB,
+    second half +3.0 → +2.4 MB a day, heap per unit in play first → last quarter 0.68 →
+    1.03 against 0.67 → 0.99 MB. What still grows in the second half is the traffic: the
+    heap is flat while the patrol is quiet (hours 42 to 72, 266 → 270 units ever,
+    3–9 in play: 67.4 → 67.8 MB before, 65.2 → 65.6 after) and rises with the units in
+    play off Brest at the end (9 → 23). The state's save text every simulated hour (93
+    hours, `OPENSH_SOAK_DUMP` with the texts) differs only in the released units' own rows
+    and `released=1` lines and in other observers' visual tracks of released targets; every
+    live unit's rows, every body (the released units' too), the campaign streaming and the
+    end are identical (the same patrol, lost to the same destroyer at 93.2 h); 4 of 4 save
+    round trips. `stress_sim_tick_41_units` (two rounds under the bench lock): 98.0–98.2 →
+    97.3–98.2 µs a tick, contacts gained and lost unchanged (1284/91).
 
   Before → after, the two builds run side by side under the bench lock on a machine
   shared with other agents' work (four soaks at once), two rounds; tick = the step and the

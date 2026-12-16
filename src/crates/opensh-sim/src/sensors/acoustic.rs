@@ -279,8 +279,21 @@ impl AcousticState {
         let i = id.index();
         self.hydro.release_row(i);
         self.sonar.release_row(i);
+        if let Some(h) = self.hydrophones.get_mut(i) {
+            *h = None;
+        }
+        if let Some(s) = self.sonars.get_mut(i) {
+            *s = None;
+        }
         self.reports.retain(|&(a, b), _| a != id.0 && b != id.0);
         self.pings.retain(|&(a, b), _| a != id.0 && b != id.0);
+    }
+
+    /// Drops the idle hydrophone and sonar tracks of the targets `gone` names, units
+    /// released for good ([`super::SensorState::forget_released`]).
+    pub(super) fn forget(&mut self, gone: &impl Fn(usize) -> bool) {
+        self.hydro.forget(gone);
+        self.sonar.forget(gone);
     }
 
     /// Replaces a unit's hydrophone and sonar (e.g. the dated sets of its `.sns`).

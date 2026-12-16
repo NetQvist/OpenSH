@@ -17,6 +17,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             continue;
         }
         let id = UnitId(i as u32);
+        // Released for good with a round in flight when it went: freed once that is down.
+        if state.units[i].released {
+            state.guns.release(id);
+            continue;
+        }
         // Out of play (`detail`) nothing hostile is in reach: no target.
         if !state.detail.full(id) {
             for m in &mut state.guns.rows[i].mounts {

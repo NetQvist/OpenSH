@@ -269,6 +269,14 @@ impl FireState {
         self.rows.push(Row::new(zones));
     }
 
+    /// A unit taken out of the scenario for good (`SimState::release_unit`): its zones,
+    /// their damage and fires are freed (a removed unit burns no more, [`update`]).
+    pub(crate) fn release(&mut self, id: UnitId) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            *r = Row::default();
+        }
+    }
+
     /// The fires burning on a unit.
     pub fn spots(&self, id: UnitId) -> Vec<FireSpot> {
         let Some(r) = self.rows.get(id.index()) else {

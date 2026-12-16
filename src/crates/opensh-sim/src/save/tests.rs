@@ -131,3 +131,48 @@ fn saving_waits_for_the_opening_and_needs_a_boat() {
     run(&mut a, (OPENING_SECONDS as u64 + 1) * 20);
     assert_eq!(save_block(&a), Some(SaveBlock::NoBoat));
 }
+
+#[test]
+fn a_released_unit_saves_smaller_and_loads_back() {
+    let mut a = scenario();
+    run(&mut a, 600);
+    crate::mission::remove_units(&mut a, &[UnitId(1)]);
+    assert!(a.units[1].released);
+    run(&mut a, 600);
+    let text = save_text(&a);
+    let doc = SaveDoc::parse(&text);
+    let units = doc.section(UNITS_SECTION).unwrap();
+    assert_eq!(units.get("1.released"), Some("1"));
+    assert_eq!(
+        units.get("0.released"),
+        None,
+        "only a released unit says so"
+    );
+    let mut b = scenario();
+    restore(&mut b, &doc, None).unwrap();
+    assert!(b.units[1].released);
+    let diff = differences(&a, &b);
+    assert!(diff.is_empty(), "{diff:#?}");
+    run(&mut a, 600);
+    run(&mut b, 600);
+    assert_eq!(save_text(&a), save_text(&b));
+}
+
+#[test]
+fn an_old_save_with_whole_rows_loads_and_releases_them() {
+    // A save from before the release: the removed unit kept every row.
+    let mut a = scenario();
+    run(&mut a, 600);
+    a.units[1].alive = false;
+    a.units[1].removed = true;
+    let old = save_text(&a);
+    assert!(!old.contains("1.released"));
+    let mut b = scenario();
+    restore(&mut b, &SaveDoc::parse(&old), None).unwrap();
+    assert!(b.units[1].released, "no script can bring it back");
+    assert!(b.ai.helmsman(UnitId(1)).is_none());
+    assert!(b.ai.helmsman(UnitId(0)).is_some());
+    a.release_unit(UnitId(1));
+    let diff = differences(&a, &b);
+    assert!(diff.is_empty(), "{diff:#?}");
+}

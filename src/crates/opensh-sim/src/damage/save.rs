@@ -19,6 +19,7 @@ use super::repair::{FloodLevel, SystemStatus};
 use super::ship::{Flood, Hole, LossMode};
 use super::{DamageState, Phase, Row, Sinking};
 use crate::crew::Compartment;
+use crate::save::load_slice_or_released;
 use crate::time::Tick;
 
 persist_enum!(SystemStatus {
@@ -155,8 +156,9 @@ impl Persist for Row {
         self.destroyed.load(s, &k("destroyed"))?;
         self.item_damage.load(s, &k("item_damage"))?;
         self.item_destroyed.load(s, &k("item_destroyed"))?;
-        load_slice(s, &k("item_status"), &mut self.item_status)?;
-        load_slice(s, &k("flood_level"), &mut self.flood_level)?;
+        // A released unit's row has none (`SimState::release_unit`).
+        load_slice_or_released(s, &k("item_status"), &mut self.item_status)?;
+        load_slice_or_released(s, &k("flood_level"), &mut self.flood_level)?;
         load_place(s, &k("repair.order"), &mut self.repair.order)?;
         load_place(s, &k("repair.at"), &mut self.repair.at)?;
         self.repair

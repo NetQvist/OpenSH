@@ -224,6 +224,11 @@ impl Escort {
         }
     }
 
+    /// Drops the salvo held back for a unit released for good ([`super::AswState::release`]).
+    pub(crate) fn release(&mut self) {
+        self.pending_salvo = None;
+    }
+
     fn ammo(&self) -> u32 {
         self.launchers.iter().map(|l| l.ammo).sum()
     }

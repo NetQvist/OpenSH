@@ -133,6 +133,23 @@ impl TrackTable {
         }
     }
 
+    /// Drops every row's idle tracks of the targets `gone` names, units released for good
+    /// (`SimState::release_unit`): no pass visits them again (a removed unit is never in
+    /// reach, and a pass visits an idle track only in reach) and nothing reads a track
+    /// that is not held, so they only took room. A track still fading is dropped by a
+    /// later release once idle. The rows keep their logical widths.
+    pub(super) fn forget(&mut self, gone: &impl Fn(usize) -> bool) {
+        for (row, busy) in self.rows.iter_mut().zip(&mut self.busy) {
+            row.retain(|t, track| {
+                let drop = gone(t) && track.idle();
+                if drop {
+                    busy.set(t, false);
+                }
+                !drop
+            });
+        }
+    }
+
     /// The row of `observer`.
     pub(super) fn row(&self, observer: usize) -> Option<&TrackRow> {
         self.rows.get(observer)
@@ -399,5 +416,27 @@ mod tests {
         assert_eq!(table.rows[1].len(), 1);
         // Out of range: nothing happens.
         table.release_row(9);
+    }
+
+    #[test]
+    fn forgetting_released_targets_drops_only_their_idle_tracks() {
+        let mut table = rows(2);
+        table.widen(0, 64);
+        // Target 5: seen once and lost (idle, touched); 6: still held; 7: live, idle.
+        for t in [5, 6, 7] {
+            let track = table.track_mut(0, t);
+            track.last_seen = Tick(3);
+            track.held = t == 6;
+        }
+        let gone = |t: usize| t == 5 || t == 6;
+        table.forget(&gone);
+        let held: Vec<usize> = table.rows[0].iter().map(|(t, _)| t).collect();
+        assert_eq!(held, vec![6, 7], "the held track waits until it fades");
+        assert!(!table.busy[0].contains(5));
+        assert_eq!(table.widths[0], 64, "the row keeps its width");
+        // Faded: the next release drops it; a row left empty gives its room back.
+        table.track_mut(0, 6).held = false;
+        table.forget(&|t| t >= 5);
+        assert!(table.rows[0].is_empty());
     }
 }

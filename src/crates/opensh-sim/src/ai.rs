@@ -282,6 +282,14 @@ impl AiState {
         self.threat.push(None);
     }
 
+    /// A unit taken out of the scenario for good (`SimState::release_unit`): its helmsman
+    /// and route are freed (only live units are steered); its alert stays.
+    pub(crate) fn release(&mut self, id: UnitId) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            *r = None;
+        }
+    }
+
     /// Where an alerted unit last knew its threat to be.
     pub fn threat(&self, id: UnitId) -> Option<DVec3> {
         self.threat.get(id.index()).copied().flatten()

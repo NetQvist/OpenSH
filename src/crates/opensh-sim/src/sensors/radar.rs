@@ -221,6 +221,16 @@ impl RadarState {
         self.rows.push(Row::default());
     }
 
+    /// A unit taken out of the scenario for good (`SimState::release_unit`): its sets and
+    /// tracks are freed (a removed unit's radar does not work, [`update`]).
+    pub(super) fn release(&mut self, id: UnitId) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            r.set = None;
+            r.front = None;
+            r.tracks = Vec::new();
+        }
+    }
+
     /// Fits (or removes) a unit's radar; it starts switched off.
     pub fn set_radar(&mut self, id: UnitId, set: Option<ElectronicSet>) {
         if let Some(r) = self.rows.get_mut(id.index()) {
