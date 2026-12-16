@@ -289,6 +289,7 @@ fn the_map_opens_with_the_boat_at_the_chart_centre() {
     m.set_page(Some(&opensh_ui::hud::MapView {
         chart: opensh_ui::tree::Rect::new(0.0, 0.0, 1024.0, 656.0),
         tools: vec![("Zoom in".into(), None)],
+        night_filter: None,
     }));
     m.update(&snap);
     let (img, _) = m.draw(&snap, &info(), 1024, 768, None).unwrap();

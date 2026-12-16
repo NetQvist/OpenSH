@@ -861,6 +861,36 @@ pub(crate) struct NavMap {
     pub table: Option<NodeIndex>,
     /// The tool buttons (`Buttons` group), in file order.
     pub tools: Vec<NodeIndex>,
+    /// The night filter's picture, item and colour when the picture has no alpha: the map
+    /// multiplies its chart by it and the page does not draw it ([`super::NightFilter`]).
+    pub multiply: Option<(
+        std::sync::Arc<opensh_formats::tga::Image>,
+        NodeIndex,
+        [u8; 4],
+    )>,
+}
+
+/// The night filter's picture, when it has no alpha (an opaque picture: it multiplies the
+/// chart), decoded for the map; `None` when it has alpha or cannot be read.
+fn multiply_filter(
+    ui: &Ui,
+    node: NodeIndex,
+) -> Option<(
+    std::sync::Arc<opensh_formats::tga::Image>,
+    NodeIndex,
+    [u8; 4],
+)> {
+    let item = &ui.tree.layout.items[node];
+    let m = item.materials.first()?.as_ref()?;
+    let bytes = ui.vfs.read(crate::assets::material_file(&m.path)).ok()?;
+    let (header, image) = opensh_formats::tga::decode_with_header(&bytes)
+        .inspect_err(|e| tracing::warn!(path = m.path, "hud: night filter: {e}"))
+        .ok()?;
+    let tint = item
+        .color
+        .unwrap_or(opensh_formats::menu::Rgba::WHITE)
+        .to_bytes();
+    (header.alpha_bits() == 0).then(|| (std::sync::Arc::new(image), node, tint))
 }
 
 /// The mission orders page.
@@ -1432,7 +1462,9 @@ impl StationView {
                                 && r.h < canvas.height * 0.25
                         })
                     });
+                    let multiply = night.as_ref().and_then(|c| multiply_filter(ui, c.0));
                     v.nav = Some(NavMap {
+                        multiply,
                         night: night.as_ref().map(|c| c.1),
                         chart: night.map(|c| c.0),
                         table: table.map(|c| c.0),
@@ -1512,7 +1544,8 @@ impl StationView {
         if let Some(n) = &self.nav
             && let Some(f) = n.night
         {
-            state.set_visible(f, model.night);
+            // A filter the map multiplies in is not drawn on the page.
+            state.set_visible(f, model.night && n.multiply.is_none());
         }
         if let Some(o) = &self.orders {
             let orders = model.orders.clone().unwrap_or_default();

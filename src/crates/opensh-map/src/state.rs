@@ -53,6 +53,8 @@ impl MapState {
                     .unwrap_or(500.0),
             },
             chart_rect: None,
+            night_filter: None,
+            night_factors: None,
             goal: None,
             tool_help: false,
             nav_level,

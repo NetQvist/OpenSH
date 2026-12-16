@@ -61,6 +61,21 @@ impl Canvas {
         (self.image.width, self.image.height) = (image.width, image.height);
     }
 
+    /// Multiplies the colour of every pixel by `factors` (R G B per pixel, the canvas's
+    /// size; 255 keeps a pixel): a night filter's light over the chart.
+    pub fn multiply(&mut self, factors: &[u8]) {
+        for (px, f) in self
+            .image
+            .pixels
+            .chunks_exact_mut(4)
+            .zip(factors.chunks_exact(3))
+        {
+            for (c, &k) in px.iter_mut().zip(f) {
+                *c = ((u16::from(*c) * u16::from(k) + 127) / 255) as u8;
+            }
+        }
+    }
+
     /// A canvas over an existing image.
     pub fn from_image(image: RgbaImage) -> Self {
         Self { image }

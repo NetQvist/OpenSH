@@ -14,6 +14,14 @@
   `GameHud::set_under` (borrowed, written into the same texture while the size stays) at
   each redraw: only the bands of 16 rows that differ from the last upload are written
   (a moved contact or cursor a few bands, not the 8 MB screen; `changed_rows`).
+- Night filter on the navigation map: `map_view`'s `night_filter` (`NightFilter`) is set at
+  night when the page's `… night filter` picture has no alpha (stock and OAE: an opaque
+  24-bit lamp glow over the whole chart); the page then leaves the item undrawn and the
+  game multiplies its chart image by it (`MapState::draw_night_filter`: the picture
+  stretched bilinearly over the item's rectangle, times the item's colour, the factors
+  cached per canvas size), over the chart and border and under the page's items. The
+  picture is decoded when the page binds (mission load). A filter with alpha (GWX) is drawn
+  by the page as any picture.
 - Course editing on the navigation map: Del removes the selected waypoint, Shift+Del clears
   the route (the boat's start is not a waypoint and stays), a click on the boat selects her
   start, a click with a waypoint or the start selected drops the points after it,

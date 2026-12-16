@@ -464,6 +464,7 @@ fn real_map_observed_bight() {
             h: 656.0,
         },
         tools: vec![("Zoom in".to_string(), None)],
+        night_filter: None,
     }));
     let dir = "navmap3";
     std::fs::create_dir_all(out_dir().join(dir)).unwrap();

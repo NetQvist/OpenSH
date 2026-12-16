@@ -146,6 +146,9 @@ pub const NAV_LIMITS: (f64, f64) = (5.0, 20_000.0);
 pub const ATTACK_LIMITS: (f64, f64) = (0.25, 200.0);
 /// Zoom factor of one wheel notch.
 const WHEEL_ZOOM: f64 = 1.25;
+
+/// A night filter and the canvas size it was scaled to, with the R G B factors per pixel.
+type NightFactors = ((opensh_ui::hud::NightFilter, (u32, u32)), Vec<u8>);
 /// Text scale of the tool strip and the info panel (kept small so the chart shows).
 const STRIP_SCALE: u32 = 1;
 /// Padding around a tool strip label (pixels).
@@ -250,6 +253,12 @@ pub struct MapState {
     /// Where the original page shows the chart (screen x, y, w, h; `None`: the whole
     /// screen): the paper, scale bar and zoom scale follow it.
     pub chart_rect: Option<[f64; 4]>,
+    /// The page's night filter that the map multiplies in, while it is on
+    /// (`opensh_ui::hud::MapView::night_filter`).
+    pub night_filter: Option<opensh_ui::hud::NightFilter>,
+    /// The night filter scaled to the canvas: (filter, canvas size) and R G B factors per
+    /// pixel ([`crate::draw::Canvas::multiply`]), made again when either changes.
+    night_factors: Option<NightFactors>,
     /// The career patrol's grid square, marked on the navigation map.
     pub goal: Option<GridSquare>,
     /// The original's "tool helper" (the Help check box): hints beside the cursor.

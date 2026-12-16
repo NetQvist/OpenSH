@@ -101,6 +101,30 @@ pub struct MapView {
     /// `None` when the button was not drawn): clicks on them come as
     /// [`HudCommand::MapTool`].
     pub tools: Vec<(String, Option<Rect>)>,
+    /// The page's night filter while it is on, when the map draws it
+    /// ([`NightFilter`]); `None` by day and when the page draws it itself.
+    pub night_filter: Option<NightFilter>,
+}
+
+/// A navigation map's night filter whose picture has no alpha (stock, OAE): it multiplies
+/// the chart under it, which the map does on its own image (Likely: an opaque picture over
+/// the whole chart can only light it; GWX's filter has alpha and the page draws it).
+#[derive(Debug, Clone)]
+pub struct NightFilter {
+    /// The picture (decoded when the page is bound, at mission load).
+    pub image: std::sync::Arc<opensh_formats::tga::Image>,
+    /// Where it lies (screen pixels of the last draw).
+    pub rect: Rect,
+    /// The item's colour (RGBA).
+    pub tint: [u8; 4],
+}
+
+impl PartialEq for NightFilter {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.image, &other.image)
+            && self.rect == other.rect
+            && self.tint == other.tint
+    }
 }
 
 /// Page state kept by the HUD between frames (not in the model).
@@ -583,8 +607,18 @@ impl Hud {
                 {
                     chart.h = chart.h.min(t.y - chart.y);
                 }
+                let night_filter = nav.multiply.as_ref().filter(|_| self.model.night).and_then(
+                    |(image, node, tint)| {
+                        Some(NightFilter {
+                            image: image.clone(),
+                            rect: screen(*node)?,
+                            tint: *tint,
+                        })
+                    },
+                );
                 Some(MapView {
                     chart,
+                    night_filter,
                     tools: nav
                         .tools
                         .iter()
@@ -594,6 +628,7 @@ impl Hud {
             }
             Station::AttackMap => Some(MapView {
                 chart: placement.content,
+                night_filter: None,
                 tools: find::node(tree, page, "Buttons")
                     .map(|b| {
                         find::children(tree, b)

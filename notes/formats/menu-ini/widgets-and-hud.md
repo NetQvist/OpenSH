@@ -61,6 +61,15 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   (512², a bearing rose 0..345° round a centre, alpha), `Color` alpha 0x80, 479 px in the
   layout; OAE also has an earlier compass item named `Target;Neuer Eintrag … Kompass` with a
   duplicate id. What it marks: Unknown (read from the files, 2026-12-15).
+- **Navigation map night filter** (`Page navigation map`, `Night filter` / OAE `Nav Map
+  Night Filter` 0x31000005, the page's first item, the whole chart): stock and OAE use a
+  24-bit `night_filter.tga` without alpha (stock an orange lamp glow, OAE a pale one), with
+  `MatFlags=0x9` and `Color=0xFFFFFFFF`; GWX a 32-bit picture with alpha, `MatFlags=0x29`,
+  `Color=0xFFFFFFA8`. Of the stock items with `MatFlags=0x9` only four have 24-bit pictures:
+  this filter and three opaque page backgrounds (captain's log, mission orders, radio
+  messages), so the flags give no blend rule. An opaque picture over the whole chart can
+  only light it: read as a multiply over the chart (Likely, from the data; not observed).
+  Drawn opaque, it hid the chart at night on stock and OAE.
 - **Interior page** (group `Page interior`, id 0x33000000; the key table's `Hydrophone_view`
   names it as its `Page`, with string 3722 "HYDROPHONE"): one child `Bloc notes` (a notepad
   at 738,767, 286×286, picture `notes.tga`) with `Type` (string 1999 "TYPE:"), `Type val`,

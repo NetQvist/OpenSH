@@ -192,6 +192,7 @@ impl MapState {
     /// Sets the original page's map view (`Hud::map_view`): its tool buttons and chart.
     pub fn set_page(&mut self, view: Option<&opensh_ui::hud::MapView>) {
         self.original_tools = view.is_some_and(|v| !v.tools.is_empty());
+        self.night_filter = view.and_then(|v| v.night_filter.clone());
         let rect = view.map(|v| {
             [
                 f64::from(v.chart.x),

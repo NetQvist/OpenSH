@@ -107,6 +107,8 @@ impl MapState {
         self.draw_pending(&mut c, &p);
         if screen == MapScreen::Navigation {
             self.draw_border(&mut c);
+            // The page's night filter lies over the chart and under the page's items.
+            self.draw_night_filter(&mut c);
             self.draw_scale(&mut c);
             // The original page's title box says it already (observed: one title).
             if !self.original_tools {
@@ -117,6 +119,26 @@ impl MapState {
         self.draw_frame(&mut c, &p, screen, snap);
         self.draw_tool_cursor(&mut c);
         Some((self.out.insert(c).image(), complete))
+    }
+
+    /// Multiplies the canvas by the page's night filter, if it is on
+    /// ([`opensh_ui::hud::NightFilter`]): the picture stretched over its rectangle
+    /// (`Display=2`, linear), times the item's colour; the colour's alpha sets how much of
+    /// it applies.
+    pub(super) fn draw_night_filter(&mut self, c: &mut Canvas) {
+        let Some(f) = self.night_filter.clone() else {
+            self.night_factors = None;
+            return;
+        };
+        let size = (c.width(), c.height());
+        let key = (f, size);
+        if self.night_factors.as_ref().is_none_or(|(k, _)| *k != key) {
+            let factors = night_factors(&key.0, size);
+            self.night_factors = Some((key, factors));
+        }
+        if let Some((_, factors)) = &self.night_factors {
+            c.multiply(factors);
+        }
     }
 
     /// The page's border round the chart: the plain paper outside the drawn chart (sea,
@@ -551,4 +573,42 @@ pub(super) fn ui_scale(size: DVec2) -> u32 {
     } else {
         1
     }
+}
+
+/// R G B factors per pixel of a `size` canvas for the night filter `f`: its picture
+/// sampled bilinearly over its rectangle (255 outside it), times the item's colour, mixed
+/// toward 255 by the colour's alpha.
+fn night_factors(f: &opensh_ui::hud::NightFilter, (w, h): (u32, u32)) -> Vec<u8> {
+    let mut out = vec![255u8; w as usize * h as usize * 3];
+    let img = &*f.image;
+    let r = f.rect;
+    if img.width == 0 || img.height == 0 || r.w <= 0.0 || r.h <= 0.0 {
+        return out;
+    }
+    let (iw, ih) = (img.width as usize, img.height as usize);
+    let texel = |x: usize, y: usize, ch: usize| f32::from(img.rgba[(y * iw + x) * 4 + ch]);
+    let x0 = r.x.max(0.0).floor() as u32;
+    let y0 = r.y.max(0.0).floor() as u32;
+    let x1 = ((r.x + r.w).ceil().max(0.0) as u32).min(w);
+    let y1 = ((r.y + r.h).ceil().max(0.0) as u32).min(h);
+    let a = f32::from(f.tint[3]) / 255.0;
+    for py in y0..y1 {
+        // Texel centres: pixel centre mapped into the picture, less half a texel.
+        let v = ((py as f32 + 0.5 - r.y) / r.h * ih as f32 - 0.5).clamp(0.0, (ih - 1) as f32);
+        let (ty, fy) = (v.floor() as usize, v.fract());
+        let ty1 = (ty + 1).min(ih - 1);
+        for px in x0..x1 {
+            let u = ((px as f32 + 0.5 - r.x) / r.w * iw as f32 - 0.5).clamp(0.0, (iw - 1) as f32);
+            let (tx, fx) = (u.floor() as usize, u.fract());
+            let tx1 = (tx + 1).min(iw - 1);
+            let o = (py as usize * w as usize + px as usize) * 3;
+            for ch in 0..3 {
+                let top = texel(tx, ty, ch) * (1.0 - fx) + texel(tx1, ty, ch) * fx;
+                let bottom = texel(tx, ty1, ch) * (1.0 - fx) + texel(tx1, ty1, ch) * fx;
+                let s = (top * (1.0 - fy) + bottom * fy) * f32::from(f.tint[ch]) / 255.0;
+                out[o + ch] = (255.0 + (s - 255.0) * a).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
 }
