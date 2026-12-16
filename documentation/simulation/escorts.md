@@ -90,13 +90,13 @@ with it (OAE: `COFlowerV2`, 1 rack and 1 K-gun); else the data's first corvette 
 the stand-in (no model in a data set without the stock corvette's folder, drawn as the
 missing-model box) only when the data has no corvette.
 
-Numbers (`tests/asw.rs`): a stopped escort with a boat creeping at 5 kt, 60 m deep, 1000 m
+Numbers (`tests/it/asw.rs`): a stopped escort with a boat creeping at 5 kt, 60 m deep, 1000 m
 away: first charge after 353 s, 10 charges, pattern centre 91 m from the boat. Real data
-(`tests/real_asw.rs`, group `real_asw`): stock 2 charges / 4 launchers, OAE 8 / 27, GWX
+(`tests/it/real_asw.rs`, group `real_asw`): stock 2 charges / 4 launchers, OAE 8 / 27, GWX
 3 / 21; all three load the slice escort scenario with an escort whose model is in the set
 (stock and GWX `COFlower`, OAE `COFlowerV2`).
 
-Ramming (`tests/asw.rs`): a stopped escort sights a stopped surfaced boat 2 km off and
+Ramming (`tests/it/asw.rs`): a stopped escort sights a stopped surfaced boat 2 km off and
 rams it after 299 s at 16 kt closing: the boat breaks (integrity 0), the escort keeps 0.75.
 
 **Screen alert** (`convoy::drive::alerted`; test group `real_academy`, stock). A convoy's
@@ -130,7 +130,7 @@ was first unlimited and let a dark tanker be seen from 13 km, as far as a burnin
 range cap keeps a fire's light meaningful): a hull above the water (a ship, a surfaced boat) is
 seen by at least that light, its silhouette against the night sky's horizon ("Sensors",
 Range), while periscope heads keep the full darkness (the observed rule of thumb that night
-shrinks periscope sightings a great deal stands; `tests/periscope.rs` unchanged). The sim now
+shrinks periscope sightings a great deal stands; `tests/it/periscope.rs` unchanged). The sim now
 computes its daylight from the mission's clock ("Daylight"); the observed night is about
 0.14 there (starlight), below the silhouette floor, so the fit stands; overcast and moonlit
 nights are open to observation. The night's effects (`rendering/gunfire.md`): a star shell rises as a small greenish-white dot, bursts into a large soft white disc with a halo that sinks slowly and lights the sea and hulls under it (`asw::FLARE_TIME`, 32 s, the observed burn of about half a minute); the escort's searchlight is a bright white disc with a halo at the lamp, its beam and the lit spot where it falls ("Searchlights"); the guns' flashes and splashes show at night as by day, and the boat's "under attack" and damage lines are said. Not modelled yet: the contact dialog coming back after it is answered.
@@ -157,7 +157,7 @@ Checks against the observed rule of thumb (observed in play: a stock
 destroyer with your datum hunts 10–30 min, then gives up; elite crews in the big mods for
 hours; active sonar reliably holds the boat inside about 1500–2000 m; at periscope depth the
 boat is exposed to lookouts and noisier moving fast; going deep to 100 m does not hide it in
-stock, slow and silent does far more), `tests/asw.rs`: give-up times above
+stock, slow and silent does far more), `tests/it/asw.rs`: give-up times above
 (`escorts_give_up_a_lost_hunt_by_data_date_and_crew`); the generic sonar gains a boat 80 m
 deep broadside at 1500 m in 270 s and holds it while it opens to 2100 m
 (`active_sonar_holds_the_boat_inside_two_kilometres`); a raised attack scope at 5 kt 1200 m

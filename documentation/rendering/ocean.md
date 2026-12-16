@@ -42,7 +42,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   adapter offers `FLOAT32_FILTERABLE` (requested if available), else `Rgba16Float` (packed
   on the CPU; `Renderer::ocean_texels` says which).
 - <a id="upload"></a>**Upload** (`ocean/set.rs`, `pass/ocean/grids.rs`,
-  `shaders/ocean_blend.wgsl`): the window's sea worker (`opensh-app/src/sea.rs`) prepares
+  `shaders/ocean_blend.wgsl`): the window's sea worker (`opensh-app/src/sea/worker.rs`) prepares
   every grid set it evaluates into an `OceanSet` with the renderer's `OceanUploader` (its
   device and texel format): the mips, the texels packed in the GPU's format and written
   from the worker thread into a mapped upload buffer (below), the variance tables, the foam

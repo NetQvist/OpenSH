@@ -78,9 +78,9 @@ spread, tube order = port to starboard). A fire order while a salvo is running i
 `TdcState::salvo_pending` counts the torpedoes still to go; a dead boat's pending shots
 are dropped.
 
-**Tests:** `tdc::` unit tests (AOB, tubes, intercept, turn) and `tests/tdc.rs` (hits from
+**Tests:** `tdc::` unit tests (AOB, tubes, intercept, turn) and `tests/it/tdc.rs` (hits from
 entered data, a stern tube, a moving boat with dead reckoning, a lock; manual targeting;
-point and shoot; salvo timing and fan); `weapons::pattern` unit tests and `tests/weapons.rs`
+point and shoot; salvo timing and fan); `weapons::pattern` unit tests and `tests/it/weapons.rs`
 (FaT ladder geometry per side and leg, LuT zig-zag headings, defaults, acoustic hit on a
 fast ship with a straight-runner control, no homing on a slow ship).
 
@@ -108,7 +108,7 @@ run, FaT ladder or LuT zig-zag with the TDC's pattern dials: `torpedo_path`, poi
 sound torpedoes). The game draws it on the attack map (red solution line, pattern
 preview, target track).
 
-**Tests** (real data, `tests/real_tdc.rs`): the manual attack on the slice merchant
+**Tests** (real data, `tests/it/real_tdc.rs`): the manual attack on the slice merchant
 (periscope depth; lock with bearing only; stadimeter fixes at 60 s and 120 s from the
 data's mast height read to 0.025°; speed/course from the fixes; AOB rounded to 5°, speed
 to 0.5 kn; fire tube 0 at 4 m, impact) hits on all three sets (stock: 2658 m / AOB 55° P /

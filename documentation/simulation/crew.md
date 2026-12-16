@@ -70,14 +70,14 @@ hydrophone Normal; GWX stern room and engines Normal, the rest High.
 Crew orders go through the order stream (`Command::Crew`). Missions and the slice load the
 player's crew (`mission::finish_scenario`).
 
-Tests: `tests/crew.rs` (synthetic rules and roster: placement, the four states, system
+Tests: `tests/it/crew.rs` (synthetic rules and roster: placement, the four states, system
 factors, fatigue and rest rates, dive/surface and gun moves, rough sea, orders and refusals,
-wounds and burial, snapshot, determinism over 4000 ticks); real data `tests/real_crew.rs`
+wounds and burial, snapshot, determinism over 4000 ticks); real data `tests/it/real_crew.rs`
 (`real_crew`): all 12 rosters of each set load (stock, OAE, GWX; about 50 ms per set), the
 `[COMPARTMENT]` keys are 13 distinct slot counts with rising thresholds, and every stock start
 crew runs the diesels and the command room.
 
-Wiring tests: `tests/wiring.rs` (synthetic crew, all compartments Normal): full ahead 120 s
+Wiring tests: `tests/it/wiring.rs` (synthetic crew, all compartments Normal): full ahead 120 s
 8.05 m/s with or without the crew model, 0 with the diesel room empty, 3.65 with the diesels
 at 50 %; a 60 s dive from 10 m reaches 34.1 m, 10.0 m with the control room empty, 24.0 m
 with wrecked planes; the rudder after 2 s 9.0°, 0° unmanned, 4.5° at half rudder health;

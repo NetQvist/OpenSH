@@ -6,7 +6,7 @@ Split by topic from the controller-classes note; status, provenance, file counts
 
 Full particle emitter (schema below). Revision 1001 headers (112 bodies) are exactly the bodies with `DepthTestBias`, `UseInteriorStencilTest`, `TimeToStart`. `OverLife` = curve of (time, value) f32 keys.
 
-`BitmapParticles[].Blending` (here and in `FastParticleGenerator`): 1 goes with the additive-looking sprites, 0 with the alpha-blended ones. In the particle library's fire, smoke, oil, foam and bubble generators of all three sets (16 generators surveyed by the viewer's `real_sink` test), every bitmap with `Blending` 1 is a fire, flash or spray bitmap whose material's texture is named `*_add` or is a fire texture, and every one with 0 is smoke, oil, foam or bubbles (textures with a real alpha channel). Reading: 1 = additive (colour added, no alpha), 0 = blended by the texture's alpha. *Likely* (pairing with texture names and contents; the original's draw not observed for each). OpenSH draws its data sprites that way (`opensh_app::sinking::sprite_alpha_of_blending`).
+`BitmapParticles[].Blending` (here and in `FastParticleGenerator`): 1 goes with the additive-looking sprites, 0 with the alpha-blended ones. In the particle library's fire, smoke, oil, foam and bubble generators of all three sets (16 generators surveyed by the viewer's `real_sink` test), every bitmap with `Blending` 1 is a fire, flash or spray bitmap whose material's texture is named `*_add` or is a fire texture, and every one with 0 is smoke, oil, foam or bubbles (textures with a real alpha channel). Reading: 1 = additive (colour added, no alpha), 0 = blended by the texture's alpha. *Likely* (pairing with texture names and contents; the original's draw not observed for each). OpenSH draws its data sprites that way (`opensh_fxdata::sinking::sprite_alpha_of_blending`).
 
 **Funnel smoke** (`#funnel_smoke` in the particle library; read with `controllers::decode`,
 the app's `funnel_smoke_look_from_data` test, 2026-12-14): stock and OAE have it, GWX's
@@ -27,7 +27,7 @@ rather than a colour: every value surveyed is a round float (0.7, 0.2, 0.3, 0.05
 are `GlobalColorFactor`'s (−1, −3); meaning a colour multiplier (*Likely*).
 
 **Propeller wash** (`#Propeller_wake` in the particle library; read with `controllers::decode`
-and `opensh_app::prop_wash`, the app's `real_prop_wash` test, 2026-12-14). No unit file names
+and `opensh_fxdata::prop_wash`, the fxdata crate's `real_prop_wash` test, 2026-12-14). No unit file names
 it (byte search over all three sets: only the particle library holds the name); the screws
 carry it (Likely: the boats' and ships' models have no generator at the propellers, and the
 observed wash, `notes/observed/presentation/underwater.md`, matches it). A
@@ -47,7 +47,7 @@ Every bitmap: `Blending` 0, `Life` (1.5, 0.01), `Size.Size` 0.06 with `OverLife`
 0.2 along `SpeedDirection` (0, 1, 0), `Weight` −0.1, `Opacity` 0.4 (± 0.1) with `OverLife`
 (0, 1), (0.3, 0.4), (0.5, 0.2), (1, 0), `InertiaCoef` 0, `WindCoef` 1; `GlobalColorScale`
 0 (stock, OAE) or `3f800000` = 1.0 (GWX); the other five `Color` keys `ffffff00` at 1.0.
-Readings (OpenSH, `opensh_app::prop_wash`):
+Readings (OpenSH, `opensh_fxdata::prop_wash`):
 
 - `MaxParticles` = `Rate × DensityScale × Life × LifeScale` rounded up (21 → 22, 36.75 → 37,
   10.5 → 11): the global scales multiply the rate and the life as read (Confirmed by the
@@ -69,7 +69,7 @@ Readings (OpenSH, `opensh_app::prop_wash`):
 - The three textures are white (RGB 255, 248 in the packs) with the coverage in the alpha
   channel: stock alpha means 21, 22 and 13 of 255, 57 to 82 % of the texels below 16 (the
   packs' first texture 256², mean 53); the materials are white, opacity 255 (Confirmed, read
-  by the app's `real_prop_wash` test, 2026-12-15).
+  by the fxdata crate's `real_prop_wash` test, 2026-12-15).
 - Unknown: `RunMode` 2, `Dispersion` and `RandomInterval` (not used), the emitter's frame
   (`SpeedDirection` read as world up).
 

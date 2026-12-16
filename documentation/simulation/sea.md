@@ -4,8 +4,8 @@
 
 Modules `sea` (`src/crates/opensh-sim/src/sea.rs`: sea state, wave field, data keys) and
 `physics::waves` (`src/crates/opensh-sim/src/physics/waves.rs`: hull motion). Wave model:
-ADR 0015, `documentation/ocean.md`. Tests: `tests/sea.rs`; real data, measured against the
-drawn sea: `tests/real_sea.rs` (`real_sea_heavy_motion`).
+ADR 0015, `documentation/ocean.md`. Tests: `tests/it/sea.rs`; real data, measured against the
+drawn sea: `tests/it/real_sea.rs` (`real_sea_heavy_motion`).
 
 **The sea.** `SimState::sea` (`sea::Sea`) holds the sea state, the field seed and the data's
 wave keys. Missions: `Sea::from_weather` = the observed wind sea (`SeaState::observed`: the

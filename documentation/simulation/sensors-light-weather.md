@@ -32,7 +32,7 @@ clock (`sky = None`: hand-built states, tests) the daylight stays as set.
 Tests: `sensors::daylight::place` unit tests (the glow towards the set sun, the glitter
 path under the moon widening with the wind, places 300 km apart at dusk),
 `sensors::daylight` unit tests (dawn through the twilights, moon, clouds, the clock),
-`tests/mission.rs` (a night mission is dark without setting), `opensh` `sky.rs` (the sim's
+`tests/it/mission.rs` (a night mission is dark without setting), `opensh` `sky.rs` (the sim's
 sun is the drawn sun; dusk) and `tests/it/sim_slice.rs` (a night start in the headless loop).
 
 ## Visibility

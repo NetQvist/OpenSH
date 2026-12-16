@@ -50,7 +50,7 @@ Read only by tests and the tools that run them (`instructions/test-speed.md`; `t
 | `OPENSH_SOAK_TRACE`, `OPENSH_SOAK_MAP` | Soak diagnostics: a trace of the run; a chart of the water round the base. |
 | `OPENSH_SOAK_SAVE_AT`, `OPENSH_SOAK_SAVE_FILE` | Save the soak's state at an hour to a file; the file's per-tick cost breakdown is read back with the same file variable. |
 | `OPENSH_CONVOY_SEEDS` | Number of seeds the convoy placement test tries (`opensh-campaign`). |
-| `OPENSH_EFFECTS` | Comma-separated effect names the particle tests print (`opensh-assets`, `opensh-app`). |
+| `OPENSH_EFFECTS` | Comma-separated effect names the particle tests print (`opensh-assets`, `opensh-fxdata`). |
 | `OPENSH_SURVEY` | Name filter for the interior survey test (`opensh-assets`). |
 | `OPENSH_VERBOSE` | `1` lists every hit and item report in the shelling test (`opensh-sim`). |
 | `OPENSH_GFX_SHOTS` | Any value: GPU tests write their frames as PPM under `tools/local/` (`opensh-render`). |

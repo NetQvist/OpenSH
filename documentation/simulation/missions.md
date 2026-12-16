@@ -177,7 +177,7 @@ multiplayer files carry them), ordnance (read by `hazards`) and map notes (not s
 not take is logged once at load (`mission: keys not read`). Real data:
 `real_missions_keys_explained` (below).
 
-Real data (`tests/real_missions.rs`, release): every single mission loads. Stock 20 missions,
+Real data (`tests/it/real_missions.rs`, release): every single mission loads. Stock 20 missions,
 328 units spawned (aircraft included), 24 held back (dormant groups and units), 6 skipped
 (out of service); OAE 7 / 137 / 0 / 3; GWX 153 / 2919 / 60 / 49 (one mission's 4-unit group, in two copies, has the 99-day delay without an event and is now in play) (40 units of 14 classes not
 found, 9 out of service). The gun and air libraries load once per `UnitCatalog`
@@ -217,7 +217,7 @@ zone conditions (a zone trigger fires on the player's boat inside it), time wind
 times (`Time` is one value), tonnage by side (`TonnageType` only; survey:
 `notes/formats/mis/overview.md`, "Mission script survey").
 
-Tests: `tests/mission_script.rs` (one per trigger and action kind on synthetic missions,
+Tests: `tests/it/mission_script.rs` (one per trigger and action kind on synthetic missions,
 end states, debriefing, determinism; key accounting, random radii by the seed, a group's
 start radius, leaving at the last waypoint, entry and exit times, dangling triggers); real data `real_missions_slow_script_kinds` (every single,
 academy and multiplayer mission of the three sets loads with its script; kinds listed),

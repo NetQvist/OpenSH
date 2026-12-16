@@ -2,7 +2,7 @@
 
 Part of [guns.md](guns.md): the figures the gun tests print and what to measure in the original.
 
-Numbers. Synthetic (`tests/guns.rs`): stand-in 8.8 cm against a stopped 78 m merchant
+Numbers. Synthetic (`tests/it/guns.rs`): stand-in 8.8 cm against a stopped 78 m merchant
 (2300 t) broadside at 1.5 km: 52–71 rounds, nearly all hits, sunk after 3.5–5 min; a 4-inch
 on a stand-in escort against a stopped surfaced boat at 1.5 km, 5 min, 10 seeds: 69 hits in
 294 rounds (at 3 km the laying on the tower gives about 1 hit in 270).
@@ -17,7 +17,7 @@ more, and was sometimes finished with a torpedo. The 1942 Type VIIC fit loads in
 sets (8.8 cm plus two 2 cm). Stock missions: 278 of 344 units carry guns, OAE 107 / 137,
 GWX 2472 / 2959.
 
-Shelling of the boat (`tests/shelling.rs`, synthetic 4-inch on a C2-sized merchant at
+Shelling of the boat (`tests/it/shelling.rs`, synthetic 4-inch on a C2-sized merchant at
 900 m, 10 min, 4 seeds, default veteran crew): afloat at 6 min; a boat still afloat at 10 min
 is level with no compartment destroyed (one seed of four is lost between 6 and 10 min, which
 is judged right against a veteran crew). Real data

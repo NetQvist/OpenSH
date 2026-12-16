@@ -10,7 +10,7 @@ the time-compression caps (`Main.cfg`), the patrol weather interval (the campaig
 `WeatherRndInterval`), the land sites' sight, the tube door's hold after a shot
 (`weapons::EJECT_SECONDS`: each boat's `wpn_SubTorpedoSys` `eject_time`, OAE 1.271 s on
 some boats), the bow bursts' life (`wake::BURST_LIFE`: each class's bow spray generators' `Life`,
-`opensh_app::ship_spray`), the burning oil's life (`fire::OIL_LIFE`: the particle library's
+`opensh_fxdata::ship_spray`), the burning oil's life (`fire::OIL_LIFE`: the particle library's
 `#Burnning_oil` `LifeTime`, read by the executable, `session::hand_over_data`), the depth
 dial's start (`tdc::DEFAULT_DEPTH`: the carried torpedo class's `depth`), the speech folders
 (`Localization.cfg` `[Speech]`), the lifeboat sound and its gains (`LifeBoat&Debris.dsd`),

@@ -60,7 +60,7 @@ view are left out before they are lit, see "Lighting"):
   `SMOKE_IDLE_SHARE`), denser with their load: density 0.25 + 0.75 × the share (*ours*; the
   engines, not the hull's speed: a ship working up from rest smokes at once, one drifting
   with her engines stopped does not); a thin wisp after the data's generator (`FunnelSmokeLook`, read by
-  `opensh_app::funnel_smoke` from the particle library's `#funnel_smoke`; the default is the
+  `opensh_fxdata::funnel_smoke` from the particle library's `#funnel_smoke`; the default is the
   stock generator's): puffs every 0.12 s (`FUNNEL_INTERVAL`, ours) living the data's life
   (stock 12 s × 0.7 = 8.4 s, ±10 %), born the funnel's width and growing along the data's size
   curve (to about 2.4 ×), their opacity the data's (rate-weighted, × its opacity scale: stock
@@ -164,7 +164,7 @@ view are left out before they are lit, see "Lighting"):
 - Sprites: nine procedural 128² layers (puff, spray, flame, bubbles, glow, droplet streak: thin opaque filaments and fine drops in a slim ellipse, drawn stretched along a velocity; three propeller wash layers, bubbles until the data's textures replace them) with mips,
   made at start-up; each can be replaced by data textures
   (`set_effect_sprite`, e.g. the data's shell splash for spray), each drawn by its
-  generator's `Blending` (`opensh_app::sinking::data_sprites`: 0 → `SpriteAlpha::Alpha`,
+  generator's `Blending` (`opensh_fxdata::sinking::data_sprites`: 0 → `SpriteAlpha::Alpha`,
   the texture's alpha is the coverage; 1 → `SpriteAlpha::Luminance`, additive, brightness
   is the coverage; `notes/formats/controllers/README.md`). The bubble sprite (blasts,
   torpedo and sinking bubbles, the propeller wash without its generator) is the particle
@@ -177,7 +177,7 @@ view are left out before they are lit, see "Lighting"):
 ## Effects from the data
 
 The weapons' effects are the particle library's generators where the data links them
-(`opensh_app::data_effects`, read once at load; notes:
+(`opensh_fxdata::data_effects`, read once at load; notes:
 `notes/formats/controllers/dat-effects-reader.md`):
 - **Links**: the depth charges' `amun_DepthCharge` records (`splash`, `bubbles`,
   `water_explosion`, `under_explosion`): the links most ships' records share,
@@ -203,7 +203,7 @@ The weapons' effects are the particle library's generators where the data links 
   (alpha) or glow (additive) layer.
 - **Uses**: `PointEffectKind::Data(id)` (the depth charge's blast at its depth at once, the
   sea's answer on the surface when the shock arrives, its full size down to 40 m, 0.4 of
-  it at 90 m, none deeper; a launched charge's splash and bubbles: `opensh_app::charge_bursts`)
+  it at 90 m, none deeper; a launched charge's splash and bubbles: `opensh_fxdata::charge_bursts`)
   and the combat frame's `Burst::effect` / `MuzzleFlash::effect` (shell splashes and hits,
   gun fire turned along the barrel; the muzzle keeps its point light; flak bursts their
   round's `Detonation` effect). A burst lives its effect's duration (its generators' lives plus their
@@ -225,7 +225,7 @@ shell) the one most rounds share. Without a link OpenSH's procedural burst stays
 
 ### Aircraft
 
-`opensh_app::air_effects` (read at load with the weapons' effects; notes:
+`opensh_fxdata::air_effects` (read at load with the weapons' effects; notes:
 `notes/formats/controllers/dat-particle-generator.md`, the library's `#plane` effects):
 - **Damage trails**: `Zones.cfg`'s zones link the library's `#plane…` effects with the
   damage share they start at; the simulation keeps one health per aircraft, so each effect
@@ -253,10 +253,10 @@ shell) the one most rounds share. Without a link OpenSH's procedural burst stays
 Every spray generator a ship or boat class's `.val` carries (`FastParticleGenerator`s; notes:
 `notes/formats/val/spray-and-exhaust.md`, "Spray generators", "Exhaust generators") is drawn as the data has it,
 for every surface hull, not only the nearest (`opensh_render::effects::hull_spray`):
-- **Reading** (`opensh_app::ship_spray::HullSprayBook`, a class when its first unit is seen;
+- **Reading** (`opensh_fxdata::ship_spray::HullSprayBook`, a class when its first unit is seen;
   `Renderer::set_hull_sprays`, again whenever a class is added): each generator's node
   (model frame, the waterline lift taken off), its bitmaps as the data effects read them
-  (`opensh_app::data_effects::data_bitmap`: sizes and speeds × 10 m, rates, curves,
+  (`opensh_fxdata::data_effects::data_bitmap`: sizes and speeds × 10 m, rates, curves,
   colours), its `SpeedDirection` with its length (*our reading*: a short direction throws
   slowly; the bow's 0.3 sideways at 0.9 × 10 m/s gives the observed 3–4 m reach), the
   emission radius × 10 m and cone, `LifeTime` (the rate curve's period), `Wind.LocalWind`

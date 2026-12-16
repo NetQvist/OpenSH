@@ -39,7 +39,7 @@ add it here in the same change; remove rules that no longer hold.
   share (editor), and menus and loading leave room for a video stage.
 
 ## Size limits (targets for new and changed code)
-Existing oversized files are split by the structure refactor; do not add to them.
+Every file is inside the limits below and must stay so: split before a change pushes one over.
 - A source file over about 800 non-test lines is split along its seams (one concept per module).
 - Inline tests over about 150 lines move to a sibling `tests.rs` (`#[cfg(test)] mod tests;`),
   as in `hazards/tests.rs`, `weather/tests.rs`, `save/tests.rs`.
@@ -48,7 +48,7 @@ Existing oversized files are split by the structure refactor; do not add to them
 - Splitting a module: the parent keeps its state types and the tick; child files take one
   step each (`use super::*;`, `pub(super)` for what siblings call), and the parent
   re-exports them (`pub use child::*;`) so public paths stay. A long per-tick function
-  becomes named steps sharing a small context struct (`physics/vertical_step.rs`,
+  becomes named steps sharing a small context struct (`physics/vertical_step.rs`, `sensors/pass.rs` + `observer.rs`, `effects/build.rs` in opensh-present, `damage/repair/work.rs`,
   `sensors/acoustic/detection.rs`, `asw/escort/think.rs`); keep the evaluation order and
   the floating-point expressions unchanged.
 

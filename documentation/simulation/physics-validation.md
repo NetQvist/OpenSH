@@ -1,6 +1,6 @@
 # Physics: validation (Type VIIC model, observed curves, what to measure)
 
-**Type VIIC (stock) in the model** (tests `tests/physics.rs`, `physics/vertical.rs`,
+**Type VIIC (stock) in the model** (tests `tests/it/physics.rs`, `physics/vertical.rs`,
 `physics/handling.rs`): flank 17.0 kt surfaced, 7.6 kt submerged (steady within 2 %); 90 % of
 flank from rest in 19 s without the crew's delay (140 m cargo ship: 198 s); all stop from
 flank 7.9 / 4.6 / 1.5 kt at 30 / 60 / 150 s; turning circle at flank, hard over (40°), 274 m at 14.2 kt in the turn (3.1°/s,
@@ -39,7 +39,7 @@ planes' delay), then 60 m to periscope depth in 64 s at 12.5° up, the angle eas
 periscope depth after (stock) VIIC 23 s, IIA 21 s, IXC 28 s, XXI 23 s (the per-boat
 flood times), 12° down and 12.5° up at most, caught at 60 m within 0.1 m (XXI 16 m deep,
 out: fast down and the planes' delay, open), back to periscope depth in 62–72 s,
-never more than 0.4 m (XXI 0.5 m) above it. Crew and damage (tests `tests/wiring.rs`): from
+never more than 0.4 m (XXI 0.5 m) above it. Crew and damage (tests `tests/it/wiring.rs`): from
 10 m at rest, standard, 60 s: 48.9 m (constant-power motors and the steep path); control
 room empty or planes wrecked: 10.0 m (a trimmed boat without planes stays). 10 % of the
 reserve flooded at 40 m: holds at standard, sinks to 55 m in 5 min at slow; surfacing from

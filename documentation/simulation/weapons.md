@@ -115,8 +115,8 @@ Rules (observed in play, and the observation above):
   transfer off), and the refused start in a rough sea says 4821 (`Report::DeckWork`); only
   where the data has the string (stock does not).
 Snapshot: `StoresView` (places as `Option<type index>`, `fore_extra`, `auto_loading`,
-`transfer`, `securing`: seconds left to secure the deck). Tests: `tests/weapons.rs` `deck_transfer_*`, `auto_loading_*`, `moves_*`,
-`a_refused_move_is_reported`, `deck_containers_*`; real data `tests/real_weapons_page.rs`.
+`transfer`, `securing`: seconds left to secure the deck). Tests: `tests/it/weapons.rs` `deck_transfer_*`, `auto_loading_*`, `moves_*`,
+`a_refused_move_is_reported`, `deck_containers_*`; real data `tests/it/real_weapons_page.rs`.
 
 **Fire.** `Command::Fire` succeeds if the tube is loaded and the boat's keel depth ≤
 `TorpLaunchMaxDepth` (VIIC 20 m). The torpedo is spawned (kind `Torpedo`, its class added

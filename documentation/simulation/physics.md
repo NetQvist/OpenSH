@@ -158,7 +158,7 @@ steady rate `r_s = min(K′·u/L·δ, r_cap·δ/δ_max)`.
   the screws swings a boat at rest while a drifting boat with the motors stopped barely
   answers; more revolutions bring the stern planes in almost at once; going astern the
   rudder is weak and may answer the wrong way; the bow planes need way; big boats show it
-  more (their inertia). Tests (`tests/physics.rs`): `kicking_the_screws_swings_her`
+  more (their inertia). Tests (`tests/it/physics.rs`): `kicking_the_screws_swings_her`
   (kicked turn > 10 × the drifting one), `astern_rudder_is_weak`,
   `stern_planes_answer_the_screws`; `handling.rs` `rudder_flow_follows_the_screws`,
   `planes_flow_by_position`. Ships keep no wash term: their `prop_fact` (0.05 on most

@@ -209,7 +209,7 @@ renderer.set_launches(Some(&LaunchFrame {
 }));
 ```
 
-- **Data** (`opensh_app::torpedo_bubbles`, read with the weapon effects,
+- **Data** (`opensh_fxdata::torpedo_bubbles`, read with the weapon effects,
   `data_effects::WeaponEffects::torpedoes`): each boat's `wpn_SubTorpedoSys.eject_effect`
   (the same `@torpedo_eject` generator in every set) and each torpedo model's `…_trail`
   generator (stock: one for all; the packs: steam, the G7ut and electric differ), looked up

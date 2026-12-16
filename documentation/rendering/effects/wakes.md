@@ -30,7 +30,7 @@ has none:
   about zero (`gpu_wake_leaves_the_sea_ahead_of_the_stem_untouched`).
 - *The wake strips from the data* (`Wake::hull_strip`, `HullStrip`; the game reads every
   `ShipWake` of a ship or boat class from its model's `.val` and the `.val` of the parts its
-  `.eqp` mounts from `data/Objects`, a boat's conning tower, `opensh_app::wake_strip::read_unit`,
+  `.eqp` mounts from `data/Objects`, a boat's conning tower, `opensh_fxdata::wake_strip::read_unit`,
   `opensh_present::effects::HullStrips`: the classes with units at the start while loading, any
   other class once, when its first unit is seen, `EffectsTracker::stream_hull_strips`;
   `None`: the size rules below). The data's widths and speeds are in units of 10 m and

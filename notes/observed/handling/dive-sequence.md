@@ -340,7 +340,7 @@ over a 25 m floor),
 `real_handling_response_crash_and_blow_angles` (the screenshots; the blow is
 `Command::BlowBallast`, the original's "Emergency Surface" key `E`, "Blow ballast")
 (`src/crates/opensh-sim/tests/it/real_handling_response.rs`),
-`dive_is_refused_during_a_deck_transfer_in_the_packs` (`tests/weapons.rs`);
+`dive_is_refused_during_a_deck_transfer_in_the_packs` (`tests/it/weapons.rs`);
 the alarm call and dive sounds: `opensh_gamesound::sound_map::order_cues` (`BELL_RING`),
 `speech::ALARM_PRIORITY`; tests `a_crash_dive_with_gun_crews_on_deck_starts_at_once`
 (`tests/it/air.rs`), `a_crash_dive_takes_the_deck_crews_below_as_she_goes_under`

@@ -37,7 +37,7 @@ starts with a delay; stopped at periscope depth the gauge does not move for abou
 the flood-time law's slope 2.5 → 2.3 s per museum second (replaced by the ballast law the same day, "Per-boat handling"); the
 observed crash dive is replayed after its surfacing (as observed), and observed runs
 hold (`notes/observed/handling/handling-response.md`; tests `real_handling_response_*`,
-`observed_*` in `tests/physics.rs`). The packs' `SurfaceDepth` 8-10 m no longer lifts
+`observed_*` in `tests/it/physics.rs`). The packs' `SurfaceDepth` 8-10 m no longer lifts
 their boats. *Open:* "a third raised leaves about 1 m out" does not follow from
 the drawn head and the data's linear 5 m travel (stock VIIC −0.5 m at a third, 1 m out at
 64 %); a swell of 1-2 m dipping the 2.8 m head "often" needs the boat's heave and pitch as
@@ -218,7 +218,7 @@ well as the crest.
     the deck still out the motors drive against the surfaced hull's drag
     (`physics::surfaced_motor_speed`), under water at the submerged speed. Tests
     `changeover_diving_fades_waits_and_engages_the_motors`, `changeover_surfacing_has_no_pause`
-    (`tests/physics.rs`), the odd cases in `dive.rs`; the recorded crash dive from 10 kn
+    (`tests/it/physics.rs`), the odd cases in `dive.rs`; the recorded crash dive from 10 kn
     keeps within 1 kn of its 7, 6, 6, 6 kn at 20-36 s (`observed_crash_dive_and_periscope_depth`).
   - *Screws out of the water* give no push: the thrust (and the screws' wash over the
     rudder and stern planes) is scaled by the share of the blade disc under the water at
@@ -301,7 +301,7 @@ well as the crest.
   calm sea at the snorkel depth; while the sea at midship (wave surface less the hull's
   heave) covers it the head valve is shut, and after 10 s shut (*tuning*) the diesels stop
   (electric drive) until it opens. Queries `snorkel_ordered`, `snorkelling`,
-  `snorkel_valve_shut`. VIIC at 10 m keel, 4 kt (tests `tests/physics.rs`): a half-charged battery
+  `snorkel_valve_shut`. VIIC at 10 m keel, 4 kt (tests `tests/it/physics.rs`): a half-charged battery
   gains charge over 10 min; 13 m keel or 7.5 kt: no snorkel; flank ordered: 6.0 kt; the head valve
   stays open up to about 14 m/s wind (H_s 4.4 m) and shuts for a few seconds per crest at
   16 m/s; above about 17 m/s the sea's suction lifts the boat out of snorkel depth at 4 kt
@@ -309,7 +309,7 @@ well as the crest.
   pack's the patch settings file (data) `Val20`/`Val21`: OAE 10 / 13 m/s, GWX 10 / 15 m/s; stock none):
   above the first the engine room answers at most Ahead Slow while snorkelling (the order
   stands; VIIC 2.4 kt = 0.40 of the snorkel's 6 kt), above the second the snorkel cannot be
-  used (tests `tests/battery.rs`).
+  used (tests `tests/it/battery.rs`).
 - *Ballast*: vents flood the main tanks in 7.9 s at the full rate, a third of it near the
   surface (`dive::flood_share`) *(tuning to observed runs on the stock game at 1×,
   default realism, Type VIIC: crash-diving from 10 kn awash about 15 s, fully

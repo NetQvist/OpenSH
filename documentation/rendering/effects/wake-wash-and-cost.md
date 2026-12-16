@@ -50,7 +50,7 @@ Part of [effects](README.md); see also [wakes.md](wakes.md) and [wake-foam-trail
   a back face), × the sea's rise there above the hull's mean waterline (the sea at −L/4,
   0, L/4), `smoothstep(0, 0.4 m)` (*guesses*), × the speed window above: bursts
   come with the sea, not on a timer. Each class's bow spray generators set the burst
-  (`opensh_app::ship_spray::bow_spray`, read at load with the wake strip, the game's
+  (`opensh_fxdata::ship_spray::bow_spray`, read at load with the wake strip, the game's
   `effects::HullStrips` and the viewer's `--wake`; `Wake::bow_spray`; the rule and the
   values per class: `notes/formats/val/spray-and-exhaust.md`, "Spray generators"): the stem point (the
   foremost generators, 0–4 m inside the hull's foremost point, 6–11 m on raked battleship

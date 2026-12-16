@@ -91,7 +91,7 @@ Events `AirTorpedoDropped` (the player's attention when aimed at her boat) and
 `AirTorpedoHit`; `air.torpedo_runs()` lists the torpedoes in the water. Saved with the air
 table (stores, runs, the homing torpedo's charge).
 
-Checked: `tests/air_combat.rs` (synthetic: a torpedo bomber from 6 km against a stopped
+Checked: `tests/it/air_combat.rs` (synthetic: a torpedo bomber from 6 km against a stopped
 130 m ship drops low between 300 and 1300 m and hits in 6 of 6 runs; deterministic and
 restored mid-run; a homing torpedo finds a boat at 5 kn and stays aboard against a ship),
 `real_combat_aircraft_torpedoes` (stock and OAE none; GWX 3 torpedoes, 5 torpedo bombers,
@@ -103,9 +103,9 @@ Setup: `mission::finish_scenario` and `spawn_group` call `guns::equip`, `asw::eq
 `air::equip` (stores and radars for the date). Tests may set `air.set_route`, `set_base`,
 `set_stores`, `set_radar`; `air.stores(id)` and `air.route(id)` read them back.
 
-Numbers. Synthetic (`tests/air.rs`, stand-in patrol aircraft, 300 m, 7 km from a boat
+Numbers. Synthetic (`tests/it/air.rs`, stand-in patrol aircraft, 300 m, 7 km from a boat
 steaming at 10 kn): attack after 10 s, first release 65 s later, 4 charges in a stick, all
-detonate. Air combat (`tests/air_combat.rs`, synthetic): a bomber's 4-bomb stick on a
+detonate. Air combat (`tests/it/air_combat.rs`, synthetic): a bomber's 4-bomb stick on a
 stopped 130 × 17 m ship from 6 km strikes the hull in 8 attacks with 8 bombs (the stick's one
 error across, σ 20 m, against the beam), the ship damaged in 5; a patrol aircraft with only
 depth charges leaves a ship alone; given a ship and a boat, a bomber takes the ship and a
@@ -113,7 +113,7 @@ patrol aircraft the boat; a fighter 3 km behind a patrol bomber chases and hits 
 the bomber's gunners firing back in 4/4; an unarmed patrol aircraft's sighting sends an
 escort 28 km off to the boat (without it the escort knows nothing); a carrier's aircraft whose
 patrol leads away flies to its escort's hunt (15 km from the boat after 2 minutes against
-27 km). Real data (`tests/real_combat.rs`, group `real_combat`): stock 13 aircraft classes
+27 km). Real data (`tests/it/real_combat.rs`, group `real_combat`): stock 13 aircraft classes
 (all with bombs or depth charges, 5 with dated radars), OAE 32, GWX 69; stores stock 4 /
 OAE 12 / GWX 15; stock missions spawn 22 aircraft (Malta's 8 all airborne after a minute),
 OAE 3, GWX 201; no stock single mission has a type-406 air base. Stock Sunderland (8 depth

@@ -59,7 +59,7 @@
   sea not black and blue-ish, horizon at mid-height for a level camera), determinism (two
   renders and a re-upload byte-identical), ocean off gives the previous frame byte for byte,
   bad input is rejected and a camera under the surface renders.
-- Weather and night: unit tests in `weather.rs` (mission mapping incl. snow and wind
+- Weather and night: unit tests in `weather/tests.rs` (mission mapping incl. snow and wind
   direction, visibility levels, presets, celestial rotation (pole at the latitude, LST
   turns it), moon phase law, no weather leaves the lighting unchanged, overcast darker and
   greyer, moonlight, cloud map equalisation, particle counts); GPU tests

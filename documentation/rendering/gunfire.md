@@ -94,9 +94,9 @@ at 5.6 s). Screenshots in `tools/local/gunfire/` (`flash.png` the deck gun firin
 `crash.png` the fireball and splash of the crash). The viewer has no aircraft model: only the
 effects are drawn at the aircraft.
 
-**Data sprites** (`opensh_app::combat_sprites`): `load_sprites(&vfs, &mut cache)` finds the
+**Data sprites** (`opensh_fxdata::combat_sprites`): `load_sprites(&vfs, &mut cache)` finds the
 data textures of the shells' and guns' linked effects (splash for the spray, trace for the
-glow) as `Vec<DataSprite>`; `opensh_app::sinking::apply_sprites(&mut renderer, &sprites)`
+glow) as `Vec<DataSprite>`; `opensh_fxdata::sinking::apply_sprites(&mut renderer, &sprites)`
 hands them over once. The viewer and the game both use them.
 
 **Data effects**: with the particle library's effects (`effects/particles.md`, "Effects
@@ -107,7 +107,7 @@ and hits their `amun_Shell` `splash` and `explosion`; flak keeps OpenSH's burst.
 
 **Shell traces**: every round in flight draws its `amun_Shell` `trace` when the data links one
 (`ShellVisual::trace`, a `ShellTrace` from `ShellTrace::from_effect`; `ShellEffects::trace`
-in `opensh_app::data_effects`), the tracer otherwise. Every set links one to every shell:
+in `opensh_fxdata::data_effects`), the tracer otherwise. Every set links one to every shell:
 the heavy shells (37/76 mm and up) a wider glow than the light ones. The data's trace is a
 fast additive generator whose particles live 0.02 s: the trace is the round's last 0.02 s of
 flight, `TRACE_POINTS` (6) streaks along the path, each as wide and as bright (colour ×

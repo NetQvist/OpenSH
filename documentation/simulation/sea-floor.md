@@ -60,7 +60,7 @@ Module `seabed` (`src/crates/opensh-sim/src/seabed.rs`), run right after physics
   `Damaged` follows a damaging one); `PlayerView::depth_under_keel` (least along the hull,
   `None` without a floor), `seabed_depth` (under midship), `on_bottom`.
 
-Tests (`tests/seabed.rs`, VIIC and a 140 m cargo ship): no source, no floor; ordered to
+Tests (`tests/it/seabed.rs`, VIIC and a 140 m cargo ship): no source, no floor; ordered to
 150 m at standard with the floor at 80 m she lies level on it (deepest station 80.00 m),
 one contact at 1.35 m/s (integrity 0.90), and stopped stays there, never below 80.00 m; at
 2 kt ordered 10 m past the floor she settles at 0.30 m/s without damage; at the submerged

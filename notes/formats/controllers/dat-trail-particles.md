@@ -133,6 +133,6 @@ applied by the reader.)
   mip-map bias and water reflection ones: nothing in the data switches the nodes by speed,
   depth or height (*Likely*: they run whenever the node is under the sea).
 
-OpenSH reads the eject and trail links (`opensh_app::torpedo_bubbles`) and the hull nodes
-(`opensh_app::hull_bubbles`), drawn as `documentation/rendering/moving-parts.md`, "Torpedo
+OpenSH reads the eject and trail links (`opensh_fxdata::torpedo_bubbles`) and the hull nodes
+(`opensh_fxdata::hull_bubbles`), drawn as `documentation/rendering/moving-parts.md`, "Torpedo
 launches", and `propeller-wash.md`, "Hull bubbles", describe.

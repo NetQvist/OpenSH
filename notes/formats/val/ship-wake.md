@@ -20,13 +20,13 @@ the beam, about `0.182 beam^0.877` in data units (0.9 at 6.2 m, 2.1 at 11.3 m, 2
 19.5 m, 4.2 at 37 m; ×10 m, "Units and height bands"). The wake texture `siaj_nave.tga` (128×512, alpha only): pointed at one end, full width
 (about 0.75–0.85 of the image) from about 0.2 of its length, its alpha about 0.5 on average
 to about 0.55 of the length, then fading to nothing by about 0.9 (decoded, 2026-12-14).
-OpenSH use: the game reads the strip of each ship and boat class (`opensh_app::wake_strip`,
+OpenSH use: the game reads the strip of each ship and boat class (`opensh_fxdata::wake_strip`,
 shared with the viewer) for its time, start width, opacity speeds and height band; the renderer's band
 and trail widths, times and opacities follow them, and its strip time is fitted through
 these times where a hull has no strip (`documentation/rendering/effects/wakes.md`, "Wakes"); the
 viewer reads the controller (`opensh-viewer` `wake_data.rs`) and passes all the foam frames it names.
 Each strip's `DisplayLayerN` and its `Speed[]` table (as the scroll's share against the
-ship's speed) go with its wake to the renderer (`opensh_app::wake_strip::WakeData::strip_foam`;
+ship's speed) go with its wake to the renderer (`opensh_fxdata::wake_strip::WakeData::strip_foam`;
 `documentation/rendering/effects/wakes.md`, "Cut foam").
 
 The Type VIIC's strip in full (stock): `MaxWakeQuads` 20, `FollowShipDistance` −3,
@@ -100,7 +100,7 @@ of `foam01` 0.62, standard deviation 0.23.
 
 Strips per unit and their nodes (read from the bytes with the same-name `.dat` and, for a
 boat, the conning tower its `.eqp` mounts from `data/Objects`, all three sets, 2026-12-14;
-`opensh_app::wake_strip::read_unit`, real-data group `real_wake_rules`): every strip's node
+`opensh_fxdata::wake_strip::read_unit`, real-data group `real_wake_rules`): every strip's node
 lies at the waterline of the assembled model (within 0.1 m). A ship has one strip on its
 hull. A boat has its hull's (stock Type VIIC `NSS_Uboat7c_ShipWake`: 30 s, ±0.9, `Height`
 −0.45 … 0.15, fade 0.7 / 0.1, `siaj_submarin.tga`, layers 12, 9, 10, 11 frames a second)

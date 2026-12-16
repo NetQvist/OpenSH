@@ -51,7 +51,7 @@ which is only on the navigation map; the contact dialog's rule (`DialogLaterCap`
 `CrewState::fatigue_held`; fatigue then neither builds nor recovers, "Crew"). That last rule
 makes a run depend on its compression, by the data set's design.
 To measure in the original: which events drop compression, to which level, and whether the
-level is held while the situation lasts. Tests: `tests/attention.rs`.
+level is held while the situation lasts. Tests: `tests/it/attention.rs`.
 
 ## Game-side triggers
 

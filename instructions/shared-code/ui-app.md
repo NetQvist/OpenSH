@@ -1,6 +1,6 @@
 # Shared code: interface, application and game layers
 
-Building blocks of `opensh-ui`, `opensh-app`, `opensh-present`, `opensh-map`, `opensh-player` and `opensh-gamesound` (layers 3 and 4; the game crate `opensh` has no row of its own: its rows sit under the lower crate they share with). Rules and the crate index: `README.md`.
+Building blocks of `opensh-ui`, `opensh-app`, `opensh-fxdata`, `opensh-present`, `opensh-map`, `opensh-player` and `opensh-gamesound` (layers 3 and 4; the game crate `opensh` has no row of its own: its rows sit under the lower crate they share with). Rules and the crate index: `README.md`.
 
 ### opensh-ui
 
@@ -28,22 +28,27 @@ Building blocks of `opensh-ui`, `opensh-app`, `opensh-present`, `opensh-map`, `o
 | Open data roots and mod layers from flags / `OPENSH_DATA` / `OPENSH_MODS` | `data::{open_layers, try_open_layers, open_vfs, try_open_vfs}` | `opensh-app` |
 | Per-set differences (ADR 0019): data first, then detection from the data, then profile settings | `profile::{detect, choose, Profile, ProfileId, ProfileSettings, Resolved, Source}` (layering rule: `instructions/code-conventions.md`) | `opensh-app` |
 | Write a screenshot (PNG/JPG) | `image_io::save_image` (the game's `headless::save_image` re-exports it) | `opensh-app` |
-| A TGA from the data as a renderer texture (sRGB or linear, logged when missing or bad) | `textures::load_tga` (`clouds`, `foam` and the viewer's wake frames use it) | `opensh-app` |
 | The data's cloud map and foam frames, and its cloud textures, read without the renderer (a worker while it starts) | `clouds::load_map` → `CloudMaps::apply` (`Renderer::set_cloud_map`, `set_cloud_layers`), `foam::load` → `WakeFoam::apply` (→ `Renderer::set_wake_foam_frames`, `set_wake_foam_layers`); `clouds::apply`, `foam::apply` do both | `opensh-app` |
-| A unit's wake strip (`ShipWake` of its `.val`): time, start width, opacity speeds, height band, fades, foam layers and frames (in metres via `units::WAKE_DATA_UNIT`); the renderer's `HullStrip` | `wake_strip::read`, `wake_strip::read_unit` (hull `.val` and the `.eqp`'s tower), `wake_strip::from_scene`, `WakeData::hull_strip`, `lays_at`, `on_mast` | `opensh-app` |
-| A unit's spray generators (`FastParticleGenerator`s of its `.val` placed on the `.dat`'s nodes) and its bow's (the renderer's `BowSpray`) | `ship_spray::read`, `ship_spray::from_scenes`, `ship_spray::bow_spray`, `BowSpray::forward_of` | `opensh-app` |
-| A unit's hull damage marks (`VisualDamage` of its `.val`): textures, ranges by damage, a mark's radius and opacity at a damage | `visual_damage::read`, `VisualDamage::from_val`, `VisualDamage::look`, `visual_damage::load_texture` | `opensh-app` |
 | Wave grids for the ocean pass: worker thread (window; prepares `OceanSet`s, shows two blended) or synchronous (stills), handed over once per (time, origin) | `sea::{SeaWorker, evaluate, SeaGrids, SeaUpload}` (`SeaGrids::sample_reference`/`height`, `displacement_reference`; the game's `sea.rs` re-exports it and adds the mission weather → sea state mapping) | `opensh-app` |
 | Unit to render scene | `scene::load_unit_scene` | `opensh-app` |
 | F1 controls panel | `help::draw_help` | `opensh-app` |
 | Renderer options from flags | `options::renderer_options` | `opensh-app` |
 | Terrain in a frame: ground textures of a date, streamed tiles → renderer with an upload cap and ancestor fallback | `coast::{terrain_look, TerrainStream, UploadCap, tile_desc, apply_events}` | `opensh-app` |
 | Harbours and settlements from the library pieces; terrain heights for placing | `harbour::{HarbourKit, build, TerrainGround, BuildingRules}` | `opensh-app` |
-| A sinking ship's data: hull halves, the debris library's kinds and the men in the water each kind puts out, the particle sprites | `sinking::{load_halves, break_z, debris_kinds, debris_models, debris_swimmers, data_sprites}` | `opensh-app` |
-| The propeller wash generator of the particle library for the renderer (`PropWash`; its textures are data sprites) | `prop_wash::{read, apply}` | `opensh-app` |
-| The weapons' data effects (charges, shells by bore, guns' fire) for the renderer and the trackers; a depth charge's bursts over time (data or our own) | `data_effects::{DataEffectSet, WeaponEffects, ChargeEffects}`, `charge_bursts::depth_charge_bursts` | `opensh-app` |
-| A particle-library generator's `LifeTime`; handing the simulation values from files it does not read (the burning oil's life) once per loaded scenario | `sinking::generator_life`; `opensh::session::hand_over_data` | `opensh-app`; `opensh` |
-| A unit model's hull extent (waterplane centre, length, beam, top, keel) and funnel outlets (the data's, else by node name), for the game and the viewer | `hull::{HullExtent, funnel_outlets, is_funnel_name}` | `opensh-app` |
+
+### opensh-fxdata
+
+| Need | Use | Crate |
+|------|-----|-------|
+| A TGA from the data as a renderer texture (sRGB or linear, logged when missing or bad) | `textures::load_tga` (`clouds`, `foam` and the viewer's wake frames use it) | `opensh-fxdata` |
+| A unit's wake strip (`ShipWake` of its `.val`): time, start width, opacity speeds, height band, fades, foam layers and frames (in metres via `units::WAKE_DATA_UNIT`); the renderer's `HullStrip` | `wake_strip::read`, `wake_strip::read_unit` (hull `.val` and the `.eqp`'s tower), `wake_strip::from_scene`, `WakeData::hull_strip`, `lays_at`, `on_mast` | `opensh-fxdata` |
+| A unit's spray generators (`FastParticleGenerator`s of its `.val` placed on the `.dat`'s nodes) and its bow's (the renderer's `BowSpray`) | `ship_spray::read`, `ship_spray::from_scenes`, `ship_spray::bow_spray`, `BowSpray::forward_of` | `opensh-fxdata` |
+| A unit's hull damage marks (`VisualDamage` of its `.val`): textures, ranges by damage, a mark's radius and opacity at a damage | `visual_damage::read`, `VisualDamage::from_val`, `VisualDamage::look`, `visual_damage::load_texture` | `opensh-fxdata` |
+| A sinking ship's data: hull halves, the debris library's kinds and the men in the water each kind puts out, the particle sprites | `sinking::{load_halves, break_z, debris_kinds, debris_models, debris_swimmers, data_sprites}` | `opensh-fxdata` |
+| The propeller wash generator of the particle library for the renderer (`PropWash`; its textures are data sprites) | `prop_wash::{read, apply}` | `opensh-fxdata` |
+| The weapons' data effects (charges, shells by bore, guns' fire) for the renderer and the trackers; a depth charge's bursts over time (data or our own) | `data_effects::{DataEffectSet, WeaponEffects, ChargeEffects}`, `charge_bursts::depth_charge_bursts` | `opensh-fxdata` |
+| A particle-library generator's `LifeTime`; handing the simulation values from files it does not read (the burning oil's life) once per loaded scenario | `sinking::generator_life`; `opensh::session::hand_over_data` | `opensh-fxdata`; `opensh` |
+| A unit model's hull extent (waterplane centre, length, beam, top, keel) and funnel outlets (the data's, else by node name), for the game and the viewer | `hull::{HullExtent, funnel_outlets, is_funnel_name}` | `opensh-fxdata` |
 
 ### opensh-present
 

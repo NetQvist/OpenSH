@@ -41,12 +41,12 @@ a deck zone. Submarines: their 8 compartments (`damage::BOAT_COMPARTMENTS`).
 | Night | A burning unit lights itself: in the visual range the darkness loss is cut by 0.9 × its glow (strongest fire, small fires half, or the burning oil it spilled; *guess*), so a ship fully ablaze is seen nearly as far as by day. |
 | Burning oil | An oil fire on a zone holed below the waterline, on a flooding ship, or a keel break on a ship with any fuel zone (at the break, `break_fires`) spills burning oil: a patch at the waterline that spreads at 0.3 m/s to 0.4 × the ship's length, is out 110 s after the spill (*data*: the particle library's burning-oil generator `LifeTime`, 110 s in all three sets, `notes/formats/controllers/dat-particle-generator.md`; read by the executable at load and handed to the simulation, `FireState::set_oil_life`, `OIL_LIFE` without it; each patch keeps its full-intensity time, `BurningOil::burn`; fits the observed oil still burning by the C2 after her sections had gone, `notes/observed/combat/sinking.md`): full for 80 s, dying down over the last 30 s (`OIL_FADE`, *our choice*). A burning zone that goes under also spills, but oil from a ship whose patch still burns within its reach feeds that patch (one fire on the water per wreck, its clock not restarted). At most 64 patches. A sunk ship's hull fires go out as their zones go under (a zone's top 0.5 m under water); a burning ship broken by a hit has no fire left on the hull about 40 s after her loss and nothing burning on the sea 110 s after her last hull fire went out (`a_sunk_ships_fires_and_burning_oil_end`). |
 
-Numbers (`tests/fire.rs`, synthetic): a torpedoed 10 000 t tanker caught fire in 7 of 20
+Numbers (`tests/it/fire.rs`, synthetic): a torpedoed 10 000 t tanker caught fire in 7 of 20
 seeds and spilled burning oil in 7; a shell burst on deck cargo lit the freighter (peak 0.84
 after 10 min, burnt out within 6 h); a boat fire is out after 341 s with a normal team; an
 ammunition bunker cooked off breaks a destroyer; a surfaced boat in burning oil loses 10 % of
 its hull in 2 min; at night a burning tanker is seen from 11 km, unlit from 3 km. Real data
-(`tests/real_fire.rs`, stock-path convoy mission, the first tanker, one torpedo amidships 4 m
+(`tests/it/real_fire.rs`, stock-path convoy mission, the first tanker, one torpedo amidships 4 m
 deep, 30 min, 20 seeds): every run starts fires at once (the data's `#Fire_small`/`#Fire_big`
 zones next to the hit pass their start shares, kept as data); the oil goes up (burning oil on
 the sea) in stock `OTMS` 12 of 20, OAE `OTMS` 4 of 20 (40 % together); the GWX `NECT` has no

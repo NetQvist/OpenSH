@@ -2,10 +2,10 @@
 
 ## Propeller wash
 
-Code: `src/screws.rs` (input types, derivation, unit tests), the particle groups join the
-effects pass (`renderer.rs`), the surface boil is a sea patch of `shaders/ocean.wgsl`
+Code: `src/screws.rs` (input types, derivation; unit tests in `src/screws/tests.rs`), the particle groups join the
+effects pass (`renderer/prepare/groups.rs`), the surface boil is a sea patch of `shaders/ocean.wgsl`
 (the same `Boil` patch "Sinking ships" uses); the data's generator is read by
-`opensh_app::prop_wash`. Observations: the cloud of fine bubbles round the screws of a dived
+`opensh_fxdata::prop_wash`. Observations: the cloud of fine bubbles round the screws of a dived
 boat (`notes/observed/presentation/underwater.md`, "Propeller wash of the dived boat"),
 bubbles and turbulence behind the screw (`notes/observed/presentation/environment.md`,
 `notes/observed/presentation/exterior-rendering.md`). The bubbles under water come from the
@@ -93,7 +93,7 @@ renderer.set_effect_sprite(EffectSprite::Wash(i), Some((&texture, SpriteAlpha::A
   full daylight and read white against the veiled hull).
 - The torpedoes' own bubbles: `moving-parts.md`, "Torpedo launches".
 
-**Hull bubbles** (`opensh_app::hull_bubbles`, `opensh_render::effects::hull_bubbles`):
+**Hull bubbles** (`opensh_fxdata::hull_bubbles`, `opensh_render::effects::hull_bubbles`):
 strings of single small bubbles rising off a dived boat's casing, tower and fore deck.
 - **Data**: every boat's model carries 15–17 nodes along its casing, tower rails and fore
   deck with a `ParticleGenerator` seen under water (`VisibleUnderWater` `Under`; the node
@@ -127,8 +127,8 @@ submarine (the model's propeller nodes posed with the hull; the player's and AI 
 mesh, `velocity` = the unit's velocity, `rpm` = engine order scaled by the shaft speed
 (signed), `load` = `|d(order)/dt|`-style demand (high for the first seconds after an order
 change), `throttle` = the unit's `shaft_share`, then `set_screws(Some(..))` with the
-effects' `time`. At start-up `opensh_app::prop_wash::apply` hands over the generator and the
-data sprites (`opensh_app::sinking::SPRITES`) its three textures. Clear with `None` when no unit
+effects' `time`. At start-up `opensh_fxdata::prop_wash::apply` hands over the generator and the
+data sprites (`opensh_fxdata::sinking::SPRITES`) its three textures. Clear with `None` when no unit
 is in view.
 
 **Viewer**: `--screws` (two screws at the stern, speed from `--speed`), `--screws-depth <m>`

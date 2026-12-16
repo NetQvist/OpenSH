@@ -43,7 +43,7 @@ Module `data` (`src/crates/opensh-sim/src/data.rs`; notes: `notes/content/units/
   When a submarine's cfg `MaxSpeed` or `MaxSpeedSubmerged` differs from it by more than
   0.5 kt (`SPEED_MISMATCH`, *tuning*), both cfg speeds replace the `.sim`'s and the `.sim`'s
   power and drag stay. Only the stock IXD2 differs (`real_submarine_speeds`,
-  `tests/real_submarines.rs`, all three sets): its `.sim` holds the IXC's 18.3 / 7.3 kt, its
+  `tests/it/real_submarines.rs`, all three sets): its `.sim` holds the IXC's 18.3 / 7.3 kt, its
   cfg 19.3 / 6.9 kt, which matches the manual (19.2 / 6.9) and what OAE and GWX put in
   their own IXD2 `.sim` (19.3 / 7.0 and 19.3 / 6.9): a copied `.sim`, so the IXD2 runs at
   19.3 / 6.9 kt. Every other boat of the three sets is within 0.3 kt. Some mod AI-only boats
@@ -51,13 +51,13 @@ Module `data` (`src/crates/opensh-sim/src/data.rs`; notes: `notes/content/units/
   and the resupply boat carry a bare `unit_Ship` `.sim` tree (no `E_propulsion`) and no cfg
   `MaxSpeedSubmerged`; DLF and HBW (both mods) have no submerged speed either. They cannot
   move submerged yet.
-- Telegraph speeds (`real_submarine_slow_telegraph_speeds`, `tests/real_submarines.rs`, all
+- Telegraph speeds (`real_submarine_slow_telegraph_speeds`, `tests/it/real_submarines.rs`, all
   three sets): every submarine class from rest, 900 s at each ahead step,
   surfaced and at 30 m; the eight playable boats (`HumanPlayable=YES`) are asserted within
   0.5 kt of `fraction × max` and all reach it (OAE's table has AheadSlow 0.20 / Full 0.85,
   so OAE Full is 14.4 kt on the VIIC against 16.0 on stock and GWX). The table prints for
   every class.
-- Real-data group `real_units` (`tests/real_units.rs`): every unit loads — stock 77
+- Real-data group `real_units` (`tests/it/real_units.rs`): every unit loads — stock 77
   (56 ships, 8 submarines, 13 aircraft), OAE 254 (200 / 22 / 32), GWX 278 (186 / 23 / 69),
   0 failures, all with a model; 7 / 7 / 10 without power data (default time constant). Stock VIIC: 17.0 / 7.6 kt,
   67.4 × 5.3 × 4.8 m, 761 / 865 t, 2386 / 559 kW, depths 5.8 / 12 / 10 / 70 / 300 m.

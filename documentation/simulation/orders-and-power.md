@@ -49,7 +49,7 @@ the electric flank speed (the motors' output, so nothing at stop, even while the
 coasts) and `t_ref`, `u_ref` the endurance of `Ranges.Submerged` *(data)*, which comes out
 exactly. The exponent 3.1 (power ∝ u³, nearly no Peukert loss, no hotel load) is fitted to
 observed play (stock VIIC). VIIC
-simulated per telegraph step (`tests/battery.rs`): Slow 46.8 h / 142 nm, One-third
+simulated per telegraph step (`tests/it/battery.rs`): Slow 46.8 h / 142 nm, One-third
 15.6 h / 68 nm (observed about 16 h / 68 nm), Standard 5.5 h / 33 nm (about 5½ h), Full 3.3 h /
 24 nm, Flank 2.7 h / 21 nm (about 2¾ h / 20 nm), 4 kt 20.0 h / 80 nm (the data). Charge
 while the diesels run (surfaced on diesels, or on the snorkel; `PhysicsState::diesels_running`):

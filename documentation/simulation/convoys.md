@@ -31,7 +31,7 @@ API: `convoy.steers(id)`, `convoy_of(id)`, `member_state(id)` (`OnStation`, `Str
 `ConvoyView { position, course, heading, speed, reaction (Steady / EmergencyTurn /
 Scattered), zigzag, on_station (merchants, escorts), stragglers, hits }`.
 
-Tests `tests/convoy.rs`: a 9-ship convoy in 3 columns (900 m, rows 450 m) at 8 kt with 4
+Tests `tests/it/convoy.rs`: a 9-ship convoy in 3 columns (900 m, rows 450 m) at 8 kt with 4
 escorts wheels 90° to the east over 2.5 h without a collision, worst merchant station
 error 184 m (escorts within their weave, < 500 m); a 13 kt convoy zig-zags ±25°; a hit on
 the starboard column turns the convoy to about 315° and back after 30 min; a merchant whose

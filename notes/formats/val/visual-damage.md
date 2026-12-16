@@ -50,4 +50,4 @@ Part of [val.md](../val.md); the damage look of a model: survey and textures.
   1. The range unit is Unknown; read as 10 m like the wake strips' (a merchant's blots 3–10
   m across in radius; OAE's boats 0.1–2 m) (our reading).
 
-OpenSH use: `opensh_app::visual_damage`, `documentation/rendering/hull-marks.md`.
+OpenSH use: `opensh_fxdata::visual_damage`, `documentation/rendering/hull-marks.md`.

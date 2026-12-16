@@ -96,7 +96,7 @@ unchanged.
 No collision or ram between hulls has been observed in the original (`OpenSHData` has
 only the boat running aground, "Sea floor").
 
-Tests (`tests/collision.rs`, hulls without boxes): head-on 8 + 8 kt (two 14 000 t cargo ships, 8.2 m/s
+Tests (`tests/it/collision.rs`, hulls without boxes): head-on 8 + 8 kt (two 14 000 t cargo ships, 8.2 m/s
 closing): both stop and back off slightly, integrity 0.32 each, both afloat; glancing
 (parallel, 0.13 m/s closing): integrity 0.998; a cargo ship crossing over a boat at 30 m
 keel: no contact; at periscope depth (keel 12 m): hit and broken.

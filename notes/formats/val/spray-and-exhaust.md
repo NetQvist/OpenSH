@@ -33,7 +33,7 @@ sets):
   4 s the larger merchants (14 / 80 / 46); 0.75 s one GWX class. `LifeScale` is 1 in every
   one read.
 
-Rule (OpenSH, `opensh_app::ship_spray::bow_spray`): the bow's generators are the foremost
+Rule (OpenSH, `opensh_fxdata::ship_spray::bow_spray`): the bow's generators are the foremost
 one (least distance to the bow) when it lies ahead of the model's origin, with every
 generator within 0.5 m of it; their spray is that of those that throw (a non-zero
 `SpeedDirection`). It picks the `siajF` group in every class of the three sets; the only

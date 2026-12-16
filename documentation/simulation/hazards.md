@@ -124,7 +124,7 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
 - *Men in the water* are not the simulation's: in the packs' data the debris pieces put
   them out where they land (`debris.dat` `Over_Water_NN` nodes creating `Dummy_Survivor` /
   `Dummy_Survivor2`), and the debris is drawn on the render side, so the game draws each man
-  beside the landed piece that links him (`opensh_app::sinking::debris_swimmers`,
+  beside the landed piece that links him (`opensh_fxdata::sinking::debris_swimmers`,
   `documentation/rendering/sinking.md`, "Hazards and survivors"), drifting with it (3 % of
   the wind) until the waterlogged piece is gone. The data gives a man no mover and no
   animation (`FloatingObject` only), so he does not swim, and nobody picks him up.
@@ -158,7 +158,7 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
 - *Steering round*: AI ships and boats keep clear of the nets and minefields that would
   hold or mine them (collision avoidance, `simulation/ai.md`, "Collision avoidance").
 
-Tests: unit (`hazards/tests.rs`, `field.rs`): a dense field sets off mines and damages the
+Tests: unit (`hazards/tests.rs`, `hazards/field/tests.rs`): a dense field sets off mines and damages the
 boat; own fields and mines out of the depth band do nothing; a submerged boat into a net is
 held between 60 and 70 m with one `NetContact` and damage, a surfaced one passes, one at
 60 m passes under; a sinking puts out its 4 lifeboats and 6 men, the boats gone after their 2 h; none
@@ -171,7 +171,7 @@ on that side aboard (one `SurvivorsRescued`), an Axis ship to port none, and the
 4 put out, 2 aboard, 2 adrift, after a save too (a save without the count: 2 put out, 2
 adrift), then 2 gone after the 2 h; with a 10 m/s wind
 the boats are set 30 m to leeward in 100 s; a ship in an unknown owner's field sets nothing off, in an Axis field laid
-at 60 s nothing before then and a mine after. Real data (`tests/real_hazards.rs`, three sets): the models measure as
+at 60 s nothing before then and a mine after. Real data (`tests/it/real_hazards.rs`, three sets): the models measure as
 above in all sets; mine records stock / GWX 200-320, 2 / 40 m, OAE 150-200, 10 / 40 m,
 square 20 m, mine and net visible under water; 46 OAE and 91 GWX ship models with 2-10
 lifeboats, rafts 326 m / 7200 s (GWX second 540 m); every ordnance unit reads (counts in

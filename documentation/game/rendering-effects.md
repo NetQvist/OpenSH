@@ -24,7 +24,7 @@ Part of [rendering.md](rendering.md) (how the game feeds the renderer).
     the tower's size, never the whole hull's with its old trail lit up
     (`a_trough_baring_the_tower_gives_a_brief_tower_sized_wash`); each wake takes the
     class's strip for its role (`effects::ClassStrips`, read with the unit's mounted
-    parts, `opensh_app::wake_strip::read_unit`): the whole hull the hull's strip, the
+    parts, `opensh_fxdata::wake_strip::read_unit`): the whole hull the hull's strip, the
     tower alone the tower's awash strip, a feather a mast's strip; with nothing out no
     foam trail when the class has wake strips in the data (their height bands end above
     periscope depth: `the_data_strips_leave_no_trail_once_the_boat_is_under`), else (no
@@ -85,7 +85,7 @@ Part of [rendering.md](rendering.md) (how the game feeds the renderer).
     `a_depth_charge_bursts_at_its_depth_and_the_sea_answers_later`). The column does not rise
     at the surface the moment the charge goes off (that would make charges look as if they burst on the surface). That is OpenSH's
     own look, kept where the data has no effects: with them (`EffectsTracker::set_charge_effects`,
-    `opensh_app::charge_bursts`) the charge shows its record's `under_explosion` at its depth at
+    `opensh_fxdata::charge_bursts`) the charge shows its record's `under_explosion` at its depth at
     once and its `water_explosion` on the sea when the shock arrives (full size down to 40 m,
     0.4 of it at 90 m, none deeper), and a launched charge its `splash` and `bubbles`
     (`rendering/effects/particles.md`, "Effects from the data");
@@ -116,14 +116,14 @@ Part of [rendering.md](rendering.md) (how the game feeds the renderer).
   lies under it, a hold or bunker burning out through the deck; size, intensity; oil fires
   make `oil` 1, else 0.3), a seed
   from the unit id. A wreck deeper than 100 m with no fire left is dropped. The model loader
-  (`world.rs`) appends the ship's hidden fore/aft hull meshes (`opensh_app::sinking::
+  (`world.rs`) appends the ship's hidden fore/aft hull meshes (`opensh_fxdata::sinking::
   load_halves`) to the importer and tags every node: whole hull, a half, or a part by its
   Z. Afloat, the halves stay hidden; broken (`ShipVisual::is_broken`), the whole hull hides,
   the halves are drawn at `half_poses`, every other part at `part_pose(z)`, and the
   propellers stop. Debris (`ShipVisual::debris`, 48 pieces per damaged or lost ship, `DEBRIS_PIECES`) uses the data's
-  debris models (`opensh_app::sinking::debris_models`, uploaded at the first ship) lifted
+  debris models (`opensh_fxdata::sinking::debris_models`, uploaded at the first ship) lifted
   onto the waves. The data's smoke, flame and bubble sprites are set once
-  (`opensh_app::sinking::data_sprites`). The headless log prints "ships: N damaged or
+  (`opensh_fxdata::sinking::data_sprites`). The headless log prints "ships: N damaged or
   sinking (N broken), N debris pieces".
 - **Gunfire and air combat** (`combat.rs` in `opensh-present`, renderer `set_combat`, `rendering/gunfire.md` "Gunfire
   and air combat"): the snapshot has no guns or aircraft state, so the sim thread (and the

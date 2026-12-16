@@ -36,4 +36,4 @@ without tuning are unchanged.
 | `night_visibility` | every visual range × (1 − (1 − value) × (1 − daylight)), for every observer: the player's lookouts and the enemy's (the observed choice) | 1 | `[SENSORS] NightVisibility` (OAE and GWX 0.5; the patch settings file `Val2`) |
 
 Per pack: `notes/content/mods/oae-behaviour.md`, `notes/content/mods/gwx-behaviour.md`. Tests: `tuning.rs` unit
-tests, `tests/tuning.rs`.
+tests, `tests/it/tuning.rs`.

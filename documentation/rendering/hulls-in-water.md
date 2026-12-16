@@ -4,7 +4,7 @@
 
 The sea deforms round the hulls instead of being cut flat by them. Code: `src/hullwater.rs`
 (input types, the footprint, the map's layout and the CPU's queries of it, the draining
-particles, unit tests), the map's texture and uniforms in `src/pass/ocean.rs` (bindings 6
+particles; unit tests in `src/hullwater/tests.rs`), the map's texture and uniforms in `src/pass/ocean.rs` (bindings 6
 and 7), its build on the GPU in `src/pass/ocean/hull_map.rs` and `shaders/hull_map.wgsl`, the sampling in
 `shaders/ocean.wgsl` (`hull_map_at`), the call `Renderer::set_hull_water` (a separate
 per-frame call; the effects, draw and frame inputs are unchanged). Observations used:
@@ -176,7 +176,7 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   wake's. The wake's particles sit on the full-detail height.
 - **Particles over the deformed sea.** The hull wash, the propeller wash and the draining
   water sit on the sea plus the map's height.
-- **Game.** `opensh-present/src/effects.rs` (`EffectsTracker`): every live ship (deck 4 m, never
+- **Game.** `opensh-present/src/effects/mod.rs` (`EffectsTracker`): every live ship (deck 4 m, never
   crossing) and every boat with its reference point less than 15 m down; the deck is
   0.3 × beam above the reference point (*our choice*, the models carry no deck node); the
   vertical speed is smoothed over about 2 s and the crossing is timed from the snapshots.

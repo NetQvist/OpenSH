@@ -65,7 +65,7 @@ Numbers (stock): GEMA sees a merchant 7.5 km ahead, a periscope 1.7 km; Metox he
 escort radar at 4 km and nothing of 10 cm sets; Naxos 10 cm sets at 7.5 km. In the scenario
 test (escort pinging at 1.2 km, boat 60 m down launching one decoy and creeping off) the
 escort's sonar sat on the decoy in 7 of 8 seeds, its first pattern still landed within
-70–110 m of the boat. Tests: `tests/electronics.rs` (scenarios), `sensors::clutter` unit tests (small echoes
-drown near the set in a rough sea, rain hurts the short waves most), `tests/real_electronics.rs`
+70–110 m of the boat. Tests: `tests/it/electronics.rs` (scenarios), `sensors::clutter` unit tests (small echoes
+drown near the set in a rough sea, rain hurts the short waves most), `tests/it/real_electronics.rs`
 (group `real_electronics`: sets, fits by boat and date, ranges, the player's fit, all three
 sets).

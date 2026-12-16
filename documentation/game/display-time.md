@@ -12,7 +12,7 @@ sea worker evaluates grids ahead of that time and each frame blends the two arou
 (`opensh_app::sea::SeaWorker::present`, `game/rendering.md`, "Sea"). Headless runs do not use the
 clock (they step and evaluate at exact ticks).
 
-Measured on a fake clock (`interp.rs` tests; temporary probe), per frame the
+Measured on a fake clock (`interp/tests.rs`; temporary probe), per frame the
 shown-time step divided by wall dt × rate (ideal 1): arrivals 2–32 ms late with 5 % a further
 80 ms ("loaded"), frames ±15 % with 3 % 30 ms hitches; sea evaluations 5–12 ms idle,
 8–30 ms loaded.

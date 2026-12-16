@@ -41,7 +41,7 @@ length), 3..30. Block coefficient `C_b = V/(LBT)` (0.35..0.9), waterplane `(1 + 
 | Events | `Damaged { integrity }` once per hit unit and tick; `Sunk` once. |
 | Randomness | Critical roll, coins and magnitudes from `SimState::seed` hashed with tick, unit id and a per-use salt (`rng::unit_random`, SplitMix64; salts start from the named `rng::Stream` values). |
 
-Validation (tests `tests/damage.rs` with stock-like hulls and `tests/real_damage.rs` with the
+Validation (tests `tests/it/damage.rs` with stock-like hulls and `tests/it/real_damage.rs` with the
 stock classes; one stock torpedo 4 m down on the starboard side; against the review's table):
 
 | Class (stock) | Hits | Model: lost / under water | Mode | History |
@@ -65,7 +65,7 @@ water in about 80 s).
 Observed in the original stock game (`notes/observed/combat/sinking.md`):
 one torpedo amidships broke a C2 in two within about 2 s ("Enemy Unit Destroyed"), the
 sections lay over, one overturned, and they were nearly gone 80 s after the shot. The keel
-rule reproduces it (`tests/real_breakup.rs`, `real_breakup_one_torpedo_breaks_a_c2`: loss
+rule reproduces it (`tests/it/real_breakup.rs`, `real_breakup_one_torpedo_breaks_a_c2`: loss
 2.0 s after the hit, level 40 s later, deck under 98 s after the shot). A hit that does not
 break the keel keeps the slow flooding above; that path is *not observed in detail* (one
 stern hit on a C2 left it afloat for the rest of the observation). One torpedo on the keel
@@ -82,7 +82,7 @@ and goes down by flooding. Observed input (ranks above
 guesses, below data): in the packs a single torpedo amidships rarely breaks a medium
 merchant; she lists, settles and goes down slowly, often over many minutes, sometimes needing
 a second torpedo; breaking her back mostly comes from a magnetic shot under the keel or a hit
-that sets off cargo or ammunition. Per set (`tests/real_breakup.rs`,
+that sets off cargo or ammunition. Per set (`tests/it/real_breakup.rs`,
 `real_breakup_contact_against_magnetic`: merchant classes with keel boxes, one torpedo
 amidships on contact 4 m down at the side against one 1.5 m under the keel):
 

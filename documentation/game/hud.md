@@ -55,7 +55,7 @@ Headless stills: `--spotting <kind>[:hover|:ticked]`. Tests: `spotting.rs` (gate
 at a time, asked again on a new sighting, lost contact, defaults given with the box
 ticked, set/cleared/reset, engage orders, wrecked guns), `opensh-ui` `hud::spotting` (the
 box opened ticked),
-`config.rs` (`[Spotting]` round trip), `opensh-ui` `screens::frontend::tests` (reset, the full-settings button, greying) and
+`config/tests.rs` (`[Spotting]` round trip), `opensh-ui` `screens::frontend::tests` (reset, the full-settings button, greying) and
 `real_ui_hud_spotting_dialog` (the drawn dialog on all three sets).
 
 ### The original HUD (`game_hud.rs`)

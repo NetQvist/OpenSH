@@ -35,7 +35,7 @@ by day in a calm sea an alert escort usually spots a periscope left up longer th
 look inside about 1000–1500 m, sooner when the boat makes more than 3–4 kn; looks of
 10–20 s with the head barely clear at creeping speed usually pass unseen; night, heavy seas
 and poor visibility shrink the distances a great deal; merchant lookouts are much less sharp
-than escorts'. Numbers (`tests/periscope.rs`; stock factors, a stopped escort with a 20 m
+than escorts'. Numbers (`tests/it/periscope.rs`; stock factors, a stopped escort with a 20 m
 mast, day, sea state 2, attack periscope fully raised): at 1200 m sighted after 43 s at
 2 kn and 29 s at 5 kn; at 2000 m after 45 s at 5 kn, never at 2 kn; 15 s looks every 90 s at
 2 kn: never; at night (daylight 0.1) or in sea state 6 not at 1200 m (at night seen at
@@ -79,13 +79,13 @@ no further than its loudest ship; a destroyer at 17 kn or more at the set's full
 about 1/5 of the reach lost at 8 kn and 1/2 at 15 kn. With the stock constants (noise factor
 × family 0.5, so range ∝ speed) the boat's 20 km set gives: merchant 7 / 8 / 9 kn 9.3 / 10.7 /
 12.0 km; destroyer 17 kn 20 km, 5 kn 3.0 km; merchant 8 kn 10.7 km calm, 6.6 km at sea state
-6, 5.0 km at 8; own speed 8 kn × 0.81, 15 kn × 0.50 (`tests/hydrophone.rs`). Each ship is
+6, 5.0 km at 8; own speed 8 kn × 0.81, 15 kn × 0.50 (`tests/it/hydrophone.rs`). Each ship is
 heard on its own noise (no summing), so a convoy is heard as far as its loudest ship. Before
 this change the own-speed term was linear (8 kn × 0.73) and the waves term at most × 0.9.
 The data's own values (`Sim.cfg` `[Hydrophone]`, `Sensors.cfg`) still set the factors; the
 added exponents only shape them.
 
-Tests: `tests/asw.rs` (2 kt boat heard at 400 m but not 900 m, 7 kt at 1500 m not 2500 m,
+Tests: `tests/it/asw.rs` (2 kt boat heard at 400 m but not 900 m, 7 kt at 1500 m not 2500 m,
 silent 2 kt only at 200 m; sonar gains a stopped boat at 1000 m in ≈ 190 s, not under the
 beam at 200 m nor at 4500 m; player report of a merchant abeam); unit tests in the module.
 

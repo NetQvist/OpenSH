@@ -35,7 +35,7 @@ health from "Damage control") leaks (1 − health) × 5 % of the tanks per hour
 **Compressed air** (`Realism::limited_compressed_air`). The store is the physics row's share
 (`PhysicsState::air`; capacity: "Physics", vertical plane, *historical* 800 m³ free air on a
 VIIC). Used by blowing the main tanks (physics, Boyle: more at depth; a stopped VIIC blowing
-up from 50 m used 29 % of the bank in `tests/supplies.rs`), blowing the dive (negative)
+up from 50 m used 29 % of the bank in `tests/it/supplies.rs`), blowing the dive (negative)
 tank (physics: its volume, `NEGATIVE_SHARE` of the mass, at the depth's pressure, on the
 same free-air scale: about 1 % of a VIIC's bank at 20 m), each torpedo launch 1 % and each
 diesel start 0.5 % of the capacity (*guesses*; the OAE manual names the three uses, no
@@ -86,7 +86,7 @@ GWX 0–205) and type-39 dials and the command room's gauges show them
 (`opensh/src/game_hud.rs`, `interior.rs`).
 
 Tests: `supplies` unit tests (fuel law, timelines, breathing rate, torpedo air);
-`tests/supplies.rs` (range at 12 and 10 kt, switches off, charging, dry tanks, blowing with
+`tests/it/supplies.rs` (range at 12 and 10 kt, switches off, charging, dry tanks, blowing with
 and without air, compressor refill surfaced and snorkelling, the refill at the compressor's
 health (half at half, none wrecked) and an empty bank blown again once refilled, diesel start, stock CO2, the
 packs' timelines, foul-air fatigue and losses); real data `real_supplies_viic_fuel_range`
