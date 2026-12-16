@@ -521,6 +521,12 @@ fn real_ui_hud_interaction() {
         let (x1, y1) = run.dial_point(needle, def.angle(20.0));
         run.input(Input::PointerMoved { x: x0, y: y0 });
         run.input(Input::PointerDown { x: x0, y: y0 });
+        // A command dial without `CmdOnDrag` orders at the press and again on release.
+        let got = run.take();
+        assert!(
+            matches!(got[..], [HudCommand::Depth(d)] if (d - 5.0).abs() < 1.0),
+            "[{label}] the press orders the depth under the pointer: {got:?}"
+        );
         run.input(Input::PointerMoved {
             x: (x0 + x1) * 0.5,
             y: (y0 + y1) * 0.5,

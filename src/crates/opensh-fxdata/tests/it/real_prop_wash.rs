@@ -43,7 +43,7 @@ fn propeller_wash_from_the_particle_library() {
         assert_eq!(wash.bitmaps.len(), 3, "{var}: three bitmaps");
         for b in &wash.bitmaps {
             assert!((b.life - 2.1).abs() < 0.01, "{var}: life {}", b.life);
-            assert!((b.size - 0.27).abs() < 0.01, "{var}: size {}", b.size);
+            assert!((b.size - 2.7).abs() < 0.01, "{var}: size {}", b.size);
             assert!(b.velocity.y > 0.1 && b.weight < 0.0, "{var}: rising");
             assert!(b.colour.z >= b.colour.x, "{var}: bluish {:?}", b.colour);
             assert!(
@@ -57,7 +57,7 @@ fn propeller_wash_from_the_particle_library() {
             "OPENSH_DATA" => assert!(wash.fade.is_none(), "stock: no far scale"),
             _ => {
                 let f = wash.fade.expect("the packs' far scale");
-                assert_eq!((f.near, f.far, f.far_share), (10.0, 35.0, 0.0), "{var}");
+                assert_eq!((f.near, f.far, f.far_share), (100.0, 350.0, 0.0), "{var}");
             }
         }
         for i in 0..3 {

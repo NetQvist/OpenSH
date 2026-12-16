@@ -56,6 +56,10 @@ build of about a minute (it was 45 s wall and 328 s CPU while 27 tests took over
 the wall time of a run is at least its longest test). Keep every unit test under about
 1 s; a longer synthetic test is a `stress_` test (`testing.md`).
 
+**Full run** (`python tools/test.py full` on a clean copy, three sets, loaded machine): about
+24 min in all: fmt and clippy 48 s, unit and gpu tests 87 s (185 s with the build), doctests
+6 s, the 470 ignored tests 18 min (1,086 s; 20 min with the build).
+
 **Real-data runs** (measured 2026-12-13, when there were 226 ignored tests; `realtest`, three
 sets, the settings of `src/.config/nextest.toml`: 10 real-data tests at once, longest first,
 stress tests beside at most one other): `real-fast` 64 s wall (was 187 s), all ignored tests

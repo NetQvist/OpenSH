@@ -184,7 +184,8 @@ fn real_hud_slice_telegraph_and_depth() {
         Input::PointerMoved { x: x1, y: y1 },
         Input::PointerUp { x: x1, y: y1 },
     ]);
-    let ordered = got.iter().find_map(|c| match c {
+    // The press orders the depth under the pointer, the release the depth dragged to.
+    let ordered = got.iter().rev().find_map(|c| match c {
         HudCommand::Depth(d) => Some(*d),
         _ => None,
     });
