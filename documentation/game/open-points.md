@@ -42,8 +42,6 @@
   sounds); a career crew's men carry no voice (the barracks keep no `VoiceIdx`: our cast
   speaks); the original's mood
   selection, mix levels and attention rules for sound are not known.
-- `world::HullShape` (model bounds, funnels, eye mounts) overlaps the viewer's `hull.rs`;
-  candidate for a shared helper in `opensh-app`.
 - Combat effects: the gun sprites (`EffectSprite::Spray`, `Glow`) are not set by the game
   (their loader is in the viewer's `gunfire.rs`; move it to `opensh-app` and call it once
   like the sinking sprites), so the renderer's procedural sprites show. Shell calibres

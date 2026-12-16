@@ -36,6 +36,7 @@ pub mod foam;
 pub mod funnel_smoke;
 pub mod harbour;
 pub mod help;
+pub mod hull;
 pub mod image_io;
 pub mod keys;
 pub mod logging;

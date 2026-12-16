@@ -2,6 +2,7 @@
 //! render transform ([`pose_transform`]).
 
 use glam::{DVec3, Mat4, Vec3};
+use opensh_app::hull::HullExtent;
 use opensh_assets::Model;
 use opensh_sim::pose::{UnitPose, pose_rotation};
 
@@ -63,11 +64,10 @@ impl HullShape {
         }
     }
 
-    /// From a built model.
+    /// From a built model (extent and funnels: [`opensh_app::hull`], shared with the
+    /// viewer).
     pub fn of(model: &Model) -> Self {
-        let (min, max) = model
-            .bounds()
-            .unwrap_or((Vec3::splat(-1.0), Vec3::splat(1.0)));
+        let extent = HullExtent::of(model);
         let mount = |pred: &dyn Fn(&str) -> bool| {
             model
                 .mount_points
@@ -76,12 +76,12 @@ impl HullShape {
                 .map(|m| m.transform.w_axis.truncate())
         };
         Self {
-            centre: Vec3::new(0.5 * (min.x + max.x), 0.0, 0.5 * (min.z + max.z)),
-            length: (max.z - min.z).max(1.0),
-            beam: (max.x - min.x).max(0.5),
-            top: max.y,
-            bottom: min.y,
-            funnels: model.funnels().iter().map(|f| f.outlet).collect(),
+            centre: extent.centre,
+            length: extent.length,
+            beam: extent.beam,
+            top: extent.top,
+            bottom: extent.bottom,
+            funnels: opensh_app::hull::funnel_outlets(model),
             uzo: uzo_eye(model).or_else(|| mount(&|n| n == "dmy_uzo")),
             watch: mount(&|n| n.starts_with("dmy") && n.contains("watch")),
             stations: crate::station_eye::StationEyes::of(model),

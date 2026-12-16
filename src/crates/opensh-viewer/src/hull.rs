@@ -1,13 +1,11 @@
 //! Where a model's effects attach: hull size, funnel tops and a point on deck, in model
 //! space (engine frame: bow towards −Z, waterline at y = 0 for ships, `notes/formats/dat/README.md`).
 //!
-//! Funnels come from the unit's `obj_Funnel` controllers (`Model::funnels`, the outlet at the
-//! top of each funnel; `notes/formats/sim/README.md`). Models without them (loose `.dat` files
-//! opened without their `.sim`) fall back to node names: mount points named `…dummy_funnel…`
-//! and nodes whose last `_`-separated word is `Cos`, `Cosh` or `cos` + digits. Without a
-//! funnel, smoke rises above the hull centre.
+//! The extent and the funnels are the game's ([`opensh_app::hull`]: the data's funnels, else
+//! by node name). Without a funnel, smoke rises above the hull centre.
 
 use glam::Vec3;
+use opensh_app::hull::{HullExtent, funnel_outlets};
 pub(crate) use opensh_app::sinking::node_transforms;
 use opensh_assets::Model;
 use opensh_render::bounds::Aabb;
@@ -35,14 +33,13 @@ impl HullInfo {
         } else {
             (bounds.min, bounds.max)
         };
-        let centre = Vec3::new(0.5 * (min.x + max.x), 0.0, 0.5 * (min.z + max.z));
-        let length = (max.z - min.z).max(1.0);
+        let e = HullExtent::of_bounds(Some((min, max)));
         Self {
-            centre,
-            length,
-            beam: (max.x - min.x).max(1.0),
+            centre: e.centre,
+            length: e.length,
+            beam: e.beam,
             funnels: Vec::new(),
-            fire: Vec3::new(centre.x, max.y.max(0.0), centre.z - 0.25 * length),
+            fire: Vec3::new(e.centre.x, max.y.max(0.0), e.centre.z - 0.25 * e.length),
         }
     }
 
@@ -53,31 +50,7 @@ impl HullInfo {
             return Self::from_bounds(Aabb::EMPTY);
         };
         let mut hull = Self::from_bounds(Aabb { min, max });
-        if !model.funnels().is_empty() {
-            hull.funnels = model.funnels().iter().map(|f| f.outlet).collect();
-            if let Some(deck) = top_surface(model, hull.fire.x, hull.fire.z) {
-                hull.fire.y = deck.max(0.0);
-            }
-            return hull;
-        }
-        let world = node_transforms(model);
-        let dummies: Vec<Vec3> = model
-            .mount_points
-            .iter()
-            .filter(|m| m.name.to_ascii_lowercase().contains("dummy_funnel"))
-            .map(|m| m.transform.w_axis.truncate())
-            .collect();
-        hull.funnels = if dummies.is_empty() {
-            model
-                .nodes
-                .iter()
-                .zip(&world)
-                .filter(|(n, _)| is_funnel_name(&n.name))
-                .map(|(_, t)| t.w_axis.truncate())
-                .collect()
-        } else {
-            dummies
-        };
+        hull.funnels = funnel_outlets(model);
         if let Some(deck) = top_surface(model, hull.fire.x, hull.fire.z) {
             hull.fire.y = deck.max(0.0);
         }
@@ -130,45 +103,11 @@ fn vertical_hit(a: Vec3, b: Vec3, c: Vec3, x: f32, z: f32) -> Option<f32> {
     (u >= 0.0 && v >= 0.0 && u + v <= 1.0).then_some(a.y + u * (b.y - a.y) + v * (c.y - a.y))
 }
 
-/// True for funnel node names: the last `_` word is `cos`, `cosh` or `cos` + digits
-/// (any case); shadow and reflection helpers (`SHD_…`, `reflect_…`) are not funnels.
-pub fn is_funnel_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    if lower.starts_with("shd_") || lower.starts_with("reflect_") {
-        return false;
-    }
-    let Some(word) = lower.rsplit('_').next() else {
-        return false;
-    };
-    match word.strip_prefix("cos") {
-        Some("h") | Some("") => true,
-        Some(rest) => rest.chars().all(|c| c.is_ascii_digit()),
-        None => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use glam::Mat4;
     use opensh_assets::{ModelNode, MountPoint};
-
-    #[test]
-    fn funnel_names() {
-        for yes in ["Ship_Cosh", "Ship_Cos", "Ship_Class_cos04", "X_COS1"] {
-            assert!(is_funnel_name(yes), "{yes}");
-        }
-        for no in [
-            "SHD_Ship_Cosh",
-            "reflect_Ship_Cos",
-            "Ship_Cosmetic",
-            "Ship_Pipes01",
-        ] {
-            assert!(!is_funnel_name(no), "{no}");
-        }
-        // A bare name is its own last word.
-        assert!(is_funnel_name("Cosh"));
-    }
 
     fn node(name: &str, parent: Option<usize>, at: Vec3) -> ModelNode {
         ModelNode {
