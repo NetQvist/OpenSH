@@ -33,14 +33,11 @@ Constants that observation could confirm, by priority: `open-values.md`.
 11. **Credits page** (`game/languages.md`): the page rolls only OpenSH's own credits; the
     data's `credits.crd` is not readable (`notes/formats/crd.md`), **Blocked** (see the
     questions).
-13. **Aircraft underwing stores** (`simulation/aircraft.md`, "Aircraft torpedoes"): OAE's
-    dated bombs and rockets on `T` pylons are not carried (aircraft have no rockets). S;
-    `opensh-sim`.
 18. **Radar, warning receivers, decoys, partial** (`simulation/sensors.md` "Radar, warning
     receivers and decoys"): the radar page is OpenSH's own scope (the data has no layout for
-    it, only the radio room's view); the enemy's reaction to the boat's radar, the report that
-    he noticed it, weather clutter and decoys plotted apart work by rules of our own.
-    M; `opensh-sim`, `opensh-ui`.
+    it, only the radio room's view); weather clutter works by a rule of our own. (The enemy's
+    reaction to the boat's radar and decoys plotted apart read what the data has; no set's
+    data has more, see the questions.) M; `opensh-sim`, `opensh-ui`.
 19. **Weather and sea, partial** (`simulation/sensors.md` "Weather", `simulation/sea.md`):
     weather changes over missions and patrols and differs by position, ships ease down in
     heavy seas by our rule; missing: a sea of its own wave lengths far away (the field's
@@ -173,6 +170,9 @@ Gathered from the blocked items above; answers go to `notes/observed/` and then 
   the same hit on the boat with "Realistic vulnerability" on and off (OpenSH: × 1.5, a
   guess); whether one room's crew repairs two damaged items together or one after the other.
 - Handling and sensors: the `open-values.md` priority A list.
+- Radar and decoys: whether escorts and aircraft home on the boat's radar, from how far and
+  after how long; whether any message tells the player; how long an escort follows a Bold
+  before it sees through it (no set's data has an AI warning receiver or a decoy rule).
 - HUD: the dark-red button by the gyro angle (a close crop); the help page: how a run
   of TABs in a help line is spaced; whether keys work behind it (expected, not tested).
 - Credits: what the list holds (the data's `credits.crd` cannot be read).

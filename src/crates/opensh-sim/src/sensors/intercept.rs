@@ -5,7 +5,9 @@
 //! choice*: a hostile warship or aircraft notices a boat radar that has radiated within
 //! [`INTERCEPT_RANGE_FACTOR`] × its set's range (and inside the radar horizon between them)
 //! for [`NOTICE_TIME`]; from then it knows roughly where the emitter is (bearing true, the
-//! range off by up to ±[`RANGE_ERROR`]) until [`HOLD_TIME`] after it last heard it. Escorts
+//! range off by up to ±[`RANGE_ERROR`]) until the data's decay for imprecise sensor contacts
+//! (`Contacts.cfg`, 600 s in every set: the hold of a hydrophone bearing, the same kind of
+//! fix) after it last heard it. Escorts
 //! hunt that position like a hydrophone bearing (`asw::escort`), patrolling aircraft fly to
 //! it (`air`). Checked once a simulated second; saved with the patrol (a save without the
 //! table loads with no intercepts). The first listener to notice a boat that no listener
@@ -26,8 +28,6 @@ use crate::time::{DT, TICKS_PER_SECOND, Tick};
 pub const INTERCEPT_RANGE_FACTOR: f64 = 1.5;
 /// Seconds of emission in range before it is noticed. *Our choice.*
 pub const NOTICE_TIME: f64 = 30.0;
-/// Seconds an intercept is kept after the last emission heard. *Our choice.*
-pub const HOLD_TIME: f64 = 300.0;
 /// Largest share by which the estimated range is off. *Our choice.*
 pub const RANGE_ERROR: f64 = 0.3;
 /// Height of a ship's listening aerial (m). *Guess.*
@@ -167,6 +167,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             .map(|k| k.target),
     );
     noticed.clear();
+    // Kept like any imprecise contact (*data*: `Contacts.cfg`, our use).
+    let hold = state.sensors.acoustic.config.hydrophone_decay;
     let radar = &state.sensors.radar;
     let emitting = radar
         .fitted()
@@ -234,7 +236,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             }
         }
         if row_live {
-            row.retain(|k| (tick.0.saturating_sub(k.last.0)) as f64 * DT <= HOLD_TIME);
+            row.retain(|k| (tick.0.saturating_sub(k.last.0)) as f64 * DT <= hold);
         } else {
             // A listener out of play (sunk, removed) holds nothing; its room goes too (a
             // patrol keeps a row for every unit it ever streamed in).
