@@ -146,7 +146,7 @@ impl MapState {
             .coverage(&self.nav, &self.frame, (w, h), source, budget);
         self.scale_paper(rect, (width, height));
         let paper = self.paper.as_ref().map(|p| p.rgb.as_slice());
-        let pixels = tint_chart(paper, &cover);
+        let pixels = tint_chart(paper, &cover, false);
         let mut c = Canvas::from_image(RgbaImage {
             width,
             height,
@@ -178,7 +178,9 @@ impl MapState {
         let shift = match shift {
             Some(d) => d,
             None => {
-                let layer = self.draw_marks(width, height, zoom, &marks_key.labelled);
+                let cfg = (self.settings.nav.krieg_zoom, self.settings.nav.city_zoom);
+                let layer =
+                    self.draw_marks(self.nav, (width, height), zoom, cfg, &marks_key.labelled);
                 self.marks = Some(Marks {
                     key: marks_key,
                     centre: self.nav.centre,
@@ -207,19 +209,22 @@ impl MapState {
     /// The chart's marks for the present camera on a transparent layer: the naval grid
     /// (no graticule: the observed chart shows the naval grid only, and the prime meridian
     /// and equator), the patrol area and, far enough in, the places.
+    /// `cam` is the map's camera, `zoom` its metres per layout pixel and `(krieg_zoom,
+    /// city_zoom)` the map's `Maps.cfg` label thresholds.
     pub(super) fn draw_marks(
         &mut self,
-        width: u32,
-        height: u32,
+        cam: MapCamera,
+        (width, height): (u32, u32),
         zoom: f64,
+        (krieg_zoom, city_zoom): (f64, f64),
         labelled: &[String],
     ) -> RgbaImage {
         let mut c = Canvas::new(width, height, [0, 0, 0, 0]);
         let mut scratch = std::mem::take(&mut self.grid_scratch);
         let size = DVec2::new(f64::from(width), f64::from(height));
-        let detail = GridDetail::at(zoom, self.settings.nav.krieg_zoom);
+        let detail = GridDetail::at(zoom, krieg_zoom);
         let view = GridView {
-            cam: &self.nav,
+            cam: &cam,
             frame: &self.frame,
             size,
             detail,
@@ -232,9 +237,9 @@ impl MapState {
         };
         draw_naval_grid(&mut c, &view, &text, &mut scratch);
         self.grid_scratch = scratch;
-        self.draw_goal(&mut c, size);
-        if zoom < self.settings.nav.city_zoom * 0.99 {
-            self.draw_places(&mut c, size);
+        self.draw_goal(&mut c, size, &cam);
+        if zoom < city_zoom * 0.99 {
+            self.draw_places(&mut c, size, &cam);
         }
         c.into_image()
     }
@@ -283,14 +288,12 @@ impl MapState {
     }
 
     /// The career's patrol square: outlined and lightly filled, with its name.
-    pub(super) fn draw_goal(&self, c: &mut Canvas, size: DVec2) {
+    pub(super) fn draw_goal(&self, c: &mut Canvas, size: DVec2, cam: &MapCamera) {
         let Some(g) = &self.goal else {
             return;
         };
-        let to = |lon: f64, lat: f64| {
-            self.nav
-                .to_screen(self.frame.plane(GeoPos::new(lon, lat, 0.0)), size)
-        };
+        let to =
+            |lon: f64, lat: f64| cam.to_screen(self.frame.plane(GeoPos::new(lon, lat, 0.0)), size);
         let corners = [
             to(g.west, g.north),
             to(g.east, g.north),
@@ -310,12 +313,12 @@ impl MapState {
 
     /// Harbours shown on the map (`Locations.cfg` `ShowOnMap`): the city dot and the name
     /// in blue, as observed.
-    pub(super) fn draw_places(&self, c: &mut Canvas, size: DVec2) {
+    pub(super) fn draw_places(&self, c: &mut Canvas, size: DVec2, cam: &MapCamera) {
         let ts = self.text_scale();
         let font = self.art.font.as_ref();
         let th = chart_text_height(font, ts);
         for place in &self.places {
-            let s = self.nav.to_screen(self.frame.plane(place.pos), size);
+            let s = cam.to_screen(self.frame.plane(place.pos), size);
             if s.x < -200.0 || s.y < -20.0 || s.x > size.x + 20.0 || s.y > size.y + 20.0 {
                 continue;
             }
@@ -338,11 +341,22 @@ impl MapState {
 
 /// The chart's sea and land over the paper (`None`: its mean colour), one RGBA pixel per
 /// coverage pixel. Row bands run on several threads at full-screen sizes.
-pub(super) fn tint_chart(paper: Option<&[u8]>, cover: &crate::terrain::Coverage) -> Vec<u8> {
+/// `deep_sea`: the sea has the deep sea's tint at every depth (the attack map, observed
+/// plain deep-tinted paper; only the land shows).
+pub(super) fn tint_chart(
+    paper: Option<&[u8]>,
+    cover: &crate::terrain::Coverage,
+    deep_sea: bool,
+) -> Vec<u8> {
     let (w, h) = (cover.width, cover.height);
     let mut pixels = vec![0u8; w * h * 4];
     // The tints of each relief byte, worked out once instead of per pixel.
-    let tints: Vec<([f64; 3], [f64; 3])> = (0..=255u8).map(relief_tints).collect();
+    let tints: Vec<([f64; 3], [f64; 3])> = (0..=255u8)
+        .map(|v| {
+            let (sea, land) = relief_tints(v);
+            (if deep_sea { DEEP_TINT } else { sea }, land)
+        })
+        .collect();
     let band = |first: usize, out: &mut [u8]| {
         for (j, px) in out.chunks_exact_mut(4).enumerate() {
             let i = first + j;

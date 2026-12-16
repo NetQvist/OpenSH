@@ -76,10 +76,7 @@ impl MapState {
             .unwrap_or_else(|| Canvas::new(0, 0, [0, 0, 0, 0]));
         let complete = match screen {
             MapScreen::Navigation => self.nav_background(&mut c, width, height, budget),
-            MapScreen::Attack => {
-                self.attack_background(&mut c, width, height);
-                true
-            }
+            MapScreen::Attack => self.attack_background(&mut c, width, height, budget),
         };
         let p = Plot {
             cam,

@@ -191,10 +191,17 @@ shows its pattern legs (straight run, first turn, legs back and forth) and no cl
 bearing, so nothing is drawn until range, angle on the bow and speed are entered; that follows
 from the solution being invalid until then (unverified in a run); each running torpedo a short olive dash along its course (the
 data's `Units/Torp.tga`, 2 × 15 layout px), with no track behind it; contacts as symbols. The zoom is in metres per layout pixel of the page (`Maps.cfg`
-`[Map1]`: starts at `InitialZoom` 2, Tab steps through `ZoomLevels` 1-2-5-10-20, the wheel
-zooms freely, `MapState::attack_zoom`); the page's `Scale` bar is one map unit long
+`[Map1]`: starts at `InitialZoom` 2, Tab steps through `ZoomLevels`, the wheel zooms freely
+between the first and last level, `MapState::attack_zoom`, `MapState::attack_limits`: stock
+1–20, OAE 1–20000, GWX 1–50); the page's `Scale` bar is one map unit long
 (`PixPerUnit` 50 layout px) with its metres centred over it (`MapState::attack_scale_bar`,
-`HudModel.attack_scale`: "100 m" at the start, as observed).
+`HudModel.attack_scale`: "100 m" at the start, as observed). Zoomed out, the land shows as
+on the navigation map, from the same terrain (the sea keeps the deep tint at every depth),
+and from the map's `SymbolZoom` (10) up the naval grid, the patrol square and the places at
+the map's own `CityZoom`/`KriegZoom` (`overlays.rs` `attack_background`; *ours*: the
+original's attack map was observed only at close range on the open sea). The chart is
+cached for the camera snapped to whole screen pixels, so a moving boat remakes it once per
+pixel moved.
 
 The plotting aids the original does not draw are an option, off by default (`[Maps]
 AttackAids=1` in the settings file, `MapState::attack_aids`; no page sets it yet): range
@@ -277,5 +284,5 @@ not copied;
 The observation settles the eraser (a click on a mark removes it, a drag over it does not) and Clear map (removes the marks); what else the eraser removes, and the tool helper (the original showed nothing 2 s after it was chosen; OpenSH's shows the next step) are not settled; the patrol-area
 marking, warship and stale contacts, sound bearings and grouping thresholds are not
 observed (the contact colours and the "No map contact update" option are: enemy red, own
-blue, nothing drawn with the option); the attack map's `Maps.cfg` levels are not used;
+blue, nothing drawn with the option); the attack map's land and grid when zoomed out;
 search patterns; a loader thread for chart cells; a navigator for headless scripts.

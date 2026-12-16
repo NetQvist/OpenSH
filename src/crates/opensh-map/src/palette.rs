@@ -34,7 +34,9 @@ pub(super) const SOUND_LINE: Rgba = [120, 40, 140, 170];
 pub(super) const RADAR_BEAM: Rgba = [30, 120, 40, 150];
 pub(super) const RADAR_BLIP: Rgba = [20, 140, 40, 230];
 /// The attack map's paper without the paper art: the paper's mean under the deep sea's
-/// tint (observed: 97..103/144..149/157..163 over the attack map's open paper).
+/// tint (observed: 97..103/144..149/157..163 over the attack map's open paper); the
+/// attack chart makes it as the mean paper under [`DEEP_TINT`] (tests check it).
+#[cfg(test)]
 pub(super) const PAPER: Rgba = [102, 150, 165, 255];
 /// The attack map: the boat's dark grey hull (observed 39/47/50), its own track (thin
 /// green, observed 47/114/65 at the line's core) and a torpedo's olive dash (observed

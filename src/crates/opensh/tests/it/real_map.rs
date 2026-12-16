@@ -366,6 +366,52 @@ fn real_map_chart_coast() {
     }
 }
 
+/// The attack map zoomed all the way out with the wheel stops at the data's last
+/// `[Map1] ZoomLevels` entry (stock 20, OAE 20000, GWX 50 m per layout pixel), and over
+/// the Brest approaches it shows the land: no single colour covers nine tenths of it.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_map_attack_zoomed_out() {
+    let Some((_vfs, session, mut map)) = setup() else {
+        return;
+    };
+    map.open(MapScreen::Attack);
+    let snap = Snapshot::capture(&session.state);
+    let _ = map.update(&snap);
+    let _ = map.draw(&snap, &session.info, SIZE.0, SIZE.1, None);
+    for _ in 0..80 {
+        map.wheel(-1.0);
+    }
+    let last = map
+        .settings()
+        .attack
+        .zoom_levels
+        .iter()
+        .copied()
+        .fold(0.0, f64::max);
+    assert!(
+        (map.attack_zoom - last).abs() < last * 1e-6,
+        "zoomed out to {} m per layout pixel, the data's last level is {last}",
+        map.attack_zoom
+    );
+    let frame = MapFrame::new(session.info.origin_lat_lon);
+    let own = map.own_position().unwrap();
+    map.attack_offset = frame.plane(GeoPos::new(-4.6, 48.35, 0.0)) - own;
+    let shot = shoot(&session, &mut map, "map/attack_zoomed_out.jpg");
+    if last >= 2000.0 {
+        let mut counts = std::collections::HashMap::new();
+        for p in shot.pixels.chunks_exact(4) {
+            *counts.entry(p).or_insert(0usize) += 1;
+        }
+        let commonest = counts.values().copied().max().unwrap_or(0);
+        let total = shot.pixels.len() / 4;
+        assert!(
+            commonest * 10 < total * 9,
+            "one colour covers {commonest} of {total} pixels: no land"
+        );
+    }
+}
+
 /// The German Bight as observed (an agent playing the original stock game, 2026-12-12;
 /// `notes/observed/ui/navigation-map.md`): the boat at 7.325 E 54.096 N, the chart at 1024 ×
 /// 768 with the boat at (512, 328). Checks the grid's labels at the observed places and the

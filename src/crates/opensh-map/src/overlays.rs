@@ -9,9 +9,9 @@ use super::contacts::{KnownContact, group};
 use super::draw::Canvas;
 use super::font::{chart_text, chart_text_height, chart_text_turned, chart_text_width};
 use super::palette::{
-    AIRCRAFT, ATTACK_OWN, ATTACK_TORPEDO, ATTACK_TRACK, CARD, COURSE, COURSE_DONE, DEAD, DEEP_TINT,
-    DRAW, DRAW_TEXT, LABEL_BACK, MOVING, OWN, OWN_MARK, PAPER, PENDING, RADAR_BEAM, RADAR_BLIP,
-    RING, SHIP, SOLUTION, SOLUTION_INVALID, SOUND_LINE, SUB, TDC_TARGET, TORPEDO, TORPEDO_OLD,
+    AIRCRAFT, ATTACK_OWN, ATTACK_TORPEDO, ATTACK_TRACK, CARD, COURSE, COURSE_DONE, DEAD, DRAW,
+    DRAW_TEXT, LABEL_BACK, MOVING, OWN, OWN_MARK, PENDING, RADAR_BEAM, RADAR_BLIP, RING, SHIP,
+    SOLUTION, SOLUTION_INVALID, SOUND_LINE, SUB, TDC_TARGET, TORPEDO, TORPEDO_OLD,
 };
 use super::render::Plot;
 use super::style::SymbolKind;
@@ -201,40 +201,74 @@ impl MapState {
         }
     }
 
-    /// The attack map's paper: the chart paper (`StrTactMap.tga`) over the whole page under
-    /// the deep sea's tint, as observed (plain teal paper with the paper's faint texture and
-    /// its printed header at the top left; 97..103/144..149/157..163); without the paper
-    /// art its mean colour so tinted.
-    #[expect(
-        clippy::float_cmp,
-        reason = "the cached paper's own rectangle, not a near one"
-    )]
-    pub(super) fn attack_background(&mut self, c: &mut Canvas, width: u32, height: u32) {
-        if let Some(img) = self
-            .attack_paper
-            .as_ref()
-            .filter(|i| (i.width, i.height) == (width, height))
-        {
-            c.copy_from(img);
-            return;
-        }
+    /// The attack map's chart for its camera (the boat's position plus the panned offset):
+    /// the paper with the land and sea depth from the terrain, as the navigation map's
+    /// chart (the sea at the deep tint throughout, as observed), and from `SymbolZoom` up
+    /// the naval grid, the patrol square and the places at the map's own `Maps.cfg` label
+    /// thresholds. Cached per camera and size; false while terrain is
+    /// still loading within `budget`.
+    pub(super) fn attack_background(
+        &mut self,
+        c: &mut Canvas,
+        width: u32,
+        height: u32,
+        budget: Option<std::time::Duration>,
+    ) -> bool {
         let rect = [0.0, 0.0, f64::from(width), f64::from(height)];
-        self.scale_paper(rect, (width, height));
-        c.reset(width, height, PAPER);
-        let Some(paper) = self.paper.as_ref().filter(|p| p.rect == rect) else {
-            return;
+        // The camera follows the boat: the chart is made for its centre snapped to whole
+        // screen pixels (at most half a pixel off), so it is made again only once she has
+        // moved a pixel.
+        let mut cam = self.camera(MapScreen::Attack);
+        cam.centre = (cam.centre / cam.mpp).round() * cam.mpp;
+        let key = crate::chart::BackgroundKey {
+            camera: cam,
+            size: (width, height),
+            rect,
+            goal: self.goal.as_ref().map(|g| g.name.clone()),
+            labelled: self.labelled_squares(),
         };
-        let img = c.image_mut();
-        for (px, rgb) in img
-            .pixels
-            .chunks_exact_mut(4)
-            .zip(paper.rgb.chunks_exact(3))
+        if let Some(bg) = &self.attack_chart
+            && bg.complete
+            && bg.key == key
         {
-            for k in 0..3 {
-                px[k] = (f64::from(rgb[k]) * DEEP_TINT[k]).min(255.0).round() as u8;
-            }
+            c.copy_from(&bg.image);
+            return true;
         }
-        self.attack_paper = Some(c.image().clone());
+        let zoom = self.attack_zoom;
+        let source = self.settings.terrain.source(zoom);
+        let (cover, complete) = self.chart.coverage(
+            &cam,
+            &self.frame,
+            (width as usize, height as usize),
+            source,
+            budget,
+        );
+        self.scale_paper(rect, (width, height));
+        let paper = self.paper.as_ref().map(|p| p.rgb.as_slice());
+        let pixels = crate::chart::tint_chart(paper, &cover, true);
+        *c = Canvas::from_image(opensh_render::RgbaImage {
+            width,
+            height,
+            pixels,
+        });
+        // Close in, the observed plain paper; from the map's `SymbolZoom` up (units drawn
+        // as symbols there, as on a chart) the naval grid and the places too.
+        if zoom >= self.settings.attack.symbol_zoom * 0.99 {
+            let cfg = (
+                self.settings.attack.krieg_zoom,
+                self.settings.attack.city_zoom,
+            );
+            let layer = self.draw_marks(cam, (width, height), zoom, cfg, &key.labelled);
+            c.composite_at(&layer, 0, 0);
+        }
+        if complete {
+            self.attack_chart = Some(crate::chart::Background {
+                key,
+                image: c.image().clone(),
+                complete,
+            });
+        }
+        complete
     }
 
     /// Attack map (an aid, `attack_aids`): range rings and a bearing fan around the boat

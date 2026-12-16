@@ -64,7 +64,7 @@ impl MapState {
             contacts: ContactBook::default(),
             no_map_update: false,
             paper: None,
-            attack_paper: None,
+            attack_chart: None,
             drag_waypoint: None,
             ctrl: false,
             boat_press: false,
@@ -371,6 +371,21 @@ impl MapState {
         if s.is_finite() && s > 1e-3 { s } else { 1.0 }
     }
 
+    /// The attack map's scale limits in metres per screen pixel: the data's zoom levels'
+    /// range (`Maps.cfg` `[Map1] ZoomLevels`, metres per layout pixel; stock 1..20, OAE
+    /// 1..20000, GWX 1..50), else [`ATTACK_LIMITS`].
+    pub(super) fn attack_limits(&self) -> (f64, f64) {
+        let levels = &self.settings.attack.zoom_levels;
+        let lo = levels.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = levels.iter().copied().fold(0.0, f64::max);
+        if lo.is_finite() && lo > 0.0 && hi >= lo {
+            let s = self.attack_layout_scale();
+            (lo / s, hi / s)
+        } else {
+            ATTACK_LIMITS
+        }
+    }
+
     /// The attack map's scale in metres per screen pixel.
     pub fn attack_mpp(&self) -> f64 {
         self.attack_zoom / self.attack_layout_scale()
@@ -487,7 +502,7 @@ impl MapState {
             }
             MapScreen::Attack => {
                 let mut cam = self.camera(screen);
-                cam.zoom_at(factor, at, size, ATTACK_LIMITS);
+                cam.zoom_at(factor, at, size, self.attack_limits());
                 self.attack_zoom = cam.mpp * self.attack_layout_scale();
                 self.attack_offset = cam.centre - self.own.map_or(DVec2::ZERO, |o| o.pos);
             }

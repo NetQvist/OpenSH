@@ -143,6 +143,8 @@ impl MapOutput {
 /// Navigation map scale limits (metres per pixel).
 pub const NAV_LIMITS: (f64, f64) = (5.0, 20_000.0);
 /// Attack map scale limits (metres per pixel).
+/// The fallback when the data lists no zoom levels; else the levels' range
+/// (`MapState::attack_limits`).
 pub const ATTACK_LIMITS: (f64, f64) = (0.25, 200.0);
 /// Zoom factor of one wheel notch.
 const WHEEL_ZOOM: f64 = 1.25;
@@ -275,8 +277,8 @@ pub struct MapState {
     target_site: Option<u32>,
     no_map_update: bool,
     paper: Option<ScaledPaper>,
-    /// The attack map's tinted paper for the screen size it was made for.
-    attack_paper: Option<opensh_render::RgbaImage>,
+    /// The attack map's chart (paper, land, grid) for the camera and size it was made for.
+    attack_chart: Option<Background>,
     drag_waypoint: Option<usize>,
     /// Ctrl is held (set by the window before a click: Ctrl+click inserts a waypoint).
     ctrl: bool,
