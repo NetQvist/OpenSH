@@ -78,7 +78,7 @@ pub struct CompartmentZone {
     /// `HitPoints`.
     pub hit_points: f64,
     /// `FloodingTime` (s): a destroyed compartment fills in this time; one holed to share
-    /// `h` of its strength fills at `h` × that rate ([`compartment_hole_inflow`]).
+    /// `h` of its strength fills at `h` × that rate (`compartment_hole_inflow`).
     pub flooding_time: f64,
     /// `Critic Flotation`: the share of its strength a compartment's hole must pass
     /// before water comes in (stock 0.1–0.3, the packs 0.01–0.03).

@@ -164,8 +164,8 @@ pub enum RangeClass {
     Long,
 }
 
-/// A sound contact as the HUD reports it: "Sound contact! <class> <speed> <closing>!
-/// Bearing NNN! <range> range!".
+/// A sound contact as the HUD reports it: "Sound contact! `<class>` `<speed>` `<closing>`!
+/// Bearing NNN! `<range>` range!".
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SoundContactView {
     /// The contact.

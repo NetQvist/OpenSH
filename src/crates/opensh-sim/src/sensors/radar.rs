@@ -1,5 +1,5 @@
-//! The boats' own search radar (`documentation/simulation/README.md`, "Radar, warning receivers
-//! and decoys"): a `Sensors.dat` set (`SensorType` 1) fitted by the career's tables
+//! The boats' own search radar (`documentation/simulation/sensors-radar.md`, "Radar, warning
+//! receivers and decoys"): a `Sensors.dat` set (`SensorType` 1) fitted by the career's tables
 //! (`sensors::library`), switched on and off by the player, its beam sweeping the set's bearing
 //! window once per `SweepPeriod`; a target the beam passes is seen with the set's
 //! `ProbInsideArc` when its echo is in range. Contacts are held while echoes keep coming.

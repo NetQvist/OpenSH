@@ -1,4 +1,4 @@
-//! Weather by position (`documentation/simulation/sensors.md`, "Weather by position").
+//! Weather by position (`documentation/simulation/sensors-light-weather.md`, "Weather").
 //!
 //! The scenario's weather ([`super::DynamicWeather`]) is the weather of the region; this
 //! coarse field lays drifting fronts over it, so two places some tens of kilometres apart

@@ -158,7 +158,7 @@ pub(crate) fn can_listen(state: &SimState, player: Option<UnitId>) -> bool {
     SubmarineParams::surfaced(body) || body.depth() <= periscope.max(0.0) + 1.0
 }
 
-/// Whether the player's radio receives: [`can_listen`] (the radio aerial does not matter:
+/// Whether the player's radio receives: `can_listen` (the radio aerial does not matter:
 /// `fittings`).
 pub fn can_receive(state: &SimState, player: Option<UnitId>) -> bool {
     can_listen(state, player)

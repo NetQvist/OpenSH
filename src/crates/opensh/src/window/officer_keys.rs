@@ -4,9 +4,9 @@
 //! `EventLog::status_report`.
 
 use super::*;
-use crate::guns_ui::GunAction as G;
 use crate::keymap::GunKey;
 use opensh_gamesound::speech::{Report, SolutionLine};
+use opensh_hud::guns_ui::GunAction as G;
 use opensh_sim::guns::{FireMode, GunStation};
 
 impl Game {

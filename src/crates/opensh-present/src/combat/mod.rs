@@ -1,4 +1,5 @@
-//! Gunfire and air combat in the game (`documentation/game/README.md`, "Gunfire and aircraft"):
+//! Gunfire and air combat in the game (`documentation/game/rendering-effects.md`, "Gunfire and air
+//! combat"):
 //! what the simulation's guns and aircraft tables hold that the snapshot does not
 //! ([`CombatView`], captured next to every snapshot), and the renderer's combat input built
 //! from it and the events ([`CombatTracker`] → `Renderer::set_combat`,

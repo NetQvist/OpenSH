@@ -197,7 +197,7 @@ impl std::fmt::Debug for Requests {
 impl Requests {
     /// Asks for `classes` (class ids as the campaign and the cover name them, each with
     /// whether its class may still be loaded: a submarine's whole model is then read
-    /// too); a class already read ahead stays. Classes not asked for in [`KEEP_UPDATES`]
+    /// too); a class already read ahead stays. Classes not asked for in `KEEP_UPDATES`
     /// updates go.
     pub fn request<'a>(&self, classes: impl IntoIterator<Item = (&'a str, bool)>) {
         let Some(tx) = &self.tx else { return };

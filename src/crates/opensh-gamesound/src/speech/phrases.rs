@@ -81,7 +81,7 @@ pub(super) fn tube_state_phrase(tube: u8, state: TubeState) -> &'static str {
 
 /// The officer who reports a piece of equipment by damage slot and its "damaged" voice
 /// line, which also names its group (the bow tubes' slots share one, the two diesels do
-/// not): [`equipment_phrase`] of a damaged item. `None` where the data has no line.
+/// not): `equipment_phrase` of a damaged item. `None` where the data has no line.
 pub fn equipment_group(slot: u16) -> Option<(Role, &'static str)> {
     equipment_phrase(slot, EquipmentState::Damaged)
 }

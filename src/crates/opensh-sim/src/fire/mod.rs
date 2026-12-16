@@ -4,7 +4,7 @@
 //! Each unit has burn zones ([`data::BurnZone`]): the `.zon` boxes whose `Zones.cfg` zone
 //! has a fire effect or holds fuel, ammunition or custom cargo, else zones from the hull
 //! and cargo kind; submarines have their eight compartments. Hits (damage's explosions,
-//! shells, depth-charge shocks) damage the zones near them ([`hit`], effect units: one
+//! shells, depth-charge shocks) damage the zones near them (`hit`, effect units: one
 //! torpedo = 150, the scale of the zones' hit points). In [`update`] (after damage) a zone
 //! past its data start share ignites; fuel and freight ignite by chance; ammunition and
 //! fuel zones past their hit points explode (`AmmoForceMultiplyer`, `FuelForceMultiplyer`

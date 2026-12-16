@@ -243,7 +243,7 @@ pub fn view(state: &SimState, id: UnitId) -> Option<SuppliesView> {
 }
 
 /// Health 0..1 of the boat's `item`; 1 if the boat has none. Its slot comes from the
-/// boat's found [`Items`] (filled by [`update`]), else is looked up by name.
+/// boat's found `Items` (filled by `update`), else is looked up by name.
 pub fn item_health(state: &SimState, id: UnitId, item: SupplyItem) -> f64 {
     let equipment = state.damage.equipment(id);
     let items = state

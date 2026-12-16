@@ -5,9 +5,9 @@
 use std::f64::consts::PI;
 
 use glam::DVec3;
-use opensh::recognition_ui::{RecognitionBook, ShipPage};
 use opensh::script;
 use opensh::session::{Session, load_scenario, open_vfs};
+use opensh_hud::recognition_ui::{RecognitionBook, ShipPage};
 use opensh_sim::mission::Scenario;
 use opensh_sim::physics::{HullDims, ShipParams, SubmarineParams};
 use opensh_sim::state::ClassParams;
@@ -290,7 +290,7 @@ fn real_attack_slice_manual_hits_the_merchant() {
 #[test]
 fn attack_card_tick_sends_the_estimate_or_the_notepad() {
     use opensh::controls::FireControl;
-    use opensh::tdc_panel::{AttackAction, AttackContext, AttackUi, TargetPick};
+    use opensh_hud::tdc_panel::{AttackAction, AttackContext, AttackUi, TargetPick};
     use opensh_sim::Command;
     use opensh_sim::tdc::TdcCommand;
     let mut session = Session::new(crossing_at_500m()).unwrap();

@@ -1,6 +1,6 @@
 //! Periscopes: raising and lowering, the boat's own view, and enemy detection of a raised
-//! periscope by its exposure (synthetic scenarios; `documentation/simulation/sensors.md`,
-//! "Periscopes").
+//! periscope by its exposure (synthetic scenarios;
+//! `documentation/simulation/sensors-periscopes-acoustic.md`, "Periscopes").
 
 use crate::common::viic_hull as viic;
 use glam::DVec3;

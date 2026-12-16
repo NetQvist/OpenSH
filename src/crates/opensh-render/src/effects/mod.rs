@@ -183,7 +183,7 @@ pub struct HullStrip {
 
 /// How a wake strip's foam layers play (`notes/formats/val.md`, `ShipWake`): which of the
 /// four are drawn and how fast their texture scroll runs at the ship's speed
-/// (`documentation/rendering/effects/wakes.md`, "Cut foam").
+/// (`documentation/rendering/effects/wake-foam-trail.md`, "Soft foam").
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StripFoam {
     /// The layers drawn (`DisplayLayer1..4`).
@@ -321,7 +321,7 @@ pub enum PointEffectKind {
     /// A blinding flash (a ship's magazine or boilers going up after a break): no
     /// particles of its own; while it lasts it overexposes the view as far as it fills it
     /// (an optic trained on it turns white, a wide view hardly changes;
-    /// [`particles::flash_overexposure`]).
+    /// `particles::flash_overexposure`).
     Flash,
     /// An effect of the data's particle library ([`crate::Renderer::set_data_effects`]):
     /// [`PointEffect::strength`] is its size factor (1: the data's size). Nothing when no

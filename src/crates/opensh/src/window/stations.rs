@@ -35,7 +35,7 @@ impl Game {
         }
         if let Some(target) = out.locked
             && self.view.mode == ViewMode::External
-            && let Some(c) = crate::periscope::lockable_view(&snap, target)
+            && let Some(c) = opensh_hud::periscope::lockable_view(&snap, target)
         {
             self.view.yaw = (-c.bearing) as f32;
         }

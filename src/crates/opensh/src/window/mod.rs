@@ -2,13 +2,13 @@
 //! menus ([`crate::menu`]), the loading screen ([`crate::loading`]) and the game. In the
 //! game the simulation runs on its own thread ([`crate::sim_thread`]), frames are rendered
 //! interpolated, and keyboard/mouse input turns into orders
-//! ([`crate::controls::CONTROLS`] lists every key); Escape opens the menu over the paused
+//! (`crate::controls::CONTROLS` lists every key); Escape opens the menu over the paused
 //! game (`documentation/game/front-end.md`, "Front end").
 //!
-//! The module's parts: [`shell`] (the window: menus, loading, saves), [`Game`] (one mission)
-//! with its owned parts [`SimLink`] (`sim_link.rs`: the simulation thread and time),
-//! [`Scene3d`] (`scene.rs`: the 3D world of a frame), [`HudLayer`] (`hud_layer.rs`,
-//! `hud_ops.rs`: the HUD and its pages) and [`Input`] (`input.rs`, `keys.rs`: keys and
+//! The module's parts: `shell` (the window: menus, loading, saves), `Game` (one mission)
+//! with its owned parts `SimLink` (`sim_link.rs`: the simulation thread and time),
+//! `Scene3d` (`scene.rs`: the 3D world of a frame), `HudLayer` (`hud_layer.rs`,
+//! `hud_ops.rs`: the HUD and its pages) and `Input` (`input.rs`, `keys.rs`: keys and
 //! pointer); `frame.rs` draws a game frame, `stations.rs` switches stations,
 //! `lifecycle.rs` starts, loads and ends a mission.
 
@@ -38,27 +38,27 @@ use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::cli::{Args, audio_options_over, audio_output, start_view};
 use crate::controls::{Action, DEPTH_STEP, FireControl, FireSpec, Instruments, to_commands};
-use crate::crew_ui::{CrewAction, CrewScreen};
 use crate::effects::{EffectsInput, EffectsTracker};
 use crate::game_hud::{GameHud, GameOp, HudContext, HudOp, Under};
 use crate::headless::renderer_options;
-use crate::hud::{self, HudInput};
 use crate::interp::Interpolator;
 use crate::land::{Land, LandData};
 use crate::map::{MapOutput, MapScreen, MapState};
 use crate::menu::{FrontEnd, LoadingView};
-use crate::periscope::OpticGeometry;
-use crate::recognition_ui::RecognitionBook;
 use crate::sea::{self, SeaUpload, SeaWorker};
 use crate::session::{Loaded, MissionInfo, load_from_args};
 use crate::sim_thread::{SimControl, SimThread, level_at_least, step_compression};
 use crate::sky::{MissionSky, mission_weather};
-use crate::tdc_panel::{AttackAction, AttackContext, AttackUi, TargetPick, hit};
 use crate::view::{View, ViewMode, cycle};
 use crate::world::{DrawOptions, PropellerPhases, World};
 use opensh_gamesound::audio::{AudioFrame, GameAudio, VOLUME_STEP};
 use opensh_gamesound::events::EventLog;
 use opensh_gamesound::messages::Messages;
+use opensh_hud::crew_ui::{CrewAction, CrewScreen};
+use opensh_hud::overlay_hud::{self as hud, HudInput};
+use opensh_hud::periscope::OpticGeometry;
+use opensh_hud::recognition_ui::RecognitionBook;
+use opensh_hud::tdc_panel::{AttackAction, AttackContext, AttackUi, TargetPick, hit};
 
 mod command_keys;
 mod debug_weather;

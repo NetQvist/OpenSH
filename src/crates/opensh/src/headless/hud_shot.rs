@@ -125,7 +125,8 @@ impl HudShot {
             attack_target: self.attack_target,
         });
         let time = snap.tick.seconds();
-        let eyepiece = crate::eyepiece::EyepieceInput::of(self.station, snap.player.as_ref(), time);
+        let eyepiece =
+            opensh_hud::eyepiece::EyepieceInput::of(self.station, snap.player.as_ref(), time);
         self.ghud.eyepiece.observe(eyepiece);
         self.list = self
             .ghud

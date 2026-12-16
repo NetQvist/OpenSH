@@ -491,7 +491,7 @@ impl Snapshot {
         Self::capture_with(state, &mut SnapshotCache::default())
     }
 
-    /// Builds a snapshot of `state`, sharing the units' [`UnitMeta`] through `cache`.
+    /// Builds a snapshot of `state`, sharing the units' `UnitMeta` through `cache`.
     pub fn capture_with(state: &SimState, cache: &mut SnapshotCache) -> Self {
         cache.meta.truncate(state.units.len());
         let units = state.ids().map(|id| unit_view(state, cache, id)).collect();

@@ -389,7 +389,7 @@ impl CrewFigure {
     }
 
     /// The whole turn as shown: from the tick before to the last, by the share of a tick
-    /// the last pose is past it ([`CrewFigure::whole_turn`]).
+    /// the last pose is past it (`CrewFigure::whole_turn`).
     pub fn turn(&self) -> f32 {
         let now = self.whole_turn();
         match self.before {

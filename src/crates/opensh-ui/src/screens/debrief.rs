@@ -24,7 +24,7 @@
 //! while the enemy has the boat detected).
 //!
 //! The same page is the dock prompt of a career patrol ([`Debrief::dock_prompt`]): docked
-//! at a port where the patrol may end, the title line reads "Dock at: <port>" (string 151),
+//! at a port where the patrol may end, the title line reads "Dock at: `<port>`" (string 151),
 //! "Continue mission" resumes and "Return to base" keeps its own label and ends the patrol
 //! there ([`Action::EndPatrolAtPort`]).
 
@@ -223,7 +223,7 @@ impl DebriefModel {
 #[derive(Debug)]
 pub struct Debrief {
     model: DebriefModel,
-    /// The dock prompt's line ("Dock at: <port>"): the page is the dock prompt.
+    /// The dock prompt's line ("Dock at: `<port>`"): the page is the dock prompt.
     dock: Option<String>,
     /// The model carries the mission's figures (a game without a mission script, such as
     /// a career patrol, has none: the value column stays empty).
@@ -257,7 +257,7 @@ impl Debrief {
         }
     }
 
-    /// The dock prompt: `model` as the patrol stands, `line` the "Dock at: <port>" line.
+    /// The dock prompt: `model` as the patrol stands, `line` the "Dock at: `<port>`" line.
     pub fn dock_prompt(model: DebriefModel, line: String) -> Self {
         let model = DebriefModel {
             ended: false,

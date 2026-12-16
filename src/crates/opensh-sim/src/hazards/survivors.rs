@@ -10,7 +10,7 @@
 //! raft's mover speed for the mover's track time (*data*: OAE and GWX 325 m in 2 h; GWX's
 //! second raft 540 m), then is gone; the wind sets it to leeward as it sets the debris
 //! ([`LEEWAY`], *ours*). A slow ship of the sunk ship's side that comes alongside takes a
-//! lifeboat aboard ([`rescue`], *ours*: neither the data nor the packs' documents have a
+//! lifeboat aboard (`rescue`, *ours*: neither the data nor the packs' documents have a
 //! rescue; the player's boat cannot help survivors, as the packs' documents say). The men
 //! in the water are not the simulation's: in the packs' data the debris pieces put them out
 //! where they land, so the game draws them with the debris, drifting with it
@@ -84,7 +84,7 @@ pub struct SurvivorTally {
     pub ship: UnitId,
     /// Lifeboats it put out.
     pub launched: u32,
-    /// Lifeboats taken aboard by ships ([`rescue`]).
+    /// Lifeboats taken aboard by ships (`rescue`).
     pub rescued: u32,
     /// Lifeboats gone at the end of their drift (the raft's track) or past
     /// [`MAX_SURVIVORS`].

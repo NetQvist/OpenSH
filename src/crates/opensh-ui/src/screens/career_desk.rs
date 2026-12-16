@@ -1,5 +1,5 @@
-//! The career between patrols (`documentation/ui/README.md`, "Career office"): the dockyard
-//! (`Page Uboat`), the barracks (`Page barracks`) and the log pages (`Page_CareerHist`,
+//! The career between patrols (`documentation/ui/screens.md`, "Screens and the front end"):
+//! the dockyard (`Page Uboat`), the barracks (`Page barracks`) and the log pages (`Page_CareerHist`,
 //! `Page_Awards`, `Page_UboatAces`, `Page_PersFiles`, `Page_Transfer`).
 //!
 //! The interface does not know the career's rules or files (`opensh-campaign` is beside

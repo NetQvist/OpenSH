@@ -1,7 +1,7 @@
 //! The game's cameras: an external orbit around a unit, the free camera (F12: flies
 //! through the scene), the bridge (with binoculars), the deck and flak guns, the attack and
 //! observation periscopes and the UZO. The optics' magnifications and fields come
-//! from [`crate::periscope`]; the bridge and gun eyes and cameras from
+//! from [`opensh_hud::periscope`]; the bridge and gun eyes and cameras from
 //! [`crate::station_eye`].
 //!
 //! Every frame is rendered relative to an `f64` origin (ADR 0013): the orbit target or the
@@ -19,10 +19,10 @@ use opensh_sim::sensors::periscope::Scope;
 
 use std::sync::Arc;
 
-use crate::periscope::{self, Optic, OpticSet};
 use crate::station_eye::{self, StationCamera, StationCameras, StationEyes};
 use opensh_gamesound::audio::Ears;
 use opensh_gamesound::sound_map;
+use opensh_hud::periscope::{self, Optic, OpticSet};
 use opensh_sim::pose::UnitPose;
 
 mod camera;

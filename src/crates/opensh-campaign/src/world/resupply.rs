@@ -15,7 +15,7 @@
 //!   player's own country's bases ([`DockKind::Base`]) and, of another country, the
 //!   secret supply ports ([`DockKind::ForeignPort`]: Cadiz in OAE and GWX, Las Palmas in GWX,
 //!   Spain's other ports being side 0);
-//! - the scripted layer's units of class `NavalBase` (the mods' "U-<ship> Supply Ship"
+//! - the scripted layer's units of class `NavalBase` (the mods' "U-`<ship>` Supply Ship"
 //!   units at sea) not of a hostile side ([`DockKind::SupplyShip`]);
 //! - U-tankers: submarines of the U-tanker classes ([`is_tanker`]) of the player's side
 //!   ([`DockKind::Tanker`]), met as units in the simulation.
@@ -461,7 +461,7 @@ impl ResupplyState {
     }
 }
 
-/// The dock prompt's line: "Dock at: <name>" with its choices (*data*: strings 151, 575,
+/// The dock prompt's line: "Dock at: `<name>`" with its choices (*data*: strings 151, 575,
 /// 576).
 pub fn dock_prompt(texts: &WorldTexts, name: &str) -> String {
     format!(

@@ -636,7 +636,7 @@ fn terrain_pipeline(
 
 impl TerrainLook {
     /// Validates the look, resamples its layers to their common size and makes their mip
-    /// chains: the CPU half of [`TerrainPass::set_look`], for any thread.
+    /// chains: the CPU half of `TerrainPass::set_look`, for any thread.
     pub fn prepare(&self) -> Result<PreparedTerrainLook, SceneError> {
         self.validate()?;
         let size = self

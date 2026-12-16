@@ -417,7 +417,7 @@ fn unit(snap: &Snapshot, id: UnitId) -> Option<&UnitView> {
 
 /// Bearing of `target` from `me`, relative to `me`'s bow (radians, clockwise, `0..2π`).
 fn relative_bearing(me: &UnitView, target: &UnitView) -> Option<f32> {
-    let b = crate::periscope::relative_bearing(
+    let b = opensh_hud::periscope::relative_bearing(
         opensh_sim::ai::bearing_of(target.position - me.position),
         me.heading,
     );

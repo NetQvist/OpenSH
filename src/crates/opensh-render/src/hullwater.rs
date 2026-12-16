@@ -5,7 +5,7 @@
 //!
 //! - under way: the bow wave's crest at the stem, the trough along the sides, the stern
 //!   wave, the diverging crests of the Kelvin wake from bow and stern shoulders, all
-//!   scaled by one height ([`bow_wave_height`]): growing with the speed head `U²/g` but
+//!   scaled by one height (`bow_wave_height`): growing with the speed head `U²/g` but
 //!   held down by the draught Froude number and, past hull speed, by the length Froude
 //!   number (a fast, light craft rides over its waves instead of heaping them up);
 //! - surfacing: a bulge of water welling up over the hull before it breaks the surface,

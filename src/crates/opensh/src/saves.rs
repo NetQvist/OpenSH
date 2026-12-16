@@ -644,7 +644,7 @@ pub fn load_log(
 /// Writes the attack notepad's figures with its running speed clock and the TDC panel's
 /// selection (tube, running depth, speed setting) (`[game notepad]`).
 pub fn save_notepad(
-    notepad: &crate::tdc_panel::Notepad,
+    notepad: &opensh_hud::tdc_panel::Notepad,
     fire: &crate::controls::FireControl,
     s: &mut opensh_save::DocSection,
 ) {
@@ -654,7 +654,7 @@ pub fn save_notepad(
 
 /// Reads what [`save_notepad`] wrote (saves from before the selection keep the panel's).
 pub fn load_notepad(
-    notepad: &mut crate::tdc_panel::Notepad,
+    notepad: &mut opensh_hud::tdc_panel::Notepad,
     fire: &mut crate::controls::FireControl,
     s: &opensh_save::DocSection,
 ) -> Result<(), SaveError> {

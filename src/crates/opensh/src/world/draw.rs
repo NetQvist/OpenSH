@@ -33,7 +33,7 @@ impl World {
     }
 
     /// The propeller wash input (`Renderer::set_screws`): every turning screw of a live
-    /// ship or submarine within [`SCREW_WASH_RANGE`] of the render origin (not of a ship
+    /// ship or submarine within `SCREW_WASH_RANGE` of the render origin (not of a ship
     /// broken in two): hub and thrust axis (forward along the shaft) in the render frame,
     /// radius from the node mesh, the unit's velocity, signed rpm from the shaft speed
     /// ([`PropellerPhases::turns_per_second`]) and the load.

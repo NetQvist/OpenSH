@@ -396,7 +396,7 @@ impl StreamMemory {
     /// crosses its node's level between two frames in its direction. Without a recent frame
     /// (first seen, a still after a headless run) its last starts are looked for over the
     /// last seconds instead: the boat as it rose or sank at its vertical speed through the
-    /// sea as it is now, passed at its speed ([`lookback`]).
+    /// sea as it is now, passed at its speed (`lookback`).
     #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,

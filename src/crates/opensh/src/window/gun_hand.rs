@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::gun_hand::{DRAG_RATE, view_look};
-use crate::guns_ui::GunAction as G;
+use opensh_hud::guns_ui::GunAction as G;
 use opensh_sim::guns::{GunStation, MountPose};
 
 impl Game {

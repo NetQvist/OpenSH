@@ -147,9 +147,9 @@ fn real_officers_every_menu_order_works() {
 #[test]
 #[ignore]
 fn real_officers_career_requests_have_the_datas_buttons() {
-    use opensh::campaign::career::PatrolRequest as R;
     use opensh_campaign::career::requests::CareerSwitches;
     use opensh_campaign::world::WorldTexts;
+    use opensh_hud::game_hud::PatrolRequest as R;
     for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
         let Some(vfs) = vfs(var) else {
             continue;

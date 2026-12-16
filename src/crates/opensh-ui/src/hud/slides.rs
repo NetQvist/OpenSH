@@ -195,7 +195,7 @@ fn inflate(r: Rect, by: f32) -> Rect {
     Rect::new(r.x - by, r.y - by, r.w + 2.0 * by, r.h + 2.0 * by)
 }
 
-/// Where the pointer opens a closed panel: its part on screen, at least [`EDGE`] deep
+/// Where the pointer opens a closed panel: its part on screen, at least `EDGE` deep
 /// from the screen edge it was pushed past (also when nothing of it is left on screen).
 pub fn zone(r: Rect, (w, h): (f32, f32)) -> Option<Rect> {
     // Along the edge: the panel's extent clipped to the screen.

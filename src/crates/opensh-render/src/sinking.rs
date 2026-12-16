@@ -14,7 +14,7 @@
 //!   ship sinks, and a boil marks where it went under until the hull is about 40 m down.
 //! - **Bubbles**: streams rising from the submerged hull (fogged under water) and bursts
 //!   along the waterline.
-//! - **Fire**: each [`FireSpot`] above the water is a fire ([`ShipParticles::Fire`]: the
+//! - **Fire**: each [`FireSpot`] above the water is a fire (`ShipParticles::Fire`: the
 //!   data's zone fire effect, `#Fire_small` or `#Fire_big`, flames and their smoke; the
 //!   procedural black column without it), a flickering point light (hull, sea and smoke lit
 //!   at night) and soot darkening the surfaces around it.

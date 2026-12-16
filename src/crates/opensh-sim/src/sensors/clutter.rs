@@ -1,5 +1,5 @@
-//! Weather clutter on radar (`documentation/simulation/sensors.md`, "Radar, warning
-//! receivers and decoys", Weather clutter). Part of [`super`].
+//! Weather clutter on radar (`documentation/simulation/sensors-radar.md`, "Weather
+//! clutter"). Part of [`super`].
 //!
 //! Waves near a set and rain return echoes of their own, and a small target's echo is lost
 //! among them. The sea's clutter is strongest close to the set and fades with range (the

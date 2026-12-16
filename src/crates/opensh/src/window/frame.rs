@@ -191,7 +191,7 @@ impl Game {
             .filter(|_| self.view.optic().is_some() && self.station_is_optic());
         self.view.optic_radius = match &optic_area {
             Some(a) => crate::game_hud::optic_radius_of(a, h),
-            None => crate::periscope::optic_radius(size.width, size.height),
+            None => opensh_hud::periscope::optic_radius(size.width, size.height),
         };
         (hud_frame, optic_area)
     }
@@ -287,7 +287,7 @@ impl Game {
             .clone();
         let model = self.hud_model(snap, time, &log_lines);
         let eyepiece =
-            crate::eyepiece::EyepieceInput::of(self.station(), snap.player.as_ref(), time);
+            opensh_hud::eyepiece::EyepieceInput::of(self.station(), snap.player.as_ref(), time);
         self.hud.ghud.as_mut().map(|g| {
             g.eyepiece.observe(eyepiece);
             g.tick(dt.unwrap_or(0.0));

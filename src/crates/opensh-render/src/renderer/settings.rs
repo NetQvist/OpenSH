@@ -378,7 +378,8 @@ impl Renderer {
 
     /// Replaces the foam pattern of wakes with the frames of its animation (the data's
     /// `foam01..12`, one size; at most 16 are kept), played at about 10 frames a second in
-    /// four layers (`documentation/rendering/effects/wakes.md`, "Cut foam"); empty restores the
+    /// four layers (`documentation/rendering/effects/wake-foam-trail.md`, "Soft foam");
+    /// empty restores the
     /// procedural pattern.
     pub fn set_wake_foam_frames(&mut self, frames: &[TextureData]) -> Result<(), RenderError> {
         self.ocean
@@ -387,8 +388,8 @@ impl Renderer {
     }
 
     /// Sets the layers the wake foam's frames play in: the data's wake strip's sizes,
-    /// frame rates and texture scroll (`documentation/rendering/effects/wakes.md`, "Cut
-    /// foam"); invalid values are ignored. Default: the stock hull strips'.
+    /// frame rates and texture scroll (`documentation/rendering/effects/wake-foam-trail.md`,
+    /// "Soft foam"); invalid values are ignored. Default: the stock hull strips'.
     pub fn set_wake_foam_layers(&mut self, layers: crate::effects::WakeFoamLayers) {
         self.ocean.set_foam_layers(layers);
     }
@@ -436,7 +437,7 @@ impl Renderer {
     }
 
     /// Sets the data's cloud textures (the sky scene's `CloudTextures`, one per weather
-    /// type: clear, broken, overcast; `documentation/rendering/sky.md`, "Clouds from the
+    /// type: clear, broken, overcast; `documentation/rendering/weather.md`, "Clouds from the
     /// data"): under the data's sky the weather type's texture is drawn on the cloud dome
     /// as stored; under the model sky the clear-weather one is drawn at the deck's height
     /// and tiling by its alpha while the weather is clear (cover below a half). `None` (or

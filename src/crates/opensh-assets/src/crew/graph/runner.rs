@@ -301,7 +301,7 @@ impl GraphRunner {
     /// states for the graph's resume state), checks the current state's event branches (an
     /// event may interrupt the clip playing), and when `idle` (the queued clips have played)
     /// its polled branches, following branches without clips until one queues clips or
-    /// [`MAX_STEPS`].
+    /// `MAX_STEPS`.
     pub fn update(
         &mut self,
         graph: &StateGraph,

@@ -1,5 +1,5 @@
-//! The spatial broad phase of the pairwise queries (`documentation/simulation/core.md`,
-//! "Performance"): which units lie near a point, which pairs lie near each other, without
+//! The spatial broad phase of the pairwise queries (`documentation/simulation/performance.md`,
+//! "Spatial broad phase"): which units lie near a point, which pairs lie near each other, without
 //! testing every pair.
 //!
 //! [`SweepIndex`] holds points of the horizontal plane sorted along x, rebuilt every tick

@@ -77,7 +77,7 @@ pub fn tower_picture_paths(vfs: &opensh_vfs::Vfs) -> Vec<String> {
 }
 
 /// The pictures of the fitted guns over the boat in the dockyard: per gun item of
-/// [`GUN_ITEMS`] (by name) the picture of the gun fitted on its position (`guns`: position
+/// `GUN_ITEMS` (by name) the picture of the gun fitted on its position (`guns`: position
 /// key, `[AMMO_TYPE]` index) in tower `tower`'s file, `None` for an empty position or a
 /// gun the file does not draw.
 pub fn gun_pictures(

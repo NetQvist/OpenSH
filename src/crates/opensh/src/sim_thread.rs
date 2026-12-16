@@ -31,7 +31,7 @@ use anyhow::{Context, Result};
 use opensh_sim::mission::debrief::Debriefing;
 use opensh_sim::{Command, Order, SimEvent, SimState, Snapshot, TICKS_PER_SECOND, Tick, step};
 
-use crate::campaign::career::PatrolRequest;
+use opensh_hud::game_hud::PatrolRequest;
 
 /// Selectable time compression levels (the original's range is ×1 to ×1024,
 /// `notes/manual/player-interface.md`).
@@ -50,7 +50,7 @@ const WAITING_POLL: Duration = Duration::from_millis(20);
 const CAPTURE_HOLD: Duration = Duration::from_secs(5);
 
 /// A captured save body ([`SimControl::Capture`]). The thread runs no tick while this is
-/// held (up to [`CAPTURE_HOLD`]): the main thread takes the mailbox, which then ends at
+/// held (up to `CAPTURE_HOLD`): the main thread takes the mailbox, which then ends at
 /// [`Self::tick`], and adds its part of the save from the same tick; dropping it lets the
 /// simulation go on.
 #[derive(Debug)]

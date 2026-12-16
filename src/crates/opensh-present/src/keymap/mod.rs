@@ -15,7 +15,7 @@
 //! OpenSH's own commands (no set has a key for them): the chief engineer's supply reports
 //! `Report_fuel_level` (Ctrl+Shift+F), `Report_co2_level` (Ctrl+Shift+O) and
 //! `Report_compressed_air_level` (Ctrl+Shift+A), the questions of his report dials
-//! ([`OWN_COMMANDS`]); their default chords are free in all three sets' files; and
+//! (`OWN_COMMANDS`); their default chords are free in all three sets' files; and
 //! `Toggle_minimum_compression`, the packs' time compression minimum.
 //!
 //! The packs' fixed keys (keys a pack's patched game handles outside its keyboard file):
@@ -42,9 +42,9 @@
 //!
 //! | Module | Content |
 //! |--------|---------|
-//! | [`commands`] | What each command of the data does: the handler's key, orders or a game operation |
-//! | [`ops`] | The game operations of the table's commands ([`KeyOp`]) |
-//! | [`movement`] | The free camera's and the optics' movement commands, the stock defaults |
+//! | `commands` | What each command of the data does: the handler's key, orders or a game operation |
+//! | `ops` | The game operations of the table's commands ([`KeyOp`]) |
+//! | `movement` | The free camera's and the optics' movement commands, the stock defaults |
 
 use std::collections::HashMap;
 use std::path::Path;

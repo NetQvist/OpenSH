@@ -3,7 +3,7 @@
 //! This is the single place where the original's conventions are converted to the engine's
 //! (ADR 0011): coordinate frame and units ([`frame`]), meshes with normals and UV sets
 //! ([`model`]), texture lookup and decoding ([`textures`]), unit assembly with mounted
-//! equipment ([`unit`]), submarine interiors ([`interior`]), crew figures ([`crew`]), control surfaces and their hinges ([`surfaces`]), and keyframe animation clips and poses ([`anim`]). Output types are engine-neutral; the renderer consumes them through
+//! equipment ([`mod@unit`]), submarine interiors ([`interior`]), crew figures ([`crew`]), control surfaces and their hinges ([`surfaces`]), and keyframe animation clips and poses ([`anim`]). Output types are engine-neutral; the renderer consumes them through
 //! its own scene description.
 #![cfg_attr(test, allow(clippy::float_cmp))]
 

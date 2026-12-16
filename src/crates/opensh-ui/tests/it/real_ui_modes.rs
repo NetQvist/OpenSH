@@ -1,5 +1,5 @@
-//! Real-data tests of the game modes' screens (`documentation/ui/README.md`, "Naval Academy" and
-//! "Museum"): the museum catalogue and page, the academy rules and certificate, on every
+//! Real-data tests of the game modes' screens (`documentation/game/front-end.md`,
+//! "Naval academy" and "Museum"): the museum catalogue and page, the academy rules and certificate, on every
 //! configured data set. Run from `src/` with
 //! `cargo test -p opensh-ui --release --test it -- --ignored --nocapture real_ui_modes`.
 

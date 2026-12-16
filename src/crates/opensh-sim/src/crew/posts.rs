@@ -175,7 +175,7 @@ pub fn post_of(command: &Command) -> Option<Post> {
 
 /// Why an order cannot be carried out by the crew, if it cannot: its post empty
 /// ([`post_of`]), a gun not crewed (the flak empty or with too few men), the chief
-/// engineer's orders where the boat cannot carry them out ([`engineer_refusal`]).
+/// engineer's orders where the boat cannot carry them out (`engineer_refusal`).
 pub fn refusal(state: &SimState, order: &Order) -> Option<CrewRefusal> {
     if let Some(crew) = state.crew.get(order.unit)
         && let Some(post) = post_of(&order.command)

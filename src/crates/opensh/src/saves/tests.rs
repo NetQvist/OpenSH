@@ -147,7 +147,7 @@ fn save_names_become_safe_file_names() {
 #[test]
 fn notepad_and_selection_round_trip() {
     use crate::controls::FireControl;
-    use crate::tdc_panel::Notepad;
+    use opensh_hud::tdc_panel::Notepad;
     let mut pad = Notepad::default();
     pad.ship = Some(3);
     pad.range = Some(1800.0);

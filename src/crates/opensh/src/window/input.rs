@@ -95,7 +95,7 @@ impl Game {
             return;
         };
         if self.crew.open {
-            if let Some(action) = crate::crew_ui::hit(&self.hud.crew_buttons, at.x, at.y) {
+            if let Some(action) = opensh_hud::crew_ui::hit(&self.hud.crew_buttons, at.x, at.y) {
                 self.crew_action(action);
             }
             return;
@@ -522,7 +522,10 @@ impl Game {
             }
             KeyOp::Sonar(order) => self.game_op(GameOp::Sonar(order)),
             KeyOp::RadarRange => {
-                let scale = self.hud.radar_page.map_or(0, crate::radar_page::next_scale);
+                let scale = self
+                    .hud
+                    .radar_page
+                    .map_or(0, opensh_hud::radar_page::next_scale);
                 self.hud.radar_page = Some(scale);
                 self.hud.dirty = true;
             }
@@ -539,7 +542,7 @@ impl Game {
                 };
                 let order = m.text(id);
                 self.game_op(GameOp::Request {
-                    request: crate::campaign::career::PatrolRequest::NewGrid,
+                    request: opensh_hud::game_hud::PatrolRequest::NewGrid,
                     order: order.to_string(),
                 })
             }
@@ -585,7 +588,7 @@ impl Game {
             KeyOp::OfficerMenu(o) => self.open_officer_menu(o),
             KeyOp::DialEntry(command) => self.open_dial_entry(command),
             KeyOp::NearestRadioContact => self.patrol_request(
-                crate::campaign::career::PatrolRequest::NearestContact,
+                opensh_hud::game_hud::PatrolRequest::NearestContact,
                 "Report contacts",
             ),
             KeyOp::CameraOnUnit => self.camera_on_unit(),
@@ -696,7 +699,7 @@ impl Game {
                 if let Some(at) = self.input.last_cursor
                     && let Some(
                         CrewAction::Select(c) | CrewAction::Man(c) | CrewAction::ToQuarters(c),
-                    ) = crate::crew_ui::hit(&self.hud.crew_buttons, at.x, at.y)
+                    ) = opensh_hud::crew_ui::hit(&self.hud.crew_buttons, at.x, at.y)
                 {
                     self.crew_action(CrewAction::ToQuarters(c));
                 }

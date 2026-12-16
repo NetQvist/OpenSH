@@ -11,7 +11,7 @@
 //! [`opensh_assets::PlaneFold`]) swings out with `UnitView::bow_planes_out` (the simulation
 //! rigs them out for a dive and folds them surfaced) before it turns.
 //! A surface the damage model destroyed keeps the angle the simulation holds it at (the
-//! rudder stops when its system is gone). [`World::draw_list`] turns the scene instances
+//! rudder stops when its system is gone). `World::draw_list` turns the scene instances
 //! (the per-node draw path of the propellers, gun mounts and masts).
 
 use std::ops::Range;

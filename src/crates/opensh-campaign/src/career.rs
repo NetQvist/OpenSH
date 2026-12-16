@@ -1,4 +1,4 @@
-//! A career (`documentation/campaign/careers.md`, "Career patrols"): the state between patrols
+//! A career (`documentation/campaign/careers.md`, "Careers"): the state between patrols
 //! (date, flotilla, boat, crew, renown, patrol history, the next orders), the patrol cycle
 //! (orders to a grid, arrival, time on station, the order to return, entering the base)
 //! and what happens in base (report, renown, refit and re-arm, the next orders).

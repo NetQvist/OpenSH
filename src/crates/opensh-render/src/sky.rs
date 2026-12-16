@@ -8,7 +8,7 @@
 //! - here on the CPU by [`Lighting::daylight`], which derives the sun colour at the ground
 //!   and the hemispheric ambient from it, so lit objects match the sky behind them.
 //!
-//! Both read the same two look-up tables, built once on the CPU by [`luts`] (they do not
+//! Both read the same two look-up tables, built once on the CPU by `luts` (they do not
 //! depend on the sun):
 //!
 //! - **transmittance** (256×64): transmittance to the top of the atmosphere by altitude and

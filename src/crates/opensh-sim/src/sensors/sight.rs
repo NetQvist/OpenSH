@@ -325,7 +325,7 @@ pub(super) fn visual_range_from(
 }
 
 /// The visual range's waves term in sea state `sea_state` (WMO 0..9): `1 − k·`
-/// [`WAVES_MAX_LOSS`]`·sea/9`, `k` the visual waves factor (Sim × family). The sea is the
+/// `WAVES_MAX_LOSS``·sea/9`, `k` the visual waves factor (Sim × family). The sea is the
 /// observer's (`weather::local_sea::unit_sea_state`).
 pub fn waves_term(cfg: &VisualConfig, sea_state: f64) -> f64 {
     let kw = (cfg.waves_factor * cfg.family_waves).clamp(0.0, 1.0);

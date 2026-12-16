@@ -1,7 +1,7 @@
 //! The crew page's six arrangement squares: one click moves the whole crew into the
 //! rooms a situation needs (`documentation/simulation/crew.md`, "Arrangements").
 //!
-//! The per-arrangement room lists are [`Arrangement::plan`], *our choices* from the
+//! The per-arrangement room lists are `Arrangement::plan`, *our choices* from the
 //! observer's account (`notes/observed/crew/crew-screen.md`); the places, qualifications and
 //! effects they work on are the data's.
 

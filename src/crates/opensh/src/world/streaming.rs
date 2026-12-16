@@ -130,7 +130,7 @@ impl World {
 
     /// The loading screen's model build: every model of `units` not loaded yet (as
     /// [`World::prepare`] would load them, slots assigned in the units' order) starts
-    /// building on worker threads ([`batch`]); [`World::step_batch`] uploads them. The
+    /// building on worker threads (`batch`); [`World::step_batch`] uploads them. The
     /// debris library goes to the model loader in the background. Once per world.
     pub fn start_batch(&mut self, vfs: &Vfs, units: &[UnitView]) {
         if self.batch.is_some() {

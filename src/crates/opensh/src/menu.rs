@@ -498,9 +498,9 @@ impl FrontEnd {
         self.loading = None;
     }
 
-    /// The dock prompt of a career patrol (`Page final` with the "Dock at: <port>" line):
+    /// The dock prompt of a career patrol (`Page final` with the "Dock at: `<port>`" line):
     /// Continue back to the game, Return to base ends the patrol at the port
-    /// ([`Action::EndPatrolAtPort`](opensh_ui::screens::Action::EndPatrolAtPort)).
+    /// ([`Action::EndPatrolAtPort`]).
     pub fn dock_prompt(&mut self, model: DebriefModel, port: &str) {
         let line = self
             .ui

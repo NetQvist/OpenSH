@@ -38,6 +38,7 @@ use opensh_campaign::time::CampaignTime;
 use opensh_campaign::world::{WorldTexts, fill, text_ids as world_ids};
 use opensh_core::coords::WorldPos;
 use opensh_formats::ini::{Comments, Ini};
+use opensh_hud::game_hud::PatrolRequest;
 use opensh_sim::credit::PlayerCredit;
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::state::{ClassParams, ShipCategory, Side, UnitKind};
@@ -116,8 +117,6 @@ pub struct PatrolEnd {
     /// Set when the career is over.
     pub career_over: Option<CareerEnd>,
 }
-
-pub use opensh_hud::game_hud::PatrolRequest;
 
 /// What a career patrol shows: objectives, radio log, the goal, the end.
 #[derive(Debug, Clone, Default)]

@@ -11,7 +11,7 @@
 //! clear of a surfaced boat. Escorts hunting (not on patrol) do not avoid hostile
 //! submarines, so they can still ram.
 //!
-//! Hazards ([`barriers`]): the nets and minefields that would hold or mine the unit
+//! Hazards (`barriers`): the nets and minefields that would hold or mine the unit
 //! (`hazards`: a net whose top its keel reaches, a minefield whose shallowest mines it
 //! reaches, of an owner that threatens it) are fixed lines widened by the field's band; a
 //! velocity whose path over the look-ahead comes within the unit's half length plus
@@ -19,7 +19,7 @@
 //! the range or run along the line. So a ship held at a net turns along it and goes round
 //! its end (or through the gap between two nets), then takes its course again.
 //!
-//! Shoals ([`Shoal`]): with a sea floor (`seabed`), a ship (or a surfaced boat) also keeps
+//! Shoals (`Shoal`): with a sea floor (`seabed`), a ship (or a surfaced boat) also keeps
 //! off water shallower than its keel plus [`SHOAL_MARGIN`]: a velocity whose track from the
 //! bow over [`SHOAL_LOOK_AHEAD`] meets such water is unsafe; one exempt from the floor
 //! (it started in a harbour the 1 km relief makes too shallow) avoids only water shallower

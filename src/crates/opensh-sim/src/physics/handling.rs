@@ -124,7 +124,7 @@ pub const SUBMARINE_ASTERN_SPEED: f64 = 0.82;
 
 /// The stock Type VIIC's data values that anchor [`SubmarineHandling`]: with them every
 /// derived term equals the constant it replaces, so the VIIC keeps its observed and
-/// historical fits (`documentation/simulation/README.md`, "Per-boat handling").
+/// historical fits (`documentation/simulation/physics.md`, "Per-boat handling").
 pub mod anchor {
     use super::KNOT;
 

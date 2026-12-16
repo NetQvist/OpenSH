@@ -7,7 +7,7 @@
 //!
 //! Units (`notes/formats/controllers/dat-effects.md`, "Generator reader"): sizes, speeds and
 //! the emission radius are in the data's length unit (×
-//! [`UNIT_METRES`](opensh_assets::frame::UNIT_METRES)); `Size` is the sprite's width;
+//! [`UNIT_METRES`]); `Size` is the sprite's width;
 //! `Weight` a share of gravity; `EmissionArea` the emission disc's radius and the cone's
 //! half-angle (degrees); `Alignement` 2 lies flat. *Likely*: with them the torpedo
 //! explosion's spray (3 ± 2.5 at weight 0.8) climbs about 45–60 m, the observed column.

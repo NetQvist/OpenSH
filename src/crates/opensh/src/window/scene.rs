@@ -394,7 +394,7 @@ pub(crate) fn set_view_filters(
     height: u32,
     world_hidden: bool,
 ) {
-    renderer.set_scene_blur(crate::periscope::scene_blur(view, snap, height as f32));
+    renderer.set_scene_blur(opensh_hud::periscope::scene_blur(view, snap, height as f32));
     renderer.set_world_hidden(world_hidden);
 }
 

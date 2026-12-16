@@ -51,7 +51,7 @@ impl BackendChoice {
     }
 }
 
-/// Options for [`GpuContext::new`].
+/// Options for `GpuContext::new`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContextOptions {
     /// Preferred backend.
@@ -207,10 +207,10 @@ impl GpuContext {
                 required_limits: adapter.limits(),
                 // Small memory blocks (8–16 MB device, 4–8 MB host and staging instead of
                 // the default 128–256 / 64–128 MB): far less memory reserved but unused,
-                // which the process is charged for (`documentation/architecture.md`,
-                // "Memory"); and short stalls, since a new block costs about 0.1 ms per MB
+                // which the process is charged for (`documentation/game/memory.md`,
+                // "Rules"); and short stalls, since a new block costs about 0.1 ms per MB
                 // when first allocated (a 32–64 MB block stalled a scene upload step 3–6 ms;
-                // `documentation/rendering/frame.md`, "Scene upload in steps").
+                // `documentation/rendering/gpu.md`, "GPU memory").
                 memory_hints: wgpu::MemoryHints::Manual {
                     suballocated_device_memory_block_size: (8 << 20)..(16 << 20),
                 },

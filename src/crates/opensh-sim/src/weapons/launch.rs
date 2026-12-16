@@ -215,11 +215,11 @@ pub struct Shot {
 }
 
 /// Launches a torpedo: if the tube is loaded and the boat is shallow enough (else the
-/// refusal, string 4527, [`refuse_too_deep`]) and its door is open,
+/// refusal, string 4527, `refuse_too_deep`) and its door is open,
 /// spawns a torpedo unit, decides its failures ([`launch_faults`]), emits
 /// [`SimEventKind::TorpedoFired`] and returns it; the door then shuts after
 /// [`EJECT_SECONDS`]. With the door not fully open the shot is kept on the tube, the door
-/// ordered open, and the torpedo leaves once it is ([`Door`]; `None` now).
+/// ordered open, and the torpedo leaves once it is (`Door`; `None` now).
 pub fn fire(
     state: &mut SimState,
     shooter: UnitId,

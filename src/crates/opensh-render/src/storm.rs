@@ -171,7 +171,7 @@ impl SprayLens {
     }
 }
 
-/// The spray at the eye ([`crate::effects::particles::lens_spray`]) that wets the lens to
+/// The spray at the eye (`crate::effects::particles::lens_spray`) that wets the lens to
 /// `1 − 1/e` (about two opaque particles at the eye) at the reference rate
 /// ([`crate::effects::particles::LENS_DROPS_PER_S`]; the packs' `DropletsPerSec` weighs each
 /// source against it). *Our choice*.

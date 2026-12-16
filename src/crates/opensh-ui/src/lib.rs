@@ -85,7 +85,7 @@ pub struct Ui {
     /// Fonts loaded so far.
     pub fonts: FontStore,
     /// The help page's text in the chosen language (`data/Menu/<lang>_help.txt`,
-    /// [`screens::help`]).
+    /// `screens::help`).
     pub help: opensh_formats::help::HelpText,
 }
 

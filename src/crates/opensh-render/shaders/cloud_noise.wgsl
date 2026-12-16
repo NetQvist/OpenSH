@@ -1,4 +1,4 @@
-// The volumetric clouds' tiling 3D noise (documentation/rendering/clouds.md, "Noise"), made
+// The volumetric clouds' tiling 3D noise (documentation/rendering/clouds.md, "Density"), made
 // once on the GPU (src/pass/clouds.rs). Every function repeats over the volume, so the
 // textures tile in all three directions.
 //

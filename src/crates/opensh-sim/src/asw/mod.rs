@@ -1,5 +1,5 @@
 //! Anti-submarine warfare (owner: asw): escort AI, depth-charge patterns and the charges
-//! in the water. Model, numbers and sources: `documentation/simulation/README.md`, "Escorts and
+//! in the water. Model, numbers and sources: `documentation/simulation/escorts.md`, "Escorts and
 //! depth charges".
 //!
 //! Per tick: [`orders`] (after the helmsmen) lets every escort decide from its contacts of
@@ -83,7 +83,7 @@ pub struct AswConfig {
     /// keep the contact in the sonar's forward arc (m). *Guess.*
     pub standoff: f64,
     /// Speed of the partner's creeping attack, sonar off (m/s). *Historical*: about 5 kt
-    /// ([SON]).
+    /// (\[SON\]).
     pub creep_speed: f64,
     /// Search circle radius at the start (m) and its growth (m/s). *Guess.*
     pub search_radius: f64,

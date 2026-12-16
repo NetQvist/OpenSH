@@ -10,8 +10,8 @@ pub(super) const SCREW_LOAD_DECAY: f64 = 4.0;
 pub(super) const SCREW_WASH_RANGE: f64 = 1500.0;
 /// Unit models load when a unit comes within this horizontal distance of the focus (the
 /// camera), m. *Our choice*: beyond the clearest weather's visibility (20 km) with a margin a
-/// ship at 20 kn needs over 15 game minutes to cross (`documentation/architecture.md`,
-/// "Memory").
+/// ship at 20 kn needs over 15 game minutes to cross (`documentation/game/memory.md`,
+/// "Rules").
 pub const MODEL_LOAD_RANGE: f64 = 30_000.0;
 /// A model is released when no unit using it is within this distance of the focus, m
 /// (hysteresis over [`MODEL_LOAD_RANGE`]). *Our choice*.

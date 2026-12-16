@@ -1,5 +1,5 @@
-//! The enemy noticing the boat's radar (`documentation/simulation/sensors.md`, "Radar,
-//! warning receivers and decoys", AI reaction).
+//! The enemy noticing the boat's radar (`documentation/simulation/sensors-radar.md`,
+//! "Enemy intercept").
 //!
 //! No AI unit carries a radar warning receiver in any set's data, so the rule is *our
 //! choice*: a hostile warship or aircraft notices a boat radar that has radiated within

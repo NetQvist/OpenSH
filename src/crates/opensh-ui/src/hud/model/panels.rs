@@ -235,10 +235,10 @@ pub struct CompartmentModel {
     /// seats.
     pub officers: Vec<bool>,
     /// Per figure the man (the game's index, sent back in
-    /// [`PageCommand::MoveCrewman`]); empty: the figures cannot be dragged.
+    /// `PageCommand::MoveCrewman`); empty: the figures cannot be dragged.
     pub members: Vec<u16>,
     /// Per figure: the man is dead (a click on him asks to bury the dead,
-    /// [`PageCommand::BuryDead`]).
+    /// `PageCommand::BuryDead`).
     pub dead: Vec<bool>,
     /// Per figure: the qualification badge at his feet (the `QSmall` cell: 0 watchman ..
     /// 8 repair, the menu strings 365.. order); empty or `None`: no badge. Portrait seats

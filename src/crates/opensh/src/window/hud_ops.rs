@@ -128,7 +128,7 @@ impl Game {
             );
         }
         let on_board = self.board.as_ref().inspect(|b| {
-            b.request(crate::campaign::career::PatrolRequest::WeatherReport);
+            b.request(opensh_hud::game_hud::PatrolRequest::WeatherReport);
         });
         if let Some(snap) = self.link.latest()
             && let Some(r) = weather_summary(&snap)
@@ -244,7 +244,7 @@ impl Game {
         };
         let m = self.log.messages();
         let lock = p.tdc.as_ref().and_then(|t| t.tdc.lock);
-        let contact = lock.and_then(|t| crate::periscope::lockable_view(&snap, t));
+        let contact = lock.and_then(|t| opensh_hud::periscope::lockable_view(&snap, t));
         let (text, ping) = match contact {
             None => (m.text(4914).to_string(), None),
             Some(c) if precise => {
@@ -276,10 +276,10 @@ impl Game {
     /// offers it (`CareerSwitches`), else the menu entry is done as itself.
     pub(super) fn patrol_request(
         &mut self,
-        request: crate::campaign::career::PatrolRequest,
+        request: opensh_hud::game_hud::PatrolRequest,
         order: &str,
     ) {
-        use crate::campaign::career::PatrolRequest as R;
+        use opensh_hud::game_hud::PatrolRequest as R;
         // The radio page's buttons (its line, and the board's request on a career patrol).
         match request {
             R::ContactReport => {
@@ -352,14 +352,14 @@ impl Game {
         let Some(player) = snap.player.as_ref() else {
             return false;
         };
-        let boat = crate::officer_gate::Boat {
+        let boat = opensh_hud::officer_gate::Boat {
             player,
             guns: &self.scene.combat_view.stations,
         };
-        let Some(refusal) = crate::officer_gate::refusal(officer, order, boat) else {
+        let Some(refusal) = opensh_hud::officer_gate::refusal(officer, order, boat) else {
             return false;
         };
-        use crate::officer_gate::Refusal;
+        use opensh_hud::officer_gate::Refusal;
         match refusal {
             Refusal::Crew(r) => self
                 .log

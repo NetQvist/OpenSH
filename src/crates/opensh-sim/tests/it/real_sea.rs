@@ -446,10 +446,11 @@ fn real_sea_storm_slowing() {
     }
 }
 
-/// The sensors read the sea where each unit is (`documentation/simulation/sensors.md`,
-/// "Weather"): in a patrol's fronts a stock Flower corvette (fitted for 1941) in the
-/// roughest place hears a dived Type VIIC 800 m off later than one in the calmest, and
-/// sees a C2 merchant 6 km off later (or not at all).
+/// The sensors read the sea where each unit is
+/// (`documentation/simulation/sensors-light-weather.md`, "Weather"): in a patrol's fronts a
+/// stock Flower corvette (fitted for 1941) in the roughest place hears a dived Type VIIC
+/// 800 m off later than one in the calmest, and sees a C2 merchant 6 km off later (or not
+/// at all).
 #[test]
 #[ignore]
 fn real_sea_sensors_by_position() {

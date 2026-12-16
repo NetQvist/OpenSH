@@ -1,5 +1,5 @@
-//! Real-data tests of the dockyard and the barracks (`documentation/campaign/README.md`, "Refits",
-//! "Barracks and awards") over the configured data sets.
+//! Real-data tests of the dockyard and the barracks (`documentation/campaign/careers.md`, "Between
+//! patrols") over the configured data sets.
 
 use opensh_campaign::barracks::Group;
 use opensh_campaign::career::{BASIC_CFG, CareerData};

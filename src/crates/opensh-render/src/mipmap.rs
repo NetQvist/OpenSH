@@ -6,7 +6,7 @@
 //! averaged on its own and leaves the colour a plain average. Deterministic and independent
 //! of the GPU. A GPU compute path can replace it when upload cost matters (`documentation/rendering/README.md`).
 //!
-//! sRGB decoding is a 256-entry table and encoding a table search ([`SrgbTables`]) that
+//! sRGB decoding is a 256-entry table and encoding a table search (`SrgbTables`) that
 //! gives exactly what the `powf` formulas give, without a `powf` per texel.
 
 use std::sync::LazyLock;

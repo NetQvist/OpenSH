@@ -123,7 +123,7 @@ fn gpu_wake_leaves_the_sea_ahead_of_the_stem_untouched() {
     );
 }
 
-/// The wake's foam seen from under the water (`documentation/rendering/effects/wakes.md`,
+/// The wake's foam seen from under the water (`documentation/rendering/effects/wake-foam-trail.md`,
 /// "Foam from below"): a pale sheet over the dark surface outside Snell's window, in the
 /// look's colour from below, a little brighter than the surface round it (not a sheet:
 /// `UNDERSIDE_FOAM_COVER`, `UNDERSIDE_FOAM_OVER_WATER`).

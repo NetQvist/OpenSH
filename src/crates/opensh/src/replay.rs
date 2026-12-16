@@ -29,9 +29,9 @@ use opensh_sim::{Order, SimState, Tick};
 use opensh_vfs::Vfs;
 
 use crate::campaign::PatrolStreamer;
-use crate::campaign::career::PatrolRequest;
 use crate::saves::{PatrolFile, Source};
 use crate::session::Loaded;
+use opensh_hud::game_hud::PatrolRequest;
 
 mod hash;
 mod playback;

@@ -120,7 +120,7 @@ impl InteriorPose {
 
     /// Sets the dials from `state`, swings the pendulums up to game time `time` over the
     /// recorded hull motion ([`InteriorPose::record_hull`]: record before) on the fixed
-    /// lattice of [`PENDULUM_STEP`] and composes the node transforms. The swing at a time
+    /// lattice of `PENDULUM_STEP` and composes the node transforms. The swing at a time
     /// is the same whether the room was shown all along or not: a room shown again after
     /// more than [`PENDULUM_MEMORY`] starts its items at rest that long ago.
     pub fn update(&mut self, interior: &Interior, state: &InteriorState, time: f64) {

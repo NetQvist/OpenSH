@@ -1,5 +1,5 @@
-//! A cache capped by bytes, least recently used out first (`documentation/architecture.md`,
-//! "Memory"). Values are usually `Arc`s, so an entry dropped from the cache lives on while
+//! A cache capped by bytes, least recently used out first (`documentation/game/memory.md`,
+//! "Rules"). Values are usually `Arc`s, so an entry dropped from the cache lives on while
 //! someone still holds it.
 
 use std::collections::HashMap;

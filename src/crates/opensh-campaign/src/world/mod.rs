@@ -1,5 +1,5 @@
-//! The living campaign world around a patrol (`documentation/campaign/README.md`, "The living
-//! world"): what the game adds to the streamed traffic as campaign time passes.
+//! The living campaign world around a patrol (`documentation/campaign/living-world.md`, "The
+//! living world"): what the game adds to the streamed traffic as campaign time passes.
 //!
 //! - [`reports`]: contact reports of enemy groups by headquarters or by the friendly
 //!   U-boats of the layers (the groups' `ReportPosMin` / `ReportPosProbability`, *data*),

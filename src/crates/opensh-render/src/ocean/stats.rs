@@ -90,7 +90,7 @@ pub fn cox_munk_slope_variance(u: f32) -> f32 {
 /// (`notes/observed/presentation/sea-state.md`: none at 3 m/s, white patches over a few per
 /// cent of the near sea at 10 m/s, white crests all over at 15 m/s), several times the
 /// open ocean's (Monahan & O'Muircheartaigh 1980, `3.84·10⁻⁶ U^3.41`: 1 % at 10 m/s, 4 %
-/// at 15 m/s). Linear between the rows of [`WHITECAP_COVERAGE`], none below
+/// at 15 m/s). Linear between the rows of `WHITECAP_COVERAGE`, none below
 /// [`WHITECAP_ONSET`], at most the last row's.
 pub fn whitecap_coverage(u: f32) -> f32 {
     let u = u.max(0.0);

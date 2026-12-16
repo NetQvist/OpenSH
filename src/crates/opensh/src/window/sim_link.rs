@@ -195,7 +195,7 @@ impl Game {
             view_bearing: self.view_bearing(&snap),
         };
         if let Action::Gun(g) = action {
-            match crate::guns_ui::command(
+            match opensh_hud::guns_ui::command(
                 g,
                 &self.scene.combat_view.stations,
                 &snap,
@@ -203,7 +203,7 @@ impl Game {
             ) {
                 Some(command) => {
                     if let Some(r) =
-                        crate::guns_ui::reply(&command, &self.scene.combat_view.stations)
+                        opensh_hud::guns_ui::reply(&command, &self.scene.combat_view.stations)
                     {
                         self.log.report(snap.tick, r);
                     }

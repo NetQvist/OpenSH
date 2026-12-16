@@ -14,7 +14,7 @@
 //! entry, the base in use in the start month with its departure point and heading, and the
 //! first patrol's grid drawn from the first row of the month's patrol pool.
 //!
-//! Saved careers (written by the game, `opensh_campaign::save`, in [`careers_dir`], read
+//! Saved careers (written by the game, `opensh_campaign::save`, in `careers_dir`, read
 //! and listed by the desk; the interface parses no save):
 //! CONTINUE opens the newest career with orders in the office (`Page career menu`:
 //! calendar, captain, rank, renown, boat, flotilla; the wall map opens the next patrol's

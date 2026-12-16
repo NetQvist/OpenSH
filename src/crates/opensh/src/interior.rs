@@ -486,8 +486,8 @@ impl Interiors {
 
     /// Moves the free camera by the keys held (`m`, the data's free-camera movement
     /// commands) over `dt` seconds: turns at the library's `RotationSpeed`, flies along the
-    /// view at its `MoveSpeed` ([`FREE_SPEED_PER_UNIT`]), the fast keys by `MoveRun` and
-    /// `RotationRun`, kept [`FREE_RADIUS`] clear of the room's triangles. Nothing at a
+    /// view at its `MoveSpeed` (`FREE_SPEED_PER_UNIT`), the fast keys by `MoveRun` and
+    /// `RotationRun`, kept `FREE_RADIUS` clear of the room's triangles. Nothing at a
     /// fixed eye point.
     pub fn fly(&mut self, m: crate::view::FreeMove, dt: f32) {
         let Some(l) = self.shown_mut() else { return };

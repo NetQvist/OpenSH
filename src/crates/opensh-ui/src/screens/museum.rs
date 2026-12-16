@@ -19,7 +19,7 @@
 //! log (`notes/formats/log.md`: `[MUSEUM] Text=`, `|` line breaks) in the text language,
 //! else English.
 //!
-//! The 3D view is drawn by the game: the screen publishes what to show ([`view`]) and
+//! The 3D view is drawn by the game: the screen publishes what to show (`view`) and
 //! the game renders it under the page (the page's top is open: `Capture mouse` marks the
 //! area, [`VIEW_ITEM`]).
 

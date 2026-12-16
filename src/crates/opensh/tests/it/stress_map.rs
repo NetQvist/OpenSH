@@ -5,7 +5,7 @@
 //! budget). The machine may be busy (parallel builds), so the checks compare: a drag
 //! redraw against a redraw that rebuilds the whole chart (the camera moved without a drag,
 //! what every drag redraw cost before the chart's layers were cached), with loose absolute
-//! caps besides (`documentation/architecture.md`, "Map redraws").
+//! caps besides (`documentation/game/maps.md`).
 //!
 //! Run: `python tools/test.py area map --slow` or `cd src && OPENSH_DATA=../assets/stock
 //! cargo test -p opensh --release --test stress_map -- --ignored --nocapture`.

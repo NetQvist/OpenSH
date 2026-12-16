@@ -48,7 +48,7 @@ pub struct ConvoyConfig {
     /// much extra speed (m/s).
     pub wheel_extra: f64,
     /// Convoys this fast or faster zig-zag (m/s). *Historical*: zig-zagging was judged
-    /// useless below about 12 kn (`ship-hydrodynamics.md`, [ASW]).
+    /// useless below about 12 kn (`ship-hydrodynamics.md`, \[ASW\]).
     pub zigzag_speed: f64,
     /// A merchant this far behind its station ... (m).
     pub straggle_distance: f64,
@@ -59,13 +59,13 @@ pub struct ConvoyConfig {
     /// How long the convoy holds the emergency turn (s).
     pub emergency_time: f64,
     /// Escorts weave on station at no less than this (m/s). *Historical*: at least 12 kn
-    /// ([ASW]).
+    /// (\[ASW\]).
     pub escort_min_speed: f64,
     /// ... and at least this much faster than the convoy (m/s). *Historical*: convoy speed
-    /// + 2 kn ([ASW]).
+    /// + 2 kn (\[ASW\]).
     pub escort_extra: f64,
     /// Length of one leg of an escort's weave (s). *Historical*: 15-17 course changes in a
-    /// plan of about 57 minutes ([ASW]).
+    /// plan of about 57 minutes (\[ASW\]).
     pub weave_leg: f64,
     /// Escorts weave only this close to their station; farther off they steer straight
     /// for it (m).
@@ -541,7 +541,7 @@ pub fn form(state: &mut SimState, ids: &[UnitId], leader: UnitId, date: u32) -> 
 }
 
 /// Whether convoy `id` is alerted (an escort hunts, or a torpedo hit within the alarm
-/// window; [`drive::alerted`]).
+/// window; `drive::alerted`).
 pub fn is_alerted(state: &SimState, id: ConvoyId) -> bool {
     let ci = id.0 as usize;
     let Some(c) = state.convoy.convoys.get(ci) else {

@@ -1,7 +1,8 @@
 //! A ship's spray generators from the data: the `FastParticleGenerator`s of its `.val` with
 //! the places of the nodes they sit on (in the same-name `.dat`, or in the `.val` itself in
 //! some mod files; `notes/formats/val.md`, "Spray generators"), and the bow's among them for
-//! the renderer's bow spray bursts (`documentation/rendering/effects/wakes.md`, "Bow spray").
+//! the renderer's bow spray bursts (`documentation/rendering/effects/wake-wash-and-cost.md`,
+//! "Hull wash").
 
 use glam::{Mat4, Vec3};
 use opensh_assets::frame;
@@ -90,7 +91,7 @@ impl BowSpray {
 }
 
 /// The bow's spray of `gens`: the foremost generator (the least z), if it lies ahead of the
-/// model's origin, with every generator within [`BOW_GROUP`] of it (the stem's port,
+/// model's origin, with every generator within `BOW_GROUP` of it (the stem's port,
 /// starboard and centre generators). Every ship and boat of the three sets has its bow
 /// generators there, at the stem on or near the waterline (`notes/formats/val.md`, "Spray
 /// generators").

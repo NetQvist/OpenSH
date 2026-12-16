@@ -1,5 +1,5 @@
-//! The captain's decorations and the U-boat aces (`documentation/campaign/README.md`, "Barracks
-//! and awards").
+//! The captain's decorations and the U-boat aces (`documentation/campaign/careers.md`, "Between
+//! patrols").
 //!
 //! Decorations: `Basic.cfg [PLAYER_RENOWN] MedalScore0..6`, the career renown at which the
 //! captain receives each of seven decorations (file comments: second class, first class,

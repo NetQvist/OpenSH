@@ -98,7 +98,7 @@ pub const HELD_RECHECK_TICKS: u64 = 5;
 pub const PROGRESS_FADE: f64 = 60.0;
 /// The light a hull above the water (a ship, a surfaced boat) is seen by at night, at
 /// least: its silhouette against the night sky's horizon. *Fit* to the observation (by an
-/// agent playing the original stock game, 2026-12-12; `documentation/simulation/README.md`,
+/// agent playing the original stock game, 2026-12-12; `documentation/simulation/escorts.md`,
 /// "Escorts at night"): on a clear, calm, moonless night destroyers sighted a surfaced
 /// Type VIIC coming at 9–10 kn at about 2.3 km within a minute (and the boat's watch
 /// reported the ships at long range), which the stock light factors give only at this
@@ -521,8 +521,8 @@ struct Look<'a> {
 
 /// Fewest observers that look (alive, in play) for which the visual passes go to the
 /// shared worker pool
-/// (`opensh_core::parallel`, threads started once; `documentation/simulation/core.md`,
-/// "Performance").
+/// (`opensh_core::parallel`, threads started once; `documentation/simulation/performance.md`,
+/// "Visual passes on the worker pool").
 const PARALLEL_OBSERVERS: usize = 128;
 /// Observers per block of the visual passes: a block is one item of the pool's work, with
 /// its own visit buffer and events (joined in block order, so in observer order).

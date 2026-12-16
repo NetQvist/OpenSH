@@ -49,7 +49,7 @@ pub const DEFAULT_DEPTH: f64 = 4.0;
 /// `notes/observed/ui/stations.md`).
 pub const MAX_SPREAD: f64 = 20.0 * PI / 180.0;
 /// HISTORICAL: seconds between the torpedoes of a salvo: 2.5 s, local firing on the captured
-/// VIIC (`notes/history/torpedoes.md` [R]; the data and the manual give none). To be measured.
+/// VIIC (`notes/history/torpedoes.md` \[R\]; the data and the manual give none). To be measured.
 pub const SALVO_INTERVAL: f64 = 2.5;
 
 /// Salvo presets the TDC shows: the salvo knob's eight positions (`Dials.cfg`

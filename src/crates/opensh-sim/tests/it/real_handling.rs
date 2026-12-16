@@ -1,4 +1,4 @@
-//! Per-boat handling from the real data (`documentation/simulation/README.md`, "Per-boat
+//! Per-boat handling from the real data (`documentation/simulation/physics.md`, "Per-boat
 //! handling"): the derived terms of every submarine class on each set, and a table of
 //! turning circles, time to flank and crash-dive times with plausibility checks.
 //! `#[ignore]`; roots from `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`.

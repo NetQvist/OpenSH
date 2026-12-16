@@ -116,7 +116,7 @@ const TWILIGHT_END_DEG: (f32, f32) = (-12.5, -10.0);
 /// brightness as the brighter sea lowered the exposure.
 pub(super) const TWILIGHT_SKY_GAIN: f32 = 5.0;
 
-/// The sky's gain on the twilight glow ([`TWILIGHT_SKY_GAIN`]) for a sun at `sun_y` (sine of
+/// The sky's gain on the twilight glow (`TWILIGHT_SKY_GAIN`) for a sun at `sun_y` (sine of
 /// its elevation): 1 down to 3° below the horizon, the full gain from 6.5° to 7.7°, back to
 /// 1 by 10° (the original's 04:00 and 03:00 skies need none).
 pub fn twilight_sky_gain(sun_y: f32) -> f32 {
@@ -131,7 +131,7 @@ pub fn twilight_sky_gain(sun_y: f32) -> f32 {
 /// direction-less lift of the sky, the water's reflections and the ambient through
 /// nautical twilight, where the clear-sky model is far darker than the original's sky. It
 /// fades out as the sun rises above the horizon (the model's own sky takes over) and below
-/// [`TWILIGHT_END_DEG`].
+/// `TWILIGHT_END_DEG`.
 pub fn twilight_glow(sun_y: f32, haze: Option<Vec3>) -> Vec3 {
     let e = sun_y.clamp(-1.0, 1.0).asin().to_degrees();
     let fade =

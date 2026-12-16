@@ -52,7 +52,7 @@ mod voice_tests {
         }
     }
 }
-/// Leaving a mission for the menu and starting another (`documentation/game/README.md`, "Leaving
+/// Leaving a mission for the menu and starting another (`documentation/game/patrols.md`, "Leaving
 /// a mission"): the second mission must start as from a fresh program start.
 pub(in crate::window) mod mission_reset_tests {
     use super::*;

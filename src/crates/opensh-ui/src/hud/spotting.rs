@@ -1,6 +1,6 @@
 //! The contact dialog ("automatic target spotting"; `documentation/ui/hud/contact-dialog.md`, "Contact
 //! dialog"): when a contact first comes into sight the original shows a modal box over the
-//! station, "<TYPE> SPOTTED!" with three answers (engage, maintain current orders, dive to
+//! station, "`<TYPE>` SPOTTED!" with three answers (engage, maintain current orders, dive to
 //! periscope depth) and a "Set as default action" tick box. Observed by an agent playing
 //! the original stock game (2026-12-12): no key works until a line is clicked, the box
 //! stays up indefinitely (12 minutes) and the game runs on behind it.

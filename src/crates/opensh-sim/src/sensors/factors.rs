@@ -1,6 +1,6 @@
-//! One mechanism for the data sets' extra sensor factors (`documentation/simulation/sensors.md`,
-//! "Sensor factors"): the enemy's sensors by year of the war, a boat near the surface,
-//! shallow water, thermal layers and moonlight. Stock has none of them
+//! One mechanism for the data sets' extra sensor factors
+//! (`documentation/simulation/sensor-factors.md`, "Sensor factors"): the enemy's sensors by
+//! year of the war, a boat near the surface, shallow water, thermal layers and moonlight. Stock has none of them
 //! ([`SensorFactors::default`] changes nothing); OAE's values come from its global tuning
 //! file (*data*, read by the executable: `opensh::profile::load_tuning`).
 //!
@@ -221,7 +221,7 @@ impl Moonlight {
 }
 
 /// The night's visual fog factors by fog level (0..3) and moon (the file's "Night visual
-/// fog factor FM <n>" / "NM <n>"; its comment: used at night instead of `Sensors.cfg`'s
+/// fog factor FM `<n>`" / "NM `<n>`"; its comment: used at night instead of `Sensors.cfg`'s
 /// visual fog factor, higher = shorter detection; 0 = the day's value). Full-moon values
 /// exist for the light fog levels only.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -248,7 +248,7 @@ impl NightFog {
 }
 
 /// The night's fog distances by fog level and moon (the file's "Night
-/// ObjectsRelativeZMax FM <n>" / "NM <n>"; its comment: used at night instead of the day's
+/// ObjectsRelativeZMax FM `<n>`" / "NM `<n>`"; its comment: used at night instead of the day's
 /// `ObjectsRelativeZMax` of the sky scene's fog ranges, higher = more distant fog and a
 /// longer detection range; 0 = the day's value). Full-moon values exist for the light fog
 /// levels only.

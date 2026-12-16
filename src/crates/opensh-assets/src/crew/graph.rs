@@ -280,7 +280,7 @@ fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
 }
 
 /// What the boat is going through, as the graphs' `UboatState` names it (*our mapping* from
-/// the simulation, `documentation/rendering/animation.md`, "Crew reactions").
+/// the simulation, `documentation/rendering/animation-crew.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum BoatState {
     /// Normal duty (`Stalker`).

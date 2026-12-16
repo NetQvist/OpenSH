@@ -16,7 +16,7 @@
 //! loaders' firing cycle follows their gun's last shot. Men the crew page sends up or down
 //! walk between the hatch area (the middle of the bridge seats) and their seats; the bridge
 //! watch turns to a contact the boat gains, each man within his sector, and scans again
-//! when it is lost. The figures advance from the game alone ([`Crews::advance`]), never from
+//! when it is lost. The figures advance from the game alone (`Crews::advance`), never from
 //! the camera; the camera only decides which of them are drawn.
 
 pub mod cues;

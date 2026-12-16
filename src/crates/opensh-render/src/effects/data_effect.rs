@@ -208,7 +208,7 @@ pub struct DataEmitter {
 pub struct DataEffect {
     pub emitters: Vec<DataEmitter>,
     /// Seen under water only (the data's `VisibleUnderWater`): no particle rises out of
-    /// the sea ([`DataEmit::ceiling`]).
+    /// the sea (`DataEmit::ceiling`).
     pub under_water: bool,
 }
 
@@ -229,7 +229,7 @@ impl DataEffect {
         self
     }
 
-    /// Seconds until the last particle is gone (at most [`MAX_DURATION`]).
+    /// Seconds until the last particle is gone (at most `MAX_DURATION`).
     pub fn duration(&self) -> f32 {
         self.full_duration().min(MAX_DURATION)
     }

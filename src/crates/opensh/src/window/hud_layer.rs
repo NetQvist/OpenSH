@@ -2,8 +2,8 @@
 //! the contact dialog, pointer input to the HUD and presenting the layer each frame.
 
 use super::*;
-use crate::crew_ui::CrewButton;
-use crate::tdc_panel::Button;
+use opensh_hud::crew_ui::CrewButton;
+use opensh_hud::tdc_panel::Button;
 
 /// The HUD over the 3D view: the original's HUD and station pages (or the interim text
 /// HUD), the 2D pages without a screen of their own and what they show.
@@ -181,13 +181,18 @@ impl Game {
                 }
                 P::GunShell { flak, shell } => {
                     let station = gun_station(flak);
-                    if let Some(&ammo) = crate::guns_ui::PAGE_SHELLS.get(usize::from(shell)) {
-                        self.order(Action::Gun(crate::guns_ui::GunAction::Ammo(station, ammo)));
+                    if let Some(&ammo) = opensh_hud::guns_ui::PAGE_SHELLS.get(usize::from(shell)) {
+                        self.order(Action::Gun(opensh_hud::guns_ui::GunAction::Ammo(
+                            station, ammo,
+                        )));
                     }
                 }
-                P::GunRange { flak, range } => self.order(Action::Gun(
-                    crate::guns_ui::GunAction::Range(gun_station(flak), Some(f64::from(range))),
-                )),
+                P::GunRange { flak, range } => {
+                    self.order(Action::Gun(opensh_hud::guns_ui::GunAction::Range(
+                        gun_station(flak),
+                        Some(f64::from(range)),
+                    )))
+                }
                 P::LogEntry(text) => self.hud.captains_log.push(text),
                 P::SendStatusReport | P::SendContactReport => {
                     let Some(snap) = self.link.latest() else {
@@ -209,7 +214,7 @@ impl Game {
                     if c == P::SendStatusReport
                         && let Some(b) = self.board.as_ref()
                     {
-                        b.request(crate::campaign::career::PatrolRequest::StatusReport);
+                        b.request(opensh_hud::game_hud::PatrolRequest::StatusReport);
                         continue;
                     }
                     let m = self.log.messages();
@@ -228,7 +233,7 @@ impl Game {
                     if c == P::SendContactReport
                         && let Some(b) = self.board.as_ref()
                     {
-                        b.request(crate::campaign::career::PatrolRequest::ContactReport);
+                        b.request(opensh_hud::game_hud::PatrolRequest::ContactReport);
                     }
                 }
             }
@@ -511,7 +516,8 @@ impl Game {
                 drawn = img;
                 Some(&drawn)
             } else if let Some(scale) = self.hud.radar_page
-                && let Some(img) = crate::radar_page::draw(snap, self.log.messages(), scale, w, h)
+                && let Some(img) =
+                    opensh_hud::radar_page::draw(snap, self.log.messages(), scale, w, h)
             {
                 drawn = img;
                 Some(&drawn)
@@ -538,7 +544,7 @@ impl Game {
                         bh,
                     );
                     let scale = if h >= 700 { 2 } else { 1 };
-                    self.hud.buttons = crate::recognition_ui::draw_book(
+                    self.hud.buttons = opensh_hud::recognition_ui::draw_book(
                         &mut c,
                         self.log.messages(),
                         &self.attack.book,

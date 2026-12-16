@@ -236,7 +236,7 @@ pub(crate) struct ParticleSources<'a> {
 /// `EffectsProximityCtrl` distances where they have them, else [`LensSprayReach::DEFAULT`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LensSprayReach {
-    /// Thrown droplets ([`SpriteLayer::Droplets`]: the bow's spray), any source.
+    /// Thrown droplets (`SpriteLayer::Droplets`: the bow's spray), any source.
     pub droplets: f32,
     /// The spray of a water column ([`PointEffectKind::WaterColumn`]).
     pub column: f32,

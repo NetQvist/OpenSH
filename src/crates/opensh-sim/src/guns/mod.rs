@@ -188,7 +188,7 @@ pub enum GunCommand {
         ammo: AmmoKind,
     },
     /// The player lays one of the station's mounts himself (`Some`, the gun station's hand
-    /// laying, [`hand`]): its crew stops choosing targets and firing; `None` gives it back
+    /// laying, `hand`): its crew stops choosing targets and firing; `None` gives it back
     /// to the crew.
     Lay {
         /// Which station.

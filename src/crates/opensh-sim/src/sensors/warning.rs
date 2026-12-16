@@ -1,5 +1,5 @@
-//! Radar warning receivers (`documentation/simulation/README.md`, "Radar, warning receivers and
-//! decoys"): a `Sensors.dat` set (`SensorType` 4: Metox, Borkum, Naxos, Tunis and the
+//! Radar warning receivers (`documentation/simulation/sensors-radar.md`, "Radar, warning
+//! receivers and decoys"): a `Sensors.dat` set (`SensorType` 4: Metox, Borkum, Naxos, Tunis and the
 //! packs' others) hears the radars of hostile units — escorts' dated sets, aircraft's,
 //! a boat's own radar when it is on — within its `MaxRange` and the radio horizon, if it
 //! covers the radar's band, once per `SweepPeriod`. The data has no band: a radar's band

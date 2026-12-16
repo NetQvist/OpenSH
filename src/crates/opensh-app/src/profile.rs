@@ -438,7 +438,7 @@ impl ProfileSettings {
 }
 
 /// The folder of the user's profile override files: `profiles/` next to the user settings
-/// file (`OPENSH_CONFIG` or the default settings path; `documentation/game/README.md`, "Settings
+/// file (`OPENSH_CONFIG` or the default settings path; `documentation/game/settings.md`, "Settings
 /// file"). Never inside a data root.
 pub fn user_dir(settings_file: &Path) -> PathBuf {
     settings_file

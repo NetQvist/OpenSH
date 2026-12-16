@@ -71,9 +71,9 @@ pub struct ReportRules {
 }
 
 /// The "smoke on the horizon" report: a group of at least [`SmokeRule::group`] non-Axis
-/// ships within [`CONVOY_RADIUS`] of each other, one of them within
+/// ships within `CONVOY_RADIUS` of each other, one of them within
 /// [`SmokeRule::range`] of the surfaced boat but none of them a contact yet, in good
-/// visibility ([`SMOKE_VISIBILITY`]); once per group.
+/// visibility (`SMOKE_VISIBILITY`); once per group.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SmokeRule {
     /// How far the smoke is seen (m; *our choice*, the packs give no distance).

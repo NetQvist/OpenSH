@@ -4,7 +4,7 @@
 //! stock), the optics' zoom levels and field angles (`data/Library/Cameras.dat`) and the
 //! simulation's tuning ([`load_tuning`]: the data first, then the profile's keys).
 //! Lower parts of the game take the plain values ([`CompressionLimits`],
-//! [`crate::periscope::OpticSet`], [`Tuning`]); nothing asks which set is running.
+//! [`opensh_hud::periscope::OpticSet`], [`Tuning`]); nothing asks which set is running.
 
 use std::path::Path;
 
@@ -29,7 +29,7 @@ use opensh_sim::{AttentionReason, SimEvent, SimEventKind, SimState, UnitKind};
 use opensh_ui::screens::mod_options::{ModOptionRow, ModOptionsData};
 use opensh_vfs::Vfs;
 
-use crate::periscope::{Optic, OpticSet};
+use opensh_hud::periscope::{Optic, OpticSet};
 
 mod compression;
 mod readers;

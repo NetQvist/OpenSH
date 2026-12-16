@@ -64,7 +64,7 @@ pub(super) fn horizon_radiance(sun: Vec3, desc: &SkyDesc) -> Vec3 {
 /// `horizon` (luminance of the clear sky just above the horizon): the haze at the horizon
 /// is then pale blue-grey by day, grey under a deck and blue at dusk, and never darker
 /// than the sky over it. In fog (`fog_share` 1 from fog level 1, 0 for the clear day's haze,
-/// [`fog_share`]) it is also no brighter than that sky ([`HAZE_OVER_HORIZON`]). Unchanged for
+/// [`fog_share`]) it is also no brighter than that sky (`HAZE_OVER_HORIZON`). Unchanged for
 /// a black haze colour.
 pub fn haze_light(iso: Vec3, haze_srgb: Vec3, horizon: f32, fog_share: f32) -> Vec3 {
     let lin = srgb_to_linear_rgb_clamped(haze_srgb);
@@ -124,8 +124,8 @@ fn haze_hue_share(haze_srgb: Vec3, share: f32) -> Vec3 {
 }
 
 /// The outdoor fill light's hue (linear, luminance 1) for the data's ambient light colour
-/// `ambient_srgb` (the tables' `AmbientLightColor` by sun height and weather): [`FILL_HUE`]
-/// of its hue, no channel above [`FILL_HUE_MAX`]. `None` for a black colour (no tint).
+/// `ambient_srgb` (the tables' `AmbientLightColor` by sun height and weather): `FILL_HUE`
+/// of its hue, no channel above `FILL_HUE_MAX`. `None` for a black colour (no tint).
 /// *Data* hue, our share: the tables' ambient is warm brown from 2° above to 2° below the
 /// horizon (stock Atlantic 56, 29, 14 and 53, 30, 17), grey at 9° below and blue at night
 /// (13, 19, 30), as the original's hulls are (observed by an agent playing the original
@@ -137,8 +137,8 @@ pub fn fill_hue(ambient_srgb: Vec3) -> Option<Vec3> {
 
 /// The direct sun `sun_color` (linear) along `to_sun` with the hue of the data's sunlight
 /// colour `sun_srgb` (the tables' `SunLightColor`, warm orange at 2°: stock Atlantic 221,
-/// 171, 130; a cool white at 15°) blended in as the sun sinks below [`SUN_HUE_FROM_DEG`]
-/// ([`SUN_HUE`] of it, full from [`SUN_HUE_FULL_DEG`]): the atmosphere model's low sun is a
+/// 171, 130; a cool white at 15°) blended in as the sun sinks below `SUN_HUE_FROM_DEG`
+/// (`SUN_HUE` of it, full from `SUN_HUE_FULL_DEG`): the atmosphere model's low sun is a
 /// deep red that turned the original's warm cream and brown hulls at sunrise and sunset
 /// (observed by an agent playing the original stock game,
 /// `notes/observed/presentation/daylight.md`: 117, 97, 78 lit at 05:00, 35, 24, 16 at
@@ -265,9 +265,9 @@ const HORIZON_FILL: f32 = 0.525;
 /// ([`Lighting::ambient_fill`]): the hemisphere ambient on a vertical surface,
 /// `π (sky + ground) / 2`, is raised to at least `share` × the direct sun's irradiance
 /// (`sun_transmittance`: the clouds' mean share of it), to at least `share` ×
-/// [`HORIZON_FILL`] × π × `horizon` (the luminance of the sky just above the horizon; 0 for
-/// none), and by at least `share` × [`FILL_FLOOR`] (more as the sun sets,
-/// [`NIGHT_FILL_FLOOR`], and under the cloud `cover`, [`OVERCAST_FILL_FLOOR`]). Returns the extra factor `m` (the shader multiplies the ambient by
+/// `HORIZON_FILL` × π × `horizon` (the luminance of the sky just above the horizon; 0 for
+/// none), and by at least `share` × `FILL_FLOOR` (more as the sun sets,
+/// `NIGHT_FILL_FLOOR`, and under the cloud `cover`, `OVERCAST_FILL_FLOOR`). Returns the extra factor `m` (the shader multiplies the ambient by
 /// `1 + m`); 0 for a share of 0.
 pub fn object_fill(
     lighting: &Lighting,

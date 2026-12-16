@@ -619,7 +619,7 @@ impl Flood {
 
 /// The list (rad) where the wall-sided righting lever `sin φ·(GM + ½·BM·tan² φ)` equals the
 /// heeling lever `lever` (m); with a negative GM and no lever the loll angle, to the side of
-/// `fallback`'s sign. At most [`MAX_LIST`].
+/// `fallback`'s sign. At most `MAX_LIST`.
 pub fn wall_sided(gm: f64, bm: f64, lever: f64, fallback: f64) -> f64 {
     let sign = if lever > 0.0 {
         1.0

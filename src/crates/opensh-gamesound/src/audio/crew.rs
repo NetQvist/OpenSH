@@ -30,7 +30,7 @@ const LOCALIZATION: &str = "data/Cfg/Localization.cfg";
 
 /// The speech folder of a voice language from `Localization.cfg` `[Speech]` (entry 0
 /// English, 1 German: `data\Sound\Speech_En\`, `data\Sound\Speech\` in every set), as
-/// a virtual path without the trailing slash; [`SPEECH_FOLDERS`] without the file or entry.
+/// a virtual path without the trailing slash; `SPEECH_FOLDERS` without the file or entry.
 pub fn speech_folder(localization: Option<&[u8]>, german: bool) -> String {
     let index = usize::from(german);
     localization

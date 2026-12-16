@@ -63,7 +63,7 @@ pub fn rate_at(distance: f64) -> usize {
 /// centimetres in a storm.
 pub const DRAWN_ITERATIONS: usize = 2;
 /// The steps from the displacement found at the same stations one sample before (a warm
-/// start, [`WaveRow::warm_start`]): one lands closer to the drawn height than two cold
+/// start, `WaveRow::warm_start`): one lands closer to the drawn height than two cold
 /// ones (`opensh-ocean`, `warm_one_step_beats_cold_two_steps_along_a_track`).
 pub const WARM_ITERATIONS: usize = 1;
 /// A hull is not sampled once the attenuated significant wave height at its depth falls

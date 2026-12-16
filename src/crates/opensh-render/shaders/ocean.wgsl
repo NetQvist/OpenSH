@@ -755,8 +755,8 @@ fn kelvin_slope(x: f32, y: f32, k0: f32, amp: f32, hull_len: f32, range: f32, fo
     return slope;
 }
 
-// Wake foam layers (documentation/rendering/effects/wakes.md "Cut foam"; the data's wake strips,
-// notes/formats/val.md `ShipWake`), in `wakes.foam`: tile sizes relative to the first
+// Wake foam layers (documentation/rendering/effects/wake-foam-trail.md, "Soft foam"; the data's
+// wake strips, notes/formats/val.md `ShipWake`), in `wakes.foam`: tile sizes relative to the first
 // layer's WAKE_FOAM_TILE (`LayerNTextureSize`), frame rates (frames a second,
 // `LayerNSpeed`) and slow world drifts (tiles a second: the data's texture scroll at full
 // speed times 0.35; our choice of direction, the strip's frame is not known). Each pixel
@@ -793,7 +793,7 @@ fn foam_layers_234(base: vec2<f32>, dbx: vec2<f32>, dby: vec2<f32>, patch_tiles:
     return vec3<f32>(l2, l3, l4);
 }
 
-// Wake foam as a soft lace (documentation/rendering/effects/wakes.md, "Soft foam"): the
+// Wake foam as a soft lace (documentation/rendering/effects/wake-foam-trail.md, "Soft foam"): the
 // cover (0 … 1) of foam of density `f` (0 … 1.6) over the data's foam pattern `sheet` (the
 // mixed layers as foam_layer reads them), stretched by the frames' own mean and spread
 // (wakes.foam[5].w, wakes.foam[0].x: wake::foam_frame_stats) so every set's frames give
@@ -1281,8 +1281,8 @@ const UNDERSIDE_FOAM_OVER_WATER: f32 = 1.6;
 
 // The wake foam seen from below: a pale sheet of bubbles that sends down the light coming
 // through the surface, in the data's ShipWakeUnderWaterColor (wakes.foam[5]; its
-// brightness as the window's sky, documentation/rendering/effects/wakes.md "Foam from
-// below"). `foam` its cover (0 … 1).
+// brightness as the window's sky, documentation/rendering/effects/wake-foam-trail.md,
+// "Foam from below"). `foam` its cover (0 … 1).
 fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresolved: f32, foam: f32) -> vec3<f32> {
     let t_x = vec3<f32>(1.0 + der.z, der.x, disp.w);
     let t_z = vec3<f32>(disp.w, der.y, 1.0 + der.w);

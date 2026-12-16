@@ -1,7 +1,7 @@
-//! What a depth charge going off shows over time (`documentation/game/rendering.md`,
-//! "Effects"): the data's blast and the sea's answer (`opensh_fxdata::data_effects`), or
-//! OpenSH's own where the data set has none. Shared by the game (`opensh_present::effects`)
-//! and the viewer's `--charge`.
+//! What a depth charge going off shows over time (`documentation/rendering/effects/particles.md`,
+//! "Effects from the data"): the data's blast and the sea's answer
+//! (`opensh_fxdata::data_effects`), or OpenSH's own where the data set has none. Shared by
+//! the game (`opensh_present::effects`) and the viewer's `--charge`.
 
 use opensh_render::PointEffectKind;
 

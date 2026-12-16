@@ -128,7 +128,7 @@ pub struct RoomClick {
     pub bounds: Aabb,
     /// The library cameras it is active in (empty: all).
     pub cameras: Vec<i32>,
-    /// The box is a man's at a mesh-less socket ([`FIGURE_HEIGHT`], a guess): it never
+    /// The box is a man's at a mesh-less socket (`FIGURE_HEIGHT`, a guess): it never
     /// hides an object of the data behind it.
     pub figure: bool,
 }
@@ -146,7 +146,7 @@ impl RoomClick {
 
 /// The clickable object of a room's clickable data with a target or a tooltip, if it has
 /// either: its geometry's bounds, or (with a target) a standing man's at a mesh-less
-/// socket ([`FIGURE_HEIGHT`]).
+/// socket (`FIGURE_HEIGHT`).
 pub fn room_click(c: &Clickable) -> Option<RoomClick> {
     let target = target_of(&c.focusable);
     let tooltip = u32::try_from(c.focusable.tooltip).unwrap_or(0);

@@ -60,7 +60,7 @@ pub enum Detail {
     Group,
 }
 
-/// The rules' margins and intervals. *Ours* (`documentation/open-values.md`, "Detail
+/// The rules' margins and intervals. *Ours* (`documentation/open-values/sensors.md`, "Detail
 /// levels").
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DetailConfig {

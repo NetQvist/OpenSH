@@ -44,7 +44,7 @@
 //! - **A hit** strikes the hull like a ship's shell (`damage::shell_hit`, the round's
 //!   `MinEF`..`MaxEF` effect and hole). A miss is a splash (`ShellBurst`).
 //!
-//! - **Being shot** ([`hits`]): a site has hit points from its own damage zones (the
+//! - **Being shot** (`hits`): a site has hit points from its own damage zones (the
 //!   class's `.zon`, *data*) and stands on a footprint of its cfg `Length` × `Width`. A
 //!   round from a unit's guns that falls on it is a hit (`LandSiteHit`); past its hit points
 //!   it is destroyed (`LandSiteDestroyed`): its guns and light go out, its model stays.

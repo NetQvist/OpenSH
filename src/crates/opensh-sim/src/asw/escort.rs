@@ -50,7 +50,7 @@ const CREEP_SPACING: f64 = 25.0;
 /// A creeping pattern has this many times the doctrine's charges. *Guess* (a long
 /// pattern laid slowly).
 const CREEP_FACTOR: u32 = 2;
-/// Bombs in a hedgehog salvo. *Historical*: 24 ([HH], `notes/history/asw.md`).
+/// Bombs in a hedgehog salvo. *Historical*: 24 (\[HH\], `notes/history/asw.md`).
 pub const HEDGEHOG_BOMBS: u32 = 24;
 /// Speed of a hedgehog attack (m/s). *Guess* (slow enough to keep the sonar).
 const HEDGEHOG_SPEED: f64 = 10.0 * KNOT;
@@ -86,7 +86,7 @@ pub enum EscortMode {
     Attack,
     /// Searching around the last datum after losing the contact; sonar pinging.
     Search,
-    /// Holding the contact off at [`DIRECT_RANGE`] and guiding a partner's creeping
+    /// Holding the contact off at `DIRECT_RANGE` and guiding a partner's creeping
     /// attack; sonar pinging.
     Direct,
 }

@@ -170,8 +170,9 @@ impl WakeFoamLayers {
 /// (the frames are one animation of the same foam). The shader's lace stretches the pattern
 /// to these (`wake_lace`), so each data set's frames give the same cover: the stock frames
 /// average 0.44 (s.d. 0.25), the mods' 512² frames are much darker (0.18 in sRGB terms)
-/// though the original draws both as a bright lace (`documentation/rendering/effects/wakes.md`,
-/// "Soft foam"). `[0.5, 0.25]` without frames.
+/// though the original draws both as a bright lace
+/// (`documentation/rendering/effects/wake-foam-trail.md`, "Soft foam"). `[0.5, 0.25]` without
+/// frames.
 pub(crate) fn foam_frame_stats(frames: &[crate::scene::TextureData]) -> [f32; 2] {
     let Some(t) = frames.first() else {
         return [0.5, 0.25];

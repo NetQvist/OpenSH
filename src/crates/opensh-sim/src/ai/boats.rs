@@ -5,9 +5,9 @@
 //! crash dive), so the submarine physics moves it exactly as the player's boat; the
 //! helmsman is suspended meanwhile ([`BoatsState::controls`]) and resumes its route after.
 //!
-//! The rules and numbers are *ours* (`documentation/open-values.md`, "AI U-boats"): the
-//! data has no AI submarine tactics (the units' `.cfg`, `Sim.cfg` and `AI_Sensors.dat` of
-//! the three sets searched); the observer's account (`notes/observed/career/campaign-world.md`)
+//! The rules and numbers are *ours* (`documentation/open-values/damage.md`, "AI U-boats in the
+//! bubble"): the data has no AI submarine tactics (the units' `.cfg`, `Sim.cfg` and
+//! `AI_Sensors.dat` of the three sets searched); the observer's account (`notes/observed/career/campaign-world.md`)
 //! says only that other boats join attacks. The night attack, the day shadowing and the
 //! hourly homing signal follow the historical pack tactics and the data's own pack lines
 //! ("Homing signals every hour", the packs' radio strings).

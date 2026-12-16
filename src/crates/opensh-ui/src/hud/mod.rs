@@ -23,7 +23,7 @@
 //!   scroll buttons, the silent-running sign and the stealth meter.
 //!
 //! The `Hud` is one struct whose `impl` is spread over the submodules by concern:
-//! [`layout`] (the HUD page: binding and the strip's items), [`dials`] (the
+//! `layout` (the HUD page: binding and the strip's items), `dials` (the
 //! instruments and their drags), `input` (pointer and keys, clicks), `drag` (chart
 //! sheets and torpedoes), `crew_page` (the crew page's men and titles), `log` (message
 //! log and captain's log) and `modal` (the contact dialog and the burial question).

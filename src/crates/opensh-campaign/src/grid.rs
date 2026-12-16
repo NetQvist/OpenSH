@@ -1,5 +1,5 @@
-//! Naval grid squares (`notes/content/world/naval-grid.md`; `documentation/campaign/README.md`, "Career
-//! patrols"): two letters name a large square, each following digit picks one of its 3 × 3
+//! Naval grid squares (`notes/content/world/naval-grid.md`; `documentation/campaign/careers.md`,
+//! "Careers"): two letters name a large square, each following digit picks one of its 3 × 3
 //! parts in reading order (1 top left, 9 bottom right), so `BE47` is part 7 of part 4 of `BE`.
 //!
 //! The large squares are measured from the stock install's printed campaign map (a picture in

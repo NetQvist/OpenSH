@@ -16,7 +16,7 @@
 //! | [`pose`] | `UnitPose`: a unit's position and attitude as shown; pose rotation | core |
 //! | [`orders`] | the numbers behind standard orders: hard over, periscope depth | core |
 //! | [`order_text`] | orders as one line of text (replays) | core |
-//! | [`step`] | the tick: fixed system order | core |
+//! | [`mod@step`] | the tick: fixed system order | core |
 //! | `scratch` | reusable per-tick buffers: no state between ticks, not saved | core |
 //! | [`detail`] | detail levels for the units nobody can perceive | core |
 //! | [`debug`] | debug commands of the game's debug panel, applied as orders | core |

@@ -5,8 +5,8 @@
 use anyhow::{Result, bail};
 use opensh::cli::Args;
 
-/// Live heap bytes by subsystem for the memory reports (`documentation/architecture.md`,
-/// "Memory").
+/// Live heap bytes by subsystem for the memory reports (`documentation/game/memory.md`,
+/// "Measuring").
 #[cfg(feature = "memtrack")]
 #[global_allocator]
 static ALLOC: opensh_memtrack::Tracking = opensh_memtrack::Tracking;

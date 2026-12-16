@@ -6,7 +6,7 @@
 //! `DockedShip`, group `Category`, cargo, report settings) are read here from the same INI
 //! sections. Random groups and ordnance, which that parser only counts, are parsed here in
 //! full. Values stay in file units; interpretation (km radii, minutes, knots) happens in
-//! [`crate::route`] and [`crate::spawn`].
+//! `crate::route` and `crate::spawn`.
 
 use std::collections::{BTreeMap, HashMap};
 

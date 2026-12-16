@@ -2,8 +2,8 @@
 //! threads build [`TileMesh`]es off the render thread; the owner asks once per frame what to
 //! upload, free and draw.
 //!
-//! [`TerrainStreamer::update`] selects the tiles for the eye ([`select_tiles`]), requests the
-//! missing ones (coarse levels first, so a fallback exists everywhere quickly, then fine ones
+//! [`TerrainStreamer::update`] selects the tiles for the eye ([`crate::tiles::select_tiles`]),
+//! requests the missing ones (coarse levels first, so a fallback exists everywhere quickly, then fine ones
 //! nearest first) and returns the finished tiles and the evicted ones. [`draw_list`] gives
 //! the tiles to draw: a wanted tile when it is built, else its nearest built ancestor (never
 //! both a tile and one of its ancestors), so the coast never shows holes while tiles stream
@@ -63,8 +63,8 @@ impl CellSource for SharedCells<'_> {
 }
 /// Bytes of built tiles kept resident (their CPU copies; the GPU holds one each too).
 /// Tiles not wanted now go first beyond it. *Our choice*: about 470 tiles of the default
-/// 65 × 65 vertices, half again the ~300 a view wants (`documentation/architecture.md`,
-/// "Memory").
+/// 65 × 65 vertices, half again the ~300 a view wants (`documentation/game/memory.md`,
+/// "Rules").
 pub const RESIDENT_BYTES: usize = 48 << 20;
 /// Fewest tiles kept resident whatever their size.
 const MIN_RESIDENT: usize = 256;

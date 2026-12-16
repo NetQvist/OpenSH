@@ -18,8 +18,9 @@ use crate::controls::{Action, FireControl, Instruments, to_commands};
 use crate::effects::EffectsTracker;
 use crate::script::ScriptEntry;
 use crate::sinking::SinkTracker;
-use crate::tdc_panel::{AttackContext, AttackUi, TargetPick};
 use opensh_gamesound::events::EventLog;
+use opensh_hud::clock::format_utc;
+use opensh_hud::tdc_panel::{AttackContext, AttackUi, TargetPick};
 
 pub use opensh_sim::mission_info::MissionInfo;
 
@@ -543,10 +544,10 @@ impl Session {
                 }
                 Action::Gun(g) => {
                     let stations = opensh_sim::guns::station_views(&self.state, player.id);
-                    let c = crate::guns_ui::command(g, &stations, &snap, view_bearing);
+                    let c = opensh_hud::guns_ui::command(g, &stations, &snap, view_bearing);
                     match &c {
                         Some(cmd) => {
-                            if let Some(r) = crate::guns_ui::reply(cmd, &stations) {
+                            if let Some(r) = opensh_hud::guns_ui::reply(cmd, &stations) {
                                 self.log.report(snap.tick, r);
                             }
                         }
@@ -580,8 +581,6 @@ impl Session {
         dump(&Snapshot::capture(&self.state), &self.info, &self.log)
     }
 }
-
-pub use opensh_hud::clock::{format_elapsed, format_utc};
 
 /// A text dump of a snapshot: time, every unit, the player's instruments, contacts and the
 /// event log. One item per line, stable formatting.
@@ -690,6 +689,7 @@ pub fn seconds_to_ticks(seconds: f64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opensh_hud::clock::format_elapsed;
 
     #[test]
     fn time_formatting() {

@@ -1,6 +1,6 @@
 //! A ship or submarine out of play (`crate::detail`, [`crate::detail::Detail::Kinematic`]): its
 //! helmsman's or convoy's course and speed orders followed kinematically, and the hand-back
-//! of a convoy member to full detail ([`settle`]). Part of [`super`].
+//! of a convoy member to full detail (`settle`). Part of `super`.
 //!
 //! Once a simulated second ([`FAR_TICKS`]) the speed follows the ordered speed (or
 //! telegraph) with the hull's own speed dynamics from the data (`SpeedDynamics`; the

@@ -111,7 +111,7 @@ pub struct Sample {
 }
 
 /// wgpu's work in a frame, counted from its profiling spans in `spans` builds
-/// ([`spans::Totals`]; all zero in other builds).
+/// (`spans::Totals`; all zero in other builds).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct WgpuWork {
     /// Queued writes (each a new staging buffer).

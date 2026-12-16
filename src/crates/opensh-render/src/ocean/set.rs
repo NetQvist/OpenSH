@@ -51,8 +51,8 @@ impl OceanTexels {
 
 /// What builds [`OceanSet`]s for a renderer on another thread
 /// ([`crate::Renderer::ocean_uploader`]): its device, the ocean's texel format, the
-/// renderer's pool of set buffers ([`SetPool`]) and its ring of upload buffers
-/// ([`Staging`]).
+/// renderer's pool of set buffers (`SetPool`) and its ring of upload buffers
+/// (`Staging`).
 #[derive(Debug, Clone)]
 pub struct OceanUploader {
     device: wgpu::Device,
@@ -306,7 +306,7 @@ pub(crate) fn texel_offset(resolution: u32, cascade: usize, grid: usize, level: 
 static NEXT_SET: AtomicU64 = AtomicU64::new(1);
 
 impl Drop for OceanSet {
-    /// Gives the buffer back to the renderer's pool ([`SetPool`], up to [`POOL_MAX`]) and
+    /// Gives the buffer back to the renderer's pool (`SetPool`, up to `POOL_MAX`) and
     /// an upload buffer never copied back to its ring.
     fn drop(&mut self) {
         let upload = self

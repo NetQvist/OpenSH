@@ -7,7 +7,7 @@
 //! the shortest text that reads back to the same bits, so a stream read back gives the
 //! very same orders; `_` is an absent value (`None`). Variant names, not indices, so
 //! reordering a command's variants keeps old streams readable. Every command type is
-//! listed once below ([`words!`]): a variant added to a command does not compile until it
+//! listed once below (`words!`): a variant added to a command does not compile until it
 //! is listed.
 
 use std::str::SplitAsciiWhitespace;
@@ -400,7 +400,7 @@ pub fn write(order: &Order) -> String {
     out
 }
 
-/// Reads one order written by [`write`]; every word must be used.
+/// Reads one order written by `write`; every word must be used.
 pub fn read(line: &str) -> Result<Order, OrderTextError> {
     let bad = |why: String| OrderTextError {
         line: line.to_string(),

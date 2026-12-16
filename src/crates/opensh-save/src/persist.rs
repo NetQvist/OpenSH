@@ -19,11 +19,14 @@
 //!   the key; a value that does not parse is [`SaveError::Bad`]; keys nobody reads are
 //!   ignored.
 //!
-//! Structs list their saved fields once with [`persist_struct!`] (in a module that sees the
+//! Structs list their saved fields once with `persist_struct!` (in a module that
+//! sees the
 //! fields: the type's own module or a child module such as `<module>/save.rs`), with a
 //! mode for fields of types without a `Default` and for keys older saves lack; unit-only
-//! enums with [`persist_enum!`]; enums with data with [`persist_variants!`] (the variant's
-//! name under `key`, its fields under `key.<field>`); newtypes with [`persist_newtype!`].
+//! enums with `persist_enum!`; enums with data with `persist_variants!`
+//! (the variant's
+//! name under `key`, its fields under `key.<field>`); newtypes with
+//! `persist_newtype!`.
 //! Write [`Persist`] by hand only for what these cannot say (a format of its own, a check
 //! against the rebuilt state).
 
@@ -279,7 +282,8 @@ pub fn load_vec_with<T: Persist>(
     Ok(())
 }
 
-/// A new `T` loaded from under `key` ([`persist_variants!`] builds variants' fields so).
+/// A new `T` loaded from under `key` (`persist_variants!` builds variants' fields
+/// so).
 pub fn load_new<T: Persist + Default>(s: &DocSection, key: &str) -> Result<T, SaveError> {
     let mut v = T::default();
     v.load(s, key)?;

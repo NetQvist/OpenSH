@@ -174,25 +174,25 @@ impl PatrolStreamer {
         &mut self,
         state: &mut SimState,
         events: &[SimEvent],
-        requests: &[career::PatrolRequest],
+        requests: &[opensh_hud::game_hud::PatrolRequest],
     ) -> bool {
         self.world.track_torpedoes(state);
         if state.tick.seconds() >= self.next_update {
             self.update(state);
         }
         for &r in requests {
-            if r == career::PatrolRequest::ContactReport {
+            if r == opensh_hud::game_hud::PatrolRequest::ContactReport {
                 self.contact_report(state);
-            } else if r == career::PatrolRequest::NearestContact {
+            } else if r == opensh_hud::game_hud::PatrolRequest::NearestContact {
                 self.nearest_contact(state);
             } else if let Some(run) = self.career.as_mut() {
                 // A message to headquarters goes out on the surface and raises the enemy's
                 // air strike probability (*data*, `AirStrike.cfg`).
                 let transmits = matches!(
                     r,
-                    career::PatrolRequest::StatusReport
-                        | career::PatrolRequest::WeatherReport
-                        | career::PatrolRequest::NewGrid
+                    opensh_hud::game_hud::PatrolRequest::StatusReport
+                        | opensh_hud::game_hud::PatrolRequest::WeatherReport
+                        | opensh_hud::game_hud::PatrolRequest::NewGrid
                 );
                 run.request(r, state, self.start.time);
                 if transmits

@@ -116,7 +116,7 @@ pub const SQUARE_BAND: f64 = 40.0 * PI / 180.0;
 pub const BOUNCE_BAND: f64 = 70.0 * PI / 180.0;
 
 /// HISTORICAL: the G7e ran about 6 ft (1.8 m) deeper than set until the cause was found in
-/// January 1942 (`notes/history/torpedoes.md` [C]).
+/// January 1942 (`notes/history/torpedoes.md` \[C\]).
 pub const DEPTH_ERROR: f64 = 1.8;
 /// Contact firing needs at least this angle between track and hull (observer: more than 70°
 /// off square bounces); flatter hits are duds.
@@ -132,7 +132,7 @@ pub const UNDER_KEEL_FACTOR: f64 = 3.0;
 pub const CIRCULAR_CHANCE: f64 = 0.005;
 
 /// HISTORICAL: date the G7e depth fault counts as fixed: found 1942-01-30, summarised in a
-/// memorandum of 1942-02-09 ([C]); from the next day on.
+/// memorandum of 1942-02-09 (\[C\]); from the next day on.
 pub const DEPTH_FIX: u32 = 19420210;
 /// HISTORICAL: the steam torpedoes' depth fault counts as solved from this date ([W]).
 const STEAM_DEPTH_FIX: u32 = 19400801;

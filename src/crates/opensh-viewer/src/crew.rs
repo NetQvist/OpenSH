@@ -16,7 +16,7 @@ use opensh_vfs::Vfs;
 
 /// A unit's outdoor crew, before and after upload.
 pub struct UnitCrew {
-    /// The figures' scene (upload it, then [`UnitCrew::bind`]).
+    /// The figures' scene (upload it, then `UnitCrew::bind`).
     pub scene: SceneDesc,
     crew: CrewSet,
     instances: CrewInstances,

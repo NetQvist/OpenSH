@@ -70,7 +70,7 @@ impl Shell {
                 }
                 UiAction::EndPatrolAtPort => {
                     if let Some(b) = self.game.as_ref().and_then(|g| g.board.as_ref()) {
-                        b.request(crate::campaign::career::PatrolRequest::EndAtPort);
+                        b.request(opensh_hud::game_hud::PatrolRequest::EndAtPort);
                     }
                     self.resume_game();
                     Ok(())

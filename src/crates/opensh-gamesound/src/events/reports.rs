@@ -316,8 +316,8 @@ impl EventLog {
     /// The log lines of a mission script's event (`documentation/game/patrols.md`, "Debriefing"):
     /// a mission message is the radio man's received-message line (string 4191, the
     /// observed line) followed by its text, also from the radio man (*ours*); an objective
-    /// shown is "Mission objectives: <name>" (2719), one completed or failed
-    /// "<name> - Complete|Failed" (580, 581, as the debriefing lists it); the mission
+    /// shown is "Mission objectives: `<name>`" (2719), one completed or failed
+    /// "`<name>` - Complete|Failed" (580, 581, as the debriefing lists it); the mission
     /// accomplished is string 4215, failed OpenSH's own line (no data string). Objective
     /// and status lines carry no officer.
     pub fn mission_lines(&self, event: &SimEvent) -> Vec<String> {

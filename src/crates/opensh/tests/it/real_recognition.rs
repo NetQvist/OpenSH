@@ -12,7 +12,7 @@
 
 use std::path::PathBuf;
 
-use opensh::recognition_ui::RecognitionBook;
+use opensh_hud::recognition_ui::RecognitionBook;
 use opensh_sim::data::{UnitCatalog, load_entry};
 use opensh_sim::state::{ClassParams, ShipCategory, UnitKind};
 use opensh_ui::recognition::{is_merchant_type, load_book};

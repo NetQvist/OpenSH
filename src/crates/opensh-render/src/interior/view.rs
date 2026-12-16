@@ -35,8 +35,8 @@ impl InteriorView {
         let halos = add_halos(&mut scene, &interior.lamps);
         let switched = switched_instances(&interior, &instances, &scene);
         // The room's images went into `scene` (for the GPU); nothing reads the decoded
-        // copies afterwards, so the room does not keep them (`documentation/architecture.md`,
-        // "Memory").
+        // copies afterwards, so the room does not keep them (`documentation/game/memory.md`,
+        // "Rules").
         for m in &mut interior.model.materials {
             m.base_texture = None;
             m.light_map = None;

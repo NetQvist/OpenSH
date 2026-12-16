@@ -87,7 +87,7 @@ pub(super) fn screenshot(
     let optic = shot.as_ref().and_then(|s| s.optic(&view));
     view.optic_radius = match &optic {
         Some(a) => crate::game_hud::optic_radius_of(a, h),
-        None => crate::periscope::optic_radius(args.width, args.height),
+        None => opensh_hud::periscope::optic_radius(args.width, args.height),
     };
     let mut poses = snapshot_poses(&snap);
     let clock = SceneClock {

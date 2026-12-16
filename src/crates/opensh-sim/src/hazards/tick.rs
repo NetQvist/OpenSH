@@ -74,7 +74,7 @@ impl Hull {
 /// Mines and nets of this tick (after collisions, before damage), then the survivors.
 ///
 /// Each field's bounds and the circle round them are kept with the fields (they never
-/// change once added, [`FieldCache`]), and each hull looks up the fields whose circle it
+/// change once added, `FieldCache`), and each hull looks up the fields whose circle it
 /// may reach in an index of the circles' centres, so a hull is tested against the fields
 /// near it rather than every field of the campaign (hundreds in the mod packs) and no
 /// tick walks every field; the exact tests are those of a test of every field.

@@ -36,19 +36,20 @@ pub struct WaterLook {
     pub fresnel_power: f32,
     /// The wake foam's colour (sRGB `0..1`; the tables' `ShipWakeAboveWaterColor`): the
     /// foam takes its hue, its brightness stays the frame's light on it
-    /// ([`Self::wake_chroma`]; `documentation/rendering/effects/wakes.md`, "Foam colour").
+    /// ([`Self::wake_chroma`]; `documentation/rendering/effects/wake-foam-trail.md`,
+    /// "Foam colour from the data").
     pub wake: glam::Vec3,
     /// The wake foam's colour seen from under the water (sRGB `0..1`; the tables'
     /// `ShipWakeUnderWaterColor`): the underside of the foam, lit by the light coming down
-    /// through it ([`Self::wake_under_linear`]; `documentation/rendering/effects/wakes.md`,
-    /// "Foam from below").
+    /// through it ([`Self::wake_under_linear`];
+    /// `documentation/rendering/effects/wake-foam-trail.md`, "Foam from below").
     pub wake_under: glam::Vec3,
     /// The water volume seen from below the surface (`frame.wgsl`, "Water").
     pub underwater: UnderwaterLook,
 }
 
-/// Optics of the water volume, per channel R, G, B (`documentation/rendering/README.md`, "Under
-/// water"): what a view ray through water keeps (`exp(−extinction·d)`), the share of the
+/// Optics of the water volume, per channel R, G, B (`documentation/rendering/under-water.md`,
+/// "Under water"): what a view ray through water keeps (`exp(−extinction·d)`), the share of the
 /// extinction that scatters light into the ray (`albedo`), and how daylight fades with
 /// depth (`light_falloff`). The default is clear open-ocean water (history-grade
 /// constants); the game sets it from the data's under-water fog colour.

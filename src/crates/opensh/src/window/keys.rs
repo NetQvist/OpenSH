@@ -16,8 +16,8 @@ pub(super) fn gun_keys(
     shift: bool,
     holding: bool,
     manual: bool,
-) -> Vec<crate::guns_ui::GunAction> {
-    use crate::guns_ui::GunAction as G;
+) -> Vec<opensh_hud::guns_ui::GunAction> {
+    use opensh_hud::guns_ui::GunAction as G;
     use opensh_sim::guns::{FireMode, GunStation};
     let s = match station {
         Station::DeckGun => GunStation::Deck,
@@ -57,15 +57,15 @@ pub(super) fn gun_station(flak: bool) -> opensh_sim::guns::GunStation {
 
 /// Why a gun order did nothing (for the log).
 pub(super) fn gun_refusal(
-    g: crate::guns_ui::GunAction,
+    g: opensh_hud::guns_ui::GunAction,
     stations: &[opensh_sim::guns::StationView],
     m: &opensh_gamesound::messages::Messages,
 ) -> String {
-    use crate::guns_ui::GunAction as G;
     use crate::text_ids as tx;
+    use opensh_hud::guns_ui::GunAction as G;
     if !stations.iter().any(|v| v.station == g.station()) {
         // The data's "No deck gun available!" / "No flak gun available!" (4522, 4523).
-        return m.refusal(crate::officer_gate::no_gun(g.station()));
+        return m.refusal(opensh_hud::officer_gate::no_gun(g.station()));
     }
     match g {
         G::Target(_) => m.text(tx::NO_TARGET_IN_VIEW).into(),
@@ -309,7 +309,7 @@ impl Game {
             if code == KeyCode::KeyR
                 && let Some(scale) = self.hud.radar_page
             {
-                self.hud.radar_page = Some(crate::radar_page::next_scale(scale));
+                self.hud.radar_page = Some(opensh_hud::radar_page::next_scale(scale));
                 self.hud.dirty = true;
             }
             // Ctrl+key belongs to the maps; never fall through to the plain-key orders.
@@ -357,7 +357,7 @@ impl Game {
             self.gun_hand.manual,
         );
         // The player's shot needs the gun's crew (the data's refusal line).
-        if let [crate::guns_ui::GunAction::Fire(s)] = guns[..]
+        if let [opensh_hud::guns_ui::GunAction::Fire(s)] = guns[..]
             && self.gun_hand_refused(s)
         {
             return Some(GameSignal::None);

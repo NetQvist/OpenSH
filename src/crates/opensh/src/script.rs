@@ -13,7 +13,7 @@
 //! | `depth <m>` | keel depth |
 //! | `deeper` / `shallower` | depth ±10 m |
 //! | `surface` / `periscope` / `crash` | surface, periscope depth, crash dive |
-//! | `periscope up` / `periscope down` / `periscope stop` [`obs`] | raise / lower the attack (or observation) periscope all the way, or stop it where it is |
+//! | `periscope up` / `periscope down` / `periscope stop` `obs` | raise / lower the attack (or observation) periscope all the way, or stop it where it is |
 //! | `silent [on\|off]` | silent running (toggle without an argument) |
 //! | `ping` | one active sonar ping along the view bearing |
 //! | `crew man\|rest <compartment>` | man a compartment / send its crew to the quarters (`bridge`, `radio`, `command`, `diesel`, `electric`, `bow-torpedo`, `bow-quarters`, `stern-quarters`, `stern-torpedo`, `deck-gun`, `flak`, `damage-control`) |
@@ -33,9 +33,9 @@ use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::{EngineOrder, Tick};
 
 use crate::controls::{Action, DEPTH_STEP, FireSpec};
-use crate::guns_ui::GunAction;
 use crate::session::MS_TO_KNOTS;
-use crate::tdc_panel::AttackAction;
+use opensh_hud::guns_ui::GunAction;
+use opensh_hud::tdc_panel::AttackAction;
 
 /// One scripted order.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -300,7 +300,7 @@ fn parse_gun<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<GunAction>
     let name = words
         .next()
         .ok_or_else(|| anyhow!("gun: missing station"))?;
-    let station = crate::guns_ui::parse_station(name)
+    let station = opensh_hud::guns_ui::parse_station(name)
         .ok_or_else(|| anyhow!("gun: unknown station `{name}` (deck or flak)"))?;
     let verb = words.next().ok_or_else(|| anyhow!("gun: missing order"))?;
     Ok(match verb {
@@ -344,7 +344,7 @@ fn parse_gun<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<GunAction>
                 .ok_or_else(|| anyhow!("gun: missing ammunition"))?;
             GunAction::Ammo(
                 station,
-                crate::guns_ui::parse_ammo(w)
+                opensh_hud::guns_ui::parse_ammo(w)
                     .ok_or_else(|| anyhow!("gun: unknown ammunition `{w}`"))?,
             )
         }

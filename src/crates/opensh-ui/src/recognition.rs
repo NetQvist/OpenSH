@@ -1,7 +1,7 @@
 //! The recognition manual's contents from the data: every sea unit with a side-view
 //! silhouette (`data/Sea/<Base>/<Base>_sil.tga`), its `[Unit]` dimensions from
 //! `<Base>.cfg` and its display name from `data/Sea/<Language>Names.cfg`
-//! (`notes/formats/cfg.md`, `documentation/ui/README.md`, "Recognition manual").
+//! (`notes/formats/cfg.md`, `documentation/game/periscope-and-tdc.md`, "Recognition manual").
 //!
 //! Which units: exactly the Sea units with a silhouette. In all three data sets the units
 //! without one are the props (stock: the 7 icebergs; the packs add buoys, barriers, a

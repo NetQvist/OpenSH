@@ -10,36 +10,36 @@
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Doctrine {
     /// Charges per pattern. *Historical*: racks and throwers gave patterns of six to ten
-    /// charges, K-guns standard from 1942 ([DC]); with rails and throwers 9 or 10 ([D]).
+    /// charges, K-guns standard from 1942 (\[DC\]); with rails and throwers 9 or 10 (\[D\]).
     /// OpenSH: 6 before 1942, 10 from 1942.
     pub pattern_size: u32,
     /// An escort holding a contact calls a second one to the hunt. *Historical*: fixed
-    /// escort groups that trained together from 1940-41 ([EG]); OpenSH from 1941.
+    /// escort groups that trained together from 1940-41 (\[EG\]); OpenSH from 1941.
     pub coordinated: bool,
     /// With a partner, one escort holds the contact and guides the other in slowly with
-    /// its sonar off (creeping attack). *Historical*: the creeping attack ([SON]) of
-    /// Walker's support group, 1943-44 ([FJW]); OpenSH from June 1943.
+    /// its sonar off (creeping attack). *Historical*: the creeping attack (\[SON\]) of
+    /// Walker's support group, 1943-44 (\[FJW\]); OpenSH from June 1943.
     pub creeping: bool,
     /// Factor on the data's lost-contact time for how long a lost contact is searched:
     /// 1 to 1940, 1.2 in 1941-42, 1.3 from 1943. *Guess* within the observer's rule of
     /// thumb (the observer, 2026-12-12, from play: in stock a destroyer with your datum
     /// usually hunts 10–30 min, then gives up and rejoins; elite crews in the big mods can
-    /// keep at it for hours) and the history (longer hunts from 1943, [BOA]); the data's
+    /// keep at it for hours) and the history (longer hunts from 1943, \[BOA\]); the data's
     /// lost-contact time (stock 15 min, OAE and GWX 30) and the crew
     /// ([`Skill::persistence`]) do the rest. Was 1 / 2 / 4 (a stock veteran crew searched
     /// 51 min in 1943).
     pub persistence: f64,
     /// Share of a convoy's escorts that may hunt at once (the rest keep the screen).
-    /// *Guess* (the screen mattered, [CWA]).
+    /// *Guess* (the screen mattered, \[CWA\]).
     pub hunters_share: f64,
     /// On a torpedo hit at night the screen fires star shells outward and sweeps
     /// (Raspberry). *Historical*: devised at the Western Approaches Tactical Unit
-    /// (from February 1942), cancelled May 1943 ([WATU]).
+    /// (from February 1942), cancelled May 1943 (\[WATU\]).
     pub raspberry: bool,
     /// Screening escorts sweep with their sonar on station once the convoy is alerted (an
     /// escort hunting, a torpedo hit; `convoy::drive::alerted`); before that they listen.
     /// *Historical*: the van screen's ASDIC mattered and a ship with a failed set weakened
-    /// it ([CWA]); observed (the observer, 2026-12-13): escorts do not ping the boat at a
+    /// it (\[CWA\]); observed (the observer, 2026-12-13): escorts do not ping the boat at a
     /// mission's start.
     pub screen_pings: bool,
 }

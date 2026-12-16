@@ -1,6 +1,6 @@
-//! Culling of drawn instances (pure CPU logic; `documentation/rendering/frame.md`,
-//! "Culling"): view-frustum tests of world bounds against a camera or a shadow cascade, and
-//! the projected-size test that drops small parts far away.
+//! Culling of drawn instances (pure CPU logic;
+//! `documentation/rendering/culling.md`): view-frustum tests of world bounds against a camera
+//! or a shadow cascade, and the projected-size test that drops small parts far away.
 //!
 //! Culling is pure rendering: it decides only what is drawn, never what exists or what the
 //! simulation sees (`instructions/code-conventions.md`, "Camera state never feeds world

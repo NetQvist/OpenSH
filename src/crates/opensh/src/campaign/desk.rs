@@ -1,4 +1,4 @@
-//! The game's career desk (`documentation/game/README.md`, "Career between patrols"): the
+//! The game's career desk (`documentation/game/patrols.md`, "Between patrols"): the
 //! interface's [`CareerDesk`] over `opensh-campaign`. The menus' lists (career starts, saved
 //! careers) come from [`super::listing`]; each call on a career reads its save, works on it
 //! with the data set's [`CareerData`] (loaded once, on first use) and writes it back.

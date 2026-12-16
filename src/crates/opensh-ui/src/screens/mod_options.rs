@@ -2,7 +2,7 @@
 //! a pack's optional mods): the data set's optional mods with their descriptions, one per
 //! exclusive group, saved in the settings file and laid over the data at the next start
 //! (`documentation/game/front-end.md`, "Mod options"). Built on the options page like the
-//! graphics page ([`super::graphics`]): one row per option ("[x] name"), a button that
+//! graphics page ([`super::graphics`]): one row per option ("`[x]` name"), a button that
 //! turns the selected row on or off, one that clears the choice, Apply. The labels are
 //! English (the data has no strings for them). Apply emits `SettingsChanged` with the
 //! choice in [`crate::settings::ModSelection`].

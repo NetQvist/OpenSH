@@ -1,5 +1,5 @@
-//! The 2D pages besides the optics and the TDC (`documentation/ui/README.md`, "HUD and
-//! stations"): captain's log, radio messages, recognition manual and the crew and damage
+//! The 2D pages besides the optics and the TDC (`documentation/ui/hud/pages.md`, "2D
+//! pages"): captain's log, radio messages, recognition manual and the crew and damage
 //! screen. Bound by item names where the layout has them and by the menu string an item
 //! shows where it has none (the mods keep both, and the item ids, of these pages).
 

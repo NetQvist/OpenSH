@@ -61,7 +61,7 @@ pub struct GameHud {
     /// The event camera's window and icons over the HUD ([`Self::set_event_cam`]).
     event_cam: Option<EventCamHud>,
     /// The periscope eyepiece's lens water (set each frame by the game).
-    pub eyepiece: crate::eyepiece::Eyepiece,
+    pub eyepiece: opensh_hud::eyepiece::Eyepiece,
     /// The message log's lines, kept between frames ([`HudContext::log_lines`]).
     pub log_lines: LogLines,
 }

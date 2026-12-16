@@ -3,7 +3,7 @@
 //! file's own morph, played in a loop on game time; the packs' boat flag that waves once
 //! raised (its fitting's hold loop, [`opensh_assets::fittings::FittingWave`]); OAE's crew on
 //! deck playing their graphs ([`opensh_assets::deck_crew`]: the body's morph here, the
-//! head's tracks on the instances, [`MorphRigs::pose_deck_instances`]).
+//! head's tracks on the instances, `MorphRigs::pose_deck_instances`).
 //!
 //! A pose is a function of game time (and the player's fitting state) alone: the camera
 //! only decides which models are posed this frame (those drawn within [`MORPH_RANGE`]); a

@@ -1,4 +1,4 @@
-//! The look of funnel smoke from the data (`documentation/rendering/effects/README.md`, "Funnel
+//! The look of funnel smoke from the data (`documentation/rendering/effects/particles.md`, "Funnel
 //! smoke"): the particle library's `#funnel_smoke` generator
 //! (`notes/formats/controllers/dat-effects.md`, "Funnel smoke") gives the puffs' life,
 //! opacity, colour and the curves of opacity and size over their life. Without it the

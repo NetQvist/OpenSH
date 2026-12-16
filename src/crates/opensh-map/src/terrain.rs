@@ -43,8 +43,8 @@ pub const TILE: usize = 256;
 /// Most tiles kept (two bytes per pixel: 128 KiB each).
 const MAX_TILES: usize = 320;
 /// Most decoded cells kept (about 0.45 MB each, so about 90 MB): a full screen of cells and
-/// some of the last ones panned past. *Our choice* (`documentation/architecture.md`,
-/// "Memory").
+/// some of the last ones panned past. *Our choice* (`documentation/game/memory.md`,
+/// "Rules").
 const MAX_KEPT_CELLS: usize = MAX_CELLS + 50;
 
 #[derive(Debug)]

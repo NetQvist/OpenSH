@@ -307,7 +307,7 @@ pub struct SubmarineParams {
     /// `ClassParams` small).
     pub handling: Box<super::handling::SubmarineHandling>,
     /// The cfg's `MaxSpeed` / `MaxSpeedSubmerged` (m/s). The physics uses the `.sim`'s
-    /// unless these differ by more than half a knot (`documentation/simulation/README.md`, "Unit
+    /// unless these differ by more than half a knot (`documentation/simulation/unit-data.md`, "Unit
     /// data": the stock IXD2).
     pub cfg_speeds: Option<(f64, f64)>,
     /// The attack and observation periscopes' travel, time and housed head, from the boat's

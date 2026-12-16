@@ -6,7 +6,7 @@
 //! (`notes/content/world/missions-and-misc.md`, "Naval Academy"), in the order of `Basic.cfg`
 //! `[NAVAL_ACADEMY]` and the menu (strings 1350..1354). Start launches the course mission
 //! like a single mission. Training and exam start the same mission; an exam is scored when
-//! it ends ([`AcademyRules::result`], `documentation/campaign/README.md`, "Naval Academy"): the
+//! it ends ([`AcademyRules::result`], `documentation/game/front-end.md`, "Naval academy"): the
 //! renown of the objectives completed plus the `RenownAwarded` of the units the player
 //! destroyed, graded against the course's four `Basic.cfg` `[NAVAL_ACADEMY]` levels
 //! (strings 1411..1414). The best result per course and profile is kept
@@ -165,7 +165,7 @@ pub struct ExamOutcome {
 }
 
 /// The academy's rules from `data/Cfg/Basic.cfg` (`notes/content/rules/career.md`,
-/// "[NAVAL_ACADEMY]").
+/// "`[NAVAL_ACADEMY]`").
 #[derive(Debug, Clone, PartialEq)]
 pub struct AcademyRules {
     /// Per course (menu order), the scores of the four grades (`Nivel<c>_<0..3>`).

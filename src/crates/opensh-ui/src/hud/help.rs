@@ -116,7 +116,7 @@ impl HelpView {
 /// have more sections than the page has buttons (GWX's English file has nine, its layout
 /// eight buttons). Each extra button copies the last one and continues the column at the
 /// step between the last two (ours: the data gives no position); its id continues the
-/// numbering, its label is the section's own title ([`HelpView::show`]). Safe to call
+/// numbering, its label is the section's own title (`HelpView::show`). Safe to call
 /// again (after a language change): existing buttons are kept.
 pub fn ensure_buttons(ui: &mut Ui) {
     let Some(page) = ui.tree.find_page(PAGE) else {

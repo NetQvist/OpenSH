@@ -12,13 +12,10 @@ use opensh_ui::hud::{OrdersModel, Station};
 
 use crate::cli::{Args, audio_options, start_view};
 use crate::combat::CombatView;
-use crate::crew_ui::CrewScreen;
 use crate::game_hud::{GameHud, HudContext, Under};
-use crate::hud::{self, HudInput};
 use crate::land::{Land, LandData};
 use crate::map::{MapScreen, MapState};
 use crate::menu::FrontEnd;
-use crate::recognition_ui::RecognitionBook;
 use crate::script;
 use crate::sea;
 use crate::session::{Loaded, Session, load_from_args};
@@ -29,6 +26,9 @@ use crate::world::World;
 use opensh_gamesound::audio::GameAudio;
 use opensh_gamesound::events::EventLog;
 use opensh_gamesound::messages::Messages;
+use opensh_hud::crew_ui::CrewScreen;
+use opensh_hud::overlay_hud::{self as hud, HudInput};
+use opensh_hud::recognition_ui::RecognitionBook;
 use opensh_sim::pose::UnitPose;
 
 mod hud_shot;
@@ -314,7 +314,7 @@ fn start_session(
 /// The run's view: the flags' camera; a run that looks through a periscope raises it.
 fn run_view(args: &Args, rules: &crate::profile::SetRules, session: &mut Session) -> Result<View> {
     let mut view = start_view(args, rules)?;
-    view.optic_radius = crate::periscope::optic_radius(args.width, args.height);
+    view.optic_radius = opensh_hud::periscope::optic_radius(args.width, args.height);
     // A run that looks through a periscope starts with it raised (a screenshot shows the
     // view; a script can still lower it: `periscope down`) and raises it again whenever the
     // data set's periscope speed limit lowered it and the boat is slow enough again

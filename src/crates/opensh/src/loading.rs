@@ -1,5 +1,5 @@
-//! The loading screen between the menus and a mission (`documentation/game/README.md`, "Front
-//! end"): the mission's loading picture with the progress bar filling, drawn with the 2D
+//! The loading screen between the menus and a mission (`documentation/game/loading.md`, "The
+//! loading steps"): the mission's loading picture with the progress bar filling, drawn with the 2D
 //! interface.
 //!
 //! The layout file has no loading page. The picture comes from the mission folder's
@@ -44,7 +44,7 @@ pub type Bar = (f32, f32, f32, f32);
 pub struct Picture {
     /// The picture's texture.
     pub texture: TextureId,
-    /// The bar's rectangle on the 1024x768 canvas ([`detect_frame`], else the stock [`BAR`]).
+    /// The bar's rectangle on the 1024x768 canvas ([`detect_frame`], else the stock `BAR`).
     pub bar: Bar,
 }
 

@@ -15,7 +15,7 @@ pub const SHELL_STRUCTURE: f64 = 0.1;
 pub const SHELL_EXPOSED_ITEM: f64 = 0.25;
 /// Share of a shell's charge the one item inside a boat's compartment takes from a round
 /// that strikes it at or below the water line. *Guess* (the compartment itself takes the
-/// round's effect, [`shell_compartment_damage`]).
+/// round's effect, `shell_compartment_damage`).
 pub const SHELL_BELOW_WATER: f64 = 0.1;
 
 /// The damage (charge units) a shell that passes the hull's armour by `share` does to the
@@ -27,7 +27,7 @@ pub(super) fn shell_compartment_damage(scale: &EffectScale, charge: f64, share: 
     share * scale.effect(charge) * ZONE_HP_SCALE
 }
 /// Height above a boat's waterline (m) under which a shell hit counts as at the waterline
-/// (it can open the compartment to the sea, [`shell_hole`]). *Guess* (the plating at the
+/// (it can open the compartment to the sea, `shell_hole`). *Guess* (the plating at the
 /// waterline, the swell's few decimetres).
 pub const SHELL_WATERLINE_HOLE: f64 = 0.2;
 /// **Stopgap, not a value**: shells wear a boat's hull by at most this share of its hit

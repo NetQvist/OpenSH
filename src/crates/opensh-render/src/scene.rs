@@ -1,4 +1,4 @@
-//! Engine-neutral, GPU-agnostic scene description (`documentation/rendering/README.md`, "Scene
+//! Engine-neutral, GPU-agnostic scene description (`documentation/rendering/frame.md`, "Scene
 //! API").
 //!
 //! Everything here is plain CPU data in the engine frame (ADR 0011): right-handed, +Y up,

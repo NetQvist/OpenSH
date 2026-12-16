@@ -105,7 +105,7 @@ pub struct ShellTrace {
     /// Width (m) of each segment, from the head back.
     pub width: [f32; TRACE_POINTS],
     /// Radiance each segment adds (linear: colour × opacity ×
-    /// [`crate::effects::data_effect::ADDITIVE_RADIANCE`]).
+    /// `crate::effects::data_effect::ADDITIVE_RADIANCE`).
     pub radiance: [Vec3; TRACE_POINTS],
 }
 

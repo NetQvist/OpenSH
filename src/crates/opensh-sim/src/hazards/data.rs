@@ -1,6 +1,6 @@
 //! What the data says about lifeboats (OAE and GWX; stock has none), read from the files
-//! (`notes/content/units/library.md`, "Hazard models"; `documentation/simulation/README.md`, "Hazards and
-//! aftermath"):
+//! (`notes/content/units/library.md`, "Hazard models"; `documentation/simulation/hazards.md`,
+//! "Hazards and aftermath"):
 //!
 //! - A ship that carries lifeboats has one `Lifeboat<size>_NN` node in its `.val` with a
 //!   `WaterInteraction` that, once the node is under water, creates a group of the

@@ -38,7 +38,7 @@ impl ReplayNews {
     /// The line of the message log, in the language of `messages`.
     pub fn text(self, messages: &opensh_gamesound::messages::Messages) -> String {
         use crate::text_ids as tx;
-        let time = |t: Tick| crate::session::format_elapsed(t.seconds());
+        let time = |t: Tick| opensh_hud::clock::format_elapsed(t.seconds());
         match self {
             ReplayNews::Started { same_data: true } => messages.text(tx::REPLAY_PLAYING).into(),
             ReplayNews::Started { same_data: false } => messages.text(tx::REPLAY_OTHER_DATA).into(),
@@ -271,7 +271,7 @@ pub fn verify(args: &crate::cli::Args, path: &Path) -> Result<()> {
         r.source.describe(),
         r.start_tick.0,
         r.end_tick.0,
-        crate::session::format_elapsed(r.seconds()),
+        opensh_hud::clock::format_elapsed(r.seconds()),
         r.orders.len(),
         r.hashes.len()
     );

@@ -167,7 +167,7 @@ impl StormLook {
     }
 
     /// How spray near the eye wets the lens, from the packs' `EffectsProximityCtrl` of the
-    /// effects that stand for the renderer's sources ([`PROXIMITY_SOURCES`]):
+    /// effects that stand for the renderer's sources (`PROXIMITY_SOURCES`):
     /// `DropletsMinimumDistance` the reach (metres, our reading), `DropletsPerSec` the
     /// source's rate (over `LENS_DROPS_PER_S`), the longest `DropletsMaxDuration` the run-off
     /// time and the mean `DropletsSizeScale` the drops' size; else
