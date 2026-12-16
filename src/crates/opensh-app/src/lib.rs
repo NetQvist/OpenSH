@@ -48,6 +48,7 @@ pub mod scene;
 pub mod sea;
 pub mod ship_spray;
 pub mod sinking;
+pub mod sky_banks;
 pub mod sky_data;
 pub mod splash;
 pub mod storm;

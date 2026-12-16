@@ -36,6 +36,8 @@ bloom, histogram auto-exposure, ACES tonemap (a neutral curve indoors), a compos
 | `temporal.md` | Motion vectors, temporal anti-aliasing, the temporal upscaler, motion blur; quality, cost, credits. | changing anything that uses the previous frame. |
 | `sky.md` | Sky: physically based clear-sky atmosphere; the data's sky picture, haze band, sun and occludable halo. | changing the sky. |
 | `weather.md` | Weather and night: API, mission keys, shading, values, cost, viewer. | changing rain, fog, clouds or night. |
+| `clouds.md` | Volumetric clouds: the clouds setting, density, lighting, the half-resolution march and temporal resolve pass, cost. | changing the cloud layer's look or cost. |
+| `sky-banks.md` | The data's cloud banks (GWX's sky-scene emitters): reading, closed-form puffs, the quarter-resolution banks pass and the sky's compositing. | changing the sky's data-driven cloud sprites. |
 | `storm.md` | Lightning (schedule, sprites, light, thunder), rain splashes, lens droplets, the cloud transition wipe. | changing lightning, splashes, lens drops or weather changes in the sky. |
 | `gpu.md` | Backends and adapters, GPU memory, GPU timing. | choosing backends or measuring GPU cost. |
 | `frame-cost.md` | The game's frame cost in heavy scenes: how to measure it, CPU by stage and GPU by pass before and after, what was wasteful, what is left. | profiling the game or making a frame cheaper. |

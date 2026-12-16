@@ -82,8 +82,8 @@ pub fn frame_interval(g: &GraphicsOptions) -> Option<Duration> {
     (g.frame_cap > 0).then(|| Duration::from_secs_f64(1.0 / f64::from(g.frame_cap)))
 }
 
-/// Applies the options the renderer changes live: display quality, shadows, bloom and,
-/// unless `--msaa` was given, the MSAA count.
+/// Applies the options the renderer changes live: display quality, shadows, bloom, the
+/// clouds and, unless `--msaa` was given, the MSAA count.
 pub fn apply(renderer: &mut opensh_render::Renderer, g: &GraphicsOptions, msaa: bool) {
     if msaa {
         renderer.set_msaa_samples(g.anti_aliasing.samples());
@@ -91,6 +91,9 @@ pub fn apply(renderer: &mut opensh_render::Renderer, g: &GraphicsOptions, msaa: 
     renderer.set_graphics(renderer_graphics(g));
     renderer.set_shadow_settings(shadow_settings(g.shadows));
     renderer.set_bloom_settings(bloom_settings(g.bloom));
+    let mut weather = renderer.weather_settings();
+    weather.clouds = g.clouds;
+    renderer.set_weather_settings(weather);
 }
 
 #[cfg(test)]

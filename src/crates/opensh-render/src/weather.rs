@@ -565,11 +565,45 @@ pub fn twilight_glow(sun_y: f32, haze: Option<Vec3>) -> Vec3 {
 /// brightest stars show as near-white points at the night exposure, as observed.
 const STAR_RATIO: f32 = 4.0e-7;
 
+/// How the clouds are drawn (a graphics option of our own; `documentation/rendering/
+/// clouds.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CloudQuality {
+    /// No clouds (no deck, no cloud shadows).
+    Off,
+    /// The 2.5D deck on a sphere shell at the cloud base (`weather.md`, "Shading").
+    #[default]
+    Flat,
+    /// The main view's sky shows a ray-marched cloud layer over the same cloud map
+    /// (`pass::clouds`); reflections, shadows and the light under the clouds keep the deck.
+    Volumetric,
+}
+
+impl CloudQuality {
+    /// Any clouds are drawn.
+    pub fn on(self) -> bool {
+        self != Self::Off
+    }
+}
+
+impl FromStr for CloudQuality {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s.to_ascii_lowercase().as_str() {
+            "off" | "none" => Self::Off,
+            "flat" | "deck" => Self::Flat,
+            "volumetric" | "volume" => Self::Volumetric,
+            _ => return Err(format!("unknown clouds {s:?}: off, flat or volumetric")),
+        })
+    }
+}
+
 /// Quality and on/off switches for the weather's costs (`Renderer::set_weather_settings`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WeatherSettings {
-    /// Draw the cloud deck (sky, reflections) and its shadows.
-    pub clouds: bool,
+    /// How the clouds (sky, reflections) and their shadows are drawn.
+    pub clouds: CloudQuality,
     /// Particle count multiplier for rain and snow (0 = no particles; 1 = default).
     pub precipitation_density: f32,
     /// Rain rings on the sea.
@@ -581,7 +615,7 @@ pub struct WeatherSettings {
 impl Default for WeatherSettings {
     fn default() -> Self {
         Self {
-            clouds: true,
+            clouds: CloudQuality::Flat,
             precipitation_density: 1.0,
             rain_ripples: true,
             stars: true,
@@ -590,9 +624,10 @@ impl Default for WeatherSettings {
 }
 
 impl WeatherSettings {
-    /// The cheap path: no clouds, particles, ripples or stars (fog and light stay).
+    /// The cheap path: the flat cloud deck, no particles, ripples or stars (fog and light
+    /// stay).
     pub const LOW: Self = Self {
-        clouds: false,
+        clouds: CloudQuality::Flat,
         precipitation_density: 0.0,
         rain_ripples: false,
         stars: false,
@@ -731,6 +766,51 @@ pub(crate) struct WeatherState {
     /// added to the ambient, the fog's light and the light on the deck. Zero without a
     /// flash.
     pub flash: Vec3,
+    /// The light and layer of the volumetric clouds this frame (set by [`Self::prepare`]).
+    pub volume: CloudVolume,
+}
+
+/// The volumetric clouds' layer and light (`pass::clouds`), from the same inputs as the
+/// deck's (`documentation/rendering/clouds.md`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct CloudVolume {
+    /// Unit direction towards the light on the layer: the sun, or the moon when it gives
+    /// more light at the layer.
+    pub light_dir: Vec3,
+    /// That light's illuminance at the layer (linear), in the hue of the data's cloud
+    /// colour and scaled as the overcast deck's light ([`OVERCAST_DECK_RADIANCE`]).
+    pub light: Vec3,
+    /// Thickness of the layer from the cloud base (m; [`CloudKind::thickness_m`]).
+    pub thickness_m: f32,
+    /// Extinction of the densest cloud (1/m; [`CLOUD_EXTINCTION_SCALE`]).
+    pub extinction: f32,
+}
+
+/// The layer's full-density extinction over its mean (optical depth / thickness): the
+/// eroded clouds fill about a third of a column on average, so a column through them then
+/// has about the deck kind's optical depth. *Our fit* (stills against the flat deck).
+const CLOUD_EXTINCTION_SCALE: f32 = 3.0;
+
+impl CloudKind {
+    /// Thickness of the volumetric layer above the base in metres. *Our fit* within the
+    /// usual ranges (fair cumulus about 1 km, stratus under 1 km, nimbostratus 2 km and
+    /// more).
+    pub fn thickness_m(self) -> f32 {
+        match self {
+            Self::Broken => 700.0,
+            Self::Overcast => 900.0,
+            Self::Storm => 2000.0,
+        }
+    }
+}
+
+impl Weather {
+    /// The volumetric layer's thickness, blended by [`Weather::cloud_mix`].
+    pub fn cloud_thickness_m(&self) -> f32 {
+        let (a, b) = (self.cloud_kind, self.cloud_kind.heavier());
+        let t = self.cloud_mix.clamp(0.0, 1.0);
+        a.thickness_m() + (b.thickness_m() - a.thickness_m()) * t
+    }
 }
 
 impl WeatherState {
@@ -774,7 +854,7 @@ impl WeatherState {
         if let Some(c) = self.sun_light {
             lit.sun_color = low_sun_hue(lit.sun_color, lit.direction_to_sun, c);
         }
-        let (l, mut u) = prepare(
+        let (l, mut u, volume) = prepare_with_volume(
             &lit,
             self.weather.as_ref(),
             night.as_ref(),
@@ -783,6 +863,7 @@ impl WeatherState {
             horizon_clear,
             (self.cloud_tile_m, self.thin_clouds, self.clouds),
         );
+        self.volume = volume;
         if let Some(hue) = self.ambient.and_then(fill_hue) {
             u.fill_tint = hue.extend(1.0).to_array();
         }
@@ -809,7 +890,7 @@ impl WeatherState {
             luma(horizon_clear)
         };
         let s = self.settings;
-        if !s.clouds {
+        if !s.clouds.on() {
             u.cloud_map[3] = 0.0;
             u.thin[0] = 0.0;
         }
@@ -1307,6 +1388,8 @@ const OVERCAST_EXPOSURE: f32 = 0.75;
 /// 80, 85, 97 in linear ratios, normalised to luminance 1).
 const OVERCAST_TINT: Vec3 = Vec3::new(0.88, 1.0, 1.32);
 
+/// [`prepare_with_volume`] without the volumetric clouds' light.
+#[cfg(test)]
 fn prepare(
     lighting: &Lighting,
     weather: Option<&Weather>,
@@ -1314,13 +1397,35 @@ fn prepare(
     moon_sky_per_unit: Vec3,
     haze: Option<Vec3>,
     horizon_clear: Vec3,
-    (cloud_tile_m, thin_mean, cloud_color): (Option<f32>, Option<f32>, Option<Vec3>),
+    deck: (Option<f32>, Option<f32>, Option<Vec3>),
 ) -> (Lighting, WeatherUniforms) {
+    let (l, u, _) = prepare_with_volume(
+        lighting,
+        weather,
+        night,
+        moon_sky_per_unit,
+        haze,
+        horizon_clear,
+        deck,
+    );
+    (l, u)
+}
+
+fn prepare_with_volume(
+    lighting: &Lighting,
+    weather: Option<&Weather>,
+    night: Option<&NightSky>,
+    moon_sky_per_unit: Vec3,
+    haze: Option<Vec3>,
+    horizon_clear: Vec3,
+    (cloud_tile_m, thin_mean, cloud_color): (Option<f32>, Option<f32>, Option<Vec3>),
+) -> (Lighting, WeatherUniforms, CloudVolume) {
     let mut u = WeatherUniforms::off();
     let mut l = *lighting;
+    let mut volume = CloudVolume::default();
     if weather.is_none() && night.is_none() {
         l.ambient_fill = object_fill(&l, 1.0, lighting.ambient_fill, 0.0, 0.0);
-        return (l, u);
+        return (l, u, volume);
     }
     let sky_desc = match lighting.background {
         Background::Sky(s) => s,
@@ -1439,6 +1544,30 @@ fn prepare(
         u.cloud_light = light.extend(0.0).to_array();
         u.cloud_sun = sun_at_deck.extend(0.0).to_array();
         u.thin = [thin, 0.0, 0.0, 0.0];
+        // The volume's direct light: the sun, or the moon once it gives more at the layer.
+        let moon_at_deck = if moon_top.max_element() > 0.0 {
+            let unit = SkyDesc {
+                sun_illuminance: Vec3::ONE,
+                ..sky_desc
+            };
+            moon_top * sky::sun_at(base, moon_dir, &unit)
+        } else {
+            Vec3::ZERO
+        };
+        let (light_dir, direct) =
+            if luma(moon_at_deck) * moon_up > luma(sun_at_deck) * sun.y.max(0.0) {
+                (moon_dir, moon_at_deck)
+            } else {
+                (sun, sun_at_deck)
+            };
+        let direct = direct * seen;
+        let thickness_m = w.cloud_thickness_m();
+        volume = CloudVolume {
+            light_dir,
+            light: cloud_color.map_or(direct, |c| cloud_hue(direct, c)),
+            thickness_m,
+            extinction: tau * CLOUD_EXTINCTION_SCALE / thickness_m,
+        };
     }
     let ground_light = lighting.sun_color * sun.y.max(0.0) * mean_t
         + moon_ground * moon_up * mean_t
@@ -1512,7 +1641,7 @@ fn prepare(
         };
         u.wind = wind.extend(ripples).to_array();
     }
-    (l, u)
+    (l, u, volume)
 }
 
 /// Share of the data's clear-weather cloud layer at cloud cover `cover` (0 … 1): all of it
@@ -1767,6 +1896,30 @@ fn fbm(size: u32, seed: u32, base: u32, gain: f32) -> Vec<f32> {
 mod tests {
     use super::*;
     use crate::sky::sun_direction;
+
+    #[test]
+    fn clouds_setting_parses_and_the_cheap_settings_keep_the_flat_deck() {
+        assert_eq!("volumetric".parse(), Ok(CloudQuality::Volumetric));
+        assert_eq!("Flat".parse(), Ok(CloudQuality::Flat));
+        assert_eq!("off".parse(), Ok(CloudQuality::Off));
+        assert!("puffy".parse::<CloudQuality>().is_err());
+        assert_eq!(WeatherSettings::default().clouds, CloudQuality::Flat);
+        assert_eq!(WeatherSettings::LOW.clouds, CloudQuality::Flat);
+        assert!(!CloudQuality::Off.on() && CloudQuality::Flat.on());
+    }
+
+    #[test]
+    fn cloud_layer_thickness_blends_by_kind() {
+        let mut w = Weather::preset(WeatherPreset::Partly);
+        w.cloud_kind = CloudKind::Broken;
+        w.cloud_mix = 0.0;
+        assert_eq!(w.cloud_thickness_m(), CloudKind::Broken.thickness_m());
+        w.cloud_mix = 1.0;
+        assert_eq!(
+            w.cloud_thickness_m(),
+            CloudKind::Broken.heavier().thickness_m()
+        );
+    }
 
     #[test]
     fn mission_levels_map_to_weather() {

@@ -279,6 +279,33 @@ pub use opensh_render::Reflections;
 /// Temporal upscaling (`documentation/rendering/temporal.md`).
 pub use opensh_render::Upscaling;
 
+/// The weather's clouds: off, the flat deck or the volumetric layer
+/// (`documentation/rendering/clouds.md`).
+pub use opensh_render::CloudQuality;
+
+/// Every clouds choice, in the page's order.
+pub const CLOUDS: [CloudQuality; 3] = [
+    CloudQuality::Off,
+    CloudQuality::Flat,
+    CloudQuality::Volumetric,
+];
+
+/// The settings file's word for a clouds quality (`Off`, `Flat`, `Volumetric`).
+pub fn clouds_key(c: CloudQuality) -> &'static str {
+    match c {
+        CloudQuality::Off => "Off",
+        CloudQuality::Flat => "Flat",
+        CloudQuality::Volumetric => "Volumetric",
+    }
+}
+
+/// The clouds quality for a settings file word (any case).
+pub fn clouds_from_key(word: &str) -> Option<CloudQuality> {
+    CLOUDS
+        .into_iter()
+        .find(|c| clouds_key(*c).eq_ignore_ascii_case(word.trim()))
+}
+
 /// Every upscaling choice, in the page's order.
 pub const UPSCALING: [Upscaling; 4] = [
     Upscaling::Off,
@@ -364,6 +391,8 @@ pub struct GraphicsOptions {
     pub surface_detail: bool,
     /// Reflections of hulls, buildings and the coast in the sea.
     pub reflections: Reflections,
+    /// The weather's clouds.
+    pub clouds: CloudQuality,
     /// Temporal upscaling (replaces the render scale).
     pub upscaling: Upscaling,
     /// Motion blur of the camera and moving objects (a taste option).
@@ -396,6 +425,7 @@ impl Default for GraphicsOptions {
             // Full size: the pass costs a few hundredths of a millisecond on a current GPU
             // (`documentation/rendering/reflections.md`, "Cost").
             reflections: Reflections::High,
+            clouds: CloudQuality::default(),
             upscaling: Upscaling::Off,
             motion_blur: false,
             hdr: false,

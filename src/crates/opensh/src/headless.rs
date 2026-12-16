@@ -708,6 +708,7 @@ fn still_renderer(args: &Args, vfs: &opensh_vfs::Vfs) -> Result<Renderer> {
     opensh_app::funnel_smoke::apply(vfs, &mut renderer);
     opensh_app::splash::apply(vfs, &mut renderer);
     opensh_app::prop_wash::apply(vfs, &mut renderer);
+    opensh_app::sky_banks::apply(vfs, &mut renderer);
     opensh_app::data_effects::DataEffectSet::load(vfs, &mut opensh_assets::AssetCache::new())
         .apply(&mut renderer);
     Ok(renderer)

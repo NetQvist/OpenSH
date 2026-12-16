@@ -133,6 +133,48 @@ would be all fog from 2.3 km (0.23 × 1000 units × 10 m), but the original's cl
 darker than its sky up to the horizon (`../observed/presentation/daylight.md`). The scale of
 the relative distances is Unknown.
 
+## Cloud banks (`data/scene.sim`)
+
+Provenance: the bytes of `data/scene.sim` in stock, OAE and GWX (one file each, 2026-12-16),
+decoded with `opensh-inspect scene --full --values` and the real-data test
+`real_sky_banks`; pointer to the file from the observer, 2026-12-16. Confidence: Confirmed
+(values as stored), Likely (meanings from the names), our reading where marked.
+
+- **Stock**: 180 bytes, no nodes, one `_SimMan` controller: no banks.
+- **OAE**: 4.2 MB, three nodes: a light, the moon's light and one `ParticleGenerator` node
+  of another sky effect (one bitmap of flat-lying (`Alignement` 2) green-tinted sprites high
+  in the north, 61° up; its own embedded texture). No cloud emitters.
+- **GWX**: 5.2 MB, 19 nodes: the moon's light and 18 emitter nodes, each with a
+  `GlobalWind`, a `FastParticleGenerator`, `WaterReflection` (`Reflection` 1) and
+  `VisibleUnderWater` (`Under` 0); four embedded textures `Vol_cloud_1..4.tga` (1024², near
+  white, alpha a soft cloud: mean 25–89 of 255), of which 1–3 are used. All 56 bitmaps are
+  named `cloud_puff`.
+
+GWX's emitters (sky-scene units, engine axes; the distance and elevation from the viewer at
+the origin; per bitmap the life × `LifeScale`, size × `SizeScale` with the size curve's
+range, opacity × `OpacityScale`):
+
+| Group | Nodes | Place | Emitter | Bitmaps |
+|---|---|---|---|---|
+| overhead | `Central_clouds` | 30 up | disc 200, `GlobalScale` life 0.7, density 0.5, size 75, opacity 0.03 | 5 × max 75–100, life 85–100 s, size 0.8–1 × curve 7 → 30 |
+| horizon, large | `*_clouds_ok` (7) and `NE_clouds` | 1100–1270 out, 33–70 up (1.5–3.6°), eight compass points | disc 360, size 55–65, density 0.2, opacity 0.05 | 3 × max 10, life 575–650 s, curve 7 → 15–30 |
+| horizon, small | `*_clouds_L0` (8) | 1100–1380 out, 42–65 up (1.7–3.1°) | disc 250–345, cone 10°, size 15, density 2 (0.5 north and south), opacity 0.05 | 3 × max 65–75, life 575–650 s, curve 7 → 15 |
+| high south | `BigS_clouds_L1` | 1200 south, 150 up (7.1°) | disc 200, cone 10°, size 25, density 2, opacity 0.05, life 0.6 | 3 × max 95, life 2000 s |
+
+Every emitter: `SphereRadius` 3000, `IsDensityModifierActive` 0, `UseShipWakeColor` 1,
+`Transparent` 1, `DepthBias` 1024, `RunMode` 1, `LifeTime` 65–100 s, its own
+`Wind.GlobalWind` (e.g. 0.1, 0.1, 1.25; up to 2 units/s, mostly along one axis),
+`LocalWind` 0. Bitmaps: `Blending` 0 (alpha), direction up (two of the horizon banks' first
+bitmaps have none), speed 0.5–1.4, weight −0.08–0.2, `WindCoef` 1, colour keys grey 128–255
+whose opacity rises from 0 to 1 by 0.4 of the life and ends at 0.55–0.6 (the overhead bank
+and the high bank at 1 and 0.9), no spin.
+
+Likely: soft sprites drawn as sky objects around the viewer (the places are relative to the
+viewer, as the sky scene's other objects), drifting with their own wind, not the weather's;
+nothing in the file ties them to the weather. Our reading: `UseShipWakeColor` tints them as
+the wake's colour (`env.md`, `ShipWakeAboveWaterColor`). OpenSH:
+`documentation/rendering/sky-banks.md`.
+
 ## Stock vs OAE vs GWX
 - The scene's sky keys, sun size and radius, far distance and cloud tiling differ per set
   (above); `Horizon` and the transition texture are the same.
@@ -143,4 +185,13 @@ the relative distances is Unknown.
 - Which way the dome is mirrored about the sun line (the tiles are nearly symmetric).
 - Whether the halo scales with `SunRelativeSize`; its size (no data value).
 - The far distance's unit scale for `FogDistances` (see above).
+- The banks' `SphereRadius`, `DepthBias` and `Weight` in sky-scene units; whether they are
+  reflected in the sea.
 - `SunLightScale`, `SceneParameters`, `OverHorizon` / `UnderHorizon` / `LightOverHorizon`.
+- The banks' sizes as read (generator `SizeScale` × bitmap size × size curve 7 → 15–30)
+  put the horizon banks' puffs 20–75° wide and the overhead bank's wider than their
+  distance; whether the size curve multiplies so (the bitmaps carry no aspect ratio, and
+  `Alignement` 0 faces the camera). An agent playing the original with GWX sees long pale
+  streaks and soft blotches (`notes/observed/presentation/clouds.md`); OpenSH fits the
+  opacity and fades very wide puffs instead of changing the sizes
+  (`documentation/rendering/sky-banks.md`).

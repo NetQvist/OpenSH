@@ -17,6 +17,85 @@ const MOON_STEPS: u32 = 8u;
 // Sun disc radiance cap (half-float range; the disc size comes from frame.sun_disc).
 const SUN_DISC_MAX: f32 = 30000.0;
 
+// The volumetric clouds' picture (src/pass/clouds.rs, clouds.wgsl; documentation/rendering/
+// clouds.md): x 1 = drawn (the main view with volumetric clouds; else the flat deck), yz 1 /
+// the frame's size in pixels. Colour: rgb the clouds' light, a their transmittance; aux: r
+// the hidden share weighted by the air in front, g their mean distance (km).
+struct SkyClouds {
+    on: vec4<f32>,
+};
+@group(1) @binding(0) var<uniform> sky_clouds: SkyClouds;
+@group(1) @binding(1) var sky_cloud_color: texture_2d<f32>;
+@group(1) @binding(2) var sky_cloud_aux: texture_2d<f32>;
+@group(1) @binding(3) var sky_cloud_samp: sampler;
+
+// True when the sky draws clouds: the volumetric picture or the flat deck in front.
+fn sky_has_clouds(deck: vec3<f32>) -> bool {
+    return frame.weather.cloud_map.w > 0.5 && (sky_clouds.on.x > 0.5 || deck.z > 0.0);
+}
+
+// `behind` (the sky) with the clouds in front at pixel `frag`: the volumetric picture
+// (upsampled; the air in front fades the clouds into the hazed sky as `wx_over_sky` does)
+// or the flat deck at `deck` with its screen derivatives.
+fn sky_clouded(behind: vec3<f32>, view: vec3<f32>, deck: vec3<f32>, deck_dx: vec2<f32>, deck_dy: vec2<f32>, frag: vec2<f32>) -> vec3<f32> {
+    if sky_clouds.on.x > 0.5 {
+        let uv = frag * sky_clouds.on.yz;
+        let c = textureSampleLevel(sky_cloud_color, sky_cloud_samp, uv, 0.0);
+        let hidden_air = textureSampleLevel(sky_cloud_aux, sky_cloud_samp, uv, 0.0).r;
+        let grey = vec3<f32>(dot(behind, vec3<f32>(0.2126, 0.7152, 0.0722)));
+        let hazed = mix(behind, grey, 0.75) * frame.weather.cloud_map2.z;
+        let t = clamp(c.a, 0.0, 1.0);
+        return behind * t + c.rgb + hazed * max(1.0 - t - hidden_air, 0.0);
+    }
+    let c = wx_cloud_shade(view, wx_cloud_grad(deck.xy, deck_dx, deck_dy));
+    return wx_over_sky(behind, c, deck.z);
+}
+
+// The data's cloud banks' picture (src/pass/sky_banks.rs, sky_banks.wgsl; documentation/
+// rendering/sky-banks.md): x 1 = drawn, yz 1 / the frame's size in pixels; rgb the puffs'
+// opacity-weighted colour, a their summed opacity.
+struct SkyBanksOn {
+    on: vec4<f32>,
+};
+@group(2) @binding(0) var<uniform> sky_banks: SkyBanksOn;
+@group(2) @binding(1) var sky_bank_tex: texture_2d<f32>;
+@group(2) @binding(2) var sky_bank_samp: sampler;
+
+// The banks' light against the deck's top light (*our fit* to an agent playing the
+// original with GWX: the streaks a little paler than the cover behind them).
+const SKY_BANK_LIGHT: f32 = 1.6;
+
+// `behind` with the data's cloud banks in front at pixel `frag`: their summed opacity an
+// optical depth, lit as the deck is (its light from above and the sun through it) in the
+// puffs' own colour; the air in front, out to the deck's distance `deck_dist` along the
+// view, fades them into the hazed sky as it fades the deck.
+fn sky_banked(behind: vec3<f32>, view: vec3<f32>, deck_dist: f32, frag: vec2<f32>) -> vec3<f32> {
+    if sky_banks.on.x < 0.5 {
+        return behind;
+    }
+    let b = textureSampleLevel(sky_bank_tex, sky_bank_samp, frag * sky_banks.on.yz, 0.0);
+    if b.a <= 1e-4 {
+        return behind;
+    }
+    let tau = b.a;
+    let alpha = 1.0 - exp(-tau);
+    let albedo = b.rgb / b.a;
+    if frame.data_sky.tiles.w > 0.5 {
+        // With the data's sky picture the puffs' colour is a display colour as the
+        // picture's is (keys × texture × the wake's colour), in the picture's radiance.
+        return behind * (1.0 - alpha) + albedo * frame.data_sky.sun.z * alpha;
+    }
+    let w = frame.weather;
+    let sun = frame.sun_dir.xyz;
+    let fwd = w.cloud_sun.rgb * wx_hg(0.6, dot(view, sun)) * tau * exp(-tau) * step(0.0, sun.y);
+    let lit = albedo * (SKY_BANK_LIGHT * w.cloud_light.rgb / WX_PI * alpha + fwd);
+    var dist = WX_DECK_FAR;
+    if deck_dist > 0.0 {
+        dist = min(deck_dist, WX_DECK_FAR);
+    }
+    return wx_over_sky(behind, vec4<f32>(lit, alpha), dist);
+}
+
 // The sun disc from the data's texture (its alpha) at the data's size by sun height.
 fn ds_sun(view: vec3<f32>) -> vec3<f32> {
     let ds = frame.data_sky;
@@ -121,14 +200,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         var sky = pic.rgb * pic.a + (wx_stars(view, pixel) + wx_moon_disc(view, pixel)) * air * (1.0 - pic.a);
         sky = mix(sky, frame.data_sky.band_color.rgb, ds_band(el));
         sky += ds_sun(view);
-        if w.cloud_map.w > 0.5 && deck.z > 0.0 {
-            let c = wx_cloud_shade(view, wx_cloud_grad(deck.xy, deck_dx, deck_dy));
-            let clouded = wx_over_sky(sky, c, deck.z);
+        if sky_has_clouds(deck) {
+            let clouded = sky_clouded(sky, view, deck, deck_dx, deck_dy, in.clip.xy);
             // The clouds fade into the fog towards the horizon (the data's clouds fog
             // ends lie inside the cloud dome), the sky behind them does not.
             let cover = 1.0 - w.cloud_map2.z;
             sky = mix(clouded, wx_fog_ray(clouded, vec3<f32>(view.x, mu, view.z), WX_FAR), cover);
         }
+        // The data's cloud banks in front of the weather's clouds (as the original draws
+        // them: readable over its overcast sky).
+        sky = sky_banked(sky, view, deck.z, in.clip.xy);
         if wx_on() && w.precip.y > 0.0 {
             sky = wx_fog_ray(sky, vec3<f32>(view.x, mu, view.z), WX_FAR);
         }
@@ -145,10 +226,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if !ground {
         let air = transmittance(r, mu);
         color += (wx_stars(view, pixel) + wx_moon_disc(view, pixel)) * air;
-        // The cloud deck in front of all of it.
-        if w.cloud_map.w > 0.5 && deck.z > 0.0 {
-            let c = wx_cloud_shade(view, wx_cloud_grad(deck.xy, deck_dx, deck_dy));
-            color = wx_over_sky(color, c, deck.z);
+        // The clouds in front of all of it.
+        if sky_has_clouds(deck) {
+            color = sky_clouded(color, view, deck, deck_dx, deck_dy, in.clip.xy);
         }
     }
     if wx_on() {
@@ -157,6 +237,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             dist = ray_length;
         }
         color = wx_fog_ray(color, vec3<f32>(view.x, mu, view.z), dist);
+    }
+    if !ground {
+        // The data's cloud banks in front of the clouds and of the fog (the original keeps
+        // them readable in heavy fog: notes/observed/presentation/clouds.md).
+        color = sky_banked(color, view, deck.z, in.clip.xy);
     }
     // The overcast sky as seen (src/weather.rs OVERCAST_SKY_SEEN; 1 minus it in stars_y.w).
     color *= 1.0 - w.stars_y.w;

@@ -337,6 +337,10 @@ pub struct Renderer {
     data_sky: crate::data_sky::DataSkyState,
     /// The sun halo, hidden by what stands in front of the sun.
     glare: crate::pass::glare::GlarePass,
+    /// The main view's volumetric clouds (`documentation/rendering/clouds.md`).
+    clouds: crate::pass::clouds::CloudsPass,
+    /// The data's cloud banks on the sky (`pass::sky_banks`).
+    sky_banks: crate::pass::sky_banks::SkyBanksPass,
     /// The effects of the following frames ([`Self::set_effects`]).
     effects: EffectsState,
     effects_settings: EffectsSettings,
@@ -546,6 +550,14 @@ impl Renderer {
         let sky_textures = SkyTextures::new(&ctx, None);
         let mark_textures = MarkTextures::new(&ctx, &[], &[]);
         let glare = crate::pass::glare::GlarePass::new(device, forward.frame_layout(), samples);
+        let clouds = crate::pass::clouds::CloudsPass::new(
+            device,
+            forward.frame_layout(),
+            forward.sky_clouds_layout(),
+            compute,
+        );
+        let sky_banks =
+            crate::pass::sky_banks::SkyBanksPass::new(device, forward.sky_banks_layout());
 
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame uniforms"),
@@ -623,6 +635,8 @@ impl Renderer {
             sky_textures,
             data_sky: crate::data_sky::DataSkyState::default(),
             glare,
+            clouds,
+            sky_banks,
             effects: EffectsState::default(),
             effects_settings: EffectsSettings::default(),
             ships: ShipsState::default(),

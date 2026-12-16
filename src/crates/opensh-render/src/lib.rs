@@ -86,6 +86,7 @@ pub mod screws;
 pub mod shadow;
 pub mod sinking;
 pub mod sky;
+pub mod sky_banks;
 pub mod storm;
 pub mod terrain;
 pub mod ui2d;
@@ -146,11 +147,13 @@ pub use sinking::{
     DebrisPiece, FireSpot, HalfPoses, HullBox, HullHalf, ShipLoss, ShipVisual, ShipsFrame,
 };
 pub use sky::SkyDesc;
+pub use sky_banks::{SkyBank, SkyBanks};
 pub use storm::{FlashFacing, FlashSprite, LensDroplets, LightningFrame, MAX_FLASH_SPRITES};
 pub use surface::WindowSurface;
 pub use terrain::{TerrainFrame, TerrainLook, TerrainSettings, TerrainTileDesc, TerrainTypeLook};
 pub use ui2d::{UiCommand, UiFrame, UiRect, UiTextureHandle};
 pub use upload::{SceneUpload, UploadStep};
 pub use weather::{
-    CloudKind, MissionWeather, NightSky, PrecipitationKind, Weather, WeatherPreset, WeatherSettings,
+    CloudKind, CloudQuality, MissionWeather, NightSky, PrecipitationKind, Weather, WeatherPreset,
+    WeatherSettings,
 };

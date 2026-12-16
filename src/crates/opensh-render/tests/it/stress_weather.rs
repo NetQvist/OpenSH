@@ -305,3 +305,145 @@ fn stress_weather_data_layers_cost() {
         t[0], t[1], t[2], t[3]
     );
 }
+
+/// The volumetric clouds and the data's cloud banks (`documentation/rendering/clouds.md`,
+/// "Cost"): frame + readback at 1920×1080 over the sea, the camera turning 0.2° a frame (so
+/// every frame marches; a still keeps its picture), flat deck against volumetric for the
+/// partly cloudy, overcast and storm presets, and the partly cloudy sky with 2 700
+/// synthetic bank puffs (GWX's count) over each.
+#[test]
+#[ignore]
+fn stress_weather_volumetric_clouds_cost() {
+    use opensh_render::scene::{ColorSpace, TextureData};
+    use opensh_render::{CloudQuality, DataBitmap, SkyBank, SkyBanks};
+    let mut r = match Renderer::new(RendererOptions::default()) {
+        Ok(r) => r,
+        Err(RenderError::NoAdapter(why)) => {
+            eprintln!("skipping: {why}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let scene = r
+        .upload_scene(&SceneDesc {
+            lighting: Lighting::daylight(sun_direction(160.0, 30.0), SkyDesc::default()),
+            ..Default::default()
+        })
+        .unwrap();
+    let mut yaw = 0.0f32;
+    let mut time = |r: &mut Renderer| {
+        let n = 40;
+        let mut t0 = Instant::now();
+        for i in 0..n + 2 {
+            if i == 2 {
+                t0 = Instant::now();
+            }
+            yaw += 0.2f32.to_radians();
+            let cam = Camera::look_at(
+                Vec3::new(0.0, 10.0, 0.0),
+                Vec3::new(100.0 * yaw.sin(), 25.0, -100.0 * yaw.cos()),
+                DEFAULT_FOV_Y,
+                0.5,
+                100_000.0,
+            );
+            r.render_image(&scene.frame(cam), 1920, 1080).unwrap();
+        }
+        t0.elapsed().as_secs_f64() * 1e3 / f64::from(n)
+    };
+    let puff = |life: f32, max: u32, size: f32| DataBitmap {
+        max,
+        life,
+        rate: 10.0,
+        size,
+        size_curve: vec![[0.0, 7.0], [0.2, 15.0]],
+        opacity: 0.045,
+        opacity_curve: vec![[0.0, 0.0], [0.05, 0.7], [0.4, 1.0], [0.6, 0.0]],
+        colours: vec![(0.0, Vec3::ONE)],
+        direction: Vec3::Y,
+        speed: 0.6,
+        wind: 1.0,
+        ..Default::default()
+    };
+    let banks = SkyBanks {
+        banks: (0..18)
+            .map(|i| {
+                let a = i as f32 * std::f32::consts::TAU / 16.0;
+                let (life, max, size) = match i {
+                    0..8 => (600.0, 10, 60.0),
+                    8..16 => (600.0, 70, 15.0),
+                    16 => (70.0, 140, 75.0),
+                    _ => (1200.0, 95, 25.0),
+                };
+                SkyBank {
+                    position: Vec3::new(1200.0 * a.cos(), 55.0, 1200.0 * a.sin()),
+                    radius: 330.0,
+                    cone: 0.0,
+                    drift: Vec3::new(0.0, 0.1, -1.0),
+                    wake_tint: true,
+                    layers: (0..3).map(|_| (0, puff(life, max, size))).collect(),
+                }
+            })
+            .collect(),
+        textures: vec![TextureData {
+            label: "puff".into(),
+            width: 256,
+            height: 256,
+            pixels: (0..256 * 256)
+                .flat_map(|i| {
+                    let (x, y) = (
+                        (i % 256) as f32 / 128.0 - 1.0,
+                        (i / 256) as f32 / 128.0 - 1.0,
+                    );
+                    let a = (1.0 - (x * x + y * y)).clamp(0.0, 1.0);
+                    [240, 240, 240, (a * a * 255.0) as u8]
+                })
+                .collect(),
+            color_space: ColorSpace::Srgb,
+        }],
+    };
+    let presets = [
+        WeatherPreset::Partly,
+        WeatherPreset::Overcast,
+        WeatherPreset::Storm,
+    ];
+    let mut flat = [f64::MAX; 3];
+    let mut vol = [f64::MAX; 3];
+    let mut banked = [f64::MAX; 2];
+    for _ in 0..3 {
+        for (i, p) in presets.iter().enumerate() {
+            r.set_weather(Some(&Weather::preset(*p)));
+            for (q, out) in [
+                (CloudQuality::Flat, &mut flat[i]),
+                (CloudQuality::Volumetric, &mut vol[i]),
+            ] {
+                r.set_weather_settings(WeatherSettings {
+                    clouds: q,
+                    ..WeatherSettings::default()
+                });
+                *out = out.min(time(&mut r));
+            }
+        }
+        r.set_weather(Some(&Weather::preset(WeatherPreset::Partly)));
+        r.set_sky_banks(Some(&banks));
+        for (j, q) in [CloudQuality::Flat, CloudQuality::Volumetric]
+            .iter()
+            .enumerate()
+        {
+            r.set_weather_settings(WeatherSettings {
+                clouds: *q,
+                ..WeatherSettings::default()
+            });
+            banked[j] = banked[j].min(time(&mut r));
+        }
+        r.set_sky_banks(None);
+    }
+    let mut text = String::from("1920x1080 sea, turning, frame + readback:");
+    for (i, p) in presets.iter().enumerate() {
+        text += &format!(" {p:?} flat {:.3} / volumetric {:.3} ms;", flat[i], vol[i]);
+    }
+    text += &format!(
+        " partly with banks: flat {:.3} / volumetric {:.3} ms",
+        banked[0], banked[1]
+    );
+    eprintln!("{text}");
+}

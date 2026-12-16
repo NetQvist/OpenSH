@@ -947,6 +947,7 @@ pub fn run(args: &Args) -> Result<()> {
         opensh_app::funnel_smoke::apply(&vfs, &mut renderer);
         opensh_app::splash::apply(&vfs, &mut renderer);
         opensh_app::prop_wash::apply(&vfs, &mut renderer);
+        opensh_app::sky_banks::apply(&vfs, &mut renderer);
         opensh_app::data_effects::DataEffectSet::load(&vfs, &mut opensh_assets::AssetCache::new())
             .apply(&mut renderer);
         drop(render_tag);

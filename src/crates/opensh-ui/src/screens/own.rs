@@ -55,6 +55,10 @@ pub const QUALITY: u32 = 90360;
 pub const BALANCED: u32 = 90361;
 /// Upscaling: performance.
 pub const PERFORMANCE: u32 = 90362;
+/// Clouds: the flat deck.
+pub const FLAT: u32 = 90363;
+/// Clouds: the volumetric layer.
+pub const VOLUMETRIC: u32 = 90364;
 /// Status: no row selected.
 pub const SELECT_SETTING_FIRST: u32 = 90370;
 /// Status: how to change a setting.

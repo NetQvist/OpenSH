@@ -105,6 +105,12 @@ pub fn apply(
     let sun_elevation = clock_sky.map_or(args.sun_elevation, |c| c.0.1);
     let weather = weather(args);
     renderer.set_weather(weather.as_ref());
+    if let Some(clouds) = args.clouds {
+        renderer.set_weather_settings(opensh_render::WeatherSettings {
+            clouds,
+            ..renderer.weather_settings()
+        });
+    }
     // Animated textures step with the sea clock (`--time`).
     renderer.set_material_clock(args.time);
     renderer.set_night_sky(Some(&night.unwrap_or_else(|| default_night(args))));
@@ -124,6 +130,7 @@ pub fn apply(
     }
     if let Some(vfs) = opensh_app::data::try_open_vfs(&args.data)? {
         opensh_app::clouds::apply(&vfs, renderer)?;
+        opensh_app::sky_banks::apply(&vfs, renderer);
         if let Some(picture) = opensh_app::caustics::load(&vfs) {
             opensh_app::caustics::apply(renderer, &picture);
         }

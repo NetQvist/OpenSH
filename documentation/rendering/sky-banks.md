@@ -1,0 +1,78 @@
+# Rendering: the data's cloud banks on the sky
+
+The sky scene's particle emitters (`data/scene.sim`, `notes/formats/sky-scene.md`, "Cloud
+banks") drawn as faint soft sprites ("puffs") around the viewer. Only a set whose file
+carries cloud emitters has them (GWX today: 18 banks); stock's file is empty and OAE's holds
+another sky effect only, so neither draws any. Nothing is keyed to a set: the reader takes
+every emitter whose bitmaps are all named `cloud_puff`.
+
+## Reading (`opensh_app::sky_banks`)
+
+- `read` walks every node of the sky simulation file, takes each `ParticleGenerator` /
+  `FastParticleGenerator` with the generator reader (`opensh_assets::particle_gen`) and its
+  `SphereRadius`, `Wind.GlobalWind`, `UseShipWakeColor` and `IsDensityModifierActive`.
+- `load` keeps the cloud emitters, resolves their textures (embedded in the file) and turns
+  each bitmap into the renderer's `DataBitmap` with the weapons' effects' conversion
+  (`data_effects::data_bitmap`: global scales, colour keys to linear, the colour keys'
+  opacity as the opacity curve), then back from metres to the sky scene's units.
+- Hooks: `sky_banks::apply(&vfs, &mut renderer)` in the game window, the headless stills
+  and the viewer (`Renderer::set_sky_banks`).
+
+## Placing the puffs (`opensh_render::sky_banks`)
+
+Closed form from the effects' clock, no state: each of a layer's
+`min(MaxParticles, rate × life)` puffs lives its data life over and over, its phase spread
+evenly over the life (the banks are fully formed on the first frame), reborn at a new
+random place on its bank's emission disc (radius `EmissionArea[0]`, across the bitmap's
+direction). Over its age it rises along its direction at its speed and creeps with the
+bank's own `GlobalWind` drift × the bitmap's `WindCoef`; size × the size curve, opacity ×
+the opacity curve, colour from the keys, a random turn. Positions are the sky scene's own
+(the viewer at the origin), so the banks stay put around the viewer as the sky does.
+
+*Our reading / choices*:
+- The sky scene's units are drawn as they stand in a rotation-only view (the banks at
+  1100–1400 units round the viewer against GWX's dome of about 2500 and its sky objects at
+  2250); only the angles matter.
+- `Weight` is not applied: as a share of gravity in these units it would drop every puff
+  out of the sky within its 600 s life.
+- A puff wider than about 30° (half its size over its distance above `ENCLOSED_REACH`
+  0.27) is faded by that excess to the power `ENCLOSED_FADE` (2; *our fit*): drawn as the
+  data gives it, GWX's overhead bank (a hundred puffs, many wider than their distance)
+  veils the whole sky in flat grey; faded so, it leaves a soft blotchy texture overhead,
+  as an agent playing the original with GWX sees it (`notes/observed/presentation/
+  clouds.md`).
+- Opacity × `OPACITY_FIT` 4 (*our fit* to the same observations and the observer's
+  screenshots: as read, the banks only grey the sky a little). The data's blend mode is
+  alpha (`Blending` 0) and the puffs face the camera (`Alignement` 0, no aspect stretch in
+  the data); the textures' own alpha (mean 0.1–0.35) and the size and opacity curves are
+  applied as read.
+- The puffs keep their data spin (0 in every bank: no random turn).
+- The wake's colour (`UseShipWakeColor`; the colour tables' `ShipWakeAboveWaterColor`,
+  linear, as the foam takes it) multiplies the puffs of the banks that ask for it.
+
+## Drawing (`pass::sky_banks`, `shaders/sky_banks.wgsl`, `sky.wgsl` `sky_banked`)
+
+Main view only, with any clouds setting but Off, outdoors over the sky background. The
+puffs are drawn as camera-facing sprites into a quarter-resolution `Rgba16Float` picture,
+summed without sorting (rgb opacity × colour × texture, a opacity; the puffs are faint, so
+the sum stands for an optical depth). The sky pass (group 2) reads it where nothing else is
+drawn: coverage `1 − e^(−Σa)`. With the data's sky picture the mean colour is a display
+colour as the picture's (keys × texture × wake colour, in the picture's radiance). With
+the model sky it is lit as the flat deck is (its light from above over π ×
+`SKY_BANK_LIGHT` 1.6, *our fit*: the streaks a little paler than the cover, and the sun's
+forward lobe through it), then faded by the air out to the deck's distance along the view
+(`wx_over_sky`). The banks stand in front of the sky picture, sun, moon, stars, both cloud
+layers and the fog on the sky (the original keeps them readable in heavy fog), behind all
+world geometry. Not in the sea's reflection or the secondary view.
+
+## Cost
+
+About 2 700 puffs in GWX (8 horizon banks of 30 large puffs, 8 of 195–225 small ones, the
+overhead bank's 425 and the high southern bank's 285): CPU placement and a 130 KB upload
+per frame, the draw at a quarter resolution. Measured with the clouds (`clouds.md`, Cost).
+
+## Not yet
+
+The banks in the sea's reflection (the data sets `WaterReflection` on); the bank picture in
+the secondary view; `IsDensityModifierActive` (0 on every bank, so nothing thins them with
+the weather); `SphereRadius` (3000 on every bank, its meaning unknown).

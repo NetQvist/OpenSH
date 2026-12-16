@@ -10,6 +10,7 @@ mod real_mod_options;
 mod real_profile;
 mod real_prop_wash;
 mod real_ship_spray;
+mod real_sky_banks;
 mod real_sky_layers;
 mod real_sprites;
 mod real_wake_rules;

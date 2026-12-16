@@ -17,8 +17,9 @@ Constants that observation could confirm, by priority: `open-values.md`.
    boats' hull bubble generators (`rendering/moving-parts.md`), the flak and aircraft effects
    of the particle library (`effects/particles.md`, "Effects from the data"). The charges',
    shells' and guns' effect links, the shells' traces, the oil spots on a slick, the rooms'
-   lamp glow, the clear cloud layer and the `CloudsColor` tint, the sky's `reflex_*` picture
-   on the sea, the generator reader, the impact shake and blur and the storm's droplet keys
+   lamp glow, the clear cloud layer and the `CloudsColor` tint, the sky scene's cloud banks
+   (GWX, `rendering/sky-banks.md`; their reflection and `SphereRadius` not yet), the sky's
+   `reflex_*` picture on the sea, the generator reader, the impact shake and blur and the storm's droplet keys
    are read. M; `opensh-app`, `opensh-render`.
 6. **Daylight look against the observed series** (`notes/observed/presentation/daylight.md`,
    "Open"): the sky is the data's picture as stored at every hour; the sea is not yet: at
@@ -58,7 +59,9 @@ Constants that observation could confirm, by priority: `open-values.md`.
 20. **Rendering not yet drawn** (each file's "Not yet"): reflections of blended geometry,
     particles and crests, refraction (`rendering/reflections.md`, `rendering/ocean.md`); under
     water sun shafts, wakes fogged, the waterline meniscus and dark specks, the underside of
-    foam (`rendering/under-water.md`); volumetric clouds, snow cover (`rendering/weather.md`);
+    foam (`rendering/under-water.md`); volumetric clouds in the reflection and secondary view,
+    the clouds setting on the graphics page (`rendering/clouds.md`), snow cover
+    (`rendering/weather.md`);
     holes through plating, deck marks, smoke staining (`rendering/hull-marks.md`); steam where
     fire meets water, lasting wetness, the camera following a sinking ship under water, debris
     by ship type (`rendering/sinking.md`); bomb shock rings, tracer colours by nation, more than

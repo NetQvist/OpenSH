@@ -237,6 +237,10 @@ pub struct Args {
     /// Override the weather's fog visibility in metres.
     #[arg(long)]
     visibility: Option<f32>,
+    /// How the clouds are drawn: off, flat (the 2.5D deck) or volumetric (default;
+    /// `documentation/rendering/clouds.md`).
+    #[arg(long)]
+    clouds: Option<opensh_render::CloudQuality>,
     /// Time of day as HH:MM UTC: the sun, moon and stars from the date (`--date`, default
     /// 19410601) and place (`--lat`, `--lon`), instead of `--sun-azimuth/--sun-elevation`.
     #[arg(long)]

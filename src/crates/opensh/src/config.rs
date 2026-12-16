@@ -222,7 +222,7 @@ fn graphics_text(g: &GraphicsOptions) -> String {
     format!(
         "FullScreenMode={mode}\nAdaptiveVSync={}\nFrameCap={}\nRenderScale={}\nGamma={:.2}\n\
          AntiAliasing={}\nAnisotropy={}\nShadows={}\nBloom={}\nFieldOfView={}\nSharpen={}\n\
-         UiFilter={}\nCrispText={}\nSurfaceDetail={}\nReflections={}\nUpscaling={}\n\
+         UiFilter={}\nCrispText={}\nSurfaceDetail={}\nReflections={}\nClouds={}\nUpscaling={}\n\
          MotionBlur={}\nHdrOutput={}\nPaperWhite={}\n",
         flag(g.adaptive_vsync),
         g.frame_cap,
@@ -238,6 +238,7 @@ fn graphics_text(g: &GraphicsOptions) -> String {
         flag(g.crisp_text),
         flag(g.surface_detail),
         opensh_ui::settings::reflections_key(g.reflections),
+        opensh_ui::settings::clouds_key(g.clouds),
         opensh_ui::settings::upscaling_key(g.upscaling),
         flag(g.motion_blur),
         flag(g.hdr),
@@ -302,6 +303,9 @@ fn read_graphics(ini: &Ini, g: &mut GraphicsOptions) {
     }
     if let Some(r) = word("Reflections").and_then(opensh_ui::settings::reflections_from_key) {
         g.reflections = r;
+    }
+    if let Some(c) = word("Clouds").and_then(opensh_ui::settings::clouds_from_key) {
+        g.clouds = c;
     }
     if let Some(u) = word("Upscaling").and_then(opensh_ui::settings::upscaling_from_key) {
         g.upscaling = u;
@@ -526,6 +530,7 @@ mod tests {
         g.crisp_text = false;
         g.surface_detail = true;
         g.reflections = opensh_ui::settings::Reflections::Low;
+        g.clouds = opensh_ui::settings::CloudQuality::Flat;
         g.upscaling = opensh_ui::settings::Upscaling::Balanced;
         g.motion_blur = true;
         g.hdr = true;
@@ -534,7 +539,7 @@ mod tests {
         assert_eq!(back.video.graphics, s.video.graphics);
         let odd = from_text(
             b"[Video]\nRenderScale=900\nAnisotropy=12\nAntiAliasing=SSAA\nFieldOfView=5\n\
-              Sharpen=300\nUiFilter=pixels\nReflections=low\nAntiAliasing=taa\nPaperWhite=9\n",
+              Sharpen=300\nUiFilter=pixels\nReflections=low\nAntiAliasing=taa\nPaperWhite=9\nClouds=off\n",
             Settings::default(),
         );
         let g = &odd.video.graphics;
@@ -544,6 +549,7 @@ mod tests {
         assert_eq!(g.sharpen, 100);
         assert_eq!(g.ui_filter, opensh_ui::settings::UiFilter::Pixels);
         assert_eq!(g.reflections, opensh_ui::settings::Reflections::Low);
+        assert_eq!(g.clouds, opensh_ui::settings::CloudQuality::Off);
         assert!(g.crisp_text, "missing keys keep the defaults");
     }
 

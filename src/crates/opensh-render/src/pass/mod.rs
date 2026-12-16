@@ -15,6 +15,7 @@ macro_rules! with_frame {
 }
 
 pub(crate) mod bloom;
+pub(crate) mod clouds;
 pub(crate) mod compose;
 pub(crate) mod effects;
 pub(crate) mod exposure;
@@ -24,6 +25,7 @@ pub(crate) mod ocean;
 pub(crate) mod precip;
 pub(crate) mod reflection;
 pub(crate) mod shadow;
+pub(crate) mod sky_banks;
 pub(crate) mod taa;
 pub(crate) mod terrain;
 pub(crate) mod tonemap;

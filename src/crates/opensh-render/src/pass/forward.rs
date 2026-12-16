@@ -36,6 +36,10 @@ pub(crate) struct ForwardPass {
     forward_module: wgpu::ShaderModule,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     sky: wgpu::RenderPipeline,
+    /// The sky's group 1: the volumetric clouds' picture (`pass::clouds`).
+    sky_clouds_layout: wgpu::BindGroupLayout,
+    /// The sky's group 2: the data's cloud banks' picture (`pass::sky_banks`).
+    sky_banks_layout: wgpu::BindGroupLayout,
     /// MSAA sample count of the pipelines.
     samples: u32,
     /// The main view's opaque and masked draws as a render bundle (`frame.md`, "Render
@@ -154,7 +158,23 @@ impl ForwardPass {
             bind_group_layouts: &[Some(&frame_layout), Some(&material_layout)],
             immediate_size: 0,
         });
-        let sky = sky_pipeline(device, &frame_layout, samples);
+        let sky_clouds_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sky clouds"),
+            entries: &[
+                uniform_entry(0, wgpu::ShaderStages::FRAGMENT),
+                texture_entry(1, true),
+                texture_entry(2, true),
+                sampler_entry(3),
+            ],
+        });
+        let sky_banks_layout = super::sky_banks::sky_layout(device);
+        let sky = sky_pipeline(
+            device,
+            &frame_layout,
+            &sky_clouds_layout,
+            &sky_banks_layout,
+            samples,
+        );
         let mut pass = Self {
             frame_layout,
             material_layout,
@@ -162,6 +182,8 @@ impl ForwardPass {
             forward_module,
             pipelines: HashMap::new(),
             sky,
+            sky_clouds_layout,
+            sky_banks_layout,
             samples,
             bundle: DrawBundle::default(),
         };
@@ -173,7 +195,13 @@ impl ForwardPass {
     /// stay).
     pub fn set_samples(&mut self, device: &wgpu::Device, samples: u32) {
         self.make_pipelines(device, samples);
-        self.sky = sky_pipeline(device, &self.frame_layout, samples);
+        self.sky = sky_pipeline(
+            device,
+            &self.frame_layout,
+            &self.sky_clouds_layout,
+            &self.sky_banks_layout,
+            samples,
+        );
     }
 
     fn make_pipelines(&mut self, device: &wgpu::Device, samples: u32) {
@@ -200,12 +228,24 @@ impl ForwardPass {
         &self.frame_layout
     }
 
+    /// The sky pipeline's group 1 layout (`pass::clouds` makes its groups).
+    pub fn sky_clouds_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.sky_clouds_layout
+    }
+
+    /// The sky pipeline's group 2 layout (`pass::sky_banks` makes its groups).
+    pub fn sky_banks_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.sky_banks_layout
+    }
+
     /// Group 1 layout (also used by the masked shadow casters).
     pub fn material_layout(&self) -> &wgpu::BindGroupLayout {
         &self.material_layout
     }
 
-    /// Records the pass: `clear` is the background colour (ignored by the sky); `terrain`
+    /// Records the pass: `clear` is the background colour (ignored by the sky), `sky` the
+    /// sky's clouds and banks groups when the sky is drawn (`pass::clouds`,
+    /// `pass::sky_banks`); `terrain`
     /// and then `ocean` (prepared for this frame, with the view's reflection picture) are
     /// drawn after opaque and masked geometry; `keep_depth`
     /// stores the depth buffer for a later pass (the effects' soft particles); `bundle`
@@ -218,7 +258,7 @@ impl ForwardPass {
         encoder: &mut wgpu::CommandEncoder,
         cx: &PassContext<'_>,
         clear: Vec3,
-        sky: bool,
+        sky: Option<(&wgpu::BindGroup, &wgpu::BindGroup)>,
         terrain: Option<&TerrainPass>,
         ocean: Option<(&OceanPass, &wgpu::BindGroup)>,
         keep_depth: bool,
@@ -313,8 +353,10 @@ impl ForwardPass {
         if let Some((ocean, reflection)) = ocean {
             ocean.draw(&mut pass, reflection, stats);
         }
-        if sky {
+        if let Some((clouds, banks)) = sky {
             pass.set_pipeline(&self.sky);
+            pass.set_bind_group(1, clouds, &[]);
+            pass.set_bind_group(2, banks, &[]);
             pass.draw(0..3, 0..1);
         }
         self.draw_batches(&mut pass, cx, blended, stats);
@@ -425,6 +467,8 @@ fn forward_pipeline(
 fn sky_pipeline(
     device: &wgpu::Device,
     frame_layout: &wgpu::BindGroupLayout,
+    clouds_layout: &wgpu::BindGroupLayout,
+    banks_layout: &wgpu::BindGroupLayout,
     samples: u32,
 ) -> wgpu::RenderPipeline {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -433,7 +477,7 @@ fn sky_pipeline(
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("sky"),
-        bind_group_layouts: &[Some(frame_layout)],
+        bind_group_layouts: &[Some(frame_layout), Some(clouds_layout), Some(banks_layout)],
         immediate_size: 0,
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {

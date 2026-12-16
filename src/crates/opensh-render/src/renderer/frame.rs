@@ -310,6 +310,43 @@ impl Renderer {
             reflection.as_ref(),
             scratch,
         );
+        // The main view's volumetric clouds (`documentation/rendering/clouds.md`).
+        let volumetric = main
+            && !indoor
+            && !self.camera_under_water
+            && matches!(lighting.background, Background::Sky(_))
+            && self.weather.settings.clouds == crate::weather::CloudQuality::Volumetric;
+        let volume = self.weather.volume;
+        self.clouds.prepare(
+            &self.ctx.device,
+            &self.ctx.queue,
+            volumetric.then_some(crate::pass::clouds::CloudsInput {
+                camera: &camera,
+                aspect,
+                origin: self.render_origin,
+                size: (width, height),
+                weather: &weather_uniforms,
+                volume: &volume,
+            }),
+        );
+        // The data's cloud banks (`documentation/rendering/sky-banks.md`): with any clouds.
+        let banks = main
+            && !indoor
+            && !self.camera_under_water
+            && matches!(lighting.background, Background::Sky(_))
+            && self.weather.settings.clouds.on();
+        let wake = crate::data_sky::srgb_to_linear(self.ocean.look().wake);
+        self.sky_banks.prepare(
+            &self.ctx.device,
+            &self.ctx.queue,
+            banks.then_some(crate::pass::sky_banks::BanksInput {
+                camera: &camera,
+                aspect,
+                size: (width, height),
+                time: self.effects.time,
+                tint: wake,
+            }),
+        );
         // The sky just above the horizon (all azimuths) and how much the sun can glitter
         // (its height, the clouds' mean transmittance): the meter's ceiling.
         let metering = (
@@ -509,12 +546,18 @@ impl Renderer {
         let reflection = self
             .reflection
             .ocean_bind_group(slot, passes.reflection.is_some());
+        if main {
+            self.clouds.record(encoder, cx.frame_bind_group);
+            self.sky_banks.record(encoder);
+        }
         self.forward.record(
             device,
             encoder,
             &cx,
             passes.clear,
-            passes.sky,
+            passes
+                .sky
+                .then(|| (self.clouds.sky_group(main), self.sky_banks.sky_group(main))),
             passes.terrain.then_some(&self.terrain),
             passes.ocean.then_some((&self.ocean, reflection)),
             self.effects_pass.count() > 0

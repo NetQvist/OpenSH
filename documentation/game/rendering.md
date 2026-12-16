@@ -290,7 +290,8 @@
   not simulated yet). Every frame `set_weather` gets the shown simulation time (rain,
   cloud drift) and the world position of the render origin (clouds stay put), and
   `set_night_sky` the night sky. The data's cloud textures are set once per renderer
-  (`opensh_app::clouds`). The headless log prints the weather (cover, deck, visibility).
+  (`opensh_app::clouds`), and the data set's cloud banks once (`opensh_app::sky_banks`,
+  `documentation/rendering/sky-banks.md`; GWX only). The headless log prints the weather (cover, deck, visibility).
 - **Land and harbours** (`land.rs`; `world.md`, "Using the terrain in a frame"): the world
   data of a data set (`LandData`: terrain database, land cover, harbour locations by
   area) is opened once (window: at the first mission start). Per mission `Land` sets the

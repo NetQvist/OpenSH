@@ -133,7 +133,9 @@ during the mission) belong to the simulation; the renderer only draws the curren
   shows that colour (pale blue-grey by day, grey under a deck, blue at dusk; observed by an agent
   playing the original stock game, `notes/observed/presentation/daylight.md`); ours had been grey-white by day and
   darker than the sea at dusk. Without a water look the physical colour stays.
-- **Clouds**: one 2.5D deck on a sphere shell at the cloud base, ray-intersected per pixel
+- **Clouds** (the `Flat` setting, and everywhere but the main view's sky with `Volumetric`,
+  `clouds.md`; the data's cloud banks on top, `sky-banks.md`): one 2.5D deck on a sphere
+  shell at the cloud base, ray-intersected per pixel
   (sky) or per reflection (ocean: averaged over the reflected rays' cone, below). Optical depth from the map ×
   kind; opacity 1 − e^−τ, light under it two-stream diffuse transmittance 1 / (1 + 0.1125 τ)
   of the light on top (sun at the deck, sky, moon), greyed towards the overcast
@@ -248,7 +250,7 @@ replaces the atmosphere model's reflected sky by one texture lookup).
 `--clock HH:MM` (UTC; sun, moon and stars from `--date YYYYMMDD`, default 19410601, and
 `--lat`/`--lon`, default 50 N 20 W), `--wind` (default from the preset). The existing
 `--time` stays the sea clock in seconds (it also drives the rain and clouds), so the time
-of day is `--clock`. The data's cloud textures are loaded with `--data`. The view azimuth
+of day is `--clock`. `--clouds off|flat|volumetric` picks the clouds setting (`clouds.md`). The data's cloud textures are loaded with `--data`. The view azimuth
 is −`--yaw`. Screenshots (`tools/local/weather/`, 1280×720, the 7C unit, ocean):
 
 ```
@@ -271,8 +273,8 @@ than the sky.
 
 ### Not yet
 
-Volumetric or layered clouds (one 2.5D deck; no cloud tops from above, no god rays),
-temporal reprojection, snow cover on surfaces, the data's cloud dome as a mesh (the deck
+Cloud tops from above and god rays (the volumetric layer, `clouds.md`, is drawn in the main
+view only), snow cover on surfaces, the data's cloud dome as a mesh (the deck
 stays our sphere shell at the cloud base; its textures, tiling and colour are the data's,
 "Clouds from the data"), the clear-weather texture's own colour (only its alpha is used),
 the sea's night colour (above).

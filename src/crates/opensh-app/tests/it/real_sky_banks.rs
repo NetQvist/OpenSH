@@ -1,0 +1,97 @@
+//! Real-data test for the sky scene's cloud banks (`documentation/rendering/sky-banks.md`;
+//! `notes/formats/sky-scene.md`, "Cloud banks"): GWX's sky simulation file carries cloud
+//! emitters, stock's and OAE's none. Ignored by default; run with
+//! `cargo test -p opensh-app --release --test it real_sky_banks:: -- --ignored --nocapture`.
+
+use opensh_app::sky_banks;
+
+#[test]
+#[ignore]
+fn real_sky_banks_only_where_the_data_has_them() {
+    for (label, vfs) in opensh_testkit::data_sets() {
+        let mut cache = opensh_assets::AssetCache::default();
+        let all = sky_banks::read(&vfs, &mut cache);
+        for b in &all {
+            let g = &b.generator;
+            println!(
+                "[{label}] {} at {:.1?} (dist {:.0}, elev {:.1} deg) sphere {} drift {:.3?} wake {} dens {} kind {:?} life {} run {} area {:?} global {:?}",
+                b.name,
+                b.position,
+                b.position.length(),
+                b.position
+                    .y
+                    .atan2(b.position.x.hypot(b.position.z))
+                    .to_degrees(),
+                b.sphere_radius,
+                b.drift,
+                b.ship_wake_color,
+                b.density_modifier,
+                g.kind,
+                g.life_time,
+                g.run_mode,
+                g.emission_area,
+                g.global,
+            );
+            for p in &g.bitmaps {
+                println!(
+                    "    {:?} mat {:?} max {} life {:?} rate {} var {} size {} var {} curve {:?} dir {:?} speed {} var {} drag {} weight {} op {} var {} curve {:?} cols {:?} colop {:?} scale {} spin {} {} wind {} start {:?} align {}",
+                    p.name,
+                    p.material.is_some(),
+                    p.max_particles,
+                    p.life,
+                    p.rate,
+                    p.rate_variation,
+                    p.size,
+                    p.size_variation,
+                    p.size_curve.0,
+                    p.direction,
+                    p.speed,
+                    p.speed_variation,
+                    p.drag,
+                    p.weight,
+                    p.opacity,
+                    p.opacity_variation,
+                    p.opacity_curve.0,
+                    p.colours,
+                    p.colour_opacity.0,
+                    p.colour_scale,
+                    p.spin_angle,
+                    p.spin_variation,
+                    p.wind_coef,
+                    p.time_to_start,
+                    p.alignment
+                );
+            }
+        }
+        if let Some(sb) = sky_banks::load(&vfs, &mut cache) {
+            for t in &sb.textures {
+                let n = (t.width * t.height) as f64;
+                let mut s = [0f64; 4];
+                for p in t.pixels.chunks_exact(4) {
+                    for c in 0..4 {
+                        s[c] += f64::from(p[c]);
+                    }
+                }
+                let amax = t.pixels.chunks_exact(4).map(|p| p[3]).max().unwrap_or(0);
+                let border = (0..t.width)
+                    .map(|x| t.pixels[(x * 4 + 3) as usize])
+                    .max()
+                    .unwrap_or(0);
+                println!(
+                    "[{label}] texture {} {}x{}: mean rgba {:.0?} alpha max {amax} top-row alpha max {border}",
+                    t.label,
+                    t.width,
+                    t.height,
+                    s.map(|v| v / n)
+                );
+            }
+        }
+        let banks = all.iter().filter(|b| sky_banks::is_bank(b)).count();
+        println!("[{label}] {} emitters, {banks} cloud banks", all.len());
+        if label == "gwx" {
+            assert_eq!(banks, 18, "[gwx]");
+        } else {
+            assert_eq!(banks, 0, "[{label}]");
+        }
+    }
+}

@@ -398,6 +398,17 @@ impl Renderer {
         self.weather.settings
     }
 
+    /// Sets the data set's cloud banks on the sky (`None`: none;
+    /// `documentation/rendering/sky-banks.md`), uploading their textures.
+    pub fn set_sky_banks(&mut self, banks: Option<&crate::SkyBanks>) {
+        self.sky_banks.set(&self.ctx.device, &self.ctx.queue, banks);
+    }
+
+    /// Whether the data set's cloud banks are set.
+    pub fn has_sky_banks(&self) -> bool {
+        self.sky_banks.has_banks()
+    }
+
     /// Changes the weather quality (clamped).
     pub fn set_weather_settings(&mut self, settings: WeatherSettings) {
         self.weather.set_settings(settings);

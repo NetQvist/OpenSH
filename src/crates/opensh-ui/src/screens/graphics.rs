@@ -21,7 +21,7 @@ use super::own;
 use super::{Action, Nav, Screen, ScreenCtx};
 use crate::format::{Arg, format};
 use crate::settings::{
-    AntiAliasing, FOV_MAX, FOV_MIN, FullScreenMode, GAMMA_RANGE, GraphicsOptions,
+    AntiAliasing, CloudQuality, FOV_MAX, FOV_MIN, FullScreenMode, GAMMA_RANGE, GraphicsOptions,
     PAPER_WHITE_RANGE, RENDER_SCALE_RANGE, Reflections, ReplayOptions, SHARPEN_MAX, ShadowQuality,
     UPSCALING, UiFilter, Upscaling, VideoSettings,
 };
@@ -136,11 +136,13 @@ pub enum Row {
     /// Record every game as a replay (`[Replays] Record`; not a video setting: the page
     /// keeps it in its own [`ReplayOptions`]).
     RecordReplays,
+    /// The weather's clouds: off, flat or volumetric.
+    Clouds,
 }
 
 impl Row {
     /// The rows, top to bottom.
-    pub const ALL: [Row; 21] = [
+    pub const ALL: [Row; 22] = [
         Row::WindowMode,
         Row::Resolution,
         Row::VSync,
@@ -152,6 +154,7 @@ impl Row {
         Row::Anisotropy,
         Row::Shadows,
         Row::Reflections,
+        Row::Clouds,
         Row::Bloom,
         Row::FieldOfView,
         Row::Sharpen,
@@ -194,7 +197,9 @@ impl Row {
             | Row::CrispText
             | Row::SurfaceDetail
             | Row::Reflections => own::GRAPHICS_NOTES + self as u32,
-            Row::RecordReplays => own::OPTION_NOTES + self as u32 - Self::GRAPHICS_BLOCK,
+            Row::RecordReplays | Row::Clouds => {
+                own::OPTION_NOTES + self as u32 - Self::GRAPHICS_BLOCK
+            }
             _ => own::GRAPHICS_STEP,
         }
     }
@@ -300,6 +305,11 @@ fn value_text(
         },
         Row::Shadows => level(g.shadows.key()),
         Row::Reflections => level(crate::settings::reflections_key(g.reflections)),
+        Row::Clouds => line(match g.clouds {
+            CloudQuality::Off => own::OFF,
+            CloudQuality::Flat => own::FLAT,
+            CloudQuality::Volumetric => own::VOLUMETRIC,
+        }),
         Row::Bloom => on(g.bloom),
         Row::FieldOfView => n(own::DEGREES, &g.fov),
         Row::Sharpen => match g.sharpen {
@@ -433,6 +443,9 @@ pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> Vi
         Row::Reflections => {
             let list = [Reflections::Off, Reflections::Low, Reflections::High];
             g.reflections = step(&list, g.reflections, dir, |r| r as u8 as f64);
+        }
+        Row::Clouds => {
+            g.clouds = step(&crate::settings::CLOUDS, g.clouds, dir, |c| c as u8 as f64);
         }
         Row::Bloom => g.bloom = dir > 0,
         Row::FieldOfView => {
