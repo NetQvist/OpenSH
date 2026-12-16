@@ -51,6 +51,12 @@ fn scenario(seed: u64) -> SimState {
             speed: r.next() * 6.0,
             ..Body::default()
         };
+        // Every fifth unit lies still (moored: physics skips her while at rest).
+        let body = if k % 5 == 1 {
+            Body { speed: 0.0, ..body }
+        } else {
+            body
+        };
         let side = if k % 3 == 0 { Side::Axis } else { Side::Allies };
         let id = if k % 10 == 9 {
             let mut b = body;
@@ -137,6 +143,69 @@ fn broad_phase_matches_every_pair() {
         }
     }
     assert!(gained > 100 && collisions > 0, "{gained} {collisions}");
+    assert_eq!(
+        opensh_sim::save::differences(&brute, &broad),
+        Vec::<String>::new()
+    );
+}
+
+/// The scenario with the player's boat in the middle of it: most units out of play
+/// (`detail`), a few in play round her, so collisions look only round those few.
+#[test]
+fn with_few_in_play_the_broad_phase_matches_every_pair() {
+    let with_player = || {
+        let mut state = scenario(17);
+        // One side round her: only her reach keeps them in play.
+        for u in &mut state.units {
+            u.side = Side::Allies;
+        }
+        // Spread eight times wider, the touching pairs kept: a handful near her.
+        for i in 0..UNITS {
+            state.bodies[i].position *= 8.0;
+            if i % 25 == 24 {
+                state.bodies[i].position =
+                    state.bodies[i - 1].position + DVec3::new(30.0, 0.0, 5.0);
+            }
+        }
+        let boat = state.add_class(boat_class());
+        // Beside unit 0, so she touches it.
+        let at = state.bodies[0].position + DVec3::new(-60.0, 0.0, 0.0);
+        state.spawn(
+            "player",
+            UnitKind::Submarine,
+            Side::Axis,
+            boat,
+            true,
+            Body {
+                position: at,
+                ..Body::default()
+            },
+        );
+        state
+    };
+    let mut brute = with_player();
+    brute.set_brute_force_pairs(true);
+    let mut broad = with_player();
+    let mut collisions = 0;
+    for k in 0..600 {
+        let (a, b) = (tick(&mut brute), tick(&mut broad));
+        assert_eq!(
+            format!("{a:?}"),
+            format!("{b:?}"),
+            "events differ at tick {k}"
+        );
+        collisions += a
+            .iter()
+            .filter(|e| matches!(e.kind, opensh_sim::SimEventKind::Collision { .. }))
+            .count();
+    }
+    let (_, kinematic, _) = opensh_sim::detail::DetailState::counts(&broad);
+    let (full, ..) = opensh_sim::detail::DetailState::counts(&broad);
+    assert!(
+        full <= 8 && kinematic > UNITS / 2,
+        "{full} in play, {kinematic} out"
+    );
+    assert!(collisions > 0);
     assert_eq!(
         opensh_sim::save::differences(&brute, &broad),
         Vec::<String>::new()

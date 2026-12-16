@@ -208,6 +208,85 @@ fn shape(state: &SimState, hulls: &Hulls, id: UnitId) -> Option<Shape> {
     Some(s)
 }
 
+/// The shapes of the tick, in id order: every hull's, or, with at most [`FEW_IN_PLAY`] hulls
+/// in play (and not comparing with the brute force), those in play and the hulls out of
+/// play close enough to touch one (no two hulls out of play touch). A hull's bound lies
+/// within its class's [`extent`] of its origin, so one whose origin is farther from a
+/// bound in play than that bound's half-diagonal plus the extent cannot touch it.
+fn gather_shapes(state: &SimState, hulls: &Hulls, shapes: &mut Vec<Shape>) {
+    let full = |id: UnitId| state.detail.full(id);
+    let hull_kind = |id: UnitId| {
+        let u = &state.units[id.index()];
+        u.alive && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
+    };
+    let in_play = state
+        .live_ids()
+        .filter(|&id| full(id) && hull_kind(id))
+        .count();
+    if state.scratch.brute_force || in_play > FEW_IN_PLAY {
+        refill(
+            shapes,
+            state.live_ids().filter_map(|id| shape(state, hulls, id)),
+        );
+        return;
+    }
+    shapes.clear();
+    let in_play: Vec<Shape> = state
+        .live_ids()
+        .filter(|&id| full(id))
+        .filter_map(|id| shape(state, hulls, id))
+        .collect();
+    let mut extents: Vec<Option<f64>> = Vec::new();
+    let mut k = 0;
+    for id in state.live_ids() {
+        if k < in_play.len() && in_play[k].id == id {
+            shapes.push(in_play[k].clone());
+            k += 1;
+            continue;
+        }
+        if full(id) || !hull_kind(id) {
+            continue;
+        }
+        let c = state.units[id.index()].class.0 as usize;
+        if extents.len() <= c {
+            extents.resize(c + 1, None);
+        }
+        let e = *extents[c].get_or_insert_with(|| extent(state, hulls, id));
+        let p = state.bodies[id.index()].position;
+        let origin = DVec2::new(p.x, p.z);
+        // Not "beyond": a NaN size or position is tested, as every pair is.
+        let near = in_play.iter().any(|s| {
+            origin
+                .distance(s.bound.centre)
+                .partial_cmp(&(s.bound.half.length() + e))
+                != Some(std::cmp::Ordering::Greater)
+        });
+        if near && let Some(s) = shape(state, hulls, id) {
+            shapes.push(s);
+        }
+    }
+}
+
+/// How far from a hull's origin its bound reaches (m, horizontal): the bound's centre
+/// offset plus its half-diagonal (`shape`), for unit `id`'s class.
+fn extent(state: &SimState, hulls: &Hulls, id: UnitId) -> f64 {
+    let (length, beam) = match &state.class_of(id).params {
+        ClassParams::Ship(p) => (p.hull.length, p.hull.beam),
+        ClassParams::Submarine(p) => (p.ship.hull.length, p.ship.hull.beam),
+        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => return f64::NAN,
+    };
+    let boxes = hulls
+        .of_class(state.units[id.index()].class)
+        .and_then(|d| d.shape.as_ref().map(|h| (h.lo, h.hi)));
+    match boxes {
+        Some((lo, hi)) => {
+            let (c, h) = ((lo + hi) / 2.0, (hi - lo) / 2.0);
+            c.x.hypot(c.z) + h.x.hypot(h.z)
+        }
+        None => (length / 2.0).hypot(beam / 2.0),
+    }
+}
+
 /// Overlap of two boxes: the horizontal separating-axis normal (from `a` to `b`) with its
 /// depth, and the vertical overlap. `None` if they do not touch.
 fn overlap(a: &Prism, b: &Prism) -> Option<(DVec2, f64, f64)> {
@@ -358,10 +437,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         boxes,
     } = &mut scratch;
     let hulls = std::mem::take(&mut state.collisions.hulls);
-    refill(
-        shapes,
-        state.live_ids().filter_map(|id| shape(state, &hulls, id)),
-    );
+    gather_shapes(state, &hulls, shapes);
     state.collisions.hulls = hulls;
     // Last tick's contacts, in id order (the pairs are found in that order).
     std::mem::swap(before, &mut state.collisions.pairs);

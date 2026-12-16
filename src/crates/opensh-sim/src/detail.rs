@@ -423,15 +423,46 @@ fn perceive(state: &SimState, player: UnitId) -> (Vec<bool>, Vec<bool>) {
                 && flat_distance(pos(i), pos(p)) <= any[p].max(any[i]) + cfg.leave_margin
         })
         .collect();
-    let hostiles: Vec<usize> = (0..n).filter(|&i| live(i)).collect();
+    // The live units by position, looked up within the widest reach of any.
+    let mut hostiles = crate::broad::SweepIndex::default();
+    hostiles.rebuild(
+        (0..n)
+            .filter(|&i| live(i))
+            .map(|i| (i as u32, pos(i).x, pos(i).z)),
+    );
+    let widest = (0..n)
+        .filter(|&i| live(i))
+        .map(|i| any[i])
+        .fold(
+            0.0,
+            |w: f64, a| if a.is_nan() { f64::NAN } else { w.max(a) },
+        );
     let near_hostile = |i: usize, m: f64| {
         let at = pos(i);
         let mine = state.units[i].side;
-        hostiles.iter().any(|&h| {
-            crate::sensors::acoustic::hostile(mine, state.units[h].side)
-                && flat_distance(at, pos(h)) <= any[h].max(any[i]) + m
-        })
+        let mut found = false;
+        hostiles.query(at.x, at.z, widest.max(any[i]) + m, |h| {
+            let h = h as usize;
+            found = found
+                || (crate::sensors::acoustic::hostile(mine, state.units[h].side)
+                    && flat_distance(at, pos(h)) <= any[h].max(any[i]) + m);
+        });
+        found
     };
+    // The torpedoes running: where, and how far each can still run (its longest run).
+    let torpedoes: Vec<(DVec3, f64)> = state
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| u.alive && u.kind == UnitKind::Torpedo)
+        .map(|(t, u)| {
+            let run = match &state.classes[u.class.0 as usize].params {
+                ClassParams::Torpedo(p) => p.speeds.iter().map(|s| s.1).fold(0.0, f64::max),
+                _ => 0.0,
+            };
+            (state.bodies[t].position, run)
+        })
+        .collect();
     let watch: Vec<bool> = (0..n)
         .map(|i| {
             let id = UnitId(i as u32);
@@ -443,7 +474,7 @@ fn perceive(state: &SimState, player: UnitId) -> (Vec<bool>, Vec<bool>) {
             } else {
                 cfg.enter_margin
             };
-            near_hostile(i, m) || engaged(state, id)
+            near_hostile(i, m) || engaged(state, id, &torpedoes)
         })
         .collect();
     for i in 0..n {
@@ -459,14 +490,14 @@ fn perceive(state: &SimState, player: UnitId) -> (Vec<bool>, Vec<bool>) {
                 && (d <= reach[q].sets().max(reach[i].sets()) + m
                     || d <= reach[q].visual_to(state, &look, id) + m)
         }) || near_hostile(i, m)
-            || engaged(state, id)
+            || engaged(state, id, &torpedoes)
             || (flat_distance(at, pos(p)) <= cfg.hazard_reach && near_hazards(state, id));
     }
     (in_play, watch)
 }
 
 /// The unit is in a fight or its aftermath (module docs).
-fn engaged(state: &SimState, id: UnitId) -> bool {
+fn engaged(state: &SimState, id: UnitId, torpedoes: &[(DVec3, f64)]) -> bool {
     let cfg = &state.detail.config;
     let tick = state.tick;
     let dmg = &state.damage;
@@ -494,16 +525,9 @@ fn engaged(state: &SimState, id: UnitId) -> bool {
         return true;
     }
     let at = state.bodies[id.index()].position;
-    state.units.iter().enumerate().any(|(t, u)| {
-        if !u.alive || u.kind != UnitKind::Torpedo {
-            return false;
-        }
-        let run = match &state.classes[u.class.0 as usize].params {
-            ClassParams::Torpedo(p) => p.speeds.iter().map(|s| s.1).fold(0.0, f64::max),
-            _ => 0.0,
-        };
-        flat_distance(at, state.bodies[t].position) <= run + cfg.torpedo_margin
-    })
+    torpedoes
+        .iter()
+        .any(|&(t, run)| flat_distance(at, t) <= run + cfg.torpedo_margin)
 }
 
 /// Under way over shallow water or near a minefield or net: the floor and hazard checks

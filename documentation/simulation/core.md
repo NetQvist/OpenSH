@@ -71,7 +71,11 @@ ticks a second and a snapshot 0.10 ms, off the render thread.
   fastest hull's look-ahead, and the minefields and nets near a hull from the hazards'
   index of fields (`hazards::near_fields`). Searchlights gather the ships and surfaced
   boats once a tick, not once per light. The weather's visibility at each unit works out
-  the conditions "here" once a tick (`weather::visibility_field`).
+  the conditions "here" once a tick (`weather::visibility_field`). The detail check finds
+  hostiles within reach from an index of the units and lists the running torpedoes once.
+  A ship at rest is not stepped: when a step left her row and body unchanged to the bit,
+  and nothing it reads has changed since, the next would too
+  (`physics::step_ship_unless_at_rest`; the brute-force comparison steps every ship).
   A sensor pass also visits every target whose track is not idle (`sensors::TrackTable`
   keeps the set per observer beside its sparse row of tracks, `broad::SparseRow`; an idle
   track out of reach would not change), so contacts
