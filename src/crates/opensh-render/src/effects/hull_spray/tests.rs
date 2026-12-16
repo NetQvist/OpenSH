@@ -81,6 +81,7 @@ fn hull(speed: f32, exhaust: f32, kind: WakeKind) -> OwnedWake {
             exhaust,
             attitude: None,
         }),
+        run: 0.0,
         trail: Vec::new(),
     }
 }

@@ -36,13 +36,6 @@ fn strip_points(trail: &[CurvePoint], strip: &WakeStrip) -> usize {
         .map_or(trail.len(), |k| k + 1)
 }
 
-/// World-fixed coordinate along a trail (m) for its streaks: the time the water was laid
-/// (wrapped every hour) times the speed there. A parcel of water keeps it as the hull runs
-/// on, so the streaks follow the curve and stay where the foam is.
-fn along(time: f64, age: f32, speed: f32) -> f32 {
-    ((time - f64::from(age)).rem_euclid(3600.0) as f32) * speed.max(1.0)
-}
-
 /// The foam's texture drift at a trail point of `w` laid `age` seconds ago at `speed` (m/s):
 /// seconds of drift at the full scroll, the age times the share of the scroll its strip's
 /// `Speed[]` table gives at that speed ([`StripFoam::scroll_share`]; a strip without the
@@ -78,14 +71,12 @@ pub(crate) fn foam_clock(time: f64) -> f32 {
     time.rem_euclid(3600.0) as f32
 }
 
-/// Packs the wakes for the shader, relative to `camera` (render frame, its origin at world
-/// `origin`) at simulation `time`. Wakes are taken nearest first until [`MAX_WAKES`] or the
+/// Packs the wakes for the shader, relative to `camera` (render frame) at simulation `time`. Wakes are taken nearest first until [`MAX_WAKES`] or the
 /// point budget is used. `kelvin` switches the wave pattern. Returns the uniforms and the
 /// number of wakes packed.
 pub(crate) fn pack(
     wakes: &[OwnedWake],
     camera: Vec3,
-    origin: DVec2,
     time: f64,
     kelvin: bool,
     scratch: &mut TrailScratch,
@@ -133,6 +124,12 @@ pub(crate) fn pack(
         };
         let mut lo = bow - Vec2::splat(hull_half);
         let mut hi = bow + Vec2::splat(hull_half);
+        // The foam's coordinate along the track: the bow's for the band along the hull,
+        // the stern's less the distance along the curve for the trail (one frame for both,
+        // fixed to the water).
+        let run = run_coordinate(w.run);
+        let flow = [run + 0.5 * w.length, 0.0];
+        let stern_run = run - 0.5 * w.length;
         for (k, c) in trail.iter().enumerate() {
             let mut rel = c.pos - cam;
             let mut hw = trail_half_width(w, c.age, c.dist, c.speed) + sweep_width(w, c.sweep);
@@ -150,7 +147,7 @@ pub(crate) fn pack(
                 trail_intensity(w, c.age, c.speed, c.curl.abs()),
             ];
             let j = used + k;
-            u.along[j / 4][j % 4] = along(time, c.age, c.speed);
+            u.along[j / 4][j % 4] = stern_run - c.dist;
             u.drift[j / 4][j % 4] = drift_at(w, c.age, c.speed);
         }
         let centre = 0.5 * (lo + hi);
@@ -161,7 +158,6 @@ pub(crate) fn pack(
             WakeKind::Bubbles { .. } => 2.0,
         };
         let base = 4 * count;
-        let flow = flow_offset(origin, bow + cam, forward);
         set_flow(&mut u, count, flow);
         if w.kind == WakeKind::Hull {
             u.skirt[count / 4][count % 4] = strip_half_width(w, w.speed);
@@ -196,7 +192,7 @@ pub(crate) fn pack(
                 &mut at,
                 (w, trail, strip),
                 (cam, bow, forward, flow),
-                time,
+                stern_run,
             );
             (count, used, chunks) = (at.count, at.used, at.chunks);
         }
@@ -221,13 +217,14 @@ struct Packed {
 
 /// A torpedo's surface strip: its own entry (kind 3) along the young part of the curve
 /// `trail` of wake `w`, a thin white line over the bubbles. `(cam, bow, forward, flow)`:
-/// the camera, the bow relative to it, the heading and the flow offset of the wake.
+/// the camera, the bow relative to it, the heading and the flow offset of the wake;
+/// `stern_run`: the stern's coordinate along the track.
 fn pack_strip(
     u: &mut WakeUniforms,
     at: &mut Packed,
     (w, trail, strip): (&OwnedWake, &[CurvePoint], WakeStrip),
     (cam, bow, forward, flow): (Vec2, Vec2, Vec2, [f32; 2]),
-    time: f64,
+    stern_run: f32,
 ) {
     let Packed {
         mut count,
@@ -251,7 +248,7 @@ fn pack_strip(
             strip_intensity(&strip, c.age, c.speed),
         ];
         let j = used + k;
-        u.along[j / 4][j % 4] = along(time, c.age, c.speed);
+        u.along[j / 4][j % 4] = stern_run - c.dist;
         u.drift[j / 4][j % 4] = drift_at(w, c.age, c.speed);
     }
     // (Slack for the shader's widening of a line thinner than a pixel.)
@@ -305,7 +302,7 @@ fn write_chunks(u: &mut WakeUniforms, first: usize, n: usize, at: usize) -> usiz
     count
 }
 
-/// Stores wake `index`'s [`flow_offset`].
+/// Stores wake `index`'s flow offset (the bow's [`run_coordinate`] along, 0 across).
 fn set_flow(u: &mut WakeUniforms, index: usize, flow: [f32; 2]) {
     let slot = &mut u.flow[index / 2];
     slot[2 * (index % 2)] = flow[0];

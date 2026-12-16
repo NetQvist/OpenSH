@@ -106,6 +106,11 @@ pub struct Wake<'a> {
     /// A surface hull's bow spray from its class's generators (`None`: the defaults;
     /// `documentation/rendering/effects/wake-wash-and-cost.md`, "Hull wash"); ignored for other kinds.
     pub bow_spray: Option<BowSpray>,
+    /// Metres the hull centre has run ahead through the water, from any start (0 where it
+    /// is not tracked): the foam's coordinate along the track, so its pattern stays with
+    /// the water as the hull runs on and does not move when the hull turns or changes
+    /// speed (`documentation/rendering/effects/wakes.md`, "Hull foam").
+    pub run: f64,
     /// Recent track, newest first: hull-centre positions with their age. Empty = a straight
     /// track along the current heading at the current speed. Points older than the wake's
     /// lifetime are ignored; at most [`MAX_TRAIL_POINTS`] are used.
@@ -638,6 +643,7 @@ pub(crate) struct OwnedWake {
     pub kind: WakeKind,
     pub hull_strip: Option<HullStrip>,
     pub bow_spray: Option<BowSpray>,
+    pub run: f64,
     pub trail: Vec<TrailPoint>,
 }
 
@@ -713,6 +719,7 @@ impl EffectsState {
                 kind: w.kind,
                 hull_strip: w.hull_strip,
                 bow_spray: w.bow_spray,
+                run: if w.run.is_finite() { w.run } else { 0.0 },
                 trail: refill::refilled(
                     trail,
                     w.trail
@@ -850,6 +857,7 @@ mod tests {
                 kind: WakeKind::Hull,
                 hull_strip: None,
                 bow_spray: None,
+                run: 0.0,
                 trail: &trail,
             },
             Wake {
@@ -861,6 +869,7 @@ mod tests {
                 kind: WakeKind::Hull,
                 hull_strip: None,
                 bow_spray: None,
+                run: 0.0,
                 trail: &[],
             },
         ];

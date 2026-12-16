@@ -54,6 +54,7 @@ fn render(r: &mut Renderer, grids: &opensh_ocean::FieldGrids, shift: DVec2) -> R
         kind: WakeKind::Hull,
         hull_strip: None,
         bow_spray: None,
+        run: 0.0,
         trail: &[],
     }];
     r.set_effects(Some(&EffectsFrame {

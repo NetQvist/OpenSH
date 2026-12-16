@@ -14,7 +14,7 @@
 //! wakes", 1993) and its intensity decays exponentially with age.
 
 use bytemuck::{Pod, Zeroable};
-use glam::{DVec2, Vec2, Vec3};
+use glam::{Vec2, Vec3};
 
 use std::f32::consts::TAU;
 
@@ -86,7 +86,7 @@ pub(crate) struct WakeUniforms {
     pub drift: [[f32; 4]; MAX_WAKE_POINTS / 4],
     /// Sea-surface patches of sinking ships (see [`pack_patches`]).
     pub patches: [[f32; 4]; 2 * MAX_PATCHES],
-    /// Per wake, two per vec4: the bow's world coordinates along and across its heading
+    /// Per wake, two per vec4: the bow's coordinate along the track ([`run_coordinate`]) and 0
     /// modulo [`FLOW_PERIOD`] ([`flow_offset`]).
     pub flow: [[f32; 4]; MAX_WAKES / 2],
     /// Per wake, four per vec4: a surface hull's strip of foam, its half width (m) from the
@@ -199,22 +199,21 @@ pub(crate) fn foam_frame_stats(frames: &[crate::scene::TextureData]) -> [f32; 2]
 }
 
 /// Period (m, along and across the heading) of the noise breaking up a hull's foam in its
-/// flow frame (`ocean.wgsl`, `wake_flow_streaks`): whole cells of every octave (7, 2.5 and
-/// 26 m along; 1.6, 0.6 and 7 m across).
+/// flow frame (`ocean.wgsl`, `wake_flow_streaks`): whole cells of every octave (7, 2.5, 13
+/// and 26 m along; 1.6, 0.6, 6 and 7 m across).
 pub(crate) const FLOW_PERIOD: [f64; 2] = [910.0, 168.0];
 
-/// The world coordinates of `bow` (render frame (x, z) of a wake's stem, the frame's origin
-/// at world `origin`) along `forward` and across it, modulo [`FLOW_PERIOD`]: the shader adds
-/// the camera-relative offset from the bow, so the breakup noise is a function of the world
-/// point alone, whatever the camera or the render origin.
-pub(crate) fn flow_offset(origin: DVec2, bow: Vec2, forward: Vec2) -> [f32; 2] {
-    let f = forward.as_dvec2();
-    let side = DVec2::new(-f.y, f.x);
-    let w = origin + bow.as_dvec2();
-    [
-        w.dot(f).rem_euclid(FLOW_PERIOD[0]) as f32,
-        w.dot(side).rem_euclid(FLOW_PERIOD[1]) as f32,
-    ]
+/// Where a wake's run wraps (m): 72 periods of the hull's breakup along (so that does not
+/// show there; the trail's streaks, not tiled, change once every 65 km run).
+pub(crate) const RUN_WRAP: f64 = 72.0 * FLOW_PERIOD[0];
+
+/// The foam's coordinate along the track (m) at the hull centre of a wake that has run
+/// `run` metres ([`crate::effects::Wake::run`]), wrapped ([`RUN_WRAP`]). The bow is half a
+/// length ahead of it, the stern half a length behind, a trail point its distance along
+/// the curve behind the stern: a parcel of water keeps its coordinate as the hull runs on,
+/// whatever the heading, the speed, the camera or the render origin.
+pub(crate) fn run_coordinate(run: f64) -> f32 {
+    run.rem_euclid(RUN_WRAP) as f32
 }
 
 impl Default for WakeUniforms {

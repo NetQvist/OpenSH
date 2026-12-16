@@ -349,3 +349,15 @@ original's:
   trail is narrow and its white gone within two hull lengths; the bow throws a short burst
   of spray when it meets a crest (`documentation/rendering/effects/wake-foam-trail.md`, "Wakes": the trail, the
   flank collar, *Bow bursts*).
+
+## OpenSH's wake in a turn (the observer, 2026-12-16 and 17, our build in play)
+
+- Running straight at a steady speed the wake looks good. In a turn the foam along the
+  hull races across it, and the trail's look can change from one moment to the next.
+- The trail right behind the stern is an opaque pale slab with a round end round the
+  screws: it looks bad.
+- The pale arc of a turn still lies on the sea well over a minute later: it has to fade
+  much faster. (The original's arcs were seen for two to three minutes, above; the
+  observer's judgement of our build goes first here.)
+- The spray thrown up is blue-white where the foam under it is cream: the two colours
+  have to agree. The spray's sprites themselves could be better.

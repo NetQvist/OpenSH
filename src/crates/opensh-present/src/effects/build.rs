@@ -113,6 +113,12 @@ impl UnitFrame<'_, '_> {
     ) {
         let (input, pose, speed) = (self.input, self.pose, self.speed);
         let rel = |p: DVec3| (p - input.origin).as_vec3();
+        // The run at this frame's pose: the last snapshot's and the way made since.
+        let tracker = self.tracker;
+        let run = tracker.runs.get(&pose.id).copied().unwrap_or(0.0)
+            + tracker.seen.get(&pose.id).map_or(0.0, |(_, p, _)| {
+                (pose.position - *p).dot(heading_vector(pose.heading))
+            });
         out.trails.push(self.trail(at, since));
         out.wakes.push((
             WakeSpec {
@@ -124,6 +130,7 @@ impl UnitFrame<'_, '_> {
                 kind,
                 hull_strip: self.strip_of(kind, beam, length),
                 bow_spray: self.bow_of(kind, at, beam),
+                run,
             },
             out.trails.len() - 1,
         ));
@@ -496,6 +503,7 @@ impl EffectsTracker {
                     kind: s.kind,
                     hull_strip: None,
                     bow_spray: None,
+                    run: 0.0,
                 },
                 out.trails.len() - 1,
             ));

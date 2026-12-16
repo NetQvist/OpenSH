@@ -57,6 +57,7 @@ impl Hull {
             kind,
             hull_strip: None,
             bow_spray: None,
+            run: 0.0,
             trail,
         }
     }

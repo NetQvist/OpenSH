@@ -189,7 +189,6 @@ impl Renderer {
             wake::pack(
                 &self.effects.wakes,
                 camera.position,
-                self.ocean.origin().unwrap_or_default(),
                 self.effects.time,
                 fx.kelvin_waves,
                 &mut scratch.wakes,

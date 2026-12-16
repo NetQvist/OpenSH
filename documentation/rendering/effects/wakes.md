@@ -103,15 +103,21 @@ has none:
   under the trail of the same width.
   The Kelvin waves (slopes only) stay; they draw no foam.
 
-  The variation is world-anchored noise in the flow's frame at three scales: large patches
+  The variation is noise in the flow's frame at three scales: large patches
   (value noise, cells about 26 m along × 7 m across), streaks along the flow (7 m × 1.6 m
   and 2.5 m × 0.6 m, `wake_flow_streaks`) and the data's foam texture. The noise repeats
-  every 910 m along and 168 m across (`wake::FLOW_PERIOD`, whole cells of every octave),
-  and the CPU hands the shader each bow's world coordinates in that frame reduced by the
-  period in `f64` (`wake::flow_offset`), so the pattern is a function of the world point
-  only: it neither slides with the render origin (the focused unit, the free camera) nor
-  jumps when the focus changes (`hull_foam_breakup_is_anchored_to_the_world`,
-  `gpu_sea_and_wake_do_not_move_with_the_render_origin`). It only thickens and thins the
+  every 910 m along and 168 m across (`wake::FLOW_PERIOD`, whole cells of every octave).
+  The flow's frame is the hull's (along the heading and across from the bow) moved along
+  by the way the hull has run (`Wake::run`, metres run ahead through the water, counted
+  per unit by the game's effects tracker and reduced every 72 periods,
+  `wake::run_coordinate`): the foam stays with the water as the hull runs on, turns with
+  the hull in a turn, and does not move when the speed changes, the camera moves or the
+  render origin changes (`foam_keeps_its_coordinate_along_the_track`,
+  `gpu_sea_and_wake_do_not_move_with_the_render_origin`). (Laid on the bow's world
+  position along its heading, the pattern raced across the hull as soon as the heading
+  changed, by the boat's distance from the world's origin times the turn.) The trail
+  reads the same coordinate, the stern's less the distance along the curve
+  (`wake-foam-trail.md`), so the band and the trail are one pattern. It only thickens and thins the
   foam, it never cuts holes: drawn as soft foam (below), the band is an even, finely
   speckled lace, brightest near the moving hull (a band cut into crisp patches read as torn
   white paper beside the hull; a narrow rim at the waterline with lace opening outward in a

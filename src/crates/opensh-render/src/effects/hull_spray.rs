@@ -245,9 +245,20 @@ const HULL_MARGIN: f32 = 0.15;
 /// out to the lee side in a 10 m/s wind, where the original's lies on both sides alike; at
 /// this share a 10 m/s wind leans it about half a metre over its 2 s life).
 pub(crate) const LOCAL_WIND: f32 = 0.025;
-/// Share of the wake's colour in the white water's (*our fit*: tinted wholly it read grey
-/// against the observed white churn).
+/// Share of the wake colour's darkness in the white water's (*our fit*: as dark as the wake
+/// colour it read grey against the observed white churn). Its hue is the wake colour's
+/// wholly ([`white_water`]), as the foam's on the sea.
 const WAKE_TINT: f32 = 0.25;
+
+/// The white water's colour under the wake colour `tint` (at most white): the tint's hue
+/// at [`WAKE_TINT`] of its darkness, so the spray and the foam it falls on are one colour.
+pub(crate) fn white_water(tint: Vec3) -> Vec3 {
+    let m = tint.max_element();
+    if m <= 1e-4 {
+        return Vec3::ONE.lerp(tint, WAKE_TINT);
+    }
+    tint / m * (1.0 + (m - 1.0) * WAKE_TINT)
+}
 /// The sprites' width against the data's `Size` read in the 10 m unit (*our fit*, the same
 /// for every class): the classes' own sizes put a merchant's bow sprites (0.35 growing
 /// 2.5 ×) four times the boat's (0.3 × 0.5–0.7); at 0.5 the boat's bow spray is the observed
@@ -719,7 +730,7 @@ fn sprite(
     p.albedo = if e.part == HullPart::Exhaust {
         b.colour_at(t)
     } else {
-        Vec3::ONE.lerp(frame.tint, WAKE_TINT) * b.colour_at(t)
+        white_water(frame.tint) * b.colour_at(t)
     };
     p.opacity = opacity.min(1.0);
     // A random turn of the sprite (*our choice*: the data's spin is 0, and one

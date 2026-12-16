@@ -141,8 +141,15 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
   × 6 m). The large patches bend the streaks sideways by up to 0.9 m and the
   water's world-anchored patch noise by another metre to break up parallel lines.
   Streak cells run about 18 m × 1.6 m along the curve with a finer octave.
-  Cover is `gain · min(intensity · (1 + breakup), 1.6)`. From 0.65 to 1.15
-  deposited intensity, gain rises from 0.85 to 1.07 and breakup falls to 28%
+  The streaks' coordinate along the curve is the way the stern had run at each point
+  (the stern's `wake::run_coordinate` less the point's distance along the curve), so a
+  parcel of water keeps its streaks whatever the hull does next. (As the time the water
+  was laid times the speed there, the whole trail's pattern jumped whenever the track's
+  speed estimate changed.)
+  Cover is `0.7 · min(intensity · (1 + breakup), 1.6)` (`WAKE_TRAIL_GAIN`: new foam
+  stays under the lace's closing density, a lace the water shows through like the band
+  along the hull; closed, it lay as a flat pale slab with a round end at the stern). From
+  0.65 to 1.15 deposited intensity, breakup falls to 70%
   of its strength. This leaves fresh wash bright while the thinner edges and
   fading arcs separate into strands. Breakup combines centred streak contrast
   (weight 0.54) and large patches (0.46), fading to zero over pixel footprints
@@ -150,8 +157,8 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
   The underlying foam layers still come
   from the active data. The deposited strength is
   intensity `opacity·(0.7 + 0.3 smoothstep(1, 8 m/s, U))·max(white(a/T), 0.25·share(κ)·(1
-  − smoothstep(0.8T, T_end, a)))`, `T_end = min(6T, 180 s)` (`wake::hull_lifetime`: the
-  stock boat's three minutes, kept for the packs' longer strips, or a turn at flank left
+  − smoothstep(0.8T, T_end, a)))`, `T_end = max(min(6T, 60 s), 1.25 T)` (`wake::hull_lifetime`: a
+  turn's pale arc is gone within about a minute; at three minutes a turn at flank left
   kilometres of band) with `white(f) = 1 − smoothstep(0.3, 0.8, f)` (`wake::white_strip`,
   `trail_speed_share`): full over the first 0.3 of the strip time, half gone by 0.55, gone by
   0.8 (*our fit*: the boat at flank leaves an even band about 0.6 of the strip time long,

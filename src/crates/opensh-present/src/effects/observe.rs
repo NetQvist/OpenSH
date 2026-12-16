@@ -163,11 +163,13 @@ impl EffectsTracker {
             .collect();
         self.trails.retain(|id, _| present.contains(id));
         self.seen.retain(|id, _| present.contains(id));
+        self.runs.retain(|id, _| present.contains(id));
         for u in &snap.units {
             let moving = u.alive && !u.removed && u.speed.abs() > 0.1;
             if !moving {
                 self.trails.remove(&u.id);
                 self.seen.remove(&u.id);
+                self.runs.remove(&u.id);
                 continue;
             }
             let trail = self.trails.entry(u.id).or_default();
@@ -189,6 +191,8 @@ impl EffectsTracker {
                 }
                 continue;
             };
+            // The way run ahead since the last snapshot (astern: back).
+            *self.runs.entry(u.id).or_default() += (u.position - p0).dot(heading_vector(u.heading));
             // Every TRAIL_INTERVAL, and more often while the unit turns (a hard-over boat,
             // a torpedo's gyro turn), so the renderer's curve keeps the arc; on the lattice
             // of simulation time between the last snapshot and this one.

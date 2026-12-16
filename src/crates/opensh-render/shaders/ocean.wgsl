@@ -164,8 +164,8 @@ struct Wakes {
     // Per patch: [0] centre (x, z), unit long axis (x, z); [1] half length, half width,
     // kind (0 waterline, 1 boil, 2 oil), strength.
     patches: array<vec4<f32>, 48>,
-    // Per wake (two per vec4): the bow's world coordinates along and across its heading,
-    // reduced modulo wake::FLOW_PERIOD (m): the hull's foam breakup is anchored to the world.
+    // Per wake (two per vec4): the bow's coordinate along the track (m, the way the hull has
+    // run: wake::run_coordinate) and 0 across: the hull's foam breakup stays with the water.
     flow: array<vec4<f32>, 16>,
     // Per wake (four per vec4): a surface hull's strip of foam, its half width (m) from the
     // centre line at full width (wake::strip_half_width: from the data's wake strip).
@@ -357,6 +357,8 @@ const WAKE_STRIP_EDGE: f32 = 0.45;
 const WAKE_STRIP_FORE_MARGIN: f32 = 0.15;
 const WAKE_STRIP_WIDEN: vec2<f32> = vec2<f32>(0.3, 1.0);
 const WAKE_STRIP_ALONGSIDE: f32 = 0.65;
+// A hull's trail per recorded intensity (about 1.25 at flank): below WAKE_LACE_CORE, a lace.
+const WAKE_TRAIL_GAIN: f32 = 0.7;
 const WAKE_LACE_CORE: vec2<f32> = vec2<f32>(0.95, 1.45);
 const WAKE_LACE_MEAN: f32 = 0.4;
 const WAKE_LACE_CONTRAST: f32 = 0.35;
@@ -823,7 +825,7 @@ fn wake_value_noise(q: vec2<f32>) -> f32 {
 }
 
 // Value noise repeating every `period` cells (the hull's breakup in its flow frame: whole
-// periods per wake::FLOW_PERIOD, so the CPU's reduced world offset does not move it).
+// periods per wake::FLOW_PERIOD, so the wrap of the CPU's run coordinate does not show).
 fn wake_tiled_noise(q: vec2<f32>, period: vec2<i32>) -> f32 {
     let i = vec2<i32>(floor(q));
     let f = fract(q);
@@ -851,7 +853,8 @@ fn wake_streaks_at(q: vec2<f32>) -> f32 {
         + 0.35 * wake_value_noise(q * vec2<f32>(1.0 / 2.5, 1.0 / 0.6) + vec2<f32>(17.3, 5.1));
 }
 
-// The world-fixed coordinate along the trail of point `i`.
+// The coordinate along the trail of point `i`, fixed to the water (the way the stern had
+// run there).
 fn wake_along(i: u32) -> f32 {
     return wakes.along[i / 4u][i % 4u];
 }
@@ -913,8 +916,10 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         // (the original's band at speed from above and from ahead:
         // notes/observed/presentation/wake.md, "External views at flank and a slow convoy").
         // A small wash right at the stem.
-        // (The flow frame: along the heading and across from the bow, plus the bow's world
-        // coordinates in it reduced by the pattern's period on the CPU, wake::flow_offset.)
+        // (The flow frame: along the heading and across from the bow, plus the way the bow
+        // has run, wake::run_coordinate: the foam stays with the water as the hull runs on
+        // and turns with the hull, the same coordinate along as the trail's. Laid on the
+        // bow's world position along the heading it raced across the hull in a turn.)
         if at_hull && c.z > 0.0 && xh > -0.02 * hull_len && xh < 1.3 * hull_len {
             let fo = wakes.flow[w / 2u];
             let flow = vec2<f32>(-x, y) + select(fo.xy, fo.zw, (w & 1u) == 1u);
@@ -1135,13 +1140,15 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             // trail: evenly bright and finely textured along most of its length, fading
             // softly at its end; notes/observed/presentation/wake.md, "External views at
             // flank").
-            // Dense new foam holds together. As the recorded intensity
-            // falls, open gaps first between strands and then across eddies.
+            // New foam is a little denser, still a lace the water shows through like the
+            // band along the hull (closed into a sheet it lay as a flat pale slab with a
+            // round end at the stern). As the recorded intensity falls, gaps open first
+            // between strands and then across eddies.
             let churn = smoothstep(0.65, 1.15, best);
             let strand = smoothstep(0.2, 0.8, trail_streak) - 0.5;
             let eddy = (trail_large - 0.5) * (1.0 - smoothstep(2.0, 7.0, footprint));
-            let breakup = mix(1.0, 0.28, churn) * (0.54 * strand + 0.46 * eddy + 0.65 * (patches - 0.5));
-            trail_foam = (0.85 + 0.22 * churn) * min(best * (1.0 + breakup), 1.6);
+            let breakup = mix(1.0, 0.7, churn) * (0.54 * strand + 0.46 * eddy + 0.65 * (patches - 0.5));
+            trail_foam = WAKE_TRAIL_GAIN * min(best * (1.0 + breakup), 1.6);
             out.foam = max(out.foam, trail_foam);
             out.aerated = max(out.aerated, 0.3 * min(best, 1.0));
             out.slick = max(out.slick, min(best * 4.0, 1.0));

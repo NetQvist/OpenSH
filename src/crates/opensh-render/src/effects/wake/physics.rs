@@ -115,22 +115,22 @@ pub const BUBBLE_DECAY: f32 = 25.0;
 /// arcs lie beside the new trail as wide faint bands, slowly fading, still there two to
 /// three minutes later; `notes/observed/presentation/wake.md`).
 const HULL_LIFETIME_STRIPS: f32 = 6.0;
-/// Longest life (s) of a surface hull's trail: the observed old arcs are of the stock set's
-/// 30 s strips (gone by about three minutes); a set with longer strips (GWX's boat 70 s)
-/// keeps that time, or a turn at flank left kilometres of band behind it (the observer,
-/// 2026-12-16: far too long). *Our fit*.
-const HULL_LIFETIME_MAX: f32 = 180.0;
+/// Longest life (s) of a surface hull's trail: a turn's pale arc is gone within about a
+/// minute (the observer, 2026-12-16: an arc well past a minute old still lay on the sea,
+/// far too long; at 180 s a turn at flank left kilometres of band behind it). A set with
+/// longer strips (GWX's boat 70 s) keeps its white strip and a quarter more. *Our fit*.
+const HULL_LIFETIME_MAX: f32 = 60.0;
 /// Intensity of that pale band (per foam opacity; the white strip starts at 1): faint, a
 /// trace of lace where the white was (*our fit*; 0.5 read as the white strip going on).
 const PALE_BAND: f32 = 0.25;
 
 /// Seconds a surface hull's trail lasts: [`HULL_LIFETIME_STRIPS`] strip times, at most
-/// [`HULL_LIFETIME_MAX`] and at least the strip's own time and a half.
+/// [`HULL_LIFETIME_MAX`] and at least the strip's own time and a quarter.
 fn hull_lifetime(w: &OwnedWake) -> f32 {
     let t = hull_strip_time(w);
     (HULL_LIFETIME_STRIPS * t)
         .min(HULL_LIFETIME_MAX)
-        .max(1.5 * t)
+        .max(1.25 * t)
 }
 
 /// Share of the pale band left where the path curls by `curl` rad/m: a turn's band shows

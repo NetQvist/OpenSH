@@ -89,6 +89,7 @@ fn gpu_wake_leaves_the_sea_ahead_of_the_stem_untouched() {
         kind: WakeKind::Hull,
         hull_strip: None,
         bow_spray: None,
+        run: 0.0,
         trail: &[],
     }];
     r.set_effects(Some(&EffectsFrame {
@@ -189,6 +190,7 @@ fn gpu_wake_foam_shows_pale_from_below() {
         kind: WakeKind::Hull,
         hull_strip: None,
         bow_spray: None,
+        run: 0.0,
         trail: &[],
     }];
     r.set_effects(Some(&EffectsFrame {

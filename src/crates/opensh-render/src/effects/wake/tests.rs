@@ -2,32 +2,22 @@ use super::*;
 use crate::effects::TrailPoint;
 
 #[test]
-fn hull_foam_breakup_is_anchored_to_the_world() {
-    // The shader's flow coordinate of a world point: its offset from the bow along and
-    // across the heading plus the bow's flow_offset. The same world point and bow in
-    // two render frames (origins 1234.5 m and 3.2 km apart, as when the focus or the
-    // free camera moves the origin) give the same coordinate, modulo the period.
-    let forward = heading_forward(0.7);
-    let side = Vec2::new(-forward.y, forward.x);
-    let bow_world = DVec2::new(5_103_210.25, -2_204_870.5);
-    let point_world = bow_world + DVec2::new(-31.0, 12.5);
-    let flow_at = |origin: DVec2| {
-        let bow = (bow_world - origin).as_vec2();
-        let q = (point_world - origin).as_vec2() - bow;
-        let [a, s] = flow_offset(origin, bow, forward);
-        Vec2::new(q.dot(forward) + a, q.dot(side) + s)
-    };
-    let a = flow_at(bow_world + DVec2::new(1234.5, -77.0));
-    let b = flow_at(bow_world + DVec2::new(-3200.0, 2900.25));
-    let period = Vec2::new(FLOW_PERIOD[0] as f32, FLOW_PERIOD[1] as f32);
-    let d = a - b;
-    let wrapped = d - (d / period).round() * period;
-    assert!(wrapped.length() < 0.01, "{a} {b}");
-    // Whole cells of every octave in a period (ocean.wgsl `wake_flow_streaks` and the
-    // large patches: 7, 2.5, 26 m along; 1.6, 0.6, 7 m across).
+fn foam_keeps_its_coordinate_along_the_track() {
+    // A parcel of water a hull passes keeps its coordinate: the hull's band reads the
+    // bow's run less the distance behind the bow, the trail the stern's less the distance
+    // along the curve, whatever the heading and the speed.
+    let (length, behind_bow) = (60.0f32, 85.0f32);
+    let at = |run: f64, moved: f32| run_coordinate(run) + 0.5 * length - (behind_bow + moved);
+    assert!((at(1000.0, 0.0) - at(1012.5, 12.5)).abs() < 1e-3);
+    // The wrap is whole periods of the hull's breakup.
+    let d = f64::from(run_coordinate(RUN_WRAP + 3.0)) - 3.0;
+    assert!(d.abs() < 1e-3);
+    assert_eq!(RUN_WRAP % FLOW_PERIOD[0], 0.0);
+    // Whole cells of every octave in a period (ocean.wgsl `wake_flow_streaks`, the large
+    // patches and the wash's surges: 7, 2.5, 26, 13 m along; 1.6, 0.6, 7, 6 m across).
     for (period, cells) in [
-        (FLOW_PERIOD[0], [7.0, 2.5, 26.0]),
-        (FLOW_PERIOD[1], [1.6, 0.6, 7.0]),
+        (FLOW_PERIOD[0], [7.0, 2.5, 26.0, 13.0]),
+        (FLOW_PERIOD[1], [1.6, 0.6, 7.0, 6.0]),
     ] {
         for c in cells {
             let n = period / c;
@@ -49,6 +39,7 @@ fn hull(speed: f32) -> OwnedWake {
         kind: WakeKind::Hull,
         hull_strip: None,
         bow_spray: None,
+        run: 0.0,
         trail: Vec::new(),
     }
 }
@@ -366,7 +357,6 @@ fn trail_never_starts_ahead_of_the_stern() {
     let (u, n) = pack(
         std::slice::from_ref(&w),
         Vec3::ZERO,
-        DVec2::ZERO,
         0.0,
         false,
         &mut TrailScratch::default(),
@@ -400,7 +390,6 @@ fn foam_drifts_by_each_wakes_speed_and_draws_its_layers() {
     let (u, n) = pack(
         std::slice::from_ref(&w),
         Vec3::ZERO,
-        DVec2::ZERO,
         100.0,
         false,
         &mut TrailScratch::default(),
@@ -419,7 +408,6 @@ fn foam_drifts_by_each_wakes_speed_and_draws_its_layers() {
     let (u, _) = pack(
         std::slice::from_ref(&hull(7.7)),
         Vec3::ZERO,
-        DVec2::ZERO,
         100.0,
         false,
         &mut TrailScratch::default(),
@@ -480,15 +468,7 @@ fn packed_wakes_do_not_depend_on_the_render_origin() {
             ..hull(8.0)
         };
         let camera = Vec3::new(-shift.x, 30.0, -shift.y);
-        pack(
-            &[wake],
-            camera,
-            shift.as_dvec2(),
-            10.0,
-            true,
-            &mut TrailScratch::default(),
-        )
-        .0
+        pack(&[wake], camera, 10.0, true, &mut TrailScratch::default()).0
     };
     let (a, b) = (at(Vec2::ZERO), at(Vec2::new(-1234.5, 777.25)));
     for i in 0..MAX_WAKE_POINTS {
@@ -550,14 +530,7 @@ fn trail_chunks_bound_their_segments() {
         ..hull(20.0)
     });
     let cam = Vec3::new(300.0, 20.0, 100.0);
-    let (u, n) = pack(
-        &wakes,
-        cam,
-        DVec2::ZERO,
-        0.0,
-        true,
-        &mut TrailScratch::default(),
-    );
+    let (u, n) = pack(&wakes, cam, 0.0, true, &mut TrailScratch::default());
     assert_eq!(n, 8, "six hulls, the bubbles and the strip");
     let mut next = 0;
     for w in 0..n as usize {
@@ -617,14 +590,7 @@ fn pack_is_camera_relative_and_bounded() {
         })
         .collect();
     let cam = Vec3::new(1000.0, 10.0, 0.0);
-    let (u, n) = pack(
-        &wakes,
-        cam,
-        DVec2::ZERO,
-        0.0,
-        true,
-        &mut TrailScratch::default(),
-    );
+    let (u, n) = pack(&wakes, cam, 0.0, true, &mut TrailScratch::default());
     assert_eq!(
         n as usize,
         (MAX_WAKE_POINTS / (STRAIGHT_POINTS + 1)).min(MAX_WAKES)
@@ -636,23 +602,9 @@ fn pack_is_camera_relative_and_bounded() {
         bow[0].abs() < 1e-3 && (bow[1] + 35.0).abs() < 1e-3,
         "{bow:?}"
     );
-    let (_, none) = pack(
-        &[],
-        cam,
-        DVec2::ZERO,
-        0.0,
-        true,
-        &mut TrailScratch::default(),
-    );
+    let (_, none) = pack(&[], cam, 0.0, true, &mut TrailScratch::default());
     assert_eq!(none, 0);
-    let (off, _) = pack(
-        &wakes[..1],
-        cam,
-        DVec2::ZERO,
-        0.0,
-        false,
-        &mut TrailScratch::default(),
-    );
+    let (off, _) = pack(&wakes[..1], cam, 0.0, false, &mut TrailScratch::default());
     assert_eq!(off.wakes[2][0], 0.0, "no Kelvin amplitude when off");
 }
 
@@ -857,6 +809,7 @@ fn a_steam_torpedo_lays_a_thin_surface_strip() {
         },
         hull_strip: None,
         bow_spray: None,
+        run: 0.0,
         trail: (1..=40)
             .map(|k| TrailPoint {
                 position: Vec2::new(0.0, -800.0 + 20.0 * k as f32),
@@ -869,7 +822,6 @@ fn a_steam_torpedo_lays_a_thin_surface_strip() {
     let (u, n) = pack(
         &[torpedo(Some(strip))],
         cam,
-        DVec2::ZERO,
         0.0,
         true,
         &mut TrailScratch::default(),
@@ -907,7 +859,6 @@ fn a_steam_torpedo_lays_a_thin_surface_strip() {
     let (u, n) = pack(
         &[torpedo(None)],
         cam,
-        DVec2::ZERO,
         0.0,
         true,
         &mut TrailScratch::default(),
@@ -1019,6 +970,7 @@ fn a_class_bow_generators_set_its_bursts() {
             exhaust: 0.0,
             attitude: None,
         }),
+        run: 0.0,
         ..plain.clone()
     };
     // Data equal to the defaults (the stem at half the length, 2 s, the reference

@@ -296,7 +296,10 @@ for every surface hull, not only the nearest (`opensh_render::effects::hull_spra
   pushes its bow water aside, so the spray runs along both sides of the fore body, never
   under the casing); white water lies on the sea, never under it (*our reading*); size,
   opacity and colour from their curves, every size × 0.5 (`SIZE_FIT`, *our fit*, the same
-  for every class), the white water's colour a quarter the wake's (`WAKE_TINT`), the
+  for every class), the white water's colour the wake colour's hue at a quarter of its darkness
+  (`white_water`, `WAKE_TINT`) and lit by the light's brightness only (`effects.wgsl`:
+  the foam on the sea takes its hue from the same colour, so spray and foam are one
+  colour; lit by the blue sky the spray stood blue-white over cream foam), the
   exhaust at 0.3 of the data's opacity (`EXHAUST_OPACITY`, both *our fit*); random
   rotation.
 - **Distance LOD**: the lattice keeps a fixed count per part near (bow 1,000, stern 300,

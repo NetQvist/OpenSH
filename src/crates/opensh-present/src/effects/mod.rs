@@ -238,6 +238,9 @@ pub struct EffectsTracker {
     /// Each moving unit's last observed (time, position, heading): the trail's lattice
     /// samples are interpolated from it and the newest snapshot.
     seen: HashMap<UnitId, (f64, DVec3, f64)>,
+    /// Metres each moving unit has run ahead through the water since first seen, at its
+    /// last observed position: the wake foam's coordinate along the track ([`WakeSpec::run`]).
+    runs: HashMap<UnitId, f64>,
     /// Boats' vertical motion and deck crossings.
     hulls: HashMap<UnitId, HullTrack>,
     bursts: Vec<Burst>,
@@ -426,6 +429,8 @@ pub struct WakeSpec {
     /// A surface hull's bow spray from its class's generators (`None`: the renderer's
     /// defaults).
     pub bow_spray: Option<opensh_render::BowSpray>,
+    /// Metres the hull centre has run ahead through the water (`opensh_render::Wake::run`).
+    pub run: f64,
 }
 
 impl EffectsBuffers {
@@ -443,6 +448,7 @@ impl EffectsBuffers {
                 kind: w.kind,
                 hull_strip: w.hull_strip,
                 bow_spray: w.bow_spray,
+                run: w.run,
                 trail: self.trails.get(*trail).map_or(&[], Vec::as_slice),
             })
             .collect();

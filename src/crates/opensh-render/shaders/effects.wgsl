@@ -201,7 +201,11 @@ fn shade(in: VsOut) -> Shaded {
     let e_sky = PI * frame.sky_color.rgb * in.light.y * mix(0.65 + 0.35 * n.y, 1.0, spray)
         + PI * frame.ground_color.rgb * 0.3 * max(-n.y, 0.0);
     let detail = 0.45 + tex.r;
-    let lit = in.albedo_opacity.rgb / PI * (e_sun + e_sky) * detail;
+    // White water takes the light's brightness and its own colour (the wake's hue from the
+    // data, as the foam on the sea does, ocean.wgsl): lit by the sky's blue it stood
+    // blue-white over cream foam.
+    let e_all = e_sun + e_sky;
+    let lit = in.albedo_opacity.rgb / PI * mix(e_all, vec3<f32>(luminance(e_all)), spray) * detail;
     let glow = in.emissive_size.rgb * (0.4 + tex.r);
     let radiance = lit + glow;
     var rgb = radiance * in.through_layer.rgb + in.inscatter_soft.rgb;
