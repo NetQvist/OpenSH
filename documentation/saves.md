@@ -222,7 +222,7 @@ fields it leaves to the rebuild):
 
 | Section | Holds |
 |---------|-------|
-| `physics` | per unit: helm, rudder, throttle, battery, ballast and trim, compressed air, snorkel, wave motion; the player's pending crew orders |
+| `physics` | per unit: helm, rudder, throttle, battery, ballast and trim, compressed air, snorkel, wave motion (with the ticks to its next sample); the player's pending crew orders |
 | `supplies` | per unit: fuel, CO2, oxygen and bottled oxygen, the diesel flags |
 | `sea`, `seabed` | the sea model's keys and state (rebuilt if it changed); the floor samples and grounding |
 | `avoid`, `ram`, `collisions` | collision avoidance, ramming runs, contacts in progress |

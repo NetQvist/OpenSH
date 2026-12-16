@@ -421,8 +421,12 @@ Watching, in the GWX harbour at the start of a 1942 career patrol
 "Damage control"; damage 20 → 6 µs), the guns' fire-at-will targets taken from the held
 contacts instead of every unit (7.8 → 2.4 µs) and each hull looking up the minefields and
 nets in its reach instead of each of the 525 fields querying the hulls (`hazards.md`,
-"Cost"; 9.3 → 5.5 µs): 125 → 110 µs. What is left there is mostly the hulls' samples of
-the sea (about 33 µs). The three leave a day of the patrol below exactly as before (the
+"Cost"; 9.3 → 5.5 µs): 125 → 110 µs. Then the hulls' samples of the sea, 33 µs of
+that tick, were thinned out by distance and sight (`sea.md`, "Cost and degradation
+policy"): 19 µs, the tick 103 → 89 µs in that harbour (measured side by side under the
+bench lock). A day of the patrol then reached GWX ×265 → ×275, OAE ×260 → ×270 (a mean
+tick of 120 → 113 µs and 126 → 119 µs; one busier round of the machine, the two builds
+one after the other), stock unchanged. The three leave a day of the patrol below exactly as before (the
 state hash every simulated hour and the end save equal in all three sets); GWX then
 reached ×325 asking for ×1024 (OAE ×325), 6.7 s per simulated hour, a median tick of
 79 µs against 101. One simulated day of that patrol (`stress_soak`, seed 1) ends in the same state as with

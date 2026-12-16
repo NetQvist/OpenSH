@@ -690,17 +690,25 @@ fn sample_waves(state: &mut SimState, scratch: &mut WaveScratch) {
         return;
     }
     let tick = state.tick;
+    let rate = |mode: waves::Mode| match mode {
+        waves::Mode::Ride(r) => r.rate,
+        waves::Mode::Off => 0,
+    };
     let clock = waves::SeaClock::new(
         &state.sea,
         tick,
-        due.iter().any(|d| !d.2),
+        std::array::from_fn(|r| due.iter().any(|d| !d.2 && rate(d.1) == r)),
         due.iter().any(|d| d.2),
     );
     samples.clear();
     samples.resize(due.len(), None);
     let (rows, bodies) = (&state.physics.rows, &state.bodies);
-    for pass in waves::Pass::ALL {
-        let Some(at) = clock.get(pass.fine()) else {
+    // The cheap sea at each rate's time, then the detailed one's cold and warm starts.
+    let passes = (0..waves::RATES.len())
+        .map(|r| (waves::Pass::Coarse, r))
+        .chain([(waves::Pass::Cold, 0), (waves::Pass::Warm, 0)]);
+    for (pass, r) in passes {
+        let Some(at) = clock.get(pass.fine(), r) else {
             continue;
         };
         hulls.clear();
@@ -711,7 +719,7 @@ fn sample_waves(state: &mut SimState, scratch: &mut WaveScratch) {
                 (true, None) => waves::Pass::Cold,
                 (true, Some(_)) => waves::Pass::Warm,
             };
-            (this == pass)
+            (this == pass && (fine || rate(mode) == r))
                 .then(|| rows[i].waves.stations(&bodies[i], mode))
                 .flatten()
                 .map(|st| (j, st, warm.unwrap_or_default()))
@@ -751,18 +759,29 @@ struct WaveSea {
     config: crate::sea::WaveConfig,
     /// The player's boat position (detail range centre).
     player: Option<glam::DVec3>,
+    /// Hulls farther than this from the player are out of sight (m): not sampled.
+    sight: f64,
 }
 
 impl WaveSea {
     fn new(state: &SimState) -> Self {
         let config = state.sea.config();
+        let player = state.player().map(|p| state.bodies[p.index()].position);
         Self {
             waves: state.sea.has_waves(),
             hs: state.sea.significant_height(),
             peak_period: state.sea.peak_period(),
             direction: state.sea.wave_direction(),
             config,
-            player: state.player().map(|p| state.bodies[p.index()].position),
+            player,
+            sight: player.map_or(waves::DETAIL_RANGE, |p| {
+                let visibility = crate::weather::visibility_at(state, p) * waves::SIGHT_MARGIN;
+                if visibility > 0.0 {
+                    visibility.min(waves::DETAIL_RANGE)
+                } else {
+                    waves::DETAIL_RANGE
+                }
+            }),
         }
     }
 
@@ -807,23 +826,26 @@ impl WaveSea {
             sense: depth <= waves::sensing_depth(p, self.hs * scale),
             fine: false,
             scale,
+            rate: 0,
         };
         self.sampled(body, player, ride)
     }
 
-    /// `ride` when near enough and the motion (gain × `H_s`) is visible or the hull senses
-    /// the water; otherwise idle (not sampled).
+    /// `ride` when in the player's sight and the motion (gain × `H_s`) is visible or the
+    /// hull senses the water, sampled less often the farther it is
+    /// ([`waves::RATES`]); otherwise idle (not sampled).
     fn sampled(&self, body: &Body, player: bool, ride: waves::Ride) -> waves::Mode {
         let distance = match self.player {
             Some(p) if !player => waves::horizontal_distance(p, body.position),
             _ => 0.0,
         };
-        let near = distance <= waves::DETAIL_RANGE;
+        let near = distance <= self.sight;
         // The player's boat rides the detailed sea (every hull when there is no player):
         // its periscopes and the bridge meet the very waves drawn. Other hulls ride the
         // cheap one (a quarter of the components; `documentation/simulation/sea.md`).
         let ride = waves::Ride {
             fine: player || self.player.is_none(),
+            rate: waves::rate_at(distance),
             ..ride
         };
         let ride = if !self.waves || !near {

@@ -83,7 +83,8 @@ stations. Each drives `ẍ + 2ζωẋ + ω²x = ω²·g·e(t)` with the gain
 full (semi-implicit Euler at the 1/20 s tick; a boat going under: below). The stations are
 sampled
 at 4 Hz (`SAMPLE_TICKS` = 5, phase spread by unit id) at the position and time of the next
-sample (dead reckoning 0.25 s ahead) and interpolated linearly in between, so the input is
+sample (dead reckoning 0.25 s ahead; farther hulls less often, below) and interpolated
+linearly in between, so the input is
 never late. A tick's samples are taken after the hulls have moved, from one evaluation of
 each surface, the stations of several hulls through the components together, eight SIMD
 lanes to a pass (`physics::sample_waves`, `waves::sample_stations`,
@@ -232,10 +233,20 @@ the components each tick) and about 9 µs with the detailed one (2048 components
 four-lane displacement passes and the height pass; one displacement pass from a warm start); a unit not sampled costs nothing
 measurable. The simulation never reads the time compression (ADR 0010), so the policy
 depends on the state only:
-- Sampled: the player's boat and every unit within 15 km of it (`DETAIL_RANGE`; all units
-  when there is no player); the detailed sea for the boat only (all units when there is no
-  player). Beyond 15 km the motion dies out with
-  the hull damping (cosmetic, out of sight).
+- Sampled: the player's boat and every unit in its sight: within 15 km of it
+  (`DETAIL_RANGE`) and within 1.25 × the sea-level visibility at the boat (`SIGHT_MARGIN`,
+  `weather::visibility_at`; all units when there is no player); the detailed sea for the
+  boat only (all units when there is no player). Out of sight the motion dies out with the
+  hull damping. The farther hulls are sampled less often (`waves::RATES`, by the distance
+  from the boat): every 5 ticks (4 Hz) to 1.5 km, every 20 ticks (1 s) to 6 km, every 30
+  ticks (1.5 s) beyond, each for the time of its next sample and interpolated in between as
+  at 4 Hz. Their motion comes out a little smaller, the interpolation cutting the crests:
+  a C2 lying in a 12 m/s sea heaves, pitches and rolls 4–5 % less sampled every second
+  and 9–12 % less every 1.5 s (`far_hulls_are_sampled_less_often_and_ride_alike`). The
+  slower rates sample only on every fifth tick (spread by unit id), so their surfaces are
+  evaluated on those ticks alone. A ship's wave motion is drawn only; a boat's also moves
+  her screws and snorkel head and shows her tower (`simulation/sensors.md`), so a far AI
+  boat's are a little coarser too.
 - Not sampled: ships out of play (`simulation/core.md`, "Detail levels": they run
   kinematically or ride a convoy's group, with no wave motion at all); dived boats below
   `sensing_depth` (their hulls do not move with the waves and their masts cannot reach

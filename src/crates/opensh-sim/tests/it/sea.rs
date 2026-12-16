@@ -540,6 +540,52 @@ fn dived_boats_do_not_ride_the_waves() {
     }
 }
 
+/// Heave, pitch and roll statistics of a C2 lying still at `ship` in a 12 m/s beam-to-quarter
+/// sea while the player's boat lies at `player` (the distance between them picks the
+/// ship's sample rate, `waves::RATES`), with the sea-level visibility `visibility` (m).
+fn far_ship(ship: f64, player: f64, visibility: f64) -> Stats {
+    let mut state = sea_state(12.0, 135.0, 21);
+    state.sensors.environment.visibility = visibility;
+    let c = state.add_class(class("boat", ClassParams::Submarine(viic())));
+    state.spawn(
+        "p",
+        UnitKind::Submarine,
+        Side::Axis,
+        c,
+        true,
+        at(player, 0.0),
+    );
+    let id = spawn(
+        &mut state,
+        ClassParams::Ship(c2()),
+        UnitKind::Ship,
+        at(ship, 0.0),
+    );
+    run(&mut state, &[id], 60.0, 300.0)[0]
+}
+
+#[test]
+fn far_hulls_are_sampled_less_often_and_ride_alike() {
+    use opensh_sim::physics::waves::{DETAIL_RANGE, RATES, rate_at};
+    assert_eq!(rate_at(0.0), 0);
+    assert_eq!(rate_at(RATES[1].0 + 1.0), 1);
+    assert_eq!(rate_at(DETAIL_RANGE), RATES.len() - 1);
+    // The same hull in the same sea, the player's boat 500 m away (sampled at 4 Hz) and
+    // 3 km and 9 km away (slower): about the same motion.
+    let x = 9000.0;
+    let near = far_ship(x, x - 500.0, 20_000.0);
+    for player in [x - 3000.0, 0.0] {
+        let far = far_ship(x, player, 20_000.0);
+        eprintln!("near {near:?}\nfar {far:?}");
+        for i in 0..3 {
+            let k = far.rms[i] / near.rms[i];
+            assert!((0.85..1.05).contains(&k), "{player} {i}: {k}");
+        }
+    }
+    // In a fog the hull 9 km off is out of sight: not sampled, still.
+    assert_eq!(far_ship(x, 0.0, 3000.0).max, [0.0; 3]);
+}
+
 #[test]
 fn the_waterplane_share_falls_as_the_boat_goes_under() {
     use opensh_sim::physics::waves::waterplane_share;

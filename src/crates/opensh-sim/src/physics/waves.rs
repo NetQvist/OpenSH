@@ -12,9 +12,11 @@
 //! waves); the water over a shallow dived boat is still sampled for its periscopes and tower
 //! (sensors). The points are
 //! sampled at 4 Hz ([`SAMPLE_TICKS`]) for the time of the next sample (the three stations
-//! in one SIMD pass, `SurfaceAt::height_slope4`) and interpolated linearly between samples; the response integrates every tick. Units far from the player
-//! ([`DETAIL_RANGE`]) and dived boats are not sampled for motion: their motion dies out
-//! with the hull's own damping. Plain `f64` in unit order,
+//! in one SIMD pass, `SurfaceAt::height_slope4`) and interpolated linearly between samples;
+//! the response integrates every tick. Hulls farther from the player are sampled less often
+//! ([`RATES`]); hulls out of the player's sight ([`DETAIL_RANGE`], the visibility at the
+//! player) and dived boats are not sampled for motion: their motion dies out with the
+//! hull's own damping. Plain `f64` in unit order,
 //! sea queries bit-reproducible (ADR 0015): deterministic.
 //!
 //! The resulting pose is an offset on top of the unit's calm-water pose in `Body`: other
@@ -40,6 +42,22 @@ pub const SAMPLE_TICKS: u64 = 5;
 /// cosmetic and too far to see; ADR 0010 multi-rate). Every unit is sampled when there is
 /// no player.
 pub const DETAIL_RANGE: f64 = 15_000.0;
+/// The sample rates by distance from the player's boat: (from this distance (m), ticks
+/// between two samples). Near hulls are sampled at 4 Hz, farther ones every second and
+/// every 1.5 s: at a distance the rolling and pitching are seen only coarsely, and the hull's own
+/// response smooths the slower samples (each a multiple of [`SAMPLE_TICKS`]). *Guess*, ADR
+/// 0010 multi-rate. The player's boat, and every hull when there is no player, is sampled
+/// at the first rate.
+pub const RATES: [(f64, u64); 3] = [(0.0, SAMPLE_TICKS), (1_500.0, 20), (6_000.0, 30)];
+/// Hulls are out of the player's sight beyond the sea-level visibility at the player's boat
+/// times this (not sampled; at most [`DETAIL_RANGE`]). *Guess*: a margin so the motion has
+/// settled in before the hull comes out of the haze.
+pub const SIGHT_MARGIN: f64 = 1.25;
+
+/// The place in [`RATES`] of a hull `distance` (m) from the player's boat.
+pub fn rate_at(distance: f64) -> usize {
+    RATES.iter().rposition(|r| distance >= r.0).unwrap_or(0)
+}
 /// Fixed-point steps that find the reference points under the hull's stations on the
 /// displaced (drawn) surface from the stations themselves (a cold start). Two leave a few
 /// centimetres in a storm.
@@ -271,6 +289,8 @@ pub(crate) struct Ride {
     /// The field's height scale where the hull is (`weather::local_sea`; 1: the field as
     /// it is): heights and slopes are scaled by it, as the renderer draws them.
     pub scale: f64,
+    /// The sample rate: the place in [`RATES`] (0 for a `fine` ride).
+    pub rate: usize,
 }
 
 impl Ride {
@@ -282,7 +302,13 @@ impl Ride {
             sense: false,
             fine: false,
             scale: 1.0,
+            rate: 0,
         }
+    }
+
+    /// Ticks between two samples.
+    pub fn every(&self) -> u64 {
+        RATES[self.rate.min(RATES.len() - 1)].1
     }
 
     /// Not sampled: the motion dies out with this ride's damping.
@@ -324,6 +350,9 @@ pub(crate) struct WaveRow {
     /// The displacement of the detailed sea found at the three stations by the last
     /// sample, when it was one of the detailed sea: the next sample's warm start.
     drawn: Option<[(f32, f32); 3]>,
+    /// Ticks from the last sample to the next ([`Ride::every`] when it was taken; 0 reads
+    /// as [`SAMPLE_TICKS`]).
+    every: u64,
 }
 
 /// How a unit is treated this tick.
@@ -337,6 +366,15 @@ pub(crate) enum Mode {
 }
 
 impl WaveRow {
+    /// Ticks from the last sample to the next.
+    fn interval(&self) -> u64 {
+        if self.every == 0 {
+            SAMPLE_TICKS
+        } else {
+            self.every
+        }
+    }
+
     pub fn view(&self) -> WaveView {
         let [h, p, r] = self.motion;
         WaveView {
@@ -353,7 +391,7 @@ impl WaveRow {
 
     /// The surface this tick's [`WaveRow::step`] samples (`Some(fine)`: the detailed one
     /// when `fine`, the cheap one otherwise), or `None` when it takes no sample: not riding,
-    /// nothing to sample, or between two samples ([`SAMPLE_TICKS`], staggered by `id`).
+    /// nothing to sample, or between two samples ([`Ride::every`], staggered by `id`).
     pub(crate) fn sample_due(&self, id: u32, tick: Tick, mode: Mode) -> Option<bool> {
         let Mode::Ride(ride) = mode else {
             return None;
@@ -363,6 +401,11 @@ impl WaveRow {
         }
         let due = match self.sampled {
             None => true,
+            // The slower rates' samples fall on every [`SAMPLE_TICKS`]th tick only, so
+            // their surfaces are evaluated on those ticks alone (`SeaClock`).
+            Some(_) if ride.rate > 0 => {
+                (tick.0 + u64::from(id) * SAMPLE_TICKS).is_multiple_of(ride.every())
+            }
             Some(_) => (tick.0 + u64::from(id)).is_multiple_of(SAMPLE_TICKS),
         };
         due.then_some(ride.fine)
@@ -373,7 +416,7 @@ impl WaveRow {
     /// `None` for a cold start ([`DRAWN_ITERATIONS`]).
     pub(crate) fn warm_start(&self, tick: Tick) -> Option<[Vec2; 3]> {
         let last = self.sampled?;
-        if last.0 + SAMPLE_TICKS != tick.0 {
+        if last.0 + self.interval() != tick.0 {
             return None;
         }
         self.drawn.map(|d| d.map(|(x, z)| Vec2::new(x, z)))
@@ -394,7 +437,7 @@ impl WaveRow {
         Some(Stations::of(
             &hull,
             body,
-            SAMPLE_TICKS as f64 * DT,
+            ride.every() as f64 * DT,
             ride.scale,
         ))
     }
@@ -420,10 +463,11 @@ impl WaveRow {
                 self.prev = if self.sampled.is_some() { self.next } else { e };
                 self.next = e;
                 self.sampled = Some(tick);
+                self.every = ride.every();
             }
             match self.sampled {
                 Some(s) => {
-                    let k = ((tick.0 - s.0) as f64 / SAMPLE_TICKS as f64).min(1.0);
+                    let k = ((tick.0 - s.0) as f64 / self.interval() as f64).min(1.0);
                     self.prev.lerp(self.next, k)
                 }
                 None => Excitation::default(),
@@ -456,29 +500,37 @@ impl WaveRow {
 
 /// The sea surfaces at the time of this tick's samples (once per tick for all units).
 pub(crate) struct SeaClock<'a> {
-    /// The cheap and the detailed surface, where asked for and the sea has one.
-    cells: [Option<SurfaceAt<'a>>; 2],
+    /// The cheap surface at each rate's sample time, where asked for and the sea has one.
+    coarse: [Option<SurfaceAt<'a>>; RATES.len()],
+    /// The detailed surface (sampled at the first rate).
+    fine: Option<SurfaceAt<'a>>,
 }
 
 impl<'a> SeaClock<'a> {
     /// Samples taken at `tick` are for the body after the tick's step plus one sample
-    /// interval: time `(tick + 1 + SAMPLE_TICKS) · DT` (the snapshot after a step carries
-    /// the next tick, whose time the renderer draws). Evaluates the cheap surface if
+    /// interval: time `(tick + 1 + every) · DT` (the snapshot after a step carries the next
+    /// tick, whose time the renderer draws). Evaluates the cheap surface for each rate in
     /// `coarse`, the detailed one if `fine`.
-    pub fn new(sea: &'a Sea, tick: Tick, coarse: bool, fine: bool) -> Self {
-        let time = Tick(tick.0 + 1 + SAMPLE_TICKS).seconds();
+    pub fn new(sea: &'a Sea, tick: Tick, coarse: [bool; RATES.len()], fine: bool) -> Self {
+        let time = |every: u64| Tick(tick.0 + 1 + every).seconds();
         Self {
-            cells: [
-                coarse.then(|| sea.surface_at(time)).flatten(),
-                fine.then(|| sea.detail_at(time)).flatten(),
-            ],
+            coarse: std::array::from_fn(|r| {
+                coarse[r]
+                    .then(|| sea.surface_at(time(RATES[r].1)))
+                    .flatten()
+            }),
+            fine: fine.then(|| sea.detail_at(time(SAMPLE_TICKS))).flatten(),
         }
     }
 
-    /// The detailed surface if `fine`, else the cheap one (`None` if not asked for or the
-    /// sea has none).
-    pub fn get(&self, fine: bool) -> Option<&SurfaceAt<'a>> {
-        self.cells[usize::from(fine)].as_ref()
+    /// The detailed surface if `fine`, else the cheap one of rate `rate` (`None` if not
+    /// asked for or the sea has none).
+    pub fn get(&self, fine: bool, rate: usize) -> Option<&SurfaceAt<'a>> {
+        if fine {
+            self.fine.as_ref()
+        } else {
+            self.coarse[rate].as_ref()
+        }
     }
 }
 
@@ -542,8 +594,6 @@ pub(crate) enum Pass {
 }
 
 impl Pass {
-    pub(crate) const ALL: [Self; 3] = [Self::Coarse, Self::Cold, Self::Warm];
-
     pub(crate) fn fine(self) -> bool {
         self != Self::Coarse
     }
