@@ -120,7 +120,7 @@ temporary test). Findings:
   are lowered above `Val19` kn (OAE 7.5, GWX 7.0); night visibility × `Val2` (0.5 both). The
   OAE documents give the patch defaults 4.5 and 7 kn (`../mods/oae-behaviour.md`).
 
-OpenSH's model and its guesses: `documentation/simulation/sensors.md`, "Periscopes"; calibrated by
+OpenSH's model and its guesses: `documentation/simulation/sensors-periscopes-acoustic.md`, "Periscopes"; calibrated by
 the observer's rule of thumb (2026-12-12, from play; not data).
 
 ## Open questions

@@ -176,7 +176,7 @@ the deck gun, snorkel (VII/IX) and external storage; `Flak` (44) the flak guns.
 
 The equipment-zone ids are linked to the equipment-slot indexes of the upgrade tables in
 `Basic.cfg` (`<zone id>=<slot index>` lines, `boats.md`), so damaging a zone damages the
-matching repairable system; `TimeRecovery` there was read as its repair-time class (Confirmed link, mechanism Likely). OpenSH does not use it for the time: the observer (2026-12-12) gives one pace for every repair (`documentation/simulation/damage.md`, "Damage control").
+matching repairable system; `TimeRecovery` there was read as its repair-time class (Confirmed link, mechanism Likely). OpenSH does not use it for the time: the observer (2026-12-12) gives one pace for every repair (`documentation/simulation/damage-control.md`, "Damage control").
 
 ## Cross-links
 - `.zon` files: `Boxes[]/Type` = the zone id of this list (`notes/formats/zon.md`, 4104/4104 stock boxes); zone ids

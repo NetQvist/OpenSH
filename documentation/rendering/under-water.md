@@ -120,11 +120,11 @@ from the data ("From the data").
   surface point: blue-grey close under, a dim lighter patch some tens of metres down); the
   sun's spot is widened (`UNDERSIDE_SUN_SPREAD` 0.01 slope variance) and bounded
   (`UNDERSIDE_SUN_MAX` 4, the hue kept). Wake foam overhead is a pale sheet in the data's
-  `ShipWakeUnderWaterColor` (`effects/wakes.md`, "Foam from below"). Then the water
+  `ShipWakeUnderWaterColor` (`effects/wake-foam-trail.md`, "Foam from below"). Then the water
   between camera and surface. Waves
   break the window's edge into soft patches. Before, looking straight up from the boat's
   depth showed the window as a blown-out white disc with a hard ragged rim over a black
-  surround, the same size at any depth (the observer, 2026-12-13); along the water the
+  surround, the same size at any depth; along the water the
   surface's streaks are as before (`tools/local/uwhull/`).
 - Particles below the surface are dimmed by the water above them and, seen from below,
   fogged by the water between them and the eye (no weather fog there).

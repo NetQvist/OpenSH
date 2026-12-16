@@ -97,7 +97,7 @@ zero. Stock: used for the 2 cm single, twin, shielded single and twin (stored (0
 forward, at the ring sight), the quad and the 3.7 cm guns (within 0.01 of the stored
 place) and the 10.5 cm sight; not for the 8.8 cm deck gun's two cameras or the 10.5 cm gun
 camera. *Likely*: the original puts the dummy at `InitialLocalPos` when `UseInitialLocalPos`
-is set (the stock flak view, `../observed/ui/stations.md` "Surfaced bridge, deck gun and
+is set (the stock flak view, `../observed/ui/stations-keys-and-bridge.md` "Surfaced bridge, deck gun and
 flak", shows the ring sight at the screen centre with the barrel low on the left, as the
 placed dummy gives and the stored one does not). Byte inspection of the three sets'
 library `.cam`/`.dat` pairs, 2026-12-15; OAE stores the placed x and y in the `.dat` already.

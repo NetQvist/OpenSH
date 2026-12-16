@@ -18,7 +18,7 @@ Cascaded shadow maps for the sun (`opensh_render::shadow`, ADR 0009 "Lighting an
   shadow); opaque pipelines have no fragment stage, masked ones alpha-test the base
   texture. Cull mode follows the material. Slope-scaled depth bias 1.0. Each cascade draws
   only the casters whose world box meets its volume, including casters out of the camera's
-  view that shade it (`frame.md`, "Culling").
+  view that shade it (`culling.md`).
 - **Receivers** (`forward.wgsl` `sun_shadow`): cascade chosen by view depth; the position is
   offset along the normal by 0.75–2.25 shadow texels (more at grazing angles) against acne;
   3×3 PCF with a linear-filtering comparison sampler; fade to unshadowed over the last 15 %

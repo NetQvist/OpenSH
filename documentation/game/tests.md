@@ -142,7 +142,7 @@ within `OPENSH_SOAK_MAX_DAYS`; save → load → continue at up to five points (
 on station, attacking, dived, returning) compared table by table after 10 minutes of both;
 the heap per unit in play (first against last quarter); the wall time per simulated hour
 and, every 12 simulated hours, a tick's systems and the units at each detail level
-(`simulation/core.md`, "Detail levels"; `OPENSH_FULL_DETAIL=1` runs every unit at full
+(`simulation/detail-levels.md`, "Detail levels"; `OPENSH_FULL_DETAIL=1` runs every unit at full
 detail for a comparison);
 every tick's wall time (`Session::timing`, `session::TickTiming`: the step's systems and
 the streaming after it) as the median, 99th percentile, mean and worst over the run and per

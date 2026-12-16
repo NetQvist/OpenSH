@@ -104,7 +104,7 @@ damage-control team one man with ten empty slots. The leader seats of the workin
 were empty.
 
 ## Comparison with OpenSH (our note)
-- OpenSH's pace (`documentation/simulation/damage.md`, "Damage control"; the observer, 2026-12-12):
+- OpenSH's pace (`documentation/simulation/damage-control.md`, "Damage control"; the observer, 2026-12-12):
   `base_time(d)` = 150 s × d (+ 30 s × the share beyond 70 %) for a full fresh compartment
   crew, stock, realistic repair off; ×2 with it on.
 - Like with like: these runs had realistic repair **on** (29 %), the stock rosters' team is

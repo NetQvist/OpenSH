@@ -152,3 +152,49 @@ Part of [the index](README.md); same conventions.
 - , the observer 2026-12-13
 - Gaps found by the observer playing OpenSH
 
+
+## Dated attributions removed in the clean-up pass
+Phrases that carried the observation date in `documentation/`; each statement keeps its status tag there.
+
+### `documentation/audio.md`
+- ; meaning the observer, 2026-12-15 |
+- | the observer, 2026-12-15 (game minutes) |
+- | the observer, 2026-12-15 | | Order
+- | the observer, 2026-12-15 (priority); age ours |
+- speaker | the observer, 2026-12-15 |
+- | the observer, 2026-12-14 (the original allows two voices at once) |
+
+### `documentation/campaign/air-patrols.md`
+- (the observer, 2026-12-14:
+- the file has none; the observer, 2026-12-14: in fog
+- the observer's estimates from play are stock's, 2026-12-14:
+
+### `documentation/campaign/careers.md`
+- PatrolTracker::old_base; the observer, 2026-12-14: no personal
+- "Resupply"; the observer, 2026-12-14: any friendly base)
+- check_transfer, the observer, 2026-12-14, the same rule
+
+### `documentation/campaign/living-world.md`
+- (the observer, 2026-12-14)
+- (the observer, 2026-12-14:
+- (the observer, 2026-12-14:
+- grid-change request (the observer, 2026-12-14; the grid
+- (4195; the observer, 2026-12-14: the player's message)
+- observer's estimates (2026-12-14): surfaced
+- stock's rule (the observer, 2026-12-14; any set
+- BoatKillReports=false: the observer, 2026-12-14, for stock
+
+### `documentation/game/controls.md`
+- (the observer, 2026-12-13)
+- moving and zooming: the observer, 2026-12-13)
+- | yes (the observer, 2026-12-13; the data's clickable object)
+
+### `documentation/game/sound.md`
+- (the observer, 2026-12-15)
+- (the observer, 2026-12-14)
+- ; the observer, 2026-12-14
+- MusicDirector; the observer, 2026-12-14; the rules *ours*)
+- (crate::ambience, the observer, 2026-12-14; numbers *ours*)
+- quickly: the observer, 2026-12-15)
+- ambience::hydrophone_bed; the observer, 2026-12-14: the background
+- While he listens (the observer, 2026-12-15; sound_map

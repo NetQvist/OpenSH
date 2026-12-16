@@ -45,7 +45,7 @@ for the player's boat, applied with the next tick's orders, so the run stays det
 and saves keep it:
 
 - **Weather** (`HoldWeather`): the weather holds the values until released
-  (`simulation/sensors.md`, "Weather", Debug hold). The sensors' visibility, the sky's cloud
+  (`simulation/sensors-light-weather.md`, "Weather", Debug hold). The sensors' visibility, the sky's cloud
   cover, the radar clutter, the sea (rebuilt for the wind), the snapshot's `WeatherView`
   (picture and ambience) all follow within a simulated second.
 - **Clock** (`ShiftClock`): moves the sky clock (`SkyClock::shift_s`) by whole seconds. The

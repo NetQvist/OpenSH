@@ -58,11 +58,11 @@ Per-set details are in each note; the counts above agree with them (recount 2026
 | `sim/README.md` | `.sim` behaviour parameters: ordnance, AI commanders, hull objects, units, weapons. | you need simulation parameters of a unit or weapon. |
 | `zon.md` | `.zon` damage/collision zones per node. | you work on damage zones or collision boxes. |
 | `dsd.md` | `.dsd` sound attachments per node. | you attach sounds to a model. |
-| `val.md` | `.val` visual effects per node (wake, spray, damage). | you work on wakes, spray or damage effects. |
+| `val.md` | `.val` visual effects per node (wake, spray, damage): layout and the index of `val/` (`fast-generators.md`, `ship-wake.md`, `visual-damage.md`, `spray-and-exhaust.md`). | you work on wakes, spray or damage effects. |
 | `cam.md` | `.cam` camera/interaction data (interiors, stations). | you work on station cameras or clickable interior objects. |
 | `interior.md` | How a room's `.dat`/`.sim`/`.cam` and the camera library fit together; dials. | you build an interior room or its dials. |
 | `anm.md` | `.anm` keyframe and vertex-morph animations. | you play crew or object animations. |
-| `cfg.md` | Shared INI dialect; unit, roster and game configs. | you parse any `.cfg` or other INI-style file. |
+| `cfg.md` | Shared INI dialect; unit, roster and game configs (terrain, env, sound, museum, media and menu cfg: `cfg/terrain-env-menu.md`). | you parse any `.cfg` or other INI-style file. |
 | `eqp.md` | `.eqp` equipment/mount assignment per unit. | you mount guns, towers or sensors on a unit. |
 | `sns.md` | `.sns` sensor assignment per unit. | you give a unit its sensors. |
 | `log.md` | `.log` museum unit info and academy lesson text. | you show museum or academy text. |

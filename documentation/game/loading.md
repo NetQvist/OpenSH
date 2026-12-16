@@ -89,7 +89,7 @@ Each step runs in a redraw of the loading screen with a budget of about 40 ms
    left, at least `preload::MIN_STEP`: `GameHud::upload_some`, `Interiors::upload_step`),
    the crews on the bridge and guns as soon as the boat's model is in (built on a
    worker, `Crews::prepare_job`, then uploaded in steps).
-6. The land around the start (`land.md`, tiles on their own workers), then the first sea;
+6. The land around the start (`rendering/terrain.md`, tiles on their own workers), then the first sea;
    time runs.
 
 The world does not depend on the threads: the same mission gives the same slots, models and

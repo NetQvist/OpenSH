@@ -220,7 +220,7 @@ looks compared to ours".
   and rising slowly behind. No hard discs, no large single sprites.
 
 (our note) The cloud reads as the data's eject generator (`@torpedo_eject`, 300–600 fine
-bubble sprites in the first half second, `notes/formats/controllers/dat-effects.md`,
+bubble sprites in the first half second, `notes/formats/controllers/dat-trail-particles.md`,
 "Torpedo bubbles"), the stream and the trail as the torpedo's own trail generator, and the
 ring bubbles on the casing as the boat model's `@Secondary_bubbles_…` generators (single
 bubbles 0.1 m wide).

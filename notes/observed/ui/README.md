@@ -8,7 +8,8 @@ Front-end and in-patrol screens, maps and the museum. Provenance, install state 
 | `loading-screens.md` | Loading screen layouts and progress bar. | you build a loading screen. |
 | `hud.md` | In-patrol HUD: stations column, officer portraits, message log, dials, clock, scaling at 4:3. | you build the in-patrol HUD (stations column, officers, message log, dials, clock). |
 | `officers-bar.md` | The officers' bar (2026-12-14): portraits, each officer's order rows, hover title, the sonar man's icons, the watch officer below; the observer's statement on the orders and posts. | you work on the officer portraits, their order rows or post refusals. |
-| `stations.md` | Station screens: periscope, attack map (TDC), navigation map, crew management, officer menus; station keys in a mission started submerged (2026-12-12). | you build a station screen (periscope, attack map, navigation map, crew) or its keys. |
+| `stations.md` | Station screens: periscope, attack map (TDC), navigation map, crew management, officer menus. | you build a station screen (periscope, attack map, navigation map, crew) or its keys. |
+| `stations-keys-and-bridge.md` | Station keys in a mission started submerged, the surfaced bridge, deck gun and flak, the UZO with a target (observed by an agent, 2026-12-12). | you build the bridge, gun or UZO views or their keys. |
 | `navigation-map.md` | The navigation map (2026-12-12): opening, zoom levels and the grid at each, the square AN's labels and lines, colours, the tool drawer and tools, plotting a course. | you build the navigation map, its zoom, grid or tools. |
 | `museum.md` | Museum 3D unit viewer: layout, categories, unit stats. | you build the museum viewer. |
 | `recognition-manual.md` | The observer's report (2026-12-14): a buoy in OpenSH's recognition manual; the data's rule (Sea units with a silhouette are the ships). | you work on which units the recognition manual lists or which units are contacts. |

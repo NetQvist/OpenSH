@@ -72,7 +72,7 @@
   (`PatrolTracker::with_bases`, the game does), a boat at sea when its flotilla moves gets
   the new base as its orders' base (`PatrolEvent::SentHome`, no message of ours: the
   campaign's radio messages announce new bases, e.g. Brest on 1940-08-28), and the old base
-  still ends the patrol (`PatrolTracker::old_base`; the observer, 2026-12-14: no personal
+  still ends the patrol (`PatrolTracker::old_base`; *observed*: no personal
   "flotilla moved" message, the player may return to the old or the new base); the boat
   and the flotilla stay, the next patrol leaves from the flotilla's base, and the patrol
   record names the base it came home to. Transfers to another flotilla: "Between patrols".
@@ -142,7 +142,7 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
   nothing in the career (the career save stays as last written); whether a surrender has
   a lasting career effect in the original is open (`open-values.md`).
 - **Ending at a port**: docked at a home base or a foreign port open on the date
-  (`living-world.md`, "Resupply"; the observer, 2026-12-14: any friendly base), `EndAtPort`
+  (`living-world.md`, "Resupply"; *observed*: any friendly base), `EndAtPort`
   ends the patrol there as at home: the record names the port, the next orders follow the
   career's base rules (the flotilla's base for the date).
 - **Headquarters' replies** (`hq::replies`, packs): as a sinking is counted, a line for a
@@ -160,7 +160,7 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
 - **Weather report** (`WeatherReport`, all sets; the radio man's "Send weather report"):
   sent surfaced as the status report; in the packs headquarters acknowledges it with
   "Short-signal received. Expect next status- and weather- news in 24h." (4853,
-  `hq::weather_reply`, *ours*); nothing else follows (`simulation/sensors.md` Weather).
+  `hq::weather_reply`, *ours*); nothing else follows (`simulation/sensors-light-weather.md` Weather).
 - **Report contacts** (`NearestContact`, stock; the world's): the nearest contact report
   heard that still stands (the data's decay times of important and opportunity radio
   contacts, `Contacts.cfg`), from the boat: "Nearest radio contact at bearing BBB, range
@@ -286,7 +286,7 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   ships and tonnage summed over the patrols from `WorldAttacks::tally` at each patrol's end,
   *ours*).
 - **Office** (`office`): transfers (`transfer_targets`: every other flotilla;
-  `check_transfer`, the observer, 2026-12-14, the same rule in every set, no random
+  `check_transfer`, *observed*, the same rule in every set, no random
   refusal): after the war's end (`WAR_END`) "Transfer not possible!" 721; likewise when
   the flotilla cannot take the captain on the date (not founded yet or disbanded, no base
   on the date, or no boat of his type among its entries so far); likewise before he has

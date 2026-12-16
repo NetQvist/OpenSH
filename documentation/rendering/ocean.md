@@ -343,7 +343,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   67 m box at 150 m). Checked by eye: horizon haze matches the sky, no seams or visible
   tiling at the horizon, glitter path towards a low sun with the box's shadow on the water,
   whitecaps at 15 m/s, almost none at 5 m/s.
-- **Wakes** are part of the ocean shading (see "Effects"); a moving hull's lee and its wake damp the short ripples (`WAKE_CALM_DAMP`; `effects/wakes.md`, "Calm water beside the hull").
+- **Wakes** are part of the ocean shading (see "Effects"); a moving hull's lee and its wake damp the short ripples (`WAKE_CALM_DAMP`; `effects/wake-foam-trail.md`, "Calm water beside the hull").
 - **Comparison with the original** (`tools/local/render/ocean/cmp_*.jpg`, observed shots
   of the original stock game, beside ours from similar views;
   `crop_side_before_after.jpg` the mid-distance speckle before and after): steep water,

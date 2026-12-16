@@ -24,8 +24,7 @@ for every hull but the player's boat, and a detailed one of 2048 (`DETAIL_SAMPLE
 variance is not only short waves: its heave excitation differs from the drawn sea's by a
 third of the signal (VIIC, 15 m/s: 0.28 m RMS against 0.79 m), so a hull close to the
 player may ride waves a little unlike the ones drawn around it. That is the price of the
-tick: the other hulls on the detailed sea were 55–60 % of a convoy tick (`simulation/core.md`,
-"Performance").
+tick: the other hulls on the detailed sea were 55–60 % of a convoy tick (`simulation/performance.md`).
 
 **The renderer must build the identical field:** `WaveField::new(OceanParams::new(sea_state),
 seed)` with `sea_state = state.sea.sea_state()` and `seed = state.sea.seed()` (=
@@ -94,7 +93,7 @@ worker pool the samples were slower on a loaded machine (a stalled helper holds 
 so they stay on the tick's thread. Pitch ±20° and roll ±40° at most. The long hull's stations average out waves
 shorter than itself: the C2 pitches about 0.4 times as much as the VIIC.
 
-**Submerged and awash** (`WaveSea::mode_submarine`, `waves::Ride`; the observer, 2026-12-13:
+**Submerged and awash** (`WaveSea::mode_submarine`, `waves::Ride`; *observed*:
 the wave motion matters on the surface, submerged the boat is not affected by the waves).
 A floating hull follows the surface through its waterplane; a dived boat has none and does
 not move with the waves at all: no heave, pitch or roll at periscope depth or deeper, so no
@@ -169,7 +168,7 @@ head to sea, 0.91 abeam, 0.98 before the sea; the VIIC loses about a third head 
 
 **Sea by position** (`weather::local_sea`, `opensh_core::sea_scale`): the scene has one wave
 field, the sea of the wind at the player's boat; where the weather's fronts give another sea
-wind (`simulation/sensors.md`, "Weather", Position), the sea there is that field scaled in
+wind (`simulation/sensors-light-weather.md`, "Weather", Position), the sea there is that field scaled in
 height by the ratio of the two winds' significant heights on the observed sea's curve
 (`opensh_ocean::observed_hs`, at most 3, `MAX_SCALE` *guess*). The waves grow longer with
 it too (a developed sea's height and length both go with the wind squared): the field is
@@ -214,7 +213,7 @@ keep station at their slowest ship ("Convoys", Guide). Tests `ships_ease_down_in
   The crew's rough sea (`ROUGH_SEA_STATE` 4, `H_s` 2.5 m: guns unmanned without the class
   data, `BadWeather` fatigue) starts at about 8.7 m/s.
 - Periscope: blind while washed: the drawn water at midship comes within 0.25 `H_s` of the
-  head, and 1 s after (`simulation/sensors.md`, Periscopes, Own view); the head stands at
+  head, and 1 s after (`simulation/sensors-periscopes-acoustic.md`, Periscopes, Own view); the head stands at
   the model's head above the reference point (housed head + extension × travel,
   "Periscopes" Head; the fallback guess only for a class without a model) and moves with
   the boat's depth only (a dived hull does not heave). Stock VIIC at 12 m on the gauge,
@@ -229,7 +228,7 @@ keep station at their slowest ship ("Convoys", Guide). Tests `ships_ease_down_in
   visual waves factor, `wave_masking`; *guess* 0.6). At 15 m/s: a surfaced boat (2.5 m) × 0.52,
   a merchant (9 m) × 0.87.
 - Hydrophone sea noise and the sonar's waves term from the listener's sea state
-  (`simulation/sensors.md`, "Acoustic sensors").
+  (`simulation/sensors-periscopes-acoustic.md`, "Acoustic sensors").
 
 **Cost and degradation policy.** Per sampled unit and tick, release, 50 units round the
 player at 15 m/s (`stress_sea_50_units`, a busy machine, so rough): about 2 µs with the
@@ -252,7 +251,7 @@ depends on the state only:
   evaluated on those ticks alone. A ship's wave motion is drawn only; a boat's also moves
   her screws and snorkel head and shows her tower (`simulation/sensors.md`), so a far AI
   boat's are a little coarser too.
-- Not sampled: ships out of play (`simulation/core.md`, "Detail levels": they run
+- Not sampled: ships out of play (`simulation/detail-levels.md`, "Detail levels": they run
   kinematically or ride a convoy's group, with no wave motion at all); dived boats below
   `sensing_depth` (their hulls do not move with the waves and their masts cannot reach
   them), hulls whose gain × `H_s` < 1 cm, calm or unmodelled seas, torpedoes. A dived boat above `sensing_depth` costs the same station query (only

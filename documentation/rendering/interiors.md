@@ -127,7 +127,7 @@ attitude; cheap, no animation. `prepare` (with the game `time`, only for the roo
 brings the room up to the game's time: the hanging items, and the crew from the recorded
 cues (`opensh_assets::crew::CrewTimeline::catch_up`: the seats the crew page fills manned,
 men walking between seats and to and from the middle of the room, `CrewSet::walk`, the
-state graphs; `documentation/rendering/animation.md`, "Crew figures"), then poses the crew
+state graphs; `documentation/rendering/animation-crew.md`, "Crew figures"), then poses the crew
 and places it, hiding the figures away from their seats and those whose socket the current
 eye's camera lists in the room's `HideObj` (the player's own place): the camera decides
 which men are drawn, never a pose or a place. `work()` counts the animation work done (crew
@@ -149,7 +149,7 @@ write (test `kept_vertex_order_writes_what_compacting_writes`); before, each wri
 the posed mesh, cloned the rest's indices and uvs and compacted every submesh again
 through a hash map (on the bridge at night about 1.0–1.5 ms a frame for 4–5 bodies, now
 about 0.5 ms; `rendering/frame-cost.md`). Figures of the same look share the other meshes and textures (the
-`CrewKit` caches) (`documentation/rendering/animation.md`, "Crew figures"). Viewer:
+`CrewKit` caches) (`documentation/rendering/animation-crew.md`, "Crew figures"). Viewer:
 `--interior 7 --crew [--crew-time s] [--crew-cue alarm|shake|order|speak|fire]`.
 Outdoors the game draws the player boat's bridge watch and gun crews the same way
 (`opensh/src/world/crew.rs`, `Crews::draw_player` after the world's draw list in the window

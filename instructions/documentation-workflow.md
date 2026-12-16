@@ -16,7 +16,7 @@ Four knowledge stores — do not mix them:
   no "the observer said", no history of how a value was reached. Who observed or confirmed
   what, and when, belongs in `notes/` (cite the note's file if the reader needs the
   evidence). Value-status tags that describe the engine today stay (*data*, *guess*,
-  *our choice*, *fitted*), and open values are tracked in `documentation/open-values.md`.
+  *our choice*, *fitted*), and open values are tracked in `documentation/open-values/`.
 - **Document everything important as you go**, not at the end: each finding (a format
   detail, a data quirk, a count that confirms or contradicts a note), decision, workaround
   or changed behaviour is written into the matching note/doc/instruction as soon as it is
@@ -38,11 +38,11 @@ Four knowledge stores — do not mix them:
   data contents, observation, manual, history; `notes/README.md`), which decides how far a
   value can be trusted (`provenance.md`). Put a finding under the folder of its source, not
   of its subject.
-- **One topic per file, about 400 lines at most.** A file that grows past that, or starts a
+- **One topic per file, about 400 lines and 32 KB at most.** A file that grows past that, or starts a
   second topic, is split: into a subfolder named after the old file, with a `README.md`
   index (the old file's introduction) and one file per topic.
 - **Paths.** Inside `documentation/`, backticked paths are relative to `documentation/`
-  (`simulation/sensors.md`); in `notes/`, relative to the note's folder or written from the
+  (`simulation/core.md`); in `notes/`, relative to the note's folder or written from the
   repository root (`notes/formats/dat/README.md`). Markdown links are always relative to
   the file. From code, cite repository-root paths (`documentation/rendering/ocean.md`) and
   the section heading in quotes (`"Wakes"`).
@@ -83,7 +83,8 @@ Four knowledge stores — do not mix them:
 ## Milestone review
 At the end of every milestone (an item in `documentation/status.md` finished):
 1. Update `documentation/status.md`.
-2. Check every `README.md` index matches its folder, and that no file is over the size cap.
+2. Run `python tools/doc_check.py` (indexes, the 400-line and 32 KB caps, dangling paths,
+   dates in `documentation/`) and fix what it reports.
 3. Re-read `mistakes.md`; migrate patterns into instructions and prune.
 4. Check notes' confidence levels against what the code now proves.
 5. Run `python tools/name_check.py --all`.

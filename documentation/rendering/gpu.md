@@ -15,7 +15,7 @@ device, 4–32 MB in host memory, instead of 128–256 / 64–128 MB), which cut
 GPU memory from 738 to 495 MB on an OAE patrol at no measurable frame cost.
 `Renderer::gpu_memory` returns wgpu's allocated and reserved bytes and `gpu_allocations` the
 allocations by resource label (both `None` where the backend has no report);
-`documentation/architecture.md` "Memory" has the budget.
+`game/memory.md` has the budget.
 
 ## GPU timing
 

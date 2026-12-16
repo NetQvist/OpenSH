@@ -28,7 +28,7 @@ four times a second:
   particles of the last frame.
 - **Memory (MB)**, sampled once a second: private bytes, the HUD's images on the GPU,
   wgpu's allocated / reserved GPU memory, and in a `memtrack` build the heap and its six
-  largest subsystems (`architecture.md`, "Memory").
+  largest subsystems (`game/memory.md`).
 
 `--perf-log <file.csv>` writes one row per window frame (also with the overlay hidden),
 times in ms and memory in MB: `time_s, frame_ms, cpu_ms`, one `<stage>_ms` column per

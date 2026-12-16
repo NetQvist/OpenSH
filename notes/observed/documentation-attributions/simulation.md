@@ -311,3 +311,32 @@ Part of [the index](README.md); same conventions.
 ## `documentation/world.md`
 - (2026-12-12:
 - the observer's side-by-side screenshot
+
+## Dated attributions removed in the clean-up pass
+Phrases that carried the observation date in `documentation/`; each statement keeps its status tag there.
+
+### `documentation/simulation/convoys.md`
+- (the observer, 2026-12-13)
+
+### `documentation/simulation/damage.md`
+- (the observer, 2026-12-12)
+
+### `documentation/simulation/depth.md`
+- (the observer, 2026-12-13)
+- *Observer's account* (2026-12-14,
+
+### `documentation/simulation/escorts.md`
+- (the observer, 2026-12-13:
+- the observer's report, 2026-12-13: destroyers
+
+### `documentation/simulation/hazards.md`
+- observer's reading, 2026-12-14). It sets off
+
+### `documentation/simulation/sea.md`
+- waves::Ride; the observer, 2026-12-13:
+
+### `documentation/simulation/sensors.md`
+- observed by an agent playing the original stock game, 2026-12-13)
+
+### `documentation/ui/hud/crew-and-damage.md`
+- (the observer, 2026-12-15)

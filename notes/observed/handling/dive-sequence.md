@@ -242,7 +242,7 @@ water (the stern lifting in a heavy sea) gives no push.
   submerged hull's (tower under): with the submerged drag at once a IIA fell from 11 to
   3 kn in 5 s (*our choice*).
 - The pitch's idle floor: the 2026-12-13 account gave about 2/3 at Ahead Slow; OpenSH now
-  holds the pitch there below Ahead Slow (`presentation/engine-sounds.md`). The first
+  holds the pitch there below Ahead Slow (`../presentation/engine-sounds.md`). The first
   account's "the sound changes without a crossfade" still holds for the loops, now at
   near-still shafts.
 - "Burning fuel at the least rate": our burn law gives nothing at no power (the data has

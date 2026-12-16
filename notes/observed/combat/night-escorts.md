@@ -9,7 +9,7 @@ Observed by an agent playing the original stock game (2026-12-12). One mission m
 15 January 1941, 22:00, calm, moonless, open North Atlantic; a surfaced Type VIIC at one
 third (9–10 kn) towards three merchants 4 km north with two destroyers as escorts (2.5 and
 5.5 km north). Bridge view, 1024 x 768, compression 1x, a shot about every 6 s; three tries.
-Screenshots local only. The timings are in `simulation/escorts.md` ("Escorts at night"); this
+Screenshots local only. The timings are in `documentation/simulation/escorts.md` ("Escorts at night"); this
 note keeps the look. Sizes measured from the screenshots (our measurements).
 
 - **The dark**: without a light the sea is almost black, a faint dark blue band at the

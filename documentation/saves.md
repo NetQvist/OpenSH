@@ -20,7 +20,7 @@ Kind=career
 Profile=stock
 Layers=
 Build=OpenSH 0.1.0
-Written=2026-12-12T10:30:00Z
+Written=<UTC time>
 
 [career]
 ...
@@ -116,7 +116,7 @@ from named fields, one section per subsystem, never from memory (ADR 0021 point 
                   spawned; `.released=1` only on a unit removed for good
 [sim realism]     the realism switches
 [sim <name>]      one section per simulation subsystem (physics, weapons, sensors, crew, ...)
-[sim detail]      the detail levels (`simulation/core.md`, "Detail levels"): each unit's
+[sim detail]      the detail levels (`simulation/detail-levels.md`, "Detail levels"): each unit's
                   level and last check in play, who watches and the last check with a
                   reason to, the convoys run as a group, the switch; optional (a save
                   without it starts at full detail; one without the watching table with
@@ -144,7 +144,7 @@ name (ships, boats and aircraft through the unit catalogue; torpedoes from the b
 or the torpedo library), units that joined later are spawned and fitted again, and every
 subsystem then overwrites its table with the saved values. Fields that only the data sets
 (class parameters, shared tables) need not be saved: the rebuild sets them. A unit removed
-for good (`UnitInfo::released`, `simulation/core.md`, "Long patrols") is saved with its
+for good (`UnitInfo::released`, `simulation/performance.md`, "Long patrols") is saved with its
 rows down to their inline values (no mounts, compartments, launchers, tracks; the lists
 `n=0`); the rebuild fills them again, the lists load empty, and the restore then frees
 the rest as the saved state had (`SimState::release_rows`). A save without the `released`

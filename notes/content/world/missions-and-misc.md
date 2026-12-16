@@ -117,7 +117,7 @@ GUI is not in the data (it is a separate tool).
 Effect and environment sprites, all (Likely) loaded by name by the renderer/effects:
 `SeaFoam01..12` and `foam01..12` (128x128 foam frames; GWX renames to `Foam01..12`),
 `caustics` (512x256 8-bit), `lighthalo`, `sunhalo`, `LightSpot`, `CloudsTransition`,
-`Damage_metal_a`, `Expl_mask01_a` (the hulls' damage marks, `formats/val.md` `VisualDamage`), `siaj`, `siaj_nave`, `siaj_submarin` (wake streak
+`Damage_metal_a`, `Expl_mask01_a` (the hulls' damage marks, `formats/val/visual-damage.md` `VisualDamage`), `siaj`, `siaj_nave`, `siaj_submarin` (wake streak
 textures, 128x256/128x512), `WaterDroplets`, `Radar` (the radar screen texture used by the
 RR `RadarView`), `UMark`, `Peak` (512x512), `Nori00/01` (1024x1024, the sky cloud layers named
 like the `Nori` node in `scene.dat`), `Senin` (2x2). OAE 67 files (adds numbered explosion masks

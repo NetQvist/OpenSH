@@ -87,3 +87,9 @@ Part of [the index](README.md); same conventions.
 - the observer's screenshots
 - the observer's storm screenshots
 
+
+## Dated attributions removed in the clean-up pass
+Phrases that carried the observation date in `documentation/`; each statement keeps its status tag there.
+
+### `documentation/rendering/under-water.md`
+- (the observer, 2026-12-13)

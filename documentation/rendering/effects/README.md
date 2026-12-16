@@ -67,6 +67,8 @@ fresh renderer (`gpu_effects_deterministic_without_history`).
 
 Parts of this topic (all under `rendering/effects/`):
 
-- `wakes.md`: wakes (Hull, Submerged, Bubbles), Kelvin waves, foam, trails, spray at the hull.
+- `wakes.md`: wakes (Hull, Submerged, Bubbles), Kelvin waves, the data's wake strips, hull foam.
+- `wake-foam-trail.md`: the foam as drawn (soft lace, foam from below, shadow), the calm water beside the hull, the trail and its curve.
+- `wake-wash-and-cost.md`: mast feathers, the hull wash particles, the cost per sea pixel, real-data tests.
 - `particles.md`: particles (water columns, explosions, smoke, fire, storm spray) and their drawing.
 - `quality-cost.md`: quality settings, cost, screenshots, the suggested game mapping, what is not done yet.

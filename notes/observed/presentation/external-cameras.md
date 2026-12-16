@@ -38,7 +38,7 @@
 - It starts on the ship's **starboard side, bow to the right**, a little above the water;
   the **comma** key steps it to the next ship of the mission and it stays the ship camera
   (with four boats it stepped through only three) (observed by an agent playing the original
-  stock game, 2026-12-13, `camera/notes.md`, `daylight/notes.md`).
+  stock game, 2026-12-13, local observation folders `camera` and `daylight`).
 - Its start framing on the eight stock boats (Types IIA, IID, VIIB, VIIC, IXB, IXC, IXD2,
   XXI at 1024 × 768; the observer, 2026-12-15, one screenshot per class): the boat seen
   side-on from above, filling about 645-670 px of the 1024 px width whatever its length (the

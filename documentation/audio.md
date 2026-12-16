@@ -211,13 +211,13 @@ player.stop_all(&mut audio, 0.2);                      // new mission: everythin
 
 | Rule | Value | Source |
 |------|-------|--------|
-| Priority, timeout | per message: `Priority` 1 (most urgent, said first) .. 10, `Timeout` in **game minutes** (stock 20, tube messages 5; the packs' weapons officer also 30): a report still waiting past it is dropped silently. `SpeechRequest::timeout` holds game seconds (× 60) | data (`Message_*.cfg`, all three sets read); meaning the observer, 2026-12-15 |
-| Clock | ages on the game clock (`SpeechQueue::set_game_time`, the simulation's time: under time compression a report ages as fast as the game); speaking and pauses on the audio clock; a game clock set back (a loaded game) restarts the ages of what waits | the observer, 2026-12-15 (game minutes) |
+| Priority, timeout | per message: `Priority` 1 (most urgent, said first) .. 10, `Timeout` in **game minutes** (stock 20, tube messages 5; the packs' weapons officer also 30): a report still waiting past it is dropped silently. `SpeechRequest::timeout` holds game seconds (× 60) | data (`Message_*.cfg`, all three sets read); meaning *observed* |
+| Clock | ages on the game clock (`SpeechQueue::set_game_time`, the simulation's time: under time compression a report ages as fast as the game); speaking and pauses on the audio clock; a game clock set back (a loaded game) restarts the ages of what waits | *observed* (game minutes) |
 | Lines no message lists | the alarm orders' echoes (crash dive, blow ballast) priority 1, 6 game s; other order echoes 3, 6 game s; other reports 5, 20 game minutes (`opensh_gamesound::speech`); crowd lines 6, 4 game s | ours |
-| Waiting lists | one per speaker (officer); each said in priority order, then age; across speakers the same order picks who gets a free voice | the observer, 2026-12-15 |
-| Order | the most urgent waiting utterance first, then the oldest | the observer, 2026-12-15 (priority); age ours |
-| Whole utterances | a chosen report's voice lines play in order, back to back, never mixed with another of the same speaker | the observer, 2026-12-15 |
-| Speakers at once | 2 (`QueueSettings::max_speakers`); never two utterances of one speaker | the observer, 2026-12-14 (the original allows two voices at once) |
+| Waiting lists | one per speaker (officer); each said in priority order, then age; across speakers the same order picks who gets a free voice | *observed* |
+| Order | the most urgent waiting utterance first, then the oldest | *observed* (priority); age ours |
+| Whole utterances | a chosen report's voice lines play in order, back to back, never mixed with another of the same speaker | *observed* |
+| Speakers at once | 2 (`QueueSettings::max_speakers`); never two utterances of one speaker | *observed* (the original allows two voices at once) |
 | Interrupt | an utterance of priority 1 (`urgent_priority`) stops a running less urgent one when no voice is free or its speaker talks (fade 0.12 s); the interrupted one is dropped | ours (keeps the crash dive's call immediate; the observer heard no interrupts otherwise) |
 | List size | at most 4 per speaker (`QueueSettings::max_pending`); on overflow the least urgent, then the oldest, of his list goes (the newcomer if it is the least urgent) | ours |
 | Duplicates | a report whose speaker already waits with one of the same first voice line (the same report, perhaps with newer numbers) is merged: the newer words, the more urgent of the two priorities, the waiting one's place among equals, its age restarted from the newer | ours |

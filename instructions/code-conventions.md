@@ -24,7 +24,7 @@ add it here in the same change; remove rules that no longer hold.
 - Values the data carries are read from the data at load (through the mod layers), never
   copied into the code as constants, even when a note or the observer quotes the number: a
   mod pack or an edited file must change the game. Constants are only for values with no
-  data source (our own or observed), named and listed in `documentation/open-values.md`.
+  data source (our own or observed), named and listed in `documentation/open-values/`.
   When touching code that holds a copy of a data value, switch it to the data. This is the
   home of the main rule (`CLAUDE.md`, hard rule 5).
 - Reading a value "from the first item that has it": check what the first item is in each

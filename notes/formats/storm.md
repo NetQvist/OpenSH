@@ -8,7 +8,7 @@
 | **OpenSH parser** | `opensh_world::storm` (`RainData`, `LightningData`, `DropletData`, `Strike`); game side `opensh_app::storm`; renderer: `documentation/rendering/storm.md`. |
 
 Container and controller classes: `dat/README.md`, `controllers/dat-rendering.md`,
-`controllers/dat-effects.md`. The sky scene's other keys: `sky-scene.md`.
+`controllers/dat-particle-generator.md`. The sky scene's other keys: `sky-scene.md`.
 
 ## `Rain` controller (`data/scene.dat`)
 

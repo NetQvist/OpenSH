@@ -13,7 +13,9 @@ Schemas of the other extensions' classes: `../sim/README.md`, `../zon.md`, `../d
 | `catalogue.md` | Every controller class with its header counts per extension and set and its target kinds. | you meet an unknown class name or need to know which extension holds a class. |
 | `dat-cameras.md` | `CameraEffects`, `CameraParams`, `CameraPositioner`, `EyeBall`, `Optical`. | you work on cameras, periscope/binocular optics or interior views. |
 | `dat-characters.md` | `CharacterInstantiation`, `FacialExpression`, `LipsSync`, `Speech`, `WatchMan`. | you work on crew figures, faces, lip-sync or speech. |
-| `dat-effects.md` | `Debris`, `EffectChoices`, `EffectLauncher`, `EffectsProximityCtrl`, `ObjectRemains`, `ParticleGenerator`, `ScalableParticleEffect`, `TrailParticleGenerator`. | you work on particles, smoke, explosions, debris or trails. |
+| `dat-effects.md` | `Debris`, `EffectChoices`, `EffectLauncher`, `EffectsProximityCtrl`, `ObjectRemains`, `ScalableParticleEffect`. | you work on debris, effect launchers or remains. |
+| `dat-particle-generator.md` | `ParticleGenerator` (and the propeller wash). | you work on particles, smoke, explosions or the propeller wash. |
+| `dat-trail-particles.md` | `TrailParticleGenerator`, torpedo bubbles, the hull bubbles. | you work on trails, torpedo bubbles or the boats' hull bubbles. |
 | `dat-effects-reader.md` | How OpenSH reads the generators: units, `GlobalScale`, curves, flat and additive bitmaps; the charges', shells' and guns' effect links; the `EventCamera.cfg` impact and the packs' lens-drop keys as read. | you change what a data effect looks like or which weapon shows which effect. |
 | `dat-environment.md` | `Clouds`, `EnvColors`, `EnvData`, `EnvSim`, `Environment`, `Fog`, `FogDistance`, `FogParameters`, `Rain`, `Sky`, `CityLights`, `CityLightsR`, `UrbanismData`. | you work on sky, weather, fog, light colours or coastal lights. |
 | `dat-water.md` | `Caustics`, `FloatingObject`, `UnderWaterFloatingObject`, `VisibleUnderWater`, `WaterInteraction`, `WaterReflection`, `WaterSurfaceTransition`. | you work on the sea surface, reflections, underwater visibility or floating objects. |

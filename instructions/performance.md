@@ -35,7 +35,7 @@ building blocks named here are described in `shared-code/README.md`; measured te
 - Per-tick and per-frame work spread over the cores goes to the shared worker pool
   (`opensh_core::parallel`), never to threads started per call: a start costs tens of
   microseconds, and on a loaded machine a started thread that waits for a core stalls the
-  caller (`documentation/simulation/core.md`, "Performance"). Load-time work may still use
+  caller (`documentation/simulation/performance.md`). Load-time work may still use
   `std::thread::scope`.
 - Per-frame and per-publish work does not allocate in a steady state: keep working lists in
   a scratch struct and clear them (`FrameScratch`, the simulation's `scratch`), refill owned

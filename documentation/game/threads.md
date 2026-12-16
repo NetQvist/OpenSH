@@ -54,7 +54,7 @@
   worst recent lateness (decaying over 30 s), at most 0.3 s. It never goes back or steps
   (except forward after a 0.5 s stall, or a new state), never passes the newest snapshot
   (no extrapolation). Poses, the sea, effects, propellers and sound all use it
-  (`documentation/architecture.md`, "Display time").
+  (`game/display-time.md`).
 - **Headless** runs (`headless.rs`, `session.rs`) step the same `opensh_sim::step` directly
   on the calling thread: deterministic for a given seed and script.
 

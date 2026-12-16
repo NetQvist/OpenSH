@@ -196,7 +196,7 @@ free-standing keyframe tracks in the model ([../dat/unit-assembly.md](../dat/uni
 by OpenSH as how long the door is held open after a shot). `eject_effect` links the
 library's torpedo-eject particle generator (root `torpedo_eject`, a ParticleGenerator with
 the VisibleUnderWater flag; the same in every set, values in
-[../controllers/dat-effects.md](../controllers/dat-effects.md), "Torpedo bubbles"); OpenSH
+[../controllers/dat-trail-particles.md](../controllers/dat-trail-particles.md), "Torpedo bubbles"); OpenSH
 draws it at the tube mouth at each shot.
 
 32 bodies.

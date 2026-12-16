@@ -89,7 +89,7 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   panel with the pointer's position); with the original page's tools and no tool in hand a
   bare move redraws nothing. The layered
   chart differs from the earlier single-pass one by at most one level in about 0.2–6 %
-  of the pixels (rounding of the marks layer). Costs: `architecture.md`, "Memory" (map redraws).
+  of the pixels (rounding of the marks layer). Costs: `game/memory.md` (map redraws).
 - **Naval grid** (`opensh-map/src/grid.rs`, `opensh_campaign::grid`, `cells_in`/`squares_in`; AN
   irregular as seen in game): one-pixel dark green lines (40/108/80) at 25 % between the
   two-digit squares, 48 % between blocks, solid on the large squares' outlines (each edge

@@ -4,7 +4,7 @@ What the player waits for outside the rendered frame and the simulation tick: st
 the main menu, loading a mission, a career patrol or a save, going back to the menu,
 saving; the data read for it, the memory it leaves, the loading screen's stalls. How it is
 measured, the baseline and what was found. The frame itself: `rendering/frame-cost.md`;
-the tick: `simulation/core.md`, "Performance"; the loading steps: `game/loading.md`.
+the tick: `simulation/performance.md`, "Performance"; the loading steps: `game/loading.md`.
 
 ## The benchmark
 
@@ -45,7 +45,7 @@ A `wait` comes first (the menu shown, or a direct start loaded). The lines:
   since the start (`game/threads.md`, "Data on the simulation thread": 0). Load-independent:
   use it for decisions.
 - `bench-mem <label>`: private bytes, GPU memory, and in a `memtrack` build the heap, its
-  peak since the last line, every subsystem (`architecture.md`, "Memory") and each
+  peak since the last line, every subsystem (`game/memory.md`) and each
   subsystem's own peak since the last line (`peak_<subsystem>`, each at its own moment).
   `OPENSH_BENCH_PHASES=1` adds a line at every `bench-load` mark (`at <mark>`), so each
   load phase gets its own peaks (the load's whole peak is then the largest of them).

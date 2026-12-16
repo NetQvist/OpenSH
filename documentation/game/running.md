@@ -39,7 +39,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--import-career <folder>` | import a career of the original game from its career folder into the careers folder next to the settings file, print the save and what was not carried over, and exit (`../campaign/career-import.md`) |
 | `--record <file>` | headless: record the run as a replay into this file (window games record themselves only with the setting `[Replays] Record=1`, off by default; `replays.md`) |
 | `--wind <m/s>` | override the mission's wind speed (sea state; a testing aid) |
-| `--weather-at "<changes>"` | force weather changes on simulation time, `t=<s>:<weather>` separated by `;`; the weather a preset (`calm`, `clear`, `partly`, `overcast`, `fog`, `rain`, `storm`) or `fog,clouds,precip,wind[,heading]`; the conditions still follow at their rates (`simulation/sensors.md` "Weather"; a testing aid) |
+| `--weather-at "<changes>"` | force weather changes on simulation time, `t=<s>:<weather>` separated by `;`; the weather a preset (`calm`, `clear`, `partly`, `overcast`, `fog`, `rain`, `storm`) or `fog,clouds,precip,wind[,heading]`; the conditions still follow at their rates (`simulation/sensors-light-weather.md` "Weather"; a testing aid) |
 | `--flash-age <s>` | headless screenshot: show the lightning schedule's next flash in front of the camera this many seconds into it (a storm only; `rendering/storm.md`; a testing aid) |
 | `--compression N` | starting time compression (window) |
 | `--ticks N` / `--seconds S` | headless: simulate this long without a window, print the state dump |

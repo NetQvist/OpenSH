@@ -226,7 +226,7 @@ shell) the one most rounds share. Without a link OpenSH's procedural burst stays
 ### Aircraft
 
 `opensh_app::air_effects` (read at load with the weapons' effects; notes:
-`notes/formats/controllers/dat-effects.md`, "Aircraft effects"):
+`notes/formats/controllers/dat-particle-generator.md`, the library's `#plane` effects):
 - **Damage trails**: `Zones.cfg`'s zones link the library's `#plane…` effects with the
   damage share they start at; the simulation keeps one health per aircraft, so each effect
   starts at the least damage any zone gives it (*our reading*), and an aircraft shows the
@@ -251,7 +251,7 @@ shell) the one most rounds share. Without a link OpenSH's procedural burst stays
 ## Hull spray
 
 Every spray generator a ship or boat class's `.val` carries (`FastParticleGenerator`s; notes:
-`notes/formats/val.md`, "Spray generators", "Exhaust generators") is drawn as the data has it,
+`notes/formats/val/spray-and-exhaust.md`, "Spray generators", "Exhaust generators") is drawn as the data has it,
 for every surface hull, not only the nearest (`opensh_render::effects::hull_spray`):
 - **Reading** (`opensh_app::ship_spray::HullSprayBook`, a class when its first unit is seen;
   `Renderer::set_hull_sprays`, again whenever a class is added): each generator's node

@@ -10,7 +10,7 @@ boat (`notes/observed/presentation/underwater.md`, "Propeller wash of the dived 
 bubbles and turbulence behind the screw (`notes/observed/presentation/environment.md`,
 `notes/observed/presentation/exterior-rendering.md`). The bubbles under water come from the
 particle library's propeller wash generator (`#Propeller_wake`,
-`notes/formats/controllers/dat-effects.md`, "Propeller wash"); the surface's churn, boil and
+`notes/formats/controllers/dat-particle-generator.md`); the surface's churn, boil and
 spray, and the bubbles of a data set without the generator, are ours (*guess*) with the
 physical trend of cavitation (strong at the surface and at high tip speed, faint at depth).
 
@@ -97,7 +97,7 @@ renderer.set_effect_sprite(EffectSprite::Wash(i), Some((&texture, SpriteAlpha::A
 strings of single small bubbles rising off a dived boat's casing, tower and fore deck.
 - **Data**: every boat's model carries 15–17 nodes along its casing, tower rails and fore
   deck with a `ParticleGenerator` seen under water (`VisibleUnderWater` `Under`; the node
-  names start `@Secondary_bubbles_`; format: `notes/formats/controllers/dat-effects.md`,
+  names start `@Secondary_bubbles_`; format: `notes/formats/controllers/dat-trail-particles.md`,
   "Torpedo bubbles", "Hull"). Read per boat class when its first unit is seen, the nodes'
   places in the model (the waterline lift taken off) and their generators registered with
   the classes' hull sprays (`HullSprayBook::add_set`, sprites resolved as the sprays'),

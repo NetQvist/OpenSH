@@ -27,8 +27,11 @@ and a user can override them with `profiles/<id>.ini` next to the settings file
 | `OPENSH_MODS` | Optional mod layers over the base root, bottom to top (path list: `;`-separated on Windows, `:` elsewhere); used only when neither `--data` nor `--mod` is given (`decisions/0019-data-profiles.md`). Read-only like the data. |
 | `OPENSH_MOD_DOCS` | Optional: the audited clean-room rewrites of the mod packs' documentation (`decisions/0020-audited-mod-pack-documentation.md`, register `notes/mod-docs/README.md`). Read-only; never copied into the repository. |
 | `OPENSH_PROFILE` | Optional: force the data profile (`stock`, `oae`, `gwx`, `unknown`) instead of detecting it (ADR 0019). |
-| `OPENSH_FULL_DETAIL` | Optional: `1` runs every unit at full detail, also those nobody can perceive (`simulation/core.md`, "Detail levels"; comparisons and debugging). |
+| `OPENSH_FULL_DETAIL` | Optional: `1` runs every unit at full detail, also those nobody can perceive (`simulation/detail-levels.md`, "Detail levels"; comparisons and debugging). |
 | `OPENSH_BUILD` | Optional: root for build output outside the repo (agents' target folders `<root>/<task>`, the commit check `<root>/check`); on the development machine a Dev Drive folder. Clean-up rules: `instructions/build-folders.md`. |
+| `OPENSH_QUIET` | Optional: `1` is quiet mode for automated runs (also the `--quiet` flag): no visible window, no sound, no full screen (`opensh_core::quiet`). |
+| `OPENSH_VFS_TRACE` | Optional debugging: part of a virtual path; every read of a matching file logs who reads it (a stack per read; `opensh-vfs`). |
+| `OPENSH_BENCH_PHASES` | Optional: any value makes the game's load benchmark (`opensh/src/bench.rs`) print the heap and its peaks of each load phase. |
 | `OPENSH_REQUIRE_DATA` | Optional, tests only: the data sets whose variables must be set (`1`/`all`, or `stock,oae,gwx`); a real-data test of a required set without its variable fails instead of skipping. `tools/test.py full` sets it (`instructions/testing.md`). |
 | `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` | Optional extra data roots for real-data tests. |
 | `OPENSH_GAME` | The original game install currently being observed: stock, OAE or GWX. Switch it per run. Black-box observation only, read-only. |
@@ -36,16 +39,38 @@ and a user can override them with `profiles/<id>.ini` next to the settings file
 | `OPENSH_IMPORT_CAREERS` | Optional: folders (path-list) searched for careers of the original game to import (its user-data folder, its `Careers` folder or one career's folder); the documents folder is searched too (`campaign/career-import.md`). Read only. |
 | `OPENSH_CONFIG` | Optional: the game's settings file (default `%APPDATA%\OpenSH\settings.ini`, else `$XDG_CONFIG_HOME/opensh/settings.ini` or `~/.config/opensh/settings.ini`; `game/settings.md`, "Settings file"). Never inside the data or the original install. |
 
+### Test-only variables
+Read only by tests and the tools that run them (`instructions/test-speed.md`; `tools/soak.py`).
+
+| Variable | Meaning |
+|----------|---------|
+| `OPENSH_SOAK_RUN` | `<set>:<year>:<seed>` of the career soak (`opensh/tests/stress_soak.rs`; default `stock:1940:1`). |
+| `OPENSH_SOAK_MAX_DAYS`, `OPENSH_SOAK_STATION_HOURS` | The soak's stuck limit in simulated days (default 40) and the orders' hours on station (default the data's). |
+| `OPENSH_SOAK_OUT`, `OPENSH_SOAK_DUMP` | A folder for the soak's summary; a file for the state's hash every simulated hour and the end save text (to compare two builds). |
+| `OPENSH_SOAK_TRACE`, `OPENSH_SOAK_MAP` | Soak diagnostics: a trace of the run; a chart of the water round the base. |
+| `OPENSH_SOAK_SAVE_AT`, `OPENSH_SOAK_SAVE_FILE` | Save the soak's state at an hour to a file; the file's per-tick cost breakdown is read back with the same file variable. |
+| `OPENSH_CONVOY_SEEDS` | Number of seeds the convoy placement test tries (`opensh-campaign`). |
+| `OPENSH_EFFECTS` | Comma-separated effect names the particle tests print (`opensh-assets`, `opensh-app`). |
+| `OPENSH_SURVEY` | Name filter for the interior survey test (`opensh-assets`). |
+| `OPENSH_VERBOSE` | `1` lists every hit and item report in the shelling test (`opensh-sim`). |
+| `OPENSH_GFX_SHOTS` | Any value: GPU tests write their frames as PPM under `tools/local/` (`opensh-render`). |
+| `OPENSH_SEACAM_DUMP`, `OPENSH_UI_GPU_OUT`, `OPENSH_SHOT_TAG` | A folder for the sea camera's test frames; a folder for the interface's GPU test images; a tag added to the HUD test's image names. |
+
 On Windows set them persistently with `setx NAME "value"`. No path in the repo may be
 absolute (`instructions/paths.md`).
 
 ## Tests
+Use the runner (`instructions/test-runs.md`), not bare `cargo test`:
 ```
-cargo test                                   # fixture tests (no game data needed)
-OPENSH_DATA=<data root> cargo test --release -- --ignored --nocapture   # real-data tests
+python tools/test.py quick opensh-sim        # unit tests of the touched crates (no GPU)
+python tools/test.py area tdc                # one real-data group (release)
+python tools/test.py real-fast               # all real-data groups except the slow ones
 ```
-Real-data tests also use `OPENSH_DATA_OAE` / `OPENSH_DATA_GWX` when set; relative roots are
-taken relative to `src/` (e.g. `../assets/stock`). Use `--release`: they read every file of
+Bare `cargo test -p` also builds the doctests, which the virus scanner may quarantine, and
+`cargo test --workspace --release` relinks every binary with thin LTO. The runner uses
+cargo-nextest when installed (`tools/README.md`). Real-data tests also use
+`OPENSH_DATA_OAE` / `OPENSH_DATA_GWX` when set; relative roots are taken relative to `src/`
+(e.g. `../assets/stock`). They run in release (`realtest`) because they read every file of
 each set.
 
 ## Inspector
@@ -74,8 +99,9 @@ Tracked settings (every checkout):
   linker, override it in the local config: `[target.x86_64-pc-windows-msvc] linker =
   "link.exe"`.
 - **One integration-test binary per crate** (`tests/it/main.rs`, a module per area;
-  `instructions/testing.md`, "Layout"): 61 test binaries instead of 119 to link. opensh-sim's
-  tests are still separate files until they move.
+  `instructions/testing.md`, "Layout"): a workspace unit run links 38 test binaries instead of
+  119. Only `opensh/tests/real_memory.rs` and `opensh/tests/stress_soak.rs` are separate
+  binaries (their own process, memory and time limits).
 - **`realtest` profile** (real-data and stress tests): release without LTO, incremental.
 - **The game crate unoptimised in dev** (`[profile.dev.package.opensh] opt-level = 0`): it
   is the largest crate and at the top of the graph, so every change in it rebuilds it alone;

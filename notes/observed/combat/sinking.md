@@ -186,7 +186,7 @@ lies between 33.8 and 36.0 s (taken as about 35 s).
   OpenSH draws them at 0.4 of that, floating low, more of them, washing out along the
   waterline and left on her track (`documentation/rendering/sinking.md`, "Debris"). The
   GWX library also has object particle generators for explosion debris
-  (`notes/formats/controllers/dat-effects.md`), not drawn.
+  (`notes/formats/controllers/dat-particle-generator.md`), not drawn.
 - The capsize is one of the simulation's loss kinds (`LossMode::Capsize`: list past the
   deck edge or a negative stability); whether a merchant hit amidships capsizes is the
   simulation's choice, not the renderer's.

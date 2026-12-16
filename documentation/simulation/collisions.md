@@ -31,7 +31,7 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
   each hull's boxes) plus the vertical overlap. Only such a close pair tests boxes: each
   hull's boxes that reach the other's bound, against each other (separating axes on the
   two rectangles and the vertical overlap). Two ships out of play never collide
-  (`core.md`, "Detail levels"); a pair with at least one unit in full detail does.
+  (`detail-levels.md`, "Detail levels"); a pair with at least one unit in full detail does.
 - *Contact*: the deepest pair of touching boxes (the one needing the largest move to part)
   gives the normal, the depth and the contact point (halfway between the two boxes'
   nearest points, at the middle of their vertical overlap); the struck zones of each hull

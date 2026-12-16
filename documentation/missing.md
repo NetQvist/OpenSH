@@ -15,7 +15,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
 1. **Data presentation not read** (main rule): the volumetric clouds drawing the data's
    cloud layer (they keep the deck's map; `rendering/weather.md`, "Clouds from the data"),
    the packs' aircraft that link a crash effect other than the first model's
-   (`effects/particles.md`, "Aircraft"). The boats' hull bubbles, the flak bursts, the
+   (`rendering/effects/particles.md`, "Aircraft"). The boats' hull bubbles, the flak bursts, the
    aircraft's damage trails, splinter bursts and crash, the charges', shells' and guns'
    effect links, the shells' traces, the oil spots on a slick, the rooms'
    lamp glow, the data's cloud layer (each weather type's texture, its colour, the dome's
@@ -35,7 +35,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
 11. **Credits page** (`game/languages.md`): the page rolls only OpenSH's own credits; the
     data's `credits.crd` is not readable (`notes/formats/crd.md`), **Blocked** (see the
     questions).
-18. **Radar, warning receivers, decoys, partial** (`simulation/sensors.md` "Radar, warning
+18. **Radar, warning receivers, decoys, partial** (`simulation/sensors-radar.md` "Radar, warning
     receivers and decoys"): the radar page is OpenSH's own scope (the data has no layout for
     it, only the radio room's view). (Weather clutter, the enemy's
     reaction to the boat's radar and decoys plotted apart read what the data has; no set's
@@ -73,6 +73,15 @@ Constants that observation could confirm, by priority: `open-values.md`.
     engines and quarters are 2D (the crew page's boxes, the weapons page). Some crew reports are
     text only (the data has no voice line); the walking clip is the deck-gun crew's (the data
     has no other). S each; `opensh`, `opensh-sim`.
+
+## Open checks and known failures
+- **Career soak** (`opensh::stress_soak stress_soak_career_patrol`, real data): a combat loss is a valid outcome (`ended=lost_in_combat`); only engine faults fail. Stock 1940/1942/1943 and OAE 1943 (seed 1) pass. Not finished (cut at 90 min on a loaded machine, no fault seen): OAE and GWX 1940 and 1942; GWX 1943 never ran; run them one or two at a time. Heap growth +2.4 MB per simulated day; open: spent torpedoes and sunk ships still in a group keep their rows; removed ships' searchlights and survivors' lifeboats not checked (`simulation/performance.md`, "Long patrols").
+- **Pumps run with a flat battery** (side finding of the soak).
+- **`real_combat_game_deck_gun_action` fails on OAE** (its armed merchant fires first and wrecks the deck); the test is meant for stock.
+- **Stock land sites:** the no-reads patrol test meets land sites only on OAE and GWX; a stock route past coast batteries is not covered.
+- **Dockyard picture placement:** `section_picture` still flips y-up positions with the stock 768; check its page's canvas on the packs.
+- **Interface round, open:** does double-clicking a gun's name send the bridge watch below; the crew's flooding work rate (0.03 m3/s, ours) needs one observed Flooding Recovery time for a room of known size.
+- **Replays** are opt-in (`[Replays] Record=1`, a Graphics options row; `--record`/`--replay` always work).
 
 ## Partial, waiting on observation (Blocked)
 
@@ -134,25 +143,6 @@ screen), kept possible (`instructions/code-conventions.md`, `roadmap.md`).
   selector data): the catalogue comes from the documents, the folders from the player's
   install; the launcher's other settings (Commander tool) are not offered; some naval-grid
   squares guessed.
-
-## Done for OAE and GWX
-OAE's moon light multiplier (the drawn moonlight) and night fog distances by moon phase (the
-watch's and the drawn visibility) from its global tuning file, one source
-(`simulation/sensor-factors.md`). The packs' fixed keys in the key table (OAE Shift+M and
-Shift+N, GWX Shift+N; `game/controls.md`); GWX's officer keys from its help file, the hatches
-interior ones in both packs (`simulation/fittings.md`).
-Values from both packs' patch settings file read and applied: repair ×60, collision damage, diesel
-overload, periscope blur and auto-lower, snorkel wind limits, night visibility, torpedo
-failure periods, storm reload depth. Compression caps from each pack's `Main.cfg`, fatigue
-rates; OAE's hydrophone deaf on the snorkel and depth-charge disturbance. The packs'
-compression rules (OAE radio ×16, fog ×16, the ×128 minimum key, OAE's contact-dialog rule,
-GWX fatigue only up to ×32: `simulation/attention.md`), fatigue by decorations, GWX's
-Knight's Cross raising a compartment and the GWX idle engine room as rest
-(`simulation/crew.md`), the oxygen model with bottles, its gauge and the chief's oxygen
-reports (`simulation/supplies.md`), the visibility report in the noise meter's place from
-the weather, hidden by "No visibility report", GWX's hidden and OAE's clear deep
-(`ui/hud/strip.md`), repair estimates in hours, rounded officer
-ranges and "smoke on the horizon" (`game/event-log.md`).
 
 ## Questions for the observer
 Gathered from the blocked items above; answers go to `notes/observed/` and then here.

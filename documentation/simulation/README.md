@@ -16,7 +16,9 @@ that names a data key are data.
 
 | File | Covers | Read when |
 |------|--------|-----------|
-| `core.md` | Vertical slice goal, core contract (SimState, ticks, orders), performance, who moves what. | changing the tick loop, the order/snapshot contract or which system owns a unit's motion. |
+| `core.md` | Scope, core contract (SimState, ticks, orders), who moves what. | changing the tick loop, the order/snapshot contract or which system owns a unit's motion. |
+| `performance.md` | Performance: broad phase, visual passes on the worker pool, sparse rows, long patrols. | the tick gets slow or memory grows over a long patrol. |
+| `detail-levels.md` | Detail levels: which units run the full model, which a cheap one; the watch, convoys as a group. | a system skips units out of play or a far unit behaves differently. |
 | `unit-data.md` | Unit data: module `data`, what the sim reads per unit class from the data files. | a unit value comes from the data or a class loads wrong. |
 | `physics.md` | Physics module; telegraph, speed/drag/thrust, machinery table, steering (Nomoto, helmsman). | changing speed, acceleration, stopping, turning or the telegraph. |
 | `depth.md` | Submarine depth: depth datum (keel gauge), vertical forces, ballast, dive sequence, per-boat handling, crash dive in shallow water, silent-running depth creep. | touching depth, diving, surfacing, trim or the depth gauge. |
@@ -30,9 +32,14 @@ that names a data key are data.
 | `supplies.md` | Supplies: fuel, compressed (HP) air, breathing air (CO2, oxygen), engineer's reports. | changing consumables or their gauges. |
 | `weapons.md` | Weapons: torpedo data, tubes, stores and reloads, firing, runs, hits, run programmes, tube doors, launch depth, pistols and failures, homing, the packs' deck-container rules. | touching torpedoes in the sim. |
 | `tdc.md` | TDC: torpedo data computer model. | changing firing solutions. |
-| `damage.md` | Damage: surface-ship flooding and sinking, submarine damage; damage control. | touching hits, compartments, flooding, repairs. |
+| `damage.md` | Damage: the `damage` module, its data and constants, submarine damage. | touching hits, compartments, flooding, repairs. |
+| `damage-ships.md` | Damage of surface ships: compartments by cargo kind, flooding rules, loss modes. | touching how ships flood and sink. |
+| `damage-control.md` | Damage control: repairs, repair crews, estimates. | touching repairs and who does them. |
 | `fires.md` | Fires on board and on the sea. | changing fire spread or burning oil. |
-| `sensors.md` | Sensors: daylight, visibility, weather (by position), periscopes, hydrophone/sonar, radar (with a fixed forward set beside a rotating one), warning receivers (with the snorkel head's), decoys, the enemy's radar intercepts. | touching detection by any sensor. |
+| `sensors.md` | Sensors: the visual sensor (observers, targets, range, tracks); index of the parts below. | touching detection by any sensor. |
+| `sensors-light-weather.md` | Daylight, visibility and weather (by position): how light, haze, fog and weather set the visual range. | touching light, fog, weather or the sea state by position. |
+| `sensors-periscopes-acoustic.md` | Periscopes as observers and targets; hydrophone and sonar. | touching periscope detection, hydrophone or sonar. |
+| `sensors-radar.md` | Radar (a fixed forward set beside a rotating one), warning receivers (with the snorkel head's), decoys, the enemy's radar intercepts. | touching radar, warning receivers or decoys. |
 | `sensor-factors.md` | The data sets' extra sensor factors (enemy sensors by year, near the surface, shallow water, thermal layers, moonlight) and the `RealisticSensors` switch. | touching those factors or what realistic sensors changes. |
 | `missions.md` | Missions: loading, mission script, slice scenario. | changing mission loading or scripted goals. |
 | `ai.md` | AI: behaviour, collision avoidance, ramming. | changing ship AI. |
@@ -40,6 +47,7 @@ that names a data key are data.
 | `aircraft.md` | Aircraft in the sim, their homing torpedoes. | touching air patrols or attacks in the sim. |
 | `fittings.md` | Deck fittings the packs' keys work: radio aerial (radio reception and sending), hatches, flag, crew on deck; their graphs' other triggers (reports, hits, guns, telegraph orders) and the deck crew's wave. | touching those keys, the triggers or what the radio needs to receive and send. |
 | `guns.md` | Guns: deck and AA guns, AI gunnery, shell damage. | changing gunfire. |
+| `guns-numbers.md` | Guns: the numbers the tests give (shelling, escort rates of fire) and what to measure. | checking a gunnery figure. |
 | `land-defences.md` | Land defences: coast batteries, flak sites and searchlights of the land layer; shooting at them. | touching coastal guns or the deck gun against land. |
 | `searchlights.md` | Searchlights. | touching searchlights. |
 | `escorts.md` | Escorts and depth charges. | changing escort hunts or depth-charge attacks. |

@@ -49,7 +49,7 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
   `WeatherView` every snapshot (`opensh::sky::view_weather`: kind and mix, cloud base, fog
   height 400 to 200 m as the fog thickens from 20 to 5 km, wetness, wind) and blends the
   water looks of the two neighbouring weather types (`sky::weather_index`); the sea's
-  spectrum is rebuilt in the simulation's small wind steps (`simulation/sensors.md` "Weather").
+  spectrum is rebuilt in the simulation's small wind steps (`simulation/sensors-light-weather.md` "Weather").
 - `NightSky::new(moon_direction, latitude_deg, local_sidereal_time_deg)`: moon direction
   (engine frame) and the star field's rotation (`weather::celestial_rotation`: celestial
   north pole at the latitude's elevation over north, rotated by the LST). The moon's phase
@@ -158,7 +158,7 @@ during the mission) belong to the simulation; the renderer only draws the curren
   fog 1 and 2 and the sea keeps its teal near the boat, as observed
   (`notes/observed/presentation/daylight.md`).
 - <a id="fog-patches"></a>**Fog patches** (`fog_patch_grid`, `weather.wgsl`
-  `wx_patch_*`; `simulation/sensors.md`, "Weather"): the fog layer's extinction is
+  `wx_patch_*`; `simulation/sensors-light-weather.md`, "Weather"): the fog layer's extinction is
   multiplied by `factor(reference) / factor(p)` of `opensh_core::fog_patches` (the same
   field the lookouts' sighting ranges read), so the fog drawn at `Weather::fog_reference`
   is `visibility_m` and elsewhere `visibility_m × factor(p) / factor(reference)`. The game

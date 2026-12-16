@@ -2,8 +2,8 @@
 
 What a game frame costs on the CPU (by stage) and the GPU (by pass) in heavy scenes, how
 it is measured, what was wasteful and what is left. The renderer's own cost figures:
-`frame.md` ("Culling", "Secondary view"), `effects/quality-cost.md`, `temporal.md`,
-`reflections.md`; the simulation's tick: `simulation/core.md`, "Performance"; loading:
+`culling.md`, `secondary-view.md`, `effects/quality-cost.md`, `temporal.md`,
+`reflections.md`; the simulation's tick: `simulation/performance.md`, "Performance"; loading:
 `game/loading.md`, "Measured".
 
 ## Measuring
@@ -158,10 +158,10 @@ with time, not with the hits: about 9 ms at the start, 22–44 ms once the trail
 The cause: each wake's bounding circle spans its whole trail (hundreds of metres to
 kilometres), and every sea pixel inside it ran the hull's Kelvin and foam terms and two
 loops over all of the trail's points (up to 64). Round a convoy most of the sea is inside
-many of these circles. The pale band's spread in the wrong units (`effects/wakes.md`,
+many of these circles. The pale band's spread in the wrong units (`effects/wake-foam-trail.md`,
 `PALE_SPREAD_PER_START`) widened the circles further. The fix gives the hull terms their own
 circle round the bow and cuts the trails into chunks with bounding circles that the shader
-tests first (`effects/wakes.md`, "Cost per sea pixel"). Headless stills are byte for byte
+tests first (`effects/wake-wash-and-cost.md`, "Cost per sea pixel"). Headless stills are byte for byte
 the same.
 
 GPU forward pass (ms; means over windows of the run's wall time; the boat fires at about

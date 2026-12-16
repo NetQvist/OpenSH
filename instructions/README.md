@@ -23,7 +23,7 @@ file (others link to it); keep them short and current. The hard rules are in `/C
 | `rust-style.md` | Writing Rust: workspace and crates, dependencies, errors, logging, formatting. |
 | `code-conventions.md` | Writing engine code: layering, values from the data, camera and world state, size limits, modern techniques, readable code. |
 | `performance.md` | Work on loading, the simulation step or the renderer's frame: performance patterns, measuring. |
-| `shared-code/README.md` | Before adding a helper: reuse rules and the tables of shared building blocks, one file per crate group. |
+| `shared-code/README.md` | Before adding a helper: reuse rules and the tables of shared building blocks, one file per crate group (`shared-code.md` is a stub pointing there). |
 | `testing.md` | Writing tests: tiers, naming and groups, the one-binary layout, what a test checks, test output paths. |
 | `test-runs.md` | Running tests or committing: who runs what in the current phase, `tools/test.py` commands, the commit gate. |
 | `test-speed.md` | A real-data test is slow, or budgeting one: running sets and items in parallel, loading less, timing on a shared machine, measured run costs. |

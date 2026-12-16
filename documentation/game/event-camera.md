@@ -31,8 +31,7 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
   356x265, both above the stock-sized group, which keeps 228x150; a `Cam Area` item of
   180x175 has no material and is not used). The frame's transparent opening is 8–9
   texels inside the crop in all three sets, so its edge covers the picture's rim. The
-  picture is the renderer's secondary view (`documentation/rendering/frame.md`, "Secondary
-  view") at that rectangle's pixel size (so its aspect), drawn under the border and over
+  picture is the renderer's secondary view (`documentation/rendering/secondary-view.md`) at that rectangle's pixel size (so its aspect), drawn under the border and over
   the HUD. Indoors, or with the own boat hidden in a first-person view,
   the view gets the outdoor world's draw list and lighting: the units, the mines, nets
   and survivors, the land sites and the land (`window/scene.rs`, `draw_unhidden`).

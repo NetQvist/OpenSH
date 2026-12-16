@@ -116,7 +116,7 @@ well as the crest.
     fall short (by their flow alone: damaged planes are not made up for), times the
     control-room crew (none: no weight) (about 0.16 t on a stock VIIC at ahead slow,
     0.21 t stopped; nothing at standard and above, where the helmsman would only take it
-    off the planes' angle again). *Observer's account* (2026-12-14,
+    off the planes' angle again). *Observed account* (
     `notes/observed/handling/dive-sequence.md`, "Tanks and planes in a dive": the path runs
     steeper than the hull partly by the diving tank's small extra weight, flooded while
     descending and trimmed back when levelling; slow she goes down mostly on it), *fit* to
@@ -358,7 +358,7 @@ well as the crest.
   *Open:* a blow from deep, the emergency blow and surfacing with flooding are not
   recorded; the record's quick recovery stands for all of them.
   A heavy boat deep down may not have the air to come up.
-- *Sea*: a dived boat does not move with the waves (the observer, 2026-12-13); a boat going
+- *Sea*: a dived boat does not move with the waves; a boat going
   under rides them less and less with the share of her waterplane still out
   (`simulation/sea.md`, Sea). Near-surface suction
   `ρ·L·B·k_p·(H_s/4)²·exp(−2k_p·d_axis)` pulls the boat up (C_s = 1, *tuning*; VIIC in a

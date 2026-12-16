@@ -53,7 +53,7 @@ Validated against published worked examples (`astro::tests`):
 | Moon longitude / latitude / RA / dec | Meeus 47.a | ≤ 0.00004° (series as tabled; the series itself is good to about 10″ / 4″) |
 | Moon distance / parallax | Meeus 47.a | 0.02 km / under 1e-5° |
 | Illuminated fraction / phase angle | Meeus 48.a | under 0.001 / 0.05° |
-| Sunrise/sunset, Greenwich 2000-06-21 | published 03:43 / 20:21 UTC | 03:42.8 / 20:20.9 |
+| Sunrise/sunset, Greenwich, 21 June 2000 | published 03:43 / 20:21 UTC | 03:42.8 / 20:20.9 |
 
 The targets (sun ≲ 0.01°, moon ≲ 0.3°) are met by a wide margin for 1900–2100; ΔT is an
 extrapolation after 2005, which matters for the moon only at the 0.01° level. Away from the

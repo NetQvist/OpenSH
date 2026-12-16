@@ -65,3 +65,23 @@ Part of [the index](README.md); same conventions.
 - the observer's table
 - the observer:
 
+
+## Dated attributions removed in the clean-up pass
+Phrases that carried the observation date in `documentation/`; each statement keeps its status tag there.
+
+### `documentation/open-values.md`
+- (the observer, 2026-12-14)
+- (the observer's estimate, 2026-12-14)
+- (the observer, 2026-12-13:
+- against the observer's account (about 13 s after passing the surfaced depth, 2026-12-14)
+- air cost (searched 2026-12-15)
+- *our fit* to the observer's picture of our burning merchant at dusk, 2026-12-16:
+- fitted to the observer's estimates from play (2026-12-14, stock:
+- none in stock (the observer, 2026-12-14; profile [CAMPAIGN WORLD]); in the packs (the observer, 2026-12-13; their documents)
+- (stock: the observer, 2026-12-14; the packs:
+- Music by situation (the observer's account, 2026-12-14; rules ours)
+- the observer: "very faint" at most, 2026-12-13)
+- Transfers (the observer, 2026-12-14, from play; all sets alike)
+- no message of ours (the observer, 2026-12-14; the campaign
+- the observer's views, 2026-12-15; after the data's wake
+- *our fit* to the observer's external views of the original with the GWX set, 2026-12-15, notes

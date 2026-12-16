@@ -15,7 +15,7 @@ towers also the rotating sleeve and the pennant line).
   `sensors::periscope::Mast::extension`), the same share the periscope view and the sensors
   use, moved by the simulation over the mast's `ext_time` sped up to the observed rate
   (`MastSpec::full_time`: stock 7.7 s; GWX attack 12.8 s, observation 6.4 s on the VIIC/II;
-  `simulation/sensors.md` Periscopes). A periscope can stop part way (`periscope stop`). AI
+  `simulation/sensors-periscopes-acoustic.md` Periscopes). A periscope can stop part way (`periscope stop`). AI
   boats' masts move too.
 - **Pose**: the model's rest pose is the housed mast (in all three data sets the head sits at
   the top of the tower's standard, at most 0.6 m above the rest of the tower; `real_masts`,

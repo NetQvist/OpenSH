@@ -23,7 +23,7 @@
 
 - "Turn to the captain" fits the stations' state graphs' `Camera on` / `off` branches (with
   `EyeballSetTarget CrtCamera`): a man turns to the player's eye when it is on him
-  (`documentation/rendering/animation.md`, "Crew figures").
+  (`documentation/rendering/animation-crew.md`, "Crew figures").
 - "Faces show fatigue and morale": the graphs set the expression only for the boat's
   situation; the morale and fatigue on the face are ours (`documentation/open-values.md`).
 - "Filled again in port": the career's barracks replaces the dead after a patrol

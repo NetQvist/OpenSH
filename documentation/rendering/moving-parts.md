@@ -29,7 +29,7 @@ model loads.
   moving node with it (the gun cameras are children of the gun's body, placed by the gun's
   `.cam` `EditObjPos`: `game/rendering.md`, "Cameras"), so the eye rides
   the gun as it trains and elevates; the view direction stays the station's rest bearing
-  plus the look, level, as observed in the original stock game (`notes/observed/ui/stations.md`, surfaced bridge, deck gun and flak).
+  plus the look, level, as observed in the original stock game (`notes/observed/ui/stations-keys-and-bridge.md`, surfaced bridge, deck gun and flak).
 - **Muzzles**: each `Turret` carries its muzzles at rest (`Turret::muzzles`, model space),
   placed once the unit's equipment is in (a unit's own gun controller may sit on a mount
   point whose gun the `.eqp` mounts): through the `Fire.barrel` node (else the elevating
@@ -214,7 +214,7 @@ renderer.set_launches(Some(&LaunchFrame {
   (the same `@torpedo_eject` generator in every set) and each torpedo model's `…_trail`
   generator (stock: one for all; the packs: steam, the G7ut and electric differ), looked up
   by the shooter's model and the torpedo's class (`EffectsTracker::torpedo_bubbles`).
-  Format: `notes/formats/controllers/dat-effects.md`, "Torpedo bubbles".
+  Format: `notes/formats/controllers/dat-trail-particles.md`.
 - **Game side** (`opensh/src/launch.rs`, the record in `opensh-present/src/launch.rs`):
   `record` keeps each `TorpedoFired` event (the effects tracker, for 9 s); `visuals` places
   each at its tube's mouth on the shooter's model (`World::tube_mouth`) in the render frame,

@@ -194,7 +194,7 @@ water round the hull. No band like the one under way.
 ## The observer's account of the wake rules (2026-12-14)
 
 The observer, 2026-12-14, gave this as guidance for the wake system (in our words; the
-data values checked against the files, `notes/formats/val.md`, `ShipWake`; what the observer
+data values checked against the files, `notes/formats/val/ship-wake.md`, `ShipWake`; what the observer
 gave as *estimates from the game's behaviour* is marked so):
 
 - The trail is a ribbon of foam per `ShipWake` of the unit's `.val`; the Type VIIC has
@@ -347,5 +347,5 @@ original's:
   (`documentation/rendering/effects/wakes.md`, "Hull foam").
 - At flank the foam is a collar round the whole hull from the stem; the straight
   trail is narrow and its white gone within two hull lengths; the bow throws a short burst
-  of spray when it meets a crest (`documentation/rendering/effects/wakes.md`, "Wakes": the trail, the
+  of spray when it meets a crest (`documentation/rendering/effects/wake-foam-trail.md`, "Wakes": the trail, the
   flank collar, *Bow bursts*).

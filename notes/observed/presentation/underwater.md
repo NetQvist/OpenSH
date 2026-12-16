@@ -73,7 +73,7 @@ casing, densest at the propellers, thinning outward; no long trail behind the bo
 separate bubbles rise off the after casing's top and beside the tower. Sampled (sRGB, the
 cloud over the hull): mean 51,67,76, the brightest 5 % 76,99,110 (the bubbles about 1.5 ×
 the hull behind them), the tint a pale grey-blue. Reading (Likely): the particle library's
-propeller wash generator (`notes/formats/controllers/dat-effects.md`, "Propeller wash"):
+propeller wash generator (`notes/formats/controllers/dat-particle-generator.md`):
 short-lived (about 2 s) sprites of many tiny bubbles left in the water at the screws and
 rising; the separate bubbles over the casing the boat's own hull bubble generators
 (`@Secondary_bubbles_…` nodes of its model, `ParticleGenerator`s of 0.01-size white
@@ -115,7 +115,7 @@ deck near the gun, a looser field of them from the fore casing. Each string is a
 chain (a bubble every half metre to a metre) rising 15–25 m with a slight wobble; the
 bubbles small (decimetres), pale and see-through; not clouds, not sprays. Reading
 (Likely): the model's `@Secondary_bubbles_…` generators
-(`notes/formats/controllers/dat-effects.md`, "Torpedo bubbles", "Hull").
+(`notes/formats/controllers/dat-trail-particles.md`, "Hull").
 
 OpenSH after (`tools/local/effects5/bubbles-*.png`, local; headless slice, the boat at 20 m,
 standard): sparse strings of 0.1 m pale rings rising off the casing, tower and fore deck,

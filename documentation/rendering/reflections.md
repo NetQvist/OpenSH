@@ -58,7 +58,7 @@ cheap ("Cost").
   Glint, body colour, foam and wakes are unchanged (the wake foam keeps the bare sky as
   its floor).
 - **Each view its own**: the main view and the secondary view (the event camera's inset,
-  `frame.md`, "Secondary view") each have a picture of their own size, drawn from their
+  `secondary-view.md`) each have a picture of their own size, drawn from their
   own camera in their own frame; removing the inset frees its picture.
 
 ## Settings

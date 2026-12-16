@@ -22,7 +22,7 @@ game, all on one renderer and one sound output.
   game was left above the music's compression limit.
 - **Leaving a mission** (Exit To Menu on the debriefing, the boat-lost debriefing's
   exit, a new mission started from the menu, the career patrol's end): the whole mission
-  goes (`Shell::leave_game`; `documentation/architecture.md`, "Mission lifetime"): the
+  goes (`Shell::leave_game`; `game/mission-lifetime.md`): the
   simulation thread is stopped and joined, the event log, radio, maps, effects, fires,
   debris, crews, station, camera and time compression go with the game; the HUD is kept
   loaded with its state reset; the sound stops every mission sound and returns to the

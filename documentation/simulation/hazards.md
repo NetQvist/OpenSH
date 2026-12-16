@@ -47,7 +47,7 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   comes within the mine's body radius (from `NavalMine.dat`, 1.91 m) of the hull's
   outline (length × beam) across: the swept width is the beam and the mine (OAE VIIC 5.3 +
   3.8 = 9.1 m), not a wider trigger radius, and a mine just below the keel stays (the
-  observer's reading, 2026-12-14). It sets off: `MineDetonated { unit, position }` and an `Explosion` at the mine. Its damage is the
+  *observed* reading). It sets off: `MineDetonated { unit, position }` and an `Explosion` at the mine. Its damage is the
   mine's own record (*data*: `NavalMine.zon` `Explossive` `AmmoDamageInfo`, stock and GWX
   effect 200–320, full-damage radius 2 m, outer 40 m; OAE 150–200, 10 m, 40 m; observed
   play agrees), the effect rolled in its range and applied by `damage` exactly as a depth
@@ -93,7 +93,7 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   with every field: test `the_fields_near_each_hull_are_those_a_test_of_every_field_finds`
   compares the two tick by tick. Hazards in the packs' soak leaving Brest (about 80
   units): 0.11–0.22 → below 0.02 ms a tick under the bench lock (0.21–0.29 → 0.02–0.03
-  ms on a loaded machine; `documentation/simulation/core.md`, "Performance").
+  ms on a loaded machine; `documentation/simulation/performance.md`, "Performance").
 - *Survivors* (`survivors()`; `hazards::data`): only when the data has the lifeboat models
   (`HazardConfig::survivors`, OAE and GWX; stock has none, observed). A ship that sinks
   puts out the lifeboats its `.val` names (*data*: one `Lifeboat<size>` node creating a

@@ -7,7 +7,7 @@ the hull's own surfaces, lit like the hull (matte soot over the paint), on ships
 ## The data
 
 Every ship and boat `.val` has a `VisualDamage` controller on its hull mesh
-(`notes/formats/val.md`, `VisualDamage`; stock 57 of 57 classes, OAE 205 of 206, GWX 191 of
+(`notes/formats/val/visual-damage.md`, `VisualDamage`; stock 57 of 57 classes, OAE 205 of 206, GWX 191 of
 192). Read by `opensh_app::visual_damage` (`VisualDamage::from_val`, `read`):
 
 | Key | Use |

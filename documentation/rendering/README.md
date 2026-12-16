@@ -13,16 +13,19 @@ bloom, histogram auto-exposure, ACES tonemap (a neutral curve indoors), a compos
 
 | File | Covers | Read when |
 |------|--------|-----------|
-| `frame.md` | Conventions, scene API, frame and passes, secondary view. | Read first when touching the renderer, the scene API or pass order. |
+| `frame.md` | Conventions, scene API, frame and passes. | Read first when touching the renderer, the scene API or pass order. |
+| `culling.md` | Culling: frustum, small parts, shadow casters. | changing what is drawn or skipped. |
+| `secondary-view.md` | The secondary view (picture in picture): own target, own camera. | the event camera, reflections or any second picture. |
 | `ocean.md` | Rendering the ocean surface (the wave model itself is `documentation/ocean.md`). | changing how the sea is drawn. |
 | `reflections.md` | Reflections of hulls, buildings and the coast in the sea: the planar reflection pass, its lookup, settings, cost. | changing what the sea mirrors. |
 | `terrain.md` | Terrain rendering. | changing land drawing. |
 | `under-water.md` | Under water: the water volume and its optics. | touching the submerged view. |
-| `effects/` | Effects: input and determinism (`README.md`), `wakes.md` (wakes, Kelvin waves, foam), `particles.md` (explosions, columns, smoke, fire, storm spray), `quality-cost.md` (quality, cost, game mapping). | changing wakes or explosions, smoke, water columns, fire. |
+| `effects/` | Effects: input and determinism (`README.md`), `wakes.md`, `wake-foam-trail.md`, `wake-wash-and-cost.md` (wakes, Kelvin waves, foam, trails, the hull wash), `particles.md` (explosions, columns, smoke, fire, storm spray), `quality-cost.md` (quality, cost, game mapping). | changing wakes or explosions, smoke, water columns, fire. |
 | `hulls-in-water.md` | Hulls in the water: the sea deforms round the hulls. | changing how hulls meet the sea. |
 | `propeller-wash.md` | Propeller wash. | changing screw wash. |
 | `interiors.md` | Interiors: rooms, dials, interior camera and frame. | changing interior rendering. |
-| `animation.md` | Keyframe clips from controller tracks, poses, binding to model nodes, viewer playback. | touching model animation. |
+| `animation.md` | Keyframe clips from controller tracks, poses, binding to model nodes, viewer playback, vertex morphs. | touching model animation. |
+| `animation-crew.md` | Crew figures: rosters, sockets, idle clips, reactions, faces, movement. | touching the crew in the 3D rooms. |
 | `state-materials.md` | State-driven materials: indicator bulbs (`SelfColor`), cracked gauge glass (`TextureChanger`), lit windows at night (`CityLights`); switched instances and the shader's window glow. | touching interior bulbs or glass, lit windows, or the material uniforms. |
 | `texture-animation.md` | Animated textures: the data's `AnimatedTexture` flip-book, the sheet check, the material clock and UV transforms. | animating a material's texture or touching the material uniforms. |
 | `sinking.md` | Sinking ships. | changing how ships go down visually. |

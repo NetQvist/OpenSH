@@ -1,8 +1,6 @@
 # The game executable (`opensh`)
 
-`crates/opensh` plays the vertical slice (`simulation/core.md`): the player's boat and a merchant
-from the built-in slice scenario or a single mission, in a window or headless. Started
-without a mission it opens the original's menus (see "Front end"). Threads:
+`crates/opensh` is the game: started without a mission it opens the original's menus (see "Front end"), and it plays single missions and career patrols, in a window or headless. Threads:
 ADR 0010; simulation contract: ADR 0016; maths: ADR 0013. The crate is a thin `main.rs`
 over a library (`src/lib.rs`), so the logic can be unit-tested and used by integration tests.
 
@@ -16,9 +14,11 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `languages.md` | Text, speech and keyboard languages: what a set offers, defaults, which files switch, OpenSH's German table, fonts. | touching a per-language file or OpenSH's own strings. |
 | `threads.md` | Threads (ADR 0010). | touching the sim/render threads or their hand-off. |
 | `loading.md` | Start-up and mission loading: what runs on which thread, load times. | changing what loads before a mission starts or how. |
-| `rendering.md` | How the game feeds the renderer: models, effects, sea, sky, weather, land, cameras. | connecting a sim value to something drawn. |
+| `rendering.md` | How the game feeds the renderer: models, sea, sky, weather, land, cameras. | connecting a sim value to something drawn. |
+| `rendering-effects.md` | How the game feeds the renderer's effects: wakes, tracks, explosions, smoke, sinking ships, gunfire and air combat. | connecting a sim value to an effect. |
 | `sea-floor-and-hazards.md` | Depths, sea floor from the world relief, hazards. | touching depth readings, the seabed source or hazards in the game. |
 | `controls.md` | Controls: keys and mouse. | adding or changing a key binding. |
+| `controls-stations.md` | Controls: the console, the gun stations and the deck stations. | touching the console, the guns' controls or the deck stations. |
 | `script.md` | Scripted orders (`--script`). | writing headless scripts. |
 | `hud.md` | HUD: contact dialog, original HUD, interim text HUD, crew and damage screen. | touching in-game HUD wiring. |
 | `event-camera.md` | Event camera, remote camera (weapon follow), replay camera status. | changing the event or remote camera. |
@@ -30,6 +30,10 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `replays.md` | Replays: recording the start and the orders, playback in the window, the headless check. | changing replays, the order stream, or anything that may break determinism. |
 | `patrols.md` | Campaign patrol, career patrols, debriefing. | changing a patrol's start, end or debriefing. |
 | `debug-panel.md` | Debug panel of weather and time (`--debug`, Ctrl+F9). | testing the renderer, sensors or sound at a chosen weather or hour. |
+| `memory.md` | Memory: how it is measured (`opensh-memtrack`), what each subsystem holds, the caps and budgets. | adding a cache, a GPU resource or anything that holds memory. |
+| `mission-lifetime.md` | What lives for the whole window and what for one mission. | adding state that must (not) survive a mission. |
+| `display-time.md` | Display time: the shown clock against the simulation clock. | touching interpolation, pause or time compression on screen. |
+| `diagnostics.md` | Diagnostics: the performance overlay's log and what it records. | reading the performance log. |
 | `performance-overlay.md` | Performance overlay. | measuring frame cost in the game. |
 | `load-benchmark/` | The load benchmark (`--bench`, `tools/load_bench.py`): start-up, loads, saves, return to the menu; baseline, findings, proposals. | measuring or changing start-up, loading, saving or what the data costs to read. |
 | `tests.md` | Game tests. | adding or running game tests. |

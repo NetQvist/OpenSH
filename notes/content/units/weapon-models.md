@@ -26,12 +26,11 @@ Wake data (read with the controller reader, 2026-12-13, all three sets; Confirme
 roles Likely): every `…_trail` node (11 per set) carries the same `ParticleGenerator` (the
 bubble sprites `$bubble01`, `$bubble01_alpha`, `$bubble02_alpha`, particle sizes 0.04-0.06,
 opacity 0.5; in stock the same for steam and electric types, in OAE and GWX longer-lived for
-steam and faint and short for electric, `notes/formats/controllers/dat-effects.md`, "Torpedo
-bubbles"): the underwater bubble stream, drawn by OpenSH. Only the
+steam and faint and short for electric, `notes/formats/controllers/dat-trail-particles.md`): the underwater bubble stream, drawn by OpenSH. Only the
 three steam (`G7a`) models (straight, FaT, LuT) carry a `ShipWake` strip, the white line on
 the surface: start half width 0.15 at −2 along (`StartParameters`), opacity 0.2 → 5
 (`MinOpacitySpeed`, `FullOpacitySpeed`), `Height` 0 … 10, `TotalWakeTime` 5 s (stock), 7 s
-(OAE), 30 s (GWX), the foam frames `foam01..12`. In 10 m units (`notes/formats/val.md`,
+(OAE), 30 s (GWX), the foam frames `foam01..12`. In 10 m units (`notes/formats/val/ship-wake.md`,
 `ShipWake`, "Units and height bands", Likely): ±1.5 m, 20 m behind the origin, faint from
 2 m/s and full only at 50 m/s (a third to half as bright at the running speeds), laid with
 the torpedo 0–100 m deep, so at any running depth. The electric types have no surface

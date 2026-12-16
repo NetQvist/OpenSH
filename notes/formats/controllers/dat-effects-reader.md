@@ -1,6 +1,6 @@
 # Particle generators as read: units, links, readings
 
-How OpenSH reads the particle library's generators (`dat-effects.md`, `ParticleGenerator`,
+How OpenSH reads the particle library's generators (`dat-particle-generator.md`, `ParticleGenerator`,
 `FastParticleGenerator`, `TrailParticleGenerator`) and the weapons' links to them, and what
 each value is taken to mean on screen. Code: `opensh_assets::particle_gen` (typed values),
 `opensh_app::data_effects` (links and units), `opensh_render::effects::data_effect` (drawing);

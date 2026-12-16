@@ -15,17 +15,18 @@ Paths in backticks inside `documentation/` are relative to `documentation/` (e.g
 | `game/` | The `opensh` executable: running, front end, settings, threads, how the game feeds the renderer, controls, scripts, HUD, event camera and log, periscope/TDC, maps, sound, saving, patrols, tests, open points. | wiring sim, renderer, UI and sound together in the game, or adding a key or flag. |
 | `ui/` | `opensh-ui`: layout pipeline, placement on modern screens (ADR 0008), screens, GPU backend and preloading, in-game HUD and station pages. | changing a menu, station page or HUD piece. |
 | `campaign/` | `opensh-campaign`: layers and spawning, streaming, air patrols, the living world, careers, statistics. | changing career play or the traffic around the player. |
+| `open-values/` | Constants marked as guesses that observation of the original could confirm, by area and priority (`open-values.md` points here). | adding or confirming a guessed value. |
 | `decisions/` | Architecture decision records (ADRs). | making a non-trivial design choice, or asking why something is built the way it is. |
 
 ## Standalone files
 
 | File | Topic | Read when |
 |------|-------|-----------|
-| `architecture.md` | Overall design, crate layout, data flow. | first, to find the crate that owns something. |
+| `architecture.md` | Overall design, layers and crate table; runtime topics (memory, mission lifetime, display time, diagnostics) are in `game/`. | first, to find the crate that owns something. |
 | `building.md` | Toolchain, build, run and test instructions; environment variables. | building, running or testing. |
-| `status.md` | What works, what's in progress, next steps. | picking the next task or at a milestone review. |
+| `status.md` | Where the project stands: what exists, what is not done. | picking the next task or at a milestone review. |
 | `missing.md` | The backlog: gaps found by playing, shared and per pack. | looking for known gaps. |
-| `open-values.md` | Constants marked as guesses that observation of the original could confirm, by area and priority. | adding or confirming a guessed value. |
+| `open-values.md` | A pointer to `open-values/`. | following an old reference. |
 | `roadmap.md` | Phases; deferred features (video, multiplayer, mission editor) and what is designed for them now. | planning beyond the current phase. |
 | `world.md` | `opensh-world`: terrain database, heights, coastlines, sea regions. | touching land, coasts or sea regions. |
 | `ocean.md` | Ocean wave model (`opensh-ocean`): spectrum, cascades, simulation queries, render inputs. | changing the wave model (drawing it: `rendering/ocean.md`). |

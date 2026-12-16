@@ -289,7 +289,7 @@ hull, at 04:00 the orange dawn horizon). So the original shows glitter at 07:00 
 south values in the second round were the north view.
 
 Changed (`documentation/rendering/ocean.md`, `weather.md`, `lighting.md`,
-`effects/wakes.md`): the glint's soft cap falls towards steeper views; the clear day's haze
+`documentation/rendering/effects/wakes.md`): the glint's soft cap falls towards steeper views; the clear day's haze
 has no sun forward-scattering (fog keeps it); the twilight glow's reflection is a warm grey;
 under a dry overcast deck with the sun high the sky pass draws the sky at 0.45 and the object
 fill is halved (raised in heavy rain); the deck seen as bright as the horizon under it. Original

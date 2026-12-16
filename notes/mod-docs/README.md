@@ -2,7 +2,7 @@
 
 The clean-room rewrites of the documentation bundled with the released OAE and GWX mod
 packs, which OpenSH may use under
-`decisions/0020-audited-mod-pack-documentation.md`. The set lives outside the repository at
+`documentation/decisions/0020-audited-mod-pack-documentation.md`. The set lives outside the repository at
 `$OPENSH_MOD_DOCS` and is read-only. A document not listed here is not approved. A document
 whose fingerprint no longer matches has changed since its audit and must not be used until it
 is audited again: check with `python tools/mod_docs_check.py`.

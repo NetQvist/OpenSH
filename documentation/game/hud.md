@@ -126,7 +126,7 @@ box opened ticked),
   `opensh::sonar_watch`, `game/controls.md`), the
   radio man's "Send weather report" (`GameOp::WeatherReport`: the weather here in the data's
   summary and, on a career patrol, `PatrolRequest::WeatherReport` with headquarters' reply,
-  else the radio log's line; `simulation/sensors.md` Weather); the chief's report
+  else the radio log's line; `simulation/sensors-light-weather.md` Weather); the chief's report
   dials (stock and OAE `CE Report dials`, a click on the dial carrying string 2819, 2821
   or 2822: `GameOp::EngineerReport`, `EventLog::engineer_report`: fuel with the range, the
   breathing air, the HP air; GWX has no report row: a click on its station pages' gauges,

@@ -48,7 +48,7 @@ missions (`notes/manual/game-modes-and-menus.md`).
   synchronisation and desync detection — an ADR when the phase starts.
 
 ### Mission editor
-The original ships a separate editor (`notes/manual/mission-editor-*.md`).
+The original ships a separate editor (`notes/manual/mission-editor/README.md`).
 - Considered now: mission and campaign-layer data get a **data model in `opensh-formats`
   that round-trips** (parse → model → write gives an equivalent file, tested on every
   `.mis` of all three data sets); mission validation lives in a library, shared by game and

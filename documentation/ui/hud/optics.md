@@ -49,7 +49,7 @@
   gun's red aim mark at 1×; in the deck gun's sight (zoomed) its `Range` box gets our range
   scale (0–5000 m, ticks every 500 m) with `GunPanel.range` (the distance to the gun's
   target) as an orange bar and the metres above it, shown and set only there (the
-  original's open view at 1× shows only the aim mark; its scale is not observed). Fitted to the views observed in the original stock game (`notes/observed/ui/stations.md`, the later sections).
+  original's open view at 1× shows only the aim mark; its scale is not observed). Fitted to the views observed in the original stock game (`notes/observed/ui/stations-keys-and-bridge.md`).
 - Periscope lever, height scale and cover (`hud::scope`; observed in the
   original stock game, `notes/observed/handling/periscope-raise.md`):
   - The lever (`Periscope move`, the tooltip area, and `Periscope btn`, the handle) is held,
@@ -64,7 +64,7 @@
     wider apart below 10). The game gives the marker as the keel depth plus the head's height
     above the water (`eyepiece::scale_mark`), so the scope breaks the surface when the marker
     passes the column, as observed; it climbs with the mast (stock 0.65 m/s as observed,
-    the data's `ext_time` sped up, `simulation/sensors.md` Periscopes).
+    the data's `ext_time` sped up, `simulation/sensors-periscopes-acoustic.md` Periscopes).
   - The cover (`Cover`: `Top cover`, black fading out upwards, over `Bottom cover`, black over
     the view) slides down off the view by `periscope_cover` (its pieces cut to the view and
     their crops with them): the view opens from the top with the soft edge while the scope

@@ -168,5 +168,5 @@ cfg places for Types VII–XXI (hidden); the icons beside the clocks (`[ICON_DAM
 team panel's texts (`Min Max Crt`, `TOTAL CREW`)
 show their layout defaults, the lower info panel draws empty; per-type leader seats are the
 layout's template; the six squares have no action and no tooltip (the page's items name no
-`ToolTipBox`). Against the eight stock boats' crew screens (the observer, 2026-12-15): a
+`ToolTipBox`). Against the eight stock boats' crew screens: a
 campaign start places the men differently from the observed single missions.

@@ -54,7 +54,7 @@ out by the blast trailing fire and smoke and, later, fire on the water beside th
 (at 60–77 s a fire at the waterline with its reflection, still burning after the halves
 went, a black column over it at 80 s) *(our reading; a guess)*: OpenSH draws burning
 wreckage from big explosions ("Effects", explosion fragments) and the burning oil a keel
-break spills (`simulation/fires.md` "Fires", `game/rendering.md` "Effects"). Ship models carry hidden
+break spills (`simulation/fires.md` "Fires", `game/rendering-effects.md` "Effects"). Ship models carry hidden
 fore and aft hull meshes under the whole hull (`notes/formats/dat/README.md`); broken, the caller
 hides the whole hull, shows the halves and moves each part with the half it hangs under.
 
