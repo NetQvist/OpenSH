@@ -16,7 +16,7 @@
   Synchronized and Texture Quality High; voice and keyboard language, sound, event
   camera, full screen and particle density stay live; no start-up
   logo screen (`Intro.tga`) and no intro video; multiplayer is a
-  stub; the museum's scene has no smoke, wakes or crew; career: the barracks' compartment pictures and awards mode, the personnel files'
+  stub; career: the barracks' compartment pictures and awards mode, the personnel files'
   layout (`missing.md`); the new-career chart's projection is fitted per set (stock to the
   observed markers, within 14 px; the packs' charts unobserved: `ui/screens.md`); the
   departure hour is ours (08:00); a new career is saved only when its first patrol starts; academy: no tutorial video, the

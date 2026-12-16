@@ -125,7 +125,8 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   data's units by country, category, class and year with their museum text; the game
   draws the chosen model under the page's open top (`Capture mouse` area) in the live
   scene of the data's museum mission (`data/Museum/Museum.mis`, as in the original): its date, time and weather, its sea and sky, its units moving
-  (stepped on the render thread). The model sits at the scene's origin, a ship or boat
+  (stepped on the render thread) with the game's smoke, wakes and hull washes
+  (`EffectsTracker`) and the surfaced boat's bridge watch (`world::crew::Crews`). The model sits at the scene's origin, a ship or boat
   riding the waves, an aircraft 20 m over its own size above them (*ours*). An orbit
   camera aimed into the area turns slowly (0.15 rad/s, *ours*) until the player drags it
   (left button) or zooms (wheel, 0.3–3× the framing distance); the model carries the
