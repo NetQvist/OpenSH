@@ -10,7 +10,7 @@
 //!   angle, run time and a valid flag, salvo and spread, LOCK and FIRE; it returns the
 //!   clickable [`Button`]s. A plain readable stand-in for the art-styled panel of ADR 0008.
 
-use crate::text_ids as tx;
+use opensh_player::text_ids as tx;
 use std::f64::consts::PI;
 
 use opensh_core::angle::wrap_pi;
@@ -19,10 +19,10 @@ use opensh_sim::tdc::{MAX_SPREAD, Pistol, Solution, TdcView, notepad, solve};
 use opensh_sim::weapons::GuidanceKind;
 use opensh_sim::{Command, Snapshot, TdcCommand, UnitId};
 
-use crate::controls::{FireControl, Instruments, TORPEDO_DEPTH_RANGE, tdc_fire_commands};
 use crate::periscope::{self, stadimeter_range};
 use crate::recognition_ui::RecognitionBook;
-use crate::session::MS_TO_KNOTS;
+use opensh_core::units::MS_TO_KNOTS;
+use opensh_player::controls::{FireControl, Instruments, TORPEDO_DEPTH_RANGE, tdc_fire_commands};
 use opensh_sim::orders::periscope_depth;
 
 mod apply;
@@ -163,7 +163,7 @@ pub enum TargetPick {
 impl TargetPick {
     /// The pick of a view: in an optic the crosshair within half its field, else the
     /// nearest contact.
-    pub fn of_view(view: &crate::view::View) -> TargetPick {
+    pub fn of_view(view: &dyn crate::camera::CameraView) -> TargetPick {
         match view.optic() {
             Some(o) => TargetPick::Crosshair(Some(o.field(view.magnification()) / 2.0)),
             None => TargetPick::Nearest,

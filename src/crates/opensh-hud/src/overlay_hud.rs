@@ -1,7 +1,7 @@
 //! The text HUD: time, compression, the boat's instruments, tubes, contacts, view and the
 //! event log, plus the F1 controls list, drawn with `opensh_render::overlay`. A plain
 //! readable stand-in until the styled UI of ADR 0008. In the optic views it adds the optic
-//! (`crate::periscope`), the TDC panel (`crate::tdc_panel`) and the recognition manual
+//! ([`crate::periscope`]), the TDC panel (`crate::tdc_panel`) and the recognition manual
 //! (`crate::recognition_ui`).
 
 use opensh_core::angle::compass_degrees;
@@ -10,16 +10,18 @@ use opensh_render::overlay::{GLYPH, OverlayCanvas};
 use opensh_sim::sensors::acoustic::ContactClass;
 use opensh_sim::{Snapshot, UnitKind};
 
-use crate::controls::{FireControl, controls_list};
+use crate::camera::{CameraView, ViewMode};
+use crate::clock::{format_elapsed, format_utc};
 use crate::crew_ui::{self, CrewButton, CrewScreen};
 use crate::periscope::{self, OpticGeometry, OpticMarks};
 use crate::recognition_ui;
-use crate::session::{MS_TO_KNOTS, MissionInfo, format_elapsed, format_utc};
 use crate::tdc_panel::{self, AttackUi, Button, PanelInput};
-use crate::text_ids as tx;
-use crate::view::{View, ViewMode};
+use opensh_core::units::MS_TO_KNOTS;
 use opensh_gamesound::events::EventLog;
 use opensh_gamesound::messages::{Messages, id, telegraph_id};
+use opensh_player::controls::{FireControl, controls_list};
+use opensh_player::text_ids as tx;
+use opensh_sim::mission_info::MissionInfo;
 
 const TEXT: [u8; 4] = [235, 235, 235, 255];
 const DIM: [u8; 4] = [160, 170, 180, 255];
@@ -47,7 +49,7 @@ pub struct HudInput<'a> {
     /// Torpedo settings.
     pub fire: &'a FireControl,
     /// Camera.
-    pub view: &'a View,
+    pub view: &'a dyn CameraView,
     /// Compass bearing of the view (radians).
     pub view_bearing: f64,
     /// Event log.
@@ -299,14 +301,14 @@ fn contact_lines(snap: &Snapshot, m: &Messages, lines: &mut Vec<String>) {
 
 /// The view line: the camera's name, zoom and bearing.
 fn view_line(h: &HudInput<'_>, m: &Messages) -> String {
-    let zoom = match h.view.mode {
+    let zoom = match h.view.mode() {
         ViewMode::External | ViewMode::Free | ViewMode::Ship | ViewMode::Remote => String::new(),
         _ => format!(" {:.1}x", h.view.magnification()),
     };
     m.line(
         tx::VIEW_LINE,
         &[
-            m.text(h.view.mode.text_id()),
+            m.text(h.view.mode().text_id()),
             &zoom,
             &format!("{:03.0}", compass_degrees(h.view_bearing)),
         ],
@@ -474,7 +476,7 @@ fn draw_optic_view(
         let marks = OpticMarks {
             snap,
             view_bearing: h.view_bearing,
-            relative: h.view.look,
+            relative: h.view.look(),
             magnification,
             stadimeter: attack.and_then(|a| a.stadimeter),
             mast: attack.and_then(|a| a.notepad.mast),
@@ -523,7 +525,7 @@ fn draw_attack_panel(
     buttons
 }
 
-/// Draws the F1 controls list ([`crate::controls::controls_list`]) above `bottom` at up to
+/// Draws the F1 controls list ([`opensh_player::controls::controls_list`]) above `bottom` at up to
 /// `max_scale`.
 pub fn draw_help(c: &mut OverlayCanvas, m: &Messages, max_scale: u32, bottom: i32) {
     let controls = controls_list(m);
@@ -629,7 +631,7 @@ mod tests {
             clock_offset_h: 0,
         };
         let fire = FireControl::default();
-        let view = View::default();
+        let view = crate::camera::TestView::default();
         let log = EventLog::default();
         let h = HudInput {
             snapshot: None,

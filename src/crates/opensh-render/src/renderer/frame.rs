@@ -12,6 +12,25 @@ struct FrameLight {
     shadow_instances: u32,
 }
 
+/// The HDR output's extended tone curve (peak, scale) when `on`.
+fn hdr_curve(on: bool, g: &GraphicsSettings) -> Option<(f32, f32)> {
+    on.then(|| {
+        (
+            HDR_PEAK_NITS / g.paper_white,
+            g.paper_white / SCRGB_WHITE_NITS,
+        )
+    })
+}
+
+/// The frame's HDR parameters for the shaders; `composed`: the compose pass finishes the
+/// picture.
+fn hdr_frame_of(hdr: Option<(f32, f32)>, composed: bool) -> [f32; 4] {
+    match hdr {
+        Some((peak, scale)) => [1.0, peak, if composed { 1.0 } else { scale }, 0.0],
+        None => [0.0, 1.0, 1.0, 0.0],
+    }
+}
+
 impl Renderer {
     pub(super) fn ensure_targets(&mut self, width: u32, height: u32) {
         let levels = self.bloom_levels(width, height);
@@ -77,12 +96,7 @@ impl Renderer {
         }
         // An HDR window surface (`graphics.md`, "HDR output"): the extended tone curve and
         // linear scRGB at paper white.
-        let hdr = (main && out.format == crate::pass::HDR_OUTPUT_FORMAT).then(|| {
-            (
-                HDR_PEAK_NITS / g.paper_white,
-                g.paper_white / SCRGB_WHITE_NITS,
-            )
-        });
+        let hdr = hdr_curve(main && out.format == crate::pass::HDR_OUTPUT_FORMAT, &g);
         // The main view draws its 3D image at the render scale into the compose pass's
         // source when the display settings need that pass; the compose pass then writes
         // `out` (`documentation/rendering/graphics.md`). A secondary view with temporal
@@ -141,15 +155,7 @@ impl Renderer {
             out.format,
             post.finish.is_some() || post.picture.is_some(),
         );
-        self.hdr_frame = match hdr {
-            Some((peak, scale)) => [
-                1.0,
-                peak,
-                if post.finish.is_some() { 1.0 } else { scale },
-                0.0,
-            ],
-            None => [0.0, 1.0, 1.0, 0.0],
-        };
+        self.hdr_frame = hdr_frame_of(hdr, post.finish.is_some());
         // The working lists live in `self` between frames; taken out while the steps run.
         let mut scratch = std::mem::take(&mut self.scratch);
         // No particles built (a room, effects off): no spray at the lens.

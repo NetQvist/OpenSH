@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// One unit rolled present in a random group.
+struct Pick<'a> {
+    entry: usize,
+    copy: u32,
+    class: String,
+    name: String,
+    tmpl: &'a crate::layers::RandomUnit,
+}
+
 impl Campaign {
     /// Units of a random instance: each copy of each template rolled against its
     /// `SpawnProbability`, classes chosen from the roster where the template names none,
@@ -21,13 +30,48 @@ impl Campaign {
         ];
         let spawn_date = placed.started.date_code();
         let now_date = t.date_code();
-        struct Pick<'a> {
-            entry: usize,
-            copy: u32,
-            class: String,
-            name: String,
-            tmpl: &'a crate::layers::RandomUnit,
+        let (mut picks, unresolved) = self.roll_picks(g, &ids, spawn_date, seed);
+        if picks.is_empty() {
+            return None;
         }
+        // Command entry first, then the other column ships, escorts last.
+        picks.sort_by_key(|p| {
+            (
+                p.tmpl.escort,
+                !(p.entry == g.command_entry && p.copy == 0),
+                p.entry,
+                p.copy,
+            )
+        });
+        let m = placed.motion;
+        let mut units = self.pick_units(picks, g, m, now_date);
+        unique_names(&mut units);
+        Some(SpawnGroup {
+            key,
+            name: g.name.clone(),
+            category: g.category,
+            started: placed.started,
+            position: WorldPos::from_mission(m.east, m.north, g.height),
+            course_deg: m.course_deg,
+            speed_kn: m.speed_kn,
+            state: m.state,
+            command: 0,
+            units,
+            route: remaining_route(&placed.points, m.next, g.height),
+            delete_on_last_waypoint: g.delete_on_last_waypoint,
+            report_pos: (g.report_pos_min, g.report_pos_probability),
+            unresolved_units: unresolved,
+        })
+    }
+
+    /// Rolls each copy of each template of the group: present or not, its class and name.
+    fn roll_picks<'a>(
+        &self,
+        g: &'a RandomGroup,
+        ids: &[u64; 3],
+        spawn_date: u32,
+        seed: u64,
+    ) -> (Vec<Pick<'a>>, usize) {
         let mut picks: Vec<Pick> = Vec::new();
         let mut unresolved = 0;
         for (j, u) in g.units.iter().enumerate() {
@@ -64,22 +108,20 @@ impl Campaign {
                 });
             }
         }
-        if picks.is_empty() {
-            return None;
-        }
-        // Command entry first, then the other column ships, escorts last.
-        picks.sort_by_key(|p| {
-            (
-                p.tmpl.escort,
-                !(p.entry == g.command_entry && p.copy == 0),
-                p.entry,
-                p.copy,
-            )
-        });
+        (picks, unresolved)
+    }
+
+    /// The units of the picks at their formation stations, on the group's motion.
+    fn pick_units(
+        &self,
+        picks: Vec<Pick<'_>>,
+        g: &RandomGroup,
+        m: crate::route::Motion,
+        now_date: u32,
+    ) -> Vec<SpawnUnit> {
         let escorts = picks.iter().filter(|p| p.tmpl.escort).count();
         let stations = formation(picks.len() - escorts, escorts, g.columns, g.spacing_m);
-        let m = placed.motion;
-        let mut units: Vec<SpawnUnit> = picks
+        picks
             .into_iter()
             .zip(stations)
             .map(|(p, station)| {
@@ -108,24 +150,7 @@ impl Campaign {
                     station,
                 }
             })
-            .collect();
-        unique_names(&mut units);
-        Some(SpawnGroup {
-            key,
-            name: g.name.clone(),
-            category: g.category,
-            started: placed.started,
-            position: WorldPos::from_mission(m.east, m.north, g.height),
-            course_deg: m.course_deg,
-            speed_kn: m.speed_kn,
-            state: m.state,
-            command: 0,
-            units,
-            route: remaining_route(&placed.points, m.next, g.height),
-            delete_on_last_waypoint: g.delete_on_last_waypoint,
-            report_pos: (g.report_pos_min, g.report_pos_probability),
-            unresolved_units: unresolved,
-        })
+            .collect()
     }
 
     /// A hull name of `class` in service on `date`, else `<display name or class>#<n>`.

@@ -580,31 +580,7 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let anim = loaded.anim.as_ref();
     let mut sea = args.sea_view(&loaded, camera.position);
     if sea.active() {
-        let t = Instant::now();
-        let grids = if args.ocean {
-            Some(opensh_app::sea::evaluate(
-                sea.settings.sea_state(),
-                args.sea_seed,
-                args.time,
-            )?)
-        } else {
-            None
-        };
-        let fft = t.elapsed();
-        let done = sea.prepare(
-            &mut renderer,
-            &scene.instances,
-            scene.bounds.max.y,
-            grids.as_ref(),
-        )?;
-        println!(
-            "sea: {} at t {:.1} s; wave grids {:.1} ms, set_ocean {:.2} ms, prepare total {:.1} ms",
-            sea.settings.describe(),
-            args.time,
-            fft.as_secs_f64() * 1e3,
-            done.ocean_upload.as_secs_f64() * 1e3,
-            t.elapsed().as_secs_f64() * 1e3,
-        );
+        report_sea(args, &mut sea, &mut renderer, &scene)?;
     }
 
     if args.show_controls {
@@ -648,19 +624,7 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
     if again != image {
         tracing::warn!("two renders of the same frame differ (non-deterministic output)");
     }
-    match renderer.read_exposure() {
-        Ok(Some(r)) => tracing::info!(
-            "exposure after the second frame: {:.2} EV (target {:.2} EV), {}",
-            r.exposure_ev,
-            r.target_ev,
-            light::describe_exposure(&renderer.exposure_settings())
-        ),
-        Ok(None) => tracing::info!(
-            "exposure: {} (no metering)",
-            light::describe_exposure(&renderer.exposure_settings())
-        ),
-        Err(e) => tracing::warn!("reading the exposure failed: {e}"),
-    }
+    log_exposure(&renderer);
     let stats = renderer.last_frame_stats();
     save_image(out, &image)?;
     println!(
@@ -690,6 +654,59 @@ fn screenshot(args: &Args, out: &Path) -> Result<()> {
     );
     println!("wrote {}", out.display());
     Ok(())
+}
+
+/// Evaluates the waves, poses the model on them and prints the sea timings.
+fn report_sea(
+    args: &Args,
+    sea: &mut SeaView,
+    renderer: &mut Renderer,
+    scene: &opensh_render::UploadedScene,
+) -> Result<()> {
+    let t = Instant::now();
+    let grids = if args.ocean {
+        Some(opensh_app::sea::evaluate(
+            sea.settings.sea_state(),
+            args.sea_seed,
+            args.time,
+        )?)
+    } else {
+        None
+    };
+    let fft = t.elapsed();
+    let done = sea.prepare(
+        renderer,
+        &scene.instances,
+        scene.bounds.max.y,
+        grids.as_ref(),
+    )?;
+    println!(
+        "sea: {} at t {:.1} s; wave grids {:.1} ms, set_ocean {:.2} ms, prepare total {:.1} ms",
+        sea.settings.describe(),
+        args.time,
+        fft.as_secs_f64() * 1e3,
+        done.ocean_upload.as_secs_f64() * 1e3,
+        t.elapsed().as_secs_f64() * 1e3,
+    );
+
+    Ok(())
+}
+
+/// Logs the exposure after the second frame.
+fn log_exposure(renderer: &Renderer) {
+    match renderer.read_exposure() {
+        Ok(Some(r)) => tracing::info!(
+            "exposure after the second frame: {:.2} EV (target {:.2} EV), {}",
+            r.exposure_ev,
+            r.target_ev,
+            light::describe_exposure(&renderer.exposure_settings())
+        ),
+        Ok(None) => tracing::info!(
+            "exposure: {} (no metering)",
+            light::describe_exposure(&renderer.exposure_settings())
+        ),
+        Err(e) => tracing::warn!("reading the exposure failed: {e}"),
+    }
 }
 
 fn main() -> Result<()> {

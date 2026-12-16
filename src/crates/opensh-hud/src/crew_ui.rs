@@ -7,7 +7,7 @@
 //! (Enter, or the row's button: men from the quarters until it works) or **Rest** (Delete,
 //! a right click or the row's button: its crew to the quarters), sent as `Command::Crew`.
 
-use crate::text_ids as tx;
+use opensh_player::text_ids as tx;
 use opensh_render::overlay::{GLYPH, OverlayCanvas};
 use opensh_sim::Command;
 use opensh_sim::crew::{Compartment, CrewCommand, CrewView, EfficiencyLevel};

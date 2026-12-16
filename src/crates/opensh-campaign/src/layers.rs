@@ -411,9 +411,34 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Parses a layer file of any of the three kinds (the kinds of section a file holds
-/// decide what is filled; `layer` tags the scripted groups).
-pub fn parse_layer(bytes: &[u8], layer: Layer) -> Result<LayerFile, mis::MisError> {
+/// A scripted unit with the extras of its section.
+fn scripted_unit(by_name: &HashMap<&str, &Section>, u: &MisUnit) -> ScriptedUnit {
+    let extras = by_name.get(u.section.as_str()).map_or_else(
+        || UnitExtras {
+            window: Window {
+                entry: DEFAULT_ENTRY,
+                exit: CampaignTime(i64::MAX),
+            },
+            docked: false,
+            start_radius: 0.0,
+            cargo_ext: -1,
+            cargo_int: -1,
+            cfg_date: 0,
+            report_pos_min: -1,
+            report_pos_probability: 100,
+            loadout: None,
+        },
+        |s| extras(s),
+    );
+    ScriptedUnit {
+        unit: u.clone(),
+        extras,
+    }
+}
+
+/// Splits the file in chunks and parses each: the sections of all of them and the scripted
+/// groups and units the mission parser finds.
+fn parse_chunks(bytes: &[u8]) -> Result<(Vec<Section>, mis::MisFile), mis::MisError> {
     let mut sections: Vec<Section> = Vec::new();
     let mut mission = mis::MisFile::default();
     for (i, chunk) in split_chunks(bytes).into_iter().enumerate() {
@@ -439,38 +464,16 @@ pub fn parse_layer(bytes: &[u8], layer: Layer) -> Result<LayerFile, mis::MisErro
         }
         sections.extend(ini.sections);
     }
-    let by_name: HashMap<&str, &Section> = sections.iter().map(|s| (s.name.as_str(), s)).collect();
-    let mut out = LayerFile {
-        report: LayerReport {
-            dropped_units: mission.dropped_units.len(),
-            ..LayerReport::default()
-        },
-        ..LayerFile::default()
-    };
+    Ok((sections, mission))
+}
 
-    let unit_of = |u: &MisUnit| {
-        let extras = by_name.get(u.section.as_str()).map_or_else(
-            || UnitExtras {
-                window: Window {
-                    entry: DEFAULT_ENTRY,
-                    exit: CampaignTime(i64::MAX),
-                },
-                docked: false,
-                start_radius: 0.0,
-                cargo_ext: -1,
-                cargo_int: -1,
-                cfg_date: 0,
-                report_pos_min: -1,
-                report_pos_probability: 100,
-                loadout: None,
-            },
-            |s| extras(s),
-        );
-        ScriptedUnit {
-            unit: u.clone(),
-            extras,
-        }
-    };
+/// The scripted groups of the mission and its standalone units, tagged with the layer.
+fn scripted_groups(
+    mission: &mis::MisFile,
+    by_name: &HashMap<&str, &Section>,
+    layer: Layer,
+    out: &mut LayerFile,
+) {
     for g in &mission.groups {
         let group_section = g
             .units
@@ -486,7 +489,7 @@ pub fn parse_layer(bytes: &[u8], layer: Layer) -> Result<LayerFile, mis::MisErro
             category,
             standalone: false,
             command: g.command_index(),
-            units: g.units.iter().map(unit_of).collect(),
+            units: g.units.iter().map(|u| scripted_unit(by_name, u)).collect(),
         });
     }
     for u in &mission.units {
@@ -501,17 +504,19 @@ pub fn parse_layer(bytes: &[u8], layer: Layer) -> Result<LayerFile, mis::MisErro
             category,
             standalone: true,
             command: 0,
-            units: vec![unit_of(u)],
+            units: vec![scripted_unit(by_name, u)],
         });
     }
+}
 
-    // Random groups and ordnance, which the mission parser only counts.
+/// Random groups and ordnance, which the mission parser only counts.
+fn random_and_ordnance(sections: &[Section], out: &mut LayerFile) {
     let mut random: BTreeMap<u32, RandomGroup> = BTreeMap::new();
     let mut rnd_units: BTreeMap<(u32, u32), RandomUnit> = BTreeMap::new();
     let mut rnd_wps: BTreeMap<(u32, u32), MisWaypoint> = BTreeMap::new();
     let mut ordnance: BTreeMap<u32, OrdnanceField> = BTreeMap::new();
     let mut ord_wps: BTreeMap<(u32, u32), MisWaypoint> = BTreeMap::new();
-    for section in &sections {
+    for section in sections {
         let Some(path) = split_path(&section.name) else {
             continue;
         };
@@ -561,6 +566,24 @@ pub fn parse_layer(bytes: &[u8], layer: Layer) -> Result<LayerFile, mis::MisErro
         out.random.push(group);
     }
     out.ordnance = ordnance.into_values().collect();
+}
+
+/// Parses a layer file of any of the three kinds (the kinds of section a file holds
+/// decide what is filled; `layer` tags the scripted groups).
+pub fn parse_layer(bytes: &[u8], layer: Layer) -> Result<LayerFile, mis::MisError> {
+    let (sections, mission) = parse_chunks(bytes)?;
+    let by_name: HashMap<&str, &Section> = sections.iter().map(|s| (s.name.as_str(), s)).collect();
+    let mut out = LayerFile {
+        report: LayerReport {
+            dropped_units: mission.dropped_units.len(),
+            ..LayerReport::default()
+        },
+        ..LayerFile::default()
+    };
+
+    scripted_groups(&mission, &by_name, layer, &mut out);
+
+    random_and_ordnance(&sections, &mut out);
     out.report.ignored = mission
         .ignored
         .into_iter()

@@ -241,13 +241,13 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
     if let Some(t) = c
         .view
         .title_string()
-        .filter(|_| c.view.mode == ViewMode::Ship)
+        .filter(|_| c.view.mode() == ViewMode::Ship)
     {
         m.title = Some(t);
     }
     // The optic's aim for the UZO's bearing strip (relative to the bow; our reading: the
     // observed boat headed north, so true and relative bearings were the same).
-    m.optic_look = c.view.optic().map(|_| degrees(c.view.look));
+    m.optic_look = c.view.optic().map(|_| degrees(c.view.look()));
     // The open manual page: the game's book page by class in the original's book.
     if c.attack.book.open
         && let Some(page) = c.attack.book.current()
@@ -550,7 +550,7 @@ pub fn move_command(
 pub fn target_card(c: &HudContext<'_>) -> TargetCard {
     let ctx = AttackContext {
         snap: c.snapshot,
-        view_bearing: crate::headless::view_bearing(c.view, c.snapshot),
+        view_bearing: c.view.bearing(c.snapshot),
         pick: TargetPick::of_view(c.view),
     };
     let card = c.attack.card(&ctx);

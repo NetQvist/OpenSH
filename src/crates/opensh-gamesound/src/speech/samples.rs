@@ -10,6 +10,7 @@ impl Report {
         Self::order_samples(&mut v);
         Self::weapon_samples(&mut v);
         Self::contact_samples(&mut v);
+        Self::deck_samples(&mut v);
         Self::damage_samples(&mut v);
         v
     }
@@ -121,7 +122,7 @@ impl Report {
         ]);
     }
 
-    /// Sightings, contacts, the deck, the enemy's attacks and flooding.
+    /// Sightings, sound contacts and the hydrophone.
     fn contact_samples(v: &mut Vec<Report>) {
         for kind in [Sighting::Ship, Sighting::Submarine, Sighting::Aircraft] {
             for range in [RangeClass::Short, RangeClass::Medium, RangeClass::Long] {
@@ -169,6 +170,10 @@ impl Report {
                 bearing: 0.5,
             }),
         ]);
+    }
+
+    /// Fittings, the deck, the enemy's attacks and flooding.
+    fn deck_samples(v: &mut Vec<Report>) {
         {
             use opensh_sim::fittings::Fitting as F;
             for f in [F::Aerial, F::Hatches, F::Flag, F::CrewOnDeck] {

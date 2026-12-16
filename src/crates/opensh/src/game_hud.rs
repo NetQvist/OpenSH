@@ -1,29 +1,21 @@
-//! The original's HUD and station pages in the game (`documentation/game/hud.md`, "HUD"): the
-//! `opensh_ui::hud` binding filled from the simulation snapshot each frame ([`model`]),
-//! drawn on the GPU over the 3D view ([`GameHud`]), and the player's clicks turned into
-//! game actions ([`ops`]). The 3D optics view shows through the page's opening
-//! ([`aim_camera`]); the maps and the crew screen are drawn under the pages.
+//! The original's HUD and station pages drawn in the game (`documentation/game/hud.md`,
+//! "HUD"): the `opensh_ui::hud` binding filled from the model of `opensh_hud::game_hud`
+//! (re-exported here: the model from the snapshot, HUD commands → game actions, the
+//! stations) and drawn on the GPU over the 3D view ([`GameHud`]). The 3D optics view shows
+//! through the page's opening ([`aim_camera`]); the maps and the crew screen are drawn
+//! under the pages.
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use glam::Quat;
 use opensh_render::mipmap::MipLevel;
-use opensh_render::{Camera, Renderer, RgbaImage, UiCommand, UiFrame, UiRect, UiTextureHandle};
-use opensh_sim::sensors::periscope::Scope;
-use opensh_sim::snapshot::PlayerView;
-use opensh_sim::tdc::Pistol;
-use opensh_sim::{EngineOrder, Snapshot, TdcCommand, UnitKind};
+use opensh_render::{Renderer, RgbaImage, UiCommand, UiFrame, UiRect, UiTextureHandle};
 use opensh_ui::Ui;
 use opensh_ui::draw::DrawList;
 use opensh_ui::gpu::{GpuUi, textures_of};
-use opensh_ui::hud::find::same_name;
 use opensh_ui::hud::{
-    AttackCommand, AttackModel, CompartmentModel, CrewModel, DamageCommand, DamageCompartmentModel,
-    DamageModel, DamageSystemModel, Hud, HudCommand, HudModel, LogLine, MapView, Officer,
-    OrdersModel, PageCommand, PatternModel, RecognitionModel, SharedList, StadimeterModel, Station,
-    TargetCard, TdcModel, TdcSetting, Telegraph, TubeLamp, TubeModel, ViewArea, WeaponsModel,
-    WeaponsTube,
+    AttackCommand, DamageCommand, Hud, HudCommand, HudModel, MapView, PageCommand, Station,
+    ViewArea,
 };
 use opensh_ui::placement::Viewport;
 use opensh_ui::recognition::BookPage;
@@ -31,79 +23,10 @@ use opensh_ui::screens::Input;
 use opensh_ui::tree::{CanvasPolicy, Rect};
 use opensh_vfs::Vfs;
 
-use crate::campaign::career::PatrolRequest;
-use crate::controls::{Action, FireControl, FireSpec};
-use crate::session::{MS_TO_KNOTS, MissionInfo};
-use crate::tdc_panel::{AttackAction, AttackContext, AttackUi, TargetPick};
-use crate::view::{View, ViewMode};
-use opensh_gamesound::events::{EventLog, SupplyReport};
-use opensh_sim::orders::HARD_RUDDER_DEG;
+pub use opensh_hud::game_hud::*;
 
-mod log_lines;
-pub use log_lines::LogLines;
-
-mod crew_image;
-mod model;
-mod ops;
-mod stations;
-pub use crew_image::*;
-pub use model::*;
-pub use ops::*;
-pub use stations::*;
-
-/// Log lines handed to the HUD (it shows the newest and scrolls back through these).
-const LOG_LINES: usize = 40;
-/// Sun elevation below which the optics and maps use the night lighting (degrees; civil
-/// dusk, our choice).
-pub const NIGHT_SUN_ELEVATION: f64 = -6.0;
 /// Side of the generated circular mask texture (pixels).
 const MASK_SIZE: u32 = 512;
-
-/// Everything the HUD shows besides the snapshot.
-#[derive(Debug, Clone, Copy)]
-pub struct HudContext<'a> {
-    /// Newest snapshot.
-    pub snapshot: &'a Snapshot,
-    /// Mission info (clock).
-    pub info: &'a MissionInfo,
-    /// The station shown.
-    pub station: Station,
-    /// Requested time compression.
-    pub compression: u32,
-    /// Achieved compression (simulated seconds per wall second).
-    pub effective: f64,
-    /// Paused.
-    pub paused: bool,
-    /// The camera (optic zoom).
-    pub view: &'a View,
-    /// Torpedo settings (the selected tube without a TDC).
-    pub fire: &'a FireControl,
-    /// Attack stations (identified ship, recognition manual).
-    pub attack: &'a AttackUi,
-    /// Message log (reports' wording, visibility).
-    pub log: &'a EventLog,
-    /// The message log's lines as the HUD shows them ([`LogLines`]).
-    pub log_lines: &'a SharedList<LogLine>,
-    /// Night lighting.
-    pub night: bool,
-    /// Chronometer stopwatch (seconds).
-    pub chronometer: f32,
-    /// Mission orders, if the mission has a briefing.
-    pub orders: Option<&'a OrdersModel>,
-    /// The original recognition manual's pages (`opensh_ui::recognition::load_book`).
-    pub book: &'a [BookPage],
-    /// The captain's log entries the player wrote.
-    pub captains_log: &'a SharedList<String>,
-    /// Radio messages, newest last.
-    pub radio: &'a SharedList<LogLine>,
-    /// The player's gun stations (the gun pages).
-    pub guns: &'a [opensh_sim::guns::StationView],
-    /// The attack map's scale bar (layout pixels, metres; `MapState::attack_scale_bar`).
-    pub attack_scale: Option<(f64, f64)>,
-    /// The TDC's target on the attack map (screen x, y, course in degrees;
-    /// `MapState::attack_target_on_screen`).
-    pub attack_target: Option<(f64, f64, f64)>,
-}
 
 /// What shows under the HUD pages.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -595,20 +518,6 @@ impl GameHud {
     }
 }
 
-/// A salvo preset as the knob's face shows it: the tubes in the data's order, in Roman
-/// numerals ("I, III, II, IV"); empty for an empty position.
-fn salvo_label(p: &opensh_sim::weapons::SalvoPreset) -> String {
-    const ROMAN: [&str; 16] = [
-        "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV",
-        "XV", "XVI",
-    ];
-    p.tubes()
-        .iter()
-        .map(|&t| ROMAN[usize::from(t).min(15)])
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 /// Rows per band compared and uploaded by [`GameHud::set_under`].
 const UNDER_BAND: usize = 16;
 
@@ -637,6 +546,27 @@ fn changed_rows(
         }
     }
     out
+}
+
+/// A square texture: transparent inside the inscribed circle, black outside (with a
+/// one-pixel soft edge), to round off an optic's opening.
+fn circle_mask(size: u32) -> MipLevel {
+    let c = size as f32 / 2.0;
+    let mut pixels = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let dx = x as f32 + 0.5 - c;
+            let dy = y as f32 + 0.5 - c;
+            let d = (dx * dx + dy * dy).sqrt();
+            let a = ((d - (c - 1.0)).clamp(0.0, 1.0) * 255.0) as u8;
+            pixels.extend_from_slice(&[0, 0, 0, a]);
+        }
+    }
+    MipLevel {
+        width: size,
+        height: size,
+        pixels,
+    }
 }
 
 #[cfg(test)]

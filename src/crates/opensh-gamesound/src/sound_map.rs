@@ -121,8 +121,34 @@ fn unit_position(snap: &Snapshot, id: UnitId) -> Option<DVec3> {
 
 /// The one-shot sounds of an event.
 pub fn event_cues(event: &SimEvent, snap: &Snapshot, ctx: &CueContext) -> Vec<Cue> {
-    let inside = ctx.listening == Listening::Interior;
     match &event.kind {
+        SimEventKind::TorpedoFired { .. }
+        | SimEventKind::TorpedoHit { .. }
+        | SimEventKind::TorpedoDud { .. }
+        | SimEventKind::DepthChargeDetonated { .. }
+        | SimEventKind::MineDetonated { .. }
+        | SimEventKind::NetContact { .. } => weapon_cues(&event.kind, snap, ctx),
+        SimEventKind::Damaged { .. }
+        | SimEventKind::SystemDamaged { .. }
+        | SimEventKind::Leak { .. }
+        | SimEventKind::PingHeard { .. }
+        | SimEventKind::SonarEcho { .. } => hull_cues(&event.kind, ctx),
+        SimEventKind::GunFired { .. }
+        | SimEventKind::ShellBurst { .. }
+        | SimEventKind::ShellHit { .. }
+        | SimEventKind::LandSiteHit { .. }
+        | SimEventKind::LandSiteDestroyed { .. }
+        | SimEventKind::StoreHit { .. }
+        | SimEventKind::AircraftDestroyed { .. }
+        | SimEventKind::AircraftCrashed { .. } => gunnery_cues(&event.kind, snap, ctx),
+        _ => Vec::new(),
+    }
+}
+
+/// Torpedoes, charges, mines and the net.
+fn weapon_cues(kind: &SimEventKind, snap: &Snapshot, ctx: &CueContext) -> Vec<Cue> {
+    let inside = ctx.listening == Listening::Interior;
+    match kind {
         SimEventKind::TorpedoFired { shooter, .. } => match unit_position(snap, *shooter) {
             // The tube door, then the launch (the table's `TorpDoor` / `TorpPush`).
             Some(at) if ctx.is_player(*shooter) => vec![
@@ -170,6 +196,13 @@ pub fn event_cues(event: &SimEvent, snap: &Snapshot, ctx: &CueContext) -> Vec<Cu
                 )
             }]
         }
+        _ => Vec::new(),
+    }
+}
+
+/// Damage, leaks and sonar heard inside the boat.
+fn hull_cues(kind: &SimEventKind, ctx: &CueContext) -> Vec<Cue> {
+    match kind {
         SimEventKind::Damaged { unit, .. } if ctx.is_player(*unit) => {
             let a = HIT_SOUNDS[ctx.pick as usize % HIT_SOUNDS.len()];
             let b = HIT_SOUNDS[(ctx.pick as usize / 7 + 3) % HIT_SOUNDS.len()];
@@ -199,6 +232,13 @@ pub fn event_cues(event: &SimEvent, snap: &Snapshot, ctx: &CueContext) -> Vec<Cu
         SimEventKind::SonarEcho { observer, .. } if ctx.is_player(*observer) => {
             vec![Cue::inside("Sonar.Ping", None)]
         }
+        _ => Vec::new(),
+    }
+}
+
+/// Guns, shells, land sites and aircraft.
+fn gunnery_cues(kind: &SimEventKind, snap: &Snapshot, ctx: &CueContext) -> Vec<Cue> {
+    match kind {
         SimEventKind::GunFired {
             unit,
             mount,

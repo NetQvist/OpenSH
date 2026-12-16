@@ -280,6 +280,7 @@ impl SeaEffects {
                 kind: WakeKind::Hull,
                 hull_strip: None,
                 bow_spray: None,
+                run: 0.0,
                 trail: &[],
             });
         }
@@ -549,7 +550,57 @@ impl SeaView {
             clock,
             grids,
         );
-        // The hull's wake takes the data's strip.
+        self.hull_wake(&mut fx);
+        self.apply_data(renderer);
+        self.charge_points(&mut fx, grids, origin, clock);
+        if let Some(s) = self.screws.filter(|s| s.depth > 0.5) {
+            // A submerged boat leaves no bow wave.
+            for w in &mut fx.wakes {
+                w.kind = WakeKind::Submerged { depth: s.depth };
+            }
+        }
+        if !fx.is_empty() {
+            renderer.set_effects(Some(&fx.frame()));
+            self.effects_set = true;
+            done.effects = true;
+        } else if self.effects_set {
+            renderer.set_effects(None);
+            self.effects_set = false;
+        }
+        self.hull_water_step(renderer, grids, freeboard, deck, rise_rate, top);
+        self.screws_step(renderer, motion, clock, &mut done);
+        if let Some(gun) = self.gunfire.as_mut() {
+            gun.apply_sprites(renderer);
+            let script = gun.script(clock, crate::gunfire::sea_fn(grids, origin));
+            renderer.set_combat(Some(&script.frame()));
+            gun.set = true;
+            done.effects = true;
+        }
+        let hide = self.ground.filter(|_| self.settings.ocean);
+        self.instances.clear();
+        if self.sink_step(renderer, scene, grids, origin, clock) {
+            return Ok(done);
+        }
+        self.instances.extend(
+            scene
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| Some(*i) != hide)
+                .map(|(_, d)| DrawInstance {
+                    transform: motion * d.transform,
+                    ..*d
+                }),
+        );
+        Ok(done)
+    }
+
+    /// The model's instances posed by the last [`SeaView::prepare`].
+    pub fn instances(&self) -> &[DrawInstance] {
+        &self.instances
+    }
+
+    /// The hull's wake takes the data's strip and bow spray.
+    fn hull_wake(&self, fx: &mut SeaEffects) {
         for w in fx.wakes.iter_mut().filter(|w| w.kind == WakeKind::Hull) {
             w.hull_strip = self.wake_strip;
             w.bow_spray = self.bow_spray.map(|b| {
@@ -567,6 +618,10 @@ impl SeaView {
                 r
             });
         }
+    }
+
+    /// Hands the data's spray book and effect set to the renderer once.
+    fn apply_data(&mut self, renderer: &mut Renderer) {
         if let Some((book, _)) = self
             .hull_spray
             .as_ref()
@@ -583,6 +638,16 @@ impl SeaView {
             set.apply(renderer);
             self.data_effects_applied = true;
         }
+    }
+
+    /// The depth charge's bursts at the current clock.
+    fn charge_points(
+        &self,
+        fx: &mut SeaEffects,
+        grids: Option<&SeaGrids>,
+        origin: DVec3,
+        clock: f64,
+    ) {
         if let Some(c) = self.charge {
             let charges = self.data_effects.as_ref().map(|s| s.roles.charges);
             let at = Vec3::new(
@@ -615,21 +680,18 @@ impl SeaView {
                 });
             }
         }
-        if let Some(s) = self.screws.filter(|s| s.depth > 0.5) {
-            // A submerged boat leaves no bow wave.
-            for w in &mut fx.wakes {
-                w.kind = WakeKind::Submerged { depth: s.depth };
-            }
-        }
-        if !fx.is_empty() {
-            renderer.set_effects(Some(&fx.frame()));
-            self.effects_set = true;
-            done.effects = true;
-        } else if self.effects_set {
-            renderer.set_effects(None);
-            self.effects_set = false;
-        }
-        // The sea deforms round the hull: with the sea, under way or surfacing/diving.
+    }
+
+    /// The sea deforms round the hull: with the sea, under way or surfacing/diving.
+    fn hull_water_step(
+        &mut self,
+        renderer: &mut Renderer,
+        grids: Option<&SeaGrids>,
+        freeboard: f32,
+        deck: f32,
+        rise_rate: f32,
+        top: f32,
+    ) {
         if self.hull_water && grids.is_some() && (self.settings.under_way || self.transit.is_some())
         {
             let deck = match self.screws.filter(|_| self.transit.is_none()) {
@@ -658,6 +720,16 @@ impl SeaView {
             renderer.set_hull_water(None);
             self.hull_water_set = false;
         }
+    }
+
+    /// The demo's screws; sets `done.effects` when shown.
+    fn screws_step(
+        &mut self,
+        renderer: &mut Renderer,
+        motion: Mat4,
+        clock: f64,
+        done: &mut Prepared,
+    ) {
         if let Some(demo) = self.screws {
             let screws = demo.visuals(&self.hull, motion, self.settings.speed());
             renderer.set_screws(Some(&opensh_render::ScrewsFrame {
@@ -670,15 +742,17 @@ impl SeaView {
             renderer.set_screws(None);
             self.screws_set = false;
         }
-        if let Some(gun) = self.gunfire.as_mut() {
-            gun.apply_sprites(renderer);
-            let script = gun.script(clock, crate::gunfire::sea_fn(grids, origin));
-            renderer.set_combat(Some(&script.frame()));
-            gun.set = true;
-            done.effects = true;
-        }
-        let hide = self.ground.filter(|_| self.settings.ocean);
-        self.instances.clear();
+    }
+
+    /// The sinking ship, when shown: poses `scene` into the instances and returns true.
+    fn sink_step(
+        &mut self,
+        renderer: &mut Renderer,
+        scene: &[DrawInstance],
+        grids: Option<&SeaGrids>,
+        origin: DVec3,
+        clock: f64,
+    ) -> bool {
         if let Some(sink) = &self.sink {
             if !self.sprites_applied {
                 sink.parts.apply_sprites(renderer);
@@ -712,27 +786,12 @@ impl SeaView {
             };
             sink.parts
                 .pose(&ship, scene, &debris, height, &mut self.instances);
-            return Ok(done);
+            return true;
         } else if self.ships_set {
             renderer.set_ships(None);
             self.ships_set = false;
         }
-        self.instances.extend(
-            scene
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| Some(*i) != hide)
-                .map(|(_, d)| DrawInstance {
-                    transform: motion * d.transform,
-                    ..*d
-                }),
-        );
-        Ok(done)
-    }
-
-    /// The model's instances posed by the last [`SeaView::prepare`].
-    pub fn instances(&self) -> &[DrawInstance] {
-        &self.instances
+        false
     }
 }
 

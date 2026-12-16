@@ -5,8 +5,8 @@ use opensh_core::angle::compass_degrees;
 use opensh_render::overlay::{GLYPH, OverlayCanvas};
 
 use super::*;
-use crate::text_ids as tx;
 use opensh_gamesound::messages::Messages;
+use opensh_player::text_ids as tx;
 
 /// Panel width in characters.
 const PANEL_COLUMNS: i32 = 36;

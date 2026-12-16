@@ -100,6 +100,24 @@ impl Renderer {
         }
     }
 
+    /// The gunfire and air combat of the frame as particle groups and lights (empty when
+    /// particles are off or there is none).
+    fn derive_combat(&self, v: &FrameView<'_>) -> combat::Derived {
+        let camera = v.camera;
+        let fx = v.fx;
+        if fx.particles && !self.combat.is_empty() {
+            let view = combat::View {
+                camera: camera.position,
+                per_px: 2.0 * (0.5 * camera.fov_y).tan() / v.height as f32,
+                splash: self.effects.splash,
+                data: self.effects.data.clone(),
+            };
+            combat::derive(&self.combat, fx.particle_density, &view)
+        } else {
+            combat::Derived::default()
+        }
+    }
+
     /// Gunfire and air combat, screws, launches, draining decks and bow wash as particle
     /// groups; the flashes join the ships' lights; all particles into the effects pass.
     pub(in super::super) fn prepare_particles(
@@ -110,17 +128,7 @@ impl Renderer {
     ) {
         let camera = v.camera;
         let fx = v.fx;
-        let combat = if fx.particles && !self.combat.is_empty() {
-            let view = combat::View {
-                camera: camera.position,
-                per_px: 2.0 * (0.5 * camera.fov_y).tan() / v.height as f32,
-                splash: self.effects.splash,
-                data: self.effects.data.clone(),
-            };
-            combat::derive(&self.combat, fx.particle_density, &view)
-        } else {
-            combat::Derived::default()
-        };
+        let combat = self.derive_combat(v);
         let groups = &mut scratch.groups;
         groups.clear();
         if fx.particles {
@@ -182,15 +190,7 @@ impl Renderer {
             );
         }
         let lights = &mut sea.ships.lights;
-        if !combat.lights.is_empty() {
-            lights.extend(combat.lights.iter().copied());
-            lights.sort_by(|a, b| {
-                a.position
-                    .distance(camera.position)
-                    .total_cmp(&b.position.distance(camera.position))
-            });
-            lights.truncate(sinking::MAX_SHIP_LIGHTS);
-        }
+        add_combat_lights(lights, &combat.lights, camera.position);
         let particles: &[ParticleRaw] = if fx.particles {
             // One clock: the ships' when set (the game passes the same time to both).
             let time = if self.ships.is_empty() {
@@ -228,5 +228,23 @@ impl Renderer {
             particles,
             &EffectsUniforms::new(camera, v.width, v.height),
         );
+    }
+}
+
+/// Joins the combat flashes to the ships' lights: the nearest to `eye` of the
+/// [`sinking::MAX_SHIP_LIGHTS`] are kept.
+fn add_combat_lights(
+    lights: &mut Vec<crate::sinking::FireLight>,
+    flashes: &[crate::sinking::FireLight],
+    eye: glam::Vec3,
+) {
+    if !flashes.is_empty() {
+        lights.extend(flashes.iter().copied());
+        lights.sort_by(|a, b| {
+            a.position
+                .distance(eye)
+                .total_cmp(&b.position.distance(eye))
+        });
+        lights.truncate(sinking::MAX_SHIP_LIGHTS);
     }
 }

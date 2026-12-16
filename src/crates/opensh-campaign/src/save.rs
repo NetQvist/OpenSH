@@ -539,33 +539,37 @@ fn patrol(s: &DocSection, number: u32) -> Result<PatrolRecord, SaveError> {
     })
 }
 
-/// Reads a career from its sections (at the current format).
-pub fn from_doc(doc: &SaveDoc) -> Result<Career, SaveError> {
-    let c = doc.require("career")?;
-    let crew_text = c.require("Crew")?;
+/// The crew counts of the `Crew` key (`crew_text`: its text).
+fn crew_count(c: &DocSection, crew_text: &str) -> Result<CrewCount, SaveError> {
     let crew: Vec<u32> = crew_text
         .split(',')
         .filter_map(|v| v.trim().parse().ok())
         .collect();
-    let crew = match crew.as_slice() {
+    Ok(match crew.as_slice() {
         [o, p, s] => CrewCount {
             officers: *o,
             petty: *p,
             seamen: *s,
         },
         _ => return Err(c.bad("Crew", crew_text)),
-    };
-    let torpedoes = c
-        .get("Torpedoes")
+    })
+}
+
+/// The torpedo stock (`TypexCount`, comma separated).
+fn torpedoes_of(c: &DocSection) -> Vec<(usize, u32)> {
+    c.get("Torpedoes")
         .unwrap_or("")
         .split(',')
         .filter_map(|v| {
             let (t, n) = v.split_once('x')?;
             Some((t.trim().parse().ok()?, n.trim().parse().ok()?))
         })
-        .collect();
-    let supply = c
-        .get("Supply")
+        .collect()
+}
+
+/// The supply ranges (`type:from-to`, comma separated).
+fn supply_of(c: &DocSection) -> Vec<(usize, u32, u32)> {
+    c.get("Supply")
         .unwrap_or("")
         .split(',')
         .filter_map(|v| {
@@ -573,7 +577,79 @@ pub fn from_doc(doc: &SaveDoc) -> Result<Career, SaveError> {
             let (a, b) = r.split_once('-')?;
             Some((t.parse().ok()?, a.parse().ok()?, b.parse().ok()?))
         })
-        .collect();
+        .collect()
+}
+
+/// The decorations of the `awards` section.
+fn decorations_of(doc: &SaveDoc) -> Vec<Decoration> {
+    doc.section("awards")
+        .map(|s| {
+            (0..10_000)
+                .map_while(|k| s.get(&format!("Decoration{k}")))
+                .filter_map(|v| {
+                    let (i, t) = v.split_once('|')?;
+                    Some(Decoration {
+                        index: i.trim().parse().ok()?,
+                        at: CampaignTime::parse(t)?,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The log entries.
+fn log_of(doc: &SaveDoc) -> Vec<LogEntry> {
+    doc.section("log")
+        .map(|s| {
+            (0..100_000)
+                .map_while(|k| s.get(&format!("Entry{k}")))
+                .filter_map(log_entry)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The other boats' standings.
+fn other_boats_of(doc: &SaveDoc) -> Vec<crate::awards::OtherBoat> {
+    doc.section("other boats")
+        .map(|s| {
+            (0..10_000)
+                .map_while(|k| s.get(&format!("Boat{k}")))
+                .filter_map(|v| {
+                    let mut p = v.rsplitn(3, '|');
+                    let tonnage = p.next()?.trim().parse().ok()?;
+                    let ships = p.next()?.trim().parse().ok()?;
+                    Some(crate::awards::OtherBoat {
+                        name: p.next()?.to_string(),
+                        ships,
+                        tonnage,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// How the career ended, if it did.
+fn ended_of(c: &DocSection) -> Option<CareerEnd> {
+    match c.get("Ended").unwrap_or("") {
+        "war over" => Some(CareerEnd::WarOver),
+        "dismissed" => Some(CareerEnd::Dismissed),
+        "boat lost" => Some(CareerEnd::BoatLost),
+        "captured" => Some(CareerEnd::Captured),
+        "rescued" => Some(CareerEnd::Rescued),
+        _ => None,
+    }
+}
+
+/// Reads a career from its sections (at the current format).
+pub fn from_doc(doc: &SaveDoc) -> Result<Career, SaveError> {
+    let c = doc.require("career")?;
+    let crew_text = c.require("Crew")?;
+    let crew = crew_count(c, crew_text)?;
+    let torpedoes = torpedoes_of(c);
+    let supply = supply_of(c);
     let n_patrols: u32 = or(c, "Patrols", 0);
     let patrols = (1..=n_patrols)
         .map(|n| {
@@ -594,48 +670,9 @@ pub fn from_doc(doc: &SaveDoc) -> Result<Career, SaveError> {
         planned: opt_time("Planned"),
         fit: doc.section("fit").map(fit_from_doc).unwrap_or_default(),
         barracks: barracks_from_doc(doc),
-        decorations: doc
-            .section("awards")
-            .map(|s| {
-                (0..10_000)
-                    .map_while(|k| s.get(&format!("Decoration{k}")))
-                    .filter_map(|v| {
-                        let (i, t) = v.split_once('|')?;
-                        Some(Decoration {
-                            index: i.trim().parse().ok()?,
-                            at: CampaignTime::parse(t)?,
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
-        log: doc
-            .section("log")
-            .map(|s| {
-                (0..100_000)
-                    .map_while(|k| s.get(&format!("Entry{k}")))
-                    .filter_map(log_entry)
-                    .collect()
-            })
-            .unwrap_or_default(),
-        other_boats: doc
-            .section("other boats")
-            .map(|s| {
-                (0..10_000)
-                    .map_while(|k| s.get(&format!("Boat{k}")))
-                    .filter_map(|v| {
-                        let mut p = v.rsplitn(3, '|');
-                        let tonnage = p.next()?.trim().parse().ok()?;
-                        let ships = p.next()?.trim().parse().ok()?;
-                        Some(crate::awards::OtherBoat {
-                            name: p.next()?.to_string(),
-                            ships,
-                            tonnage,
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
+        decorations: decorations_of(doc),
+        log: log_of(doc),
+        other_boats: other_boats_of(doc),
         captain: c.get("Captain").unwrap_or("").to_string(),
         flotilla: c.parse("Flotilla")?,
         flotilla_string: or(c, "FlotillaString", 0),
@@ -659,14 +696,7 @@ pub fn from_doc(doc: &SaveDoc) -> Result<Career, SaveError> {
             .map(|ch| ch == '1')
             .collect(),
         seed: or(c, "Seed", 0),
-        ended: match c.get("Ended").unwrap_or("") {
-            "war over" => Some(CareerEnd::WarOver),
-            "dismissed" => Some(CareerEnd::Dismissed),
-            "boat lost" => Some(CareerEnd::BoatLost),
-            "captured" => Some(CareerEnd::Captured),
-            "rescued" => Some(CareerEnd::Rescued),
-            _ => None,
-        },
+        ended: ended_of(c),
     })
 }
 

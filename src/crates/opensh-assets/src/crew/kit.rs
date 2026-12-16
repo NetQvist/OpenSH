@@ -289,16 +289,13 @@ impl CrewKit {
         set
     }
 
-    /// One figure on a socket: its graph and every clip the graph can reach
-    /// ([`StateGraph::reachable_clips`]), or the socket's driven clip.
-    pub fn place(
+    /// The state graph of a socket without a driven clip, and every clip it can use.
+    fn socket_clips(
         &mut self,
         vfs: &Vfs,
         cache: &mut AssetCache,
         socket: &CrewSocket,
-        index: usize,
-        look: CrewLook,
-    ) -> Result<CrewFigure, AssetError> {
+    ) -> (Option<Arc<StateGraph>>, Vec<Arc<BakedClip>>) {
         let graph = match (&socket.clip, &socket.graph) {
             (None, Some(g)) => self.graph(vfs, cache, g),
             _ => None,
@@ -318,6 +315,20 @@ impl CrewKit {
                 c
             })
             .collect();
+        (graph, clips)
+    }
+
+    /// One figure on a socket: its graph and every clip the graph can reach
+    /// ([`StateGraph::reachable_clips`]), or the socket's driven clip.
+    pub fn place(
+        &mut self,
+        vfs: &Vfs,
+        cache: &mut AssetCache,
+        socket: &CrewSocket,
+        index: usize,
+        look: CrewLook,
+    ) -> Result<CrewFigure, AssetError> {
+        let (graph, clips) = self.socket_clips(vfs, cache, socket);
         let drives = |key: &str| {
             clips.iter().any(|c| {
                 c.clip
@@ -332,29 +343,8 @@ impl CrewKit {
             hanging_binoculars: drives(HANGING_BINOCULAR_SOCKET),
         };
         let figure = self.figure(vfs, cache, look, gear)?;
-        let clips: Vec<(Arc<BakedClip>, ClipBinding)> = clips
-            .into_iter()
-            .filter_map(|c| {
-                let mut b = ClipBinding::new(&figure.model, c.clip.clone(), 0, None)?;
-                // A crew clip's transform tracks store the clip's first pose as their rest
-                // values, not the body's stored (T-pose) sockets: no rest correction, or the
-                // head would stay where the T-pose has it (`notes/formats/anm.md`).
-                b.adjust.fill(Mat4::IDENTITY);
-                Some((c, b))
-            })
-            .collect();
-        let idle = match &graph {
-            None => (0..clips.len()).collect(),
-            Some(g) => g
-                .idle_clips()
-                .iter()
-                .filter_map(|n| {
-                    clips
-                        .iter()
-                        .position(|(c, _)| c.clip.name.eq_ignore_ascii_case(n))
-                })
-                .collect(),
-        };
+        let clips = bind_clips(&figure, clips);
+        let idle = idle_clips(&graph, &clips);
         // Men at stations walk with the walking clip (gun crews turn with their gun).
         let mut clips = clips;
         let stride = Stride {
@@ -421,6 +411,43 @@ impl CrewKit {
             fade_w: 1.0,
             stride,
         })
+    }
+}
+
+/// Binds each clip to the figure; no rest correction (see below).
+fn bind_clips(
+    figure: &FigureModel,
+    clips: Vec<Arc<BakedClip>>,
+) -> Vec<(Arc<BakedClip>, ClipBinding)> {
+    clips
+        .into_iter()
+        .filter_map(|c| {
+            let mut b = ClipBinding::new(&figure.model, c.clip.clone(), 0, None)?;
+            // A crew clip's transform tracks store the clip's first pose as their rest
+            // values, not the body's stored (T-pose) sockets: no rest correction, or the
+            // head would stay where the T-pose has it (`notes/formats/anm.md`).
+            b.adjust.fill(Mat4::IDENTITY);
+            Some((c, b))
+        })
+        .collect()
+}
+
+/// The clips a figure plays while idle: all without a graph, else the graph's idle clips.
+fn idle_clips(
+    graph: &Option<Arc<StateGraph>>,
+    clips: &[(Arc<BakedClip>, ClipBinding)],
+) -> Vec<usize> {
+    match graph {
+        None => (0..clips.len()).collect(),
+        Some(g) => g
+            .idle_clips()
+            .iter()
+            .filter_map(|n| {
+                clips
+                    .iter()
+                    .position(|(c, _)| c.clip.name.eq_ignore_ascii_case(n))
+            })
+            .collect(),
     }
 }
 

@@ -127,17 +127,28 @@ pub(super) enum EquipmentState {
 /// `…_repaired`, `…_ready` or `…_intact` when it works again). `None` where the data has
 /// none (the radio antenna's own, the active sonar, unnamed tubes).
 pub(super) fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role, &'static str)> {
-    use EquipmentState::{Damaged as D, Destroyed as X, Repaired as R};
-    use Role::{ChiefEngineer as Ce, RadioMan as Ra, SoundMan as So, WeaponsOfficer as We};
-    let pick = |d, x, r| match state {
-        D => d,
-        X => x,
-        R => r,
-    };
+    sensor_phrase(slot, state)
+        .or_else(|| engineering_phrase(slot, state))
+        .or_else(|| weapon_phrase(slot, state))
+}
+
+/// The line for a state: damaged, destroyed or back in service.
+fn pick(state: EquipmentState, d: &'static str, x: &'static str, r: &'static str) -> &'static str {
+    match state {
+        EquipmentState::Damaged => d,
+        EquipmentState::Destroyed => x,
+        EquipmentState::Repaired => r,
+    }
+}
+
+/// The periscopes, radio, radar and hydrophones.
+fn sensor_phrase(slot: u16, state: EquipmentState) -> Option<(Role, &'static str)> {
+    use Role::{RadioMan as Ra, SoundMan as So, WeaponsOfficer as We};
     Some(match slot {
         0 => (
             We,
             pick(
+                state,
                 "Attack_periscope_damaged_sir",
                 "Attack_periscope_destroyed_sir",
                 "Attack_periscope_ready_sir",
@@ -146,6 +157,7 @@ pub(super) fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role
         1 => (
             We,
             pick(
+                state,
                 "Observation_periscope_damaged_sir",
                 "Observation_periscope_destroyed_sir",
                 "Observation_periscope_ready_sir",
@@ -154,6 +166,7 @@ pub(super) fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role
         2 | 5 => (
             Ra,
             pick(
+                state,
                 "Radio_damaged_sir",
                 "Radio_destroyed_sir",
                 "Radio_repaired_sir",
@@ -162,6 +175,7 @@ pub(super) fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role
         3 | 6 => (
             Ra,
             pick(
+                state,
                 "Radar_damaged_sir",
                 "Radar_destroyed_sir",
                 "Radar_repaired_sir",
@@ -170,15 +184,28 @@ pub(super) fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role
         4 => (
             So,
             pick(
+                state,
                 "Hydrophones_damaged",
                 "Hydrophones_destroyed",
                 "Hydrophones_repaired",
             ),
         ),
-        7 => (Ce, pick("Pumps_damaged", "Pumps_destroyed", "Pumps_intact")),
+        _ => return None,
+    })
+}
+
+/// The engines, pumps, tanks, batteries, planes, rudders and propellers.
+fn engineering_phrase(slot: u16, state: EquipmentState) -> Option<(Role, &'static str)> {
+    use Role::ChiefEngineer as Ce;
+    Some(match slot {
+        7 => (
+            Ce,
+            pick(state, "Pumps_damaged", "Pumps_destroyed", "Pumps_intact"),
+        ),
         8 => (
             Ce,
             pick(
+                state,
                 "Fuel_Tanks_damaged",
                 "Fuel_Tanks_heavily_damaged",
                 "Fuel_Tanks_intact",
@@ -187,6 +214,7 @@ pub(super) fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role
         9 => (
             Ce,
             pick(
+                state,
                 "Starboard_Diesel_engine_damaged",
                 "Starboard_Diesel_engine_destroyed",
                 "Diesel_engines_ready",
@@ -195,6 +223,7 @@ pub(super) fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role
         10 => (
             Ce,
             pick(
+                state,
                 "Port_Diesel_engine_damaged",
                 "Port_Diesel_engine_destroyed",
                 "Diesel_engines_ready",
@@ -203,6 +232,7 @@ pub(super) fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role
         11 | 30 => (
             Ce,
             pick(
+                state,
                 "Starboard_Electric_engine_damaged",
                 "Starboard_Electric_engine_destroyed",
                 "Electric_engines_ready",
@@ -211,6 +241,7 @@ pub(super) fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role
         12 | 31 => (
             Ce,
             pick(
+                state,
                 "Port_Electric_engine_damaged",
                 "Port_Electric_engine_destroyed",
                 "Electric_engines_ready",
@@ -219,22 +250,16 @@ pub(super) fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role
         13 => (
             Ce,
             pick(
+                state,
                 "Compressor_damaged",
                 "Compressor_destroyed",
                 "Compressor_intact",
             ),
         ),
-        14 | 35..=38 => (
-            We,
-            pick(
-                "Bow_tubes_damaged_sir",
-                "Bow_tubes_destroyed_sir",
-                "Bow_tubes_ready_sir",
-            ),
-        ),
         15 => (
             Ce,
             pick(
+                state,
                 "Bow_planes_damaged",
                 "Dive_planes_destroyed",
                 "Dive_planes_intact",
@@ -243,22 +268,16 @@ pub(super) fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role
         16 | 17 => (
             Ce,
             pick(
+                state,
                 "Batteries_damaged",
                 "Batteries_destroyed",
                 "Batteries_intact",
             ),
         ),
-        18 => (
-            We,
-            pick(
-                "Stern_tube_damaged_sir",
-                "Stern_tube_destroyed_sir",
-                "Stern_tube_ready_sir",
-            ),
-        ),
         19 => (
             Ce,
             pick(
+                state,
                 "Stern_planes_damaged",
                 "Dive_planes_destroyed",
                 "Dive_planes_intact",
@@ -266,31 +285,65 @@ pub(super) fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role
         ),
         20 | 21 => (
             Ce,
-            pick("Rudder_damaged", "Rudder_destroyed", "Rudder_intact"),
+            pick(state, "Rudder_damaged", "Rudder_destroyed", "Rudder_intact"),
         ),
         22 | 23 => (
             Ce,
             pick(
+                state,
                 "Propeller_damaged",
                 "Propeller_destroyed",
                 "Propeller_ready",
             ),
         ),
+        25 => (
+            Ce,
+            pick(
+                state,
+                "Snorkel_damaged",
+                "Snorkel_destroyed",
+                "Snorkel_intact",
+            ),
+        ),
+        _ => return None,
+    })
+}
+
+/// The tubes and guns.
+fn weapon_phrase(slot: u16, state: EquipmentState) -> Option<(Role, &'static str)> {
+    use Role::WeaponsOfficer as We;
+    Some(match slot {
+        14 | 35..=38 => (
+            We,
+            pick(
+                state,
+                "Bow_tubes_damaged_sir",
+                "Bow_tubes_destroyed_sir",
+                "Bow_tubes_ready_sir",
+            ),
+        ),
+        18 => (
+            We,
+            pick(
+                state,
+                "Stern_tube_damaged_sir",
+                "Stern_tube_destroyed_sir",
+                "Stern_tube_ready_sir",
+            ),
+        ),
         24 => (
             We,
             pick(
+                state,
                 "Deck_gun_damaged_sir",
                 "Deck_gun_destroyed_sir",
                 "Deck_gun_ready_sir",
             ),
         ),
-        25 => (
-            Ce,
-            pick("Snorkel_damaged", "Snorkel_destroyed", "Snorkel_intact"),
-        ),
         26..=28 => (
             We,
             pick(
+                state,
                 "Flak_gun_damaged_sir",
                 "Flak_gun_destroyed_sir",
                 "Flak_gun_ready_sir",

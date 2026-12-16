@@ -83,7 +83,7 @@ the bottles left), `on_bottles` (the packs' breathing apparatus in use), the fue
 the compressor's health). The HUD's fuel (type 34),
 compressed-air (type 35, the share on the dial's own kg/cm² scale: stock and OAE 0–200,
 GWX 0–205) and type-39 dials and the command room's gauges show them
-(`opensh/src/game_hud.rs`, `interior.rs`).
+(`opensh-hud/src/game_hud/`, `interior.rs`).
 
 Tests: `supplies` unit tests (fuel law, timelines, breathing rate, torpedo air);
 `tests/it/supplies.rs` (range at 12 and 10 kt, switches off, charging, dry tanks, blowing with

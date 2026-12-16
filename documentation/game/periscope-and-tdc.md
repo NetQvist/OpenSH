@@ -2,8 +2,8 @@
 
 ## Periscope and TDC
 
-The attack stations (`periscope.rs`, `tdc_panel.rs` with its drawing in `tdc_panel/draw.rs`,
-`recognition_ui.rs`; manual:
+The attack stations (`opensh-hud/src/periscope.rs`, `tdc_panel.rs` with its drawing in `tdc_panel/draw.rs`,
+`recognition_ui.rs`, all in `opensh-hud`; manual:
 `notes/manual/attack-stations.md`, `torpedo-attacks.md`; observed in screenshots of the original
 and in the original stock game: `notes/observed/ui/stations.md`). Drawn with the overlay canvas, plain and readable; the
 art-styled panels of ADR 0008 come later.

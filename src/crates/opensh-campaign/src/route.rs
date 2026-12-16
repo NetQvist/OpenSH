@@ -73,6 +73,18 @@ pub(crate) fn bearing_deg(a: (f64, f64), b: (f64, f64)) -> f64 {
 /// Legs walked at most per call; a route this long in one query is a data error.
 const MAX_LEGS: usize = 1_000_000;
 
+/// A motion at rest where it is: no speed, the given next waypoint.
+fn rest(pos: (f64, f64), course: f64, next: Option<usize>) -> Motion {
+    Motion {
+        east: pos.0,
+        north: pos.1,
+        course_deg: course,
+        speed_kn: 0.0,
+        next,
+        state: MotionState::Stopped,
+    }
+}
+
 /// Walks a route for `elapsed_min` minutes. `jump(k, visit)` decides a probabilistic
 /// jump at waypoint `k` on its `visit`-th arrival (0-based); jumps of 0 % and 100 % are
 /// not rolled. Deterministic cycles (no rolls between two arrivals at the same waypoint
@@ -95,14 +107,7 @@ pub(crate) fn walk(
     let mut remaining = elapsed_min.max(0.0);
     let mut course = start_heading_deg.rem_euclid(360.0);
     let Some(_) = points.first() else {
-        return Motion {
-            east: pos.0,
-            north: pos.1,
-            course_deg: course,
-            speed_kn: 0.0,
-            next: None,
-            state: MotionState::Stopped,
-        };
+        return rest(pos, course, None);
     };
     let mut target = 0usize;
     let mut visits = vec![0u64; points.len()];
@@ -120,14 +125,7 @@ pub(crate) fn walk(
         }
         if dist > 0.0 && rate <= 0.0 {
             // No speed: stays put with its last heading (land units, moored ships).
-            return Motion {
-                east: pos.0,
-                north: pos.1,
-                course_deg: course,
-                speed_kn: 0.0,
-                next: Some(target),
-                state: MotionState::Stopped,
-            };
+            return rest(pos, course, Some(target));
         }
         let needed = if dist > 0.0 { dist / rate } else { 0.0 };
         if needed > remaining {
@@ -155,14 +153,7 @@ pub(crate) fn walk(
             let period = before - remaining;
             if period <= 1e-9 {
                 // A cycle of zero length: the unit circles on the spot.
-                return Motion {
-                    east: pos.0,
-                    north: pos.1,
-                    course_deg: course,
-                    speed_kn: 0.0,
-                    next: Some(target),
-                    state: MotionState::Stopped,
-                };
+                return rest(pos, course, Some(target));
             }
             remaining %= period;
         }

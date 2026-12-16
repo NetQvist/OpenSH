@@ -7,7 +7,7 @@ use super::*;
 pub fn parse_station(s: &str) -> Option<Station> {
     Some(match s.to_ascii_lowercase().replace('_', "-").as_str() {
         // `command-free` (`command-aft`): the command room's free camera (Shift+F2;
-        // `crate::interior`).
+        // `opensh::interior`).
         "command-room" | "command" | "command-free" | "command-aft" | "command-room-aft" => {
             Station::CommandRoom
         }
@@ -94,7 +94,7 @@ pub fn station_view(station: Station) -> Option<(ViewMode, bool)> {
         Station::Uzo => (ViewMode::Uzo, false),
         Station::Bridge => (ViewMode::Bridge, false),
         Station::Binoculars => (ViewMode::Bridge, true),
-        // At the gun: its camera dummy (`crate::station_eye`).
+        // At the gun: its camera dummy (`opensh_present::station_eye`).
         Station::DeckGun => (ViewMode::DeckGun, false),
         Station::FlakGun => (ViewMode::Flak, false),
         Station::FreeCamera => (ViewMode::Free, false),
@@ -142,15 +142,15 @@ pub fn available_station(station: Station, player: Option<&PlayerView>) -> Stati
 /// The station a camera mode shows: `chosen` (the last camera station picked) while the
 /// camera is still the one it set, else the station of the camera mode (the external
 /// camera: `chosen` if external, else the command room).
-pub fn station_of_view(view: &View, chosen: Station) -> Station {
-    if station_view(chosen) == Some((view.mode, view.zoomed)) {
+pub fn station_of_view(view: &dyn CameraView, chosen: Station) -> Station {
+    if station_view(chosen) == Some((view.mode(), view.zoomed())) {
         return chosen;
     }
-    match view.mode {
+    match view.mode() {
         ViewMode::Periscope => Station::AttackPeriscope,
         ViewMode::ObsPeriscope => Station::ObsPeriscope,
         ViewMode::Uzo => Station::Uzo,
-        ViewMode::Bridge if view.zoomed => Station::Binoculars,
+        ViewMode::Bridge if view.zoomed() => Station::Binoculars,
         ViewMode::Bridge => Station::Bridge,
         ViewMode::DeckGun => Station::DeckGun,
         ViewMode::Flak => Station::FlakGun,

@@ -20,9 +20,10 @@ use opensh_assets::AssetCache;
 use opensh_core::coords::{GeoPos, WorldPos, bearing_vector};
 use opensh_render::camera::{Camera, DEFAULT_FOV_Y};
 use opensh_render::import::SceneImporter;
-use opensh_render::{FrameDesc, Renderer, RgbaImage, TerrainFrame};
+use opensh_render::{FrameDesc, Renderer, RgbaImage, TerrainFrame, UploadedScene};
+use opensh_vfs::Vfs;
 use opensh_world::tiles::LodSettings;
-use opensh_world::{LandCover, Locations, TerrainDatabase, TerrainStreamer};
+use opensh_world::{LandCover, Locations, StreamEvents, TerrainDatabase, TerrainStreamer};
 
 use crate::Args;
 
@@ -83,16 +84,7 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
         .ok()
         .map(Arc::new);
     let locations = Locations::open(&vfs).unwrap_or_default();
-    let (target_geo, label) = match (&args.at, &args.place) {
-        (Some(at), _) => (parse_lat_lon(at)?, format!("lat/lon {at}")),
-        (None, Some(name)) => {
-            let l = locations
-                .find(name)
-                .with_context(|| format!("no harbour named like {name:?} in Locations.cfg"))?;
-            (l.pos, l.name.clone().unwrap_or_default())
-        }
-        (None, None) => bail!("--terrain needs --at <lat,lon> or --place <harbour name>"),
-    };
+    let (target_geo, label) = resolve_target(args, &locations)?;
     let mut ground = TerrainGround::new(db.clone());
     let target = WorldPos::from_geo(target_geo).0;
     let target_h = ground.height(target.x, target.z);
@@ -107,19 +99,7 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
         ground.height(eye.x, eye.z)
     );
 
-    // Terrain tiles.
-    let lod = LodSettings {
-        range: args.terrain_range,
-        ..LodSettings::default()
-    };
-    let workers = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 8));
-    let mut streamer = TerrainStreamer::spawn(db, cover.clone(), lod, workers);
-    let t1 = Instant::now();
-    let mut events = streamer.update(eye);
-    let more = streamer.wait(Duration::from_secs(120));
-    events.loaded.extend(more.loaded);
-    events.evicted.extend(more.evicted);
-    let stream_time = t1.elapsed();
+    let (streamer, events, workers, stream_time) = stream_tiles(args, db, cover.clone(), eye);
     let st = streamer.stats();
 
     let mut renderer = Renderer::new(crate::renderer_options(args))?;
@@ -148,77 +128,25 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
         .sum();
 
     // Harbours.
-    let t2 = Instant::now();
-    let mut cache = AssetCache::new();
-    let mut importer = SceneImporter::new();
-    let mut harbours = harbour::Harbours::default();
-    if !args.no_harbours {
-        harbours = harbour::build(
-            &vfs,
-            &mut cache,
-            &locations,
-            target,
-            HARBOUR_RADIUS,
-            origin,
-            &mut ground,
-        )?;
-        for m in &harbours.models {
-            importer.add_model(m, glam::Mat4::IDENTITY);
-        }
-    }
-    let scene_desc = importer.finish();
-    let scene = renderer.upload_scene(&scene_desc)?;
-    let harbour_time = t2.elapsed();
-    println!(
-        "harbours: {} locations ({}), {} pieces placed, {} settlement pieces dropped, {} unresolved; {} models, {} instances; {:.0} ms",
-        harbours.used.len(),
-        harbours.used.join(", "),
-        harbours.placements.len(),
-        harbours.dropped,
-        harbours.unresolved,
-        harbours.models.len(),
-        scene.instances.len(),
-        harbour_time.as_secs_f64() * 1e3
-    );
+    let (harbours, scene) = build_harbours(
+        args,
+        &vfs,
+        &locations,
+        &mut ground,
+        &mut renderer,
+        target,
+        origin,
+    )?;
 
     // The sea.
     if !args.no_sea {
-        let sea = crate::seascape::SeaSettings {
-            ocean: true,
-            wind: args.wind_speed().clamp(0.0, crate::seascape::MAX_WIND),
-            wind_heading: args.wind_heading,
-            seed: args.sea_seed,
-            under_way: false,
-            speed_kn: 0.0,
-            smoke: false,
-            fire: false,
-        };
-        let grids = opensh_app::sea::evaluate(sea.sea_state(), args.sea_seed, args.time)?;
-        renderer.set_ocean(Some(&grids.ocean_frame(origin)))?;
+        set_sea(args, &mut renderer, origin)?;
     }
 
     // Camera: at the eye, looking at the place (a little above its ground).
     let look_at = DVec3::new(target.x, target_h.max(0.0) + 10.0, target.z) - origin;
     let eye_local = (eye - origin).as_vec3();
-    let mut camera = Camera::look_at(
-        eye_local,
-        look_at.as_vec3(),
-        DEFAULT_FOV_Y,
-        0.5,
-        (lod.range * 1.6) as f32,
-    );
-    if let Some(p) = args.look_pitch {
-        let fwd = (look_at.as_vec3() - eye_local) * Vec3::new(1.0, 0.0, 1.0);
-        let dir =
-            fwd.normalize_or(Vec3::NEG_Z) * p.to_radians().cos() + Vec3::Y * p.to_radians().sin();
-        camera = Camera::look_at(
-            eye_local,
-            eye_local + dir,
-            camera.fov_y,
-            camera.near,
-            camera.far,
-        );
-    }
+    let camera = coast_camera(args, eye_local, look_at, lod.range);
     let frame = FrameDesc {
         lighting: args.sun_at(clock_sky.map(|c| c.0)).lighting(),
         ..scene.frame(camera)
@@ -228,17 +156,7 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let first = t3.elapsed();
     let stats = renderer.last_frame_stats();
     // Steady state with and without the terrain (frame + readback).
-    let time_frames = |r: &mut Renderer| -> Result<f64> {
-        let n = 8;
-        let t = Instant::now();
-        for _ in 0..n {
-            r.render_image(&frame, args.width, args.height)?;
-        }
-        Ok(t.elapsed().as_secs_f64() * 1e3 / f64::from(n))
-    };
-    let with_terrain = time_frames(&mut renderer)?;
-    renderer.set_terrain(None);
-    let without = time_frames(&mut renderer)?;
+    let (with_terrain, without) = time_frames(&mut renderer, &frame, args)?;
     save_image(out, &image)?;
     println!(
         "terrain: {} tiles wanted, {} drawn ({} uploaded, {} hidden under the sea), {:.2} ms per tile on {workers} workers, streaming {:.0} ms, upload {:.0} ms, vertex data {:.1} MB",
@@ -272,6 +190,145 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     }
     println!("wrote {}", out.display());
     Ok(())
+}
+
+/// The target place and its label from `--at` or `--place`.
+fn resolve_target(args: &Args, locations: &Locations) -> Result<(GeoPos, String)> {
+    Ok(match (&args.at, &args.place) {
+        (Some(at), _) => (parse_lat_lon(at)?, format!("lat/lon {at}")),
+        (None, Some(name)) => {
+            let l = locations
+                .find(name)
+                .with_context(|| format!("no harbour named like {name:?} in Locations.cfg"))?;
+            (l.pos, l.name.clone().unwrap_or_default())
+        }
+        (None, None) => bail!("--terrain needs --at <lat,lon> or --place <harbour name>"),
+    })
+}
+
+/// Starts the terrain streamer at the eye and waits for the first tiles.
+fn stream_tiles(
+    args: &Args,
+    db: Arc<TerrainDatabase>,
+    cover: Option<Arc<LandCover>>,
+    eye: DVec3,
+) -> (TerrainStreamer, StreamEvents, usize, Duration) {
+    // Terrain tiles.
+    let lod = LodSettings {
+        range: args.terrain_range,
+        ..LodSettings::default()
+    };
+    let workers = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 8));
+    let mut streamer = TerrainStreamer::spawn(db, cover, lod, workers);
+    let t1 = Instant::now();
+    let mut events = streamer.update(eye);
+    let more = streamer.wait(Duration::from_secs(120));
+    events.loaded.extend(more.loaded);
+    events.evicted.extend(more.evicted);
+    let stream_time = t1.elapsed();
+    (streamer, events, workers, stream_time)
+}
+
+/// Evaluates the demo sea and hands the ocean to the renderer.
+fn set_sea(args: &Args, renderer: &mut Renderer, origin: DVec3) -> Result<()> {
+    let sea = crate::seascape::SeaSettings {
+        ocean: true,
+        wind: args.wind_speed().clamp(0.0, crate::seascape::MAX_WIND),
+        wind_heading: args.wind_heading,
+        seed: args.sea_seed,
+        under_way: false,
+        speed_kn: 0.0,
+        smoke: false,
+        fire: false,
+    };
+    let grids = opensh_app::sea::evaluate(sea.sea_state(), args.sea_seed, args.time)?;
+    renderer.set_ocean(Some(&grids.ocean_frame(origin)))?;
+    Ok(())
+}
+
+/// The camera at the eye looking at the place, with the `--look-pitch` override.
+fn coast_camera(args: &Args, eye_local: Vec3, look_at: DVec3, range: f64) -> Camera {
+    let mut camera = Camera::look_at(
+        eye_local,
+        look_at.as_vec3(),
+        DEFAULT_FOV_Y,
+        0.5,
+        (range * 1.6) as f32,
+    );
+    if let Some(p) = args.look_pitch {
+        let fwd = (look_at.as_vec3() - eye_local) * Vec3::new(1.0, 0.0, 1.0);
+        let dir =
+            fwd.normalize_or(Vec3::NEG_Z) * p.to_radians().cos() + Vec3::Y * p.to_radians().sin();
+        camera = Camera::look_at(
+            eye_local,
+            eye_local + dir,
+            camera.fov_y,
+            camera.near,
+            camera.far,
+        );
+    }
+    camera
+}
+
+/// Steady state with and without the terrain (frame + readback), ms per frame.
+fn time_frames(renderer: &mut Renderer, frame: &FrameDesc, args: &Args) -> Result<(f64, f64)> {
+    let run = |r: &mut Renderer| -> Result<f64> {
+        let n = 8;
+        let t = Instant::now();
+        for _ in 0..n {
+            r.render_image(frame, args.width, args.height)?;
+        }
+        Ok(t.elapsed().as_secs_f64() * 1e3 / f64::from(n))
+    };
+    let with_terrain = run(renderer)?;
+    renderer.set_terrain(None);
+    let without = run(renderer)?;
+    Ok((with_terrain, without))
+}
+
+/// Builds the harbours near the place, uploads them and prints their counts.
+fn build_harbours(
+    args: &Args,
+    vfs: &Vfs,
+    locations: &Locations,
+    ground: &mut TerrainGround,
+    renderer: &mut Renderer,
+    target: DVec3,
+    origin: DVec3,
+) -> Result<(harbour::Harbours, UploadedScene)> {
+    let t2 = Instant::now();
+    let mut cache = AssetCache::new();
+    let mut importer = SceneImporter::new();
+    let mut harbours = harbour::Harbours::default();
+    if !args.no_harbours {
+        harbours = harbour::build(
+            vfs,
+            &mut cache,
+            locations,
+            target,
+            HARBOUR_RADIUS,
+            origin,
+            ground,
+        )?;
+        for m in &harbours.models {
+            importer.add_model(m, glam::Mat4::IDENTITY);
+        }
+    }
+    let scene_desc = importer.finish();
+    let scene = renderer.upload_scene(&scene_desc)?;
+    let harbour_time = t2.elapsed();
+    println!(
+        "harbours: {} locations ({}), {} pieces placed, {} settlement pieces dropped, {} unresolved; {} models, {} instances; {:.0} ms",
+        harbours.used.len(),
+        harbours.used.join(", "),
+        harbours.placements.len(),
+        harbours.dropped,
+        harbours.unresolved,
+        harbours.models.len(),
+        scene.instances.len(),
+        harbour_time.as_secs_f64() * 1e3
+    );
+    Ok((harbours, scene))
 }
 
 /// A top-down map around `target` (north up, `radius` metres each way, 512 px): terrain

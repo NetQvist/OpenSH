@@ -2,7 +2,7 @@
 
 ## HUD
 
-The default is the original's HUD and station pages (`game_hud.rs` on `opensh_ui::hud`,
+The default is the original's HUD and station pages (`opensh_hud::game_hud` on `opensh_ui::hud`,
 `documentation/ui/hud/README.md`); `--overlay-hud` keeps the interim
 text HUD described further below.
 
@@ -58,7 +58,8 @@ box opened ticked),
 `config/tests.rs` (`[Spotting]` round trip), `opensh-ui` `screens::frontend::tests` (reset, the full-settings button, greying) and
 `real_ui_hud_spotting_dialog` (the drawn dialog on all three sets).
 
-### The original HUD (`game_hud.rs`)
+### The original HUD (`opensh_hud::game_hud`)
+The model (`model`), the HUD's commands as orders (`ops`) and the stations (`stations`) live in the library crate `opensh-hud`; the GPU side (`opensh::game_hud::GameHud`: texture upload, the image under the pages, the optic mask, the event camera's window) stays in the game crate. The camera reaches the model through the `CameraView` trait (`opensh_hud::camera`), which the game's `View` implements.
 - **Model.** Each frame `game_hud::model` fills the `HudModel` from the newest snapshot:
   clock (the mission clock, like the log: a mission file's zone time, `MissionInfo::time_at`; the sun and moon use UTC, `julian_at`), compression
   (red when the achieved rate is below 90 % of the requested one or paused), heading,
@@ -242,7 +243,7 @@ lines move to the TDC panel and the text uses the panel's scale ("Periscope and 
 
 ### Crew and damage screen (F7)
 
-`crew_ui.rs`, drawn on the overlay between the top of the screen and the event log at the
+`opensh-hud/src/crew_ui.rs`, drawn on the overlay between the top of the screen and the event log at the
 largest text scale that fits: title (id 2168) and hull integrity (589); one row per crew
 compartment in hull order (stern torpedo room to bow torpedo room, then watch tower, deck
 gun, flak, damage control) with men/slots, efficiency level and bar, fatigue bar, and for

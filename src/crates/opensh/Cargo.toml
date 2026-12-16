@@ -17,6 +17,7 @@ opensh-core.workspace = true
 opensh-formats.workspace = true
 opensh-fxdata.workspace = true
 opensh-gamesound.workspace = true
+opensh-hud.workspace = true
 opensh-map.workspace = true
 opensh-memtrack.workspace = true
 opensh-ocean.workspace = true

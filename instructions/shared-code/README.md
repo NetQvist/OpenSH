@@ -22,4 +22,4 @@ Each file holds a table `| Need | Use | Crate |`, grouped by crate.
 | `opensh-assets`, `opensh-world`, `opensh-ocean`, `opensh-audio` | `assets-world.md` |
 | `opensh-sim`, `opensh-campaign` | `sim.md` |
 | `opensh-render` | `render.md` |
-| `opensh-ui`, `opensh-app`, `opensh-fxdata`, `opensh-present`, `opensh-map`, `opensh-player`, `opensh-gamesound`, `opensh` (the game crate) | `ui-app.md` |
+| `opensh-ui`, `opensh-app`, `opensh-fxdata`, `opensh-present`, `opensh-map`, `opensh-player`, `opensh-gamesound`, `opensh-hud`, `opensh` (the game crate) | `ui-app.md` |

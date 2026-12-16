@@ -335,37 +335,7 @@ impl GameAudio {
                 return Ok(None);
             }
         };
-        let (mut audio, device, offline) = match output {
-            Output::Off => unreachable!(),
-            Output::Device => {
-                let (a, d) =
-                    Audio::open_device_or_null(bank.clone(), MixerSettings::default(), Some(512));
-                (a, d, None)
-            }
-            Output::Null => {
-                tracing::info!("audio output: null (quiet mode; no sound device opened)");
-                (
-                    Audio::null(bank.clone(), MixerSettings::default()),
-                    None,
-                    None,
-                )
-            }
-            Output::Offline { path, sample_rate } => {
-                let settings = MixerSettings {
-                    sample_rate: *sample_rate,
-                    ..MixerSettings::default()
-                };
-                let (a, mixer) = Audio::offline(bank.clone(), settings);
-                let sink = OfflineSink {
-                    mixer,
-                    path: path.clone(),
-                    samples: Vec::new(),
-                    scratch: vec![0.0; 2 * 1024],
-                    frames: 0,
-                };
-                (a, None, Some(sink))
-            }
-        };
+        let (mut audio, device, offline) = Self::open_output(&bank, output);
         audio.set_seed(seed ^ 0x5EED_A0D1);
         let speech = speech_index(&bank, false);
         let speech_messages = MessageTable::load(files.as_ref());
@@ -416,21 +386,7 @@ impl GameAudio {
                 speaker: SpeechPlayer::new(SpeechSettings::default()),
             },
             ambience: Ambience::new(seed),
-            boat: BoatSounds {
-                dive: None,
-                surface_change: None,
-                creak_sounds,
-                // The reference depth is set per update from the boat's crush depth (see
-                // `update_boat_state`); 1 here makes the stress the keel depth's share of it.
-                creaks: HullCreaks::new(
-                    CreakConfig {
-                        reference_depth: 1.0,
-                        ..CreakConfig::default()
-                    },
-                    seed ^ 0x0C2E_A4C5,
-                ),
-                creak_last: None,
-            },
+            boat: Self::boat_sounds(creak_sounds, seed),
             music: MusicState {
                 director: music::new_director(music.as_ref()),
                 player: music,
@@ -444,6 +400,67 @@ impl GameAudio {
             crate::gramophone::Gramophone::new(crate::gramophone::records(&game.files, &folder));
         game.apply_buses(0.0);
         Ok(Some(game))
+    }
+
+    /// The mixer, the device and the offline sink for the output kind.
+    fn open_output(
+        bank: &Arc<SoundBank>,
+        output: &Output,
+    ) -> (
+        Audio,
+        Option<opensh_audio::DeviceOutput>,
+        Option<OfflineSink>,
+    ) {
+        match output {
+            Output::Off => unreachable!(),
+            Output::Device => {
+                let (a, d) =
+                    Audio::open_device_or_null(bank.clone(), MixerSettings::default(), Some(512));
+                (a, d, None)
+            }
+            Output::Null => {
+                tracing::info!("audio output: null (quiet mode; no sound device opened)");
+                (
+                    Audio::null(bank.clone(), MixerSettings::default()),
+                    None,
+                    None,
+                )
+            }
+            Output::Offline { path, sample_rate } => {
+                let settings = MixerSettings {
+                    sample_rate: *sample_rate,
+                    ..MixerSettings::default()
+                };
+                let (a, mixer) = Audio::offline(bank.clone(), settings);
+                let sink = OfflineSink {
+                    mixer,
+                    path: path.clone(),
+                    samples: Vec::new(),
+                    scratch: vec![0.0; 2 * 1024],
+                    frames: 0,
+                };
+                (a, None, Some(sink))
+            }
+        }
+    }
+
+    /// The hull creak and dive state of the boat.
+    fn boat_sounds(creak_sounds: CreakSounds, seed: u64) -> BoatSounds {
+        BoatSounds {
+            dive: None,
+            surface_change: None,
+            creak_sounds,
+            // The reference depth is set per update from the boat's crush depth (see
+            // `update_boat_state`); 1 here makes the stress the keel depth's share of it.
+            creaks: HullCreaks::new(
+                CreakConfig {
+                    reference_depth: 1.0,
+                    ..CreakConfig::default()
+                },
+                seed ^ 0x0C2E_A4C5,
+            ),
+            creak_last: None,
+        }
     }
 
     fn random(&mut self) -> u64 {

@@ -489,6 +489,14 @@ pub fn import(
         log: Vec::new(),
         other_boats: Vec::new(),
     };
+    log_patrols(&mut c, started);
+    import_crew(data, old, &mut c, started, &mut report);
+    data.complete(&mut c);
+    Ok((c, report))
+}
+
+/// The log of the imported career: the start and each finished patrol.
+fn log_patrols(c: &mut Career, started: CampaignTime) {
     c.log_at(started, LogEvent::Started);
     for p in c.patrols.clone() {
         c.log_at(
@@ -499,9 +507,6 @@ pub fn import(
             },
         );
     }
-    import_crew(data, old, &mut c, started, &mut report);
-    data.complete(&mut c);
-    Ok((c, report))
 }
 
 /// The flotilla: the career's current one, the last patrol's, the history's last.

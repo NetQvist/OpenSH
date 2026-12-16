@@ -48,24 +48,3 @@ pub fn crew_image(
         buttons,
     )
 }
-
-/// A square texture: transparent inside the inscribed circle, black outside (with a
-/// one-pixel soft edge), to round off an optic's opening.
-pub(super) fn circle_mask(size: u32) -> MipLevel {
-    let c = size as f32 / 2.0;
-    let mut pixels = Vec::with_capacity((size * size * 4) as usize);
-    for y in 0..size {
-        for x in 0..size {
-            let dx = x as f32 + 0.5 - c;
-            let dy = y as f32 + 0.5 - c;
-            let d = (dx * dx + dy * dy).sqrt();
-            let a = ((d - (c - 1.0)).clamp(0.0, 1.0) * 255.0) as u8;
-            pixels.extend_from_slice(&[0, 0, 0, a]);
-        }
-    }
-    MipLevel {
-        width: size,
-        height: size,
-        pixels,
-    }
-}

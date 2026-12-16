@@ -62,7 +62,7 @@ hand OpenSH's own Fire, above) and `Cam_wheel_zoom` (the wheel: OpenSH's zoom ha
 | GWX Shift+`L` | the weapons officer identifies the target | yes (the pack's `WP_Identify_target`) |
 | `Z` | silent running on / off | yes |
 | Shift+`H` | active sonar ping along the view bearing; a boat without an active sonar (`PlayerView::sonar_fitted`) sends nothing and the sound man answers "sonar off" (the data's line and voice, as his menu's sonar orders) | new |
-| `R` | the radar page: a heading-up scope over the 3D view (the data's `Radar_view`; the data has no layout for it, only the radio room's view; `opensh::radar_page`): rings at quarters of the range, the beam, the echoes; `Esc` closes | new |
+| `R` | the radar page: a heading-up scope over the 3D view (the data's `Radar_view`; the data has no layout for it, only the radio room's view; `opensh_hud::radar_page`): rings at quarters of the range, the beam, the echoes; `Esc` closes | new |
 | Ctrl+`R` | on the radar page, the next range scale (the data's `Radar_toggle_range`, no key in any set; the set's range, a half, a quarter: *guess*) | new |
 | Shift+`R` | radar on / off (the data binds no key to `Radar_toggle_on_off`; ours); the HUD line shows the set, its contacts, the warning receiver's state (no bearing) and the decoys left | new |
 | Ctrl+`J` | deploy a sonar decoy (the data's `Deploy_decoys`); "Deploying decoys!" (chief, voice), "Decoys not available!" when none is fitted or left | yes (`Commands_en.cfg`) |
@@ -84,7 +84,7 @@ hand OpenSH's own Fire, above) and `Cam_wheel_zoom` (the wheel: OpenSH's zoom ha
 | F1 (the table's `Help`) | the data's help page in the game, over the open console, and over every front-end screen (the museum, the final page, message boxes; `ui/screens.md`, "Help page"); OpenSH's own controls list without the page or with the text HUD | yes |
 | Esc | cancel the stadimeter, close the manual or the list, quit | Esc opens the options there |
 
-**Guns** (`guns_ui.rs`, `gun_hand.rs`, `window/gun_hand.rs`; at the deck gun F10 or the
+**Guns** (`opensh-hud/src/guns_ui.rs`, `gun_hand.rs`, `window/gun_hand.rs`; at the deck gun F10 or the
 flak gun F11 station). At a gun station the player lays the gun himself: the gun shown is
 in his hand (the deck gun's mount, at the flak the seat's mount). A drag of the mouse
 (never inverted: left turns left, up raises) and the optic keys (the data's `To_*`

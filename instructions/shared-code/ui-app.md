@@ -1,6 +1,6 @@
 # Shared code: interface, application and game layers
 
-Building blocks of `opensh-ui`, `opensh-app`, `opensh-fxdata`, `opensh-present`, `opensh-map`, `opensh-player` and `opensh-gamesound` (layers 3 and 4; the game crate `opensh` has no row of its own: its rows sit under the lower crate they share with). Rules and the crate index: `README.md`.
+Building blocks of `opensh-ui`, `opensh-app`, `opensh-fxdata`, `opensh-present`, `opensh-map`, `opensh-player`, `opensh-gamesound` and `opensh-hud` (layers 3 and 4; the game crate `opensh` has no row of its own: its rows sit under the lower crate they share with). Rules and the crate index: `README.md`.
 
 ### opensh-ui
 
@@ -69,6 +69,17 @@ Building blocks of `opensh-ui`, `opensh-app`, `opensh-fxdata`, `opensh-present`,
 | Need | Use | Crate |
 |------|-----|-------|
 | The player's actions and their simulation commands (keys, scripts, HUD), the attack-station and gun orders, the view modes and where each listens from | `controls::{Action, to_command, FireControl}`, `attack::AttackAction`, `guns::GunAction`, `view::{ViewMode, Vantage}` | `opensh-player` |
+
+### opensh-hud
+
+| Need | Use | Crate |
+|------|-----|-------|
+| What the interface reads of the camera (the view mode, position, angles, zoom) | `camera::CameraView` (the game's `opensh::view::View` implements it) | `opensh-hud` |
+| The HUD model from a snapshot; the telegraph and engine order both ways; the weapons, attack, damage and target-card models; a store's place, a move command | `game_hud::{HudContext, model, telegraph_of, engine_order, weapons_model, attack_model, damage_model, target_card, store_place, move_command}`; the event log's lines `game_hud::LogLines`; the crew screen image `game_hud::crew_image` | `opensh-hud` |
+| HUD clicks as orders (a HUD command → simulation commands and game operations; patrol requests; the orders text of a briefing; a repair team's refusal) | `game_hud::{ops, HudOp, GameOp, PatrolRequest, attack_command, orders_for, orders_of_briefing, officers_away, has_repair_team, repair_refusal}`; `officer_gate::{refusal, Refusal, Boat}` | `opensh-hud` |
+| Stations and their cameras (a station by name or key, its scope and view mode, whether it is available now, the optic's radius, the camera aimed at the page area) | `game_hud::{parse_station, station_key, station_scope, station_view, station_available, available_station, station_of_view, optic_open, optic_radius_of, aim_camera, replaces_pages, on_deck}` | `opensh-hud` |
+| The clock's text (UTC time, elapsed time) | `clock::{format_utc, format_elapsed}` | `opensh-hud` |
+| Optics and the attack notepad (zoom levels, reticle, bearing scale, lock pick, the TDC panel with its actions) | `periscope`, `eyepiece`, `tdc_panel::AttackUi` (its actions and drawing re-exported from `tdc_panel`) | `opensh-hud` |
 
 ### opensh-gamesound
 

@@ -76,6 +76,88 @@ pub(crate) struct ComposePass {
     no_motion: wgpu::TextureView,
 }
 
+/// The uniforms of one compose pass, drawn from a source of the first size to an output
+/// of the second.
+fn uniforms(
+    settings: &GraphicsSettings,
+    (sw, sh): (u32, u32),
+    (width, height): (u32, u32),
+    inputs: &ComposeInputs<'_>,
+) -> ComposeUniforms {
+    let flag = |b: bool| if b { 1.0 } else { 0.0 };
+    let (_, ui_size) = inputs.ui;
+    let (_, overlay_size) = inputs.overlay;
+    ComposeUniforms {
+        size: [sw as f32, sh as f32, width as f32, height as f32],
+        mode: [
+            flag(settings.post_aa == PostAa::Fxaa && inputs.temporal.is_none()),
+            1.0 / settings.gamma,
+            flag(sw > width || sh > height),
+            settings.sharpen,
+        ],
+        layers: [
+            overlay_size.0 as f32,
+            overlay_size.1 as f32,
+            ui_size.0 as f32,
+            ui_size.1 as f32,
+        ],
+        motion: [
+            if inputs.motion.is_some() {
+                settings.motion_blur
+            } else {
+                0.0
+            },
+            MAX_BLUR,
+            0.0,
+            0.0,
+        ],
+        hdr: match inputs.hdr {
+            Some((peak, scale)) => [
+                1.0,
+                scale,
+                opensh_core::color::linear_to_srgb_unclamped(peak),
+                0.0,
+            ],
+            None => [0.0, 1.0, 1.0, 0.0],
+        },
+    }
+}
+
+/// The compose pipeline for an output `format`.
+fn make_pipeline(
+    device: &wgpu::Device,
+    pipeline_layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let encode = super::tonemap::encodes(format, false);
+    let constants = [("ENCODE_SRGB", if encode { 1.0 } else { 0.0 })];
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("compose"),
+        layout: Some(pipeline_layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &constants,
+                ..Default::default()
+            },
+            targets: &[Some(format.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 impl ComposePass {
     pub fn new(device: &wgpu::Device) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -196,43 +278,9 @@ impl ComposePass {
         } else {
             source.size
         };
-        let flag = |b: bool| if b { 1.0 } else { 0.0 };
-        let (ui_view, ui_size) = inputs.ui;
-        let (overlay_view, overlay_size) = inputs.overlay;
-        let uniforms = ComposeUniforms {
-            size: [sw as f32, sh as f32, width as f32, height as f32],
-            mode: [
-                flag(settings.post_aa == PostAa::Fxaa && inputs.temporal.is_none()),
-                1.0 / settings.gamma,
-                flag(sw > width || sh > height),
-                settings.sharpen,
-            ],
-            layers: [
-                overlay_size.0 as f32,
-                overlay_size.1 as f32,
-                ui_size.0 as f32,
-                ui_size.1 as f32,
-            ],
-            motion: [
-                if inputs.motion.is_some() {
-                    settings.motion_blur
-                } else {
-                    0.0
-                },
-                MAX_BLUR,
-                0.0,
-                0.0,
-            ],
-            hdr: match inputs.hdr {
-                Some((peak, scale)) => [
-                    1.0,
-                    scale,
-                    opensh_core::color::linear_to_srgb_unclamped(peak),
-                    0.0,
-                ],
-                None => [0.0, 1.0, 1.0, 0.0],
-            },
-        };
+        let (ui_view, _) = inputs.ui;
+        let (overlay_view, _) = inputs.overlay;
+        let uniforms = uniforms(settings, (sw, sh), (width, height), inputs);
         queue.write_uniform(&self.buffer, 0, bytemuck::bytes_of(&uniforms));
         let per_frame = inputs.temporal.is_some() || inputs.motion.is_some();
         if self.bind_group.is_none() || per_frame || self.bound_per_frame {
@@ -273,34 +321,9 @@ impl ComposePass {
             }));
             self.bound_per_frame = per_frame;
         }
-        self.pipelines.entry(format).or_insert_with(|| {
-            let encode = super::tonemap::encodes(format, false);
-            let constants = [("ENCODE_SRGB", if encode { 1.0 } else { 0.0 })];
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("compose"),
-                layout: Some(&self.pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &self.module,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.module,
-                    entry_point: Some("fs_main"),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &constants,
-                        ..Default::default()
-                    },
-                    targets: &[Some(format.into())],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        });
+        self.pipelines
+            .entry(format)
+            .or_insert_with(|| make_pipeline(device, &self.pipeline_layout, &self.module, format));
     }
 
     /// Records the pass into `output` ([`Self::prepare`] ran for its format).

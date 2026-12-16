@@ -82,7 +82,8 @@ Constants that observation could confirm, by priority: `open-values.md`.
 - **Dockyard picture placement:** `section_picture` still flips y-up positions with the stock 768; check its page's canvas on the packs.
 - **Interface round, open:** does double-clicking a gun's name send the bridge watch below; the crew's flooding work rate (0.03 m3/s, ours) needs one observed Flooding Recovery time for a room of known size.
 - **Replays** are opt-in (`[Replays] Record=1`, a Graphics options row; `--record`/`--replay` always work).
-- Functions still over about 120 lines (single flows sharing many locals), to split when next touched: the game crate's `Game::new` (`window/lifecycle.rs`); in `opensh-render` `record_scene_passes`, `Renderer::new`, `build_into`, `encode_frame`, `pack` (`ui2d.rs`, `effects/wake/pack.rs`), `particle`, `prepare_particles`, `water_column`, `compose::prepare`; in `opensh-gamesound` `equipment_phrase`, `update_units`, `event_cues`; in `opensh-viewer` the `screenshot` builder (`main.rs`); in `opensh-campaign` `parse_layer`.
+- `GameHud` (the HUD's GPU layer: texture upload, the image under the pages, the optic mask, the event camera's window) stays in the game crate until the event camera's layout half is split out.
+- Functions still over about 120 lines (single flows sharing many locals), to split when next touched: the game crate's `Game::new` (`window/lifecycle.rs`, slightly over); in `opensh-render` `record_scene_passes`, `Renderer::new`, `build_into`, `encode_frame`, `pack` (`ui2d.rs`, `effects/wake/pack.rs`), `particle`, `prepare_particles`, `water_column`, `compose::prepare`; in `opensh-gamesound` `equipment_phrase`, `update_units`, `event_cues`; in `opensh-viewer` the `screenshot` builder (`main.rs`); in `opensh-campaign` `parse_layer`.
 
 ## Partial, waiting on observation (Blocked)
 

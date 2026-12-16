@@ -25,6 +25,7 @@ use opensh_gamesound::audio::Ears;
 use opensh_gamesound::sound_map;
 use opensh_sim::pose::UnitPose;
 
+mod camera;
 mod frame;
 mod input;
 mod state;

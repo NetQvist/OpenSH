@@ -50,7 +50,7 @@ each order ("Gramophone: play", *ours*: the data has no line). The order is not 
 
 ## When an order is refused
 
-`opensh::officer_gate` checks each officer's order before it is carried out, from the
+`opensh_hud::officer_gate` checks each officer's order before it is carried out, from the
 menus and from the data's keyed commands alike (`KeyOp::officer_order`); the orders that
 become simulation commands are checked again there (`opensh_sim::crew::posts`,
 `simulation/crew.md`). Provenance: `notes/observed/ui/officers-bar.md`, the stock manual

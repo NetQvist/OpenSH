@@ -6,7 +6,6 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use opensh_core::angle::compass_degrees;
-use opensh_core::astro::UtcDateTime;
 use opensh_sim::mission::{self, Scenario, Weather};
 use opensh_sim::orders::periscope_depth;
 use opensh_sim::sensors::periscope::Scope;
@@ -582,24 +581,7 @@ impl Session {
     }
 }
 
-/// Formats a UTC time as `YYYY-MM-DD HH:MM:SS`.
-pub fn format_utc(t: &UtcDateTime) -> String {
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        t.year,
-        t.month,
-        t.day,
-        t.hour,
-        t.minute,
-        t.second.floor() as u32
-    )
-}
-
-/// Formats seconds as `H:MM:SS`.
-pub fn format_elapsed(seconds: f64) -> String {
-    let s = seconds.max(0.0).floor() as u64;
-    format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
-}
+pub use opensh_hud::clock::{format_elapsed, format_utc};
 
 /// A text dump of a snapshot: time, every unit, the player's instruments, contacts and the
 /// event log. One item per line, stable formatting.
@@ -712,7 +694,7 @@ mod tests {
     #[test]
     fn time_formatting() {
         let info = MissionInfo {
-            start: UtcDateTime::new(1941, 6, 1, 23, 59, 0.0).unwrap(),
+            start: opensh_core::astro::UtcDateTime::new(1941, 6, 1, 23, 59, 0.0).unwrap(),
             origin_lat_lon: (50.0, -20.0),
             clock_offset_h: 0,
         };

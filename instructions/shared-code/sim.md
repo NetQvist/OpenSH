@@ -30,7 +30,7 @@ Building blocks of `opensh-sim` (layer 2) and `opensh-campaign` (layer 3). Rules
 | Searchlights burning now (ships' and shore, swept), for the picture | `searchlight::beams` → `CombatView::searchlights` → `opensh_render::SearchBeam` | `opensh-sim`, `opensh`, `opensh-render` |
 | A unit's shown pose (position, heading, pitch, roll), its rotation, a model point carried by it | `pose::{UnitPose, pose_rotation, pose_point}` (interpolation between snapshots: `opensh::interp`) | `opensh-sim` |
 | What standard orders stand for: hard over, periscope depth (the class's or the default) | `orders::{HARD_RUDDER_DEG, PERISCOPE_DEPTH, periscope_depth}` | `opensh-sim` |
-| Whether an officer's order is carried out now (his post, the radio's depth, the equipment fitted); which officer holds a post; the refusal of an order to a missing gun | `opensh::officer_gate::{refusal, Refusal, no_gun, post, officer, at_radio_depth}`; `crew::posts::{post_of, refusal}`, `Crew::at_post`; `Depths::radio_depth`; `messages::post_refusal` | `opensh`, `opensh-sim`, `opensh-gamesound` |
+| Whether an officer's order is carried out now (his post, the radio's depth, the equipment fitted); which officer holds a post; the refusal of an order to a missing gun | `opensh_hud::officer_gate::{refusal, Refusal, no_gun, post, officer, at_radio_depth}`; `crew::posts::{post_of, refusal}`, `Crew::at_post`; `Depths::radio_depth`; `messages::post_refusal` | `opensh-hud`, `opensh-sim`, `opensh-gamesound` |
 | A headless run's tick cost: every tick's wall time and its slowest system, each system's share | `opensh::session::TickTiming` (`Session::timing`), over `opensh_sim::{StepProbe, step_probed}` | `opensh`, `opensh-sim` |
 
 ### opensh-campaign

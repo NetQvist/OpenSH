@@ -53,6 +53,21 @@ pub(super) struct LoopVoices {
     pub(super) lifeboats: Vec<(u64, VoiceId)>,
 }
 
+/// What one frame holds of a unit for its loops.
+#[derive(Clone, Copy)]
+struct UnitLoopFrame<'a> {
+    u: &'a opensh_sim::snapshot::UnitView,
+    pose: UnitPose,
+    ears: Ears,
+    player: Option<&'a opensh_sim::snapshot::PlayerView>,
+    inside: bool,
+    distance: f32,
+    is_player: bool,
+    submerged: bool,
+    standby: f32,
+    lod_distance: f32,
+}
+
 impl GameAudio {
     /// The sounds a unit model carries, read once per model.
     pub(super) fn model_sounds(&mut self, model: &str) -> Arc<UnitSounds> {
@@ -196,112 +211,140 @@ impl GameAudio {
             }
             let standby = entry.standby;
             let lod_distance = entry.lod_distance;
+            let c = UnitLoopFrame {
+                u,
+                pose,
+                ears,
+                player,
+                inside,
+                distance,
+                is_player,
+                submerged,
+                standby,
+                lod_distance,
+            };
             for l in &mut entry.loops {
-                let (vol, pitch) = if !u.alive {
-                    (0.0, 1.0)
-                } else if is_player {
-                    own_loop(l, player, u.speed, ears.listening)
-                } else {
-                    unit_loop(l, u.kind, u.speed, standby, submerged)
-                };
-                let vol = vol * l.gains.gain(submerged, ears.listening);
-                // On the hydrophone the 3D engine noise is muted (the contacts' hydrophone
-                // sounds are heard instead).
-                let layer = if is_player {
-                    sound_map::MixLayer::OwnBoat
-                } else if u.kind == UnitKind::Aircraft {
-                    sound_map::MixLayer::AircraftEngine
-                } else {
-                    sound_map::MixLayer::UnitLoop
-                };
-                let vol =
-                    if self.headphones.worn.is_some() && !sound_map::heard_on_headphones(layer) {
-                        0.0
-                    } else {
-                        vol
-                    };
-                // The own boat's engine loops switch at once (diesels ↔ motors).
-                let fade = if is_player && l.own.is_engine() {
-                    sound_map::ENGINE_SWITCH_FADE
-                } else {
-                    0.5
-                };
-                let radius = l.radius.max(1.0);
-                let audible = vol > 0.005
-                    && l.lod.sounds(distance, lod_distance, l.voice.is_some())
-                    && distance
-                        < radius
-                            * if l.voice.is_some() {
-                                STOP_RADIUS_SHARE
-                            } else {
-                                START_RADIUS_SHARE
-                            };
-                // At the source's node (exact for the distance test is not needed: the
-                // radius is hundreds of metres, the offset tens).
-                let position = to_f32(
-                    l.offset
-                        .map_or(pose.position, |o| opensh_sim::pose::pose_point(&pose, o)),
-                );
-                let velocity = velocity_of(u.heading, u.speed);
-                match (l.voice, audible) {
-                    (Some(v), false) => {
-                        self.audio.stop(v, if u.alive { fade } else { 1.5 });
-                        l.voice = None;
-                    }
-                    (None, true) => {
-                        // The own boat from inside the hull: muffled, not through the
-                        // hull filter of outside sounds (`sound_map::INTERIOR_OCCLUSION`;
-                        // the volume already holds `INTERIOR_VOLUME`).
-                        let muffled = is_player && inside;
-                        let occlusion = if muffled {
-                            sound_map::INTERIOR_OCCLUSION
-                        } else {
-                            0.0
-                        };
-                        let params = PlayParams {
-                            volume: vol / opensh_audio::spatial::occlusion_gain(occlusion),
-                            pitch,
-                            position: Some(position),
-                            velocity,
-                            looping: Some(true),
-                            fade_in: if fade < 0.5 { fade } else { 0.8 },
-                            exterior: Some(!muffled),
-                            occlusion,
-                            ..PlayParams::default()
-                        };
-                        l.voice = match self.audio.play(&l.name, params) {
-                            Ok(v) => Some(v),
-                            Err(e) => {
-                                tracing::debug!("loop {}: {e}", l.name);
-                                None
-                            }
-                        };
-                        l.volume = vol;
-                        l.pitch = pitch;
-                    }
-                    (Some(v), true) => {
-                        self.audio.set_position(v, position, velocity);
-                        if (vol - l.volume).abs() > 0.01 {
-                            let occlusion = if is_player && inside {
-                                sound_map::INTERIOR_OCCLUSION
-                            } else {
-                                0.0
-                            };
-                            let gain = opensh_audio::spatial::occlusion_gain(occlusion);
-                            self.audio.set_volume(v, l.table_gain * vol / gain, 0.5);
-                            l.volume = vol;
-                        }
-                        // Fine enough that the note settles on the curve (a coarser step
-                        // left Ahead Standard 0.3 % flat).
-                        if (pitch - l.pitch).abs() > PITCH_STEP {
-                            self.audio.set_pitch(v, l.table_pitch * pitch, 1.0);
-                            l.pitch = pitch;
-                        }
-                    }
-                    (None, false) => {}
-                }
+                self.update_unit_loop(l, &c);
             }
             self.loops.units.insert(u.id, entry);
+        }
+    }
+
+    /// One loop of a unit: its volume and pitch for the frame, started, moved or stopped.
+    fn update_unit_loop(&mut self, l: &mut Loop, c: &UnitLoopFrame<'_>) {
+        let UnitLoopFrame {
+            u,
+            pose,
+            ears,
+            player,
+            inside,
+            distance,
+            is_player,
+            submerged,
+            standby,
+            lod_distance,
+        } = *c;
+        let (vol, pitch) = if !u.alive {
+            (0.0, 1.0)
+        } else if is_player {
+            own_loop(l, player, u.speed, ears.listening)
+        } else {
+            unit_loop(l, u.kind, u.speed, standby, submerged)
+        };
+        let vol = vol * l.gains.gain(submerged, ears.listening);
+        // On the hydrophone the 3D engine noise is muted (the contacts' hydrophone
+        // sounds are heard instead).
+        let layer = if is_player {
+            sound_map::MixLayer::OwnBoat
+        } else if u.kind == UnitKind::Aircraft {
+            sound_map::MixLayer::AircraftEngine
+        } else {
+            sound_map::MixLayer::UnitLoop
+        };
+        let vol = if self.headphones.worn.is_some() && !sound_map::heard_on_headphones(layer) {
+            0.0
+        } else {
+            vol
+        };
+        // The own boat's engine loops switch at once (diesels ↔ motors).
+        let fade = if is_player && l.own.is_engine() {
+            sound_map::ENGINE_SWITCH_FADE
+        } else {
+            0.5
+        };
+        let radius = l.radius.max(1.0);
+        let audible = vol > 0.005
+            && l.lod.sounds(distance, lod_distance, l.voice.is_some())
+            && distance
+                < radius
+                    * if l.voice.is_some() {
+                        STOP_RADIUS_SHARE
+                    } else {
+                        START_RADIUS_SHARE
+                    };
+        // At the source's node (exact for the distance test is not needed: the
+        // radius is hundreds of metres, the offset tens).
+        let position = to_f32(
+            l.offset
+                .map_or(pose.position, |o| opensh_sim::pose::pose_point(&pose, o)),
+        );
+        let velocity = velocity_of(u.heading, u.speed);
+        match (l.voice, audible) {
+            (Some(v), false) => {
+                self.audio.stop(v, if u.alive { fade } else { 1.5 });
+                l.voice = None;
+            }
+            (None, true) => {
+                // The own boat from inside the hull: muffled, not through the
+                // hull filter of outside sounds (`sound_map::INTERIOR_OCCLUSION`;
+                // the volume already holds `INTERIOR_VOLUME`).
+                let muffled = is_player && inside;
+                let occlusion = if muffled {
+                    sound_map::INTERIOR_OCCLUSION
+                } else {
+                    0.0
+                };
+                let params = PlayParams {
+                    volume: vol / opensh_audio::spatial::occlusion_gain(occlusion),
+                    pitch,
+                    position: Some(position),
+                    velocity,
+                    looping: Some(true),
+                    fade_in: if fade < 0.5 { fade } else { 0.8 },
+                    exterior: Some(!muffled),
+                    occlusion,
+                    ..PlayParams::default()
+                };
+                l.voice = match self.audio.play(&l.name, params) {
+                    Ok(v) => Some(v),
+                    Err(e) => {
+                        tracing::debug!("loop {}: {e}", l.name);
+                        None
+                    }
+                };
+                l.volume = vol;
+                l.pitch = pitch;
+            }
+            (Some(v), true) => {
+                self.audio.set_position(v, position, velocity);
+                if (vol - l.volume).abs() > 0.01 {
+                    let occlusion = if is_player && inside {
+                        sound_map::INTERIOR_OCCLUSION
+                    } else {
+                        0.0
+                    };
+                    let gain = opensh_audio::spatial::occlusion_gain(occlusion);
+                    self.audio.set_volume(v, l.table_gain * vol / gain, 0.5);
+                    l.volume = vol;
+                }
+                // Fine enough that the note settles on the curve (a coarser step
+                // left Ahead Standard 0.3 % flat).
+                if (pitch - l.pitch).abs() > PITCH_STEP {
+                    self.audio.set_pitch(v, l.table_pitch * pitch, 1.0);
+                    l.pitch = pitch;
+                }
+            }
+            (None, false) => {}
         }
     }
 

@@ -117,27 +117,7 @@ pub struct PatrolEnd {
     pub career_over: Option<CareerEnd>,
 }
 
-/// A request from the interface to a career patrol (radio room, dock prompt).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PatrolRequest {
-    /// Ask headquarters for a new patrol grid (packs).
-    NewGrid,
-    /// Abandon (scuttle) the boat (packs; irreversible).
-    AbandonShip,
-    /// "Return to base" at the dock prompt: end the patrol at the port docked at.
-    EndAtPort,
-    /// Report the convoy in sight to headquarters (a pack may gather on it).
-    ContactReport,
-    /// A status (patrol) report to headquarters: sent surfaced, answered in the packs by
-    /// the patrol's tonnage (`opensh_campaign::career::hq::status_reply`).
-    StatusReport,
-    /// A weather report to headquarters (the radio man's "Send weather report"): sent
-    /// surfaced, acknowledged in the packs (`opensh_campaign::career::hq::weather_reply`).
-    WeatherReport,
-    /// Stock's "Report contacts": the radio man names the nearest radio contact heard
-    /// (`opensh_campaign::world::nearest_radio_contact`; the world's).
-    NearestContact,
-}
+pub use opensh_hud::game_hud::PatrolRequest;
 
 /// What a career patrol shows: objectives, radio log, the goal, the end.
 #[derive(Debug, Clone, Default)]

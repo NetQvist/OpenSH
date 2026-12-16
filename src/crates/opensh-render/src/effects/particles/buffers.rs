@@ -102,18 +102,7 @@ pub(crate) fn build_into<'b>(
     }
     // Fires close together share their smoke ([`smoke_shares`]): the burning oil's and
     // sites' first, then the ships' own, in the order drawn below.
-    let fires: Vec<Vec3> = state
-        .smoke
-        .iter()
-        .chain(ship_smoke)
-        .filter(|s| s.kind == SmokeKind::Fire)
-        .map(|s| s.position)
-        .chain(ships.iter().filter_map(|src| match *src {
-            ShipParticles::Fire { position, .. } => Some(position),
-            _ => None,
-        }))
-        .collect();
-    let shares = smoke_shares(&fires);
+    let shares = smoke_shares(&fire_positions(state, ship_smoke, ships));
     let mut share = shares.iter().copied();
     for s in state.smoke.iter().chain(ship_smoke) {
         // A fire (burning oil on the sea) plays the data's big fire where it has one.
@@ -149,6 +138,25 @@ pub(crate) fn build_into<'b>(
     }
     pack_nearest(particles, lights, (packed, order, out), camera);
     out
+}
+
+/// Where the fires burn: the effects' and ships' smoke fires, then the ships' own fires.
+fn fire_positions(
+    state: &EffectsState,
+    ship_smoke: &[SmokeEmitter],
+    ships: &[ShipParticles],
+) -> Vec<Vec3> {
+    state
+        .smoke
+        .iter()
+        .chain(ship_smoke)
+        .filter(|s| s.kind == SmokeKind::Fire)
+        .map(|s| s.position)
+        .chain(ships.iter().filter_map(|src| match *src {
+            ShipParticles::Fire { position, .. } => Some(position),
+            _ => None,
+        }))
+        .collect()
 }
 
 /// Packs the visible particles (with their light), keeps the nearest [`MAX_PARTICLES`] and

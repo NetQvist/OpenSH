@@ -1,0 +1,26 @@
+[package]
+name = "opensh-hud"
+description = "Layer 4: the game's interface as data: the HUD model and station pages from the simulation snapshots, the TDC panel and notepad, the optics, the interim text HUD, HUD clicks as orders."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+opensh-assets.workspace = true
+opensh-core.workspace = true
+opensh-gamesound.workspace = true
+opensh-map.workspace = true
+opensh-player.workspace = true
+opensh-present.workspace = true
+opensh-render.workspace = true
+opensh-save.workspace = true
+opensh-sim.workspace = true
+opensh-ui.workspace = true
+opensh-vfs.workspace = true
+tracing.workspace = true
+winit.workspace = true
+
+[lints]
+workspace = true

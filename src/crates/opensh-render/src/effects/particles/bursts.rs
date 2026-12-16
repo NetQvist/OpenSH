@@ -106,7 +106,6 @@ pub(crate) fn water_column(
     let c = e.strength.cbrt();
     let height = tall * c;
     let base = e.position;
-    let seed = e.seed;
     let age = e.age;
     let apex_time = (2.0 * height / G).sqrt();
     // A torpedo's (strength 1 and more): a short white flash at the foot of the column,
@@ -131,8 +130,27 @@ pub(crate) fn water_column(
     } else {
         0.4 * apex_time
     };
+    column_spray(e, height, counts[0], wind, look, out);
+    mist(e, (height, mist_start), counts[1], wind, out);
+    base_surge(e, counts[2], wind, out);
+}
+
+/// The spray of a water column, thrown up and falling back slower (drag on the drops).
+fn column_spray(
+    e: &PointEffect,
+    height: f32,
+    count: u32,
+    wind: Vec3,
+    look: &SplashLook,
+    out: &mut Vec<Particle>,
+) {
+    let c = e.strength.cbrt();
+    let base = e.position;
+    let seed = e.seed;
+    let age = e.age;
+    let torpedo = e.strength >= 1.0;
     // Column spray, thrown up and falling back slower (drag on the drops).
-    for j in 0..if torpedo { 0 } else { counts[0] } {
+    for j in 0..if torpedo { 0 } else { count } {
         let r = |k| rand3(seed, j, k);
         let h = height * (0.3 + 0.7 * r(0).powf(0.7));
         let v = (2.0 * G * h).sqrt();
@@ -172,8 +190,22 @@ pub(crate) fn water_column(
         p.rotation = TAU * r(7);
         out.push(p);
     }
+}
+
+/// The mist of a collapsing column, drifting with the wind.
+fn mist(
+    e: &PointEffect,
+    (height, mist_start): (f32, f32),
+    count: u32,
+    wind: Vec3,
+    out: &mut Vec<Particle>,
+) {
+    let c = e.strength.cbrt();
+    let base = e.position;
+    let seed = e.seed;
+    let age = e.age;
     // Mist from the collapsing column, drifting with the wind.
-    for j in 0..counts[1] {
+    for j in 0..count {
         let r = |k| rand3(seed ^ 0x6d69_7374, j, k);
         let t = age - mist_start * (1.0 + 2.5 * r(0));
         if t <= 0.0 {
@@ -196,14 +228,22 @@ pub(crate) fn water_column(
         p.rotation = TAU * r(5) + 0.02 * t;
         out.push(p);
     }
+}
+
+/// The base surge of a water column: a ring of spray rolling out over the water.
+fn base_surge(e: &PointEffect, count: u32, wind: Vec3, out: &mut Vec<Particle>) {
+    let c = e.strength.cbrt();
+    let base = e.position;
+    let seed = e.seed;
+    let age = e.age;
     // Base surge: a ring of spray rolling out over the water.
-    for j in 0..counts[2] {
+    for j in 0..count {
         let r = |k| rand3(seed ^ 0x6261_7365, j, k);
         let t = age - 0.2;
         if t <= 0.0 {
             continue;
         }
-        let ang = TAU * (j as f32 + 0.3 * r(0)) / counts[2] as f32;
+        let ang = TAU * (j as f32 + 0.3 * r(0)) / count as f32;
         let speed = c * (5.0 + 4.0 * r(1));
         let dist = speed * 3.0 * (1.0 - (-t / 3.0).exp());
         let pos = base + Vec3::new(ang.cos(), 0.0, ang.sin()) * dist + Vec3::Y * c + wind * t * 0.5;

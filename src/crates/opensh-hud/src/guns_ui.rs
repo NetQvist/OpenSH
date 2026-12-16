@@ -7,8 +7,8 @@
 //! gun view at a battery or harbour and give the order); without any the station is left to
 //! fire at will at what it sees.
 
-use crate::text_ids as tx;
 use opensh_gamesound::messages::Messages;
+use opensh_player::text_ids as tx;
 use opensh_sim::guns::{
     AimPoint, AirPriority, AmmoKind, DECK_ENGAGE_RANGES, FLAK_ENGAGE_RANGES, FireMode, GunCommand,
     GunStation, StationView,
@@ -276,7 +276,7 @@ pub const PAGE_SHELLS: [AmmoKind; 4] = [
 /// The shell shown chosen is the ordered one, else the first of AP, HE, AA, SS aboard
 /// (observed: AP bright at both guns before any order; the crews still pick by target
 /// while no kind is ordered, `opensh_sim::guns`).
-pub fn panel(station: Option<&StationView>, view: &crate::view::View) -> GunPanel {
+pub fn panel(station: Option<&StationView>, view: &dyn crate::camera::CameraView) -> GunPanel {
     let aboard = |k: AmmoKind| {
         station.map_or(0, |v| {
             v.rounds
@@ -302,7 +302,7 @@ pub fn panel(station: Option<&StationView>, view: &crate::view::View) -> GunPane
         stock: chosen.map_or(0, aboard),
         loaded: station.map_or(0.0, |v| v.loaded),
         sight: view.deck_sight(),
-        aim_mark: view.mode == crate::view::ViewMode::DeckGun,
+        aim_mark: view.mode() == crate::camera::ViewMode::DeckGun,
         heavy: view.flak().is_some_and(|f| f.heavy),
         range: station.and_then(|v| v.range).map(|r| r as f32),
     }

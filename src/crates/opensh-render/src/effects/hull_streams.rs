@@ -349,15 +349,7 @@ fn particle(
         1.0
     };
     let carry = drift + frame.wind * b.wind * wind_share;
-    let dt = a / STEPS as f32;
-    let (mut vy, mut fall, mut along) = (0.0f32, 0.0f32, 0.0f32);
-    for j in 0..STEPS {
-        let tm = (j as f32 + 0.5) * dt / life;
-        along += curve_at(&b.speed_curve, tm) * dt;
-        let acc = -G * b.weight * scales.weight * curve_at(&b.weight_curve, tm);
-        fall += (vy + 0.5 * acc * dt) * dt;
-        vy += acc * dt;
-    }
+    let (vy, fall, along) = integrate(b, &scales, a, life);
     p += throw * along + carry * a + Vec3::Y * fall;
     // Not drawn under the sea (`VisibleUnderWater` false).
     let wet = 1.0 - smoothstep(0.0, SEA_SOFT, surface(p.x, p.z) - p.y);
@@ -417,6 +409,21 @@ fn particle(
         q.opacity *= 1.0 - 0.45 * sheet;
     }
     Some(q)
+}
+
+/// The vertical speed, the fall and the distance along the throw after `a` seconds of a
+/// `life`-second particle: `STEPS` midpoint steps of the data's curves.
+fn integrate(b: &DataBitmap, scales: &SprayScales, a: f32, life: f32) -> (f32, f32, f32) {
+    let dt = a / STEPS as f32;
+    let (mut vy, mut fall, mut along) = (0.0f32, 0.0f32, 0.0f32);
+    for j in 0..STEPS {
+        let tm = (j as f32 + 0.5) * dt / life;
+        along += curve_at(&b.speed_curve, tm) * dt;
+        let acc = -G * b.weight * scales.weight * curve_at(&b.weight_curve, tm);
+        fall += (vy + 0.5 * acc * dt) * dt;
+        vy += acc * dt;
+    }
+    (vy, fall, along)
 }
 
 /// Seconds into its run a particle born `a` seconds ago was born, for runs that started

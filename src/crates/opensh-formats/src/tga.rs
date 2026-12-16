@@ -167,6 +167,29 @@ pub fn decode_with_header(bytes: &[u8]) -> Result<(Header, Image), FormatError> 
         r.array(pixels, bpp)?
     };
 
+    let rgba = convert_pixels(&h, kind, raw, bpp, &map, r.offset())?;
+    Ok((
+        h,
+        Image {
+            width: w as u32,
+            height: ht as u32,
+            rgba,
+        },
+    ))
+}
+
+/// Converts the raw pixel bytes to RGBA8 rows (top to bottom); `offset` is where the pixel
+/// data ended in the file, for the error of a colour index outside the map.
+fn convert_pixels(
+    h: &Header,
+    kind: Kind,
+    raw: &[u8],
+    bpp: usize,
+    map: &[[u8; 4]],
+    offset: usize,
+) -> Result<Vec<u8>, FormatError> {
+    let (w, ht) = (h.width as usize, h.height as usize);
+    let pixels = w * ht;
     let alpha = h.alpha_bits() > 0 || (kind == Kind::TrueColor && fourth_byte_used(raw, bpp));
     let mut rgba = vec![0u8; pixels * 4];
     // Row by row: the stored rows go bottom up unless the descriptor says top down; a
@@ -209,7 +232,7 @@ pub fn decode_with_header(bytes: &[u8]) -> Result<(Header, Image), FormatError> 
                         Some(c) => d.copy_from_slice(c),
                         None => {
                             return Err(FormatError::invalid(
-                                r.offset(),
+                                offset,
                                 format!("colour index {index} outside the colour map"),
                             ));
                         }
@@ -226,14 +249,7 @@ pub fn decode_with_header(bytes: &[u8]) -> Result<(Header, Image), FormatError> 
             }
         }
     }
-    Ok((
-        h,
-        Image {
-            width: w as u32,
-            height: ht as u32,
-            rgba,
-        },
-    ))
+    Ok(rgba)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

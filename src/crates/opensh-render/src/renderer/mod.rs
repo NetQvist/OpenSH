@@ -465,6 +465,33 @@ fn create_sampler(
     })
 }
 
+/// The mesh pool, morphing where the adapter supports it.
+fn create_mesh_pool(ctx: &GpuContext) -> crate::mesh_pool::MeshPool {
+    crate::mesh_pool::MeshPool::new(
+        morph::supported(&ctx.adapter, &ctx.device),
+        ctx.device.limits().min_storage_buffer_offset_alignment,
+    )
+}
+
+/// The linear clamping sampler.
+fn create_linear_clamp(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("linear clamp"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    })
+}
+
+/// The one-texel white sRGB texture.
+fn create_white_srgb(ctx: &GpuContext) -> wgpu::TextureView {
+    Renderer::upload_texture_view(
+        ctx,
+        &flat_texel("white", [255; 4], ColorSpace::Srgb),
+        mipmap::AlphaUse::Coverage,
+    )
+}
+
 impl Renderer {
     /// Creates the GPU context and all fixed resources (no window needed).
     pub fn new(options: RendererOptions) -> Result<Self, RenderError> {
@@ -547,21 +574,14 @@ impl Renderer {
             material_shares: Default::default(),
             split_finish: false,
             early_commands: None,
-            mesh_pool: crate::mesh_pool::MeshPool::new(
-                morph::supported(&ctx.adapter, device),
-                device.limits().min_storage_buffer_offset_alignment,
-            ),
+            mesh_pool: create_mesh_pool(&ctx),
             morphs: morph::Morphs::default(),
             textures: Default::default(),
             materials: Slots::default(),
             animated: Default::default(),
             sampler_repeat,
             sampler_clamp,
-            white_srgb: Self::upload_texture_view(
-                &ctx,
-                &flat_texel("white", [255; 4], ColorSpace::Srgb),
-                mipmap::AlphaUse::Coverage,
-            ),
+            white_srgb: create_white_srgb(&ctx),
             frame_buffer,
             frame_bind_group,
             sky_luts,
@@ -569,12 +589,7 @@ impl Renderer {
             scene_blur: 0.0,
             world_hidden: false,
             exposure: ExposureSettings::default(),
-            linear_clamp: device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("linear clamp"),
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                ..Default::default()
-            }),
+            linear_clamp: create_linear_clamp(device),
             instance_buffer,
             targets: None,
             offscreen: None,

@@ -29,9 +29,9 @@ fn station(manned: bool, mode: FireMode) -> StationView {
 #[test]
 fn gun_page_shells_and_counts() {
     let mut s = station(true, FireMode::Hold);
-    let view = crate::view::View {
-        mode: crate::view::ViewMode::DeckGun,
-        ..crate::view::View::default()
+    let view = crate::camera::TestView {
+        mode: crate::camera::ViewMode::DeckGun,
+        ..crate::camera::TestView::default()
     };
     let p = panel(Some(&s), &view);
     // AP chosen by default, AA aboard, HE and SS not.

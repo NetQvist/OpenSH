@@ -1,5 +1,27 @@
 use super::*;
 
+/// A request from the interface to a career patrol (radio room, dock prompt).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PatrolRequest {
+    /// Ask headquarters for a new patrol grid (packs).
+    NewGrid,
+    /// Abandon (scuttle) the boat (packs; irreversible).
+    AbandonShip,
+    /// "Return to base" at the dock prompt: end the patrol at the port docked at.
+    EndAtPort,
+    /// Report the convoy in sight to headquarters (a pack may gather on it).
+    ContactReport,
+    /// A status (patrol) report to headquarters: sent surfaced, answered in the packs by
+    /// the patrol's tonnage (`opensh_campaign::career::hq::status_reply`).
+    StatusReport,
+    /// A weather report to headquarters (the radio man's "Send weather report"): sent
+    /// surfaced, acknowledged in the packs (`opensh_campaign::career::hq::weather_reply`).
+    WeatherReport,
+    /// Stock's "Report contacts": the radio man names the nearest radio contact heard
+    /// (`opensh_campaign::world::nearest_radio_contact`; the world's).
+    NearestContact,
+}
+
 /// What the game does besides the boat's orders.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GameOp {
@@ -41,15 +63,15 @@ pub enum GameOp {
     /// the request (stock's "Report contacts" on the button the packs relabel "Abandon").
     Request {
         /// What is asked.
-        request: crate::campaign::career::PatrolRequest,
+        request: PatrolRequest,
         /// The menu entry (layout name).
         order: String,
     },
     /// The weapons officer picks a target and sends his solution to the TDC (refused with
     /// the realism switch `NoWeaponOfficerAssist`).
     OfficerSolution,
-    /// An order to the sound man (`crate::sonar_watch`): report, follow, sweep, repeat.
-    Sonar(crate::sonar_watch::SonarOrder),
+    /// An order to the sound man (`opensh::sonar_watch`): report, follow, sweep, repeat.
+    Sonar(opensh_player::reports::SonarOrder),
     /// A map tool button.
     MapTool(opensh_ui::hud::MapTool),
     /// The torpedo speed setting (index).
@@ -58,7 +80,7 @@ pub enum GameOp {
     /// officer's menu entry whose order is a keyed command (`heading_to_view`, ...).
     Command(&'static str),
     /// A navigator's report of the plotted course or the fuel (his "Reports" menu).
-    Navigator(crate::map::NavAsk),
+    Navigator(opensh_map::NavAsk),
     /// The navigator plots a search pattern (1-based: the data's `Menu/Patterns`).
     SearchPattern(u8),
     /// The navigator's "Plot course": the navigation map with the course tool in hand.
@@ -221,10 +243,10 @@ pub(super) fn menu_op(officer: Officer, n: &str) -> Option<GameOp> {
         // The stock layout names this entry "Time to turn"; its tooltip and the manual
         // make it the maximum range at the current speed (string 2847).
         (_, "time to turn" | "maximum range at current speed") => {
-            Some(GameOp::Navigator(crate::map::NavAsk::MaxRange))
+            Some(GameOp::Navigator(opensh_map::NavAsk::MaxRange))
         }
-        (_, "time to course end") => Some(GameOp::Navigator(crate::map::NavAsk::TimeToEnd)),
-        (_, "range to course end") => Some(GameOp::Navigator(crate::map::NavAsk::RangeToEnd)),
+        (_, "time to course end") => Some(GameOp::Navigator(opensh_map::NavAsk::TimeToEnd)),
+        (_, "range to course end") => Some(GameOp::Navigator(opensh_map::NavAsk::RangeToEnd)),
         // The sound man's active sonar.
         (_, "estimate range to contact") => Some(GameOp::SonarRange { precise: false }),
         (_, "precise range to contact") => Some(GameOp::SonarRange { precise: true }),
@@ -233,8 +255,8 @@ pub(super) fn menu_op(officer: Officer, n: &str) -> Option<GameOp> {
 }
 
 /// The sound man's order of a sonar-menu entry (layout name, lower case, without `&`).
-pub(super) fn sonar_order(n: &str) -> Option<crate::sonar_watch::SonarOrder> {
-    use crate::sonar_watch::SonarOrder as S;
+pub(super) fn sonar_order(n: &str) -> Option<opensh_player::reports::SonarOrder> {
+    use opensh_player::reports::SonarOrder as S;
     Some(match n {
         "normal sweep" => S::Sweep,
         "follow nearest sound contact" => S::Follow { warship: false },

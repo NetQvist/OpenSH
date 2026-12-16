@@ -270,11 +270,10 @@ fn tube_rows_share_and_fan() {
     );
 }
 
-/// The notepad with a running speed clock and the TDC panel's selection come back from a
-/// save; a save from before them loads with the clock stopped and the panel as it was.
+/// The notepad with a running speed clock comes back from a save; a save from before the
+/// clock loads with it stopped (the game's notepad section: `opensh::saves`).
 #[test]
-fn notepad_clock_and_selection_round_trip() {
-    use crate::controls::FireControl;
+fn notepad_clock_round_trips() {
     let pad = Notepad {
         ship: Some(3),
         range: Some(1800.0),
@@ -286,35 +285,26 @@ fn notepad_clock_and_selection_round_trip() {
         }),
         ..Notepad::default()
     };
-    let fire = FireControl {
-        tube: 2,
-        depth: 4.5,
-        speed: 1,
-    };
-    let mut s = opensh_save::DocSection::new(crate::saves::NOTEPAD_SECTION);
-    crate::saves::save_notepad(&pad, &fire, &mut s);
-    let (mut pad2, mut fire2) = (Notepad::default(), FireControl::default());
-    crate::saves::load_notepad(&mut pad2, &mut fire2, &s).unwrap();
+    let mut s = opensh_save::DocSection::new("game notepad");
+    opensh_save::Persist::save(&pad, &mut s, "notepad");
+    let mut pad2 = Notepad::default();
+    opensh_save::Persist::load(&mut pad2, &s, "notepad").unwrap();
     assert_eq!(pad2, pad);
     assert!(pad2.clock_running());
-    assert_eq!(fire2, fire);
     // An older save: only the figures.
-    let mut old = opensh_save::DocSection::new(crate::saves::NOTEPAD_SECTION);
-    opensh_save::Persist::save(&pad, &mut old, "notepad");
-    let clock: Vec<String> = old
+    let clock: Vec<String> = s
         .entries()
         .map(|(k, _)| k.to_string())
         .filter(|k| k.starts_with("notepad.clock"))
         .collect();
     assert!(!clock.is_empty());
     for k in clock {
-        old.remove(&k);
+        s.remove(&k);
     }
-    let (mut pad3, mut fire3) = (Notepad::default(), fire);
-    crate::saves::load_notepad(&mut pad3, &mut fire3, &old).unwrap();
+    let mut pad3 = Notepad::default();
+    opensh_save::Persist::load(&mut pad3, &s, "notepad").unwrap();
     assert_eq!(pad3.range, pad.range);
     assert!(!pad3.clock_running());
-    assert_eq!(fire3, fire);
 }
 
 #[test]

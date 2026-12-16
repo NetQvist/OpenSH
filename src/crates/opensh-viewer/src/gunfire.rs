@@ -169,6 +169,7 @@ impl Gunfire {
     }
 
     /// The events alive at `now`; `sea(x, z)` gives the water height.
+    /// The events alive at `now`; `sea(x, z)` gives the water height.
     pub fn script(&self, now: f64, sea: impl Fn(f32, f32) -> f32) -> Script {
         let mut s = Script {
             time: now,
@@ -177,6 +178,24 @@ impl Gunfire {
         };
         let on_sea = |p: Vec3| Vec3::new(p.x, sea(p.x, p.z), p.z);
         let cycle = (now / CYCLE).floor() as i64;
+        self.deck_gun(&mut s, now, &on_sea);
+        for c in (cycle - 2).max(0)..=cycle {
+            let t0 = c as f64 * CYCLE;
+            let seed = c as u32;
+            self.light_flak(&mut s, now, t0, seed);
+            heavy_flak(&mut s, now, t0, seed);
+            aircraft(&mut s, now, t0, seed, &on_sea);
+            bomber(&mut s, now, t0, seed, &on_sea);
+        }
+        // Keep only what is still alive and started.
+        s.bursts.retain(|b| b.time <= now);
+        s.crashes.retain(|c| c.time <= now);
+        self.apply_roles(&mut s);
+        s
+    }
+
+    /// Deck gun: at a ship 1500 m away, 40 degrees to starboard of the bow.
+    fn deck_gun(&self, s: &mut Script, now: f64, on_sea: &dyn Fn(Vec3) -> Vec3) {
         // Deck gun: at a ship 1500 m away, 40 degrees to starboard of the bow.
         let bearing = 40f32.to_radians();
         let target = Vec3::new(DECK_RANGE * bearing.sin(), 0.0, -DECK_RANGE * bearing.cos());
@@ -219,169 +238,55 @@ impl Gunfire {
                 effect: None,
             });
         }
-        for c in (cycle - 2).max(0)..=cycle {
-            let t0 = c as f64 * CYCLE;
-            let seed = c as u32;
-            // Light flak at the patrol aircraft: bursts of rounds, a tracer every third,
-            // from 6 s to 15 s of the cycle; the 88 flak adds air bursts around it.
-            for b in 0..2u32 {
-                let start = 6.0 + 5.0 * f64::from(b);
-                for j in 0..FLAK_ROUNDS {
-                    let fired = t0 + start + FLAK_RATE * f64::from(j);
-                    if fired > now || fired < now - 8.0 || fired - t0 >= PLANE_HIT {
-                        continue;
-                    }
-                    let aim = plane_at(fired - t0 + FLAK_FLIGHT);
-                    let r = |a: u32| hash(seed ^ (b << 8) ^ (j << 12), a) - 0.5;
-                    let end = aim + Vec3::new(r(1), r(2), r(3)) * 30.0;
-                    let dir = (end - self.flak).normalize();
-                    s.flashes.push(MuzzleFlash {
-                        position: self.flak,
-                        direction: dir,
-                        fired,
-                        calibre: 0.02,
-                        seed: seed ^ (b << 8) ^ j,
-                        effect: None,
-                    });
-                    s.shells.push(ShellVisual {
-                        origin: self.flak,
-                        end,
-                        fired,
-                        impact: fired + FLAK_FLIGHT,
-                        calibre: 0.02,
-                        tracer: j % 3 == 0,
-                        seed: seed ^ (b << 8) ^ j ^ 0x1000,
-                        trace: None,
-                    });
-                    s.bursts.push(Burst {
-                        kind: BurstKind::Flak,
-                        position: end,
-                        time: fired + FLAK_FLIGHT,
-                        size: 0.02,
-                        seed: seed ^ (b << 8) ^ j ^ 0x2000,
-                        effect: None,
-                    });
-                }
-            }
-            // Heavy flak bursts around the aircraft every 1.5 s.
-            for j in 0..10u32 {
-                let at = 5.0 + 1.5 * f64::from(j);
-                if at >= PLANE_HIT
-                    || t0 + at > now
-                    || t0 + at < now - f64::from(opensh_render::combat::FLAK_LIFE)
-                {
+    }
+
+    /// Light flak at the patrol aircraft (one cycle starting at `t0`).
+    fn light_flak(&self, s: &mut Script, now: f64, t0: f64, seed: u32) {
+        // Light flak at the patrol aircraft: bursts of rounds, a tracer every third,
+        // from 6 s to 15 s of the cycle; the 88 flak adds air bursts around it.
+        for b in 0..2u32 {
+            let start = 6.0 + 5.0 * f64::from(b);
+            for j in 0..FLAK_ROUNDS {
+                let fired = t0 + start + FLAK_RATE * f64::from(j);
+                if fired > now || fired < now - 8.0 || fired - t0 >= PLANE_HIT {
                     continue;
                 }
-                let r = |a: u32| hash(seed.wrapping_add(j * 77), a) - 0.5;
-                let p = plane_at(at) + Vec3::new(r(1), r(2), r(3)) * 60.0;
+                let aim = plane_at(fired - t0 + FLAK_FLIGHT);
+                let r = |a: u32| hash(seed ^ (b << 8) ^ (j << 12), a) - 0.5;
+                let end = aim + Vec3::new(r(1), r(2), r(3)) * 30.0;
+                let dir = (end - self.flak).normalize();
+                s.flashes.push(MuzzleFlash {
+                    position: self.flak,
+                    direction: dir,
+                    fired,
+                    calibre: 0.02,
+                    seed: seed ^ (b << 8) ^ j,
+                    effect: None,
+                });
+                s.shells.push(ShellVisual {
+                    origin: self.flak,
+                    end,
+                    fired,
+                    impact: fired + FLAK_FLIGHT,
+                    calibre: 0.02,
+                    tracer: j % 3 == 0,
+                    seed: seed ^ (b << 8) ^ j ^ 0x1000,
+                    trace: None,
+                });
                 s.bursts.push(Burst {
                     kind: BurstKind::Flak,
-                    position: p,
-                    time: t0 + at,
-                    size: 0.088,
-                    seed: seed ^ (j << 4),
-                    effect: None,
-                });
-            }
-            // The aircraft: props running until the hit, then smoke and fire as it falls.
-            let p = now - t0;
-            let fall = plane_fall_time();
-            let crash_t = PLANE_HIT + fall;
-            if (0.0..PLANE_HIT).contains(&p) {
-                let pos = plane_at(p);
-                for side in [-1.0f32, 1.0] {
-                    s.props.push(PropDisc {
-                        hub: pos
-                            + Vec3::new(0.0, -1.0, 0.0)
-                            + Vec3::Z * 0.0
-                            + Vec3::X * 0.0
-                            + Vec3::new(0.0, 0.0, side * 5.0),
-                        axis: PLANE_VEL.normalize(),
-                        radius: 1.7,
-                        strength: 1.0,
-                    });
-                }
-            }
-            if p >= PLANE_HIT - 0.001 && p < crash_t {
-                let u = (p - PLANE_HIT) as f32;
-                s.trails.push(SmokeTrail {
-                    position: plane_at(p),
-                    velocity: PLANE_VEL - Vec3::Y * (G * u),
-                    size: 21.0,
-                    density: 1.0,
-                    burning: true,
-                    falling: true,
-                    seed,
-                    effect: None,
-                });
-            } else if (PLANE_HIT - 6.0..PLANE_HIT).contains(&p) {
-                // Smoking from the engine as the hits land.
-                let _ = p;
-            }
-            if p >= crash_t {
-                let spot = plane_at(t0 + crash_t - t0);
-                s.crashes.push(Crash {
-                    position: on_sea(Vec3::new(spot.x, 0.0, spot.z)),
-                    time: t0 + crash_t,
-                    size: 20.0,
-                    seed,
-                    effect: None,
-                });
-            }
-            if p >= PLANE_HIT {
-                // The hit itself.
-                s.bursts.push(Burst {
-                    kind: BurstKind::Hit,
-                    position: plane_at(PLANE_HIT),
-                    time: t0 + PLANE_HIT,
+                    position: end,
+                    time: fired + FLAK_FLIGHT,
                     size: 0.02,
-                    seed,
+                    seed: seed ^ (b << 8) ^ j ^ 0x2000,
                     effect: None,
                 });
-            }
-            // The bomber's stick: 4 bombs 0.15 s apart, falling 6 s onto the sea near the
-            // ship, each with its splash.
-            let release = t0 + BOMBER_RELEASE;
-            for i in 0..4u32 {
-                let rel = release + 0.15 * f64::from(i);
-                let drop_t = f64::from((2.0 * BOMBER_START.y / G).sqrt());
-                let t = (now - rel) as f32;
-                let at = BOMBER_START + BOMBER_VEL * (rel - t0) as f32;
-                if t >= 0.0 && f64::from(t) < drop_t {
-                    s.stores.push(FallingStore {
-                        kind: StoreKind::Bomb,
-                        position: at + BOMBER_VEL * t - Vec3::Y * (0.5 * G * t * t),
-                        velocity: BOMBER_VEL - Vec3::Y * (G * t),
-                        length: 2.0,
-                        diameter: 0.45,
-                    });
-                }
-                let land = at + BOMBER_VEL * drop_t as f32 - Vec3::Y * BOMBER_START.y;
-                s.bursts.push(Burst {
-                    kind: BurstKind::Splash,
-                    position: on_sea(land),
-                    time: rel + drop_t,
-                    size: 0.3,
-                    seed: seed ^ (i << 6) ^ 0x300,
-                    effect: None,
-                });
-            }
-            let bp = BOMBER_START + BOMBER_VEL * p as f32;
-            if (0.0..22.0).contains(&p) {
-                for side in [-1.0f32, 1.0] {
-                    s.props.push(PropDisc {
-                        hub: bp + Vec3::new(side * 6.0, -0.5, -4.0),
-                        axis: BOMBER_VEL.normalize(),
-                        radius: 2.0,
-                        strength: 1.0,
-                    });
-                }
             }
         }
-        // Keep only what is still alive and started.
-        s.bursts.retain(|b| b.time <= now);
-        s.crashes.retain(|c| c.time <= now);
-        // The data's effects for the guns' fire and the shells' splashes and hits.
+    }
+
+    /// The data's effects for the guns' fire and the shells' splashes and hits.
+    fn apply_roles(&self, s: &mut Script) {
         if let Some(roles) = &self.roles {
             for f in &mut s.flashes {
                 f.effect = roles.gun_fire(f.calibre);
@@ -398,7 +303,133 @@ impl Gunfire {
                 };
             }
         }
-        s
+    }
+}
+
+/// Heavy flak bursts around the aircraft every 1.5 s (one cycle).
+fn heavy_flak(s: &mut Script, now: f64, t0: f64, seed: u32) {
+    // Heavy flak bursts around the aircraft every 1.5 s.
+    for j in 0..10u32 {
+        let at = 5.0 + 1.5 * f64::from(j);
+        if at >= PLANE_HIT
+            || t0 + at > now
+            || t0 + at < now - f64::from(opensh_render::combat::FLAK_LIFE)
+        {
+            continue;
+        }
+        let r = |a: u32| hash(seed.wrapping_add(j * 77), a) - 0.5;
+        let p = plane_at(at) + Vec3::new(r(1), r(2), r(3)) * 60.0;
+        s.bursts.push(Burst {
+            kind: BurstKind::Flak,
+            position: p,
+            time: t0 + at,
+            size: 0.088,
+            seed: seed ^ (j << 4),
+            effect: None,
+        });
+    }
+}
+
+/// The aircraft and the bomber's props, smoke, crash and hit (one cycle).
+fn aircraft(s: &mut Script, now: f64, t0: f64, seed: u32, on_sea: &dyn Fn(Vec3) -> Vec3) {
+    // The aircraft: props running until the hit, then smoke and fire as it falls.
+    let p = now - t0;
+    let fall = plane_fall_time();
+    let crash_t = PLANE_HIT + fall;
+    if (0.0..PLANE_HIT).contains(&p) {
+        let pos = plane_at(p);
+        for side in [-1.0f32, 1.0] {
+            s.props.push(PropDisc {
+                hub: pos
+                    + Vec3::new(0.0, -1.0, 0.0)
+                    + Vec3::Z * 0.0
+                    + Vec3::X * 0.0
+                    + Vec3::new(0.0, 0.0, side * 5.0),
+                axis: PLANE_VEL.normalize(),
+                radius: 1.7,
+                strength: 1.0,
+            });
+        }
+    }
+    if p >= PLANE_HIT - 0.001 && p < crash_t {
+        let u = (p - PLANE_HIT) as f32;
+        s.trails.push(SmokeTrail {
+            position: plane_at(p),
+            velocity: PLANE_VEL - Vec3::Y * (G * u),
+            size: 21.0,
+            density: 1.0,
+            burning: true,
+            falling: true,
+            seed,
+            effect: None,
+        });
+    } else if (PLANE_HIT - 6.0..PLANE_HIT).contains(&p) {
+        // Smoking from the engine as the hits land.
+        let _ = p;
+    }
+    if p >= crash_t {
+        let spot = plane_at(t0 + crash_t - t0);
+        s.crashes.push(Crash {
+            position: on_sea(Vec3::new(spot.x, 0.0, spot.z)),
+            time: t0 + crash_t,
+            size: 20.0,
+            seed,
+            effect: None,
+        });
+    }
+    if p >= PLANE_HIT {
+        // The hit itself.
+        s.bursts.push(Burst {
+            kind: BurstKind::Hit,
+            position: plane_at(PLANE_HIT),
+            time: t0 + PLANE_HIT,
+            size: 0.02,
+            seed,
+            effect: None,
+        });
+    }
+}
+
+/// The bomber's stick and props (one cycle).
+fn bomber(s: &mut Script, now: f64, t0: f64, seed: u32, on_sea: &dyn Fn(Vec3) -> Vec3) {
+    let p = now - t0;
+    // The bomber's stick: 4 bombs 0.15 s apart, falling 6 s onto the sea near the
+    // ship, each with its splash.
+    let release = t0 + BOMBER_RELEASE;
+    for i in 0..4u32 {
+        let rel = release + 0.15 * f64::from(i);
+        let drop_t = f64::from((2.0 * BOMBER_START.y / G).sqrt());
+        let t = (now - rel) as f32;
+        let at = BOMBER_START + BOMBER_VEL * (rel - t0) as f32;
+        if t >= 0.0 && f64::from(t) < drop_t {
+            s.stores.push(FallingStore {
+                kind: StoreKind::Bomb,
+                position: at + BOMBER_VEL * t - Vec3::Y * (0.5 * G * t * t),
+                velocity: BOMBER_VEL - Vec3::Y * (G * t),
+                length: 2.0,
+                diameter: 0.45,
+            });
+        }
+        let land = at + BOMBER_VEL * drop_t as f32 - Vec3::Y * BOMBER_START.y;
+        s.bursts.push(Burst {
+            kind: BurstKind::Splash,
+            position: on_sea(land),
+            time: rel + drop_t,
+            size: 0.3,
+            seed: seed ^ (i << 6) ^ 0x300,
+            effect: None,
+        });
+    }
+    let bp = BOMBER_START + BOMBER_VEL * p as f32;
+    if (0.0..22.0).contains(&p) {
+        for side in [-1.0f32, 1.0] {
+            s.props.push(PropDisc {
+                hub: bp + Vec3::new(side * 6.0, -0.5, -4.0),
+                axis: BOMBER_VEL.normalize(),
+                radius: 2.0,
+                strength: 1.0,
+            });
+        }
     }
 }
 

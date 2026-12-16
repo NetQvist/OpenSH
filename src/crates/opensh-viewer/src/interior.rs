@@ -12,6 +12,7 @@ use opensh_assets::AssetCache;
 use opensh_assets::crew::{self, CrewKit, CrewSet};
 use opensh_assets::interior::{self, HullAttitude, Interior, InteriorState, Room};
 use opensh_render::{FrameDesc, InteriorCamera, InteriorInput, InteriorView, Renderer};
+use opensh_vfs::Vfs;
 
 use crate::{Args, renderer_options};
 
@@ -51,64 +52,12 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
             boats.join(", ")
         );
     }
-    let room = match &args.room {
-        Some(r) => Room::parse(r).with_context(|| format!("--room {r}: cr, ct or rr"))?,
-        None => Room::Command,
-    };
-    let rooms = interior::rooms_of(&vfs, boat);
-    if !rooms.contains(&room) {
-        bail!("type {boat} has no {room:?} room here (rooms: {rooms:?})");
-    }
+    let room = pick_room(args, &vfs, boat)?;
     let mut cache = AssetCache::new();
     let room_data = Interior::load(&vfs, &mut cache, boat, room)?;
-    let eye = match &args.eye {
-        Some(e) => match e.parse::<i32>() {
-            Ok(i) => room_data.eye_by_camera(i),
-            Err(_) => room_data.eye_by_name(e),
-        }
-        .with_context(|| format!("--eye {e}: no such eye"))?,
-        None => room_data
-            .default_eye()
-            .context("the room has no eye points")?,
-    };
-    println!(
-        "interior: type {boat} {room:?}: {} parts, {} triangles, {} dials, {} pendulums, {} lamps; eyes: {}",
-        room_data.model.parts.len(),
-        room_data.model.triangle_count(),
-        room_data.dials.len(),
-        room_data.pendulums.len(),
-        room_data.lamps.len(),
-        room_data
-            .eyes
-            .iter()
-            .map(|e| format!("{} ({})", e.name, e.camera))
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    let crew = if args.crew {
-        let roster = crew::roster_label(boat)
-            .map(|l| crew::read_roster(&vfs, &crew::roster_path(l, 1)))
-            .unwrap_or_default();
-        let mut kit = CrewKit::new();
-        let set = kit.crew_for(&vfs, &mut cache, &room_data.model, &roster, |s| {
-            s.station.interior()
-        });
-        println!(
-            "crew: {} figures ({}) from {} roster men; {} baked clips, {:.1} MB",
-            set.figures.len(),
-            set.figures
-                .iter()
-                .map(|f| format!("{:?}", f.station))
-                .collect::<Vec<_>>()
-                .join(", "),
-            roster.len(),
-            set.baked_clips().len(),
-            kit.bytes() as f64 / 1e6
-        );
-        set
-    } else {
-        CrewSet::default()
-    };
+    let eye = pick_eye(args, &room_data)?;
+    describe_room(boat, room, &room_data);
+    let crew = load_crew(args, &vfs, &mut cache, boat, &room_data);
     let cue = crate::crew::CueRun::new(
         &vfs,
         crate::crew::Cue::parse(args.crew_cue.as_deref())?,
@@ -143,20 +92,8 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     };
     let state = demo_state(args);
     let mut instances = uploaded.instances.clone();
-    // The game recorded frame by frame (two seconds at least, the crew running to
-    // `--crew-time` under its cue at the end) and the room brought up to it once.
     let dt = 1.0 / 60.0;
-    let crew_steps = (args.crew_time.max(0.0) / dt).round() as usize;
-    let steps = crew_steps.max(120);
-    for k in 0..=steps {
-        let j = (k + crew_steps).saturating_sub(steps);
-        let cues = if k + crew_steps >= steps {
-            cue.at(j, j as f64 * dt)
-        } else {
-            crew::CrewCues::default()
-        };
-        view.record(k as f64 * dt, &cues, hull);
-    }
+    let steps = record_frames(args, &mut view, &cue, hull, dt);
     let input = InteriorInput {
         state: &state,
         hull,
@@ -171,17 +108,7 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let written = view.flush_crew(&mut renderer);
     if written > 0 {
         println!("crew: {written} body and face meshes written");
-        for f in &view.crew().figures {
-            println!(
-                "  {:?}: clip {:?}{}, face {:?}",
-                f.station,
-                f.playing(),
-                f.fading()
-                    .map_or(String::new(), |w| format!(" (fade {w:.2})")),
-                f.face_state()
-                    .map(|s| (&s.expression, s.closed, s.mouth.a, s.mouth.b, s.mouth.f))
-            );
-        }
+        print_crew(&view);
     }
     renderer.set_interior(Some(&prepared.frame()));
     if args.exposure_comp.is_none() {
@@ -232,4 +159,122 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     );
     println!("wrote {}", out.display());
     Ok(())
+}
+
+/// The room asked for by `--room` (default the command room), checked against the boat.
+fn pick_room(args: &Args, vfs: &Vfs, boat: &str) -> Result<Room> {
+    let room = match &args.room {
+        Some(r) => Room::parse(r).with_context(|| format!("--room {r}: cr, ct or rr"))?,
+        None => Room::Command,
+    };
+    let rooms = interior::rooms_of(vfs, boat);
+    if !rooms.contains(&room) {
+        bail!("type {boat} has no {room:?} room here (rooms: {rooms:?})");
+    }
+    Ok(room)
+}
+
+/// The eye point asked for by `--eye` (camera number or name), else the default.
+fn pick_eye(args: &Args, room_data: &Interior) -> Result<usize> {
+    Ok(match &args.eye {
+        Some(e) => match e.parse::<i32>() {
+            Ok(i) => room_data.eye_by_camera(i),
+            Err(_) => room_data.eye_by_name(e),
+        }
+        .with_context(|| format!("--eye {e}: no such eye"))?,
+        None => room_data
+            .default_eye()
+            .context("the room has no eye points")?,
+    })
+}
+
+/// Prints the room's parts, dials, lamps and eyes.
+fn describe_room(boat: &str, room: Room, room_data: &Interior) {
+    println!(
+        "interior: type {boat} {room:?}: {} parts, {} triangles, {} dials, {} pendulums, {} lamps; eyes: {}",
+        room_data.model.parts.len(),
+        room_data.model.triangle_count(),
+        room_data.dials.len(),
+        room_data.pendulums.len(),
+        room_data.lamps.len(),
+        room_data
+            .eyes
+            .iter()
+            .map(|e| format!("{} ({})", e.name, e.camera))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+}
+
+/// The crew of the room with `--crew`, else none.
+fn load_crew(
+    args: &Args,
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    boat: &str,
+    room_data: &Interior,
+) -> CrewSet {
+    if args.crew {
+        let roster = crew::roster_label(boat)
+            .map(|l| crew::read_roster(vfs, &crew::roster_path(l, 1)))
+            .unwrap_or_default();
+        let mut kit = CrewKit::new();
+        let set = kit.crew_for(vfs, cache, &room_data.model, &roster, |s| {
+            s.station.interior()
+        });
+        println!(
+            "crew: {} figures ({}) from {} roster men; {} baked clips, {:.1} MB",
+            set.figures.len(),
+            set.figures
+                .iter()
+                .map(|f| format!("{:?}", f.station))
+                .collect::<Vec<_>>()
+                .join(", "),
+            roster.len(),
+            set.baked_clips().len(),
+            kit.bytes() as f64 / 1e6
+        );
+        set
+    } else {
+        CrewSet::default()
+    }
+}
+
+/// The game recorded frame by frame (two seconds at least, the crew running to
+/// `--crew-time` under its cue at the end) and the room brought up to it once; returns
+/// the step count.
+fn record_frames(
+    args: &Args,
+    view: &mut InteriorView,
+    cue: &crate::crew::CueRun,
+    hull: HullAttitude,
+    dt: f64,
+) -> usize {
+    let crew_steps = (args.crew_time.max(0.0) / dt).round() as usize;
+    let steps = crew_steps.max(120);
+    for k in 0..=steps {
+        let j = (k + crew_steps).saturating_sub(steps);
+        let cues = if k + crew_steps >= steps {
+            cue.at(j, j as f64 * dt)
+        } else {
+            crew::CrewCues::default()
+        };
+        view.record(k as f64 * dt, &cues, hull);
+    }
+    steps
+}
+
+/// Prints each crew figure's clip, fade and face.
+fn print_crew(view: &InteriorView) {
+    for f in &view.crew().figures {
+        println!(
+            "  {:?}: clip {:?}{}, face {:?}",
+            f.station,
+            f.playing(),
+            f.fading()
+                .map_or(String::new(), |w| format!(" (fade {w:.2})")),
+            f.face_state()
+                .map(|s| (&s.expression, s.closed, s.mouth.a, s.mouth.b, s.mouth.f))
+        );
+    }
 }

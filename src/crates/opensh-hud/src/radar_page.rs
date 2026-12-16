@@ -10,10 +10,10 @@
 //! the sea's thick round the centre and thinning out to its reach, the rain's over the
 //! whole scope; it changes once a second of game time (*our choice*).
 
-use crate::map::draw::{Canvas, Rgba};
-use crate::text_ids as tx;
 use glam::DVec2;
 use opensh_gamesound::messages::Messages;
+use opensh_map::draw::{Canvas, Rgba};
+use opensh_player::text_ids as tx;
 use opensh_render::RgbaImage;
 use opensh_sim::Snapshot;
 

@@ -10,8 +10,8 @@
 //! `opensh_assets::TextureLibrary` when a page is first shown. Display names and
 //! nationalities are not available to the game yet (the pages show the class id).
 
-use crate::text_ids as tx;
 use opensh_gamesound::messages::{Messages, id};
+use opensh_player::text_ids as tx;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -21,8 +21,8 @@ use opensh_sim::data::{self, UnitCatalog};
 use opensh_sim::state::ClassParams;
 use opensh_vfs::Vfs;
 
-use crate::session::MS_TO_KNOTS;
 use crate::tdc_panel::{AttackAction, Button, draw_button};
+use opensh_core::units::MS_TO_KNOTS;
 
 const PAPER: [u8; 4] = [222, 212, 186, 235];
 const INK: [u8; 4] = [40, 32, 24, 255];

@@ -1636,6 +1636,7 @@ dependencies = [
  "opensh-formats",
  "opensh-fxdata",
  "opensh-gamesound",
+ "opensh-hud",
  "opensh-map",
  "opensh-memtrack",
  "opensh-ocean",
@@ -1776,6 +1777,26 @@ dependencies = [
  "opensh-testkit",
  "opensh-vfs",
  "tracing",
+]
+
+[[package]]
+name = "opensh-hud"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "opensh-assets",
+ "opensh-core",
+ "opensh-gamesound",
+ "opensh-map",
+ "opensh-player",
+ "opensh-present",
+ "opensh-render",
+ "opensh-save",
+ "opensh-sim",
+ "opensh-ui",
+ "opensh-vfs",
+ "tracing",
+ "winit",
 ]
 
 [[package]]

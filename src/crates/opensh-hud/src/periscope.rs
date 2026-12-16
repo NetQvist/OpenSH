@@ -6,7 +6,7 @@
 //! - **Optics**: zoom levels and field angle come from the data set's camera library
 //!   (`data/Library/Cameras.dat`: `Optical.ZoomLevels` and `CameraParams.AngularAngle` of the
 //!   optic camera nodes; `notes/formats/controllers/dat-cameras.md`, `Optical`), read at start
-//!   ([`crate::profile::read_optics`], held by each view, [`crate::view::View::optics`]); the
+//!   (`opensh::profile::read_optics`, held by each view, `opensh::view::View::optics`); the
 //!   stock values below are the fallback.
 //! - **Geometry** (ADR 0008): the optic circle is centred and sized by the screen height
 //!   ([`OPTIC_RADIUS`]); the field across its diameter is the data's angle divided by the
@@ -19,8 +19,8 @@
 
 use std::borrow::Cow;
 
-use crate::text_ids as tx;
 use opensh_gamesound::messages::Messages;
+use opensh_player::text_ids as tx;
 use std::f64::consts::TAU;
 
 use opensh_core::angle::{compass_degrees, wrap_pi};
@@ -29,7 +29,7 @@ use opensh_render::overlay::{GLYPH, OverlayCanvas};
 use opensh_sim::sensors::ContactView;
 use opensh_sim::{Snapshot, UnitKind};
 
-use crate::view::{View, ViewMode};
+use crate::camera::{CameraView, ViewMode};
 
 /// Optic circle radius as a fraction of the screen height (ADR 0008: optics sized by the
 /// screen height; the observed attack periscope's circle is about 0.37 of the height).
@@ -156,8 +156,8 @@ impl Optic {
     }
 }
 
-/// The four optics of a data set (read once per data set, [`crate::profile::read_optics`];
-/// each view holds the set of its data, [`crate::view::View::optics`]).
+/// The four optics of a data set (read once per data set, `opensh::profile::read_optics`;
+/// each view holds the set of its data, `opensh::view::View::optics`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpticSet {
     /// Attack periscope.
@@ -325,15 +325,15 @@ fn target_kind(snap: &Snapshot, c: &ContactView) -> bool {
 }
 
 /// Why the optic shows nothing, if it does.
-pub fn blind_reason(view: &View, snap: &Snapshot) -> Option<u32> {
+pub fn blind_reason(view: &dyn CameraView, snap: &Snapshot) -> Option<u32> {
     let p = snap.player.as_ref()?;
-    let scope = match view.mode {
+    let scope = match view.mode() {
         ViewMode::ObsPeriscope => 1,
         _ => 0,
     };
     let mast = p.periscopes[scope];
     let has_scopes = p.depths.periscope > 0.0;
-    match view.mode {
+    match view.mode() {
         ViewMode::Uzo if !p.surfaced => Some(tx::UZO_SUBMERGED),
         ViewMode::Periscope | ViewMode::ObsPeriscope if has_scopes && !mast.working => {
             Some(tx::PERISCOPE_BROKEN)
@@ -350,28 +350,28 @@ pub fn blind_reason(view: &View, snap: &Snapshot) -> Option<u32> {
 /// dark, it shows the water from the head's real height (the renderer's under-water look),
 /// with this note. *Open value*: the original's view of a head under water is not
 /// observed (`documentation/open-values.md`).
-pub fn awash_note(view: &View, snap: &Snapshot) -> Option<u32> {
+pub fn awash_note(view: &dyn CameraView, snap: &Snapshot) -> Option<u32> {
     let p = snap.player.as_ref()?;
     let boat = snap.units.get(p.id.index())?;
-    let washed = match view.mode {
+    let washed = match view.mode() {
         ViewMode::Periscope => p.periscopes[0].washed,
         ViewMode::ObsPeriscope => p.periscopes[1].washed,
         _ => false,
     };
-    (view.mode.periscope()
+    (view.mode().periscope()
         && blind_reason(view, snap).is_none()
-        && (washed || boat.position.y + view.periscope_height < 0.0))
+        && (washed || boat.position.y + view.periscope_height() < 0.0))
         .then_some(tx::PERISCOPE_AWASH)
 }
 
 /// The periscope in use shakes: the boat is faster than the data set's blur speed (OAE
 /// profile, `Tuning::periscope_blur_speed`). The overlay says so and the scene is blurred
 /// ([`scene_blur`]).
-pub fn view_blurred(view: &View, snap: &Snapshot) -> bool {
+pub fn view_blurred(view: &dyn CameraView, snap: &Snapshot) -> bool {
     let Some(p) = snap.player.as_ref() else {
         return false;
     };
-    match view.mode {
+    match view.mode() {
         ViewMode::Periscope => p.periscopes[0].blurred,
         ViewMode::ObsPeriscope => p.periscopes[1].blurred,
         _ => false,
@@ -381,11 +381,11 @@ pub fn view_blurred(view: &View, snap: &Snapshot) -> bool {
 /// Blur radius of the periscope view in pixels at 768 lines: the view is blurred too fast
 /// ([`view_blurred`], *ours*) and while the scope travels (raising or lowering, a smaller
 /// blur; *guess*, the observer's request 2026-12-13). Scaled by `height / 768`.
-pub fn scene_blur(view: &View, snap: &Snapshot, height: f32) -> f32 {
+pub fn scene_blur(view: &dyn CameraView, snap: &Snapshot, height: f32) -> f32 {
     let Some(p) = snap.player.as_ref() else {
         return 0.0;
     };
-    let scope = match view.mode {
+    let scope = match view.mode() {
         ViewMode::Periscope => &p.periscopes[0],
         ViewMode::ObsPeriscope => &p.periscopes[1],
         _ => return 0.0,
