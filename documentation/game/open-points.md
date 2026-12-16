@@ -47,9 +47,8 @@
   (not observed); no periscope/bridge up-down sounds (the table has none outside the 2D menu
   sounds); a career crew's men carry no voice (the barracks keep no `VoiceIdx`: our cast
   speaks); the original's mood
-  selection, mix levels and attention rules for sound are not known; sound positions use
-  the unit's reference point, not the `SoundSource` node; the `.dsd` reader lives in the game crate (move to `opensh-assets`
-  when a second crate needs it).
+  selection, mix levels and attention rules for sound are not known; the `.dsd` reader lives
+  in the game crate (move to `opensh-assets` when a second crate needs it).
 - `world::HullShape` (model bounds, funnels, eye mounts) overlaps the viewer's `hull.rs`;
   candidate for a shared helper in `opensh-app`.
 - Combat effects: the gun sprites (`EffectSprite::Spray`, `Glow`) are not set by the game
