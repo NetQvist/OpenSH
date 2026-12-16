@@ -1,5 +1,5 @@
 //! Sky banks pass (`documentation/rendering/sky-banks.md`): the data's cloud banks' puffs
-//! (`crate::sky_banks`) drawn as camera-facing sprites in the sky's rotation-only view, at a
+//! (`crate::sky_banks`) drawn as flat-lying sprites in the sky's rotation-only view, at a
 //! quarter of the 3D image's resolution, summed order-free into one picture: rgb the
 //! opacity-weighted colour, a the summed opacity (`shaders/sky_banks.wgsl`). The sky pass
 //! lights it like the cloud deck and puts it in front of the sky and the deck
@@ -26,9 +26,6 @@ const DOWNSCALE: u32 = 4;
 struct BanksUniforms {
     /// The sky's view and projection (rotation only, the viewer at the origin).
     view_proj: [[f32; 4]; 4],
-    /// The view's right and up axes (world).
-    right: [f32; 4],
-    up: [f32; 4],
 }
 
 #[repr(C)]
@@ -332,8 +329,6 @@ impl SkyBanksPass {
             view_proj: (camera.projection(input.aspect)
                 * Mat4::from_quat(camera.rotation.inverse()))
             .to_cols_array_2d(),
-            right: (camera.rotation * Vec3::X).extend(0.0).to_array(),
-            up: (camera.rotation * Vec3::Y).extend(0.0).to_array(),
         };
         queue.write_uniform(&self.uniforms, 0, bytemuck::bytes_of(&u));
         self.run = true;
@@ -477,6 +472,6 @@ mod tests {
     #[test]
     fn gpu_records_are_whole_vec4s() {
         assert_eq!(std::mem::size_of::<PuffRaw>(), 48);
-        assert_eq!(std::mem::size_of::<BanksUniforms>(), 96);
+        assert_eq!(std::mem::size_of::<BanksUniforms>(), 64);
     }
 }

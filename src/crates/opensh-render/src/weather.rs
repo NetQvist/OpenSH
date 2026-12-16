@@ -706,7 +706,8 @@ pub(crate) struct WeatherUniforms {
     /// change sweeps along (x, z: with the wind); w: 1 / the mask's span (1/m).
     pub wipe: [f32; 4],
     /// The data's clear-weather cloud layer (`weather.wgsl` `wx_thin_depth`): x its share
-    /// of the sky's look (0 = not drawn, [`thin_cloud_share`]); yzw unused.
+    /// of the sky's look (0 = not drawn, [`thin_cloud_share`]); y: the fog's share
+    /// ([`fog_share`]), by which the data sky's clouds fade into the fog; zw unused.
     pub thin: [f32; 4],
 }
 
@@ -1031,7 +1032,12 @@ pub fn haze_light(iso: Vec3, haze_srgb: Vec3, horizon: f32, fog_share: f32) -> V
     } else {
         clear
     };
-    haze_hue(haze_srgb) * (clear + (capped - clear) * fog_share.clamp(0.0, 1.0))
+    let fog_share = fog_share.clamp(0.0, 1.0);
+    // In fog the haze takes the colour's whole hue (the original's fog is the stored
+    // colour), but not the night tables' near-pure blues.
+    let full = fog_share * smoothstep(HAZE_FULL_HUE_LUMA.0, HAZE_FULL_HUE_LUMA.1, l);
+    haze_hue_share(haze_srgb, HAZE_HUE + (1.0 - HAZE_HUE) * full)
+        * (clear + (capped - clear) * fog_share)
 }
 
 /// How far the shared fog extinction `fog` is from the clear day's haze (0) to fog level 1
@@ -1055,6 +1061,11 @@ const HAZE_OVER_HORIZON: f32 = 1.0;
 /// only part of it, as the dark tables' near-pure blues (0, 2, 9 at night) would turn a
 /// lifted night horizon saturated blue (the original's night horizon is near black).
 fn haze_hue(haze_srgb: Vec3) -> Vec3 {
+    haze_hue_share(haze_srgb, HAZE_HUE)
+}
+
+/// [`haze_hue`] with `share` of the colour's hue.
+fn haze_hue_share(haze_srgb: Vec3, share: f32) -> Vec3 {
     let lin = Vec3::new(
         srgb_channel_to_linear(haze_srgb.x),
         srgb_channel_to_linear(haze_srgb.y),
@@ -1065,7 +1076,7 @@ fn haze_hue(haze_srgb: Vec3) -> Vec3 {
         return Vec3::ONE;
     }
     Vec3::ONE
-        .lerp(lin / l, HAZE_HUE)
+        .lerp(lin / l, share)
         .min(Vec3::splat(HAZE_HUE_MAX))
 }
 
@@ -1142,6 +1153,14 @@ const FILL_HUE_MAX: f32 = 2.0;
 
 /// Largest channel of [`haze_hue`] (per unit luminance).
 const HAZE_HUE_MAX: f32 = 1.4;
+
+/// Luminance (linear) of the haze colour over which the fog takes all of its hue
+/// ([`haze_light`]), from none at the first to all at the second. *Our choice*: the
+/// original's fog is the tables' `FogColor` as stored (GWX 19:35 haze 116–126, 141–146,
+/// 156–160 against the table's 126, 146, 160; GWX storm 62, 72, 80 as stored; observed by
+/// an agent playing the original game with the GWX mod pack, `notes/observed/presentation/
+/// clouds.md`), the night tables' blues (0, 2, 9) stay a share.
+const HAZE_FULL_HUE_LUMA: (f32, f32) = (0.005, 0.03);
 
 /// Share of the haze colour's hue the fog takes ([`haze_light`]).
 const HAZE_HUE: f32 = 0.6;
@@ -1619,6 +1638,8 @@ fn prepare_with_volume(
         // is as bright towards the sun as away from it, as the original's horizon is
         // (`FogColor`, 166, 176, 187 both ways at 08:00 and 16:00; ours 207 into the sun;
         // *our fit*, `notes/observed/presentation/daylight.md`, "Sixth round").
+        // How far fog veils the data sky's clouds (`sky.wgsl`).
+        u.thin[1] = fog_share(fog_shared);
         let forward = ALBEDO * 0.5 * mean_t * fog_share(fog_shared);
         u.fog_light = iso.extend(forward).to_array();
         let i = w.precipitation_intensity.clamp(0.0, 1.0);
@@ -1890,6 +1911,11 @@ fn fbm(size: u32, seed: u32, base: u32, gain: f32) -> Vec<f32> {
         amp *= gain;
     }
     out
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 #[cfg(test)]

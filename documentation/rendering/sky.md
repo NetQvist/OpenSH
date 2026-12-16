@@ -110,8 +110,13 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
   picture's size stacked from the top; the layer indices ride in the uniforms' spare `w`s).
 - **Clouds, fog**: the cloud deck is drawn over the picture as before (`weather.md`) and
   fades into the fog towards the horizon by the deck's cover (the data's clouds fog ends
-  lie inside the cloud dome); the picture itself gets fog only in rain or snow (the data's sky fog ends lie beyond the far
-  distance; the original's sky is the same in fog as clear).
+  lie inside the cloud dome); the picture itself is not fogged (the data's sky fog ends
+  lie beyond the far distance) but in rain or snow, veiled towards the band's colour by
+  the precipitation's own mist along the view (a drizzle a little, a storm wholly: the
+  original's storm sky is the tables' `FogColor`, `notes/observed/presentation/clouds.md`).
+  In fog the data's cloud banks over it fade into that colour (`sky-banks.md`). The sun
+  disc is drawn after the clouds and the precipitation's veil: a small crisp disc through
+  heavy fog, as the original shows it.
 - Below the horizon without an ocean the model's ground stays; under water nothing changes.
 
 Without the pictures (the viewer without data, tests) the model's sky is drawn.

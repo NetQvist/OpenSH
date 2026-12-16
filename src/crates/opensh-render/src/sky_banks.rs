@@ -12,20 +12,13 @@ use crate::effects::data_effect::{DataBitmap, curve_at};
 use crate::effects::rand3;
 use crate::scene::TextureData;
 
-/// How fast a puff fades as it grows around the viewer: its opacity over (half its size /
-/// its distance) to this power (*our choice*: drawn as the data gives it, GWX's overhead
-/// bank, hundreds of faint puffs each several times wider than its distance, veils the
-/// whole sky in a flat grey; at 2 a lighter veil stays).
-const ENCLOSED_FADE: f32 = 2.0;
-
-/// The puff's half size over its distance above which it fades (*our fit*: about 30°
-/// across).
-const ENCLOSED_REACH: f32 = 0.27;
-
-/// The puffs' opacity against the data's (*our fit* to the observer's screenshots of the
-/// original with GWX: read as the data gives it, the banks only grey the sky a little,
-/// where the screenshots show readable soft masses).
-const OPACITY_FIT: f32 = 4.0;
+/// The puffs' opacity against the data's. *Our fit* to an agent playing the original with
+/// the GWX mod pack (`notes/observed/presentation/clouds.md`): read as the data gives it,
+/// the overhead bank's hundreds of flat puffs (each wider than its height above the eye)
+/// sum to an even pale veil (straight up sRGB 150, 163, 172 in heavy fog at 19:35) where
+/// the original's sky is its picture with soft grey blotches (106-110, 128-132, 143-146);
+/// at this share 133, 149, 160.
+const OPACITY_FIT: f32 = 0.15;
 
 /// The cloud banks of a data set, with the textures their puffs use.
 #[derive(Debug, Clone, Default)]
@@ -107,13 +100,7 @@ pub(crate) fn puffs(banks: &[SkyBank], time: f64, tint: Vec3, out: &mut Vec<Puff
                     + (across * phi.cos() + around * phi.sin()) * rho
                     + dir * (speed * age)
                     + bank.drift * (b.wind * age);
-                // A puff around the viewer has no outline and would only veil the whole
-                // sky: faded out as it encloses the viewer (*our choice*, [`ENCLOSED_FADE`]).
-                let reach = (0.5 * size / position.length().max(1e-3) / ENCLOSED_REACH).max(1.0);
-                let opacity = OPACITY_FIT * opacity / reach.powf(ENCLOSED_FADE);
-                if opacity <= 1e-4 {
-                    continue;
-                }
+                let opacity = OPACITY_FIT * opacity;
                 out.push(Puff {
                     position,
                     size,

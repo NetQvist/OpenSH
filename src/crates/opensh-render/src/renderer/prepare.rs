@@ -518,8 +518,11 @@ impl Renderer {
         };
         if self.display_exposure.is_some() {
             // The data's sky is shown as stored: no overcast dimming of the sky pass
-            // (`weather::OVERCAST_SKY_SEEN` is the model sky's).
+            // (`weather::OVERCAST_SKY_SEEN` is the model sky's), and the fog is the tables'
+            // colour without the sun's forward glow (the original's heavy fog and storm
+            // haze are its `FogColor` as stored: notes/observed/presentation/clouds.md).
             frame_uniforms.weather.stars_y[3] = 0.0;
+            frame_uniforms.weather.fog_light[3] = 0.0;
         }
         self.glare.prepare(
             queue,

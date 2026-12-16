@@ -127,7 +127,10 @@ during the mission) belong to the simulation; the renderer only draws the curren
   the horizon (mean of four azimuths) × the clouds' mean transmittance; in fog (from level 1,
   `weather::fog_share`, log-linear from the clear day's haze) also at most that brightness
   (`HAZE_OVER_HORIZON` 1, *our fit*: the original's fogged sea fades to the horizon sky's
-  colour, ours had faded to a brighter white). The hue is capped at
+  colour, ours had faded to a brighter white). In fog the share of the hue rises to all
+  of it (by `fog_share`, for a colour of luminance 0.03 and up, `HAZE_FULL_HUE_LUMA`; *our
+  choice*): the original's heavy fog and storm haze are the tables' `FogColor` as stored
+  (`notes/observed/presentation/clouds.md`). The hue is capped at
   1.4 per channel (per unit luminance, `HAZE_HUE_MAX`): the night tables' pure blue drew a
   bright blue band on a night horizon the original shows near black. The original's horizon
   shows that colour (pale blue-grey by day, grey under a deck, blue at dusk; observed by an agent
@@ -163,7 +166,9 @@ during the mission) belong to the simulation; the renderer only draws the curren
 - **Haze towards the sun**: the fog's sun forward-scattering (Henyey–Greenstein 0.6) is drawn
   only in fog (times `fog_share`): the clear day's haze is as bright towards the sun as away
   from it, as the original's horizon is (the tables' `FogColor`, 166, 176, 187 both ways at
-  08:00 and 16:00; ours was 207 into the sun; *our fit*, daylight comparison).
+  08:00 and 16:00; ours was 207 into the sun; *our fit*, daylight comparison), and not
+  under the data's sky, whose fog is the tables' colour as stored (the original's heavy
+  fog towards the sun is not brighter: `notes/observed/presentation/clouds.md`).
 - **Rain and snow**: GPU particles (no buffers; position from a hash of the instance
   index, wrapped in a 24 m (rain) or 16 m (snow) box around the camera, falling at
   5.5–9 m/s or 0.7–1.3 m/s; snow drifts with 0.7 × the wind, rain with wind × |wind| / 45 m/s

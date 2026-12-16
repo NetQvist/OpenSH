@@ -188,10 +188,12 @@ the wake's colour (`env.md`, `ShipWakeAboveWaterColor`). OpenSH:
 - The banks' `SphereRadius`, `DepthBias` and `Weight` in sky-scene units; whether they are
   reflected in the sea.
 - `SunLightScale`, `SceneParameters`, `OverHorizon` / `UnderHorizon` / `LightOverHorizon`.
-- The banks' sizes as read (generator `SizeScale` × bitmap size × size curve 7 → 15–30)
-  put the horizon banks' puffs 20–75° wide and the overhead bank's wider than their
-  distance; whether the size curve multiplies so (the bitmaps carry no aspect ratio, and
-  `Alignement` 0 faces the camera). An agent playing the original with GWX sees long pale
-  streaks and soft blotches (`notes/observed/presentation/clouds.md`); OpenSH fits the
-  opacity and fades very wide puffs instead of changing the sizes
+- The banks' orientation: GWX's `FastParticleGenerator` bitmaps store no `Alignement`
+  (no such property in the file; OAE's `ParticleGenerator` sky effect has `Alignement` 2,
+  flat-lying) and no aspect. Our reading: flat-lying, as the sizes as read (generator
+  `SizeScale` × bitmap size × size curve 7 → 15–30) then give a horizon bank's puff as a
+  streak 20–57° long and 1–3° thick and the overhead bank's as wide patches, which is what
+  an agent playing the original with GWX sees (`notes/observed/presentation/clouds.md`).
+  Open: the overhead bank's puffs as read span most of the sky each, where the original's
+  blotches straight up are some 10–30° across; OpenSH fits their opacity
   (`documentation/rendering/sky-banks.md`).

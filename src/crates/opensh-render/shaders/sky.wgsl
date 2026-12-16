@@ -82,8 +82,19 @@ fn sky_banked(behind: vec3<f32>, view: vec3<f32>, deck_dist: f32, frag: vec2<f32
     let albedo = b.rgb / b.a;
     if frame.data_sky.tiles.w > 0.5 {
         // With the data's sky picture the puffs' colour is a display colour as the
-        // picture's is (keys × texture × the wake's colour), in the picture's radiance.
-        return behind * (1.0 - alpha) + albedo * frame.data_sky.sun.z * alpha;
+        // picture's is (keys × texture × the wake's colour), in the picture's radiance;
+        // in fog (level 1 and up) and rain or snow they fade into the band's colour as the
+        // scene's objects do, by the fog along their direction (the sky behind them is not
+        // fogged: the original's heavy-fog sky is fog-coloured puffs over its picture,
+        // notes/observed/presentation/clouds.md).
+        var puff = albedo * frame.data_sky.sun.z;
+        let w = frame.weather;
+        if wx_on() {
+            let fogged = max(w.thin.y, step(1e-6, w.precip.y));
+            let veil = (1.0 - exp(-wx_fog_depth(view, WX_FAR))) * fogged;
+            puff = mix(puff, frame.data_sky.band_color.rgb, veil);
+        }
+        return behind * (1.0 - alpha) + puff * alpha;
     }
     let w = frame.weather;
     let sun = frame.sun_dir.xyz;
@@ -191,28 +202,33 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let w = frame.weather;
     if frame.data_sky.tiles.w > 0.5 && !ground {
         // The data's sky picture replaces the model's sky, its haze band over the horizon
-        // in the tables' fog colour, the stars behind the picture's transparent parts, the
-        // sun disc in front; no fog on the sky (the data's sky fog ends lie beyond the far
-        // distance) but in rain or snow.
+        // in the tables' fog colour, the stars behind the picture's transparent parts; no
+        // haze or fog on the sky (the data's sky fog ends lie beyond the far distance), but
+        // rain or snow veil it towards the band's colour as stored (the original's storm
+        // sky is the tables' `FogColor`, notes/observed/presentation/clouds.md). The sun
+        // disc in front of the clouds, small and crisp.
         let el = degrees(asin(clamp(mu, -1.0, 1.0)));
         let pic = ds_sky(view);
         let air = transmittance(r, mu);
+        let ray = vec3<f32>(view.x, mu, view.z);
         var sky = pic.rgb * pic.a + (wx_stars(view, pixel) + wx_moon_disc(view, pixel)) * air * (1.0 - pic.a);
         sky = mix(sky, frame.data_sky.band_color.rgb, ds_band(el));
-        sky += ds_sun(view);
         if sky_has_clouds(deck) {
             let clouded = sky_clouded(sky, view, deck, deck_dx, deck_dy, in.clip.xy);
             // The clouds fade into the fog towards the horizon (the data's clouds fog
             // ends lie inside the cloud dome), the sky behind them does not.
             let cover = 1.0 - w.cloud_map2.z;
-            sky = mix(clouded, wx_fog_ray(clouded, vec3<f32>(view.x, mu, view.z), WX_FAR), cover);
+            sky = mix(clouded, wx_fog_ray(clouded, ray, WX_FAR), cover);
         }
-        // The data's cloud banks in front of the weather's clouds (as the original draws
-        // them: readable over its overcast sky).
-        sky = sky_banked(sky, view, deck.z, in.clip.xy);
         if wx_on() && w.precip.y > 0.0 {
-            sky = wx_fog_ray(sky, vec3<f32>(view.x, mu, view.z), WX_FAR);
+            // The precipitation's own mist (as thick as it falls), not the fog's.
+            let mist = wx_layer_depth(w.fog.z, w.fog.w, frame.camera_pos.y, ray.y, WX_FAR);
+            sky = mix(sky, frame.data_sky.band_color.rgb, 1.0 - exp(-mist));
         }
+        sky += ds_sun(view);
+        // The data's cloud banks in front of the weather's clouds and the fog (as the
+        // original draws them: readable over its overcast sky and in heavy fog).
+        sky = sky_banked(sky, view, deck.z, in.clip.xy);
         sky *= 1.0 - w.stars_y.w;
         return vec4<f32>(sky, 1.0);
     }

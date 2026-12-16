@@ -35,17 +35,17 @@ the opacity curve, colour from the keys, a random turn. Positions are the sky sc
   2250); only the angles matter.
 - `Weight` is not applied: as a share of gravity in these units it would drop every puff
   out of the sky within its 600 s life.
-- A puff wider than about 30° (half its size over its distance above `ENCLOSED_REACH`
-  0.27) is faded by that excess to the power `ENCLOSED_FADE` (2; *our fit*): drawn as the
-  data gives it, GWX's overhead bank (a hundred puffs, many wider than their distance)
-  veils the whole sky in flat grey; faded so, it leaves a soft blotchy texture overhead,
-  as an agent playing the original with GWX sees it (`notes/observed/presentation/
-  clouds.md`).
-- Opacity × `OPACITY_FIT` 4 (*our fit* to the same observations and the observer's
-  screenshots: as read, the banks only grey the sky a little). The data's blend mode is
-  alpha (`Blending` 0) and the puffs face the camera (`Alignement` 0, no aspect stretch in
-  the data); the textures' own alpha (mean 0.1–0.35) and the size and opacity curves are
-  applied as read.
+- The puffs lie flat (level quads). The generator (`FastParticleGenerator`) stores no
+  alignment and no aspect; flat-lying puffs at the data's sizes give what an agent playing
+  the original with GWX sees (`notes/observed/presentation/clouds.md`): a horizon bank's
+  puff (385–1100 units at 1100 out, 33–70 up) is a streak 20–57° long and 1–3° thick low
+  over the level view, the overhead bank's puffs are wide soft patches straight up.
+  Sizes, the textures' own alpha (mean 0.1–0.35) and the size and opacity curves are
+  applied as read; the blend mode is alpha (`Blending` 0).
+- Opacity × `OPACITY_FIT` 0.15 (*our fit*): as read, the overhead bank's hundreds of flat
+  puffs, each wider than its height, sum to an even pale veil straight up (sRGB 150, 163,
+  172 in GWX's heavy fog at 19:35, where the original shows its sky picture with soft grey
+  blotches, 106–110, 128–132, 143–146); at 0.15 it is 133, 149, 160.
 - The puffs keep their data spin (0 in every bank: no random turn).
 - The wake's colour (`UseShipWakeColor`; the colour tables' `ShipWakeAboveWaterColor`,
   linear, as the foam takes it) multiplies the puffs of the banks that ask for it.
@@ -53,11 +53,15 @@ the opacity curve, colour from the keys, a random turn. Positions are the sky sc
 ## Drawing (`pass::sky_banks`, `shaders/sky_banks.wgsl`, `sky.wgsl` `sky_banked`)
 
 Main view only, with any clouds setting but Off, outdoors over the sky background. The
-puffs are drawn as camera-facing sprites into a quarter-resolution `Rgba16Float` picture,
+puffs are drawn as flat-lying sprites into a quarter-resolution `Rgba16Float` picture,
 summed without sorting (rgb opacity × colour × texture, a opacity; the puffs are faint, so
 the sum stands for an optical depth). The sky pass (group 2) reads it where nothing else is
 drawn: coverage `1 − e^(−Σa)`. With the data's sky picture the mean colour is a display
-colour as the picture's (keys × texture × wake colour, in the picture's radiance). With
+colour as the picture's (keys × texture × wake colour, in the picture's radiance); in fog
+(level 1 and up, `fog_share`) and in rain or snow it fades into the band's colour (the
+tables' `FogColor` as stored) by the fog along the view, as the scene's objects do, while
+the sky picture behind is not fogged (the data's sky fog ends lie beyond the far distance):
+GWX's heavy fog then shows fog-coloured banks over its picture, as the original does. With
 the model sky it is lit as the flat deck is (its light from above over π ×
 `SKY_BANK_LIGHT` 1.6, *our fit*: the streaks a little paler than the cover, and the sun's
 forward lobe through it), then faded by the air out to the deck's distance along the view
