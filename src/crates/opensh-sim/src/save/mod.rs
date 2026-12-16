@@ -441,6 +441,7 @@ fn restore_units(
         crate::guns::equip_units(data.vfs, state, data.date, &fitted);
         crate::asw::equip_units(data.vfs, state, data.date, &fitted);
         crate::air::equip_units(data.vfs, state, data.date, &fitted);
+        crate::weapons::dated::equip_units(data.vfs, state, data.date, &fitted);
         crate::fire::equip_units(data.vfs, state, &fitted);
         crate::damage::keel::equip_units(data.vfs, state, &fitted);
         crate::collision::hull::equip_units(data.vfs, state, &fitted);

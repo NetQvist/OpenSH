@@ -10,7 +10,7 @@ Module `mission` (`src/crates/opensh-sim/src/mission/`; format: `notes/formats/m
 | Placement | Random radii first (`mission::placement::scatter`, before anything else): a group's `RandStartRadius` moves its units' starts together (stations kept), a unit's `RandStartRadius` its own start, a waypoint's `Radius` the waypoint; evenly over the disc, radii in km (*Likely*, as the campaign reads the same keys: `opensh_campaign::campaign::RADIUS_UNIT_M`); waypoints stay where written when only the start moves. Each draw is a hash of the scenario seed and what is placed (group, unit, waypoint index): one seed, one placement (a save's rebuild places alike), another seed another. The player's boat too (GWX: 7 missions start her within 1 or 15 km). Counted in `LoadReport::scattered`. |
 | Origin | The player's start (`Commander=1`), else the first unit, else 0 E / 0 N, at sea level. `Scenario::origin_lat_lon` is its latitude/longitude. |
 | Frame | `mission_frame_position(origin, Long, Lat, Height)` = `origin.delta_to(WorldPos::from_mission(..))` (`opensh-core::coords`, ADR 0014): map metres, wrapped across the date line, `y` = height. |
-| Units | Type 0..199 ship, 200..299 submarine, 300..305 aircraft (routes in `air`, see Aircraft); other types (land, ordnance) are skipped (`unsupported`), type 406 units become air bases. Skipped as well: mission date outside `GameEntryDate`..`GameExitDate`, or on the exit date at or after `GameExitTime` (`out_of_service`). A unit (a group: its command unit) whose `GameEntryDate` is the start date with a `GameEntryTime` later than the start waits dormant until then *(ours: the entry window read to the minute; GWX 25 units)*. Units with `DelayMin > 0` are spawned **dormant** (`delayed`, not skipped): not alive and `removed` until their delay runs out or a spawn event wakes them (see "Mission script"); a group waits whole with its command unit (the data puts `DelayMin` only on command units, 27/27). The data's only start delay is 99 days (`mission::UNTIL_SPAWNED_MIN`, the editor's "until spawned"); it holds a unit or group only when a spawn event names it or its group, else they are in play from the start (*Likely*: the academy's convoy, gun and torpedo courses hold their convoy or large merchant so without any event, yet their briefings, primary objectives and messages need them; `notes/formats/mis/README.md`). Before this the convoy course's whole convoy, escorts included, stayed out of play, and before the mission script only its command unit was skipped. The player's boat never waits. Classes come from `data::UnitCatalog` (built once per load; `load_mission_with` shares one), cached per class name; a class that fails to load skips its units with one warning (`missing_classes`). The class decides ship or submarine. Submarine classes get their torpedo fit for the mission year (`weapons::load_submarine_fit`, registered before the first spawn; missing fit: warning, no tubes). |
+| Units | Type 0..199 ship, 200..299 submarine, 300..305 aircraft (routes in `air`, see Aircraft); land units (306, 400..499) become land sites ("Land units" below), type 406 units air bases, naval bases (407) nothing (no model, as in the campaign); ordnance types in unit sections (none in any set: minefields and nets are `[OrdnanceUnit N]`, read by `hazards`) and unknown codes are skipped (`unsupported`). Skipped as well: mission date outside `GameEntryDate`..`GameExitDate`, or on the exit date at or after `GameExitTime` (`out_of_service`). A unit (a group: its command unit) whose `GameEntryDate` is the start date with a `GameEntryTime` later than the start waits dormant until then *(ours: the entry window read to the minute; GWX 25 units)*. Units with `DelayMin > 0` are spawned **dormant** (`delayed`, not skipped): not alive and `removed` until their delay runs out or a spawn event wakes them (see "Mission script"); a group waits whole with its command unit (the data puts `DelayMin` only on command units, 27/27). The data's only start delay is 99 days (`mission::UNTIL_SPAWNED_MIN`, the editor's "until spawned"); it holds a unit or group only when a spawn event names it or its group, else they are in play from the start (*Likely*: the academy's convoy, gun and torpedo courses hold their convoy or large merchant so without any event, yet their briefings, primary objectives and messages need them; `notes/formats/mis/README.md`). Before this the convoy course's whole convoy, escorts included, stayed out of play, and before the mission script only its command unit was skipped. The player's boat never waits. Classes come from `data::UnitCatalog` (built once per load; `load_mission_with` shares one), cached per class name; a class that fails to load skips its units with one warning (`missing_classes`). The class decides ship or submarine. Submarine classes get their torpedo fit for the mission year (`weapons::load_submarine_fit`, registered before the first spawn; missing fit: warning, no tubes). |
 | Spawn | Position as above, heading from `Heading` (degrees), speed from `Speed` (knots), side 0 neutral / 1 Allies / 2 Axis. The first commander submarine is the player and gets no helmsman. |
 | AI | Every other unit gets a `Route`: its waypoints (map metres → frame), speeds per waypoint (knots → m/s; `Speed=0` keeps the current speed *(guess; 10 of 500 stock ship waypoints)*), `Loop` = 0-based waypoint index jumped to with `LoopProbability` % (stock: every `Loop` is 0, 42/42; GWX 81/98), hold course at the end, or with `DeleteOnLastWaypoint` leave the mission there (see "Mission script", Leaving; aircraft fly home, see Aircraft). A group member without waypoints follows the command unit's path shifted by its start offset (keeps station). Submarines below the surface get a depth order (`-Height`). |
 | Time | `Year`..`Minute` are the local clock of the origin's nautical time zone (UTC + longitude / 15° rounded, `mission::clock_zone_hours`); `load_mission` converts them to UTC (`Scenario::start_utc`) and keeps the zone in `Scenario::clock_offset_h`. Built-in scenarios and patrols give UTC (offset 0). Fitted to the original's sunrise, sunset and sun bearings by the game clock (`notes/observed/presentation/daylight.md`). |
@@ -79,7 +79,21 @@ ships, 106 submarines, 498 land), 57 values, 670 of 687 in their class. The miss
 loadout the class lacks (GWX `DBJU87Stuka` / `3x500Kg Bombs` 12, `TBAvenger` /
 `2x100Kg Bombs` 4; OAE `LBJU88` / `5x250Kg Bombs` 5 ...): they carry the fallback.
 
-Not applied yet: report intervals and random groups (the campaign's; see "Keys").
+Not applied: report intervals and random groups. Among the missions OpenSH offers (single
+missions, academy, museum) no unit has a report interval and no file has a random group;
+only GWX multiplayer files carry them (one unit's `ReportPosMin`, five files' random
+groups), and multiplayer is out of scope. Both are the campaign's
+(`campaign/living-world.md`; see "Keys").
+
+### Land units
+
+A mission's land units (`Type` 306 and 400..499) but air and naval bases are land sites
+(`mission::land::site_specs`, then `land::add_sites`, `simulation/land-defences.md`): their
+guns on the mission date, kind, side, heading, crew rating and `Loadout` as the campaign's
+land layer gives them, placed after the random radii, in service by the same entry and
+exit window as the units (counted in `LoadReport::land_sites`). They never leave. Data:
+among the missions OpenSH offers, no land unit but one GWX air base. Test
+`mission::land` (a battery becomes a site, an air base does not).
 
 ### Fit date
 
@@ -94,8 +108,12 @@ own in every group of the three sets, so the units' keys decide. Saved (`fit_dat
 unit). Campaign traffic is fitted for the campaign date (its layers' `CfgDate` picks the
 class version only, `campaign/living-world.md`); `spawn_group` stamps that date into every
 new AI unit without a `CfgDate`, so a save restored into a scenario of the patrol's start date
-rebuilds the same fits (guns, depth charges, aircraft racks). Not per unit: a submarine's torpedo fit
-(the mission's year) and the drawn model, assembled for the mission date.
+rebuilds the same fits (guns, depth charges, aircraft racks). An AI submarine whose fit date
+lies in another year than the scenario carries its class's tubes and default load of that
+year (`weapons::dated::equip_units`, after the class's fit of the scenario year;
+`WeaponsState::refit`; also for campaign groups and restored units). The game draws each AI
+unit's model assembled for its fit date (`UnitView::fit_date`; `game/rendering.md`,
+"Models"), so the guns, radar and other `.eqp` gear shown are those the simulation fits.
 
 In the data most AI units carry an earlier date (`real_missions_fit_dates_and_air_groups`,
 every mission): stock 576 of 618 spawned AI units fitted for their `CfgDate` (576 earlier
@@ -153,9 +171,9 @@ view, group `DeleteOnLastWaypoint` / `EvolveFromEntryDate` (units carry their ow
 report keys
 (`ReportPosMin`, `ReportPosProbability`, `SecondsUntilReport`: the campaign's contact
 reports, `documentation/campaign/living-world.md`; among playable missions only one GWX
-multiplayer unit has one), `NextWP` (always 0), random groups (the campaign's spawner with
-its radius and formations; among playable missions only GWX multiplayer files carry them),
-ordnance (read by `hazards`) and map notes (not shown yet). Anything else the parser does
+multiplayer unit has one; multiplayer is out of scope), `NextWP` (always 0), random groups
+(the campaign's spawner with its radius and formations; among the missions only GWX
+multiplayer files carry them), ordnance (read by `hazards`) and map notes (not shown yet). Anything else the parser does
 not take is logged once at load (`mission: keys not read`). Real data:
 `real_missions_keys_explained` (below).
 

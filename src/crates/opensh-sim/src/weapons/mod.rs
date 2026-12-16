@@ -13,9 +13,11 @@
 //! - This module: the weapons table ([`WeaponsState`]), fire orders and the per-tick update.
 //!
 //! Submarine fits are registered by class name ([`WeaponsState::register_fit`]) before the
-//! boat is spawned; [`WeaponsState::on_spawn`] then loads its tubes. Torpedo classes are
+//! boat is spawned; [`WeaponsState::on_spawn`] then loads its tubes; [`dated`] refits the AI
+//! boats whose `CfgDate` lies in another year. Torpedo classes are
 //! added to [`SimState::classes`] lazily, at the first shot of each type.
 
+pub mod dated;
 mod flight;
 mod launch;
 mod launcher;

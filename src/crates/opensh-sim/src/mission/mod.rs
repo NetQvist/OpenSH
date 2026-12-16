@@ -11,6 +11,7 @@
 //! debriefing from it.
 
 pub mod debrief;
+pub mod land;
 pub mod mis;
 pub mod placement;
 pub mod script;
@@ -79,8 +80,13 @@ pub struct LoadReport {
     pub spawned: usize,
     /// Classes that failed to load, with the number of units skipped for each.
     pub missing_classes: BTreeMap<String, usize>,
-    /// Units skipped because their type is not simulated yet (aircraft, land, ordnance).
+    /// Units skipped because their type is no unit's: ordnance types in unit sections (none
+    /// in any set: minefields and nets are `[OrdnanceUnit N]`, read by `hazards`) and
+    /// unknown codes. Land units are not counted: they become land sites
+    /// ([`land_sites`](Self::land_sites)) or air bases.
     pub unsupported: usize,
+    /// Land units placed as land sites ([`land::site_specs`], `crate::land`).
+    pub land_sites: usize,
     /// Units skipped because the mission date lies outside their entry/exit dates.
     pub out_of_service: usize,
     /// Units spawned dormant: they enter after their start delay or when an event spawns
@@ -310,6 +316,15 @@ pub fn load_mission_as(
         fit_chosen_boat(&mut scenario.state, p, &basic, &fit);
     }
     crate::hazards::add_mission_fields(&mut scenario.state, &bytes, i64::from(date));
+    // The land units as land sites (placed as the units are).
+    if let Some(origin) = scenario.state.mission_origin {
+        let specs = land::site_specs(&placement::scatter(&file, seed).0, origin);
+        if !specs.is_empty() {
+            let catalog = crate::land::LandCatalog::build(vfs);
+            scenario.report.land_sites =
+                crate::land::add_sites(&mut scenario.state, vfs, &catalog, date, &specs).len();
+        }
+    }
     let r = &scenario.report;
     tracing::info!(
         path,
@@ -426,6 +441,8 @@ pub fn finish_scenario_with(
     crate::asw::equip(vfs, state, date);
     crate::sensors::library::equip_with(vfs, state, date, equipment);
     crate::air::equip(vfs, state, date);
+    let ids: Vec<UnitId> = state.ids().collect();
+    crate::weapons::dated::equip_units(vfs, state, date, &ids);
     crate::fire::equip(vfs, state);
     crate::damage::keel::equip(vfs, state);
     crate::collision::hull::equip(vfs, state);
@@ -904,7 +921,10 @@ impl Spawner {
         load_fit: &mut impl FnMut(&str) -> Option<SubmarineFit>,
     ) -> Option<Admitted> {
         let Some(type_kind) = kind_of_type(unit.type_code) else {
-            report.unsupported += 1;
+            // Land units become land sites or air bases after the spawn (`land`).
+            if !land::is_land_type(unit.type_code) {
+                report.unsupported += 1;
+            }
             return None;
         };
         if (unit.entry_date > 0 && unit.entry_date > self.date)
@@ -1208,6 +1228,7 @@ pub fn spawn_group(
     crate::guns::equip_units(vfs, state, date, &ids);
     crate::asw::equip_units(vfs, state, date, &ids);
     crate::air::equip_units(vfs, state, date, &ids);
+    crate::weapons::dated::equip_units(vfs, state, date, &ids);
     crate::fire::equip_units(vfs, state, &ids);
     crate::damage::keel::equip_units(vfs, state, &ids);
     crate::collision::hull::equip_units(vfs, state, &ids);

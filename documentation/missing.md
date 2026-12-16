@@ -27,11 +27,6 @@ Constants that observation could confirm, by priority: `open-values.md`.
    from the sun and its glitter into the sun weaker; the night sea's hue; the towers' lit
    sides darker than the original's by day; the overcast hulls darker. M (tuning);
    `opensh-render`.
-9. **Mission keys not applied** (`simulation/missions.md`): report intervals and random
-   groups; land units other than sites and the ordnance types are skipped. An AI unit's
-   `CfgDate` fits its weapons and sensors, but its model is drawn as fitted on the mission
-   date, and a submarine's torpedoes follow the mission's year. M; `opensh-sim`,
-   `opensh-campaign`, `opensh`.
 10. **Campaign air rules** (`campaign/air-patrols.md`): more aircraft for a large target (the
     air strike file's step 3.4); air patrols ignore weather other than fog. S each;
     `opensh-campaign`, `opensh-sim`. (The lines 4609 and 4612–4614 stay unused for want of a

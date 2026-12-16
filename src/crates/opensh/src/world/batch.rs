@@ -334,6 +334,7 @@ mod tests {
                         path: u.model.to_string(),
                         fitted: Vec::new(),
                         deck_cargo: None,
+                        date: None,
                     },
                 )
             };

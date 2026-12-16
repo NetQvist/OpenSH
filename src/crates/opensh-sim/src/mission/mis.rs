@@ -422,7 +422,8 @@ pub const UNAPPLIED: &[(&str, &str)] = &[
     (
         "Unit.ReportPosMin",
         "position reports are the campaign's (opensh-campaign world::reports); no single, \
-         academy or museum unit has one, one multiplayer unit does",
+         academy or museum unit has one, one multiplayer unit does (multiplayer is out of \
+         scope)",
     ),
     ("Unit.ReportPosProbability", "with ReportPosMin"),
     (

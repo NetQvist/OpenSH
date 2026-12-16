@@ -129,6 +129,10 @@ pub struct UnitView {
     /// The deck cargo the ship shows (a library root, `deck_cargo`): its model hangs on
     /// the model's deck-cargo nodes. `None` without.
     pub deck_cargo: Option<Arc<str>>,
+    /// The date (`YYYYMMDD`) the unit's model is fitted for: an AI unit's `CfgDate`
+    /// (`UnitInfo::fit_date`, `documentation/simulation/missions.md` "Fit date"); `None`:
+    /// the scenario date.
+    pub fit_date: Option<u32>,
 }
 
 /// Rated shaft revolutions per minute per knot of the plant's flank speed when the data
@@ -235,6 +239,7 @@ impl Default for UnitView {
             shaft_share: 0.0,
             radar_aerial: None,
             deck_cargo: None,
+            fit_date: None,
         }
     }
 }
@@ -534,6 +539,7 @@ impl Snapshot {
                     shaft_share: shaft_share(state, id),
                     radar_aerial: state.sensors.radar.aerial(id),
                     deck_cargo: info.deck_cargo.clone(),
+                    fit_date: info.fit_date,
                 }
             })
             .collect();

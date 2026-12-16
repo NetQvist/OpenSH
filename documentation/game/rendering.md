@@ -16,7 +16,9 @@
   is the still's one extra input. The still logs what each part holds
   (`Scene3d::log_parts`).
 - **Models** (`world.rs`): each distinct unit model (`UnitView::model`) is assembled once with
-  `opensh_assets::load_unit` (equipment for the mission date) and uploaded; every live
+  `opensh_assets::load_unit` (equipment for the mission date; an AI unit whose `CfgDate`
+  differs, `UnitView::fit_date`, in a slot of its own per date, `world::date_key`, so its
+  guns and gear are drawn as the simulation fits them) and uploaded; every live
   unit is one set of instances at its pose. A unit whose model fails to load is drawn as a
   magenta box. Sunk units keep being drawn at the pose the simulation gives them (they go
   under).

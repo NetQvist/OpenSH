@@ -1750,3 +1750,17 @@ fn below_the_launch_depth_shots_and_door_orders_are_refused() {
         }
     }
 }
+
+#[test]
+fn a_refit_gives_a_boat_the_tubes_of_another_fit() {
+    let (mut state, boat, _) = scenario(None);
+    assert_eq!(state.weapons.tubes(boat).len(), 5);
+    let later = SubmarineFit {
+        fore_tubes: 4,
+        aft_tubes: 0,
+        tubes: vec![Some(0); 4],
+        ..fit()
+    };
+    state.weapons.refit(boat, &later);
+    assert_eq!(state.weapons.tubes(boat).len(), 4);
+}

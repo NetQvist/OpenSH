@@ -31,6 +31,8 @@ pub(super) enum Job {
         fitted: Vec<EquipmentEntry>,
         /// The ship's deck cargo (`UnitOptions::deck_cargo`); `None`: none.
         deck_cargo: Option<String>,
+        /// The date the model is fitted for when not the world's (`UnitOptions::date`).
+        date: Option<u32>,
     },
     /// A torpedo class's model from its library.
     Torpedo {
@@ -161,13 +163,15 @@ pub(super) fn build(
             path,
             fitted,
             deck_cargo,
+            date,
         } => {
-            let built = if fitted.is_empty() && deck_cargo.is_none() {
+            let built = if fitted.is_empty() && deck_cargo.is_none() && date.is_none() {
                 load_model(vfs, cache, &path, options)
             } else {
                 let options = UnitOptions {
                     fitted,
                     deck_cargo,
+                    date: date.or(options.date),
                     ..options.clone()
                 };
                 load_model(vfs, cache, &path, &options)
