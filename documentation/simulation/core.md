@@ -66,8 +66,12 @@ ticks a second and a snapshot 0.10 ms, off the render thread.
   an `IdSet` iterated in id order (or sorts the pairs), so contacts, events and random draws
   come in the same order. Visual sensors query the widest range any target shown could have
   against the observer (the culling bound below, from the largest terms over the targets);
-  hydrophone and sonar the set's maximum range; collisions the pairs within twice the
-  largest half-diagonal; avoidance the neighbour range with the fastest hull's look-ahead.
+  hydrophone and sonar the set's maximum range; collisions the hulls within twice the
+  largest half-diagonal of each hull in play; avoidance the neighbour range with the
+  fastest hull's look-ahead, and the minefields and nets near a hull from the hazards'
+  index of fields (`hazards::near_fields`). Searchlights gather the ships and surfaced
+  boats once a tick, not once per light. The weather's visibility at each unit works out
+  the conditions "here" once a tick (`weather::visibility_field`).
   A sensor pass also visits every target whose track is not idle (`sensors::TrackTable`
   keeps the set per observer beside its sparse row of tracks, `broad::SparseRow`; an idle
   track out of reach would not change), so contacts

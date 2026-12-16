@@ -937,6 +937,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         .is_some_and(|w| w.field_amplitude() > 0.0)
     {
         // Units streamed out of the patrol (`removed`) are never looked at.
+        let visibility_at = crate::weather::visibility_field(state);
         fill_live(
             local_visibility,
             n,
@@ -946,8 +947,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 if gone(state, id) {
                     env.visibility
                 } else {
-                    crate::weather::visibility_at(state, state.bodies[id.index()].position)
-                        * visibility_scale
+                    visibility_at(state.bodies[id.index()].position) * visibility_scale
                 }
             },
         );

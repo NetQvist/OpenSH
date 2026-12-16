@@ -212,7 +212,13 @@ fn barrier_margin(me: &Hull, v: DVec2, barriers: &[Barrier]) -> f64 {
 /// hold or mine it: an active field whose owner threatens the unit (a ship only by a field
 /// of a known other side, `FieldOwner::threatens_ship`), a net whose top the keel reaches
 /// (a surfaced boat passes over), a minefield whose shallowest mines the keel reaches.
-fn barriers(state: &SimState, me: &Hull, range: f64, out: &mut Vec<Barrier>) {
+fn barriers(
+    state: &SimState,
+    me: &Hull,
+    range: f64,
+    out: &mut Vec<Barrier>,
+    near: &mut Vec<usize>,
+) {
     out.clear();
     let fields = state.hazards.fields();
     if fields.is_empty() {
@@ -232,8 +238,15 @@ fn barriers(state: &SimState, me: &Hull, range: f64, out: &mut Vec<Barrier>) {
     };
     let now = state.tick.seconds();
     let net_top = state.hazards.config.net_top;
-    for f in fields {
-        if !f.active_at(now) || !f.near(me.position, range) {
+    // Every field when pairing by brute force (`SimState::set_brute_force_pairs`).
+    if state.scratch.brute_force {
+        near.clear();
+        near.extend((0..fields.len()).filter(|&fi| fields[fi].near(me.position, range)));
+    } else {
+        state.hazards.near_fields(me.position, range, near);
+    }
+    for f in near.iter().map(|&fi| &fields[fi]) {
+        if !f.active_at(now) {
             continue;
         }
         let threatened = if ship {
@@ -402,6 +415,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
         state.avoid.rows.resize(n, Row::default());
     }
     note_wishes(state, orders);
+    state.hazards.refresh_cache();
     let mut scratch = std::mem::take(&mut state.scratch.avoid);
     let AvoidScratch {
         hulls,
@@ -409,6 +423,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
         walls,
         extra,
         near,
+        fields_near,
     } = &mut scratch;
     refill(hulls, state.live_ids().filter_map(|id| hull(state, id)));
     extra.clear();
@@ -439,7 +454,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
             neighbours(state, hulls, me, near, others);
             let speed = want_speed.unwrap_or(state.bodies[i].speed.max(0.0));
             let reach = speed.max(me.velocity.length()) * LOOK_AHEAD + NEIGHBOUR_MARGIN;
-            barriers(state, me, reach, walls);
+            barriers(state, me, reach, walls, fields_near);
             let shoal = Shoal::of(state, me);
             let floor = |c: f64, v: f64| shoal.as_ref().map_or(f64::INFINITY, |s| s.margin(c, v));
             let heading = state.bodies[i].heading;
@@ -495,6 +510,8 @@ pub(crate) struct AvoidScratch {
     walls: Vec<Barrier>,
     /// Orders added (restored course and speed, avoiding orders).
     extra: Vec<Order>,
+    /// The minefields and nets near the hull deciding (`hazards::near_fields`).
+    fields_near: Vec<usize>,
     /// The hulls by position (broad phase).
     near: Near,
 }

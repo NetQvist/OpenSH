@@ -343,6 +343,11 @@ fn contact(
 }
 
 /// Finds and resolves this tick's collisions (after physics).
+/// Up to this many units in play, collision pairs them with every hull by a plain loop
+/// rather than an index of every hull (*our choice*, performance only; either finds the same
+/// contacts).
+const FEW_IN_PLAY: usize = 8;
+
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let mut scratch = std::mem::take(&mut state.scratch.collision);
     let CollisionScratch {
@@ -363,12 +368,17 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     state.collisions.pairs.clear();
     // The broad phase: the pairs of shapes within the largest two half-diagonals, in the
     // order of a loop over every pair (every pair when comparing with the brute force).
-    index.rebuild(
-        shapes
-            .iter()
-            .enumerate()
-            .map(|(k, s)| (k as u32, s.bound.centre.x, s.bound.centre.y)),
-    );
+    // With only a few units in play their pairs are found by a plain loop (no index).
+    let in_play = shapes.iter().filter(|s| state.detail.full(s.id)).count();
+    let indexed = state.scratch.brute_force || in_play > FEW_IN_PLAY;
+    if indexed {
+        index.rebuild(
+            shapes
+                .iter()
+                .enumerate()
+                .map(|(k, s)| (k as u32, s.bound.centre.x, s.bound.centre.y)),
+        );
+    }
     // A NaN size (odd data) widens the search to every pair, as the full loop tests them.
     let widest = shapes
         .iter()
@@ -381,12 +391,39 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             }
         });
     near.clear();
-    let reach = if state.scratch.brute_force {
-        f64::INFINITY
+    if state.scratch.brute_force {
+        index.pairs(f64::INFINITY, near);
     } else {
-        2.0 * widest
-    };
-    index.pairs(reach, near);
+        // Only a pair with a unit in play can touch (below): look around those alone, not
+        // across a harbour of moored ships out of play.
+        let reach = 2.0 * widest;
+        for (k, s) in shapes.iter().enumerate() {
+            if !state.detail.full(s.id) {
+                continue;
+            }
+            let k = k as u32;
+            let mut add = |j: u32| {
+                if j != k {
+                    near.push((k.min(j), k.max(j)));
+                }
+            };
+            if indexed {
+                index.query(s.bound.centre.x, s.bound.centre.y, reach, add);
+            } else {
+                // Not "beyond": a NaN size or position pairs, as the index does.
+                let c = s.bound.centre;
+                for (j, o) in shapes.iter().enumerate() {
+                    let beyond = c.distance(o.bound.centre).partial_cmp(&reach)
+                        == Some(std::cmp::Ordering::Greater);
+                    if !beyond {
+                        add(j as u32);
+                    }
+                }
+            }
+        }
+        near.sort_unstable();
+        near.dedup();
+    }
     for &(i, j) in near.iter() {
         let (a, b) = (&shapes[i as usize], &shapes[j as usize]);
         // Two ships out of play pass through each other (`detail`; neither avoids).

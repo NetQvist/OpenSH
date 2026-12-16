@@ -152,10 +152,29 @@ pub fn update(state: &mut SimState) {
     }
     let dark = crate::land::dark(state);
     let tick = state.tick;
+    // The units a light can turn on (live ships and surfaced boats), gathered once.
+    let candidates: Vec<UnitId> = if dark {
+        state
+            .live_ids()
+            .filter(|&id| {
+                let u = &state.units[id.index()];
+                u.alive
+                    && !u.removed
+                    && match u.kind {
+                        UnitKind::Ship => true,
+                        UnitKind::Submarine => SubmarineParams::surfaced(&state.bodies[id.index()]),
+                        _ => false,
+                    }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     for i in 0..state.searchlights.lights.len() {
         let l = &state.searchlights.lights[i];
         let target = if dark {
-            origin(state, l).and_then(|(from, side)| nearest_spotted(state, l, from, side))
+            origin(state, l)
+                .and_then(|(from, side)| nearest_spotted(state, &candidates, l, from, side))
         } else {
             None
         };
@@ -170,24 +189,15 @@ pub fn update(state: &mut SimState) {
 /// The nearest contact within reach the light's owner has spotted.
 fn nearest_spotted(
     state: &SimState,
+    candidates: &[UnitId],
     l: &Searchlight,
     from: DVec3,
     side: crate::state::Side,
 ) -> Option<u32> {
-    state
-        .ids()
-        .filter(|&id| {
-            let u = &state.units[id.index()];
-            let b = &state.bodies[id.index()];
-            u.alive
-                && !u.removed
-                && crate::sensors::acoustic::hostile(side, u.side)
-                && match u.kind {
-                    UnitKind::Ship => true,
-                    UnitKind::Submarine => SubmarineParams::surfaced(b),
-                    _ => false,
-                }
-        })
+    candidates
+        .iter()
+        .copied()
+        .filter(|&id| crate::sensors::acoustic::hostile(side, state.units[id.index()].side))
         .map(|id| (id, horizontal(state.bodies[id.index()].position - from)))
         .filter(|&(id, d)| {
             d <= REACH_M

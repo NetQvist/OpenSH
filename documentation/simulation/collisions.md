@@ -22,8 +22,10 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
   her highest box is 2.9 m down: a ship of more than 2.9 m draught strikes her there, a
   deep boat passes under every keel.
 - *Detection*: broad phase: the pairs of centres within twice the largest half-diagonal of
-  the hulls' bounds (`broad::SweepIndex::pairs`, in the order of a loop over every pair),
-  then the pair's horizontal distance, then separating axes on the two bounds (the bound of
+  the hulls' bounds that have a hull in play (`detail`; two hulls out of play pass through
+  each other), in the order of a loop over every pair: each hull in play looks up the others
+  in an index of every hull (`broad::SweepIndex::query`), or, with at most 8 hulls in play
+  (`FEW_IN_PLAY`, *our choice*), tests every hull directly; then the pair's horizontal distance, then separating axes on the two bounds (the bound of
   each hull's boxes) plus the vertical overlap. Only such a close pair tests boxes: each
   hull's boxes that reach the other's bound, against each other (separating axes on the
   two rectangles and the vertical overlap). Two ships out of play never collide

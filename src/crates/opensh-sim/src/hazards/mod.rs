@@ -666,7 +666,25 @@ impl std::fmt::Debug for FieldCache {
 
 impl HazardState {
     /// Brings [`FieldCache`] up to the fields.
-    fn refresh_cache(&mut self) {
+    /// The fields whose bounds come within `reach` of `c` (exactly [`Field::near`]), in
+    /// field order, into `out`; from the cache (`refresh_cache` first).
+    pub(crate) fn near_fields(&self, c: DVec2, reach: f64, out: &mut Vec<usize>) {
+        out.clear();
+        let cache = &self.cache;
+        // A bounds box within `reach` of `c` has its centre within its circle's radius plus
+        // `reach` × √2 of `c`.
+        let radius = cache.widest + reach * std::f64::consts::SQRT_2 + 1.0;
+        cache.index.query(c.x, c.y, radius, |fi| {
+            let f = fi as usize;
+            if bounds_near(cache.bounds[f], c, reach) {
+                out.push(f);
+            }
+        });
+        out.sort_unstable();
+        out.dedup();
+    }
+
+    pub(crate) fn refresh_cache(&mut self) {
         if self.cache.fields == self.fields.len() {
             return;
         }

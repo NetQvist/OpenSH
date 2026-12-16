@@ -1056,16 +1056,20 @@ pub fn conditions_at(state: &SimState, p: glam::DVec3) -> Option<Conditions> {
 /// own value so a hand-set visibility still holds where the weather is "here". Without a
 /// dynamic weather, the environment's visibility.
 pub fn visibility_at(state: &SimState, p: glam::DVec3) -> f64 {
+    visibility_field(state)(p)
+}
+
+/// [`visibility_at`] for many positions: the weather "here" worked out once.
+pub fn visibility_field(state: &SimState) -> impl Fn(glam::DVec3) -> f64 + '_ {
     let env = state.sensors.environment.visibility;
-    match state.weather.as_ref().filter(|w| w.field_amplitude() > 0.0) {
-        Some(w) => {
-            let here = w.visibility_m();
-            if here > 0.0 {
-                env * w.visibility_at(p.x, p.z) / here
-            } else {
-                env
-            }
-        }
+    let field = state
+        .weather
+        .as_ref()
+        .filter(|w| w.field_amplitude() > 0.0)
+        .map(|w| (w, w.visibility_m()))
+        .filter(|&(_, here)| here > 0.0);
+    move |p: glam::DVec3| match field {
+        Some((w, here)) => env * w.visibility_at(p.x, p.z) / here,
         None => env,
     }
 }
