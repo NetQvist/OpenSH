@@ -59,10 +59,10 @@ What the periscope stations show besides the 3D view while the scope rises and g
 
 - **Under water**: the camera at the drawn head ("Periscope masts") shows the water volume
   ("Under water"): the surface as a band above, the own bow standing up into the view below
-  the centre (the casing seen from the head). On top, under the page, about ten small
-  bubbles rise through the lens (0.06–0.14 of the lens a second, a little wobble, radius
-  0.3–0.9 % of the lens, a pale rim with a highlight) while the head is less than 4 m under
-  (`BUBBLE_DEPTH`, *ours*; observed only near the surface).
+  the centre (the casing seen from the head). The bubbles in the view are the hull's own,
+  rising in the water off the casing and the tower (the data's generators,
+  `propeller-wash.md`, "Hull bubbles"); nothing is drawn on the lens (flat rings over the
+  optic read as marks on the glass).
 - **Breaking the surface**: the camera passes the waterline (the split view of "Under
   water"); then, for `WET_SECONDS` (1 s, observed: the waterline over the lens settled and
   cleared over about a second), the lens is milky (a pale veil fading out), runnels of water
@@ -75,7 +75,7 @@ What the periscope stations show besides the 3D view while the scope rises and g
 - **Reticle**: the stock pages' engine-drawn cross-hair and rulers are drawn over all of it,
   the cover included (`ui/hud/optics.md`).
 - The effects are UI commands of `GameHud::present` inside the optic's opening (under the
-  circle mask and the page), three procedural textures made once (bubble, runnels, front).
+  circle mask and the page), two procedural textures made once (runnels, front).
 - **Still sequence** (`tools/local/game/scope/raise/`, a local helper renders the attack
   periscope headless every 0.2 s while raising 4 s and lowering 5 s as observed, stock VIIC
   settled 150 s at periscope depth, calm): black to 0.6 s (observed 0.4 s), the glow from the

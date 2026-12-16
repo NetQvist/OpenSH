@@ -1401,7 +1401,7 @@ pub struct GameHud {
     commands: Vec<UiCommand>,
     /// The event camera's window and icons over the HUD ([`Self::set_event_cam`]).
     event_cam: Option<EventCamHud>,
-    /// The periscope eyepiece's bubbles and lens water (set each frame by the game).
+    /// The periscope eyepiece's lens water (set each frame by the game).
     pub eyepiece: crate::eyepiece::Eyepiece,
     /// The message log's lines, kept between frames ([`HudContext::log_lines`]).
     pub log_lines: LogLines,
@@ -1770,7 +1770,7 @@ impl GameHud {
                         out.push(UiCommand::Fill { dst, color: black });
                     }
                 }
-                // Bubbles and lens water, under the page (its cover and reticle on top).
+                // Lens water, under the page (its cover and reticle on top).
                 let lens = UiRect::new(r.x, r.y, r.w, r.h);
                 out.extend(self.eyepiece.commands(renderer, lens));
                 if area.circular {

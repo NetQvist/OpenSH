@@ -87,6 +87,6 @@ from the bottom up at 2.8–3.2 s, black from about 3.4 s.
 
 ## OpenSH use
 `src/crates/opensh-ui/src/hud/scope.rs` (lever, cover, stock reticle),
-`src/crates/opensh/src/eyepiece.rs` (marker, cover share, bubbles, lens water),
+`src/crates/opensh/src/eyepiece.rs` (marker, cover share, lens water; the bubbles are the hull's in the 3D view),
 `documentation/ui/README.md` ("Periscope lever, height scale and cover"),
 `documentation/rendering/periscope.md` ("Periscope eyepiece").

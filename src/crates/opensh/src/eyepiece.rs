@@ -1,6 +1,6 @@
 //! What the periscope's eyepiece shows while the scope rises and goes down, besides the 3D
-//! view: the height scale's marker, the cover over the view, bubbles under water and the
-//! water running off the lens after it breaks the surface. Observed by an agent playing the
+//! view: the height scale's marker, the cover over the view and the water running off the
+//! lens after it breaks the surface. Observed by an agent playing the
 //! original stock game (2026-12-13, `notes/observed/handling/periscope-raise.md`); the look of the
 //! effects is ours (`documentation/rendering/periscope.md`, "Periscope eyepiece").
 //!
@@ -9,9 +9,9 @@
 //!   when it passes the top of the yellow column (the keel depth).
 //! - The layout's cover slides off the view from the top while the scope leaves its well
 //!   and comes back from the bottom when it is lowered ([`cover_open`]).
-//! - Under water small bubbles rise through the view; just after the head breaks the
-//!   surface a sheet of water runs down the lens and clears in about a second
-//!   ([`WET_SECONDS`]). Drawn under the page (its cover and reticle stay on top) and inside
+//! - Just after the head breaks the surface a sheet of water runs down the lens and clears
+//!   in about a second ([`WET_SECONDS`]). The bubbles seen under water are the hull's own in
+//!   the 3D view (the data's generators, `opensh_app::hull_bubbles`), nothing on the lens. Drawn under the page (its cover and reticle stay on top) and inside
 //!   the optic's opening ([`Eyepiece::commands`]).
 
 use opensh_render::mipmap::MipLevel;
@@ -29,10 +29,6 @@ pub const COVER_CLEAR: f64 = 0.8;
 /// Seconds the water runs off the lens after the head breaks the surface (observed: the
 /// waterline over the lens settled and cleared over about 1 s).
 pub const WET_SECONDS: f64 = 1.0;
-/// The head deeper than this (m) shows no bubbles (*ours*: observed only near the surface).
-pub const BUBBLE_DEPTH: f64 = 4.0;
-/// Bubbles in the view at once (*ours*; observed: a few small ones).
-const BUBBLES: u32 = 10;
 
 /// The scale's marker (m of keel depth) for a boat at `keel_depth` whose periscope head is
 /// `head_height` above the water (negative: under): the keel depth at which the head would
@@ -99,7 +95,7 @@ pub struct Eyepiece {
     input: Option<EyepieceInput>,
     /// Simulation time the head came out of the water (`None`: under or unknown).
     emerged: Option<f64>,
-    textures: Option<[UiTextureHandle; 3]>,
+    textures: Option<[UiTextureHandle; 2]>,
 }
 
 impl Eyepiece {
@@ -127,22 +123,21 @@ impl Eyepiece {
         Some(self.input?.time - self.emerged?)
     }
 
-    /// The effects over the optic's opening `area` (screen pixels): bubbles under water,
-    /// the water running off the lens just after the head breaks the surface.
+    /// The effects over the optic's opening `area` (screen pixels): the water running off
+    /// the lens just after the head breaks the surface.
     pub fn commands(&mut self, renderer: &mut Renderer, area: UiRect) -> Vec<UiCommand> {
         let mut out = Vec::new();
-        let Some(input) = self.input.filter(|i| i.shows) else {
+        if !self.input.is_some_and(|i| i.shows) {
             return out;
-        };
-        let bubbles = input.head < 0.0 && input.head > -BUBBLE_DEPTH;
+        }
         let wet = self
             .since_emerged()
             .map(|s| (s / WET_SECONDS) as f32)
             .filter(|p| (0.0..1.0).contains(p));
-        if !bubbles && wet.is_none() {
+        let Some(p) = wet else {
             return out;
-        }
-        let Some([bubble, streaks, front]) = self.textures(renderer) else {
+        };
+        let Some([streaks, front]) = self.textures(renderer) else {
             return out;
         };
         let d = area.w.min(area.h);
@@ -152,44 +147,30 @@ impl Eyepiece {
             d,
             d,
         );
-        if bubbles {
-            for b in bubble_spots(input.time) {
-                let r = b.size * d;
-                out.push(UiCommand::Image {
-                    texture: bubble,
-                    src: UiRect::new(0.0, 0.0, BUBBLE_TEX as f32, BUBBLE_TEX as f32),
-                    dst: UiRect::new(lens.x + b.x * d - r, lens.y + b.y * d - r, 2.0 * r, 2.0 * r),
-                    tint: [200, 225, 238, 95],
-                    clip: Some(lens),
-                });
-            }
-        }
-        if let Some(p) = wet {
-            let fade = 1.0 - p;
-            // The lens milky with water, clearing.
-            out.push(UiCommand::Fill {
-                dst: lens,
-                color: [205, 218, 226, (120.0 * fade) as u8],
-            });
-            // Runnels sliding down the glass.
-            let slide = (0.15 + 0.6 * p) * d;
-            out.push(UiCommand::Image {
-                texture: streaks,
-                src: UiRect::new(0.0, 0.0, STREAK_W as f32, STREAK_H as f32),
-                dst: UiRect::new(lens.x, lens.y - 0.5 * d + slide, d, d),
-                tint: [235, 242, 248, (110.0 * fade) as u8],
-                clip: Some(lens),
-            });
-            // The white front of the sheet running down.
-            let y = lens.y + (0.3 + 0.7 * p) * d;
-            out.push(UiCommand::Image {
-                texture: front,
-                src: UiRect::new(0.0, 0.0, FRONT_W as f32, FRONT_H as f32),
-                dst: UiRect::new(lens.x, y - 0.06 * d, d, 0.12 * d),
-                tint: [250, 252, 255, (150.0 * fade) as u8],
-                clip: Some(lens),
-            });
-        }
+        let fade = 1.0 - p;
+        // The lens milky with water, clearing.
+        out.push(UiCommand::Fill {
+            dst: lens,
+            color: [205, 218, 226, (120.0 * fade) as u8],
+        });
+        // Runnels sliding down the glass.
+        let slide = (0.15 + 0.6 * p) * d;
+        out.push(UiCommand::Image {
+            texture: streaks,
+            src: UiRect::new(0.0, 0.0, STREAK_W as f32, STREAK_H as f32),
+            dst: UiRect::new(lens.x, lens.y - 0.5 * d + slide, d, d),
+            tint: [235, 242, 248, (110.0 * fade) as u8],
+            clip: Some(lens),
+        });
+        // The white front of the sheet running down.
+        let y = lens.y + (0.3 + 0.7 * p) * d;
+        out.push(UiCommand::Image {
+            texture: front,
+            src: UiRect::new(0.0, 0.0, FRONT_W as f32, FRONT_H as f32),
+            dst: UiRect::new(lens.x, y - 0.06 * d, d, 0.12 * d),
+            tint: [250, 252, 255, (150.0 * fade) as u8],
+            clip: Some(lens),
+        });
         out
     }
 
@@ -202,12 +183,12 @@ impl Eyepiece {
         self.emerged = None;
     }
 
-    fn textures(&mut self, renderer: &mut Renderer) -> Option<[UiTextureHandle; 3]> {
+    fn textures(&mut self, renderer: &mut Renderer) -> Option<[UiTextureHandle; 2]> {
         if self.textures.is_none() {
-            let made = [bubble_texture(), streak_texture(), front_texture()]
-                .map(|level| renderer.add_ui_texture(&[level]));
+            let made =
+                [streak_texture(), front_texture()].map(|level| renderer.add_ui_texture(&[level]));
             match made {
-                [Ok(a), Ok(b), Ok(c)] => self.textures = Some([a, b, c]),
+                [Ok(a), Ok(b)] => self.textures = Some([a, b]),
                 made => {
                     for t in made.into_iter().flatten() {
                         renderer.remove_ui_texture(t);
@@ -218,35 +199,6 @@ impl Eyepiece {
         }
         self.textures
     }
-}
-
-/// One bubble: centre as a fraction of the lens, radius as a fraction of its diameter.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BubbleSpot {
-    /// Centre across the lens (0 left ..= 1 right).
-    pub x: f32,
-    /// Centre down the lens (0 top ..= 1 bottom).
-    pub y: f32,
-    /// Radius over the lens diameter.
-    pub size: f32,
-}
-
-/// The bubbles at simulation time `t`: each rises at its own pace (0.06–0.14 of the lens
-/// a second), wobbling a little, and comes back in at the bottom.
-pub fn bubble_spots(t: f64) -> Vec<BubbleSpot> {
-    (0..BUBBLES)
-        .map(|i| {
-            let h = |k: u32| hash01(i * 7 + k);
-            let rise = 0.06 + 0.08 * h(1);
-            let y = 1.0 - (h(2) as f64 + t * f64::from(rise)).rem_euclid(1.0) as f32;
-            let wobble = 0.01 * (t as f32 * (1.5 + h(3)) + 6.0 * h(4)).sin();
-            BubbleSpot {
-                x: 0.15 + 0.7 * h(0) + wobble,
-                y,
-                size: 0.003 + 0.006 * h(5),
-            }
-        })
-        .collect()
 }
 
 /// A fixed pseudo-random number in `[0, 1)` for `n`.
@@ -260,7 +212,6 @@ fn hash01(n: u32) -> f32 {
     (x >> 8) as f32 / (1u32 << 24) as f32
 }
 
-const BUBBLE_TEX: u32 = 32;
 const STREAK_W: u32 = 128;
 const STREAK_H: u32 = 256;
 const FRONT_W: u32 = 256;
@@ -280,20 +231,6 @@ fn level(width: u32, height: u32, f: impl Fn(f32, f32) -> [u8; 4]) -> MipLevel {
         height,
         pixels,
     }
-}
-
-/// A bubble: a bright rim, a clear inside and a highlight up left.
-fn bubble_texture() -> MipLevel {
-    level(BUBBLE_TEX, BUBBLE_TEX, |u, v| {
-        let (dx, dy) = (u - 0.5, v - 0.5);
-        let r = (dx * dx + dy * dy).sqrt() / 0.5;
-        let rim = (1.0 - ((r - 0.85) / 0.15).abs()).clamp(0.0, 1.0);
-        let inside = if r < 0.85 { 0.15 } else { 0.0 };
-        let (hx, hy) = (dx + 0.18, dy + 0.18);
-        let spot = (1.0 - (hx * hx + hy * hy).sqrt() / 0.12).clamp(0.0, 1.0);
-        let a = (rim * 0.9 + inside + spot).min(1.0);
-        [255, 255, 255, (a * 255.0) as u8]
-    })
 }
 
 /// Runnels of water: thin bright streaks down the glass, thicker and brighter at the
@@ -383,17 +320,5 @@ mod tests {
         assert_eq!(s.since_emerged(), None);
         s.observe(None);
         assert_eq!(s.since_emerged(), None);
-    }
-
-    #[test]
-    fn bubbles_rise_and_stay_in_the_lens() {
-        let a = bubble_spots(3.0);
-        let b = bubble_spots(3.1);
-        assert_eq!(a.len(), BUBBLES as usize);
-        for (p, q) in a.iter().zip(&b) {
-            assert!((0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y));
-            // Up, unless it wrapped round to the bottom.
-            assert!(q.y < p.y || q.y > 0.9);
-        }
     }
 }

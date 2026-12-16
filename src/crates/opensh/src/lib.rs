@@ -36,7 +36,7 @@
 //! | [`station_eye`] | `opensh_present::station_eye` re-exported: the bridge, deck gun and flak eyes from the boat model and the camera library |
 //! | [`preload`] | What the stations show, loaded behind the mission's loading screen |
 //! | [`periscope`] | Optics (zoom levels from the data), reticle, bearing scale, lock pick, stadimeter maths, optic mask |
-//! | [`eyepiece`] | The periscope eyepiece while the scope rises and goes down: height marker, cover, bubbles, water on the lens |
+//! | [`eyepiece`] | The periscope eyepiece while the scope rises and goes down: height marker, cover, water on the lens |
 //! | [`tdc_panel`] | Attack-station notepad, actions → TDC commands, the TDC panel with per-tube solutions |
 //! | [`hydrophone`] | The sound station: listening bearing, volume, notepad contact type |
 //! | [`sonar_watch`] | The hydrophone operator's orders |
