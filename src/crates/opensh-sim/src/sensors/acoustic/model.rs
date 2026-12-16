@@ -184,7 +184,6 @@ pub fn sound_contacts(state: &SimState, observer: UnitId) -> Vec<SoundContactVie
     };
     let from = state.bodies[observer.index()];
     row.iter()
-        .enumerate()
         .filter(|(_, t)| t.held)
         .map(|(j, t)| {
             let target = UnitId(j as u32);

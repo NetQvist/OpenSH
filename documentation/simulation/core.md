@@ -69,7 +69,8 @@ ticks a second and a snapshot 0.10 ms, off the render thread.
   hydrophone and sonar the set's maximum range; collisions the pairs within twice the
   largest half-diagonal; avoidance the neighbour range with the fastest hull's look-ahead.
   A sensor pass also visits every target whose track is not idle (`sensors::TrackTable`
-  keeps the set per observer; an idle track out of reach would not change), so contacts
+  keeps the set per observer beside its sparse row of tracks, `broad::SparseRow`; an idle
+  track out of reach would not change), so contacts
   being lost and progress fading are handled as before. The visual culling bound includes
   the fog term (the range is at most the visibility blend of the bound), which cuts most
   pairs in fog. `SimState::set_brute_force_pairs` runs every pair: tests `broad` (270
@@ -136,10 +137,10 @@ lost unchanged (1289/96).
   - *Sensor tracks*: every row of the visual, hydrophone and sonar tables was grown to the
     number of units each tick, the dead and removed observers' too: memory grew with the
     square of the units ever streamed in (the heap per unit in play doubled over ten GWX
-    days). A row now holds tracks only as far as they were written and grows to the full
-    width only for an observer that looks or listens (`sensors::TrackTable::pass`,
-    `TrackTable::reaching`); the save still writes each row's full width (its logical
-    width, `TrackTable::widen`), so the save text is unchanged.
+    days). Rows were then kept short for observers that did not look; the rows of those
+    that look stayed as wide as every unit ever streamed in (see "Removed units' rows"
+    below for the sparse rows that replaced them). The save writes each row's logical
+    width (`TrackTable::widen`), so the save text is unchanged.
   - *Visual passes on the pool*: the pool was taken from 128 rows, so from about a day and
     a half into a GWX patrol every tick handed the visual pass to the worker pool with a
     handful of units in play (sensors 0.07–0.08 ms a tick with 1–3 units in play, and the
@@ -162,10 +163,32 @@ lost unchanged (1289/96).
     does a row's saved width. After: no `MEMORY` problem, the heap follows the units in play
     (hour 24: 72.8 → 69.4 MB, hour 42 with 9 units in play 67.9 MB), +4.0 MB a day in the
     second half (the patrol ended in a loss in a busy last day), heap per unit in play 0.69
-    → 1.04 MB first to last quarter (the limit is 1.5×). What still grows is linear: the
-    rows of the units in play are as wide as the units ever streamed in (about 20 KB per unit
-    ever streamed in with a convoy's worth in play). The presentation's trackers (effects,
-    ships, marks, combat), the event log and the world's log were measured and stay flat.
+    → 1.04 MB first to last quarter (the limit is 1.5×). The presentation's trackers
+    (effects, ships, marks, combat), the event log and the world's log were measured and
+    stay flat.
+  - *Sparse track rows* (the same run): the visual, hydrophone and sonar rows of the
+    observers that look were as wide as every unit ever streamed in. Each row is now a
+    `broad::SparseRow` (sorted target ids and their tracks): it holds only the tracks that
+    are not at their default, so a target the observer never saw or heard takes no room. A
+    pass walks the row with a cursor in target order (`SparseRow::seek`, inserting a fresh
+    track only if the visit touched it); lookups outside the passes are binary searches.
+    The save text is the dense table's (each row's logical width and its touched tracks),
+    so saves load both ways. The two builds side by side, two rounds: the hourly state
+    hashes (93) and the end state's save text identical; 4 of 4 save round trips; the
+    sensor tables at the end (389 units ever, 19 in play) 2.2 → 0.55 MB (the state's
+    clone), heap at the end 75.8 → 73.0 MB, second half +4.0 → +2.7 MB a day.
+    `stress_sim_tick_41_units` (two rounds, quiet machine): sensors 31.4–34.6 →
+    32.6–36.4 µs a tick (the visual pass +1.5–2 µs, the acoustic passes −0.3 µs), the tick
+    93.6–98.6 → 94.8–100.6 µs; contacts gained and lost unchanged in every set.
+  - *What still grows* (dropping each part of the state at day 1 and at the end of the
+    same run, 221 → 389 units ever): +4.0 MB, nearly all of it the simulation's per-unit
+    rows kept for units no longer in play (ids are never reused): guns +1.4 MB, damage
+    +0.5, sensors +0.4 (per-unit sets, the touched tracks of removed targets), AI +0.26,
+    ASW, aircraft, collisions, physics, weapons and fires +0.13–0.19 each; about 22 KB
+    per unit ever streamed in, linear. The patrol streamer (30 MB, 17.6 of it the campaign
+    data), the sea (10.5 MB) and the sea floor (7 MB) stay flat. The soak's heap per unit
+    in play rises mostly with the traffic: the quarters' mean heaps are 70.7 and 71.8 MB,
+    the units in play 54 and 19 (a flat heap would show 1.5× too).
 
   Before → after, the two builds run side by side under the bench lock on a machine
   shared with other agents' work (four soaks at once), two rounds; tick = the step and the

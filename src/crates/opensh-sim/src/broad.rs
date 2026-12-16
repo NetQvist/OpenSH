@@ -204,9 +204,241 @@ impl IdSet {
     }
 }
 
+/// Values for a few ids out of many, in increasing id order: a row of a per-observer table
+/// (one value per target) that holds only the targets it has something for. A dense row
+/// is as wide as every unit there ever was (ids are never reused), so a table of dense
+/// rows grows with the units in play times the units ever streamed in; a sparse row grows
+/// with the targets the observer has met.
+///
+/// Lookups are binary searches; a pass visiting ids in increasing order walks the row
+/// once with a cursor ([`SparseRow::seek`] and [`SparseRow::insert_at`], or
+/// [`SparseRow::step`] for a step written as a closure), inserting in place.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SparseRow<T> {
+    ids: Vec<u32>,
+    values: Vec<T>,
+}
+
+impl<T> Default for SparseRow<T> {
+    fn default() -> Self {
+        Self {
+            ids: Vec::new(),
+            values: Vec::new(),
+        }
+    }
+}
+
+impl<T> SparseRow<T> {
+    /// Number of ids held.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    /// True if the row holds no id.
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
+    /// One past the largest id held (0 when empty).
+    pub(crate) fn end(&self) -> usize {
+        self.ids.last().map_or(0, |&i| i as usize + 1)
+    }
+
+    /// Where `id` is (`Ok`) or would go (`Err`).
+    fn find(&self, id: usize) -> Result<usize, usize> {
+        match u32::try_from(id) {
+            Ok(id) => self.ids.binary_search(&id),
+            Err(_) => Err(self.ids.len()),
+        }
+    }
+
+    /// The value of `id`.
+    pub(crate) fn get(&self, id: usize) -> Option<&T> {
+        self.find(id).ok().map(|k| &self.values[k])
+    }
+
+    /// The value of `id` for writing.
+    pub(crate) fn get_mut(&mut self, id: usize) -> Option<&mut T> {
+        self.find(id).ok().map(|k| &mut self.values[k])
+    }
+
+    /// The value of `id` for writing, inserted from `make` if absent.
+    pub(crate) fn entry(&mut self, id: usize, make: impl FnOnce() -> T) -> &mut T {
+        let k = match self.find(id) {
+            Ok(k) => k,
+            Err(k) => {
+                self.ids.insert(k, id as u32);
+                self.values.insert(k, make());
+                k
+            }
+        };
+        &mut self.values[k]
+    }
+
+    /// Inserts or replaces the value of `id`.
+    pub(crate) fn insert(&mut self, id: usize, value: T) {
+        match self.find(id) {
+            Ok(k) => self.values[k] = value,
+            Err(k) => {
+                self.ids.insert(k, id as u32);
+                self.values.insert(k, value);
+            }
+        }
+    }
+
+    /// The ids and values in increasing id order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (usize, &T)> + '_ {
+        self.ids.iter().map(|&i| i as usize).zip(self.values.iter())
+    }
+
+    /// Moves `cursor` (a pass's position, starting at 0, ids increasing from one call to
+    /// the next) to where `id` is or would go, and gives its value if the row has one.
+    pub(crate) fn seek(&mut self, cursor: &mut usize, id: usize) -> Option<&mut T> {
+        // A linear walk: a pass visits most of the ids a row holds, so the walk over the
+        // whole pass costs about the row's length (cheaper than a search per visit).
+        let mut k = *cursor;
+        while self.ids.get(k).is_some_and(|&i| (i as usize) < id) {
+            k += 1;
+        }
+        let k = k.min(self.ids.len());
+        *cursor = k;
+        if self.ids.get(k).is_some_and(|&i| i as usize == id) {
+            Some(&mut self.values[k])
+        } else {
+            None
+        }
+    }
+
+    /// Inserts `value` for `id` where [`SparseRow::seek`] left `cursor` for it (the row
+    /// had none).
+    pub(crate) fn insert_at(&mut self, cursor: usize, id: usize, value: T) {
+        debug_assert!(cursor == 0 || (self.ids[cursor - 1] as usize) < id);
+        debug_assert!(self.ids.get(cursor).is_none_or(|&i| i as usize > id));
+        self.ids.insert(cursor, id as u32);
+        self.values.insert(cursor, value);
+    }
+
+    /// One step of a pass that visits ids in increasing order: runs `f` on the value of
+    /// `id`, or on a fresh `T::default()` when the row has none (kept only if `keep` says
+    /// so afterwards); returns what `f` returns and the value as it now stands in the row
+    /// (`None`: not held). `cursor` starts at 0 for the pass and must only be used with
+    /// ids increasing from one step to the next.
+    pub(crate) fn step<R>(
+        &mut self,
+        cursor: &mut usize,
+        id: usize,
+        keep: impl FnOnce(&T) -> bool,
+        f: impl FnOnce(&mut T) -> R,
+    ) -> (R, Option<&T>)
+    where
+        T: Default,
+    {
+        if let Some(value) = self.seek(cursor, id) {
+            let r = f(value);
+            return (r, Some(&self.values[*cursor]));
+        }
+        let mut value = T::default();
+        let r = f(&mut value);
+        if !keep(&value) {
+            return (r, None);
+        }
+        self.insert_at(*cursor, id, value);
+        (r, Some(&self.values[*cursor]))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_rows_insert_look_up_and_iterate_in_id_order() {
+        let mut row = SparseRow::<u8>::default();
+        assert!(row.is_empty());
+        assert_eq!(row.end(), 0);
+        row.insert(40, 4);
+        row.insert(3, 1);
+        row.insert(17, 2);
+        row.insert(17, 3);
+        *row.entry(9, || 0) += 7;
+        *row.entry(40, || 0) += 1;
+        assert_eq!(
+            row.iter().collect::<Vec<_>>(),
+            vec![(3, &1), (9, &7), (17, &3), (40, &5)]
+        );
+        assert_eq!(row.len(), 4);
+        assert_eq!(row.end(), 41);
+        assert_eq!(row.get(9), Some(&7));
+        assert_eq!(row.get(10), None);
+        assert_eq!(row.get(usize::MAX), None);
+        *row.get_mut(3).unwrap() = 8;
+        assert_eq!(row.get(3), Some(&8));
+        assert!(row.get_mut(4).is_none());
+    }
+
+    #[test]
+    fn a_sparse_rows_cursor_finds_and_inserts_in_order() {
+        let mut row = SparseRow::<u8>::default();
+        row.insert(4, 40);
+        row.insert(9, 90);
+        let mut cursor = 0;
+        assert!(row.seek(&mut cursor, 1).is_none());
+        row.insert_at(cursor, 1, 10);
+        assert_eq!(row.seek(&mut cursor, 4).copied(), Some(40));
+        assert!(row.seek(&mut cursor, 7).is_none());
+        row.insert_at(cursor, 7, 70);
+        *row.seek(&mut cursor, 9).unwrap() += 1;
+        assert!(row.seek(&mut cursor, 12).is_none());
+        row.insert_at(cursor, 12, 120);
+        assert_eq!(
+            row.iter().map(|(i, &v)| (i, v)).collect::<Vec<_>>(),
+            vec![(1, 10), (4, 40), (7, 70), (9, 91), (12, 120)]
+        );
+    }
+
+    #[test]
+    fn a_sparse_rows_steps_keep_only_what_is_kept() {
+        let mut row = SparseRow::<u8>::default();
+        row.insert(10, 1);
+        row.insert(30, 3);
+        let mut cursor = 0;
+        let mut seen = Vec::new();
+        for id in [2, 10, 20, 25, 30, 40] {
+            let (r, now) = row.step(
+                &mut cursor,
+                id,
+                |v| *v != 0,
+                |v| {
+                    let was = *v;
+                    // Ids 20 and 40 get a value; 2 and 25 stay at the default.
+                    if id == 20 || id == 40 {
+                        *v = id as u8;
+                    } else if was != 0 {
+                        *v += 1;
+                    }
+                    was
+                },
+            );
+            seen.push((r, now.copied()));
+        }
+        assert_eq!(
+            seen,
+            vec![
+                (0, None),
+                (1, Some(2)),
+                (0, Some(20)),
+                (0, None),
+                (3, Some(4)),
+                (0, Some(40))
+            ]
+        );
+        assert_eq!(
+            row.iter().map(|(i, &v)| (i, v)).collect::<Vec<_>>(),
+            vec![(10, 2), (20, 20), (30, 4), (40, 40)]
+        );
+    }
 
     /// A small deterministic generator for the tests.
     fn points(n: u32, seed: u64) -> Vec<(u32, f64, f64)> {

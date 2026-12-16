@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::broad::{IdSet, SweepIndex};
+use crate::sensors::table::step;
 use crate::weather::local_sea;
 
 /// Per-tick values every listener's passes read ([`update`]): the sea, the player, and
@@ -384,8 +385,9 @@ pub(super) fn hydrophone_pass(
         .filter(|s| !h.deaf[o] && listening(s, okeel));
     // No range beats the set's own (`hydrophone_range`: every other factor ≤ 1).
     let hreach = hset.map_or(0.0, |s| s.max_range * cfg.hydrophone.range_factor);
-    let (row, busy) = acoustic.hydro.pass(o, n, ears.near.brute || hreach > 0.0);
+    let (row, busy) = acoustic.hydro.pass(o);
     ears.near.gather(n, ob.position, hreach, busy);
+    let mut cursor = 0;
     for t in ears.near.visit.iter() {
         let mut signal = None;
         let det = hset.filter(|_| t != o && !l.disturbed).and_then(|set| {
@@ -442,10 +444,13 @@ pub(super) fn hydrophone_pass(
         if let Some(s) = signal {
             acoustic.heard.push(s);
         }
-        let track = &mut row[t];
-        let gained = track_step(track, det, tick, &cfg.hydrophone, cfg.hydrophone_decay);
-        busy.set(t, !track.idle());
-        let track = &row[t];
+        let (gained, track) = step(row, busy, &mut cursor, t, |track| {
+            track_step(track, det, tick, &cfg.hydrophone, cfg.hydrophone_decay)
+        });
+        // A track gained or held is kept.
+        let Some(track) = track else {
+            continue;
+        };
         if gained && Some(observer) == player {
             let view = describe(cfg, h.classes[t], &ob, UnitId(t as u32), track);
             acoustic.reports.insert(
@@ -504,8 +509,9 @@ pub(super) fn sonar_pass(
         .filter(|s| acoustic.sonar_active[o] && listening(s, okeel));
     // `sonar_range` never exceeds the set's own.
     let sreach = sset.map_or(0.0, |s| s.max_range * cfg.sonar.range_factor);
-    let (row, busy) = acoustic.sonar.pass(o, h.n, ears.near.brute || sreach > 0.0);
+    let (row, busy) = acoustic.sonar.pass(o);
     ears.near.gather(h.n, ob.position, sreach, busy);
+    let mut cursor = 0;
     for t in ears.near.visit.iter() {
         let det = sset.filter(|_| t != o && !l.disturbed).and_then(|set| {
             let (tb, td, tk, _) = h.targets[t]?;
@@ -565,9 +571,9 @@ pub(super) fn sonar_pass(
                 None => real,
             }
         });
-        let track = &mut row[t];
-        track_step(track, det, tick, &cfg.sonar, cfg.sonar_decay);
-        busy.set(t, !track.idle());
+        step(row, busy, &mut cursor, t, |track| {
+            track_step(track, det, tick, &cfg.sonar, cfg.sonar_decay)
+        });
     }
 }
 
@@ -648,9 +654,12 @@ pub(super) fn drop_all(
     alive: bool,
     decay: f64,
 ) {
-    let (row, busy) = table.pass(observer, 0, false);
+    let (row, busy) = table.pass(observer);
     busy.retain(|k| {
-        let t = &mut row[k];
+        // Every non-idle track is in the row.
+        let Some(t) = row.get_mut(k) else {
+            return false;
+        };
         t.progress = 0.0;
         if t.held && (!alive || (tick.0 - t.last_seen.0) as f64 * DT >= decay) {
             t.held = false;

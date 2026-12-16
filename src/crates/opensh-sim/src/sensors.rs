@@ -40,7 +40,7 @@ use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 use crate::weather::local_sea;
 pub(crate) use reach::{Reach, ReachLook};
-use table::TrackTable;
+use table::{TrackRow, TrackTable};
 
 /// Geometric horizon distance per square root of height (m per √m, standard refraction).
 const HORIZON_PER_SQRT_M: f64 = 3570.0;
@@ -368,7 +368,8 @@ impl Track {
     }
 }
 
-/// Sensor table: one row per unit (observer), each with one track per target.
+/// Sensor table: one row per unit (observer), each with a track per target it has seen
+/// or heard (`table`).
 #[derive(Debug, Clone, Default)]
 pub struct SensorState {
     /// Light, weather and sea. The daylight follows [`SensorState::sky`] when it is set.
@@ -435,7 +436,6 @@ impl SensorState {
         };
         let from = self.positions[observer.index()];
         row.iter()
-            .enumerate()
             .filter(|(_, t)| t.held)
             .map(|(j, t)| {
                 let d = t.last_position - from;
@@ -1235,7 +1235,7 @@ const OBSERVERS_PER_BLOCK: usize = 16;
 fn observe(
     look: &Look,
     o: usize,
-    row: &mut Vec<Track>,
+    row: &mut TrackRow,
     busy: &mut IdSet,
     visit: &mut IdSet,
     events: &mut Vec<SimEvent>,
@@ -1297,10 +1297,6 @@ fn observe(
         cap = cap.min(cfg.periscope_range);
     }
     let visibility = observer_visibility.unwrap_or(f64::INFINITY);
-    // Only an observer that looks visits targets beyond its non-idle tracks.
-    if brute || eye_terms.is_some() {
-        TrackTable::reaching(row, n);
-    }
     // The targets to visit: those not idle, and those the broad phase finds within the
     // widest culling bound (every target when comparing with the brute force).
     visit.reset(n);
@@ -1322,10 +1318,16 @@ fn observe(
             index.query(p.x, p.z, radius, |t| visit.insert(t as usize));
         }
     }
+    let mut cursor = 0;
     for t in visit.iter() {
-        let track = &mut row[t];
         let target = UnitId(t as u32);
         let tb = &state.bodies[t];
+        // The track, or a fresh one kept only if this visit touches it (`table`).
+        let mut fresh = None;
+        let track = match row.seek(&mut cursor, t) {
+            Some(track) => track,
+            None => fresh.insert(Track::default()),
+        };
         // A held contact in sight between its re-evaluations stays in sight.
         let kept = track.held
             && track.in_view
@@ -1446,7 +1448,11 @@ fn observe(
                 }
             }
         }
-        busy.set(t, !track.idle());
+        let idle = track.idle();
+        if let Some(fresh) = fresh {
+            table::keep(row, cursor, t, fresh);
+        }
+        busy.set(t, !idle);
     }
 }
 
@@ -1455,7 +1461,7 @@ fn observe(
 fn observe_block(
     look: &Look,
     first: usize,
-    rows: &mut [Vec<Track>],
+    rows: &mut [TrackRow],
     busy: &mut [IdSet],
     lane: &mut (IdSet, Vec<SimEvent>),
 ) {
