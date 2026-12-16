@@ -318,6 +318,15 @@ fn stream(
                 q.size = super::data_effect::FLAT_SOFT;
                 q.pos.y = q.pos.y.max(surface(q.pos.x, q.pos.z)) + super::data_effect::FLAT_LIFT;
             }
+            if !b.flat && size > floor {
+                // A drain sheds narrow falling strands. Keep horizontal rings
+                // and subpixel drops on their existing paths.
+                let flow = throw * curve_at(&b.speed_curve, t) + carry + Vec3::Y * vy;
+                let sheet = smoothstep(0.25, 1.1, size);
+                q.size = (size * (1.0 - 0.55 * sheet)).max(floor);
+                q.streak = (flow * 0.075).clamp_length_max(0.48 * size);
+                q.opacity *= 1.0 - 0.45 * sheet;
+            }
             out.push(q);
         }
     }

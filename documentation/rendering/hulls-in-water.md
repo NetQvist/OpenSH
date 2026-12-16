@@ -131,7 +131,10 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
     lays flat (`Alignement` 2, the rings) lie on the sea as the data effects' do. Each
     node's sprites stay as thin as its drops within 150 m (`THIN_RANGE`: never grown for
     the particles they stand for, so a row of slots reads as a row of separate falls;
-    beyond, as the hull spray's), with the full 24 sprites a bitmap within 60 m. The
+    beyond, as the hull spray's), with the full 24 sprites a bitmap within 60 m.
+    Larger airborne drops narrow, fade and stretch along their velocity so
+    closely spaced emitters merge less into bright clumps. Flat surface rings
+    retain their original shape. The
     streams nearest the camera within 800 m, at most 12 000 particles, scaled by
     `particle_density`.
   - *Cost* (headless, release, the OAE Type VIIC surfacing, one frame): up to about 120

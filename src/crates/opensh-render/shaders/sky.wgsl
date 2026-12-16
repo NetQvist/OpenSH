@@ -232,6 +232,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             // The precipitation's own mist (as thick as it falls), not the fog's.
             let mist = wx_layer_depth(w.fog.z, w.fog.w, frame.camera_pos.y, ray.y, WX_FAR);
             sky = mix(sky, frame.data_sky.band_color.rgb, 1.0 - exp(-mist));
+            sky *= wx_storm_light(ray, WX_FAR);
         }
         if !wx_layer_on() {
             sky += ds_sun(view);

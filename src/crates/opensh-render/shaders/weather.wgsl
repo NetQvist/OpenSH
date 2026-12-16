@@ -141,10 +141,39 @@ fn wx_hg(g: f32, cos_t: f32) -> f32 {
 
 // Radiance the fog scatters towards the eye along `dir`: the isotropic part (sky, ground,
 // multiply scattered sun and moon, CPU) and the sun forward-scattered around its direction.
-fn wx_fog_light(dir: vec3<f32>) -> vec3<f32> {
+// Sample the moving cloud field at the base of a rain shaft. The fall
+// time tilts the shaft downwind. Modulate light only, preserving extinction.
+fn wx_storm_light(dir: vec3<f32>, dist: f32) -> f32 {
+    let w = frame.weather;
+    if w.cloud_map.w < 0.5 || w.precip.x != 1.0 || w.precip.y <= 0.0 {
+        return 1.0;
+    }
+    let eye = frame.camera_pos.xyz;
+    let base = max(w.clouds.y, 100.0);
+    let range = min(dist, min(3200.0, max(base - eye.y, 0.0) / max(dir.y, 0.05)));
+    let p = eye + dir * range;
+    let fall = clamp(base - p.y, 0.0, base);
+    let source = p.xz - w.wind.xz * (0.65 * fall / 7.0);
+    let uv = wx_cloud_uv(source);
+    let bank = textureSampleLevel(cloud_tex, cloud_samp, uv, 3.0).r;
+    let shaft = textureSampleLevel(cloud_tex, cloud_samp, uv * 3.0, 2.0).r;
+    let column = mix(bank, shaft, 0.45 * fall / base);
+    let rain = w.precip.y * smoothstep(0.0, 450.0, range);
+    return 1.0 + rain * (0.16 - 0.38 * smoothstep(0.22, 0.78, column));
+}
+
+fn wx_fog_light(dir: vec3<f32>, dist: f32) -> vec3<f32> {
     let w = frame.weather;
     let sun = frame.sun_color.rgb * w.fog_light.w * wx_hg(0.6, dot(dir, frame.sun_dir.xyz));
-    return w.fog_light.rgb + sun;
+    var light = wx_storm_light(dir, dist);
+    if w.fog2.x > 0.0 && w.cloud_map.w > 0.5 {
+        // Wind-driven mist over low water, limited to the spray layer.
+        let p = frame.camera_pos.xyz + dir * min(0.5 * dist, 450.0);
+        let haze = textureSampleLevel(cloud_tex, cloud_samp, wx_cloud_uv(p.xz) * 12.0, 2.0).r;
+        let spray = wx_layer_depth(w.fog2.x, w.fog2.y, frame.camera_pos.y, dir.y, min(dist, 900.0));
+        light += (haze - 0.5) * 0.38 * (1.0 - exp(-4.0 * spray));
+    }
+    return w.fog_light.rgb * light + sun;
 }
 
 // `color` seen through the fog along unit `dir` over `dist` metres from the camera.
@@ -153,7 +182,7 @@ fn wx_fog_ray(color: vec3<f32>, dir: vec3<f32>, dist: f32) -> vec3<f32> {
         return color;
     }
     let t = exp(-wx_fog_depth(dir, dist));
-    return color * t + wx_fog_light(dir) * (1.0 - t);
+    return color * t + wx_fog_light(dir, dist) * (1.0 - t);
 }
 
 // `color` at `world_pos` seen through the fog from the camera.
@@ -172,7 +201,7 @@ fn wx_fog_premultiplied(rgb: vec3<f32>, alpha: f32, world_pos: vec3<f32>) -> vec
     let dist = length(to);
     let dir = to / max(dist, 1e-4);
     let t = exp(-wx_fog_depth(dir, dist));
-    return rgb * t + wx_fog_light(dir) * (1.0 - t) * alpha;
+    return rgb * t + wx_fog_light(dir, dist) * (1.0 - t) * alpha;
 }
 
 // ---- Clouds ----------------------------------------------------------------------------

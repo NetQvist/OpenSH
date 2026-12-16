@@ -6,6 +6,14 @@ Fog, clouds, rain and snow, and the night sky (`opensh_render::weather`,
 `shaders/weather.wgsl`, `shaders/precip.wgsl`, `pass/precip.rs`). Off by default: a frame
 without `set_weather` and `set_night_sky` is unchanged.
 
+### Storm lighting
+
+During rain, the drifting cloud map shapes cloud-base shading and distant
+rain curtains. Sampling upwind by the estimated fall time tilts the curtains
+downwind. Finer variations near the surface suggest blowing sea mist within
+900 m. These are lighting approximations. They leave fog extinction and
+the configured visibility unchanged.
+
 ### API and the game's per-frame call
 
 ```rust
