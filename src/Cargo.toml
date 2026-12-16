@@ -31,6 +31,7 @@ opensh-map = { path = "crates/opensh-map" }
 opensh-player = { path = "crates/opensh-player" }
 opensh-present = { path = "crates/opensh-present" }
 opensh-hud = { path = "crates/opensh-hud" }
+opensh-net = { path = "crates/opensh-net" }
 # External crates (licences must be GPL-3-compatible, ADR 0002)
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive"] }

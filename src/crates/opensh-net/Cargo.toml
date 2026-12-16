@@ -1,0 +1,14 @@
+[package]
+name = "opensh-net"
+description = "Layer 0: multiplayer networking (ADR 0025): the message set, frames over TCP, the host's session and the client's connection."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
