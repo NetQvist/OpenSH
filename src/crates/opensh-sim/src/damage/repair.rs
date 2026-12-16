@@ -603,13 +603,32 @@ pub fn assign(
 /// One tick of damage control for a live boat: the team's place, leak sealing, repairs,
 /// pumping (returns the bilge pump output, m³/s) and their events.
 pub(super) fn upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) -> f64 {
-    let env = Env::of(state, id);
-    let tick = state.tick;
     let pump_health = state.damage.system_health(id, BoatSystem::Pumps);
-    let row = &mut state.damage.rows[id.index()];
+    let row = &state.damage.rows[id.index()];
     if row.equipment.is_empty() && row.zone_damage.is_empty() {
         return 0.0;
     }
+    // Nothing to repair and the team at rest (every intact boat, most of the time): what
+    // the full pass below would do, without the crew's factors and the walk over the
+    // locations. An order where nothing waits is dropped, the team stays where it is (no
+    // place to go), nobody works; the pumps as below.
+    if row.repair.at.is_none() && row.nothing_to_repair() {
+        let silent = state.sensors.acoustic.silent_running(id) && !state.physics.pumps_anyway(id);
+        let keel = super::keel_of(row, &state.bodies[id.index()]);
+        let broken = row.broken;
+        state.damage.rows[id.index()].repair.order = None;
+        if let Some(crew) = state.crew.get_mut(id) {
+            crew.set_repairing(false);
+        }
+        return if silent || broken {
+            0.0
+        } else {
+            pump_capacity(keel, pump_health)
+        };
+    }
+    let env = Env::of(state, id);
+    let tick = state.tick;
+    let row = &mut state.damage.rows[id.index()];
     // Where the team goes: the player's order while work waits there, else the most
     // urgent place it can reach.
     let places = locations(row);

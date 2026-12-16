@@ -158,7 +158,10 @@ hull and afloat, three at 8 m break her, a dozen at 20 m do nothing
 
 Module `damage::repair` (`src/crates/opensh-sim/src/damage/repair.rs`). Each tick for a live
 boat: the damage-control team's place, leak sealing, repairs, pumping, and their reports.
-The page's data is `PlayerView.damage` (`BoatDamageView`).
+The page's data is `PlayerView.damage` (`BoatDamageView`). A boat with nothing to repair
+(no leak, no hole letting water in, no structure, outer-zone or item damage;
+`Row::nothing_to_repair`) and its team at rest takes a short path with the same outcome:
+an order where nothing waits is dropped, nobody works, the pumps as below.
 
 | Step | Rule |
 |------|------|

@@ -150,6 +150,12 @@ impl TrackTable {
         }
     }
 
+    /// The targets whose track in `observer`'s row may not be idle (a superset of the
+    /// held ones).
+    pub(super) fn busy_of(&self, observer: usize) -> Option<&IdSet> {
+        self.busy.get(observer)
+    }
+
     /// The row of `observer`.
     pub(super) fn row(&self, observer: usize) -> Option<&TrackRow> {
         self.rows.get(observer)

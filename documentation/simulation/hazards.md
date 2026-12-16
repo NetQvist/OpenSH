@@ -81,9 +81,13 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   for that energy (`damage::collision_hit`; *guess*: no damage record for a net in any
   set). Under the net's bottom it passes; the gap between two nets is open water.
 - *Cost*: the campaigns hold hundreds of fields (stock 122, OAE 450–470, GWX 520–540 in
-  a patrol), so a hull is not tested against each. Each tick the fields' bounds are taken
-  once and the broad phase (`crate::broad::SweepIndex` over the hulls' centres) pairs each
-  field with the hulls within the largest hull's reach of its bounds; mines and nets then
+  a patrol), so a hull is not tested against each, nor does a tick walk every field. The
+  fields never change once added, so each field's bounds and the circle round them (its
+  bounds' centre through their corners) are kept with the fields (`hazards::FieldCache`,
+  rebuilt when a field is added or the fields are loaded; not saved), with an index of the
+  circles' centres (`crate::broad::SweepIndex`). Each tick every hull at full detail
+  looks up the fields in place whose circle it is within the largest hull's reach of (the
+  circle holds every point within that reach of the bounds); mines and nets then
   test only those fields, in field order, with the exact tests above (after a net has
   pushed a hull, every later field). `SimState::set_brute_force_pairs` pairs every hull
   with every field: test `the_fields_near_each_hull_are_those_a_test_of_every_field_finds`

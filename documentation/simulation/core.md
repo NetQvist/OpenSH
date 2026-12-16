@@ -111,8 +111,8 @@ lost unchanged (1289/96).
   took 0.65–0.72 ms on a loaded machine (stock 0.04–0.13), mostly hazards and physics.
   *Hazards*: every hull was tested against every one of the 450–540 campaign minefields
   and nets, each test taking the field's bounds anew (some 80 × 500 bounds a tick); now
-  the bounds are taken once a tick (one per field) and the broad phase pairs fields with
-  the hulls in reach (`hazards.md`, "Cost"). *Physics*: about 13 hulls within 3 km of the
+  the bounds are kept with the fields and each hull looks up the fields in its reach
+  (`hazards.md`, "Cost"). *Physics*: about 13 hulls within 3 km of the
   boat in the harbour ride the detailed sea (2048 components, three passes per sample);
   the hulls due a sample now go through the components together, eight stations to a pass
   instead of three stations in four lanes each (`sea.md`): the same samples and
@@ -416,9 +416,16 @@ roads, and harbour traffic moves over shallow water. The convoy mission with eve
 in sight (`stress_sim_tick_41_units`) keeps its contacts exactly and its cost.
 Watching, in the GWX harbour at the start of a 1942 career patrol
 (`stress_soak_harbour_profile`, 83 units, 46 at full detail and most of them moored):
-140 → 125 µs per tick, sensors 31 → 18 µs. What is left there is the hulls' samples of the
-sea (about 33 µs), the AI boats' damage control upkeep (about 12 µs), orders, hazards and
-guns. One simulated day of that patrol (`stress_soak`, seed 1) ends in the same state as with
+140 → 125 µs per tick, sensors 31 → 18 µs. Then three short paths with the same outcome
+(none changes the state): damage control for a boat with nothing to repair (`damage.md`,
+"Damage control"; damage 20 → 6 µs), the guns' fire-at-will targets taken from the held
+contacts instead of every unit (7.8 → 2.4 µs) and each hull looking up the minefields and
+nets in its reach instead of each of the 525 fields querying the hulls (`hazards.md`,
+"Cost"; 9.3 → 5.5 µs): 125 → 110 µs. What is left there is mostly the hulls' samples of
+the sea (about 33 µs). The three leave a day of the patrol below exactly as before (the
+state hash every simulated hour and the end save equal in all three sets); GWX then
+reached ×325 asking for ×1024 (OAE ×325), 6.7 s per simulated hour, a median tick of
+79 µs against 101. One simulated day of that patrol (`stress_soak`, seed 1) ends in the same state as with
 every unit watching (every section of the save but the watching table, in GWX and stock);
 GWX reached ×263 asking for ×1024 against ×224, 8.3 against 8.9 s per simulated hour.
 

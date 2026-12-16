@@ -709,6 +709,24 @@ impl Row {
         self.capacity[c] * share / zone.flooding_time.max(1.0)
     }
 
+    /// No repair work anywhere ([`repair::upkeep`]'s fast path): no leak, no hole letting
+    /// water in, no structure damage in a compartment that stands or in a zone outside the
+    /// hull, no damage on an item that is not destroyed. Every location's urgency is then 0
+    /// and the team has nothing to do.
+    pub(crate) fn nothing_to_repair(&self) -> bool {
+        let n = self.zone_damage.len();
+        !self.leak.iter().any(|&l| l > 0.0)
+            && (0..n).all(|c| {
+                (self.destroyed[c] || self.zone_damage[c] <= 0.0) && self.hole_inflow(c) <= 0.0
+            })
+            && !self.outer_damage.iter().any(|&d| d > 0.0)
+            && self
+                .item_damage
+                .iter()
+                .zip(&self.item_destroyed)
+                .all(|(&d, &gone)| gone || d <= 0.0)
+    }
+
     /// All sea water coming into compartment `c` (m³/s): its hole's at any depth (the observer,
     /// 2026-12-13: flooding does not get faster with depth), leaks and breaches at pressure
     /// factor `pf` ([`repair::pressure_factor`] of the keel depth).

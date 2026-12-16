@@ -284,6 +284,8 @@ pub struct HazardState {
     launched: Vec<u32>,
     /// Each sunk ship's lifeboats counted (sorted by ship).
     tally: Vec<SurvivorTally>,
+    /// The fields' bounds and an index of them (derived, not saved).
+    cache: FieldCache,
 }
 
 /// A mine set off this tick: where, its rolled effect and its damage record.
@@ -595,10 +597,8 @@ impl Hull {
 pub(crate) struct HazardScratch {
     /// The hulls of the tick, in id order.
     hulls: Vec<(UnitId, Hull)>,
-    /// The hulls' centres (id: the place in `hulls`).
-    index: crate::broad::SweepIndex,
-    /// Each field's bounds ([`Field::bounds`]; `None` for a field not in place or without
-    /// points).
+    /// Each field's bounds ([`Field::bounds`]) where a hull is paired with it (the field is
+    /// in place); `None` elsewhere.
     bounds: Vec<Option<(DVec2, DVec2)>>,
     /// (place in `hulls`, field) of every hull within reach of a field's bounds, and
     /// perhaps a few more; sorted.
@@ -609,14 +609,16 @@ pub(crate) struct HazardScratch {
 
 /// Mines and nets of this tick (after collisions, before damage), then the survivors.
 ///
-/// The fields' bounds are taken once a tick, and the broad phase (`crate::broad`) pairs
-/// each field with the hulls that may reach it, so a hull is tested against the fields
-/// near it rather than every field of the campaign (hundreds in the mod packs); the exact
-/// tests are those of a test of every field.
+/// Each field's bounds and the circle round them are kept with the fields (they never
+/// change once added, [`FieldCache`]), and each hull looks up the fields whose circle it
+/// may reach in an index of the circles' centres, so a hull is tested against the fields
+/// near it rather than every field of the campaign (hundreds in the mod packs) and no
+/// tick walks every field; the exact tests are those of a test of every field.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     state.hazards.blasts.clear();
-    let now = state.tick.seconds();
-    if state.hazards.fields.iter().any(|f| f.active_at(now)) {
+    state.hazards.refresh_cache();
+    // Without a field in place no hull is paired: the same as no fields.
+    if !state.hazards.fields.is_empty() {
         let mut s = std::mem::take(&mut state.scratch.hazards);
         pair_fields(state, &mut s);
         let mut contacts = Vec::new();
@@ -636,24 +638,86 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     survivors::update(state, events);
 }
 
+/// Each field's bounds and the circle round them, and an index of the circles' centres:
+/// derived from the fields (which never change once added; rebuilt when one is added or
+/// the fields are loaded), not saved.
+#[derive(Clone, Default)]
+pub(crate) struct FieldCache {
+    /// The number of fields it covers.
+    fields: usize,
+    /// Each field's bounds ([`Field::bounds`]; `None` without points).
+    bounds: Vec<Option<(DVec2, DVec2)>>,
+    /// Each field's circle round its bounds' centre through their corners (centre,
+    /// radius).
+    circles: Vec<(DVec2, f64)>,
+    /// The circles' centres (id: the field), fields with points only.
+    index: crate::broad::SweepIndex,
+    /// The largest circle's radius.
+    widest: f64,
+}
+
+/// Derived from the fields: left out of the state's text, so a state and its loaded save
+/// (with the cache still to build) compare equal (`save::differences`).
+impl std::fmt::Debug for FieldCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FieldCache")
+    }
+}
+
+impl HazardState {
+    /// Brings [`FieldCache`] up to the fields.
+    fn refresh_cache(&mut self) {
+        if self.cache.fields == self.fields.len() {
+            return;
+        }
+        let bounds: Vec<Option<(DVec2, DVec2)>> = self
+            .fields
+            .iter()
+            .map(|f| (!f.points.is_empty()).then(|| f.bounds()))
+            .collect();
+        let circles: Vec<(DVec2, f64)> = bounds
+            .iter()
+            .map(|b| {
+                b.map_or((DVec2::ZERO, 0.0), |(lo, hi)| {
+                    ((lo + hi) / 2.0, (hi - lo).length() / 2.0)
+                })
+            })
+            .collect();
+        let c = &mut self.cache;
+        c.index.rebuild(
+            bounds
+                .iter()
+                .zip(&circles)
+                .enumerate()
+                .filter(|(_, (b, _))| b.is_some())
+                .map(|(fi, (_, (centre, _)))| (fi as u32, centre.x, centre.y)),
+        );
+        c.widest = bounds
+            .iter()
+            .zip(&circles)
+            .filter(|(b, _)| b.is_some())
+            .map(|(_, (_, r))| *r)
+            .fold(0.0, f64::max);
+        c.bounds = bounds;
+        c.circles = circles;
+        c.fields = self.fields.len();
+    }
+}
+
 /// Fills `s` with the tick's hulls, the fields' bounds and the (hull, field) pairs within
 /// reach: a hull's centre within the largest reach of any hull (half its length plus the
-/// mine radius) of a field's bounds; every hull with every field in place with
-/// `SimState::set_brute_force_pairs`.
+/// mine radius) of the circle round a field's bounds (which holds every point within the
+/// reach of the bounds), for every field in place; every hull with every field in place
+/// with `SimState::set_brute_force_pairs`. Only the bounds of the paired fields are set
+/// (the only ones read).
 fn pair_fields(state: &SimState, s: &mut HazardScratch) {
     s.hulls.clear();
     s.hulls.extend(
         state
-            .ids()
+            .live_ids()
             // Out of play (`detail`) a ship is stopped or clear of every field.
             .filter(|&id| state.detail.full(id))
             .filter_map(|id| unit_hull(state, id).map(|h| (id, h))),
-    );
-    s.index.rebuild(
-        s.hulls
-            .iter()
-            .enumerate()
-            .map(|(k, (_, h))| (k as u32, h.centre.x, h.centre.y)),
     );
     let reach = s
         .hulls
@@ -662,20 +726,40 @@ fn pair_fields(state: &SimState, s: &mut HazardScratch) {
         .fold(0.0, f64::max)
         + state.hazards.config.mine_radius.max(0.0);
     let now = state.tick.seconds();
+    let fields = &state.hazards.fields;
+    let cache = &state.hazards.cache;
     s.bounds.clear();
+    s.bounds.resize(fields.len(), None);
     s.near.clear();
-    for (fi, f) in state.hazards.fields.iter().enumerate() {
-        let bounds = (f.active_at(now) && !f.points.is_empty()).then(|| f.bounds());
-        s.bounds.push(bounds);
-        if bounds.is_some() && state.scratch.brute_force {
-            s.near
-                .extend((0..s.hulls.len() as u32).map(|k| (k, fi as u32)));
-        } else if let Some((lo, hi)) = bounds {
-            // The circle round the bounds' centre through their corners, widened by the
-            // reach, holds every point within the reach of the bounds.
-            let c = (lo + hi) / 2.0;
-            let r = (hi - lo).length() / 2.0 + reach;
-            s.index.query(c.x, c.y, r, |k| s.near.push((k, fi as u32)));
+    if state.scratch.brute_force {
+        for (fi, f) in fields.iter().enumerate() {
+            let bounds = cache.bounds[fi].filter(|_| f.active_at(now));
+            s.bounds[fi] = bounds;
+            if bounds.is_some() {
+                s.near
+                    .extend((0..s.hulls.len() as u32).map(|k| (k, fi as u32)));
+            }
+        }
+    } else {
+        let HazardScratch {
+            hulls,
+            bounds,
+            near,
+            ..
+        } = s;
+        for (k, (_, h)) in hulls.iter().enumerate() {
+            let p = h.centre;
+            cache.index.query(p.x, p.y, cache.widest + reach, |fi| {
+                let f = fi as usize;
+                let (centre, r) = cache.circles[f];
+                // Not "within": a centre or a circle that is not finite pairs.
+                let d = (p - centre).length();
+                let within = d.partial_cmp(&(r + reach)) != Some(std::cmp::Ordering::Greater);
+                if fields[f].active_at(now) && within {
+                    near.push((k as u32, fi));
+                    bounds[f] = cache.bounds[f];
+                }
+            });
         }
     }
     s.near.sort_unstable();

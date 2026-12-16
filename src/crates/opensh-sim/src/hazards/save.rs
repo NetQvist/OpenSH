@@ -67,6 +67,7 @@ impl Persist for HazardState {
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
         self.fields.load(s, &join(key, "fields"))?;
+        self.cache = super::FieldCache::default();
         self.detonated.load(s, &join(key, "detonated"))?;
         self.net_contacts.load(s, &join(key, "net_contacts"))?;
         self.survivors.load(s, &join(key, "survivors"))?;

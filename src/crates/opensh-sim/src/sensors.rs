@@ -476,6 +476,17 @@ impl SensorState {
             .is_some_and(|t| t.held)
     }
 
+    /// The targets `observer` holds, in id order: exactly those [`SensorState::holds`] is
+    /// true for, found among the few its tracks are busy with instead of every unit.
+    pub(crate) fn held_by(&self, observer: UnitId) -> impl Iterator<Item = UnitId> + '_ {
+        self.tracks
+            .busy_of(observer.index())
+            .into_iter()
+            .flat_map(crate::broad::IdSet::iter)
+            .map(|t| UnitId(t as u32))
+            .filter(move |&t| self.holds(observer, t))
+    }
+
     /// Seconds until `observer` holds `target` by any of its sensors (sight, hydrophone,
     /// active sonar): 0 when held, the time still needed while a detection builds up at
     /// its present rate, `None` while the target is out of every sensor's reach.
