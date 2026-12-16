@@ -36,9 +36,6 @@ Constants that observation could confirm, by priority: `open-values.md`.
     section has no button in its layout and is not shown. S; `opensh-ui`. The credits page
     rolls only OpenSH's own credits: the data's `credits.crd` is not readable
     (`notes/formats/crd.md`), **Blocked** (see the questions).
-13. **Aircraft underwing stores** (`simulation/aircraft.md`, "Aircraft torpedoes"): OAE's
-    dated bombs and rockets on `T` pylons are not carried (aircraft have no rockets). S;
-    `opensh-sim`.
 18. **Radar, warning receivers, decoys, partial** (`simulation/sensors.md` "Radar, warning
     receivers and decoys"): the radar page is OpenSH's own scope (the data has no layout for
     it, only the radio room's view); the enemy's reaction to the boat's radar, the report that

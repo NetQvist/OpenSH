@@ -143,6 +143,36 @@ pub fn torpedo_links(eqp: &[u8], loadout: &str, date: Option<u32>) -> Vec<String
         .collect()
 }
 
+/// The store links of a class's `.eqp` for a loadout (`""`: the basic set) on `date`
+/// (`None`: any date, the last entry per pylon): the bomb pylons (`B`) and the underwing
+/// pylons (`T`, where OAE hangs dated bombs and rockets), real links only, torpedoes left
+/// to [`torpedo_links`]. Which of them are stores is the caller's ([`is_store_link`]).
+pub fn store_links(eqp: &[u8], loadout: &str, date: Option<u32>) -> Vec<String> {
+    let options = opensh_assets::unit::UnitOptions {
+        loadout: (!loadout.is_empty()).then(|| loadout.to_string()),
+        date,
+        ..Default::default()
+    };
+    opensh_assets::unit::select_equipment(eqp, &options)
+        .into_iter()
+        .filter(|e| matches!(e.node.chars().next(), Some('B' | 'b' | 'T' | 't')))
+        .filter(|e| real_link(&e.link))
+        .map(|e| clean_link(&e.link))
+        .filter(|l| !names_torpedo(l))
+        .collect()
+}
+
+/// Whether a pylon link is a store an aircraft drops: one of the air library's stores, or
+/// a name that says bomb or depth charge (an unknown one takes a stand-in,
+/// [`AirLibrary::store`]). Not a gun of the gun library (`is_gun`: OAE's rocket rails,
+/// which fire as the aircraft's guns) nor a bare mesh (OAE's `Rocket_rack1`: no weapon in
+/// the data).
+pub fn is_store_link(link: &str, lib: &AirLibrary, is_gun: impl Fn(&str) -> bool) -> bool {
+    let lower = link.to_ascii_lowercase();
+    !is_gun(link)
+        && (lib.stores.contains_key(&lower) || lower.contains("bomb") || lower.contains("charge"))
+}
+
 /// Static parameters of an aircraft class (SI units).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AircraftParams {
