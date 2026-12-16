@@ -148,6 +148,12 @@ pub struct HullWaterFrame<'a> {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct HullWaterState {
     pub hulls: Vec<HullWater>,
+    /// The stream sets' running nodes ([`crate::Renderer::set_hull_streams`]; kept apart
+    /// from the hulls, set by their own call).
+    pub streams: Vec<crate::HullStream>,
+    /// The places of the hulls whose data draws the water off their casing (a stream set):
+    /// [`drain`] leaves them out.
+    pub streamed: Vec<Vec3>,
 }
 
 impl HullWaterState {
@@ -323,7 +329,7 @@ impl HullMap {
 
 /// Waterline half breadth `x` metres behind the stem (as the wakes': a fine entry over the
 /// first 15 %, narrower at the stern).
-fn half_breadth(length: f32, beam: f32, x: f32) -> f32 {
+pub(crate) fn half_breadth(length: f32, beam: f32, x: f32) -> f32 {
     if !(0.0..=length).contains(&x) {
         return 0.0;
     }
@@ -538,6 +544,18 @@ fn hull_sample_amp(h: &HullWater, amp: f32, x: f32, y: f32) -> [f32; 3] {
         height = height.max(level * inside);
     }
     [height, foam.clamp(0.0, 1.0), aerated.clamp(0.0, 1.0)]
+}
+
+/// The height (m) hull `h` alone adds to the sea at render-frame (x, z): its footprint as the
+/// map holds it, without the map's texels, mips or edge fade. The game times the crossings
+/// of the hulls' stream nodes against the sea as drawn (`opensh_present::hull_streams`).
+pub fn hull_water_height(h: &HullWater, x: f32, z: f32) -> f32 {
+    let fwd = heading_forward(h.heading);
+    let side = Vec2::new(-fwd.y, fwd.x);
+    let bow = Vec2::new(h.position.x, h.position.z) + fwd * (0.5 * h.length);
+    let q = Vec2::new(x, z) - bow;
+    let amp = bow_wave_height(h.speed.max(0.0), h.length, h.beam);
+    hull_sample_amp(h, amp, -q.dot(fwd), q.dot(side))[0]
 }
 
 /// Reach of a hull's map entries ahead of, behind and beside it (m).
@@ -914,7 +932,7 @@ pub(crate) fn drain(
 ) {
     for (index, h) in state.hulls.iter().enumerate() {
         let t = h.crossing_age;
-        if !(0.0..10.0).contains(&t) || h.deck <= 0.0 {
+        if !(0.0..10.0).contains(&t) || h.deck <= 0.0 || state.streamed.contains(&h.position) {
             continue;
         }
         if Vec2::new(h.position.x - camera.x, h.position.z - camera.z).length() > 1200.0 {
@@ -1453,6 +1471,12 @@ mod tests {
             ..boat()
         };
         let state = HullWaterState::from_frame(&HullWaterFrame { hulls: &[late] });
+        let mut g = ParticleGroups::default();
+        drain(&state, 1.0, h.position, &flat, &mut g);
+        assert!(g.as_slice().is_empty());
+        // A hull whose stream set draws its water: none of ours.
+        let mut state = HullWaterState::from_frame(&HullWaterFrame { hulls: &[h] });
+        state.streamed.push(h.position);
         let mut g = ParticleGroups::default();
         drain(&state, 1.0, h.position, &flat, &mut g);
         assert!(g.as_slice().is_empty());

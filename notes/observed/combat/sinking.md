@@ -170,52 +170,25 @@ lies between 33.8 and 36.0 s (taken as about 35 s).
 - The reload time at other realism settings (`RealisticReload`, on in Hard and Realistic).
 
 ## OpenSH against it (our note)
-- One torpedo amidships on the stock C2: "Torpedo Impact!", then "NA: Enemy Unit Destroyed"
-  2.0 s later (keel rule, `documentation/simulation/damage.md` "Damage"); the card blanks with the loss; the
-  halves part, lie over to opposite sides, one overturns, the other stands steep and goes
-  first; both gone about 60 s after the loss, so OpenSH runs a few seconds ahead of the
-  observation at 70 s. Side-by-side shots (observation, before, after) kept locally only.
-- Break and fire (2026-12-12, second pass): the break bursts again at the hit (strength 2.5)
-  and three more blasts follow along the middle of the hull within 3.2 s, big blasts throw
-  burning wreckage trailing smoke, fires in holds and bunkers burn out through the deck,
-  flames reach about three times a fire's size (20 m for a hold fire) and a sinking
-  part's fire burns on at the waterline; the keel break tears the fuel bunkers open and spills
-  burning oil at the break, which burns on the sea (fires at the surface with black
-  columns) after the sections have gone. Side-by-side shots (observation, before, after)
-  kept locally only.
-- Aftermath, hit and fires (2026-12-14, against these shots and the particle library;
-  side-by-side shots kept locally only): the torpedo hit is a white column without a
-  fireball (the data's torpedo explosion is white water, 226, 233, 233, and a white
-  splash of 0.8 s, no fire generator), the fire coming with the break 2 s later; flames
-  yellow-white with a light on the sea about three times as strong, also from burning oil
-  on the water; the broken sections lose their way within seconds and the overturned
-  half trims 40° by its broken end, standing high at 40 s after the loss and going
-  under by 70 s; burnt-out oil leaves its black column drifting off for a minute; the
-  debris and the thinning slick stay on the sea for about 23 min after the loss, and
-  the external camera on the sunk ship stays at the surface over them.
-- Curtain, orange balls and white-out (2026-12-14, against the readings above;
-  side-by-side shots kept locally only): the hit stood as grey cloud puffs with the hull
-  showing through and its drops fell until 8 s; now a white wall (a white base and
-  streaks of falling water, 180–185 in sRGB against the observed 233) rising within 1–2 s
-  and gone by about 3.5 s, mist after. The break's fireball was a white-yellow ball of
-  about 30 m; now orange balls of about 6–12 m cooling over 2–4 s. The white-out (not
-  reproduced before) now overexposes an optic trained on the ship by up to 2.8 stops from
-  5.2 s after the hit for about 7 s (the sea 78 → about 200, the hull lighter, the smoke
-  dark), the bridge's view hardly at all.
-- Hull marks (our note, 2026-12-14, re-reading the stills): none of the shots shows a struck
-  side close enough to tell scorch marks; the break-up shots through the UZO (44.7 and
-  53.5 s) show the hull dark and rust-brown along its length with fire and smoke at the
-  break, no distinct blot. The marks' look comes from the data (`notes/formats/val.md`,
-  `VisualDamage`) and the observer's account (2026-12-14: dark scorch and dirt splotches
-  where shells and torpedoes struck, growing with the damage).
-- Mod packs (observer input, the observer, 2026-12-12, from play; not observed here): one
-  contact hit amidships rarely breaks a medium merchant; she lists and settles over many
-  minutes. OpenSH: the OAE and GWX C2 do not break on one contact hit, list 5–7° and are
-  lost by flooding after 17 (OAE) and 24 min (GWX); a magnetic detonation under the keel
-  breaks 98 % of the packs' merchant classes with keel boxes, a contact hit 25 % (OAE) and
-  3 % (GWX); with ammunition aboard the OAE C2 breaks when the hit hold cooks off
-  (`documentation/simulation/damage.md`, "Damage", keel).
-- Reload: with `RealisticReload` off (the Normal preset, 29 %: the switch is on only in Hard
-  and Realistic) OpenSH takes 120/792 of `load_time` × 600 s per tube (120 s for stock) and
-  reloads one tube per room at a time, matching the observed 2 and 4 min; with it on, the
-  long `load_time` × 600 s (guess) is kept.
+- The fires are the simulation's burning zones (`documentation/simulation/fires.md`),
+  each playing the data's fire effect its zone links (`#Fire_small`, `#Fire_big`), so a
+  ship afloat burns at each zone that caught fire (the sink test's C2 with GWX data at
+  45-300 s after the hit: three fires along the deck, the hull afloat). Read at the data's
+  sizes the packs' big smoke is a wall of puffs 30-300 m wide; drawn at 0.6 of that and
+  thinning with age it makes one plume per fire, leaning downwind and merging above the
+  ship, still blacker and smoother at the fringes than the screenshots' brown-grey wisps
+  (our sprites keep only a texture's detail, not its colour).
+- Flames: the packs' fire texture is an orange fireball; at three times the data's size
+  they come out a deck house across as observed. The fire light is orange and short.
+- The data's debris library holds eight box-shaped kinds of 1.7-3.9 m at scale 1, no
+  scale in their nodes (`opensh_app` real test
+  `real_sprites::debris_kinds_are_metre_sized_boxes`), larger than the pieces seen here;
+  OpenSH draws them at 0.4 of that, floating low, more of them, washing out along the
+  waterline and left on her track (`documentation/rendering/sinking.md`, "Debris"). The
+  GWX library also has object particle generators for explosion debris
+  (`notes/formats/controllers/dat-effects.md`), not drawn.
+- The capsize is one of the simulation's loss kinds (`LossMode::Capsize`: list past the
+  deck edge or a negative stability); whether a merchant hit amidships capsizes is the
+  simulation's choice, not the renderer's.
+- The hull marks' sizes are the data's (`VisualDamage`: 3-10 m radius on a merchant),
+  in line with the holes several metres across seen here.

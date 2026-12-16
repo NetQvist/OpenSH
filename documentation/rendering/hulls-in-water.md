@@ -84,7 +84,56 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   nears the top. After the deck breaks the surface: a sheet of water over the casing
   draining within about 3 s (drawn as the sea surface over the deck, white), foam round the
   hull fading over about 4 s, aerated water over 8 s, rings spreading at 2.2 m/s and gone
-  by 40 s (`SETTLE_TIME`), and particles pouring off the deck edges for 10 s.
+  by 40 s (`SETTLE_TIME`), and particles pouring off the deck edges for 10 s (boats without
+  a stream set; the packs' boats pour their data's streams, below).
+- **Streams from the hull.** Where a set's boats carry a stream set (the packs' boats: a
+  `<class>StreamSet` node under the model, `notes/formats/controllers/dat-water.md`, "Stream
+  sets"; stock's boats carry none and show none), each of its nodes starts its library
+  generator as the node crosses its level (`Depth` × 10 m) in the generator's direction
+  (`WaterSurfaceTransition`: `Diving` false, coming out; true, going under), against the
+  sea as drawn (`UsePreciseWaterHeight`: the waves plus the boat's own water,
+  `hullwater::hull_water_height`) or against the calm sea (the boat's depth, the waves'
+  heave left out). A started generator runs once over its `LifeTime` with its rate curve
+  (the casing's drains fall to nothing in 2.5–3.5 s, the tower's in 10 s); a newer start
+  cuts the older run short. Nothing is added to the data's run: the long pour of a
+  surfacing boat comes from her nodes coming out one after another as she settles to her
+  trim (the last metre takes 10–20 s) and from the waves lapping the low rows, each lap
+  starting them again; a bow that plunges restarts its rows the same way. Every node of
+  every boat within 1.5 km is timed, player and AI, while the boat is within 15 m of the
+  surface; surface ships carry no set. A boat with a set draws none of our own water off
+  its deck (the procedural deck drain, above, is for the boats without: stock's).
+  - *Game side* (`opensh-present/src/hull_streams.rs`): the set read with the model
+    (`hull_streams::read`: the nodes' places and turns in the model, the generators by
+    their links into the library, each with its bitmaps as the hull spray reads them);
+    `StreamMemory` keeps each node's last two starts. Calm-sea crossings are timed on the
+    simulation's snapshots (`EffectsTracker::observe`), each between two snapshots by
+    interpolation. Crossings of the waves are timed frame by frame
+    (`EffectsTracker::build`); on a boat's first frame (a still after a headless run, a
+    boat coming into range) each node looks back over the generators' reach in half
+    seconds: the boat lower by its vertical speed, its own water as it was, and the waves
+    as they were, from the simulation's point sampler of the same field (the session's
+    sea, `EffectsTracker::set_sea`; in a window one built from the scenario's seed,
+    `set_sea_seed`, once per sea state), its difference from the drawn sea at the node
+    now carried back, sampled once per 2 m cell. Stills after a headless run and the
+    window show the same streams.
+  - *Renderer* (`effects/hull_streams.rs`, `HullStream`): stateless like the hull spray,
+    whose flight, merging and distance rules it shares; each particle's birth within the
+    run is kept only where the run's rate allows it; the particles hide under the sea as
+    drawn. The bitmaps are drawn upright (the data turns them only by its spin: the
+    streaked and splash textures fall down their height), white at 1.4 of the data's
+    colour (`WATER_WHITE`: thin falling water lit through, near white even on the shaded
+    side), with none of the wake's tint, and only 0.025 of the world's wind on the water
+    moving with the hull (`LocalMovement`; the hull spray's `LOCAL_WIND`). Bitmaps the data
+    lays flat (`Alignement` 2, the rings) lie on the sea as the data effects' do. Each
+    node's sprites stay as thin as its drops within 150 m (`THIN_RANGE`: never grown for
+    the particles they stand for, so a row of slots reads as a row of separate falls;
+    beyond, as the hull spray's), with the full 24 sprites a bitmap within 60 m. The
+    streams nearest the camera within 800 m, at most 12 000 particles, scaled by
+    `particle_density`.
+  - *Cost* (headless, release, the OAE Type VIIC surfacing, one frame): up to about 120
+    nodes running at once and 100–1 300 particles close up; laying them out about 1.3 ms;
+    the first frame's look-back about 4.5 ms for the boat's 242 nodes (once per boat as it
+    comes into range; afterwards one sea query per node per frame).
 - **Diving.** White water washing over the deck as it goes under, a shallow depression over
   the hull, the sea closing behind the tower with a swirl of foam and an inward ring; gone
   once the deck is about 6 m down.

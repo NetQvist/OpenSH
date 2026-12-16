@@ -27,7 +27,8 @@ use opensh_formats::container::ObjectId;
 use opensh_formats::controllers::{self, PropertyTree, Value};
 use opensh_render::scene::{ColorSpace, TextureData};
 use opensh_render::{
-    DataBitmap, DataEffect, DataEffectId, DataEmitter, Renderer, ShellTrace, SpriteAlpha,
+    DataBitmap, DataEffect, DataEffectId, DataEmitter, Renderer, ShellTrace, ShipFireEffects,
+    SpriteAlpha,
 };
 use opensh_vfs::Vfs;
 
@@ -81,6 +82,8 @@ pub struct WeaponEffects {
     pub shells: Vec<ShellEffects>,
     /// The guns' fire by bore, rising.
     pub guns: Vec<(f32, DataEffectId)>,
+    /// The torpedoes' bubbles: the tubes' eject cloud and each torpedo's trail.
+    pub torpedoes: crate::torpedo_bubbles::TorpedoBubbles,
 }
 
 impl WeaponEffects {
@@ -107,7 +110,16 @@ pub struct DataEffectSet {
     pub roles: WeaponEffects,
     /// The oil spots drawn on sinking ships' slicks ([`OIL_SPOT`]).
     pub slick: Option<DataEffectId>,
+    /// The burning ships' fires ([`FIRE_SMALL`], [`FIRE_BIG`]).
+    pub ship_fire: ShipFireEffects,
 }
+
+/// The particle library's small fire, the damage zones' fire link (`Zones.cfg`
+/// `Effect<n>=#Fire_small, <start %>`; `documentation/rendering/sinking.md`, "Fire").
+pub const FIRE_SMALL: &str = "#Fire_small";
+/// The particle library's big fire (`Zones.cfg` `#Fire_big`): flames and, below them, the
+/// big smoke generator.
+pub const FIRE_BIG: &str = "#Fire_big";
 
 /// The particle library's dark spots of spilt oil (`splash_donut` sprites lying on the
 /// sea), drawn on the sinking ships' slicks (`documentation/rendering/sinking.md`, "Oil").
@@ -311,7 +323,69 @@ impl DataEffectSet {
             .node_by_name(OIL_SPOT)
             .map(|n| n.id)
             .and_then(|n| b.effect(cache, &library, n));
+        // The ships' fires, their smoke coloured as the data draws it.
+        let mut fire = |name: &str| {
+            let node = library.node_by_name(name)?.id;
+            let id = b.effect(cache, &library, node)?;
+            Some(b.set.with_texture_colours(id, name))
+        };
+        b.set.ship_fire = ShipFireEffects {
+            small: fire(FIRE_SMALL),
+            big: fire(FIRE_BIG),
+        };
+        // The torpedoes' bubbles (`crate::torpedo_bubbles`).
+        let torpedoes = crate::torpedo_bubbles::read(vfs, cache, &mut |cache, scene, node| {
+            b.effect(cache, scene, node)
+        });
+        crate::torpedo_bubbles::bubble_speeds(&torpedoes, &mut b.set.effects);
+        b.set.roles.torpedoes = torpedoes;
         b.set
+    }
+
+    /// A copy of effect `id` registered as `name`, its blended bitmaps' colour keys
+    /// multiplied by their texture's mean colour (weighted by its alpha): the data tints a
+    /// dark smoke texture with its keys (the big fire's smoke: dark grey keys on a dark
+    /// grey-brown texture, near black; stock's pale keys on a dark blue-grey one), while the
+    /// renderer's sprites keep only the texture's relative detail (as the funnel smoke's
+    /// colour, `crate::funnel_smoke`). Additive bitmaps keep their keys.
+    fn with_texture_colours(&mut self, id: DataEffectId, name: &str) -> DataEffectId {
+        let Some((_, effect)) = self.effects.get(usize::from(id.0)) else {
+            return id;
+        };
+        let mut effect = effect.clone();
+        for b in effect
+            .emitters
+            .iter_mut()
+            .flat_map(|e| e.bitmaps.iter_mut())
+        {
+            if b.additive {
+                continue;
+            }
+            // A texture the data set lacks (the stock copy here): a dark smoke texture's
+            // mean (*guess*, about the packs' and stock's smoke textures).
+            let mean = b
+                .sprite
+                .and_then(|s| self.sprites.get(usize::from(s)))
+                .and_then(|(t, _)| texture_mean(&t.rgba))
+                .unwrap_or(Vec3::splat(MISSING_SMOKE_TEXTURE));
+            if b.colours.is_empty() {
+                b.colours.push((0.0, Vec3::ONE));
+            }
+            // A first key later than the second (the packs' big smoke: 0.2, then 0.03) is
+            // read as the curve's start (*our reading*; taken as written it held the
+            // puffs black and fully opaque for the first fifth of their life).
+            if b.colours.len() > 1 && b.colours[0].0 > b.colours[1].0 {
+                b.colours[0].0 = 0.0;
+            }
+            if b.opacity_curve.len() > 1 && b.opacity_curve[0][0] > b.opacity_curve[1][0] {
+                b.opacity_curve[0][0] = 0.0;
+            }
+            for (_, c) in &mut b.colours {
+                *c *= mean * SMOKE_TEXTURE_GAIN;
+            }
+        }
+        self.effects.push((format!("{name} (ship fire)"), effect));
+        DataEffectId((self.effects.len() - 1) as u16)
     }
 
     /// Each registered effect's duration (s), by id.
@@ -350,6 +424,7 @@ impl DataEffectSet {
             &sprites,
         );
         renderer.set_slick_effect(self.slick);
+        renderer.set_ship_fire_effects(self.ship_fire);
         tracing::info!(
             "data effects: {} effects, {} textures; charges {:?}, {} shells, {} guns",
             self.effects.len(),
@@ -418,63 +493,10 @@ impl Builder<'_> {
             .bitmaps
             .iter()
             .map(|b| {
-                let mode = match b.blending {
-                    Blending::Additive => SpriteAlpha::Luminance,
-                    Blending::Alpha => SpriteAlpha::Alpha,
-                };
                 let sprite = b
                     .material
-                    .and_then(|m| self.sprite(cache, library, m, mode));
-                let colours = b
-                    .colours
-                    .iter()
-                    .scan(false, |ended, (t, c)| {
-                        // The keys up to the first at the life's end (padding after it).
-                        if *ended {
-                            return None;
-                        }
-                        *ended = *t >= 1.0;
-                        Some((*t, *c))
-                    })
-                    .map(|(t, c)| {
-                        let lin = |v: u8| srgb_to_linear(f32::from(v) / 255.0);
-                        (
-                            t,
-                            Vec3::new(lin(c[0]), lin(c[1]), lin(c[2])) * b.colour_scale,
-                        )
-                    })
-                    .collect();
-                DataBitmap {
-                    sprite,
-                    additive: b.blending == Blending::Additive,
-                    flat: b.alignment == 2,
-                    max: b.max_particles,
-                    life: b.life[0] * s.life,
-                    life_variation: b.life[1] * s.life,
-                    rate: b.rate * s.density,
-                    rate_curve: b.rate_curve.0.clone(),
-                    size: b.size * s.size * UNIT_METRES,
-                    size_variation: b.size_variation * s.size * UNIT_METRES,
-                    size_curve: b.size_curve.0.clone(),
-                    direction: b.direction,
-                    speed: b.speed * s.velocity * UNIT_METRES,
-                    speed_variation: b.speed_variation * s.velocity * UNIT_METRES,
-                    speed_curve: b.speed_curve.0.clone(),
-                    weight: b.weight * s.weight,
-                    weight_curve: b.weight_curve.0.clone(),
-                    opacity: b.opacity * s.opacity,
-                    opacity_variation: b.opacity_variation * s.opacity,
-                    // A fast generator's opacity rides on its colour keys.
-                    opacity_curve: if b.opacity_curve.0.is_empty() {
-                        b.colour_opacity.0.clone()
-                    } else {
-                        b.opacity_curve.0.clone()
-                    },
-                    colours,
-                    wind: b.wind_coef,
-                    spin_variation: b.spin_variation.to_radians() * s.spin,
-                    start: b.time_to_start[0],
-                }
+                    .and_then(|m| self.sprite(cache, library, m, sprite_mode(b)));
+                data_bitmap(b, &s, sprite)
             })
             .collect();
         DataEmitter {
@@ -517,6 +539,96 @@ impl Builder<'_> {
         self.textures.insert(key, i);
         Some(i)
     }
+}
+
+/// How a bitmap's texture gives its coverage (`Blending`).
+pub fn sprite_mode(b: &particle_gen::GenBitmap) -> SpriteAlpha {
+    match b.blending {
+        Blending::Additive => SpriteAlpha::Luminance,
+        Blending::Alpha => SpriteAlpha::Alpha,
+    }
+}
+
+/// The renderer's bitmap of a generator's bitmap `b` under its generator's scales `s`
+/// (metres, seconds, linear colours; the units of this module's head), its texture
+/// `sprite`. Shared with the hull sprays (`crate::ship_spray::hull_spray`).
+pub fn data_bitmap(
+    b: &particle_gen::GenBitmap,
+    s: &particle_gen::GlobalScale,
+    sprite: Option<u16>,
+) -> DataBitmap {
+    let colours = b
+        .colours
+        .iter()
+        .scan(false, |ended, (t, c)| {
+            // The keys up to the first at the life's end (padding after it).
+            if *ended {
+                return None;
+            }
+            *ended = *t >= 1.0;
+            Some((*t, *c))
+        })
+        .map(|(t, c)| {
+            let lin = |v: u8| srgb_to_linear(f32::from(v) / 255.0);
+            (
+                t,
+                Vec3::new(lin(c[0]), lin(c[1]), lin(c[2])) * b.colour_scale,
+            )
+        })
+        .collect();
+    DataBitmap {
+        sprite,
+        additive: b.blending == Blending::Additive,
+        flat: b.alignment == 2,
+        max: b.max_particles,
+        life: b.life[0] * s.life,
+        life_variation: b.life[1] * s.life,
+        rate: b.rate * s.density,
+        rate_curve: b.rate_curve.0.clone(),
+        size: b.size * s.size * UNIT_METRES,
+        size_variation: b.size_variation * s.size * UNIT_METRES,
+        size_curve: b.size_curve.0.clone(),
+        direction: b.direction,
+        speed: b.speed * s.velocity * UNIT_METRES,
+        speed_variation: b.speed_variation * s.velocity * UNIT_METRES,
+        speed_curve: b.speed_curve.0.clone(),
+        weight: b.weight * s.weight,
+        weight_curve: b.weight_curve.0.clone(),
+        weight_variation: b.weight_variation * s.weight,
+        opacity: b.opacity * s.opacity,
+        opacity_variation: b.opacity_variation * s.opacity,
+        // A fast generator's opacity rides on its colour keys.
+        opacity_curve: if b.opacity_curve.0.is_empty() {
+            b.colour_opacity.0.clone()
+        } else {
+            b.opacity_curve.0.clone()
+        },
+        colours,
+        wind: b.wind_coef,
+        spin_variation: b.spin_variation.to_radians() * s.spin,
+        start: b.time_to_start[0],
+    }
+}
+
+/// Factor on a fire smoke's colour from its keys and texture (*our fit*: the product
+/// alone, near black (linear 0.002–0.01), drew the packs' plumes as flat black shapes
+/// without the observer's brown-grey shading in the billows; with it their cores stay near
+/// black under an overcast sky).
+pub const SMOKE_TEXTURE_GAIN: f32 = 2.0;
+/// Mean linear colour assumed for a fire's smoke texture the data set lacks (*guess*: the
+/// smoke textures of the sets that have them are dark grey to blue-grey, sRGB 25–50).
+pub const MISSING_SMOKE_TEXTURE: f32 = 0.025;
+
+/// The mean linear colour of RGBA texels, weighted by their alpha.
+fn texture_mean(rgba: &[u8]) -> Option<Vec3> {
+    let (mut sum, mut w) = (Vec3::ZERO, 0.0f64);
+    for p in rgba.chunks_exact(4) {
+        let a = f32::from(p[3]) / 255.0;
+        let lin = |v: u8| srgb_to_linear(f32::from(v) / 255.0);
+        sum += Vec3::new(lin(p[0]), lin(p[1]), lin(p[2])) * a;
+        w += f64::from(a);
+    }
+    (w > 0.0).then(|| sum / w as f32)
 }
 
 fn srgb_to_linear(c: f32) -> f32 {

@@ -17,6 +17,10 @@
 
 pub(crate) mod data_effect;
 pub use data_effect::{DataBitmap, DataEffect, DataEffectId, DataEmitter};
+pub(crate) mod hull_spray;
+pub use hull_spray::{HULL_SPRITES, HullEmitter, HullPart, HullSpray, HullSprayId, SprayScales};
+pub(crate) mod hull_streams;
+pub use hull_streams::HullStream;
 pub(crate) mod particles;
 pub use particles::{LENS_DROPS_PER_S, LensSprayReach};
 pub(crate) mod spray;
@@ -253,6 +257,16 @@ pub struct BowSpray {
     /// Scales of opacity, life and size at the low speed, growing to 1 at the full one
     /// (`FastGenSpeedControl.MinParameters`).
     pub low: [f32; 3],
+    /// The class's spray generators (bow, stern, exhaust) registered with
+    /// [`crate::Renderer::set_hull_sprays`] (`None`: only the bursts above;
+    /// `documentation/rendering/effects/particles.md`, "Hull spray").
+    pub spray: Option<HullSprayId>,
+    /// How far (m) the model's origin lies ahead of the wake's position (the generators'
+    /// places are in the model frame).
+    pub model_ahead: f32,
+    /// How hard the boat's diesels run, 0 … 1 (0: stopped or on the motors): its exhaust
+    /// generators draw while above 0.
+    pub exhaust: f32,
 }
 
 /// A short-lived event at a point.
@@ -610,6 +624,8 @@ pub(crate) struct EffectsState {
     pub splash: SplashLook,
     /// The data's effects (kept across frames; [`crate::Renderer::set_data_effects`]).
     pub data: std::sync::Arc<data_effect::DataEffects>,
+    /// The classes' hull sprays (kept across frames; [`crate::Renderer::set_hull_sprays`]).
+    pub hull: std::sync::Arc<hull_spray::HullSprays>,
 }
 
 /// A [`Wake`] with its trail copied.
@@ -663,6 +679,8 @@ impl EffectsState {
                         && b.life > 0.0
                         && b.rate.is_finite()
                         && b.rate >= 0.0
+                        && b.model_ahead.is_finite()
+                        && b.exhaust.is_finite()
                 })
                 && match w.kind {
                     WakeKind::Hull => true,

@@ -316,6 +316,45 @@ impl Renderer {
                 .collect(),
             layers,
             slick: self.effects.data.slick,
+            ship_fire: self.effects.data.ship_fire,
+        });
+    }
+
+    /// The registered data effects a burning ship plays at each fire (the damage zones'
+    /// small and big fire effects, `documentation/rendering/sinking.md`, "Fire"); without
+    /// them OpenSH's own flames and column are drawn.
+    pub fn set_ship_fire_effects(&mut self, effects: crate::ShipFireEffects) {
+        std::sync::Arc::make_mut(&mut self.effects.data).ship_fire = effects;
+    }
+
+    /// Registers the classes' hull sprays (`effects::hull_spray`; each sanitised; the spray
+    /// generators of each class's `.val`, `documentation/rendering/effects/particles.md`,
+    /// "Hull spray") and their sprite textures (`DataBitmap::sprite` indexes `sprites`; at
+    /// most `HULL_SPRITES` are kept, a bitmap naming one past them draws the spray sprite).
+    /// Replaces any earlier set (call again when a class is added);
+    /// [`HullSprayId`](crate::HullSprayId)`(i)` names `sprays[i]`.
+    pub fn set_hull_sprays(
+        &mut self,
+        sprays: Vec<crate::HullSpray>,
+        sprites: &[(&TextureData, SpriteAlpha)],
+    ) {
+        use crate::effects::hull_spray::{HULL_SPRITES, HullSprays};
+        use crate::effects::sprites::SpriteLayer;
+        let mut layers = Vec::new();
+        for (i, (t, mode)) in sprites.iter().take(HULL_SPRITES).enumerate() {
+            let layer = SpriteLayer::Hull(i as u8);
+            let pixels =
+                crate::effects::sprites::sprite_from_texture(t.width, t.height, &t.pixels, *mode);
+            self.effects_pass
+                .set_sprite(&self.ctx.queue, layer.slot(), Some(&pixels));
+            layers.push(layer);
+        }
+        self.effects.hull = std::sync::Arc::new(HullSprays {
+            sprays: sprays
+                .into_iter()
+                .map(crate::HullSpray::sanitized)
+                .collect(),
+            layers,
         });
     }
 

@@ -248,6 +248,9 @@ pub struct EffectsTracker {
     hull_strips: HullStrips,
     /// Torpedo launches of the last seconds, oldest first (`crate::launch`).
     launches: Vec<crate::launch::Launch>,
+    /// The data's bubbles of the tubes and torpedoes (`crate::launch`;
+    /// [`EffectsTracker::set_torpedo_bubbles`]).
+    torpedo_bubbles: opensh_app::torpedo_bubbles::TorpedoBubbles,
     /// Patches of burning oil seen on the sea, by ship and spill time, with their index in
     /// the ship's list: their smoke lingers after the simulation has put them out
     /// ([`oil_fires`]).
@@ -257,6 +260,29 @@ pub struct EffectsTracker {
     charges: Option<opensh_app::data_effects::ChargeEffects>,
     /// Land sites hit, by site index: their smoke and fire ([`site_fires`]).
     sites: std::collections::BTreeMap<u32, SiteDamage>,
+    /// The player's boat and whether its diesels run ([`EffectsTracker::set_player_diesels`]).
+    diesels: Option<(UnitId, bool)>,
+    /// The boats' stream nodes' crossings ([`crate::hull_streams::StreamMemory`]; behind a
+    /// lock: [`EffectsTracker::build`] takes `&self`).
+    streams: StreamLock,
+}
+
+/// [`crate::hull_streams::StreamMemory`] behind a lock (cloned by value).
+#[derive(Debug, Default)]
+struct StreamLock(std::sync::Mutex<crate::hull_streams::StreamMemory>);
+
+impl Clone for StreamLock {
+    fn clone(&self) -> Self {
+        Self(std::sync::Mutex::new(self.lock().clone()))
+    }
+}
+
+impl StreamLock {
+    fn lock(&self) -> std::sync::MutexGuard<'_, crate::hull_streams::StreamMemory> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 /// What a land site under fire shows ([`site_fires`]).
@@ -410,6 +436,10 @@ pub struct EffectsBuffers {
     pub smoke: Vec<SmokeEmitter>,
     /// Hulls in the water (`Renderer::set_hull_water`).
     pub hulls: Vec<HullWater>,
+    /// The boats' stream nodes still pouring (`Renderer::set_hull_streams`).
+    pub streams: Vec<opensh_render::HullStream>,
+    /// The places of the hulls (`hulls`) whose stream sets draw the water off their decks.
+    pub streamed_hulls: Vec<Vec3>,
 }
 
 /// A wake without its trail.
@@ -541,6 +571,16 @@ pub struct HullStrips {
     /// The classes looked at so far: their bow spray generators
     /// (`opensh_app::ship_spray`), `None` without any (the renderer's defaults).
     bows: HashMap<String, Option<BowSpray>>,
+    /// The classes looked at so far: all their spray generators (bow, stern, exhaust) as
+    /// registered in [`Self::sprays`], `None` without any.
+    spray_ids: HashMap<String, Option<opensh_render::HullSprayId>>,
+    /// The classes' hull sprays for the renderer ([`EffectsTracker::apply_hull_sprays`]).
+    sprays: opensh_app::ship_spray::HullSprayBook,
+    /// The book's version last handed to the renderer.
+    applied: Option<u64>,
+    /// The boat classes looked at so far: their stream sets (`crate::hull_streams`), `None`
+    /// without any.
+    streams: HashMap<String, Option<std::sync::Arc<crate::hull_streams::StreamSet>>>,
 }
 
 impl HullStrips {
@@ -570,6 +610,35 @@ impl HullStrips {
                 .flatten();
             tracing::debug!("bow spray of {class} from the data: {bow:?}");
             self.bows.insert(class.to_owned(), bow);
+            let spray = hull.then(|| self.sprays.add(vfs, model)).flatten();
+            self.spray_ids.insert(class.to_owned(), spray);
+            let streams = (kind == UnitKind::Submarine)
+                .then(|| crate::hull_streams::read(vfs, model, &mut self.sprays))
+                .flatten()
+                .map(std::sync::Arc::new);
+            self.streams.insert(class.to_owned(), streams);
+        }
+    }
+
+    /// The stream set of boat class `class`, if read and in the data.
+    pub fn stream_set(
+        &self,
+        class: &str,
+    ) -> Option<&std::sync::Arc<crate::hull_streams::StreamSet>> {
+        self.streams.get(class).and_then(Option::as_ref)
+    }
+
+    /// The registered hull spray of `class` (all its generators), if read and in the data.
+    pub fn spray(&self, class: &str) -> Option<opensh_render::HullSprayId> {
+        self.spray_ids.get(class).copied().flatten()
+    }
+
+    /// Hands the classes' hull sprays to `renderer` when classes were added since the last
+    /// call (and the first time).
+    pub fn apply_sprays(&mut self, renderer: &mut opensh_render::Renderer) {
+        if self.applied != Some(self.sprays.version) {
+            self.sprays.apply(renderer);
+            self.applied = Some(self.sprays.version);
         }
     }
 
@@ -900,6 +969,31 @@ impl EffectsTracker {
         self.charges = charges.complete().then_some(charges);
     }
 
+    /// Hands the classes' spray generators read so far to `renderer` (bow and stern spray,
+    /// the boats' exhaust; `documentation/rendering/effects/particles.md`, "Hull spray"):
+    /// call each frame before the effects; it does the work only when classes were added.
+    pub fn apply_hull_sprays(&mut self, renderer: &mut opensh_render::Renderer) {
+        self.hull_strips.apply_sprays(renderer);
+    }
+
+    /// The wave field's seed (the scenario's, as the renderer's sea): a boat's stream
+    /// nodes first seen look back at the waves as they were (`hull_streams`).
+    pub fn set_sea_seed(&mut self, seed: u64) {
+        self.streams.lock().set_seed(seed);
+    }
+
+    /// The simulation's sea (cheap: shared), whose samplers the look-back uses while its
+    /// sea state is the drawn one's (else it builds its own from the seed).
+    pub fn set_sea(&mut self, sea: &opensh_sim::sea::Sea) {
+        self.streams.lock().set_waves(sea);
+    }
+
+    /// Whether the player's boat runs on its diesels (`PlayerView::on_diesels`): its
+    /// exhaust shows while surfaced. Other boats show it while surfaced and under way.
+    pub fn set_player_diesels(&mut self, player: Option<(UnitId, bool)>) {
+        self.diesels = player;
+    }
+
     /// Reads the wake strips of the classes of `units` not read yet (a class whose first
     /// unit spawned since; once per class).
     pub fn stream_hull_strips(&mut self, vfs: &opensh_vfs::Vfs, units: &[UnitView]) {
@@ -954,6 +1048,24 @@ impl EffectsTracker {
                 .iter()
                 .any(|u| u.id == *id && u.alive && !u.removed)
         });
+        // The stream sets' nodes crossing the calm sea as the boats dive and surface.
+        {
+            let streams = self.streams.0.get_mut().unwrap_or_else(|e| e.into_inner());
+            streams.retain(|id| {
+                snap.units
+                    .iter()
+                    .any(|u| u.id == id && u.alive && !u.removed)
+            });
+            for u in snap
+                .units
+                .iter()
+                .filter(|u| u.kind == UnitKind::Submarine && u.alive && !u.removed)
+            {
+                if let Some(set) = self.hull_strips.stream_set(&u.class) {
+                    streams.observe(now, u, set);
+                }
+            }
+        }
         for u in snap
             .units
             .iter()
@@ -1214,6 +1326,27 @@ impl EffectsTracker {
         &self.launches
     }
 
+    /// Sets the data's bubbles of the tubes and torpedoes (`opensh_app::torpedo_bubbles`).
+    pub fn set_torpedo_bubbles(&mut self, bubbles: opensh_app::torpedo_bubbles::TorpedoBubbles) {
+        self.torpedo_bubbles = bubbles;
+    }
+
+    /// The data's bubbles of the tubes and torpedoes ([`Self::set_torpedo_bubbles`]).
+    pub fn torpedo_bubbles(&self) -> &opensh_app::torpedo_bubbles::TorpedoBubbles {
+        &self.torpedo_bubbles
+    }
+
+    /// The sampled track of unit `id`, newest first: simulation seconds, the reference
+    /// point (mission frame) and the heading; a running torpedo's bubbles are left along
+    /// it (`crate::launch`).
+    pub fn track(&self, id: UnitId) -> impl Iterator<Item = (f64, DVec3, f64)> + '_ {
+        self.trails
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|&(t, p, h, _)| (t, p, h))
+    }
+
     /// A frame that shows no outside view (a room, a full-screen page): nothing is built,
     /// only the boats' exposures follow the sea as [`Self::build`] would, so their wakes
     /// and trails go on from the right state when the world shows again.
@@ -1295,6 +1428,7 @@ impl EffectsTracker {
         };
         let rel = |p: DVec3| (p - input.origin).as_vec3();
         let mut memory = self.exposure.lock();
+        let mut streams = self.streams.lock();
         // Only boats have an exposure: a few entries against every pose of the frame.
         if !memory.is_empty() {
             let posed: HashSet<UnitId> = input.poses.iter().map(|p| p.id).collect();
@@ -1368,14 +1502,33 @@ impl EffectsTracker {
             };
             // Its bow spray generators likewise, placed ahead of the wake's point `at`.
             let class_bow = self.hull_strips.bow(&u.class);
+            let class_spray = self.hull_strips.spray(&u.class);
+            // A boat's diesels: the player's as the boat says, another boat's while under
+            // way (a surfaced boat runs on them).
+            let exhaust = if u.kind != UnitKind::Submarine || !u.alive {
+                0.0
+            } else {
+                match self.diesels {
+                    Some((id, on)) if id == u.id => {
+                        if on {
+                            u.shaft_share.clamp(0.0, 1.0).max(0.1) as f32
+                        } else {
+                            0.0
+                        }
+                    }
+                    _ => u.shaft_share.clamp(0.0, 1.0) as f32,
+                }
+            };
             let bow_of = |kind: WakeKind, at: DVec3, beam: f32| {
                 class_bow
                     .filter(|_| kind == WakeKind::Hull && beam >= 0.8 * unit_beam)
                     .map(|b| {
-                        b.to_render(
-                            (pose_point(pose, b.position) - at).dot(heading_vector(pose.heading))
-                                as f32,
-                        )
+                        let ahead = |p: DVec3| (p - at).dot(heading_vector(pose.heading)) as f32;
+                        let mut r = b.to_render(ahead(pose_point(pose, b.position)));
+                        r.spray = class_spray;
+                        r.model_ahead = ahead(pose_point(pose, glam::Vec3::ZERO));
+                        r.exhaust = exhaust;
+                        r
                     })
             };
             // A wake whose trail starts at `since` (simulation seconds).
@@ -1526,6 +1679,35 @@ impl EffectsTracker {
                         wash: waterline_wash(input.sea, wet_centre, pose.heading, wet_length, beam),
                     });
                 }
+            }
+            // The water its stream set pours out of the hull after its nodes crossed the sea.
+            if u.kind == UnitKind::Submarine
+                && u.alive
+                && depth <= HULL_WATER_DEPTH
+                && let Some(set) = self.hull_strips.stream_set(&u.class)
+            {
+                // The boat's own water as drawn (pushed just above, if any; its seed is the
+                // unit's).
+                let hull = out
+                    .hulls
+                    .last()
+                    .filter(|h| h.seed == u.id.0.wrapping_mul(2_654_435_761))
+                    .copied();
+                // Its data draws the water off its casing: none of ours.
+                if let Some(h) = hull {
+                    out.streamed_hulls.push(h.position);
+                }
+                streams.step(
+                    input.time,
+                    u,
+                    pose,
+                    set,
+                    input.origin,
+                    &|p| surface(input.sea, p),
+                    input.sea,
+                    hull.as_ref(),
+                    &mut out.streams,
+                );
             }
             // Funnel smoke.
             if u.kind != UnitKind::Ship || !u.alive || speed <= 0.3 {
@@ -1717,6 +1899,7 @@ pub fn use_data_effects(
     combat: &mut crate::combat::CombatTracker,
 ) {
     effects.set_charge_effects(set.roles.charges);
+    effects.set_torpedo_bubbles(set.roles.torpedoes.clone());
     combat.set_data_effects(set.roles.clone(), set.durations());
 }
 

@@ -8,6 +8,7 @@
 //! | [`shape`] | What effects, cameras and clicks need of a unit model (`HullShape`); a pose as a render transform |
 //! | [`station_eye`] | The bridge, deck gun and flak eyes from the boat model and the camera library |
 //! | [`clicks`] | A model's clickable objects that switch to a station (the tower's UZO) |
+//! | [`hull_streams`] | A boat's stream set from the data (the water out of its drain holes after they crossed the sea) and its nodes' crossings |
 //! | [`effects`] | Wakes, torpedo tracks, bursts and funnel smoke from the simulation |
 //! | [`launch`] | Torpedo launches as the effects keep them |
 //! | [`sinking`] | Damaged, burning and sinking ships for the renderer (broken hulls, debris, oil) |
@@ -20,6 +21,7 @@ pub mod clicks;
 pub mod combat;
 pub mod effects;
 pub mod hull_marks;
+pub mod hull_streams;
 pub mod keymap;
 pub mod launch;
 pub mod shape;

@@ -52,6 +52,7 @@ pub mod sky_data;
 pub mod splash;
 pub mod storm;
 pub mod textures;
+pub mod torpedo_bubbles;
 pub mod visual_damage;
 pub mod wake_strip;
 pub mod worker;

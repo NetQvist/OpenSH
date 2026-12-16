@@ -450,6 +450,7 @@ impl Args {
         sea.wake_foam = Some(loaded.wake_foam.clone());
         sea.wake_strip = loaded.wake_strip;
         sea.bow_spray = loaded.bow_spray;
+        sea.hull_spray = loaded.hull_spray.clone();
         sea.clock = self.time;
         sea
     }

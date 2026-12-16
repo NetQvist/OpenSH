@@ -75,8 +75,8 @@ pub(crate) struct WakeUniforms {
     /// Per wake, two per vec4: the bow's world coordinates along and across its heading
     /// modulo [`FLOW_PERIOD`] ([`flow_offset`]).
     pub flow: [[f32; 4]; MAX_WAKES / 2],
-    /// Per wake, four per vec4: a surface hull's band of foam along its sides, metres out
-    /// from the waterline at full width ([`skirt_width`]).
+    /// Per wake, four per vec4: a surface hull's strip of foam, its half width (m) from the
+    /// centre line ([`strip_half_width`]).
     pub skirt: [[f32; 4]; MAX_WAKES / 4],
     /// Per wake: the radius round the bow within which its Kelvin waves and hull foam
     /// reach, its first trail chunk, its number of chunks ([`chunks`](Self::chunks)) and
@@ -151,6 +151,39 @@ impl WakeFoamLayers {
     }
 }
 
+/// Mean and standard deviation of the wake foam pattern of `frames` as the shader reads it
+/// (`ocean.wgsl`, `foam_layer`: the mean of linear RGB times alpha), over the first frame
+/// (the frames are one animation of the same foam). The shader's lace stretches the pattern
+/// to these (`wake_lace`), so each data set's frames give the same cover: the stock frames
+/// average 0.44 (s.d. 0.25), the mods' 512² frames are much darker (0.18 in sRGB terms)
+/// though the original draws both as a bright lace (`documentation/rendering/effects/wakes.md`,
+/// "Soft foam"). `[0.5, 0.25]` without frames.
+pub(crate) fn foam_frame_stats(frames: &[crate::scene::TextureData]) -> [f32; 2] {
+    let Some(t) = frames.first() else {
+        return [0.5, 0.25];
+    };
+    let srgb = t.color_space == crate::scene::ColorSpace::Srgb;
+    let (mut sum, mut sum2, mut n) = (0.0f64, 0.0f64, 0usize);
+    for px in t.pixels.chunks_exact(4) {
+        let rgb = glam::Vec3::new(px[0] as f32, px[1] as f32, px[2] as f32) / 255.0;
+        let rgb = if srgb {
+            crate::data_sky::srgb_to_linear(rgb)
+        } else {
+            rgb
+        };
+        let v = f64::from((rgb.x + rgb.y + rgb.z) / 3.0 * px[3] as f32 / 255.0);
+        sum += v;
+        sum2 += v * v;
+        n += 1;
+    }
+    if n == 0 {
+        return [0.5, 0.25];
+    }
+    let mean = sum / n as f64;
+    let sd = (sum2 / n as f64 - mean * mean).max(0.0).sqrt();
+    [mean as f32, (sd as f32).max(0.02)]
+}
+
 /// Period (m, along and across the heading) of the noise breaking up a hull's foam in its
 /// flow frame (`ocean.wgsl`, `wake_flow_streaks`): whole cells of every octave (7, 2.5 and
 /// 26 m along; 1.6, 0.6 and 7 m across).
@@ -214,31 +247,46 @@ pub(crate) fn strip_start(w: &OwnedWake) -> f32 {
 /// ten times the forward pass's GPU time.)
 const PALE_SPREAD_PER_START: f32 = 0.3;
 
-/// Width of a surface hull's foam band per [`strip_start`] at full opacity: *our fit* to
-/// the original's calm-sea views at speed (observed in the original stock game,
-/// 2026-12-13, `notes/observed/presentation/wake.md`; measured beside our renders from the
-/// same angles): the white band beside the hull about 0.8–0.9 beam wide each side for the
-/// boat at 17 kn, 0.7–0.8 beam for the merchant at 8 kn, about a beam for the destroyer at
-/// 25 kn (0.6 × 9 m = 0.87 × 6.2 m; 0.6 × 25 m = 0.77 × 19.5 m; 0.6 × 21 m = 1.1 × 11.3 m).
-const SKIRT_PER_START: f32 = 0.6;
-
-/// The band of foam along a surface hull's sides (m out from the waterline, where it is
-/// full: from about a third of the length aft) at `speed` (m/s): [`SKIRT_PER_START`] start
-/// widths at full opacity, narrowing with the opacity's square to a fifth of that at rest
-/// (observed: a thin rim at 5 kn, half a beam and more from 11 kn).
-pub(crate) fn skirt_width(w: &OwnedWake, speed: f32) -> f32 {
-    let r = hull_opacity(w, speed).min(1.0);
-    SKIRT_PER_START * strip_start(w) * (0.2 + 0.8 * r * r)
+/// Half width (m, from the centre line) of a surface hull's strip of foam at `speed` (m/s):
+/// its trail's, and the band along the hull's from the after body on (narrower along the
+/// fore body: the shader's `WAKE_STRIP_WIDEN`). The data's start half
+/// width ([`strip_start`]) times [`strip_width_share`], never inside the hull's side
+/// (`0.5 beam + 0.3 m`). The data's start width is the observed width: the GWX Type VIIC's
+/// 0.9 (9 m, as the stock boat's) is 1.45 of its 6.2 m beam, and in the original the boat
+/// at speed lays one even band about three beams across, about a beam of white each side
+/// of the hull, from the after body past the stern on into the trail
+/// (`notes/observed/presentation/wake.md`, "External views at flank and a slow convoy").
+pub(crate) fn strip_half_width(w: &OwnedWake, speed: f32) -> f32 {
+    (strip_start(w) * strip_width_share(w, speed)).max(0.5 * w.beam + 0.3)
 }
 
-/// How much wider a surface hull's trail starts than its band of foam at the stern, at
-/// `speed` (m/s): `(U / 4.1 m/s)^0.45`, 0.7 … 1.8 (*our fit*: in the original's calm-sea
-/// views the merchant's trail at 8 kn is as wide as its band, the boat's at 17 kn and the
-/// destroyer's at 25 kn about 1.4 and 1.6 times as wide, measured beside our renders from
-/// the same angles; `notes/observed/presentation/wake.md`). Faster screws churn a wider
-/// turbulent wake.
-pub(crate) fn trail_spread(speed: f32) -> f32 {
-    (speed.max(0.1) / 4.1).powf(0.45).clamp(0.7, 1.8)
+/// Share of the data's start width a hull's strip has at `speed` (m/s): `(0.35 + 0.65 r²)
+/// (0.4 + 0.6 smoothstep(1, 8 m/s, U))` of the opacity `r` ([`hull_opacity`]): all of it
+/// from about 15 kn, about half for a merchant at 5 kn, the hull's own breadth for the boat
+/// at a few knots (*our fit*: in the original slow ships leave a narrow, faint, short
+/// trail, the boat at flank the full band; the data gives one width for every speed).
+fn strip_width_share(w: &OwnedWake, speed: f32) -> f32 {
+    let r = hull_opacity(w, speed).min(1.0);
+    (0.35 + 0.65 * r * r) * (0.4 + 0.6 * smoothstep(1.0, 8.0, speed))
+}
+
+/// Speed share of a surface hull's strip strength: `0.7 + 0.3 smoothstep(1, 8 m/s, U)`
+/// (*our fit*: in the original a slow convoy's trails are a soft grey speckle where the
+/// boat's at flank is a bright band, though the merchants' data opacity is full from
+/// 2.7 m/s; `notes/observed/presentation/wake.md`, "External views at flank and a slow
+/// convoy").
+fn trail_speed_share(speed: f32) -> f32 {
+    0.7 + 0.3 * smoothstep(1.0, 8.0, speed)
+}
+
+/// The white strip of a surface hull at `f` strip times old: full over its first 0.3, half
+/// gone by 0.55, gone by 0.8 (*our fit*: the boat at flank leaves an even band about 0.6 of
+/// its strip time long, fading softly over its last part, in the GWX set's 70 s strip; the
+/// data's wake texture is likewise full over its first part and faded by about 0.9 of its
+/// length; `notes/observed/presentation/wake.md`, "External views at flank and a slow
+/// convoy").
+fn white_strip(f: f32) -> f32 {
+    1.0 - smoothstep(0.3, 0.8, f)
 }
 
 /// Opacity of a surface hull's foam at `speed` (m/s). With the data's opacity speeds
@@ -314,13 +362,10 @@ fn speed_factor(speed: f32) -> f32 {
 }
 
 /// Half width (m) of the trail at age `a` (s), `d` metres behind the stern, where the hull
-/// passed at `speed` (m/s). A surface hull's strip starts about as wide as its band of foam
-/// at the stern (half the beam plus [`skirt_width`], times [`trail_spread`] for a fast hull)
-/// and spreads by 30 % over its white life
-/// (observed in the original stock game, 2026-12-13, calm sea: the band runs on past the
-/// stern into a trail as wide, which widens slowly to two or three beams;
-/// `notes/observed/presentation/wake.md`); in a turn it is wider where the after body
-/// sweeps across ([`sweep_width`]). Once the white has gone the pale band goes on
+/// passed at `speed` (m/s). A surface hull's strip keeps the width of its band along the
+/// hull ([`strip_half_width`]) over its white life (observed in the original: one even band
+/// from the stem on, no widening behind the stern; `notes/observed/presentation/wake.md`);
+/// in a turn it is wider where the after body sweeps across ([`sweep_width`]). Once the white has gone the pale band goes on
 /// spreading, [`PALE_SPREAD_PER_START`] start widths (each side) per strip time: the old
 /// arcs of a turn lie as wide faint bands (observed 2026-12-13).
 pub(crate) fn trail_half_width(w: &OwnedWake, a: f32, d: f32, speed: f32) -> f32 {
@@ -328,9 +373,7 @@ pub(crate) fn trail_half_width(w: &OwnedWake, a: f32, d: f32, speed: f32) -> f32
     match w.kind {
         WakeKind::Hull => {
             let f = a.max(0.0) / hull_strip_time(w);
-            (0.5 * w.beam + skirt_width(w, speed) * trail_spread(speed))
-                * (1.0 + 0.3 * (1.0 - (-f / 0.5).exp()))
-                + PALE_SPREAD_PER_START * strip_start(w) * (f - 1.0).max(0.0)
+            strip_half_width(w, speed) + PALE_SPREAD_PER_START * strip_start(w) * (f - 1.0).max(0.0)
         }
         WakeKind::Submerged { .. } => 0.5 * w.beam * (1.5 + 1.2 * (d / w.length).powf(0.4)),
         WakeKind::Bubbles { .. } => 0.4 + 0.12 * d.sqrt(),
@@ -338,10 +381,8 @@ pub(crate) fn trail_half_width(w: &OwnedWake, a: f32, d: f32, speed: f32) -> f32
 }
 
 /// Trail intensity at age `a` (s) where the hull passed at `speed` (m/s): for a surface
-/// hull about 0 … 1.3, white foam above about 0.1, fading over the strip time (`(1 −
-/// f)^1.5`: observed at flank on a straight run, white for 1.5 to 2 hull lengths, fading
-/// out smoothly, the cut foam breaking into patches as it thins; it was `^2.5`, which left
-/// the trail short and plain beside the original's), then a
+/// hull about 0 … 1.3, the white strip ([`white_strip`]: an even band over most of its
+/// length, fading softly at its end) times the opacity and [`trail_speed_share`], then a
 /// pale band ([`PALE_BAND`], broad and plain in a turn, faint on a straight run:
 /// [`pale_share`]) fading out by the lifetime; for submerged hulls and bubbles see the
 /// shader.
@@ -350,10 +391,9 @@ pub(crate) fn trail_intensity(w: &OwnedWake, a: f32, speed: f32, curl: f32) -> f
     match w.kind {
         WakeKind::Hull => {
             let f = a / hull_strip_time(w);
-            let white = 1.0 - smoothstep(0.15, 0.85, f);
             let pale =
                 PALE_BAND * pale_share(curl) * (1.0 - smoothstep(2.0, HULL_LIFETIME_STRIPS, f));
-            hull_opacity(w, speed) * white.max(pale)
+            hull_opacity(w, speed) * trail_speed_share(speed) * white_strip(f).max(pale)
         }
         WakeKind::Submerged { depth } => {
             0.5 * speed_factor(speed) * (-depth.max(0.0) / 12.0).exp() * (-a / 90.0).exp()
@@ -390,10 +430,11 @@ pub(crate) fn kelvin_amplitude(w: &OwnedWake) -> (f32, f32) {
     (amp, (15.0 * w.length).min(800.0))
 }
 
-/// Bow-wave and side-wash foam strength (0 … 1.25): grows with speed like the trail.
+/// Strength of the foam along a surface hull (0 … 1.25): the strip's at the stern now, so
+/// the band runs into its trail at the same brightness ([`trail_intensity`] at age 0).
 fn bow_strength(w: &OwnedWake) -> f32 {
     match w.kind {
-        WakeKind::Hull => hull_opacity(w, w.speed),
+        WakeKind::Hull => hull_opacity(w, w.speed) * trail_speed_share(w.speed),
         _ => 0.0,
     }
 }
@@ -863,7 +904,7 @@ pub(crate) fn pack(
         let flow = flow_offset(origin, bow + cam, forward);
         set_flow(&mut u, count, flow);
         if w.kind == WakeKind::Hull {
-            u.skirt[count / 4][count % 4] = skirt_width(w, w.speed);
+            u.skirt[count / 4][count % 4] = strip_half_width(w, w.speed);
         }
         u.wakes[base] = [bow.x, bow.y, forward.x, forward.y];
         u.wakes[base + 1] = [w.speed, w.length, w.beam, kind];
@@ -1126,9 +1167,14 @@ fn hull_wash(
     let seed = hash_triple(w.length.to_bits(), w.beam.to_bits(), index);
     let at = |x: f32, y: f32| bow - fwd * x + side * y;
     let rate = density.max(0.1);
-    // Spray at the stem: drops thrown up and out, left behind as the hull runs on.
+    // Spray at the stem: drops thrown up and out, left behind as the hull runs on (a hull
+    // with its class's generators throws theirs instead, `hull_spray`).
     let (interval, life) = (0.06 / rate, 1.0);
-    let count = (life / interval).ceil() as u32 + 1;
+    let count = if w.bow_spray.is_some_and(|b| b.spray.is_some()) {
+        0
+    } else {
+        (life / interval).ceil() as u32 + 1
+    };
     let up = (2.0 * G * 0.3 * height).sqrt();
     for (k, a) in emitted(time, interval, life, count) {
         let r = |j| rand3(seed ^ 0x7370_7279, k, j);
@@ -1477,28 +1523,33 @@ mod tests {
 
     #[test]
     fn foam_band_and_trail_follow_each_ships_strip() {
-        let band = |w: &OwnedWake| skirt_width(w, w.speed) / w.beam;
+        let band = |w: &OwnedWake| strip_half_width(w, w.speed) / w.beam;
         // The stock data's strips: the Type VIIC at flank, a medium merchant at 8 kn, a
-        // destroyer at 25 kn (observed in the original: about 0.8–0.9, 0.7–0.8 and 1 beam
-        // each side of the hull).
+        // destroyer at 25 kn: half widths from the centre line of the data's start width at
+        // speed (observed in the original: the boat at flank about 1.5 beams, a beam of white
+        // each side of the hull; a slow merchant's narrower).
         let boat = data_hull(6.2, 67.0, 17.0, Some((30.0, 0.9, [0.01, 0.5])));
         let merchant = data_hull(19.5, 140.5, 8.0, Some((120.0, 2.5, [0.1, 0.27])));
         let destroyer = data_hull(11.3, 119.0, 25.0, Some((60.0, 2.1, [0.01, 0.6])));
         for (w, lo, hi) in [
-            (&boat, 0.75, 1.0),
-            (&merchant, 0.65, 0.9),
-            (&destroyer, 0.95, 1.25),
+            (&boat, 1.35, 1.55),
+            (&merchant, 0.7, 1.0),
+            (&destroyer, 1.7, 2.0),
         ] {
             let b = band(w);
             assert!(b > lo && b < hi, "band {b:.2} beams, beam {}", w.beam);
-            // The trail at the stern: at least two and a half beams across (the merchant's
-            // as wide as its band, the faster hulls' wider), widening by about 30 %.
+            // The trail at the stern is the band (one strip), and keeps its width over the
+            // white strip (observed: no widening behind the stern).
             let stern = trail_half_width(w, 0.0, 0.0, w.speed);
-            assert!(stern > 1.25 * w.beam, "{stern}");
-            let spread = (stern - 0.5 * w.beam) / skirt_width(w, w.speed);
-            assert!(spread > 0.95 && spread < 1.8, "{spread}");
+            assert!(
+                (stern - strip_half_width(w, w.speed)).abs() < 1e-4,
+                "{stern}"
+            );
             let end = trail_half_width(w, hull_strip_time(w), 0.0, w.speed);
-            assert!(end > 1.2 * stern && end < 1.35 * stern, "{end} {stern}");
+            assert!((end - stern).abs() < 1e-4, "{end} {stern}");
+            // The band runs into the trail at the trail's brightness.
+            let at_stern = trail_intensity(w, 0.0, w.speed, 0.0);
+            assert!((bow_strength(w) - at_stern).abs() < 1e-4);
         }
         // The strip's time is the data's: its white length is speed times that.
         assert_eq!(hull_strip_time(&merchant), 120.0);
@@ -1512,7 +1563,7 @@ mod tests {
         let slow = hull_opacity(&boat, 5.0 * 0.5144);
         assert!(slow > 0.45 && slow < 0.65, "{slow}");
         assert_eq!(hull_opacity(&boat, 0.0), 0.0);
-        // The band narrows with the speed: a thin rim at 5 kn.
+        // The band narrows with the speed: little more than the hull at 5 kn.
         let boat_slow = OwnedWake {
             speed: 5.0 * 0.5144,
             ..boat.clone()
@@ -1525,7 +1576,10 @@ mod tests {
                 hull_strip: None,
                 ..w.clone()
             };
-            let (a, b) = (skirt_width(&plain, plain.speed), skirt_width(w, w.speed));
+            let (a, b) = (
+                strip_half_width(&plain, plain.speed),
+                strip_half_width(w, w.speed),
+            );
             assert!((a / b - 1.0).abs() < 0.4, "{a} {b}");
         }
         let battleship = data_hull(37.0, 250.0, 25.0, None);
@@ -1581,16 +1635,15 @@ mod tests {
         let w = hull(8.0);
         let t = strip_time(w.length);
         let v = w.speed;
-        assert!(trail_half_width(&w, 0.0, 0.0, v) < trail_half_width(&w, t, 500.0, v));
-        // As wide as the band of foam along the hull at the stern (about 2.4 beams), about
-        // 3 at the end of the strip.
-        let stern = 0.5 * w.beam + skirt_width(&w, v) * trail_spread(v);
+        assert!(trail_half_width(&w, 0.0, 0.0, v) < trail_half_width(&w, 3.0 * t, 500.0, v));
+        // The band's width at the stern, as wide at the end of the strip.
+        let stern = strip_half_width(&w, v);
         assert!((trail_half_width(&w, 0.0, 0.0, v) - stern).abs() < 1e-4);
-        assert!(trail_half_width(&w, t, 0.0, v) < 1.3 * stern);
+        assert!((trail_half_width(&w, t, 0.0, v) - stern).abs() < 1e-4);
         // White at the stern of a fast hull, fading over the strip time, then a broad pale
         // band spreading and fading out by the lifetime.
         assert!(trail_intensity(&w, 0.0, w.speed, TURN) > 1.0);
-        assert!(trail_intensity(&w, 0.5 * t, w.speed, TURN) < 0.7);
+        assert!(trail_intensity(&w, 0.65 * t, w.speed, TURN) < 0.7);
         let pale = trail_intensity(&w, 1.2 * t, w.speed, TURN);
         assert!(pale > 0.4 && pale < 0.8, "{pale}");
         assert!(trail_intensity(&w, 3.0 * t, w.speed, TURN) < pale);
@@ -1599,12 +1652,15 @@ mod tests {
         let straight = trail_intensity(&w, 1.2 * t, w.speed, 0.0);
         assert!(straight < 0.4 * pale, "{straight}");
         assert!(trail_intensity(&w, 0.25 * t, w.speed, 0.0) > 0.4);
-        // The white holds for the first sixth of the strip time, has half gone by half of
-        // it and has faded by about seven eighths (the data's wake texture: full over its
-        // first part, fading out over the rest).
-        assert!(trail_intensity(&w, 0.15 * t, w.speed, 0.0) > 1.2);
-        assert!(trail_intensity(&w, 0.5 * t, w.speed, 0.0) < 0.65);
-        assert!(trail_intensity(&w, 0.75 * t, w.speed, 0.0) < 0.2);
+        // The white holds for the first 0.3 of the strip time, has half gone by 0.55 of it
+        // and has faded by 0.8 (observed: an even band over most of its length, fading
+        // softly at its end; the data's wake texture: full over its first part, fading out
+        // over the rest).
+        assert!(trail_intensity(&w, 0.3 * t, w.speed, 0.0) > 1.2);
+        let full = trail_intensity(&w, 0.0, w.speed, 0.0);
+        assert!(trail_intensity(&w, 0.55 * t, w.speed, 0.0) < 0.55 * full);
+        // (Then the straight run's faint pale band.)
+        assert!(trail_intensity(&w, 0.75 * t, w.speed, 0.0) < 0.15);
         assert!(
             trail_half_width(&w, 3.0 * t, 0.0, v) > trail_half_width(&w, t, 0.0, v) + 0.5 * w.beam
         );
@@ -2403,6 +2459,9 @@ mod tests {
                 rate,
                 speeds: None,
                 low: [1.0; 3],
+                spray: None,
+                model_ahead: 0.0,
+                exhaust: 0.0,
             }),
             ..plain.clone()
         };

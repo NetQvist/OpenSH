@@ -184,3 +184,113 @@ also the museum shots in `../ui/museum.md` (overcast open water, horizon, wake).
 - What wake/foam textures look like at different speeds (only 7 knots here).
 - Real draw distance and fog start/end; the horizon here is blocked by buildings.
 - Night, rain and storm looks, and periscope-depth surface views, not shown.
+
+## Spray at the stem and stern of moving ships (2026-12-15)
+
+The observer, 2026-12-15, playing the original game with the GWX data set (the naval
+academy's convoy attack mission; screenshots local, not tracked): the boat at speed throws a
+continuous soft plume of many small white particles at the stem, lit evenly, short-lived,
+more with speed, the slams in a sea only adding to it; behind the stern a low bright white
+mound, from far above a bright dot. Slow merchants seen from far above show a small bright
+white spot at the stem and a larger one at the stern, still visible where the foam trail has
+faded. Funnel smoke a dense black column on some ships, a small pale puff on others.
+
+OpenSH after (`tools/local/wake4/spray-after/`, local; GWX and stock, slice scenario, flank and
+standard, calm): the bow and stern generators of each class drawn continuously for every
+hull (`documentation/rendering/effects/particles.md`, "Hull spray"); the boat's stem plume
+2–3 m high and 3–4 m out, the stern mound low and white; the GWX boat's exhaust a pale haze
+off the after casing; the merchant at 2 km from above a bright spot at its stem. Remaining
+differences: the merchant's bow plume from close by stands taller than the boat's.
+
+Second pass (same folder): first ours stood as a puffy mass on the fore deck 10–15 m aft of
+the stem (the particles left in the water as the hull ran on), the stern a grey bank 20 m
+long (the exhaust drawn as dense as the data's count) over a grey churn. The data marks the
+bow and stern bitmaps `LocalMovement` true and the exhaust's false: drawn moving with the
+hull (falling behind by half its run, our fit), the bright core sits at the stem and the
+stern mound is compact and white; the exhaust at 0.3 of its opacity a faint haze. Remaining:
+in clear weather (stock, the viewer) the bow's veil shows as a sheet 10–15 m along the casing
+at flank, standing about 2–3 m over the sea (the data's 1.5–2 m sprites), higher than the
+observed low veil; in overcast GWX light only the core at the stem shows.
+
+Third pass (merchants and warships; `tools/local/wake4/spray-after/`, local; GWX, a 7–10 kn
+KLS merchant and a Flower corvette): before, the merchant's bow threw a dense white cloud about
+15 m wide and 8 m high to one side of the stem and from above a cloud wrapped its fore body.
+The causes, from the data (the KLS bow pair: `SpeedDirection` ±0.6, `Velocity` 0.9, `Life` 4,
+`Size` 0.35 growing 2.5 ×, `Wind.LocalWind` (0, 0.3, −0.75), `WindCoef` 1): its local wind read
+in the particles' 10 m unit lifted the spray 3 m/s and streamed it 7.5 m/s aft for 4 s, and the
+world's 3 m/s wind carried all of it one way over its long life. Read in m/s, with the world's
+wind on the hull-borne spray only by the share it falls behind, the pair throws mirrored low
+mounds at the stem; from above a compact spot at the stem and stern; the corvette a low mound
+at the stem and the stern. Remaining: the merchant's mounds stand 3–4 m (the data's sprites
+grow to 7–9 m wide, the sea hiding their lower half), higher than the observed low spot; the
+boat's bow spray is now a low veil along the stem's waterline (the earlier bright ball was the
+port generator's 0.4 up read as 4 m/s).
+
+The observer, 2026-12-16, playing the original game with the GWX data set (two screenshots
+local under `tools/local/wake4/ref/`, not tracked, numbered 27 and 28): close on the boat's
+bow at speed (28) a bright dense white burst at the stem right at the waterline, flaring out
+to both sides; from it a band of grainy white spray runs aft along both sides of the fore
+body at the waterline, about 1–1.5 m high at the stem and falling, reaching 3–4 m out from
+the hull as fine lace thinning to single drops, to about a third of the hull's length; thin
+spray again along the saddle tank's waterline; a small white splash and grey exhaust at the
+stern. Low and wide on the water, not a tall plume; nothing ahead of the stem (27, from
+ahead: the wake starts at the hull) and nothing on the deck. This corrects the earlier
+reading of the boat's bow spray as a plume 2–3 m high: the data's flat sideways bow
+generators fit it.
+
+Fifth pass (`tools/local/wake4/spray-after/p5_*`, local; the navigation mission of the naval
+academy, stock, flank, and the viewer, GWX and stock): the observer's window showed the
+bow's and stern's spray as long solid plumes 8–12 m long lying out to one side of the hull
+only, the same side at both ends. The cause: the world's wind × `WindCoef` 1 (half of it, the
+share the spray fell behind) carried the hull-borne white water over its 1.5–2 s life; the
+mission's wind is 5 m/s, and a headless run at `--wind 10` showed the same plumes. With
+0.025 of the wind on white water that moves with the hull, the spray leaves both sides
+alike. The bow's band: the sheet's drops at shares of its throw and counted from the
+waterline's edge, falling behind by 0.8 of the run, at 0.5 of the data's size: a bright
+flare at the stem and a band of spray along both sides of the fore body, 3–4 m out, to
+about the torpedo loading hatch; the merchant's mound about 2 m, the corvette's low.
+Remaining: ours is fainter and finer than ref 28 at the stem's burst (the data's colour keys
+start at 0.1 opacity), the band ends short of a third of the hull, no spray along the
+saddle tanks (no generator there in the data).
+
+## Water streaming from the casing (2026-12-16)
+
+The observer, 2026-12-16, playing the original game with the OAE data set (the observer's
+recollection; three screenshots local under `tools/local/wake4/ref/`, not tracked, numbered
+22–24):
+
+- Just after surfacing, seen close off the bow at deck level (22): water pours from the
+  slots along the casing in many thin white streams down the hull's side into the sea.
+- From the stern quarter (23): one narrow white stream under each slot; the streams stand
+  in groups along the after body, fainter streaks run over the saddle tank.
+- At the bow (24): the low row of slots streams into a white band at the waterline while
+  the rows above stay dry: every row of holes, at any height, takes part as its own part
+  of the hull comes out.
+- The streams follow each part of the hull, not one "surfaced" moment: running surfaced in
+  a sea, the bow streams after each plunge into a wave, the after holes stay dry; going
+  down into the waves starts it too. In a calm sea only surfacing shows it.
+
+OpenSH (`tools/local/wake4/drain-before/`, `drain-after/`, local; OAE, the slice scenario,
+the Type VIIC surfacing from 15 m at standard, the deck clear at about 120 s; the second
+pass's stills `drain-after/p2_*` at 0, 2, 5, 10, 20 and 40 s after, from off the bow, the
+bow quarter at deck level (as 22), the stern quarter (as 23) and the beam, at 09:00 so the
+sun lights the side; a seaway at 8 and 13 m/s, flank): the stream set's generators started
+per node (`documentation/rendering/hulls-in-water.md`, "Streams from the hull"). The
+tower's drains pour as soon as it is out. The casing's slot rows lie 0.5–1 m under when
+the deck (our 0.3 × beam above the reference point) clears: the boat still rises to her
+trim (the simulation's recorded surfacing, not a misread `Depth`, 0 on these nodes) and
+they come out over the next 5–15 s; the waves lapping the low rows start them again and
+again (running nodes over 2 s steps: 20–40 from 118 to 124 s, 95–124 at 126–128 s, 35–55
+to 134 s, then 0–20, still 19 at 170 s). Close up each slot pours one narrow white fall
+down to the sea, in rows (as 22/23). Running at flank in a seaway the fore rows stream as
+the bow lifts out of a wave (20–90 nodes); a calm sea at flank shows none. GWX's boat
+streams the same way; stock shows none (its boats carry no stream set). Third pass
+(`drain-after/p3_*`, the busiest moment, 7 s after the deck clears, stern and bow quarter
+at 30 and 60 m, beside 23 and 22): from 60 m the after body shows a row of separate thin
+falls under its slots once the falls are no longer widened for the particles they stand
+for; the opaque flat disc at the stem was the boat's bow-wave spray generator drawn
+without its texture (its material sits in a pack's effect library, not the material
+library) and is now a soft splash. Differences: ours are short (about a metre, the hull
+still low) and fewer at once than the stern quarter of 23, a few clumps of splash at the
+waterline by the tower and on the fore casing; the low bow row's white band at the
+waterline (24) not matched.

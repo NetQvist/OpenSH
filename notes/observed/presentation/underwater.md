@@ -91,3 +91,18 @@ astern): ours showed the bitmaps' textures as single shapes (swirls and rings of
 plainest on the young sprites), the original's cloud none; drawn as three fainter sprites
 a particle, ours is an even field of fine bubbles too
 (`documentation/rendering/propeller-wash.md`).
+
+## The wash's fall with the camera's distance (2026-12-15)
+
+OpenSH before (`tools/local/wake4/`, local): the packs' far fade read in metres (10 → 35)
+emptied the cloud at 35 m from the camera, so the boat at 12 m seen from 40 m astern showed no
+wash where the observer's screenshot above shows it dense. Read in the data's length unit
+(100 → 350 m) the compact cloud round the screws shows at 12, 25 and 40 m, at standard and
+flank, as before at close range.
+Second pass: the dived boat's flank is 8 kn. The GWX generator: three bitmaps, `Life` 1.5 ×
+`LifeScale` 1.4 = 2.1 s, rates 20 / 35 / 10 × `DensityScale` 0.5, `Size` 0.06 × `SizeScale`
+4.5, `Velocity` 0.2 up. Left in the water at 4.1 m/s the cloud trails 8–9 m over the life; read
+in the data's 10 m unit (2.7–6.75 m sprites rising 2 m/s) it reaches 12–15 m aft and a few
+metres up, as in the observer's flank shot, drawn at 0.12 of the data's opacity so the hull
+shows through; at slow a soft cloud a few metres across round the screws.
+

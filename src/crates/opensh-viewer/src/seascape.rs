@@ -404,6 +404,13 @@ pub struct SeaView {
     pub wake_strip: Option<opensh_render::HullStrip>,
     /// The data's bow spray generators of the model (`None`: the renderer's defaults).
     pub bow_spray: Option<opensh_app::ship_spray::BowSpray>,
+    /// All the model's spray generators (bow, stern, exhaust), handed to the renderer at
+    /// the first prepare.
+    pub hull_spray: Option<(
+        opensh_app::ship_spray::HullSprayBook,
+        opensh_render::HullSprayId,
+    )>,
+    hull_spray_applied: bool,
     /// Surfacing or diving (`--surfacing`, `--diving`).
     pub transit: Option<Transit>,
     /// The sea deforms round the hull (`--no-hull-water` clears it).
@@ -446,6 +453,8 @@ impl SeaView {
             wake_foam: None,
             wake_strip: None,
             bow_spray: None,
+            hull_spray: None,
+            hull_spray_applied: false,
             transit: None,
             hull_water: true,
             hull_water_set: false,
@@ -542,9 +551,28 @@ impl SeaView {
         // The hull's wake takes the data's strip.
         for w in fx.wakes.iter_mut().filter(|w| w.kind == WakeKind::Hull) {
             w.hull_strip = self.wake_strip;
-            w.bow_spray = self
-                .bow_spray
-                .map(|b| b.to_render(b.forward_of(self.hull.centre)));
+            w.bow_spray = self.bow_spray.map(|b| {
+                let mut r = b.to_render(b.forward_of(self.hull.centre));
+                if let Some((_, id)) = &self.hull_spray {
+                    r.spray = Some(*id);
+                    r.model_ahead = self.hull.centre.z;
+                    // A boat's exhaust while it runs on the surface.
+                    r.exhaust = if self.screws.is_some() || self.transit.is_some() {
+                        0.0
+                    } else {
+                        1.0
+                    };
+                }
+                r
+            });
+        }
+        if let Some((book, _)) = self
+            .hull_spray
+            .as_ref()
+            .filter(|_| !self.hull_spray_applied)
+        {
+            book.apply(renderer);
+            self.hull_spray_applied = true;
         }
         if let Some(set) = self
             .data_effects

@@ -372,11 +372,13 @@ pub fn demo_fires(hull: &HullBox, fire_anchor: Vec3, t: f32) -> Vec<FireSpot> {
             position: fire_anchor,
             size,
             intensity: grow,
+            big: true,
         },
         FireSpot {
             position: aft,
             size: 0.7 * size,
             intensity: 0.8 * smoothstep(30.0, 120.0, since_hit),
+            big: false,
         },
     ]
 }

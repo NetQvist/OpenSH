@@ -40,7 +40,10 @@ view are left out before they are lit, see "Lighting"):
   observed in the original stock game ("Orange balls"): orange balls a few metres to a deck
   house across with yellow cores among grey smoke at the break and along the hull, for
   seconds (was 9 m, glow 80 and cooling within a second: a white-yellow ball filling the
-  optic); then rising black smoke lit from below while young; strength ≥ 0.5 also throws 5 × ∛strength
+  optic); then rising smoke: 96 overlapping black puffs 4–7 m × ∛strength across, each
+  turned and swinging on its own slow tones, opacity 0.55, lit orange from below for the
+  first half second (*our fit*: 36 puffs of 7–11 m at 0.85 drew round black balloons
+  where the observer's burning merchant shows ragged billowing smoke); strength ≥ 0.5 also throws 5 × ∛strength
   burning fragments on ballistic arcs (35–75°, 14–26 m/s × ∛strength), each a flame
   trailing black puffs, burning 4–10 s where it falls (`particles::fragments`, *our fit* to
   the observed C2 break). Underwater blast (`particles::underwater_blast`, at the given
@@ -63,7 +66,10 @@ view are left out before they are lit, see "Lighting"):
   the colour key at that peak × the colour scale (stock: dark brown, linear 0.042, 0.022,
   0.016). They climb 2.5–3.5 m/s (*fit to the observed wisps*), spread with √age and relax
   from the ship's velocity to the wind in 0.6 s (`FUNNEL_INERTIA_S`; the data's inertia 0),
-  `x = x_e + w a + (v − w) τ (1 − e^(−a/τ))`. Fire:
+  `x = x_e + w a + (v − w) τ (1 − e^(−a/τ))`. Fire: with the particle library loaded a
+  fire source (a ship's burning zone, burning oil on the sea) plays the data's zone fire
+  effect (`#Fire_small`, `#Fire_big`: flames and their smoke, `data_effect::emit_fire`,
+  `rendering/sinking.md` "Fire"); without it the procedural fire:
   additive flame tongues living 0.9 + 0.08 × size s and rising at 5 + 0.9 × size m/s (a
   big fire's about 3 × its size tall: 20 m for an 8 m hold fire, *our fit* to the observed
   burning C2), yellow-white over most of their life and orange only at the tip (glow 22,
@@ -202,3 +208,61 @@ The weapons' effects are the particle library's generators where the data links 
 - *Seen*: the deck camera's gun fire is a large star glare for about a second (its halo
   bitmaps are 20–30 units wide); the 76–203 mm shells' splash is small (about 8 m wide,
   3 m high), as the data has it.
+
+## Hull spray
+
+Every spray generator a ship or boat class's `.val` carries (`FastParticleGenerator`s; notes:
+`notes/formats/val.md`, "Spray generators", "Exhaust generators") is drawn as the data has it,
+for every surface hull, not only the nearest (`opensh_render::effects::hull_spray`):
+- **Reading** (`opensh_app::ship_spray::HullSprayBook`, a class when its first unit is seen;
+  `Renderer::set_hull_sprays`, again whenever a class is added): each generator's node
+  (model frame, the waterline lift taken off), its bitmaps as the data effects read them
+  (`opensh_app::data_effects::data_bitmap`: sizes and speeds × 10 m, rates, curves,
+  colours), its `SpeedDirection` with its length (*our reading*: a short direction throws
+  slowly; the bow's 0.3 sideways at 0.9 × 10 m/s gives the observed 3–4 m reach), the
+  emission radius × 10 m and cone, `LifeTime` (the rate curve's period), `Wind.LocalWind`
+  in m/s in the model frame (*Likely*: as the world's wind it adds to; in the particles'
+  10 m unit the merchants' bow spray rose 12 m and streamed 30 m aft, and the boats' port
+  and starboard bow generators, 0.4 up on one only, threw lopsided), the speed window (`FastGenSpeedControl` `Min`/`Max` in
+  10 m/s, `MinParameters`: velocity, weight, size, opacity, life, density and `LocalWind`
+  at `Min`, rising linearly to the generator's own at `Max`; none outside) and the height
+  window (`FastGenHeightControl` × 10 m, the node's height over the sea now, soft over
+  0.3 m). A bitmap's material is looked up in the `.val`, then the material library,
+  then any library file that holds a textured material of that id
+  (`LibraryIndex::material_file`: the packs' boats name materials of their effect
+  libraries; unresolved, their stems drew untextured, opaque discs). Up to 24 textures
+  (`SpriteLayer::Hull`, layers 49–72, lit like spray: sky light from all round).
+- **Parts**: the bow group (the foremost generator ahead of the origin and those by it,
+  as `bow_spray` picks it) continuous within its window, the sea slam (`bow_bursts`) only
+  on top; a boat's exhaust (bitmaps whose texture is named `…Exhaust…`; the packs' boats,
+  stock has none) only while its diesels run: the player's as the boat says, another
+  boat's while surfaced and under way; the rest at the stern (the churn: `twirl_soft`, a
+  low bright mound). Bow and stern spray only with the sea drawn and the hull surfaced; the
+  procedural stem drops of the hull wash stay off for a class with generators.
+- **Particles**: seeded, stateless functions of time: births on each bitmap's rate lattice
+  (kept by density × the rate curve over `LifeTime`), born at the node where the hull was
+  then, thrown along the direction (turned in its cone) at the speed × the speed curve,
+  falling by weight × g × the weight curve (six steps), drifting with the local wind and
+  `WindCoef` × the world's wind; a bitmap that moves with the hull (`LocalMovement`: the
+  bow's and stern's white water) takes 0.025 of the world's wind (`LOCAL_WIND`, *our fit*:
+  a 10 m/s wind leans it about half a metre, never lays it out to the lee side) and falls
+  behind by 0.8 of the hull's run (`LOCAL_LAG`, *our fit*: the bow's band runs from the
+  stem aft along the fore body), the rest (the exhaust) is left in the air and carried by
+  the whole wind; the bow's drops fly at `u^1.5` of the sheet's throw (`BREAKUP`, *our
+  fit*: a band dense at the hull thinning out to single drops at the sheet's 3–4 m reach,
+  not a thin white line) and their throw counts from the waterline's edge as the hull
+  widens behind the stem (`hullwater::half_breadth` + 0.15 m, *our reading*: the hull
+  pushes its bow water aside, so the spray runs along both sides of the fore body, never
+  under the casing); white water lies on the sea, never under it (*our reading*); size,
+  opacity and colour from their curves, every size × 0.5 (`SIZE_FIT`, *our fit*, the same
+  for every class), the white water's colour a quarter the wake's (`WAKE_TINT`), the
+  exhaust at 0.3 of the data's opacity (`EXHAUST_OPACITY`, both *our fit*); random
+  rotation.
+- **Distance LOD**: the lattice keeps a fixed count per part near (bow 1,000, stern 300,
+  exhaust 70 sprites a bitmap within 50 m) and halves by octaves with the distance, the odd slots of
+  each octave fading out over it (no popping); a merged sprite grows (up to 6 × wider) and
+  thickens as `1 − (1 − α)^(m/g²)`, so the spot keeps its brightness; at least 2 sprites a
+  part, at least 2 px wide (opacity conserved), out to 12 km, 64 hulls. A slow merchant
+  keeps a bright spot at its stem and stern at convoy distances.
+- **Cost**: the boat at flank about 2,060 sprites (bow, stern, exhaust), a convoy of 40
+  ships at 1–8 km 320 more; 0.33 ms of CPU for the 41 hulls (release build).

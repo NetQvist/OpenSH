@@ -12,9 +12,13 @@ pub(crate) const SPRITE_SIZE: u32 = 128;
 /// Procedural sprite layers, in the order of [`SpriteLayer`] (before the data's).
 pub(crate) const FIXED_LAYERS: u32 = 9;
 /// Sprite layers: the procedural ones, then one per data effect texture
-/// ([`SpriteLayer::Data`], `crate::effects::data_effect::DATA_SPRITES`).
-pub(crate) const SPRITE_LAYERS: u32 =
-    FIXED_LAYERS + crate::effects::data_effect::DATA_SPRITES as u32;
+/// ([`SpriteLayer::Data`], `crate::effects::data_effect::DATA_SPRITES`), then one per hull
+/// spray texture ([`SpriteLayer::Hull`], `crate::effects::hull_spray::HULL_SPRITES`).
+pub(crate) const SPRITE_LAYERS: u32 = FIXED_LAYERS
+    + crate::effects::data_effect::DATA_SPRITES as u32
+    + crate::effects::hull_spray::HULL_SPRITES as u32;
+/// The first hull spray layer (`shaders/effects.wgsl`, `HULL_LAYER`: lit as white water).
+pub(crate) const HULL_LAYER: u32 = FIXED_LAYERS + crate::effects::data_effect::DATA_SPRITES as u32;
 /// Edge of the procedural foam pattern (texels; tiles seamlessly).
 pub(crate) const FOAM_SIZE: u32 = 256;
 
@@ -43,6 +47,9 @@ pub(crate) enum SpriteLayer {
     /// Texture `n` of the data effects (`crate::effects::data_effect`); procedurally a
     /// soft puff.
     Data(u8),
+    /// Texture `n` of the hull sprays (`crate::effects::hull_spray`); procedurally a soft
+    /// puff. Lit as white water (the sky's light from all round).
+    Hull(u8),
 }
 
 impl SpriteLayer {
@@ -59,6 +66,7 @@ impl SpriteLayer {
             Self::WashB => 7,
             Self::WashC => 8,
             Self::Data(n) => FIXED_LAYERS + u32::from(n),
+            Self::Hull(n) => HULL_LAYER + u32::from(n),
         }
     }
 

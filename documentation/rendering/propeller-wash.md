@@ -40,16 +40,20 @@ renderer.set_effect_sprite(EffectSprite::Wash(i), Some((&texture, SpriteAlpha::A
   blended) emits at its rate (`Rate × DensityScale`: 10, 17.5 and 5 a second) at every depth,
   each birth kept with the probability `throttle × particle_density` (the lattice of births
   stays put while the throttle changes; none at all stop or below 0.15 rev/s), and in the
-  packs × the camera-distance fall (full within `GlobalScale.Distance` 10 m, linearly to the
-  far `DensityScale` 0 at `GlobalScaleFar.Distance` 35 m). A particle lives `Life × LifeScale`
+  packs × the camera-distance fall (full within `GlobalScale.Distance` 10, linearly to the
+  far `DensityScale` 0 at `GlobalScaleFar.Distance` 35, in the data's length unit of 10 m:
+  100 m and 350 m, *Likely*; read as metres the cloud was gone at 35 m, where it is seen). A particle lives `Life × LifeScale`
   (2.1 s ± its variation), is born anywhere on the disc (radius from the node's mesh) and
   left in the water (`hub − velocity·a`, the data's `InertiaCoef` 0), swirled round the axis
   (the jet's widening `0.3 r √a` and the swirl of the procedural bubbles below: ours) but not
   pushed aft (the data gives no aft velocity; with the procedural jet's push the sprites
   streamed out into a long, sparse cone of single "snowflakes" where the original's cloud is
-  compact round the stern), rising by its `Velocity` (0.2 m/s up) and `Weight` (−0.1 × 9.81 m/s²);
-  its width is 2 × `Size × SizeScale` (± variation) × the size curve (0.54 m growing to
-  1.35 m), its opacity `Opacity` (± variation) × the opacity curve, its albedo the first
+  compact round the stern), rising by its `Velocity` (in the data's 10 m unit: 2 m/s up) and `Weight` (−0.1 × 9.81
+  m/s²); its width is `Size × SizeScale` (± variation) × the size curve in the same unit
+  (2.7 m growing to 6.75 m: at 8 kn dived the cloud reaches 15–20 m aft and a few metres
+  up, as observed), its opacity `Opacity` (± variation) × the opacity curve × 0.12
+  (`WASH_DATA_OPACITY`, *our fit*: drawn as given the overlapping metre-wide sprites were a
+  white blob, the observed cloud a soft veil), its albedo the first
   `Color` key (linear) × `GlobalColorScale`, its rotation ± `Spin.Variation`; gone within
   0.15 m of the surface. Each particle is drawn as `WASH_SPLIT` (3) sprites: born three
   times as often at a third of the opacity (*our choice*; the mean cover kept). One sprite
@@ -85,7 +89,9 @@ renderer.set_effect_sprite(EffectSprite::Wash(i), Some((&texture, SpriteAlpha::A
   (`water_veil`, as the hulls and the sea bed: with the fog alone near bubbles kept their
   full daylight and read white against the veiled hull).
 - Not drawn: the boats' own hull bubbles (`@Secondary_bubbles_…` generators of the model,
-  the few bubbles rising off the casing in the observed view).
+  the few bubbles rising off the casing in the observed view; data in
+  `notes/formats/controllers/dat-effects.md`, "Torpedo bubbles"). The torpedoes' own
+  bubbles: `moving-parts.md`, "Torpedo launches".
 
 **Game call** (`opensh` crate): each frame, for every screw of every visible ship or
 submarine (the model's propeller nodes posed with the hull; the player's and AI units),

@@ -14,7 +14,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
 
 1. **Data presentation not read** (main rule): the clear-weather cloud layer's own colour
    (only its alpha is drawn) and the data's cloud-dome mesh (`rendering/weather.md`), the
-   moving parts' `eject_effect` (`rendering/moving-parts.md`), the flak and aircraft effects
+   boats' hull bubble generators (`rendering/moving-parts.md`), the flak and aircraft effects
    of the particle library (`effects/particles.md`, "Effects from the data"). The charges',
    shells' and guns' effect links, the shells' traces, the oil spots on a slick, the rooms'
    lamp glow, the clear cloud layer and the `CloudsColor` tint, the sky's `reflex_*` picture

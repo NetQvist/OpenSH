@@ -39,8 +39,9 @@ pub const BURNING_OIL: f32 = 1.0;
 /// Freeboard as a share of the hull length when the class gives none (*guess*: a C2
 /// freighter's 8 m at 140 m, a small coaster's 3 m at 60 m).
 pub const FREEBOARD_SHARE: f32 = 0.06;
-/// Debris pieces per sinking ship.
-pub const DEBRIS_PIECES: usize = 24;
+/// Debris pieces per damaged or sinking ship (*our fit*: the observer's burning merchant
+/// in the original trails many small pieces; was 24 larger ones).
+pub const DEBRIS_PIECES: usize = 48;
 
 /// The renderer's loss mode of the simulation's.
 pub fn ship_loss(mode: LossMode) -> ShipLoss {
@@ -328,6 +329,7 @@ impl SinkTracker {
                         position,
                         size: f.size as f32,
                         intensity: f.intensity as f32,
+                        big: f.kind != FireKind::Small,
                     }
                 })
                 .collect();
@@ -506,9 +508,11 @@ mod tests {
         for (a, b) in low.iter().zip(&high) {
             assert!((*a - *b).length() < 0.05, "{a} {b}");
         }
-        // Landed: every piece floats at sea level (world y 0), none at the camera's height.
+        // Landed: every piece floats low at sea level (world y 0), none at the camera's
+        // height.
         for p in &high {
-            assert!(p.y.abs() < 0.05, "{p}");
+            let float = f64::from(opensh_render::sinking::DEBRIS_FLOAT);
+            assert!(p.y > -float - 0.05 && p.y < 0.05, "{p}");
         }
         // Right after the hit: on ballistic arcs from the ship, within reach of a throw.
         for p in world(1.5, DVec3::new(0.0, 300.0, 0.0)) {

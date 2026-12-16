@@ -148,6 +148,19 @@ impl Renderer {
         self.hull_water.refill(frame);
     }
 
+    /// Sets the nodes of the hulls' stream sets of every following frame (call every frame,
+    /// empty to clear; `documentation/rendering/hulls-in-water.md`, "Streams from the hull"):
+    /// the water each node's generator pours out after its node crossed the sea surface.
+    /// Drawn with a sea and [`EffectsSettings::particles`]. `streamed`: the places
+    /// ([`crate::HullWater::position`]) of the hulls whose data draws their streams, which
+    /// draw no water of our own off their decks.
+    pub fn set_hull_streams(&mut self, streams: &[crate::HullStream], streamed: &[glam::Vec3]) {
+        self.hull_water.streams.clear();
+        self.hull_water.streams.extend_from_slice(streams);
+        self.hull_water.streamed.clear();
+        self.hull_water.streamed.extend_from_slice(streamed);
+    }
+
     /// Sets (or with `None` clears) interior mode for every following frame
     /// (`documentation/rendering/interiors.md`, "Interiors"; build the frame with
     /// [`crate::InteriorView::prepare`]). While set, frames draw only the instances: no

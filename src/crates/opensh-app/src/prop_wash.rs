@@ -6,6 +6,7 @@
 //! keeps its procedural bubbles.
 
 use glam::{Vec2, Vec3};
+use opensh_assets::frame::UNIT_METRES;
 use opensh_assets::{AssetCache, frame};
 use opensh_formats::controllers::{self, PropertyTree, Value};
 use opensh_render::{PropWash, Renderer, WASH_BITMAPS, WashBitmap, WashFade};
@@ -50,13 +51,18 @@ pub fn read(vfs: &Vfs, cache: &mut AssetCache) -> Option<PropWash> {
 ///
 /// - rate `Creation.Rate × DensityScale`, life `Life[0] × LifeScale` (± `Life[1]`), size
 ///   `Size.Size × SizeScale` (± `Size.Variation`): with the stock values these give the
-///   bitmaps' `MaxParticles` (rate × life), so the scales apply as read;
+///   bitmaps' `MaxParticles` (rate × life), so the scales apply as read; size (the sprite's
+///   width) and velocity in the data's length unit of 10 m, as the library's other
+///   generators (`crate::data_effects`; 2.7–6.75 m sprites rising 2 m/s: the observed cloud's
+///   15–20 m at 8 kn), drawn fainter (`opensh_render::screws`);
 /// - the curves: the `OverLife` keys up to the first at the life's end (the rest of the six
 ///   slots are padding at (1, 1));
 /// - colour: the first `Color` key's (the rest are white padding) × `GlobalColorScale`
 ///   (an `f32`; 0 read as unset);
-/// - the fall with the camera's distance: `GlobalScale.Distance` to `GlobalScaleFar.Distance`,
-///   the far `DensityScale` over the near one (the packs; stock has none).
+/// - the fall with the camera's distance: `GlobalScale.Distance` to `GlobalScaleFar.Distance`
+///   in the data's length unit (*Likely*: 100 to 350 m; read as metres the cloud was gone at
+///   35 m, where the observer saw it dense), the far `DensityScale` over the near one (the
+///   packs; stock has none).
 pub fn from_tree(tree: &PropertyTree) -> Option<PropWash> {
     let scale = |group: &str, name: &str| tree.get(group)?.get(name)?.as_f32();
     let global = |name: &str| scale("GlobalScale", name).unwrap_or(1.0);
@@ -75,8 +81,8 @@ pub fn from_tree(tree: &PropertyTree) -> Option<PropWash> {
         (Some(near), Some(far), Some(density)) => {
             let near_density = global("DensityScale");
             Some(WashFade {
-                near,
-                far,
+                near: near * UNIT_METRES,
+                far: far * UNIT_METRES,
                 far_share: if near_density > 0.0 {
                     density / near_density
                 } else {
@@ -119,14 +125,14 @@ fn bitmap(b: &Value, global: &dyn Fn(&str) -> f32) -> WashBitmap {
         rate: f("Creation.Rate") * global("DensityScale"),
         life: life[0] * global("LifeScale"),
         life_variation: life[1] * global("LifeScale"),
-        size: f("Size.Size") * global("SizeScale"),
-        size_variation: f("Size.Variation") * global("SizeScale"),
+        size: f("Size.Size") * global("SizeScale") * UNIT_METRES,
+        size_variation: f("Size.Variation") * global("SizeScale") * UNIT_METRES,
         size_curve: curve(b.path("Size.OverLife")),
         opacity: f("Opacity.Opacity"),
         opacity_variation: f("Opacity.Variation"),
         opacity_curve: curve(b.path("Opacity.OverLife")),
         colour: colour * colour_scale,
-        velocity: direction * f("Velocity.Velocity") * global("VelocityScale"),
+        velocity: direction * f("Velocity.Velocity") * global("VelocityScale") * UNIT_METRES,
         weight: f("Weight.Weight") * global("WeightScale"),
         spin_variation: f("Spin.Variation").to_radians(),
     }
@@ -250,14 +256,14 @@ mod tests {
         assert!(w.fade.is_none());
         let b = &w.bitmaps[0];
         assert!((b.rate - 17.5).abs() < 1e-5 && (b.life - 2.1).abs() < 1e-5);
-        assert!((b.size - 0.27).abs() < 1e-5 && (b.size_variation - 0.09).abs() < 1e-5);
+        assert!((b.size - 2.7).abs() < 1e-5 && (b.size_variation - 0.9).abs() < 1e-5);
         assert_eq!(b.size_curve.len(), 3, "padding keys dropped");
         assert_eq!(
             b.opacity_curve,
             vec![Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0)]
         );
         assert!(
-            (b.velocity - Vec3::new(0.0, 0.2, 0.0)).length() < 1e-6,
+            (b.velocity - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-5,
             "rising"
         );
         assert_eq!(b.weight, -0.1);
@@ -268,6 +274,6 @@ mod tests {
     #[test]
     fn packs_fade_with_distance() {
         let f = from_tree(&tree(true)).and_then(|w| w.fade).expect("a fade");
-        assert_eq!((f.near, f.far, f.far_share), (10.0, 35.0, 0.0));
+        assert_eq!((f.near, f.far, f.far_share), (100.0, 350.0, 0.0));
     }
 }

@@ -134,3 +134,63 @@ fn splash_look_from_data() {
         assert_eq!(look, Some(want), "{var}");
     }
 }
+
+/// The debris library's kinds as read: every set has the same eight one-piece boxes, 1.5 to
+/// 4 m across at scale 1 (no node scales them down), so the renderer's own scale
+/// (`opensh_render::sinking::DEBRIS_SCALE`, *our fit* to the observer's screenshots of the
+/// original, `notes/observed/combat/sinking.md`, "Burning merchant afloat") is what makes
+/// them the observed small crates and planks.
+#[test]
+#[ignore]
+fn debris_kinds_are_metre_sized_boxes() {
+    for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
+        let Some(root) = root(var) else {
+            eprintln!("skipped: {var} not set");
+            continue;
+        };
+        let vfs = Vfs::new([root]).expect("data root readable");
+        let mut cache = AssetCache::new();
+        let kinds = sinking::debris_models(&vfs, &mut cache);
+        assert_eq!(kinds.len(), 8, "{var}: debris kinds");
+        for (k, m) in kinds.iter().enumerate() {
+            let (mut lo, mut hi) = (glam::Vec3::splat(f32::MAX), glam::Vec3::splat(f32::MIN));
+            for p in &m.parts {
+                for &v in &p.mesh.positions {
+                    let w = p.transform.transform_point3(v);
+                    lo = lo.min(w);
+                    hi = hi.max(w);
+                }
+            }
+            let extent = hi - lo;
+            println!("{var}: kind {k} extent {extent:.2?}");
+            assert!(
+                extent.max_element() > 1.5 && extent.max_element() < 4.0,
+                "{var}: kind {k} extent {extent}"
+            );
+        }
+    }
+}
+
+/// The ship fire effects the zones link (`#Fire_small`, `#Fire_big`) register in every set,
+/// each with additive flames and alpha-blended smoke.
+#[test]
+#[ignore]
+fn ship_fire_effects_from_data() {
+    for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
+        let Some(root) = root(var) else {
+            eprintln!("skipped: {var} not set");
+            continue;
+        };
+        let vfs = Vfs::new([root]).expect("data root readable");
+        let mut cache = AssetCache::new();
+        let set = opensh_app::data_effects::DataEffectSet::load(&vfs, &mut cache);
+        for id in [set.ship_fire.small, set.ship_fire.big] {
+            let id = id.unwrap_or_else(|| panic!("{var}: a ship fire effect"));
+            let (name, e) = &set.effects[usize::from(id.0)];
+            let bitmaps = || e.emitters.iter().flat_map(|g| &g.bitmaps);
+            println!("{var}: {name}, {} bitmaps", bitmaps().count());
+            assert!(bitmaps().any(|b| b.additive), "{var}: {name} flames");
+            assert!(bitmaps().any(|b| !b.additive), "{var}: {name} smoke");
+        }
+    }
+}

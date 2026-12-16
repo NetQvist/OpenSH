@@ -328,6 +328,7 @@ impl MuseumWorld {
         renderer.set_hull_water(Some(&opensh_render::HullWaterFrame {
             hulls: &effects.hulls,
         }));
+        renderer.set_hull_streams(&effects.streams, &effects.streamed_hulls);
         if let Some(g) = grids
             && let Err(e) = self.upload.apply(renderer, g, frame.origin)
         {
@@ -400,6 +401,7 @@ impl MuseumWorld {
         self.crews.release(renderer);
         renderer.set_effects(None);
         renderer.set_hull_water(None);
+        renderer.set_hull_streams(&[], &[]);
         self.world.release(renderer);
         renderer.set_weather(None);
         renderer.set_night_sky(None);

@@ -196,35 +196,67 @@ stern). `DoorRig::of` takes each door's node subtree with its scene instances.
 
 ## Torpedo launches
 
-A torpedo leaving its tube: a bright patch at the mouth, a puff growing into a burst of
-bubbles, the torpedo coming out slightly upward and a stream of bubbles from its tail back
-to the mouth (`opensh_render::launch`; reference: `notes/observed/combat/torpedo-camera.md`,
-"Opening a tube and firing").
+A torpedo leaving its tube and running under water: the data's eject cloud at the tube
+mouth, the torpedo coming out slightly upward, and its own bubble trail from the screws
+(`opensh_render::launch`; reference: `notes/observed/combat/torpedo-camera.md`, "Opening a
+tube and firing" and "A launch and a running torpedo under water").
 
 ```rust
-renderer.set_launches(Some(&LaunchFrame { launches: &[LaunchVisual {
-    mouth, direction, age, velocity, speed, length, surface, seed,
-}] }));
+renderer.set_launches(Some(&LaunchFrame {
+    launches: &[LaunchVisual { mouth, direction, age, velocity, speed, length, surface, seed, eject }],
+    trails: &[TrailVisual { effect, now, start, first, count, surface, seed }],
+    track: &[TrackPoint { ago, position }],
+}));
 ```
 
-- **Game side** (`opensh/src/launch.rs`, the record in `opensh-present/src/launch.rs`): `record` keeps each `TorpedoFired` event (the
-  effects tracker, for 9 s); `visuals` places each at its tube's mouth on the shooter's model
-  (`World::tube_mouth`) in the render frame, along the tube's axis raised by `LAUNCH_RISE`
-  (6°). The simulation launches the torpedo at once from the bow at its running speed;
-  `adjust_poses` draws it instead coming out of the mouth along the launch path
-  (`launch::travel`: still until 0.65 s, up to speed over 0.3 s) and blends it onto its
-  simulated track between 1.5 and 2.5 s. Only the picture moves.
-- **Particles** (no state; from the age): the patch (to 0.45 s), the burst (56 bubbles
-  born from 0.06 s, thrown 0.4–1.1 m out of the mouth with drag, then rising 0.3 m/s and
-  growing), the stream (45 bubbles a second from the torpedo's tail from 0.65 to 2.2 s,
-  left where the water was). Bubbles fade at the surface. Under the scaled particle
-  density; not indoors.
-- **Values**: every time, size and speed is *our fit* to the observed torpedo-camera
-  pictures (`documentation/open-values.md`). The data's eject particle generator
-  (`eject_effect`) is not read yet.
-- **Checked**: two unit tests (the patch grows into a burst, the stream follows; the
-  torpedo still in the tube until the delay) and a still every 0.25 s for 2 s from ahead of
-  and below the stock VIIC's bow (`tools/local/game/doors/launch_sheet.jpg`, local).
+- **Data** (`opensh_app::torpedo_bubbles`, read with the weapon effects,
+  `data_effects::WeaponEffects::torpedoes`): each boat's `wpn_SubTorpedoSys.eject_effect`
+  (the same `@torpedo_eject` generator in every set) and each torpedo model's `…_trail`
+  generator (stock: one for all; the packs: steam, the G7ut and electric differ), looked up
+  by the shooter's model and the torpedo's class (`EffectsTracker::torpedo_bubbles`).
+  Format: `notes/formats/controllers/dat-effects.md`, "Torpedo bubbles".
+- **Game side** (`opensh/src/launch.rs`, the record in `opensh-present/src/launch.rs`):
+  `record` keeps each `TorpedoFired` event (the effects tracker, for 9 s); `visuals` places
+  each at its tube's mouth on the shooter's model (`World::tube_mouth`) in the render frame,
+  along the tube's axis raised by `LAUNCH_RISE` (6°). The simulation launches the torpedo at
+  once from the bow at its running speed; `adjust_poses` draws it instead coming out of the
+  mouth along the launch path (`launch::travel`: still until 0.65 s, up to speed over
+  0.3 s) and blends it onto its simulated track between 1.5 and 2.5 s. Only the picture
+  moves. For the trails it hands the renderer the screws' recent path of the nearest 16
+  running torpedoes within 600 m (`MAX_TRAILS`, `TRAIL_RANGE`): the drawn tail now, then a
+  point every 0.1 s for 6 s (`TRAIL_STEP`, `TRAIL_SPAN`) from the effects tracker's
+  position samples, blended onto the launch path's tail while the drawn torpedo is, and the
+  time the screws left the tube.
+- **Eject cloud**: the eject generator drawn through the data-effect path
+  (`data_effect::emit`) from the mouth, turned so its forward axis (−z) runs along the tube,
+  left behind as the boat moves, fading at the surface. Its six bitmaps (dense fine bubbles
+  that grow and rise, short bright flashes, faint late specks) make the 2–3 m cloud at the
+  mouth. A boat without the link keeps the procedural patch, burst and stream (every value
+  *our fit*). The eject and trail bubbles have no forward scattering towards the sun (the
+  observed bubbles show no silver lining).
+- **Trail**: each bitmap of the torpedo's trail generator emits at its rate (capped by its
+  `MaxParticles` over its life) on a lattice of simulation time from when the screws left
+  the tube, so the same moment gives the same bubbles. Each bubble starts where the screws
+  were when it was born (the path above), rises at the data's speed read in m/s and the
+  data's weight (a share of g, with its variation), spreads by 0.35 m per √s
+  (`TRAIL_SPREAD`), and grows and fades by the data's curves; each is drawn as three
+  sprites at a third of the opacity (`TRAIL_SPLIT`) for a grainy, lumpy stream. Steam
+  trails in the packs live 4.5 s and are dense; electric ones are faint and short (life
+  1 s). Bubbles fade at the surface.
+- **Cost** (a salvo of four, two electric and two steam, from a dived VIIC, GWX, full
+  density, release build): about 1 150 sprites 1 s after the shots (the four eject clouds),
+  2 900 at 5 s (clouds and trails), 2 300 at 10 s (the trails); 0.4–0.7 ms of CPU a frame
+  for all of them, no measurable change in the frame time (5–7 ms at 1200 × 900). Within
+  the particle cap and scaled by the particle density. Not indoors.
+- **Values**: the data's generators (sizes, speeds, curves, rates, colours, weights); the
+  trail speed in m/s, the spread, the split, range, span and step are ours
+  (`documentation/open-values.md`).
+- **Not drawn**: the boats' own `@Secondary_bubbles_…` generators (single bubbles rising off
+  the dived boat's casing; the data is described in the format note).
+- **Checked**: unit tests of the procedural launch, the trail (same input, same bytes; the
+  bubbles behind the screws and rising; nothing before the screws leave) and the data
+  lookups; stills from beside the bow and behind the torpedo
+  (`tools/local/wake4/launch-before/`, `launch-after/`, local).
 
 ## Fittings
 

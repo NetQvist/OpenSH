@@ -197,3 +197,30 @@ stills (`tools/local/game/doors/`, local) show the shut outline, the dark recess
 cap's dome inside and the four bow tubes open together on a salvo order. The launch's
 bubbles and the torpedo's path out of the tube are *our fit* to the torpedo-camera
 pictures (`documentation/rendering/moving-parts.md`, "Torpedo launches").
+
+## A launch and a running torpedo under water (the observer, 2026-12-15)
+
+Three screenshots by the observer, 2026-12-15, playing the original game with the GWX data
+set (local only, not tracked): a Type VII dived, seen under water from beside and a little
+below the bow in a dark, dusky scene (so shape, density and grain matter, not brightness),
+and a running torpedo seen from beside and below. The observer: "note how a torpedo launch
+looks compared to ours".
+
+- **Torpedo half out of the tube**: at the tube mouth a dense, soft, grey-white cloud of
+  very fine bubbles about 2–3 m across, bright and nearly opaque in its core, grainy and
+  speckled and thinning at its edge; separate clear ring-shaped bubbles (thin bright
+  outlines, roughly 5–15 cm) scattered round it and rising. Single ring bubbles also rise
+  off the casing and the deck fittings along the dived boat, well away from the tube.
+- **Torpedo about two lengths ahead**: the cloud has stayed at the bow and narrows into a
+  tapering stream of fine bubbles that reaches to the torpedo's tail; no large single
+  bubbles in the stream.
+- **Running**: from the screws a continuous soft, grainy, pale grey-white trail of fine
+  bubbles, about the torpedo's diameter wide at the tail and widening to three or four
+  diameters over about ten torpedo lengths, lumpy (cloud-like clumps), fading gradually
+  and rising slowly behind. No hard discs, no large single sprites.
+
+(our note) The cloud reads as the data's eject generator (`@torpedo_eject`, 300–600 fine
+bubble sprites in the first half second, `notes/formats/controllers/dat-effects.md`,
+"Torpedo bubbles"), the stream and the trail as the torpedo's own trail generator, and the
+ring bubbles on the casing as the boat model's `@Secondary_bubbles_…` generators (single
+bubbles 0.1 m wide).

@@ -150,6 +150,9 @@ pub struct LibraryIndex {
     by_name: HashMap<String, Vec<(u32, ObjectId, bool)>>,
     /// Node id → the first file (in path order) that has the node.
     file_of: HashMap<ObjectId, u32>,
+    /// Material id → the first file (in path order) that has a material of that id with a
+    /// texture.
+    material_file: HashMap<ObjectId, u32>,
 }
 
 impl LibraryIndex {
@@ -161,6 +164,7 @@ impl LibraryIndex {
         let mut kept: Vec<Arc<str>> = Vec::new();
         let mut by_name: HashMap<String, Vec<(u32, ObjectId, bool)>> = HashMap::new();
         let mut file_of = HashMap::new();
+        let mut material_file = HashMap::new();
         let files: Vec<String> = builder
             .vfs()
             .files_in("data/Library")
@@ -174,6 +178,9 @@ impl LibraryIndex {
             };
             let file = kept.len() as u32;
             kept.push(Arc::from(path.as_str()));
+            for m in scene.materials.iter().filter(|m| m.texture.is_some()) {
+                material_file.entry(m.id).or_insert(file);
+            }
             for node in &scene.nodes {
                 file_of.entry(node.id).or_insert(file);
                 if let Some(name) = scene.name(node.id) {
@@ -199,7 +206,16 @@ impl LibraryIndex {
             files: kept,
             by_name,
             file_of,
+            material_file,
         }
+    }
+
+    /// The first library file (in path order) with a textured material of id `id` (a
+    /// generator may name a material another library file holds).
+    pub fn material_file(&self, id: ObjectId) -> Option<&str> {
+        self.material_file
+            .get(&id)
+            .map(|&f| &*self.files[f as usize])
     }
 
     /// Every library node named `name` (case-insensitive; ASCII case, as the node names

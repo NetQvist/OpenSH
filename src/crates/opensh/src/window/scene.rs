@@ -227,6 +227,7 @@ impl Scene3d {
         renderer.set_screws(None);
         renderer.set_launches(None);
         renderer.set_hull_water(None);
+        renderer.set_hull_streams(&[], &[]);
         renderer.set_terrain(None);
         renderer.reset_exposure();
         renderer.set_overlay(None);
@@ -614,12 +615,9 @@ impl Scene3d {
             time,
             screws: &screws,
         }));
-        let launches = self.effects.launches();
         let launches =
-            crate::launch::visuals(launches, time, &snap.units, poses, frame.origin, world);
-        renderer.set_launches(Some(&opensh_render::LaunchFrame {
-            launches: &launches,
-        }));
+            crate::launch::visuals(&self.effects, time, &snap.units, poses, frame.origin, world);
+        renderer.set_launches(Some(&launches.frame()));
         if self.log_parts {
             tracing::info!(
                 "ships: {} damaged or sinking ({} broken), {} debris pieces; screws: {} with wash; launches: {} under way",
@@ -627,7 +625,7 @@ impl Scene3d {
                 ships.ships.iter().filter(|s| s.broken()).count(),
                 debris.len(),
                 screws.len(),
-                launches.len()
+                launches.launches.len()
             );
         }
         (ships, debris)
@@ -754,6 +752,11 @@ impl Scene3d {
             self.effects.record_hidden(&effects_input);
             return;
         }
+        // The player's diesels (its exhaust) and the classes' spray generators (handed to
+        // the renderer when a class was added).
+        self.effects
+            .set_player_diesels(snap.player.as_ref().map(|p| (p.id, p.on_diesels)));
+        self.effects.apply_hull_sprays(renderer);
         let effects = self.effects.build(&effects_input);
         drop(effects_tag);
         drop(effects_perf);
@@ -769,6 +772,7 @@ impl Scene3d {
         renderer.set_hull_water(Some(&opensh_render::HullWaterFrame {
             hulls: &effects.hulls,
         }));
+        renderer.set_hull_streams(&effects.streams, &effects.streamed_hulls);
     }
 
     /// Lights the frame (sky, flares) and picks what it shows: the boat's room when one is

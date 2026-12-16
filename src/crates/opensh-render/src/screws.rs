@@ -56,6 +56,10 @@ const WASH_MAX_PARTICLES: u32 = 400;
 /// wash"; 2 still showed faint swirls, 3 cost about 0.5 ms at 1080p with the cloud filling
 /// a fifth of the view).
 const WASH_SPLIT: f32 = 3.0;
+/// The data bubbles' opacity against the data's (*our fit*: their sprites are metres wide in
+/// the data's length unit and hundreds overlap; drawn as given the cloud was a white blob, the
+/// observed one a soft pale veil the hull shows through).
+const WASH_DATA_OPACITY: f32 = 0.12;
 /// Gravity (m/s²): a bitmap's `Weight` is read as a share of it (negative: buoyant).
 const GRAVITY: f32 = 9.81;
 
@@ -412,13 +416,13 @@ fn data_bubbles(
                 (b.size + b.size_variation * (2.0 * r(4) - 1.0)) * curve_at(&b.size_curve, t);
             let opacity = (b.opacity + b.opacity_variation * (2.0 * r(5) - 1.0))
                 * curve_at(&b.opacity_curve, t)
+                * WASH_DATA_OPACITY
                 / WASH_SPLIT;
             if size <= 0.0 || opacity <= 0.0 {
                 continue;
             }
-            // The data's size read as half the sprite's width (*our reading*: the texture's
-            // bubbles then come out as fine as observed).
-            let mut p = Particle::new(pos, 2.0 * size, SpriteLayer::wash(i));
+            // The data's size is the sprite's width (in metres from the data's unit).
+            let mut p = Particle::new(pos, size, SpriteLayer::wash(i));
             p.albedo = b.colour;
             p.opacity = opacity.min(1.0);
             p.forward = 0.5;
@@ -682,10 +686,10 @@ mod tests {
             assert!(g.iter().all(|p| p.albedo == Vec3::new(0.4, 0.6, 0.7)));
             assert!(
                 g.iter()
-                    .all(|p| p.opacity <= 0.5 / WASH_SPLIT && p.size <= 1.61)
+                    .all(|p| p.opacity <= 0.5 * WASH_DATA_OPACITY / WASH_SPLIT && p.size <= 0.81)
             );
-            // Together as opaque as the data's particles: the mean cover kept.
-            let cover: f32 = g.iter().map(|p| p.opacity).sum();
+            // Together the data's particles' cover, drawn fainter (`WASH_DATA_OPACITY`).
+            let cover: f32 = g.iter().map(|p| p.opacity).sum::<f32>() / WASH_DATA_OPACITY;
             assert!(cover > 45.0 * 0.4 * 0.2 && cover < 62.0 * 0.5, "{cover}");
             let layers: Vec<SpriteLayer> = g.iter().map(|p| p.layer).collect();
             assert!(layers.contains(&SpriteLayer::WashA) && layers.contains(&SpriteLayer::WashB));

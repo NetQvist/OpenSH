@@ -27,6 +27,10 @@ field (a third noise scale, the bow arms) and the trail's large patches: the vie
 at 17 kn from the quarter, 1920×1080, second frame with readback, best of four, before /
 after 3.9 / 4.7 ms (the GPU about 15 % busy with other work; within its noise, at most
 about 0.8 ms).
+The hull spray from the classes' generators (`particles.md`, "Hull spray"; unit test
+`a_convoy_costs_a_few_sprites_a_ship`, release): the boat at flank about 1,070 sprites (bow,
+stern, exhaust), 40 slow ships 1–8 km off 320 more (a few each, the far ones merged), 0.28 ms
+of CPU for all 41 hulls.
 
 In the game (stock, the convoy mission at 17:00 from the bridge and in a storm, 1920×1080,
 about 3,250 particles, release, CPU ms per frame, best of three runs of 1,200 frames each

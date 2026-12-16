@@ -142,6 +142,37 @@ plays (a damage effect burns as long as the zone is damaged), 0 runs it once, so
 on the water lasts about 110 s. *Likely* (the pairing with what the effects are; the
 original's burning oil not timed).
 
+The ship fires' values (read with `controllers::decode` through the app's
+`data_effects::DataEffectSet`, real test `real_sprites::ship_fire_effects_from_data`,
+2026-12-16; sizes in the data's 10 m unit). Stock `#Fire_big`: three additive flame bitmaps
+(rate 130 at the generator's density 0.5, life 0.5 / 0.35 / 0.5 s, size 0.07 with a size
+curve 7 to 3, or 1 with 0.1 to 0.3; colours yellow, orange by 5 %, then grey and black) and
+the child `#Smoke_big` offset 2.73 up: three alpha bitmaps, life 12 ± 1 s, rates 30 / 40 /
+30 with a pulsing rate curve, sizes 0.14 / 0.2 / 0.3 with a curve 7 to 30, speed 2.25-3,
+weight 0.5 falling to -0.4, opacity 0.2 / 0.4 / 0.05, colours orange to pale. GWX
+`#Fire_big`: one flame bitmap (`cloud_blob_add`, an orange fireball; rate 36, life 0.6 s,
+size 0.12, curve 0 to 3 to 1, colours yellow, orange, black) and `#Smoke_big` (density 1.4,
+size scale 2) with two alpha bitmaps: life 44 ± 5 s, rate 3, size 0.5, curve 3 to 30, speed
+3.5, weight 0.05, opacity 0.4, greys 0-160; and life 34 ± 5 s, rate 2, size 0.55, greys
+133-212. The first of them has its first colour and opacity key at 0.2 before one at 0.03
+(read as the curve's start, *our reading*). `#Fire_small` in all sets: flames rate 18 (and
+60 in stock), smoke life 9 s (stock) / 23 s (GWX), size 0.1-0.2 with a curve 3 to 9.
+`#sink_bubbles` (stock, GWX): `LifeTime` 10, `RunMode` 1, life scale 1.5, density 2; one
+alpha bitmap (`bubbles_02`) at most 600, life 10 s, rate 10 (stock) / 30 (GWX), size 0.4
+± 0.04 with a curve 1 to 3, speed 0.15 decaying, weight -0.5, opacity 1, white; linked by
+`Zones.cfg`'s `[ShipBubbles]` and `[AISShipBubbles]` (Confirmed, read).
+
+The debris library (`data/Library/debris.dat`, the same in all three sets) has eight
+one-piece box-shaped kinds of 1.7 × 1.3 × 1.5 m to 3.9 × 2.8 × 3.7 m (12-28 triangles), every
+node at scale 1, with `Over_Water_NN` nodes beside them (Confirmed, real test
+`real_sprites::debris_kinds_are_metre_sized_boxes`). GWX's explosion debris generators
+(`$torp_great_explosion_debris`, `$oil_explosion_debris`, `#Shell_fire_explosion_debris`,
+`$secondary_bomb_explosion_debris`) have no bitmaps but `ObjectParticles` naming small
+objects of the materials library (`$Object02`-`$Object05`, meshes about 0.2 × 0.06 × 0.2 and
+0.02 × 0.13 × 0.14 units), life 15 s, rate 250 in a burst, at most 1-20, speed 2-2.5, weight
+1-1.5, spin up to 360°, wind 1 (Confirmed, read; their units Likely the 10 m unit, so pieces
+of about 1-2 m).
+
 2501 bodies.
 
 | Property | Type | Values |
@@ -373,3 +404,46 @@ Variant of `ParticleGenerator` with `LinkToEmitor`, `UTiles`, `VTiles`, `RenderO
 | `BitmapParticles[].VTiles` | f32 | 0,1 |
 | `NoActionMatureOutOfFrustum` | bool | true 0 / 4 |
 | `RenderOnlyInReflection` | bool | true 0 / 4 |
+
+## Torpedo bubbles
+
+(2026-12-15, read with `opensh_assets::particle_gen` in all three sets; values Confirmed,
+roles Likely; sizes, speeds and areas in the generators' units, `GlobalScale` factors
+applied by the reader.)
+
+- **Eject.** Every boat's `wpn_SubTorpedoSys.eject_effect` names the same id, the only node
+  (`torpedo_eject`) of the library's torpedo-eject `.dat` (all three sets). One node, two
+  `ParticleGenerator`s: `LifeTime` 10, `RunMode` 0, `VisibleUnderWater` true, `GlobalScale`
+  life 1.5, density 2, velocity 1.3, weight 1, size 0.7; `EmissionArea` 0.08 / 6° and
+  0.03 / 6°. Six bitmaps on the two bubble textures (`bubbles01`, `bubbles02`), all moving
+  along (0, 0, −1) (forward out of the tube), white, colour scale 0.7 (OAE 1): (a) life 0.3,
+  rate 60 falling to 0 by 0.03 of the generator's life, size 0.1, speed 0.05, opacity 0.55;
+  (b) life 5 ± 0.15, rate 60 (2 → 0 by 0.06), size 0.1 ± 0.04 growing to 3×, speed 0.15 ±
+  0.1 slowing, weight −0.4 rising in, opacity 0.7 ± 0.2 over a 0.2 / 0.5 / 0.6 / 0.1 / 0
+  curve; (c) life 0.4, rate 100, size 0.1 at 2×, aspect 0.5, speed 0.3, weight −0.5,
+  opacity 1; (d) like (b) at rate 120, weight −0.5, cap 600; (e) life 1.2 ± 0.3, rate 100
+  (1 → 0 by 0.07), size 0.08 ± 0.05, opacity 0.4 ± 0.4 appearing at 0.21 of its life; (f)
+  life 0.2, rate 100, size 0.09, opacity 0.3. About 360 particles in all at density 1.
+- **Trail.** Each torpedo model's `…_trail` node carries one `ParticleGenerator`: `LifeTime`
+  0 (runs while the torpedo does), `RunMode` 2, emission area 0, `VisibleUnderWater` true;
+  three bitmaps on `$bubble01` (cloud with small spots), `$bubble01_alpha` and
+  `$bubble02_alpha`, moving up at 0.2. Stock: all eleven alike, `GlobalScale` life 1.5,
+  density 1.4, velocity 1.2, weight 2, size 1; life 1.5, rates 50 / 40 / 16, caps 160 /
+  130 / 52, sizes 0.04 / 0.06 / 0.06, weight −0.1 (variation 0.05 / 0.01 / 0.01), opacity
+  0.5, colour e4f1f3, colour scale 0.7, inertia 0.2. OAE and GWX: the steam types (straight,
+  FaT, LuT) as stock but life 3 (4.5 s with the scale) and caps 320 / 260 / 104; the G7ut as
+  stock; the electric types (G7e and its pattern and acoustic variants) `GlobalScale` life
+  1.4, density 0.5, velocity 1, weight 1, size 2; life 0.75, rates 20 / 35 / 10, caps 22 /
+  37 / 11, size 0.06, opacity 0.3, colours a6d0d7 / a6d0d7 / e4f1f3, inertia 0: a faint
+  short trail.
+- **Hull.** The boat models carry `@Secondary_bubbles_…` nodes (the VIIC 16, the XXI 17,
+  the IID 15; the packs' subs all have them, their other submersibles none), offsets in
+  metres from the model root, most on the casing (VIIC: y 0.6–1.76, z −29 to +27). Each:
+  `LifeTime` 10 or 5, `RunMode` 1, area 0.05 / 2°, `GlobalScale` life 1.5, density 0.8 (or
+  1.2 / 1.2, 1 / 1); one bitmap on `$bubble_01` (single bubble), cap 20 or 30, life 2 (or
+  1.5 ± 0.2), rate 20 or 30, size 0.01, speed 0.1 up, weight −0.2, opacity 0.9 over 0.3 →
+  1 → 0, white: single small bubbles rising off the dived boat.
+
+OpenSH reads the eject and trail links (`opensh_app::torpedo_bubbles`; drawn as
+`documentation/rendering/moving-parts.md`, "Torpedo launches", describes); the hull
+generators are not drawn.

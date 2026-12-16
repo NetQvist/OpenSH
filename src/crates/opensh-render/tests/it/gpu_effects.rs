@@ -351,6 +351,7 @@ const FIRES: [opensh_render::FireSpot; 1] = [opensh_render::FireSpot {
     position: Vec3::new(0.0, 6.0, -20.0),
     size: 6.0,
     intensity: 1.0,
+    big: true,
 }];
 
 #[test]

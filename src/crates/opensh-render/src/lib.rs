@@ -101,13 +101,15 @@ pub use combat::{
 pub use context::{AdapterSummary, BackendChoice, ContextOptions};
 pub use cull::CullSettings;
 pub use data_sky::{SkyImages, SkyLook};
-pub use effects::data_effect::DATA_SPRITES;
+pub use effects::HullStream;
+pub use effects::data_effect::{DATA_SPRITES, ShipFireEffects};
 pub use effects::{
     BowSpray, DataBitmap, DataEffect, DataEffectId, DataEmitter, EffectSprite, EffectsFrame,
     EffectsSettings, FUNNEL_CURVE_KEYS, FunnelSmokeLook, HullStrip, LENS_DROPS_PER_S,
     LensSprayReach, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind, SplashLook, SpriteAlpha,
     StripFoam, TrailPoint, Wake, WakeFoamLayers, WakeKind, WakeStrip,
 };
+pub use effects::{HULL_SPRITES, HullEmitter, HullPart, HullSpray, HullSprayId, SprayScales};
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};
 pub use gpu_timer::{GpuTimes, PASSES as GPU_PASSES};
@@ -116,7 +118,7 @@ pub use graphics::{
     Upscaling, VSync,
 };
 pub use hull_marks::{HullMark, HullMarkSet, HullMarksFrame, MarkStyle};
-pub use hullwater::{HullWater, HullWaterFrame};
+pub use hullwater::{HullWater, HullWaterFrame, hull_water_height};
 pub use interior::{
     InteriorCamera, InteriorFog, InteriorFrame, InteriorInput, InteriorLamp, InteriorLook,
     InteriorView, PreparedInterior,

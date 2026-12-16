@@ -195,7 +195,9 @@ free-standing keyframe tracks in the model ([../dat/unit-assembly.md](../dat/uni
 `auto_open` is true in every set. `eject_time` 1.2 in stock (1.2 or 1.271 in the mods; read
 by OpenSH as how long the door is held open after a shot). `eject_effect` links the
 library's torpedo-eject particle generator (root `torpedo_eject`, a ParticleGenerator with
-the VisibleUnderWater flag); OpenSH does not read it yet and draws its own launch bubbles.
+the VisibleUnderWater flag; the same in every set, values in
+[../controllers/dat-effects.md](../controllers/dat-effects.md), "Torpedo bubbles"); OpenSH
+draws it at the tube mouth at each shot.
 
 32 bodies.
 

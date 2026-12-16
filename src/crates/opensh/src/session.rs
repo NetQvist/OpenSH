@@ -318,6 +318,7 @@ impl Session {
         let info = MissionInfo::of(&scenario)?;
         let mut effects = EffectsTracker::default();
         effects.set_torpedo_classes(crate::effects::torpedo_classes(&scenario.state));
+        effects.set_sea_seed(scenario.state.seed);
         let mut state = scenario.state;
         // `OPENSH_FULL_DETAIL=1`: every unit at full detail, out of play or not
         // (`documentation/simulation/core.md`, "Detail levels"; tests and debugging).
@@ -478,6 +479,7 @@ impl Session {
                     self.log.observe(&snap);
                     self.log.extend(&tick_events, Some(&snap));
                     self.effects.on_events(&tick_events);
+                    self.effects.set_sea(&self.state.sea);
                     self.effects.observe(&snap);
                     self.ships.on_events(&tick_events);
                     self.ships.observe(&snap);

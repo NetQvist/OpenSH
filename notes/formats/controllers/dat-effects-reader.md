@@ -32,6 +32,11 @@ in all three sets (identical); the packs' `Baza_FX` libraries for `EffectsProxim
 - *Likely*: `GlobalScale` (`LifeScale`, `DensityScale`, `VelocityScale`, `WeightScale`,
   `SizeScale`, `SpinScale`) multiplies the generator's bitmaps' values: the big shell's splash
   carries 0.4 where the 76–203 mm shell's carries 0.15, on the same bitmaps.
+- *Likely*: `GlobalScale.Distance` and `GlobalScaleFar.Distance` (the packs) are camera
+  distances in the same length unit of 10 m: the near one is 10 in every one of the GWX
+  library's 144 generators, the far ones 25–700 (the muzzle flashes and explosions 700, 7 km);
+  read as metres the propeller wash (10 → 35) would be gone at 35 m, where the observer saw it
+  dense (`notes/observed/presentation/underwater.md`). Read 2026-12-15 from the bytes.
 - *Likely*: `Blending` 1 additive, 0 alpha; `Alignement` 2 a sprite lying flat on the sea
   (the one-off rings `twirl_soft_big`, `expl_hallo`, `splash_donut` with rate 0.01 and
   `MaxParticles` 1: one at the start); `GlobalColorScale` an `f32` multiplier.

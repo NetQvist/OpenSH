@@ -29,6 +29,9 @@ struct Effects {
 
 const PI: f32 = 3.14159265;
 const HG_G: f32 = 0.6;
+// First sprite layer of the hull sprays (src/effects/sprites.rs, HULL_LAYER; 9 procedural
+// and 40 data effect layers before it).
+const HULL_LAYER: f32 = 49.0;
 
 struct Instance {
     @location(0) center_size: vec4<f32>,
@@ -193,7 +196,9 @@ fn shade(in: VsOut) -> Shaded {
     // sphere a camera-facing burst read grey beside the white foam on the sea under an
     // overcast sky.
     // (Layer 5, droplet streaks, likewise.)
-    let spray = select(0.0, 1.0, abs(in.through_layer.w - 1.0) < 0.5 || abs(in.through_layer.w - 5.0) < 0.5);
+    // (And the hull sprays' layers from HULL_LAYER on: the data's bow and stern spray.)
+    let spray = select(0.0, 1.0, abs(in.through_layer.w - 1.0) < 0.5 || abs(in.through_layer.w - 5.0) < 0.5
+        || in.through_layer.w > HULL_LAYER - 0.5);
     let e_sky = PI * frame.sky_color.rgb * in.light.y * mix(0.65 + 0.35 * n.y, 1.0, spray)
         + PI * frame.ground_color.rgb * 0.3 * max(-n.y, 0.0);
     let detail = 0.45 + tex.r;

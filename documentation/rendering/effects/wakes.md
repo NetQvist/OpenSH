@@ -57,43 +57,41 @@ has none:
   2.7 m/s, a destroyer from 6 m/s), up to a quarter more at twice the full speed; else
   `wake::foam_opacity`: linear from rest to full at 4.6 m/s (9 kn), up to 1.25 at 7.6 m/s
   (fitted to the 5/11/15 kn wakes observed in play: faint and short, white, brighter).
-- *The band's width per ship* (`wake::skirt_width`, `WakeUniforms::skirt`): metres out
-  from the waterline at full width, `0.6 · s₀ · (0.2 + 0.8 r²)` with `s₀` the strip's start
-  half width in metres (without data `1.82 beam^0.877`, the power law through the Type VIIC
-  and the battleships) and `r` the opacity (at most 1): 5.4 m (0.87 beam) for the boat at flank,
-  15 m (0.77 beam) for the merchant at 8 kn, 12.6 m (1.1 beam) for the destroyer at 25 kn,
-  a smaller share of the beam on big ships, a thin rim at 5 kn (*our fit*, `SKIRT_PER_START`:
-  observed in the original stock game in a calm sea at noon, the boat at 17 kn, a merchant
-  at 8 kn and a destroyer at 25 kn, a dense white band beside the whole hull from the stem
-  and a broad white trail; `notes/observed/presentation/wake.md`, "Calm sea at noon").
-- *Hull foam* (bow wave, side band, stern; `sample_wakes`): a foam density in the hull's
-  frame (`x` behind the stem, `y` across, `hb(x)` the waterline half breadth: a fine entry
-  over 0.15 L, narrower at the stern), scaled by the foam opacity and by the speed share
-  `s = smoothstep(1, 8 m/s, U)` (about 0.1 at 5 kn, 0.6 at 10 kn, 1 at flank: a thin wash
-  and a short trail at slow speed, the full pattern at flank). Nothing ahead of the stem (it
-  fades in over `−0.01 L … max(0.02 L, 0.8 m)`, out over `1.0 … 1.3 L`). Its parts:
-  - a thin wash line at the waterline (`|y| − hb` within `0.3 + 0.4 s` m), broken a little
-    by the streaks, and a short white wash round the stem (`e^(−x/0.04 L)`);
-  - the bow wave's two arms: crests leaving the stem and opening outward at about the
-    Kelvin angle (`|y| = 0.1 beam + tan α·x`, `tan α` 0.42 at slow speed to 0.36 at flank,
-    19.8°; Lamb, *Hydrodynamics* §256), white on the crest (`e^(−o²)`, width `0.35 +
-    0.06 x` m), breaking into a wider tail of patches inside it, decaying over
-    `(0.05 + 0.4 s) L`: a V of broken foam opening behind the bow at flank, as real ships
-    show (photographs of ships under way; the arms' form after Kelvin), short at slow speed;
-  - the band hugging the sides (the skirt), `(w_s·g·(1 + 0.15 shoulder + 0.1 quarter) +
-    0.3 m)·(0.75 + 0.5 n_L)` wide (`w_s` the band's width per ship above, `g = 0.15 + 0.85
-    smoothstep(0, 0.35 L, x)`: narrow at the stem, full from about a third of the length,
-    as the data's wake texture `siaj_nave` is a plume pointed at the bow; `shoulder` a bump
-    at 0.12 L, `quarter` rising from 0.55 to 0.85 L, `n_L` the large patches below), its
-    density `1 − smoothstep(0.3, 1, r)` of the relative distance `r` (0.75 at the hull, a
-    little more at the shoulders and the quarter), its width wandering with the patches and
-    its edge ragged with the streaks and the foam texture; dense against the hull (only
-    modulated by the streaks), its outer part (`r` from 0.45) and the inside of the
-    waterline (where a model narrower than the given beam shows the water) cut into
-    patches;
-  - the stern's churn: the trail (below) from the stern on.
+- *The strip's width per ship* (`wake::strip_half_width`, `WakeUniforms::skirt`): half
+  width from the centre line, `s₀·(0.35 + 0.65 r²)·(0.4 + 0.6 smoothstep(1, 8 m/s, U))`, at
+  least `0.5 beam + 0.3 m`, with `s₀` the strip's start half width in metres (the data's
+  `StartParameters`, 10 m units; without data `1.82 beam^0.877`, the power law through the
+  Type VIIC and the battleships) and `r` the opacity (at most 1). The data's start width is
+  the observed width: the Type VIIC's 0.9 (9 m in both stock and GWX) is 1.45 of its 6.2 m
+  beam, and in the original the boat at speed lays one band about three beams across, about
+  a beam of white each side of the hull (`notes/observed/presentation/wake.md`, "External
+  views at flank and a slow convoy"). 9 m for the boat from about 15 kn, 16 m (0.8 beam) for
+  a merchant at 8 kn, 21 m for the stock destroyer at 25 kn; the boat at 5 kn little more
+  than its own breadth (the speed terms *our fit*: slow ships faint, narrow and short).
+- *Hull foam* (`sample_wakes`): one band with the trail, following the hull's plan. In the
+  hull's frame (`x` behind the wake's bow, the hull's foremost point; `y` across; `hb(x)`
+  the waterline half breadth: a fine entry over 0.15 L, narrower at the stern) its half
+  width is `mix(hb + 0.3 m + 0.15 beam, H, smoothstep(0.3 L, 1.0 L, x))`
+  (`WAKE_STRIP_FORE_MARGIN`, `WAKE_STRIP_WIDEN`; `H` the strip's width above): a pointed
+  entry like the hull's, hardly wider than the hull over the fore body, widening along the
+  after body to the trail's width at the stern, then straight, parallel edges on into the
+  trail. Its density is the trail's: even across, `1 − smoothstep(0.45, 1, r)` of `r =
+  |y|·ragged / half width` (`WAKE_STRIP_EDGE`, the edge ragged by the streaks, the foam
+  texture and the large patches as the trail's), thicker and thinner along the streaks
+  (`(0.85 + 0.3 streak)(0.9 + 0.2 n_L)`), 0.65 as dense alongside as behind the stern
+  (`WAKE_STRIP_ALONGSIDE`, full from 1.1 L), its strength the trail's at the stern
+  (`opacity × (0.7 + 0.3 smoothstep(1, 8 m/s, U))`, `wake::bow_strength` = `trail_intensity`
+  at age 0), drawn at 0.85 as the trail: no brighter rim at the waterline, no arms opening
+  outward, no step where the band becomes the trail (*our fit* to the observer's views of
+  the original from straight above, from ahead and close at the bow,
+  `notes/observed/presentation/wake.md`). A little white at the stem's waterline
+  (`e^(−x/0.04 L)`; the bright splash there is the bow's spray particles). Nothing ahead of
+  the stem: it fades in over `0 … max(0.03 L, 0.8 m)` behind the wake's bow (the stem
+  meets the water a little aft of the hull's foremost point), and out over `1.0 … 1.3 L`
+  under the trail of the same width.
+  The Kelvin waves (slopes only) stay; they draw no foam.
 
-  The breakup is world-anchored noise in the flow's frame at three scales: large patches
+  The variation is world-anchored noise in the flow's frame at three scales: large patches
   (value noise, cells about 26 m along × 7 m across), streaks along the flow (7 m × 1.6 m
   and 2.5 m × 0.6 m, `wake_flow_streaks`) and the data's foam texture. The noise repeats
   every 910 m along and 168 m across (`wake::FLOW_PERIOD`, whole cells of every octave),
@@ -101,25 +99,22 @@ has none:
   period in `f64` (`wake::flow_offset`), so the pattern is a function of the world point
   only: it neither slides with the render origin (the focused unit, the free camera) nor
   jumps when the focus changes (`hull_foam_breakup_is_anchored_to_the_world`,
-  `gpu_sea_and_wake_do_not_move_with_the_render_origin`); outward the density is
-  multiplied by `1.5 smoothstep(0.28, 0.72, b)·(0.6 + 0.8 n_L)` (`b` the mixed breakup), so
-  whole patches drop out and the foam thins into streaks and islands with distance from the
-  hull. Drawn as cut foam (below). The earlier band, a white collar of near-constant width
-  round the whole outline from the stem (a solid rim over its inner 30 %), read from above
-  as a rectangle round the boat and was replaced (the observer's view of our build, top-down
-  at flank). The white on the water the hull map heaps along the fore body is cut the same
-  way (`hulls-in-water.md`; drawn as a soft lace it read as a grey translucent halo).
-  Observed in the original stock game at 16–17 kn: dense white against the hull, breaking
-  outward into crisp-edged patches, narrow at the stem, wider aft
-  (`notes/observed/presentation/wake.md`); the bow wave stays low (no tall sheet).
-- *Cut foam* (a surface hull's band and trail, `WakeSample::streaky`; `fs_main` in
-  `ocean.wgsl`): the data's animated foam (`Renderer::set_wake_foam_frames`: the twelve
+  `gpu_sea_and_wake_do_not_move_with_the_render_origin`). It only thickens and thins the
+  foam, it never cuts holes: drawn as soft foam (below), the band is an even, finely
+  speckled lace, white only right at the stem (a band cut into crisp patches read as torn
+  white paper beside the hull; a narrow rim at the waterline with lace opening outward in a
+  V and a narrower trail from the stern did not look like the original's one band). The
+  white on the water the hull map heaps along the fore body is drawn as soft foam too, at
+  the band's 0.65 alongside (`hulls-in-water.md`). The bow wave stays low (no tall sheet).
+- *Soft foam* (every wake's foam on the sea, the hull map's and the sinking patches'; `wake_lace`
+  and `fs_main` in `ocean.wgsl`): the data's animated foam (`Renderer::set_wake_foam_frames`: the twelve
   frames `foam01..12` the wake strips name, one array texture; else one procedural frame)
   in four world-anchored layers as the data's wake strip has them (`notes/formats/val.md`,
   `ShipWake`; `WakeFoamLayers`, `Renderer::set_wake_foam_layers`, from the strip whose
   frames the game loads, `opensh_app::foam`; one set for every wake, the foam being one
-  field): tiles of 9 m for the first layer and the others in the ratio of the layer sizes
-  (stock 2.0, 2.5, 1.5, 3.0: 9, 11.25, 6.75 and 13.5 m),
+  field): tiles of 9 m for the first layer (`WAKE_FOAM_TILE`, *our choice*: at 6 m the stock
+  frames' own structure repeated as a visible grid along the trail) and the others in the
+  ratio of the layer sizes (stock 2.0, 2.5, 1.5, 3.0: 9, 11.25, 6.75 and 13.5 m),
   each playing its frames at the data's rates (stock hull strips 12, 9, 10 and 11 frames
   a second), crossfaded from
   one frame into the next (neighbouring frames correlate at 0.95), turned or mirrored by a
@@ -135,20 +130,34 @@ has none:
   the hull (just laid) does not drift; the drift grows smoothly along a trail (no seam),
   and where wakes overlap the pixel takes their drifts weighted by their foam. Strips
   without the table drift at the full scroll. The still first layer shapes the edges and
-  the hull map's and the sinking patches' foam; the drifted layers make the cut sheet (two
-  more texture reads where there is wake foam). *Layers drawn*: each strip's
+  the view from below; the drifted layers make the lace (two more texture reads where
+  there is wake foam). *Layers drawn*: each strip's
   `DisplayLayer1..4` (`StripFoam::shown`, a bit mask per wake in `WakeUniforms::reach.w`;
   stock: the hulls draw all four, the periscope feathers and other small strips only the
   first two), weighted by the wakes' foam at the pixel; the hidden layers' weights go to
-  the others. Mixed 0.45/0.25/0.15/0.15 over the drawn layers (contrast ×1.3 back to about one layer's) and cut at a threshold `1.05 − 0.95 f` that falls
-  as the foam strength `f` (× 0.8 … 1.2 by the large patches) rises: dense white where the
-  foam is strong (against the hull, behind the stern), crisp-edged patches with dark holes
-  of open water where it thins (outward, aft, as the trail ages), as observed in the
-  original stock game (`notes/observed/presentation/wake.md`, 16–17 kn). The cut is
-  smoothed over `0.04 + 0.75 fwidth` (no stair-stepping); the texture's mips soften it with
-  distance, and where its patches (a sixteenth of the 9 m tile) are below the pixel (far
-  off, grazing views) it fades into the mean cover
-  `1.6 (1 − threshold) − 0.1` (no shimmer). Two texture reads per sea pixel (the first
+  the others. Mixed 0.45/0.25/0.15/0.15 over the drawn layers into the foam pattern `p`,
+  drawn as a *soft lace*: the pattern's deviation from its frames' own mean in their own
+  standard deviations, `z = (p − μ)/σ` (`wake::foam_frame_stats`, from the frames when they
+  are set: stock μ 0.44, σ 0.25 in linear light; the mods' 512² frames are much darker,
+  and stretched so every set gives the same cover; `WakeUniforms::foam[5].w`, `[0].x`),
+  sets the grain `g = clamp(0.4 + 0.35 z)` (a soft grey speckle, not hard white cells) (`WAKE_LACE_MEAN`, `WAKE_LACE_CONTRAST`), and
+  foam of density `f` (`wake.foam × (0.85 + 0.3 n_L)`) covers
+  `min(f·mix(0.15 + 0.75 g, 1, smoothstep(0.95, 1.45, f)), 1)` of the pixel
+  (`WAKE_LACE_THIN`, `WAKE_LACE_CORE`). Linear in the pattern, so a continuous range of
+  greys with the water showing through (foam of density 1 covers 0.15 to 0.9, on average
+  about 0.45) and the texture's mips and the far mean agree; only dense foam closes into
+  solid white (against the hull at the waterline, right behind the stern at flank). *Our
+  fit* to the observer's external views of the original (`notes/observed/presentation/wake.md`,
+  "External views at flank and a slow convoy": a fine-grained, semi-transparent lace, white
+  only in its core, edges feathering out). Where the grain (a sixteenth of the 9 m tile) is
+  below the pixel (far off, grazing views) `g` fades into its mean 0.4 (no shimmer).
+  *Fading with distance*: the density of the wakes' foam loses up to 0.7 from 200 to
+  1600 m from the camera (`max(f − 0.7·smoothstep(200, 1600, d), 0)`, `WAKE_FADE_RANGE`,
+  `WAKE_FADE_DEPTH`; *our fit*: the data's wake strips carry no distance or detail value
+  in any set; in the original's views over a convoy the trails get fainter and shorter as
+  the camera draws away and are gone on the farthest ships), so thin foam goes first, a
+  slow merchant's trail is gone by about 1.5 km and the boat's flank trail shortens
+  smoothly. Two texture reads per sea pixel (the first
   layer's two frames) and six more only where there is wake foam (explicit gradients, so
   inside the branch). Towards grazing views wake foam is at least 1.25 × as bright as the
   sky it hides (`WAKE_FOAM_OVER_SKY` × the reflected sky × `smoothstep(0, 0.6, 1 − n·v)`):
@@ -172,10 +181,13 @@ has none:
   linear light, stock about 23 by day and 10 at night) times the foam texture there: the
   original draws its foam in the table's colour, so at night its wake stays brighter than
   the sea (observed 29, 46, 62 on a 9, 17, 24 sea, about 0.6 of the table's 50, 75, 101,
-  the foam frames' mean grey being 0.62), where our lit foam went darker than the water. The hull wash's spray takes the
+  the stock foam frames' mean grey being 0.62), where our lit foam went darker than the water. The hull wash's spray takes the
   same hue (the generators' `UseShipWakeColor`), never brighter than white.
 - *Foam from below* (`underside` in `ocean.wgsl`): with the eye under water the wake's foam
-  (its cover, broken by the still foam pattern) is a pale sheet over the surface in the
+  (its lace in the still pattern, at 0.2 of the cover seen from above, `UNDERSIDE_FOAM_COVER`,
+  *our fit* to the observer's views of the original from under a boat and a ship at speed:
+  a subtle grey mottle a little brighter than the surface round it, not a sheet) lies over
+  the surface in the
   environment's `ShipWakeUnderWaterColor` for the sun's height and weather
   (`WaterLook::wake_under`, linear in `WakeUniforms::foam[5]`; stock by day a pale
   grey-blue), lit by the diffuse light on the surface (`sun · max(sun height, 0) + π sky`,
@@ -185,7 +197,7 @@ has none:
   about 1.6 times as bright as the water beside it (`notes/observed/presentation/environment.md`,
   "Wakes, spray and particles"; ours about 1.7).
 - *Calm water beside the hull* (`slick`): out to about a beam and a half past the band
-  (`1 − smoothstep(w_s + 0.5 beam, w_s + 1.5 beam + 4 m, off)`, from the stem to 1.3 L,
+  (`1 − smoothstep(H + 0.5 beam, H + 1.5 beam + 4 m, |y|)`, from the stem to 1.3 L,
   from 0.5 to 3 m/s) and along the trail (`min(4 × intensity, 1)`) the short ripples are
   damped: `WAKE_CALM_DAMP` 0.7 of the smallest cascade's slopes and slope variance (the
   long waves unchanged) and 0.6 of the micro roughness, so the water there is smoother and
@@ -204,40 +216,39 @@ has none:
   there on the sea: in a turn it leaves the stern at an angle and runs off in an arc, after
   the rudder is reversed it is a hook, and the old arcs lie beside it as broad pale bands
   (observed in the original stock game, `notes/observed/presentation/wake.md`, "Hard
-  turns at flank"). A surface hull's white strip lasts `T = 30 s·(L/67 m)^1.3` (15–180 s;
-  through the data's strip times 30 s for the 67 m boat, 60 s for a 115 m destroyer, 120 s
-  for a 190 m battleship; the data's own time where the hull has its strip,
-  `wake::hull_strip_time`), so its length is speed × T: about one hull length at 5 kn,
-  three at 15 kn for the boat, four for a merchant at 8 kn. Half width `(0.5 beam +
-  w_s·k(U))·(1 + 0.3 (1 − e^(−a/0.5T))) + 0.3 s₀ max(a/T − 1, 0) + w_sweep`
-  (`wake::trail_half_width`; `w_s` the band's width at the speed there, `k(U) = (U / 4.1
-  m/s)^0.45` within 0.7 … 1.8, `wake::trail_spread`: as wide as the band at the stern at
-  8 kn, about 1.4 times as wide for the boat at 17 kn and 1.7 for the destroyer at 25 kn,
-  *our fit* to the calm-sea views of the original measured beside our renders; widening by
-  30 % over its white life; the pale band spreading 0.3 start widths (`s₀` in the data's
-  10 m units, `wake::PALE_SPREAD_PER_START`) each side per strip time, so the trail stays
-  within five beams each side over its life (`the_pale_band_stays_a_few_beams_wide`: the
-  wakes' bounds grow with it and every sea pixel inside them runs the trail loops);
-  `w_sweep` below);
+  turns at flank"). A surface hull's strip lasts `T = 30 s·(L/67 m)^1.3` (15–180 s;
+  through the stock data's strip times 30 s for the 67 m boat, 60 s for a 115 m destroyer,
+  120 s for a 190 m battleship; the data's own time where the hull has its strip,
+  `wake::hull_strip_time`: the GWX Type VIIC 70 s, its merchants 100–120 s), so its length
+  is speed × T. Half width `H(U) + 0.3 s₀ max(a/T − 1, 0) + w_sweep`
+  (`wake::trail_half_width`; `H` the strip's width at the speed there, above: the band along
+  the hull runs on at the same width, no widening over the white strip, as observed in the
+  original from above; the pale band then spreading 0.3 `s₀` each side per strip time,
+  `wake::PALE_SPREAD_PER_START`,
+  so the trail stays within five beams each side over its life
+  (`the_pale_band_stays_a_few_beams_wide`: the wakes' bounds grow with it and every sea
+  pixel inside them runs the trail loops); `w_sweep` below);
   history samples not astern of the hull's centre now (a frame between two simulation steps
   given the newer position) are skipped, so the strip never starts beside the hull or ahead
-  of the bow (`trail_never_starts_ahead_of_the_stern`); the turbulent wake, densest along
-  its middle (the screws' churn) with soft edges (`1 − smoothstep(0.2, 1.1, r)` of the
-  relative distance `r`, which is scaled by a ragged edge from the streaks, the foam
-  pattern and large patches along the trail, cells ≈ 32 m × 6 m), its outer part
-  (`smoothstep(0.15, 0.75, r)`) dropping out in patches and between streaks (`1.4
-  smoothstep(0.25, 0.7, 0.6 n_L + 0.4 s)`); foam `min(intensity·mix((0.3 + 0.8 s)(0.35 +
-  1.2 n_L), 1, smoothstep(1.0, 1.4, intensity)), 1.2)·0.85` with `s` the streak noise stretched
-  along the trail (cells ≈ 16 m × 1.6 m) and `n_L` the large patches: solid only right
-  behind the stern at flank, thicker and thinner in places beyond; drawn as cut foam (`WakeSample::streaky`, below); intensity
-  `opacity·max(1 − smoothstep(0.15 T, 0.85 T, a), 0.5·share(κ)·(1 − smoothstep(2T, 6T,
-  a)))`: full over the first sixth of the strip time, half gone by `T/2`, nearly all by
-  `0.85 T` (the data's wake texture: full alpha over its first part, fading over the rest;
-  observed in a calm sea, the trail solid near the ship, grey and broken far back;
-  `(1 − a/T)^1.5` thinned it within a hull length), then a pale band (sub-grid ripple variance × (1 − 0.6
-  slick), so the sun glitter shows it) that holds for about a minute and is gone by `6T`
-  (3 min for the boat; *our fit* to the observed old arcs). `share(κ) = 0.2 + 0.8
-  smoothstep(0.0008, 0.0033, κ)` of the path's curvature κ (rad/m, mean over a hull
+  of the bow (`trail_never_starts_ahead_of_the_stern`); evenly dense across with soft
+  edges as the band along the hull (`1 − smoothstep(0.45, 1, r)` of the relative distance
+  `r`, which is scaled by `1 + 0.25 (s − ½) + 0.05 (texture − ½) + 0.1 (patches − ½) + 0.2
+  (n_L − ½)`: the streaks, the foam pattern and large patches along the trail, cells ≈ 32 m
+  × 6 m); foam `0.85·min(intensity·(0.85 + 0.3 s)(0.9 + 0.2 n_L), 1.6)` with `s` the streak
+  noise stretched along the trail (cells ≈ 16 m × 1.6 m) and `n_L` the large patches: an
+  even band of soft lace (below), as bright as the band along the hull, never holes;
+  intensity `opacity·(0.7 + 0.3 smoothstep(1, 8 m/s, U))·max(white(a/T), 0.5·share(κ)·(1
+  − smoothstep(2T, 6T, a)))` with `white(f) = 1 − smoothstep(0.3, 0.8, f)` (`wake::white_strip`,
+  `trail_speed_share`): full over the first 0.3 of the strip time, half gone by 0.55, gone by
+  0.8 (*our fit*: the boat at flank leaves an even band about 0.6 of the strip time long,
+  fading softly over its last part, about 5–6 hull lengths with the GWX set's 70 s; the
+  data's wake texture is likewise full over its first part and faded by about 0.9 of its
+  length; a slow convoy's trails a soft grey speckle where the boat's at flank is a bright
+  band, though the merchants' data opacity is full from 2.7 m/s: the speed share), then a
+  pale band (sub-grid ripple variance × (1 − 0.6 slick), so the sun glitter shows it) that
+  holds for about a minute and is gone by `6T` (*our fit* to the observed old arcs).
+  `share(κ) = 0.2 + 0.8 smoothstep(0.0008, 0.0033, κ)` of the path's curvature κ (rad/m,
+  mean over a hull
   length): a turn's band is broad and plain, a straight run's faint (*guess*). No round
   cap past the strip's old end: beyond its last point it ends within a third of its half
   width (a distance to a polyline is a capsule there; the cap at the stern stays, under
@@ -306,8 +317,10 @@ has none:
   has no spray data of its own: each feather is the same narrow hull, and its stem spray
   is the hull wash's below.
 - *Hull wash* (particles, `wake::wash`; with `particles` and `wakes` on and a sea; the 8
-  nearest surface hulls within 1.5 km faster than 1 m/s): only the spray at the stem.
-  The white water along the hull is the sea's own cut foam (above) lying on the water the
+  nearest surface hulls within 1.5 km faster than 1 m/s): only the spray at the stem. A
+  class with spray generators in its data throws its stem spray from them instead, for
+  every hull (`effects/particles.md`, "Hull spray"); the drops below stay for the rest.
+  The white water along the hull is the sea's own soft foam (above) lying on the water the
   hull heaps up (`documentation/rendering/hulls-in-water.md`), not particles: observed in
   the original stock game at 16–17 kn, nothing stands up from the foam along the sides
   (`notes/observed/presentation/wake.md`). (Upright sheets of foam sprites heaped along
@@ -371,7 +384,9 @@ has none:
   each with the bounding circle of its points and their largest half width. The trail is
   skipped when no chunk is within the foam's reach: past 1.1 (a hull's trail) or 2 (the
   other kinds) of distance × ragged / half width there is nothing to draw, and `ragged` is
-  bounded below before the trail's noises are known. The nearest-segment search skips any
+  bounded below before the trail's noises are known (a hull's trail: at least `0.775 +
+  0.05 (texture − ½) + 0.1 (patches − ½)`, its gentle edge letting the bound sit close to
+  the drawn foam). The nearest-segment search skips any
   chunk no nearer than the best so far, and the foam loop skips chunks out of reach at
   the pixel's own `ragged`. The picture is the same to the bit
   (`trail_chunks_bound_their_segments`; headless stills of the fleet mission before and

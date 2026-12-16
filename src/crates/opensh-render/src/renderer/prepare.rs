@@ -26,6 +26,8 @@ pub(super) struct FrameScratch {
     /// bow wash) and the bow wash's lists.
     groups: ParticleGroups,
     wash: WashScratch,
+    /// The hulls whose spray generators draw ([`crate::effects::hull_spray::sprays`]).
+    sprays: Vec<(usize, f32)>,
     /// Interior lamps as point lights.
     lamps: Vec<sinking::FireLight>,
     /// The instance buffer's contents.
@@ -279,7 +281,11 @@ impl Renderer {
             groups.extend_from(&sea.screws.groups);
             if !v.indoor && !self.launches.is_empty() {
                 let density = fx.particle_density;
-                groups.extend_from(&launch::particles(&self.launches, density));
+                groups.extend_from(&launch::particles(
+                    &self.launches,
+                    &self.effects.data,
+                    density,
+                ));
             }
         }
         // The sea surface with the hull map's heave, for water pouring and heaping.
@@ -315,6 +321,64 @@ impl Renderer {
                 camera.position,
                 groups,
                 &mut scratch.wash,
+            );
+        }
+        // The classes' spray generators: the stem's spray, the stern's churn, the diesels'
+        // exhaust (`effects/particles.md`, "Hull spray").
+        if fx.particles
+            && !v.indoor
+            && !self.effects.wakes.is_empty()
+            && !self.effects.hull.sprays.is_empty()
+        {
+            let hue = self.ocean.look().wake_chroma();
+            let frame = crate::effects::hull_spray::SprayFrame {
+                time: self.effects.time,
+                density: fx.particle_density,
+                tint: hue / hue.max_element().max(1.0),
+                wind: self.effects.wind,
+                camera: camera.position,
+                per_px: 2.0 * (0.5 * camera.fov_y).tan() / v.height.max(1) as f32,
+                sea: v.ocean && fx.wakes,
+                surface: &sea_surface,
+            };
+            let count = crate::effects::hull_spray::sprays(
+                &self.effects.wakes,
+                &self.effects.hull,
+                frame,
+                groups,
+                &mut scratch.sprays,
+            );
+            tracing::trace!(
+                "hull spray: {} hulls, {} particles",
+                count.hulls,
+                count.particles
+            );
+        }
+        // The water the data's stream sets pour out of the hulls after their nodes crossed
+        // the sea surface (`hulls-in-water.md`, "Streams from the hull").
+        if fx.particles && !v.indoor && v.ocean && !self.hull_water.streams.is_empty() {
+            let hue = self.ocean.look().wake_chroma();
+            let frame = crate::effects::hull_spray::SprayFrame {
+                time: self.effects.time,
+                density: fx.particle_density,
+                tint: hue / hue.max_element().max(1.0),
+                wind: self.effects.wind,
+                camera: camera.position,
+                per_px: 2.0 * (0.5 * camera.fov_y).tan() / v.height.max(1) as f32,
+                sea: true,
+                surface: &sea_surface,
+            };
+            let count = crate::effects::hull_streams::streams(
+                &self.hull_water.streams,
+                &self.effects.hull,
+                frame,
+                groups,
+                &mut scratch.sprays,
+            );
+            tracing::trace!(
+                "hull streams: {} running, {} particles",
+                count.streams,
+                count.particles
             );
         }
         // Spray blown off the crests in a storm (`effects/particles.md`, "Storm spray").

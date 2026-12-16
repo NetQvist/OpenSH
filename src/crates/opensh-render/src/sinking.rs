@@ -14,8 +14,9 @@
 //!   ship sinks, and a boil marks where it went under until the hull is about 40 m down.
 //! - **Bubbles**: streams rising from the submerged hull (fogged under water) and bursts
 //!   along the waterline.
-//! - **Fire**: each [`FireSpot`] above the water is a fire emitter (flames and a black
-//!   column, [`crate::SmokeKind::Fire`]), a flickering point light (hull, sea and smoke lit
+//! - **Fire**: each [`FireSpot`] above the water is a fire ([`ShipParticles::Fire`]: the
+//!   data's zone fire effect, `#Fire_small` or `#Fire_big`, flames and their smoke; the
+//!   procedural black column without it), a flickering point light (hull, sea and smoke lit
 //!   at night) and soot darkening the surfaces around it.
 //! - **Oil**: a slick spreading from the hull (darker water without glint), drifting
 //!   downwind, burning near the hull when a tanker burns.
@@ -130,10 +131,13 @@ impl HullBox {
 pub struct FireSpot {
     /// Where it burns, in model space (on deck).
     pub position: Vec3,
-    /// Size of the fire (m across).
+    /// Half size of the burning area (m): the radius of the footprint its flames cover.
     pub size: f32,
     /// How fiercely it burns (0 … 1).
     pub intensity: f32,
+    /// A big fire (the data's big fire effect: a freight hold, burning fuel) rather than a
+    /// small one (deck cargo, light structure).
+    pub big: bool,
 }
 
 /// One damaged, burning or sinking ship ([`crate::Renderer::set_ships`]).
@@ -248,6 +252,23 @@ pub struct DebrisPiece {
     /// Seconds it has been in the water (0 while in flight).
     pub afloat: f32,
 }
+
+/// Size of a debris piece relative to its model in the data's debris library, ± 30 %
+/// per piece (*our fit*: the library's crates read 1.7–3.9 m across, the observer's
+/// pieces of the original 0.3–1.5 m crates, planks and barrels, `notes/observed/combat/sinking.md`,
+/// "Burning merchant afloat and her sinking").
+pub const DEBRIS_SCALE: f32 = 0.4;
+/// How far a floating piece's origin lies below the sea (m; *our fit*: most of a crate
+/// under water, little showing).
+pub const DEBRIS_FLOAT: f32 = 0.25;
+/// Launch speeds of debris thrown by a blast, from / to (m/s; *our fit*: they land within
+/// about 10–20 m of the hull, the observed pieces lie close along her waterline; was 9–21).
+pub const DEBRIS_THROW: (f32, f32) = (5.0, 12.0);
+/// Spreading speed of floating debris, from / to (m/s, decaying over 60 s; *our fit*, was
+/// 0.2–0.6: the observed pieces stay close to the hull).
+pub const DEBRIS_SPREAD: (f32, f32) = (0.03, 0.15);
+/// Seconds over which pieces wash out of a damaged hull still afloat (*guess*).
+pub const DEBRIS_WASH_OUT: f32 = 240.0;
 
 /// Gravity on thrown debris (m/s²).
 const DEBRIS_G: f32 = 9.81;
@@ -485,6 +506,12 @@ impl ShipVisual<'_> {
                 let Some(t) = since_loss else { continue };
                 let z = self.break_z + 4.0 * (r(2) - 0.5);
                 (t - 0.5 * r(1), z, true, loss_pose)
+            } else if since_loss.is_none() && class < 0.6 {
+                // Afloat and damaged: pieces wash out of the holed hull along the waterline
+                // over the first minutes, each left where the ship was then (she steams on
+                // and leaves a line of them behind; observed, GWX).
+                let z = self.hull.centre.z + (r(2) - 0.5) * 0.6 * self.hull.length;
+                (since_hit - DEBRIS_WASH_OUT * r(1), z, false, None)
             } else {
                 let Some(t) = since_loss else { continue };
                 let z = self.hull.centre.z + (r(2) - 0.5) * 0.9 * self.hull.length;
@@ -516,7 +543,7 @@ impl ShipVisual<'_> {
             let dir3 = Vec3::new(dir.x, 0.0, dir.y);
             let (vh, vy) = if thrown {
                 let el = (50.0 + 30.0 * r(10)).to_radians();
-                let v = 9.0 + 12.0 * r(11);
+                let v = DEBRIS_THROW.0 + (DEBRIS_THROW.1 - DEBRIS_THROW.0) * r(11);
                 (v * el.cos(), v * el.sin())
             } else {
                 (0.0, 0.0)
@@ -529,7 +556,9 @@ impl ShipVisual<'_> {
             let flight = age.min(t_land);
             let afloat = (age - t_land).max(0.0);
             let height = start_h + vy * flight - 0.5 * DEBRIS_G * flight * flight;
-            let spread = (0.2 + 0.4 * r(5)) * 60.0 * (1.0 - (-afloat / 60.0).exp());
+            let spread = (DEBRIS_SPREAD.0 + (DEBRIS_SPREAD.1 - DEBRIS_SPREAD.0) * r(5))
+                * 60.0
+                * (1.0 - (-afloat / 60.0).exp());
             // Waterlogged: it settles and sinks out of sight.
             let life = DEBRIS_LIFE.0 + (DEBRIS_LIFE.1 - DEBRIS_LIFE.0) * r(12);
             let sink = DEBRIS_SINK_SPEED * (afloat - life).max(0.0);
@@ -549,9 +578,12 @@ impl ShipVisual<'_> {
             let bob = (afloat / 2.0).min(1.0);
             let tilt = Quat::from_rotation_x(0.08 * bob * phase.sin())
                 * Quat::from_rotation_z(0.06 * bob * (1.3 * phase).cos());
+            // Floating low: a waterlogged piece shows little above the sea.
+            let pos = pos - Vec3::Y * (DEBRIS_FLOAT * bob);
             out.push(DebrisPiece {
                 kind: (hash_kind(self.seed, i) as usize) % kinds,
-                transform: Mat4::from_rotation_translation(
+                transform: Mat4::from_scale_rotation_translation(
+                    Vec3::splat(DEBRIS_SCALE * (0.7 + 0.6 * r(17))),
                     Quat::from_rotation_y(yaw) * tumble * tilt,
                     pos,
                 ),
@@ -709,13 +741,14 @@ pub(crate) struct Patch {
     pub seed: u32,
 }
 
-/// Colour of a fire's light (*our fit*: yellow-orange, the observed fires' yellow-white
-/// cores and the long yellow streaks they cast on the sea).
-pub const FIRE_LIGHT_COLOR: Vec3 = Vec3::new(1.0, 0.62, 0.26);
-/// A fire's radiant intensity per m² of flame size at full intensity (*our fit*: the
-/// observed burning C2 by day laid a bright streak on the calm sea under each fire, as
-/// bright as the flames, at 560 m; it was 3.5 with a redder colour, a faint glint).
-pub const FIRE_LIGHT: f32 = 10.0;
+/// Colour of a fire's light (*our fit*: orange, the observer's burning merchant (GWX) casts
+/// a short broken orange glitter on the sea under each fire; was (1, 0.62, 0.26), a long
+/// yellow-white streak).
+pub const FIRE_LIGHT_COLOR: Vec3 = Vec3::new(1.0, 0.5, 0.2);
+/// A fire's radiant intensity per m² of flame size at full intensity (*our fit*: between
+/// the observed C2's bright streak at 560 m (stock) and the GWX merchant's short glitter;
+/// was 10, a long bright white streak on the sea).
+pub const FIRE_LIGHT: f32 = 5.0;
 
 /// Whole cycles of every tone the fires' flicker (7.3 and 17.9 rad/s) and the debris' bob
 /// (1 and 1.3 per phase radian) are made of (s, or phase radians): 20π.
@@ -804,6 +837,21 @@ pub(crate) enum ShipParticles {
         half_length: f32,
         half_width: f32,
         rate: f32,
+        seed: u32,
+    },
+    /// A burning zone: the data's fire effect (flames over the zone and their smoke,
+    /// `effects::data_effect::emit_fire`), else OpenSH's own flames and column.
+    Fire {
+        /// Where it burns (render frame).
+        position: Vec3,
+        /// The ship's velocity: the smoke is left behind.
+        velocity: Vec3,
+        /// Radius of the burning footprint (m).
+        size: f32,
+        /// 0 … 1.
+        intensity: f32,
+        /// The big fire effect rather than the small one.
+        big: bool,
         seed: u32,
     },
     /// Oil burning on the water: low flames over a disc.
@@ -1019,14 +1067,13 @@ pub(crate) fn derive(state: &ShipsState, sea_level: f32, camera: Vec3) -> Derive
             }
             burning = burning.max(f.intensity);
             let size = f.size * f.intensity.clamp(0.0, 1.0).sqrt();
-            d.smoke.push(SmokeEmitter {
+            d.particles.push(ShipParticles::Fire {
                 position: pos,
                 velocity: ship.velocity,
-                size,
-                density: f.intensity.clamp(0.0, 1.0),
-                kind: SmokeKind::Fire,
+                size: f.size,
+                intensity: f.intensity.clamp(0.0, 1.0),
+                big: f.big,
                 seed: ship.seed.wrapping_mul(13).wrapping_add(j as u32),
-                out_for: 0.0,
             });
             d.lights.push(FireLight {
                 position: pos + Vec3::Y * (0.6 * size),
@@ -1291,12 +1338,24 @@ mod tests {
         assert!(waterline_footprint(deep, &c, 0.0).is_none());
     }
 
+    /// The fire sources among a frame's ship particles: (position, big).
+    fn fires_of(d: &Derived) -> Vec<(Vec3, bool)> {
+        d.particles
+            .iter()
+            .filter_map(|p| match *p {
+                ShipParticles::Fire { position, big, .. } => Some((position, big)),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn derived_effects_follow_the_state() {
         let fires = [FireSpot {
             position: Vec3::new(0.0, 3.0, -20.0),
             size: 6.0,
             intensity: 1.0,
+            big: true,
         }];
         let afloat = ShipVisual {
             fires: &fires,
@@ -1308,14 +1367,16 @@ mod tests {
             ships: &[afloat],
         });
         let d = derive(&st, 0.0, Vec3::new(0.0, 10.0, 200.0));
-        assert_eq!(d.smoke.len(), 1);
+        assert_eq!(fires_of(&d).len(), 1);
+        assert!(fires_of(&d)[0].1, "a big fire");
+        assert!(d.smoke.is_empty());
         assert_eq!(d.lights.len(), 1);
         assert!(d.patches.iter().any(|p| p.kind == PatchKind::Oil));
         assert!(!d.patches.iter().any(|p| p.kind == PatchKind::Waterline));
-        // Only the slick's oil spots, fed while she floats.
+        // The fire and the slick's oil spots, fed while she floats.
         assert!(matches!(
             d.particles[..],
-            [ShipParticles::OilSpots { fed, .. }] if fed == f32::INFINITY
+            [ShipParticles::Fire { .. }, ShipParticles::OilSpots { fed, .. }] if fed == f32::INFINITY
         ));
         // Sinking, the fire just under: it burns on at the waterline; far under it is
         // out; foam rings the waterline.
@@ -1336,8 +1397,11 @@ mod tests {
             derive(&st, 0.0, Vec3::ZERO)
         };
         let deep_fire = sinking_at(-12.0);
-        assert!(deep_fire.smoke.is_empty() && deep_fire.lights.is_empty());
-        assert!(sinking_at(-7.0).smoke.is_empty(), "out a few metres under");
+        assert!(fires_of(&deep_fire).is_empty() && deep_fire.lights.is_empty());
+        assert!(
+            fires_of(&sinking_at(-7.0)).is_empty(),
+            "out a few metres under"
+        );
         // A tanker's fire gone under feeds no burning oil at the hull either.
         let tanker = ShipVisual {
             fires: &fires,
@@ -1358,15 +1422,15 @@ mod tests {
             0.0,
             Vec3::ZERO,
         );
-        assert!(d.smoke.is_empty() && d.lights.is_empty());
+        assert!(fires_of(&d).is_empty() && d.lights.is_empty());
         assert!(
             !d.particles
                 .iter()
                 .any(|p| matches!(p, ShipParticles::OilFire { .. }))
         );
         let d = sinking_at(-4.0);
-        assert_eq!(d.smoke.len(), 1);
-        assert!((d.smoke[0].position.y - 0.3).abs() < 1e-4);
+        assert_eq!(fires_of(&d).len(), 1);
+        assert!((fires_of(&d)[0].0.y - 0.3).abs() < 1e-4);
         assert!(d.patches.iter().any(|p| p.kind == PatchKind::Waterline));
         assert!(
             d.particles
@@ -1439,13 +1503,13 @@ mod tests {
         assert!(!early.is_empty());
         assert!(early.iter().all(|p| p.transform.w_axis.y >= level - 1e-3));
         assert!(early.iter().any(|p| p.transform.w_axis.y > level + 10.0));
-        // A minute on, every piece floats at the sea's mean level (waves are added by
+        // A minute on, every piece floats low at the sea's mean level (waves are added by
         // the caller), spread out around the ship, not in a row.
         let late = at(120.0, 60.0);
         assert!(late.len() > 20, "{}", late.len());
         for p in &late {
             let y = p.transform.w_axis.y;
-            assert!((y - level).abs() < 0.01, "{y}");
+            assert!((y - (level - DEBRIS_FLOAT)).abs() < 0.01, "{y}");
         }
         let xs: Vec<f32> = late.iter().map(|p| p.transform.w_axis.x).collect();
         let zs: Vec<f32> = late.iter().map(|p| p.transform.w_axis.z).collect();
@@ -1491,11 +1555,13 @@ mod tests {
     #[test]
     fn landed_debris_stays_where_it_was_released() {
         // A damaged ship steaming on and turning: the pieces thrown at the hit stay where
-        // the hit was, not following (or circling with) the ship.
+        // the hit was, not following (or circling with) the ship. (Seconds after the hit,
+        // before pieces wash out along her waterline: those are left on her track.)
         let hit = Mat4::IDENTITY;
         let at = |pose: Mat4| {
             let s = ShipVisual {
                 velocity: Vec3::new(0.0, 0.0, -4.0),
+                damaged_for: 1.0,
                 ..ship(None, 0.0, pose)
             };
             s.debris(&DebrisSetup {

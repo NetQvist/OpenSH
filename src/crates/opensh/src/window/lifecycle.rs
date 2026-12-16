@@ -240,6 +240,7 @@ impl Game {
         probe.at("sea floor");
         let mut effects = EffectsTracker::default();
         effects.set_torpedo_classes(crate::effects::torpedo_classes(&scenario.state));
+        effects.set_sea_seed(scenario.state.seed);
         effects.set_hull_strips(
             strips
                 .join()

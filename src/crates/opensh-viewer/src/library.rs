@@ -44,6 +44,11 @@ pub struct LoadedModel {
     pub wake_strip: Option<opensh_render::HullStrip>,
     /// The data's bow spray generators for `--wake` (`None`: the renderer's defaults).
     pub bow_spray: Option<opensh_app::ship_spray::BowSpray>,
+    /// All the model's spray generators for `--wake` (bow, stern, exhaust; `None`: none).
+    pub hull_spray: Option<(
+        opensh_app::ship_spray::HullSprayBook,
+        opensh_render::HullSprayId,
+    )>,
 }
 
 impl LoadedModel {
@@ -67,6 +72,7 @@ impl LoadedModel {
             wake_foam: opensh_app::foam::WakeFoam::default(),
             wake_strip: None,
             bow_spray: None,
+            hull_spray: None,
         }
     }
 }
@@ -184,6 +190,7 @@ impl ModelLoader {
                 wake_foam: opensh_app::foam::WakeFoam::default(),
                 wake_strip: None,
                 bow_spray: None,
+                hull_spray: None,
             });
         }
         let start = Instant::now();
@@ -238,6 +245,12 @@ impl ModelLoader {
             wake_strip,
             bow_spray: if self.wake {
                 opensh_app::ship_spray::bow_spray(&opensh_app::ship_spray::read(&self.vfs, path))
+            } else {
+                None
+            },
+            hull_spray: if self.wake {
+                let mut book = opensh_app::ship_spray::HullSprayBook::default();
+                book.add(&self.vfs, path).map(|id| (book, id))
             } else {
                 None
             },

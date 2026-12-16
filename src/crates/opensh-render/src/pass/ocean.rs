@@ -14,7 +14,7 @@ use wgpu::util::DeviceExt;
 use super::{DEPTH_FORMAT, HDR_FORMAT, uniform_entry};
 use crate::camera::Camera;
 use crate::effects::sprites::{FOAM_SIZE, foam_pattern};
-use crate::effects::wake::{WakeFoamLayers, WakeUniforms};
+use crate::effects::wake::{WakeFoamLayers, WakeUniforms, foam_frame_stats};
 use crate::gpu::OceanUniforms;
 use crate::mipmap;
 use crate::ocean::{
@@ -117,6 +117,8 @@ pub(crate) struct OceanPass {
     foam: wgpu::TextureView,
     /// The layers the foam pattern plays in (sizes, rates, drifts; the data's).
     foam_layers: WakeFoamLayers,
+    /// Mean and standard deviation of the foam pattern (`wake::foam_frame_stats`).
+    foam_stats: [f32; 2],
     /// Water colours and reflectance.
     look: WaterLook,
     /// Hulls in the water (`crate::hullwater`): height, foam and aerated water round the
@@ -246,7 +248,9 @@ impl OceanPass {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let foam = upload_foam(device, queue, &[procedural_foam()]);
+        let procedural = procedural_foam();
+        let foam_stats = foam_frame_stats(std::slice::from_ref(&procedural));
+        let foam = upload_foam(device, queue, &[procedural]);
         let (hull_map, hull_map_view) = hull_map_texture(device);
         let hull_map_builder = HullMapBuilder::new(device, &hull_map);
         let hull_map_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
@@ -277,6 +281,7 @@ impl OceanPass {
             wakes_written: false,
             foam,
             foam_layers: WakeFoamLayers::default(),
+            foam_stats,
             look: WaterLook::default(),
             body_scale: None,
             sea_scale: std::sync::Arc::default(),
@@ -351,9 +356,12 @@ impl OceanPass {
         self.sea_scale.at(p) as f32
     }
 
-    /// The wake uniforms' foam rows: the layers, the foam's hue and its colour from below.
+    /// The wake uniforms' foam rows: the layers, the foam's hue and its colour from below,
+    /// and the foam pattern's mean and spread (in the first size ratio's place, always 1,
+    /// and the last row's free slot; `ocean.wgsl`, `wake_lace`).
     fn foam_uniform(&self) -> [[f32; 4]; 6] {
-        let [a, b, c, d] = self.foam_layers.uniform();
+        let [mut a, b, c, d] = self.foam_layers.uniform();
+        a[0] = self.foam_stats[1];
         let hue = self.look.wake_chroma();
         let under = self.look.wake_under_linear();
         [
@@ -362,7 +370,7 @@ impl OceanPass {
             c,
             d,
             [hue.x, hue.y, hue.z, self.look.wake_over_body()],
-            [under.x, under.y, under.z, 0.0],
+            [under.x, under.y, under.z, self.foam_stats[0]],
         ]
     }
 
@@ -422,10 +430,12 @@ impl OceanPass {
             }
         }
         let frames = &frames[..frames.len().min(MAX_FOAM_FRAMES)];
-        self.foam = if frames.is_empty() {
-            upload_foam(device, queue, &[procedural_foam()])
+        (self.foam, self.foam_stats) = if frames.is_empty() {
+            let procedural = procedural_foam();
+            let stats = foam_frame_stats(std::slice::from_ref(&procedural));
+            (upload_foam(device, queue, &[procedural]), stats)
         } else {
-            upload_foam(device, queue, frames)
+            (upload_foam(device, queue, frames), foam_frame_stats(frames))
         };
         if let Some(t) = &mut self.textures {
             t.bind_group = Self::bind_group(

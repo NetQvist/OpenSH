@@ -39,9 +39,9 @@ pub const MAX_PER_BITMAP: u32 = 400;
 /// cap of [`DataEffect::duration`].
 pub const MAX_DURATION: f32 = 60.0;
 /// A flat sprite's soft-depth size (m): it fades into the sea within a few decimetres.
-const FLAT_SOFT: f32 = 1.0;
+pub(crate) const FLAT_SOFT: f32 = 1.0;
 /// How far above the mean sea a flat sprite lies (m; *our choice*, as the blast's lit patch).
-const FLAT_LIFT: f32 = 0.5;
+pub(crate) const FLAT_LIFT: f32 = 0.5;
 
 /// A curve over a share of a life: `(share, factor)` keys rising in the share. Empty = 1.
 pub type Keys = Vec<[f32; 2]>;
@@ -105,6 +105,9 @@ pub struct DataBitmap {
     /// Share of gravity (negative: rising) and its factor over the life.
     pub weight: f32,
     pub weight_curve: Keys,
+    /// ± variation of the weight (share of gravity; the torpedo trails' bubbles rise at
+    /// different rates).
+    pub weight_variation: f32,
     /// Opacity, ± variation and factor over the life.
     pub opacity: f32,
     pub opacity_variation: f32,
@@ -137,7 +140,7 @@ impl DataBitmap {
         }
     }
 
-    fn ok(&self) -> bool {
+    pub(crate) fn ok(&self) -> bool {
         let curves = [
             &self.rate_curve,
             &self.size_curve,
@@ -241,6 +244,31 @@ pub(crate) struct DataEffects {
     pub layers: Vec<SpriteLayer>,
     /// The effect drawn on oil slicks ([`crate::Renderer::set_slick_effect`]).
     pub slick: Option<DataEffectId>,
+    /// The ships' fires: the small and the big fire effect
+    /// ([`crate::Renderer::set_ship_fire_effects`]).
+    pub ship_fire: ShipFireEffects,
+}
+
+/// The data effects a burning ship plays at each burning zone (the damage zones' fire
+/// links, `#Fire_small` and `#Fire_big` in all three sets' `Zones.cfg`): flames with their
+/// smoke generator below them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ShipFireEffects {
+    /// A small fire (`#Fire_small`).
+    pub small: Option<DataEffectId>,
+    /// A big fire (`#Fire_big`; the burning oil on the sea plays it too).
+    pub big: Option<DataEffectId>,
+}
+
+impl ShipFireEffects {
+    /// The effect of a fire: its own kind, else the other.
+    pub fn pick(&self, big: bool) -> Option<DataEffectId> {
+        if big {
+            self.big.or(self.small)
+        } else {
+            self.small.or(self.big)
+        }
+    }
 }
 
 impl DataEffects {
@@ -418,6 +446,208 @@ pub(crate) fn emit(
     }
 }
 
+/// Most particles one bitmap of a burning zone keeps alive ([`emit_fire`], before the
+/// density setting).
+pub const MAX_FIRE_PER_BITMAP: u32 = 600;
+/// Flame sources per burning zone at most: the zone's footprint is covered by up to this
+/// many of the effect's flames (*our reading*: the original plays a zone's effect at each of
+/// its boxes, and the observer's burning holds show a cluster of fireballs about a deck
+/// house across, `notes/observed/combat/sinking.md`, "Burning merchant afloat").
+pub const MAX_FLAME_SOURCES: f32 = 4.0;
+/// Radiance of a fire's additive sprites per unit of their colour × opacity (*our fit* to
+/// the observer's burning merchants: orange fireballs with yellow cores, bright against an
+/// overcast sky without whiting it out; the data's other additive sprites use
+/// [`ADDITIVE_RADIANCE`]).
+pub const FIRE_RADIANCE: f32 = 3.0;
+/// A fire's flame sprites are this many times the data's `Size` across (*our fit*: the
+/// observer's burning holds show fireballs about a deck house across, 7–8 m on a 140 m
+/// merchant; read as the sprite's width the packs' big fire draws them 3.6 m; the propeller
+/// wash's reading of `Size` as half the width gives the same factor,
+/// `notes/formats/controllers/dat-effects.md`).
+pub const FLAME_SIZE: f32 = 3.0;
+/// A fire's smoke puffs are this many times the data's `Size` across (*our fit*: read as
+/// the sprite's width in the data's 10 m unit, the packs' big smoke grows from 30 to 300 m
+/// and its 300 puffs overlap some fifty deep, a flat black wall; the observer's plume is
+/// about the fire's width at the deck and 50–90 m wide a hundred metres up).
+pub const SMOKE_SIZE: f32 = 0.6;
+/// Radiance of a young smoke puff lit from below by its flames (*our fit*: a faint glow at
+/// the foot of the column; the observer's burning merchants show no orange-lit smoke by
+/// day).
+pub const FLAME_UNDERGLOW: f32 = 0.08;
+/// Turbulent wander of a fire's smoke puff: its sideways swing as a share of its size now
+/// (*our fit*: ragged, billowing edges instead of a smooth column of round puffs).
+pub const SMOKE_WANDER: f32 = 0.3;
+/// Share of a fire's smoke puff's opacity lost over its life as it spreads (*our fit*:
+/// the observer's plumes are opaque in their cores, translucent at their wide tops and
+/// fringes; the packs' smoke has no opacity curve).
+pub const SMOKE_THINNING: f32 = 0.7;
+/// How strongly a fire's smoke puff shades the rest of its plume ([`Particle::extinction`];
+/// *our fit*: at 1 the packs' plume of about 300 wide puffs was a flat black shape).
+pub const SMOKE_EXTINCTION: f32 = 0.25;
+/// Seconds over which a fire's smoke left in the air thins once the fire is out (was the
+/// procedural column's 25 s).
+pub const SMOKE_OUT_THINNING: f32 = 25.0;
+
+/// What a burning zone's effect needs of its frame ([`emit_fire`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FireEmit {
+    /// Where the zone burns now (render frame).
+    pub origin: Vec3,
+    /// The source's velocity (m/s): what it emitted is left behind as it moves on.
+    pub velocity: Vec3,
+    /// Radius (m) of the zone's footprint the flames cover.
+    pub spread: f32,
+    /// How fiercely it burns (0 … 1): thins the effect and shrinks its flames.
+    pub intensity: f32,
+    /// The effects clock (s).
+    pub time: f64,
+    pub seed: u32,
+    /// Particle density setting.
+    pub density: f32,
+    /// Wind (m/s, horizontal).
+    pub wind: Vec3,
+    /// Seconds since the fire went out (0 while it burns): nothing is born any more; what
+    /// is in the air drifts off and thins.
+    pub out_for: f32,
+}
+
+/// The particles of a burning zone playing `effect` continuously (the data's `RunMode` 1
+/// repeats the generators' life while the zone burns): each bitmap emits at its peak rate
+/// in numbered slots, a slot kept when the rate curve at its phase of the generator's run
+/// allows it (the curve's pulses); a particle starts where the source was at its birth and
+/// then moves as [`emit`]'s (speed along the cone, weight, wind). Flames are spread over the
+/// zone's footprint ([`MAX_FLAME_SOURCES`]); smoke swings sideways as it ages
+/// ([`SMOKE_WANDER`]), turns slowly, fades in at its birth and out over the last
+/// quarter of its life (*our choices*: the data has no opacity curve for these puffs).
+pub(crate) fn emit_fire(
+    effects: &DataEffects,
+    effect: &DataEffect,
+    e: FireEmit,
+    out: &mut Vec<Particle>,
+) {
+    let intensity = e.intensity.clamp(0.0, 1.0);
+    if !(e.time.is_finite() && intensity > 0.0 && e.origin.is_finite()) {
+        return;
+    }
+    let density = e.density.clamp(0.05, 1.0);
+    let keep = 0.3 + 0.7 * intensity;
+    let thin = (-e.out_for.max(0.0) / SMOKE_OUT_THINNING).exp();
+    let moved = Vec3::new(e.velocity.x, 0.0, e.velocity.z);
+    for (gi, g) in effect.emitters.iter().enumerate() {
+        for (bi, b) in g.bitmaps.iter().enumerate() {
+            let layer = effects.layer(b);
+            let key = e.seed ^ ((gi as u32) << 20) ^ ((bi as u32) << 12) ^ 0x6669_7265;
+            // Flames: as many sources as their width fits into the footprint.
+            let width = FLAME_SIZE
+                * b.size
+                * b.size_curve
+                    .iter()
+                    .map(|k| k[1])
+                    .fold(0.0, f32::max)
+                    .max(1.0);
+            let sources = if b.additive && width > 0.0 {
+                (e.spread / width).powi(2).clamp(1.0, MAX_FLAME_SOURCES)
+            } else {
+                1.0
+            };
+            let rate = b.rate * sources * density;
+            let life_max = b.life + b.life_variation.abs();
+            if !(rate > 0.0 && life_max > 0.0) {
+                continue;
+            }
+            let interval = 1.0 / rate;
+            let cap = ((MAX_FIRE_PER_BITMAP as f32 * density).ceil() as u32).max(1);
+            let count = ((life_max / interval).ceil() as u32 + 1).min(cap);
+            for (k, a) in super::particles::emitted(e.time, interval, life_max, count) {
+                let r = |j: u32| rand3(key, k, j);
+                // Born after the fire went out: never.
+                if a < e.out_for || r(0) > keep {
+                    continue;
+                }
+                // The rate curve over the generator's repeated run.
+                let born = e.time - f64::from(a);
+                let phase = (born.rem_euclid(f64::from(g.life)) / f64::from(g.life)) as f32;
+                if r(1) > curve_at(&b.rate_curve, phase).clamp(0.0, 1.0) {
+                    continue;
+                }
+                let life = (b.life + b.life_variation * (2.0 * r(2) - 1.0)).max(0.05);
+                if a >= life {
+                    continue;
+                }
+                let s = a / life;
+                let dir = in_cone(b.direction, g.cone, r(3), r(4));
+                let phi = std::f32::consts::TAU * r(5);
+                let reach = if b.additive { e.spread } else { 0.5 * e.spread } + g.radius;
+                let rho = reach * r(6).sqrt();
+                let start = Vec3::new(phi.cos() * rho, 0.0, phi.sin() * rho);
+                let speed = (b.speed + b.speed_variation * (2.0 * r(7) - 1.0)).max(0.0);
+                let travel = speed * a * curve_mean(&b.speed_curve, s);
+                let fall = 0.5 * G * b.weight * curve_mean(&b.weight_curve, s) * a * a;
+                let mut size = (b.size + b.size_variation * (2.0 * r(8) - 1.0)).max(0.0)
+                    * curve_at(&b.size_curve, s).max(0.0);
+                if b.additive {
+                    size *= FLAME_SIZE * (0.6 + 0.4 * intensity);
+                } else {
+                    size *= SMOKE_SIZE;
+                }
+                let mut pos =
+                    e.origin - moved * a + g.offset + start + dir * travel + e.wind * (b.wind * a)
+                        - Vec3::Y * fall;
+                let mut opacity = ((b.opacity + b.opacity_variation * (2.0 * r(9) - 1.0))
+                    * curve_at(&b.opacity_curve, s))
+                .clamp(0.0, 1.0);
+                if !b.additive {
+                    // Turbulence: each puff swings about on its own slow tones, the more
+                    // the bigger it has grown.
+                    let w1 = std::f32::consts::TAU / (6.0 + 10.0 * r(10));
+                    let w2 = std::f32::consts::TAU / (5.0 + 9.0 * r(11));
+                    let p1 = std::f32::consts::TAU * r(12);
+                    let p2 = std::f32::consts::TAU * r(13);
+                    let swing = SMOKE_WANDER * size * s.sqrt();
+                    pos += Vec3::new(
+                        (w1 * a + p1).sin(),
+                        0.4 * (w2 * a + p1).cos(),
+                        (w2 * a + p2).sin(),
+                    ) * swing;
+                    opacity *= smoothstep(0.0, 0.04, s)
+                        * (1.0 - smoothstep(0.75, 1.0, s))
+                        * (1.0 - SMOKE_THINNING * s)
+                        * thin;
+                }
+                if size <= 0.0 || opacity <= 1e-3 || !pos.is_finite() {
+                    continue;
+                }
+                let colour = b.colour_at(s);
+                let mut p = Particle::new(pos, size, layer);
+                if b.additive {
+                    p.albedo = Vec3::ZERO;
+                    p.emissive = colour * (opacity * FIRE_RADIANCE);
+                    p.opacity = 1.0;
+                    p.occlusion = 0.0;
+                    p.rotation = std::f32::consts::TAU * r(14);
+                } else {
+                    // Each puff its own shade (a darker core, lighter wisps).
+                    p.albedo = colour * (0.6 + 0.8 * r(16));
+                    p.opacity = opacity;
+                    // Black smoke absorbs, but hundreds of wide puffs summed at full strength
+                    // shade the whole plume black (*our fit*).
+                    p.extinction = SMOKE_EXTINCTION;
+                    p.forward = 0.15;
+                    p.rotation = std::f32::consts::TAU * r(14) + 0.15 * (r(15) - 0.5) * a;
+                    // Lit from below by the flames while young (faint by day).
+                    p.emissive =
+                        super::particles::fire_color(0.4) * (FLAME_UNDERGLOW * (-a / 0.8).exp());
+                }
+                out.push(p);
+            }
+        }
+    }
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    super::particles::smoothstep(e0, e1, x)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -486,6 +716,121 @@ mod tests {
                 .zip(&b)
                 .all(|(p, q)| p.pos == q.pos && p.size == q.size)
         );
+    }
+
+    /// A big ship fire like the stock data's `#Fire_big`: three flame bitmaps and three
+    /// smoke bitmaps (sizes, lives and rates as read, ×10 m and the effect's scales).
+    fn big_fire() -> DataEffect {
+        let flame = |size: f32, life: f32| DataBitmap {
+            max: 600,
+            life,
+            rate: 65.0,
+            size,
+            direction: Vec3::Y,
+            speed: 2.0,
+            opacity: 0.5,
+            additive: true,
+            colours: vec![(0.0, Vec3::new(1.0, 0.7, 0.2)), (1.0, Vec3::ZERO)],
+            ..DataBitmap::default()
+        };
+        let smoke = |size: f32, rate: f32| DataBitmap {
+            max: 600,
+            life: 12.0,
+            life_variation: 1.0,
+            rate,
+            size,
+            size_curve: vec![[0.0, 7.0], [0.5, 10.0], [1.0, 30.0]],
+            direction: Vec3::Y,
+            speed: 2.5,
+            opacity: 0.4,
+            wind: 1.0,
+            colours: vec![(0.0, Vec3::splat(0.05))],
+            ..DataBitmap::default()
+        };
+        DataEffect {
+            emitters: vec![DataEmitter {
+                offset: Vec3::ZERO,
+                life: 10.0,
+                radius: 0.0,
+                cone: 0.3,
+                bitmaps: vec![
+                    flame(0.7, 0.5),
+                    flame(10.0, 0.35),
+                    flame(0.7, 0.5),
+                    smoke(1.4, 6.0),
+                    smoke(2.0, 8.0),
+                    smoke(3.0, 6.0),
+                ],
+            }],
+            under_water: false,
+        }
+        .sanitized()
+    }
+
+    #[test]
+    fn a_ship_fire_burns_flames_at_its_foot_and_smoke_above() {
+        let effect = big_fire();
+        let fire = |seed: u32, out: &mut Vec<Particle>| {
+            emit_fire(
+                &DataEffects::default(),
+                &effect,
+                FireEmit {
+                    origin: Vec3::new(0.0, 10.0, 0.0),
+                    velocity: Vec3::ZERO,
+                    spread: 8.0,
+                    intensity: 1.0,
+                    time: 300.0,
+                    seed,
+                    density: 1.0,
+                    wind: Vec3::new(4.0, 0.0, 0.0),
+                    out_for: 0.0,
+                },
+                out,
+            )
+        };
+        let mut out = Vec::new();
+        fire(1, &mut out);
+        let (flames, smoke): (Vec<&Particle>, Vec<&Particle>) =
+            out.iter().partition(|p| p.emissive.max_element() > 0.5);
+        assert!(!flames.is_empty() && !smoke.is_empty());
+        // Flames low, near the deck; smoke rising and leaning downwind.
+        assert!(flames.iter().all(|p| p.pos.y < 20.0));
+        let top = smoke.iter().map(|p| p.pos.y).fold(0.0, f32::max);
+        assert!(top > 40.0, "{top}");
+        let lean = smoke.iter().map(|p| p.pos.x).sum::<f32>() / smoke.len() as f32;
+        assert!(lean > 5.0, "{lean}");
+        // Gone out a minute ago: no flames, the smoke left thinning.
+        let mut later = Vec::new();
+        emit_fire(
+            &DataEffects::default(),
+            &effect,
+            FireEmit {
+                origin: Vec3::new(0.0, 10.0, 0.0),
+                velocity: Vec3::ZERO,
+                spread: 8.0,
+                intensity: 1.0,
+                time: 300.0,
+                seed: 1,
+                density: 1.0,
+                wind: Vec3::ZERO,
+                out_for: 60.0,
+            },
+            &mut later,
+        );
+        assert!(later.iter().all(|p| p.emissive.max_element() < 0.5));
+        // Cost: three fires on each of three ships (printed with `--nocapture`).
+        let start = std::time::Instant::now();
+        let mut all = Vec::new();
+        for seed in 0..9 {
+            fire(seed, &mut all);
+        }
+        println!(
+            "one fire {} particles; nine fires {} in {:?}",
+            out.len(),
+            all.len(),
+            start.elapsed()
+        );
+        assert!(all.len() < 16_384 / 2);
     }
 
     #[test]

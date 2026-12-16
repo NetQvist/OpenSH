@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed (observed) for what is visible; interpretation marked "(our note)" |
-| **Provenance** | Observed by an agent playing the original stock game (2026-12-12; hard turns and the 16–17 kn views 2026-12-13). Screenshots local only (not in git). The observer's account of the wake rules, 2026-12-14 (estimates marked). |
+| **Provenance** | Observed by an agent playing the original stock game (2026-12-12; hard turns and the 16–17 kn views 2026-12-13). Screenshots local only (not in git). The observer's account of the wake rules, 2026-12-14 (estimates marked). The observer's screenshots with the GWX data set, 2026-12-15 (external views, a convoy from above). |
 
 Stock data, default realism, 1024×768, time compression 1×. A Type VIIC surfaced in a calm to
 moderate sea in the afternoon, overcast light; the free external camera beside the boat, then
@@ -243,6 +243,72 @@ Where the data or the observations differ from the estimates (our reading, 2026-
 - *Each layer scrolling faster with speed*: in the data, yes (`Speed[]`); OpenSH draws one
   world-anchored foam field for all wakes and keeps its drift at the full-speed value.
 
+## External views at flank and a slow convoy (the observer, 2026-12-15, screenshots)
+
+The observer, 2026-12-15, playing the original game with the GWX data set: the naval
+academy's convoy attack mission, overcast, a light sea; fifteen screenshots and two later
+ones of the boat from above and two of its bow (local only). A
+Type VIIC surfaced at ahead flank seen from beside, above and below; a destroyer at moderate
+speed from the side and close at the bow; the convoy's merchants at slow speed from high
+above at three distances. Measured on the pictures (our measurement, Likely; lengths in
+hull lengths along the picture, corrected roughly for the oblique views):
+
+- **The foam is a soft lace, not a sheet.** On the sea it is a fine-grained, semi-transparent
+  speckle: every grey from the water's up to white, the water showing through it, its edges
+  feathering out. Dense and white only in the core: against the hull at the waterline and
+  right behind the stern. No crisp-edged patches, no dark holes, no hard outline, from near
+  or far.
+- **Along the boat's hull** (beside, at the waterline and from high on the side): a narrow
+  soft white line at the waterline from the stem, a thin grey lace beside it (about half a
+  beam out), no broad skirt of white. Spray at the stem and at the stern stands above it
+  (particles).
+- **The boat's trail at flank** (from high above, two views): a straight, nearly even band,
+  about 5–6 hull lengths long (about 350–400 m, roughly 40–45 s of travel: about 0.6 of the
+  GWX hull strip's 70 s `TotalWakeTime`), about 1.5 beams across at the stern, only slightly
+  wider (about 2–2.5 beams) at its far end; evenly bright and finely textured along most of
+  its length, fading out softly over its last fifth or so. From astern and low: white right
+  behind the stern, then a broad grey lace with long streaks and the water between.
+- **The destroyer at moderate speed** (side and close at the bow): a broad, faint, soft grey
+  lace beside and behind the hull with the foam texture's streaks in it; white only in a
+  small spray at the stem.
+- **The convoy's merchants at slow speed** (from high above): nearer ships leave a trail
+  about 1.5–2 ship lengths long and about a beam wide, a soft, finely speckled band brightest
+  right behind the stern and fading smoothly to nothing; a faint soft line along the
+  waterline. Farther off (the same convoy, the camera farther away) the trails are fainter
+  and shorter; on the farthest ships none shows, only small bright spots at stem and stern
+  (spray). A turning escort's trail curves. The observer: the wake "disappears a bit on
+  further zooms".
+- **The boat's band from above** (two later screenshots, the boat at speed: one straight
+  down, one from ahead and above): ONE soft white band. It starts at the stem with a rounded
+  front and a small bright splash right at the stem, reaches its full width within about a
+  fifth of the hull's length and runs on with straight, parallel, soft edges past the hull
+  into the trail at the same width, about three beams across (about a beam of white water
+  each side of the hull). Evenly bright and finely speckled over its whole width, alongside
+  the hull just as behind it: no brighter rim at the waterline, no arms opening outward, no
+  V, no widening behind the stern, no step where the hull's band becomes the trail; as if the
+  data's wake strip were laid from the bow. The sea round it (the same light sea) shows no
+  whitecaps. (From beside and low, the earlier views, the same band reads as a white line at
+  the waterline with lace beside it: seen nearly edge-on.) The observer on our build beside
+  them: "they are not spraying outwards as much, ours looked like a wide V".
+- **The boat's bow from ahead and close** (two more screenshots, the boat at speed: from
+  ahead and above, and close beside the bow): no white water at all ahead of the stem; a
+  bright splash right at the stem (spray); from there the foam on the sea hugs the hull,
+  narrow at the bow (hardly wider than the hull over the fore body), soft and fainter
+  alongside than in the trail, and reaches the trail's width only about the after body.
+  The observer: "the wake starts just at the hull, nothing in front. Spray can kick up a
+  bit but no wake before the hull hits the water". The band seen from above (the two
+  views before) is the trail's width at and behind the stern. The foam is a soft, grey,
+  fine speckle rather than bright white cells.
+- **From below** (under a boat and a ship at speed): the wake overhead is a subtle grey
+  mottled texture a little brighter than the surface round it, not a sheet; the screws'
+  churn is a cloud of bubbles under the stern.
+
+The data behind these (read from the GWX set's bytes, 2026-12-15): the Type VIIC's hull strip
+70 s (stock 30 s), start ±0.9, opacity 0.01 → 0.5; the medium merchant `NKC3` 120 s, ±2.8,
+0.01 → 0.27; other merchants 100–120 s, 0.1 → 0.27; destroyers 60 s, 0.01 → 0.6. None of the
+wake strips carries a distance or detail value. The Type VIIC's start half width (9 m in
+both sets) is 1.45 of its 6.2 m beam: three beams across, the band observed from above.
+
 ## What it means for OpenSH (our note)
 
 - Wake strength and length grow with speed: little at 5 kn, full white from about 10 kn.
@@ -253,17 +319,19 @@ Where the data or the observations differ from the estimates (our reading, 2026-
 - The trail is laid where the stern was and stays there: in a turn it is an arc behind the
   stern, a hook after the rudder is reversed, with the old arcs fading as broad pale bands
   for a couple of minutes; the stern swinging across smears a patch wider than the hull.
-- At speed the foam is dense white against the hull and breaks outward into crisp-edged
-  patches (the 16–17 kn views; the earlier flank views read it as smooth, probably from
-  farther off); it lies flat on the water and on the water heaped along the fore body,
-  nothing stands up from it.
-- Seen straight down (no observation of the original from that angle yet), a collar of
-  constant width round the whole outline reads as a rectangle round the boat (the observer on
-  our build, 2026-12-13). Real ships seen from above show a thin wash line at the stem, the
-  bow wave's two arms opening behind the bow at about the Kelvin angle (19.5°, Lamb,
-  *Hydrodynamics* §256), foam thickest at the bow wave's crest and along the quarter, broken
-  streaks and patches thinning with distance from the hull and a turbulent wake behind the
-  stern widening slowly; we follow that where the original's views leave it open
+- At speed the foam is dense white against the hull and thins outward; the agent's 16–17 kn
+  views read the thinning as crisp-edged patches, the observer's 2026-12-15 views (sharper,
+  more of them, near and far) show a soft fine lace with feathered edges, which OpenSH
+  follows; it lies flat on the water and on the water heaped along the fore body, nothing
+  stands up from it.
+- The visible trail is about 0.6 of the hull strip's time long (an even band, fading at its
+  end), so the data's strip time sets the length per class and set; trails fade with the
+  camera's distance, thin ones first.
+- Seen from above, the hull's white water and the trail are one band, of the data strip's
+  start width from the after body on, narrow along the fore body, nothing ahead of the
+  stem: the bow wave's arms (real ships' Kelvin-angle crests)
+  draw no foam in the original, and a band narrow at the hull with lace opening outward in
+  a V (our build, the observer, 2026-12-16) is not its look
   (`documentation/rendering/effects/wakes.md`, "Hull foam").
 - At flank the foam is a collar round the whole hull from the stem; the straight
   trail is narrow and its white gone within two hull lengths; the bow throws a short burst

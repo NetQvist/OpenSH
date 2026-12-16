@@ -375,11 +375,13 @@ fn stress_render_sinking_cost() {
             position: Vec3::new(0.0, 6.0, -25.0),
             size: 7.0,
             intensity: 1.0,
+            big: true,
         },
         FireSpot {
             position: Vec3::new(0.0, 6.0, 30.0),
             size: 5.0,
             intensity: 0.8,
+            big: false,
         },
     ];
     let hull = HullBox {

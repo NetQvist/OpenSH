@@ -427,8 +427,9 @@ pub(crate) fn explosion(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec
         p.rotation = TAU * r(6) + t * (r(7) - 0.5);
         out.push(p);
     }
-    // Black smoke rising out of the fireball and drifting off with the wind.
-    for j in 0..scaled(36, density) {
+    // Black smoke rising out of the fireball and drifting off with the wind: many smaller
+    // overlapping puffs swinging about as they rise (36 big round ones read as balloons).
+    for j in 0..scaled(96, density) {
         let r = |k| rand3(seed ^ 0x736d_6b65, j, k);
         let t = age - (0.15 + 1.2 * r(0));
         if t <= 0.0 {
@@ -436,21 +437,23 @@ pub(crate) fn explosion(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec
         }
         let rise_speed = c * (5.0 + 3.0 * r(1));
         let rise = rise_speed * 8.0 * (1.0 - (-t / 8.0).exp());
-        let start = random_dir(seed ^ 0x736d_6b65, j, 2) * (0.5 * r0 * r(4));
-        let pos = base + start + Vec3::Y * rise + wind * t * 0.9;
-        let mut p = Particle::new(
-            pos,
-            c * (7.0 + 4.0 * r(5)) * (1.0 + 0.12 * t),
-            SpriteLayer::Puff,
-        );
-        p.albedo = Vec3::splat(0.05);
+        let start = random_dir(seed ^ 0x736d_6b65, j, 2) * (0.8 * r0 * r(4));
+        let size = c * (4.0 + 3.0 * r(5)) * (1.0 + 0.15 * t);
+        let swing = Vec3::new(
+            (0.7 * t + TAU * r(8)).sin(),
+            0.4 * (0.5 * t + TAU * r(9)).cos(),
+            (0.6 * t + TAU * r(10)).sin(),
+        ) * (0.3 * size * (t / 10.0).min(1.0).sqrt());
+        let pos = base + start + Vec3::Y * rise + wind * t * 0.9 + swing;
+        let mut p = Particle::new(pos, size, SpriteLayer::Puff);
+        p.albedo = Vec3::splat(0.05) * (0.7 + 0.6 * r(11));
         p.extinction = 1.0;
-        p.opacity = 0.85
+        p.opacity = 0.55
             * smoothstep(0.0, 0.5, t)
             * (-t / 14.0).exp()
             * (1.0 - smoothstep(30.0, 40.0, age));
-        p.emissive = fire_color(0.5) * 4.0 * (-t / 0.8).exp();
-        p.rotation = TAU * r(6) + 0.03 * t;
+        p.emissive = fire_color(0.5) * 1.5 * (-t / 0.5).exp();
+        p.rotation = TAU * r(6) + 0.1 * (r(7) - 0.5) * t;
         out.push(p);
     }
     if e.strength >= FRAGMENT_STRENGTH {
@@ -882,8 +885,41 @@ fn smoke(
     }
 }
 
-/// Particles of a sinking or burning ship (`sinking::derive`): bubble streams, bursts of
-/// escaping air at the waterline, oil burning on the water.
+/// A fire as the data's fire effect plays it (`data_effect::emit_fire`): `spread` the radius
+/// of its footprint, `big` its kind. `false` (nothing drawn) without the data's effect.
+fn data_fire(
+    s: &SmokeEmitter,
+    spread: f32,
+    big: bool,
+    (time, data): (f64, &super::data_effect::DataEffects),
+    density: f32,
+    wind: Vec3,
+    out: &mut Vec<Particle>,
+) -> bool {
+    let Some(fx) = data.ship_fire.pick(big).and_then(|id| data.get(id)) else {
+        return false;
+    };
+    super::data_effect::emit_fire(
+        data,
+        fx,
+        super::data_effect::FireEmit {
+            origin: s.position,
+            velocity: s.velocity,
+            spread,
+            intensity: s.density.clamp(0.0, 1.0),
+            time,
+            seed: s.seed,
+            density,
+            wind,
+            out_for: s.out_for,
+        },
+        out,
+    );
+    true
+}
+
+/// Particles of a sinking or burning ship (`sinking::derive`): fires, bubble streams,
+/// bursts of escaping air at the waterline, oil burning on the water.
 fn ship_particles(
     src: &ShipParticles,
     (time, data): (f64, &super::data_effect::DataEffects),
@@ -892,6 +928,34 @@ fn ship_particles(
     out: &mut Vec<Particle>,
 ) {
     match *src {
+        ShipParticles::Fire {
+            position,
+            velocity,
+            size,
+            intensity,
+            big,
+            seed,
+        } => {
+            let source = SmokeEmitter {
+                position,
+                velocity,
+                size: size * intensity.clamp(0.0, 1.0).sqrt(),
+                density: intensity,
+                kind: SmokeKind::Fire,
+                seed,
+                out_for: 0.0,
+            };
+            if !data_fire(&source, size, big, (time, data), density, wind, out) {
+                smoke(
+                    &source,
+                    &FunnelSmokeLook::default(),
+                    time,
+                    density,
+                    wind,
+                    out,
+                );
+            }
+        }
         ShipParticles::OilSpots {
             origin,
             age,
@@ -947,8 +1011,11 @@ fn ship_particles(
             // generators live 10 s, `notes/formats/controllers/README.md`) and wobble; they end at the surface.
             let depth = (surface - origin.y).max(0.0);
             let life = (depth / 0.8).clamp(1.0, 40.0);
-            let interval = 0.25 / rate.max(0.05);
-            let count = scaled((life / interval).ceil() as u32, density).min(160);
+            // A soft, grainy column of fine bubbles widening upwards (*our fit* to the
+            // observer's GWX shot from under water; the data's sinking bubbles draw 2–4 m
+            // sprites growing to three times that): many wide, faint clusters.
+            let interval = 0.12 / rate.max(0.05);
+            let count = scaled((life / interval).ceil() as u32, density).min(320);
             for (k, a) in emitted(time, interval / density, life, count) {
                 let r = |j| rand3(seed, k, j);
                 let speed = 0.6 + 0.5 * r(0);
@@ -961,9 +1028,11 @@ fn ship_particles(
                 let pos = origin
                     + Vec3::new(ang.cos(), 0.0, ang.sin()) * (spread * r(3) + wobble)
                     + Vec3::Y * (y - origin.y);
-                let mut p = Particle::new(pos, 0.6 + 0.9 * r(4) + 0.03 * a, SpriteLayer::Bubble);
-                p.albedo = Vec3::splat(0.9);
-                p.opacity = 0.7 * smoothstep(0.0, 0.5, a) * (1.0 - smoothstep(0.8 * life, life, a));
+                let grow = 1.0 + 2.0 * (a / life);
+                let mut p = Particle::new(pos, (1.5 + 1.5 * r(4)) * grow, SpriteLayer::Bubble);
+                p.albedo = Vec3::splat(0.8);
+                p.opacity =
+                    0.45 * smoothstep(0.0, 0.5, a) * (1.0 - smoothstep(0.8 * life, life, a));
                 p.forward = 0.5;
                 p.extinction = 0.05;
                 p.rotation = TAU * r(5);
@@ -1543,7 +1612,12 @@ pub(crate) fn build_into<'b>(
         flush(group, particles, reach);
     }
     for s in state.smoke.iter().chain(ship_smoke) {
-        smoke(s, &state.funnel, time, density, wind, group);
+        // A fire (burning oil on the sea) plays the data's big fire where it has one.
+        let data = s.kind == SmokeKind::Fire
+            && data_fire(s, s.size, true, (time, &state.data), density, wind, group);
+        if !data {
+            smoke(s, &state.funnel, time, density, wind, group);
+        }
         flush(group, particles, (lens_reach.spray, lens_reach.rate[4]));
     }
     for src in ships {
@@ -1627,6 +1701,7 @@ mod tests {
             }],
             layers: Vec::new(),
             slick: slick.then_some(DataEffectId(0)),
+            ship_fire: Default::default(),
         }
     }
 
@@ -1677,6 +1752,7 @@ mod tests {
             funnel: FunnelSmokeLook::default(),
             splash: SplashLook::default(),
             data: Default::default(),
+            hull: Default::default(),
         }
     }
 

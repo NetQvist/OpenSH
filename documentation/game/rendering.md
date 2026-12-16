@@ -200,7 +200,7 @@
   load_halves`) to the importer and tags every node: whole hull, a half, or a part by its
   Z. Afloat, the halves stay hidden; broken (`ShipVisual::is_broken`), the whole hull hides,
   the halves are drawn at `half_poses`, every other part at `part_pose(z)`, and the
-  propellers stop. Debris (`ShipVisual::debris`, 24 pieces per lost ship) uses the data's
+  propellers stop. Debris (`ShipVisual::debris`, 48 pieces per damaged or lost ship, `DEBRIS_PIECES`) uses the data's
   debris models (`opensh_app::sinking::debris_models`, uploaded at the first ship) lifted
   onto the waves. The data's smoke, flame and bubble sprites are set once
   (`opensh_app::sinking::data_sprites`). The headless log prints "ships: N damaged or

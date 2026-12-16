@@ -196,11 +196,15 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   - <a id="whitecaps"></a>**whitecaps** where the Jacobian of all but the smallest cascade is
     below the threshold, the Jacobian read no finer than 4 m texels (`WHITECAP_TEXEL`:
     whitecaps break on the larger waves' crests; read at full resolution they sat in rows
-    on every 8–15 m wave's crest). The fold is also read 6 m either side along the waves'
-    axis a mip coarser, at weight 0.6 (`WHITECAP_SMEAR`, `WHITECAP_SMEAR_WEIGHT`), so a
-    breaking crest's foam lies in a soft patch round it, longer along the waves (tens of
-    metres at 10 m/s, as the original's). Inside, the cover ramps in softly with the fold
-    (`smoothstep(0.1, 0.9)`) and is mottled by value noise in cells of about 4.2, 1.6 and
+    on every 8–15 m wave's crest). The fold is also read 1.5 mip levels coarser at the same
+    point, at weight 0.5 (`WHITECAP_HALO_BIAS`, `WHITECAP_HALO_WEIGHT`), so a breaking
+    crest's foam lies in a soft halo round it (read 6 m either side along the waves, a thin
+    crest drew two or three parallel dashes from above). The whitecap pattern below moves
+    the cover's edge by up to 0.4 of a ramp (`WHITECAP_EDGE_NOISE` 0.8 × (pattern − ½)): the
+    edge of a threshold on bilinearly read 4 m texels runs straight across each texel, and
+    seen from above at 8 m/s the whitecaps drew as flat white triangles and diamonds. Inside,
+    the cover ramps in softly with the fold (`smoothstep(0.25, 0.95)`, *our fit*: small soft
+    patches on the crests, fewer than before) and is mottled by value noise in cells of about 4.2, 1.6 and
     0.8 m, the middle octave in the turned frame of the smallest cascade's copy so no cell
     edges line up (thin foam at 0.25 between thicker lumps; the earlier cut of three
     axis-aligned octaves drew hard-edged white blocks). Above 10 m/s, foam streaks along
@@ -208,10 +212,10 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     the smallest cascade's noise averaged over 14 m along the axis, cut at 0.58–0.8,
     strength `ocean::foam_streaks` (0 at 10 m/s to 1 at 17 m/s, *our fit*; Beaufort 7–8:
     foam blown in streaks). Where the waves are filtered away, the average cover instead
-    (coverage × (1.6 + 2 × streaks): the smear and the streaks add to it). Lit as a diffuse
+    (coverage × (1.2 + 2 × streaks): the halo and the streaks add to it). Lit as a diffuse
     surface (albedo 0.8), at most 65 % opaque (`WHITECAP_OPACITY`: the original's whitecaps
-    are translucent grey-white, not solid). Cost: twelve texture reads per sea fragment (two
-    textures of two cascades, here and either side) and the streak noise above 10 m/s. No foam
+    are translucent grey-white, not solid). Cost: eight texture reads per sea fragment (two
+    textures of two cascades, here and blurred) and the streak noise above 10 m/s. No foam
     memory over time (ADR 0015 Deferred); the spray off the crests in a storm is drawn
     as particles (`effects/particles.md`, "Storm spray");
   - sun shadows from the cascades (`sun_shadow`), on the sun glint, the body and the foam;

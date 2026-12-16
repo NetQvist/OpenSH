@@ -75,6 +75,9 @@ impl BowSpray {
                 .speed_window
                 .map(|w| w.map(|v| v * opensh_core::units::WAKE_DATA_UNIT_F32)),
             low: self.low_scale.unwrap_or([1.0; 3]),
+            spray: None,
+            model_ahead: 0.0,
+            exhaust: 0.0,
         }
     }
 
@@ -230,6 +233,288 @@ pub fn read(vfs: &Vfs, dat_path: &str) -> Vec<SprayGenerator> {
         return Vec::new();
     };
     from_scenes(&val, &dat)
+}
+
+/// The classes' hull sprays read so far and their textures, for
+/// `opensh_render::Renderer::set_hull_sprays` (`documentation/rendering/effects/particles.md`,
+/// "Hull spray"): every `FastParticleGenerator` of a class's `.val` as a
+/// [`opensh_render::HullEmitter`], the bow's group (as [`bow_spray`] picks it), a boat's
+/// exhaust (its bitmaps' textures named `…Exhaust…`, the packs' boats) and the rest at the
+/// stern.
+#[derive(Debug, Clone, Default)]
+pub struct HullSprayBook {
+    /// The sprays, [`opensh_render::HullSprayId`]`(i)` = `sprays[i]`.
+    pub sprays: Vec<opensh_render::HullSpray>,
+    /// Their textures (`DataBitmap::sprite` indexes this) and how each is blended.
+    pub sprites: Vec<(
+        std::sync::Arc<opensh_assets::TextureAsset>,
+        opensh_render::SpriteAlpha,
+    )>,
+    /// Texture key → index in `sprites`.
+    keys: std::collections::HashMap<String, u16>,
+    /// Bumped on every class added (the renderer is handed the book again).
+    pub version: u64,
+}
+
+/// A generator of a `.val`: its node's rest transform and its values.
+struct ValGenerator {
+    world: Mat4,
+    generator: opensh_assets::particle_gen::ParticleGen,
+    /// The bitmaps' `Velocity.SpeedDirection` as stored (original frame, not normalised).
+    directions: Vec<[f32; 3]>,
+    /// Any bitmap moves with the hull (`LocalMovement`).
+    local: bool,
+    tree: controllers::PropertyTree,
+    speed: Option<controllers::PropertyTree>,
+    height: Option<[f32; 2]>,
+}
+
+impl HullSprayBook {
+    /// Reads the spray generators of the unit whose model is `dat_path` and adds them as a
+    /// class (`None` when its `.val` has none or does not parse).
+    pub fn add(&mut self, vfs: &Vfs, dat_path: &str) -> Option<opensh_render::HullSprayId> {
+        use opensh_assets::frame::UNIT_METRES;
+        use opensh_render::{HullEmitter, HullPart, HullSpray, SprayScales};
+        let val_path = crate::wake_strip::val_path(dat_path)?;
+        let val = opensh_assets::shared::scene(vfs, &val_path)
+            .map_err(|e| tracing::debug!("{val_path}: {e}"))
+            .ok()?;
+        let dat = opensh_assets::shared::unit_scene(vfs, dat_path).ok()?;
+        let lift = opensh_assets::unit::waterline_lift(&dat);
+        let gens: Vec<ValGenerator> = val
+            .controllers
+            .iter()
+            .filter(|c| c.class == "FastParticleGenerator")
+            .filter_map(|c| {
+                let world = node_world(&val, &dat, c.target)?;
+                let generator = opensh_assets::particle_gen::ParticleGen::of_controller(c)?;
+                let tree = controllers::decode(c).ok()?.tree()?.clone();
+                let directions = tree
+                    .get("BitmapParticles")
+                    .and_then(|v| v.as_array())
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|b| f32x3(b.path("Velocity.SpeedDirection")))
+                    .collect();
+                let local = tree
+                    .get("BitmapParticles")
+                    .and_then(|v| v.as_array())
+                    .unwrap_or(&[])
+                    .iter()
+                    .any(|b| b.path("LocalMovement").and_then(|v| v.as_bool()) == Some(true));
+                let window = |class: &str| {
+                    val.controllers_of(c.target)
+                        .find(|w| w.class == class)
+                        .and_then(|w| controllers::decode(w).ok())
+                        .and_then(|b| b.tree().cloned())
+                };
+                let height = window("FastGenHeightControl")
+                    .and_then(|t| Some([t.get("Min")?.as_f32()?, t.get("Max")?.as_f32()?]));
+                Some(ValGenerator {
+                    world,
+                    generator,
+                    directions,
+                    local,
+                    tree,
+                    speed: window("FastGenSpeedControl"),
+                    height,
+                })
+            })
+            .collect();
+        // The bow's group: the foremost generator ahead of the origin and those by it.
+        let place = |g: &ValGenerator| g.world.transform_point3(Vec3::ZERO) - Vec3::Y * lift;
+        let front = gens
+            .iter()
+            .map(place)
+            .filter(|p| p.z < 0.0)
+            .min_by(|a, b| a.z.total_cmp(&b.z));
+        let mut emitters = Vec::new();
+        for g in &gens {
+            let p = &g.generator;
+            let s = p.global;
+            let position = place(g);
+            let exhaust = p.bitmaps.iter().any(|b| {
+                b.material
+                    .and_then(|m| Self::texture_ref(vfs, &val, &val_path, m))
+                    .map(|(t, _)| t.name)
+                    .is_some_and(|n| n.to_ascii_lowercase().contains("exhaust"))
+            });
+            let part = if exhaust {
+                HullPart::Exhaust
+            } else if front.is_some_and(|f| position.distance(f) <= BOW_GROUP) {
+                HullPart::Bow
+            } else {
+                HullPart::Stern
+            };
+            let bitmaps = p
+                .bitmaps
+                .iter()
+                .zip(&g.directions)
+                .map(|(b, d)| {
+                    let mode = crate::data_effects::sprite_mode(b);
+                    let sprite = b
+                        .material
+                        .and_then(|m| self.sprite(vfs, &val, &val_path, m, mode));
+                    let mut out = crate::data_effects::data_bitmap(b, &s, sprite);
+                    // The direction as long as the data gives it (*our reading*: its
+                    // length scales the throw; a zero one throws nothing).
+                    out.direction = g.world.transform_vector3(Vec3::new(d[0], d[1], -d[2]));
+                    out
+                })
+                .collect();
+            // A wind vector of the data (original frame) in the model frame, in m/s as the
+            // world's wind it adds to (*Likely*: read in the 10 m unit of the particles'
+            // speeds, the merchants' 0.3 up and 0.75 aft drove their bow spray 12 m up and
+            // 30 m aft over its 4 s life, where slow merchants show a small low spot).
+            let wind = |v: Option<&controllers::Value>| {
+                let [x, y, z] = f32x3(v);
+                g.world.transform_vector3(Vec3::new(x, y, -z))
+            };
+            let speed = g.speed.as_ref();
+            let num = |k: &str| speed.and_then(|t| t.get(k)).and_then(|v| v.as_f32());
+            let low = |k: &str| num(&format!("MinParameters.{k}")).unwrap_or(1.0);
+            let drift = wind(g.tree.get("Wind.LocalWind"));
+            emitters.push(HullEmitter {
+                part,
+                position,
+                radius: p.emission_area[0] * UNIT_METRES,
+                cone: p.emission_area[1].to_radians(),
+                drift,
+                drift_low: match speed {
+                    Some(t) => wind(t.get("MinParameters.LocalWind")),
+                    None => drift,
+                },
+                life: if p.life_time > 0.0 { p.life_time } else { 1.0 },
+                speeds: num("Min")
+                    .zip(num("Max"))
+                    .map(|(a, b)| [a, b].map(|v| v * opensh_core::units::WAKE_DATA_UNIT_F32)),
+                low: SprayScales {
+                    velocity: low("VelocityScale"),
+                    weight: low("WeightScale"),
+                    size: low("SizeScale"),
+                    opacity: low("OpacityScale"),
+                    life: low("LifeScale"),
+                    density: low("DensityScale"),
+                },
+                heights: g.height.map(|h| h.map(|v| v * UNIT_METRES)),
+                bitmaps,
+                local: g.local,
+            });
+        }
+        let spray = HullSpray { emitters }.sanitized();
+        if spray.emitters.is_empty() {
+            return None;
+        }
+        tracing::debug!(
+            "hull spray of {dat_path}: {:?}",
+            spray
+                .emitters
+                .iter()
+                .map(|e| (e.part, e.bitmaps.len()))
+                .collect::<Vec<_>>()
+        );
+        self.sprays.push(spray);
+        self.version += 1;
+        Some(opensh_render::HullSprayId((self.sprays.len() - 1) as u16))
+    }
+
+    /// The texture of material `m` (the `.val`'s own or the material library's): its name
+    /// and the scene holding it.
+    fn texture_ref(
+        vfs: &Vfs,
+        val: &Scene,
+        val_path: &str,
+        m: ObjectId,
+    ) -> Option<(opensh_formats::scene::TextureRef, String)> {
+        if let Some(t) = val.material(m).and_then(|m| m.texture.clone()) {
+            return Some((t, val_path.to_string()));
+        }
+        let lib =
+            opensh_assets::shared::scene(vfs, opensh_assets::particle_gen::MATERIAL_LIBRARY).ok();
+        if let Some(t) = lib.as_deref().and_then(|l| l.material(m)?.texture.clone()) {
+            return Some((t, opensh_assets::particle_gen::MATERIAL_LIBRARY.to_string()));
+        }
+        // Else any library file holding it (the packs' boats name materials of their
+        // effect libraries: without this their stems drew untextured discs).
+        let index =
+            opensh_assets::unit::library_index(vfs, &mut opensh_assets::AssetCache::default());
+        let path = index.material_file(m)?;
+        let scene = opensh_assets::shared::scene(vfs, path).ok()?;
+        let t = scene.material(m)?.texture.clone()?;
+        Some((t, path.to_string()))
+    }
+
+    /// The sprite index of material `m`'s texture (registered once per texture): `val` is
+    /// the scene holding the material (`val_path` its file), the material library else.
+    pub fn sprite(
+        &mut self,
+        vfs: &Vfs,
+        val: &Scene,
+        val_path: &str,
+        m: ObjectId,
+        mode: opensh_render::SpriteAlpha,
+    ) -> Option<u16> {
+        let (t, path) = Self::texture_ref(vfs, val, val_path, m)?;
+        let key = format!("{}:{mode:?}", t.name.to_ascii_lowercase());
+        if let Some(i) = self.keys.get(&key) {
+            return Some(*i);
+        }
+        if self.sprites.len() >= opensh_render::HULL_SPRITES {
+            return None;
+        }
+        let asset = opensh_assets::TextureLibrary::new().resolve(
+            vfs,
+            &t.name,
+            &path,
+            t.embedded.as_deref(),
+        )?;
+        self.sprites.push((asset, mode));
+        let i = (self.sprites.len() - 1) as u16;
+        self.keys.insert(key, i);
+        Some(i)
+    }
+
+    /// Adds a set of generators read elsewhere (a boat's stream set,
+    /// `opensh_present::hull_streams`), its bitmaps' sprites registered with [`Self::sprite`];
+    /// `None` when it has none that the renderer keeps.
+    pub fn add_set(
+        &mut self,
+        spray: opensh_render::HullSpray,
+    ) -> Option<opensh_render::HullSprayId> {
+        if spray.emitters.is_empty() {
+            return None;
+        }
+        self.sprays.push(spray);
+        self.version += 1;
+        Some(opensh_render::HullSprayId((self.sprays.len() - 1) as u16))
+    }
+
+    /// Hands the sprays and their textures to `renderer`.
+    pub fn apply(&self, renderer: &mut opensh_render::Renderer) {
+        use opensh_render::scene::{ColorSpace, TextureData};
+        let data: Vec<TextureData> = self
+            .sprites
+            .iter()
+            .map(|(t, _)| TextureData {
+                label: t.name.clone(),
+                width: t.width,
+                height: t.height,
+                pixels: t.rgba.clone(),
+                color_space: ColorSpace::Srgb,
+            })
+            .collect();
+        let sprites: Vec<(&TextureData, opensh_render::SpriteAlpha)> = data
+            .iter()
+            .zip(&self.sprites)
+            .map(|(d, (_, mode))| (d, *mode))
+            .collect();
+        renderer.set_hull_sprays(self.sprays.clone(), &sprites);
+        tracing::info!(
+            "hull sprays: {} classes, {} textures",
+            self.sprays.len(),
+            self.sprites.len()
+        );
+    }
 }
 
 #[cfg(test)]

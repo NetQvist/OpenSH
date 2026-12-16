@@ -20,12 +20,14 @@
 
 Each root has the body mesh and children: two screws `…_propeller01` / `…_propeller02`
 (meshes), a pistol `…_detonator` (mesh; not in the mods' G7es/G7ut models) and a mesh-less
-`…_trail` node (its role Unknown; by name the bubble trail's anchor).
+`…_trail` node (mesh-less; carries the running torpedo's bubble trail generator, Likely).
 
 Wake data (read with the controller reader, 2026-12-13, all three sets; Confirmed values,
 roles Likely): every `…_trail` node (11 per set) carries the same `ParticleGenerator` (the
 bubble sprites `$bubble01`, `$bubble01_alpha`, `$bubble02_alpha`, particle sizes 0.04-0.06,
-opacity 0.5, the same for steam and electric types): the underwater bubble stream. Only the
+opacity 0.5; in stock the same for steam and electric types, in OAE and GWX longer-lived for
+steam and faint and short for electric, `notes/formats/controllers/dat-effects.md`, "Torpedo
+bubbles"): the underwater bubble stream, drawn by OpenSH. Only the
 three steam (`G7a`) models (straight, FaT, LuT) carry a `ShipWake` strip, the white line on
 the surface: start half width 0.15 at −2 along (`StartParameters`), opacity 0.2 → 5
 (`MinOpacitySpeed`, `FullOpacitySpeed`), `Height` 0 … 10, `TotalWakeTime` 5 s (stock), 7 s
@@ -63,7 +65,7 @@ shutter in the hull's skin and the tube's round cap behind it, moved by the mode
 keyframe tracks over 5 s (shutter 0–3 s, cap 2.7–5 s; [notes/formats/dat/README.md](../../formats/dat/README.md),
 "Torpedo-tube doors"; names from the unit `.sim`, [notes/formats/sim/README.md](../../formats/sim/README.md),
 `wpn_SubTorpedoSys`). The launch's bubbles are a library particle generator named by
-`eject_effect` (not read by OpenSH yet). OpenSH draws the torpedo leaving from the cap's
+`eject_effect` (drawn by OpenSH at the mouth). OpenSH draws the torpedo leaving from the cap's
 middle (`documentation/rendering/moving-parts.md`, "Torpedo launches").
 
 ## Depth charges
