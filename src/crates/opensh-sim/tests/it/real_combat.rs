@@ -670,3 +670,71 @@ fn real_combat_aircraft_torpedo_racks_follow_the_fit_date() {
         }
     }
 }
+
+/// OAE's underwing (`T`) pylons: dated bombs are carried as stores on the fit date, and
+/// the rocket rails that replace them fire as guns, never dropped (`simulation/aircraft.md`,
+/// "Underwing stores").
+#[test]
+#[ignore]
+fn real_combat_aircraft_underwing_stores_follow_the_fit_date() {
+    for (label, vfs) in data_sets() {
+        let catalog = UnitCatalog::build(&vfs);
+        let guns = opensh_sim::guns::data::GunLibrary::shared(&vfs);
+        let lib = air::AirLibrary::shared(&vfs, &guns);
+        let (mut dated, mut rocket_classes) = (0, 0);
+        for e in catalog
+            .entries()
+            .iter()
+            .filter(|e| e.kind == UnitKind::Aircraft)
+        {
+            let Ok(c) = catalog.load(&vfs, &e.class_name) else {
+                continue;
+            };
+            let Some(eqp) = c
+                .model
+                .strip_suffix(".dat")
+                .and_then(|s| vfs.read(&format!("{s}.eqp")).ok())
+            else {
+                continue;
+            };
+            let ClassParams::Aircraft(p) = &c.params else {
+                continue;
+            };
+            let stores = |name: &str, date: u32| -> Vec<String> {
+                air::data::store_links(&eqp, name, Some(date))
+                    .into_iter()
+                    .filter(|l| air::data::is_store_link(l, &lib, |g| guns.is_gun(g)))
+                    .collect()
+            };
+            for l in &p.loadouts {
+                let (early, late) = (stores(&l.name, 19410101), stores(&l.name, 19440101));
+                assert!(
+                    early.iter().chain(&late).all(|s| !guns.is_gun(s)),
+                    "{label} {}: a gun carried as a store",
+                    e.class_name
+                );
+                if early != late {
+                    dated += 1;
+                    println!(
+                        "  {label} {} {}: {early:?} -> {late:?}",
+                        e.class_name, l.name
+                    );
+                }
+            }
+            let rockets = guns
+                .unit_guns(&vfs, &c.model, 19440101, None)
+                .iter()
+                .any(|g| g.name.to_ascii_lowercase().contains("rocket"));
+            rocket_classes += usize::from(rockets);
+        }
+        println!(
+            "{label}: {dated} loadouts with dated stores, {rocket_classes} classes with rockets in 1944"
+        );
+        if label == "oae" {
+            assert!(
+                dated > 0 && rocket_classes > 0,
+                "{label}: OAE dates its underwing stores"
+            );
+        }
+    }
+}

@@ -13,7 +13,14 @@ An aircraft's `.eqp` names its underwing pylons `T01`, `T02`... beside the bomb 
 
 - Stock: no `T` pylon carries anything.
 - OAE: `T` pylons carry bombs and rockets, dated (the Beaufighter's `Bomb100Kg` pair gives
-  way to `3InchRocketGB`, the Martlet gains `Rocket_rack1`). No torpedo.
+  way to `3InchRocketGB` on 1942-11-02, the Martlet and Wildcat gain `Rocket_rack1`, the
+  Swordfish's `T02`/`T03` gain `Rocket_rack1` on 1943-04-02). No torpedo. In OAE's gun
+  library (`data/Library/guns.dat` / `.sim`, inspected with `opensh-inspect scene --full
+  --values`, 2026-12-16) `3InchRocketGB` is a node with a `wpn_Cannon` (`shell_speed` 480,
+  `clip_size` 4, `reload_time` 29, an `AP` slot of 4 rounds of its own shell, `Range.range`
+  35 260); `Rocket_rack1` is a mesh with no controller in `guns.dat` and `guns_SB.dat`.
+  Aircraft whose `.eqp` names `3InchRocketGB` on other pylons get those rails as guns on the
+  date (OAE 4 classes, GWX 4, stock none: `real_combat_aircraft_underwing_stores_follow_the_fit_date`).
 - GWX: torpedoes on five classes: the torpedo bomber `TBAvenger` (`AirTorpedo` on its
   `FIDO` loadout), `TBHeinkel111h4` (`T01`, `T02`), and three classes of the torpedo-bomber
   library without cfg loadouts (their `.eqp` basic set): `LBSM79SparvieroATB`,

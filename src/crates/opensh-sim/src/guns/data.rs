@@ -682,6 +682,12 @@ impl GunLibrary {
         out
     }
 
+    /// Whether `link` (an `.eqp` link, case-insensitive) is a gun of the library: a mount
+    /// [`Self::unit_guns`] fits (OAE's aircraft rocket rails among them).
+    pub fn is_gun(&self, link: &str) -> bool {
+        self.guns.contains_key(&link.to_ascii_lowercase())
+    }
+
     /// The damage record of a library node by name (case-insensitive).
     pub fn damage_by_name(&self, name: &str) -> Option<AmmoDamage> {
         self.damage
