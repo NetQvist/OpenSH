@@ -10,6 +10,9 @@ persist_struct!(Searchlight {
     node,
     target,
     since,
+    reach [if_saved],
+    cone_deg [if_saved],
+    color [if_saved],
 });
 persist_struct!(SearchlightState { lights });
 
@@ -28,6 +31,9 @@ mod tests {
                     node: "L02".into(),
                     target: Some(0),
                     since: Tick(1234),
+                    reach: 4000.0,
+                    cone_deg: 5.0,
+                    color: 0xFFFFFF,
                 },
                 Searchlight {
                     unit: None,
@@ -35,6 +41,9 @@ mod tests {
                     node: String::new(),
                     target: None,
                     since: Tick(0),
+                    reach: 0.0,
+                    cone_deg: 0.0,
+                    color: 0,
                 },
             ],
         };

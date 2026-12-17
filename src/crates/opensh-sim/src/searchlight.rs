@@ -15,7 +15,10 @@
 //! (`land`). "Firmly identified" is read as held for [`IDENTIFY_S`] (*guess*: the
 //! simulation keeps no identification level).
 
+mod data;
 mod save;
+
+pub use data::{Lamp, LampLibrary, RANGE_UNIT_M};
 
 use glam::DVec3;
 use opensh_core::angle::horizontal;
@@ -25,7 +28,7 @@ use crate::physics::SubmarineParams;
 use crate::state::{SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
-/// How far a searchlight reaches (m): the observer, 2026-12-13 ("about 2 km", ships and
+/// How far a searchlight reaches (m) when its lamp has no record (`data`): the observer, 2026-12-13 ("about 2 km", ships and
 /// shore batteries alike, the same in all three sets).
 pub const REACH_M: f64 = 2000.0;
 /// Half the sweep around a contact only vaguely sighted (degrees; the observer).
@@ -55,6 +58,33 @@ pub struct Searchlight {
     pub target: Option<u32>,
     /// When it took that contact.
     pub since: Tick,
+    /// Reach from the lamp's own record (m; 0 = no record: [`REACH_M`]).
+    pub reach: f64,
+    /// Half the cone's opening from the record (degrees; 0 = no record).
+    pub cone_deg: f64,
+    /// Beam colour from the record, packed `0xRRGGBB` (0 = no record).
+    pub color: u32,
+}
+
+impl Searchlight {
+    /// A light with the record of `lamp`.
+    fn with_lamp(mut self, lamp: Option<&Lamp>) -> Self {
+        if let Some(l) = lamp {
+            self.reach = l.reach_m;
+            self.cone_deg = l.half_angle_deg;
+            self.color = l.packed_color();
+        }
+        self
+    }
+
+    /// How far this light reaches (m): its record's, else [`REACH_M`].
+    pub fn reach_m(&self) -> f64 {
+        if self.reach > 0.0 {
+            self.reach
+        } else {
+            REACH_M
+        }
+    }
 }
 
 /// Every searchlight in the scenario.
@@ -73,6 +103,10 @@ pub struct BeamView {
     pub direction: DVec3,
     /// How far it reaches (m).
     pub reach: f64,
+    /// Half the cone's opening (degrees; 0: the picture's own).
+    pub cone_deg: f64,
+    /// Beam colour `0xRRGGBB` (0: the picture's own).
+    pub color: u32,
     /// The contact it lights.
     pub target: UnitId,
     /// The ship carrying it (`None`: a shore light).
@@ -100,18 +134,23 @@ pub fn fit_unit(
         loadout: loadout.map(str::to_string),
         ..Default::default()
     };
-    let nodes: Vec<String> = opensh_assets::unit::select_equipment(&bytes, &options)
-        .into_iter()
-        .filter(|e| e.node.to_ascii_uppercase().starts_with('L'))
-        .map(|e| e.node)
-        .collect();
+    let lamps = LampLibrary::shared(vfs);
+    let nodes: Vec<(String, Option<Lamp>)> =
+        opensh_assets::unit::select_equipment(&bytes, &options)
+            .into_iter()
+            .filter(|e| e.node.to_ascii_uppercase().starts_with('L'))
+            .map(|e| (e.node, lamps.get(&e.link).copied()))
+            .collect();
     state.searchlights.lights.retain(|l| l.unit != Some(id.0));
-    for node in nodes {
-        state.searchlights.lights.push(Searchlight {
-            unit: Some(id.0),
-            node,
-            ..Searchlight::default()
-        });
+    for (node, lamp) in nodes {
+        state.searchlights.lights.push(
+            Searchlight {
+                unit: Some(id.0),
+                node,
+                ..Searchlight::default()
+            }
+            .with_lamp(lamp.as_ref()),
+        );
     }
 }
 
@@ -216,7 +255,7 @@ fn nearest_spotted(
         .filter(|&id| crate::sensors::acoustic::hostile(side, state.units[id.index()].side))
         .map(|id| (id, horizontal(state.bodies[id.index()].position - from)))
         .filter(|&(id, d)| {
-            d <= REACH_M
+            d <= l.reach_m()
                 && match (l.unit, l.site) {
                     (Some(u), _) => state.sensors.holds(UnitId(u), id),
                     (None, Some(s)) => state
@@ -255,7 +294,9 @@ pub fn beams(state: &SimState) -> Vec<BeamView> {
             Some(BeamView {
                 origin: from,
                 direction: dir,
-                reach: REACH_M,
+                reach: l.reach_m(),
+                cone_deg: l.cone_deg,
+                color: l.color,
                 target: UnitId(t),
                 unit: l.unit.map(UnitId),
             })
@@ -339,6 +380,23 @@ mod tests {
         far.sensors.force_hold(UnitId(1), UnitId(0));
         update(&mut far);
         assert_eq!(far.searchlights.lights[0].target, None);
+    }
+
+    #[test]
+    fn a_lamps_own_reach_decides() {
+        // A 500 m lamp does not light a contact at 1500 m; a 4 km lamp lights one at 3 km.
+        let mut s = scene(0.0, 1500.0);
+        s.searchlights.lights[0].reach = 500.0;
+        s.sensors.force_hold(UnitId(1), UnitId(0));
+        update(&mut s);
+        assert_eq!(s.searchlights.lights[0].target, None);
+        let mut far = scene(0.0, 3000.0);
+        far.searchlights.lights[0].reach = 4000.0;
+        far.searchlights.lights[0].color = 0xFFEEDD;
+        far.sensors.force_hold(UnitId(1), UnitId(0));
+        update(&mut far);
+        let b = beams(&far);
+        assert_eq!((b.len(), b[0].reach, b[0].color), (1, 4000.0, 0xFFEEDD));
     }
 
     #[test]

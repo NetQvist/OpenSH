@@ -8,11 +8,15 @@ fn a_beam_ends_on_the_sea_and_lights_it() {
                 origin: Vec3::new(0.0, 10.0, 0.0),
                 direction: Vec3::new(1.0, -0.01, 0.0),
                 reach: 2000.0,
+                spread: 0.0,
+                color: Vec3::ZERO,
             },
             SearchBeam {
                 origin: Vec3::ZERO,
                 direction: Vec3::ZERO,
                 reach: 2000.0,
+                spread: 0.0,
+                color: Vec3::ZERO,
             },
         ],
         ..CombatFrame::default()

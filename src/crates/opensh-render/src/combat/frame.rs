@@ -102,6 +102,19 @@ fn beam(b: &SearchBeam, v: &View, d: &mut Derived) {
         return;
     }
     let step = length / BEAM_PIECES as f32;
+    // The lamp's own record (cone and colour) where it has one.
+    let spread = if b.spread > 0.0 {
+        b.spread
+    } else {
+        BEAM_SPREAD
+    };
+    let tint = if b.color == Vec3::ZERO {
+        BEAM_COLOR
+    } else {
+        b.color
+    };
+    // A wider cone spreads the same light over more haze.
+    let share = (BEAM_SPREAD / spread).min(1.0);
     // The lamp: a bright core and a large soft halo of fixed angular size, a little
     // stronger when the beam faces the camera.
     let to_eye = (v.camera - b.origin).normalize_or_zero();
@@ -112,30 +125,30 @@ fn beam(b: &SearchBeam, v: &View, d: &mut Derived) {
         glow(
             b.origin,
             1.2f32.max(v.px(b.origin, 6.0)),
-            BEAM_COLOR * (30.0 + 30.0 * facing),
+            tint * (30.0 + 30.0 * facing),
         ),
         // The halo drawn near the eye at the same angular size, so the sea in front of a
         // low lamp does not cut it.
         glow(
             v.camera.lerp(b.origin, halo_at),
             halo_at * dist * LAMP_HALO,
-            BEAM_COLOR * (LAMP_GLOW * facing),
+            tint * (LAMP_GLOW * facing),
         ),
     ];
     for k in 0..BEAM_PIECES {
         let mid = (k as f32 + 0.5) * step;
         let centre = b.origin + dir * mid;
-        let width = (0.8 + 2.0 * BEAM_SPREAD * mid).max(v.px(centre, 1.5));
+        let width = (0.8 + 2.0 * spread * mid).max(v.px(centre, 1.5));
         // The haze glows less the farther along (the cone spreads its light).
         let fade = 1.0 / (1.0 + mid / 300.0);
         g.push(streak(
             centre,
             dir * 0.8 * step,
             width,
-            BEAM_COLOR * 0.12 * fade,
+            tint * 0.12 * fade * share,
         ));
     }
     d.groups.push(g);
     let end = b.origin + dir * length;
-    d.lights.push(light(end + Vec3::Y * 2.0, BEAM_COLOR, 60.0));
+    d.lights.push(light(end + Vec3::Y * 2.0, tint, 60.0));
 }

@@ -50,6 +50,16 @@ impl CombatTracker {
                 origin: rel(b.origin),
                 direction: b.direction.as_vec3(),
                 reach: b.reach as f32,
+                spread: b.cone_deg.to_radians() as f32,
+                color: if b.color == 0 {
+                    Vec3::ZERO
+                } else {
+                    Vec3::new(
+                        ((b.color >> 16) & 0xFF) as f32 / 255.0,
+                        ((b.color >> 8) & 0xFF) as f32 / 255.0,
+                        (b.color & 0xFF) as f32 / 255.0,
+                    )
+                },
             })
             .collect();
         out.shells = input

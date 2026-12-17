@@ -228,7 +228,11 @@ Four BumpMap structs `Body`, `Head`, `Eyes`, `Helm` (crew characters).
 
 #### `SearchLightEffect`
 
-`Angle`, `Color`, `Range`, `Atenuation.A/B`, `HaloSize`.
+`Angle`, `Color`, `Range`, `Atenuation.A/B`, `HaloSize`. The controller sits in the library `.dat` on an effect node below the lamp's root (`REF_small`, `GE_SL_75cm`, ...), the root an `.eqp` `L` mount links.
+
+OpenSH parser: `opensh-sim` `searchlight::data` reads it per root (a root with several effect nodes: the longest `Range`).
+
+Units (reading, from the data): `Range` x 10 m is the reach. Evidence: the stock lamps (`REF_big`, `REF_small`, `REF_small01`) are all 200 = 2 km, the observer's "about 2 km" for ships and shore in all sets; the packs' other values then read as plausible lamp sizes (OAE 125 to 400 = 1.25 to 4 km; GWX 100 to 350, rising with the lamp diameter in the root names: 75 cm 2 km, 140 cm 2.8 km, 150 cm 3.3 km, 160 cm 3.5 km). Confidence Likely (one anchor: the stock 2 km). `Angle` is 10 on every lamp read; taken as the full cone opening (half 5 degrees): Unconfirmed, it could as well be the half-angle. `Color` is white (`ffffff00`) on every lamp read. Roots read: stock 3, OAE 15, GWX 40.
 
 73 bodies.
 

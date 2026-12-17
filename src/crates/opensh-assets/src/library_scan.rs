@@ -36,11 +36,13 @@ pub enum Mark {
     StateMachine,
     /// `SensorData` (electronic sets).
     SensorData,
+    /// `SearchLightEffect` (searchlight lamps).
+    SearchLight,
 }
 
 impl Mark {
     /// Every mark, in bit order.
-    pub const ALL: [Mark; 10] = [
+    pub const ALL: [Mark; 11] = [
         Mark::Cannon,
         Mark::Shell,
         Mark::AmmoDamage,
@@ -51,6 +53,7 @@ impl Mark {
         Mark::Hedgehog,
         Mark::StateMachine,
         Mark::SensorData,
+        Mark::SearchLight,
     ];
 
     /// The bytes looked for.
@@ -66,6 +69,7 @@ impl Mark {
             Mark::Hedgehog => b"wpn_Hedgehog",
             Mark::StateMachine => opensh_formats::controllers::STATE_MACHINE_CLASS.as_bytes(),
             Mark::SensorData => b"SensorData",
+            Mark::SearchLight => b"SearchLightEffect",
         }
     }
 

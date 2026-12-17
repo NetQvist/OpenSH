@@ -293,6 +293,10 @@ pub struct SearchBeam {
     pub direction: Vec3,
     /// How far it reaches (m).
     pub reach: f32,
+    /// Half-angle of the cone (radians); 0: the picture's own.
+    pub spread: f32,
+    /// Beam colour (linear, 0..1); `Vec3::ZERO`: the picture's own.
+    pub color: Vec3,
 }
 
 /// An aircraft that struck the sea (the simulation's `AircraftCrashed`).
