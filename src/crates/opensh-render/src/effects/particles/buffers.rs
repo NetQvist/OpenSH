@@ -182,10 +182,13 @@ fn pack_nearest(
                 albedo_opacity: p.albedo.extend(p.opacity.min(1.0)).to_array(),
                 emissive_rotation: p.emissive.extend(p.rotation).to_array(),
                 through_layer: through.extend(p.layer.index()).to_array(),
-                inscatter_soft: inscatter.extend(0.35 * p.size).to_array(),
+                inscatter_soft: inscatter.extend(pack_horizontal(p.velocity)).to_array(),
                 light: [sun_t, sky_v, p.forward, p.occlusion],
                 streak: p.streak.extend(p.edge_fade).to_array(),
-                sheet: p.sheet.extend(0.0).to_array(),
+                sheet: p
+                    .sheet
+                    .extend(p.velocity.filter(|v| v.is_finite()).map_or(0.0, |v| v.y))
+                    .to_array(),
             }),
     );
     order.clear();
@@ -206,7 +209,7 @@ fn pack_nearest(
 }
 
 /// The particles of one point effect `e`.
-fn point_particles(
+pub(super) fn point_particles(
     e: &PointEffect,
     state: &EffectsState,
     (density, wind, sea_level): (f32, Vec3, Option<f32>),

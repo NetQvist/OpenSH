@@ -22,9 +22,9 @@
 // - and more where the temporal mask says the history is stale although the motion is right
 //   (velocity.wgsl): where the sun's visibility at the still surface seen there changed
 //   since the previous frame (the shadow of a moving object over still ground: history
-//   rejection on a shadow change), and where particles cover the pixel (their coverage, a
-//   reactive mask as in AMD FidelityFX Super Resolution 2: particles have no motion vectors
-//   of their own).
+//   rejection on a shadow change), and where particles cover the pixel (a reactive mask as
+//   in AMD FidelityFX Super Resolution 2: their coverage, or a small share where a particle
+//   with its own motion owns the pixel and its motion vector is written, effects.wgsl).
 
 override SECOND_ENCODED: bool = true;
 

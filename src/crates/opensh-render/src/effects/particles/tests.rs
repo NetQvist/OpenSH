@@ -569,3 +569,96 @@ fn a_shock_ring_point_effect_lays_its_ring_and_ends() {
     assert_eq!(ring(0.3), crate::combat::RING_PIECES as usize);
     assert_eq!(ring(crate::combat::RING_LIFE + 0.1), 0);
 }
+
+#[test]
+fn the_packed_velocity_round_trips_to_a_sixteenth_of_a_metre_a_second() {
+    assert_eq!(pack_horizontal(None), -1.0);
+    assert_eq!(pack_horizontal(Some(Vec3::new(f32::NAN, 0.0, 0.0))), -1.0);
+    for v in [
+        Vec3::ZERO,
+        Vec3::new(23.4, -9.0, -0.03),
+        Vec3::new(-127.9, 4.0, 127.9),
+        Vec3::new(300.0, 0.0, -300.0),
+    ] {
+        let packed = pack_horizontal(Some(v));
+        assert!((0.0..16_777_216.0).contains(&packed));
+        assert_eq!(packed, packed.floor(), "an integer, exact in an f32");
+        let back = unpack_horizontal(packed).expect("known");
+        let clamped = glam::Vec2::new(v.x, v.z).clamp(
+            glam::Vec2::splat(-MOTION_RANGE),
+            glam::Vec2::splat(MOTION_RANGE - 1.0 / 16.0),
+        );
+        assert!(
+            (back - clamped).abs().max_element() <= 1.0 / 32.0 + 1e-5,
+            "{v} {back}"
+        );
+    }
+}
+
+/// Each burst's particles carry the velocity their place changes by: the same particle a
+/// short step later moved by its velocity × the step.
+#[test]
+fn burst_particles_move_by_their_velocity() {
+    let at = |kind, age: f32, strength| {
+        let e = PointEffect {
+            kind,
+            position: Vec3::new(30.0, 0.0, -200.0),
+            age,
+            strength,
+            seed: 11,
+        };
+        let state = state(vec![e], Vec::new(), 0.0);
+        let mut out = Vec::new();
+        point_particles(
+            &e,
+            &state,
+            (1.0, Vec3::new(5.0, 0.0, 1.0), Some(0.0)),
+            &mut out,
+        );
+        out
+    };
+    let kinds = [
+        (PointEffectKind::WaterColumn, 1.2, 0.6),
+        (PointEffectKind::WaterColumn, 1.0, 2.5),
+        (PointEffectKind::Explosion, 0.2, 1.0),
+        (PointEffectKind::Explosion, 3.0, 1.0),
+        (PointEffectKind::UnderwaterBlast, 0.4, 0.5),
+        (PointEffectKind::Dome, 0.4, 0.5),
+    ];
+    let step = 1e-3;
+    for (kind, age, strength) in kinds {
+        let (a, b) = (at(kind, age, strength), at(kind, age + step, strength));
+        assert_eq!(a.len(), b.len(), "{kind:?} at {age} s: the same particles");
+        // (A path's kink within the difference's 5 ms, such as the drift setting in,
+        // gives a value between the two sides: allowed for a few.)
+        let (mut checked, mut off) = (0, 0);
+        for (p, q) in a.iter().zip(&b) {
+            let Some(v) = p.velocity else { continue };
+            let moved = (q.pos - p.pos) / step;
+            let error = (moved - v).length();
+            assert!(
+                error < 0.5 * v.length().max(5.0),
+                "{kind:?} at {age} s: moved at {moved}, velocity {v}"
+            );
+            if error > 0.05 * v.length().max(5.0) {
+                off += 1;
+            }
+            checked += 1;
+        }
+        assert!(
+            checked > 10,
+            "{kind:?}: {checked} particles with a velocity"
+        );
+        assert!(
+            off * 20 <= checked,
+            "{kind:?} at {age} s: {off} of {checked} off"
+        );
+    }
+    // The fast ones are fast: a young fireball expands at tens of metres a second.
+    let fastest = at(PointEffectKind::Explosion, 0.05, 1.0)
+        .iter()
+        .filter_map(|p| p.velocity)
+        .map(Vec3::length)
+        .fold(0.0, f32::max);
+    assert!(fastest > 20.0, "{fastest} m/s");
+}

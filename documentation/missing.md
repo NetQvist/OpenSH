@@ -46,10 +46,11 @@ Constants that observation could confirm, by priority: `open-values.md`.
     light tracks, other boats' crews (`rendering/animation.md`); the glass sheet's middle discs
     (`rendering/state-materials.md`); physical light units, local exposure
     (`rendering/lighting.md`). S–M each; `opensh-render`, `opensh-app`.
-21. **Settings:** the particles have no motion vectors of their own (TAA counts them by a
-    reactive mask, motion blur does not streak them); the sea's motion vectors follow the
-    water, not its crests and glints (`rendering/temporal.md`); HDR output is not yet checked on
-    an HDR display. S–M; `opensh-render`.
+21. **Settings:** the sea's motion vectors follow the water, not its crests and glints
+    (`rendering/temporal.md`); particles other than the bursts (smoke and fire emitters, the
+    data's effects, hull spray, the combat's and the sinkings' particles) carry no velocity yet
+    and count only by the reactive mask (`rendering/temporal.md`, "Motion vectors", 6); HDR
+    output is not yet checked on an HDR display. S–M; `opensh-render`.
 22. **2D interface quality** (`ui/pipeline.md`, "Shape fields"; ADR 0008): soft art gets an
     outline and soft layers on the GPU and the CPU raster. Left, small gain: a fading tail's
     part below one half keeps soft sides; soft art over 256² texels (the mods' dial discs, the

@@ -14,6 +14,14 @@
 // scatter forward (Henyey-Greenstein, g = 0.6) and glow towards the sun; hot gas emits.
 // Soft particles: the coverage fades over a distance before the scene behind (T. Lorach,
 // "Soft Particles", NVIDIA 2007) and close to the camera.
+//
+// With motion vectors on (documentation/rendering/temporal.md, "Motion vectors"),
+// `vs_motion`/`fs_motion` also write each particle's own motion where it owns the pixel
+// (its coverage at least `motion.params.y`): this frame's unjittered position against the
+// previous frame's, the particle moved back by its velocity over the time since then
+// (`inscatter_soft.w`, `sheet.w`: src/effects/particles.rs, `pack_horizontal`); and the
+// reactive mask, over-blended: a pixel a particle owns keeps a small share
+// (`motion.params.z`), thin or faint ones and particles of unknown motion their coverage.
 
 struct Effects {
     inv_view_proj: mat4x4<f32>,
@@ -37,6 +45,7 @@ struct Instance {
     @location(1) albedo_opacity: vec4<f32>,
     @location(2) emissive_rotation: vec4<f32>,
     @location(3) through_layer: vec4<f32>,
+    // rgb: in-scattering; a: the packed horizontal velocity (-1: unknown).
     @location(4) inscatter_soft: vec4<f32>,
     @location(5) light: vec4<f32>,
     // xyz: half-length vector of a stretched billboard (tracers, bombs, hull wash);
@@ -44,7 +53,7 @@ struct Instance {
     @location(6) streak: vec4<f32>,
     // xyz: half-height vector of a sheet fixed in the world (with `streak` as its
     // half-length; hull wash): nothing about it turns with the view; zero = facing the
-    // camera.
+    // camera. w: the vertical velocity (m/s).
     @location(7) sheet: vec4<f32>,
 };
 
@@ -63,6 +72,10 @@ struct VsOut {
 
 @vertex
 fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
+    return billboard(vi, inst);
+}
+
+fn billboard(vi: u32, inst: Instance) -> VsOut {
     // Triangle strip: (-1,-1), (1,-1), (-1,1), (1,1).
     let c = vec2<f32>(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
     let angle = inst.emissive_rotation.w;
@@ -166,7 +179,7 @@ fn shade(in: VsOut) -> Shaded {
         );
         let p = fx.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
         let d_scene = distance(p.xyz / p.w, frame.camera_pos.xyz);
-        a *= clamp((d_scene - d_part) / max(in.inscatter_soft.w, 0.1), 0.0, 1.0);
+        a *= clamp((d_scene - d_part) / max(0.35 * size, 0.1), 0.0, 1.0);
     }
     // And close to the eye.
     a *= clamp((d_part - 2.0 * fx.viewport.z) / max(0.5 * size, 0.5), 0.0, 1.0);
@@ -232,15 +245,105 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return shade(in).color;
 }
 
-// Under temporal anti-aliasing: the coverage also into the temporal mask's g (the reactive
-// mask, documentation/rendering/temporal.md), where the history counts less.
-struct ReactiveOut {
+// The particles' own motion (with motion vectors on).
+struct Motion {
+    // This frame's render space → its unjittered clip space.
+    current: mat4x4<f32>,
+    // This frame's unjittered clip space → the previous frame's, for points fixed in the
+    // world (the render origin's move included).
+    reproject: mat4x4<f32>,
+    // x: seconds since the view's previous frame (0: no own motion); y: the coverage from
+    // which a particle owns its pixel (writes its motion); z: the reactive mask of an owned
+    // pixel.
+    params: vec4<f32>,
+};
+@group(2) @binding(0) var<uniform> motion: Motion;
+
+struct MotionVsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) corner: vec2<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) @interpolate(flat) albedo_opacity: vec4<f32>,
+    @location(4) @interpolate(flat) emissive_size: vec4<f32>,
+    @location(5) @interpolate(flat) through_layer: vec4<f32>,
+    @location(6) @interpolate(flat) inscatter_soft: vec4<f32>,
+    @location(7) @interpolate(flat) light: vec4<f32>,
+    // The corner in this frame's unjittered clip space and in the previous frame's.
+    @location(8) current: vec4<f32>,
+    @location(9) previous: vec4<f32>,
+    // 1: the particle's motion is known.
+    @location(10) @interpolate(flat) known: f32,
+};
+
+@vertex
+fn vs_motion(@builtin(vertex_index) vi: u32, inst: Instance) -> MotionVsOut {
+    let b = billboard(vi, inst);
+    var velocity = vec3<f32>(0.0);
+    var known = 0.0;
+    let h = inst.inscatter_soft.w;
+    if h >= 0.0 {
+        // x · 4096 + z, each 12 bits of 1/16 m/s about 2048 (exact in an f32).
+        let x = floor(h / 4096.0);
+        let z = h - x * 4096.0;
+        velocity = vec3<f32>((x - 2048.0) / 16.0, inst.sheet.w, (z - 2048.0) / 16.0);
+        known = 1.0;
+    }
+    let current = motion.current * vec4<f32>(b.world, 1.0);
+    let before = b.world - velocity * motion.params.x;
+    return MotionVsOut(
+        b.clip,
+        b.world,
+        b.corner,
+        b.uv,
+        b.albedo_opacity,
+        b.emissive_size,
+        b.through_layer,
+        b.inscatter_soft,
+        b.light,
+        current,
+        motion.reproject * (motion.current * vec4<f32>(before, 1.0)),
+        known,
+    );
+}
+
+fn uv_of_clip(c: vec4<f32>) -> vec2<f32> {
+    let ndc = c.xy / c.w;
+    return vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
+
+// The colour, the temporal mask's g (the reactive mask, over-blended: rgb · 1 + dst · (1 −
+// a)) and the motion vectors (rg: motion, b: depth, a: 1; blended by a, which is 1 where the
+// particle owns the pixel and 0 elsewhere, so a faint particle leaves what is behind it).
+struct MotionOut {
     @location(0) color: vec4<f32>,
     @location(1) mask: vec4<f32>,
+    @location(2) motion: vec4<f32>,
 };
 
 @fragment
-fn fs_reactive(in: VsOut) -> ReactiveOut {
-    let s = shade(in);
-    return ReactiveOut(s.color, vec4<f32>(0.0, s.coverage, 0.0, 0.0));
+fn fs_motion(in: MotionVsOut) -> MotionOut {
+    let s = shade(VsOut(
+        in.clip,
+        in.world,
+        in.corner,
+        in.uv,
+        in.albedo_opacity,
+        in.emissive_size,
+        in.through_layer,
+        in.inscatter_soft,
+        in.light,
+    ));
+    let own = in.known > 0.5 && s.coverage >= motion.params.y;
+    var mv = vec2<f32>(0.0);
+    if in.previous.w > 1e-6 && in.current.w > 1e-6 {
+        mv = uv_of_clip(in.current) - uv_of_clip(in.previous);
+    }
+    let w = select(0.0, 1.0, own);
+    let reactive = select(s.coverage, motion.params.z, own);
+    return MotionOut(
+        s.color,
+        vec4<f32>(0.0, reactive, 0.0, select(s.coverage, 1.0, own)),
+        vec4<f32>(mv, in.clip.z, w),
+    );
 }

@@ -61,7 +61,9 @@ pub(crate) struct ParticleRaw {
     pub emissive_rotation: [f32; 4],
     /// rgb: transmittance of the air to the camera; a: sprite layer.
     pub through_layer: [f32; 4],
-    /// rgb: in-scattered light of the air in front; a: soft-depth distance (m).
+    /// rgb: in-scattered light of the air in front; a: the horizontal velocity packed by
+    /// [`pack_horizontal`] (-1: the particle's motion is not known). The soft-depth
+    /// distance is 0.35 × the size (`effects.wgsl`).
     pub inscatter_soft: [f32; 4],
     /// x: sun transmittance through the group, y: sky visibility, z: forward scattering
     /// (0 … 1), w: occlusion (1 = "over", 0 = additive).
@@ -72,8 +74,48 @@ pub(crate) struct ParticleRaw {
     /// turns along the axis).
     pub streak: [f32; 4],
     /// xyz: half-height vector of a sheet fixed in the world (spanned with `streak`; the
-    /// hull wash); zero = the quad faces the camera.
+    /// hull wash); zero = the quad faces the camera. w: the vertical velocity (m/s; with
+    /// `inscatter_soft.w`, the particle's own motion for the motion vectors,
+    /// `documentation/rendering/temporal.md`).
     pub sheet: [f32; 4],
+}
+
+/// Largest horizontal speed per axis kept in [`ParticleRaw`] (m/s; beyond: clamped).
+pub(crate) const MOTION_RANGE: f32 = 128.0;
+/// Steps per m/s of a packed horizontal velocity (12 bits per axis over ±[`MOTION_RANGE`]).
+const MOTION_STEPS: f32 = 16.0;
+
+/// A particle's horizontal velocity (x, z; m/s) as one float: each axis to 1/16 m/s in
+/// 12 bits, `x · 4096 + z` (below 2²⁴, so exact in an `f32` and unpacked by plain
+/// arithmetic in `effects.wgsl`, no bit patterns through the vertex fetch); -1 when the
+/// motion is not known.
+pub(crate) fn pack_horizontal(velocity: Option<Vec3>) -> f32 {
+    let Some(v) = velocity.filter(|v| v.is_finite()) else {
+        return -1.0;
+    };
+    let q = |c: f32| {
+        ((c.clamp(-MOTION_RANGE, MOTION_RANGE) * MOTION_STEPS).round() + 2048.0).clamp(0.0, 4095.0)
+    };
+    q(v.x) * 4096.0 + q(v.z)
+}
+
+/// The inverse of [`pack_horizontal`] (tests; `effects.wgsl` does the same): `None` for
+/// an unknown motion.
+#[cfg(test)]
+pub(crate) fn unpack_horizontal(packed: f32) -> Option<glam::Vec2> {
+    (packed >= 0.0).then(|| {
+        let x = (packed / 4096.0).floor();
+        let z = packed - x * 4096.0;
+        glam::Vec2::new(x - 2048.0, z - 2048.0) / MOTION_STEPS
+    })
+}
+
+/// The velocity (m/s) at `t` of a path `at` (a central difference over 10 ms): the
+/// particles are closed-form functions of their age, so their motion comes from the same
+/// function.
+pub(crate) fn path_velocity(at: impl Fn(f32) -> Vec3, t: f32) -> Vec3 {
+    const H: f32 = 5e-3;
+    (at(t + H) - at(t - H)) / (2.0 * H)
 }
 
 impl ParticleRaw {
@@ -115,6 +157,9 @@ pub(crate) struct Particle {
     /// Half-height vector of a sheet fixed in the world, spanned with `streak` (zero: the
     /// quad faces the camera). Nothing of it turns with the view: white water on the sea.
     pub sheet: Vec3,
+    /// Its velocity (m/s, render frame) for the motion vectors; `None`: not known (it
+    /// takes the camera's motion and counts as reactive under temporal anti-aliasing).
+    pub velocity: Option<Vec3>,
 }
 
 impl Particle {
@@ -133,6 +178,7 @@ impl Particle {
             streak: Vec3::ZERO,
             edge_fade: 0.0,
             sheet: Vec3::ZERO,
+            velocity: None,
         }
     }
 }

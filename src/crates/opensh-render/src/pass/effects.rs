@@ -6,6 +6,12 @@
 //! when particles are drawn) and fades against it ("soft particles", T. Lorach, NVIDIA
 //! 2007), which also hides particles behind geometry. Premultiplied alpha; a particle's
 //! occlusion share makes it anything from "over" to additive.
+//!
+//! With motion vectors on (`documentation/rendering/temporal.md`) the same draw also writes
+//! the particles' own motion where they own the pixel and the reactive mask (a second and
+//! third target, no extra pass).
+
+use bytemuck::{Pod, Zeroable};
 
 use super::{PassContext, particle_attachments, particle_targets, uniform_entry};
 use crate::effects::particles::ParticleRaw;
@@ -14,13 +20,61 @@ use crate::gpu::EffectsUniforms;
 use crate::mipmap;
 use crate::renderer::FrameStats;
 use crate::scene::ColorSpace;
+use crate::temporal::{MOTION_FORMAT, VelocityUniforms};
+
+/// The coverage from which a particle owns its pixel: it writes its own motion there, and
+/// the reactive mask keeps only [`OWNED_REACTIVE`] (*our choice*: half covered, the
+/// particle is most of what the pixel shows).
+pub(crate) const OWN_COVERAGE: f32 = 0.5;
+/// The reactive mask of a pixel a particle owns: its motion is right, but its look still
+/// changes from frame to frame (it grows, fades, turns, its light changes), so the new
+/// frame keeps a share (0.9 × this, against 0.1 for still surfaces; *our choice*, see the
+/// burst's figures in `temporal.md`).
+pub(crate) const OWNED_REACTIVE: f32 = 0.25;
+/// Longest time between a view's two frames that still gives the particles their own
+/// motion (s); after a longer gap (the world hidden, a stall) they have none.
+const MAX_STEP: f64 = 0.25;
+
+/// `Motion` uniform in `effects.wgsl`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub(crate) struct ParticleMotionUniforms {
+    pub current: [[f32; 4]; 4],
+    pub reproject: [[f32; 4]; 4],
+    pub params: [f32; 4],
+}
+
+impl ParticleMotionUniforms {
+    /// From the view's motion vector uniforms and the seconds since its previous frame.
+    pub fn new(velocity: &VelocityUniforms, step: f32) -> Self {
+        Self {
+            current: velocity.current,
+            reproject: velocity.reproject,
+            params: [step, OWN_COVERAGE, OWNED_REACTIVE, 0.0],
+        }
+    }
+}
+
+/// What a particle pass writes besides the HDR image while motion vectors are on.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MotionTargets<'a> {
+    /// The temporal mask (its g: the reactive mask).
+    pub mask: &'a wgpu::TextureView,
+    /// The motion vectors.
+    pub motion: &'a wgpu::TextureView,
+}
 
 #[derive(Debug)]
 pub(crate) struct EffectsPass {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
-    /// The same, also writing the reactive mask (temporal anti-aliasing).
-    reactive: wgpu::RenderPipeline,
+    /// The same, also writing the particles' own motion and the reactive mask (motion
+    /// vectors on).
+    motion: wgpu::RenderPipeline,
+    motion_layout: wgpu::BindGroupLayout,
+    motion_uniforms: wgpu::Buffer,
+    /// Each view's (main, secondary) particle clock at its previous frame.
+    clocks: [Option<f64>; 2],
     uniforms: wgpu::Buffer,
     sprite_texture: wgpu::Texture,
     sprites: wgpu::TextureView,
@@ -37,7 +91,9 @@ impl EffectsPass {
         frame_layout: &wgpu::BindGroupLayout,
         samples: u32,
     ) -> Self {
-        let (layout, pipeline, reactive) = effects_pipeline(device, frame_layout, samples);
+        let motion_layout = motion_layout(device);
+        let (layout, pipeline, motion) =
+            effects_pipeline(device, frame_layout, &motion_layout, samples);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("effects uniforms"),
             size: std::mem::size_of::<EffectsUniforms>() as u64,
@@ -55,7 +111,15 @@ impl EffectsPass {
         Self {
             layout,
             pipeline,
-            reactive,
+            motion,
+            motion_uniforms: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("effects motion uniforms"),
+                size: std::mem::size_of::<ParticleMotionUniforms>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            motion_layout,
+            clocks: [None; 2],
             uniforms,
             sprite_texture,
             sprites,
@@ -108,8 +172,29 @@ impl EffectsPass {
         frame_layout: &wgpu::BindGroupLayout,
         samples: u32,
     ) {
-        (self.layout, self.pipeline, self.reactive) =
-            effects_pipeline(device, frame_layout, samples);
+        (self.layout, self.pipeline, self.motion) =
+            effects_pipeline(device, frame_layout, &self.motion_layout, samples);
+    }
+
+    /// The particles' own motion for a view's frame (`main`: the main view, else the
+    /// secondary) at particle clock `time` (s): the view's motion vector uniforms and the
+    /// time since the view's previous frame (none on its first, after a gap longer than
+    /// [`MAX_STEP`], or while the clock stands still).
+    pub fn prepare_motion(
+        &mut self,
+        queue: &crate::frame_queue::FrameQueue,
+        main: bool,
+        time: f64,
+        velocity: &VelocityUniforms,
+    ) {
+        let clock = &mut self.clocks[usize::from(!main)];
+        let step = clock
+            .map(|before| time - before)
+            .filter(|s| (0.0..=MAX_STEP).contains(s))
+            .unwrap_or(0.0);
+        *clock = Some(time);
+        let u = ParticleMotionUniforms::new(velocity, step as f32);
+        queue.write_uniform(&self.motion_uniforms, 0, bytemuck::bytes_of(&u));
     }
 
     /// Particles to draw this frame (the forward pass keeps its depth when > 0).
@@ -122,7 +207,7 @@ impl EffectsPass {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         cx: &PassContext<'_>,
-        reactive: Option<&wgpu::TextureView>,
+        motion: Option<MotionTargets<'_>>,
         stats: &mut FrameStats,
     ) {
         if self.count == 0 {
@@ -150,18 +235,39 @@ impl EffectsPass {
                 },
             ],
         });
+        let mut attachments = particle_attachments(&cx.targets.hdr, motion.map(|m| m.mask));
+        attachments.extend(motion.map(|m| {
+            Some(wgpu::RenderPassColorAttachment {
+                view: m.motion,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })
+        }));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("effects"),
-            color_attachments: &particle_attachments(&cx.targets.hdr, reactive),
+            color_attachments: &attachments,
             ..Default::default()
-        });
-        pass.set_pipeline(if reactive.is_some() {
-            &self.reactive
-        } else {
-            &self.pipeline
         });
         pass.set_bind_group(0, cx.frame_bind_group, &[]);
         pass.set_bind_group(1, &bind_group, &[]);
+        if motion.is_some() {
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("effects motion"),
+                layout: &self.motion_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.motion_uniforms.as_entire_binding(),
+                }],
+            });
+            pass.set_pipeline(&self.motion);
+            pass.set_bind_group(2, &group, &[]);
+        } else {
+            pass.set_pipeline(&self.pipeline);
+        }
         pass.set_vertex_buffer(0, self.instances.slice(..));
         pass.draw(0..4, 0..self.count);
         stats.draw_calls += 1;
@@ -247,10 +353,57 @@ fn write_layer(queue: &wgpu::Queue, texture: &wgpu::Texture, layer: u32, pixels:
     }
 }
 
-/// The effects pass's depth-reading layout and pipeline for an MSAA count.
+/// The layout of the motion pipeline's group 2 (its `Motion` uniform).
+fn motion_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("effects motion"),
+        entries: &[uniform_entry(
+            0,
+            wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+        )],
+    })
+}
+
+/// The motion pipeline's targets: the HDR image, the temporal mask's g over-blended (a
+/// pixel a particle owns takes its value, a faint particle adds its coverage over what is
+/// there) and the motion vectors replaced where the fragment's alpha is 1 (the particle
+/// owns the pixel), kept where it is 0.
+fn motion_targets() -> Vec<Option<wgpu::ColorTargetState>> {
+    let mut targets = particle_targets(false);
+    let over = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    };
+    targets.push(Some(wgpu::ColorTargetState {
+        format: crate::temporal::MASK_FORMAT,
+        blend: Some(wgpu::BlendState {
+            color: over,
+            alpha: over,
+        }),
+        write_mask: wgpu::ColorWrites::GREEN,
+    }));
+    targets.push(Some(wgpu::ColorTargetState {
+        format: MOTION_FORMAT,
+        blend: Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: over,
+        }),
+        write_mask: wgpu::ColorWrites::ALL,
+    }));
+    targets
+}
+
+/// The effects pass's depth-reading layout and pipelines (plain, and with the motion
+/// targets) for an MSAA count.
 fn effects_pipeline(
     device: &wgpu::Device,
     frame_layout: &wgpu::BindGroupLayout,
+    motion_layout: &wgpu::BindGroupLayout,
     samples: u32,
 ) -> (
     wgpu::BindGroupLayout,
@@ -300,13 +453,18 @@ fn effects_pipeline(
         bind_group_layouts: &[Some(frame_layout), Some(&layout)],
         immediate_size: 0,
     });
-    let make = |entry, reactive| {
+    let motion_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("effects (motion)"),
+        bind_group_layouts: &[Some(frame_layout), Some(&layout), Some(motion_layout)],
+        immediate_size: 0,
+    });
+    let make = |(vs, fs), layout, targets: &[Option<wgpu::ColorTargetState>]| {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("effects"),
-            layout: Some(&pipeline_layout),
+            layout: Some(layout),
             vertex: wgpu::VertexState {
                 module: &module,
-                entry_point: Some("vs_main"),
+                entry_point: Some(vs),
                 compilation_options: Default::default(),
                 buffers: &[Some(ParticleRaw::layout())],
             },
@@ -319,13 +477,23 @@ fn effects_pipeline(
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some(entry),
+                entry_point: Some(fs),
                 compilation_options: Default::default(),
-                targets: &particle_targets(reactive),
+                targets,
             }),
             multiview_mask: None,
             cache: None,
         })
     };
-    (layout, make("fs_main", false), make("fs_reactive", true))
+    let plain = make(
+        ("vs_main", "fs_main"),
+        &pipeline_layout,
+        &particle_targets(false),
+    );
+    let motion = make(
+        ("vs_motion", "fs_motion"),
+        &motion_pipeline_layout,
+        &motion_targets(),
+    );
+    (layout, plain, motion)
 }

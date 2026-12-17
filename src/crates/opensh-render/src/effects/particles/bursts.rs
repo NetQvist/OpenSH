@@ -53,19 +53,29 @@ pub(super) fn curtain(
         } else {
             r(0).powf(0.7)
         };
-        // Lower parts reach their place sooner; the top keeps climbing a little longer.
-        let rise = 1.0 - (-t / (CURTAIN_RISE * (0.5 + 0.7 * u))).exp();
         let hold = CURTAIN_HOLD + 0.4 * r(6);
-        let fall = (t - hold).max(0.0);
-        let y = height * u * (0.85 + 0.15 * r(8)) * rise - 0.5 * 0.45 * G * fall * fall;
         let ang = TAU * r(2);
         let dir = Vec3::new(ang.cos(), 0.0, ang.sin());
-        let dist = c * (2.0 + 2.5 * r(4)) + CURTAIN_FLARE * height * u.powf(1.5) * rise;
-        let mut size = c * big * (2.0 + 2.5 * r(5)) * (0.45 + 0.55 * rise) + 1.2 * t;
+        // Its height, size (before a streak narrows it) and rise at `t`, then its place.
+        let shape = |t: f32| {
+            // Lower parts reach their place sooner; the top keeps climbing a little longer.
+            let rise = 1.0 - (-t / (CURTAIN_RISE * (0.5 + 0.7 * u))).exp();
+            let fall = (t - hold).max(0.0);
+            let y = height * u * (0.85 + 0.15 * r(8)) * rise - 0.5 * 0.45 * G * fall * fall;
+            let size = c * big * (2.0 + 2.5 * r(5)) * (0.45 + 0.55 * rise) + 1.2 * t;
+            (y, size, rise)
+        };
+        let place = |t: f32| {
+            let (y, size, rise) = shape(t);
+            let dist = c * (2.0 + 2.5 * r(4)) + CURTAIN_FLARE * height * u.powf(1.5) * rise;
+            let drift = wind * (t - 1.0).max(0.0) * 0.5;
+            let drawn = if core { size } else { size * 0.6 };
+            e.position + dir * dist + Vec3::Y * y.max(0.2 * drawn) + drift
+        };
+        let (y, mut size, _) = shape(t);
         if y < -0.3 * size {
             continue;
         }
-        let drift = wind * (t - 1.0).max(0.0) * 0.5;
         let layer = if core {
             SpriteLayer::Puff
         } else {
@@ -77,11 +87,8 @@ pub(super) fn curtain(
             streak = Vec3::Y * (0.9 * size);
             size *= 0.6;
         }
-        let mut p = Particle::new(
-            e.position + dir * dist + Vec3::Y * y.max(0.2 * size) + drift,
-            size,
-            layer,
-        );
+        let mut p = Particle::new(place(t), size, layer);
+        p.velocity = Some(path_velocity(place, t));
         p.streak = streak;
         p.opacity =
             smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(hold, CURTAIN_GONE + 0.3 * r(3), t));
@@ -159,28 +166,31 @@ fn column_spray(
             continue;
         }
         let t_apex = v / G;
-        let y = if t < t_apex {
-            v * t - 0.5 * G * t * t
-        } else {
-            h - 0.5 * 0.6 * G * (t - t_apex).powi(2)
+        let rise = |t: f32| {
+            if t < t_apex {
+                v * t - 0.5 * G * t * t
+            } else {
+                h - 0.5 * 0.6 * G * (t - t_apex).powi(2)
+            }
         };
         let ang = TAU * r(2);
         let dir = Vec3::new(ang.cos(), 0.0, ang.sin());
         let spread = (0.04 + 0.14 * r(3)) * v;
-        let dist = 3.0 * c * r(4) + spread * 2.0 * (1.0 - (-t / 2.0).exp());
+        let place = |t: f32| {
+            let dist = 3.0 * c * r(4) + spread * 2.0 * (1.0 - (-t / 2.0).exp());
+            let drift = wind * (t - 1.0).max(0.0) * 0.5;
+            base + dir * dist + Vec3::Y * rise(t) + drift
+        };
+        let y = rise(t);
         // A torpedo's sheet: bigger drops of spray, overlapping into one white wall.
         let big = e.strength.max(1.0).sqrt();
         let size = c * big * (2.0 + 2.5 * r(5)) * (0.5 + 0.5 * (t / 0.5).min(1.0)) + 0.9 * t;
         if y < -0.3 * size {
             continue;
         }
-        let drift = wind * (t - 1.0).max(0.0) * 0.5;
         let end = t_apex + 2.5 + 2.0 * r(6);
-        let mut p = Particle::new(
-            base + dir * dist + Vec3::Y * y + drift,
-            size,
-            SpriteLayer::Spray,
-        );
+        let mut p = Particle::new(place(t), size, SpriteLayer::Spray);
+        p.velocity = Some(path_velocity(place, t));
         // The data's torpedo spray: opaque (opacity 1) and white (226, 233, 233).
         p.opacity = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(t_apex, end, t));
         p.albedo = look.spray_albedo;
@@ -212,15 +222,17 @@ fn mist(
             continue;
         }
         let ang = TAU * r(1);
-        let pos = base
-            + Vec3::new(ang.cos(), 0.0, ang.sin()) * (4.0 * c * r(2))
-            + Vec3::Y * (height * (0.15 + 0.7 * r(3)) - 0.3 * t).max(0.0)
-            + wind * t * 0.8;
+        let place = |t: f32| {
+            base + Vec3::new(ang.cos(), 0.0, ang.sin()) * (4.0 * c * r(2))
+                + Vec3::Y * (height * (0.15 + 0.7 * r(3)) - 0.3 * t).max(0.0)
+                + wind * t * 0.8
+        };
         let mut p = Particle::new(
-            pos,
+            place(t),
             c * (7.0 + 5.0 * r(4)) * (1.0 + 0.12 * t),
             SpriteLayer::Puff,
         );
+        p.velocity = Some(path_velocity(place, t));
         p.opacity = 0.35 * smoothstep(0.0, 1.5, t) * (-t / 7.0).exp();
         p.albedo = Vec3::splat(0.85);
         p.extinction = 0.12;
@@ -245,13 +257,16 @@ fn base_surge(e: &PointEffect, count: u32, wind: Vec3, out: &mut Vec<Particle>) 
         }
         let ang = TAU * (j as f32 + 0.3 * r(0)) / count as f32;
         let speed = c * (5.0 + 4.0 * r(1));
-        let dist = speed * 3.0 * (1.0 - (-t / 3.0).exp());
-        let pos = base + Vec3::new(ang.cos(), 0.0, ang.sin()) * dist + Vec3::Y * c + wind * t * 0.5;
+        let place = |t: f32| {
+            let dist = speed * 3.0 * (1.0 - (-t / 3.0).exp());
+            base + Vec3::new(ang.cos(), 0.0, ang.sin()) * dist + Vec3::Y * c + wind * t * 0.5
+        };
         let mut p = Particle::new(
-            pos,
+            place(t),
             c * (4.0 + 3.0 * r(2)) * (1.0 + 0.25 * t),
             SpriteLayer::Puff,
         );
+        p.velocity = Some(path_velocity(place, t));
         p.opacity = 0.6 * smoothstep(0.0, 0.3, t) * (-t / 4.0).exp();
         p.albedo = Vec3::splat(0.85);
         p.extinction = 0.12;
@@ -301,11 +316,14 @@ pub(crate) fn explosion(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec
         }
         let mut dir = random_dir(seed, j, 0);
         dir.y = dir.y.abs() * 0.8 + 0.2;
-        let radius = r0 * (1.0 - (-t / 0.12).exp()) * (0.3 + 0.7 * r(2));
-        let pos = base + dir.normalize() * radius + Vec3::Y * (2.0 * c * t);
+        let place = |t: f32| {
+            let radius = r0 * (1.0 - (-t / 0.12).exp()) * (0.3 + 0.7 * r(2));
+            base + dir.normalize() * radius + Vec3::Y * (2.0 * c * t)
+        };
         let size = r0 * (0.7 + 0.4 * r(3)) * (0.6 + 0.4 * (t / 0.2).min(1.0)) + 1.0 * t;
         let heat = fireball_heat(t, 0.7 + 0.6 * r(4));
-        let mut p = Particle::new(pos, size, SpriteLayer::Puff);
+        let mut p = Particle::new(place(t), size, SpriteLayer::Puff);
+        p.velocity = Some(path_velocity(place, t));
         p.albedo = Vec3::splat(0.04);
         p.emissive = fire_color(heat) * FIREBALL_GLOW * heat.powf(1.5);
         p.opacity = 1.0 - smoothstep(1.5, 4.0 + 1.5 * r(5), t);
@@ -322,16 +340,19 @@ pub(crate) fn explosion(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec
             continue;
         }
         let rise_speed = c * (5.0 + 3.0 * r(1));
-        let rise = rise_speed * 8.0 * (1.0 - (-t / 8.0).exp());
         let start = random_dir(seed ^ 0x736d_6b65, j, 2) * (0.8 * r0 * r(4));
-        let size = c * (4.0 + 3.0 * r(5)) * (1.0 + 0.15 * t);
-        let swing = Vec3::new(
-            (0.7 * t + TAU * r(8)).sin(),
-            0.4 * (0.5 * t + TAU * r(9)).cos(),
-            (0.6 * t + TAU * r(10)).sin(),
-        ) * (0.3 * size * (t / 10.0).min(1.0).sqrt());
-        let pos = base + start + Vec3::Y * rise + wind * t * 0.9 + swing;
-        let mut p = Particle::new(pos, size, SpriteLayer::Puff);
+        let grown = |t: f32| c * (4.0 + 3.0 * r(5)) * (1.0 + 0.15 * t);
+        let place = |t: f32| {
+            let rise = rise_speed * 8.0 * (1.0 - (-t / 8.0).exp());
+            let swing = Vec3::new(
+                (0.7 * t + TAU * r(8)).sin(),
+                0.4 * (0.5 * t + TAU * r(9)).cos(),
+                (0.6 * t + TAU * r(10)).sin(),
+            ) * (0.3 * grown(t) * (t / 10.0).min(1.0).sqrt());
+            base + start + Vec3::Y * rise + wind * t * 0.9 + swing
+        };
+        let mut p = Particle::new(place(t), grown(t), SpriteLayer::Puff);
+        p.velocity = Some(path_velocity(place, t));
         p.albedo = Vec3::splat(0.05) * (0.7 + 0.6 * r(11));
         p.extinction = 1.0;
         p.opacity = 0.55
@@ -425,12 +446,16 @@ pub(crate) fn underwater_blast(
     // up into the cloud; it migrates upwards as it pulses.
     let bubble_life = 2.5 * period;
     if age < bubble_life {
-        let pulse = (std::f32::consts::PI * age / period).sin().abs();
-        let r = radius * (0.15 + 0.85 * pulse * (-age / (1.2 * period)).exp());
-        let centre = base + Vec3::Y * (1.5 * age);
+        let swell = |age: f32| {
+            let pulse = (std::f32::consts::PI * age / period).sin().abs();
+            radius * (0.15 + 0.85 * pulse * (-age / (1.2 * period)).exp())
+        };
+        let r = swell(age);
         for j in 0..scaled(28, density) {
             let dir = random_dir(seed ^ 0x6275_6262, j, 0);
-            let mut p = Particle::new(centre + dir * r, 0.9 * r.max(0.4), SpriteLayer::Bubble);
+            let place = |age: f32| base + Vec3::Y * (1.5 * age) + dir * swell(age);
+            let mut p = Particle::new(place(age), 0.9 * r.max(0.4), SpriteLayer::Bubble);
+            p.velocity = Some(path_velocity(place, age));
             p.albedo = Vec3::splat(0.8);
             p.opacity = 0.7 * (1.0 - smoothstep(0.7 * bubble_life, bubble_life, age));
             p.extinction = 0.15;
@@ -447,18 +472,28 @@ pub(crate) fn underwater_blast(
             continue;
         }
         let start = random_dir(seed ^ 0x636c_6f75, j, 1) * (0.8 * radius * r(2).cbrt());
-        let rise = (0.6 + 1.2 * r(3)) * t + 1.5 * bubble_life;
-        let spread = horizontal(start).normalize_or_zero() * (0.3 * t);
-        let mut pos = base + start + spread + Vec3::Y * rise;
-        let size = c * (1.2 + 1.3 * r(4)) * (1.0 + 0.15 * t);
+        let grown = |t: f32| c * (1.2 + 1.3 * r(4)) * (1.0 + 0.15 * t);
+        let free = |t: f32| {
+            let rise = (0.6 + 1.2 * r(3)) * t + 1.5 * bubble_life;
+            let spread = horizontal(start).normalize_or_zero() * (0.3 * t);
+            base + start + spread + Vec3::Y * rise
+        };
+        // Bubbles reaching the sea burst there.
+        let top = |t: f32| sea.map(|s| s - 0.5 * grown(t));
+        let place = |t: f32| {
+            let mut pos = free(t);
+            if let Some(top) = top(t) {
+                pos.y = pos.y.min(top);
+            }
+            pos
+        };
+        let size = grown(t);
         let mut fade = 1.0 - smoothstep(6.0, 10.0 + 2.0 * r(5), t);
-        if let Some(s) = sea {
-            // Bubbles reaching the sea burst there.
-            let top = s - 0.5 * size;
-            fade *= 1.0 - smoothstep(top - 1.5, top, pos.y);
-            pos.y = pos.y.min(top);
+        if let Some(top) = top(t) {
+            fade *= 1.0 - smoothstep(top - 1.5, top, free(t).y);
         }
-        let mut p = Particle::new(pos, size, SpriteLayer::Bubble);
+        let mut p = Particle::new(place(t), size, SpriteLayer::Bubble);
+        p.velocity = Some(path_velocity(place, t));
         p.albedo = Vec3::splat(0.78);
         p.opacity = 0.5 * smoothstep(0.0, 0.3, t) * fade;
         p.extinction = 0.15;
@@ -493,21 +528,22 @@ pub(crate) fn dome(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec<Part
     let height = 10.0 * c;
     let radius = 15.0 * c;
     // The mound: rises (0.5 s), holds and slumps back over about 2 s.
-    let lift = smoothstep(0.0, 0.5, age) * (1.0 - smoothstep(0.8, 2.8, age));
+    let lifted = |age: f32| smoothstep(0.0, 0.5, age) * (1.0 - smoothstep(0.8, 2.8, age));
+    let lift = lifted(age);
     if lift > 0.0 {
         for j in 0..scaled(60, density) {
             let r = |k| rand3(seed ^ 0x646f_6d65, j, k);
             let q = r(0).sqrt();
             let ang = TAU * r(1);
-            // Spreads a little as it rises and falls.
-            let reach = radius * q * (0.7 + 0.3 * smoothstep(0.0, 2.5, age));
-            let y = height * lift * (1.0 - q * q);
+            let place = |age: f32| {
+                // Spreads a little as it rises and falls.
+                let reach = radius * q * (0.7 + 0.3 * smoothstep(0.0, 2.5, age));
+                let y = height * lifted(age) * (1.0 - q * q);
+                base + Vec3::new(ang.cos(), 0.0, ang.sin()) * reach + Vec3::Y * y
+            };
             let size = c * (3.0 + 2.5 * r(2)) * (1.0 - 0.4 * q);
-            let mut p = Particle::new(
-                base + Vec3::new(ang.cos(), 0.0, ang.sin()) * reach + Vec3::Y * y,
-                size,
-                SpriteLayer::Spray,
-            );
+            let mut p = Particle::new(place(age), size, SpriteLayer::Spray);
+            p.velocity = Some(path_velocity(place, age));
             p.albedo = Vec3::splat(0.86);
             p.opacity = 0.85 * lift.sqrt();
             p.extinction = 0.15;
@@ -524,16 +560,18 @@ pub(crate) fn dome(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec<Part
             continue;
         }
         let ang = TAU * (j as f32 + 0.5 * r(0)) / 24.0;
-        let reach = radius * (0.2 + 0.8 * r(1)) * (1.0 + 0.6 * (1.0 - (-t / 4.0).exp()));
-        let pos = base
-            + Vec3::new(ang.cos(), 0.0, ang.sin()) * reach
-            + Vec3::Y * (0.5 * c)
-            + wind * (0.2 * t);
+        let place = |t: f32| {
+            let reach = radius * (0.2 + 0.8 * r(1)) * (1.0 + 0.6 * (1.0 - (-t / 4.0).exp()));
+            base + Vec3::new(ang.cos(), 0.0, ang.sin()) * reach
+                + Vec3::Y * (0.5 * c)
+                + wind * (0.2 * t)
+        };
         let mut p = Particle::new(
-            pos,
+            place(t),
             c * (5.0 + 4.0 * r(2)) * (1.0 + 0.1 * t),
             SpriteLayer::Puff,
         );
+        p.velocity = Some(path_velocity(place, t));
         p.albedo = Vec3::splat(0.85);
         p.opacity = 0.5 * smoothstep(0.0, 0.5, t) * (-t / 5.0).exp();
         p.extinction = 0.12;
@@ -583,6 +621,7 @@ fn fragments(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec<Particle>)
         let size = (1.6 + 1.2 * r(4)) * c * if landed { 1.4 } else { 1.0 };
         let flick = 0.75 + 0.25 * (19.0 * age + TAU * r(5)).sin();
         let mut p = Particle::new(head + Vec3::Y * (0.4 * size), size, SpriteLayer::Flame);
+        p.velocity = Some(path_velocity(at, age));
         p.albedo = Vec3::ZERO;
         p.emissive = fire_color(0.8) * 14.0 * flick * fade;
         p.opacity = 0.8 * fade;
@@ -597,6 +636,8 @@ fn fragments(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec<Particle>)
             let since = age - left;
             let pos = at(left) + Vec3::Y * (1.5 * since) + horizontal(wind) * (0.8 * since);
             let mut q = Particle::new(pos, c * (1.5 + 1.2 * since), SpriteLayer::Puff);
+            // The k-th puff is always the one left 0.3·k s ago: it follows the arc.
+            q.velocity = Some(path_velocity(at, left));
             q.albedo = Vec3::splat(0.06);
             q.extinction = 1.0;
             q.opacity = 0.7 * (1.0 - since / 3.2).max(0.0) * if left > t_land { fade } else { 1.0 };

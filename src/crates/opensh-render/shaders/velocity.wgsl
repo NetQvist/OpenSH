@@ -5,8 +5,10 @@
 //
 // Draws into an Rgba16Float target (rg: motion in uv, b: depth, a: own motion, 1 an
 // object's, 0.5 the sea's), the
-// temporal mask (Rg8Unorm; r: the shadow change, g: the particles' coverage, written later
-// by the effects and precipitation passes) and the sun's visibility (Rg32Float; r: the
+// temporal mask (Rg8Unorm; r: the shadow change, g: the particles' reactive mask, written
+// later by the effects and precipitation passes; the effects pass also writes its
+// particles' own motion over these motion vectors where they own the pixel) and the sun's
+// visibility (Rg32Float; r: the
 // sun's visibility at the pixel's surface, g: its depth; kept for the next frame):
 // - `fs_camera`, a full-screen triangle: every pixel as part of the static world, from the
 //   depth buffer through `reproject` (this frame's unjittered clip space to the previous

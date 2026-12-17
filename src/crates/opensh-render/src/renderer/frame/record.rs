@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 impl Renderer {
     /// Records the pass sequence (the frame graph); `post.finish` is the output of the
     /// compose pass when it runs (then `out` is its source), `post.picture` the secondary
@@ -255,9 +258,26 @@ impl Renderer {
                 &self.moving,
             );
         }
+        // The particles' own motion and the reactive mask, with the motion vectors.
+        let particle_motion = targets.filter(|_| temporal.sun().is_some()).map(|t| {
+            crate::pass::effects::MotionTargets {
+                mask: &t.mask,
+                motion: &t.motion,
+            }
+        });
+        if particle_motion.is_some() {
+            // The particles' clock (`prepare_particles`): the ships' when set.
+            let time = if self.ships.is_empty() {
+                self.effects.time
+            } else {
+                self.ships.time
+            };
+            self.effects_pass
+                .prepare_motion(&self.ctx.queue, main, time, self.velocity.uniforms());
+        }
         let reactive = targets.filter(|_| post.temporal).map(|t| &t.mask);
         self.effects_pass
-            .record(device, encoder, &cx, reactive, stats);
+            .record(device, encoder, &cx, particle_motion, stats);
         mark(encoder, 4);
         self.precip.record(device, encoder, &cx, reactive, stats);
         self.glare.record(device, encoder, &cx, stats);

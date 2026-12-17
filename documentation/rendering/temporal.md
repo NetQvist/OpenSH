@@ -8,8 +8,9 @@ against the renderer before them). Code: `temporal.rs` (jitter, the per-view sta
 instance matching), the previous positions of morphed meshes in `renderer/morph.rs`,
 `pass/velocity.rs` + `shaders/velocity.wgsl` (motion vectors, temporal mask), the sea's
 motion in `shaders/ocean.wgsl` (`vs_motion`) with the previous frame's grids in
-`pass/ocean/grids.rs`, the particles' reactive output in `effects.wgsl` and `precip.wgsl`
-(`fs_reactive`),
+`pass/ocean/grids.rs`, the particles' own motion and reactive output in `effects.wgsl`
+(`vs_motion`, `fs_motion`; their velocities from `effects/particles/`) and the
+precipitation's reactive output in `precip.wgsl` (`fs_reactive`),
 `pass/taa.rs` + `shaders/taa.wgsl` (the temporal pass), the motion blur in
 `shaders/compose.wgsl`.
 
@@ -17,7 +18,7 @@ motion in `shaders/ocean.wgsl` (`vs_motion`) with the previous frame's grids in
 
 ```
 forward (jittered) ─► depth ─► motion vectors (camera, sea, moved objects) + temporal mask (shadow change)
-                    ─► effects, precipitation (+ their coverage into the mask) ─► … ─► tonemap ─► compose source ─┐
+                    ─► effects (+ own motion, coverage into the mask), precipitation (+ coverage) ─► … ─► tonemap ─► compose source ─┐
                                     motion vectors, temporal mask, previous history ─────────────────────────────┼─► temporal pass ─► history (output size) ─► compose ─► output
                                                                                                                    (also read by the next frame)          motion blur, sharpening, gamma, interface
 ```
@@ -27,7 +28,7 @@ forward (jittered) ─► depth ─► motion vectors (camera, sea, moved object
   ordinary frame. Values are perceptual, so the neighbourhood statistics need no
   tonemapped weighting.
 - The motion vectors run right after the forward pass (timed in the GPU timer's `effects`
-  slot), so the particles can add their coverage to the temporal mask; the temporal pass
+  slot), so the particles can add their own motion and coverage; the temporal pass
   and the compose pass are timed together in the `compose` slot (`gpu.md`).
 
 ## Jitter
@@ -86,10 +87,32 @@ written):
    point kept at the pixel's previous position up again in its own shadow map: the same
    point in both maps, so the jitter does not change it (the visibility at the jittered
    surface did, at every shadow edge, and rejected the history of still frames); only a
-   shadow that moved does. *g, the reactive mask*: under TAA the effects and precipitation
-   passes write their particles' coverage (also of additive ones) with `max` blending.
-   Particles have no previous positions (they are a closed-form function of their age,
-   rebuilt each frame in a varying order and count), so they keep the camera's motion.
+   shadow that moved does. *g, the reactive mask*: the effects pass (below, 6) writes its
+   particles' coverage over-blended (`g + dst · (1 − a)`: overlapping faint particles add
+   up, a particle owning the pixel replaces what is behind it) whenever motion vectors are
+   on; the precipitation pass, which has no motion of its own, its coverage with `max`
+   blending under TAA.
+6. **Particles** (`effects.wgsl`, `vs_motion`/`fs_motion`, in the effects pass itself: a
+   second and third target, no extra pass): each particle carries its velocity (m/s), from
+   the same closed-form path of its age that places it (`particles::path_velocity`, a
+   central difference over 10 ms; the bursts of `effects/particles/bursts.rs`: water
+   columns and curtains, explosions and their burning wreckage, blasts under water,
+   domes). Its corners are drawn at this frame's unjittered position and at the previous
+   frame's, moved back by the velocity times the time since the view's previous frame (the
+   particles' clock, each view its own; none on its first frame, after a gap over 0.25 s
+   or while the clock stands still), through `reproject` as in 1. Where its coverage is at
+   least 0.5 it owns the pixel: its motion and depth replace the motion vectors there
+   (alpha 1, as an object's) and the reactive mask keeps 0.25 (its look still changes as
+   it grows, fades and turns). A fainter fragment leaves the motion vectors (it keeps the
+   motion of what is behind it) and adds its coverage to the mask. Particles whose
+   velocity is not known (`Particle::velocity` `None`: the bursts' flashes, smoke and fire
+   emitters, the data's effects, hull spray, the combat's and the sinkings' particles) never own a pixel and
+   count by their coverage, as before. The velocity rides in two spare floats of the
+   instance (`ParticleRaw`): the vertical one plain, the horizontal two packed to 1/16 m/s
+   (±128 m/s) in one float that holds an integer below 2²⁴ (`pack_horizontal`); the
+   soft-depth distance that float held is 0.35 × the size in the shader.
+   Motion blur streaks a particle within its own outline (the gather of "Motion blur",
+   below).
 
 ## Temporal pass
 
@@ -115,8 +138,9 @@ written):
   motion: where the shadow change exceeds 0.15 (above rounding in the filtered lookup),
   fully from 0.4, the new frame counts fully (history rejection on a shadow change; only
   on surfaces with the camera's motion: still ground under a moving object's shadow);
-  where particles cover the pixel, 0.9 × their coverage (a reactive mask, as AMD FidelityFX
-  Super Resolution 2 publishes); on the moving sea at least 0.35, with the clipping box
+  where particles cover the pixel, 0.9 × the reactive mask (as AMD FidelityFX Super
+  Resolution 2 publishes: their coverage, 0.25 where a particle with its own motion owns
+  the pixel); on the moving sea at least 0.35, with the clipping box
   halved.
 
 Each view keeps its own history (`TemporalView`): the main view and the secondary view
@@ -167,11 +191,13 @@ without the sea's motion, the temporal mask and the sea's weighting:
 | Case | TAA | Camera's motion only | No AA |
 |------|-----|----------------------|-------|
 | Sea at 10 m/s wind, waves running (30 frames/s) | 0.78 | 1.98 | 0.66 |
-| Explosion and water column (particles) | 0.21 | 0.48 | 0.44 |
+| Explosion and water column (particles) | 0.13 | 0.48 | 0.46 |
 | A block's shadow sliding 2 cm a frame over still ground | 0.13 | 0.82 | 0.20 |
 | Thin bars sliding about a pixel a frame (their shadows) | 2.04 | 2.15 | 2.65 |
 
-The sea's gain is the waves' larger blend and tighter box; the motion vectors that follow
+The particles' row: 0.20 with the reactive mask `max`-blended and no motion of their own,
+0.14 with the mask over-blended, 0.13 with their own motion as well (the camera's-motion
+column was measured before both). The sea's gain is the waves' larger blend and tighter box; the motion vectors that follow
 the water alone change it little (1.98 with them, 1.97 without), as the crests and glints
 outrun the water. With TAA off the frames are byte for byte the same as without these
 passes (checked against a build without them). Images: `tools/local/mvec/`,
@@ -199,6 +225,9 @@ pass, compose pass):
 | Upscaling Performance | 0.40 ms | 0.14 ms | 0.56 ms | 0.20 ms |
 
 The motion vectors and the temporal pass cost about 0.11 ms at 1080p and 0.19 ms at 1440p.
+The particles' own motion adds no pass: two more targets and a second matrix product per
+corner in the effects pass, within the runs' spread (post 0.135 ms with TAA, 0.091 ms with
+motion blur at 1080p, MSAA 1×, against the table's 0.13 and 0.08).
 Of that, the sea's motion (its grid drawn again, about 0.04 ms whatever the size), the
 temporal mask and the shadow change (one filtered shadow lookup each for this frame's
 point and the kept one) are about 0.045 ms at 1080p and 0.065 ms at 1440p, measured

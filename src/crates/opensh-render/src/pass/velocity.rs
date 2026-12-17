@@ -32,6 +32,8 @@ pub(crate) struct VelocityPass {
     /// device cannot read storage buffers in vertex shaders or cannot morph).
     morph: Option<(wgpu::BindGroupLayout, wgpu::RenderPipeline)>,
     uniforms: wgpu::Buffer,
+    /// The last uniforms written (the particles' own motion reads the same matrices).
+    written: VelocityUniforms,
     instances: wgpu::Buffer,
 }
 
@@ -242,6 +244,7 @@ impl VelocityPass {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
+            written: bytemuck::Zeroable::zeroed(),
             instances: create_instances(device, 64),
         }
     }
@@ -266,6 +269,7 @@ impl VelocityPass {
         moving: &[(MeshHandle, MovingRaw)],
     ) {
         queue.write_uniform(&self.uniforms, 0, bytemuck::bytes_of(uniforms));
+        self.written = *uniforms;
         if moving.is_empty() {
             return;
         }
@@ -275,6 +279,11 @@ impl VelocityPass {
         }
         let raw: Vec<MovingRaw> = moving.iter().map(|m| m.1).collect();
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&raw));
+    }
+
+    /// The uniforms of the frame being prepared ([`Self::prepare`]).
+    pub fn uniforms(&self) -> &VelocityUniforms {
+        &self.written
     }
 
     /// Records the pass into `targets` from the frame's depth buffer kept by the forward
