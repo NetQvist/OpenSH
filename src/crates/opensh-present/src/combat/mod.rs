@@ -217,12 +217,14 @@ struct Flash {
 }
 
 /// A crash (mission frame).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Crashed {
     position: DVec3,
     time: f64,
     size: f32,
     seed: u32,
+    /// The aircraft's model path (its own crash effect), empty when unknown.
+    model: std::sync::Arc<str>,
 }
 
 /// The running flashes, bursts and crashes, and the aircraft falling.

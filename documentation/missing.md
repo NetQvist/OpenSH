@@ -13,9 +13,8 @@ Constants that observation could confirm, by priority: `open-values.md`.
 ## Actionable (not blocked), most value first
 
 1. **Data presentation not read** (main rule): the volumetric clouds drawing the data's
-   cloud layer (they keep the deck's map; `rendering/weather.md`, "Clouds from the data"),
-   the packs' aircraft that link a crash effect other than the first model's
-   (`rendering/effects/particles.md`, "Aircraft"). The boats' hull bubbles, the flak bursts, the
+   cloud layer (they keep the deck's map; `rendering/weather.md`, "Clouds from the data").
+   The boats' hull bubbles, the flak bursts, the
    aircraft's damage trails, splinter bursts and crash, the charges', shells' and guns'
    effect links, the shells' traces, the oil spots on a slick, the rooms'
    lamp glow, the data's cloud layer (each weather type's texture, its colour, the dome's

@@ -89,11 +89,13 @@ impl CombatTracker {
                     let size =
                         unit_of(snap, unit).map_or(20.0, |u| u.beam.max(u.length).max(5.0) as f32);
                     let seed = self.seed();
+                    let model = unit_of(snap, unit).map_or_else(|| "".into(), |u| u.model.clone());
                     self.crashes.push(Crashed {
                         position,
                         time: t,
                         size,
                         seed,
+                        model,
                     });
                 }
                 SimEventKind::AircraftLanded { unit, .. } => {

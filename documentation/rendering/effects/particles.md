@@ -239,12 +239,13 @@ shell) the one most rounds share. Without a link OpenSH's procedural burst stays
 - **Splinter burst**: the one-off effect among the links (`#Plane_splinter_explosion`)
   bursts once where the aircraft is when its health falls past its share
   (`AircraftDamaged`, `AircraftDestroyed`).
-- **Crash**: the aircraft models' `WaterInteraction` creates
-  `#Plane_splinter_explosion_on_water` when the fuselage meets the sea; the first model
-  with a link (in path order) gives it for all (*our choice*: every stock aircraft model
-  links the same one, all but a few of the packs'; reading them all costs tens of
-  megabytes). The crash (`AircraftCrashed`) plays it in place of OpenSH's procedural
-  column and fireball; the flash keeps its light.
+- **Crash**: each aircraft model's `WaterInteraction` creates a library effect when the
+  fuselage meets the sea; every model's own link is read (`AircraftEffects::crash_for`, by the
+  unit's model path). Stock's 13 models all link `#Plane_splinter_explosion_on_water`; OAE's
+  32 models: 22 link it, 10 link none; GWX's 69: 66 link a crash effect, most the same one,
+  a few `#sink_bubbles`, 3 none. A model without a link keeps OpenSH's procedural crash; the first
+  link found is the fallback for a model that was not read. The crash (`AircraftCrashed`)
+  plays it in place of OpenSH's procedural column and fireball; the flash keeps its light.
 - Without the links (no `Zones.cfg` links, no library) OpenSH's procedural smoke trail,
   flames and crash stay.
 

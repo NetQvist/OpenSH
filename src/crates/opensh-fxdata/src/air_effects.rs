@@ -9,11 +9,10 @@
 //!   names do not say which unit kind they belong to; the library names its aircraft effects
 //!   so). The simulation keeps one health per aircraft, so each effect starts at the least
 //!   damage any zone gives it (*our reading*).
-//! - **Crash**: the aircraft models' `WaterInteraction` creates the library's
-//!   `#Plane_splinter_explosion_on_water` when the fuselage meets the sea. Every stock
-//!   aircraft model and all but a few of the packs' link the same one, so the first model
-//!   with a link gives it (*our choice*: reading every aircraft model at load costs tens of
-//!   megabytes in the packs).
+//! - **Crash**: each aircraft model's `WaterInteraction` creates a library effect (usually
+//!   `#Plane_splinter_explosion_on_water`) when the fuselage meets the sea. Every aircraft
+//!   model's own link is read, so a pack's aircraft linking another effect gets that one; the
+//!   first link found stays the fallback for a model not among them.
 //!
 //! Read once at load with the weapons' other effects (`crate::data_effects`).
 
@@ -48,11 +47,28 @@ pub struct AircraftEffects {
     /// The one-off burst when the damage passes its share (`#Plane_splinter_explosion`;
     /// at 1: when shot down).
     pub splinter: Option<(f32, DataEffectId)>,
-    /// Striking the sea.
+    /// Striking the sea: the first link any aircraft model has (the fallback of
+    /// [`AircraftEffects::crash_for`]).
     pub crash: Option<DataEffectId>,
+    /// Each aircraft model's own crash link (model path as the data set lists it; `None`:
+    /// the model links none), in path order.
+    pub crash_by_model: Vec<(String, Option<DataEffectId>)>,
 }
 
 impl AircraftEffects {
+    /// The crash effect of the aircraft with model `model` (a path, case ignored): its own
+    /// link; a model without one has none; a model not read falls back to [`Self::crash`].
+    pub fn crash_for(&self, model: &str) -> Option<DataEffectId> {
+        match self
+            .crash_by_model
+            .iter()
+            .find(|(p, _)| p.eq_ignore_ascii_case(model))
+        {
+            Some((_, effect)) => *effect,
+            None => self.crash,
+        }
+    }
+
     /// The trail of an aircraft with `damage` (0 … 1): the one starting last at or below
     /// it; `None` below every trail's start.
     pub fn trail(&self, damage: f32) -> Option<AircraftTrail> {
@@ -103,9 +119,8 @@ pub fn zone_links(ini: &Ini) -> Vec<(String, f32)> {
 /// library's.
 pub(crate) type Register<'a> = dyn FnMut(&Scene, ObjectId) -> Option<DataEffectId> + 'a;
 
-/// Reads the aircraft's effects of the data set: the zones' links and the crash link of the
-/// first aircraft model carrying one, each registered through `register` (`library`: the
-/// particle library).
+/// Reads the aircraft's effects of the data set: the zones' links and the crash link of each
+/// aircraft model, each registered through `register` (`library`: the particle library).
 pub(crate) fn read(vfs: &Vfs, library: &Scene, register: &mut Register<'_>) -> AircraftEffects {
     let mut out = AircraftEffects::default();
     let ini = vfs
@@ -140,19 +155,44 @@ pub(crate) fn read(vfs: &Vfs, library: &Scene, register: &mut Register<'_>) -> A
         }
     }
     out.trails.sort_by(|a, b| a.damage.total_cmp(&b.damage));
-    out.crash = crash_link(vfs, library).and_then(|node| register(library, node));
+    let links = crash_links(vfs, library);
+    out.crash_by_model = register_crashes(&links, |node| register(library, node));
+    out.crash = out.crash_by_model.iter().find_map(|(_, e)| *e);
     tracing::info!(
-        "aircraft effects: {} trails, splinter {:?}, crash {:?}",
+        "aircraft effects: {} trails, splinter {:?}, crash {:?}, {} models",
         out.trails.len(),
         out.splinter,
-        out.crash
+        out.crash,
+        out.crash_by_model.len()
     );
     out
 }
 
-/// The particle-library node the first aircraft model (in path order) creates when it meets
-/// the sea (its `WaterInteraction.CreateObject`).
-fn crash_link(vfs: &Vfs, library: &Scene) -> Option<ObjectId> {
+/// Registers the effect of each distinct crash link once; every model keeps its own.
+fn register_crashes(
+    links: &[(String, Option<ObjectId>)],
+    mut register: impl FnMut(ObjectId) -> Option<DataEffectId>,
+) -> Vec<(String, Option<DataEffectId>)> {
+    let mut done: Vec<(ObjectId, Option<DataEffectId>)> = Vec::new();
+    links
+        .iter()
+        .map(|(path, node)| {
+            let effect = node.and_then(|n| match done.iter().find(|(d, _)| *d == n) {
+                Some((_, e)) => *e,
+                None => {
+                    let e = register(n);
+                    done.push((n, e));
+                    e
+                }
+            });
+            (path.clone(), effect)
+        })
+        .collect()
+}
+
+/// The particle-library node each aircraft model (path order) creates when it meets the sea
+/// (its `WaterInteraction.CreateObject`); `None`: it links none.
+fn crash_links(vfs: &Vfs, library: &Scene) -> Vec<(String, Option<ObjectId>)> {
     let mut models: Vec<String> = vfs
         .files_in(AIR)
         .into_iter()
@@ -160,15 +200,20 @@ fn crash_link(vfs: &Vfs, library: &Scene) -> Option<ObjectId> {
         .filter(|p| p.to_ascii_lowercase().ends_with(".dat"))
         .collect();
     models.sort();
-    models.into_iter().find_map(|path| {
-        let dat = opensh_assets::shared::unit_scene(vfs, &path).ok()?;
-        dat.controllers
-            .iter()
-            .filter(|c| c.class == "WaterInteraction")
-            .filter_map(|c| controllers::decode(c).ok())
-            .filter_map(|b| b.tree()?.get("CreateObject").and_then(Value::as_id))
-            .find(|id| !id.is_none() && library.node(*id).is_some())
-    })
+    models
+        .into_iter()
+        .filter_map(|path| {
+            let dat = opensh_assets::shared::unit_scene(vfs, &path).ok()?;
+            let node = dat
+                .controllers
+                .iter()
+                .filter(|c| c.class == "WaterInteraction")
+                .filter_map(|c| controllers::decode(c).ok())
+                .filter_map(|b| b.tree()?.get("CreateObject").and_then(Value::as_id))
+                .find(|id| !id.is_none() && library.node(*id).is_some());
+            Some((path, node))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -208,11 +253,73 @@ mod tests {
             ],
             splinter: Some((0.7, DataEffectId(3))),
             crash: None,
+            crash_by_model: Vec::new(),
         };
         assert_eq!(fx.trail(0.1), None);
         assert_eq!(fx.trail(0.25).map(|t| t.effect), Some(DataEffectId(1)));
         assert!(fx.trail(1.0).is_some_and(|t| t.burning));
         assert_eq!(fx.splinter_between(0.4, 0.25), Some(DataEffectId(3)));
         assert_eq!(fx.splinter_between(0.25, 0.1), None);
+    }
+
+    #[test]
+    fn each_model_keeps_its_own_crash_link() {
+        let (a, b) = (ObjectId(11), ObjectId(22));
+        let links = vec![
+            ("data/Air/A/A.dat".to_string(), Some(a)),
+            ("data/Air/B/B.dat".to_string(), Some(b)),
+            ("data/Air/C/C.dat".to_string(), None),
+            ("data/Air/D/D.dat".to_string(), Some(a)),
+        ];
+        let mut calls = Vec::new();
+        let by_model = register_crashes(&links, |n| {
+            calls.push(n);
+            Some(DataEffectId(if n == a { 5 } else { 6 }))
+        });
+        // Each distinct link registers once.
+        assert_eq!(calls, vec![a, b]);
+        let fx = AircraftEffects {
+            crash: by_model.iter().find_map(|(_, e)| *e),
+            crash_by_model: by_model,
+            ..AircraftEffects::default()
+        };
+        assert_eq!(fx.crash, Some(DataEffectId(5)));
+        assert_eq!(fx.crash_for("data/Air/A/A.dat"), Some(DataEffectId(5)));
+        assert_eq!(fx.crash_for("DATA/air/b/B.dat"), Some(DataEffectId(6)));
+        assert_eq!(fx.crash_for("data/Air/C/C.dat"), None);
+        assert_eq!(fx.crash_for("data/Air/D/D.dat"), Some(DataEffectId(5)));
+        // A model not read falls back to the first link.
+        assert_eq!(fx.crash_for("data/Air/Z/Z.dat"), Some(DataEffectId(5)));
+    }
+
+    /// The aircraft models' crash links of the three data sets (`OPENSH_DATA`,
+    /// `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`): counts per set.
+    #[test]
+    #[ignore = "reads the real data sets"]
+    fn real_data_crash_links() {
+        for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
+            let Some(root) = opensh_testkit::data_root(var) else {
+                eprintln!("skipped: {var} not set");
+                continue;
+            };
+            let vfs = Vfs::new([root]).expect("data root readable");
+            let library = Scene::parse(
+                &vfs.read(opensh_assets::particle_gen::PARTICLE_LIBRARY)
+                    .unwrap(),
+            )
+            .expect("particle library");
+            let links = crash_links(&vfs, &library);
+            let mut names: Vec<String> = links
+                .iter()
+                .filter_map(|(_, n)| library.names.get(&(*n)?).cloned())
+                .collect();
+            names.sort();
+            names.dedup();
+            let linked = links.iter().filter(|(_, n)| n.is_some()).count();
+            println!(
+                "{var}: {} models, {linked} link a crash, distinct {names:?}",
+                links.len()
+            );
+        }
     }
 }

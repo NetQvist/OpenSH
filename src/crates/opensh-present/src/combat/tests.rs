@@ -122,6 +122,7 @@ fn flak_and_aircraft_show_the_data_effects() {
             }],
             splinter: Some((0.7, DataEffectId(3))),
             crash: Some(DataEffectId(4)),
+            crash_by_model: Vec::new(),
         },
         ..Default::default()
     };

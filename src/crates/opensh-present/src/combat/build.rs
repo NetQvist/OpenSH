@@ -105,7 +105,7 @@ impl CombatTracker {
                     time: c.time,
                     size: c.size,
                     seed: c.seed,
-                    effect: self.air().and_then(|a| a.crash),
+                    effect: self.air().and_then(|a| a.crash_for(&c.model)),
                 }
             })
             .collect();
