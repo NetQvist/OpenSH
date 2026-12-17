@@ -108,6 +108,8 @@ pub fn step_probed<P: StepProbe>(
     probe.after("searchlights");
     asw::update(state, events);
     probe.after("asw");
+    crate::hazards::blast_triggers(state, first, events);
+    probe.after("mine blasts");
     crate::convoy::update(state, first, events);
     probe.after("convoy");
     damage::update(state, events);

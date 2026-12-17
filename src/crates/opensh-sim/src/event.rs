@@ -210,11 +210,11 @@ pub enum SimEventKind {
         /// Measured range (m; less accurate on the first pings).
         range: f64,
     },
-    /// An escort started a depth-charge pattern ("Depth charges in the water").
+    /// An escort started a depth-charge run over the boat ("Depth charges in the water").
     DepthChargesInWater {
         /// The attacking escort.
         escort: UnitId,
-        /// Charges in the pattern.
+        /// Charges a run straight across would roll (racks and throwers).
         count: u32,
     },
     /// A depth charge was launched (rack or thrower).
@@ -560,6 +560,22 @@ pub enum SimEventKind {
         position: DVec3,
         /// Charge (the damage model's units).
         strength: f64,
+    },
+    /// The cargo explosion's own effect (raised with `CargoExploded` when the data names
+    /// one: `Zones.cfg` `[Global Params]` `AmmoExplosion` / `FuelExplosion`; GWX has no
+    /// fuel line, so none for a fuel blast there). The presentation resolves `effect` in
+    /// the particle library and plays it at `position`, scaled to `size`.
+    CargoExplosionEffect {
+        /// The unit.
+        unit: UnitId,
+        /// Where (mission frame): the zone's centre.
+        position: DVec3,
+        /// The effect name as written in the data (`#Splinter_explosion`, `#oil_explosion`).
+        effect: String,
+        /// Size of the zone's box (m, cube root of its volume).
+        size: f64,
+        /// Reach of the blast (m): `CargoExplosionRange` × the cargo's force factor.
+        reach: f64,
     },
     /// The crew acknowledged an order and is carrying it out (`physics::orders`; the
     /// player's boat only): the game shows or plays the crew's reply.

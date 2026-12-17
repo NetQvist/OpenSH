@@ -1,5 +1,5 @@
-//! Attack approaches: standing off, the depth-charge and hedgehog approaches, ramming, and
-//! the pattern counts (part of [`super`]).
+//! Attack approaches: standing off, the depth-charge and hedgehog approaches and ramming
+//! (part of [`super`]).
 
 use super::*;
 
@@ -17,13 +17,12 @@ pub(super) fn standoff(row: &mut Escort, body: &crate::state::Body, speed: f64) 
 }
 
 /// A depth-charge approach's inputs ([`charge_approach`]): the escort's body, the ASW
-/// configuration and doctrine, the fix's age (s), the crew's aim rolls, the attack speed,
+/// configuration, the fix's age (s), the crew's aim rolls, the attack speed,
 /// the tick and the escort.
 #[derive(Clone, Copy)]
 pub(super) struct Approach<'a> {
     pub(super) body: &'a crate::state::Body,
     pub(super) cfg: &'a crate::asw::AswConfig,
-    pub(super) doctrine: &'a Doctrine,
     pub(super) fix_age: f64,
     pub(super) aim_roll: (f64, f64, f64),
     pub(super) speed: f64,
@@ -32,7 +31,9 @@ pub(super) struct Approach<'a> {
 }
 
 /// The approach of a depth-charge attack: aim at the boat's position one run ahead (plus
-/// the crew's aim error), release when the aim point is half a pattern astern.
+/// the crew's aim error: skill moves where the charges drop, not their depth), and start a
+/// run over it ([`Run`], rolled in [`run_patterns`]) once the escort is within
+/// [`OVER_RADIUS`] of it, holding the course across; then open out.
 pub(super) fn charge_approach(
     row: &mut Escort,
     a: &Approach,
@@ -41,7 +42,6 @@ pub(super) fn charge_approach(
     let Approach {
         body,
         cfg,
-        doctrine,
         fix_age,
         aim_roll,
         speed,
@@ -60,8 +60,7 @@ pub(super) fn charge_approach(
             },
             |l| (l.charge.default_depth, l.charge.fall_speed),
         );
-    let err = row.skill.depth_error() * (2.0 * aim_roll.2 - 1.0);
-    let depth = (row.depth.unwrap_or(default_depth) + err).max(default_depth.min(10.0));
+    let depth = row.depth.unwrap_or(default_depth);
     let to_datum = horizontal_hypot(row.datum - body.position);
     let lead = fix_age + to_datum / speed + depth / fall_speed.max(0.1);
     let miss = {
@@ -70,27 +69,37 @@ pub(super) fn charge_approach(
     };
     let aim = flat(row.datum + row.velocity * lead + miss);
     let dist = horizontal_hypot(aim - body.position);
-    let size = if row.creeping {
-        doctrine.pattern_size * CREEP_FACTOR
-    } else {
-        doctrine.pattern_size
-    };
-    let interval = if row.creeping {
-        CREEP_SPACING / speed.max(0.5)
-    } else {
-        cfg.drop_interval
-    };
-    let (rack_total, throwers) = pattern_counts(&row.launchers, size);
-    let release =
-        (f64::from(rack_total.saturating_sub(1)) / 2.0 * interval * speed).max(MIN_RELEASE);
-    if dist <= release && row.run.is_none() {
+    if dist <= OVER_RADIUS && row.run.is_none() {
+        // Every few seconds against a fresh contact, half as often against an old one; a
+        // creeping attack spaces its charges along the track.
+        let base = if row.creeping {
+            CREEP_SPACING / speed.max(0.5)
+        } else {
+            cfg.drop_interval
+        };
+        let interval = if fix_age > FRESH_CONTACT {
+            base * OLD_CONTACT_SLOWER
+        } else {
+            base
+        };
+        let throwers = row
+            .launchers
+            .iter()
+            .filter(|l| l.kind == LauncherKind::Thrower && l.ammo > 0)
+            .count() as u32;
+        let racks: u32 = row
+            .launchers
+            .iter()
+            .filter(|l| l.kind == LauncherKind::Rack)
+            .map(|l| l.ammo)
+            .sum();
+        // The charges a run straight across would roll.
+        let across = (2.0 * OVER_RADIUS / (speed.max(0.5) * interval)).floor() as u32 + 1;
         row.run = Some(Run {
-            racks_left: rack_total,
-            rack_total,
+            aim,
             dropped: 0,
             thrown: throwers == 0,
             next_drop: tick,
-            setting: depth,
             interval,
         });
         row.attacks += 1;
@@ -99,7 +108,7 @@ pub(super) fn charge_approach(
             tick,
             kind: SimEventKind::DepthChargesInWater {
                 escort: id,
-                count: rack_total + throwers,
+                count: across.min(racks) + throwers,
             },
         });
         (row.last_course.unwrap_or(body.heading), speed)
@@ -194,19 +203,4 @@ pub(super) fn ram_course(
     };
     let (course, opening) = crate::ram::steer(state, id, target, &rammer, state.ram.opening(id));
     Some((course, max_speed, target, opening))
-}
-
-/// (charges from the racks, throwers firing) for a pattern of `size`.
-pub(super) fn pattern_counts(launchers: &[Launcher], size: u32) -> (u32, u32) {
-    let throwers = launchers
-        .iter()
-        .filter(|l| l.kind == LauncherKind::Thrower && l.ammo > 0)
-        .count() as u32;
-    let rack_ammo: u32 = launchers
-        .iter()
-        .filter(|l| l.kind == LauncherKind::Rack)
-        .map(|l| l.ammo)
-        .sum();
-    let rack_total = size.saturating_sub(throwers).min(rack_ammo);
-    (rack_total, throwers)
 }

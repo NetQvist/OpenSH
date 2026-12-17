@@ -90,6 +90,32 @@ fn endurance_at_each_telegraph_step() {
     assert!(table.windows(2).all(|w| w[0].0 > w[1].0), "{table:?}");
 }
 
+/// twoteam/behaviour_spec_two_team.md 1.1 (A): the top speed falls with the charge.
+#[test]
+fn top_speed_falls_with_the_charge() {
+    use opensh_sim::physics::model::battery_speed_factor as f;
+    for (soc, share) in [(0.5, 0.8), (0.3, 2.0 / 3.0), (0.2, 0.5), (0.05, 1.0 / 6.0)] {
+        assert!((f(soc) - share).abs() < 1e-9, "{soc}");
+    }
+    assert!(f(0.1) < 1.0 / 3.0 && f(1.0) == 1.0 && f(0.0) == 0.0);
+    // Flank at 50 % charge (draining) settles near four fifths of the full-charge speed; damaged batteries drain faster.
+    let settled = |soc: f64| {
+        let (mut s, id) = boat(50.0, 4.0);
+        s.physics.set_battery(id, soc);
+        let mut events = Vec::new();
+        let flank = order(id, Command::Telegraph(EngineOrder::Flank));
+        run(
+            &mut s,
+            &[order(id, Command::Depth(50.0)), flank],
+            1500.0,
+            &mut events,
+        );
+        s.bodies[id.index()].speed
+    };
+    let ratio = settled(0.5) / settled(1.0);
+    assert!((0.65..0.85).contains(&ratio), "{ratio}");
+}
+
 #[test]
 fn stopped_motors_draw_nothing() {
     // All stop from 4 kt: the boat coasts, the battery stays where it is.

@@ -42,27 +42,30 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   (`Field::active_at`, read by the mines, the nets and the view). Mission fields have no
   window (the mission's own date filters them). Saved with the field.
 - *Contact*: moored contact mines only, in every set. A submarine or surface ship sets off
-  a live mine of a field hostile to it when the mine's depth lies within the hull's height
+  a live mine when the mine's depth lies within the hull's height
   (keel to tower top or the ship's top; a ship's keel at its `Draft`, *data*) and its body
   comes within the mine's body radius (from `NavalMine.dat`, 1.91 m) of the hull's
   outline (length × beam) across: the swept width is the beam and the mine (OAE VIIC 5.3 +
   3.8 = 9.1 m), not a wider trigger radius, and a mine just below the keel stays (the
-  *observed* reading). It sets off: `MineDetonated { unit, position }` and an `Explosion` at the mine. Its damage is the
+  *observed* reading). **Everyone is hurt, only the field's dates matter** (twoteam/behaviour_spec_two_team.md 11.2 (A); a net still acts by side). The **depth band** is centred on
+  `HeightIntervalMin` and as thick as the Min-Max gap (a field set -15 to -4 m lies 9.5 to
+  20.5 m down, so surfaced boats pass over; 11.2 (A)). **Blasts trigger mines too**
+  (`blast_triggers`, after the escorts' tick): a depth charge within its `range`, a torpedo
+  warhead or other explosion within the mine's full-damage radius, a shell hit or splash
+  within a mine's body radius sets off the mines in reach (11.2 (A)); a mine's own blast sets off no other. Every mine that goes off **shoves ships**
+  and boats within its outer radius away from it, by at most `SHOVE_MAX_M` (3 m, *guess*:
+  the specification gives no size) falling to nothing at the radius. It sets off: `MineDetonated { unit, position }` and an `Explosion` at the mine. Its damage is the
   mine's own record (*data*: `NavalMine.zon` `Explossive` `AmmoDamageInfo`, stock and GWX
   effect 200–320, full-damage radius 2 m, outer 40 m; OAE 150–200, 10 m, 40 m; observed
   play agrees), the effect rolled in its range and applied by `damage` exactly as a depth
   charge's record (`boat_depth_charge_damage`: full within `MinRadius`, falling to the
   hull-damage edge; ships `ship_depth_charge_effect` out to `MaxRadius`). The mine is
-  remembered as gone (`detonated()`); this tick's blasts are `blasts()`. Own fields do
-  nothing. A boat is threatened by any field not of its side (an unknown owner's too); a
-  ship only by a field of a known other side (`FieldOwner::threatens_ship`, *guess*: a
-  side's shipping keeps to the swept channels and opened gates of its and its friends'
-  fields, and the data's harbour traffic is not held at nets of unknown observer). The
+  remembered as gone (`detonated()`); this tick's blasts are `blasts()`. The
   owner is the data's: the OAE fields that sank boats leaving Brest in the soak (`Minefield#23`
   from January 1942 and `#26` from May 1943: a 5 km wide arc about 100 km west of Brest from
   49.05N to 47.17N, density 10 / 15, mines 4–15 m deep) are `Side=1`, `Origin=British`, so
-  Allied and live for Axis boats (test `real_hazards_brest_fields_by_owner`); the German
-  fields of the harbour approach (`Side=2`) leave Axis boats alone. Read as above, the
+  Allied (every boat is threatened now, so their owner no longer matters; test `real_hazards_brest_fields_by_owner`); the German
+  fields of the harbour approach (`Side=2`) now act on Axis boats too. The crossing figures that follow are from before the band moved (mines 4–15 m deep); with the band centred on `HeightIntervalMin` they are to be measured again. Read as above, the
   arc is 10 km wide; an OAE VIIC crossing it straight sets off on average 0.049 (`#23`) and
   0.066 (`#26`) mines surfaced (9.1 m swept, 10 a km², only mines between 4 m and the 4.6 m
   keel), 0.69 / 0.94 at periscope depth (the hull from 1.3 to 12 m), none with its keel at

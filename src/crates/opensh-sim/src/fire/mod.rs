@@ -5,13 +5,18 @@
 //! has a fire effect or holds fuel, ammunition or custom cargo, else zones from the hull
 //! and cargo kind; submarines have their eight compartments. Hits (damage's explosions,
 //! shells, depth-charge shocks) damage the zones near them (`hit`, effect units: one
-//! torpedo = 150, the scale of the zones' hit points). In [`update`] (after damage) a zone
-//! past its data start share ignites; fuel and freight ignite by chance; ammunition and
-//! fuel zones past their hit points explode (`AmmoForceMultiplyer`, `FuelForceMultiplyer`
-//! × hit points). Fires grow, heat their neighbours (spread), burn their fuel down and go
-//! out, or are fought (boats by damage control, warships slowly); they damage the hull
-//! girder, and in a boat the compartment, its systems and the men in it. Burning oil zones
-//! hit below the waterline, or going under, spill burning oil on the sea.
+//! torpedo = 150, the scale of the zones' hit points). A ship's zone with fire lines
+//! (`Effect<n>=#Fire_small, 40`) starts its fire when its damage share reaches the first
+//! line; the fire's size follows how far the damage is past the line it has reached (the
+//! highest line reached takes over); there is no dice roll, no growth on a clock, no
+//! spread to neighbours and no burn-out (twoteam/behaviour_spec_two_team.md 6.6, 6.7
+//! (A)). An ammunition or fuel zone a hit takes past its hit points explodes
+//! (`AmmoForceMultiplyer`, `FuelForceMultiplyer` × hit points; reach
+//! `CargoExplosionRange` × the force factor; the cargo's own explosion effect is raised
+//! as an event, 6.8 (A)). Boat compartments keep their own model: fires by chance on
+//! heavy hits, growing, fought by damage control. Fires damage the hull girder, and in a
+//! boat the compartment, its systems and the men in it. Burning oil zones hit below the
+//! waterline, or going under, spill burning oil on the sea.
 
 pub mod data;
 mod ignite;
@@ -35,26 +40,6 @@ use crate::rng::{Stream, unit_random};
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, TICKS_PER_SECOND, Tick};
 
-/// Damage share of a fuel zone (bunker, oil cargo) from which a hit can ignite it: the
-/// stock big fire's start share (`FireBig` 30 %). *Data-derived guess.*
-pub const FUEL_START: f64 = 0.3;
-/// Chance that the hits on a ship in one tick (one torpedo or shell burst) ignite its fuel
-/// zones past [`FUEL_START`]: one roll per ship and tick, shared by all zones it reached.
-/// *Guess* (many torpedoed tankers burned, many did not; crude oil is hard to light,
-/// petrol easy; about a third assumed).
-pub const FUEL_IGNITION: f64 = 0.3;
-/// Chance that heat from a neighbouring fire lights a fuel zone (bunker, oil cargo) once it
-/// passes [`FUEL_START`]: rolled once per zone (a zone that does not catch stays unlit by
-/// heat, though a later hit can still light it). *Guess*, tuned so one torpedo amidships
-/// sets a loaded tanker's oil alight in about a third to a half of runs
-/// (`tests/real_fire.rs`; `notes/history/merchant-ships.md` has no rate: the coordinator's
-/// reading of history is that many torpedoed tankers burned and many did not).
-pub const HEAT_FUEL_IGNITION: f64 = 0.1;
-/// Damage share of a freight hold from which a hit can ignite it. *Guess.*
-pub const FREIGHT_START: f64 = 0.6;
-/// Chance that the hits of one tick ignite freight holds past [`FREIGHT_START`] (one
-/// roll per ship and tick, like [`FUEL_IGNITION`]). *Guess.*
-pub const FREIGHT_IGNITION: f64 = 0.3;
 /// Chance of a fire per hit on a boat compartment at [`BOAT_FIRE_EFFECT`] effect units or
 /// more (less: proportionally), by compartment stern first (stern torpedo room, electric
 /// motors, diesels, aft quarters, control room, radio room, forward quarters, bow
@@ -62,15 +47,20 @@ pub const FREIGHT_IGNITION: f64 = 0.3;
 pub const BOAT_FIRE_CHANCE: [f64; 8] = [0.05, 0.2, 0.3, 0.05, 0.1, 0.1, 0.05, 0.05];
 /// Effect of a hit on a boat compartment at which the full fire chance applies. *Guess.*
 pub const BOAT_FIRE_EFFECT: f64 = 30.0;
-/// Starting intensity (0..1) of a small, a big and an oil fire. *Guess.*
+/// Starting intensity (0..1) of a small, a big and an oil fire: a boat fire's, and the
+/// least a ship's zone fire shows once lit. *Guess.*
 pub const START_INTENSITY: [f64; 3] = [0.15, 0.3, 0.5];
-/// Logistic growth rate of a small, big and oil fire (1/s). *Guess* (a fire took a ship's
-/// hold within minutes; burning oil spread at once).
+/// Logistic growth rate of a small, big and oil boat fire (1/s; ships' fires follow their
+/// zone's damage instead). *Guess.*
 pub const GROWTH: [f64; 3] = [1.0 / 180.0, 1.0 / 120.0, 1.0 / 45.0];
-/// Seconds a fire burns at full intensity before its fuel is gone: small, big, oil
-/// bunker, freight hold, oil cargo tank. *Guess* (merchants burned for hours; tankers
-/// for a day or more).
-pub const BURN_TIME: [f64; 5] = [1200.0, 2400.0, 3600.0, 5400.0, 14_400.0];
+/// Seconds a boat fire burns at full intensity before its fuel is gone: small, big, oil.
+/// Only boat compartment fires burn out; a ship's zone fire stays while its zone is above
+/// water. *Guess.*
+pub const BURN_TIME: [f64; 3] = [1200.0, 2400.0, 3600.0];
+/// Least width (share of the zone's hit points) over which a ship zone's fire grows from
+/// its least to its full size, whatever the zone's start share (a line at 100 % has none
+/// left). *Guess* (twoteam/behaviour_spec_two_team.md 6.7 (A) gives the rule, no number).
+pub const FIRE_SPAN_MIN: f64 = 0.2;
 /// Time constant of a fire dying down once its fuel is gone (s). *Guess.*
 pub const DIE_DOWN: f64 = 60.0;
 /// A zone whose top is this far under the sea (m, negative) cannot burn.
@@ -81,15 +71,6 @@ pub const OUT: f64 = 0.02;
 /// constant (s); the local crew alone at `damage::LOCAL_REPAIR`; none while running
 /// silent (as leaks). *Guess* (shipboard fires were fought for minutes).
 pub const BOAT_FIGHT_TIME: f64 = 90.0;
-/// Warships fight fires with this time constant (s); merchants do not. *Guess.*
-pub const SHIP_FIGHT_TIME: f64 = 900.0;
-/// Heat a fire of intensity 1 passes to another zone per second at contact (effect
-/// units/s), falling as (3 m / gap)² and nothing beyond [`SPREAD_RANGE`]. *Guess* (a full
-/// fire lights a neighbouring small-fire zone in under a minute, a fuel bunker in about
-/// two, and cooks off an ammunition bunker in a few minutes).
-pub const SPREAD_RATE: f64 = 0.25;
-/// Farthest gap over which a fire heats another zone (m). *Guess.*
-pub const SPREAD_RANGE: f64 = 25.0;
 /// Hull girder damage of a fire of intensity 1 (charge units per second). *Guess*: an hour
 /// of one full fire costs about a fifth of a 6000 t freighter's hit points.
 pub const FIRE_STRUCTURE: f64 = 0.1;
@@ -196,6 +177,8 @@ struct Fire {
     kind: FireKind,
     intensity: f64,
     fuel: f64,
+    /// Least intensity of a ship zone's fire (a hull break lights it at its own size).
+    floor: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -210,12 +193,10 @@ struct Row {
     zones: Arc<Vec<BurnZone>>,
     damage: Vec<f64>,
     fires: Vec<Option<Fire>>,
+    /// Zones whose cargo has exploded.
     cooked: Vec<bool>,
     /// Per zone, a bit per named effect ([`BurnZone::effects`]) already played.
     effects_done: Vec<u32>,
-    /// Whether heat lights this fuel zone (rolled the first time heat brings it past
-    /// [`FUEL_START`]).
-    heat_catch: Vec<Option<bool>>,
     pending: Vec<Pending>,
 }
 
@@ -228,7 +209,6 @@ impl Row {
             fires: vec![None; n],
             cooked: vec![false; n],
             effects_done: vec![0; n],
-            heat_catch: vec![None; n],
             pending: Vec::new(),
         }
     }
@@ -405,6 +385,7 @@ impl FireState {
         }
         if let Some(Some(f)) = self.rows[id.index()].fires.get_mut(zone) {
             f.intensity = intensity.clamp(START_INTENSITY[kind.index()], 1.0);
+            f.floor = f.intensity;
         }
         true
     }
@@ -545,6 +526,24 @@ struct IgnitionZone<'a> {
     id: UnitId,
     k: usize,
     salt: u64,
-    /// The zone's one heat roll for fuel came up lit (only without a hit).
-    heat_lights: bool,
+}
+
+/// The fire a ship zone shows at damage share `share`: the highest fire line reached
+/// decides its size class, and its intensity (0..1) grows from [`START_INTENSITY`] to full
+/// as the damage passes that line's start share towards the zone's hit points (the span
+/// at least [`FIRE_SPAN_MIN`]); `None` below the first line.
+pub fn zone_fire(z: &BurnZone, share: f64) -> Option<(FireKind, f64)> {
+    let (size, start) = z
+        .fire_lines
+        .iter()
+        .rev()
+        .find(|(_, s)| share >= *s)
+        .copied()?;
+    let kind = match size {
+        FireSize::Small => FireKind::Small,
+        FireSize::Big => FireKind::Big,
+    };
+    let x = ((share - start) / (1.0 - start).max(FIRE_SPAN_MIN)).clamp(0.0, 1.0);
+    let least = START_INTENSITY[kind.index()];
+    Some((kind, least + (1.0 - least) * x))
 }

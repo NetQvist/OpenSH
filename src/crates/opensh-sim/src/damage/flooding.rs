@@ -3,6 +3,32 @@
 
 use super::*;
 
+/// Passes the damage the boat's locations took since the last tick on to the men in them
+/// (`crew::Crew::hit_by_damage`: every kind of damage, shells, charges, collisions, grounding).
+fn hurt_crew(state: &mut SimState, id: UnitId) {
+    let shares = std::mem::take(&mut state.damage.rows[id.index()].crew_share);
+    if shares.iter().all(|&s| s <= 0.0) {
+        return;
+    }
+    let (seed, tick) = (state.seed, state.tick);
+    let Some(crew) = state.crew.get_mut(id) else {
+        return;
+    };
+    for (loc, &share) in shares.iter().enumerate() {
+        let Some(place) = equipment::location_of_index(loc) else {
+            continue;
+        };
+        crew.hit_by_damage(place, share, |man| {
+            unit_random(
+                seed,
+                tick,
+                id,
+                Stream::Wound.salt() ^ (1 << 40) ^ ((loc as u64) << 20) ^ u64::from(man),
+            )
+        });
+    }
+}
+
 /// Per tick for a live submarine: the crew stops leaks, the pumps work, and below the
 /// crush depth the pressure damages the hull.
 pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
@@ -10,16 +36,16 @@ pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
     if !state.damage.rows[i].hull.is_some_and(|h| h.submarine) {
         return;
     }
-    // Damage control: leaks sealed, repairs by the local crews and the team (none while
-    // silent, manual); the bilge pumps' output now (stopped while silent unless the boat
-    // must pump, `physics`; less the deeper the boat).
-    let pump_output = repair::upkeep(state, id, events);
+    // Damage control: leaks sealed, flood water cleared and repairs by the local crews and
+    // the team (none while silent, manual, unless the boat must pump, `physics`).
+    repair::upkeep(state, id, events);
+    hurt_crew(state, id);
     let crush = state.damage.crush_depth(id);
     let body = state.bodies[i];
     let tick = state.tick;
-    // Water the boat's pumps put overboard submerged (`physics`, trimming against damage
-    // water) leaves the compartments.
-    let pumped_out = state.physics.take_pumped_out(id);
+    // The pumps move ballast and trim water only, never flood water (twoteam/
+    // behaviour_spec_two_team.md 6.16 (A)): what `physics` counts as pumped is dropped.
+    let _ = state.physics.take_pumped_out(id);
     let seepage = state
         .tuning
         .silent_seepage
@@ -45,23 +71,7 @@ pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
             }
         }
     }
-    // The bilge pumps empty the fullest compartment first (not a destroyed one, nor a
-    // broken hull), together with the water the trim pump put overboard (`physics`).
     row.pumping = false;
-    if !row.broken {
-        let bilge = (pump_output * DT).min(row.flooded_total());
-        row.pumping = bilge > 0.0;
-        let mut left = pumped_out * hull.reserve + bilge;
-        while left > 0.0 {
-            let fullest = (0..hull.compartments)
-                .filter(|&c| !row.destroyed[c] && row.flooded[c] > 0.0)
-                .max_by(|&a, &b| row.flooded[a].total_cmp(&row.flooded[b]));
-            let Some(c) = fullest else { break };
-            let take = left.min(row.flooded[c]);
-            row.flooded[c] -= take;
-            left -= take;
-        }
-    }
     let keel = keel_of(row, &body);
     if let Some(crush) = crush
         && keel > crush

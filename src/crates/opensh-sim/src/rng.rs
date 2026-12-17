@@ -16,8 +16,7 @@ use crate::time::Tick;
 /// The named salt bases of [`unit_random`]. Values are the hex salts the systems always
 /// used (several spell ASCII tags). Some are offsets passed to a salt-taking function that
 /// adds its own base (noted per variant). Known shared values, kept for unchanged results:
-/// [`Stream::KeelBreak`] = [`Stream::FuelHeatIgnition`], [`Stream::BoatAimPoint`] =
-/// [`Stream::MountHitPick`], [`Stream::CargoFire`] = [`Stream::ExplosionHits`],
+/// [`Stream::BoatAimPoint`] = [`Stream::MountHitPick`],
 /// [`Stream::ConvoyJump`] = [`Stream::CollisionHit`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stream {
@@ -58,14 +57,8 @@ pub(crate) enum Stream {
     OilBurn,
     /// Burning oil: which man.
     OilBurnPick,
-    /// A fire's spread rolls (`fire::check`).
+    /// A boat fire's ignition rolls (`fire::check`).
     FireSpread,
-    /// A fire check after heat build-up (offset into [`Stream::FireSpread`]).
-    FireHeatCheck,
-    /// Whether a hit lights the cargo.
-    CargoFire,
-    /// Heat lighting a fuel zone.
-    FuelHeatIgnition,
     /// A fire burning a man in a compartment.
     FireCrewBurn,
     /// Which man a fire burns.
@@ -92,8 +85,6 @@ pub(crate) enum Stream {
     MountHitPick,
     /// Whether a hit wounds a gun crew man.
     Wound,
-    /// Which man a hit wounds.
-    WoundPick,
     /// A coastal battery's shot draws (multiplied by 8 with the draw number).
     BatteryShot,
     /// A coastal battery's aim point on a surfaced boat, per volley.
@@ -121,7 +112,7 @@ pub(crate) enum Stream {
 impl Stream {
     /// Every stream (for the collision check).
     #[cfg(test)]
-    const ALL: [Stream; 47] = [
+    const ALL: [Stream; 43] = [
         Stream::AircraftJump,
         Stream::BombRun,
         Stream::AircraftCharge,
@@ -141,9 +132,6 @@ impl Stream {
         Stream::OilBurn,
         Stream::OilBurnPick,
         Stream::FireSpread,
-        Stream::FireHeatCheck,
-        Stream::CargoFire,
-        Stream::FuelHeatIgnition,
         Stream::FireCrewBurn,
         Stream::FireCrewPick,
         Stream::GunLayX,
@@ -157,7 +145,6 @@ impl Stream {
         Stream::MountHit,
         Stream::MountHitPick,
         Stream::Wound,
-        Stream::WoundPick,
         Stream::BatteryShot,
         Stream::BatteryBoatAim,
         Stream::MineContact,
@@ -193,9 +180,6 @@ impl Stream {
             Stream::OilBurn => 0xF5_0000,
             Stream::OilBurnPick => 0xF5_0001,
             Stream::FireSpread => 0xF0_0000,
-            Stream::FireHeatCheck => 0x5EED,
-            Stream::CargoFire => 0xF1_0000,
-            Stream::FuelHeatIgnition => 0xF4_0000,
             Stream::FireCrewBurn => 0xF2_0000,
             Stream::FireCrewPick => 0xF3_0000,
             Stream::GunLayX => 0x6A_0000,
@@ -209,7 +193,6 @@ impl Stream {
             Stream::MountHit => 0x70_0000,
             Stream::MountHitPick => 0x71_0000,
             Stream::Wound => 0x6D_0000,
-            Stream::WoundPick => 0x6E_0000,
             Stream::BatteryShot => 0x1A_0000_0000,
             Stream::BatteryBoatAim => 0x1B_0000_0000,
             Stream::MineContact => 0x4D_494E,
@@ -262,9 +245,7 @@ mod tests {
     #[test]
     fn streams_distinct_but_known_pairs() {
         let shared = [
-            (Stream::KeelBreak, Stream::FuelHeatIgnition),
             (Stream::BoatAimPoint, Stream::MountHitPick),
-            (Stream::CargoFire, Stream::ExplosionHits),
             (Stream::ConvoyJump, Stream::CollisionHit),
         ];
         for (i, a) in Stream::ALL.iter().enumerate() {

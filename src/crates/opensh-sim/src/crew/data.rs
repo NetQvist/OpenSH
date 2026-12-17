@@ -117,6 +117,43 @@ pub struct CrewRules {
     pub efficiency: Vec<EfficiencyRow>,
     /// Fatigue rates by compartment id.
     pub fatigue: [FatigueRates; COMPARTMENTS],
+    /// `[DAMAGE]`: how much of a compartment's damage reaches its men.
+    pub exposure: Exposure,
+}
+
+/// `[DAMAGE]` of `Basic.cfg`: the share of a compartment's structural damage that hits the
+/// men in it, by how open the place is (twoteam/behaviour_spec_two_team.md 1.5 (D)).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Exposure {
+    /// `OpenComp`: the deck gun and flak crews.
+    pub open: f64,
+    /// `PartiallyOpenComp`: the bridge.
+    pub partial: f64,
+    /// `EnclosedComp`: the rooms inside the pressure hull.
+    pub enclosed: f64,
+}
+
+impl Default for Exposure {
+    /// The values of every set's `Basic.cfg` (twoteam/behaviour_spec_two_team.md 1.5 (D)),
+    /// for rules built without the file.
+    fn default() -> Self {
+        Self {
+            open: 1.0,
+            partial: 0.5,
+            enclosed: 0.1,
+        }
+    }
+}
+
+impl Exposure {
+    /// The exposure of men in compartment `c`.
+    pub fn of(&self, c: Compartment) -> f64 {
+        match c {
+            Compartment::DeckGun | Compartment::Flak => self.open,
+            Compartment::Bridge => self.partial,
+            _ => self.enclosed,
+        }
+    }
 }
 
 impl CrewRules {
@@ -163,6 +200,14 @@ impl CrewRules {
                     _ => tracing::warn!(i, "[COMPARTMENT] row without three intervals: skipped"),
                 }
             }
+        }
+        if let Some(s) = ini.section("DAMAGE") {
+            let d = Exposure::default();
+            rules.exposure = Exposure {
+                open: s.get_f64("OpenComp").unwrap_or(d.open),
+                partial: s.get_f64("PartiallyOpenComp").unwrap_or(d.partial),
+                enclosed: s.get_f64("EnclosedComp").unwrap_or(d.enclosed),
+            };
         }
         if let Some(s) = ini.section("FATIGUE_COEF") {
             for (c, rates) in rules.fatigue.iter_mut().enumerate() {

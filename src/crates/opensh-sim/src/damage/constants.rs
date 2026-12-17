@@ -143,15 +143,16 @@ pub const REALISTIC_VULNERABILITY: f64 = 1.5;
 pub const SHOCK_ZONE_SHARE: f64 = 0.85;
 /// Time constant in which the crew stops a leak (s), at Normal damage-control efficiency
 /// (divided by the repair rate: the team's `crew::efficiency(.., Repair)`, at least
-/// [`LOCAL_REPAIR`]; 0 while rigged for silent running). *Guess.*
-pub const LEAK_REPAIR_TIME: f64 = 600.0;
+/// [`LOCAL_REPAIR`]; 0 while rigged for silent running): the repair pace, "leaks shrink at
+/// the same pace" (twoteam/behaviour_spec_two_team.md 6.15 (A)).
+pub const LEAK_REPAIR_TIME: f64 = 150.0;
 /// Repair rate of the local crew without a damage-control team, relative to a team at
 /// Normal efficiency (manual: crew present repair minor damage on their own). *Guess.*
 pub const LOCAL_REPAIR: f64 = 0.5;
 /// Leak inflow (m³/s at 50 m) below which the leak counts as stopped (`LeakStopped`).
 pub const LEAK_STOPPED: f64 = 1e-5;
-/// Bilge pumping rate of an undamaged boat at the surface (m³/s; it falls with depth,
-/// [`repair::pump_capacity`]). *Guess.*
+/// Ballast pumping rate of an undamaged boat at the surface (m³/s, shown on the damage
+/// page; it falls with depth, [`repair::pump_capacity`]). *Guess.*
 pub const PUMP_RATE: f64 = 0.05;
 /// OpenSH hull hit points per point of the data's damage scale (a weapon's damage effect,
 /// a hull's `Hit_Points`). The stock Type VIIC's hull is 250 points (*data*:

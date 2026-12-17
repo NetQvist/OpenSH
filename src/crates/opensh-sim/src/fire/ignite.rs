@@ -52,6 +52,7 @@ pub(super) fn new_fire(kind: FireKind, fuel: f64) -> Fire {
         kind,
         intensity: START_INTENSITY[kind.index()],
         fuel,
+        floor: 0.0,
     }
 }
 
@@ -105,8 +106,9 @@ pub(super) fn holds(z: &BurnZone, cargo: Option<i64>, kind: Option<CargoKind>) -
     }
 }
 
-/// Ignition check of one zone: `hit` = from a hit (rolls for fuel and freight), `None` =
-/// from heat (no roll). Explodes ammunition and fuel past their hit points.
+/// Ignition check of one zone after a hit (`hit`): a boat compartment may catch fire by
+/// chance; a ship zone's fire starts when its damage share reaches its first fire line
+/// (no roll). Explodes ammunition and fuel zones a hit takes past their hit points.
 pub(super) fn check(
     state: &mut SimState,
     table: &ZoneTable,
@@ -148,14 +150,6 @@ pub(super) fn check(
     if z.compartment.is_none() && at.y + z.half.y < DROWNED {
         return;
     }
-    // Heat (no hit) lights a fuel zone only if its one roll says so.
-    let heat_lights = hit.is_none()
-        && matches!(what, Holds::Oil | Holds::Bunker)
-        && share >= FUEL_START
-        && *state.fire.rows[i].heat_catch[k].get_or_insert_with(|| {
-            unit_random(seed, tick, id, Stream::FuelHeatIgnition.salt() + k as u64)
-                < HEAT_FUEL_IGNITION
-        });
     let zone = IgnitionZone {
         z: &z,
         what,
@@ -168,7 +162,6 @@ pub(super) fn check(
         id,
         k,
         salt,
-        heat_lights,
     };
     let ignite = if z.compartment.is_some() {
         zone.boat_fire()
@@ -180,7 +173,12 @@ pub(super) fn check(
     if r.fires[k].is_some() {
         return;
     }
-    r.fires[k] = Some(new_fire(kind, fuel));
+    let mut fire = new_fire(kind, fuel);
+    if let Some((_, intensity)) = zone_fire(&r.zones[k], share).filter(|_| z.compartment.is_none())
+    {
+        fire.intensity = intensity;
+    }
+    r.fires[k] = Some(fire);
     events.push(SimEvent {
         tick: state.tick,
         kind: SimEventKind::FireStarted {
@@ -238,23 +236,6 @@ impl IgnitionZone<'_> {
         )
     }
 
-    /// One cargo roll per ship and tick: one torpedo either lights the cargo or not.
-    pub(super) fn cargo_roll(&self, what: Holds) -> f64 {
-        unit_random(
-            self.seed,
-            self.tick,
-            self.id,
-            Stream::CargoFire.salt() + what as u64,
-        )
-    }
-
-    pub(super) fn fuel_lights(&self, what: Holds) -> bool {
-        match self.hit {
-            Some(_) => self.cargo_roll(what) < FUEL_IGNITION,
-            None => self.heat_lights,
-        }
-    }
-
     /// A boat compartment: a fire by chance on a heavy hit.
     pub(super) fn boat_fire(&self) -> Option<(FireKind, f64)> {
         let c = self.z.compartment?;
@@ -264,76 +245,61 @@ impl IgnitionZone<'_> {
         (self.roll(self.k as u64) < chance).then_some((FireKind::Small, BURN_TIME[0]))
     }
 
-    /// A ship zone: cargo cooks off or catches fire, or the zone's own fire starts.
+    /// A ship zone: its cargo explodes when a hit takes it past its hit points, and its
+    /// fire starts when the damage share reaches its first fire line (no roll).
     pub(super) fn cargo_fire(
         &self,
         state: &mut SimState,
         table: &ZoneTable,
         events: &mut Vec<SimEvent>,
     ) -> Option<(FireKind, f64)> {
-        let (what, share, hit, at, k, id) =
-            (self.what, self.share, self.hit, self.at, self.k, self.id);
-        let mut ignite: Option<(FireKind, f64)> = None;
-        match what {
-            // Ammunition cooks off from hits or heat; fuel tanks burst only from a hit (oil
-            // in a tank heated by a fire burns, it does not explode; *guess*).
-            Holds::Ammo | Holds::Oil | Holds::Bunker
-                if share >= 1.0 && !self.cooked && (what == Holds::Ammo || hit.is_some()) =>
-            {
-                let force = if what == Holds::Ammo {
-                    table.ammo_force
-                } else {
-                    table.fuel_force
-                };
-                state.fire.rows[id.index()].cooked[k] = true;
-                let strength = state.damage.scale.charge(self.z.hit_points * force);
-                events.push(SimEvent {
-                    tick: state.tick,
-                    kind: SimEventKind::CargoExploded {
-                        unit: id,
-                        position: at,
-                        strength,
-                    },
-                });
-                damage::explode(state, id, at, strength, k as u64, events);
-                // Exploding ammunition always sets the zone alight; a burst tank only by
-                // the fuel's chance.
-                if what == Holds::Ammo {
-                    ignite = Some((FireKind::Big, BURN_TIME[1]));
-                } else if self.fuel_lights(what) {
-                    ignite = Some((FireKind::Oil, oil_fuel(what)));
-                }
-            }
-            Holds::Oil | Holds::Bunker if share >= FUEL_START && self.fuel_lights(what) => {
-                ignite = Some((FireKind::Oil, oil_fuel(what)));
-            }
-            Holds::Freight
-                if share >= FREIGHT_START
-                    && (hit.is_none() || self.cargo_roll(what) < FREIGHT_IGNITION) =>
-            {
-                ignite = Some((FireKind::Big, BURN_TIME[3]));
-            }
-            _ => {}
-        }
-        if ignite.is_none()
-            && let Some((size, start)) = self.z.fire
-            && share >= start
+        if matches!(self.what, Holds::Ammo | Holds::Oil | Holds::Bunker)
+            && self.share >= 1.0
+            && !self.cooked
+            && self.hit.is_some()
         {
-            let kind = match size {
-                FireSize::Small => FireKind::Small,
-                FireSize::Big => FireKind::Big,
-            };
-            ignite = Some((kind, BURN_TIME[kind.index()]));
+            self.explode(state, table, events);
         }
-        ignite
+        let (kind, _) = zone_fire(self.z, self.share)?;
+        Some((kind, BURN_TIME[kind.index()]))
     }
-}
 
-pub(super) fn oil_fuel(what: Holds) -> f64 {
-    if what == Holds::Oil {
-        BURN_TIME[4]
-    } else {
-        BURN_TIME[2]
+    /// The zone's cargo explodes: strength from its hit points and the cargo's force
+    /// factor, reach `CargoExplosionRange` × that factor, size from the zone's box, and the
+    /// cargo's own explosion effect named for the presentation (none when the data has no
+    /// such line).
+    fn explode(&self, state: &mut SimState, table: &ZoneTable, events: &mut Vec<SimEvent>) {
+        let (id, k, at) = (self.id, self.k, self.at);
+        let ammo = self.what == Holds::Ammo;
+        let (force, effect) = if ammo {
+            (table.ammo_force, &table.ammo_explosion)
+        } else {
+            (table.fuel_force, &table.fuel_explosion)
+        };
+        state.fire.rows[id.index()].cooked[k] = true;
+        let strength = state.damage.scale.charge(self.z.hit_points * force);
+        let reach = table.cargo_explosion_range * force;
+        events.push(SimEvent {
+            tick: state.tick,
+            kind: SimEventKind::CargoExploded {
+                unit: id,
+                position: at,
+                strength,
+            },
+        });
+        if let Some(name) = effect {
+            events.push(SimEvent {
+                tick: state.tick,
+                kind: SimEventKind::CargoExplosionEffect {
+                    unit: id,
+                    position: at,
+                    effect: name.clone(),
+                    size: self.z.box_size(),
+                    reach,
+                },
+            });
+        }
+        damage::explode(state, id, at, strength, Some(reach), k as u64, events);
     }
 }
 
@@ -405,6 +371,7 @@ mod tests {
             multiplier: 1.0,
             cargo: ZoneCargo::None,
             fire: None,
+            fire_lines: Vec::new(),
             compartment: None,
             effects,
             critical_chance,
@@ -487,6 +454,85 @@ mod tests {
         assert_eq!(names(&events), ["#Small_splinter_explosion", "#Oil_trace"]);
         // An effect-only zone starts no fire.
         assert!(state.fire.rows[id.index()].fires[0].is_none());
+    }
+
+    #[test]
+    fn the_highest_fire_line_reached_sets_the_fires_kind_and_size() {
+        let (state, id) = ship_with_zone(Vec::new(), 0.0);
+        let mut z = state.fire.rows[id.index()].zones[0].clone();
+        z.fire_lines = vec![(FireSize::Small, 0.3), (FireSize::Big, 0.5)];
+        assert_eq!(zone_fire(&z, 0.2), None);
+        assert_eq!(
+            zone_fire(&z, 0.3),
+            Some((FireKind::Small, START_INTENSITY[0]))
+        );
+        let (kind, mid) = zone_fire(&z, 0.4).unwrap();
+        assert_eq!(kind, FireKind::Small);
+        assert!(mid > START_INTENSITY[0] && mid < 1.0);
+        // The second line takes over at its share and grows to full size at full damage.
+        assert_eq!(
+            zone_fire(&z, 0.5),
+            Some((FireKind::Big, START_INTENSITY[1]))
+        );
+        assert_eq!(zone_fire(&z, 1.0), Some((FireKind::Big, 1.0)));
+        z.fire_lines.clear();
+        assert_eq!(zone_fire(&z, 1.0), None);
+    }
+
+    #[test]
+    fn an_ammunition_zone_blast_names_its_effect_and_reaches_range_times_force() {
+        let (mut state, id) = ship_with_zone(Vec::new(), 0.0);
+        let zone = {
+            let r = &mut state.fire.rows[id.index()];
+            let mut z = r.zones[0].clone();
+            z.cargo = ZoneCargo::Ammo;
+            r.zones = Arc::new(vec![z]);
+            r.damage[0] = 25.0;
+            r.zones[0].clone()
+        };
+        let table = ZoneTable {
+            cargo_explosion_range: 15.0,
+            ammo_force: 1.5,
+            ammo_explosion: Some("#Splinter_explosion".into()),
+            fuel_explosion: None,
+            ..ZoneTable::default()
+        };
+        let pending = Pending {
+            zone: 0,
+            effect: 10.0,
+            breach: false,
+        };
+        let mut events = Vec::new();
+        check(&mut state, &table, id, 0, Some(pending), 0, &mut events);
+        let blast = events.iter().find_map(|e| match &e.kind {
+            SimEventKind::CargoExplosionEffect {
+                effect,
+                size,
+                reach,
+                ..
+            } => Some((effect.clone(), *size, *reach)),
+            _ => None,
+        });
+        let (effect, size, reach) = blast.expect("the blast plays its effect");
+        assert_eq!(effect, "#Splinter_explosion");
+        assert_eq!(reach, 22.5);
+        assert_eq!(size, zone.box_size());
+        // A set with no fuel line (GWX): the same blast from a fuel zone has no effect.
+        let mut fuel = table.clone();
+        fuel.ammo_explosion = None;
+        state.fire.rows[id.index()].cooked[0] = false;
+        events.clear();
+        check(&mut state, &fuel, id, 0, Some(pending), 0, &mut events);
+        assert!(
+            events
+                .iter()
+                .all(|e| !matches!(e.kind, SimEventKind::CargoExplosionEffect { .. }))
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e.kind, SimEventKind::CargoExploded { .. }))
+        );
     }
 
     #[test]

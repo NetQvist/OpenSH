@@ -44,6 +44,13 @@ assumes GM 0.6–1.2 m; the band caps the data's 3.8 m at 1.4 m), 140 m cargo sh
 (target under 3°). Surface ships have no heave: physics
 never writes their height, and leaves pitch/roll to damage while they flood or sink.
 
+**Battery and top speed.** With limited batteries the submerged (motor) top speed is the
+rated one times a charge factor (`model::BATTERY_SPEED_CURVE`, linear between points;
+twoteam/behaviour_spec_two_team.md 1.1 (A)): 100 % 1, 50 % 4/5, 30 % 2/3, 20 % 1/2, 10 %
+0.30, 5 % 1/6, 0 % none. Battery damage (`BoatSystem::Batteries` health) cuts the usable
+capacity: the charge drains that much faster (health floor 0.1). The snorkel and diesels
+are unaffected.
+
 **Battery.** `dSoC/dt = −(u/u_ref)^3.1 / t_ref` while the motors drive, `u` = |throttle| ×
 the electric flank speed (the motors' output, so nothing at stop, even while the boat
 coasts) and `t_ref`, `u_ref` the endurance of `Ranges.Submerged` *(data)*, which comes out

@@ -218,7 +218,6 @@ fn escort_attack_run_drops_a_pattern_over_the_boat() {
     // hear it (≈ 1380 m).
     let mut w = World::new(at(0.0, 1000.0, 60.0), 90.0, 5.0 * KNOT, 0.0, Side::Allies);
     let escort = w.escort;
-    // 1942 doctrine: 10-charge patterns.
     w.state.asw.date = 19420601;
     let ammo = w.state.asw.ammo(escort);
     assert_eq!(ammo, 160);
@@ -235,9 +234,9 @@ fn escort_attack_run_drops_a_pattern_over_the_boat() {
     assert!(w
         .events
         .iter()
-        .any(|e| matches!(e.kind, SimEventKind::DepthChargesInWater { escort: e2, count } if e2 == escort && count >= 8)));
-    // Let the whole pattern go off and compare its centre with the boat.
-    w.run(40.0);
+        .any(|e| matches!(e.kind, SimEventKind::DepthChargesInWater { escort: e2, count } if e2 == escort && count >= 5)));
+    // Let the whole run go off and compare its centre with the boat.
+    w.run(60.0);
     let boat = boat_then;
     let blasts: Vec<DVec3> = w
         .events
@@ -253,7 +252,24 @@ fn escort_attack_run_drops_a_pattern_over_the_boat() {
         "first charge after {t:.0} s; {} charges, pattern centre {miss:.0} m from the boat",
         blasts.len()
     );
-    assert!(blasts.len() >= 8, "{}", blasts.len());
+    // Charges roll every few seconds while the run carries the escort over the boat, each
+    // set to the boat's real depth ± 25 m plus the charge's own precision (5 m), no
+    // shallower than 2 m (twoteam/behaviour_spec_two_team.md 2.4 (A)).
+    let depths: Vec<f64> = w
+        .events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::DepthChargeLaunched { depth, .. } => Some(depth),
+            _ => None,
+        })
+        .collect();
+    let real = w.state.bodies[w.boat.index()].depth();
+    eprintln!("boat at {real:.1} m, depth settings {depths:.0?}");
+    assert!(
+        depths.iter().all(|d| (d - real).abs() <= 31.0 && *d >= 2.0),
+        "{depths:?}"
+    );
+    assert!(blasts.len() >= 5, "{}", blasts.len());
     assert!(miss < 150.0, "pattern centre {miss:.0} m off");
     assert_eq!(w.state.asw.ammo(escort) as usize, 160 - blasts.len());
     // The boat heard about it.
@@ -262,6 +278,58 @@ fn escort_attack_run_drops_a_pattern_over_the_boat() {
             .iter()
             .any(|e| matches!(e.kind, SimEventKind::Pinged { target, .. } if target == w.boat))
     );
+}
+
+#[test]
+fn a_torpedo_hit_sends_the_escorts_to_a_rough_fix_one_at_a_time() {
+    // twoteam/behaviour_spec_two_team.md 2.3 (A): the fix lies 1.5–2.5 km from the victim,
+    // escorts go there (not to the wreck), the alarm spreads one escort at a time.
+    let mut w = World::new(at(180.0, 15_000.0, 80.0), 0.0, 0.0, 0.0, Side::Allies);
+    w.state.detail.set_force_full(true);
+    let m = w.state.add_class(merchant_class());
+    let e = w.state.add_class(asw::stand_in_escort_class());
+    let spawn = |w: &mut World, name: &str, class, position| {
+        w.state.spawn(
+            name,
+            UnitKind::Ship,
+            Side::Allies,
+            class,
+            false,
+            Body {
+                position,
+                ..Body::default()
+            },
+        )
+    };
+    let victim = spawn(&mut w, "victim", m, at(90.0, 400.0, 0.0));
+    let second = spawn(&mut w, "escort 2", e, at(0.0, 2000.0, 0.0));
+    w.events.push(SimEvent {
+        tick: w.state.tick,
+        kind: SimEventKind::TorpedoHit {
+            torpedo: w.boat,
+            target: victim,
+            position: at(90.0, 400.0, 3.0),
+        },
+    });
+    let mut events = std::mem::take(&mut w.events);
+    asw::update(&mut w.state, &mut events);
+    w.events = events;
+    assert!(w.state.asw.alarmed(w.escort), "the nearest escort at once");
+    assert!(!w.state.asw.alarmed(second), "the next one later");
+    let first = w.escort;
+    let t = w
+        .run_until(60.0, |w| {
+            w.state.asw.escort(second).unwrap().mode != EscortMode::Patrol
+        })
+        .expect("the second escort hears of it");
+    assert!((19.0..=22.0).contains(&t), "{t:.1} s");
+    let wreck = w.state.bodies[victim.index()].position;
+    let a = w.state.asw.escort(first).unwrap();
+    let b = w.state.asw.escort(second).unwrap();
+    let off = (a.datum - wreck).with_y(0.0).length();
+    eprintln!("datum {off:.0} m from the victim after {t:.1} s");
+    assert!((1490.0..=2510.0).contains(&off), "{off:.0} m");
+    assert!((a.datum - b.datum).length() < 1e-6, "one fix for both");
 }
 
 /// Integrity of a boat at `depth` m after one charge (precision 0) set to explode at
@@ -778,7 +846,7 @@ fn escort_rams_a_surfaced_boat_in_sight() {
 #[test]
 fn pumps_are_heard_and_silent_running_stops_them() {
     const LEAK: f64 = 0.02;
-    // After a near miss the pumps run (the damage water goes down) and the boat is louder;
+    // After a near miss the pumps run (they move ballast and trim water) and the boat is louder;
     // rigged for silent running they stop and the water stays.
     let flood = |silent: bool| {
         let mut w = World::new(at(0.0, 0.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);
@@ -825,13 +893,13 @@ fn pumps_are_heard_and_silent_running_stops_them() {
     let (early, late, pumping, noise, quiet) = flood(false);
     eprintln!("pumping: flooding {early:.4} -> {late:.4}, noise {noise:.3} vs {quiet:.3}");
     assert!(pumping && noise > quiet + 0.05, "{noise} {quiet}");
-    assert!(late < early);
+    // The pumps move ballast and trim water, not flood water: the water stays.
+    assert!(late >= early - 1e-9, "{early} {late}");
     let (early, late, pumping, noise, quiet) = flood(true);
     eprintln!("silent: flooding {early:.4} -> {late:.4}, noise {noise:.3} vs {quiet:.3}");
     assert!(!pumping && noise <= quiet + 1e-9);
-    // The water rises while quiet until the boat sinks 20 m past the ordered depth; then
-    // the crew pumps anyway and she survives.
-    assert!(early > 0.015 && late < early, "{early} {late}");
+    // The water rises while quiet (the crew is not clearing it either).
+    assert!(early > 0.015, "{early} {late}");
 }
 
 // The observer's rule of thumb for escorts after an attack (the observer, 2026-12-12, from

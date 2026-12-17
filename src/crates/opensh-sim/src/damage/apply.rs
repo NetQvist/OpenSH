@@ -4,7 +4,8 @@
 use super::*;
 
 /// A cargo explosion inside `source` (`fire`): an `Explosion` event and its hits on every
-/// other live hull (falloff of [`explosion_effect`]; contact within [`CONTACT_RADIUS`]),
+/// other live hull (falloff of [`explosion_effect`]; contact within [`CONTACT_RADIUS`]; with
+/// a `range`, none beyond it: the cargo explosion's reach),
 /// applied at once with a `Damaged` event per hull. The source takes the full charge
 /// against its girder with the critical roll (magazine) but no new hole: the blast vents
 /// through the decks, and the hit that set it off has already holed the hull.
@@ -13,6 +14,7 @@ pub(crate) fn explode(
     source: UnitId,
     position: DVec3,
     strength: f64,
+    range: Option<f64>,
     salt: u64,
     events: &mut Vec<SimEvent>,
 ) {
@@ -64,7 +66,11 @@ pub(crate) fn explode(
         .filter_map(|id| {
             let hull = state.damage.rows[id.index()].hull?;
             let (d, ..) = hull_relation(&state.bodies[id.index()], &hull.dims, position);
-            let charge = explosion_effect(strength, d);
+            // A cargo explosion reaches only its own range (`fire`, `CargoExplosionRange`).
+            let charge = match range {
+                Some(r) => depth_charge_effect(strength, d, r),
+                None => explosion_effect(strength, d),
+            };
             (charge > 0.0).then_some(Hit {
                 unit: id,
                 position,

@@ -485,7 +485,7 @@ impl DamageState {
 
     /// Flooding not under control in unit `id`'s hull: a leak or a hole the crew is still
     /// working on, or water the crew cannot stop coming in faster than the pumps clear it
-    /// (`RepairState::uncontrolled`). A breach the pumps keep up with is under control,
+    /// (`RepairState::uncontrolled`). A breach the crew clears as fast as it comes in is under control,
     /// though it is not sealed at sea.
     pub fn flooding_unchecked(&self, id: UnitId) -> bool {
         let Some(row) = self.rows.get(id.index()) else {

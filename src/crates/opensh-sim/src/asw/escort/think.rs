@@ -36,7 +36,6 @@ pub(super) struct Pending {
 pub(super) struct Situation {
     id: UnitId,
     body: crate::state::Body,
-    keel: f64,
     max_speed: f64,
     /// The sprint to a datum: the ship's telegraph Ahead Full (m/s; *data*).
     run_speed: f64,
@@ -44,9 +43,6 @@ pub(super) struct Situation {
     best: Option<(UnitId, Fix, u8)>,
     relayed: bool,
     partner_creeping: bool,
-    /// The sonar's lowest elevation (`AcousticSet::elevations`, the larger end), if it
-    /// has one.
-    sonar_low: Option<f64>,
     aim_roll: (f64, f64, f64),
     stars: u32,
 }
@@ -137,12 +133,25 @@ pub(super) fn think_one(
     let tick = ctx.tick;
     let s = situation(state, i, ctx);
     let (id, body) = (s.id, s.body);
-    // Depth from the range at which the sonar lost the contact under its beam.
+    // The sonar's echo, for the range it holds the contact at.
     let held = state.asw.rows[i]
         .target
         .and_then(|t| state.sensors.acoustic.sonar_fix(id, t));
     let row = &mut state.asw.rows[i];
     let (fresh_quality, fix_age) = take_fix(row, &s, held, tick);
+    // The hunted boat's real depth: depth charges are set to it
+    // (twoteam/behaviour_spec_two_team.md 2.4 (A); `run_patterns`).
+    let depth = row
+        .target
+        .filter(|t| {
+            state
+                .units
+                .get(t.index())
+                .is_some_and(|u| u.alive && u.kind == UnitKind::Submarine)
+        })
+        .map(|t| state.bodies[t.index()].depth());
+    let row = &mut state.asw.rows[i];
+    row.depth = depth;
 
     // Mode changes.
     let was = row.mode;
@@ -222,7 +231,6 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
     let (escorts, own) = (&ctx.escorts, &ctx.own);
     let id = UnitId(i as u32);
     let body = state.bodies[i];
-    let keel = body.depth() + state.damage.hull(id).map_or(0.0, |h| h.draft);
     let (max_speed, run_speed) = match &state.class_of(id).params {
         crate::state::ClassParams::Ship(p) => (
             p.max_speed(),
@@ -248,11 +256,6 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
             state.asw.rows[i].partner = None;
         }
     }
-    let sonar_low = state
-        .sensors
-        .acoustic
-        .sonar_set(id)
-        .map(|set| set.elevations.1);
     let attacks = state.asw.rows[i].attacks;
     let aim_roll = (
         roll(state, Tick(u64::from(attacks)), id, 0xA1),
@@ -263,21 +266,19 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
     Situation {
         id,
         body,
-        keel,
         max_speed,
         run_speed,
         best,
         relayed,
         partner_creeping,
-        sonar_low,
         aim_roll,
         stars,
     }
 }
 
-/// The contact's depth from where the sonar lost it under the beam (`held`: the sonar's
-/// fix on the target), and new knowledge from the best fix. Returns the quality of a fresh
-/// fix and the age of the escort's fix (s).
+/// The range at which the sonar holds the contact (`held`: the sonar's fix on the target),
+/// and new knowledge from the best fix. Returns the quality of a fresh fix and the age of
+/// the escort's fix (s).
 pub(super) fn take_fix(
     row: &mut Escort,
     s: &Situation,
@@ -288,14 +289,7 @@ pub(super) fn take_fix(
     let echo = held.filter(|f| age(tick, f.at) <= 2.0 * DT);
     match (echo, row.sonar_range) {
         (Some(f), _) => row.sonar_range = Some(horizontal_hypot(f.position - body.position)),
-        (None, Some(r)) if held.is_none_or(|f| age(tick, f.at) > FRESH) => {
-            if row.mode == EscortMode::Attack
-                && r < LOST_UNDER_BEAM
-                && let Some(low) = s.sonar_low
-            {
-                let down = (low - std::f64::consts::FRAC_PI_2).max(0.01);
-                row.depth = Some(r * down.tan() + s.keel);
-            }
+        (None, Some(_)) if held.is_none_or(|f| age(tick, f.at) > FRESH) => {
             row.sonar_range = None;
         }
         _ => {}
@@ -577,7 +571,6 @@ pub(super) fn steer(
                         let approach = Approach {
                             body: &body,
                             cfg,
-                            doctrine: &ctx.doctrine,
                             fix_age,
                             aim_roll: s.aim_roll,
                             speed,

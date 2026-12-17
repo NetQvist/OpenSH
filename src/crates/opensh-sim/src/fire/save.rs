@@ -17,7 +17,9 @@ persist_enum!(FireKind { Small, Big, Oil });
 persist_struct!(Fire {
     kind,
     intensity,
-    fuel
+    fuel,
+    // Saves before ship fires followed their zone's damage: no least size.
+    floor [if_saved]
 });
 persist_struct!(Pending {
     zone,
@@ -38,7 +40,6 @@ persist_struct!(Row {
     damage,
     fires,
     cooked,
-    heat_catch,
     pending,
     // Saves before the zones' named effects: none played yet.
     effects_done [if_saved]
@@ -50,6 +51,7 @@ impl Default for Fire {
             kind: FireKind::Small,
             intensity: 0.0,
             fuel: 0.0,
+            floor: 0.0,
         }
     }
 }
@@ -106,11 +108,11 @@ mod tests {
                     kind: FireKind::Big,
                     intensity: 0.731_234_567_89,
                     fuel: 42.0,
+                    floor: 0.5,
                 }),
                 None,
             ],
             cooked: vec![false, true, false],
-            heat_catch: vec![None, Some(true), Some(false)],
             pending: vec![Pending {
                 zone: 2,
                 effect: 9.5,

@@ -84,6 +84,18 @@ impl Env {
         work_speed(self.strength[at.id()], team)
     }
 
+    /// Speed of the crew clearing flood water from a hull compartment ([`work_speed`]): as
+    /// [`Env::speed`], but the men work in a room however full it is (the page's recovery
+    /// clock runs from a full room; the spec's full room takes the same time as a full
+    /// repair); 0 when silent, the room destroyed or nobody there.
+    pub(super) fn clear_speed(&self, row: &Row, at: Compartment, team_here: bool) -> f64 {
+        if self.silent || equipment::hull_index(at).is_none_or(|c| row.destroyed[c]) {
+            return 0.0;
+        }
+        let team = (team_here && self.team > 0.0).then_some(self.team_strength);
+        work_speed(self.strength[at.id()], team)
+    }
+
     /// Seconds per whole item of damage at share `d` for structure (`equipment` false) or
     /// equipment, before the crew's speed.
     pub(super) fn pace(&self, d: f64, equipment: bool) -> f64 {
@@ -151,6 +163,13 @@ pub(super) fn urgency(row: &Row, at: Compartment) -> f64 {
         && row.hole_inflow(c) > 0.0
     {
         return 2.5e6 + row.hole_inflow(c);
+    }
+    // Water standing in the room: the crew clears it before the structure and the items.
+    if let Some(c) = hull
+        && !row.destroyed[c]
+        && row.flooded[c] > 0.0
+    {
+        return 2.2e6 + row.fill(c);
     }
     let structure = place_structure(row, at);
     if structure > LOCAL_LIMIT {

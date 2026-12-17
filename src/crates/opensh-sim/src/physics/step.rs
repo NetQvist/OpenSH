@@ -151,7 +151,7 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
         row.diesels,
         charging,
         hurt.battery_drain && row.motors,
-        hurt.boost.battery,
+        hurt.boost.battery * hurt.battery_health.max(model::MIN_BATTERY_HEALTH),
     );
     // The screws' wash over the rudder and the stern planes (the observer, 2026-12-12):
     // none from screws without power or out of the water.
@@ -369,8 +369,14 @@ pub(super) fn submarine_dynamics(
     };
     if row.snorkelling {
         dynamics.max_speed = max_speed;
-    } else if !diesel_drive && row.battery <= 0.0 {
-        dynamics.max_speed = 0.0;
+    } else if !diesel_drive {
+        // The usable motor power falls with the charge (twoteam/behaviour_spec_two_team.md
+        // 1.1 (A)); a flat battery gives none. Only with limited batteries.
+        if row.battery <= 0.0 {
+            dynamics.max_speed = 0.0;
+        } else if hurt.battery_drain {
+            dynamics.max_speed *= model::battery_speed_factor(row.battery);
+        }
     }
     dynamics.max_speed *= hurt.speed_factor * hurt.plant;
     // A diesel upgrade (`SpeedBoost`) raises the diesels' top speed, not the snorkel's.

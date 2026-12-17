@@ -14,9 +14,6 @@ pub(crate) struct ReachLook {
     cfg: VisualConfig,
     kf: f64,
     night_visibility: f64,
-    visibility_scale: f64,
-    /// A visibility field (`weather::visibility_at`) varies the visibility by place.
-    field: bool,
     realistic: bool,
     /// The data set's moonlight and the moon's weight (`moonlit`).
     moonlit: Option<(factors::Moonlight, f64)>,
@@ -37,17 +34,12 @@ fn brightest(state: &SimState) -> f64 {
 impl ReachLook {
     /// The light and constants of `state` now.
     pub(crate) fn new(state: &SimState) -> Self {
-        let (env, cfg, visibility_scale) = light(state);
+        let (env, cfg, _) = light(state);
         Self {
             env,
             cfg,
             kf: (cfg.fog_factor * cfg.family_fog).clamp(0.0, 1.0),
             night_visibility: state.tuning.night_visibility,
-            visibility_scale,
-            field: state
-                .weather
-                .as_ref()
-                .is_some_and(|w| w.varies_by_position()),
             realistic: state.realism.realistic_sensors,
             moonlit: moonlit(state),
             brightest: brightest(state),
@@ -94,18 +86,12 @@ impl Reach {
         };
         let through_periscope =
             info.kind == UnitKind::Submarine && body.depth() > SURFACED_MAX_DEPTH;
-        let mut cap = f64::INFINITY;
-        if info.kind == UnitKind::Aircraft {
-            cap = cap.min(cfg.aircraft_range);
-        }
-        if through_periscope {
-            cap = cap.min(cfg.periscope_range);
-        }
-        let visibility = if look.field {
-            crate::weather::visibility_at(state, body.position) * look.visibility_scale
-        } else {
-            f64::INFINITY
-        };
+        let cap = cfg.eye_cap(
+            info.player,
+            info.kind == UnitKind::Aircraft,
+            through_periscope,
+        );
+        let visibility = f64::INFINITY;
         let a = &state.sensors.acoustic;
         let hydrophone = a.hydrophone(id).map_or(0.0, |s| s.max_range);
         let sonar = a
@@ -168,10 +154,7 @@ impl Reach {
             flare: state
                 .asw
                 .illumination(state.bodies[ti].position, state.tick),
-            visibility: look.field.then(|| {
-                crate::weather::visibility_at(state, state.bodies[ti].position)
-                    * look.visibility_scale
-            }),
+            visibility: None,
             moonlit: look.moonlit,
         };
         let Some(s) = shown_target(state, &look.cfg, look.env, ti, lit, look.night_visibility)
@@ -190,9 +173,6 @@ impl Reach {
         }
         let cfg = &look.cfg;
         let mut env = look.env;
-        if look.field {
-            env.visibility = f64::INFINITY;
-        }
         // The brightest light any place gives a target, its backdrop included.
         env.daylight = env.daylight.max(look.brightest);
         let shown = Shown {

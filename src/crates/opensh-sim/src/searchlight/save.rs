@@ -13,7 +13,7 @@ persist_struct!(Searchlight {
     reach [if_saved],
     cone_deg [if_saved],
     color [if_saved],
-});
+} [skip: yaw, elev, trained, offset, dir, rate, level]);
 persist_struct!(SearchlightState { lights });
 
 #[cfg(test)]
@@ -34,6 +34,7 @@ mod tests {
                     reach: 4000.0,
                     cone_deg: 5.0,
                     color: 0xFFFFFF,
+                    ..Searchlight::default()
                 },
                 Searchlight {
                     unit: None,
@@ -44,6 +45,7 @@ mod tests {
                     reach: 0.0,
                     cone_deg: 0.0,
                     color: 0,
+                    ..Searchlight::default()
                 },
             ],
         };

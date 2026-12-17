@@ -281,14 +281,20 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   0.4 × wind (m, wind in m/s) fails with a chance of 98 % at or above wind / 4, falling
   linearly to 0 at 0.4 × wind (the period rates act through the pistols), and then runs at
   25 m (`wave_depth_fault`; `tuning::TorpedoTuning::wave_failure_chance`).
-- *Wakes* (`weapons::wake`): `TorpedoParams::propulsion` from the designation (`G7a` steam,
-  `G7e`/`G7es` electric, `G7ut` turbine; data names; manual: steam highly visible, electric
-  essentially wakeless). `wake::sighted_torpedoes(state, ship)` lists the running steam or
-  turbine torpedoes a live ship (or surfaced boat) sees within `wake_range` = 1500 m
-  *(guess)* × (0.2 + 0.8 daylight) × (1 − H_s / 4 m), capped by the visibility, with the
-  closest approach, its time and a `threat` flag (passes within half the hull length +
-  30 m); `wake::comb_course` is the turn that combs the track. The AI helmsmen comb the
-  nearest threatening wake they see ("AI").
+- *Torpedoes seen by lookouts* (`weapons::wake`): a ship turns away from a torpedo only
+  when a lookout sees it, within a few hundred metres, never beyond about 600 m, much less
+  often at night or in a sea; steam and electric alike (twoteam/behaviour_spec_two_team.md
+  2.9 (A)). Per ship and torpedo one fixed draw decides whether its lookouts see it at all,
+  with the chance `sight_chance` = (0.2 + 0.8 daylight) × (1 − H_s / 4 m) (`NIGHT_SHARE`,
+  `LOST_IN_WAVES`, *guesses*), and a second the distance from which they do,
+  `sight_distance` = 0.3–1 × `SIGHT_MAX` 600 m (180–600 m; `SIGHT_MIN_SHARE` *guess*),
+  capped by the visibility. `wake::sighted_torpedoes(state, ship)` lists the running
+  torpedoes of any drive a live ship (or surfaced boat) sees, with the closest approach, its
+  time and a `threat` flag (passes within half the hull length + 30 m);
+  `wake::comb_course` is the turn that combs the track. The AI helmsmen comb the nearest
+  threatening torpedo they see ("AI"). The drive (`TorpedoParams::propulsion` from the
+  designation: `G7a` steam, `G7e`/`G7es` electric, `G7ut` turbine) still decides the
+  visible surface wake (rendering).
 
 **Open:** decoys and seeker search patterns;
 external reserve transfer

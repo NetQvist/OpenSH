@@ -59,7 +59,7 @@ pub const SHELL_WATERLINE_BAND: f64 = 0.8;
 /// [`SHELL_STRUCTURE`], never past destruction (a hole above the water does not flood
 /// it). A round on the tower, the deck casing or the flak also damages that zone's own
 /// structure ([`boat_shell_hit`]). Emits `Damaged`. Returns the boat's location the round
-/// struck, where it may hurt the men (`guns::wound_crew`): the zone outside the pressure
+/// struck, where the men there are hit by the damage (`crew::Crew::hit_by_damage`): the zone outside the pressure
 /// hull, or the compartment a round through the hull burst in; `None` otherwise (ships,
 /// a round the hull's armour held off).
 pub(crate) fn shell_hit(
@@ -317,6 +317,14 @@ pub(super) fn compartment_hit(
     row.zone_damage[c] += inside;
     report_compartment(row, unit, c, was, tick, events);
     let zone = *row.zone(c);
+    // The men inside are hit for the share of the room's hit points it lost (a room
+    // wrecked from whole costs 1 share; nothing more once it is destroyed).
+    if let Some(slot) = row.crew_share.get_mut(c) {
+        let total = zone.hit_points * ZONE_HP_SCALE;
+        if total > 0.0 {
+            *slot += (row.zone_damage[c].min(total) - was.min(total)) / total;
+        }
+    }
     if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
         row.destroyed[c] = true;
         row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);

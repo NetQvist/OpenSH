@@ -26,6 +26,8 @@ impl Default for VisualConfig {
             periscope_range: 6000.0,
             ai_min_height: 0.0,
             aircraft_range: AIRCRAFT_VISUAL_RANGE,
+            ai_range: f64::INFINITY,
+            watch_range: f64::INFINITY,
         }
     }
 }
@@ -101,8 +103,33 @@ impl VisualConfig {
             .filter(|r| r.is_finite() && *r > 0.0)
         {
             c.aircraft_range = r;
+            c.ai_range = r;
+        }
+        if let Some(r) = sensor_set_value(vfs, BOAT_SENSORS, "SensorData", "Visual", "MaxRange")
+            .filter(|r| r.is_finite() && *r > 0.0)
+        {
+            c.watch_range = r;
         }
         c
+    }
+
+    /// The longest range an observer's eyes reach (m): an AI lookout is capped by the
+    /// `AI_Visual` set, an aircraft by its own set, the player's bridge watch (a boat not
+    /// looking through a periscope) by the `Visual` set, a periscope by its set.
+    pub(super) fn eye_cap(&self, player: bool, aircraft: bool, through_periscope: bool) -> f64 {
+        let mut cap = f64::INFINITY;
+        if !player {
+            cap = cap.min(self.ai_range);
+        }
+        if aircraft {
+            cap = cap.min(self.aircraft_range);
+        }
+        if through_periscope {
+            cap = cap.min(self.periscope_range);
+        } else if player && !aircraft {
+            cap = cap.min(self.watch_range);
+        }
+        cap
     }
 }
 

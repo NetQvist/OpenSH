@@ -249,7 +249,10 @@ fn barriers(
         if !f.active_at(now) {
             continue;
         }
-        let threatened = if ship {
+        // A minefield hurts everyone (twoteam/behaviour_spec_two_team.md 11.2 (A)).
+        let threatened = if f.kind == crate::hazards::FieldKind::Mines {
+            true
+        } else if ship {
             f.owner.threatens_ship(info.side)
         } else {
             f.owner.threatens(info.side)

@@ -169,11 +169,3 @@ pub fn hole_diameter(calibre: Option<f64>, ammo: AmmoKind, damage: &AmmoDamage) 
 /// Dispersion of aircraft guns against surface targets as a multiple of a steady mount's.
 /// *Guess* (a few per cent of strafing rounds hit a boat).
 pub const AIRCRAFT_GUN_SPREAD: f64 = 10.0;
-/// Chance per hit on a surfaced boat's tower to wound a man on deck (bridge, guns) at the
-/// reference effect 5 (20 mm), scaled with the effect up to [`WOUND_CHANCE_MAX`]. *Guess.*
-pub const WOUND_CHANCE: f64 = 0.15;
-/// Largest chance of a wound per tower hit. *Guess* (most splinters miss the few men on
-/// the bridge).
-pub const WOUND_CHANCE_MAX: f64 = 0.5;
-/// Hit points a wound costs. *Guess.*
-pub const WOUND_DAMAGE: f64 = 40.0;

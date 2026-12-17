@@ -78,16 +78,9 @@ fn visual_terms(
     });
     // The periscopes move first; then what each boat sees through them and shows of them.
     periscope::update(state, events);
-    let (env, cfg, visibility_scale) = light(state);
-    local_visibility_terms(
-        state,
-        local_visibility,
-        n,
-        env,
-        &play,
-        visibility_scale,
-        gone,
-    );
+    let (env, cfg, _) = light(state);
+    // One weather everywhere (no fronts): no visibility field, the environment's applies.
+    local_visibility.clear();
     // `RealisticSensors` off: the player's own lookouts and periscope are not limited by
     // the weather (fog, rain, spray, waves; `documentation/simulation/sensors.md`,
     // "Realistic sensors").
@@ -148,40 +141,6 @@ fn visual_terms(
         widest,
         realistic,
         night_visibility,
-    }
-}
-
-/// Weather by position: the visibility at each unit in play (a step of [`visual_terms`]).
-fn local_visibility_terms(
-    state: &SimState,
-    local_visibility: &mut Vec<f64>,
-    n: usize,
-    env: SensorEnvironment,
-    play: &[UnitId],
-    visibility_scale: f64,
-    gone: impl Fn(&SimState, UnitId) -> bool,
-) {
-    local_visibility.clear();
-    if state
-        .weather
-        .as_ref()
-        .is_some_and(|w| w.varies_by_position())
-    {
-        // Units streamed out of the patrol (`removed`) are never looked at.
-        let visibility_at = crate::weather::visibility_field(state);
-        fill_live(
-            local_visibility,
-            n,
-            env.visibility,
-            play.iter().copied(),
-            |id| {
-                if gone(state, id) {
-                    env.visibility
-                } else {
-                    visibility_at(state.bodies[id.index()].position) * visibility_scale
-                }
-            },
-        );
     }
 }
 

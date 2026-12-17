@@ -192,19 +192,28 @@ impl Crew {
         self.repairing = repairing;
     }
 
-    /// Wounds a man by `damage` hit points; at 0 he dies. The crew's morale changes by the
-    /// rank's `Wounded` / `Dead`. Returns his health afterwards (`None`: no such man).
+    /// Hurts a man by `damage` hit points. A first hit that would take all his hit points
+    /// wounds him instead (he keeps [`WOUNDED_HIT_POINTS`], twoteam/
+    /// behaviour_spec_two_team.md 1.5 (A)); a hit on a wounded man that takes what he has
+    /// left kills him. The crew's morale changes by the rank's `Wounded` / `Dead`. Returns
+    /// his health afterwards (`None`: no such man).
     pub fn wound(&mut self, member: u16, damage: f64) -> Option<Health> {
         let m = self.members.get_mut(usize::from(member))?;
         if !m.alive() {
             return Some(Health::Dead);
         }
-        m.hit_points = (m.hit_points - damage.max(0.0)).max(0.0);
-        m.health = if m.hit_points <= 0.0 {
-            Health::Dead
+        let damage = damage.max(0.0);
+        if damage >= m.hit_points && m.health == Health::Healthy {
+            m.hit_points = WOUNDED_HIT_POINTS.min(m.hit_points);
+            m.health = Health::Wounded;
         } else {
-            Health::Wounded
-        };
+            m.hit_points = (m.hit_points - damage).max(0.0);
+            m.health = if m.hit_points <= 0.0 {
+                Health::Dead
+            } else {
+                Health::Wounded
+            };
+        }
         let health = m.health;
         let dead = health == Health::Dead;
         self.change_morale(|r| if dead { r.dead } else { r.wounded });
@@ -214,8 +223,46 @@ impl Crew {
 
     /// Kills a man (a hit point loss of all he has).
     pub fn kill(&mut self, member: u16) -> Option<Health> {
-        let hp = self.members.get(usize::from(member))?.hit_points;
-        self.wound(member, hp.max(1.0))
+        let m = self.members.get_mut(usize::from(member))?;
+        if m.alive() {
+            m.hit_points = 0.0;
+            m.health = Health::Dead;
+            self.change_morale(|r| r.dead);
+            self.recompute();
+        }
+        Some(Health::Dead)
+    }
+
+    /// Damage to compartment `c` (`share`: the part of its hit points it lost) hits the men
+    /// in it: each is hit with the chance `share` times the compartment's exposure
+    /// (`[DAMAGE]`: the share of his compartment's damage that reaches a man), so a room
+    /// wrecked from whole costs about one man in ten and an exposed gun crew nearly all.
+    /// `draw(k)` is a uniform number in [0, 1) for the k-th man. A first hit wounds, a second
+    /// kills ([`Crew::wound`], twoteam/behaviour_spec_two_team.md 1.5 (A)). Returns the men
+    /// hit.
+    pub fn hit_by_damage(
+        &mut self,
+        c: Compartment,
+        share: f64,
+        mut draw: impl FnMut(u16) -> f64,
+    ) -> u32 {
+        let chance = (self.rules.exposure.of(c) * share).clamp(0.0, 1.0);
+        if chance <= 0.0 {
+            return 0;
+        }
+        let mut hit = 0;
+        let mut men = self.members_in(c);
+        if c == Compartment::DeckGun {
+            // The men up on deck from the quarters stand with the gun crew.
+            men.extend_from_slice(self.on_deck());
+        }
+        for k in men {
+            if self.members[usize::from(k)].alive() && draw(k) < chance {
+                self.wound(k, f64::INFINITY);
+                hit += 1;
+            }
+        }
+        hit
     }
 
     /// Changes every living man's morale by his rank's value, clamped to the rank.

@@ -1,4 +1,4 @@
-//! Fires: ignition by hits, spread, burning out, damage control, cargo explosions and
+//! Fires: ignition by damage share, damage control of boat fires, cargo explosions and
 //! burning oil (synthetic classes with the fallback burn zones).
 
 use crate::common::target_scenario as scenario;
@@ -71,81 +71,53 @@ fn count(events: &[SimEvent], f: impl Fn(&SimEventKind) -> bool) -> usize {
 }
 
 #[test]
-fn a_torpedoed_tanker_often_burns_and_spills_burning_oil() {
-    let (mut burned, mut spilled, mut still) = (0, 0, 0);
-    for seed in 1..=20 {
-        let (mut state, t) = scenario(seed, tanker());
-        let at = state.bodies[t.index()].position + DVec3::new(0.0, -4.0, 0.0);
-        let ev = explosion(&state, at, 2000.0, Some(t));
-        // Burning oil lasts `OIL_LIFE` (110 s): note a spill while it burns.
-        let mut ev = ev;
-        let mut spill = false;
-        for _ in 0..120 {
-            ev = run(&mut state, 1.0, ev);
-            spill |= !state.fire.oil_of(t).is_empty();
-        }
-        let oil = count(&ev, |k| {
-            matches!(
-                k,
-                SimEventKind::FireStarted {
-                    kind: FireKind::Oil,
-                    ..
-                }
-            )
-        });
-        burned += usize::from(oil > 0);
-        spilled += usize::from(spill);
-        let snap = Snapshot::capture(&state);
-        let v = snap.unit(t).unwrap();
-        assert_eq!(v.fires, state.fire.spots(t), "the snapshot shows the fires");
-        assert!(v.fires.iter().all(|f| f.intensity > 0.0 && f.size >= 1.0));
-        still += usize::from(!v.fires.is_empty());
+fn a_hit_lights_a_zone_by_its_damage_share_without_a_roll() {
+    // A freighter's deck cargo zone (fallback: 20 hit points, a small fire from 40 %): the
+    // same burst lights the same fire on every seed, sized by how far past 40 % it is.
+    let mut seen = Vec::new();
+    for seed in 1..=5 {
+        let (mut state, t) = scenario(seed, ship_class("freighter", 120.0, 17.0, 7.5, 9000.0, 102));
+        let zone = state
+            .fire
+            .zones(t)
+            .iter()
+            .position(|z| z.fire.is_some())
+            .unwrap();
+        let centre = state.fire.zones(t)[zone].centre;
+        let at = opensh_sim::fire::world_position(&state.bodies[t.index()], centre);
+        let ev = explosion(&state, at, 300.0, None);
+        let ev = run(&mut state, 5.0, ev);
+        assert!(count(&ev, |k| matches!(k, SimEventKind::FireStarted { .. })) >= 1);
+        let spot = state
+            .fire
+            .spots(t)
+            .into_iter()
+            .find(|f| f.zone as usize == zone);
+        seen.push(spot.expect("the zone burns").intensity);
+        // No growth on a clock: a minute later the fire is the same size.
+        run(&mut state, 60.0, Vec::new());
+        let later = state
+            .fire
+            .spots(t)
+            .into_iter()
+            .find(|f| f.zone as usize == zone);
+        assert_eq!(later.map(|f| f.intensity), Some(seen[seen.len() - 1]));
     }
-    eprintln!(
-        "tanker, one torpedo amidships: caught fire {burned}/20, burning oil {spilled}/20, still burning after 2 min {still}/20"
-    );
-    assert!((5..20).contains(&burned), "{burned}");
-    assert!(spilled > 0 && spilled <= burned);
+    assert!(seen.windows(2).all(|w| w[0] == w[1]), "{seen:?}");
 }
 
 #[test]
-#[ignore = "slow: 6 simulated hours of burning"]
-fn stress_fire_deck_cargo_catches_fire_from_a_shell_burst_and_burns_out() {
-    let (mut state, t) = scenario(3, ship_class("freighter", 120.0, 17.0, 7.5, 9000.0, 102));
-    // A burst on deck amidships (a hold's deck cargo zone at 1.5 m).
-    let zone = state
-        .fire
-        .zones(t)
-        .iter()
-        .position(|z| z.fire.is_some())
-        .unwrap();
-    let centre = state.fire.zones(t)[zone].centre;
-    let at = opensh_sim::fire::world_position(&state.bodies[t.index()], centre);
-    let ev = explosion(&state, at, 300.0, None);
-    let ev = run(&mut state, 10.0, ev);
-    assert!(count(&ev, |k| matches!(k, SimEventKind::FireStarted { .. })) >= 1);
-    assert!(state.fire.burning(t));
-    let integrity = state.damage.integrity(t);
-    // Unfought, the fires grow, spread to the holds and burn down over hours.
-    let ev = run(&mut state, 600.0, Vec::new());
-    let started = count(&ev, |k| matches!(k, SimEventKind::FireStarted { .. }));
-    let peak = state
-        .fire
-        .spots(t)
-        .iter()
-        .map(|f| f.intensity)
-        .fold(0.0, f64::max);
-    eprintln!(
-        "freighter after 10 min: {started} more fires, {} burning, peak {peak:.2}",
-        state.fire.spots(t).len()
-    );
-    assert!(peak > 0.5);
-    assert!(
-        state.damage.integrity(t) < integrity,
-        "fire weakens the hull"
-    );
-    let ev = run(&mut state, 6.0 * 3600.0, Vec::new());
-    assert!(count(&ev, |k| matches!(k, SimEventKind::FireOut { .. })) >= 1);
+fn a_tanker_without_fire_lines_does_not_catch_fire_by_chance() {
+    for seed in 1..=5 {
+        let (mut state, t) = scenario(seed, tanker());
+        let at = state.bodies[t.index()].position + DVec3::new(0.0, -4.0, 0.0);
+        let ev = explosion(&state, at, 2000.0, Some(t));
+        let ev = run(&mut state, 30.0, ev);
+        assert_eq!(
+            count(&ev, |k| matches!(k, SimEventKind::FireStarted { .. })),
+            0
+        );
+    }
 }
 
 #[test]

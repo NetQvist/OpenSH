@@ -257,6 +257,7 @@ impl Hurt {
                 0.0
             },
             battery_drain: state.realism.limited_batteries,
+            battery_health: health(BoatSystem::Batteries).clamp(0.0, 1.0),
             air_limited: state.realism.limited_compressed_air,
             compressor: crate::supplies::compressor_health(state, id),
             no_fuel: state.supplies.out_of_fuel(id),

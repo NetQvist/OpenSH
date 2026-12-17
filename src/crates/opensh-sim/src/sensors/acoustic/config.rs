@@ -39,7 +39,8 @@ pub struct AcousticSet {
     pub beam: f64,
     /// Raw `Sensitivity` (AI sets) — recorded, not used (meaning Unknown).
     pub raw_sensitivity: f64,
-    /// Raw `RPMDetLevel` (boat sets) — recorded, not used (meaning Unknown).
+    /// `RPMDetLevel` (boat sets): a target below this share of its full revolutions is
+    /// not heard (twoteam/behaviour_spec_two_team.md 3.2 (A); 0 = no gate).
     pub rpm_level: f64,
 }
 

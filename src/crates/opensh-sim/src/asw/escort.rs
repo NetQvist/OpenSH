@@ -1,10 +1,14 @@
 //! The escort AI (owner: asw): patrol (the helmsman's route or the convoy's station),
-//! investigate a datum, attack runs with depth-charge patterns or hedgehog salvos, a
-//! creeping attack guided by a partner, search after losing contact, and give up. Model,
+//! investigate a datum (after a torpedo attack the commander's rough fix, passed on one
+//! escort at a time), attack runs rolling depth charges over the expected position or
+//! hedgehog salvos, a creeping attack guided by a partner, search after losing contact,
+//! and give up. Model,
 //! numbers and sources: `documentation/simulation/escorts.md`, "Escorts and depth charges".
 
 use glam::DVec3;
 use opensh_core::angle::{angle_diff, bearing_of, heading_vector, horizontal_hypot};
+
+use crate::tdc::solve::{direction, plane};
 
 use super::doctrine::{Doctrine, Skill};
 use super::{Launcher, LauncherKind, launch, launch_contact, roll};
@@ -12,7 +16,6 @@ use crate::air::RadarSet;
 use crate::command::{Command, Order};
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::KNOT;
-use crate::scratch::refill;
 use crate::sensors::acoustic::{Fix, hostile};
 use crate::state::{SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
@@ -30,26 +33,45 @@ const FRESH: f64 = 5.0;
 /// (`notes/manual/enemy-threats.md`: surfaced boats face ramming; about the range at which
 /// a boat sighted at night or in poor visibility could no longer dive away).
 const RAM_RANGE: f64 = 4000.0;
-/// A sonar contact lost closer than this during an attack run is taken as lost under the
-/// beam: the escort estimates the depth from that range (m). *Guess.*
-const LOST_UNDER_BEAM: f64 = 800.0;
 /// Hydrophone range estimate: the true range × (0.6 .. 1.4), redrawn every 30 s. *Guess.*
 const HYDRO_RANGE_SPREAD: (f64, f64) = (0.6, 0.8);
 /// Hydrophone range estimates are redrawn this often (ticks).
 const HYDRO_ESTIMATE_TICKS: u64 = 600;
-/// Shortest release distance (m).
-const MIN_RELEASE: f64 = 20.0;
+/// Depth charges roll while the escort is within this of the expected position (m).
+/// *Guess* (twoteam/behaviour_spec_two_team.md 2.4 (A): "while its run carries it over the
+/// expected position"; no figure): at 15 kt and one charge every 3 s about nine charges
+/// from the racks on a run straight across.
+const OVER_RADIUS: f64 = 100.0;
+/// A contact held within this long counts as fresh for the rate of the charges (s); an
+/// older one gets them [`OLD_CONTACT_SLOWER`] times less often. *Guess* (2.4 (A): "a fresh
+/// contact", "an old one").
+const FRESH_CONTACT: f64 = 30.0;
+/// Against an old contact the charges roll this many times less often (2.4 (A): "about
+/// half as often").
+const OLD_CONTACT_SLOWER: f64 = 2.0;
+/// Each charge is set to the target's real depth plus or minus up to this (m;
+/// twoteam/behaviour_spec_two_team.md 2.4 (A)); its own `depth_precision` comes on top
+/// ([`super::launch`]).
+pub const DEPTH_SPREAD: f64 = 25.0;
+/// No charges are dropped in water shallower than this (m; 2.4 (A): "about 15 m").
+pub const SHALLOW_WATER: f64 = 15.0;
+/// The escort commander's rough fix on the attacker lies this far from the victim (m;
+/// twoteam/behaviour_spec_two_team.md 2.3 (A): 1.5–2.5 km, after a hit and after a miss).
+pub const FIX_DISTANCE: (f64, f64) = (1500.0, 2500.0);
+/// The alarm reaches the escorts one at a time, nearest first, this far apart (s). *Guess*
+/// (2.3 (A) gives the order, not the step).
+pub const ALARM_STEP: f64 = 20.0;
+/// A torpedo passing a ship of the other side this close is a miss she notices (m).
+/// *Guess* (2.3 (A) gives no distance).
+pub const MISS_NOTICE: f64 = 300.0;
 /// An escort calls a partner within this range (m). *Guess* (voice radio between
 /// escorts of a group).
 const CALL_RANGE: f64 = 12_000.0;
 /// A director keeps this far from the contact (m). *Guess* (outside the attacker's
 /// pattern, inside its own sonar range).
 const DIRECT_RANGE: f64 = 1000.0;
-/// Spacing of the charges of a creeping pattern along the track (m). *Guess.*
+/// Spacing of the charges of a creeping attack along the track (m). *Guess.*
 const CREEP_SPACING: f64 = 25.0;
-/// A creeping pattern has this many times the doctrine's charges. *Guess* (a long
-/// pattern laid slowly).
-const CREEP_FACTOR: u32 = 2;
 /// Bombs in a hedgehog salvo. *Historical*: 24 (\[HH\], `notes/history/asw.md`).
 pub const HEDGEHOG_BOMBS: u32 = 24;
 /// Speed of a hedgehog attack (m/s). *Guess* (slow enough to keep the sonar).
@@ -125,14 +147,15 @@ enum Phase {
     Opening(DVec3, f64),
 }
 
+/// A run over the expected position: charges roll from the racks every `interval` while
+/// the escort is within [`OVER_RADIUS`] of `aim`; the throwers fire once when it comes
+/// abeam.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Run {
-    racks_left: u32,
-    rack_total: u32,
+    aim: DVec3,
     dropped: u32,
     thrown: bool,
     next_drop: Tick,
-    setting: f64,
     interval: f64,
 }
 
@@ -151,6 +174,8 @@ pub(crate) struct Escort {
     fix_at: Option<Tick>,
     since: Tick,
     pub(crate) alarm: Option<DVec3>,
+    /// An alarm on its way to this escort: when it arrives, and the datum.
+    queued_alarm: Option<(Tick, DVec3)>,
     phase: Phase,
     run: Option<Run>,
     attacks: u32,
@@ -188,6 +213,7 @@ impl Escort {
             fix_at: None,
             since: Tick(0),
             alarm: None,
+            queued_alarm: None,
             phase: Phase::Approach,
             run: None,
             attacks: 0,
@@ -227,6 +253,7 @@ impl Escort {
     /// Drops the salvo held back for a unit released for good ([`super::AswState::release`]).
     pub(crate) fn release(&mut self) {
         self.pending_salvo = None;
+        self.queued_alarm = None;
     }
 
     fn ammo(&self) -> u32 {
@@ -440,9 +467,108 @@ pub(crate) fn report_sighting(
     told
 }
 
-/// Escorts near a torpedoed ship of their side get a datum (this tick's hits); at night
-/// under the Raspberry doctrine the torpedoed ship's convoy escorts fire star shells
-/// outward.
+/// A torpedo attack as the attacked ship's side learns of it: the ship, where the torpedo
+/// struck or passed her, the escort commander's rough fix on the attacker, and whether it
+/// exploded (only a hit brings the Raspberry star shells).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Attacked {
+    victim: UnitId,
+    position: DVec3,
+    fix: DVec3,
+    hit: bool,
+}
+
+/// The escort commander's rough fix after `torpedo` struck `victim`
+/// (twoteam/behaviour_spec_two_team.md 2.3 (A)): [`FIX_DISTANCE`] from the victim, on a
+/// bearing between "towards the shooter" and "away from the convoy" (from the middle of
+/// her convoy's other ships; without a convoy, towards the shooter; without a shooter,
+/// back along the torpedo's track).
+fn hit_fix(state: &SimState, torpedo: UnitId, victim: UnitId) -> DVec3 {
+    let tick = state.tick;
+    let at = flat(state.bodies[victim.index()].position);
+    let back = state.bodies[torpedo.index()].heading + std::f64::consts::PI;
+    let toward = state
+        .weapons
+        .run(torpedo)
+        .and_then(|r| state.bodies.get(r.shooter.index()))
+        .map(|b| flat(b.position) - at)
+        .filter(|d| d.length() > 1.0)
+        .map_or(back, bearing_of);
+    let away = state.convoy.convoy_of(victim).and_then(|c| {
+        let (sum, n) = state
+            .live_ids()
+            .filter(|&u| u != victim && state.units[u.index()].alive)
+            .filter(|&u| state.convoy.convoy_of(u) == Some(c))
+            .fold((DVec3::ZERO, 0usize), |(sum, n), u| {
+                (sum + flat(state.bodies[u.index()].position), n + 1)
+            });
+        let out = at - sum / n.max(1) as f64;
+        (n > 0 && out.length() > 1.0).then(|| bearing_of(out))
+    });
+    let away = away.unwrap_or(toward);
+    let salt = 0x7F_0000 + 4 * u64::from(torpedo.0);
+    let share = roll(state, tick, victim, salt);
+    let bearing = toward + share * angle_diff(away, toward);
+    at + heading_vector(bearing) * fix_distance(roll(state, tick, victim, salt + 1))
+}
+
+/// [`FIX_DISTANCE`] for a draw in `[0, 1)`.
+fn fix_distance(r: f64) -> f64 {
+    FIX_DISTANCE.0 + (FIX_DISTANCE.1 - FIX_DISTANCE.0) * r
+}
+
+/// The running torpedoes that passed a ship of the shooter's enemy within [`MISS_NOTICE`]
+/// this tick (their closest approach fell in it), each with the commander's rough fix:
+/// back along the torpedo's track [`FIX_DISTANCE`] from where it passed
+/// (twoteam/behaviour_spec_two_team.md 2.3 (A)).
+fn misses(state: &SimState, out: &mut Vec<Attacked>) {
+    let tick = state.tick;
+    for t in state.live_ids() {
+        let info = &state.units[t.index()];
+        if !info.alive || info.kind != UnitKind::Torpedo {
+            continue;
+        }
+        let Some(run) = state.weapons.run(t) else {
+            continue;
+        };
+        let Some(side) = state.units.get(run.shooter.index()).map(|u| u.side) else {
+            continue;
+        };
+        let tb = state.bodies[t.index()];
+        for s in state.live_ids() {
+            let u = &state.units[s.index()];
+            if !u.alive || u.kind != UnitKind::Ship || !hostile(side, u.side) {
+                continue;
+            }
+            let sb = state.bodies[s.index()];
+            let rel = plane(tb.position) - plane(sb.position);
+            let vel = direction(tb.heading) * tb.speed - direction(sb.heading) * sb.speed;
+            let (along, v2) = (rel.dot(vel), vel.length_squared());
+            // Past the closest approach, which fell within this tick.
+            if v2 <= 0.0 || along <= 0.0 || along > v2 * DT {
+                continue;
+            }
+            if (rel - vel * (along / v2)).length() > MISS_NOTICE {
+                continue;
+            }
+            let r = roll(state, tick, s, 0x7E_0000 + u64::from(t.0));
+            let at = flat(tb.position);
+            out.push(Attacked {
+                victim: s,
+                position: at,
+                fix: at - heading_vector(tb.heading) * fix_distance(r),
+                hit: false,
+            });
+        }
+    }
+}
+
+/// Torpedo attacks reach the escorts: on a hit, a dud's strike or a miss
+/// ([`MISS_NOTICE`]) the attacked ship's side's escorts within
+/// [`super::AswConfig::alarm_range`] of her get the commander's rough fix as their datum,
+/// one at a time, nearest first, [`ALARM_STEP`] apart (twoteam/behaviour_spec_two_team.md
+/// 2.3 (A)); at night under the Raspberry doctrine a torpedoed ship's convoy escorts fire
+/// star shells outward.
 pub(crate) fn alarms(
     state: &mut SimState,
     events: &mut Vec<SimEvent>,
@@ -453,49 +579,90 @@ pub(crate) fn alarms(
     let doctrine = Doctrine::for_date(state.asw.date);
     let night = state.sensors.environment.daylight < NIGHT;
     let super::AswScratch { hits, flares, .. } = scratch;
-    refill(
-        hits,
-        events
-            .iter()
-            .filter(|e| e.tick == tick)
-            .filter_map(|e| match &e.kind {
-                SimEventKind::TorpedoHit {
-                    target, position, ..
-                } => Some((*target, *position)),
-                _ => None,
-            }),
-    );
+    hits.clear();
+    let n = state.units.len();
+    for e in events.iter().filter(|e| e.tick == tick) {
+        let (torpedo, victim, position, hit) = match e.kind {
+            SimEventKind::TorpedoHit {
+                torpedo,
+                target,
+                position,
+            } => (torpedo, target, position, true),
+            SimEventKind::TorpedoDud { torpedo, target } if torpedo.index() < n => (
+                torpedo,
+                target,
+                state.bodies[torpedo.index()].position,
+                false,
+            ),
+            _ => continue,
+        };
+        if victim.index() >= n || torpedo.index() >= n {
+            continue;
+        }
+        hits.push(Attacked {
+            victim,
+            position,
+            fix: hit_fix(state, torpedo, victim),
+            hit,
+        });
+    }
+    misses(state, hits);
     flares.clear();
-    for &(target, position) in hits.iter() {
-        let side = state.units[target.index()].side;
-        let convoy = state.convoy.convoy_of(target);
+    let mut told: Vec<(f64, usize)> = Vec::new();
+    for a in hits.iter() {
+        let side = state.units[a.victim.index()].side;
+        let at = state.bodies[a.victim.index()].position;
+        told.clear();
+        told.extend(
+            state
+                .live_ids()
+                .map(|id| id.index())
+                .filter(|&i| state.units[i].side == side && is_escort(state, i))
+                .map(|i| (horizontal_hypot(state.bodies[i].position - at), i))
+                .filter(|(d, _)| *d <= range),
+        );
+        told.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        for (k, &(_, i)) in told.iter().enumerate() {
+            let due = Tick(tick.0 + (k as f64 * ALARM_STEP / DT).round() as u64);
+            state.asw.rows[i].queued_alarm = Some((due, a.fix));
+        }
+        if !(a.hit && doctrine.raspberry && night) {
+            continue;
+        }
+        let Some(convoy) = state.convoy.convoy_of(a.victim) else {
+            continue;
+        };
         for i in state.live_ids().map(|id| id.index()) {
-            if state.units[i].side != side || !is_escort(state, i) {
+            let id = UnitId(i as u32);
+            if state.units[i].side != side
+                || !is_escort(state, i)
+                || state.convoy.convoy_of(id) != Some(convoy)
+                || state.asw.rows[i].mode != EscortMode::Patrol
+                || star_stock(state, id) <= state.asw.rows[i].stars_fired
+            {
                 continue;
             }
             let p = state.bodies[i].position;
-            if horizontal_hypot(p - position) <= range {
-                state.asw.rows[i].alarm = Some(position);
-            }
-            let id = UnitId(i as u32);
-            if doctrine.raspberry
-                && night
-                && convoy.is_some()
-                && state.convoy.convoy_of(id) == convoy
-                && state.asw.rows[i].mode == EscortMode::Patrol
-                && star_stock(state, id) > state.asw.rows[i].stars_fired
-            {
-                let out = flat(p - position);
-                let dir = if out.length() > 1.0 {
-                    out.normalize()
-                } else {
-                    state.bodies[i].forward()
-                };
-                let r = &mut state.asw.rows[i];
-                r.stars_fired += 1;
-                r.next_star = Tick(tick.0 + (STAR_INTERVAL / DT) as u64);
-                flares.push((id, flat(p + dir * RASPBERRY_OUT)));
-            }
+            let out = flat(p - a.position);
+            let dir = if out.length() > 1.0 {
+                out.normalize()
+            } else {
+                state.bodies[i].forward()
+            };
+            let r = &mut state.asw.rows[i];
+            r.stars_fired += 1;
+            r.next_star = Tick(tick.0 + (STAR_INTERVAL / DT) as u64);
+            flares.push((id, flat(p + dir * RASPBERRY_OUT)));
+        }
+    }
+    // Alarms due arrive (the nearest escort's in the tick of the attack).
+    for i in state.live_ids().map(|id| id.index()) {
+        let r = &mut state.asw.rows[i];
+        if let Some((due, fix)) = r.queued_alarm
+            && due <= tick
+        {
+            r.queued_alarm = None;
+            r.alarm = Some(fix);
         }
     }
     for &(escort, position) in flares.iter() {
@@ -503,17 +670,20 @@ pub(crate) fn alarms(
     }
 }
 
-/// Lays the patterns under way: rack charges one per drop interval off the stern
-/// (alternating racks), the throwers once at the middle of the rack sequence (alternating
-/// port and starboard); every second charge set [`super::AswConfig::layer`] deeper. Fires
-/// the hedgehog salvos decided this tick.
+/// Rolls the depth charges of the runs under way (twoteam/behaviour_spec_two_team.md 2.4
+/// (A), no fixed patterns): one from the racks (in turn) every run interval while the
+/// escort is within [`OVER_RADIUS`] of the expected position, each thrower once when the
+/// position comes abeam (port and starboard in turn); none in water shallower than
+/// [`SHALLOW_WATER`]. Each charge is set to the hunted boat's real depth ±
+/// [`DEPTH_SPREAD`] (its own precision comes in [`super::launch`]); without a boat, the
+/// charge's default depth. The run ends when the escort leaves the expected position or has
+/// nothing left to drop. Fires the hedgehog salvos decided this tick.
 pub(crate) fn run_patterns(
     state: &mut SimState,
-    launches: &mut Vec<(DVec3, f64, usize)>,
+    launches: &mut Vec<(DVec3, usize)>,
     events: &mut Vec<SimEvent>,
 ) {
     let tick = state.tick;
-    let cfg = state.asw.config;
     for i in 0..state.units.len() {
         if let Some((aim, h)) = state.asw.rows[i].pending_salvo.take() {
             fire_hedgehog(state, UnitId(i as u32), aim, &h, events);
@@ -522,61 +692,65 @@ pub(crate) fn run_patterns(
             continue;
         };
         let id = UnitId(i as u32);
-        if !state.units[i].alive {
+        let body = state.bodies[i];
+        if !state.units[i].alive || horizontal_hypot(run.aim - body.position) > OVER_RADIUS {
             state.asw.rows[i].run = None;
             continue;
         }
-        let body = state.bodies[i];
         let length = state.damage.hull(id).map_or(0.0, |h| h.length);
         let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
+        let shallow = state
+            .seabed
+            .depth_at(body.position.x, body.position.z)
+            .is_some_and(|d| d < SHALLOW_WATER);
+        let depth = state.asw.rows[i]
+            .target
+            .filter(|t| {
+                state
+                    .units
+                    .get(t.index())
+                    .is_some_and(|u| u.alive && u.kind == UnitKind::Submarine)
+            })
+            .map(|t| state.bodies[t.index()].depth());
         launches.clear();
         let row = &mut state.asw.rows[i];
-        if run.racks_left > 0 && tick >= run.next_drop {
-            let launchers = &row.launchers;
-            let racks = (0..launchers.len())
-                .filter(|&k| launchers[k].kind == LauncherKind::Rack && launchers[k].ammo > 0);
-            let n = racks.clone().count();
-            if let Some(k) = racks.clone().nth(run.dropped as usize % n.max(1)) {
+        let rack = |l: &Launcher| l.kind == LauncherKind::Rack && l.ammo > 0;
+        if !shallow && tick >= run.next_drop {
+            let n = row.launchers.iter().filter(|l| rack(l)).count();
+            let pick = (0..row.launchers.len())
+                .filter(|&k| rack(&row.launchers[k]))
+                .nth(run.dropped as usize % n.max(1));
+            if let Some(k) = pick {
                 row.launchers[k].ammo -= 1;
-                let setting = run.setting + if run.dropped % 2 == 1 { cfg.layer } else { 0.0 };
-                launches.push((body.position - body.forward() * (length / 2.0), setting, k));
+                launches.push((body.position - body.forward() * (length / 2.0), k));
                 run.dropped += 1;
-                run.racks_left -= 1;
-            } else {
-                run.racks_left = 0;
             }
             run.next_drop = Tick(tick.0 + (run.interval / DT).round().max(1.0) as u64);
         }
-        if !run.thrown && run.dropped * 2 >= run.rack_total {
+        if !shallow && !run.thrown && (run.aim - body.position).dot(body.forward()) <= 0.0 {
             let mut side = -1.0;
             for (k, l) in row.launchers.iter_mut().enumerate() {
                 if l.kind != LauncherKind::Thrower || l.ammo == 0 {
                     continue;
                 }
                 l.ammo -= 1;
-                let setting = run.setting + if k % 2 == 1 { cfg.layer } else { 0.0 };
-                launches.push((body.position + right * side * l.throw_range(), setting, k));
+                launches.push((body.position + right * side * l.throw_range(), k));
                 side = -side;
             }
             run.thrown = true;
         }
-        row.run = if run.racks_left == 0 && run.thrown {
+        row.run = if run.thrown && !row.launchers.iter().any(rack) {
             None
         } else {
             Some(run)
         };
         let attacks = u64::from(row.attacks);
-        for (n, &(pos, setting, k)) in launches.iter().enumerate() {
+        for (n, &(pos, k)) in launches.iter().enumerate() {
             let params = state.asw.rows[i].launchers[k].charge.clone();
-            launch(
-                state,
-                id,
-                pos,
-                setting,
-                &params,
-                attacks * 64 + n as u64,
-                events,
-            );
+            let salt = (attacks * 256 + u64::from(run.dropped)) * 64 + n as u64;
+            let r = roll(state, tick, id, 0xD5_0000_0000 + salt);
+            let setting = depth.unwrap_or(params.default_depth) + DEPTH_SPREAD * (2.0 * r - 1.0);
+            launch(state, id, pos, setting, &params, salt, events);
         }
     }
 }

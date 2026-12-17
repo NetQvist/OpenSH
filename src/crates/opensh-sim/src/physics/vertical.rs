@@ -166,8 +166,9 @@ pub const BLOW_PLANE_RATE: f64 = 0.2;
 /// 30-80 m³/h, trim pump 18-21.5 m³/h (`documentation/simulation/physics-review-submarine.md` item 2); about
 /// 55 m³/h.
 pub const PUMP_RATE: f64 = 15.0;
-/// Depth (m) at which the pumps no longer work against the sea pressure. *Tuning.*
-pub const PUMP_DEPTH: f64 = 200.0;
+/// Depth (m) at which the pumps no longer work against the sea pressure (about 180 m,
+/// twoteam/behaviour_spec_two_team.md 6.16 (A)).
+pub const PUMP_DEPTH: f64 = 180.0;
 /// Water the trim and compensating tanks can take in to make the boat heavier, as a share
 /// of the submerged mass. *Guess* (about 13 t on a Type VIIC).
 pub const TRIM_CAPACITY: f64 = 0.015;

@@ -61,9 +61,7 @@ pub(super) fn observe(
 struct Observer<'a> {
     observer: UnitId,
     body: &'a Body,
-    aircraft_observer: bool,
     ai_observer: bool,
-    through_periscope: bool,
     merchant_observer: bool,
     eye: Option<f64>,
     eye_terms: Option<EyeTerms>,
@@ -121,20 +119,12 @@ impl<'a> Observer<'a> {
         };
         let waves = waves_term(cfg, observer_sea);
         // The observer's own caps on the range.
-        let mut cap = f64::INFINITY;
-        if aircraft_observer {
-            cap = cap.min(cfg.aircraft_range);
-        }
-        if through_periscope {
-            cap = cap.min(cfg.periscope_range);
-        }
+        let cap = cfg.eye_cap(info.player, aircraft_observer, through_periscope);
         let visibility = observer_visibility.unwrap_or(f64::INFINITY);
         Observer {
             observer,
             body,
-            aircraft_observer,
             ai_observer,
-            through_periscope,
             merchant_observer,
             eye,
             eye_terms,
@@ -205,9 +195,7 @@ fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> O
     } = *look;
     let Observer {
         body,
-        aircraft_observer,
         ai_observer,
-        through_periscope,
         merchant_observer,
         lookout,
         unlimited,
@@ -285,12 +273,7 @@ fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> O
         }
     }
     max *= if unlimited { 1.0 } else { s.masking } * lookout;
-    if aircraft_observer {
-        max = max.min(cfg.aircraft_range);
-    }
-    if through_periscope {
-        max = max.min(cfg.periscope_range);
-    }
+    max = max.min(cap);
     if merchant_observer && s.periscope {
         max *= MERCHANT_PERISCOPE_LOOKOUT;
     }

@@ -181,6 +181,10 @@ impl Row {
         }
         let was = self.outer_damage[k];
         self.outer_damage[k] = (was + amount).min(z.hit_points * ZONE_HP_SCALE);
+        let total = z.hit_points * ZONE_HP_SCALE;
+        if total > 0.0 {
+            self.crew_share[BOAT_COMPARTMENTS.len() + k] += (self.outer_damage[k] - was) / total;
+        }
         if was <= 0.0 && self.outer_damage[k] > 0.0 {
             events.push(SimEvent {
                 tick,
@@ -232,7 +236,7 @@ impl Row {
         self.capacity[c] * share / zone.flooding_time.max(1.0)
     }
 
-    /// No repair work anywhere ([`repair::upkeep`]'s fast path): no leak, no hole letting
+    /// No repair work anywhere ([`repair::upkeep`]'s fast path): no leak, no water standing in a compartment that stands, no hole letting
     /// water in, no structure damage in a compartment that stands or in a zone outside the
     /// hull, no damage on an item that is not destroyed. Every location's urgency is then 0
     /// and the team has nothing to do.
@@ -242,6 +246,7 @@ impl Row {
             && (0..n).all(|c| {
                 (self.destroyed[c] || self.zone_damage[c] <= 0.0) && self.hole_inflow(c) <= 0.0
             })
+            && (0..n).all(|c| self.destroyed[c] || self.flooded[c] <= 0.0)
             && !self.outer_damage.iter().any(|&d| d > 0.0)
             && self
                 .item_damage

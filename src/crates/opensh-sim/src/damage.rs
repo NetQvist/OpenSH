@@ -479,6 +479,11 @@ struct Row {
     /// Where each outer zone lies along the hull (metres forward of midships), from its
     /// `.zon` box ([`equipment::outer_spans`]); `None` without a box.
     outer_spans: [Option<[f64; 2]>; 3],
+    /// Share of each location's hit points (index as [`equipment::location_index`]: the eight
+    /// hull compartments, tower, deck casing, flak) its structure lost since the crew was last
+    /// told: the men there are hit for it (`crew::Crew::hit_by_damage`, twoteam/
+    /// behaviour_spec_two_team.md 1.5 (A)). Not saved.
+    crew_share: [f64; 11],
 }
 
 /// Equal lengths along a hull of `length` m for the compartments a boat has (stern first;

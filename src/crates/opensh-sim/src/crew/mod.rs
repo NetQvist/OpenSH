@@ -35,7 +35,8 @@ pub use arrange::Arrangement;
 pub use posts::Post;
 
 pub use data::{
-    BoatLayout, CrewRules, EfficiencyRow, FatigueRates, RankParams, load_crew, tier_for_crew_rating,
+    BoatLayout, CrewRules, EfficiencyRow, Exposure, FatigueRates, RankParams, load_crew,
+    tier_for_crew_rating,
 };
 
 /// Number of compartment ids (`[FATIGUE_COEF]` blocks 0..11, menu strings 245..256).
@@ -582,6 +583,10 @@ pub struct Crew {
     /// `on_deck`; `None` while they are below.
     deck_since: Option<crate::time::Tick>,
 }
+
+/// Hit points a man keeps when a first hit wounds him (he then mends in the quarters; the
+/// next hit kills him). twoteam/behaviour_spec_two_team.md 1.5 (A): "just above 0".
+pub const WOUNDED_HIT_POINTS: f64 = 1.0;
 
 /// Effect of a wounded man relative to a healthy one. *(guess)*
 pub const WOUNDED_EFFECT: f64 = 0.5;

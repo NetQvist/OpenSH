@@ -47,6 +47,7 @@ fn rules() -> CrewRules {
             })
             .collect(),
         fatigue,
+        exposure: Default::default(),
     }
 }
 
@@ -450,6 +451,31 @@ fn crew_orders() {
         Err(CrewRefusal::SameCompartment)
     );
     assert_eq!(c(&w).last_refusal(), Some(CrewRefusal::SameCompartment));
+}
+
+/// Damage to a room hits its men by the room's exposure; a first hit wounds, a second kills
+/// (twoteam/behaviour_spec_two_team.md 1.5 (A)).
+#[test]
+fn damage_hits_men_by_exposure_wound_then_kill() {
+    let mut w = world();
+    let crew = w.state.crew.get_mut(w.boat).unwrap();
+    let men = crew.members_in(Compartment::RadioRoom);
+    // A wrecked enclosed room (exposure 0.1) with draws below the chance hits every man...
+    assert_eq!(
+        crew.hit_by_damage(Compartment::RadioRoom, 1.0, |_| 0.05),
+        men.len() as u32
+    );
+    assert!(
+        men.iter()
+            .all(|&m| crew.members[usize::from(m)].health == Health::Wounded)
+    );
+    // ...and a draw above it hits none; the second hit kills the wounded.
+    assert_eq!(crew.hit_by_damage(Compartment::RadioRoom, 1.0, |_| 0.5), 0);
+    crew.hit_by_damage(Compartment::RadioRoom, 1.0, |_| 0.05);
+    assert!(
+        men.iter()
+            .all(|&m| crew.members[usize::from(m)].health == Health::Dead)
+    );
 }
 
 #[test]

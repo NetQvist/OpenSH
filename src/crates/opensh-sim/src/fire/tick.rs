@@ -1,9 +1,10 @@
-//! The fires' tick: burning, spreading, the crew burnt, oil on the water.
+//! The fires' tick: burning, the hull and crew damaged, oil on the water.
 
 use super::*;
 
-/// Runs fires (after damage): ignitions from this tick's hits, cargo explosions, growth,
-/// spread, damage, fire fighting, fires going out, burning oil on the sea.
+/// Runs fires (after damage): ignitions from this tick's hits, cargo explosions, the size
+/// of each fire (a ship zone's from its damage, a boat's by its own growth and fighting),
+/// damage, fires going out, burning oil on the sea.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let table = state.fire.table.clone().unwrap_or_default();
     for i in 0..state.fire.rows.len().min(state.units.len()) {
@@ -26,7 +27,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
         burn(state, id, events);
         if (state.tick.0 + i as u64).is_multiple_of(u64::from(TICKS_PER_SECOND)) {
-            spread(state, &table, id, events);
+            burn_damage(state, id, events);
         }
     }
     oil_update(state);
@@ -92,7 +93,9 @@ pub(super) fn oil_burn_crew(state: &mut SimState, id: UnitId, heat: f64) {
     let _ = crew.wound(men[pick.min(men.len() - 1)], BURN_DAMAGE);
 }
 
-/// Every tick: growth, fuel, fighting, fires under water or burnt out going out.
+/// Every tick: a ship zone's fire takes the size its damage gives (the highest fire line
+/// reached takes over); a boat's grows, burns its fuel and is fought; fires under water
+/// go out.
 pub(super) fn burn(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
     let alive = state.units[i].alive;
@@ -106,13 +109,12 @@ pub(super) fn burn(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>)
                 .max(damage::LOCAL_REPAIR)
         };
         repair / BOAT_FIGHT_TIME
-    } else if matches!(&state.class_of(id).params, ClassParams::Ship(p) if p.is_warship()) {
-        1.0 / SHIP_FIGHT_TIME
     } else {
         0.0
     };
     let body = state.bodies[i];
     let mut out: Vec<(usize, bool)> = Vec::new();
+    let mut taken: Vec<(usize, FireKind)> = Vec::new();
     let r = &mut state.fire.rows[i];
     for (k, slot) in r.fires.iter_mut().enumerate() {
         let Some(f) = slot else { continue };
@@ -130,6 +132,19 @@ pub(super) fn burn(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>)
             *slot = None;
             continue;
         }
+        if z.compartment.is_none() {
+            // A ship zone: size from its damage past the line reached; a hull break's own
+            // fire keeps its size as the least.
+            let share = r.damage[k] / z.hit_points.max(1e-9);
+            if let Some((kind, intensity)) = zone_fire(z, share) {
+                if kind != f.kind && f.kind != FireKind::Oil {
+                    f.kind = kind;
+                    taken.push((k, kind));
+                }
+                f.intensity = intensity.max(f.floor);
+            }
+            continue;
+        }
         let g = GROWTH[f.kind.index()];
         let mut d = g * f.intensity * (1.0 - f.intensity) - fight * f.intensity;
         f.fuel -= f.intensity * DT;
@@ -141,6 +156,18 @@ pub(super) fn burn(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>)
             out.push((k, false));
             *slot = None;
         }
+    }
+    for (k, kind) in taken {
+        let at = world_position(&body, state.fire.rows[i].zones[k].centre);
+        events.push(SimEvent {
+            tick: state.tick,
+            kind: SimEventKind::FireStarted {
+                unit: id,
+                zone: k as u16,
+                position: at,
+                kind,
+            },
+        });
     }
     for (k, oil) in out {
         if oil {
@@ -164,32 +191,19 @@ pub(super) fn burn(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>)
     }
 }
 
-/// Once a second: heat to the other zones (and their ignition checks), damage to the hull,
-/// boat compartments and crew.
-pub(super) fn spread(
-    state: &mut SimState,
-    table: &ZoneTable,
-    id: UnitId,
-    events: &mut Vec<SimEvent>,
-) {
+/// Once a second: damage to the hull, boat compartments and crew from the fires.
+pub(super) fn burn_damage(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
     let r = &state.fire.rows[i];
-    let n = r.zones.len();
-    let mut heat = vec![0.0; n];
     let mut structure: Vec<(f64, f64, Option<usize>)> = Vec::new();
-    for (a, f) in r.fires.iter().enumerate() {
-        let Some(f) = f else { continue };
+    for f in r
+        .fires
+        .iter()
+        .enumerate()
+        .filter_map(|(a, f)| Some((a, f.as_ref()?)))
+    {
+        let (a, f) = f;
         let za = &r.zones[a];
-        for (b, zb) in r.zones.iter().enumerate() {
-            if b == a || (r.fires[b].is_some() && r.cooked[b]) {
-                continue;
-            }
-            let gap = za.gap(zb);
-            if gap > SPREAD_RANGE {
-                continue;
-            }
-            heat[b] += f.intensity * SPREAD_RATE * (3.0 / gap.max(3.0)).powi(2);
-        }
         let rate = if za.compartment.is_some() {
             BOAT_FIRE_DAMAGE
         } else {
@@ -208,27 +222,6 @@ pub(super) fn spread(
         for s in structure.iter_mut().filter(|s| s.2.is_none()) {
             s.0 *= k;
         }
-    }
-    let mut checks = Vec::new();
-    {
-        let r = &mut state.fire.rows[i];
-        for (b, h) in heat.iter().enumerate() {
-            if *h > 0.0 && r.zones[b].compartment.is_none() {
-                r.damage[b] += h;
-                checks.push(b);
-            }
-        }
-    }
-    for b in checks {
-        check(
-            state,
-            table,
-            id,
-            b,
-            None,
-            Stream::FireHeatCheck.salt(),
-            events,
-        );
     }
     for (amount, along, compartment) in structure {
         damage::fire_damage(state, id, amount, along, compartment, events);

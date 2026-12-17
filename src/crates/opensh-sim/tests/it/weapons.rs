@@ -911,31 +911,36 @@ fn electric_torpedoes_ran_deep_until_1942() {
 }
 
 #[test]
-fn steam_wakes_are_seen_electric_ones_are_not() {
+fn torpedoes_are_seen_only_close_steam_and_electric_alike() {
     use opensh_sim::weapons::{Propulsion, wake};
-    for (propulsion, seen) in [(Propulsion::Steam, true), (Propulsion::Electric, false)] {
-        let mut class = torpedo_class();
-        if let ClassParams::Torpedo(p) = &mut class.params {
-            p.propulsion = propulsion;
-        }
-        let (mut state, boat, ship) = scenario_with(
-            fit_of(class),
-            Some((DVec3::new(0.0, 0.0, -1200.0), PI / 2.0, MERCHANT)),
-        );
-        launch(&mut state, boat, vec![], 0.0);
-        let mut events = Vec::new();
-        for _ in 0..20 {
-            step(&mut state, &[], &mut events);
-        }
-        let s = wake::sighted_torpedoes(&state, ship.unwrap());
-        assert_eq!(!s.is_empty(), seen, "{propulsion:?}: {s:?}");
-        if seen {
-            assert!(s[0].threat && s[0].time_to_closest > 0.0, "{s:?}");
-            let comb = wake::comb_course(PI / 2.0, s[0].heading);
-            assert!(
-                (comb - PI / 2.0).abs() > 1.0,
-                "turns onto the track: {comb}"
+    // twoteam/behaviour_spec_two_team.md 2.9 (A): a few hundred metres, never beyond about
+    // 600 m; the drive makes no difference. By day in a calm sea every lookout sees it
+    // from at least 180 m (`wake::SIGHT_MIN_SHARE`).
+    for propulsion in [Propulsion::Steam, Propulsion::Electric] {
+        for (range, seen) in [(170.0, true), (1200.0, false)] {
+            let mut class = torpedo_class();
+            if let ClassParams::Torpedo(p) = &mut class.params {
+                p.propulsion = propulsion;
+            }
+            let (mut state, boat, ship) = scenario_with(
+                fit_of(class),
+                Some((DVec3::new(0.0, 0.0, -range), PI / 2.0, MERCHANT)),
             );
+            launch(&mut state, boat, vec![], 0.0);
+            let mut events = Vec::new();
+            for _ in 0..20 {
+                step(&mut state, &[], &mut events);
+            }
+            let s = wake::sighted_torpedoes(&state, ship.unwrap());
+            assert_eq!(!s.is_empty(), seen, "{propulsion:?} {range}: {s:?}");
+            if seen {
+                assert!(s[0].threat && s[0].time_to_closest > 0.0, "{s:?}");
+                let comb = wake::comb_course(PI / 2.0, s[0].heading);
+                assert!(
+                    (comb - PI / 2.0).abs() > 1.0,
+                    "turns onto the track: {comb}"
+                );
+            }
         }
     }
 }
@@ -949,7 +954,7 @@ fn ships_comb_a_torpedo_wake_they_see() {
     }
     let (mut state, boat, ship) = scenario_with(
         fit_of(class),
-        Some((DVec3::new(0.0, 0.0, -1200.0), PI / 2.0, MERCHANT)),
+        Some((DVec3::new(0.0, 0.0, -170.0), PI / 2.0, MERCHANT)),
     );
     let ship = ship.unwrap();
     launch(&mut state, boat, vec![], 0.0);

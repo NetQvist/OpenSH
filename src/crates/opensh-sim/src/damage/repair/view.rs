@@ -126,10 +126,11 @@ fn location_view(
     });
     // The men in the room clear the water at the repairs' work speed (the
     // observer's account: no depth term, the water still coming in not allowed
-    // for, realistic repair time doubling it).
+    // for, realistic repair time doubling it); the water leaves at this clock's pace.
+    let clear = env.clear_speed(row, place, team_here);
     let recovery_time = hull_index.and_then(|c| {
-        (row.flooded[c] > 0.0 && speed > 0.0)
-            .then(|| row.flooded[c] / (RECOVERY_RATE * speed) * env.slow)
+        (row.flooded[c] > 0.0 && clear > 0.0 && row.capacity[c] > 0.0)
+            .then(|| row.fill(c) * FLOOD_CLEAR_PACE / clear * env.slow)
     });
     LocationView {
         location: place,

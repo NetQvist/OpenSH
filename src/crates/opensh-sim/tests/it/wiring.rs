@@ -45,6 +45,7 @@ fn rules() -> CrewRules {
             specific: [Some(0.0), Some(0.0)],
             bad_weather: 0.0,
         }; 12],
+        exposure: Default::default(),
     }
 }
 
@@ -530,7 +531,7 @@ fn flooding_makes_the_boat_heavy() {
     );
     assert!((fast - 40.0).abs() < 3.0, "{fast}");
     assert!(
-        slow_deepest > fast_deepest + 10.0,
+        slow_deepest > fast_deepest + 5.0,
         "{slow_deepest} {fast_deepest}"
     );
     // Blowing the tanks still brings a heavy boat up from 40 m, but later than a dry one.

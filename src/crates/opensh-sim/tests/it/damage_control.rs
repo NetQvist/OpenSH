@@ -1,5 +1,5 @@
 //! Damage control: a depth-charge near miss opens leaks the damage-control team seals; a
-//! breach the pumps hold only above a depth; repair times; the team's assignment (synthetic
+//! breach the crew holds only up to its clearing pace; repair times; the team's assignment (synthetic
 //! classes and crew, no original data).
 
 use glam::DVec3;
@@ -51,6 +51,7 @@ fn rules() -> CrewRules {
             specific: [Some(0.0), Some(0.0)],
             bad_weather: 0.0,
         }; 12],
+        exposure: Default::default(),
     }
 }
 
@@ -375,70 +376,67 @@ fn breach_at(depth: f64, rate: f64, seconds: f64) -> (f64, bool, bool) {
 }
 
 #[test]
-fn a_breach_is_held_shallow_but_not_below_a_depth() {
-    // The pumps lose output with depth while the inflow grows: a breach of 0.03 m³/s (at
-    // 50 m) against 0.05 m³/s of pumps is held down to about 65 m.
-    let rate = 0.03;
-    let limit = (1..400)
-        .map(f64::from)
-        .find(|&d| rate * repair::pressure_factor(d) > repair::pump_capacity(d, 1.0))
-        .unwrap();
-    eprintln!("breach of {rate} m³/s: the pumps hold it down to {limit} m");
-    assert!((55.0..80.0).contains(&limit), "{limit}");
-    let (shallow, shallow_lost, alive) = breach_at(30.0, rate, 900.0);
+fn a_breach_is_held_by_the_crew_up_to_its_clearing_pace() {
+    // The crew clears a room at its repair pace (a whole room in 150 s), at any depth: a
+    // small breach is held (twoteam/behaviour_spec_two_team.md 6.15 (A)), a huge one is
+    // reported out of control and the water wins.
+    let (small, small_lost, alive) = breach_at(120.0, 0.03, 600.0);
     assert!(alive);
-    let (deep, deep_lost, _) = breach_at(120.0, rate, 900.0);
-    eprintln!(
-        "after 15 min: at 30 m flooding {shallow:.3} (uncontrolled {shallow_lost}), \
-         at 120 m {deep:.3} (uncontrolled {deep_lost})"
-    );
-    assert!(!shallow_lost && deep_lost);
-    assert!(deep > shallow);
+    let (big, big_lost, _) = breach_at(120.0, 5.0, 600.0);
+    eprintln!("after 10 min: small {small:.3} ({small_lost}), huge {big:.3} ({big_lost})");
+    assert!(!small_lost && big_lost);
+    assert!(big > small);
 }
 
-/// The bilge pumps are electric: with a flat battery and no diesel running they put
-/// nothing overboard; with charge they do.
+/// The crew clears flood water at the repair pace, whatever the pumps do: a tenth-flooded
+/// room in about 15 s, even on a flat battery (twoteam/behaviour_spec_two_team.md 6.15 (A)).
 #[test]
-fn the_pumps_stop_on_a_flat_battery() {
-    let flooded_after = |battery: f64| {
-        let mut w = World::new(30.0);
-        w.run(5.0);
-        let reserve = w.state.damage.reserve_buoyancy(w.boat);
-        w.state.damage.add_water(w.boat, 4, 0.1 * reserve);
-        let before = w.state.damage.flooding(w.boat);
-        w.state.physics.set_battery(w.boat, battery);
-        w.run(60.0);
-        (
-            before,
-            w.state.damage.flooding(w.boat),
-            w.view().pump_capacity,
-        )
+fn the_crew_clears_the_water_not_the_pumps() {
+    let mut w = World::new(30.0);
+    w.run(5.0);
+    let reserve = w.state.damage.reserve_buoyancy(w.boat);
+    w.state.damage.add_water(w.boat, 4, 0.1 * reserve);
+    w.state.physics.set_battery(w.boat, 0.0);
+    let room = |w: &World| {
+        w.view()
+            .locations
+            .into_iter()
+            .find(|l| l.location == Compartment::CommandRoom)
+            .unwrap()
     };
-    let (before, after, capacity) = flooded_after(1.0);
+    let before = room(&w);
+    let clock = before.recovery_time.expect("the page's clock");
     assert!(
-        capacity > 0.0 && after < before,
-        "{before} {after} {capacity}"
+        (clock
+            - before.flooding
+                * 150.0
+                * if w.state.realism.realistic_repair_time {
+                    2.0
+                } else {
+                    1.0
+                })
+        .abs()
+            < 1e-6,
+        "{clock} for {}",
+        before.flooding
     );
-    let (before, after, capacity) = flooded_after(0.0);
-    assert_eq!(capacity, 0.0);
-    assert!(after >= before - 1e-12, "{before} {after}");
+    w.run(clock + 2.0);
+    let after = room(&w);
+    assert!(after.flooding < 1e-6, "{after:?}");
 }
 
 #[test]
-fn a_breach_the_pumps_hold_is_under_control() {
-    // Held at 30 m: under control once the crew is done with it (it stays until port).
+fn a_breach_the_crew_holds_is_under_control() {
+    // Held: under control while the crew clears the water as fast as it comes in.
     let mut w = World::new(30.0);
     w.run(5.0);
     assert!(!w.state.damage.flooding_unchecked(w.boat));
     w.state.damage.add_breach(w.boat, 4, 0.03);
     w.run(900.0);
     assert!(!w.state.damage.flooding_unchecked(w.boat));
-    // Past the pumps at 120 m: not under control.
-    let mut w = World::new(120.0);
-    w.run(5.0);
-    w.state.damage.add_breach(w.boat, 4, 0.03);
-    w.run(900.0);
-    assert!(w.state.damage.flooding_unchecked(w.boat));
+    // Beyond the crew's clearing pace: reported out of control (once, as it starts).
+    let (_, lost, _) = breach_at(120.0, 5.0, 60.0);
+    assert!(lost);
 }
 
 /// Slot of the main pump (command room, three men in [`crew`]).

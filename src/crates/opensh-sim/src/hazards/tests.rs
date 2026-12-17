@@ -215,17 +215,105 @@ fn a_boat_coming_into_play_inside_a_field_passes_it_until_clear() {
 }
 
 #[test]
-fn own_and_out_of_depth_mines_do_nothing() {
-    for (owner, depth) in [(FieldOwner::Axis, 20.0), (FieldOwner::Allies, 60.0)] {
-        let mut w = World::new();
-        let id = w.boat(0.0, 3.0, 20.0);
-        w.state
-            .hazards
-            .add_field(minefield(300.0, 200.0, DENSE, depth, owner));
-        w.run(200.0);
-        assert_eq!(w.state.hazards.detonations(), 0, "{owner:?} at {depth} m");
-        assert_eq!(w.state.damage.integrity(id), 1.0);
-    }
+fn out_of_depth_mines_do_nothing_and_own_side_mines_hurt() {
+    // Only the dates matter, not the side (twoteam/behaviour_spec_two_team.md 11.2 (A)).
+    let mut own = World::new();
+    own.boat(0.0, 3.0, 20.0);
+    own.state
+        .hazards
+        .add_field(minefield(300.0, 200.0, DENSE, 20.0, FieldOwner::Axis));
+    own.run(200.0);
+    assert!(own.state.hazards.detonations() >= 1, "own side's mines");
+    let mut w = World::new();
+    let id = w.boat(0.0, 3.0, 20.0);
+    w.state
+        .hazards
+        .add_field(minefield(300.0, 200.0, DENSE, 60.0, FieldOwner::Allies));
+    w.run(200.0);
+    assert_eq!(w.state.hazards.detonations(), 0, "mines at 60 m");
+    assert_eq!(w.state.damage.integrity(id), 1.0);
+}
+
+#[test]
+fn a_blast_sets_off_the_mines_near_it_and_shoves_ships() {
+    // twoteam/behaviour_spec_two_team.md 11.2 (A): charges, torpedoes and shells trigger mines too.
+    let mut w = World::new();
+    // A stopped boat far from the field, so no hull touches a mine.
+    let id = w.boat(-2000.0, 0.0, 20.0);
+    w.state
+        .hazards
+        .add_field(minefield(300.0, 200.0, DENSE, 20.0, FieldOwner::Allies));
+    w.state.hazards.refresh_cache();
+    let mut mines = Vec::new();
+    mines_near_for_test(&w.state, &mut mines);
+    let at = mines[0].position;
+    let before = w.state.bodies[id.index()].position;
+    let mut events = vec![SimEvent {
+        tick: w.state.tick,
+        kind: SimEventKind::Explosion {
+            position: at,
+            strength: 100.0,
+        },
+    }];
+    blast_triggers(&mut w.state, 0, &mut events);
+    assert!(w.state.hazards.detonations() >= 1);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::MineDetonated { .. }))
+    );
+    assert_eq!(
+        w.state.bodies[id.index()].position,
+        before,
+        "out of reach: no shove"
+    );
+    // A ship inside the blast's outer radius is shoved away from the next mine to go off.
+    let class = w.state.add_class(UnitClass {
+        name: "cargo".into(),
+        model: String::new(),
+        params: ClassParams::Ship(cargo()),
+    });
+    let next = mines_after(&w.state)[0].position;
+    let ship = w.state.spawn(
+        "cargo",
+        UnitKind::Ship,
+        Side::Allies,
+        class,
+        false,
+        Body {
+            position: DVec3::new(next.x - 10.0, 0.0, next.z),
+            ..Body::default()
+        },
+    );
+    let x0 = w.state.bodies[ship.index()].position.x;
+    let mut again = vec![SimEvent {
+        tick: w.state.tick,
+        kind: SimEventKind::ShellHit {
+            shooter: id,
+            target: id,
+            position: next,
+        },
+    }];
+    blast_triggers(&mut w.state, 0, &mut again);
+    assert!(w.state.bodies[ship.index()].position.x < x0, "shoved away");
+}
+
+/// The mines of field 0 that have not gone off.
+fn mines_after(state: &SimState) -> Vec<Mine> {
+    let mut buf = Vec::new();
+    let mut out = Vec::new();
+    field_mines_near(
+        state,
+        0,
+        (DVec2::new(300.0, 0.0), 300.0),
+        &mut buf,
+        &mut out,
+    );
+    out.into_iter().map(|(_, m)| m).collect()
+}
+
+fn mines_near_for_test(state: &SimState, out: &mut Vec<Mine>) {
+    out.extend(mines_after(state));
 }
 
 #[test]
@@ -479,11 +567,7 @@ fn ships_set_off_hostile_mines_inside_the_fields_window() {
     let ship = w
         .state
         .spawn("cargo", UnitKind::Ship, Side::Allies, class, false, body);
-    // Mines at 6 m under an 8 m keel: an unknown owner's field leaves the ship alone, an
-    // Axis one laid at 60 s does not act before it is laid.
-    w.state
-        .hazards
-        .add_field(minefield(300.0, 200.0, DENSE, 6.0, FieldOwner::Unknown));
+    // Mines at 6 m under an 8 m keel: a field laid at 60 s does not act before it is laid.
     let mut laid = minefield(300.0, 200.0, DENSE, 6.0, FieldOwner::Axis);
     laid.from = Some(60.0);
     w.state.hazards.add_field(laid);

@@ -13,8 +13,8 @@
 //! compartments and the hull's integrity are not repaired at sea (they wait for port);
 //! nothing is repaired while rigged for silent running, nor outside the pressure hull while
 //! submerged. Repairs run on game time (the tick), so time compression speeds them up in
-//! real time. The bilge pumps fight the water; their output falls with depth, while the sea
-//! comes in faster the deeper the boat is.
+//! real time. The crew clears flood water from its room at the repair pace ([`FLOOD_CLEAR_PACE`]);
+//! the pumps move ballast and trim water only. The sea comes in faster the deeper the boat is.
 
 use super::{
     BoatSystem, LEAK_REPAIR_TIME, LEAK_STOPPED, LOCAL_REPAIR, PUMP_RATE, Row, ZONE_HP_SCALE,
@@ -43,10 +43,11 @@ pub const HEAVY_DAMAGE: f64 = 0.7;
 /// Seconds per whole item of the damage beyond [`HEAVY_DAMAGE`] (the observer's 2½ min at
 /// 95 %: 105 s + 0.25 × 180 s = 150 s).
 pub const HEAVY_PACE: f64 = 180.0;
-/// Water one fresh, full crew clears from its own room per second at work speed 1 (m³/s;
-/// *ours*: no data value and the observer's times give no volumes; a tenth-flooded room
-/// reads about two minutes).
-pub const RECOVERY_RATE: f64 = 0.03;
+/// Seconds a full fresh crew needs to clear a wholly flooded room (the crew clears flood
+/// water linearly in the room's share, at the basic repair pace [`BASE_PACE`]: a tenth-
+/// flooded room about 15 s). twoteam/behaviour_spec_two_team.md 6.15 (A); the observation
+/// that the clock follows the men in the room (`notes/observed/crew/repair.md`) agrees.
+pub const FLOOD_CLEAR_PACE: f64 = BASE_PACE;
 
 /// Repair times are this many times longer with the realism switch "Realistic repair
 /// time" (the observer, 2026-12-12: it halves the speed; off on Easy, on in the Normal, Hard
@@ -99,12 +100,9 @@ pub const LOCAL_LIMIT: f64 = 0.3;
 pub const NOT_WORKING: f64 = 0.3;
 /// Flooding share from which a compartment cannot be worked in. *Guess.*
 pub const INACCESSIBLE_FLOODING: f64 = 0.9;
-/// Keel depth at which the pumps' output has halved; it falls as 1 / (1 + depth / this).
-/// *Guess.* History (`notes/history/submarine-hydrodynamics.md`) has the Type VII main
-/// ballast pump at 80 m³/h, 30 m³/h against 105 m head, which this curve gives at 63 m;
-/// the surface output [`super::PUMP_RATE`] is already a guess well above that pump, and at
-/// 63 m a silent-running boat after a near miss at 60 m (`tests/asw.rs`) cannot be saved
-/// any more, so the falloff is kept milder until observed.
+/// Keel depth at which the ballast pumps' output has halved; it falls as
+/// 1 / (1 + depth / this). *Guess.* History (`notes/history/submarine-hydrodynamics.md`)
+/// has the Type VII main ballast pump at 80 m³/h, 30 m³/h against 105 m head.
 pub const PUMP_HALF_DEPTH: f64 = 150.0;
 /// Reference keel depth of leak and breach rates (m): inflow grows with √(depth / 50 m)
 /// (Torricelli).
@@ -115,15 +113,13 @@ pub fn pressure_factor(keel: f64) -> f64 {
     (keel.max(1.0) / REFERENCE_DEPTH).sqrt()
 }
 
-/// Keel depth below which the bilge pumps put nothing overboard (m): a flooded boat must
-/// come shallower to recover (the observer, 2026-12-13: the pumps have a depth limit). No
-/// value is in any set's data (searched 2026-12-13: `Basic.cfg` names the pump slot only);
-/// *estimate*: twice the 105 m head the history's main pump is rated against
-/// (`notes/history/submarine-hydrodynamics.md`).
-pub const PUMP_LIMIT_DEPTH: f64 = 210.0;
+/// Keel depth below which the ballast pumps put nothing overboard (m): about 180 m,
+/// twoteam/behaviour_spec_two_team.md 6.16 (A). No value is in any set's data (`Basic.cfg`
+/// names the pump slot only). The pumps move ballast and trim water only, never flood water.
+pub const PUMP_LIMIT_DEPTH: f64 = 180.0;
 
-/// Bilge pump output at a keel depth for pumps at `health` (m³/s): falling with the head
-/// ([`PUMP_HALF_DEPTH`]), none below [`PUMP_LIMIT_DEPTH`].
+/// Ballast pump output at a keel depth for pumps at `health` (m³/s; shown on the damage
+/// page): falling with the head ([`PUMP_HALF_DEPTH`]), none below [`PUMP_LIMIT_DEPTH`].
 pub fn pump_capacity(keel: f64, health: f64) -> f64 {
     if keel >= PUMP_LIMIT_DEPTH {
         return 0.0;
@@ -258,7 +254,7 @@ pub struct RepairState {
     pub order: Option<Compartment>,
     /// Where the team works now.
     pub at: Option<Compartment>,
-    /// Flooding the crew cannot stop exceeds the pumps (reported once).
+    /// Flooding the crew cannot stop exceeds what the crew clears (reported once).
     pub uncontrolled: bool,
 }
 
@@ -296,7 +292,7 @@ pub struct LocationView {
     /// Seconds until it is full of water at the current inflow (`None`: not flooding).
     pub flood_time: Option<f64>,
     /// The page's "Flooding Recovery" time: seconds for its crew to clear the water in it
-    /// at the current work speed ([`RECOVERY_RATE`]; `None`: dry or nobody can work).
+    /// at the current work speed ([`FLOOD_CLEAR_PACE`]; `None`: dry or nobody can work).
     pub recovery_time: Option<f64>,
     /// The team works here.
     pub team: bool,
@@ -346,13 +342,13 @@ pub struct BoatDamageView {
     pub team_order: Option<Compartment>,
     /// The team's work rate (1 = a Normal team; 0 = no team or silent running).
     pub team_power: f64,
-    /// The bilge pumps run.
+    /// The pumps run.
     pub pumping: bool,
-    /// Bilge pump output now (m³/s).
+    /// Ballast pump output now (m³/s).
     pub pump_capacity: f64,
     /// Water coming in now, all compartments (m³/s).
     pub inflow: f64,
-    /// Flooding the crew cannot stop exceeds the pumps.
+    /// Flooding the crew cannot stop exceeds what the crew clears.
     pub uncontrolled: bool,
     /// The page's repair estimates are rounded up to this many seconds (`None`: shown as
     /// they are; the packs: 3600).
@@ -438,6 +434,8 @@ mod tests {
 
     #[test]
     fn pumps_lose_output_with_depth() {
+        assert_eq!(PUMP_LIMIT_DEPTH, 180.0);
+        assert_eq!(pump_capacity(190.0, 1.0), 0.0);
         assert!((pump_capacity(0.0, 1.0) - PUMP_RATE).abs() < 1e-12);
         assert!((pump_capacity(PUMP_HALF_DEPTH, 1.0) - PUMP_RATE / 2.0).abs() < 1e-12);
         assert!(pump_capacity(200.0, 1.0) < pump_capacity(100.0, 1.0));

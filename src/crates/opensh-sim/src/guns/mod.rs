@@ -51,8 +51,8 @@ pub use constants::*;
 pub use crew_ai::CrewGunnery;
 pub use firing::*;
 pub use hand::{GunLay, MountPose, TRIGGER_HOLD, train_towards};
+pub(crate) use shells::ShellScratch;
 use shells::*;
-pub(crate) use shells::{ShellScratch, wound_crew};
 use sites::*;
 pub use targeting::*;
 

@@ -85,6 +85,8 @@ pub struct ZoneDef {
     pub cargo: ZoneCargo,
     /// The first fire effect and the damage share (0..1) at which it starts.
     pub fire: Option<(FireSize, f64)>,
+    /// Every fire effect line, by rising start share (the highest line reached takes over).
+    pub fire_lines: Vec<(FireSize, f64)>,
     /// `Armor Level` (`None`: -1 or absent, no armour).
     pub armour: Option<f64>,
     /// Every `Effect<n>` line in file order, fire links included.
@@ -115,6 +117,12 @@ pub struct ZoneTable {
     pub zones: BTreeMap<u32, ZoneDef>,
     /// `CargoExplosionRange` (m; stock 25, mods 15).
     pub cargo_explosion_range: f64,
+    /// `AmmoExplosion`: the effect an ammunition explosion plays (`None`: the line is
+    /// absent or commented out, no effect).
+    pub ammo_explosion: Option<String>,
+    /// `FuelExplosion`: the effect a fuel explosion plays (`None` as above: GWX's line is
+    /// commented out, so its fuel blasts have no fireball).
+    pub fuel_explosion: Option<String>,
     /// `AmmoForceMultiplyer` (stock 4, mods 1.5): an ammunition zone explodes with this
     /// many times its hit points.
     pub ammo_force: f64,
@@ -128,6 +136,8 @@ impl Default for ZoneTable {
         Self {
             zones: BTreeMap::new(),
             cargo_explosion_range: 25.0,
+            ammo_explosion: None,
+            fuel_explosion: None,
             ammo_force: 4.0,
             fuel_force: 0.5,
         }
@@ -144,6 +154,13 @@ impl ZoneTable {
             if let Some(v) = num("CargoExplosionRange") {
                 table.cargo_explosion_range = v;
             }
+            let name = |k: &str| {
+                g.get(k)
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| v.starts_with('#') && v.len() > 1)
+            };
+            table.ammo_explosion = name("AmmoExplosion");
+            table.fuel_explosion = name("FuelExplosion");
             if let Some(v) = num("AmmoForceMultiplyer") {
                 table.ammo_force = v;
             }
@@ -173,6 +190,11 @@ impl ZoneTable {
                 .filter(|e| e.key.trim().to_ascii_lowercase().starts_with("effect"))
                 .filter_map(|e| zone_effect(&s.name, &e.value))
                 .collect();
+            let mut fire_lines: Vec<(FireSize, f64)> = effects
+                .iter()
+                .filter_map(|e| Some((fire_size(&e.name)?, e.start)))
+                .collect();
+            fire_lines.sort_by(|a, b| a.1.total_cmp(&b.1));
             let fire = effects
                 .iter()
                 .find_map(|e| Some((fire_size(&e.name)?, e.start)));
@@ -195,6 +217,7 @@ impl ZoneTable {
                     multiplier: s.get_f64("Multiplier").filter(|v| *v > 0.0).unwrap_or(1.0),
                     cargo,
                     fire,
+                    fire_lines,
                     armour: s
                         .get_f64("Armor Level")
                         .filter(|a| a.is_finite() && *a > 0.0),
@@ -281,6 +304,9 @@ pub struct BurnZone {
     pub cargo: ZoneCargo,
     /// Fire effect and its start share.
     pub fire: Option<(FireSize, f64)>,
+    /// Every fire line by rising start share (the highest reached takes over; empty for
+    /// boat compartments, which keep their own fire model).
+    pub fire_lines: Vec<(FireSize, f64)>,
     /// Index of the boat compartment (`damage::BOAT_COMPARTMENTS`) for submarines.
     pub compartment: Option<usize>,
     /// The zone's named effects other than fires ([`ZoneDef::effects`]).
@@ -294,6 +320,14 @@ impl BurnZone {
     /// does not only plays its effects or counts for the critical roll.
     pub fn burns(&self) -> bool {
         self.fire.is_some() || self.cargo != ZoneCargo::None
+    }
+
+    /// Size of the box (m): the cube root of its volume. The size of a cargo explosion
+    /// (twoteam/behaviour_spec_two_team.md 6.8 (A): set by the zone's box size).
+    pub fn box_size(&self) -> f64 {
+        (8.0 * self.half.x * self.half.y * self.half.z)
+            .max(0.0)
+            .cbrt()
     }
 
     /// Distance from a model-space point to the box (0 inside).
@@ -347,6 +381,7 @@ fn boxes_of(
             multiplier: def.multiplier,
             cargo: def.cargo,
             fire: def.fire,
+            fire_lines: def.fire_lines.clone(),
             compartment: None,
             effects: def
                 .effects
@@ -494,6 +529,7 @@ pub fn boat_zones(class: &UnitClass, spans: &[Option<[f64; 2]>]) -> Vec<BurnZone
                 multiplier: 1.0,
                 cargo: ZoneCargo::None,
                 fire: Some((FireSize::Small, 1.0)),
+                fire_lines: Vec::new(),
                 compartment: Some(i),
                 effects: Vec::new(),
                 critical_chance: 0.0,
@@ -527,6 +563,7 @@ pub fn fallback_zones(class: &UnitClass) -> Vec<BurnZone> {
         multiplier: mult,
         cargo,
         fire,
+        fire_lines: fire.into_iter().collect(),
         compartment: None,
         effects: Vec::new(),
         critical_chance: 0.0,
@@ -619,12 +656,15 @@ mod tests {
         [Bunker]\r\nHitPoints=100\r\nMultiplier=5\r\nCargoType=Fuel\r\n\r\n\
         [Hold]\r\nHitPoints=100\r\nCargoType=Custom\r\n\r\n\
         [Big]\r\nHitPoints=50\r\nEffect1=Effect1=#Fire_big, 20\r\n\r\n\
-        [Global Params]\r\nCargoExplosionRange=15.0;  range\r\nAmmoForceMultiplyer=1.5\r\nFuelForceMultiplyer=0.5\r\n";
+        [Global Params]\r\nCargoExplosionRange=15.0;  range\r\nAmmoExplosion=#Splinter_explosion\r\nAmmoForceMultiplyer=1.5\r\n;FuelExplosion=#oil_explosion\r\nFuelForceMultiplyer=0.5\r\n";
 
     #[test]
     fn parses_zones_and_globals() {
         let t = ZoneTable::parse(CFG.as_bytes());
         assert_eq!(t.cargo_explosion_range, 15.0);
+        // A commented-out line is no effect.
+        assert_eq!(t.ammo_explosion.as_deref(), Some("#Splinter_explosion"));
+        assert_eq!(t.fuel_explosion, None);
         assert_eq!(t.ammo_force, 1.5);
         assert!(!t.zones[&0].burnable());
         assert_eq!(t.zones[&1].fire, Some((FireSize::Small, 0.4)));
@@ -678,6 +718,7 @@ mod tests {
             multiplier: 1.0,
             cargo: ZoneCargo::None,
             fire: None,
+            fire_lines: Vec::new(),
             compartment: None,
             effects: Vec::new(),
             critical_chance: 0.0,

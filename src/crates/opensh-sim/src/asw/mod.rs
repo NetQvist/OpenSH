@@ -1,11 +1,12 @@
-//! Anti-submarine warfare (owner: asw): escort AI, depth-charge patterns and the charges
-//! in the water. Model, numbers and sources: `documentation/simulation/escorts.md`, "Escorts and
+//! Anti-submarine warfare (owner: asw): escort AI, depth-charge runs and the charges in
+//! the water. Model, numbers and sources: `documentation/simulation/escorts.md`, "Escorts and
 //! depth charges".
 //!
 //! Per tick: [`orders`] (after the helmsmen) lets every escort decide from its contacts of
 //! the previous tick and steer through normal orders; [`update`] (after weapons, before
-//! damage) runs the depth-charge patterns, sinks the charges and detonates them at their
-//! depth (`Explosion` + `DepthChargeDetonated`; `damage` applies the shock). Charges are
+//! damage) spreads the alarms of torpedo attacks, rolls the depth charges, sinks them and
+//! detonates them at their depth (`Explosion` + `DepthChargeDetonated`; `damage` applies
+//! the shock). Charges are
 //! not units: they live in this module's table and appear in the snapshot. Hedgehog bombs
 //! are contact fused: they explode only on a hull. Star shells light the sea for the
 //! visual sensors ([`AswState::illumination`]).
@@ -47,9 +48,6 @@ pub struct AswConfig {
     /// How long an escort hunts a lost contact before it resumes its route (s). *Data*:
     /// `Sim.cfg [AI detection] Lost contact time` (15 min stock).
     pub lost_contact_time: f64,
-    /// Charges per pattern. *Historical*: rails and throwers laid 9 or 10
-    /// (`notes/history/asw.md`).
-    pub pattern_size: u32,
     /// Speed of the attack run (m/s). *Historical*: about 15 kt; capped at 80 % of the
     /// escort's flank speed *(guess)*.
     pub attack_speed: f64,
@@ -66,13 +64,14 @@ pub struct AswConfig {
     /// stock, a boat could trail a searching escort in its stern baffles, test
     /// `real_academy_pinging_escort_finds_a_closing_boat`).
     pub listening_reach: f64,
-    /// Interval between two charges from the racks (s). *Guess.*
+    /// Interval between two charges rolled over the expected position against a fresh
+    /// contact (s; twice it against an old one). twoteam/behaviour_spec_two_team.md 2.4
+    /// (A): "every few seconds"; 3 s *guess*.
     pub drop_interval: f64,
     /// Distance past the aim point before turning for the next run (m). *Guess.*
     pub open_distance: f64,
-    /// Every second charge is set this much deeper (m). *Guess.*
-    pub layer: f64,
-    /// Escorts within this distance of a torpedoed own-side ship investigate (m). *Guess.*
+    /// Escorts within this distance of a ship attacked by torpedo (hit or missed) hear of
+    /// it, one at a time (m). *Guess.*
     pub alarm_range: f64,
     /// A fix older than this does not start a new attack run (s). *Guess.*
     pub attack_fix_age: f64,
@@ -95,13 +94,11 @@ impl Default for AswConfig {
     fn default() -> Self {
         Self {
             lost_contact_time: 15.0 * 60.0,
-            pattern_size: 10,
             attack_speed: 15.0 * KNOT,
             run_distance: 2000.0,
             listening_reach: 0.9,
             drop_interval: 3.0,
             open_distance: 800.0,
-            layer: 15.0,
             alarm_range: 5000.0,
             attack_fix_age: 120.0,
             datum_radius: 200.0,
@@ -461,13 +458,12 @@ pub(crate) struct AswScratch {
     /// Which units are escorts, and each escort's own best fix (`escort::think`).
     escorts: Vec<bool>,
     own: Vec<Option<(UnitId, crate::sensors::acoustic::Fix, u8)>>,
-    /// This tick's torpedo hits (target, position) and the star shells they bring
+    /// This tick's torpedo attacks (`escort::Attacked`) and the star shells they bring
     /// (`escort::alarms`).
-    hits: Vec<(UnitId, DVec3)>,
+    hits: Vec<escort::Attacked>,
     flares: Vec<(UnitId, DVec3)>,
-    /// One escort's charges to launch: position, depth setting, launcher
-    /// (`escort::run_patterns`).
-    launches: Vec<(DVec3, f64, usize)>,
+    /// One escort's charges to launch: position, launcher (`escort::run_patterns`).
+    launches: Vec<(DVec3, usize)>,
     /// The live boats (body, length, beam), the charges going off, the boats a charge may
     /// jolt ([`update`]).
     boats: Vec<(Body, f64, f64)>,

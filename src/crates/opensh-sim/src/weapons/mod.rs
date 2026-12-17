@@ -8,7 +8,7 @@
 //!   homing (pure functions).
 //! - [`reliability`]: pistols, duds, prematures, depth errors and circular runners by date;
 //!   steam or electric drive (pure functions).
-//! - [`wake`]: which running torpedoes a ship's lookouts see by their wake, and the turn
+//! - [`wake`]: which running torpedoes a ship's lookouts see close by, and the turn
 //!   that combs the track (for the AI).
 //! - This module: the weapons table ([`WeaponsState`]), fire orders and the per-tick update.
 //!

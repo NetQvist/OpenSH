@@ -178,6 +178,37 @@ pub const INWARD_HEEL: f64 = 0.2;
 /// standard about 5½ h, flank about 2¾ h / 20 nm): power ∝ u³ and nearly no Peukert loss
 /// (was 3 × 1.25 with a hotel load, historical; the observer's input wins).
 pub const ENDURANCE_EXPONENT: f64 = 3.1;
+/// Share of the rated submerged top speed by battery charge (charge, share): the usable
+/// motor power falls as the charge runs down. twoteam/behaviour_spec_two_team.md 1.1 (A):
+/// 50 % about 4/5, 30 % about 2/3, 20 % about 1/2, 10 % under 1/3, 5 % about 1/6; the
+/// 10 % point (0.30) and the full-charge end (1.0 at 100 %, linear from 50 %) are *guess*.
+/// Interpolated linearly between the points.
+pub const BATTERY_SPEED_CURVE: [(f64, f64); 7] = [
+    (0.0, 0.0),
+    (0.05, 1.0 / 6.0),
+    (0.10, 0.30),
+    (0.20, 0.5),
+    (0.30, 2.0 / 3.0),
+    (0.50, 0.8),
+    (1.0, 1.0),
+];
+/// Smallest battery health the drain divides by (a wrecked battery still gives some
+/// capacity; *guess*).
+pub const MIN_BATTERY_HEALTH: f64 = 0.1;
+
+/// The share of the rated submerged top speed the motors deliver at battery charge `soc`
+/// ([`BATTERY_SPEED_CURVE`]).
+pub fn battery_speed_factor(soc: f64) -> f64 {
+    let soc = soc.clamp(0.0, 1.0);
+    for w in BATTERY_SPEED_CURVE.windows(2) {
+        let ((x0, y0), (x1, y1)) = (w[0], w[1]);
+        if soc <= x1 {
+            return y0 + (y1 - y0) * (soc - x0) / (x1 - x0);
+        }
+    }
+    1.0
+}
+
 /// Recharge rate on the bulk charge (share per second): flat to half in 2 h. The observer,
 /// 2026-12-12 (from empty: half in about 2 h, 80 % in about 4 h, full in about 5½ h).
 pub const CHARGE_RATE: f64 = 0.5 / (2.0 * 3600.0);

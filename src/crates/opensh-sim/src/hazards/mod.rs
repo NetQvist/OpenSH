@@ -35,6 +35,7 @@ pub mod survivors;
 mod tick;
 
 pub use config::*;
+pub use contact::blast_triggers;
 use contact::*;
 pub use tick::*;
 

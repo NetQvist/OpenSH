@@ -9,10 +9,6 @@
 /// Escort tactics in force at a date.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Doctrine {
-    /// Charges per pattern. *Historical*: racks and throwers gave patterns of six to ten
-    /// charges, K-guns standard from 1942 (\[DC\]); with rails and throwers 9 or 10 (\[D\]).
-    /// OpenSH: 6 before 1942, 10 from 1942.
-    pub pattern_size: u32,
     /// An escort holding a contact calls a second one to the hunt. *Historical*: fixed
     /// escort groups that trained together from 1940-41 (\[EG\]); OpenSH from 1941.
     pub coordinated: bool,
@@ -50,7 +46,6 @@ impl Doctrine {
         let date = if date == 0 { 19410601 } else { date };
         let year = date / 10_000;
         Self {
-            pattern_size: if year >= 1942 { 10 } else { 6 },
             coordinated: year >= 1941,
             creeping: date >= 19430601,
             persistence: match year {
@@ -72,8 +67,8 @@ impl Default for Doctrine {
 }
 
 /// How well a unit's crew fights (0.2 green .. 1 elite): one skill per unit drives its gun
-/// crews' aim and pause (`guns`) and its escort crew's reaction, pattern placement and
-/// search persistence.
+/// crews' aim and pause (`guns`) and its escort crew's reaction, where it drops its charges
+/// (not their depth: twoteam/behaviour_spec_two_team.md 2.4 (A)) and search persistence.
 ///
 /// From the unit's `CrewRating` 0..4 (`notes/formats/mis/README.md`; default 3) in even fifths,
 /// (rating + 1) / 5 = 0.2 / 0.4 / 0.6 / 0.8 / 1.0 (the observer, 2026-12-13,
@@ -99,11 +94,6 @@ impl Skill {
     /// skill).
     pub fn aim_error(self) -> f64 {
         20.0 + 150.0 * (1.0 - self.0)
-    }
-
-    /// Error of a depth setting (± m). *Guess*: 30 m × (1 − skill).
-    pub fn depth_error(self) -> f64 {
-        30.0 * (1.0 - self.0)
     }
 
     /// Factor on the search time: 0.25 + 1.75 × skill^4.2 (green 0.25, 0.4: 0.29, 0.6: 0.46,
@@ -135,7 +125,6 @@ mod tests {
     fn doctrine_hardens_over_the_war() {
         let a = Doctrine::for_date(19400601);
         let b = Doctrine::for_date(19430901);
-        assert_eq!((a.pattern_size, b.pattern_size), (6, 10));
         assert!(!a.coordinated && b.coordinated);
         assert!(!a.creeping && b.creeping);
         assert!(b.persistence > a.persistence);

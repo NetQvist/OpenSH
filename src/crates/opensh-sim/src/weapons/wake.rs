@@ -1,31 +1,40 @@
-//! Torpedo wakes as the target's lookouts see them (for the AI's evasion; pure apart from
-//! reading the state). Model: `documentation/simulation/weapons.md`, "Weapons" (Wakes).
+//! Running torpedoes as the target's lookouts see them (for the AI's evasion; pure apart
+//! from reading the state). Model: `documentation/simulation/weapons.md`, "Weapons" (Wakes).
 //!
-//! A steam (or turbine) torpedo leaves a highly visible wake, an electric one essentially
-//! none (manual p. 50, 52; `reliability::Propulsion`). The distance at which a wake is seen
-//! is our own model: [`WAKE_SIGHT`] in daylight and a calm sea, shortened at night, in fog
-//! and in rough water. What the AI does with a sighting (turn to comb the track with
-//! [`comb_course`]) is the AI's choice.
+//! A lookout sees a running torpedo only close by: within a few hundred metres, never
+//! beyond about [`SIGHT_MAX`], and much less often at night or in a sea; steam and electric
+//! torpedoes alike (twoteam/behaviour_spec_two_team.md 2.9 (A)). Whether a ship's lookouts
+//! see a given torpedo at all, and from how far, is one fixed draw per ship and torpedo
+//! ([`sight_chance`], [`sight_distance`]). What the AI does with a sighting (turn to comb
+//! the track with [`comb_course`]) is the AI's choice.
 
 use glam::{DVec2, DVec3};
 
+use crate::rng::unit_random;
 use crate::sensors::SensorEnvironment;
-use crate::state::{ClassParams, SimState, UnitId, UnitKind};
+use crate::state::{SimState, UnitId, UnitKind};
 use crate::tdc::solve::{direction, plane};
+use crate::time::Tick;
 
-/// GUESS: distance (m) at which lookouts see a steam torpedo's wake in daylight, a calm sea
-/// and clear weather (no figure in the data, the manual or our history notes). To be
-/// measured.
-pub const WAKE_SIGHT: f64 = 1500.0;
-/// GUESS: share of [`WAKE_SIGHT`] left in a dark night (the bubbles still show close by).
+/// Farthest a lookout sees a running torpedo (m): twoteam/behaviour_spec_two_team.md 2.9
+/// (A), "never beyond about 600 m".
+pub const SIGHT_MAX: f64 = 600.0;
+/// GUESS: nearest share of [`SIGHT_MAX`] at which a lookout who sees the torpedo first sees
+/// it (0.3: 180 m; 2.9 (A) "within a few hundred metres" gives no lower figure).
+pub const SIGHT_MIN_SHARE: f64 = 0.3;
+/// GUESS: chance left in a dark night that the lookouts see a torpedo at all (2.9 (A):
+/// "much less often at night"; no figure).
 pub const NIGHT_SHARE: f64 = 0.2;
-/// GUESS: significant wave height (m) at which wakes can no longer be told from the sea.
+/// GUESS: significant wave height (m) at which no lookout sees a torpedo any more (2.9
+/// (A): "much less often ... in a sea"; no figure).
 pub const LOST_IN_WAVES: f64 = 4.0;
 /// Extra distance (m) beyond half the hull length within which a passing track counts as a
 /// threat.
 pub const THREAT_MARGIN: f64 = 30.0;
+/// Salt of the lookouts' draws (ASCII "WAKE").
+const SIGHT_SALT: u64 = 0x5741_4B45_0000_0000;
 
-/// A running torpedo whose wake an observer sees.
+/// A running torpedo an observer's lookouts see.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WakeSighting {
     /// The torpedo.
@@ -45,11 +54,32 @@ pub struct WakeSighting {
     pub threat: bool,
 }
 
-/// The distance (m) at which a wake is seen in `env` with significant wave height `hs`.
-pub fn wake_range(env: &SensorEnvironment, hs: f64) -> f64 {
+/// Chance (0..1) that a ship's lookouts see a given running torpedo at all in `env` with
+/// significant wave height `hs`: 1 by day in a calm sea, [`NIGHT_SHARE`] of it in a dark
+/// night, none from [`LOST_IN_WAVES`].
+pub fn sight_chance(env: &SensorEnvironment, hs: f64) -> f64 {
     let light = NIGHT_SHARE + (1.0 - NIGHT_SHARE) * env.daylight.clamp(0.0, 1.0);
     let sea = (1.0 - hs.max(0.0) / LOST_IN_WAVES).max(0.0);
-    (WAKE_SIGHT * light * sea).min(env.visibility.max(0.0))
+    light * sea
+}
+
+/// Distance (m) at which lookouts who see a torpedo first see it, for a draw `roll` in
+/// `[0, 1)`: [`SIGHT_MIN_SHARE`] to 1 of [`SIGHT_MAX`], capped by the visibility.
+pub fn sight_distance(env: &SensorEnvironment, roll: f64) -> f64 {
+    let share = SIGHT_MIN_SHARE + (1.0 - SIGHT_MIN_SHARE) * roll.clamp(0.0, 1.0);
+    (SIGHT_MAX * share).min(env.visibility.max(0.0))
+}
+
+/// How far `observer`'s lookouts see `torpedo` (m; 0 when they do not see it at all): the
+/// fixed draws of [`sight_chance`] and [`sight_distance`] for the pair.
+fn sight_range(state: &SimState, observer: UnitId, torpedo: UnitId) -> f64 {
+    let env = &state.sensors.environment;
+    let key = Tick(u64::from(torpedo.0));
+    let seen = unit_random(state.seed, key, observer, SIGHT_SALT);
+    if seen >= sight_chance(env, state.sea.significant_height()) {
+        return 0.0;
+    }
+    sight_distance(env, unit_random(state.seed, key, observer, SIGHT_SALT + 1))
 }
 
 /// Closest approach of a point at `rel` moving at `vel` relative to the origin:
@@ -64,11 +94,9 @@ pub fn closest_approach(rel: DVec2, vel: DVec2) -> (f64, f64) {
     ((rel + vel * t).length(), t)
 }
 
-/// The wakes `observer` sees now: running torpedoes with a wake ([`Propulsion`]
-/// `leaves_wake`) within [`wake_range`] of a live ship or surfaced submarine, nearest
-/// first. Empty for other observers.
-///
-/// [`Propulsion`]: super::Propulsion
+/// The running torpedoes `observer` sees now (any drive): those within its lookouts'
+/// sighting range ([`sight_chance`], [`sight_distance`]) of a live ship or surfaced
+/// submarine, nearest first. Empty for other observers.
 pub fn sighted_torpedoes(state: &SimState, observer: UnitId) -> Vec<WakeSighting> {
     let mut out: Vec<WakeSighting> = sightings(state, observer).collect();
     out.sort_by(|a, b| a.distance.total_cmp(&b.distance));
@@ -98,7 +126,6 @@ fn sightings(state: &SimState, observer: UnitId) -> impl Iterator<Item = WakeSig
         .get(observer.index())
         .copied()
         .unwrap_or_default();
-    let range = wake_range(&state.sensors.environment, state.sea.significant_height());
     let half = state.weapons.hull(observer).map_or(0.0, |h| h.length / 2.0);
     state
         .ids()
@@ -107,15 +134,11 @@ fn sightings(state: &SimState, observer: UnitId) -> impl Iterator<Item = WakeSig
             let u = &state.units[t.index()];
             u.alive && u.kind == UnitKind::Torpedo && state.weapons.run(t).is_some()
         })
-        .filter(|&t| match &state.class_of(t).params {
-            ClassParams::Torpedo(p) => p.propulsion.leaves_wake(),
-            _ => false,
-        })
         .filter_map(move |t| {
             let b = state.bodies[t.index()];
             let rel = plane(b.position) - plane(own.position);
             let distance = rel.length();
-            if distance > range {
+            if distance > SIGHT_MAX || distance > sight_range(state, observer, t) {
                 return None;
             }
             let vel = direction(b.heading) * b.speed - direction(own.heading) * own.speed;
@@ -164,16 +187,24 @@ mod tests {
     }
 
     #[test]
-    fn range_shrinks_at_night_and_in_waves() {
+    fn seen_only_close_and_less_often_at_night_and_in_waves() {
         let day = SensorEnvironment::default();
-        assert!((wake_range(&day, 0.0) - WAKE_SIGHT).abs() < 1e-9);
+        assert!((sight_chance(&day, 0.0) - 1.0).abs() < 1e-12);
         let night = SensorEnvironment {
             daylight: 0.0,
             ..day
         };
-        assert!((wake_range(&night, 0.0) - WAKE_SIGHT * NIGHT_SHARE).abs() < 1e-9);
-        assert!(wake_range(&day, 2.0) < WAKE_SIGHT * 0.6);
-        assert_eq!(wake_range(&day, 5.0), 0.0);
+        assert!((sight_chance(&night, 0.0) - NIGHT_SHARE).abs() < 1e-12);
+        assert!(sight_chance(&day, 2.0) < 0.6);
+        assert_eq!(sight_chance(&day, 5.0), 0.0);
+        // A few hundred metres, never beyond 600 m (2.9 (A)).
+        assert!((sight_distance(&day, 0.0) - 180.0).abs() < 1e-9);
+        assert!(sight_distance(&day, 0.999_999) <= SIGHT_MAX);
+        let fog = SensorEnvironment {
+            visibility: 100.0,
+            ..day
+        };
+        assert_eq!(sight_distance(&fog, 0.5), 100.0);
     }
 
     #[test]

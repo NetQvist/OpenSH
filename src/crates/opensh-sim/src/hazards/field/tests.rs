@@ -37,7 +37,8 @@ fn fields_take_their_geometry_and_owner() {
     assert_eq!(mines.points.len(), 2);
     // `Radius` 0.4 km: half the width.
     assert_eq!(mines.points[1].half_width, 400.0);
-    assert_eq!((mines.depth_top, mines.depth_bottom), (10.0, 30.0));
+    // The band is centred on `HeightIntervalMin` (30 m) as thick as the Min-Max gap (20 m).
+    assert_eq!((mines.depth_top, mines.depth_bottom), (20.0, 40.0));
     assert!(!mines.owner.threatens(Side::Allies));
     assert!(mines.owner.threatens(Side::Axis));
     let net = Field::from_ordnance(&o[1], origin(), |_| None).unwrap();
@@ -68,7 +69,7 @@ fn mines_are_the_same_every_time_and_fill_the_band() {
     // (about 1.5 km²): about 76.
     assert!((55..=100).contains(&all.len()), "{} mines", all.len());
     for m in &all {
-        assert!((10.0..=30.0).contains(&-m.position.y));
+        assert!((20.0..=40.0).contains(&-m.position.y));
         assert!(m.position.z.abs() <= 400.0 + 1e-9);
         assert!((-400.0..=2400.0).contains(&m.position.x));
     }
@@ -188,4 +189,15 @@ fn net_panels_follow_the_line() {
         (1, 0)
     );
     assert_eq!(square_count(2.0, 0.99), 2);
+}
+
+#[test]
+fn a_field_set_15_to_4_m_lies_9_and_a_half_to_20_and_a_half_m_down() {
+    // twoteam/behaviour_spec_two_team.md 11.2 (A).
+    let layer = LAYER
+        .replace("HeightIntervalMin=-30", "HeightIntervalMin=-15")
+        .replace("HeightIntervalMax=-10", "HeightIntervalMax=-4");
+    let o = parse_ordnance(layer.as_bytes());
+    let f = Field::from_ordnance(&o[0], origin(), |_| None).unwrap();
+    assert_eq!((f.depth_top, f.depth_bottom), (9.5, 20.5));
 }

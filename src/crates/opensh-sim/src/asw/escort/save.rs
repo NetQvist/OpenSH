@@ -2,7 +2,7 @@
 //! contact hunted (target, datum, velocity, depth, fix time), the attack run and its
 //! phase, patterns started, the legs and last course and speed, partner, creeping flag,
 //! the noticed contact, the hedgehog clock and salvos, star shells, any pending salvo,
-//! the dwell clock, the alarm point, the radar tracks, the launchers (ammunition) and the
+//! the dwell clock, the alarm point and an alarm on its way, the radar tracks, the launchers (ammunition) and the
 //! crew skill.
 //!
 //! Left out: the radar set (`Escort::radar`, from the data). The launchers load as saved,
@@ -29,23 +29,19 @@ persist_enum!(EscortMode {
 impl Default for Run {
     fn default() -> Self {
         Self {
-            racks_left: 0,
-            rack_total: 0,
+            aim: DVec3::ZERO,
             dropped: 0,
             thrown: false,
             next_drop: Tick(0),
-            setting: 0.0,
             interval: 0.0,
         }
     }
 }
 persist_struct!(Run {
-    racks_left,
-    rack_total,
+    aim,
     dropped,
     thrown,
     next_drop,
-    setting,
     interval,
 });
 
@@ -113,6 +109,7 @@ impl Persist for Escort {
         self.fix_at.save(s, &k("fix_at"));
         self.since.save(s, &k("since"));
         self.alarm.save(s, &k("alarm"));
+        self.queued_alarm.save(s, &k("queued_alarm"));
         self.phase.save(s, &k("phase"));
         self.run.save(s, &k("run"));
         self.attacks.save(s, &k("attacks"));
@@ -161,6 +158,7 @@ impl Persist for Escort {
         self.fix_at.load(s, &k("fix_at"))?;
         self.since.load(s, &k("since"))?;
         self.alarm.load(s, &k("alarm"))?;
+        self.queued_alarm.load(s, &k("queued_alarm"))?;
         self.phase.load(s, &k("phase"))?;
         self.run.load(s, &k("run"))?;
         self.attacks.load(s, &k("attacks"))?;
@@ -217,13 +215,15 @@ mod tests {
         a.depth = Some(88.0);
         a.fix_at = Some(Tick(120));
         a.run = Some(Run {
-            racks_left: 3,
+            dropped: 3,
+            aim: DVec3::new(5.0, 0.0, -7.0),
             ..Run::default()
         });
         a.phase = Phase::Opening(DVec3::new(1.0, 0.0, 2.0), 300.0);
         a.partner = Some(UnitId(2));
         a.noticed = Some((Tick(7), 1));
         a.alarm = Some(DVec3::X);
+        a.queued_alarm = Some((Tick(400), DVec3::Z));
         a.radar_tracks = vec![RadarTrack::default()];
         a.pending_salvo = Some((DVec3::new(1.0, 2.0, 3.0), Launcher::stock_thrower()));
         a.dwell_since = Some(Tick(9));

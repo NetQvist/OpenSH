@@ -33,7 +33,7 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     .and_then(|m| m.gun.calibre());
                 let d = hole_diameter(calibre, s.ammo, &s.damage);
                 let area = std::f64::consts::PI * d * d / 4.0;
-                let struck = crate::damage::shell_hit(
+                let _ = crate::damage::shell_hit(
                     state,
                     t,
                     point,
@@ -42,7 +42,6 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     area,
                     events,
                 );
-                wound_crew(state, t, struck, s.effect, k as u64);
                 hit_mount(state, s.shooter, t, charge, k as u64);
             }
             (ShellOutcome::Aircraft, Some(t)) if state.units[t.index()].alive => {
@@ -101,45 +100,4 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
 #[derive(Default)]
 pub(crate) struct ShellScratch {
     landing: Vec<Shell>,
-}
-
-/// A hit on a surfaced boat may wound a man where it strikes (`at`, the location
-/// `damage::shell_hit` reports): on the tower the bridge watch, at the flak its crew, on
-/// the deck casing the deck-gun crew and the men on deck (`crew::Crew::on_deck`), through
-/// the pressure hull the men in that
-/// compartment; nobody where the round was held off (`None`).
-pub(crate) fn wound_crew(
-    state: &mut SimState,
-    t: UnitId,
-    at: Option<Compartment>,
-    effect: f64,
-    salt: u64,
-) {
-    if state.units[t.index()].kind != UnitKind::Submarine
-        || !SubmarineParams::surfaced(&state.bodies[t.index()])
-    {
-        return;
-    }
-    let Some(place) = at else {
-        return;
-    };
-    let tick = state.tick;
-    let seed = state.seed;
-    let Some(crew) = state.crew.get_mut(t) else {
-        return;
-    };
-    let chance = (WOUND_CHANCE * effect / 5.0).min(WOUND_CHANCE_MAX);
-    if unit_random(seed, tick, t, Stream::Wound.salt() + salt) >= chance {
-        return;
-    }
-    let mut men = crew.members_in(place);
-    if place == Compartment::DeckGun {
-        men.extend_from_slice(crew.on_deck());
-    }
-    if men.is_empty() {
-        return;
-    }
-    let pick =
-        (unit_random(seed, tick, t, Stream::WoundPick.salt() + salt) * men.len() as f64) as usize;
-    let _ = crew.wound(men[pick.min(men.len() - 1)], WOUND_DAMAGE);
 }

@@ -127,4 +127,4 @@ the observer's rule of thumb (2026-12-12, from play; not data).
 - Exact formula combining `Sim.cfg` base times/sensitivity with these multipliers.
 - Whether `range factor` multiplies a per-sensor max range stored in unit `.sns` files (`notes/formats/sns.md`).
 - What `SweepPeriod`, `SweepArc`, `ProbInsideArc` and `Surface` of the boats' sets do; whether
-  the AI's ships are capped at the `AI_Visual` `MaxRange` (OpenSH caps aircraft only).
+  the AI's ships are capped at the `AI_Visual` `MaxRange` (OpenSH caps every AI lookout at it, by the two-team specification 2.1).

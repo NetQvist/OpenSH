@@ -189,6 +189,13 @@ pub struct VisualConfig {
     /// Longest range an aircraft's eyes see (m): the `AI_Visual` set of `AI_Sensors.dat`
     /// (`MaxRange`, which every aircraft's `.sns` links; stock 8000).
     pub aircraft_range: f64,
+    /// Longest range every AI lookout sees (m): the `AI_Visual` set's `MaxRange` (stock
+    /// 8000, OAE 9000, GWX 17000); twoteam/behaviour_spec_two_team.md 2.1 (A).
+    pub ai_range: f64,
+    /// Longest range the player's bridge watch sees (m): the `Visual` set of `Sensors.dat`
+    /// (`MaxRange`; stock 8000, OAE and GWX 16000); twoteam/behaviour_spec_two_team.md
+    /// 3.1 (A). Infinite when the set is missing.
+    pub watch_range: f64,
 }
 
 /// The boats' sensor library.
@@ -538,6 +545,22 @@ mod tests {
         let t = detection_time(&cfg, 100.0, 10_000.0).unwrap();
         assert!((t - 2.0 * cfg.detection_time).abs() < 1e-12);
         assert!(detection_time(&cfg, 10_001.0, 10_000.0).is_none());
+    }
+
+    #[test]
+    fn eyes_are_capped_by_their_sets() {
+        // twoteam/behaviour_spec_two_team.md 2.1, 3.1 (A): synthetic set ranges.
+        let cfg = VisualConfig {
+            ai_range: 9000.0,
+            watch_range: 16_000.0,
+            aircraft_range: 8000.0,
+            periscope_range: 6000.0,
+            ..VisualConfig::default()
+        };
+        assert_eq!(cfg.eye_cap(false, false, false), 9000.0);
+        assert_eq!(cfg.eye_cap(false, true, false), 8000.0);
+        assert_eq!(cfg.eye_cap(true, false, false), 16_000.0);
+        assert_eq!(cfg.eye_cap(true, false, true), 6000.0);
     }
 
     #[test]

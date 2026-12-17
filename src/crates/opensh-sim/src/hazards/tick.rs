@@ -112,15 +112,13 @@ pub(crate) fn enter_play(state: &mut SimState, id: UnitId) {
     let Some(hull) = unit_hull(state, id) else {
         return;
     };
-    let side = state.units[id.index()].side;
     let reach = hull.half.length() + state.hazards.config.mine_radius;
     let now = state.tick.seconds();
-    let inside = state.hazards.fields.iter().any(|f| {
-        f.kind == FieldKind::Mines
-            && f.active_at(now)
-            && hull.threatened(f.owner, side)
-            && f.near(hull.centre, reach)
-    });
+    let inside = state
+        .hazards
+        .fields
+        .iter()
+        .any(|f| f.kind == FieldKind::Mines && f.active_at(now) && f.near(hull.centre, reach));
     if let (true, Err(at)) = (inside, state.hazards.passing.binary_search(&id.0)) {
         state.hazards.passing.insert(at, id.0);
     }

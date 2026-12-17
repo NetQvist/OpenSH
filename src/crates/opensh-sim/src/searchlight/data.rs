@@ -22,8 +22,8 @@ pub const RANGE_UNIT_M: f64 = 10.0;
 pub struct Lamp {
     /// How far the beam reaches (m): `Range` x [`RANGE_UNIT_M`].
     pub reach_m: f64,
-    /// Half the cone's opening (degrees): the record's `Angle` is read as the full opening
-    /// (Unconfirmed).
+    /// Half the cone's opening (degrees): the record's `Angle`, read as degrees off the axis
+    /// (twoteam/behaviour_spec_two_team.md 11.1 (A): "about 10 degrees off the axis").
     pub half_angle_deg: f64,
     /// Beam colour, `0..1` per channel (`Color`).
     pub color: [f32; 3],
@@ -45,7 +45,7 @@ impl Lamp {
             });
         Some(Lamp {
             reach_m: range * RANGE_UNIT_M,
-            half_angle_deg: angle * 0.5,
+            half_angle_deg: angle,
             color,
             halo_size: t.number("HaloSize").unwrap_or(0.0),
         })
@@ -148,7 +148,7 @@ mod tests {
     fn packed_colour_and_units() {
         let l = Lamp {
             reach_m: 2000.0,
-            half_angle_deg: 5.0,
+            half_angle_deg: 10.0,
             color: [1.0, 0.0, 0.5],
             halo_size: 0.0,
         };

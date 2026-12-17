@@ -39,6 +39,9 @@ pub(super) struct Hearing<'a> {
     /// The sea state where each unit is (`weather::local_sea::unit_sea_state`; `env`'s
     /// without a modelled sea): the listener's sea noise and waves term.
     seas: &'a [f64],
+    /// Each unit's share of its full revolutions (speed / class top speed): the boat
+    /// hydrophone's `RPMDetLevel` gate.
+    shares: &'a [f64],
 }
 
 /// The acoustic sensors' per-unit buffers, refilled every tick (`scratch`; read through
@@ -55,6 +58,7 @@ pub(crate) struct AcousticScratch {
     targets: Vec<Option<(Body, HullProfile, f64, f64)>>,
     velocities: Vec<DVec3>,
     seas: Vec<f64>,
+    shares: Vec<f64>,
     /// Decoys taken for boats this tick: (listener, decoy).
     taken: Vec<(UnitId, u32)>,
     /// The targets by position (broad phase) and the ones a pass visits.
@@ -153,6 +157,22 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         targets: &buf.targets,
         velocities: &buf.velocities,
         seas: &buf.seas,
+        shares: &buf.shares,
+    }
+}
+
+/// A unit's share of its class's full revolutions: speed over top speed (0 for a class
+/// without a top speed). Propeller revolutions follow speed (our reading of the share).
+fn revolution_share(state: &SimState, id: UnitId) -> f64 {
+    let top = match &state.class_of(id).params {
+        ClassParams::Ship(p) => p.max_speed(),
+        ClassParams::Submarine(p) => p.ship.max_speed(),
+        _ => 0.0,
+    };
+    if top > 0.0 {
+        state.bodies[id.index()].speed.abs() / top
+    } else {
+        0.0
     }
 }
 
@@ -184,6 +204,10 @@ fn fill_listeners(
         let dims = state.damage.hull(id);
         let keel = keel_depth(&state.bodies[id.index()], dims.as_ref());
         unit_noise(state, id, keel)
+    });
+    // Each unit's share of full revolutions (`revolution_share`).
+    fill_live(&mut buf.shares, n, 0.0, play.iter().copied(), |id| {
+        revolution_share(state, id)
     });
     // The data set's sensor factors (`factors`: year, near the surface, shallow water,
     // thermal layers; stock none) and the sea floor under each boat they need.
@@ -488,6 +512,9 @@ pub(super) fn hydrophone_pass(
             }
             let g = geometry(&ob, okeel, &tb, tk);
             if !covers(set, &g, tk) {
+                return None;
+            }
+            if h.shares[t] < set.rpm_level {
                 return None;
             }
             let (fh, _) = if l.unlimited {

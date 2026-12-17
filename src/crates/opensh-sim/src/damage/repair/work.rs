@@ -75,35 +75,23 @@ pub fn assign(
     Ok(())
 }
 
-/// One tick of damage control for a live boat: the team's place, leak sealing, repairs,
-/// pumping (returns the bilge pump output, m³/s) and their events.
-pub(in crate::damage) fn upkeep(
-    state: &mut SimState,
-    id: UnitId,
-    events: &mut Vec<SimEvent>,
-) -> f64 {
-    let pump_health = pump_health(state, id);
+/// One tick of damage control for a live boat: the team's place, leak sealing, clearing
+/// the water, repairs and their events.
+pub(in crate::damage) fn upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let row = &state.damage.rows[id.index()];
     if row.equipment.is_empty() && row.zone_damage.is_empty() {
-        return 0.0;
+        return;
     }
     // Nothing to repair and the team at rest (every intact boat, most of the time): what
     // the full pass below would do, without the crew's factors and the walk over the
     // locations. An order where nothing waits is dropped, the team stays where it is (no
-    // place to go), nobody works; the pumps as below.
+    // place to go), nobody works.
     if row.repair.at.is_none() && row.nothing_to_repair() {
-        let silent = state.sensors.acoustic.silent_running(id) && !state.physics.pumps_anyway(id);
-        let keel = super::super::keel_of(row, &state.bodies[id.index()]);
-        let broken = row.broken;
         state.damage.rows[id.index()].repair.order = None;
         if let Some(crew) = state.crew.get_mut(id) {
             crew.set_repairing(false);
         }
-        return if silent || broken {
-            0.0
-        } else {
-            pump_capacity(keel, pump_health)
-        };
+        return;
     }
     let env = Env::of(state, id);
     let tick = state.tick;
@@ -144,13 +132,6 @@ pub(in crate::damage) fn upkeep(
     if let Some(crew) = state.crew.get_mut(id) {
         crew.set_repairing(team_working);
     }
-    // The pumps: stopped while silent unless the boat must pump (`env.silent`).
-    let row = &state.damage.rows[id.index()];
-    if env.silent || row.broken {
-        0.0
-    } else {
-        pump_capacity(env.keel, pump_health)
-    }
 }
 
 /// The repair work at `place` this tick (the team there when `at` is `place`): leaks first,
@@ -189,6 +170,24 @@ fn work_at(
                 },
             });
         }
+        return team_working;
+    }
+    // Then the water standing in the room: the crew clears it at the repair pace (a whole
+    // room in [`FLOOD_CLEAR_PACE`] at speed 1; the realism switch slows it as every repair),
+    // unless a hole in the structure still lets water in (its structure is mended first).
+    if let Some(c) = hull
+        && !row.destroyed[c]
+        && row.flooded[c] > 0.0
+        && row.hole_inflow(c) <= 0.0
+    {
+        let clear = env.clear_speed(row, place, team_here);
+        if clear <= 0.0 {
+            return team_working;
+        }
+        row.flooded[c] = (row.flooded[c]
+            - row.capacity[c] * clear * DT / (FLOOD_CLEAR_PACE * env.slow))
+            .max(0.0);
+        team_working |= team_here && env.team > 0.0 && env.team_strength > 0.0;
         return team_working;
     }
     // Then the structure, then the equipment, most damaged first, at the basic pace
@@ -268,8 +267,8 @@ fn work_at(
 }
 
 /// Flooding levels and the "cannot stop the flooding" report after the water moved: the
-/// water the crew cannot seal comes in faster than the pumps could remove it at this depth
-/// (running or not); cleared below 90 % of their output.
+/// water the crew cannot seal comes into a room faster than a full crew clears it
+/// ([`FLOOD_CLEAR_PACE`] per whole room); cleared below 90 % of that.
 pub(in crate::damage) fn report_flooding(
     state: &mut SimState,
     id: UnitId,
@@ -277,15 +276,9 @@ pub(in crate::damage) fn report_flooding(
 ) {
     let tick = state.tick;
     let body = state.bodies[id.index()];
-    let health = pump_health(state, id);
     let row = &mut state.damage.rows[id.index()];
     let keel = super::super::keel_of(row, &body);
     let pf = pressure_factor(keel);
-    let pumps = if row.broken {
-        0.0
-    } else {
-        pump_capacity(keel, health)
-    };
     for c in 0..row.flooded.len() {
         let inflow = row.sea_inflow(c, pf) > 0.0;
         let level = FloodLevel::of(row.fill(c), inflow);
@@ -304,14 +297,17 @@ pub(in crate::damage) fn report_flooding(
             }
         }
     }
-    let unstoppable: f64 = (0..row.flooded.len())
-        .filter(|&c| row.flooded[c] < row.capacity[c])
-        .map(|c| row.inflow[c] + row.breach[c] * pf)
-        .sum();
+    let beyond = |share: f64| {
+        (0..row.flooded.len()).any(|c| {
+            row.flooded[c] < row.capacity[c]
+                && row.inflow[c] + row.breach[c] * pf
+                    > share * row.capacity[c] / FLOOD_CLEAR_PACE + 1e-9
+        })
+    };
     let uncontrolled = if row.repair.uncontrolled {
-        unstoppable > 0.9 * pumps
+        beyond(0.9)
     } else {
-        unstoppable > pumps + 1e-9
+        beyond(1.0)
     };
     if uncontrolled && !row.repair.uncontrolled {
         events.push(SimEvent {

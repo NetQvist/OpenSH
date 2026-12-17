@@ -378,6 +378,9 @@ struct Hurt {
     heavy: f64,
     /// The battery drains (`Realism::limited_batteries`).
     battery_drain: bool,
+    /// Health of the batteries, 0..1: the share of the capacity still usable (drains the
+    /// charge that much faster).
+    battery_health: f64,
     /// Blowing the tanks uses HP air (`Realism::limited_compressed_air`).
     air_limited: bool,
     /// Health of the compressor, 0..1 (scales the HP-air recharge; `supplies`).

@@ -8,6 +8,10 @@
 //!   within [`REACH_M`], aims at the nearest such contact and sweeps back and forth around
 //!   it: ±[`SWEEP_VAGUE_DEG`] while the contact is only a vague sighting, ±[`SWEEP_FIRM_DEG`]
 //!   once it is firmly identified; it goes dark when nothing is left within reach;
+//!   a submarine gets a steady beam (twoteam/behaviour_spec_two_team.md 11.1 (A));
+//! - the beam aims at the contact's last known position (the owner's held fix) and
+//!   the lamp trains and elevates at [`TRAIN_RATE_DEG_S`] within [`ELEVATION_MIN_DEG`]..
+//!   [`ELEVATION_MAX_DEG`]; a sweep runs at a rate drawn afresh at each re-aim;
 //! - spotting comes first: the light shows the boat she has been seen, it does not help
 //!   anyone see her (night spotting stays the lookouts' and the sites' own sight).
 //!
@@ -33,12 +37,26 @@ use crate::time::{DT, Tick};
 pub const REACH_M: f64 = 2000.0;
 /// Half the sweep around a contact only vaguely sighted (degrees; the observer).
 pub const SWEEP_VAGUE_DEG: f64 = 45.0;
-/// Half the sweep around a contact firmly identified (degrees; the observer).
-pub const SWEEP_FIRM_DEG: f64 = 22.0;
+/// Half the sweep around a contact identified in part (degrees; the observer's "about 22",
+/// twoteam/behaviour_spec_two_team.md 11.1 (A): 22.5).
+pub const SWEEP_FIRM_DEG: f64 = 22.5;
+/// The slowest sweep rate of a rough contact (degrees per second; twoteam/behaviour_spec_two_team.md 11.1 (A)).
+pub const SWEEP_RATE_MIN_DEG_S: f64 = 1.5;
+/// The fastest sweep rate of a rough contact (degrees per second; twoteam/behaviour_spec_two_team.md 11.1 (A)).
+pub const SWEEP_RATE_MAX_DEG_S: f64 = 4.5;
+/// The sweep rate of a partly identified contact relative to a rough one
+/// (twoteam/behaviour_spec_two_team.md 11.1 (A): half).
+pub const SWEEP_PARTIAL_RATE_FACTOR: f64 = 0.5;
+/// How fast the light trains and elevates (degrees per second; twoteam/behaviour_spec_two_team.md 11.1 (A)).
+pub const TRAIN_RATE_DEG_S: f64 = 30.0;
+/// Lowest elevation of the beam (degrees; twoteam/behaviour_spec_two_team.md 11.1 (A)).
+pub const ELEVATION_MIN_DEG: f64 = -10.0;
+/// Highest elevation of the beam (degrees; twoteam/behaviour_spec_two_team.md 11.1 (A)).
+pub const ELEVATION_MAX_DEG: f64 = 89.0;
+/// Salt of the sweep-rate draws.
+const SWEEP_SALT: u64 = 0x5EA2_C11A_0000;
 /// Seconds a contact is held before it counts as firmly identified. *Guess.*
 pub const IDENTIFY_S: f64 = 20.0;
-/// Seconds of one sweep, there and back. *Guess.*
-pub const SWEEP_PERIOD_S: f64 = 8.0;
 /// Height of a ship's light above her waterline (m). *Guess* (a bridge or searchlight
 /// platform; the mount's node is kept in [`Searchlight::node`] for the picture).
 pub const SHIP_LIGHT_HEIGHT_M: f64 = 10.0;
@@ -64,6 +82,20 @@ pub struct Searchlight {
     pub cone_deg: f64,
     /// Beam colour from the record, packed `0xRRGGBB` (0 = no record).
     pub color: u32,
+    /// Where the beam points now (compass radians; not saved).
+    pub yaw: f64,
+    /// Its elevation (radians; not saved).
+    pub elev: f64,
+    /// The beam has been trained on a contact once (not saved).
+    pub trained: bool,
+    /// Sweep offset from the aim (degrees; not saved).
+    pub offset: f64,
+    /// Sweep direction, +1 or -1 (0 = unset; not saved).
+    pub dir: f64,
+    /// Present sweep rate (degrees per second; 0 = draw one; not saved).
+    pub rate: f64,
+    /// Sweep level in force (0 steady, 1 rough, 2 partial; not saved).
+    pub level: u8,
 }
 
 impl Searchlight {
@@ -233,12 +265,97 @@ pub fn update(state: &mut SimState) {
         } else {
             None
         };
+        let aim = target.and_then(|t| aim_point(state, &state.searchlights.lights[i], t));
+        let from = origin(state, &state.searchlights.lights[i]).map(|o| o.0);
+        let steady = target.is_some_and(|t| state.units[t as usize].kind == UnitKind::Submarine);
+        let seed = state.seed;
+        let owner = UnitId(state.searchlights.lights[i].unit.unwrap_or(0));
         let l = &mut state.searchlights.lights[i];
         if target != l.target {
             l.target = target;
             l.since = tick;
+            l.rate = 0.0;
+            l.dir = 0.0;
+            l.offset = 0.0;
+        }
+        let (Some(_), Some(aim), Some(from)) = (l.target, aim, from) else {
+            continue;
+        };
+        let held = tick.0.saturating_sub(l.since.0) as f64 * DT;
+        let level = if steady {
+            0
+        } else if held < IDENTIFY_S {
+            1
+        } else {
+            2
+        };
+        if level != l.level {
+            l.level = level;
+            l.rate = 0.0;
+        }
+        let half = match level {
+            0 => 0.0,
+            1 => SWEEP_VAGUE_DEG,
+            _ => SWEEP_FIRM_DEG,
+        };
+        let draw = |l: &mut Searchlight, n: u64| {
+            let r = crate::rng::unit_random(seed, tick, owner, SWEEP_SALT + i as u64 * 16 + n);
+            let base = SWEEP_RATE_MIN_DEG_S + (SWEEP_RATE_MAX_DEG_S - SWEEP_RATE_MIN_DEG_S) * r;
+            l.rate = if l.level == 2 {
+                base * SWEEP_PARTIAL_RATE_FACTOR
+            } else {
+                base
+            };
+        };
+        if half == 0.0 {
+            l.offset = 0.0;
+        } else {
+            if l.dir == 0.0 {
+                l.dir = 1.0;
+            }
+            if l.rate <= 0.0 {
+                draw(l, 0);
+            }
+            l.offset = (l.offset + l.dir * l.rate * DT).clamp(-half, half);
+            if l.offset.abs() >= half {
+                // End of the sweep: re-aim and draw a fresh rate.
+                l.dir = -l.dir;
+                draw(l, 1);
+            }
+        }
+        let d = aim - from;
+        let want_yaw = d.x.atan2(-d.z) + l.offset.to_radians();
+        let want_elev = d.y.atan2(horizontal(d).max(1.0)).clamp(
+            ELEVATION_MIN_DEG.to_radians(),
+            ELEVATION_MAX_DEG.to_radians(),
+        );
+        if !l.trained {
+            l.yaw = want_yaw;
+            l.elev = want_elev;
+            l.trained = true;
+        } else {
+            let step = (TRAIN_RATE_DEG_S * DT).to_radians();
+            let dy = (want_yaw - l.yaw + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+                - std::f64::consts::PI;
+            l.yaw += dy.clamp(-step, step);
+            l.elev += (want_elev - l.elev).clamp(-step, step);
         }
     }
+}
+
+/// Where a light aims: the contact's last known position (the owning ship's held fix), the
+/// true place for a site's light (it has no tracks).
+fn aim_point(state: &SimState, l: &Searchlight, t: u32) -> Option<DVec3> {
+    let truth = state.bodies[t as usize].position;
+    // A fix far from the contact (over a quarter of the reach; a contact held by another sensor has no visual one) is no
+    // fix at all.
+    let fix = l
+        .unit
+        .and_then(|u| state.sensors.visual_fix(UnitId(u), UnitId(t)))
+        .map(|f| f.position)
+        .filter(|p| p.distance(truth) <= l.reach_m() / 4.0);
+    let p = fix.unwrap_or(truth);
+    Some(p + DVec3::Y * 2.0)
 }
 
 /// The nearest contact within reach the light's owner has spotted.
@@ -270,7 +387,7 @@ fn nearest_spotted(
         .map(|(id, _)| id.0)
 }
 
-/// The burning lights with their sweep at the current tick.
+/// The burning lights with their trained direction at the current tick.
 pub fn beams(state: &SimState) -> Vec<BeamView> {
     state
         .searchlights
@@ -278,19 +395,15 @@ pub fn beams(state: &SimState) -> Vec<BeamView> {
         .iter()
         .filter_map(|l| {
             let t = l.target?;
+            if !l.trained {
+                return None;
+            }
             let (from, _) = origin(state, l)?;
-            let to = state.bodies.get(t as usize)?.position + DVec3::Y * 2.0;
-            let held = state.tick.0.saturating_sub(l.since.0) as f64 * DT;
-            let half = if held < IDENTIFY_S {
-                SWEEP_VAGUE_DEG
-            } else {
-                SWEEP_FIRM_DEG
-            };
-            let phase = std::f64::consts::TAU * held / SWEEP_PERIOD_S;
-            let d = to - from;
-            let bearing = d.x.atan2(-d.z) + half.to_radians() * phase.sin();
-            let range = horizontal(d).max(1.0);
-            let dir = DVec3::new(bearing.sin() * range, d.y, -bearing.cos() * range).normalize();
+            let dir = DVec3::new(
+                l.yaw.sin() * l.elev.cos(),
+                l.elev.sin(),
+                -l.yaw.cos() * l.elev.cos(),
+            );
             Some(BeamView {
                 origin: from,
                 direction: dir,
@@ -413,24 +526,52 @@ mod tests {
         assert_eq!(s.searchlights.lights[0].unit, Some(0));
     }
 
+    /// Runs `secs` of ticks from `from`; returns the beam's offset from the contact (degrees) per tick.
+    fn run(s: &mut SimState, from: u64, secs: f64) -> Vec<f64> {
+        (0..(secs / DT) as u64)
+            .map(|k| {
+                s.tick = Tick(from + k);
+                update(s);
+                let d = beams(s)[0].direction;
+                d.z.atan2(d.x).to_degrees()
+            })
+            .collect()
+    }
+
     #[test]
-    fn the_sweep_narrows_once_the_contact_is_identified() {
+    fn a_rough_contact_sweeps_slowly_and_narrows_once_identified() {
+        let mut s = scene(0.0, 1000.0);
+        s.units[0].kind = UnitKind::Ship;
+        s.sensors.force_hold(UnitId(1), UnitId(0));
+        let vague = run(&mut s, 0, 200.0);
+        let widest = vague.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
+        assert!((widest - SWEEP_VAGUE_DEG).abs() < 2.0, "{widest}");
+        let fastest = vague
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs() / DT)
+            .fold(0.0_f64, f64::max);
+        assert!(fastest <= SWEEP_RATE_MAX_DEG_S + 0.1, "{fastest}");
+        let firm = run(&mut s, (200.0 / DT) as u64, 200.0);
+        let widest = firm.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
+        assert!((widest - SWEEP_FIRM_DEG).abs() < 2.0, "{widest}");
+    }
+
+    #[test]
+    fn a_submarine_gets_a_steady_beam_trained_at_30_degrees_a_second() {
         let mut s = scene(0.0, 1000.0);
         s.sensors.force_hold(UnitId(1), UnitId(0));
-        update(&mut s);
-        let widest = |s: &mut SimState, from: u64| {
-            let mut w: f64 = 0.0;
-            for k in 0..(SWEEP_PERIOD_S / DT) as u64 {
-                s.tick = Tick(from + k);
-                let d = beams(s)[0].direction;
-                w = w.max(d.z.atan2(d.x).abs());
-            }
-            w.to_degrees()
-        };
-        let vague = widest(&mut s, 0);
-        let firm = widest(&mut s, (IDENTIFY_S / DT) as u64 + 1);
-        assert!((vague - SWEEP_VAGUE_DEG).abs() < 2.0, "{vague}");
-        assert!((firm - SWEEP_FIRM_DEG).abs() < 2.0, "{firm}");
+        let offs = run(&mut s, 0, 20.0);
+        assert!(offs.iter().all(|a| a.abs() < 0.5));
+        // The target jumps to the other side: the beam follows no faster than 30 deg/s.
+        s.bodies[0].position = DVec3::new(-1000.0, 0.0, 0.0);
+        let mut last = beams(&s)[0].direction;
+        for k in 0..60 {
+            s.tick = Tick(1000 + k);
+            update(&mut s);
+            let d = beams(&s)[0].direction;
+            assert!(last.angle_between(d).to_degrees() <= TRAIN_RATE_DEG_S * DT + 0.01);
+            last = d;
+        }
     }
 
     #[test]

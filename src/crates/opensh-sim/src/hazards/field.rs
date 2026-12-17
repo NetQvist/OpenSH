@@ -10,7 +10,7 @@
 //! is mines per km² (the same reading), drawn square by square of the minefield object's
 //! `SquareLength` (20 m, `StaticObject` in `MineFieldDummy.dat`; the observer, 2026-12-13:
 //! squares that fill with mines), each mine at a random place in its square and a depth
-//! between the field's `HeightIntervalMax` and `HeightIntervalMin`. A net runs from the
+//! in a band centred on `HeightIntervalMin` as thick as the Min-Max gap. A net runs from the
 //! entity's position through its waypoints and hangs from its `Height`.
 
 use glam::{DVec2, DVec3};
@@ -50,7 +50,8 @@ pub enum FieldKind {
     Net,
 }
 
-/// Whose a field is: it acts on the boats of the other sides. `Unknown` (and `Neutral`)
+/// Whose a field is: a net acts on the boats of the other sides (a minefield hurts everyone,
+/// only its dates matter: twoteam/behaviour_spec_two_team.md 11.2 (A)). `Unknown` (and `Neutral`)
 /// fields act on every boat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FieldOwner {
@@ -120,9 +121,10 @@ pub struct Field {
     pub points: Vec<FieldPoint>,
     /// `Density`: mines per km² (the observer's reading, 2026-12-14).
     pub density: f64,
-    /// Shallowest mine depth (m, positive down; `-HeightIntervalMax`).
+    /// Shallowest mine depth (m, positive down; a net's `-HeightIntervalMax`; a minefield's
+    /// band is centred on `-HeightIntervalMin`, see [`Field::from_ordnance`]).
     pub depth_top: f64,
-    /// Deepest mine depth (m; `-HeightIntervalMin`).
+    /// Deepest mine depth (m; a net's `-HeightIntervalMin`).
     pub depth_bottom: f64,
     /// The entity's `Height` (m, ≤ 0): where a net's top hangs.
     pub height: f64,
@@ -301,14 +303,24 @@ impl Field {
             _ => side_of_origin(&o.origin).map_or(FieldOwner::Unknown, FieldOwner::of),
         };
         let (a, b) = (-o.depth_max, -o.depth_min);
+        let (top, bottom) = match kind {
+            // A minefield's band is centred on `HeightIntervalMin` with the thickness of the
+            // Min-Max gap (twoteam/behaviour_spec_two_team.md 11.2 (A): -15 to -4 m lies about
+            // 9.5-20.5 m down).
+            FieldKind::Mines => {
+                let (centre, half) = (b, (b - a).abs() / 2.0);
+                ((centre - half).max(0.0), (centre + half).max(0.0))
+            }
+            FieldKind::Net => (a.min(b).max(0.0), a.max(b).max(0.0)),
+        };
         Some(Field {
             name: o.name.clone(),
             kind,
             owner,
             points,
             density: o.density,
-            depth_top: a.min(b).max(0.0),
-            depth_bottom: a.max(b).max(0.0),
+            depth_top: top,
+            depth_bottom: bottom,
             height: o.height.min(0.0),
             from: None,
             until: None,
