@@ -33,10 +33,13 @@ add it here in the same change; remove rules that no longer hold.
   never the stock 768: the packs put pages on a 1920 × 1080 canvas.
 - Keep the data's original 2D art. Replace a bitmap only by an exact replica that is better
   (sharper, scalable); otherwise draw the data's bitmap.
-- Video playback, multiplayer and the mission editor are not built unless the observer asks,
-  but nothing may block them: the simulation stays deterministic with commands in and
-  snapshots out (multiplayer), missions load as data through one path that a writer could
-  share (editor), and menus and loading leave room for a video stage.
+- Multiplayer is in scope: a basic implementation exists (`documentation/game/multiplayer.md`)
+  and keeps the simulation deterministic with commands in and snapshots out. It is not tested
+  for now: changes to it compile and pass clippy, but no multiplayer test runs unless the
+  observer asks.
+- Video playback and the mission editor are not built unless the observer asks, but nothing
+  may block them: missions load as data through one path that a writer could share (editor),
+  and menus and loading leave room for a video stage.
 
 ## Size limits (targets for new and changed code)
 Every file is inside the limits below and must stay so: split before a change pushes one over.
