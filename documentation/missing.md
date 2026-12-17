@@ -124,16 +124,6 @@ Constants that observation could confirm, by priority: `open-values.md`.
 - **Mod pages on wide screens** (`notes/formats/menu-ini/overview.md`): how a mod's 1024x768
   pages show on a 1920x1080 canvas. S; `opensh-ui`. Blocked (needs a mod install).
 
-## Multiplayer (`game/multiplayer.md`)
-- **Unlimited torpedoes**: the session setting has no simulation rule (no realism option
-  carries it). S; `opensh-sim`, then `net_game::battle`.
-- **Generating / Changing Files notices before the battle's load**: the loading screen
-  shows them (default Synchronizing), but the session builds the battle on the window's
-  thread and does not yet emit `Out::Notice(Generating | ChangingFiles)` before
-  `Out::Load` (`net_game::controller`). S; `opensh`.
-- **The window's flow** is built and wired but not yet driven by a test (the lockstep is
-  tested headless). S; `opensh`.
-
 ## Out of scope until asked for
 The mission editor and video playback (intro, tutorials, the start-up logo
 screen), kept possible (`instructions/code-conventions.md`, `roadmap.md`).

@@ -9,7 +9,7 @@ The ranked work list is `missing.md`; our own constants waiting for observation 
 The game is feature complete in breadth: everything the original does except video playback
 and the mission editor, which stay out of scope until asked for and are kept possible
 (`roadmap.md`). Multiplayer is built: co-operative battles over direct TCP connections,
-host-led lockstep on orders (`game/multiplayer.md`; its gaps in `missing.md`). Every unit class, single mission and campaign layer of the three
+host-led lockstep on orders (`game/multiplayer.md`). Every unit class, single mission and campaign layer of the three
 data sets (stock, OAE, GWX) loads and runs. Work now fills the gaps in `missing.md`, tunes
 the look and the feel against the observations, and keeps the simulation fast
 (`simulation/performance.md` "Performance").

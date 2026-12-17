@@ -46,9 +46,9 @@ missions (`notes/manual/game-modes-and-menus.md`).
   policy hook (in multiplayer it must be agreed by all players).
 - Built (ADR 0025, `game/multiplayer.md`): direct TCP connections by address (no
   discovery), host-led lockstep on orders, the lobby on the data's pages, multiplayer
-  missions and generated battles, hash checks with resync, chat, results and ranking.
-- Still open: unlimited torpedoes (a simulation rule), the data's `net_*` key commands,
-  the loading screen's synchronising lines.
+  missions and generated battles, hash checks with resync, chat, results and ranking,
+  unlimited torpedoes, the data's `net_*` key commands and the loading screen's
+  synchronising lines.
 
 ### Mission editor
 The original ships a separate editor (`notes/manual/mission-editor/README.md`).
