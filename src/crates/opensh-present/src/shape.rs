@@ -1,10 +1,13 @@
 //! What effects, cameras and clicks need of a unit model ([`HullShape`]), and a pose as a
 //! render transform ([`pose_transform`]).
 
+use std::sync::Arc;
+
 use glam::{DVec3, Mat4, Vec3};
 use opensh_assets::Model;
 use opensh_core::bounds::Aabb;
 use opensh_fxdata::hull::HullExtent;
+use opensh_render::HullProfile;
 use opensh_sim::pose::{UnitPose, pose_rotation};
 
 /// Torpedo placeholder half extents (metres): about 7 m long, 0.53 m across.
@@ -45,6 +48,9 @@ pub struct HullShape {
     /// The masts that can cut the water, each leaving its own feather
     /// ([`opensh_assets::masts::waterline_masts`]); empty = none in the model.
     pub masts: Vec<opensh_assets::masts::WaterlineMast>,
+    /// The hull's profile for its cut against the sea ([`opensh_fxdata::hull::hull_profile`]:
+    /// keel, deck and breadth along it, its tower); `None` for placeholders.
+    pub profile: Option<Arc<HullProfile>>,
 }
 
 impl HullShape {
@@ -62,6 +68,7 @@ impl HullShape {
             stations: Default::default(),
             clicks: Vec::new(),
             masts: Vec::new(),
+            profile: None,
         }
     }
 
@@ -88,6 +95,7 @@ impl HullShape {
             stations: crate::station_eye::StationEyes::of(model),
             clicks: crate::clicks::click_boxes(model),
             masts: opensh_assets::masts::waterline_masts(model),
+            profile: opensh_fxdata::hull::hull_profile(model).map(Arc::new),
         }
     }
 }

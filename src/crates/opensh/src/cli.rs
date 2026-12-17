@@ -148,6 +148,12 @@ pub struct Args {
     /// debugging aid).
     #[arg(long)]
     pub overlay_hud: bool,
+    /// Draws the player's boat's cut against the sea over the `--screenshot` still (a
+    /// diagnostic; `documentation/rendering/hulls-in-water.md`, "The cut"): each slice's
+    /// deck along the hull coloured by how far it stands out or lies under, its keel, the
+    /// sea along it, the waterline's ends, and a side elevation from stem (left) to stern.
+    #[arg(long)]
+    pub hull_cut: bool,
     /// Start station of the original HUD (overrides `--view`; without either a mission
     /// starts in the command room, as the original's does): command-room,
     /// attack-periscope, obs-periscope, bridge, uzo, binoculars, nav-map, attack-map, crew,

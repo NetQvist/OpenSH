@@ -612,15 +612,8 @@ fn lookback(l: &Lookback<'_>) -> Vec<Vec<f32>> {
         .collect();
     for i in 1..=steps {
         let tau = i as f32 * LOOKBACK_STEP;
-        let past = l.hull.map(|h| opensh_render::HullWater {
-            crossing_age: if h.crossing_age >= tau {
-                h.crossing_age - tau
-            } else {
-                f32::INFINITY
-            },
-            deck: h.deck - rate * tau,
-            ..*h
-        });
+        // (Its stations too, each by its own deck's motion and crossing.)
+        let past = l.hull.map(|h| h.earlier(tau));
         let then: Vec<DVec3> = now
             .iter()
             .map(|&p| p - l.velocity * f64::from(tau))
@@ -725,6 +718,9 @@ mod tests {
             tower_height: 0.0,
             seed: 0,
             wash: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            cut: None,
         };
         m.step(
             3.0,

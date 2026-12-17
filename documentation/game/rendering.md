@@ -121,8 +121,9 @@
     (`simulation/sea.md`, "Sea"; the same field, seed and time as the drawn sea), none for
     a dived boat. The first-person eyes ride with the hull and the view tilts with 0.6 of
     its pitch and roll (`view::HULL_TILT_SHARE`, *guess*): the horizon rocks on the bridge.
-    `UnitView::heave` keeps the wave share of `position.y`, so the hull-in-water effects
-    read the calm-water deck.
+    `UnitView::heave` keeps the wave share of `position.y` and `wave_pitch` and
+    `wave_roll` that of the pitch and roll, so the hull-in-water effects read the
+    calm-water deck along the whole hull.
   - Cost (release, RTX 4090 desktop, 16 threads, default 3 × 256² cascades; window run
     600 frames): FFT 6.8 ms average on the worker thread, `set_ocean` (mips, foam quantile,
     upload) 1.9 ms per frame on the render thread. Headless: 40–120 ms for the field plus

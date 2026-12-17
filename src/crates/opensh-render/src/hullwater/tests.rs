@@ -14,6 +14,9 @@ fn boat() -> HullWater {
         tower_height: 4.5,
         seed: 7,
         wash: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+        cut: None,
     }
 }
 
@@ -493,4 +496,262 @@ fn deck_drains_after_surfacing() {
     let mut g = ParticleGroups::default();
     drain(&state, 1.0, h.position, &flat, &mut g);
     assert!(g.as_slice().is_empty());
+}
+
+/// A synthetic profile: a 60 m hull from model z −30 (stem) to 30 (stern), keel 4 m under
+/// and deck 2 m over the waterline, 3 m half breadth everywhere.
+fn box_profile() -> HullProfile {
+    HullProfile {
+        centre_x: 0.0,
+        stem: -30.0,
+        stern: 30.0,
+        slices: vec![
+            HullSlice {
+                keel: -4.0,
+                deck: 2.0,
+                widths: [3.0; PROFILE_LEVELS],
+            };
+            PROFILE_SLICES
+        ],
+        tower: None,
+    }
+}
+
+fn pose(y: f32, pitch: f32) -> HullPose {
+    HullPose {
+        origin: Vec3::new(5.0, y, -7.0),
+        heading: 0.4,
+        pitch,
+        roll: 0.0,
+        heave_rate: 0.0,
+        pitch_rate: 0.0,
+        speed: 0.0,
+    }
+}
+
+/// When each slice's deck first comes out of a flat sea as the hull rises from 4 m down
+/// at `pitch`: the step index (0.05 m steps) per slice.
+fn first_out(profile: &HullProfile, pitch: f32) -> Vec<usize> {
+    let mut out = vec![usize::MAX; PROFILE_SLICES];
+    let mut cut = HullCut::default();
+    for step in 0..200 {
+        let y = -4.0 + 0.05 * step as f32;
+        cut_hull(profile, &pose(y, pitch), None, &mut |_, _| 0.0, &mut cut);
+        for (k, s) in cut.slices.iter().enumerate() {
+            if s.deck_out() && out[k] == usize::MAX {
+                out[k] = step;
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_level_hull_breaks_the_surface_all_along_at_once() {
+    let first = first_out(&box_profile(), 0.0);
+    assert!(first.iter().all(|&s| s == first[0] && s < 200), "{first:?}");
+    // Half way out: every slice a third under (keel −4, deck 2 about the origin at −1).
+    let mut cut = HullCut::default();
+    cut_hull(
+        &box_profile(),
+        &pose(-1.0, 0.0),
+        None,
+        &mut |_, _| 0.0,
+        &mut cut,
+    );
+    assert_eq!(cut.slices.len(), PROFILE_SLICES);
+    for s in &cut.slices {
+        assert!((s.immersion - 5.0 / 6.0).abs() < 1e-4, "{s:?}");
+        assert!((s.half_breadth - 3.0).abs() < 1e-5);
+        assert!((s.margin() - 1.0).abs() < 1e-4);
+    }
+    assert_eq!(cut.waterline, Some((0, PROFILE_SLICES - 1)));
+}
+
+#[test]
+fn a_pitched_hull_breaks_the_surface_bow_first() {
+    // Bow up 6°: the stem's deck comes out first, the stern's last, in order along the hull.
+    let first = first_out(&box_profile(), 6f32.to_radians());
+    assert!(first[0] < first[PROFILE_SLICES / 2], "{first:?}");
+    assert!(
+        first[PROFILE_SLICES / 2] < first[PROFILE_SLICES - 1],
+        "{first:?}"
+    );
+    assert!(first.windows(2).all(|w| w[0] <= w[1]), "{first:?}");
+    // Bow down (a crash dive): the stern first.
+    let down = first_out(&box_profile(), -6f32.to_radians());
+    assert!(down[PROFILE_SLICES - 1] < down[0], "{down:?}");
+    // Partly out: the waterline runs from the stem to where the deck goes under.
+    let mut cut = HullCut::default();
+    cut_hull(
+        &box_profile(),
+        &pose(-2.5, 6f32.to_radians()),
+        None,
+        &mut |_, _| 0.0,
+        &mut cut,
+    );
+    assert!(cut.slices[0].deck_out() && !cut.slices[PROFILE_SLICES - 1].deck_out());
+    assert_eq!(cut.waterline.map(|w| w.0), Some(0));
+}
+
+#[test]
+fn the_cut_rises_with_heave_and_pitch_rate_against_the_surface() {
+    let mut p = pose(-1.0, 0.0);
+    p.pitch_rate = 0.1;
+    p.heave_rate = 0.5;
+    let mut cut = HullCut::default();
+    cut_hull(&box_profile(), &p, None, &mut |_, _| 0.0, &mut cut);
+    // The stem 30 m ahead of the origin rises by 3 m/s with the pitch, the stern sinks;
+    // the middle has the heave alone (its deck 2 m over the pitch axis: no vertical part).
+    let bow = cut.slices[0].rise;
+    let stern = cut.slices[PROFILE_SLICES - 1].rise;
+    let mid = cut.slices[PROFILE_SLICES / 2].rise;
+    assert!((bow - 3.5).abs() < 1e-3, "{bow}");
+    assert!((stern + 2.5).abs() < 1e-3, "{stern}");
+    assert!((mid - 0.5).abs() < 1e-4, "{mid}");
+    // The surface rising under the hull takes its share off.
+    let swell = [0.25; STATIONS];
+    cut_hull(&box_profile(), &p, Some(&swell), &mut |_, _| 0.0, &mut cut);
+    assert!((cut.slices[PROFILE_SLICES / 2].rise - 0.25).abs() < 1e-4);
+}
+
+#[test]
+fn the_cut_reads_the_sea_once_per_station() {
+    let mut asked = 0;
+    let mut cut = HullCut::default();
+    // A sea rising towards the stern: the slices between stations interpolated.
+    let origin = pose(0.0, 0.0).origin;
+    cut_hull(
+        &box_profile(),
+        &pose(0.0, 0.0),
+        None,
+        &mut |x, z| {
+            asked += 1;
+            0.01 * Vec2::new(x - origin.x, z - origin.z).length()
+        },
+        &mut cut,
+    );
+    assert_eq!(asked, STATIONS);
+    let s = &cut.slices;
+    assert!(s[1].sea < s[0].sea && s[1].sea > s[SLICES_PER_STATION].sea);
+}
+
+/// The stations of `h`'s generic plan with its whole-hull deck, vertical speed and crossing.
+fn uniform_cut(h: &HullWater) -> HullCutStations {
+    HullCutStations {
+        wet: [0.0, h.length],
+        stations: std::array::from_fn(|k| HullStation {
+            half_breadth: half_breadth(
+                h.length,
+                h.beam,
+                k as f32 / (STATIONS - 1) as f32 * h.length,
+            ),
+            deck: h.deck,
+            rise_rate: h.rise_rate,
+            crossing_age: h.crossing_age,
+        }),
+    }
+}
+
+#[test]
+fn a_uniform_cut_draws_the_whole_hulls_water() {
+    // The same deck and crossing at every station: the map as without a cut, but for the
+    // plan between the stations (straight there, not the generic plan's curve).
+    for h in [
+        boat(),
+        HullWater {
+            speed: 1.0,
+            crossing_age: 2.0,
+            ..boat()
+        },
+        HullWater {
+            deck: -0.6,
+            rise_rate: -1.0,
+            crossing_age: 3.0,
+            ..boat()
+        },
+        HullWater {
+            deck: -1.5,
+            rise_rate: 1.0,
+            ..boat()
+        },
+    ] {
+        let cut = HullWater {
+            cut: Some(uniform_cut(&h)),
+            ..h
+        };
+        let (a, b) = (map_of(&[h]), map_of(&[cut]));
+        // (Clear of the fine entry, where the generic plan curves between the stations.)
+        let mut worst = 0.0f32;
+        for i in 0..=60 {
+            for j in -30..=30 {
+                let p = world(
+                    &h,
+                    (0.2 + 0.01 * i as f32) * h.length,
+                    0.1 * h.beam * j as f32,
+                );
+                let (p, q) = (a.sample(p.x, p.y), b.sample(p.x, p.y));
+                worst = worst.max((p[0] - q[0]).abs()).max((p[1] - q[1]).abs());
+            }
+        }
+        assert!(worst < 0.02, "{worst}");
+    }
+}
+
+#[test]
+fn each_station_draws_its_own_crossing() {
+    // Bow up, surfacing: the fore half's deck broke the surface 1 s ago (water draining off
+    // it), the after half still rises under the sea (the water welling up over it).
+    let h = HullWater {
+        speed: 1.0,
+        deck: -0.5,
+        rise_rate: 0.8,
+        ..boat()
+    };
+    let mut cut = uniform_cut(&h);
+    for (k, s) in cut.stations.iter_mut().enumerate() {
+        if k < STATIONS / 2 {
+            *s = HullStation {
+                deck: 0.4,
+                crossing_age: 1.0,
+                ..*s
+            };
+        } else {
+            *s = HullStation {
+                deck: -1.0,
+                crossing_age: f32::INFINITY,
+                ..*s
+            };
+        }
+    }
+    let h = HullWater {
+        cut: Some(cut),
+        ..h
+    };
+    let m = map_of(&[h]);
+    let at = |x: f32| {
+        let p = world(&h, x * h.length, 0.0);
+        m.sample(p.x, p.y)
+    };
+    let (fore, aft) = (at(0.25), at(0.75));
+    // A white sheet of water on the fore deck, above the sea level.
+    assert!(fore[0] > 0.4 && fore[1] > 0.5, "{fore:?}");
+    // Pale welling water over the after body, under its deck.
+    assert!(aft[0] > 0.05 && aft[0] < 0.4 && aft[2] > 0.1, "{aft:?}");
+}
+
+#[test]
+fn an_earlier_hull_moves_its_stations_back() {
+    let h = HullWater {
+        cut: Some(uniform_cut(&HullWater {
+            deck: 0.5,
+            rise_rate: 1.0,
+            crossing_age: 0.4,
+            ..boat()
+        })),
+        ..boat()
+    };
+    let e = h.earlier(1.0);
+    let s = e.cut.unwrap().stations[3];
+    assert!((s.deck + 0.5).abs() < 1e-6 && s.crossing_age == f32::INFINITY);
 }

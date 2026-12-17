@@ -3,8 +3,9 @@
 ## Hulls in the water
 
 The sea deforms round the hulls instead of being cut flat by them. Code: `src/hullwater.rs`
-(input types, the footprint, the map's layout and the CPU's queries of it, the draining
-particles; unit tests in `src/hullwater/tests.rs`), the map's texture and uniforms in `src/pass/ocean.rs` (bindings 6
+(input types) and `src/hullwater/` (`profile.rs` and `cut.rs` the hull's profile and its
+cut against the sea, `sample.rs` the footprint, `layout.rs` the map's layout, `field.rs`
+the CPU's queries of it and the draining particles; unit tests in `tests.rs`), the map's texture and uniforms in `src/pass/ocean.rs` (bindings 6
 and 7), its build on the GPU in `src/pass/ocean/hull_map.rs` and `shaders/hull_map.wgsl`, the sampling in
 `shaders/ocean.wgsl` (`hull_map_at`), the call `Renderer::set_hull_water` (a separate
 per-frame call; the effects, draw and frame inputs are unchanged). Observations used:
@@ -18,8 +19,49 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   pose (`UnitView::position.y − heave`): a surfaced boat riding a storm's waves neither
   dives nor surfaces with each crest (the heave once drove the surfacing bulge, a hump of
   water over the whole casing in very heavy seas), the tower's offset and height
-  a seed and the waves' wash at the waterline (`wash`, below). Stateless: the caller times the crossing, so a frame renders the same after
+  a seed and the waves' wash at the waterline (`wash`, below), the pose's pitch and roll,
+  and, for a hull whose model gave a profile, its cut's stations (`HullWater::cut`, "The
+  cut"). Stateless: the caller times the crossings, so a frame renders the same after
   any history. Up to 16 hulls within 900 m, nearest first.
+- **The cut.** Each class's hull profile is taken from its model once as it loads
+  (`opensh_fxdata::hull::hull_profile`, kept in `HullShape::profile`; about 1 ms for
+  stock's Type VIIC, 6.5 ms for GWX's): 125 slices across the hull from its stem to its
+  stern, each with its keel, its deck and its half breadth at 8 heights between them, and
+  the tower (its ends, its top, its half breadth). The model's drawn parts count, whatever
+  file they come from (stock's tower file carries the whole casing, the packs' hulls their
+  own deck), but for the guns (`Model::turrets`) and the masts and periscopes
+  (`Model::extensibles`). Each slice cuts the triangles with its plane; its keel is the
+  lowest point; its deck the median of the tops of 64 columns across the middle half of
+  its breadth, so rails, the jumping wire, aerials and tubes leave it; the tower is the run
+  of slices round the highest deck (at least 1 m over the hull's median deck, *our
+  choice*) whose deck stands more than 0.3 m over that median (*our choice*: its platforms
+  and fairings), and the deck under it runs straight between its neighbours. Each frame
+  every hull with a profile sent to `set_hull_water` is posed and cut against the sea
+  (`hullwater::cut_hull`; `opensh-present/src/effects/cut.rs`): per slice its posed keel
+  and deck, the drawn sea's height there (the waves, read once per station and
+  interpolated; the hull's own water is left out), its immersion (0 clear … 1 under), the
+  half breadth where the sea cuts it, whether the deck is out and its vertical speed
+  against the surface (heave rate plus pitch rate times its lever; the waves' own rise is
+  not known there); per hull the waterline's first and last slices and how far the
+  tower's top stands out. Every fourth slice is a station (32): the map gets each
+  station's half breadth from the drawn cut, and its deck, vertical speed and crossing
+  timed against the calm sea level (the boat's calm-water pose, `UnitView::wave_pitch`
+  and `wave_roll` taken off like the heave: a storm's waves do not make her surface
+  again), each crossing interpolated between the calm poses of the last 42 s
+  (`EffectsTracker::observe`) and the frame's. So a bow-up boat's bow breaks the surface
+  first and its surfacing looks start there, a crash-diving boat's bow goes under first.
+  The map takes from the stations: the plan (straight between them, the stem's and
+  stern's breadth at the ends) instead of the fixed boat-like plan, the steady waves on
+  the part piercing the sea (its ends from the game's piercing span) instead of the whole
+  length, and the surfacing, diving, wash, contact and deck mask of each station, blended
+  between the two round a point. Amplitudes and times are the whole hull's as before.
+  Hulls without a profile (placeholders) keep the whole-hull scalars and the generic plan.
+  `--hull-cut` (headless, with `--screenshot`) draws the player's boat's cut over the
+  still and prints its summary. Unit tests: the profile of a synthetic boat with a tower
+  and a rail and of a fine bow with a sheer; a level hull's slices crossing together, a
+  pitched one's from the bow; the vertical speed with the pitch rate; the stations' looks;
+  in the game a level and a bow-up boat's stations (`effects::tests`); real data
+  (`#[ignore]`): stock's and GWX's Type VIIC profiles.
 - **Contact shading.** The fourth channel stores the strongest nearby hull's
   waterline mask, fading over 45% of the beam (2–5 m) and with deck immersion.
   The displaced sea darkens by up to 22% before foam lighting, fading with
@@ -146,12 +188,12 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   once the deck is about 6 m down.
 - **On the GPU.** The CPU lays the map out each frame (`hullwater::MapLayout`: the hulls
   in range, each with its stem and heading relative to the map's centre, its bow wave
-  height and the texels it reaches, about 1.3 KiB of uniforms); a compute pass recorded
+  height, the texels it reaches and its cut's 32 stations, about 9.5 KiB of uniforms); a compute pass recorded
   before the forward pass (`hull_map.wgsl`, `build`) evaluates every hull's footprint on
   the even texels round each texel and interpolates (the footprint's features are wider
   than a few texels), sums the heights, keeps the most foam and aerated water of any hull
   and fades the edge; then one dispatch per coarser level averages 2×2 texels of the level
-  below (`downsample`). The footprint is written twice, in `hullwater.rs`
+  below (`downsample`). The footprint is written twice, in `hullwater/sample.rs`
   (`hull_sample_amp`) and in the shader: keep both in step. The CPU's own reads of the
   map (the particles' sea surface: hull wash, draining decks) go through
   `hullwater::HullField`, which evaluates the same texels where asked, each lattice point
@@ -159,7 +201,8 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   (`hullwater::build_map`, the whole map on the CPU, is the tests' reference).
   `gpu_hull_map_matches_the_cpu_reference` reads every level back: within the half
   floats' rounding of the reference under way among other hulls, surfacing, just
-  surfaced, diving and for a fast destroyer.
+  surfaced, diving, for a fast destroyer and for two cut hulls (bow up surfacing, its fore
+  stations out; bow first diving).
 - **Ocean shader.** The map carries a full mip chain (2×2 box means, built on the GPU).
   The vertex stage adds the map's height at the displaced point from the mip level of the
   grid's spacing there (`log2(radial spacing / texel) − 1`, the radial spacing being three
@@ -177,9 +220,11 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
 - **Particles over the deformed sea.** The hull wash, the propeller wash and the draining
   water sit on the sea plus the map's height.
 - **Game.** `opensh-present/src/effects/mod.rs` (`EffectsTracker`): every live ship (deck 4 m, never
-  crossing) and every boat with its reference point less than 15 m down; the deck is
-  0.3 × beam above the reference point (*our choice*, the models carry no deck node); the
-  vertical speed is smoothed over about 2 s and the crossing is timed from the snapshots.
+  crossing) and every boat with its reference point less than 15 m down; the whole hull's
+  deck is 0.3 × beam above the reference point (*our choice*), the stations' decks the
+  profile's; the vertical speed is smoothed over about 2 s and the crossing is timed from
+  the snapshots. A hull with a profile is framed on it (its middle and length) and its
+  tower's height over its deck is the profile's.
   The viewer: `--surfacing <s>` and `--diving <s>` (seconds since the deck crossed;
   negative: before) with `--ocean`; `--no-hull-water` leaves the sea flat for comparisons.
 - **Cost.** The footprint is evaluated on every second texel and interpolated, and each
@@ -190,7 +235,14 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   isolation, the half-float conversion 0.3 ms of it). The ocean shader adds five texture
   reads per sea fragment inside the map and one per vertex. Stress frame (`tests/it/stress_render.rs`, 1920×1080, ten hulls): all
   effects 7.3 ms (1.7 ms CPU record) without, 12.9 ms (4.6 ms) with the hulls in the
-  water on the test machine (whose timings varied by about 2 ms between runs).
-- **Not yet.** Hull shapes from the model's waterline (the footprint is a fixed boat-like
-  plan), more than one map (only the nearest hull's surroundings), the sea level on the
-  hull's own deck seen from the bridge, and wave reflection off a stopped hull.
+  water on the test machine (whose timings varied by about 2 ms between runs). The cut
+  adds about 0.012 ms a hull a frame on the CPU (release; pose, 125 slices, the stations'
+  crossings over the history), plus 32 sea queries; on the GPU a cut hull's crossing
+  terms are evaluated for the two stations round each lattice point.
+- **Not yet.** Looks from the cut beyond the timing and the plan: water pouring off each
+  slice as its own deck clears (the drain takes the stations' crossings, the looks'
+  amplitudes are still the whole hull's), the bow wave from the immersed part's own entry,
+  the waves' own rise and the hull's own water in the cut, ships' decks from the profile
+  (a ship's superstructure counts as deck); more than one map (only the nearest hull's
+  surroundings), the sea level on the hull's own deck seen from the bridge, and wave
+  reflection off a stopped hull.

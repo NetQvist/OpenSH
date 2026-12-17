@@ -32,6 +32,7 @@ use opensh_hud::recognition_ui::RecognitionBook;
 use opensh_sim::pose::UnitPose;
 
 mod hud_shot;
+mod hull_cut;
 mod shot_tools;
 mod shots;
 mod still;

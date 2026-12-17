@@ -154,12 +154,19 @@ pub(super) fn screenshot(
         (None, None) => text_hud(&mut renderer, args, session, &snap, &view, frame.bearing),
     }
     let sun = scene.sky.sun().sun_elevation_deg();
-    render_still(
+    let mut image = render_still(
         &mut renderer,
         args,
         &still,
         land_instances,
         sun,
         shot.as_ref(),
-    )
+    )?;
+    // `--hull-cut`: the player's boat's cut against the sea over it.
+    if args.hull_cut
+        && let Some(cut) = player.and_then(|id| scene.effects.last_cut(id))
+    {
+        super::hull_cut::draw(&mut image, &still.camera, &cut);
+    }
+    Ok(image)
 }

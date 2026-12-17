@@ -310,6 +310,9 @@ fn stress_render_effects_cost() {
             tower_height: 0.0,
             seed: i as u32,
             wash: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            cut: None,
         })
         .collect();
     r.set_hull_water(Some(&opensh_render::HullWaterFrame { hulls: &hulls }));

@@ -44,6 +44,7 @@ use opensh_sim::pose::UnitPose;
 use opensh_sim::pose::pose_point;
 
 mod build;
+mod cut;
 mod events;
 mod fires;
 mod observe;
@@ -243,6 +244,9 @@ pub struct EffectsTracker {
     runs: HashMap<UnitId, f64>,
     /// Boats' vertical motion and deck crossings.
     hulls: HashMap<UnitId, HullTrack>,
+    /// Boats' calm-water poses of the last seconds: their stations' crossings
+    /// ([`cut::stations`]).
+    calm: HashMap<UnitId, cut::CalmHistory>,
     bursts: Vec<Burst>,
     count: u32,
     /// The last torpedo hit on each unit (simulation seconds, mission frame): a ship lost
@@ -282,6 +286,29 @@ pub struct EffectsTracker {
     /// The boats' stream nodes' crossings ([`crate::hull_streams::StreamMemory`]; behind a
     /// lock: [`EffectsTracker::build`] takes `&self`).
     streams: StreamLock,
+    /// Each hull's last cut against the drawn sea ([`EffectsTracker::last_cut`]; behind a
+    /// lock: [`EffectsTracker::build`] takes `&self`).
+    cuts: CutLock,
+}
+
+/// The hulls' last cuts behind a lock (cloned by value).
+#[derive(Debug, Default)]
+struct CutLock(std::sync::Mutex<HashMap<UnitId, opensh_render::hullwater::HullCut>>);
+
+impl Clone for CutLock {
+    fn clone(&self) -> Self {
+        Self(std::sync::Mutex::new(self.lock().clone()))
+    }
+}
+
+impl CutLock {
+    fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<UnitId, opensh_render::hullwater::HullCut>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 /// [`crate::hull_streams::StreamMemory`] behind a lock (cloned by value).
@@ -507,6 +534,13 @@ impl EffectsTracker {
                 _ => None,
             })
             .collect();
+    }
+
+    /// Unit `id`'s cut against the drawn sea in the last [`EffectsTracker::build`] (a hull
+    /// with its model's profile within reach of the sea; `documentation/rendering/
+    /// hulls-in-water.md`, "The cut"), for diagnostics.
+    pub fn last_cut(&self, id: UnitId) -> Option<opensh_render::hullwater::HullCut> {
+        self.cuts.lock().get(&id).cloned()
     }
 
     /// Takes the ship and boat classes' wake strips (their `.val`'s `ShipWake`:

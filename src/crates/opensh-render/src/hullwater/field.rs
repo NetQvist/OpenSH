@@ -8,8 +8,17 @@ pub(crate) struct HullUniforms {
     pub size: [f32; 4],
     pub motion: [f32; 4],
     pub extra: [f32; 4],
+    /// The cut: the wet part's front and back (hull-frame x), the youngest crossing (s) and
+    /// whether any part rises (1) ([`transients`]).
+    pub cut: [f32; 4],
     pub texels: [u32; 4],
+    /// The cut's stations ([`HullStation`]: half breadth, deck, vertical speed, crossing
+    /// age); zero without a cut.
+    pub stations: [[f32; 4]; STATIONS],
 }
+
+// `hull_map.wgsl`'s `Hull`: six vec4s and the stations.
+const _: () = assert!(std::mem::size_of::<HullUniforms>() == 16 * (6 + STATIONS));
 
 /// The GPU build's uniform block (`hull_map.wgsl`, `Params`).
 #[repr(C)]
@@ -138,15 +147,31 @@ pub(crate) fn drain(
     surface: &dyn Fn(f32, f32) -> f32,
     out: &mut ParticleGroups,
 ) {
+    // The strength of the pour off a deck `deck` m above the sea that crossed `t` s ago.
+    let pour = |t: f32, deck: f32| {
+        if (0.0..10.0).contains(&t) && deck > 0.0 {
+            (-t / 3.0).exp() * smoothstep(0.0, 0.3, deck)
+        } else {
+            0.0
+        }
+    };
     for (index, h) in state.hulls.iter().enumerate() {
-        let t = h.crossing_age;
-        if !(0.0..10.0).contains(&t) || h.deck <= 0.0 || state.streamed.contains(&h.position) {
+        if state.streamed.contains(&h.position) {
             continue;
         }
         if Vec2::new(h.position.x - camera.x, h.position.z - camera.z).length() > 1200.0 {
             continue;
         }
-        let strength = (-t / 3.0).exp() * smoothstep(0.0, 0.3, h.deck);
+        // With a cut each station pours as its own deck crossed; the strongest bounds the
+        // hull's.
+        let strength = match &h.cut {
+            Some(c) => c
+                .stations
+                .iter()
+                .map(|s| pour(s.crossing_age, s.deck))
+                .fold(0.0, f32::max),
+            None => pour(h.crossing_age, h.deck),
+        };
         if strength < 0.02 {
             continue;
         }
@@ -157,18 +182,40 @@ pub(crate) fn drain(
         let life = 1.2;
         let interval = 0.025 / density.max(0.1);
         let count = (life / interval).ceil() as u32 + 1;
+        // (A hull with a cut: emitted on the clock of its youngest pouring station.)
+        let t = match &h.cut {
+            Some(c) => c
+                .stations
+                .iter()
+                .filter(|s| pour(s.crossing_age, s.deck) > 0.0)
+                .map(|s| s.crossing_age)
+                .fold(f32::INFINITY, f32::min),
+            None => h.crossing_age,
+        };
         let time = f64::from(t);
         for (k, a) in emitted(time, interval, life, count) {
             let r = |j| rand3(h.seed ^ 0x6472_6e21 ^ index as u32, k, j);
             // Where along the casing this stream leaves the deck (most from the middle).
             let x = h.length * (0.1 + 0.8 * r(0));
             let sign = if r(1) < 0.5 { 1.0 } else { -1.0 };
-            let edge = half_breadth(h.length, h.beam, x) * 0.85;
+            let edge = plan_half_breadth(h, x) * 0.85;
+            // Its own station's pour and deck (the hull's without a cut).
+            let (strength, deck) = match &h.cut {
+                Some(c) => {
+                    let (i, f) = station_at(h.length, x);
+                    let s = c.stations[if f < 0.5 { i } else { i + 1 }];
+                    (pour(s.crossing_age, s.deck), s.deck)
+                }
+                None => (strength, h.deck),
+            };
+            if strength < 0.02 {
+                continue;
+            }
             let out_v = 0.5 + 0.8 * r(2);
             let fall = 0.5 * G * a * a;
             let xz = bow - fwd * x + side * sign * (edge + out_v * a);
             let sea = surface(xz.x, xz.y);
-            let y = h.position.y + h.deck - fall;
+            let y = h.position.y + deck - fall;
             if y < sea - 0.3 {
                 continue;
             }

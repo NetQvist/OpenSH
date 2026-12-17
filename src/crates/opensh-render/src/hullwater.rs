@@ -37,10 +37,14 @@ use crate::effects::{heading_forward, rand3};
 use crate::refill;
 use opensh_core::math::smoothstep;
 
+mod cut;
+pub use cut::*;
 mod field;
 pub(crate) use field::*;
 mod layout;
 pub(crate) use layout::*;
+mod profile;
+pub use profile::*;
 mod sample;
 pub use sample::*;
 
@@ -146,6 +150,83 @@ pub struct HullWater {
     /// against the hull; 0 in a calm sea): a band of broken white water against the side,
     /// at rest or under way (`documentation/rendering/hulls-in-water.md`).
     pub wash: f32,
+    /// Pitch and roll of the hull (radians, bow up and starboard down positive), as posed.
+    pub pitch: f32,
+    pub roll: f32,
+    /// The hull's cut from its model's profile ([`HullCutStations`]; `None`: a generic
+    /// boat-like plan of `length` × `beam`, and `deck`, `rise_rate` and `crossing_age` hold
+    /// for the whole hull).
+    pub cut: Option<HullCutStations>,
+}
+
+/// One station of a hull's cut ([`HullCutStations`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct HullStation {
+    /// Half breadth of the hull where the sea cuts it here (m): the map's waterline plan.
+    pub half_breadth: f32,
+    /// The deck's height above the sea level here (m; negative under water), of the
+    /// calm-water pose as [`HullWater::deck`].
+    pub deck: f32,
+    /// The deck's vertical speed here (m/s, positive rising).
+    pub rise_rate: f32,
+    /// Seconds since the deck here last crossed the sea level ([`f32::INFINITY`]: long ago).
+    pub crossing_age: f32,
+}
+
+/// What a hull's cut against the sea gives its map (`documentation/rendering/
+/// hulls-in-water.md`, "The cut"): [`STATIONS`] stations evenly from the stem (hull-frame x
+/// 0) to the stern (`length`), each with its own plan, deck and crossing, and the part of
+/// the hull piercing the sea, on which its steady waves stand.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HullCutStations {
+    /// Hull-frame x (m behind the stem) of the front and back of the part piercing the sea
+    /// (the whole hull: `[0, length]`).
+    pub wet: [f32; 2],
+    pub stations: [HullStation; STATIONS],
+}
+
+impl HullCutStations {
+    /// All values usable (finite; crossing ages may be infinite).
+    fn is_valid(&self) -> bool {
+        self.wet.iter().all(|v| v.is_finite())
+            && self.wet[1] > self.wet[0]
+            && self.stations.iter().all(|s| {
+                s.half_breadth.is_finite()
+                    && s.half_breadth >= 0.0
+                    && s.deck.is_finite()
+                    && s.rise_rate.is_finite()
+                    && !s.crossing_age.is_nan()
+            })
+    }
+}
+
+impl HullWater {
+    /// Length (m) of the part piercing the sea, on which the steady waves stand.
+    pub fn wet_length(&self) -> f32 {
+        self.cut
+            .map_or(self.length, |c| (c.wet[1] - c.wet[0]).max(0.5))
+    }
+
+    /// The hull as it was `tau` seconds earlier, as far as its vertical motion tells: each
+    /// deck lower by its vertical speed × `tau`, each crossing `tau` younger (not yet:
+    /// long ago).
+    pub fn earlier(&self, tau: f32) -> Self {
+        let back = |age: f32| {
+            if age >= tau { age - tau } else { f32::INFINITY }
+        };
+        let mut h = Self {
+            crossing_age: back(self.crossing_age),
+            deck: self.deck - self.rise_rate * tau,
+            ..*self
+        };
+        if let Some(c) = h.cut.as_mut() {
+            for s in &mut c.stations {
+                s.crossing_age = back(s.crossing_age);
+                s.deck -= s.rise_rate * tau;
+            }
+        }
+        h
+    }
 }
 
 /// The hulls of a frame ([`crate::Renderer::set_hull_water`]).
@@ -192,9 +273,12 @@ impl HullWaterState {
                     h.tower,
                     h.tower_height,
                     h.wash,
+                    h.pitch,
+                    h.roll,
                 ]
                 .iter()
                 .all(|v| v.is_finite())
+                && h.cut.is_none_or(|c| c.is_valid())
                 && !h.crossing_age.is_nan()
                 && h.length > 0.5
                 && h.beam > 0.1

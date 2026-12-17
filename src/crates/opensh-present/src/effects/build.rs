@@ -4,6 +4,13 @@ use super::*;
 
 /// One unit's part of a frame ([`EffectsTracker::build`]): what its wakes, hull in the
 /// water, streams, bubbles and funnel smoke are built from.
+/// The memories [`EffectsTracker::build`] holds locked while it builds a unit.
+type UnitLocks<'l> = (
+    &'l mut HashMap<UnitId, Exposure>,
+    &'l mut crate::hull_streams::StreamMemory,
+    &'l mut HashMap<UnitId, opensh_render::hullwater::HullCut>,
+);
+
 struct UnitFrame<'f, 'a> {
     tracker: &'f EffectsTracker,
     input: &'f EffectsInput<'a>,
@@ -147,16 +154,19 @@ impl EffectsTracker {
         };
         let mut memory = self.exposure.lock();
         let mut streams = self.streams.lock();
+        let mut cuts = self.cuts.lock();
         // Only boats have an exposure: a few entries against every pose of the frame.
-        if !memory.is_empty() {
+        if !memory.is_empty() || !cuts.is_empty() {
             let posed: HashSet<UnitId> = input.poses.iter().map(|p| p.id).collect();
             memory.retain(|id, _| posed.contains(id));
+            cuts.retain(|id, _| posed.contains(id));
         }
         for pose in input.poses {
             let Some(u) = opensh_sim::snapshot::unit_in(input.units, pose.id) else {
                 continue;
             };
-            self.build_unit(input, pose, u, &mut memory, &mut streams, &mut out);
+            let mut locks = (&mut *memory, &mut *streams, &mut *cuts);
+            self.build_unit(input, pose, u, &mut locks, &mut out);
         }
         self.build_spent(input, &mut out);
         self.build_fires(input, &mut out);
@@ -170,8 +180,7 @@ impl EffectsTracker {
         input: &EffectsInput<'_>,
         pose: &UnitPose,
         u: &UnitView,
-        memory: &mut HashMap<UnitId, Exposure>,
-        streams: &mut crate::hull_streams::StreamMemory,
+        (memory, streams, cuts): &mut UnitLocks<'_>,
         out: &mut EffectsBuffers,
     ) {
         let shape = (input.shape)(u);
@@ -238,7 +247,7 @@ impl EffectsTracker {
             pierce,
         };
         self.unit_wakes(&f, shown, since, out);
-        self.unit_hull_water(&f, out);
+        self.unit_hull_water(&f, cuts, out);
         self.unit_streams(&f, streams, out);
         self.unit_bubbles(&f, out);
         self.unit_smoke(&f, out);
@@ -325,8 +334,14 @@ impl EffectsTracker {
         }
     }
 
-    /// The hull in the water.
-    fn unit_hull_water(&self, f: &UnitFrame<'_, '_>, out: &mut EffectsBuffers) {
+    /// The hull in the water; with its model's profile, cut against the sea (its last cut
+    /// kept in `cuts`).
+    fn unit_hull_water(
+        &self,
+        f: &UnitFrame<'_, '_>,
+        cuts: &mut HashMap<UnitId, opensh_render::hullwater::HullCut>,
+        out: &mut EffectsBuffers,
+    ) {
         let (input, u, pose, shape) = (f.input, f.u, f.pose, f.shape);
         let (length, beam, depth, speed) = (f.length, f.beam, f.depth, f.speed);
         let (centre, pierce) = (f.centre, f.pierce);
@@ -347,7 +362,7 @@ impl EffectsTracker {
                     None => (centre, length, shape.centre.z),
                 };
                 let tower = shape.watch.map_or(0.0, |w| wet_z - w.z);
-                out.hulls.push(HullWater {
+                let mut hull = HullWater {
                     position: rel(DVec3::new(wet_centre.x, 0.0, wet_centre.z)),
                     heading: pose.heading as f32,
                     speed: speed as f32,
@@ -366,7 +381,61 @@ impl EffectsTracker {
                     },
                     seed: u.id.0.wrapping_mul(2_654_435_761),
                     wash: waterline_wash(input.sea, wet_centre, pose.heading, wet_length, beam),
-                });
+                    pitch: pose.pitch as f32,
+                    roll: pose.roll as f32,
+                    cut: None,
+                };
+                if let Some(profile) = shape.profile.as_deref().filter(|p| p.is_complete()) {
+                    self.cut_hull_water(f, profile, cuts, &mut hull);
+                }
+                out.hulls.push(hull);
+            }
+        }
+    }
+
+    /// `hull` (drawn from the reference point) on its model's `profile`: framed on the
+    /// profile, its plan the cut's breadth where the drawn sea meets it, its steady waves on
+    /// the part piercing the sea, each station's deck, vertical speed and crossing against
+    /// the calm sea level; the tower's height over its deck from the profile.
+    fn cut_hull_water(
+        &self,
+        f: &UnitFrame<'_, '_>,
+        profile: &opensh_render::HullProfile,
+        cuts: &mut HashMap<UnitId, opensh_render::hullwater::HullCut>,
+        hull: &mut HullWater,
+    ) {
+        let (input, u, pose, shape) = (f.input, f.u, f.pose, f.shape);
+        let boat = u.kind == UnitKind::Submarine;
+        let calm = if boat { self.calm.get(&u.id) } else { None };
+        let heave_rate = self.hulls.get(&u.id).map_or(0.0, |t| t.rate);
+        let pitch_rate = calm.map_or(0.0, cut::CalmHistory::pitch_rate);
+        let drawn = cuts.entry(u.id).or_default();
+        cut::cut_against(
+            profile,
+            pose,
+            (heave_rate, pitch_rate),
+            f.speed,
+            input.origin,
+            input.sea,
+            drawn,
+        );
+        if drawn.slices.is_empty() {
+            return;
+        }
+        let now = cut::CalmSample::at(u, pose, input.time);
+        let wet = if boat { f.pierce.map(|p| p.ends) } else { None };
+        let stations = cut::stations(profile, drawn, &now, calm.map(|c| (c, heave_rate)), wet);
+        let middle = profile.middle();
+        let centre = pose_point(pose, Vec3::new(profile.centre_x, 0.0, middle));
+        hull.position = (DVec3::new(centre.x, 0.0, centre.z) - input.origin).as_vec3();
+        hull.length = profile.length();
+        hull.cut = Some(stations);
+        if boat {
+            let tower = profile.tower.map(|t| 0.5 * (t.front + t.back));
+            hull.tower = middle - shape.watch.map(|w| w.z).or(tower).unwrap_or(middle);
+            if let Some(t) = profile.tower {
+                hull.tower_height =
+                    (t.top - profile.deck_at(0.5 * (t.front + t.back))).clamp(0.0, 8.0);
             }
         }
     }

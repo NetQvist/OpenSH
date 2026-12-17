@@ -62,6 +62,9 @@ fn boat() -> HullWater {
         tower_height: 4.5,
         seed: 1,
         wash: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+        cut: None,
     }
 }
 

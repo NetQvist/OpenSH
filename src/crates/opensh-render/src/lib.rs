@@ -124,7 +124,9 @@ pub use graphics::{
     Upscaling, VSync,
 };
 pub use hull_marks::{HullMark, HullMarkSet, HullMarksFrame, MarkStyle};
-pub use hullwater::{HullWater, HullWaterFrame, hull_water_height};
+pub use hullwater::{
+    HullCutStations, HullProfile, HullStation, HullWater, HullWaterFrame, hull_water_height,
+};
 pub use interior::{
     InteriorCamera, InteriorFog, InteriorFrame, InteriorInput, InteriorLamp, InteriorLook,
     InteriorView, PreparedInterior,

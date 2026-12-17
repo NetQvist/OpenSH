@@ -116,7 +116,7 @@ impl MapLayout {
                 hull: h,
                 bow,
                 fwd,
-                amp: bow_wave_height(h.speed.max(0.0), h.length, h.beam),
+                amp: bow_wave_height(h.speed.max(0.0), h.wet_length(), h.beam),
                 i0: i0 / STEP * STEP,
                 i1,
                 j0: j0 / STEP * STEP,
@@ -189,18 +189,33 @@ impl MapLayout {
         };
         for (g, p) in u.hulls.iter_mut().zip(&self.hulls) {
             let h = &p.hull;
+            // (Long ago as a large finite age: shaders may assume finite values.)
+            let finite = |age: f32| age.min(1.0e6);
+            let (age, rising) = transients(h);
+            let mut stations = [[0.0f32; 4]; STATIONS];
+            if let Some(c) = &h.cut {
+                for (s, c) in stations.iter_mut().zip(&c.stations) {
+                    *s = [c.half_breadth, c.deck, c.rise_rate, finite(c.crossing_age)];
+                }
+            }
             *g = HullUniforms {
                 frame: [p.bow.x, p.bow.y, p.fwd.x, p.fwd.y],
                 size: [h.length, h.beam, h.speed, h.deck],
-                // (Long ago as a large finite age: shaders may assume finite values.)
-                motion: [
-                    h.rise_rate,
-                    h.crossing_age.min(1.0e6),
-                    h.tower,
-                    h.tower_height,
+                motion: [h.rise_rate, finite(h.crossing_age), h.tower, h.tower_height],
+                extra: [
+                    p.amp,
+                    h.wash.clamp(0.0, 1.0),
+                    if h.cut.is_some() { 1.0 } else { 0.0 },
+                    0.0,
                 ],
-                extra: [p.amp, h.wash.clamp(0.0, 1.0), 0.0, 0.0],
+                cut: [
+                    h.cut.map_or(0.0, |c| c.wet[0]),
+                    h.cut.map_or(h.length, |c| c.wet[1]),
+                    finite(age),
+                    if rising { 1.0 } else { 0.0 },
+                ],
                 texels: [p.i0, p.i1, p.j0, p.j1].map(|v| v as u32),
+                stations,
             };
         }
         u

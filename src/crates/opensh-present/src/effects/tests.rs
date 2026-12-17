@@ -1043,3 +1043,88 @@ fn land_sites_under_fire_smoulder_then_burn() {
     t.observe(&snap(30, Vec::new()));
     assert!(build(&t, &[], 31.0).smoke.is_empty());
 }
+
+/// A 60 m boat's profile (model z −30 … 30, keel 4 m under the waterline, deck 2 m over
+/// it, 3 m half breadth) and a shape carrying it.
+fn profiled_shape() -> HullShape {
+    use opensh_render::hullwater::{HullSlice, PROFILE_LEVELS, PROFILE_SLICES};
+    let profile = opensh_render::HullProfile {
+        centre_x: 0.0,
+        stem: -30.0,
+        stern: 30.0,
+        slices: vec![
+            HullSlice {
+                keel: -4.0,
+                deck: 2.0,
+                widths: [3.0; PROFILE_LEVELS],
+            };
+            PROFILE_SLICES
+        ],
+        tower: None,
+    };
+    HullShape {
+        profile: Some(std::sync::Arc::new(profile)),
+        ..HullShape::from_half_extents(Vec3::new(3.0, 4.0, 30.0))
+    }
+}
+
+/// The stations of a boat with [`profiled_shape`] rising at 0.5 m/s from 6 m down at a
+/// steady `pitch` (bow up positive), built `seconds` after it started.
+fn surfacing_stations(pitch: f64, seconds: u64) -> HullWater {
+    let shape = profiled_shape();
+    let mut t = EffectsTracker::default();
+    let mut u = unit(0, UnitKind::Submarine, 1.0, -6.0);
+    u.pitch = pitch;
+    for s in 0..=seconds {
+        u.position.y = -6.0 + 0.5 * s as f64;
+        t.observe(&snap(s * 20, vec![u.clone()]));
+    }
+    let units = vec![u];
+    let poses: Vec<UnitPose> = units.iter().map(UnitPose::of).collect();
+    let shape_of = |_: &UnitView| &shape;
+    let b = t.build(&EffectsInput {
+        removed_oil: &[],
+        time: seconds as f64,
+        units: &units,
+        poses: &poses,
+        origin: DVec3::ZERO,
+        sea: None,
+        wind: DVec2::ZERO,
+        periscope: None,
+        shape: &shape_of,
+    });
+    assert!(t.last_cut(UnitId(0)).is_some_and(|c| !c.slices.is_empty()));
+    b.hulls[0]
+}
+
+#[test]
+fn a_level_boat_s_stations_cross_together() {
+    // The deck (2 m over the reference point) breaks the surface at y = −2: 8 s in.
+    let h = surfacing_stations(0.0, 12);
+    let c = h.cut.expect("a cut");
+    for s in &c.stations {
+        assert!((s.crossing_age - 4.0).abs() < 1e-3, "{s:?}");
+        assert!(
+            (s.deck - 2.0).abs() < 1e-4 && (s.rise_rate - 0.5).abs() < 0.1,
+            "{s:?}"
+        );
+        assert!((s.half_breadth - 3.0).abs() < 1e-4);
+    }
+    // Framed on the profile: 60 m long, centred on the model's middle.
+    assert!((h.length - 60.0).abs() < 1e-4 && h.position.z.abs() < 1e-4);
+}
+
+#[test]
+fn a_bow_up_boat_s_bow_crosses_first() {
+    // Bow up 5°: the stem's deck stands 2.6 m higher than amidships, the stern's as much
+    // lower; the stem breaks the surface first, the stern last (still under at 9 s).
+    let h = surfacing_stations(5f64.to_radians(), 9);
+    let c = h.cut.expect("a cut");
+    let ages: Vec<f32> = c.stations.iter().map(|s| s.crossing_age).collect();
+    assert!(ages[0].is_finite() && ages[0] > 5.0, "{ages:?}");
+    assert!(ages[0] > ages[15], "{ages:?}");
+    assert_eq!(ages[31], f32::INFINITY, "{ages:?}");
+    assert!(c.stations[31].deck < 0.0 && c.stations[0].deck > 0.0);
+    // The drawn plan, the steady waves on the part that pierces the sea.
+    assert!(c.wet[1] > c.wet[0]);
+}

@@ -89,6 +89,10 @@ pub struct UnitView {
     pub pitch: f64,
     /// Roll (radians, starboard down positive), including the wave roll.
     pub roll: f64,
+    /// The wave pitch and roll in `pitch` and `roll` (radians; `physics::waves`): `pitch −
+    /// wave_pitch` is the calm-water pitch, as `heave` is for the height.
+    pub wave_pitch: f64,
+    pub wave_roll: f64,
     /// Speed through the water (m/s).
     pub speed: f64,
     /// Alive (not sunk, not detonated).
@@ -232,6 +236,8 @@ impl Default for UnitView {
             heading: 0.0,
             pitch: 0.0,
             roll: 0.0,
+            wave_pitch: 0.0,
+            wave_roll: 0.0,
             speed: 0.0,
             alive: true,
             integrity: 1.0,
@@ -833,6 +839,8 @@ fn unit_view(state: &SimState, cache: &mut SnapshotCache, id: UnitId) -> UnitVie
         heading: body.heading,
         pitch: body.pitch + wave.pitch,
         roll: body.roll + wave.roll,
+        wave_pitch: wave.pitch,
+        wave_roll: wave.roll,
         speed: body.speed,
         alive: info.alive,
         integrity: state.damage.integrity(id) * state.air.health(id),

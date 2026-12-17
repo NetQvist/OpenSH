@@ -54,6 +54,8 @@ impl EffectsTracker {
     fn observe_hulls(&mut self, snap: &Snapshot, now: f64) {
         self.hulls
             .retain(|id, _| snap.unit(*id).is_some_and(|u| u.alive));
+        self.calm
+            .retain(|id, _| snap.unit(*id).is_some_and(|u| u.alive));
         // The stream sets' nodes crossing the calm sea as the boats dive and surface.
         {
             let streams = self.streams.0.get_mut().unwrap_or_else(|e| e.into_inner());
@@ -76,6 +78,10 @@ impl EffectsTracker {
             // The calm-water height: a surfaced boat riding the waves neither dives nor
             // surfaces with every crest (the wave heave is not a crossing).
             let calm_y = u.position.y - u.heave;
+            self.calm
+                .entry(u.id)
+                .or_default()
+                .push(cut::CalmSample::of(u, now));
             let above = deck_height(u.beam, calm_y) > 0.0;
             let track = self.hulls.entry(u.id).or_insert(HullTrack {
                 t: now,

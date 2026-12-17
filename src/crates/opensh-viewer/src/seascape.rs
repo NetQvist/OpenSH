@@ -713,6 +713,9 @@ impl SeaView {
                 tower_height: (top - freeboard).clamp(0.0, 12.0),
                 seed: 3,
                 wash: 0.0,
+                pitch: 0.0,
+                roll: 0.0,
+                cut: None,
             };
             renderer.set_hull_water(Some(&opensh_render::HullWaterFrame { hulls: &[hull] }));
             self.hull_water_set = true;

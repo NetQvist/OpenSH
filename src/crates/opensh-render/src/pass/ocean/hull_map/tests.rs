@@ -2,7 +2,8 @@ use glam::Vec3;
 
 use super::*;
 use crate::hullwater::{
-    HullField, HullWater, HullWaterFrame, HullWaterState, MAX_HULLS, build_map,
+    HullCutStations, HullField, HullStation, HullWater, HullWaterFrame, HullWaterState, MAX_HULLS,
+    STATIONS, build_map,
 };
 
 fn f16_to_f32(h: u16) -> f32 {
@@ -84,6 +85,9 @@ fn boat(x: f32, z: f32, heading: f32) -> HullWater {
         tower_height: 4.5,
         seed: 7,
         wash: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+        cut: None,
     }
 }
 
@@ -143,6 +147,50 @@ fn gpu_hull_map_matches_the_cpu_reference() {
             },
         ],
     ];
+    // Cut hulls: bow up and surfacing (the fore stations out and draining, the after ones
+    // welling up), the steady waves on the part piercing the sea; and one diving bow first.
+    let cut = |b: &HullWater, wet: [f32; 2], fore: HullStation, aft: HullStation| HullWater {
+        cut: Some(HullCutStations {
+            wet,
+            stations: std::array::from_fn(|k| {
+                let x = k as f32 / (STATIONS - 1) as f32;
+                let s = if x < 0.45 { fore } else { aft };
+                HullStation {
+                    half_breadth: 0.5 * b.beam * (x / 0.1).min(1.0).sqrt() * (1.0 - 0.3 * x),
+                    ..s
+                }
+            }),
+        }),
+        ..*b
+    };
+    let station = |deck: f32, rise_rate: f32, crossing_age: f32| HullStation {
+        half_breadth: 0.0,
+        deck,
+        rise_rate,
+        crossing_age,
+    };
+    let scenes = scenes.into_iter().chain([
+        vec![cut(
+            &HullWater { speed: 2.0, ..b },
+            [0.0, 30.0],
+            station(0.6, 0.9, 1.5),
+            station(-0.8, 0.9, f32::INFINITY),
+        )],
+        vec![
+            cut(
+                &HullWater {
+                    speed: 7.0,
+                    wash: 0.3,
+                    ..b
+                },
+                [25.0, 67.0],
+                station(-1.2, -1.0, 2.5),
+                station(0.4, -1.0, f32::INFINITY),
+            ),
+            boat(60.0, 80.0, 0.3),
+        ],
+    ]);
+    let scenes: Vec<Vec<HullWater>> = scenes.collect();
     assert!(scenes.iter().all(|s| s.len() <= MAX_HULLS));
     for (n, hulls) in scenes.iter().enumerate() {
         let state = HullWaterState::from_frame(&HullWaterFrame { hulls });
