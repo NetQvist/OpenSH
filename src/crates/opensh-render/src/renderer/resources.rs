@@ -223,8 +223,13 @@ impl Renderer {
                 None => (self.white_srgb.clone(), AddressMode::Repeat),
             })
         };
-        let textures = [resolve(&m.base_color_texture)?, resolve(&m.light_map)?];
-        let texture_keys = [&m.base_color_texture, &m.light_map].map(|r| match r {
+        let secondary = if m.light_map.is_some() {
+            &m.light_map
+        } else {
+            &m.crew_normal
+        };
+        let textures = [resolve(&m.base_color_texture)?, resolve(secondary)?];
+        let texture_keys = [&m.base_color_texture, secondary].map(|r| match r {
             Some(r) => (Some(r.texture), r.address),
             None => (None, AddressMode::Repeat),
         });
@@ -241,7 +246,12 @@ impl Renderer {
                 m.roughness,
                 m.metallic,
                 cutoff,
-                if m.light_map.is_some() { 1.0 } else { 0.0 },
+                match (m.light_map.is_some(), m.crew_normal.is_some(), m.crew_face) {
+                    (true, _, _) => 1.0,
+                    (_, true, false) => 2.0,
+                    (_, true, true) => 3.0,
+                    _ => 0.0,
+                },
             ],
             emissive: m
                 .emissive

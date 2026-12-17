@@ -23,7 +23,8 @@ override REFLECTION: bool = false;
 
 struct Material {
     base_color: vec4<f32>,
-    // x: roughness, y: metallic, z: alpha cutoff, w: baked light map present.
+    // x: roughness, y: metallic, z: alpha cutoff, w: 0 none, 1 baked,
+    // 2 crew fabric/gear normal, 3 head normal.
     params: vec4<f32>,
     // rgb: emissive colour (times the base colour, unlit; tinted by frame.interior[0]
     // unless w is 1: an indicator bulb's own colour).
@@ -549,6 +550,23 @@ fn detail_normal(n: vec3<f32>, uv: vec2<f32>, d: Detail) -> vec3<f32> {
     return normalize(mix(n, bumped, d.weight));
 }
 
+// The crew's linear maps store U, outward and V in R, G and B. Build
+// the local axes from the posed mesh so folds follow moving arms and faces.
+fn crew_normal(n: vec3<f32>, uv: vec2<f32>, d: Detail, strength: f32) -> vec3<f32> {
+    let det = d.duvx.x * d.duvy.y - d.duvx.y * d.duvy.x;
+    let du = (d.dpx * d.duvy.y - d.dpy * d.duvx.y) * sign(det);
+    let dv = (d.dpy * d.duvx.x - d.dpx * d.duvy.x) * sign(det);
+    let tangent = du - n * dot(n, du);
+    if dot(tangent, tangent) < 1e-22 || abs(det) < 1e-14 {
+        return n;
+    }
+    let t = normalize(tangent);
+    let b = cross(n, t);
+    let map = textureSampleGrad(light_tex, light_samp, uv, d.duvx, d.duvy).rgb;
+    let slope = (map.rb * 255.0 - 128.0) / max(map.g * 255.0 - 128.0, 64.0);
+    return normalize(n + strength * (slope.x * t + slope.y * b * sign(dot(b, dv))));
+}
+
 // How much a `CityLights` material's windows glow (0..1): fully at the data's night level
 // of daylight and below, not at its day level and above, linear between. The daylight is
 // the sine of the sun's elevation (0 under the horizon; our reading,
@@ -573,7 +591,12 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Light maps are atlases of small baked patches on black: their mip levels would bleed
     // the black gaps into the patches (dark seams and darkened parts at a distance), and
     // the baked light is smooth anyway, so they are sampled at full resolution.
-    var light_map = textureSampleLevel(light_tex, light_samp, in.uv1, 0.0).rgb;
+    let crew = material.params.w >= 2.0;
+    let face = material.params.w == 3.0;
+    var light_map = vec3<f32>(1.0);
+    if material.params.w == 1.0 {
+        light_map = textureSampleLevel(light_tex, light_samp, in.uv1, 0.0).rgb;
+    }
     // Lit windows: the map is their picture, a glow of its own instead of a light map.
     var city_glow = vec3<f32>(0.0);
     if material.city.z > 0.5 {
@@ -601,7 +624,15 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if !front {
         n = -n;
     }
-    if detail.weight > 0.0 {
+    let geometric = n;
+    if crew {
+        // Authored normals are independent of the optional relief generated
+        // from diffuse colour. Filter distant movement down to the mesh normal.
+        let fade = 1.0 - smoothstep(10.0, 35.0, distance(in.world_pos, frame.camera_pos.xyz));
+        if fade > 0.0 {
+            n = crew_normal(n, in.uv0, detail, fade * select(0.65, 0.38, face));
+        }
+    } else if detail.weight > 0.0 {
         n = detail_normal(n, in.uv0, detail);
     }
     let v = normalize(frame.camera_pos.xyz - in.world_pos);
@@ -625,7 +656,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let wet = max(rain_film, ship_wetness(in.world_pos));
     // Damage marks are matte soot over the paint.
     let marks = hull_marks(in.world_pos, n, detail.dpx, detail.dpy);
-    let roughness = mix(mix(clamp(material.params.x, 0.045, 1.0), 0.12, 0.7 * wet), 1.0, marks.a);
+    // Damp cloth still scatters light across the fibres. Avoid the tight
+    // highlights of rain on paint, especially on shoulders and caps.
+    let dry = select(clamp(material.params.x, 0.045, 1.0), select(0.82, 0.56, face), crew);
+    let wet_target = select(0.12, select(0.55, 0.34, face), crew);
+    let roughness = mix(mix(dry, wet_target, 0.7 * wet), 1.0, marks.a);
     let metallic = clamp(material.params.y, 0.0, 1.0) * (1.0 - marks.a);
     let a = roughness * roughness;
     let a2 = a * a;
@@ -641,7 +676,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     var lamp_diffuse = diffuse_color;
     if frame.interior[0].w > 0.5 {
         lamp_diffuse = select(vec3<f32>(0.0), diffuse_color * 3.0,
-            material.params.w < 0.5 && ALPHA_MODE != 2u);
+            material.params.w != 1.0 && ALPHA_MODE != 2u);
     }
 
     // Direct sun.
@@ -649,13 +684,19 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let specular = d_ggx(n_dot_h, a2) * v_smith_ggx_correlated(n_dot_v, n_dot_l, a2) * f;
     let diffuse = (vec3<f32>(1.0) - f) * diffuse_color / PI;
     var shadow = 1.0;
-    if n_dot_l > 0.0 {
-        shadow = sun_shadow(in.world_pos, n, n_dot_l) * wx_cloud_shadow(in.world_pos, l);
+    // Soften the diffuse terminator on heads, keeping the cap's cast
+    // shadow and the specular response independent of the wrap.
+    let wrap = select(0.0, 0.18, face);
+    let diffuse_cos = max(dot(n, l) + wrap, 0.0) / ((1.0 + wrap) * (1.0 + wrap));
+    var visibility = 1.0;
+    if diffuse_cos > 0.0 {
+        visibility = sun_shadow(in.world_pos, geometric, max(dot(geometric, l), 0.0));
+        shadow = visibility * wx_cloud_shadow(in.world_pos, l);
     }
     // Outdoors above water the sun's direct light on models is the art-directed share
     // `frame.sun_color.w` (src/scene.rs `Lighting::object_sun`; 1 = physical).
     let object_sun = mix(frame.sun_color.w, 1.0, max(under, frame.interior[0].w));
-    let direct = (diffuse + specular) * frame.sun_color.rgb * object_sun * n_dot_l * shadow
+    let direct = (diffuse * diffuse_cos + specular * n_dot_l) * frame.sun_color.rgb * object_sun * shadow
         * sun_in_water
         + diffuse_color / PI * wx_moon_irradiance(in.world_pos, n)
             * mix(vec3<f32>(1.0), NIGHT_FILL_TINT, night_share())
@@ -703,6 +744,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         let dusk = day * (1.0 - smoothstep(0.0, 0.24, frame.sun_dir.y));
         fill_hue = mix(fill_hue, sky_fill, dusk * (1.0 - n_dot_l) * 0.55);
         let shape = mix(1.0, 0.55 + 0.62 * open_sky, day);
+        if crew {
+            // Cloth folds and the cap brim interrupt part of the sky fill.
+            let occlusion = (1.0 - visibility) * smoothstep(0.0, 0.35, diffuse_cos);
+            fill_hue *= 1.0 - day * (0.25 * occlusion + 0.16 * (1.0 - open_sky));
+        }
         sky_fill += frame.sky_color.w * (1.0 - under) * fill_hue * shape;
         // A thin film catches the bright horizon at grazing angles. Keep
         // the roughness blur and Fresnel falloff of the underlying material.

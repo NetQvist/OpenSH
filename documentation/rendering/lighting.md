@@ -21,7 +21,10 @@ Cascaded shadow maps for the sun (`opensh_render::shadow`, ADR 0009 "Lighting an
   view that shade it (`culling.md`).
 - **Receivers** (`forward.wgsl` `sun_shadow`): cascade chosen by view depth; the position is
   offset along the normal by 0.75–2.25 shadow texels (more at grazing angles) against acne;
-  3×3 PCF with a linear-filtering comparison sampler; fade to unshadowed over the last 15 %
+  3×3 PCF with a linear-filtering comparison sampler. For close details such as
+  cap brims, the tap spacing and offset scale together from 55% at 2 m to
+  full size at 8 m. The mesh normal drives the offset independently of
+  texture relief. Shadows fade to unshadowed over the last 15 %
   of the range. No blending between cascades yet. Under TAA the motion vectors pass keeps
   each pixel's visibility and looks the same point up in the next frame's map, so the
   history is rejected where a shadow moved (`temporal.md`, "Motion vectors").
@@ -107,13 +110,19 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   at full moon).
 - **Display exposure under the data's sky**: while the data's sky pictures are drawn
   (`sky.md`, "Sky from the data") outdoors and above the water, the exposure is fixed so the
-  haze band (the tables' `FogColor`) comes out on the screen as stored:
-  `E = tone⁻¹(band) / radiance(band)` (`DataSkyState::display_exposure`,
+  haze band (the tables' `FogColor`) supplies the exposure reference.
+  `E = tone⁻¹(target) / radiance(band)` (`DataSkyState::display_exposure`,
   `exposure::display_exposure`, `tone_curve`, `tone_curve_inverse`; the tonemap's fitted
   curve without the constant). The meter still runs but with adaptation strength 0, the
   compensation `log2 E` and no ceiling, and `Lighting::exposure` (night exposure, overcast
   dimming) is 1: the data's colours are display colours, and the original's sky at every
   observed hour is the data's picture as stored (`notes/observed/presentation/daylight.md`).
+  The target normally equals the stored band's linear luminance. Under full
+  daytime overcast, highlights above 0.18 roll off toward 0.31 to keep a
+  pale horizon from washing out the sea. The reduction scales with cloud
+  cover, overcast blend and sun elevation (smoothly from sine 0.08 to 0.45).
+  This display fit leaves fog extinction, weather transitions and the
+  simulation's visibility untouched.
   The object and sea fits (`sky::OBJECT_SUN`, `OUTDOOR_FILL`, the fill floors and overcast
   scale, `weather.md`) are fitted under it. Indoors, under water and with the model sky the
   meter works as above.

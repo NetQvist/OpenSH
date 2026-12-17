@@ -149,10 +149,13 @@ impl Renderer {
         self.display_exposure = if indoor {
             None
         } else {
-            self.data_sky.display_exposure(self.weather.sky_horizon)
+            let daylight = opensh_core::math::smoothstep(0.08, 0.45, frame_uniforms.sun_dir[1]);
+            let deck = weather.clouds[0] * weather.clouds[3];
+            self.data_sky
+                .display_exposure(self.weather.sky_horizon, daylight * deck)
         };
         if self.display_exposure.is_some() {
-            // The data's sky is shown as stored: no overcast dimming of the sky pass
+            // The data's sky sets exposure: no extra dimming of the sky pass
             // (`weather::OVERCAST_SKY_SEEN` is the model sky's), and the fog is the tables'
             // colour without the sun's forward glow (the original's heavy fog and storm
             // haze are its `FogColor` as stored: notes/observed/presentation/clouds.md).

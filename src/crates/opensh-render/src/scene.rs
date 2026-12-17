@@ -281,6 +281,10 @@ pub struct MaterialDesc<T> {
     /// Optional light map, multiplied with the lit result's diffuse part (sampled with
     /// `uv1`).
     pub light_map: Option<TextureRef<T>>,
+    /// Linear crew normal map. Shares the secondary texture slot with baked lighting.
+    pub crew_normal: Option<TextureRef<T>>,
+    /// The animated head uses softer relief than clothing.
+    pub crew_face: bool,
     /// Alpha handling.
     pub alpha_mode: AlphaMode,
     /// Perceptual roughness 0..=1.
@@ -319,6 +323,8 @@ impl<T> Default for MaterialDesc<T> {
             base_color_factor: Vec4::ONE,
             base_color_texture: None,
             light_map: None,
+            crew_normal: None,
+            crew_face: false,
             alpha_mode: AlphaMode::Opaque,
             roughness: 0.6,
             metallic: 0.0,
@@ -351,6 +357,8 @@ impl<T> MaterialDesc<T> {
         Ok(MaterialDesc {
             base_color_texture: map(self.base_color_texture)?,
             light_map: map(self.light_map)?,
+            crew_normal: map(self.crew_normal)?,
+            crew_face: self.crew_face,
             label: self.label,
             base_color_factor: self.base_color_factor,
             alpha_mode: self.alpha_mode,
@@ -503,7 +511,12 @@ impl SceneDesc {
                 *u = true;
                 coverage[r.texture] |= m.alpha_mode != AlphaMode::Opaque;
             }
-            if let Some(u) = m.light_map.as_ref().and_then(|r| used.get_mut(r.texture)) {
+            if let Some(u) = m
+                .light_map
+                .as_ref()
+                .or(m.crew_normal.as_ref())
+                .and_then(|r| used.get_mut(r.texture))
+            {
                 *u = true;
             }
         }
@@ -535,7 +548,10 @@ impl SceneDesc {
             }
         };
         for m in &self.materials {
-            for r in [&m.base_color_texture, &m.light_map].into_iter().flatten() {
+            for r in [&m.base_color_texture, &m.light_map, &m.crew_normal]
+                .into_iter()
+                .flatten()
+            {
                 check("texture", r.texture, self.textures.len())?;
             }
         }

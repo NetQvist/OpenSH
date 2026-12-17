@@ -92,12 +92,10 @@ from the data ("From the data").
   destroyer's hull near the surface beside the darker, deeper boat); the hull now shows
   its red bottom paint, dark (`tools/local/game/hullmat/`).
 - **Near veil** (`frame.wgsl`, `water_veil`; forward geometry and the terrain): on top of
-  the extinction, `WATER_NEAR_VEIL` 0.4 of a surface's light is replaced by the water's
+  the extinction, up to `WATER_NEAR_VEIL` 0.28 of a surface's light is replaced by the water's
   colour along the ray (looking down at most level: the glow looking up is cut off by the
-  surface) within the first metres (`1 − e^{−d/4 m}`, `WATER_NEAR_VEIL_RANGE`): the
-  original's dived hull a few metres away is already about a third the water's colour,
-  desaturated blue-grey, with the data's extinction alone (half the contrast at 57 m) it
-  kept its full texture contrast. A hull at 80 m is about 0.7 of what it was.
+  surface). The fitted rise `1 − e^{−d/12 m}` (`WATER_NEAR_VEIL_RANGE`) keeps
+  more of the close hull's paint and plating visible.
 - **Fog along the view ray**: `color·exp(−c·d) + L_in`, with `L_in` the single scattering of
   the downwelling light (sun and sky just below the surface, ≈ 3 % reflected) along the
   ray, integrated analytically because the light at depth `z − s·dir.y` is
@@ -106,7 +104,10 @@ from the data ("From the data").
   luminance, so the water's glow keeps the albedo's hue. The phase is boosted towards the refracted sun (water scatters
   strongly forwards), with a broad lobe (`3 cos⁴`) for the original's bright patch high up
   towards a low sun. Applied to forward geometry, the ocean seen from below, and the sky
-  pass (rays that hit nothing: `d` → ∞).
+  pass. Rising rays stop accumulating scattered light at mean sea level.
+  Where `k` is negative the shader integrates from the brighter far endpoint,
+  retaining the growth of light towards the surface without overflow. Near
+  zero optical depth it uses the first-order limit of the exponential integral.
 - **The surface from below** (`ocean.wgsl`, `underside`): the wave normal (from the same
   filtered grids, half its slope, `UNDERSIDE_FLATTEN` 0.5: the original's underside shows
   broad soft streaks, ours at full slope a fine dark ripple) turned to the water side; inside Snell's window (refraction from

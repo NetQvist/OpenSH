@@ -522,6 +522,7 @@ fn build_figure(
     // Untextured materials take the look's skin (the body) or the `_D` texture next to
     // their file (the side cap).
     let mut fixed = vec![false; model.materials.len()];
+    let mut normal_maps = vec![None; model.materials.len()];
     for (i, part) in model.parts.iter().enumerate() {
         for s in &part.mesh.submeshes {
             let Some(m) = model.materials.get_mut(s.material) else {
@@ -530,7 +531,38 @@ fn build_figure(
             if std::mem::replace(&mut fixed[s.material], true) {
                 continue;
             }
-            m.light_map = None;
+            let stored = m
+                .light_map
+                .take()
+                .filter(|t| t.name.to_ascii_lowercase().ends_with("_b.tga"));
+            // The body skins in a set share one relief map (even when its
+            // number and set prefix differ). Keep patches and props separate.
+            let folder = if i < body_parts && !m.name.to_ascii_lowercase().contains("rank") {
+                if m.name.eq_ignore_ascii_case("gat") {
+                    parts.head(&look)
+                } else {
+                    skin.as_deref()
+                }
+            } else if Some(i) == head_part || headgear == Some(sources[i].as_str()) {
+                Some(sources[i].as_str())
+            } else {
+                None
+            };
+            if let Some(dir) = folder.and_then(|path| path.rsplit_once('/').map(|x| x.0)) {
+                normal_maps[s.material] = vfs
+                    .files_in(dir)
+                    .into_iter()
+                    .find(|e| {
+                        e.path.matches('/').count() == dir.matches('/').count() + 1
+                            && e.path.to_ascii_lowercase().ends_with("_b.tga")
+                    })
+                    .and_then(|e| {
+                        cache
+                            .textures
+                            .resolve(vfs, file_name(&e.path), &e.path, None)
+                    })
+                    .or(stored);
+            }
             if m.base_texture.is_some() {
                 // A mesh without the map's UVs got a variant tinted by the map's mean level
                 // (`ModelBuilder`); for a bump map that tint is meaningless.
@@ -567,6 +599,7 @@ fn build_figure(
     Ok((
         FigureModel {
             model,
+            normal_maps,
             body,
             head: head_part,
             face: None,

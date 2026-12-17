@@ -80,6 +80,16 @@ fn real_crew_rosters_assemble() {
                 .unwrap_or_else(|e| panic!("{set}: {look:?}: {e}"));
             let m = &f.model;
             assert!(f.body.is_some(), "{set}: {look:?} has no body");
+            for part in [f.body, f.head].into_iter().flatten() {
+                assert!(
+                    m.parts[part]
+                        .mesh
+                        .submeshes
+                        .iter()
+                        .any(|s| f.normal_maps[s.material].is_some()),
+                    "{set}: {look:?} has no relief on part {part}"
+                );
+            }
             assert!(
                 m.parts.len() >= 2 + usize::from(look.helmet),
                 "{set}: {look:?}: {} parts",

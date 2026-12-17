@@ -93,7 +93,7 @@ fn band_shows_at_the_horizon_brightness() {
 #[test]
 fn display_exposure_shows_the_band_as_stored() {
     let mut s = DataSkyState::default();
-    assert_eq!(s.display_exposure(1.0), None);
+    assert_eq!(s.display_exposure(1.0, 0.0), None);
     s.set_images(Some(&images()));
     for (band, horizon) in [
         ([208u8, 226, 239], 3.0e3),
@@ -105,15 +105,23 @@ fn display_exposure_shows_the_band_as_stored() {
             band_color: Vec3::from_array(band.map(|c| f32::from(c) / 255.0)),
             ..look()
         });
-        let x = s.display_exposure(horizon).unwrap();
+        let x = s.display_exposure(horizon, 0.0).unwrap();
         let u = s.uniforms(horizon, 1.0);
         let drawn = luminance(Vec3::from_slice(&u.band_color[..3]));
         let shown = crate::exposure::tone_curve(x * drawn);
         let stored = luminance(srgb_to_linear_rgb_clamped(s.look.unwrap().band_color));
         assert!((shown - stored).abs() < 2e-3 * stored.max(0.05), "{band:?}");
+        let deck = s.display_exposure(horizon, 1.0).unwrap();
+        if stored <= 0.18 {
+            assert_eq!(deck, x);
+        } else {
+            let partial = s.display_exposure(horizon, 0.5).unwrap();
+            assert!(deck < partial && partial < x);
+            assert!((0.18..0.31).contains(&crate::exposure::tone_curve(deck * drawn)));
+        }
     }
     s.set_images(None);
-    assert_eq!(s.display_exposure(1.0), None);
+    assert_eq!(s.display_exposure(1.0, 1.0), None);
 }
 
 #[test]

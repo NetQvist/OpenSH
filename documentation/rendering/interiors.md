@@ -65,7 +65,8 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
     Surfaces with baked light maps already contain diffuse lamplight. Opaque and
     cutout materials without maps, including the moving crew, receive directional
     diffuse light from each lamp at 3 × the highlight intensity (our fit for the
-    room's ambient level). The material uniform `params.w` identifies mapped surfaces.
+    room's ambient level). The material uniform `params.w` distinguishes a
+    baked map (1) from crew relief (2 for clothing and gear, 3 for heads).
     Each lamp draws the glow its
     `Halo_*` node's particle generator gives (`Lamp::glow`, `GlowSprite::of_generator`): one
     sprite per bitmap, largest first, in the bitmap's size (× the generator's `SizeScale`;

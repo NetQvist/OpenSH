@@ -360,11 +360,14 @@ fn sun_shadow(world_pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> f32 {
         return 1.0;
     }
     let slope = sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0));
-    let offset = n * frame.cascade_texel[c] * (0.75 + 1.5 * slope);
+    // A wide filter and its matching bias erase the small shadows below
+    // caps and between hands and binoculars. Tighten both near the eye.
+    let footprint = mix(0.55, 1.0, smoothstep(2.0, 8.0, depth));
+    let offset = n * frame.cascade_texel[c] * (0.75 + 1.5 * slope) * footprint;
     let p = frame.shadow_matrices[c] * vec4<f32>(world_pos + offset, 1.0);
     let uv = p.xy * vec2<f32>(0.5, -0.5) + 0.5;
     let reference = clamp(p.z, 0.0, 1.0);
-    let texel = frame.shadow_params.y;
+    let texel = frame.shadow_params.y * footprint;
     var lit = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
@@ -465,9 +468,15 @@ fn water_inscatter(dir: vec3<f32>, dist: f32, depth: f32) -> vec3<f32> {
     // water's own glow fades with depth by the falloff's luminance, so its hue stays the
     // albedo's (the data's fog colour); lit surfaces take the falloff's tint (water_light).
     let kd = vec3<f32>(luminance(water_kd()));
-    let k = max(c - kd * dir.y, vec3<f32>(1e-4));
-    let along = (vec3<f32>(1.0) - exp(-k * dist)) / k;
-    return source * exp(-kd * depth) * along;
+    // On ascending rays the source can brighten faster than extinction.
+    // Integrate from the brighter endpoint to keep both exponents negative.
+    let path = select(dist, min(dist, depth / max(dir.y, 1e-7)), dir.y > 0.0);
+    let k = c - kd * dir.y;
+    let optical = abs(k) * path;
+    let mean = select((vec3<f32>(1.0) - exp(-optical)) / max(optical, vec3<f32>(1e-6)),
+                      vec3<f32>(1.0) - 0.5 * optical, optical < vec3<f32>(0.001));
+    let endpoint = min(kd * depth, kd * max(depth - path * dir.y, 0.0) + c * path);
+    return source * exp(-endpoint) * path * mean;
 }
 
 // `color` seen through `dist` metres of water along `dir` from the camera.
@@ -481,8 +490,8 @@ fn water_fog(color: vec3<f32>, dir: vec3<f32>, dist: f32) -> vec3<f32> {
 // the original's dived hull a few metres away is already about a third the water's
 // colour, desaturated blue-grey; with the data's extinction alone it kept its texture's
 // green and rust; documentation/rendering/under-water.md, "Fog along the view ray").
-const WATER_NEAR_VEIL: f32 = 0.4;
-const WATER_NEAR_VEIL_RANGE: f32 = 4.0;
+const WATER_NEAR_VEIL: f32 = 0.28;
+const WATER_NEAR_VEIL_RANGE: f32 = 12.0;
 
 // `color` of a surface seen through `dist` metres of water along `dir`: `water_fog` plus
 // the near veil, which fades the surface towards the water's colour along `dir`.

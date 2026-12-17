@@ -9,11 +9,29 @@ posts), binoculars at `DMY_Binocular01` / `DMY_HBinocular01` when the station's 
 them. Skins by index: the body's untextured materials take the set's
 `0n_<OFF|POS>_Body01_D` (index wrapped to the skins present), the neck (`Gat`) the head's
 skin, the rank patches (`Rank_Deco`) the rank atlas `Rank_Deco_ND`; heads and caps their
-folder's `_D` texture. The crew materials' `selfillu` maps are bump maps, not light maps:
-dropped (with the colour tint `ModelBuilder` gives a light-mapped material on a mesh
-without the map's UVs). Clips are bound without the rest correction of "Loading and
+folder's `_D` texture. The crew materials' `selfillu` bump maps stay out of baked
+lighting, including the tint `ModelBuilder` gives a light-mapped material on a mesh
+without the map's UVs. Clips are bound without the rest correction of "Loading and
 binding": a crew clip's transform tracks rest at the clip's first pose, not at the body
 file's T-pose sockets.
+
+### Surface shading
+
+`FigureModel::normal_maps` follows material order. The selected body skin's
+folder supplies its shared `_B` map, the head folder supplies the face and neck,
+and headgear uses its own folder. A referenced bump map is the fallback.
+Rank patches and binoculars keep their own materials. Missing maps leave
+the ordinary shader path available. The texture cache distinguishes linear
+normals from sRGB colours. The maps use the secondary material slot in place
+of a light map, with mip filtering and the diffuse UVs.
+
+`forward.wgsl` builds the tangent frame from the posed surface and texture
+coordinates. The authored relief works independently of the optional relief
+derived from colour, fades from 10 to 35 m, and falls back to the mesh normal
+on degenerate UVs. The head uses softer relief and a small energy-normalised
+diffuse wrap. Clothing keeps broader highlights even when wet. These fits
+apply per material, so a body texture that includes hands shares its cloth
+response there. Test coverage includes `real_crew_rosters_assemble`.
 
 | Type | Meaning |
 |------|---------|

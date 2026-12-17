@@ -282,18 +282,21 @@ impl DataSkyState {
         self.grid.is_some() && self.look.is_some() && self.cloud_rings.iter().any(|r| *r > 0.0)
     }
 
-    /// The exposure that shows the haze band (the tables' `FogColor`) as stored, drawn at
-    /// the horizon luminance `horizon` ([`horizon_scale`]): the data's colours are display
-    /// colours, so the frame is exposed to put them on the screen as they are
+    /// Exposure from the haze band at horizon luminance `horizon` ([`horizon_scale`]).
+    /// The stored display brightness is softened for bright overcast daylight
     /// (`documentation/rendering/lighting.md`, "Exposure"). `None` without pictures or look.
-    pub fn display_exposure(&self, horizon: f32) -> Option<f32> {
+    pub fn display_exposure(&self, horizon: f32, overcast_daylight: f32) -> Option<f32> {
         let look = self.look?;
         self.grid?;
         let display = luminance(srgb_to_linear_rgb_clamped(look.band_color));
-        crate::exposure::display_exposure(
-            display,
-            horizon_scale(horizon, look.band_color) * display,
-        )
+        // A very pale horizon would otherwise expose even a rain deck like
+        // a sunlit sky. Compress above mid-grey, retaining the relative
+        // radiance of sky, sea and objects. Display fit, in linear light.
+        let excess = (display - 0.18).max(0.0);
+        let shoulder = 0.13;
+        let target =
+            display - overcast_daylight.clamp(0.0, 1.0) * excess * excess / (excess + shoulder);
+        crate::exposure::display_exposure(target, horizon_scale(horizon, look.band_color) * display)
     }
 }
 

@@ -154,6 +154,14 @@ helmet/head names and the rank list below). `_D` = diffuse colour, `_B` = bump/n
 specular colours, specular exponent, back-light factor). So 3 + 5 heads, 2 bodies, 2 skins sets,
 2 helmets, 1 headset, 2 casket models.
 
+**Crew normal maps (Likely, data, 2026-12-17).** Counted 17 / 19 / 18
+`_B.tga` files under stock / OAE / GWX `data/Crew`, at most one per folder.
+Sampled one head, body and cap map per set. Green is near full and red and
+blue centre near 128. Comparing the matching stock diffuse textures with
+their maps (for example the third sailor head and second body) shows red
+tracking negative horizontal brightness gradients and blue negative vertical
+gradients. This suggests tangent U, outward normal, tangent V in RGB.
+
 **Crew-config indices:** `Cfg/crew_config_<II|VII|IX|XXI>_<1..3>.cfg` (12 files, ~620 named
 members in each set) store per member `HeadIdx` (0..4, i.e. the 5 POS heads / 3 OFF heads by
 `Type`), `HeadTgaIdx` (always 0), `BodyIdx` (always 0), `BodyTgaIdx` (stock 0/1/2; OAE 0..6;

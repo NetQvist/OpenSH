@@ -90,6 +90,7 @@ pub fn figure(driver: Option<Driver>, fire: bool) -> CrewFigure {
     });
     let figure = Arc::new(FigureModel {
         model,
+        normal_maps: Vec::new(),
         body: None,
         head: None,
         face: None,

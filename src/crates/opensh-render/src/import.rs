@@ -90,7 +90,7 @@ impl ModelInstances {
 #[derive(Debug, Default)]
 pub struct SceneImporter {
     scene: SceneDesc,
-    textures: HashMap<*const TextureAsset, usize>,
+    textures: HashMap<(*const TextureAsset, ColorSpace), usize>,
     /// (mesh pointer, submesh index) → scene mesh.
     meshes: HashMap<(*const MeshAsset, usize), usize>,
     /// With [`Self::sharing_geometry`]: the content hash of the scene meshes added by
@@ -173,8 +173,8 @@ impl SceneImporter {
         self.scene
     }
 
-    fn texture(&mut self, t: &Arc<TextureAsset>) -> usize {
-        let key = Arc::as_ptr(t);
+    fn texture(&mut self, t: &Arc<TextureAsset>, color_space: ColorSpace) -> usize {
+        let key = (Arc::as_ptr(t), color_space);
         if let Some(&i) = self.textures.get(&key) {
             return i;
         }
@@ -183,7 +183,7 @@ impl SceneImporter {
             width: t.width,
             height: t.height,
             pixels: t.rgba.clone(),
-            color_space: ColorSpace::Srgb,
+            color_space,
         });
         self.textures.insert(key, i);
         i
@@ -196,11 +196,11 @@ impl SceneImporter {
             AddressMode::Repeat
         };
         let base_color_texture = m.base_texture.as_ref().map(|t| TextureRef {
-            texture: self.texture(t),
+            texture: self.texture(t, ColorSpace::Srgb),
             address,
         });
         let light_map = m.light_map.as_ref().map(|t| TextureRef {
-            texture: self.texture(t),
+            texture: self.texture(t, ColorSpace::Srgb),
             address: AddressMode::Repeat,
         });
         let alpha_mode = match m.alpha {
@@ -613,7 +613,23 @@ impl CrewInstances {
         let figures = crew
             .figures
             .iter()
-            .map(|f| importer.add_model(&f.figure.model, Mat4::IDENTITY))
+            .map(|f| {
+                let first = importer.material_count();
+                let map = importer.add_model(&f.figure.model, Mat4::IDENTITY);
+                for (i, normal) in f.figure.normal_maps.iter().enumerate() {
+                    if let Some(normal) = normal {
+                        let index = importer.texture(normal, ColorSpace::Linear);
+                        importer.scene.materials[first + i].crew_normal =
+                            Some(TextureRef::repeat(index));
+                    }
+                }
+                if let Some(head) = f.figure.head.and_then(|h| map.parts.get(h)) {
+                    for instance in &importer.scene.instances[head.clone()] {
+                        importer.scene.materials[instance.material].crew_face = true;
+                    }
+                }
+                map
+            })
             .collect();
         let meshes = crew
             .figures

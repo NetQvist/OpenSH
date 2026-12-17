@@ -102,6 +102,8 @@ pub struct Gear {
 pub struct FigureModel {
     /// The model (parts, nodes; materials with the look's skin).
     pub model: Model,
+    /// Tangent-space detail in material order, sampled with the diffuse UVs.
+    pub normal_maps: Vec<Option<Arc<crate::TextureAsset>>>,
     /// The body part (index into `model.parts`), replaced by the baked frames.
     pub body: Option<usize>,
     /// The head part (the face mesh; index into `model.parts`), replaced by the posed face.
