@@ -31,9 +31,12 @@ specification.
    (its `README.md` first). Read-only; never copied into the repository; OpenSH's notes and
    documents restate items in our own words with the citation of
    `instructions/provenance.md`.
-5. **Rank:** a specification is a source below observation and below the data files
-   (`instructions/sources.md`). Where an observation and a specification item disagree, the
-   observation wins. **A?** items are hypotheses to observe before building on them.
+5. **Rank:** a specification is a source below the data files and above observation for
+   behaviour (`instructions/sources.md`). Where an observation and a specification item
+   disagree, the item wins, but the observation is taken into account: it stays recorded, the
+   disagreement goes to the analysis team as a question, and observation still decides where
+   the specification is silent. **A?** items are built as the best reading and marked. For
+   graphics, observation and our own rendering choices may override an item.
 6. **Not observation.** A specification is never cited as observed; observation keeps its
    own rules and folders.
 

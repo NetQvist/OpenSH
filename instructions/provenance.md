@@ -30,9 +30,10 @@ Every note and every documented field carries one of:
 - **Unknown**: not known; list it under "Open questions" rather than guessing.
 
 ## Value precedence
-- Data files first, then observation of the original, then the two-team specification
-  (ADR 0026; an observation that disagrees with an item wins, and **A?** items are
-  hypotheses to observe first). For a mod pack's behaviour, its audited mod document's
+- Data files first, then the two-team specification (ADR 0026; it wins over an
+  observation that disagrees, and **A?** items are built as the best reading and marked),
+  then observation of the original. For graphics, observation and our own rendering choices
+  may override an item. For a mod pack's behaviour, its audited mod document's
   values rank above history and guesses. Historical values come next; guesses last.
 - **Search the data before any guess.** Many values sit in the data: weapon and sensor
   records, the sim, zones and main config blocks, unit cfg/sim/zon/dat files, mission and
@@ -40,9 +41,10 @@ Every note and every documented field carries one of:
   record it came from; a guess only when none has it (mine damage, flak open-fire
   distances, fire waits and armour levels were all guessed once while the data held them).
 - Observations by an agent playing the original stock game are the reference for timings and
-  behaviour: fit the simulation to them, and never explain a measured time away (as
-  screenshot spacing, say) or let a guess, a historical value or a recollection override it.
-  Where they are silent, the usual precedence applies.
+  behaviour where no specification item covers them: fit the simulation to them, and never
+  explain a measured time away (as screenshot spacing, say) or let a guess, a historical value
+  or a recollection override it. Where a specification item covers it, the item wins; a disagreement is noted next to the
+  observation and asked of the analysis team.
 - History never identifies or confirms a field of the original's data (`clean-room.md`).
 
 ## Fitting to observations

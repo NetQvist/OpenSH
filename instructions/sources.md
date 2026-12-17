@@ -69,10 +69,15 @@ are in `clean-room.md` (always read); citation forms and precedence: `provenance
   first; the specification is `behaviour_spec_two_team.md`): plain-language rules and
   numbers about what the original does. Each item is marked **D** (a value quoted from a data
   file), **A** (analysis) or **A?** (analysis the analysis team is unsure of).
-- **Rank:** below observation and below the data files. Where an observation and an item
-  disagree, the observation wins; where the data file and a **D** item disagree, re-read the
-  data and use it. **A?** items are hypotheses: observe them before building on them (or
-  build only behind a documented guess and list the item for observation).
+- **Rank (the user's decision):** below the data files, above observation, history and guesses for
+  behaviour. Where an observation and an item disagree, the item wins, but the observation is
+  taken into account: it stays recorded with a note, the disagreement goes on the analysis
+  team's question list, and observation still decides what the specification leaves open; where the data file and a **D** item disagree, re-read the data and use
+  it. **A?** items are built as the best reading, marked as A? in the code comment and in
+  `documentation/open-values/`, with their open points on the analysis team's question list.
+- **Graphics are the exception:** for how things look (rendering, lighting, sky, water,
+  weather visuals, effects' appearance, models, animation), observation and our own rendering
+  choices may override an item.
 - It is not observation: never cite it as observed, and keep it out of the observation
   folders and their rules.
 - **The wall:** we never read the analysis team's working material, never ask how the
