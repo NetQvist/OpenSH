@@ -94,5 +94,5 @@ without history (96 steps, and once the noise volumes) costs more.
 ## Not yet
 
 Volumetric clouds in the sea's reflection and the secondary view; shadows from the volume
-(the deck's shadow map is used); god rays; the game's graphics page entry; low-cloud sides
+(the deck's shadow map is used); god rays; low-cloud sides
 still show faint vertical streaks in close upward views.

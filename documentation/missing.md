@@ -43,16 +43,15 @@ Constants that observation could confirm, by priority: `open-values.md`.
 20. **Rendering not yet drawn** (each file's "Not yet"): reflections of blended geometry,
     particles and crests, refraction (`rendering/reflections.md`, `rendering/ocean.md`); under
     water sun shafts, wakes fogged, the waterline meniscus and dark specks, the underside of
-    foam (`rendering/under-water.md`); volumetric clouds in the reflection and secondary view,
-    the clouds setting on the graphics page (`rendering/clouds.md`), snow cover
+    foam (`rendering/under-water.md`); volumetric clouds in the reflection and secondary view
+    (`rendering/clouds.md`), snow cover
     (`rendering/weather.md`);
     holes through plating, deck marks, smoke staining (`rendering/hull-marks.md`); steam where
     fire meets water, lasting wetness, the camera following a sinking ship under water, debris
     by ship type (`rendering/sinking.md`); bomb shock rings, tracer colours by nation, more than
     8 lights (`rendering/gunfire.md`); hull shapes from the model's waterline
     (`rendering/hulls-in-water.md`); foam lingering after crests (`rendering/effects/particles.md`);
-    light tracks, morph motion
-    vectors, other boats' crews (`rendering/animation.md`); the glass sheet's middle discs
+    light tracks, other boats' crews (`rendering/animation.md`); the glass sheet's middle discs
     (`rendering/state-materials.md`); physical light units, local exposure
     (`rendering/lighting.md`). S–M each; `opensh-render`, `opensh-app`.
 21. **Settings:** the particles have no motion vectors of their own (TAA counts them by a
@@ -103,8 +102,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
   observation of the original's campaign world yet. M; `opensh-campaign`, `opensh-sim`. Blocked.
 - **Navigation map** (`game/maps.md`): the patrol-area marking at a career start, warship and stale contacts, sound bearings and
   grouping thresholds not observed; whether finishing a plot with a point other than the
-  boat selected starts following; the attack map's `Maps.cfg` levels are not
-  used. S–M; `opensh-map`, `opensh`. Blocked (the `Maps.cfg` levels are not).
+  boat selected starts following. S–M; `opensh-map`, `opensh`. Blocked.
 - **Ship sinking and damage** (`simulation/damage.md` "To measure", `open-values.md` A):
   hits and time to sink per class, the slow sinking of a ship hit once (list, trim, bow or
   stern first), the tonnage message; leaks after depth charges and their sealing time

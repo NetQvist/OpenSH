@@ -207,7 +207,7 @@ five storage buffers per stage.
 ## Not yet
 
 - Kind-0 scalar tracks on lights (bound by no `AnimationObject`).
-- Morph motion vectors (TAA); morphs on the CPU without compute shaders.
+- Morphs on the CPU without compute shaders.
 - `MngExtAnim` semantics; crews of other boats; the graphs' `IsWatchActive` and timer
   conditions.
 - Decorations on the rank patches (the rosters give none).
