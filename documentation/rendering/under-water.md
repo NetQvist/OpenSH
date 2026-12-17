@@ -120,8 +120,15 @@ from the data ("From the data").
   surface point: blue-grey close under, a dim lighter patch some tens of metres down); the
   sun's spot is widened (`UNDERSIDE_SUN_SPREAD` 0.01 slope variance) and bounded
   (`UNDERSIDE_SUN_MAX` 4, the hue kept). Wake foam overhead is a pale sheet in the data's
-  `ShipWakeUnderWaterColor` (`effects/wake-foam-trail.md`, "Foam from below"). Then the water
-  between camera and surface. Waves
+  `ShipWakeUnderWaterColor` (`effects/wake-foam-trail.md`, "Foam from below"); the
+  whitecaps are the same patches as seen from above (`whitecaps`, `ocean.md` "whitecaps",
+  at their opacity there, `WHITECAP_OPACITY` 0.5) in the same colour and light, one foam
+  layer with the wake's (the larger cover): pale over the dark surface outside the window
+  (at most `UNDERSIDE_FOAM_OVER_WATER` 1.6 times the water beside it), a shadow where they
+  hide the window. The foam's rows of the wake uniforms are written whenever they change,
+  with or without wakes (`pass/ocean/foam.rs`, `write_wakes`). Then the water between
+  camera and surface (`water_fog`), the foam with the rest: the wake fades into the
+  water's colour with the distance like the hulls and the surface beside it. Waves
   break the window's edge into soft patches. Before, looking straight up from the boat's
   depth showed the window as a blown-out white disc with a hard ragged rim over a black
   surround, the same size at any depth; along the water the
@@ -194,8 +201,17 @@ from the data ("From the data").
   (about periscope depth, sun 25° up). Test: `gpu_under_water_sun_shafts_by_day_only`
   (lit columns and dim gaps by day, the mean kept within 10 %; byte for byte the same
   frame at night and above the water).
-- **Not yet**: wakes fogged under water, the waterline meniscus, the underside of
-  whitecaps and wake foam, the original's band of dark specks along the waterline.
+- **Foam from below, tests** (`gpu_wake_hull`): `gpu_whitecaps_show_pale_from_below` (a
+  15 m/s sea 4 m down, looking at the surface 10 m off: 2881 of 24 576 pixels outside the
+  window brighter with foam than without, none darker; a subtle mottle, at most 2 % brighter
+  there, as sparse as the whitecaps above), `gpu_wake_foam_from_below_fogs_with_distance`
+  (6 m down along a trail: the foam's contrast against the surface beside it about 1.1 grey
+  levels overhead, 0.3 some 50 m off, 0.07 at the far end, though the trail is densest
+  there). Cost of the whitecaps from below: about 0.2 ms at 1920×1080 looking up at the
+  surface (2.33–2.39 against 2.15–2.16 ms, best of 30 headless frames, GPU shared with other
+  work); none above the water (the frames byte for byte the same).
+- **Not yet**: the waterline meniscus, the original's band of dark specks along the
+  waterline.
 - **The dived boat close up** (`tools/local/uwhull/`, game headless, the VIIC at periscope
   depth at slow, the external camera 24 m out and 14° below; sheets before | after with
   numbers; sRGB box means): at 08:00 the upper hull 114,137,141 (before 188,191,183; the

@@ -34,8 +34,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
     data has more, see the questions.) M; `opensh-sim`, `opensh-ui`.
 20. **Rendering not yet drawn** (each file's "Not yet"): reflections of blended geometry,
     particles and crests, refraction (`rendering/reflections.md`, `rendering/ocean.md`); under
-    water wakes fogged, the waterline meniscus and dark specks, the underside of
-    foam (`rendering/under-water.md`); volumetric clouds in the reflection and secondary view; with clouds Off the halo is still dimmed by the deck's mean sun transmittance; stock's volumetric clouds, all in the data's clouds fog, read as flat grey cut-outs (the flat layer shows soft wisps)
+    water the waterline meniscus and dark specks (`rendering/under-water.md`); volumetric clouds in the reflection and secondary view; with clouds Off the halo is still dimmed by the deck's mean sun transmittance; stock's volumetric clouds, all in the data's clouds fog, read as flat grey cut-outs (the flat layer shows soft wisps)
     (`rendering/clouds.md`), snow cover
     (`rendering/weather.md`);
     hull marks fading or washing off, stains leaning downwind (`rendering/hull-marks.md`); steam where
@@ -45,8 +44,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
     light tracks, other boats' crews (`rendering/animation.md`); the glass sheet's middle discs
     (`rendering/state-materials.md`); physical light units, local exposure
     (`rendering/lighting.md`). S–M each; `opensh-render`, `opensh-app`.
-21. **Settings:** the sea's motion vectors follow the water, not its crests and glints
-    (`rendering/temporal.md`); particles other than the bursts (smoke and fire emitters, the
+21. **Settings:** particles other than the bursts (smoke and fire emitters, the
     data's effects, hull spray, the combat's and the sinkings' particles) carry no velocity yet
     and count only by the reactive mask (`rendering/temporal.md`, "Motion vectors", 6); HDR
     output is not yet checked on an HDR display. S–M; `opensh-render`.

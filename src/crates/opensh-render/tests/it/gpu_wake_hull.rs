@@ -4,7 +4,9 @@
 //! the hull and the foam) and nothing is drawn ahead of the stem. Once the band was laid
 //! on the undisplaced sea grid, so the waves' horizontal displacement moved it metres off
 //! the hull (two detached sheets, and foam ahead of the bow). No hull model is drawn: the
-//! sea itself is measured. Skips cleanly without a GPU adapter.
+//! sea itself is measured. Also the foam seen from under the water: the wake's fogged with
+//! the distance, the whitecaps as pale patches (`documentation/rendering/under-water.md`).
+//! Skips cleanly without a GPU adapter.
 
 use crate::common::luma;
 use crate::common::renderer;
@@ -14,7 +16,7 @@ use opensh_render::exposure::ExposureSettings;
 use opensh_render::sky::sun_direction;
 use opensh_render::{
     EffectsFrame, EffectsSettings, Lighting, OceanCascade, OceanFrame, Renderer, RgbaImage,
-    SceneDesc, SkyDesc, Wake, WakeKind,
+    SceneDesc, SkyDesc, SunShaftSettings, Wake, WakeKind,
 };
 
 const SIZE: u32 = 512;
@@ -220,4 +222,153 @@ fn gpu_hull_wash_hugs_the_hull_in_a_choppy_sea() {
         changed, 0,
         "{changed} of {checked} sea points ahead of the stem changed"
     );
+}
+
+/// A sea under `wind` (m/s), its grids at 60 s.
+fn set_wind_sea(r: &mut Renderer, wind: f32) {
+    let sea = opensh_ocean::SeaState::wind(f64::from(wind), DVec2::new(0.8, -0.6));
+    let field =
+        opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1).expect("field");
+    let grids = field.evaluate(60.0, 4);
+    r.set_ocean(Some(&OceanFrame {
+        cascades: grids
+            .cascades
+            .iter()
+            .map(|c| OceanCascade {
+                patch_size: c.patch_size,
+                resolution: c.resolution as u32,
+                displacement: &c.displacement,
+                derivatives: &c.derivatives,
+            })
+            .collect(),
+        origin: DVec2::new(2_500_000.0, -700_000.0),
+        sea_level: 0.0,
+        wind_speed: wind,
+    }))
+    .unwrap();
+}
+
+/// The surface from `depth` m below, looking at the point `ahead` m off at the surface,
+/// the exposure `gain` times the daylight's.
+fn render_below(r: &mut Renderer, depth: f32, ahead: f32, gain: f32) -> RgbaImage {
+    let camera = Camera::look_at(
+        Vec3::new(0.0, -depth, 0.0),
+        Vec3::new(0.0, 0.0, -ahead),
+        DEFAULT_FOV_Y,
+        0.5,
+        100_000.0,
+    );
+    let mut lighting = Lighting::daylight(sun_direction(160.0, 50.0), SkyDesc::default());
+    lighting.exposure *= gain;
+    let up = r
+        .upload_scene(&SceneDesc {
+            lighting,
+            ..Default::default()
+        })
+        .unwrap();
+    let img = r
+        .render_image(&up.frame(camera), SIZE / 2, SIZE / 2)
+        .unwrap();
+    r.release_scene(up);
+    img
+}
+
+/// The whitecaps seen from under the water (`documentation/rendering/under-water.md`, "The
+/// surface from below"): pale patches over the dark surface outside Snell's window, in the
+/// foam's colour from below (the data's `ShipWakeUnderWaterColor`); none without foam.
+#[test]
+fn gpu_whitecaps_show_pale_from_below() {
+    let Some(mut r) = renderer() else { return };
+    r.set_exposure_settings(ExposureSettings::MANUAL);
+    // (The sun shafts, which drift with the effects' clock, left out: the surface alone.)
+    r.set_sun_shaft_settings(SunShaftSettings::OFF);
+    set_wind_sea(&mut r, 15.0);
+    let mut settings = r.ocean_settings();
+    // 4 m down, looking up at the surface 10 m off, exposed as the game's under-water
+    // metering about does (the manual daylight exposure leaves the view near black).
+    let with = render_below(&mut r, 4.0, 10.0, 8.0);
+    settings.foam = 0.0;
+    r.set_ocean_settings(settings);
+    let without = render_below(&mut r, 4.0, 10.0, 8.0);
+    // The surface outside the window: the upper half of the view below its rim.
+    let (mut brighter, mut darker, mut gain) = (0, 0, 0.0f32);
+    let n = SIZE / 2;
+    for y in n / 8..n / 2 {
+        for x in 0..n {
+            let d = luma(with.pixel(x, y)) - luma(without.pixel(x, y));
+            if d > 0.9 {
+                brighter += 1;
+                gain = gain.max(luma(with.pixel(x, y)) / luma(without.pixel(x, y)).max(1.0));
+            } else if d < -0.9 {
+                darker += 1;
+            }
+        }
+    }
+    eprintln!("whitecaps from below: {brighter} brighter, {darker} darker, at most x{gain:.2}");
+    assert!(brighter > 300, "{brighter} brighter, {darker} darker");
+    assert!(
+        brighter > 4 * darker,
+        "{brighter} brighter, {darker} darker"
+    );
+}
+
+/// The wake's foam seen from under the water fades into the water with the distance like
+/// the rest of the view (`documentation/rendering/under-water.md`): a hull 150 m ahead
+/// heading away, its trail overhead from the camera on; the foam's contrast against the
+/// surface beside it is lower far off (towards the stern, where the trail is densest) than
+/// close overhead.
+#[test]
+fn gpu_wake_foam_from_below_fogs_with_distance() {
+    let Some(mut r) = renderer() else { return };
+    r.set_exposure_settings(ExposureSettings::MANUAL);
+    // (The sun shafts, which drift with the effects' clock, left out: the surface alone.)
+    r.set_sun_shaft_settings(SunShaftSettings::OFF);
+    set_wind_sea(&mut r, 3.0);
+    r.set_effects_settings(EffectsSettings {
+        wakes: false,
+        ..EffectsSettings::default()
+    });
+    let without = render_below(&mut r, 6.0, 60.0, 1.0);
+    r.set_effects_settings(EffectsSettings {
+        kelvin_waves: false,
+        ..EffectsSettings::default()
+    });
+    let wakes = [Wake {
+        position: Vec3::new(0.0, 0.0, -150.0),
+        heading: 0.0,
+        speed: 8.0,
+        beam: 9.0,
+        length: 90.0,
+        kind: WakeKind::Hull,
+        hull_strip: None,
+        bow_spray: None,
+        run: 0.0,
+        trail: &[],
+    }];
+    r.set_effects(Some(&EffectsFrame {
+        time: 10.0,
+        wakes: &wakes,
+        ..EffectsFrame::default()
+    }));
+    let with = render_below(&mut r, 6.0, 60.0, 1.0);
+    // Per band of rows over the trail (the middle fifth), the mean brightening.
+    let n = SIZE / 2;
+    let band = |y0: u32, y1: u32| {
+        let mut sum = 0.0;
+        for y in y0..y1 {
+            for x in n * 2 / 5..n * 3 / 5 {
+                sum += (luma(with.pixel(x, y)) - luma(without.pixel(x, y))).abs();
+            }
+        }
+        sum / ((y1 - y0) * n / 5) as f32
+    };
+    let bands: Vec<f32> = (0..8).map(|i| band(i * n / 16, (i + 1) * n / 16)).collect();
+    eprintln!("wake from below, contrast by band (top = overhead): {bands:?}");
+    // (About 1.1 close overhead, 0.3 some 50 m off, 0.07 at the far end.)
+    assert!(bands[1] > 0.5, "the wake shows overhead: {bands:?}");
+    assert!(
+        bands[6] < 0.5 * bands[1],
+        "the far wake is fogged: {bands:?}"
+    );
+    assert!(bands[7] < bands[6], "the far wake is fogged: {bands:?}");
 }

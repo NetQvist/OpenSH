@@ -87,6 +87,7 @@ impl OceanPass {
             foam_scratch: Vec::new(),
             wake_buffer,
             wakes_written: false,
+            foam_written: None,
             foam,
             foam_layers: WakeFoamLayers::default(),
             foam_stats,

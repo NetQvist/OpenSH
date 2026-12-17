@@ -315,8 +315,17 @@ const FRAME_STEP: f64 = 1.0 / 30.0;
 
 /// Grid sets of a 10 m/s sea every `SET_STEP` from 60 s, enough for `frames` frames.
 fn sea_sets(r: &Renderer, frames: u32) -> Vec<std::sync::Arc<opensh_render::OceanSet>> {
+    wind_sea_sets(r, frames, 10.0)
+}
+
+/// Grid sets of a sea under a `wind` (m/s) every `SET_STEP` from 60 s, for `frames` frames.
+fn wind_sea_sets(
+    r: &Renderer,
+    frames: u32,
+    wind: f32,
+) -> Vec<std::sync::Arc<opensh_render::OceanSet>> {
     use opensh_render::{OceanCascade, OceanFrame, OceanSet};
-    let sea = opensh_ocean::SeaState::wind(10.0, glam::DVec2::new(0.8, -0.6));
+    let sea = opensh_ocean::SeaState::wind(f64::from(wind), glam::DVec2::new(0.8, -0.6));
     let field =
         opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1).expect("field");
     let uploader = r.ocean_uploader();
@@ -337,7 +346,7 @@ fn sea_sets(r: &Renderer, frames: u32) -> Vec<std::sync::Arc<opensh_render::Ocea
                 .collect(),
             origin: SEA_ORIGIN,
             sea_level: 0.0,
-            wind_speed: 10.0,
+            wind_speed: wind,
         };
         let set = OceanSet::build(&frame, &uploader, sets.last().map(|s| &**s)).unwrap();
         sets.push(std::sync::Arc::new(set));
@@ -574,5 +583,74 @@ fn gpu_temporal_moving_shadow_does_not_trail() {
     assert!(
         e_moving < e_none,
         "the shadow trails: {e_moving} vs {e_none}"
+    );
+}
+
+/// Whitecaps under TAA do not smear (documentation/rendering/temporal.md, "Quality"): a
+/// 15 m/s sea seen downwind with the sun behind, its waves running for N frames under TAA,
+/// against the same frame held still, over the whole sea and over its foam (the still
+/// frame's brightest tenth). The sea's motion vectors follow the water; motion that
+/// followed the crests under the foam changed nothing here (0.366 either way).
+#[test]
+fn gpu_temporal_moving_whitecaps_do_not_smear() {
+    let Some(mut r) = renderer(1) else { return };
+    const N: u32 = 24;
+    let sets = wind_sea_sets(&r, N, 15.0);
+    let scene = sea_scene(&mut r);
+    let camera = Camera::look_at(
+        Vec3::new(0.0, 6.0, 0.0),
+        Vec3::new(-8.0, 0.0, -40.0),
+        0.8,
+        0.5,
+        100_000.0,
+    );
+    let frame = scene.frame(camera);
+    let d = r.graphics();
+    r.set_graphics(GraphicsSettings {
+        post_aa: PostAa::Taa,
+        ..d
+    });
+    let mut moving = None;
+    for k in 0..N {
+        show_sea(&mut r, &sets, k);
+        moving = Some(r.render_image(&frame, W, H).unwrap());
+    }
+    let moving = moving.unwrap();
+    r.reset_temporal();
+    let still = frames(&mut r, &frame, N);
+    r.set_graphics(d);
+    let aliased = r.render_image(&frame, W, H).unwrap();
+    // The foam: the still frame's brightest tenth of the sea (the lower half of the frame).
+    let luma =
+        |p: &[u8]| 0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2]);
+    let sea: Vec<usize> = (H as usize / 2 * W as usize..(W * H) as usize).collect();
+    let mut bright: Vec<(f64, usize)> = sea
+        .iter()
+        .map(|&i| (luma(&still.pixels[4 * i..4 * i + 3]), i))
+        .collect();
+    bright.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let foam: Vec<usize> = bright[..bright.len() / 10].iter().map(|b| b.1).collect();
+    let mad_at = |a: &RgbaImage, b: &RgbaImage, at: &[usize]| {
+        let sum: u64 = at
+            .iter()
+            .flat_map(|&i| (0..3).map(move |c| 4 * i + c))
+            .map(|j| u64::from(a.pixels[j].abs_diff(b.pixels[j])))
+            .sum();
+        sum as f64 / (3 * at.len()) as f64
+    };
+    let (e_moving, e_none) = (mad(&moving, &still), mad(&aliased, &still));
+    let (f_moving, f_none) = (
+        mad_at(&moving, &still, &foam),
+        mad_at(&aliased, &still, &foam),
+    );
+    eprintln!(
+        "whitecaps: moving vs still TAA {e_moving:.3} (no AA {e_none:.3}); on the foam \
+         {f_moving:.3} (no AA {f_none:.3})"
+    );
+    shot_mvec("whitecaps_moving_taa", &moving);
+    shot_mvec("whitecaps_still_taa", &still);
+    assert!(
+        f_moving < 1.5 * f_none,
+        "the whitecaps smear: {f_moving} vs {f_none}"
     );
 }

@@ -238,7 +238,9 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     are translucent grey-white, not solid). Cost: eight texture reads per sea fragment (two
     textures of two cascades, here and blurred) and the streak noise above 10 m/s. No foam
     memory over time (ADR 0015 Deferred); the spray off the crests in a storm is drawn
-    as particles (`effects/particles.md`, "Storm spray");
+    as particles (`effects/particles.md`, "Storm spray"). The cover is one function,
+    `whitecaps`, drawn from above here and from below by `underside` (`under-water.md`,
+    "The surface from below");
   - sun shadows from the cascades (`sun_shadow`), on the sun glint, the body and the foam;
     the water body keeps 60 % of the sun's light under a hull's shadow (`BODY_SHADOW_LIGHT`,
     *our choice*: light entering the water round a shadow scatters under it, so a shadow on

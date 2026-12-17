@@ -79,7 +79,11 @@ written):
    frame (paused) or was not drawn then has the camera's motion only. The water hardly
    moves, though: its crests and glints run at the waves' phase speeds (about 10 m/s for
    a 10 m/s wind), far faster than the water particles, so no single motion follows them;
-   the temporal pass keeps less of the history there (below).
+   the temporal pass keeps less of the history there (below). A motion that follows the
+   crests does not pay (measured, "Quality"): the sky's reflection, the Fresnel gradient
+   and the sun's glitter path that carry most of the look are fixed to the camera and the
+   sun, only the waves' modulation of them travels, and the waves of a band run at
+   different speeds and directions, so the pattern changes more than it moves.
 5. **Temporal mask** (`Rg8Unorm`, render size). *r, the shadow change*: the camera draw
    keeps, per pixel, the sun's visibility (the cascade `frame.wgsl` picks, one filtered
    comparison of 2 × 2 texels, offset towards the sun) at the point on the ray through the
@@ -194,12 +198,23 @@ without the sea's motion, the temporal mask and the sea's weighting:
 | Explosion and water column (particles) | 0.13 | 0.48 | 0.46 |
 | A block's shadow sliding 2 cm a frame over still ground | 0.13 | 0.82 | 0.20 |
 | Thin bars sliding about a pixel a frame (their shadows) | 2.04 | 2.15 | 2.65 |
+| Sea at 15 m/s seen downwind, its foam (the brightest tenth) | 0.37 | – | 0.37 |
 
 The particles' row: 0.20 with the reactive mask `max`-blended and no motion of their own,
 0.14 with the mask over-blended, 0.13 with their own motion as well (the camera's-motion
 column was measured before both). The sea's gain is the waves' larger blend and tighter box; the motion vectors that follow
 the water alone change it little (1.98 with them, 1.97 without), as the crests and glints
-outrun the water. With TAA off the frames are byte for byte the same as without these
+outrun the water. Motion that follows the crests instead was measured and left out: per
+cascade the crests' step between the two frames' grids (a wave h = A cos θ moves the water
+by X = −A k̂ sin θ, so h ΔX − Δh X = A² Δθ k̂, and A k = √(|∇h|² + (∇·X)²) from its slopes;
+Δθ / k along k̂, which matches the field's own drift, a cross-correlation of its heights)
+weighted by each cascade's resolved slope variance, chosen per pixel where the resolved
+waves carry most of the slope variance. The sea row: 0.70 with the water's motion, 0.80
+with the crests' (1.83 and 1.93 without the sea's weighting in the temporal pass; 1.37 and
+1.47 at 640×480); one rigid travelling wave (a single component, which a motion can follow
+exactly): 0.71 and 0.78 (1.74 and 1.95); the crests' motion only under the whitecaps: the
+foam row 0.366 either way (0.84 and 0.83 without the weighting, at 640×480). Images:
+`tools/local/seacrests/`. With TAA off the frames are byte for byte the same as without these
 passes (checked against a build without them). Images: `tools/local/mvec/`,
 `tools/local/gfx/` (local only).
 

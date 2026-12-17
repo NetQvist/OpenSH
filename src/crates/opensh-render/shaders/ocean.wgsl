@@ -1300,10 +1300,11 @@ const UNDERSIDE_FOAM_COVER: f32 = 0.6;
 // observed ratio: notes/observed/presentation/environment.md, "Wakes, spray and particles").
 const UNDERSIDE_FOAM_OVER_WATER: f32 = 1.6;
 
-// The wake foam seen from below: a pale sheet of bubbles that sends down the light coming
-// through the surface, in the data's ShipWakeUnderWaterColor (wakes.foam[5]; its
-// brightness as the window's sky, documentation/rendering/effects/wake-foam-trail.md,
-// "Foam from below"). `foam` its cover (0 … 1).
+// Foam seen from below (the wake's and the whitecaps'): a pale sheet of bubbles that sends
+// down the light coming through the surface, in the data's ShipWakeUnderWaterColor
+// (wakes.foam[5], written with or without wakes; its brightness as the window's sky,
+// documentation/rendering/effects/wake-foam-trail.md, "Foam from below"). `foam` its cover
+// (0 … 1).
 fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresolved: f32, foam: f32) -> vec3<f32> {
     let t_x = vec3<f32>(1.0 + der.z, der.x, disp.w);
     let t_z = vec3<f32>(disp.w, der.y, 1.0 + der.w);
@@ -1347,6 +1348,61 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
         color = mix(color, lit, foam);
     }
     return water_fog(color, ray, dist);
+}
+
+// The whitecaps' cover at reference point `p` (x) and their foam pattern there (y): `crest`
+// the height over the waves' (0 … 1), `steep` how steep the face is (0 … 1), `filtered` the
+// share of the slopes the pixel no longer resolves. Drawn over the surface from above
+// (`fs_main`) and from below (`underside`).
+fn whitecaps(p: vec2<f32>, footprint: f32, crest: f32, steep: f32, filtered: f32) -> vec2<f32> {
+    let count = u32(ocean.params.x);
+    // Dense where the fold is strong, lacy towards its edges.
+    // Foam ramps in over ocean.micro.w around the threshold ocean.micro.y (both set on the
+    // CPU so whitecaps cover the measured fraction of the sea for the wind).
+    let ramp = max(ocean.micro.w, 1e-4);
+    let fold = (ocean.micro.y - foam_jacobian_at(p, footprint, 0.0)) / ramp + 0.5;
+    // The fold blurred (read coarser at the same point): the foam of a breaking crest lies
+    // in a soft halo round it.
+    let axis = ocean.wind.xy;
+    let halo = foam_jacobian_at(p, footprint, WHITECAP_HALO_BIAS);
+    let halo_fold = (ocean.micro.y - halo) / ramp + 0.5;
+    // Dense in the core, broken up towards the soft edges (solid patches read as floating
+    // sheets from above). The pattern fades to its mean 0.5 far away: there the cover is
+    // about half, soft.
+    let wpat = whitecap_pattern(p, footprint);
+    // The edge moved by the pattern (no straight texel edges), so small soft patches.
+    let local = clamp(max(fold, WHITECAP_HALO_WEIGHT * halo_fold) + WHITECAP_EDGE_NOISE * (wpat - 0.5), 0.0, 1.0);
+    // No foam at all where the surface is not folding: the brightest bits of the pattern
+    // used to survive everywhere as small white cracks.
+    // Soft-edged patches, denser towards the fold's core, mottled throughout by the
+    // pattern (thin, translucent foam between thicker lumps).
+    // Let compressed water spill farther down high crests, but leave gaps
+    // in the troughs. Keep both the fold gate and the far coverage intact.
+    let breaking = smoothstep(0.15, 0.9, crest);
+    let lip = local * (1.0 - local) * (breaking - 0.35);
+    let cover = smoothstep(0.25, 0.95, local + lip);
+    let grain = smoothstep(0.3, 0.7, wpat + 0.16 * (local - 0.5));
+    var lacy = cover * mix(0.12, 1.0, grain);
+    // High winds: foam streaks along the wind over the wave faces round the whitecaps.
+    if ocean.wind.z > 0.0 {
+        let reach = clamp(fold / STREAK_REACH + 1.0, 0.0, 1.0);
+        let streak = smoothstep(0.58, 0.8, streak_noise(p, axis, footprint));
+        // A steep, compressed crest sheds a torn veil down the face.
+        // It collapses with the wave even if wind stays high.
+        let spill = steep * breaking * smoothstep(-1.5, 0.55, fold);
+        let torn = smoothstep(0.27, 0.74, wpat + 0.18 * streak);
+        // Thin out windrows below the crest. Resolve smaller holes near
+        // the eye, returning to the mean where the pixel spans a cell.
+        let flecks = foam_octave(count - 1u, 128, p, footprint);
+        let gaps = smoothstep(0.25, 0.75, flecks + 0.45 * (wpat - 0.5));
+        let windrow = reach * streak * (0.25 + 0.45 * breaking);
+        lacy = max(lacy, ocean.wind.z * max(windrow, spill * torn));
+        lacy *= 1.0 + ocean.wind.z * (gaps - 0.5);
+    }
+    // Far away the mean cover: the whitecaps' coverage, more with their halo and streaks.
+    let far_cover = ocean.micro.z * (1.2 + 2.0 * ocean.wind.z);
+    let foam = clamp(mix(lacy, far_cover, filtered) * ocean.surface.z, 0.0, 1.0);
+    return vec2<f32>(foam, wpat);
 }
 
 // Distance (m) from the mirrored eye to what the reflection picture shows at `uv` along the
@@ -1657,7 +1713,19 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // the surface round it, UNDERSIDE_FOAM_COVER).
         let below_foam = UNDERSIDE_FOAM_COVER
             * wake_lace(wake.foam * (0.85 + 0.3 * wake_patches), wake_pattern, wake_far);
-        return vec4<f32>(underside(ray, ray_len, disp, der, unresolved, below_foam), 1.0);
+        // The whitecaps from below: the same patches as seen from above (`whitecaps`), at
+        // their opacity there, pale where they hide the dark surface, a shadow in the
+        // window (one foam layer with the wake's: the larger cover).
+        let n_up = normalize(cross(vec3<f32>(disp.w, der.y, 1.0 + der.w), vec3<f32>(1.0 + der.z, der.x, disp.w)));
+        let caps = whitecaps(
+            in.ref_xz,
+            footprint,
+            clamp(disp.y / max(2.0 * ocean.surface.w, 0.05), 0.0, 1.0),
+            smoothstep(0.025, 0.16, 1.0 - n_up.y),
+            filtered,
+        );
+        let foam_below = max(below_foam, WHITECAP_OPACITY * caps.x);
+        return vec4<f32>(underside(ray, ray_len, disp, der, unresolved, foam_below), 1.0);
     }
     if !front && in.rel.y > 0.0 {
         // The underside seen from above the water (a wave face turned away): dark water.
@@ -1810,53 +1878,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     }
 
     // Whitecaps where the surface is most compressed; where the waves are filtered away,
-    // their average coverage instead.
-    // Dense where the fold is strong, lacy towards its edges.
-    // Foam ramps in over ocean.micro.w around the threshold ocean.micro.y (both set on the
-    // CPU so whitecaps cover the measured fraction of the sea for the wind).
-    let ramp = max(ocean.micro.w, 1e-4);
-    let fold = (ocean.micro.y - foam_jacobian_at(in.ref_xz, footprint, 0.0)) / ramp + 0.5;
-    // The fold blurred (read coarser at the same point): the foam of a breaking crest lies
-    // in a soft halo round it.
-    let axis = ocean.wind.xy;
-    let halo = foam_jacobian_at(in.ref_xz, footprint, WHITECAP_HALO_BIAS);
-    let halo_fold = (ocean.micro.y - halo) / ramp + 0.5;
-    // Dense in the core, broken up towards the soft edges (solid patches read as floating
-    // sheets from above). The pattern fades to its mean 0.5 far away: there the cover is
-    // about half, soft.
-    let wpat = whitecap_pattern(in.ref_xz, footprint);
-    // The edge moved by the pattern (no straight texel edges), so small soft patches.
-    let local = clamp(max(fold, WHITECAP_HALO_WEIGHT * halo_fold) + WHITECAP_EDGE_NOISE * (wpat - 0.5), 0.0, 1.0);
-    // No foam at all where the surface is not folding: the brightest bits of the pattern
-    // used to survive everywhere as small white cracks.
-    // Soft-edged patches, denser towards the fold's core, mottled throughout by the
-    // pattern (thin, translucent foam between thicker lumps).
-    // Let compressed water spill farther down high crests, but leave gaps
-    // in the troughs. Keep both the fold gate and the far coverage intact.
-    let breaking = smoothstep(0.15, 0.9, crest);
-    let lip = local * (1.0 - local) * (breaking - 0.35);
-    let cover = smoothstep(0.25, 0.95, local + lip);
-    let grain = smoothstep(0.3, 0.7, wpat + 0.16 * (local - 0.5));
-    var lacy = cover * mix(0.12, 1.0, grain);
-    // High winds: foam streaks along the wind over the wave faces round the whitecaps.
-    if ocean.wind.z > 0.0 {
-        let reach = clamp(fold / STREAK_REACH + 1.0, 0.0, 1.0);
-        let streak = smoothstep(0.58, 0.8, streak_noise(in.ref_xz, axis, footprint));
-        // A steep, compressed crest sheds a torn veil down the face.
-        // It collapses with the wave even if wind stays high.
-        let spill = steep * breaking * smoothstep(-1.5, 0.55, fold);
-        let torn = smoothstep(0.27, 0.74, wpat + 0.18 * streak);
-        // Thin out windrows below the crest. Resolve smaller holes near
-        // the eye, returning to the mean where the pixel spans a cell.
-        let flecks = foam_octave(count - 1u, 128, in.ref_xz, footprint);
-        let gaps = smoothstep(0.25, 0.75, flecks + 0.45 * (wpat - 0.5));
-        let windrow = reach * streak * (0.25 + 0.45 * breaking);
-        lacy = max(lacy, ocean.wind.z * max(windrow, spill * torn));
-        lacy *= 1.0 + ocean.wind.z * (gaps - 0.5);
-    }
-    // Far away the mean cover: the whitecaps' coverage, more with their halo and streaks.
-    let far_cover = ocean.micro.z * (1.2 + 2.0 * ocean.wind.z);
-    let foam = clamp(mix(lacy, far_cover, filtered) * ocean.surface.z, 0.0, 1.0);
+    // their average coverage instead (`whitecaps`).
+    let caps = whitecaps(in.ref_xz, footprint, crest, steep, filtered);
+    let foam = caps.x;
+    let wpat = caps.y;
     // Foam lit as a diffuse surface, thinner (darker, more transparent) in the pattern's gaps.
     let foam_light = FOAM_ALBEDO * (0.7 + 0.3 * wpat) / PI
         * (e_sun * max(dot(n, l), 0.0) + e_sky);

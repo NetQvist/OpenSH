@@ -130,6 +130,9 @@ pub(crate) struct OceanPass {
     wake_buffer: wgpu::Buffer,
     /// Whether the wake buffer holds wakes (so clearing it is written once).
     wakes_written: bool,
+    /// The foam rows last written to the wake buffer (`None`: never): the whitecaps seen
+    /// from below read their colour there with or without wakes.
+    foam_written: Option<[[f32; 4]; 6]>,
     /// Foam pattern of wakes: the procedural one or one set by the caller.
     foam: wgpu::TextureView,
     /// The layers the foam pattern plays in (sizes, rates, drifts; the data's).

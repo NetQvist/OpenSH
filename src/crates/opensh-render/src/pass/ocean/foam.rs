@@ -27,26 +27,32 @@ impl OceanPass {
     }
 
     /// Writes this frame's wakes (`count` = 0: none; written once after wakes were shown)
-    /// with the foam layers.
+    /// with the foam layers. The foam rows also without wakes, whenever they change: the
+    /// whitecaps seen from below take the foam's colour from under the water from them.
     pub fn write_wakes(
         &mut self,
         queue: &crate::frame_queue::FrameQueue,
         wakes: &WakeUniforms,
         count: u32,
     ) {
-        if count == 0 && !self.wakes_written {
+        let foam = self.foam_uniform();
+        let foam_changed = self.foam_written != Some(foam);
+        if count == 0 && !self.wakes_written && !foam_changed {
             return;
         }
-        if count == 0 {
-            queue.write_buffer(&self.wake_buffer, 0, bytemuck::bytes_of(&[0.0f32; 4]));
-        } else {
+        if count > 0 {
             queue.write_buffer(&self.wake_buffer, 0, bytemuck::bytes_of(wakes));
+        } else if self.wakes_written {
+            queue.write_buffer(&self.wake_buffer, 0, bytemuck::bytes_of(&[0.0f32; 4]));
+        }
+        if count > 0 || foam_changed {
             queue.write_buffer(
                 &self.wake_buffer,
                 std::mem::offset_of!(WakeUniforms, foam) as u64,
-                bytemuck::bytes_of(&self.foam_uniform()),
+                bytemuck::bytes_of(&foam),
             );
         }
+        self.foam_written = Some(foam);
         self.wakes_written = count > 0;
     }
 
