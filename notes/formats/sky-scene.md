@@ -228,7 +228,9 @@ range, opacity × `OpacityScale`):
 | horizon, small | `*_clouds_L0` (8) | 1100–1380 out, 42–65 up (1.7–3.1°) | disc 250–345, cone 10°, size 15, density 2 (0.5 north and south), opacity 0.05 | 3 × max 65–75, life 575–650 s, curve 7 → 15 |
 | high south | `BigS_clouds_L1` | 1200 south, 150 up (7.1°) | disc 200, cone 10°, size 25, density 2, opacity 0.05, life 0.6 | 3 × max 95, life 2000 s |
 
-Every emitter: `SphereRadius` 3000, `IsDensityModifierActive` 0, `UseShipWakeColor` 1,
+Every emitter: `SphereRadius` 3000, `WaterReflection` `Reflection` true (`ClipHeight` 0,
+`Refraction` 0), `VisibleUnderWater` `Under` false, `IsDensityModifierActive` 0,
+`UseShipWakeColor` 1,
 `Transparent` 1, `DepthBias` 1024, `RunMode` 1, `LifeTime` 65–100 s, its own
 `Wind.GlobalWind` (e.g. 0.1, 0.1, 1.25; up to 2 units/s, mostly along one axis),
 `LocalWind` 0. Bitmaps: `Blending` 0 (alpha), direction up (two of the horizon banks' first
@@ -252,8 +254,13 @@ the wake's colour (`env.md`, `ShipWakeAboveWaterColor`). OpenSH:
 - Which way the dome is mirrored about the sun line (the tiles are nearly symmetric).
 - Whether the halo scales with `SunRelativeSize`; its size (no data value).
 - The far distance's unit scale for `FogDistances` (see above).
-- The banks' `SphereRadius`, `DepthBias` and `Weight` in sky-scene units; whether they are
-  reflected in the sea.
+- The banks' `DepthBias` and `Weight` in sky-scene units; `WaterReflection`'s `ClipHeight`.
+- `SphereRadius`: Likely the emitter's bounds. Across the stock and GWX `.val` and `.sim`
+  files (`opensh-inspect scene --full --values`, 2026-12-17) every non-zero value is 2 (a
+  few 1 and 10) on the ships', boats' and objects' spray generators, whose emission discs
+  are 0.02–1.2 m, or 3000 on GWX's sky banks, which equals GWX's far distance
+  (`EnvData.Camera` 3000) and holds the viewer from every bank. OpenSH keeps a bank out of a
+  view its sphere misses (`documentation/rendering/sky-banks.md`).
 - `SunLightScale`, `SceneParameters`, `OverHorizon` / `UnderHorizon` / `LightOverHorizon`.
 - The banks' orientation: GWX's `FastParticleGenerator` bitmaps store no `Alignement`
   (no such property in the file; OAE's `ParticleGenerator` sky effect has `Alignement` 2,

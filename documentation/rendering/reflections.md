@@ -55,6 +55,10 @@ cheap ("Cost").
   its distance from the surface (from the depth where it is read), then replaces the sky
   probe by its cover: `sky·(1 − a) + object`, times the water look's Fresnel term like the
   sky; the sea's own fog and aerial perspective over the camera's side follow as before.
+  The sky probe itself carries the data's cloud banks where the data reflects them (their
+  mirrored picture, the ocean's group 3: `sky-banks.md`, "In the sea"), so reflected objects
+  stand in front of them; that part belongs to the sky and is drawn with any `Reflections`
+  setting.
   Glint, body colour, foam and wakes are unchanged (the wake foam keeps the bare sky as
   its floor).
 - **Each view its own**: the main view and the secondary view (the event camera's inset,

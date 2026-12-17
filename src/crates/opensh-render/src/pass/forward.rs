@@ -247,7 +247,8 @@ impl ForwardPass {
     /// Records the pass: `clear` is the background colour (ignored by the sky), `sky` the
     /// sky's clouds and banks groups when the sky is drawn (`pass::clouds`,
     /// `pass::sky_banks`); `terrain`
-    /// and then `ocean` (prepared for this frame, with the view's reflection picture) are
+    /// and then `ocean` (prepared for this frame, with the view's reflection picture and the
+    /// mirrored sky banks' picture) are
     /// drawn after opaque and masked geometry; `keep_depth`
     /// stores the depth buffer for a later pass (the effects' soft particles); `bundle`
     /// replays the opaque and masked draws from a render bundle while they repeat (the
@@ -261,7 +262,7 @@ impl ForwardPass {
         clear: Vec3,
         sky: Option<(&wgpu::BindGroup, &wgpu::BindGroup)>,
         terrain: Option<&TerrainPass>,
-        ocean: Option<(&OceanPass, &wgpu::BindGroup)>,
+        ocean: Option<(&OceanPass, (&wgpu::BindGroup, &wgpu::BindGroup))>,
         keep_depth: bool,
         bundle: bool,
         stats: &mut FrameStats,
@@ -351,8 +352,8 @@ impl ForwardPass {
         if let Some(terrain) = terrain {
             terrain.draw(&mut pass, stats);
         }
-        if let Some((ocean, reflection)) = ocean {
-            ocean.draw(&mut pass, reflection, stats);
+        if let Some((ocean, groups)) = ocean {
+            ocean.draw(&mut pass, groups, stats);
         }
         if let Some((clouds, banks)) = sky {
             pass.set_pipeline(&self.sky);

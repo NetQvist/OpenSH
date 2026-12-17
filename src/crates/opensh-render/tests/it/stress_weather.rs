@@ -388,6 +388,8 @@ fn stress_weather_volumetric_clouds_cost() {
                     cone: 0.0,
                     drift: Vec3::new(0.0, 0.1, -1.0),
                     wake_tint: true,
+                    sphere_radius: 3000.0,
+                    reflected: true,
                     layers: (0..3).map(|_| (0, puff(life, max, size))).collect(),
                 }
             })

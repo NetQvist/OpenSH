@@ -6,6 +6,7 @@ impl OceanPass {
         queue: &crate::frame_queue::FrameQueue,
         frame_layout: &wgpu::BindGroupLayout,
         reflection_layout: &wgpu::BindGroupLayout,
+        banks_layout: &wgpu::BindGroupLayout,
         samples: u32,
     ) -> Self {
         let texels = if device
@@ -23,7 +24,12 @@ impl OceanPass {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("ocean"),
-            bind_group_layouts: &[Some(frame_layout), Some(&layout), Some(reflection_layout)],
+            bind_group_layouts: &[
+                Some(frame_layout),
+                Some(&layout),
+                Some(reflection_layout),
+                Some(banks_layout),
+            ],
             immediate_size: 0,
         });
         let pipeline = ocean_pipeline(device, &pipeline_layout, &module, samples);

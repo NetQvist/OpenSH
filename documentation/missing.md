@@ -12,9 +12,9 @@ Constants that observation could confirm, by priority: `open-values.md`.
 
 ## Actionable (not blocked), most value first
 
-1. **Data presentation not read** (main rule): the GWX sky banks' reflection and
-   `SphereRadius` (`rendering/sky-banks.md`). Everything else the data carries for the look is
-   read, the volumetric clouds included (`rendering/clouds.md`). S; `opensh-render`.
+1. **Data presentation not read** (main rule): the GWX sky banks' `ClipHeight` (0, below every
+   puff) and `IsDensityModifierActive` (0) are read but not applied (`rendering/sky-banks.md`);
+   everything else the data carries for the look is read. S; `opensh-render`.
 6. **Daylight look against the observed series** (`notes/observed/presentation/daylight.md`,
    "Open"): the sky is the data's picture as stored at every hour; the sea is not yet: at
    twilight brighter and bluer than the original's, by day darker near the horizon away

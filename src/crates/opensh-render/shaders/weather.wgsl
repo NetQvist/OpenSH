@@ -369,6 +369,54 @@ fn wx_over_sky(behind: vec3<f32>, cloud: vec4<f32>, dist: f32) -> vec3<f32> {
     return behind * (1.0 - cloud.a) + cloud.rgb * air + hazed * cloud.a * (1.0 - air);
 }
 
+// The data's cloud banks' light against the deck's top light (*our fit* to an agent
+// playing the original with GWX: the streaks a little paler than the cover behind them;
+// documentation/rendering/sky-banks.md).
+const SKY_BANK_LIGHT: f32 = 1.6;
+
+// `behind` with the data's cloud banks `b` in front along `view` (a sample of the banks'
+// picture, src/pass/sky_banks.rs: rgb the puffs' opacity-weighted colour, a their summed
+// opacity, taken as an optical depth), lit as the deck is (its light from above and the
+// sun through it) in the puffs' own colour; the air in front, out to the deck's distance
+// `deck_dist` along the view, fades them into the hazed sky as it fades the deck. With the
+// data's sky picture the puffs' colour is a display colour as the picture's is. Shared by
+// the sky pass (sky.wgsl `sky_banked`) and the sea's reflection (ocean.wgsl
+// `reflected_banks`).
+fn wx_banks_over(behind: vec3<f32>, b: vec4<f32>, view: vec3<f32>, deck_dist: f32) -> vec3<f32> {
+    if b.a <= 1e-4 {
+        return behind;
+    }
+    let tau = b.a;
+    let alpha = 1.0 - exp(-tau);
+    let albedo = b.rgb / b.a;
+    if frame.data_sky.tiles.w > 0.5 {
+        // With the data's sky picture the puffs' colour is a display colour as the
+        // picture's is (keys × texture × the wake's colour), in the picture's radiance;
+        // in fog (level 1 and up) and rain or snow they fade into the band's colour as the
+        // scene's objects do, by the fog along their direction (the sky behind them is not
+        // fogged: the original's heavy-fog sky is fog-coloured puffs over its picture,
+        // notes/observed/presentation/clouds.md).
+        var puff = albedo * frame.data_sky.sun.z;
+        let w = frame.weather;
+        if wx_on() {
+            // (The rain's share as its haze fades in: opensh_core::visibility::PRECIP_FADE_IN.)
+            let fogged = max(w.thin.y, clamp(w.precip.y / 0.2, 0.0, 1.0));
+            let veil = (1.0 - exp(-wx_fog_depth(view, WX_FAR))) * fogged;
+            puff = mix(puff, frame.data_sky.band_color.rgb, veil);
+        }
+        return behind * (1.0 - alpha) + puff * alpha;
+    }
+    let w = frame.weather;
+    let sun = frame.sun_dir.xyz;
+    let fwd = w.cloud_sun.rgb * wx_hg(0.6, dot(view, sun)) * tau * exp(-tau) * step(0.0, sun.y);
+    let lit = albedo * (SKY_BANK_LIGHT * w.cloud_light.rgb / WX_PI * alpha + fwd);
+    var dist = WX_DECK_FAR;
+    if deck_dist > 0.0 {
+        dist = min(deck_dist, WX_DECK_FAR);
+    }
+    return wx_over_sky(behind, vec4<f32>(lit, alpha), dist);
+}
+
 // The sky radiance `behind` along upward `dir` with the deck in front, averaged over a
 // cone of `cone` radians around `dir` (for reflections: the spread of the reflected rays
 // over the pixel and the unresolved slopes; no screen derivatives here). The cone's

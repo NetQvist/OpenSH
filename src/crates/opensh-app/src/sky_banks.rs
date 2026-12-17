@@ -38,6 +38,9 @@ pub struct DataBank {
     pub ship_wake_color: bool,
     /// `IsDensityModifierActive`.
     pub density_modifier: bool,
+    /// The node's `WaterReflection` controller's `Reflection`: the sea reflects it (false
+    /// without one).
+    pub water_reflection: bool,
     pub generator: ParticleGen,
 }
 
@@ -59,6 +62,16 @@ pub fn read(vfs: &Vfs, cache: &mut AssetCache) -> Vec<DataBank> {
                     continue;
                 };
                 let flag = |p: &str| tree.get(p).and_then(Value::as_bool).unwrap_or(false);
+                let water_reflection = scene
+                    .controllers_of(id)
+                    .filter(|c| c.class == "WaterReflection")
+                    .filter_map(|c| controllers::decode(c).ok())
+                    .any(|b| {
+                        b.tree()
+                            .and_then(|t| t.get("Reflection"))
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                    });
                 out.push(DataBank {
                     name: scene.name(id).unwrap_or("").to_string(),
                     position: at,
@@ -69,6 +82,7 @@ pub fn read(vfs: &Vfs, cache: &mut AssetCache) -> Vec<DataBank> {
                         .map_or(Vec3::ZERO, |w| Vec3::new(w[0], w[1], -w[2])),
                     ship_wake_color: flag("UseShipWakeColor"),
                     density_modifier: flag("IsDensityModifierActive"),
+                    water_reflection,
                     generator,
                 });
             }
@@ -161,6 +175,8 @@ pub fn load(vfs: &Vfs, cache: &mut AssetCache) -> Option<SkyBanks> {
             cone: g.emission_area[1].to_radians(),
             drift: b.drift,
             wake_tint: b.ship_wake_color,
+            sphere_radius: b.sphere_radius,
+            reflected: b.water_reflection,
             layers,
         });
     }
@@ -193,6 +209,7 @@ mod tests {
             drift: Vec3::ZERO,
             ship_wake_color: false,
             density_modifier: false,
+            water_reflection: false,
             generator: ParticleGen {
                 bitmaps: names
                     .iter()

@@ -216,6 +216,21 @@ struct Reflection {
 @group(2) @binding(1) var reflection_tex: texture_2d<f32>;
 @group(2) @binding(2) var reflection_depth: texture_depth_2d;
 @group(2) @binding(3) var reflection_samp: sampler;
+// The data's cloud banks mirrored at the horizon (src/pass/sky_banks.rs, sky_banks.wgsl;
+// documentation/rendering/sky-banks.md): the banks the data reflects (`WaterReflection`)
+// drawn by the sky's view after the mirror y -> -y, at a quarter of the image's size;
+// rgb the puffs' opacity-weighted colour, a their summed opacity.
+struct SeaBanks {
+    // The mirrored picture's view: an upward direction projects to where it holds the
+    // banks seen along it.
+    view_proj: mat4x4<f32>,
+    // x: 1 = drawn.
+    on: vec4<f32>,
+};
+@group(3) @binding(0) var<uniform> sea_banks: SeaBanks;
+@group(3) @binding(1) var sea_bank_tex: texture_2d<f32>;
+@group(3) @binding(2) var sea_bank_samp: sampler;
+
 // Texels along a side of the hull map (hullwater::MAP_SIZE).
 const HULL_MAP_SIZE: f32 = 256.0;
 
@@ -1341,6 +1356,29 @@ fn reflection_distance(uv: vec2<f32>, dir: vec3<f32>) -> f32 {
     return view_depth / max(dot(dir, reflection.forward.xyz), 1e-3);
 }
 
+// The reflected sky `behind` along the upward ray `dir` with the data's cloud banks in
+// front (the mirrored banks' picture where `dir` projects into it, lit as the sky pass
+// lights them, weather.wgsl `wx_banks_over`); fades out over the picture's outer 2 % as
+// the reflected objects do (rays turned off the screen keep the bare sky).
+fn reflected_banks(behind: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+    if sea_banks.on.x < 0.5 {
+        return behind;
+    }
+    let q = sea_banks.view_proj * vec4<f32>(dir, 0.0);
+    if q.w <= 1e-4 {
+        return behind;
+    }
+    let ndc = q.xy / q.w;
+    let uv = vec2<f32>(0.5 + 0.5 * ndc.x, 0.5 - 0.5 * ndc.y);
+    let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    let keep = clamp(edge / 0.02, 0.0, 1.0);
+    if keep <= 0.0 {
+        return behind;
+    }
+    let b = textureSampleLevel(sea_bank_tex, sea_bank_samp, uv, 0.0) * keep;
+    return wx_banks_over(behind, b, dir, wx_deck_point(dir).z);
+}
+
 // The objects the sea reflects at surface point `p` (local) along the reflected ray `r`
 // (unit, from the shading normal), seen at screen position `frag` (px): the reflection
 // pass's picture read where the ray meets them (planar reflection, distorted by the
@@ -1674,7 +1712,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let cone = REFLECTION_CONE * sqrt(a2) + 2.0 * normal_spread;
     // The data's reflection picture (the sky as the sea shows it) is looked up flattened
     // too: the original's sea brightens towards the horizon like that.
-    let sky_r = sky_radiance(normalize(vec3<f32>(r.x, r.y * REFLECTION_FLATTEN, r.z)), cone);
+    let sky_dir = normalize(vec3<f32>(r.x, r.y * REFLECTION_FLATTEN, r.z));
+    // The data's cloud banks in front of the reflected sky, along the same flattened ray
+    // as the sky picture and the cloud layer they stand among.
+    let sky_r = reflected_banks(sky_radiance(sky_dir, cone), sky_dir);
     // Hulls, buildings and the coast in front of the sky (the reflection pass's picture),
     // the sky where it shows none.
     var mirrored = sky_r;

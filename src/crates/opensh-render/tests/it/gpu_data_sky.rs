@@ -316,3 +316,205 @@ fn gpu_data_sky_clouds_off_draw_no_data_layer() {
         "clouds off: {off:?} against the clear layer {clear:?}"
     );
 }
+
+#[test]
+fn gpu_data_sky_clouds_off_leave_the_halo_undimmed() {
+    // The sun's halo (glare pass) is dimmed by the deck's mean sun transmittance only where
+    // a deck is drawn: with the clouds off an overcast weather's deck (not drawn) leaves the
+    // halo shown (`Renderer::apply_data_sky`), while the flat deck hides it.
+    use opensh_render::weather::{CloudQuality, WeatherSettings};
+    use opensh_render::{Weather, WeatherPreset};
+    let Some(mut r) = renderer() else { return };
+    let sun = sun_direction(0.0, 30.0);
+    let cam = Camera::look_at(
+        Vec3::new(0.0, 10.0, 0.0),
+        Vec3::new(0.0, 10.0, 0.0) + sun * 1000.0,
+        DEFAULT_FOV_Y,
+        0.5,
+        100_000.0,
+    );
+    r.set_sky_look(Some(SkyLook {
+        halo_color: Vec3::splat(0.6),
+        halo: 1.0,
+        ..look()
+    }));
+    // The halo added round the sun: the frame with it less the frame without it.
+    let halo_added = |r: &mut Renderer, preset: WeatherPreset, q: CloudQuality| {
+        r.set_weather(Some(&Weather::preset(preset)));
+        r.set_weather_settings(WeatherSettings {
+            clouds: q,
+            ..WeatherSettings::default()
+        });
+        let mut sky = images(Some([40, 40, 40, 255]));
+        sky.halo = Some(flat(16, 16, [120, 120, 120, 255]));
+        r.set_sky_images(Some(&sky)).unwrap();
+        let with = mean(&render(r, cam), 30..60);
+        sky.halo = None;
+        r.set_sky_images(Some(&sky)).unwrap();
+        let without = mean(&render(r, cam), 30..60);
+        (0..3).map(|c| with[c] - without[c]).sum::<f32>() / 3.0
+    };
+    let clear_off = halo_added(&mut r, WeatherPreset::Clear, CloudQuality::Off);
+    let overcast_off = halo_added(&mut r, WeatherPreset::Overcast, CloudQuality::Off);
+    let overcast_flat = halo_added(&mut r, WeatherPreset::Overcast, CloudQuality::Flat);
+    println!(
+        "halo added: clear off {clear_off}, overcast off {overcast_off}, flat {overcast_flat}"
+    );
+    assert!(clear_off > 5.0, "the halo shows: {clear_off}");
+    // (Dimmed by the deck the overcast's halo was 0; the overcast's own sky brightness and
+    // haze still change the frame: 0.66 of the clear one's.)
+    assert!(
+        overcast_off > 0.5 * clear_off,
+        "clouds off: overcast {overcast_off} against clear {clear_off}"
+    );
+    assert!(
+        overcast_flat < 0.3 * overcast_off,
+        "the flat deck dims it: {overcast_flat} against {overcast_off}"
+    );
+}
+
+/// Mean (r, g, b) over `rows` × `cols`.
+fn mean_box(img: &RgbaImage, rows: std::ops::Range<u32>, cols: std::ops::Range<u32>) -> [f32; 3] {
+    let mut s = [0.0f32; 3];
+    let mut n = 0.0;
+    for y in rows {
+        for x in cols.clone() {
+            let p = img.pixel(x, y);
+            for c in 0..3 {
+                s[c] += f32::from(p[c]);
+            }
+            n += 1.0;
+        }
+    }
+    s.map(|v| v / n)
+}
+
+/// One white cloud bank 1200 units north, 3.3° up (dense, so it shows plainly), reflected
+/// in the sea or not, its sphere `sphere`.
+fn north_bank(reflected: bool, sphere: f32) -> opensh_render::SkyBanks {
+    use opensh_render::{DataBitmap, SkyBank, SkyBanks};
+    let puff = DataBitmap {
+        max: 300,
+        life: 600.0,
+        rate: 1.0,
+        size: 600.0,
+        opacity: 1.0,
+        colours: vec![(0.0, Vec3::ONE)],
+        direction: Vec3::Y,
+        ..Default::default()
+    };
+    SkyBanks {
+        banks: vec![SkyBank {
+            position: Vec3::new(0.0, 70.0, -1200.0),
+            radius: 300.0,
+            cone: 0.0,
+            drift: Vec3::ZERO,
+            wake_tint: false,
+            sphere_radius: sphere,
+            reflected,
+            layers: vec![(0, puff)],
+        }],
+        textures: vec![TextureData {
+            label: "puff".into(),
+            width: 64,
+            height: 64,
+            pixels: (0..64 * 64)
+                .flat_map(|i| {
+                    let (x, y) = ((i % 64) as f32 / 32.0 - 1.0, (i / 64) as f32 / 32.0 - 1.0);
+                    let a = (1.0 - (x * x + y * y)).clamp(0.0, 1.0);
+                    [255, 255, 255, (a * 255.0) as u8]
+                })
+                .collect(),
+            color_space: ColorSpace::Srgb,
+        }],
+    }
+}
+
+#[test]
+fn gpu_data_sky_banks_in_the_sea() {
+    // The data's cloud banks the data reflects (`WaterReflection`) are drawn mirrored for
+    // the sea (`ocean.wgsl` `reflected_banks`): a white bank over the bluish sky picture
+    // whitens the sea below the horizon under it; a bank the data does not reflect, the
+    // clouds off or a bank whose sphere misses the view leave the sea as without banks.
+    use opensh_render::weather::{CloudQuality, WeatherSettings};
+    let Some(mut r) = renderer() else { return };
+    r.set_sky_look(Some(look()));
+    r.set_sky_images(Some(&images(None))).unwrap();
+    let shot = |r: &mut Renderer, banks: Option<opensh_render::SkyBanks>| {
+        r.set_sky_banks(banks.as_ref());
+        render(r, sea_camera())
+    };
+    let none = shot(&mut r, None);
+    let mirrored = shot(&mut r, Some(north_bank(true, 3000.0)));
+    let unreflected = shot(&mut r, Some(north_bank(false, 3000.0)));
+    // (The horizon is near row 40, the bank in the sky at rows 28–37. The sea's mean
+    // brightness beside the sun's glitter, which hides the reflection in the middle.)
+    let lum = |img: &RgbaImage, rows: std::ops::Range<u32>| {
+        let side = |cols| {
+            let m = mean_box(img, rows.clone(), cols);
+            (m[0] + m[1] + m[2]) / 3.0
+        };
+        0.5 * (side(20..60) + side(100..140))
+    };
+    let (sky, sea, far_sea) = (26..38, 44..62, 72..90);
+    println!(
+        "sky {} / {} / {}, sea {} / {} / {}, far sea {} / {}",
+        lum(&none, sky.clone()),
+        lum(&mirrored, sky.clone()),
+        lum(&unreflected, sky.clone()),
+        lum(&none, sea.clone()),
+        lum(&mirrored, sea.clone()),
+        lum(&unreflected, sea.clone()),
+        lum(&none, far_sea.clone()),
+        lum(&mirrored, far_sea.clone()),
+    );
+    // The sky draws both; the sea mirrors the reflected one below the horizon (by the
+    // sea's reflectance, a few levels), not the other.
+    assert!(lum(&unreflected, sky.clone()) > lum(&none, sky.clone()) + 15.0);
+    assert!((lum(&mirrored, sky.clone()) - lum(&unreflected, sky)).abs() < 0.5);
+    assert!(
+        lum(&mirrored, sea.clone()) > lum(&none, sea.clone()) + 1.5,
+        "the bank in the sea"
+    );
+    assert!((lum(&unreflected, sea.clone()) - lum(&none, sea)).abs() < 0.3);
+    // Under the bank's mirror image only: the sea farther down keeps the sky.
+    assert!((lum(&mirrored, far_sea.clone()) - lum(&none, far_sea)).abs() < 0.5);
+    // `SphereRadius`: a bank just off the right edge whose puffs reach into the view shows
+    // with GWX's sphere, not with none (its place alone is out of view).
+    let side_bank = |sphere| {
+        let mut b = north_bank(false, sphere);
+        b.banks[0].position = Vec3::new(850.0, 70.0, -850.0);
+        b
+    };
+    let edge = (26..38, 140..160);
+    let right = |img: &RgbaImage| {
+        let m = mean_box(img, edge.0.clone(), edge.1.clone());
+        (m[0] + m[1] + m[2]) / 3.0
+    };
+    let held = shot(&mut r, Some(side_bank(3000.0)));
+    let culled = shot(&mut r, Some(side_bank(0.0)));
+    println!(
+        "right edge: none {}, sphere 3000 {}, sphere 0 {}",
+        right(&none),
+        right(&held),
+        right(&culled)
+    );
+    assert!(right(&held) > right(&none) + 5.0, "the side bank shows");
+    assert!(
+        (right(&culled) - right(&none)).abs() < 0.5,
+        "culled by its sphere"
+    );
+    // Clouds off: no banks in the sky or the sea.
+    r.set_weather_settings(WeatherSettings {
+        clouds: CloudQuality::Off,
+        ..WeatherSettings::default()
+    });
+    let off = shot(&mut r, Some(north_bank(true, 3000.0)));
+    let off_none = shot(&mut r, None);
+    for rows in [0..38, 40..90] {
+        assert!(
+            (lum(&off, rows.clone()) - lum(&off_none, rows)).abs() < 0.3,
+            "clouds off"
+        );
+    }
+}

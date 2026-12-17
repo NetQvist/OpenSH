@@ -3,8 +3,11 @@
 //! quarter of the 3D image's resolution, summed order-free into one picture: rgb the
 //! opacity-weighted colour, a the summed opacity (`shaders/sky_banks.wgsl`). The sky pass
 //! lights it like the cloud deck and puts it in front of the sky and the deck
-//! (`sky.wgsl` `sky_banked`), so the world stands in front of it. Recorded before the
-//! forward pass, main view only.
+//! (`sky.wgsl` `sky_banked`), so the world stands in front of it. The banks the data
+//! reflects are drawn a second time mirrored at the horizon into a picture of their own,
+//! which the sea reads along its reflected rays (the ocean's group 3, `ocean.wgsl`
+//! `reflected_banks`). Recorded before the forward pass, main view only; a bank whose
+//! sphere (`SphereRadius`) misses a view is not placed for it.
 
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
@@ -13,7 +16,7 @@ use super::{sampler_entry, texture_entry, uniform_entry};
 use crate::camera::Camera;
 use crate::mipmap;
 use crate::scene::{ColorSpace, TextureData};
-use crate::sky_banks::{Puff, SkyBank, SkyBanks, puffs};
+use crate::sky_banks::{Puff, SkyBank, SkyBanks, bank_in_view, puffs};
 
 /// The summed picture: rgb opacity × colour, a opacity.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -44,6 +47,17 @@ struct SkyBanksUniforms {
     on: [f32; 4],
 }
 
+/// Group 3 uniform of the sea (`ocean.wgsl` `SeaBanks`): the mirrored banks' picture.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SeaBanksUniforms {
+    /// The mirrored picture's view (the sky's, after the mirror `y → −y`): an upward
+    /// reflected direction lands where the picture holds the banks it sees.
+    view_proj: [[f32; 4]; 4],
+    /// x: 1 = drawn.
+    on: [f32; 4],
+}
+
 /// What the main view's banks need of the frame being prepared.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BanksInput<'a> {
@@ -55,6 +69,8 @@ pub(crate) struct BanksInput<'a> {
     pub time: f64,
     /// The wake's colour (linear; the tables' `ShipWakeAboveWaterColor`).
     pub tint: Vec3,
+    /// The sea is drawn: the banks the data reflects are drawn mirrored for it.
+    pub sea: bool,
 }
 
 #[derive(Debug)]
@@ -62,6 +78,10 @@ struct Target {
     size: (u32, u32),
     view: wgpu::TextureView,
     sky: wgpu::BindGroup,
+    /// The mirrored banks' picture, its uniform and the sea's group 3 reading it.
+    mirror_view: wgpu::TextureView,
+    sea_uniforms: wgpu::Buffer,
+    sea: wgpu::BindGroup,
 }
 
 #[derive(Debug)]
@@ -70,23 +90,31 @@ pub(crate) struct SkyBanksPass {
     layout: wgpu::BindGroupLayout,
     sky_layout: wgpu::BindGroupLayout,
     sky_off: wgpu::BindGroup,
+    /// The sea's group 3 without the mirrored picture.
+    sea_off: wgpu::BindGroup,
     sampler: wgpu::Sampler,
     uniforms: wgpu::Buffer,
-    /// The puffs' textures' group, when banks are set.
-    group: Option<wgpu::BindGroup>,
+    /// The mirrored draw's view.
+    mirror_uniforms: wgpu::Buffer,
+    /// The puffs' textures' groups (the view's, the mirrored view's), when banks are set.
+    group: Option<(wgpu::BindGroup, wgpu::BindGroup)>,
     banks: Vec<SkyBank>,
     instances: wgpu::Buffer,
     capacity: usize,
+    /// The view's puffs first, then the mirrored ones.
     count: u32,
+    mirror_count: u32,
     target: Option<Target>,
     scratch: Vec<Puff>,
     raw: Vec<PuffRaw>,
-    /// Drawn this frame.
+    /// Drawn this frame; the mirrored picture too.
     run: bool,
+    run_mirror: bool,
 }
 
 impl SkyBanksPass {
-    /// `sky_layout`: the sky pipeline's group 2 (`ForwardPass::sky_banks_layout`).
+    /// `sky_layout`: the sky pipeline's group 2 (`ForwardPass::sky_banks_layout`), also the
+    /// sea's group 3.
     pub fn new(device: &wgpu::Device, sky_layout: &wgpu::BindGroupLayout) -> Self {
         let vertex_fragment = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -182,28 +210,45 @@ impl SkyBanksPass {
             })
             .create_view(&Default::default());
         let sky_off = sky_group(device, sky_layout, [0.0; 4], &blank, &sampler);
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("sky banks"),
-            size: std::mem::size_of::<BanksUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let sea_off_uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sea banks off"),
+            contents: bytemuck::bytes_of(&SeaBanksUniforms {
+                view_proj: [[0.0; 4]; 4],
+                on: [0.0; 4],
+            }),
+            usage: wgpu::BufferUsages::UNIFORM,
         });
+        let sea_off = picture_group(device, sky_layout, &sea_off_uniforms, &blank, &sampler);
+        let banks_uniforms = |label| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: std::mem::size_of::<BanksUniforms>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let uniforms = banks_uniforms("sky banks");
+        let mirror_uniforms = banks_uniforms("sky banks mirrored");
         Self {
             pipeline,
             layout,
             sky_layout: sky_layout.clone(),
             sky_off,
+            sea_off,
             sampler,
             uniforms,
+            mirror_uniforms,
             group: None,
             banks: Vec::new(),
             instances: instances(device, 1),
             capacity: 1,
             count: 0,
+            mirror_count: 0,
             target: None,
             scratch: Vec::new(),
             raw: Vec::new(),
             run: false,
+            run_mirror: false,
         }
     }
 
@@ -269,24 +314,27 @@ impl SkyBanksPass {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
-        self.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("sky banks"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.uniforms.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        }));
+        let group = |uniforms: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("sky banks"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniforms.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            })
+        };
+        self.group = Some((group(&self.uniforms), group(&self.mirror_uniforms)));
         self.banks = banks.banks.clone();
     }
 
@@ -303,46 +351,113 @@ impl SkyBanksPass {
         input: Option<BanksInput<'_>>,
     ) {
         self.run = false;
+        self.run_mirror = false;
         let Some(input) = input.filter(|_| self.group.is_some()) else {
             return;
         };
         if self.target.as_ref().is_none_or(|t| t.size != input.size) {
             self.target = Some(self.make_target(device, input.size));
         }
-        puffs(&self.banks, input.time, input.tint, &mut self.scratch);
-        self.raw.clear();
-        self.raw.extend(self.scratch.iter().map(|p| PuffRaw {
+        let camera = input.camera;
+        let view_proj =
+            camera.projection(input.aspect) * Mat4::from_quat(camera.rotation.inverse());
+        // The mirror at the horizon: a puff at `p` drawn where the sky's view shows the
+        // direction `(p.x, −p.y, p.z)`, below the horizon where the flat sea reflects it.
+        let mirror_proj = view_proj * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
+        let seen: Vec<(bool, bool)> = self
+            .banks
+            .iter()
+            .map(|b| {
+                (
+                    bank_in_view(b, view_proj),
+                    input.sea && b.reflected && bank_in_view(b, mirror_proj),
+                )
+            })
+            .collect();
+        puffs(
+            &self.banks,
+            |i| seen[i].0 || seen[i].1,
+            input.time,
+            input.tint,
+            &mut self.scratch,
+        );
+        let raw = |p: &Puff| PuffRaw {
             position_size: p.position.extend(p.size).to_array(),
             colour_opacity: p.colour.extend(p.opacity).to_array(),
             turn_layer: [p.rotation, f32::from(p.texture), 0.0, 0.0],
-        }));
+        };
+        self.raw.clear();
+        let by_view = |p: &&Puff| seen[usize::from(p.bank)].0;
+        self.raw
+            .extend(self.scratch.iter().filter(by_view).map(raw));
+        self.count = self.raw.len() as u32;
+        let mirrored = |p: &&Puff| seen[usize::from(p.bank)].1;
+        self.raw
+            .extend(self.scratch.iter().filter(mirrored).map(raw));
+        self.mirror_count = self.raw.len() as u32 - self.count;
         if self.raw.len() > self.capacity {
             self.capacity = self.raw.len().next_power_of_two();
             self.instances = instances(device, self.capacity);
         }
-        self.count = self.raw.len() as u32;
-        if self.count > 0 {
+        if !self.raw.is_empty() {
             queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&self.raw));
         }
-        let camera = input.camera;
         let u = BanksUniforms {
-            view_proj: (camera.projection(input.aspect)
-                * Mat4::from_quat(camera.rotation.inverse()))
-            .to_cols_array_2d(),
+            view_proj: view_proj.to_cols_array_2d(),
         };
         queue.write_uniform(&self.uniforms, 0, bytemuck::bytes_of(&u));
         self.run = true;
+        // The mirrored picture whenever the sea is drawn and a bank is reflected (the sea
+        // reads it as the reflected sky's banks; none in view: a clear picture).
+        if input.sea && self.banks.iter().any(|b| b.reflected) {
+            let m = BanksUniforms {
+                view_proj: mirror_proj.to_cols_array_2d(),
+            };
+            queue.write_uniform(&self.mirror_uniforms, 0, bytemuck::bytes_of(&m));
+            if let Some(t) = &self.target {
+                let sea = SeaBanksUniforms {
+                    view_proj: mirror_proj.to_cols_array_2d(),
+                    on: [1.0, 0.0, 0.0, 0.0],
+                };
+                queue.write_uniform(&t.sea_uniforms, 0, bytemuck::bytes_of(&sea));
+            }
+            self.run_mirror = true;
+        }
     }
 
-    /// Records the puffs into the picture when drawn this frame.
+    /// Records the puffs into the picture when drawn this frame, and the mirrored ones
+    /// into the sea's picture.
     pub fn record(&self, encoder: &mut wgpu::CommandEncoder) {
-        let (true, Some(t), Some(group)) = (self.run, &self.target, &self.group) else {
+        let (true, Some(t), Some((group, mirror_group))) = (self.run, &self.target, &self.group)
+        else {
             return;
         };
+        self.record_picture(encoder, &t.view, group, 0..self.count, "sky banks");
+        if self.run_mirror {
+            let end = self.count + self.mirror_count;
+            let label = "sky banks mirrored";
+            self.record_picture(
+                encoder,
+                &t.mirror_view,
+                mirror_group,
+                self.count..end,
+                label,
+            );
+        }
+    }
+
+    fn record_picture(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        group: &wgpu::BindGroup,
+        puffs: std::ops::Range<u32>,
+        label: &str,
+    ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("sky banks"),
+            label: Some(label),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &t.view,
+                view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -352,13 +467,13 @@ impl SkyBanksPass {
             })],
             ..Default::default()
         });
-        if self.count == 0 {
+        if puffs.is_empty() {
             return;
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, group, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
-        pass.draw(0..4, 0..self.count);
+        pass.draw(0..4, puffs);
     }
 
     /// The sky pass's group 2: the banks' picture for the main view when drawn this frame.
@@ -369,28 +484,61 @@ impl SkyBanksPass {
         }
     }
 
+    /// The sea's group 3: the mirrored banks' picture for the main view when drawn this
+    /// frame.
+    pub fn sea_group(&self, main: bool) -> &wgpu::BindGroup {
+        match (&self.target, main && self.run_mirror) {
+            (Some(t), true) => &t.sea,
+            _ => &self.sea_off,
+        }
+    }
+
     fn make_target(&self, device: &wgpu::Device, size: (u32, u32)) -> Target {
-        let view = device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("sky banks"),
-                size: wgpu::Extent3d {
-                    width: size.0.div_ceil(DOWNSCALE).max(1),
-                    height: size.1.div_ceil(DOWNSCALE).max(1),
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
-            .create_view(&Default::default());
+        let picture = |label| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: size.0.div_ceil(DOWNSCALE).max(1),
+                        height: size.1.div_ceil(DOWNSCALE).max(1),
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: FORMAT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+                .create_view(&Default::default())
+        };
+        let view = picture("sky banks");
         let on = [1.0, 1.0 / size.0 as f32, 1.0 / size.1 as f32, 0.0];
         let sky = sky_group(device, &self.sky_layout, on, &view, &self.sampler);
-        Target { size, view, sky }
+        let mirror_view = picture("sky banks mirrored");
+        let sea_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sea banks"),
+            size: std::mem::size_of::<SeaBanksUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sea = picture_group(
+            device,
+            &self.sky_layout,
+            &sea_uniforms,
+            &mirror_view,
+            &self.sampler,
+        );
+        Target {
+            size,
+            view,
+            sky,
+            mirror_view,
+            sea_uniforms,
+            sea,
+        }
     }
 }
 
@@ -433,13 +581,25 @@ fn sky_group(
         contents: bytemuck::bytes_of(&SkyBanksUniforms { on }),
         usage: wgpu::BufferUsages::UNIFORM,
     });
+    picture_group(device, layout, &buffer, picture, sampler)
+}
+
+/// A group of the sky's group 2 layout (the sky pass's, or the sea's group 3): a uniform
+/// and the picture it reads.
+fn picture_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniforms: &wgpu::Buffer,
+    picture: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("sky banks on"),
         layout,
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: buffer.as_entire_binding(),
+                resource: uniforms.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
@@ -453,7 +613,8 @@ fn sky_group(
     })
 }
 
-/// The sky pass's group 2 layout (`sky.wgsl` `sky_banks`).
+/// The sky pass's group 2 layout (`sky.wgsl` `sky_banks`), also the sea's group 3
+/// (`ocean.wgsl` `sea_banks`).
 pub(crate) fn sky_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("sky banks on"),
@@ -473,5 +634,7 @@ mod tests {
     fn gpu_records_are_whole_vec4s() {
         assert_eq!(std::mem::size_of::<PuffRaw>(), 48);
         assert_eq!(std::mem::size_of::<BanksUniforms>(), 64);
+        // `ocean.wgsl` `SeaBanks`: a mat4x4 and a vec4.
+        assert_eq!(std::mem::size_of::<SeaBanksUniforms>(), 80);
     }
 }

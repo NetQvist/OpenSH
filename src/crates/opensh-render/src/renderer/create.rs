@@ -63,6 +63,7 @@ impl CorePasses {
             &ctx.queue,
             forward.frame_layout(),
             reflection.layout(),
+            forward.sky_banks_layout(),
             samples,
         );
         let terrain = TerrainPass::new(device, &ctx.queue, forward.frame_layout(), samples);

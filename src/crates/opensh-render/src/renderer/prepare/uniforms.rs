@@ -111,7 +111,8 @@ impl Renderer {
 
     /// The data's sky (`data_sky`) and the cloud layer in the frame block: the sky's brightness
     /// from the horizon the sky pass draws; the halo dimmed by the deck, or under the data's
-    /// cloud layer by the layer's own opacity towards the sun (the glare pass).
+    /// cloud layer by the layer's own opacity towards the sun (the glare pass); undimmed with
+    /// the clouds off.
     fn apply_data_sky(
         &mut self,
         frame_uniforms: &mut FrameUniforms,
@@ -121,8 +122,9 @@ impl Renderer {
         let layer = self.cloud_layer_uniform(indoor);
         // The data's sky (`data_sky`): its brightness from the horizon the sky pass draws;
         // the halo dimmed by the deck, or under the data's cloud layer by the layer's own
-        // opacity towards the sun (the glare pass).
-        let sun_through = if layer[3] > 0.5 {
+        // opacity towards the sun (the glare pass); with the clouds off nothing dims it (no
+        // deck and no layer is drawn).
+        let sun_through = if layer[3] > 0.5 || !self.weather.settings.clouds.on() {
             1.0
         } else {
             weather.cloud_map2[2]

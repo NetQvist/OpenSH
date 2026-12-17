@@ -88,7 +88,7 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
   sprite round the sun (half-size `HALO_SIZE` 6.5 sun quads, *fit to the observation*: disc
   about 80 px, halo 400–600 px at 1920 px) in `SunHaloColor` as stored × the data's halo fade (full at the sun's 0°, gone at −1°) ×
   the sun's transmittance (the data's cloud layer's opacity at the sun when it is drawn,
-  else the deck's mean), added in display colours: the halo's sRGB value is added to the
+  else the deck's mean; none with the clouds off), added in display colours: the halo's sRGB value is added to the
   sRGB value of the sky behind it (the sky picture and band at the pixel, `ds_dome_stored`)
   and the pass adds the radiance that takes the pixel there (*our reading*: the original's
   halo brightens a sunset's sky as a screen-colour addition, a soft glow that runs into

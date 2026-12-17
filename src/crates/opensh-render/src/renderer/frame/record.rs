@@ -181,7 +181,9 @@ impl Renderer {
                 .sky
                 .then(|| (self.clouds.sky_group(main), self.sky_banks.sky_group(main))),
             passes.terrain.then_some(&self.terrain),
-            passes.ocean.then_some((&self.ocean, reflection)),
+            passes
+                .ocean
+                .then_some((&self.ocean, (reflection, self.sky_banks.sea_group(main)))),
             self.effects_pass.count() > 0
                 || self.precip.count() > 0
                 || self.glare.active()

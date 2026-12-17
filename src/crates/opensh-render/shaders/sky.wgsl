@@ -70,51 +70,15 @@ struct SkyBanksOn {
 @group(2) @binding(1) var sky_bank_tex: texture_2d<f32>;
 @group(2) @binding(2) var sky_bank_samp: sampler;
 
-// The banks' light against the deck's top light (*our fit* to an agent playing the
-// original with GWX: the streaks a little paler than the cover behind them).
-const SKY_BANK_LIGHT: f32 = 1.6;
-
-// `behind` with the data's cloud banks in front at pixel `frag`: their summed opacity an
-// optical depth, lit as the deck is (its light from above and the sun through it) in the
-// puffs' own colour; the air in front, out to the deck's distance `deck_dist` along the
-// view, fades them into the hazed sky as it fades the deck.
+// `behind` with the data's cloud banks in front at pixel `frag` (weather.wgsl
+// `wx_banks_over`: lit as the deck, faded by the air out to the deck's distance
+// `deck_dist` along the view).
 fn sky_banked(behind: vec3<f32>, view: vec3<f32>, deck_dist: f32, frag: vec2<f32>) -> vec3<f32> {
     if sky_banks.on.x < 0.5 {
         return behind;
     }
     let b = textureSampleLevel(sky_bank_tex, sky_bank_samp, frag * sky_banks.on.yz, 0.0);
-    if b.a <= 1e-4 {
-        return behind;
-    }
-    let tau = b.a;
-    let alpha = 1.0 - exp(-tau);
-    let albedo = b.rgb / b.a;
-    if frame.data_sky.tiles.w > 0.5 {
-        // With the data's sky picture the puffs' colour is a display colour as the
-        // picture's is (keys × texture × the wake's colour), in the picture's radiance;
-        // in fog (level 1 and up) and rain or snow they fade into the band's colour as the
-        // scene's objects do, by the fog along their direction (the sky behind them is not
-        // fogged: the original's heavy-fog sky is fog-coloured puffs over its picture,
-        // notes/observed/presentation/clouds.md).
-        var puff = albedo * frame.data_sky.sun.z;
-        let w = frame.weather;
-        if wx_on() {
-            // (The rain's share as its haze fades in: opensh_core::visibility::PRECIP_FADE_IN.)
-            let fogged = max(w.thin.y, clamp(w.precip.y / 0.2, 0.0, 1.0));
-            let veil = (1.0 - exp(-wx_fog_depth(view, WX_FAR))) * fogged;
-            puff = mix(puff, frame.data_sky.band_color.rgb, veil);
-        }
-        return behind * (1.0 - alpha) + puff * alpha;
-    }
-    let w = frame.weather;
-    let sun = frame.sun_dir.xyz;
-    let fwd = w.cloud_sun.rgb * wx_hg(0.6, dot(view, sun)) * tau * exp(-tau) * step(0.0, sun.y);
-    let lit = albedo * (SKY_BANK_LIGHT * w.cloud_light.rgb / WX_PI * alpha + fwd);
-    var dist = WX_DECK_FAR;
-    if deck_dist > 0.0 {
-        dist = min(deck_dist, WX_DECK_FAR);
-    }
-    return wx_over_sky(behind, vec4<f32>(lit, alpha), dist);
+    return wx_banks_over(behind, b, view, deck_dist);
 }
 
 // The sun disc from the data's texture (its alpha) at the data's size by sun height.

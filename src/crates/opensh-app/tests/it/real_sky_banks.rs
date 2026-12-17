@@ -14,7 +14,7 @@ fn real_sky_banks_only_where_the_data_has_them() {
         for b in &all {
             let g = &b.generator;
             println!(
-                "[{label}] {} at {:.1?} (dist {:.0}, elev {:.1} deg) sphere {} drift {:.3?} wake {} dens {} kind {:?} life {} run {} area {:?} global {:?}",
+                "[{label}] {} at {:.1?} (dist {:.0}, elev {:.1} deg) sphere {} drift {:.3?} wake {} dens {} reflected {} kind {:?} life {} run {} area {:?} global {:?}",
                 b.name,
                 b.position,
                 b.position.length(),
@@ -26,6 +26,7 @@ fn real_sky_banks_only_where_the_data_has_them() {
                 b.drift,
                 b.ship_wake_color,
                 b.density_modifier,
+                b.water_reflection,
                 g.kind,
                 g.life_time,
                 g.run_mode,
@@ -90,6 +91,18 @@ fn real_sky_banks_only_where_the_data_has_them() {
         println!("[{label}] {} emitters, {banks} cloud banks", all.len());
         if label == "gwx" {
             assert_eq!(banks, 18, "[gwx]");
+            // Every GWX bank: `SphereRadius` 3000 and reflected in the sea
+            // (`WaterReflection` `Reflection` 1).
+            for b in all.iter().filter(|b| sky_banks::is_bank(b)) {
+                assert_eq!(b.sphere_radius, 3000.0, "[gwx] {}", b.name);
+                assert!(b.water_reflection, "[gwx] {}", b.name);
+            }
+            let r = sky_banks::load(&vfs, &mut cache).expect("[gwx] banks");
+            assert!(
+                r.banks
+                    .iter()
+                    .all(|b| b.reflected && b.sphere_radius == 3000.0)
+            );
         } else {
             assert_eq!(banks, 0, "[{label}]");
         }

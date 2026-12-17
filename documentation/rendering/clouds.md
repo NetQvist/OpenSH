@@ -86,7 +86,10 @@ weather's fog by its own opacity, as the flat layer fogs only its clouds.
 
 With the clouds `Off` no clouds are drawn from the data's layer either
 (`Renderer::cloud_layer_uniform` returns none): no layer in the sky, its reflection or the
-shadows.
+shadows; and nothing dims the data's sun halo (the glare pass), which is otherwise dimmed by
+the deck's mean sun transmittance (`Renderer::apply_data_sky`; test
+`gpu_data_sky_clouds_off_leave_the_halo_undimmed`). The data's cloud banks are not drawn
+either (`sky-banks.md`).
 
 ## Lighting
 

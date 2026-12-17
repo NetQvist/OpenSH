@@ -155,11 +155,12 @@ impl OceanPass {
 impl OceanPass {
     /// Draws the surface into the open forward pass (after [`Self::prepare`] returned true);
     /// `reflection` is the reflection pass's picture for this view (group 2,
-    /// `pass::reflection`).
+    /// `pass::reflection`), `banks` the data's cloud banks mirrored for it (group 3,
+    /// `pass::sky_banks`).
     pub fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        reflection: &wgpu::BindGroup,
+        (reflection, banks): (&wgpu::BindGroup, &wgpu::BindGroup),
         stats: &mut FrameStats,
     ) {
         let (Some(mesh), Some(textures)) = (&self.mesh, &self.textures) else {
@@ -168,6 +169,7 @@ impl OceanPass {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(1, &textures.bind_group, &[]);
         pass.set_bind_group(2, reflection, &[]);
+        pass.set_bind_group(3, banks, &[]);
         pass.set_vertex_buffer(0, mesh.vertices.slice(..));
         pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..mesh.index_count, 0, 0..1);

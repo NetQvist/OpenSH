@@ -231,7 +231,7 @@ impl Renderer {
         self.prepare_sky_layers(
             &camera,
             (width, height),
-            (main, indoor),
+            (main, indoor, ocean),
             lighting,
             &weather_uniforms,
         );
@@ -392,7 +392,7 @@ impl Renderer {
         &mut self,
         camera: &Camera,
         (width, height): (u32, u32),
-        (main, indoor): (bool, bool),
+        (main, indoor, ocean): (bool, bool, bool),
         lighting: &Lighting,
         weather_uniforms: &WeatherUniforms,
     ) {
@@ -433,6 +433,8 @@ impl Renderer {
                 size: (width, height),
                 time: self.effects.time,
                 tint: wake,
+                // The banks the data reflects, mirrored for the sea (`ocean.wgsl`).
+                sea: ocean,
             }),
         );
     }
