@@ -150,9 +150,12 @@ pub fn visuals(
     for (_, u, pose, effect) in running {
         let launch = launches.iter().find(|l| l.torpedo == u.id);
         let tube = launch.and_then(|l| tube_of(l, units, poses, world).map(|t| (l, t)));
-        let samples: Vec<(f64, DVec3, f64)> = std::iter::once((time, u.position, u.heading))
-            .chain(effects.track(u.id).filter(|s| s.0 < time))
-            .collect();
+        // Newest first: the drawn torpedo at the shown time, then its track before it. The
+        // snapshot's own position is ahead of the drawn one (the display clock runs behind
+        // the latest snapshot): stamped with the shown time it put the first bubbles metres
+        // ahead of the screws.
+        let samples: Vec<(f64, DVec3, f64)> =
+            trail_samples((time, pose.position, pose.heading), effects.track(u.id));
         // Emitting since the screws left the tube, else since the torpedo was first seen.
         let start = match launch {
             Some(l) => l.time + f64::from(screws_out(torpedo_speed(l, units))),
@@ -216,6 +219,18 @@ fn screws_out(speed: f32) -> f32 {
         t += 0.01;
     }
     t
+}
+
+/// A torpedo's path samples, newest first (time, reference point, heading): the drawn pose
+/// `drawn` at the shown time, then the tracked samples older than it (newer ones lie ahead
+/// of the drawn torpedo).
+fn trail_samples(
+    drawn: (f64, DVec3, f64),
+    track: impl Iterator<Item = (f64, DVec3, f64)>,
+) -> Vec<(f64, DVec3, f64)> {
+    std::iter::once(drawn)
+        .chain(track.filter(|s| s.0 < drawn.0))
+        .collect()
 }
 
 /// The simulated torpedo's screws at simulation time `at` (mission frame), between the
@@ -284,5 +299,30 @@ mod tests {
             (wrap_pi_shifted(3.5 * std::f64::consts::PI) + 0.5 * std::f64::consts::PI).abs() < 1e-9
         );
         assert!((smooth01_f64(0.5) - 0.5).abs() < 1e-12);
+    }
+
+    /// The trail starts at the drawn torpedo's screws, not ahead of them: the display
+    /// clock runs behind the latest snapshot, whose position is ahead of the drawn one.
+    #[test]
+    fn trail_starts_at_the_drawn_screws() {
+        // Running north (heading 0, −z) at 22 m/s; drawn at t = 10.0 s, the latest
+        // snapshot at 10.1 s is 2.2 m further on, the track sampled every 0.1 s.
+        let at = |t: f64| DVec3::new(0.0, -5.0, -22.0 * t);
+        let track = (0..20).map(|k| {
+            let t = 10.1 - 0.1 * f64::from(k);
+            (t, at(t), 0.0)
+        });
+        let samples = trail_samples((10.0, at(10.0), 0.0), track);
+        let screws = at(10.0) + DVec3::new(0.0, 0.0, f64::from(TORPEDO_HALF.z));
+        for k in 0..=5 {
+            let ago = 0.02 * f64::from(k);
+            let tail = sim_tail(&samples, 10.0 - ago).unwrap();
+            // At or behind the screws (+z), by the distance run since.
+            let behind = tail.z - screws.z;
+            assert!(
+                (behind - 22.0 * ago).abs() < 1e-6,
+                "{ago} s ago: {behind} m behind"
+            );
+        }
     }
 }

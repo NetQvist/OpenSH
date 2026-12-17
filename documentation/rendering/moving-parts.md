@@ -225,7 +225,8 @@ renderer.set_launches(Some(&LaunchFrame {
   moves. For the trails it hands the renderer the screws' recent path of the nearest 16
   running torpedoes within 600 m (`MAX_TRAILS`, `TRAIL_RANGE`): the drawn tail now, then a
   point every 0.1 s for 6 s (`TRAIL_STEP`, `TRAIL_SPAN`) from the effects tracker's
-  position samples, blended onto the launch path's tail while the drawn torpedo is, and the
+  position samples older than the shown time (`trail_samples`: the drawn pose is the newest
+  point; the latest snapshot lies ahead of it, as the display clock runs behind), blended onto the launch path's tail while the drawn torpedo is, and the
   time the screws left the tube.
 - **Eject cloud**: the eject generator drawn through the data-effect path
   (`data_effect::emit`) from the mouth, turned so its forward axis (−z) runs along the tube,
