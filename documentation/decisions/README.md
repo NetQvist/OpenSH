@@ -30,3 +30,4 @@ new one. Name: `NNNN-short-title.md`.
 | 0023 | The game's sound and speech in a library crate, `opensh-gamesound` (extends 0006) | Accepted |
 | 0024 | Mod packs' documentation, configuration, patch settings and data-file comments may be read for behaviour; nothing about the original's code (amends 0005, 0020) | Accepted |
 | 0025 | Multiplayer: host-led lockstep over direct TCP | Accepted |
+| 0026 | Two-team clean room: behaviour specifications written by an outside analysis team are a source; the implementing side never sees the original's program (amends 0005) | Accepted |

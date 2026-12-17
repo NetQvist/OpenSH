@@ -64,6 +64,23 @@ are in `clean-room.md` (always read); citation forms and precedence: `provenance
 - Our own words only, with the source (`provenance.md`); in prose the patch's settings file
   is "the packs' patch settings file" (its file name only where code opens it).
 
+## Two-team specification (analysis team) (ADR 0026)
+- The analysis team's **behaviour specification** at `$OPENSH_TWOTEAM` (read its `README.md`
+  first; the specification is `behaviour_spec_two_team.md`): plain-language rules and
+  numbers about what the original does. Each item is marked **D** (a value quoted from a data
+  file), **A** (analysis) or **A?** (analysis the analysis team is unsure of).
+- **Rank:** below observation and below the data files. Where an observation and an item
+  disagree, the observation wins; where the data file and a **D** item disagree, re-read the
+  data and use it. **A?** items are hypotheses: observe them before building on them (or
+  build only behind a documented guess and list the item for observation).
+- It is not observation: never cite it as observed, and keep it out of the observation
+  folders and their rules.
+- **The wall:** we never read the analysis team's working material, never ask how the
+  original implements something (only what it does), and never use an item that contains
+  code, internal names, program structure, shader text or a format layout: report its item
+  number to the user instead. Format layouts stay learnt from the bytes.
+- Our own words only, never copied text; citation: `provenance.md`.
+
 ## Audited mod-pack documentation (ADR 0020)
 - The clean-room rewrites of the documentation bundled with the released OAE and GWX mod
   packs, at `$OPENSH_MOD_DOCS`, may be read for **how the mod packs behave**: features,

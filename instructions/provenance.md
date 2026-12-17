@@ -18,6 +18,7 @@ from. Which sources are allowed at all: `clean-room.md`.
 | Reviewed gameplay videos (ADR 0017) | as allowed in `clean-room.md`; confidence at most Likely |
 | History sources (ADR 0012) | source, page and access date, in `notes/history/` |
 | Audited mod-pack documents (ADR 0020) | "mod-pack documentation (clean-room rewrite, <document folder>)" |
+| Two-team specification (ADR 0026) | file and item number with its mark: "twoteam/behaviour_spec_two_team.md 2.4 (A)". Never "observed"; never the game's title, also not in a citation (`naming.md`) |
 
 - Notes from the original install also record which data set the observation came from
   (stock / OAE / GWX) and the install state (stock + compatibility fix, resolution).
@@ -29,9 +30,10 @@ Every note and every documented field carries one of:
 - **Unknown**: not known; list it under "Open questions" rather than guessing.
 
 ## Value precedence
-- Data files first, then observation of the original. For a mod pack's behaviour, its
-  audited mod document's values rank above history and guesses. Historical values come
-  next; guesses last.
+- Data files first, then observation of the original, then the two-team specification
+  (ADR 0026; an observation that disagrees with an item wins, and **A?** items are
+  hypotheses to observe first). For a mod pack's behaviour, its audited mod document's
+  values rank above history and guesses. Historical values come next; guesses last.
 - **Search the data before any guess.** Many values sit in the data: weapon and sensor
   records, the sim, zones and main config blocks, unit cfg/sim/zon/dat files, mission and
   campaign files. Look for each value in all three sets (stock, OAE, GWX) and name the

@@ -4,7 +4,8 @@ OpenSH must be an independent implementation. Treat these as absolute.
 Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended by
 `0007-gameplay-level-public-sources.md`, `0012-historical-reference-sources.md`,
 `0017-reviewed-gameplay-videos.md`, `0020-audited-mod-pack-documentation.md` and
-`0024-mod-pack-documentation-and-configuration.md`.
+`0024-mod-pack-documentation-and-configuration.md` and `0026-two-team-clean-room.md`
+(the two-team method: we are the implementing team).
 
 - If unsure whether a source is allowed, don't use it — ask the user.
 - If anything you meet may cross the boundary (a tool built on the original's code, community
@@ -16,6 +17,9 @@ Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended 
 - Decompiling, disassembling, debugging-into, or hex-inspecting **code** in original
   executables, DLLs or other binaries (launchers, patchers, mod tools, hook DLLs included).
 - Using decompiled output, leaked source, or reverse-engineered code produced by others.
+- Reading the analysis team's working material (ADR 0026): only its finished behaviour
+  specifications are an input. Never ask the analysis team how the original implements
+  something; ask only what it does.
 - **All community documentation about the original, for now** (except ADR 0007): wikis, forum posts,
   third-party descriptions of the original's proprietary formats. Mod-pack documentation,
   configuration and comments are allowed for the packs' behaviour (ADR 0024,
@@ -50,3 +54,6 @@ Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended 
 - **The observer's own knowledge and observations** of play, black-box only.
 - **The mod packs' documentation, configuration and patch settings** for what the mods do
   (ADR 0020, 0024).
+- **The two-team behaviour specification** written by the analysis team (ADR 0026), at
+  `$OPENSH_TWOTEAM`. An item that contains code, internal names, program structure, shader
+  text or a format layout is not used: report its item number to the user.
