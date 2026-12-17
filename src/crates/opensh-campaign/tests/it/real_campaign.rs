@@ -430,7 +430,8 @@ fn real_campaign_air_biscay_1943() {
             &first.to_mis_group(),
             first.at.date_code(),
         );
-        assert_eq!(ids.len(), 1, "{report:?}");
+        // The flight's aircraft (a raid may be several, `AirLaunch::count`).
+        assert_eq!(ids.len(), first.count.max(1) as usize, "{report:?}");
         assert_eq!(state.air.bases.len(), 1);
         let plane = ids[0];
         let player = state.player().unwrap();

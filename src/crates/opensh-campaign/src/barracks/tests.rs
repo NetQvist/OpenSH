@@ -31,6 +31,16 @@ fn man(id: u32, grade: u8, experience: f64, compartment: i64) -> Crewman {
     }
 }
 
+/// A patrol of 1100 renown, 2 ships (6000 t) and 3 aircraft.
+fn tally() -> PatrolTally {
+    PatrolTally {
+        renown: 1100.0,
+        tonnage: 6000.0,
+        ships: 2,
+        aircraft: 3,
+    }
+}
+
 fn setup() -> (Career, BarracksRules) {
     let rules = BarracksRules::parse(&Ini::parse_str(RULES, Comments::Inline));
     let mut c = data().new_career("K", 0, 0, Vec::new(), 1).unwrap();
@@ -55,15 +65,31 @@ fn rules_read_the_sections() {
     assert_eq!(r.size(0, Group::Officer), (2, 3));
     assert_eq!(r.size(5, Group::Officer), (0, u32::MAX));
     assert_eq!((r.promotions_for(499.0), r.promotions_for(1200.0)), (0, 2));
-    let m = r.medals_for(1600.0, 21000.0, 2);
+    // Two men without a medal: each count is capped at them, and the clasp (a grade above
+    // the badge) has no man to go to.
+    let mut men = vec![man(1, 0, 0.0, 1), man(2, 0, 0.0, 1)];
+    let m = r.medals_for(1600.0, 21000.0, &men);
+    assert_eq!(m, vec![(Medal::Badge, 2), (Medal::IronCross2, 1)]);
+    // Several of one medal in a patrol: the value divided by each threshold, rounded down,
+    // among the men who hold the grade below and not the medal itself.
+    men.extend((3..13).map(|i| man(i, 0, 0.0, 1)));
+    for m in men.iter_mut().take(5) {
+        m.medals.push(Medal::Badge);
+    }
+    let m = r.medals_for(1600.0, 21000.0, &men);
     assert_eq!(
         m,
         vec![
-            (Medal::Badge, 2),
-            (Medal::FrontClasp, 1),
+            (Medal::Badge, 3),
+            (Medal::FrontClasp, 4),
             (Medal::IronCross2, 1)
         ]
     );
+    for m in men.iter_mut().take(3) {
+        m.medals.push(Medal::FrontClasp);
+    }
+    // Only the two men with the badge and no clasp are left for the clasp.
+    assert_eq!(Medal::FrontClasp.eligible(&men), 2);
     assert_eq!(Medal::IronCross1.string(), 1992);
 }
 
@@ -144,12 +170,13 @@ fn qualifications_follow_the_menu_rules() {
 fn promotions_need_tokens_experience_and_room() {
     let (mut c, r) = setup();
     assert_eq!(c.promote(&r, 4), Err(CrewRefusal::NoneToAward));
-    c.crew_after_patrol(&r, 1100.0, 6000.0);
+    c.crew_after_patrol(&r, &tally());
     assert_eq!(c.barracks.tokens.promotions, 2);
     assert_eq!(c.barracks.tokens.medals_of(Medal::Badge), 2);
-    assert_eq!(c.barracks.tokens.medals_of(Medal::FrontClasp), 1);
-    // 5 + 11 experience each.
-    assert_eq!(c.barracks.man(4).unwrap().experience, 41.0);
+    // No man holds the badge yet, so the clasp has nobody to go to.
+    assert_eq!(c.barracks.tokens.medals_of(Medal::FrontClasp), 0);
+    // 1 patrol + 2 ships + 3 aircraft / 3 + 6000 t / 10000 = 4.6 experience each.
+    assert!((c.barracks.man(4).unwrap().experience - 29.6).abs() < 1e-9);
     assert_eq!(c.promote(&r, 4), Ok(()));
     assert_eq!(c.barracks.man(4).unwrap().grade, 1);
     assert_eq!(c.promote(&r, 4), Err(CrewRefusal::NeedExperience(50.0)));
@@ -166,7 +193,8 @@ fn promotions_need_tokens_experience_and_room() {
 #[test]
 fn medals_in_order_with_their_effects() {
     let (mut c, r) = setup();
-    c.crew_after_patrol(&r, 1100.0, 6000.0);
+    c.crew_after_patrol(&r, &tally());
+    c.barracks.tokens.add_medals(Medal::FrontClasp, 1);
     assert_eq!(
         c.award(&r, 3, Medal::FrontClasp),
         Err(CrewRefusal::NeedMedal(Medal::Badge))
@@ -186,15 +214,15 @@ fn medals_in_order_with_their_effects() {
     );
     // Decorated men gain more experience.
     let before = c.barracks.man(3).unwrap().experience;
-    c.crew_after_patrol(&r, 0.0, 0.0);
-    assert_eq!(c.barracks.man(3).unwrap().experience - before, 5.0 * 1.25);
+    c.crew_after_patrol(&r, &PatrolTally::default());
+    assert!((c.barracks.man(3).unwrap().experience - before - 1.25).abs() < 1e-9);
 }
 
 #[test]
 fn the_wound_badge_goes_to_the_men_wounded_on_the_last_patrol() {
     let (mut c, r) = setup();
     c.crew_returned(&[(3, Health::Wounded), (4, Health::Wounded)]);
-    c.crew_after_patrol(&r, 0.0, 0.0);
+    c.crew_after_patrol(&r, &PatrolTally::default());
     assert_eq!(c.barracks.tokens.medals_of(Medal::Wound), 2);
     let m = c.barracks.man(3).unwrap();
     assert!(!m.wounded, "healed in base");

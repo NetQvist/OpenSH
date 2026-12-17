@@ -70,9 +70,10 @@ reading of the controller's name). GWX's ship guns (`WW_USN`) name roots such as
 `5in51_mk13_destroyed` and `…_inactive` the same way. The `Object` values on the child nodes
 (`<…_Fork> 01`, `<…_Body>…`) name child nodes of such a copy; the one `Damage_37mmSA_UFlak_High_Body`
 resolves to no node in any set. The separate `Damage_*` library files (stock: 2 cm twin,
-3.7 cm M, 8.8 cm; the mods carry no file of their own) are named by no `Object`: OpenSH
-pairs them with their gun by file name (`Damage_<gun>` without underscores, Likely; the spec's
-7.4 wreck). OpenSH uses the `Damage_` file first and the link where there is none
+3.7 cm M, 8.8 cm; the mods carry no file of their own) are named by no `Object`: OpenSH no
+longer uses them. The wreck is the model the gun's `ObjectRemains` entry names, looked up
+among all library files (twoteam/behaviour_spec_two_team.md 7.4 (A), analysis team's answer);
+the dangling `Damage_37mmSA_UFlak_High_Body` is on a child node, which OpenSH does not read
 (`documentation/rendering/moving-parts.md`, "Wrecked guns").
 
 #### `ScalableParticleEffect`

@@ -131,8 +131,6 @@ pub struct PatrolStreamer {
     world_seen: usize,
     /// World messages already taken by [`Self::take_news`].
     news_seen: usize,
-    /// The other boats' sinkings already given to the career run (its aces table).
-    kills_seen: usize,
     seed: u64,
 }
 
@@ -207,10 +205,6 @@ impl PatrolStreamer {
         }
         let mut radio = false;
         if let Some(run) = self.career.as_mut() {
-            if self.kills_seen != self.world.attacks.kills.len() {
-                self.kills_seen = self.world.attacks.kills.len();
-                run.set_other_boats(self.world.attacks.tally());
-            }
             run.note_hits(state, events);
             run.set_port(self.world.port(), self.world.port_foreign());
             radio = run
@@ -225,11 +219,17 @@ impl PatrolStreamer {
         radio
     }
 
+    /// Whether a radio contact report about something within 100 km of the boat came in
+    /// since the last call (it cuts the time compression once to `RadioReport`).
+    pub fn take_radio_cut(&mut self) -> bool {
+        self.world.take_radio_cut()
+    }
+
     /// The world's messages since the last call (for the message log).
     pub fn take_news(&mut self) -> Vec<String> {
         let new = self.world.log[self.news_seen.min(self.world.log.len())..]
             .iter()
-            .map(|(_, s)| s.clone())
+            .map(|(_, s)| opensh_campaign::world::plain(s).to_string())
             .collect();
         self.news_seen = self.world.log.len();
         new
@@ -317,7 +317,6 @@ impl PatrolStreamer {
         self.world.load(s, "world")?;
         self.world_seen = self.world.log.len();
         self.news_seen = self.world.log.len();
-        self.kills_seen = 0;
         let n: usize = parse_key(s, "groups.n")?;
         self.groups.clear();
         for i in 0..n {
@@ -542,6 +541,31 @@ impl PatrolStreamer {
             .filter(|(_, (_, ids))| !ids.is_empty())
             .map(|(k, _)| opensh_campaign::world::pack_key(*k))
             .collect();
+        // The groups the boat's own sensors hold now: radio news of them is ignored for a
+        // while (`WorldRun::note_held`).
+        if let Some(player) = state.player() {
+            // Lookouts, radar, hydrophone and sonar count; the radar warning receiver and
+            // earlier radio news do not (twoteam/crew_reports_spec_two_team.md 2.4 (A)).
+            let held: Vec<(u64, bool, bool)> = self
+                .groups
+                .iter()
+                .filter_map(|(k, (_, ids))| {
+                    let alive = |id: &&UnitId| state.units[id.index()].alive;
+                    let sees = |id: UnitId| {
+                        state.sensors.holds(player, id) || state.sensors.radar.holds(player, id)
+                    };
+                    let hears = |id: UnitId| {
+                        state.sensors.acoustic.hears(player, id)
+                            || state.sensors.acoustic.sonar_fix(player, id).is_some()
+                    };
+                    let precise = ids.iter().filter(alive).any(|&id| sees(id));
+                    let any = precise || ids.iter().filter(alive).any(|&id| hears(id));
+                    let single = ids.iter().filter(alive).count() == 1;
+                    any.then_some((opensh_campaign::world::pack_key(*k), single, precise))
+                })
+                .collect();
+            self.world.note_held(held, state.tick.seconds());
+        }
         let data = world::CampaignData {
             campaign: &self.campaign,
             vfs: &self.vfs,

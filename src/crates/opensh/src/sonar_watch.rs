@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use opensh_gamesound::speech::{HydrophoneReport, Report};
 use opensh_sim::UnitId;
-use opensh_sim::sensors::acoustic::SoundContactView;
+use opensh_sim::sensors::acoustic::{SoundContactView, SpeedChange};
 use opensh_sim::snapshot::Snapshot;
 
 /// Game seconds between two looks of the following sound man
@@ -58,6 +58,10 @@ pub struct SonarWatch {
     /// When each unit was last heard (game seconds).
     heard: HashMap<UnitId, f64>,
     last: Option<HydrophoneReport>,
+    /// The speed (knots) of whatever he looked at last, any contact: the change word of a
+    /// newly followed contact compares with it (twoteam/crew_reports_spec_two_team.md 6.5
+    /// (A): right after a switch it compares two different ships).
+    look_speed: Option<f64>,
 }
 
 /// A bearing in whole degrees, cut off (twoteam/crew_reports_spec_two_team.md 3.2 (A)).
@@ -123,12 +127,19 @@ impl SonarWatch {
     fn pick(&mut self, snap: &Snapshot, warship: bool) -> HydrophoneReport {
         match nearest(snap, warship, |c| self.renewed(c.target)) {
             Some(c) => {
+                let speed = speed_kn(snap, c.target);
+                let change = match (speed, self.look_speed) {
+                    (Some(a), Some(b)) if a - b > SPEED_CHANGE_KN => SpeedChange::Increasing,
+                    (Some(a), Some(b)) if b - a > SPEED_CHANGE_KN => SpeedChange::Slowing,
+                    _ => SpeedChange::Constant,
+                };
+                self.look_speed = speed;
                 self.follow = Some(Followed {
                     last: c,
                     said: whole(c.bearing),
-                    speed_kn: speed_kn(snap, c.target),
+                    speed_kn: speed,
                 });
-                HydrophoneReport::Following(c)
+                HydrophoneReport::Following(c, change)
             }
             None => {
                 self.mode = None;
@@ -165,6 +176,7 @@ impl SonarWatch {
                     }
                     Some(c) => {
                         let speed = speed_kn(snap, c.target);
+                        self.look_speed = speed;
                         let sped = match (speed, f.speed_kn) {
                             (Some(a), Some(b)) => (a - b).abs() > SPEED_CHANGE_KN,
                             _ => false,
@@ -278,7 +290,7 @@ mod tests {
         );
         assert_eq!(
             s.order(SonarOrder::Follow { warship: true }, &first),
-            Report::Hydrophone(HydrophoneReport::Following(w))
+            Report::Hydrophone(HydrophoneReport::Following(w, SpeedChange::Constant))
         );
         assert_eq!(s.following(), Some(UnitId(2)));
         // Within the look's 10 s: nothing; the same whole degree: nothing; a new

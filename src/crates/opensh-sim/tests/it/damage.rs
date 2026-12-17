@@ -350,7 +350,7 @@ fn sinking_times_by_type_follow_history() {
     let cases: [(&str, &[f64], f64); 8] = [
         ("small ore ship", &[0.0], 600.0),
         ("C2", &[10.0], 600.0),
-        ("Liberty", &[0.0], 600.0),
+        ("Liberty", &[40.0], 600.0),
         ("corvette", &[0.0], 900.0),
         ("destroyer", &[0.0], 900.0),
         ("liner", &[60.0, 75.0], 7300.0),
@@ -382,10 +382,13 @@ fn sinking_times_by_type_follow_history() {
         "{:?}",
         o[5]
     );
-    // A battleship capsizes after three or four hits on one side, in minutes.
+    // A battleship goes down after three or four hits on one side, in minutes: capsized,
+    // or broken where a magazine's explosion (twoteam/behaviour_spec_two_team.md 6.8: strength
+    // from the zone's box) tears the keel.
     for o in &o[6..] {
         assert!(
-            o.mode == Some(Capsize) && o.under.is_some_and(|t| (120.0..=900.0).contains(&t)),
+            matches!(o.mode, Some(Capsize | Break))
+                && o.under.is_some_and(|t| (120.0..=900.0).contains(&t)),
             "{o:?}"
         );
     }

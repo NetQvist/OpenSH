@@ -12,6 +12,16 @@ pub const EVENT_RANGE_M: f64 = 4000.0;
 /// Seconds after the launch when the running shot takes over from the launch shot: the
 /// observed cut (`SHOTS[0].start_s`).
 pub const CRUISE_AFTER_S: f64 = SHOTS[0].start_s;
+/// How far under the sea (a share of the hull's length, at least [`SINK_SHOT_MIN_M`]) a
+/// lost ship's reference point is when her sinking shot starts: the deck about awash.
+/// twoteam/behaviour_spec_two_team.md 7.5 (A: "starts once the ship is a little under");
+/// the depth is *our guess*.
+pub const SINK_SHOT_DEPTH_SHARE: f64 = 0.02;
+/// Smallest depth (m) for [`SINK_SHOT_DEPTH_SHARE`] (*guess*).
+pub const SINK_SHOT_MIN_M: f64 = 2.0;
+/// Longest wait (s) after the loss for the hull to go under before the shot starts
+/// anyway (a hull that settles only slowly, or stays level; *guess*).
+pub const SINK_SHOT_MAX_WAIT_S: f64 = 240.0;
 /// A boat's calm-water height (metres) below which it counts as dived for the
 /// end-of-mission shot (*ours*).
 pub const DIVED_BELOW_M: f64 = -3.0;
@@ -106,12 +116,13 @@ impl EventCam {
         };
         match kind {
             SimEventKind::Sunk { unit } if Some(*unit) != player.map(|p| p.id) => {
+                // The shot waits until the hull goes under ([`Self::scripted_sinking`]).
                 if let Some(u) = snapshot.unit(*unit)
                     && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
                     && near(u.position)
-                    && let Some((s, at)) = unit_subject(*unit, 0.0)
+                    && self.scripted()
                 {
-                    self.start(event::SHIP_SINK, s, at, now, None);
+                    self.sinking_due.push((*unit, now));
                 }
             }
             SimEventKind::DepthChargeLaunched {
@@ -245,6 +256,28 @@ impl EventCam {
         self.start(ev, subject, at, now, None);
     }
 
+    /// Starts the sinking shot of each lost ship whose deck has gone about awash (or whose
+    /// wait ran out); a ship that left the frame is forgotten.
+    fn scripted_sinking(&mut self, snapshot: &Snapshot, now: f64) {
+        let due = std::mem::take(&mut self.sinking_due);
+        for (id, lost) in due {
+            let Some(u) = snapshot.unit(id) else { continue };
+            let under =
+                u.position.y - u.heave <= -(SINK_SHOT_DEPTH_SHARE * u.length).max(SINK_SHOT_MIN_M);
+            if !(under || now - lost >= SINK_SHOT_MAX_WAIT_S) {
+                self.sinking_due.push((id, lost));
+                continue;
+            }
+            let s = Subject::Unit { id, yaw: 0.0 };
+            if !self.start(event::SHIP_SINK, s, (u.position, u.heading), now, None) {
+                // A shot of a higher priority runs: try again until the wait ends.
+                if now - lost < SINK_SHOT_MAX_WAIT_S {
+                    self.sinking_due.push((id, lost));
+                }
+            }
+        }
+    }
+
     /// Follows the running shot's subject and ends it when its life is spent or its
     /// torpedo is gone; starts the due cruise shot.
     pub(super) fn scripted_observe(&mut self, snapshot: &Snapshot, now: f64) {
@@ -254,6 +287,7 @@ impl EventCam {
             self.cruise_due = None;
             self.scripted_cruise(torpedo, now, snapshot);
         }
+        self.scripted_sinking(snapshot, now);
         let Some(script) = self.script.clone() else {
             return;
         };

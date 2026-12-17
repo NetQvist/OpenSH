@@ -228,6 +228,10 @@ pub(super) fn init_row(
     row.path = body.pitch;
 }
 
+/// The diesels count as whole at this health or more (*ours*: the damage model has one
+/// health for both diesels).
+const DIESELS_WHOLE: f64 = 0.999;
+
 impl Hurt {
     /// Crew efficiency (`crew::efficiency`, 1.0 without a crew) and boat system health
     /// (`DamageState::system_health`, 1.0 for ships) for unit `id`.
@@ -257,6 +261,11 @@ impl Hurt {
                 0.0
             },
             battery_drain: state.realism.limited_batteries,
+            electric_floor: if state.realism.limited_batteries {
+                state.tuning.electric_floor_kw * 1000.0
+            } else {
+                0.0
+            },
             battery_health: health(BoatSystem::Batteries).clamp(0.0, 1.0),
             air_limited: state.realism.limited_compressed_air,
             compressor: crate::supplies::compressor_health(state, id),
@@ -275,6 +284,7 @@ impl Hurt {
             } else {
                 (0.0, 0.0)
             },
+            diesels_whole: health(BoatSystem::Diesels) >= DIESELS_WHOLE,
             boost: if state.units[id.index()].player {
                 state.boost
             } else {

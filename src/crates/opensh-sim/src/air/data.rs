@@ -86,9 +86,6 @@ pub const AIR_TORPEDO_RANGE: f64 = 4000.0;
 /// Depth an aircraft torpedo runs at (m; *historical*: set shallow, 2–4 m, against
 /// merchants and escorts).
 pub const AIR_TORPEDO_DEPTH: f64 = 3.0;
-/// Distance from the target at which a torpedo is dropped (m; *historical*: about
-/// 1000 yards).
-pub const AIR_TORPEDO_DROP: f64 = 1000.0;
 
 /// An aircraft torpedo (`T` pylon of the `.eqp`): what it does in the water.
 #[derive(Debug, Clone, Copy, PartialEq)]

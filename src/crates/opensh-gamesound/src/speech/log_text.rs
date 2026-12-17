@@ -54,6 +54,7 @@ impl Report {
             Self::RigSilent => m.text(id::RIG_SILENT).into(),
             Self::SecureSilent => m.text(id::SECURE_SILENT).into(),
             Self::Refusal(r) => m.refusal(r),
+            Self::CrewShort(c) => m.line(id::CREW_SHORT, &[m.compartment(c)]),
             _ => unreachable!("{self:?} is in another family"),
         }
     }
@@ -325,12 +326,12 @@ fn hydrophone_text(m: &Messages, r: HydrophoneReport) -> String {
                 id::NO_SOUND_CONTACT
             })
             .into(),
-        HydrophoneReport::Following(c) => m.line(
+        HydrophoneReport::Following(c, change) => m.line(
             id::FOLLOWING_CONTACT,
             &[
                 m.contact_class(c.class),
                 &bearing_digits(c.bearing),
-                m.contact_speed(c.speed),
+                m.contact_change(change),
                 m.contact_aspect(c.aspect),
             ],
         ),

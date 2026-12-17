@@ -541,7 +541,10 @@ fn real_gunfire_escort_searchlights() {
             state.bodies[boat.index()].position = DVec3::ZERO;
             state.bodies[boat.index()].speed = 0.0;
             state.sensors.sky = None;
-            state.sensors.environment.daylight = if night { 0.0 } else { 1.0 };
+            // Night: the sky clock's clear moonless night (0.14); at 0 the eyes see nothing
+            // by the detection rule (twoteam/ai_escorts_spec_two_team.md 2.3-2.5 (A)) and
+            // the surfaced boat is not heard, so no light would ever have a contact.
+            state.sensors.environment.daylight = if night { 0.14 } else { 1.0 };
             state.sensors.environment.visibility = 20_000.0;
             let c = state.add_class(class);
             let ship = state.spawn(
@@ -551,7 +554,7 @@ fn real_gunfire_escort_searchlights() {
                 c,
                 false,
                 Body {
-                    position: DVec3::new(0.0, 0.0, -1500.0),
+                    position: DVec3::new(0.0, 0.0, -400.0),
                     heading: std::f64::consts::FRAC_PI_2,
                     ..Body::default()
                 },
@@ -562,8 +565,14 @@ fn real_gunfire_escort_searchlights() {
             opensh_sim::guns::equip_units(&vfs, &mut state, DATE, &[ship]);
             let mut events = Vec::new();
             let mut lit_at = None;
-            for _ in 0..(60 * opensh_sim::TICKS_PER_SECOND) {
+            // By night the escort spots the stopped boat at 400 m within a few minutes
+            // (stock 35 s, OAE 27 s, GWX 168 s); by day two minutes show no light.
+            let seconds = if night { 600 } else { 120 };
+            for _ in 0..(seconds * opensh_sim::TICKS_PER_SECOND) {
                 step(&mut state, &[], &mut events);
+                if lit_at.is_some() {
+                    break;
+                }
                 let on = opensh_sim::searchlight::beams(&state)
                     .iter()
                     .any(|b| b.unit == Some(ship) && b.target == boat);
@@ -576,7 +585,7 @@ fn real_gunfire_escort_searchlights() {
                 }
             }
             println!(
-                "{label} {name} at 1500 m, {}: light on at {lit_at:?} s",
+                "{label} {name} at 400 m, {}: light on at {lit_at:?} s",
                 if night { "night" } else { "day" }
             );
             assert_eq!(lit_at.is_some(), night, "{label} {name}: night {night}");

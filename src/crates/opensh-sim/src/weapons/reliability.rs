@@ -1,16 +1,20 @@
 //! Torpedo reliability (pure functions): pistols, duds, premature detonations, depth-keeping
-//! errors and circular runners by date, and the drive (steam or electric) that decides
-//! whether a torpedo leaves a visible wake. Model and sources: `documentation/simulation/weapons.md`,
+//! errors and circular runs, and the drive (steam or electric) that decides whether a
+//! torpedo leaves a visible wake. Model and sources: `documentation/simulation/weapons.md`,
 //! "Weapons" (Pistols and failures); history: `notes/history/torpedoes.md`.
 //!
-//! The data has the realism switch `DudTorpedoes` but no rates (the stock `.sim`/`.cfg`
-//! files carry no pistol angle limits or failure chances). The model is the observer's
-//! description (2026-12-12): no special 1939-41 penalty; early torpedoes stay unreliable
-//! until July 1943 and then improve in one step; the impact pistol fails by angle band; the
-//! magnetic pistol pre-detonates in rough seas. With `DudTorpedoes` off the rates are a
-//! quarter ([`OPTION_OFF_SCALE`], [`Reliability::scaled`]).
+//! The data has the realism switch `DudTorpedoes` but no rates. The torpedo types fall
+//! into three groups by the data's `type` ([`TorpedoFamily`], [`TypeGroup`]); the only date
+//! is 1 July 1943, for the `T_I` family (twoteam/behaviour_spec_two_team.md 2.6 (A)). A
+//! magnetic pistol fires early at a hazard per second of sea state × the group's rating ×
+//! speed (kn) ÷ range (m), so a constant hazard per metre of run past arming
+//! ([`Reliability::premature_hazard`]); none in a calm. The impact pistol duds by the angle
+//! off square and the group (2.7 (A), [`impact_dud_chance`]). With `DudTorpedoes` off the
+//! chances are a quarter ([`OPTION_OFF_SCALE`]); a graze beyond 90 degrees always fails.
 
 use std::f64::consts::PI;
+
+use opensh_core::units::KNOT;
 
 /// Pistol setting (manual p. 20: I = impact only, M = magnetic plus impact).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -57,20 +61,90 @@ impl Propulsion {
     }
 }
 
-/// Failure chances of one torpedo (0..1) and its depth-keeping error.
+/// A torpedo type by the data's `type`, the index of `Basic.cfg` `[TORPEDO_TYPEn]` (the
+/// sections' comments name them in all three sets: 0 `T I`, 1 `T I FaT I`, 2 `T II`, 3
+/// `T III`, 4 `T III FaT II`, 5 `T IV`, 6 `T V`, 7 `T I LuT I`, 8 `T III LuT II`, 9 `T XI`,
+/// 10 `T VII`, *data*).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TorpedoFamily {
+    /// `T_I`, `T_I_FAT_I`, `T_I_LUT_I`: the only types with a track lookouts can see.
+    TI,
+    /// `T_II`.
+    TII,
+    /// `T_III`, `T_III_FAT_II`, `T_III_LUT_II`.
+    TIII,
+    /// `T_IV`, `T_V`, `T_XI`, `T_VII`.
+    Late,
+    /// A type index no set uses: rated as the middle group (*guess*).
+    Other,
+}
+
+impl TorpedoFamily {
+    /// The family of the data's `type`.
+    pub fn of_type(type_index: i32) -> TorpedoFamily {
+        match type_index {
+            0 | 1 | 7 => TorpedoFamily::TI,
+            2 => TorpedoFamily::TII,
+            3 | 4 | 8 => TorpedoFamily::TIII,
+            5 | 6 | 9 | 10 => TorpedoFamily::Late,
+            _ => TorpedoFamily::Other,
+        }
+    }
+
+    /// Lookouts can see this torpedo at all: only the `T_I` family
+    /// (twoteam/ai_escorts_spec_two_team.md 6.2 (A); behaviour_spec 2.9 (A)).
+    pub fn visible_track(self) -> bool {
+        self == TorpedoFamily::TI
+    }
+
+    /// The failure group on `date` (`YYYYMMDD`): the `T_I` family moves from the early to
+    /// the middle group on [`IMPROVED_FROM`] (twoteam/behaviour_spec_two_team.md 2.6 (A)).
+    pub fn group(self, date: u32) -> TypeGroup {
+        match self {
+            TorpedoFamily::TI if date < IMPROVED_FROM => TypeGroup::Early,
+            TorpedoFamily::TII => TypeGroup::Early,
+            TorpedoFamily::TI | TorpedoFamily::TIII | TorpedoFamily::Other => TypeGroup::Middle,
+            TorpedoFamily::Late => TypeGroup::Late,
+        }
+    }
+}
+
+/// The failure groups of twoteam/behaviour_spec_two_team.md 2.6 and 2.7 (A).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypeGroup {
+    /// The `T_I` family before 1 July 1943, `T_II`.
+    Early,
+    /// The `T_III` family; the `T_I` family from 1 July 1943.
+    Middle,
+    /// `T_IV`, `T_V`, `T_XI`, `T_VII`.
+    Late,
+}
+
+impl TypeGroup {
+    /// The magnetic pistol's premature rating (2.6 (A): 0.5 / 0.15 / 0.05).
+    pub fn rating(self) -> f64 {
+        match self {
+            TypeGroup::Early => 0.5,
+            TypeGroup::Middle => 0.15,
+            TypeGroup::Late => 0.05,
+        }
+    }
+
+    /// The column of [`IMPACT_BANDS`].
+    fn column(self) -> usize {
+        self as usize
+    }
+}
+
+/// Failure chances of one torpedo and its depth-keeping error.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Reliability {
-    /// An armed contact 40-70 degrees off square fails to fire (impact pistol, middle band;
-    /// a data set's own table replaces it).
-    pub impact_dud: f64,
-    /// The same for a hit within 40 degrees of square.
-    pub impact_square: f64,
-    /// A magnetic pistol fires early, somewhere on the run after arming, in a heavy sea
-    /// ([`HEAVY_SEA`]).
-    pub magnetic_premature: f64,
-    /// The same in a calm sea.
-    pub magnetic_premature_calm: f64,
-    /// A magnetic pistol fails to sense a hull it passes under.
+    /// The type's failure group on the firing date.
+    pub group: TypeGroup,
+    /// Share of the chances that remain (1, or [`OPTION_OFF_SCALE`] with `DudTorpedoes`
+    /// off).
+    pub scale: f64,
+    /// A magnetic pistol fails to sense a hull it passes under (*guess*).
     pub magnetic_failure: f64,
     /// The torpedo runs this many metres deeper than set.
     pub depth_error: f64,
@@ -79,48 +153,59 @@ pub struct Reliability {
 }
 
 impl Reliability {
-    /// No failures (`DudTorpedoes` off).
-    pub const PERFECT: Reliability = Reliability {
-        impact_dud: 0.0,
-        impact_square: 0.0,
-        magnetic_premature: 0.0,
-        magnetic_premature_calm: 0.0,
-        magnetic_failure: 0.0,
-        depth_error: 0.0,
-        circular: 0.0,
-    };
-
     /// The failure chances times `f` (depth error and circular runs unchanged).
     pub fn scaled(self, f: f64) -> Reliability {
         Reliability {
-            impact_dud: self.impact_dud * f,
-            impact_square: self.impact_square * f,
-            magnetic_premature: self.magnetic_premature * f,
-            magnetic_premature_calm: self.magnetic_premature_calm * f,
+            scale: self.scale * f,
             magnetic_failure: self.magnetic_failure * f,
             ..self
         }
     }
+
+    /// The magnetic pistol's premature hazard per metre of run past arming, in a sea of
+    /// `sea_state` (the enemy's wave figure, WMO 0..9) for a speed setting of `range`
+    /// metres: sea state × rating × speed (kn) ÷ range per second
+    /// (twoteam/behaviour_spec_two_team.md 2.6 (A)), so sea state × rating ÷ (range ×
+    /// [`KNOT`] m/s per kn) per metre at any speed. 0 in a calm.
+    pub fn premature_hazard(&self, sea_state: f64, range: f64) -> f64 {
+        if range <= 0.0 {
+            return 0.0;
+        }
+        sea_state.max(0.0) * self.group.rating() * self.scale / (range * KNOT)
+    }
+
+    /// The dud chance of an armed contact `off_square` radians off square to the face it
+    /// strikes ([`impact_dud_chance`]); below 90 degrees times [`Reliability::scale`].
+    pub fn impact_dud(&self, off_square: f64) -> f64 {
+        let p = impact_dud_chance(self.group, off_square);
+        if off_square > PI / 2.0 {
+            p
+        } else {
+            p * self.scale
+        }
+    }
 }
 
-/// Share of the failure rates that remain with `DudTorpedoes` off (the observer: about a
-/// quarter).
+/// Share of the failure rates that remain with `DudTorpedoes` off
+/// (twoteam/behaviour_spec_two_team.md 2.6, 2.7 (A): a quarter).
 pub const OPTION_OFF_SCALE: f64 = 0.25;
-/// Date from which the torpedoes improve, in one step (the observer: July 1943).
+/// Date from which the `T_I` family moves to the middle group (twoteam/behaviour_spec_two_team.md
+/// 2.6 (A): 1 July 1943).
 pub const IMPROVED_FROM: u32 = 19430701;
-/// Significant wave height (m) of a heavy sea for the magnetic pistol. *(guess)*
-pub const HEAVY_SEA: f64 = 5.0;
-/// A hit this far (radians) or less off square is in the best band (observer: ~40 degrees).
-pub const SQUARE_BAND: f64 = 40.0 * PI / 180.0;
-/// A hit more than this far off square always fails, the torpedo bounces (observer: ~70).
-pub const BOUNCE_BAND: f64 = 70.0 * PI / 180.0;
+/// The contact pistol's dud chance by the angle off square (degrees, upper bound of each
+/// band) and the group (early, middle, late): twoteam/behaviour_spec_two_team.md 2.7 (A).
+/// Beyond the last band (past 90 degrees, running along or away from the surface) it
+/// always fails.
+pub const IMPACT_BANDS: [(f64, [f64; 3]); 4] = [
+    (40.0, [0.01, 0.01, 0.01]),
+    (69.0, [0.33, 0.05, 0.01]),
+    (85.0, [1.0, 1.0, 0.01]),
+    (90.0, [1.0, 1.0, 0.5]),
+];
 
 /// HISTORICAL: the G7e ran about 6 ft (1.8 m) deeper than set until the cause was found in
 /// January 1942 (`notes/history/torpedoes.md` \[C\]).
 pub const DEPTH_ERROR: f64 = 1.8;
-/// Contact firing needs at least this angle between track and hull (observer: more than 70°
-/// off square bounces); flatter hits are duds.
-pub const MIN_IMPACT_ANGLE: f64 = PI / 2.0 - BOUNCE_BAND;
 /// GUESS: depth below the keel within which the magnetic pistol senses a hull (manual p. 41:
 /// set draught + 1–2 m; too deep and the field is not sensed). To be measured.
 pub const MAGNETIC_RANGE: f64 = 2.5;
@@ -136,12 +221,10 @@ pub const CIRCULAR_CHANCE: f64 = 0.005;
 pub const DEPTH_FIX: u32 = 19420210;
 /// HISTORICAL: the steam torpedoes' depth fault counts as solved from this date ([W]).
 const STEAM_DEPTH_FIX: u32 = 19400801;
-/// Single guess-free figure of the observer: a hit within [`SQUARE_BAND`] of square fails 1/100.
-const SQUARE_DUD: f64 = 0.01;
 
-/// The reliability of a torpedo with `propulsion` fired on `date` (`YYYYMMDD`): the observer's
-/// two periods, before and from [`IMPROVED_FROM`].
-pub fn reliability(date: u32, propulsion: Propulsion) -> Reliability {
+/// The reliability of a torpedo of `family` with `propulsion` fired on `date`
+/// (`YYYYMMDD`), the `DudTorpedoes` switch on.
+pub fn reliability(date: u32, family: TorpedoFamily, propulsion: Propulsion) -> Reliability {
     let early = date < IMPROVED_FROM;
     let depth_error = match propulsion {
         Propulsion::Electric if date < DEPTH_FIX => DEPTH_ERROR,
@@ -150,47 +233,31 @@ pub fn reliability(date: u32, propulsion: Propulsion) -> Reliability {
         _ => 0.0,
     };
     Reliability {
-        impact_dud: if early { 1.0 / 3.0 } else { 0.05 },
-        impact_square: SQUARE_DUD,
-        // Observer: rarely in calm, a good share in a heavy sea; far steadier from mid-1943.
-        magnetic_premature: if early { 0.5 } else { 0.1 },
-        magnetic_premature_calm: if early { 0.02 } else { 0.01 },
-        // GUESS: the observer gave no figure for a magnetic pistol that fails to sense.
+        group: family.group(date),
+        scale: 1.0,
+        // GUESS: no source gives a figure for a magnetic pistol that fails to sense.
         magnetic_failure: if early { 0.10 } else { 0.05 },
         depth_error,
         circular: CIRCULAR_CHANCE,
     }
 }
 
-/// Chance that a magnetic pistol fires early in a sea of `significant_height` metres:
-/// from the calm to the heavy-sea rate, linearly up to [`HEAVY_SEA`].
-pub fn premature_chance(r: &Reliability, significant_height: f64) -> f64 {
-    let t = (significant_height.max(0.0) / HEAVY_SEA).min(1.0);
-    r.magnetic_premature_calm + (r.magnetic_premature - r.magnetic_premature_calm) * t
-}
-
-/// The dud chance of an armed contact hitting a hull at `impact_angle` (radians between the
-/// torpedo's track and the hull's axis): by the angle off square (90° minus the track to
-/// axis angle): up to [`SQUARE_BAND`] `square`; up to [`BOUNCE_BAND`] `middle`; worse
-/// always fails (bounces). A zero `middle` is a perfect pistol (a data set's table without failures).
-pub fn impact_dud_chance(square: f64, middle: f64, impact_angle: f64) -> f64 {
-    if middle <= 0.0 {
-        return 0.0;
-    }
-    let off = PI / 2.0 - impact_angle.sin().abs().asin();
-    if off <= SQUARE_BAND {
-        square.min(middle)
-    } else if off <= BOUNCE_BAND {
-        middle
-    } else {
-        1.0
-    }
+/// The dud chance (option on) of an armed contact `off_square` radians off square to the
+/// face it strikes (0 = square on, past 90 degrees running along or away from it), for a
+/// torpedo of `group`: [`IMPACT_BANDS`].
+pub fn impact_dud_chance(group: TypeGroup, off_square: f64) -> f64 {
+    let deg = off_square.abs().to_degrees();
+    IMPACT_BANDS
+        .iter()
+        .find(|(upper, _)| deg < *upper)
+        .map_or(1.0, |(_, p)| p[group.column()])
 }
 
 /// What was decided about one torpedo at its launch (from its rolls; [`Faults::roll`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Faults {
-    /// Run distance at which a magnetic pistol fires early, if it will.
+    /// Run distance at which a magnetic pistol fires early, if it will (it fires only if the
+    /// torpedo runs that far; a run ending first never reaches it).
     pub premature_at: Option<f64>,
     /// Run distance after which the torpedo circles (the gyro fails), if it will.
     pub circular_at: Option<f64>,
@@ -216,20 +283,13 @@ impl Faults {
     };
 
     /// Decides the faults of one torpedo from uniform rolls `u[0..5]` in [0, 1):
-    /// `pistol` as set, `premature` the (weather-scaled) premature chance, `arming` the
-    /// arming distance and `planned` the expected run to the target (the premature point
-    /// lies uniformly between them).
-    pub fn roll(
-        r: &Reliability,
-        pistol: Pistol,
-        premature: f64,
-        arming: f64,
-        planned: f64,
-        u: [f64; 6],
-    ) -> Faults {
+    /// `pistol` as set, `hazard` the premature hazard per metre past arming
+    /// ([`Reliability::premature_hazard`]) and `arming` the arming distance. A magnetic
+    /// pistol fires early at a distance past arming drawn from that constant hazard, so a
+    /// longer run is likelier to meet it (`u[0]`; `u[1]` is spare).
+    pub fn roll(r: &Reliability, pistol: Pistol, hazard: f64, arming: f64, u: [f64; 6]) -> Faults {
         let magnetic = pistol == Pistol::Magnetic;
-        let premature_at = (magnetic && u[0] < premature.min(0.95))
-            .then(|| arming + u[1] * (planned - arming).max(0.0));
+        let premature_at = (magnetic && hazard > 0.0).then(|| arming - (1.0 - u[0]).ln() / hazard);
         let circular_at = (u[2] < r.circular).then_some(arming * 0.5);
         Faults {
             premature_at,
@@ -256,127 +316,67 @@ mod tests {
     }
 
     #[test]
-    fn periods_by_date() {
-        let early = reliability(19391015, Propulsion::Electric);
-        assert_eq!(early, {
-            let mut e = reliability(19420101, Propulsion::Electric);
-            e.depth_error = DEPTH_ERROR;
-            e
-        });
-        assert_eq!(early.depth_error, DEPTH_ERROR);
-        assert!((early.impact_dud - 1.0 / 3.0).abs() < 1e-12);
-        let late = reliability(19430701, Propulsion::Steam);
-        assert_eq!((late.impact_dud, late.depth_error), (0.05, 0.0));
-        assert_eq!(
-            reliability(19430630, Propulsion::Steam).impact_dud,
-            early.impact_dud
-        );
-        assert_eq!(
-            reliability(19420115, Propulsion::Electric).depth_error,
-            DEPTH_ERROR
-        );
-        assert_eq!(reliability(19420301, Propulsion::Electric).depth_error, 0.0);
-        assert_eq!(
-            reliability(19400301, Propulsion::Steam).depth_error,
-            DEPTH_ERROR
-        );
-        assert_eq!(reliability(19401001, Propulsion::Steam).depth_error, 0.0);
+    fn groups_by_type_and_date() {
+        let ti = TorpedoFamily::of_type(0);
+        assert_eq!(ti.group(19430630), TypeGroup::Early);
+        assert_eq!(ti.group(19430701), TypeGroup::Middle);
+        assert_eq!(TorpedoFamily::of_type(7).group(19440401), TypeGroup::Middle);
+        assert_eq!(TorpedoFamily::of_type(2).group(19440101), TypeGroup::Early);
+        assert_eq!(TorpedoFamily::of_type(4).group(19390901), TypeGroup::Middle);
+        assert_eq!(TorpedoFamily::of_type(10).group(19440601), TypeGroup::Late);
+        assert!(ti.visible_track() && !TorpedoFamily::of_type(2).visible_track());
+        assert!(!TorpedoFamily::of_type(6).visible_track());
     }
 
     #[test]
-    fn impact_angle_bands() {
-        let r = reliability(19411001, Propulsion::Steam);
-        let at = |off_deg: f64| {
-            let track_to_axis = (90.0 - off_deg).to_radians();
-            impact_dud_chance(r.impact_square, r.impact_dud, track_to_axis)
-        };
-        assert_eq!(at(0.0), 0.01);
-        assert_eq!(at(39.0), 0.01);
-        assert!((at(41.0) - 1.0 / 3.0).abs() < 1e-12);
-        assert!((at(69.0) - 1.0 / 3.0).abs() < 1e-12);
-        assert_eq!(at(71.0), 1.0);
-        assert_eq!(at(89.0), 1.0);
-        // Hit from the other side: the same.
-        assert_eq!(impact_dud_chance(0.01, 0.2, -PI / 2.0), 0.01);
-        assert_eq!(impact_dud_chance(0.0, 0.0, 0.0), 0.0);
-    }
-
-    /// Fraction of `n` rolls below `p`, from a fixed-seed generator.
-    fn monte_carlo(p: f64, n: u32, seed: u64) -> f64 {
-        let mut x = seed;
-        let mut hits = 0;
-        for _ in 0..n {
-            if opensh_core::rng::unit_f64(opensh_core::rng::xorshift64(&mut x)) < p {
-                hits += 1;
-            }
-        }
-        f64::from(hits) / f64::from(n)
-    }
-
-    #[test]
-    fn failure_rates_by_band_and_date() {
-        let n = 40_000;
-        for (date, mid) in [(19411001, 1.0 / 3.0), (19440101, 0.05)] {
-            let r = reliability(date, Propulsion::Steam);
-            let band = |off: f64, seed| {
-                let p = impact_dud_chance(r.impact_square, r.impact_dud, (90.0 - off).to_radians());
-                monte_carlo(p, n, seed)
-            };
-            assert!((band(10.0, 1) - 0.01).abs() < 0.003, "{date}");
-            assert!((band(55.0, 2) - mid).abs() < 0.012, "{date}");
-            assert_eq!(band(80.0, 3), 1.0);
-        }
-    }
-
-    #[test]
-    fn magnetic_premature_by_sea_and_date() {
-        let n = 40_000;
-        let early = reliability(19420101, Propulsion::Steam);
-        let late = reliability(19440101, Propulsion::Steam);
-        let calm = monte_carlo(premature_chance(&early, 0.0), n, 4);
-        let heavy = monte_carlo(premature_chance(&early, 6.0), n, 5);
-        assert!(calm < 0.04 && heavy > 0.45, "{calm} {heavy}");
-        assert!(premature_chance(&early, 2.5) > calm && premature_chance(&early, 2.5) < heavy);
-        let late_heavy = monte_carlo(premature_chance(&late, 6.0), n, 6);
-        assert!(
-            late_heavy < 0.12 && late_heavy < heavy / 3.0,
-            "{late_heavy}"
-        );
-    }
-
-    #[test]
-    fn option_off_is_a_quarter() {
-        let n = 80_000;
-        let r = reliability(19411001, Propulsion::Steam);
+    fn premature_hazard_by_sea_rating_and_range() {
+        // A full run carries about 1.9 x sea state x rating, whatever the speed.
+        let r = reliability(19420101, TorpedoFamily::TI, Propulsion::Steam);
+        let per_run = r.premature_hazard(1.0, 7500.0) * 7500.0;
+        assert!((per_run - 0.5 / KNOT).abs() < 1e-12 && (per_run - 0.97).abs() < 0.01);
+        assert_eq!(r.premature_hazard(0.0, 7500.0), 0.0);
         let off = r.scaled(OPTION_OFF_SCALE);
-        let rate = |r: &Reliability, off_deg: f64, seed| {
-            let p = impact_dud_chance(r.impact_square, r.impact_dud, (90.0 - off_deg).to_radians());
-            monte_carlo(p, n, seed)
-        };
-        let (on_mid, off_mid) = (rate(&r, 55.0, 7), rate(&off, 55.0, 8));
-        assert!((off_mid / on_mid - 0.25).abs() < 0.03, "{on_mid} {off_mid}");
-        assert_eq!(
-            premature_chance(&off, 6.0),
-            premature_chance(&r, 6.0) * 0.25
+        assert!(
+            (off.premature_hazard(3.0, 5000.0) - r.premature_hazard(3.0, 5000.0) / 4.0).abs()
+                < 1e-15
         );
-        assert_eq!(off.depth_error, r.depth_error);
+    }
+
+    #[test]
+    fn impact_bands_by_group_and_option() {
+        let deg = |d: f64| d.to_radians();
+        let early = reliability(19411001, TorpedoFamily::TI, Propulsion::Steam);
+        let late = reliability(19441001, TorpedoFamily::Late, Propulsion::Electric);
+        assert_eq!(early.impact_dud(deg(10.0)), 0.01);
+        assert_eq!(early.impact_dud(deg(55.0)), 0.33);
+        assert_eq!(early.impact_dud(deg(75.0)), 1.0);
+        assert_eq!(late.impact_dud(deg(75.0)), 0.01);
+        assert_eq!(late.impact_dud(deg(87.0)), 0.5);
+        assert_eq!(late.impact_dud(deg(100.0)), 1.0);
+        // Option off: a quarter below 90 degrees, a graze past it still always fails.
+        let off = early.scaled(OPTION_OFF_SCALE);
+        assert_eq!(off.impact_dud(deg(75.0)), 0.25);
+        assert_eq!(off.impact_dud(deg(120.0)), 1.0);
     }
 
     #[test]
     fn faults_from_rolls() {
-        let r = reliability(19391001, Propulsion::Steam);
+        let r = reliability(19391001, TorpedoFamily::TI, Propulsion::Steam);
+        let hazard = r.premature_hazard(2.0, 5000.0);
         let f = Faults::roll(
             &r,
             Pistol::Magnetic,
-            0.3,
+            hazard,
             150.0,
-            1150.0,
             [0.1, 0.5, 0.9, 0.2, 0.9, 0.4],
         );
-        assert_eq!(f.premature_at, Some(650.0));
+        let want = 150.0 - (0.9f64).ln() / hazard;
+        assert!((f.premature_at.unwrap() - want).abs() < 1e-9);
         assert!(f.circular_at.is_none() && f.magnetic_works && f.circle_starboard);
-        let impact = Faults::roll(&r, Pistol::Impact, 0.3, 150.0, 1150.0, [0.0; 6]);
+        let impact = Faults::roll(&r, Pistol::Impact, hazard, 150.0, [0.0; 6]);
         assert!(impact.premature_at.is_none() && impact.magnetic_works);
         assert_eq!(impact.circular_at, Some(75.0));
+        let calm = Faults::roll(&r, Pistol::Magnetic, 0.0, 150.0, [0.5; 6]);
+        assert!(calm.premature_at.is_none());
     }
 }

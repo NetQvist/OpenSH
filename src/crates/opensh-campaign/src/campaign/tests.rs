@@ -64,12 +64,12 @@ fn campaign_with(edit: impl FnOnce(&mut RandomGroup)) -> Campaign {
 
 #[test]
 fn head_start_places_a_convoy_mid_route() {
-    // One attempt (no repeat) at 1941-01-01 01:00; 4000 km due east at 10 knots.
+    // One attempt (no repeat; `DelayMin` has no effect) at the entry, 1941-01-01 00:00; 4000 km due east at 10 knots.
     let c = campaign_with(|g| {
         g.interval_min = 0;
         g.waypoints[1].long = 4_000_000.0;
     });
-    let set_out = CampaignTime::from_codes(19410101, 100).unwrap();
+    let set_out = CampaignTime::from_codes(19410101, 0).unwrap();
     let patrol = set_out.plus_minutes(5.0 * 1440.0);
     let groups = c.spawns_in(patrol, &Area::World, 3);
     assert_eq!(groups.len(), 1, "{groups:#?}");

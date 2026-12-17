@@ -82,27 +82,30 @@ pub(super) enum AwardPicture {
 /// then oak leaves, swords, diamonds, the top grade: `M6`'s five pictures).
 pub(super) const KNIGHT_FIRST: usize = 2;
 
+/// The first of the three further awards (badge, front clasp, German Cross) among the
+/// decorations: after the seven `MedalScore` ones.
+pub(super) const FURTHER_FIRST: usize = 7;
+
 /// The decoration of each award picture, read from the pictures the layout crops from
-/// `insigne.tga` (Likely): `M1` the U-boat war badge, `M2` the front clasp, `M3` the
-/// German Cross (none of the captain's decorations: never shown), `M4` the Iron Cross
+/// `insigne.tga` (Likely): `M1` the U-boat badge, `M2` the front clasp, `M3` the
+/// German Cross (the three further awards, decorations 7 to 9), `M4` the Iron Cross
 /// second class, `M5` first class, `M6` the Knight's Cross and its grades.
 pub(super) const AWARD_OF_ITEM: [Option<AwardPicture>; 6] = [
-    None,
-    None,
-    None,
+    Some(AwardPicture::Decoration(FURTHER_FIRST)),
+    Some(AwardPicture::Decoration(FURTHER_FIRST + 1)),
+    Some(AwardPicture::Decoration(FURTHER_FIRST + 2)),
     Some(AwardPicture::Decoration(0)),
     Some(AwardPicture::Decoration(1)),
     Some(AwardPicture::Knight),
 ];
 
 /// Per award picture ([`AWARD_ITEMS`]): shown with which of its pictures (`None`: hidden),
-/// for the captain's decorations held (`decorations[k]`: `MedalScore<k>` reached).
+/// for the captain's decorations held (`decorations[k]`: `MedalScore<k>` reached, from
+/// [`FURTHER_FIRST`] the badge, the front clasp and the German Cross).
 pub(super) fn award_pictures(decorations: &[bool]) -> [Option<usize>; 6] {
     let held = |k: usize| decorations.get(k).copied().unwrap_or(false);
     // The Knight's Cross grades: the highest held picks `M6`'s picture.
-    let knight = (KNIGHT_FIRST..decorations.len().max(KNIGHT_FIRST))
-        .rev()
-        .find(|&k| held(k));
+    let knight = (KNIGHT_FIRST..FURTHER_FIRST).rev().find(|&k| held(k));
     AWARD_OF_ITEM.map(|p| match p {
         Some(AwardPicture::Decoration(k)) => held(k).then_some(0),
         Some(AwardPicture::Knight) => knight.map(|k| k - KNIGHT_FIRST),
@@ -365,6 +368,17 @@ mod award_tests {
         assert_eq!(
             award_pictures(&[true; 7]),
             [None, None, None, Some(0), Some(0), Some(4)]
+        );
+        // The three further awards are the first three pictures.
+        let mut held = [false; 10];
+        held[8] = true;
+        assert_eq!(
+            award_pictures(&held),
+            [None, Some(0), None, None, None, None]
+        );
+        assert_eq!(
+            award_pictures(&[true; 10]),
+            [Some(0), Some(0), Some(0), Some(0), Some(0), Some(4)]
         );
     }
 }

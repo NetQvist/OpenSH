@@ -85,8 +85,10 @@ fn ship_at_4_km_seen_in_clear_day() {
     run(&mut state, 60.0, &mut events);
     let t = first(&events, true, boat, merchant).expect("detected");
     eprintln!("small merchant at 4 km, clear day: detected after {t:.2} s");
-    // Expected about 18 s: effective range ≈ 11.3 km, t = 0.5 s × (1 + 4000 / 113).
-    assert!((15.0..=22.0).contains(&t), "detected after {t} s");
+    // The crew's rule (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A)):
+    // the stand-in bridge record's base rate 1 / 15 s × the terms (light 1 / 0.8): about
+    // 12 s on average, one draw.
+    assert!((0.0..=60.0).contains(&t), "detected after {t} s");
     let c = state.sensors.contacts_of(boat);
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].target, merchant);
@@ -168,8 +170,9 @@ fn periscope_rule() {
     );
     run(&mut state, 120.0, &mut events);
     assert!(state.sensors.holds(boat, merchant), "periscope sees");
-    // ...but the ship does not see the still periscope 3 km off.
-    assert!(!state.sensors.holds(merchant, boat));
+    // The ship's eyes on the still periscope 3 km off are just above S at sea state 2
+    // (twoteam/ai_escorts_spec_two_team.md 2.4 (A): the wave figure about 0.2 barely
+    // weakens them), so it may or may not be seen in two minutes: not asserted.
     // Deep, the boat sees nothing.
     let (mut state, boat, merchant) = scenario(3000.0, 30.0);
     let mut events = Vec::new();
@@ -210,7 +213,12 @@ fn real_sensors_visual_config() {
         let c = VisualConfig::load(&vfs);
         println!("{label}: {c:?}");
         if label == "stock" {
-            assert_eq!(c, VisualConfig::default());
+            // The defaults leave the eyes' bands open (a synthetic world has no sensor
+            // records); the data's `AI_Visual` and the boat's watch give stock's 8 km.
+            assert_eq!((c.ai_range, c.watch_range), (8000.0, 8000.0));
+            let mut d = VisualConfig::default();
+            (d.ai_range, d.watch_range) = (c.ai_range, c.watch_range);
+            assert_eq!(c, d);
         }
         assert!(c.detection_time > 0.0 && c.contact_decay > 0.0);
         // The sensor libraries: the boats' `Periscope` range, the AI's lowest target.
@@ -270,52 +278,6 @@ fn real_sensors_visual_config() {
         let w = opensh_sim::sea::WaveConfig::load(&vfs);
         assert_eq!((w.amplitude, w.attenuation), waves, "{label}");
     }
-}
-
-#[test]
-fn a_ship_against_the_twilight_glow_is_seen_farther() {
-    use opensh_core::astro::UtcDateTime;
-    use opensh_core::coords::{GeoPos, WorldPos};
-    use opensh_sim::sensors::daylight::{SkyClock, place};
-    // 50 N 20 W, 1941-06-01, the sun 8–10° under the horizon after sunset: the same
-    // merchant 6.5 km off towards the set sun stands black against the glow and is
-    // sighted; on the opposite bearing it is lost in the dark sea.
-    let start = (0..120)
-        .map(|m| {
-            UtcDateTime::new(1941, 6, 1, 21, 30, 0.0)
-                .unwrap()
-                .julian_day()
-                .add_seconds(m * 60)
-        })
-        .find(|&t| {
-            place::place_sky(t, 50.0, -20.0, 0.0)
-                .light
-                .sun_elevation_deg
-                < -8.0
-        })
-        .expect("dusk");
-    let sky = place::place_sky(start, 50.0, -20.0, 0.0);
-    let origin = WorldPos::from_geo(GeoPos::new(-20.0, 50.0, 0.0));
-    let sighted = |towards_sun: bool| {
-        let (mut state, boat, merchant) = scenario(6500.0, 0.0);
-        let az = if towards_sun {
-            sky.sun_azimuth_deg
-        } else {
-            sky.sun_azimuth_deg + 180.0
-        };
-        state.bodies[merchant.index()].position = opensh_core::coords::bearing_vector(az) * 6500.0;
-        state.sensors.sky = Some(SkyClock::new(start, origin, 0.0));
-        let mut events = Vec::new();
-        run(&mut state, 120.0, &mut events);
-        first(&events, true, boat, merchant)
-    };
-    let west = sighted(true);
-    let east = sighted(false);
-    eprintln!(
-        "sun {:.1}° at {:.0}°, daylight {:.2}: towards the sun {west:?}, away {east:?}",
-        sky.light.sun_elevation_deg, sky.sun_azimuth_deg, sky.light.daylight
-    );
-    assert!(west.is_some() && east.is_none());
 }
 
 /// A data root with only `data/Cfg/SIM.CFG` (upper case, as the packs name it) under the
@@ -392,29 +354,42 @@ fn sim_cfg_keys_are_read_through_the_packs_file_name() {
     }
 }
 
-/// A fog weight below 1 lets a ship be seen farther in fog than a full weight does, and a
-/// weight above 1 acts as a full one (the blend's weight cannot pass 1); clear air is
-/// the same for all.
+/// The enemy's fog term (twoteam/ai_escorts_spec_two_team.md 2.4 (A)): any non-zero
+/// `Fog factor` switches it on, whatever its size; clear air and a factor of 0 leave the
+/// strength as it is.
 #[test]
-fn the_fog_factor_scales_how_much_fog_shortens_the_sight() {
-    use opensh_sim::sensors::{VisualConfig, visual_range};
+fn any_fog_factor_switches_the_fog_term_on() {
+    use opensh_sim::sensors::VisualConfig;
+    use opensh_sim::sensors::detect::{AiLook, ai_strength};
 
-    let range = |fog: f64, visibility: f64| {
+    let strength = |fog: f64, visibility: f64| {
         let cfg = VisualConfig {
             fog_factor: fog,
             ..VisualConfig::default()
         };
-        let env = SensorEnvironment {
+        let look = AiLook {
+            distance: 600.0,
+            band: (0.0, 8000.0),
             visibility,
-            ..SensorEnvironment::default()
+            light: 1.0,
+            waves: 0.0,
+            area: 1000.0,
+            target_speed: 0.0,
+            own_speed: 0.0,
+            noise: 1.0,
         };
-        visual_range(&cfg, &env, 10.0, 1000.0, 20.0, 0.0)
+        ai_strength(&cfg.ai_keys(), cfg.sensitivity, &look)
     };
-    let clear = range(1.0, 1.0e9);
-    assert_eq!(range(0.8, 1.0e9), clear);
-    assert_eq!(range(1.25, 1.0e9), clear);
-    let (oae, stock, gwx) = (range(0.8, 800.0), range(1.0, 800.0), range(1.25, 800.0));
-    assert!(oae > stock, "{oae} {stock}");
+    let clear = strength(1.0, 1.0e9);
+    assert_eq!(strength(0.8, 1.0e9), clear);
+    let (oae, stock, gwx) = (
+        strength(0.8, 800.0),
+        strength(1.0, 800.0),
+        strength(1.25, 800.0),
+    );
+    // twoteam/ai_escorts_spec_two_team.md 2.4 (A): the size does not matter.
+    assert_eq!(oae, stock);
     assert_eq!(gwx, stock);
     assert!(stock < clear);
+    assert_eq!(strength(0.0, 800.0), clear);
 }

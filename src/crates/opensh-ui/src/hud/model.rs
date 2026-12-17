@@ -94,6 +94,12 @@ pub struct HudModel {
     pub selected_tube: usize,
     /// Torpedoes running (the launched-torpedo icons).
     pub torpedoes_running: usize,
+    /// The launched-torpedo icon (index, top first) whose time the chronometer's red needle
+    /// shows (`None`: the TDC's estimate for the next shot).
+    pub torpedo_selected: Option<usize>,
+    /// The notepad page's targeting button: expert (the player measures; the realism option
+    /// `ManualTargetingSystem`) or casual (the crew's estimate).
+    pub expert_targeting: bool,
     /// The attack map's scale bar: its length in layout pixels and the metres it spans
     /// (`None`: the layout's bar and text unchanged).
     pub attack_scale: Option<(f32, f32)>,
@@ -199,6 +205,8 @@ impl Default for HudModel {
             tubes: Vec::new(),
             selected_tube: 0,
             torpedoes_running: 0,
+            torpedo_selected: None,
+            expert_targeting: false,
             attack_scale: None,
             attack_target: None,
             tdc: None,

@@ -36,7 +36,7 @@ data; patch behaviour has no data and lives in the profile.
 | Behaviour | Data | OpenSH | Conf. |
 |---|---|---|---|
 | Much slower fatigue (the pack's own fatigue model, adjustable in the launcher) | `Basic.cfg [FATIGUE_COEF]` and rank rows (OAE regular 0.0025, specific 0.005, bad weather 0.01, quarters 0; `../rules/crew.md`) | data | S, D |
-| Officers with enough qualifications stop tiring once they hold the German Cross in Gold | – | **profile** `[CREW] FatigueImmune=officers`: officers holding the German Cross no longer tire (`CrewMember::fatigue_immune`); "enough qualifications" by `FatigueImmuneQualified=true`: every qualification his rank allows (no number given: our choice, `Crewman::fully_qualified`); every medal also lowers the fatigue ceiling by the data's `DecreaseFatigueMax` 0.1 (all sets, data) | S |
+| Officers with enough qualifications stop tiring once they hold the German Cross in Gold | – | no profile key: by the two-team specification (crew 5.3) any holder of the German Cross or Knight's Cross is held at fatigue 0 and morale 1.0 in every set, whatever his rank; the pack's condition concerns only who is awarded it (A?). `DecreaseFatigueMax` applies once (wound badge) | S |
 | Starting officers have four qualifications, can gain up to three each; ratings one | crew rosters | data (rosters) | S |
 | The first watch officer goes to the bridge on surfacing (bow quarters first) | – | done (an empty bridge gets a watch on surfacing, `documentation/simulation/crew.md` Crew) | S |
 

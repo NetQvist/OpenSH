@@ -116,12 +116,12 @@ Part of [rendering.md](rendering.md) (how the game feeds the renderer).
   zone position in model space, raised to the deck (the hull box's freeboard) when the zone
   lies under it, a hold or bunker burning out through the deck; size, intensity; oil fires
   make `oil` 1, else 0.3), a seed
-  from the unit id. A wreck deeper than 100 m with no fire left is dropped. The model loader
+  from the unit id. A wreck at 500 m (`DROP_DEPTH`) or deeper with no fire left is dropped. The model loader
   (`world.rs`) appends the ship's hidden fore/aft hull meshes (`opensh_fxdata::sinking::
   load_halves`) to the importer and tags every node: whole hull, a half, or a part by its
   Z. Afloat, the halves stay hidden; broken (`ShipVisual::is_broken`), the whole hull hides,
   the halves are drawn at `half_poses`, every other part at `part_pose(z)`, and the
-  propellers stop. Debris (`ShipVisual::debris`: one piece per 4 m of deck line, let go where the waterline crosses it, only for classes with a sinking entry: `rendering/sinking.md` "Debris") uses the data's
+  propellers stop. Debris (`ShipVisual::debris`: one piece per 10 m of hull length, let go where the waterline crosses it, only for classes with a sinking entry: `rendering/sinking.md` "Debris") uses the data's
   debris models (`opensh_fxdata::sinking::debris_models`, uploaded at the first ship) lifted
   onto the waves. The data's smoke, flame and bubble sprites are set once
   (`opensh_fxdata::sinking::data_sprites`). The headless log prints "ships: N damaged or

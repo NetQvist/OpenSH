@@ -62,18 +62,36 @@ impl Situation {
         }
     }
 
-    /// Victory and defeat cut the minimum play time short (our choice: the outcome of a
-    /// mission should not wait for the current piece).
+    /// Victory and defeat cut in before the minimum play time, after [`FINAL_CUT_IN_AFTER`]
+    /// of the current track (twoteam/behaviour_spec_two_team.md 8.4 (A)); no other
+    /// situation does, high tension included.
     pub fn is_final(self) -> bool {
         matches!(self, Situation::Victory | Situation::Defeat)
     }
 }
 
-/// How the next track of a playlist is chosen. The config does not say; shuffle is the
-/// default (guess).
+/// How long the current track must have played before victory or defeat cut in (s;
+/// twoteam/behaviour_spec_two_team.md 8.4 (A), "about 4 s").
+pub const FINAL_CUT_IN_AFTER: f32 = 4.0;
+
+/// Extra time beyond the fade a track must play before another situation takes over (s;
+/// twoteam/behaviour_spec_two_team.md 8.4 (A): the minimum play time is at least `FadeTime`
+/// + 4 s).
+pub const MIN_PLAY_BEYOND_FADE: f32 = 4.0;
+
+/// The minimum play time in force: the config's `MinDuration`, raised to at least
+/// `FadeTime` + [`MIN_PLAY_BEYOND_FADE`] (twoteam/behaviour_spec_two_team.md 8.4 (A)).
+pub fn effective_min_duration(general: &MusicGeneral) -> f32 {
+    general
+        .min_duration
+        .max(general.fade_time + MIN_PLAY_BEYOND_FADE)
+}
+
+/// How the next track of a playlist is chosen. The config does not say; the default is a
+/// plain random pick that may repeat (twoteam/behaviour_spec_two_team.md 8.4 (A)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
-    /// Every track once in random order, then again (never the same track twice in a row).
+    /// A random track each time, repeats allowed.
     Shuffle,
     /// File order, wrapping.
     Sequence,
@@ -129,6 +147,8 @@ pub struct MusicPlayer {
     outgoing: Vec<FadingOut>,
     /// The track after the current one has been started (cross-fade at the end).
     chained: bool,
+    /// The situation whose set is only placeholder files (silence): nothing plays for it.
+    silent: Option<usize>,
 }
 
 /// Looping rule (ours): a file whose name contains "LOOP" repeats until the situation
@@ -159,6 +179,7 @@ impl MusicPlayer {
             current: None,
             outgoing: Vec::new(),
             chained: false,
+            silent: None,
         }
     }
 
@@ -200,7 +221,8 @@ impl MusicPlayer {
 
     /// Asks for a situation. The change takes effect once it has been asked for
     /// continuously for `CertainityTime` seconds and the current piece has played
-    /// `MinDuration` seconds (victory/defeat skip that wait).
+    /// the minimum play time ([`effective_min_duration`]; victory and defeat wait only
+    /// [`FINAL_CUT_IN_AFTER`]).
     pub fn set_situation(&mut self, s: Situation) {
         self.set_state_name(s.config_name());
     }
@@ -214,6 +236,7 @@ impl MusicPlayer {
             .iter()
             .position(|s| s.name.eq_ignore_ascii_case(name));
         if idx != self.desired {
+            self.silent = None;
             self.desired = idx;
             self.desired_for = 0.0;
         }
@@ -257,6 +280,13 @@ impl MusicPlayer {
         (opensh_core::rng::xorshift64_star(&mut self.rng) >> 32) as u32
     }
 
+    /// True when the state names tracks and all of them are placeholder files (`Empty`): the
+    /// set is silence (the packs' start and cruising sets).
+    fn is_silent_set(&self, state: usize) -> bool {
+        let tracks = &self.config.states[state].tracks;
+        !tracks.is_empty() && tracks.iter().all(|t| is_placeholder(t))
+    }
+
     /// Playable track indices of a state: resolved to a file, not a placeholder.
     fn playable(&self, audio: &Audio, state: usize) -> Vec<usize> {
         self.config.states[state]
@@ -274,22 +304,17 @@ impl MusicPlayer {
             return None;
         }
         let order = self.order;
+        if order == Order::Shuffle {
+            // Plain random pick; the same track may come twice.
+            let pick = playable[self.rand() as usize % playable.len()];
+            self.cursors[state].last = Some(pick);
+            return Some(pick);
+        }
         let mut cur = std::mem::take(&mut self.cursors[state]);
         cur.order.retain(|i| playable.contains(i));
         if cur.next >= cur.order.len() {
             cur.order = playable.clone();
             cur.next = 0;
-            if order == Order::Shuffle {
-                for i in (1..cur.order.len()).rev() {
-                    let j = self.rand() as usize % (i + 1);
-                    cur.order.swap(i, j);
-                }
-                // Not the track that just played.
-                if cur.order.len() > 1 && cur.order[0] == cur.last.unwrap_or(usize::MAX) {
-                    let last = cur.order.len() - 1;
-                    cur.order.swap(0, last);
-                }
-            }
         }
         let pick = cur.order[cur.next];
         cur.next += 1;
@@ -345,6 +370,7 @@ impl MusicPlayer {
             state,
         });
         self.chained = false;
+        self.silent = None;
         Ok(())
     }
 
@@ -366,16 +392,32 @@ impl MusicPlayer {
         if let Some(want) = self.desired {
             self.desired_for += dt;
             let cur_state = self.current.as_ref().and_then(|c| c.state);
-            if cur_state != Some(want) && self.desired_for >= general.certainty_time {
+            if cur_state != Some(want)
+                && self.silent != Some(want)
+                && self.desired_for >= general.certainty_time
+            {
                 let is_final = Situation::ALL
                     .iter()
                     .any(|s| s.is_final() && self.config.states[want].name == s.config_name());
+                let wait = if is_final {
+                    FINAL_CUT_IN_AFTER
+                } else {
+                    effective_min_duration(&general)
+                };
                 let aged = match &self.current {
                     None => true,
-                    Some(c) => c.age >= general.min_duration || is_final,
+                    Some(c) => c.age >= wait,
                 };
                 if aged {
-                    self.start_state_track(audio, want);
+                    if self.is_silent_set(want) {
+                        // An empty file: the music fades out to silence.
+                        if let Some(c) = self.current.take() {
+                            self.begin_fade_out(audio, c.id, fade);
+                        }
+                        self.silent = Some(want);
+                    } else {
+                        self.start_state_track(audio, want);
+                    }
                 }
             }
         }

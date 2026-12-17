@@ -87,7 +87,7 @@ pub(super) fn scripted_entry(group: ScriptedGroup) -> ScriptedEntry {
 /// Instances of a random group alive at `t`.
 ///
 /// Spawn attempt `k` (from 1: the first roll is one interval after the start) happens at
-/// `entry + DelayMin + k * DelayMinInterv` while inside the
+/// `entry + k * DelayMinInterv` while inside the
 /// group's window and succeeds with `SpawnProbability` percent (Likely). An instance
 /// starts at the group's position (within `RandStartRadius`), runs its route at the
 /// group's speed and is removed at its last waypoint. Groups whose route never ends (a
@@ -106,7 +106,9 @@ pub(super) fn random_instances(
     seed: u64,
 ) -> Vec<Placed> {
     let g = &e.group;
-    let first = g.window.entry.0.saturating_add(g.delay_min);
+    // A random group's `DelayMin` has no effect (twoteam/behaviour_spec_two_team.md 9.1
+    // (A?), corrected: the rolls count from the group's own entry date and time).
+    let first = g.window.entry.0;
     let last_time = t.0.min(g.window.exit.0.saturating_sub(1));
     let interval = g.interval_min;
     // The first roll is one interval after the start (twoteam/behaviour_spec_two_team.md
@@ -242,7 +244,10 @@ pub(super) fn scripted_placement(
     });
     let started = w.entry.plus_minutes(u.delay_min.max(0) as f64);
     let static_unit = matches!(g.category, GroupCategory::Land)
-        || u.speed_kn <= 0.0 && points.iter().all(|p| p.speed_kn <= 0.0);
+        || u.speed_kn <= 0.0
+            && points
+                .iter()
+                .all(|p| p.speed_kn.is_nan() || p.speed_kn <= 0.0);
     let motion = if static_unit {
         route::Motion {
             east: start.0,

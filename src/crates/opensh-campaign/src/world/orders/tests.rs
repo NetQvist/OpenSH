@@ -4,6 +4,9 @@ use opensh_formats::menu::StringTable;
 fn reliable() -> WorldOrders {
     let mut o = WorldOrders::new(1);
     o.rules = PackRules::reliable();
+    // The pack gate reads the boat's sea area: here the open North Atlantic (80 %;
+    // twoteam/behaviour_spec_two_team.md 4.14 (A)), the gate's own tests cover the rest.
+    o.conditions.at = GeoPos::new(-30.0, 50.0, 0.0);
     o
 }
 
@@ -236,10 +239,9 @@ fn pack_boats_lost_on_the_way_never_come() {
     assert!(o.orders[0].pack.boats[0].lost);
     let p = r.position;
     let far = WorldPos::from_geo(boat).offset(glam::DVec3::new(0.0, 0.0, -100_000.0));
-    assert!(
-        pack_lines(&o.update(t0.plus_minutes(60.0), far, |_| Some(p), fog(0), &texts)).is_empty()
-    );
-    let ev = o.update(t0.plus_minutes(121.0), far, |_| Some(p), fog(0), &texts);
+    // No travel (twoteam/behaviour_spec_two_team.md 4.14 (A)): the boat would stand at its
+    // place at once, so the loss is known at the first update.
+    let ev = o.update(t0.plus_minutes(60.0), far, |_| Some(p), fog(0), &texts);
     assert_eq!(pack_lines(&ev), vec!["Unreachable.".to_string()]);
     // The year's shares: few before 1943, more after.
     let d = PackRules::default();
@@ -259,14 +261,12 @@ fn a_pack_losing_half_its_boats_reports_enemy_activity() {
         friend_at(&r, "U-99", 44_448.0),
     ];
     o.on_report(&r, boat, &friends, &texts);
-    // The nearer boat (one hour away) is sunk on the way, the other comes.
+    // One boat is sunk, the other comes; with no travel (twoteam/behaviour_spec_two_team.md
+    // 4.14 (A)) the loss is known at the first update.
     o.orders[0].pack.boats[0].lost = true;
     let p = r.position;
     let far = WorldPos::from_geo(boat).offset(glam::DVec3::new(0.0, 0.0, -100_000.0));
-    assert!(
-        pack_lines(&o.update(t0.plus_minutes(30.0), far, |_| Some(p), fog(0), &texts)).is_empty()
-    );
-    let ev = o.update(t0.plus_minutes(61.0), far, |_| Some(p), fog(0), &texts);
+    let ev = o.update(t0.plus_minutes(30.0), far, |_| Some(p), fog(0), &texts);
     assert_eq!(pack_lines(&ev), vec!["Enemy activity.".to_string()]);
     assert!(o.orders[0].pack.failed && o.orders[0].open());
     // A smaller loss keeps the pack together.
@@ -281,21 +281,22 @@ fn a_pack_losing_half_its_boats_reports_enemy_activity() {
 }
 
 #[test]
-fn a_pack_due_after_tomorrow_leaves_the_holder_to_attack_tonight() {
-    // 22:00 in June at 50 N, 0 E: dark at the contact.
+fn a_pack_at_its_place_gathers_at_night_not_by_day() {
+    // 22:00 in June at 50 N, 0 E: dark at the contact. The pack's boats stand at their
+    // places at once (no travel, twoteam/behaviour_spec_two_team.md 4.14 (A)), so even a
+    // boat 300 km off is there and nothing is left for "tomorrow".
     let t0 = CampaignTime::from_codes(19420601, 2200).unwrap();
     let boat = GeoPos::new(0.0, 50.0, 0.0);
     let texts = pack_texts();
     let r = report(t0, 10.0, ContactKind::Convoy);
     let mut o = reliable();
     o.rules.contact_lost_min = f64::INFINITY;
-    // 300 km at 12 kn: about 13.5 h; "tomorrow" set to 10 h for the test.
     o.rules.reinforce_after_min = 600.0;
     o.on_report(&r, boat, &[friend_at(&r, "U-99", 300_000.0)], &texts);
     let p = r.position;
     let far = WorldPos::from_geo(boat).offset(glam::DVec3::new(0.0, 0.0, -100_000.0));
     let ev = o.update(t0.plus_minutes(10.0), far, |_| Some(p), fog(0), &texts);
-    assert_eq!(pack_lines(&ev), vec!["Reinforcements.".to_string()]);
+    assert_eq!(pack_lines(&ev), vec!["Gathered.".to_string()]);
     // By day the pack keeps gathering.
     let t1 = CampaignTime::from_codes(19420601, 1200).unwrap();
     let r = report(t1, 10.0, ContactKind::Convoy);
@@ -308,7 +309,7 @@ fn a_pack_due_after_tomorrow_leaves_the_holder_to_attack_tonight() {
 }
 
 #[test]
-fn a_storm_delays_the_pack_until_it_gives_up() {
+fn no_pack_forms_in_a_storm_and_a_later_storm_does_not_hold_it() {
     let t0 = CampaignTime::from_codes(19420301, 1200).unwrap();
     let boat = GeoPos::new(0.0, 50.0, 0.0);
     let texts = pack_texts();
@@ -317,26 +318,29 @@ fn a_storm_delays_the_pack_until_it_gives_up() {
     o.rules.contact_lost_min = f64::INFINITY;
     // The contact stands longer than the pack waits.
     o.contacts.important_decay_min = 6000.0;
-    // 24 nautical miles at 12 kn: two hours in calm weather.
+    // A storm at the boat when the report goes out: no pack (twoteam/
+    // behaviour_spec_two_team.md 4.14 (A)).
+    let mut stormy = reliable();
+    stormy.conditions.wind = 20.0;
+    stormy.on_report(&r, boat, &[friend_at(&r, "U-99", 44_448.0)], &texts);
+    assert!(stormy.orders[0].pack.boats.is_empty());
     o.on_report(&r, boat, &[friend_at(&r, "U-99", 44_448.0)], &texts);
-    let calm = o.orders[0].pack.boats[0].arrives;
+    // No travel: the boat stands at its place at once (4.14 (A)).
+    assert_eq!(o.orders[0].pack.boats[0].arrives, t0);
     let storm = AtBoat {
         fog_level: 0,
         wind: 20.0,
     };
     let p = r.position;
     let far = WorldPos::from_geo(boat).offset(glam::DVec3::new(0.0, 0.0, -100_000.0));
-    o.update(t0.plus_minutes(60.0), far, |_| Some(p), storm, &texts);
-    assert_eq!(o.orders[0].pack.boats[0].arrives, calm.plus_minutes(30.0));
-    // A storm that holds the boats still: the pack waits until it gives up.
-    o.rules.storm_progress = 0.0;
+    // A storm after the pack formed does not hold it: it gathers at the first dark.
     let mut t = t0.plus_minutes(60.0);
     let mut lines = Vec::new();
     while t < t0.plus_minutes(2900.0) {
         t = t.plus_minutes(60.0);
         lines.extend(pack_lines(&o.update(t, far, |_| Some(p), storm, &texts)));
     }
-    assert_eq!(lines, vec!["Storm.".to_string()]);
+    assert_eq!(lines, vec!["Gathered.".to_string()]);
 }
 
 #[test]

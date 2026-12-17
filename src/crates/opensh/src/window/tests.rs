@@ -271,9 +271,16 @@ pub(in crate::window) mod mission_reset_tests {
                 tube: 0,
             },
         };
-        let end = Instant::now() + Duration::from_secs(2);
+        // Battle music while the boat's own torpedo runs, judged at the music's 10 s checks
+        // (twoteam/behaviour_spec_two_team.md 8.4 (A)): wait for the check that finds it.
+        let end = Instant::now() + Duration::from_secs(15);
         let mut first = true;
-        while Instant::now() < end {
+        while Instant::now() < end
+            && shell
+                .sound
+                .as_ref()
+                .is_some_and(|s| s.mission_sounds().music_situation.as_deref() != Some("BATTLE"))
+        {
             let events = if first {
                 vec![fired.clone()]
             } else {

@@ -86,8 +86,9 @@ first patrol of a new stock 1939 career with the 1st Flotilla: **grid AN47** (in
 `notes/observed/career/career.md`): the first and the last value of the first row, so the grid is
 drawn, at least among the first row. The rows grow outward (stock F0 D0 September: row 0 all AN
 squares in the North Sea, rows 1 and 2 AM, AL, BF, BE squares west of the British Isles; F1 D1
-April: row 2 in the South Atlantic). OpenSH draws the first patrol among row 0 and later
-patrols among the whole pool (ours).
+April: row 2 in the South Atlantic). OpenSH draws every patrol among row 0
+(twoteam/behaviour_spec_two_team.md 4.13 (A): one of the five grids the file lists for the
+flotilla and month, evenly at random, at the career start and at each transfer too).
 Where the named squares lie: `../world/naval-grid.md`.
 
 ## Torpedo supply `T<type>_<F><D><0|1>`
@@ -110,8 +111,8 @@ drawn into the base supply at that date (units: torpedoes). Not observed in play
   AF87 AN16`, OAE `AN47 AN56 AN81 AO41 AO44` (differences only in some entries).
 
 ## Open questions
-- How the engine picks the row for later patrols (by patrol number, date, boat range; the first
-  patrol's grid is a draw from row 0, observed twice: observer's screenshots 2026-12-11 and an agent's play 2026-12-12).
+- Whether the original ever draws from rows 1 to 3 (the specification says five grids per flotilla and month; the
+  first patrol's grid is a draw from row 0, observed twice: observer's screenshots 2026-12-11 and an agent's play 2026-12-12).
 - Unit and consumer of the `T<type>_` ranges.
 - Meaning of `Uboat<F>_<j>` when it includes types that the dates never use (e.g. the 7th flotilla
   lists type XXI).

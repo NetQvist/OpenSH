@@ -35,7 +35,7 @@ impl PatrolStreamer {
             })
             .min_by(|a, b| a.2.total_cmp(&b.2));
         let sizes = self.world.orders.contacts.sizes;
-        let report = near.and_then(|(key, ids, _)| {
+        let mut report = near.and_then(|(key, ids, _)| {
             group_report(
                 state,
                 key,
@@ -45,6 +45,17 @@ impl PatrolStreamer {
                 &sizes,
             )
         });
+        // With the packs' wolfpacks, a merchant group's report carries the target course and
+        // speed the player entered in the targeting data, rounded to whole numbers (no crew
+        // or range error); the true values play no part (twoteam/behaviour_spec_two_team.md
+        // 4.14 (A)). A warship group's lines and the sets without packs keep the group's own.
+        if self.world.orders.packs
+            && let (Some(r), Some(tdc)) = (report.as_mut(), state.tdc.get(player))
+            && !r.warship
+        {
+            r.speed_kn = (tdc.target_speed * opensh_core::units::MS_TO_KNOTS).round();
+            r.course_deg = tdc.target_course.to_degrees().rem_euclid(360.0).round() % 360.0;
+        }
         self.world
             .player_report(t, centre, report.as_ref(), player_surfaced(state));
     }

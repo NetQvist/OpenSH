@@ -22,14 +22,12 @@ fn real_fire_zones_survey() {
         let with_fire = table.zones.values().filter(|z| z.fire.is_some()).count();
         let by = |c| table.zones.values().filter(|z| z.cargo == c).count();
         println!(
-            "{label}: Zones.cfg {} zones, {burnable} burnable ({with_fire} with a fire effect, fuel {}, ammo {}, custom {}); cargo explosion range {} m, ammo x{}, fuel x{}",
+            "{label}: Zones.cfg {} zones, {burnable} burnable ({with_fire} with a fire effect, fuel {}, ammo {}, custom {}); cargo explosion range {} m",
             table.zones.len(),
             by(ZoneCargo::Fuel),
             by(ZoneCargo::Ammo),
             by(ZoneCargo::Custom),
-            table.cargo_explosion_range,
-            table.ammo_force,
-            table.fuel_force
+            table.cargo_explosion_range
         );
         assert!(burnable > 0, "{label}");
         let catalog = UnitCatalog::build(&vfs);

@@ -13,10 +13,11 @@
 //! (A)). An ammunition or fuel zone a hit takes past its hit points explodes
 //! (`AmmoForceMultiplyer`, `FuelForceMultiplyer` × hit points; reach
 //! `CargoExplosionRange` × the force factor; the cargo's own explosion effect is raised
-//! as an event, 6.8 (A)). Boat compartments keep their own model: fires by chance on
-//! heavy hits, growing, fought by damage control. Fires damage the hull girder, and in a
-//! boat the compartment, its systems and the men in it. Burning oil zones hit below the
-//! waterline, or going under, spill burning oil on the sea.
+//! as an event, 6.8 (A)). A boat never burns (twoteam/damage_control_spec_two_team.md 2.1
+//! (A)): her compartments only play their data effects (bubbles, an oil trace) by the
+//! room's damage. Fires damage the hull girder. Burning oil zones hit below the waterline,
+//! or going under, spill burning oil on the sea; it is a sight only, harming no boat and no
+//! man on deck (twoteam/damage_control_spec_two_team.md 2.3 (A)).
 
 pub mod data;
 mod ignite;
@@ -40,37 +41,20 @@ use crate::rng::{Stream, unit_random};
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, TICKS_PER_SECOND, Tick};
 
-/// Chance of a fire per hit on a boat compartment at [`BOAT_FIRE_EFFECT`] effect units or
-/// more (less: proportionally), by compartment stern first (stern torpedo room, electric
-/// motors, diesels, aft quarters, control room, radio room, forward quarters, bow
-/// torpedo room). *Guess* (diesel oil and switchboards burned in damaged boats).
-pub const BOAT_FIRE_CHANCE: [f64; 8] = [0.05, 0.2, 0.3, 0.05, 0.1, 0.1, 0.05, 0.05];
-/// Effect of a hit on a boat compartment at which the full fire chance applies. *Guess.*
-pub const BOAT_FIRE_EFFECT: f64 = 30.0;
-/// Starting intensity (0..1) of a small, a big and an oil fire: a boat fire's, and the
-/// least a ship's zone fire shows once lit. *Guess.*
+/// Starting intensity (0..1) of a small, a big and an oil fire: the least a ship's zone
+/// fire shows once lit. *Guess.*
 pub const START_INTENSITY: [f64; 3] = [0.15, 0.3, 0.5];
-/// Logistic growth rate of a small, big and oil boat fire (1/s; ships' fires follow their
-/// zone's damage instead). *Guess.*
-pub const GROWTH: [f64; 3] = [1.0 / 180.0, 1.0 / 120.0, 1.0 / 45.0];
-/// Seconds a boat fire burns at full intensity before its fuel is gone: small, big, oil.
-/// Only boat compartment fires burn out; a ship's zone fire stays while its zone is above
-/// water. *Guess.*
+/// Fuel seconds a fire is given when lit (kept in saves; a ship's zone fire stays while its
+/// zone is above water and does not burn out). *Guess.*
 pub const BURN_TIME: [f64; 3] = [1200.0, 2400.0, 3600.0];
 /// Least width (share of the zone's hit points) over which a ship zone's fire grows from
 /// its least to its full size, whatever the zone's start share (a line at 100 % has none
 /// left). *Guess* (twoteam/behaviour_spec_two_team.md 6.7 (A) gives the rule, no number).
 pub const FIRE_SPAN_MIN: f64 = 0.2;
-/// Time constant of a fire dying down once its fuel is gone (s). *Guess.*
-pub const DIE_DOWN: f64 = 60.0;
 /// A zone whose top is this far under the sea (m, negative) cannot burn.
 pub const DROWNED: f64 = -0.5;
 /// A fire below this intensity is out.
 pub const OUT: f64 = 0.02;
-/// Damage control on a boat: a normal team (efficiency 1) puts a fire out with this time
-/// constant (s); the local crew alone at `damage::LOCAL_REPAIR`; none while running
-/// silent (as leaks). *Guess* (shipboard fires were fought for minutes).
-pub const BOAT_FIGHT_TIME: f64 = 90.0;
 /// Hull girder damage of a fire of intensity 1 (charge units per second). *Guess*: an hour
 /// of one full fire costs about a fifth of a 6000 t freighter's hit points.
 pub const FIRE_STRUCTURE: f64 = 0.1;
@@ -79,14 +63,6 @@ pub const FIRE_STRUCTURE: f64 = 0.1;
 /// tankers stayed afloat for many hours (the T2 hit once floats for 4 h,
 /// `tests/real_damage.rs`); the heat goes up, not into the keel.
 pub const FIRE_STRUCTURE_CAP: f64 = 1.0;
-/// Compartment damage of a boat fire of intensity 1 (charge units per second): a normal
-/// damage-control team puts it out long before the compartment's 500. *Guess.*
-pub const BOAT_FIRE_DAMAGE: f64 = 0.3;
-/// Chance per 10 s that a boat fire of intensity 1 hurts a man in its compartment.
-/// *Guess.*
-pub const BURN_CHANCE: f64 = 0.3;
-/// Hit points a burn costs a man. *Guess.*
-pub const BURN_DAMAGE: f64 = 20.0;
 /// Burning oil on the sea: largest radius as a share of the ship's length, and the rate
 /// it spreads (m/s). *Guess.*
 pub const OIL_RADIUS_SHARE: f64 = 0.4;
@@ -105,13 +81,6 @@ pub const OIL_FADE: f64 = 30.0;
 /// Seconds burning oil burns at full intensity before it dies down over [`OIL_FADE`]
 /// (with [`OIL_LIFE`]; each patch carries its own, [`BurningOil::burn`]).
 pub const OIL_BURN: f64 = OIL_LIFE - OIL_FADE;
-/// Hull damage to a surfaced boat inside burning oil of intensity 1 (charge units per
-/// second; a VIIC's hull holds about 1100). *Guess*: a boat that stays in the fire is
-/// lost within about 20 minutes; one that dives at once is scorched only.
-pub const OIL_BOAT_DAMAGE: f64 = 1.0;
-/// Chance per 10 s that burning oil of intensity 1 burns a man on the bridge or at the
-/// deck gun of a surfaced boat in it (hit points [`BURN_DAMAGE`]). *Guess.*
-pub const OIL_CREW_BURN: f64 = 0.5;
 /// How much a burning ship lights itself at night: the visual range's darkness loss is
 /// cut by this × the fire's glow ([`FireState::glow`]), so a ship fully ablaze is seen
 /// almost as far as by day. *Guess* (burning ships were seen from many miles at night).
@@ -122,7 +91,7 @@ pub const MAX_OIL: usize = 64;
 /// What burns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum FireKind {
-    /// A small fire (`#Fire_small`; boats, deck cargo, light structure).
+    /// A small fire (`#Fire_small`; deck cargo, light structure).
     #[default]
     Small,
     /// A big fire (`#Fire_big`; freight holds, after a cargo explosion).
@@ -135,6 +104,25 @@ impl FireKind {
     fn index(self) -> usize {
         self as usize
     }
+}
+
+/// Horizontal half size (m) of every fire's burning area: the zone's own fire is sized by its
+/// damage level only, not by the zone's box (twoteam/behaviour_spec_two_team.md 6.8 (A)); the
+/// intensity carries the damage level. *Guess* (about a cargo hold's half footprint).
+pub const SPOT_SIZE: f64 = 4.0;
+
+/// Where zone `k` of unit `id` shows its fire and smoke: a fixed random spot on the top of
+/// its box (the box's size only sets how far the spot can wander; twoteam/
+/// behaviour_spec_two_team.md 6.8 (A)).
+fn top_spot(id: UnitId, k: usize, z: &BurnZone) -> DVec3 {
+    use opensh_core::rng::{splitmix64, unit_f64};
+    let h = splitmix64((u64::from(id.0) << 20) ^ k as u64 ^ 0x6669_7265);
+    let (u, v) = (unit_f64(h), unit_f64(splitmix64(h)));
+    DVec3::new(
+        z.centre.x + (2.0 * u - 1.0) * z.half.x,
+        z.centre.y + z.half.y,
+        z.centre.z + (2.0 * v - 1.0) * z.half.z,
+    )
 }
 
 /// A fire on a unit, for the renderer and the damage screens.
@@ -285,8 +273,8 @@ impl FireState {
                 let z = &r.zones[k];
                 Some(FireSpot {
                     zone: k as u16,
-                    position: z.centre,
-                    size: (z.half.x * z.half.z).sqrt().clamp(1.0, 20.0),
+                    position: top_spot(id, k, z),
+                    size: SPOT_SIZE,
                     intensity: f.intensity,
                     kind: f.kind,
                 })
@@ -365,12 +353,13 @@ impl FireState {
     }
 
     /// Starts a fire in zone `zone` of a unit (scenario scripts, tests); `false` if there
-    /// is no such zone or it burns already.
+    /// is no such zone, it burns already or it is a boat's compartment (a boat never burns,
+    /// twoteam/damage_control_spec_two_team.md 2.1 (A)).
     pub fn ignite(&mut self, id: UnitId, zone: usize, kind: FireKind) -> bool {
         let Some(r) = self.rows.get_mut(id.index()) else {
             return false;
         };
-        if zone >= r.zones.len() || r.fires[zone].is_some() {
+        if zone >= r.zones.len() || r.fires[zone].is_some() || r.zones[zone].compartment.is_some() {
             return false;
         }
         r.fires[zone] = Some(new_fire(kind, BURN_TIME[kind.index()]));
@@ -398,17 +387,49 @@ pub fn equip(vfs: &Vfs, state: &mut SimState) {
     equip_units(vfs, state, &ids);
 }
 
-/// Gives a boat the fire zones of her own compartments (`spans`,
-/// [`crate::damage::DamageState::set_compartment_spans`]) while nothing burns aboard.
-pub fn set_boat_compartments(state: &mut SimState, id: UnitId, spans: &[Option<[f64; 2]>]) {
-    let zones = data::boat_zones(state.class_of(id), spans);
+/// Gives a boat the zones of her own compartments (`spans`,
+/// [`crate::damage::DamageState::set_compartment_spans`]), each with its set's named effects
+/// (`Zones.cfg` `Effect<n>` other than fires, by the boat's compartment zone ids,
+/// [`crate::damage::DamageState::compartment_zones`]; `Zones.cfg` is read once here).
+pub fn set_boat_compartments(
+    vfs: &Vfs,
+    state: &mut SimState,
+    id: UnitId,
+    spans: &[Option<[f64; 2]>],
+) {
+    let table = state
+        .fire
+        .table
+        .get_or_insert_with(|| Arc::new(ZoneTable::load(vfs)))
+        .clone();
+    let mut zones = data::boat_zones(state.class_of(id), spans);
     if zones.is_empty() {
         return;
     }
-    if let Some(r) = state.fire.rows.get_mut(id.index())
-        && r.fires.iter().all(Option::is_none)
-    {
-        *r = Row::new(Arc::new(zones));
+    let rooms = state.damage.compartment_zones(id);
+    for z in &mut zones {
+        let Some(room) = z.compartment.and_then(|c| rooms.get(c)) else {
+            continue;
+        };
+        z.zone = Some(u32::from(room.zone));
+        if let Some(def) = table.zones.get(&u32::from(room.zone)) {
+            z.effects = def
+                .effects
+                .iter()
+                .filter(|e| !e.is_fire())
+                .cloned()
+                .collect();
+        }
+    }
+    // A boat never burns; a row restored from a save keeps its zones' damage and played
+    // effects when the zone count is the same (only the zone list, which is not saved, is
+    // set again).
+    if let Some(r) = state.fire.rows.get_mut(id.index()) {
+        if r.zones.len() == zones.len() && r.damage.len() == zones.len() {
+            r.zones = Arc::new(zones);
+        } else if r.fires.iter().all(Option::is_none) {
+            *r = Row::new(Arc::new(zones));
+        }
     }
 }
 
@@ -521,11 +542,8 @@ struct IgnitionZone<'a> {
     cooked: bool,
     hit: Option<Pending>,
     at: DVec3,
-    seed: u64,
-    tick: Tick,
     id: UnitId,
     k: usize,
-    salt: u64,
 }
 
 /// The fire a ship zone shows at damage share `share`: the highest fire line reached

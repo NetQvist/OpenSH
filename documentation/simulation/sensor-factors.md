@@ -52,7 +52,7 @@ effects) is all there is, so the rule is *our reading*:
 
 | On (default) | Off |
 |--------------|-----|
-| The full model (`sensors.md`): the player's lookouts and periscope limited by fog, rain, spray, waves and crest masking; the hydrophone by the sea's noise and the boat's own speed; hydrophone and sonar by the data set's factors above. | The player's own lookouts and periscope ignore fog, rain, spray, sea state and crest masking (night and the horizon still limit them); the player's hydrophone and sonar ignore the sea and the boat's own speed and the factors above. |
+| The full model (`sensors.md`): the player's lookouts and periscope limited by every term of the crew's detection rule ("Sensors", Detection rule); the hydrophone by the sea's noise and the boat's own speed; hydrophone and sonar by the data set's factors above. | The player's own lookouts and periscope keep only the rule's fog and light terms (2.5 (A); the horizon still limits them); the player's hydrophone and sonar ignore the sea and the boat's own speed and the factors above. |
 
 The enemy's sensors are the same either way. Read each tick from `SimState::realism`, so a
 changed switch acts at once. Not built: what else the original may tie to it (unobserved).

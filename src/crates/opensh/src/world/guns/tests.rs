@@ -308,16 +308,7 @@ fn limited_arcs_clamp_to_the_nearer_edge() {
 }
 
 #[test]
-fn a_wrecked_guns_intact_model_sinks_over_the_sink_time() {
-    assert_eq!(sunk_share(0.0, false, Some(1.0)), 0.0);
-    assert_eq!(
-        sunk_share(0.5, false, Some(1.0)),
-        0.0,
-        "repaired: whole again"
-    );
-    let half = sunk_share(0.0, true, Some(0.5 * WRECK_SINK_TIME));
-    assert!((half - 0.5).abs() < 1e-6);
-    assert_eq!(sunk_share(half, true, Some(WRECK_SINK_TIME)), 1.0);
-    assert_eq!(sunk_share(0.0, true, None), 1.0, "a still: at once");
-    assert_eq!(sunk_share(0.0, true, Some(0.0)), 0.0, "paused: not yet");
+fn a_wrecked_guns_intact_model_vanishes_at_once() {
+    assert_eq!(sunk_share(false), 0.0, "whole, or repaired: whole again");
+    assert_eq!(sunk_share(true), 1.0);
 }

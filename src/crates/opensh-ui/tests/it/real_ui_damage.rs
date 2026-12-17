@@ -83,6 +83,7 @@ fn model() -> HudModel {
         level,
         flooding,
         repair_time: (level > 0).then_some(754.0),
+        clock_time: (level > 0).then_some(754.0),
         flood_time: (flooding > 0.0).then_some(1300.0),
         destroyed: false,
         ..DamageCompartmentModel::default()

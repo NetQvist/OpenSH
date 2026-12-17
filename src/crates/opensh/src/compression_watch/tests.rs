@@ -2,7 +2,7 @@ use super::*;
 use opensh_sim::physics::ShipParams;
 use opensh_sim::seabed::SeabedSource;
 use opensh_sim::state::ClassParams;
-use opensh_sim::{Body, Command, Order, UnitClass, step as sim_step};
+use opensh_sim::{Body, Command, Order, UnitClass, UnitKind, step as sim_step};
 use std::sync::Arc;
 
 /// Land east of `x = coast`, deep water west of it.
@@ -100,21 +100,19 @@ fn being_hunted_holds_without_a_hold_time() {
 }
 
 #[test]
-fn contacts_hold_while_held_and_the_minimum_lifts_them() {
+fn contacts_hold_nothing_they_cut_once() {
     let mut l = limits();
     let mut w = CompressionWatch::default();
-    w.contacts(true, false);
-    assert_eq!(w.ceiling(&l), Some(8), "a ship contact");
-    w.contacts(true, true);
-    assert_eq!(w.ceiling(&l), Some(1), "an aircraft: real time");
-    w.contacts(false, false);
-    assert_eq!(w.ceiling(&l), None, "lost: released");
+    assert_eq!(
+        w.ceiling(&l),
+        None,
+        "a new contact is an event, not a ceiling"
+    );
     l.minimum = Some(128);
     l.minimum_on = true;
-    w.contacts(true, true);
-    assert_eq!(w.ceiling(&l), Some(128), "the minimum lifts the contacts");
+    assert_eq!(w.ceiling(&l), None, "the minimum has nothing to lift");
     w.land(true);
-    assert_eq!(w.ceiling(&l), Some(4), "not the other situations");
+    assert_eq!(w.ceiling(&l), Some(4), "the other situations still hold");
 }
 
 #[test]
@@ -157,7 +155,6 @@ fn a_fresh_boat_is_neither_damaged_nor_worn_out() {
     let state = boat_at(0.0, None);
     assert!(!critical_damage(&state));
     assert!(!crew_exhausted(&state));
-    assert_eq!(player_contacts(&state), (false, false));
 }
 
 #[test]

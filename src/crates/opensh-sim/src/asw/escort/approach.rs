@@ -1,5 +1,6 @@
-//! The attack run (twoteam/ai_escorts_spec_two_team.md 4 (A)) and ramming (part of
-//! [`super`]).
+//! The attack run (twoteam/ai_escorts_spec_two_team.md 4 (A); part of [`super`]). There is
+//! no ramming run (7.5 (A)): over a boat in sight near the surface the escort keeps steering
+//! through the lead point at full speed and drops nothing (4.5 (A)).
 
 use super::*;
 
@@ -61,7 +62,8 @@ pub(super) fn attack_steer(
 
     // Over the boat (4.5 (A)).
     let over = ahead.abs() <= OVER_BOX && side.abs() <= OVER_BOX && !wait;
-    // A boat in sight near the surface is not depth-charged: the escort comes on.
+    // A boat in sight near the surface is not depth-charged: the escort comes on at full
+    // speed through the lead point (4.5, 7.5 (A): no ramming run, no stop).
     let spare = s.in_sight && s.boat_depth.is_some_and(|d| d < NO_CHARGE_DEPTH);
     let deep_water = s.water.is_none_or(|w| w > SHALLOW_WATER);
     if over && !spare && deep_water {
@@ -70,8 +72,6 @@ pub(super) fn attack_steer(
             row.run = Some(Run {
                 aim,
                 dropped: 0,
-                next_drop: tick,
-                next_throw: tick,
                 hedgehog: false,
             });
         }
@@ -157,38 +157,4 @@ pub(super) fn attack_steer(
         return (Helm::Course(bearing - side * a), speed);
     }
     (Helm::Course(bearing), speed)
-}
-
-/// The course and flank speed to ram the escort's target if it is a surfaced submarine
-/// with a fresh fix within [`RAM_RANGE`], with the target and whether the escort opens out
-/// from it: the turning-circle tangent onto the intercept point (`ram::steer`; a pure
-/// pursuit of a hull with the yaw lag overshoots, and circles a boat inside the circle).
-pub(super) fn ram_course(
-    state: &SimState,
-    id: UnitId,
-    fix_age: f64,
-    max_speed: f64,
-) -> Option<(f64, f64, UnitId, bool)> {
-    let target = state.asw.rows[id.index()].target?;
-    let info = state.units.get(target.index())?;
-    if !info.alive || info.kind != crate::state::UnitKind::Submarine || fix_age > FRESH {
-        return None;
-    }
-    let boat = state.bodies[target.index()];
-    if !crate::physics::SubmarineParams::surfaced(&boat) || max_speed <= 0.0 {
-        return None;
-    }
-    let me = state.bodies[id.index()];
-    if horizontal_hypot(boat.position - me.position) > RAM_RANGE {
-        return None;
-    }
-    let crate::state::ClassParams::Ship(p) = &state.class_of(id).params else {
-        return None;
-    };
-    let rammer = crate::ram::Rammer {
-        max_speed,
-        ..crate::ram::Rammer::of(p, me.speed, true)
-    };
-    let (course, opening) = crate::ram::steer(state, id, target, &rammer, state.ram.opening(id));
-    Some((course, max_speed, target, opening))
 }

@@ -84,10 +84,10 @@ struct Taken {
     at: Tick,
 }
 
-/// A decoy taken for the boat by one sensor: detection time, where, how it moves.
+/// A decoy taken for the boat by one sensor: the detection rate, where, how it moves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Lure {
-    pub(crate) time: f64,
+    pub(crate) rate: f64,
     pub(crate) position: DVec3,
     pub(crate) velocity: DVec3,
     pub(crate) decoy: u32,
@@ -190,8 +190,8 @@ impl DecoyState {
     }
 
     /// The decoy of `target` that `observer`'s sonar (or hydrophone) takes for the boat
-    /// now, if any: the nearest live decoy the sensor detects (`detect` gives its
-    /// detection time) that the escort is fooled by (see the module docs).
+    /// now, if any: the nearest live decoy the sensor may detect (`detect` gives its
+    /// detection rate) that the escort is fooled by (see the module docs).
     pub(crate) fn lure(
         &self,
         q: &LureQuery,
@@ -210,13 +210,13 @@ impl DecoyState {
             if !fooled(seed, observer, decoy, boat_echo) {
                 continue;
             }
-            let Some(time) = detect(decoy) else { continue };
+            let Some(rate) = detect(decoy) else { continue };
             let r = (decoy.position - observer_position).length();
             if best.as_ref().is_none_or(|(br, _)| r < *br) {
                 best = Some((
                     r,
                     Lure {
-                        time,
+                        rate,
                         position: decoy.position,
                         velocity: decoy.velocity,
                         decoy: decoy.id,

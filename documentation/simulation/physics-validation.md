@@ -40,10 +40,12 @@ periscope depth after (stock) VIIC 23 s, IIA 21 s, IXC 28 s, XXI 23 s (the per-b
 flood times), 12° down and 12.5° up at most, caught at 60 m within 0.1 m (XXI 16 m deep,
 out: fast down and the planes' delay, open), back to periscope depth in 62–72 s,
 never more than 0.4 m (XXI 0.5 m) above it. Crew and damage (tests `tests/it/wiring.rs`): from
-10 m at rest, standard, 60 s: 48.9 m (constant-power motors and the steep path); control
-room empty or planes wrecked: 10.0 m (a trimmed boat without planes stays). 10 % of the
+10 m at rest, standard, 60 s: 47.7 m (constant-power motors and the steep path); control
+room empty or planes wrecked: 15.6 m (no planes; the dive tank the pumps fill for the
+ordered depth takes her down slowly, twoteam/diving_spec_two_team.md 3.5). 10 % of the
 reserve flooded at 40 m: holds at standard, sinks to 55 m in 5 min at slow; surfacing from
-40 m stopped, blowing at once: dry 61 s, 30 % flooded 315 s.
+40 m stopped with the emergency blow (an ordinary surfacing order blows nothing deeper than
+about 20 m, 5.1, 5.2): dry 61 s, 30 % flooded 218 s.
 
 **To measure black-box in the original** (each *tuning* constant in `model.rs` stands for
 one of these):

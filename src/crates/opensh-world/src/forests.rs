@@ -6,22 +6,30 @@
 //! patch's north-west corner and its stored rotation. `Terrain.cfg` names a patch per
 //! terrain type and season (`ForestName`, [`crate::landcover::TerrainTypeDef::forest`]).
 //!
-//! Stamping (our rule; the data says only which patch a terrain type carries): each patch
-//! repeats over the map on a grid of its own extent plus one mean tree spacing, anchored at
-//! map 0/0, so the forest is continuous and the same at every visit. A stamped tree stands
-//! where the terrain type under it carries that patch on the day, the ground is above the
-//! beach (`MaxHeightForTex01`) and no steeper than where the slope texture is complete
-//! (`MaxGradientValue`), both from `Terrain.cfg`; its height is the terrain's.
+//! Stamping (`twoteam/behaviour_spec_two_team.md` 5.16 (A); the data says only which patch a
+//! terrain type carries): the map is cut into [`TILE`] squares anchored at map 0/0; each
+//! coastal square without buildings gets ONE copy of the patch the terrain type at the
+//! square's centre carries on the day, centred within [`CENTRE_SCATTER`] of the square's centre and turned by a random
+//! angle, the same at every visit (the random numbers are a hash of the square). A tree
+//! stands on the terrain under it and is dropped where the ground is below
+//! [`ForestRules::min_height`]; its height is the terrain's.
 
 use opensh_formats::FormatError;
 use opensh_formats::container::ObjectId;
 use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
 
-use crate::landcover::{LandCover, TerrainTexturing};
+use crate::landcover::LandCover;
 
 /// Virtual folder of the patches.
 pub const FORESTS_DIR: &str = "data/Terrain/Forests";
+
+/// Side of a forest square (map metres; spec 5.16 (A): the 5 km terrain tile).
+pub const TILE: f64 = 5_000.0;
+
+/// How far (metres) a patch's centre may lie from its square's centre, each way (spec 5.16
+/// (A): within 1 km).
+pub const CENTRE_SCATTER: f64 = 1_000.0;
 
 /// Metres per scene-file unit (`opensh_formats::scene`, the shared container's frame).
 const UNIT_METRES: f32 = 10.0;
@@ -45,8 +53,9 @@ pub struct ForestPatch {
     pub name: String,
     /// The trees, in file order.
     pub trees: Vec<PatchTree>,
-    /// Repeat period east and south (metres): the trees' extent plus one mean spacing.
-    pub period: [f32; 2],
+    /// The trees' extent east and south (metres, at least 1); the patch turns about its
+    /// middle.
+    pub extent: [f32; 2],
 }
 
 impl ForestPatch {
@@ -72,7 +81,7 @@ impl ForestPatch {
             return ForestPatch {
                 name: name.to_string(),
                 trees: Vec::new(),
-                period: [1.0, 1.0],
+                extent: [1.0, 1.0],
             };
         }
         let trees: Vec<PatchTree> = scene
@@ -88,11 +97,10 @@ impl ForestPatch {
             })
             .collect();
         let extent = [(max[0] - min[0]).max(1.0), (max[1] - min[1]).max(1.0)];
-        let spacing = (extent[0] * extent[1] / trees.len() as f32).sqrt();
         ForestPatch {
             name: name.to_string(),
             trees,
-            period: [extent[0] + spacing, extent[1] + spacing],
+            extent,
         }
     }
 }
@@ -146,23 +154,18 @@ impl ForestSet {
     }
 }
 
-/// Where trees may stand (from `Terrain.cfg`'s `[Terrain]`).
+/// Where trees may stand.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ForestRules {
-    /// Lowest ground (metres): the beach texture's top, `MaxHeightForTex01`.
+    /// Lowest ground (metres): trees on lower ground are dropped (`twoteam/
+    /// behaviour_spec_two_team.md` 5.16 (A): 6 m; no data key holds it, `Terrain.cfg`'s
+    /// `MaxHeightForTex01` is the beach texture's top).
     pub min_height: f32,
-    /// Steepest ground (sine of the slope): where the slope texture is complete,
-    /// `MaxGradientValue`.
-    pub max_slope: f32,
 }
 
-impl ForestRules {
-    /// The rules of a data set's texturing values.
-    pub fn of(t: &TerrainTexturing) -> Self {
-        ForestRules {
-            min_height: t.low_max_height,
-            max_slope: t.slope_end,
-        }
+impl Default for ForestRules {
+    fn default() -> Self {
+        ForestRules { min_height: 6.0 }
     }
 }
 
@@ -179,75 +182,136 @@ pub struct PlacedTree {
     pub patch: u16,
     /// Tree index in the patch.
     pub tree: u32,
+    /// The copy's turn about the vertical (radians, as [`glam`]'s `Quat::from_rotation_y`),
+    /// added to the tree's own stored rotation.
+    pub yaw: f32,
     /// A fixed random number in `[0, 1)` per stamped tree (the renderer's thinning order).
     pub rank: f32,
 }
 
-/// Horizontal step (metres) of the slope test, as the harbour's settlement rule.
-const SLOPE_STEP: f64 = 10.0;
+/// One forest square's copy of a patch.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TileCopy {
+    /// Patch index in the [`ForestSet`].
+    pub patch: u16,
+    /// Map metres of the patch's middle.
+    pub centre: [f64; 2],
+    /// Turn about the vertical (radians, `Quat::from_rotation_y` sense: x' = x cos + z sin,
+    /// z' = z cos − x sin).
+    pub yaw: f32,
+}
 
-/// Stamps the trees standing in the block `[x0, x1) × [z0, z1)` (map metres) into `out`.
-/// `by_type` is [`ForestSet::by_type`] for the day, `type_at` the game terrain type at a
-/// map position and `ground` the terrain height there.
+/// What the world says of a forest square (see [`place_block`]).
+pub trait TileSite {
+    /// True if the square is coastal (its highest sample at least [`ForestRules::min_height`]
+    /// and its lowest below sea level) and has no buildings; only such a square carries a
+    /// forest.
+    fn forested(&mut self, i: i64, j: i64) -> bool;
+    /// The game terrain type at a map position.
+    fn type_at(&self, x: f64, z: f64) -> u8;
+    /// The terrain height (metres) at a map position.
+    fn ground(&mut self, x: f64, z: f64) -> f32;
+}
+
+/// The copy of a patch the square `(i, j)` carries, if any. `by_type` is
+/// [`ForestSet::by_type`] for the day.
+pub fn tile_copy(
+    set: &ForestSet,
+    by_type: &[Option<u16>],
+    site: &mut dyn TileSite,
+    i: i64,
+    j: i64,
+) -> Option<TileCopy> {
+    if !site.forested(i, j) {
+        return None;
+    }
+    // The type at the square's centre picks the patch.
+    let at = [(i as f64 + 0.5) * TILE, (j as f64 + 0.5) * TILE];
+    let ty = usize::from(site.type_at(at[0], at[1]));
+    let patch = by_type.get(ty).copied().flatten()?;
+    set.patches.get(usize::from(patch))?;
+    let h = |k: u64| unit_random(patch, k, i, j);
+    let centre = [
+        (i as f64 + 0.5) * TILE + (2.0 * f64::from(h(1)) - 1.0) * CENTRE_SCATTER,
+        (j as f64 + 0.5) * TILE + (2.0 * f64::from(h(2)) - 1.0) * CENTRE_SCATTER,
+    ];
+    Some(TileCopy {
+        patch,
+        centre,
+        yaw: h(3) * std::f32::consts::TAU,
+    })
+}
+
+/// Stamps the trees standing in the block `[x0, z0, x1, z1]` (map metres) into `out`: those
+/// of every square copy ([`tile_copy`]) that reaches the block.
 pub fn place_block(
     set: &ForestSet,
     by_type: &[Option<u16>],
-    type_at: &dyn Fn(f64, f64) -> u8,
+    site: &mut dyn TileSite,
     rules: ForestRules,
     block: [f64; 4],
-    ground: &mut dyn FnMut(f64, f64) -> f32,
     out: &mut Vec<PlacedTree>,
 ) {
     let [x0, z0, x1, z1] = block;
-    let mut used: Vec<u16> = by_type.iter().flatten().copied().collect();
-    used.sort_unstable();
-    used.dedup();
-    for p in used {
-        let Some(patch) = set.patches.get(usize::from(p)) else {
-            continue;
-        };
-        let (px, pz) = (f64::from(patch.period[0]), f64::from(patch.period[1]));
-        let (i0, i1) = ((x0 / px).floor() as i64, (x1 / px).floor() as i64);
-        let (j0, j1) = ((z0 / pz).floor() as i64, (z1 / pz).floor() as i64);
-        for i in i0..=i1 {
-            for j in j0..=j1 {
-                for (t, tree) in patch.trees.iter().enumerate() {
-                    let x = i as f64 * px + f64::from(tree.offset[0]);
-                    let z = j as f64 * pz + f64::from(tree.offset[1]);
-                    if x < x0 || x >= x1 || z < z0 || z >= z1 {
-                        continue;
-                    }
-                    let ty = usize::from(type_at(x, z));
-                    if by_type.get(ty).copied().flatten() != Some(p) {
-                        continue;
-                    }
-                    let y = ground(x, z);
-                    if y < rules.min_height {
-                        continue;
-                    }
-                    let dx = f64::from(ground(x + SLOPE_STEP, z) - ground(x - SLOPE_STEP, z));
-                    let dz = f64::from(ground(x, z + SLOPE_STEP) - ground(x, z - SLOPE_STEP));
-                    let g = dx.hypot(dz) / (2.0 * SLOPE_STEP);
-                    if g / (1.0 + g * g).sqrt() > f64::from(rules.max_slope) {
-                        continue;
-                    }
-                    out.push(PlacedTree {
-                        x,
-                        z,
-                        y,
-                        patch: p,
-                        tree: t as u32,
-                        rank: rank(p, t as u32, i, j),
-                    });
+    // A copy lies within its patch's half diagonal of its centre, which is within the
+    // scatter of the square's centre.
+    let reach = set
+        .patches
+        .iter()
+        .map(|p| f64::from(p.extent[0].hypot(p.extent[1])) * 0.5)
+        .fold(0.0, f64::max)
+        + CENTRE_SCATTER
+        + 0.5 * TILE * std::f64::consts::SQRT_2;
+    let (i0, i1) = (
+        ((x0 - reach) / TILE).floor() as i64,
+        ((x1 + reach) / TILE).floor() as i64,
+    );
+    let (j0, j1) = (
+        ((z0 - reach) / TILE).floor() as i64,
+        ((z1 + reach) / TILE).floor() as i64,
+    );
+    for i in i0..=i1 {
+        for j in j0..=j1 {
+            let Some(copy) = tile_copy(set, by_type, site, i, j) else {
+                continue;
+            };
+            let patch = &set.patches[usize::from(copy.patch)];
+            let (sin, cos) = f64::from(copy.yaw).sin_cos();
+            let mid = [
+                f64::from(patch.extent[0]) * 0.5,
+                f64::from(patch.extent[1]) * 0.5,
+            ];
+            for (t, tree) in patch.trees.iter().enumerate() {
+                let (dx, dz) = (
+                    f64::from(tree.offset[0]) - mid[0],
+                    f64::from(tree.offset[1]) - mid[1],
+                );
+                let x = copy.centre[0] + dx * cos + dz * sin;
+                let z = copy.centre[1] + dz * cos - dx * sin;
+                if x < x0 || x >= x1 || z < z0 || z >= z1 {
+                    continue;
                 }
+                let y = site.ground(x, z);
+                if y < rules.min_height {
+                    continue;
+                }
+                out.push(PlacedTree {
+                    x,
+                    z,
+                    y,
+                    patch: copy.patch,
+                    tree: t as u32,
+                    yaw: copy.yaw,
+                    rank: unit_random(copy.patch, 16 + t as u64, i, j),
+                });
             }
         }
     }
 }
 
-/// A fixed random number in `[0, 1)` for a stamped tree (splitmix64 of its identity).
-fn rank(patch: u16, tree: u32, i: i64, j: i64) -> f32 {
-    let mut h = (u64::from(patch) << 48) ^ (u64::from(tree) << 20);
+/// A fixed random number in `[0, 1)` from a patch, a salt and a square (splitmix64).
+fn unit_random(patch: u16, salt: u64, i: i64, j: i64) -> f32 {
+    let mut h = (u64::from(patch) << 48) ^ (salt << 20);
     h ^= (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ (j as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
     h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -283,89 +347,100 @@ mod tests {
         assert_eq!(p.trees[1].offset, [100.0, 0.0]);
         assert_eq!(p.trees[1].target, ObjectId(103));
         assert_eq!(p.trees[0].rotation, [0.0, 0.5, 0.0]);
-        // Extent 100 x 1 (minimum), spacing sqrt(100 / 2).
-        let s = 50f32.sqrt();
-        assert!((p.period[0] - (100.0 + s)).abs() < 1e-4);
-        assert!((p.period[1] - (1.0 + s)).abs() < 1e-4);
+        assert_eq!(p.extent, [100.0, 1.0]);
+    }
+
+    /// A world of one type, flat ground, coastal squares `ok` and no others.
+    struct Flat {
+        height: f32,
+        ok: fn(i64, i64) -> bool,
+    }
+
+    impl TileSite for Flat {
+        fn forested(&mut self, i: i64, j: i64) -> bool {
+            (self.ok)(i, j)
+        }
+        fn type_at(&self, _: f64, _: f64) -> u8 {
+            0
+        }
+        fn ground(&mut self, _: f64, _: f64) -> f32 {
+            self.height
+        }
     }
 
     #[test]
-    fn stamping_follows_type_height_and_slope() {
+    fn one_copy_per_coastal_square_near_its_centre_the_same_every_time() {
         let set = ForestSet {
             patches: vec![patch()],
         };
-        // Type 0 carries the patch, type 1 none.
         let by_type = [Some(0u16), None];
-        let rules = ForestRules {
-            min_height: 5.0,
-            max_slope: 0.3,
+        let mut site = Flat {
+            height: 20.0,
+            ok: |i, j| (i, j) == (0, 0),
         };
-        let px = f64::from(set.patches[0].period[0]);
-        let block = [0.0, 0.0, 2.0 * px, 8.0];
-        // Land everywhere at 20 m, west of 2 px type 0.
+        let a = tile_copy(&set, &by_type, &mut site, 0, 0).unwrap();
+        assert_eq!(a, tile_copy(&set, &by_type, &mut site, 0, 0).unwrap());
+        assert!((a.centre[0] - 0.5 * TILE).abs() <= CENTRE_SCATTER);
+        assert!((a.centre[1] - 0.5 * TILE).abs() <= CENTRE_SCATTER);
+        assert!((0.0..std::f32::consts::TAU).contains(&a.yaw));
+        // A square that is not coastal, or has buildings, carries none.
+        assert!(tile_copy(&set, &by_type, &mut site, 1, 0).is_none());
+        // A type with no patch carries none.
+        struct Other(Flat);
+        impl TileSite for Other {
+            fn forested(&mut self, i: i64, j: i64) -> bool {
+                self.0.forested(i, j)
+            }
+            fn type_at(&self, _: f64, _: f64) -> u8 {
+                1
+            }
+            fn ground(&mut self, x: f64, z: f64) -> f32 {
+                self.0.ground(x, z)
+            }
+        }
+        let mut other = Other(Flat {
+            height: 20.0,
+            ok: |_, _| true,
+        });
+        assert!(tile_copy(&set, &by_type, &mut other, 0, 0).is_none());
+    }
+
+    #[test]
+    fn stamping_puts_the_trees_of_one_copy_and_drops_low_ground() {
+        let set = ForestSet {
+            patches: vec![patch()],
+        };
+        let by_type = [Some(0u16)];
+        let rules = ForestRules::default();
+        let whole = [-20_000.0, -20_000.0, 20_000.0, 20_000.0];
+        let mut site = Flat {
+            height: 20.0,
+            ok: |i, j| (i, j) == (0, 0),
+        };
         let mut out = Vec::new();
-        let all = |_: f64, _: f64| 0u8;
-        place_block(
-            &set,
-            &by_type,
-            &all,
-            rules,
-            block,
-            &mut |_, _| 20.0,
-            &mut out,
-        );
-        // Two columns of the grid in x, one row in z (period ~8.07 m): 4 trees.
-        assert_eq!(out.len(), 4);
+        place_block(&set, &by_type, &mut site, rules, whole, &mut out);
+        // One copy: the patch's two trees, 100 m apart whatever the turn.
+        assert_eq!(out.len(), 2);
+        let d = (out[0].x - out[1].x).hypot(out[0].z - out[1].z);
+        assert!((d - 100.0).abs() < 1e-6);
         assert!(out.iter().all(|t| t.y == 20.0 && t.patch == 0));
         assert!(out.iter().all(|t| (0.0..1.0).contains(&t.rank)));
-        // The same block twice: the same trees.
         let mut again = Vec::new();
-        place_block(
-            &set,
-            &by_type,
-            &all,
-            rules,
-            block,
-            &mut |_, _| 20.0,
-            &mut again,
-        );
+        place_block(&set, &by_type, &mut site, rules, whole, &mut again);
         assert_eq!(out, again);
-        // Type 1 east of x = px: only the western column.
+        // Cut into two blocks the same trees come out once each.
+        let mut split = Vec::new();
+        for b in [
+            [-20_000.0, -20_000.0, 2_500.0, 20_000.0],
+            [2_500.0, -20_000.0, 20_000.0, 20_000.0],
+        ] {
+            place_block(&set, &by_type, &mut site, rules, b, &mut split);
+        }
+        assert_eq!(split.len(), 2);
+        // Ground below 6 m carries none.
+        site.height = 5.0;
         out.clear();
-        let split = move |x: f64, _: f64| u8::from(x >= px);
-        place_block(
-            &set,
-            &by_type,
-            &split,
-            rules,
-            block,
-            &mut |_, _| 20.0,
-            &mut out,
-        );
-        assert_eq!(out.len(), 2);
-        // The beach (below 5 m) carries none.
-        out.clear();
-        place_block(
-            &set,
-            &by_type,
-            &all,
-            rules,
-            block,
-            &mut |_, _| 3.0,
-            &mut out,
-        );
-        assert!(out.is_empty());
-        // A slope of 1 in 2 (sine 0.45) is too steep.
-        out.clear();
-        place_block(
-            &set,
-            &by_type,
-            &all,
-            rules,
-            block,
-            &mut |x, _| 100.0 + 0.5 * x as f32,
-            &mut out,
-        );
+        place_block(&set, &by_type, &mut site, rules, whole, &mut out);
         assert!(out.is_empty());
     }
 }

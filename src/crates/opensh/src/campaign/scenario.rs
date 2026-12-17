@@ -195,7 +195,6 @@ pub fn patrol_scenario_with(
         world: world::WorldRun::new(vfs, &campaign_arc, seed, "en", rules),
         world_seen: 0,
         news_seen: 0,
-        kills_seen: 0,
         seed,
     };
     streamer.update(&mut scenario.state);

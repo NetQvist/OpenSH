@@ -5,6 +5,8 @@
 //! captain receives each of seven decorations (file comments: second class, first class,
 //! knight grade, oak leaves, swords, diamonds, the top grade; `notes/content/
 //! notes/content/rules/career.md`); their names are menu strings 1991, 1992 and 1740..1744.
+//! Three further awards (menu strings 1988 to 1990: the U-boat badge, the front clasp and the
+//! German Cross) come from the career's patrols ([`Career::further_awards`]).
 //!
 //! Aces: `data/Cfg/UboatAces.cfg` lists, per ace, dated tonnage entries (`[ITEMn] Name,
 //! NbVal, Date<k>/Month<k>/Day<k>/Tonnage<k>`); the standings at a date are the sums of
@@ -20,8 +22,38 @@ use crate::time::CampaignTime;
 /// Virtual path of the aces file.
 pub const ACES_CFG: &str = "data/Cfg/UboatAces.cfg";
 
-/// Menu strings of the captain's seven decorations, in `MedalScore` order.
-pub const DECORATION_STRINGS: [u32; 7] = [1991, 1992, 1740, 1741, 1742, 1743, 1744];
+/// How many decorations `MedalScore0..` pays (the Iron Cross grades and the Knight's Cross
+/// grades).
+pub const MEDAL_COUNT: usize = 7;
+
+/// Index of the U-boat badge among the decorations: the first of the three further awards
+/// (after the [`MEDAL_COUNT`] score decorations; menu string 1988).
+pub const BADGE: u8 = 7;
+/// Index of the U-boat front clasp (menu string 1989).
+pub const CLASP: u8 = 8;
+/// Index of the German Cross (menu string 1990).
+pub const CROSS: u8 = 9;
+
+/// Menu strings of the captain's decorations: the seven `MedalScore` ones in order, then the
+/// badge, the front clasp and the German Cross.
+pub const DECORATION_STRINGS: [u32; 10] =
+    [1991, 1992, 1740, 1741, 1742, 1743, 1744, 1988, 1989, 1990];
+
+/// The further awards' rules: completed patrols for the badge, and the logged tonnage of
+/// one patrol of the career (completed or not) (twoteam/behaviour_spec_two_team.md 4.10
+/// (A); the data has no key).
+pub const BADGE_PATROLS: usize = 3;
+/// See [`BADGE_PATROLS`]: the tonnage of one patrol for the badge.
+pub const BADGE_TONNAGE: f64 = 10_000.0;
+/// Completed patrols with the hull at 100 % and, apart, with no man killed, for the front
+/// clasp (twoteam/behaviour_spec_two_team.md 4.10 (A)).
+pub const CLASP_PATROLS: usize = 2;
+/// The same counts for the German Cross (twoteam/behaviour_spec_two_team.md 4.10 (A)).
+pub const CROSS_PATROLS: usize = 4;
+
+/// How many boats the aces list shows before the captain's own line (twoteam/
+/// behaviour_spec_two_team.md 4.16 (A); the data has no key).
+pub const ACES_SHOWN: usize = 15;
 
 /// A decoration the captain holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +96,7 @@ impl Career {
     /// once) at `at`; returns the new ones. Also logs a new rank.
     pub fn decorate(&mut self, scores: &[f64], at: CampaignTime) -> Vec<Decoration> {
         let mut new = Vec::new();
-        for (i, s) in scores.iter().enumerate().take(DECORATION_STRINGS.len()) {
+        for (i, s) in scores.iter().enumerate().take(MEDAL_COUNT) {
             let i = i as u8;
             if self.renown_earned >= *s && !self.decorations.iter().any(|d| d.index == i) {
                 let d = Decoration { index: i, at };
@@ -75,36 +107,47 @@ impl Career {
         }
         new
     }
-}
 
-/// Another boat of the player's side and what it sank over the career (the patrols'
-/// abstract and simulated attacks, `world::BoatAttacks`): it joins the aces list.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct OtherBoat {
-    /// The unit's name, as the layers give it.
-    pub name: String,
-    /// Ships sunk.
-    pub ships: u32,
-    /// Tonnage sunk.
-    pub tonnage: f64,
-}
-
-impl Career {
-    /// Adds a patrol's tally of the other boats (`name`, ships, tonnage) to the career's.
-    pub fn add_other_boats<'a>(&mut self, tally: impl IntoIterator<Item = (&'a str, u32, f64)>) {
-        for (name, ships, tonnage) in tally {
-            match self.other_boats.iter_mut().find(|b| b.name == name) {
-                Some(b) => {
-                    b.ships += ships;
-                    b.tonnage += tonnage;
-                }
-                None => self.other_boats.push(OtherBoat {
-                    name: name.to_string(),
-                    ships,
-                    tonnage,
-                }),
+    /// Awards the three further awards the career's patrols have earned (each once) at `at`
+    /// and returns the new ones (twoteam/behaviour_spec_two_team.md 4.10 (A)). The counts
+    /// run over the whole career, not in a row: the badge needs [`BADGE_PATROLS`] completed
+    /// patrols and one patrol of the career (completed or not) with [`BADGE_TONNAGE`]
+    /// logged; the clasp [`CLASP_PATROLS`] completed patrols with the hull at 100 % and
+    /// [`CLASP_PATROLS`] with no man killed (apart: not necessarily the same patrols), the
+    /// cross [`CROSS_PATROLS`] of each. Only completed patrols count ([`PatrolRecord::
+    /// completed`]: a patrol that lost the boat or ended away from a base is not), but the
+    /// test also runs at the end of the lost patrol and that patrol's tonnage counts for the
+    /// badge's big patrol. Wounded men do not spoil "no man killed".
+    pub fn further_awards(&mut self, at: CampaignTime) -> Vec<Decoration> {
+        let completed = || self.patrols.iter().filter(|p| p.completed);
+        let done = completed().count();
+        let clean_hull = completed().filter(|p| p.hull >= 1.0).count();
+        let no_deaths = completed().filter(|p| p.deaths == 0).count();
+        let big = self
+            .patrols
+            .iter()
+            .any(|p| p.kills.iter().map(|k| k.tonnage).sum::<f64>() >= BADGE_TONNAGE);
+        let earned = [
+            (BADGE, done >= BADGE_PATROLS && big),
+            (
+                CLASP,
+                clean_hull >= CLASP_PATROLS && no_deaths >= CLASP_PATROLS,
+            ),
+            (
+                CROSS,
+                clean_hull >= CROSS_PATROLS && no_deaths >= CROSS_PATROLS,
+            ),
+        ];
+        let mut new = Vec::new();
+        for (index, ok) in earned {
+            if ok && !self.decorations.iter().any(|d| d.index == index) {
+                let d = Decoration { index, at };
+                self.decorations.push(d);
+                new.push(d);
+                self.log_at(at, LogEvent::Decorated { index });
             }
         }
+        new
     }
 }
 
@@ -118,11 +161,12 @@ pub struct Ace {
 }
 
 impl Ace {
-    /// Tonnage up to and including `date` (a `YYYYMMDD` code).
+    /// Tonnage of the entries dated before `date` (a `YYYYMMDD` code; twoteam/
+    /// behaviour_spec_two_team.md 4.16 (A)).
     pub fn tonnage_at(&self, date: u32) -> f64 {
         self.entries
             .iter()
-            .filter(|(d, _)| *d <= date)
+            .filter(|(d, _)| *d < date)
             .map(|(_, t)| t)
             .sum()
     }
@@ -187,21 +231,11 @@ impl Aces {
         Aces { aces }
     }
 
-    /// The standings at `t`, the captain (`player`, `tonnage`) among them, most tonnage
-    /// first (aces with nothing yet are left out).
+    /// The standings at `t`: the [`ACES_SHOWN`] historical aces with the most tonnage first
+    /// (those with none yet are left out, so the list can be shorter), then the captain's
+    /// own line (`player`, his career's `tonnage`, 0 without any) last, never ranked among
+    /// them (twoteam/behaviour_spec_two_team.md 4.16 (A)).
     pub fn standings(&self, t: CampaignTime, player: &str, tonnage: f64) -> Vec<AceLine> {
-        self.standings_with(t, player, tonnage, &[])
-    }
-
-    /// [`Self::standings`] with the other boats of the career's patrols among them (their
-    /// tonnage so far; *ours*: the data's list has only its aces).
-    pub fn standings_with(
-        &self,
-        t: CampaignTime,
-        player: &str,
-        tonnage: f64,
-        others: &[OtherBoat],
-    ) -> Vec<AceLine> {
         let date = t.date_code();
         let mut lines: Vec<AceLine> = self
             .aces
@@ -211,19 +245,15 @@ impl Aces {
                 tonnage: a.tonnage_at(date),
                 player: false,
             })
-            .chain(others.iter().map(|b| AceLine {
-                name: b.name.clone(),
-                tonnage: b.tonnage,
-                player: false,
-            }))
             .filter(|l| l.tonnage > 0.0)
             .collect();
+        lines.sort_by(|a, b| b.tonnage.total_cmp(&a.tonnage));
+        lines.truncate(ACES_SHOWN);
         lines.push(AceLine {
             name: player.to_string(),
             tonnage,
             player: true,
         });
-        lines.sort_by(|a, b| b.tonnage.total_cmp(&a.tonnage));
         lines
     }
 }
@@ -253,6 +283,72 @@ mod tests {
     }
 
     #[test]
+    fn the_three_further_awards_count_the_whole_career() {
+        use crate::career::{Kill, PatrolRecord};
+        let mut c = data().new_career("K", 0, 0, Vec::new(), 1).unwrap();
+        let t = c.date;
+        let patrol = |hull: f64, deaths: u32, tons: f64| PatrolRecord {
+            hull,
+            deaths,
+            completed: true,
+            kills: vec![Kill {
+                tonnage: tons,
+                ..Kill::default()
+            }],
+            ..PatrolRecord::default()
+        };
+        // Two clean patrols: the clasp, but no badge (three patrols and a big one needed).
+        c.patrols.push(patrol(1.0, 0, 500.0));
+        c.patrols.push(patrol(1.0, 0, 500.0));
+        let new = c.further_awards(t);
+        assert_eq!(new.iter().map(|d| d.string()).collect::<Vec<_>>(), [1989]);
+        // A third patrol of 10 000 t that cost a man and a hull: the badge; the hull and the
+        // no-deaths counts are apart, the clasp is not given twice.
+        c.patrols.push(patrol(0.8, 1, 10_000.0));
+        let new = c.further_awards(t);
+        assert_eq!(new.iter().map(|d| d.string()).collect::<Vec<_>>(), [1988]);
+        // Two more patrols with the hull whole but a man lost in one: four hulls, three
+        // without deaths: no cross yet.
+        c.patrols.push(patrol(1.0, 0, 0.0));
+        c.patrols.push(patrol(1.0, 2, 0.0));
+        assert!(c.further_awards(t).is_empty());
+        // The sixth, a lost boat, is not completed and counts for nothing.
+        c.patrols.push(PatrolRecord {
+            completed: false,
+            ..patrol(1.0, 0, 0.0)
+        });
+        assert!(c.further_awards(t).is_empty());
+        // A completed one in its place gives the cross.
+        c.patrols.pop();
+        c.patrols.push(patrol(1.0, 0, 0.0));
+        assert!(c.further_awards(t).iter().any(|d| d.string() == 1990));
+        // The lost patrol's own tonnage counts for the badge's big patrol.
+        let mut d = data().new_career("L", 0, 0, Vec::new(), 1).unwrap();
+        d.patrols.push(patrol(1.0, 0, 0.0));
+        d.patrols.push(patrol(1.0, 0, 0.0));
+        d.patrols.push(patrol(1.0, 0, 0.0));
+        // Three clean completed patrols give the clasp but no badge (no big patrol yet).
+        assert_eq!(
+            d.further_awards(t)
+                .iter()
+                .map(|x| x.string())
+                .collect::<Vec<_>>(),
+            [1989]
+        );
+        d.patrols.push(PatrolRecord {
+            completed: false,
+            ..patrol(0.5, 3, 12_000.0)
+        });
+        assert_eq!(
+            d.further_awards(t)
+                .iter()
+                .map(|x| x.string())
+                .collect::<Vec<_>>(),
+            [1988]
+        );
+    }
+
+    #[test]
     fn aces_sum_their_entries_to_the_date() {
         let ini = Ini::parse_str(
             "[INIT]\nNb=2\n[ITEM0]\nName=Ace A\nNbVal=2\nDate0=1939\nMonth0=10\nDay0=4\n\
@@ -270,25 +366,35 @@ mod tests {
             vec![("Ace A", 6000.0), ("Me", 3000.0)]
         );
         assert!(s[1].player);
-        // The other boats of the career's patrols join the list by their tonnage.
-        let mut c = data().new_career("K", 0, 0, Vec::new(), 1).unwrap();
-        c.add_other_boats([("Type VIIC#35", 2, 7000.0), ("Type IXB#2", 1, 0.0)]);
-        c.add_other_boats([("Type VIIC#35", 1, 1500.0)]);
-        assert_eq!(c.other_boats.len(), 2);
+        // A captain above an ace still comes last.
+        let s = aces.standings(t, "Me", 9000.0);
         assert_eq!(
-            (c.other_boats[0].ships, c.other_boats[0].tonnage),
-            (3, 8500.0)
+            s.last().map(|l| (l.name.as_str(), l.player)),
+            Some(("Me", true))
         );
-        let s = aces.standings_with(t, "Me", 3000.0, &c.other_boats);
-        assert_eq!(
-            s.iter()
-                .map(|l| (l.name.as_str(), l.tonnage, l.player))
-                .collect::<Vec<_>>(),
-            vec![
-                ("Type VIIC#35", 8500.0, false),
-                ("Ace A", 6000.0, false),
-                ("Me", 3000.0, true)
-            ]
-        );
+        // A captain without tonnage still has his line, with 0.
+        let s = aces.standings(t, "Me", 0.0);
+        assert_eq!(s.last().map(|l| (l.tonnage, l.player)), Some((0.0, true)));
+    }
+
+    #[test]
+    fn the_list_shows_the_top_fifteen_then_the_captain() {
+        let entries: String = (0..20)
+            .map(|i| {
+                format!(
+                    "[ITEM{i}]\nName=Ace {i}\nNbVal=1\nDate0=1939\nMonth0=10\nDay0=1\n\
+                     Tonnage0={}\n",
+                    1000 + i * 100
+                )
+            })
+            .collect();
+        let ini = Ini::parse_str(&format!("[INIT]\nNb=20\n{entries}"), Comments::Inline);
+        let aces = Aces::parse(&ini);
+        let t = CampaignTime::parse("1940-03-01T00:00").unwrap();
+        let s = aces.standings(t, "Me", 50_000.0);
+        assert_eq!(s.len(), ACES_SHOWN + 1);
+        assert_eq!(s[0].name, "Ace 19");
+        assert_eq!(s[ACES_SHOWN - 1].name, "Ace 5");
+        assert!(s[ACES_SHOWN].player && s.iter().filter(|l| l.player).count() == 1);
     }
 }

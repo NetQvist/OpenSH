@@ -20,7 +20,7 @@ use opensh_core::angle::{angle_diff, bearing_of, horizontal_hypot};
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
 
-use super::{KNOT, SensorEnvironment, Track, TrackTable};
+use super::{KNOT, SensorEnvironment, Track, TrackTable, detect};
 use crate::command::{Command, Order};
 use crate::damage::{BoatSystem, HullProfile};
 use crate::event::{SimEvent, SimEventKind};
@@ -45,49 +45,60 @@ pub const CAVITATION_SPEED: f64 = 4.0 * KNOT;
 /// Noise multiplier of a boat rigged for silent running. *Guess*; the manual only says it
 /// lowers the noise (`notes/manual/enemy-threats.md`).
 pub const SILENT_RUNNING_NOISE: f64 = 0.25;
-/// Noise of a boat's pumps discharging overboard, added to its radiated noise (as loud as
-/// the boat on diesels at about a third of the reference speed). *Guess*
-/// (`documentation/simulation/physics-review-submarine.md` item 2: the pumps are slow and noisy).
-pub const PUMP_NOISE: f64 = 0.1;
 
-/// Radiated noise of unit `id` as the enemy hears it: [`radiated_noise`] with the diesels'
-/// noise while it snorkels, plus [`PUMP_NOISE`] while its pumps run.
+/// The player's boat's noise divisor per watt of electric-motor power
+/// (twoteam/ai_escorts_spec_two_team.md 2.10 (A)).
+pub const BOAT_NOISE_DIVISOR: f64 = 7.4;
+/// The noise a boat adds unless it runs silent (2.10 (A)).
+pub const BOAT_NOISE_EXTRA: f64 = 0.013;
+/// Every other ship's noise divisor (W; about 3000 hp; 2.10 (A)).
+pub const SHIP_NOISE_DIVISOR: f64 = 2.24e6;
+
+/// Noise of unit `id` as the enemy hears it, the cube law of twoteam/ai_escorts_spec_two_team.md
+/// 2.10 (A): its screws' share of their rated revolutions (`snapshot::shaft_share`)
+/// cubed × the power of the engine driving them; a boat's ÷ (7.4 × its electric-motor
+/// power), + 0.013 unless it runs silent; another ship's ÷ 2.24 MW. The engine is the
+/// diesels' while they run (snorkelling too), else the motors. No speed, cavitation or
+/// depth term; `keel_depth` is not read (kept for the callers).
 pub fn unit_noise(state: &SimState, id: UnitId, keel_depth: f64) -> f64 {
-    let info = &state.units[id.index()];
-    let body = &state.bodies[id.index()];
-    let submerged = is_submerged_boat(info.kind, body) && !state.physics.snorkelling(id);
-    let pumps = if state.physics.pumping(id) || state.damage.pumping(id) {
-        PUMP_NOISE
-    } else {
-        0.0
-    };
-    let cfg = &state.sensors.acoustic.config;
-    let mut noise = radiated_noise(
-        cfg,
-        body.speed,
-        submerged,
-        keel_depth,
-        state.sensors.acoustic.silent_running(id),
-    );
-    if matches!(&state.class_of(id).params, ClassParams::Ship(p) if p.is_warship()) {
-        noise *= warship_quiet(cfg, body.speed);
+    let _ = keel_depth;
+    let share = crate::snapshot::shaft_share(state, id).clamp(0.0, 1.0);
+    let cube = share * share * share;
+    match &state.class_of(id).params {
+        ClassParams::Submarine(p) => {
+            let electric = p.electric.power;
+            let engine = if state.physics.diesels_running(id) {
+                p.ship.propulsion.power
+            } else {
+                electric
+            };
+            // A boat without an electric power figure: the motors' figure of the rule
+            // (0.135 at full revolutions, scaled by the plant's ratio where known).
+            let running = if electric > 0.0 {
+                cube * engine / (BOAT_NOISE_DIVISOR * electric)
+            } else {
+                cube / BOAT_NOISE_DIVISOR
+            };
+            let extra = if state.sensors.acoustic.silent_running(id) {
+                0.0
+            } else {
+                BOAT_NOISE_EXTRA
+            };
+            running + extra
+        }
+        ClassParams::Ship(p) => {
+            // A ship without a power figure counts as the divisor's (A?).
+            let power = if p.propulsion.power > 0.0 {
+                p.propulsion.power
+            } else {
+                SHIP_NOISE_DIVISOR
+            };
+            cube * power / SHIP_NOISE_DIVISOR
+        }
+        _ => 0.0,
     }
-    noise + pumps
 }
 
-/// A warship's noise factor at `speed` ([`WARSHIP_QUIET_EXPONENT`]).
-pub fn warship_quiet(cfg: &AcousticConfig, speed: f64) -> f64 {
-    let v = speed.abs() / cfg.hydrophone.speed_reference.max(0.1);
-    v.min(1.0).powf(WARSHIP_QUIET_EXPONENT)
-}
-
-/// Extra exponent on a warship's radiated noise below the hydrophone reference speed:
-/// noise × min(1, speed / reference)^this. Warships' fast-turning turbines are quiet when
-/// slow, merchants' engines run near their top speed and are loud. *Guess*, fitted to the
-/// observer's account (2026-12-12; ranks above guesses, below data and observation): a
-/// destroyer at 17 kn or more is heard at the set's full range, creeping at 5 kn on a
-/// search only about 3 km off; a merchant at 7–9 kn about 8–12 km off.
-pub const WARSHIP_QUIET_EXPONENT: f64 = 1.45;
 /// Exponent of the listener's own-speed loss: range × (1 − `Hydrophone speed factor` ×
 /// (own speed / reference)^this). *Guess*, fitted to the observer's account (2026-12-12): no
 /// sudden deafness; at 8 kn about a fifth of the reach lost, at 15 kn about half (stock).
@@ -95,8 +106,6 @@ pub const OWN_SPEED_EXPONENT: f64 = 1.5;
 /// Sea state up to which the sea adds no noise. *Guess.*
 pub const CALM_SEA_STATE: f64 = 2.0;
 
-/// Clamp of the sonar aspect term. *Guess.*
-const ASPECT_TERM: (f64, f64) = (0.3, 1.3);
 /// A pinging sonar is heard by a boat within this multiple of the set's maximum range.
 /// *Guess.*
 pub const PING_HEARD_FACTOR: f64 = 1.5;
@@ -153,7 +162,22 @@ pub enum SpeedClass {
     VeryFast,
 }
 
-/// Range words of the reports (`Contacts.cfg [ContactRange]`).
+/// The change word of a followed contact's first report (strings 4230 to 4232;
+/// twoteam/crew_reports_spec_two_team.md 6.2, 6.5 (A)): the speed against the sound man's
+/// previous look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum SpeedChange {
+    /// "Slowing down" (4230).
+    Slowing,
+    /// "Constant speed" (4231).
+    #[default]
+    Constant,
+    /// "Increasing speed" (4232).
+    Increasing,
+}
+
+/// Range words of the reports (first reports: fixed limits; on request
+/// `Contacts.cfg [ContactRange]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RangeClass {
     /// Below `Short` (1000 m).
@@ -496,15 +520,30 @@ fn manual_ping(state: &mut SimState, pinger: UnitId, bearing: f64, events: &mut 
         let tk = keel_depth(&tb, Some(&td));
         let g = geometry(&body, keel, &tb, tk);
         let in_beam = set.beam <= 0.0 || angle_diff(g.bearing, bearing).abs() <= set.beam / 2.0;
-        let r = sonar_range(
-            &cfg,
-            &env,
-            &set,
-            body.speed,
-            echo_area(&td, tb.heading, g.bearing),
+        // An echo comes back wherever the sonar's rule gives a chance at all.
+        let rule = if state.units[i].player {
+            Rule::Crew {
+                realistic: state.realism.realistic_sensors,
+            }
+        } else {
+            Rule::Ai
+        };
+        let heard = Heard {
+            distance: g.range,
+            noise: 1.0,
+            area: echo_area(&td, tb.heading, g.bearing),
+            own_speed: body.speed,
+            own_share: super::sight::speed_share(state, UnitId(i as u32), body.speed),
+            revs: 0.0,
+            target_height: td.height,
+            waves: detect::wave_figure(
+                detect::significant_height_of(env.sea_state),
+                state.sea.config().amplitude,
+            ),
+            wave_height: detect::wave_figure(detect::significant_height_of(env.sea_state), 1.0),
             health,
-        );
-        if in_beam && covers(&set, &g, tk) && g.range <= r {
+        };
+        if in_beam && covers(&set, &g, tk) && acoustic_rate(&cfg.sonar, &set, rule, &heard) > 0.0 {
             let target = UnitId(t as u32);
             let n = state
                 .sensors
@@ -574,36 +613,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn louder_targets_are_heard_farther() {
+    fn louder_targets_are_heard_faster() {
+        // twoteam/ai_escorts_spec_two_team.md 2.4, 2.5 (A): the enemy's rule, stock keys.
         let cfg = AcousticConfig::default();
-        let env = SensorEnvironment::default();
         let set = AcousticSet::ai_hydrophone();
-        let slow = radiated_noise(&cfg, 2.0 * KNOT, true, 50.0, false);
-        let fast = radiated_noise(&cfg, 7.0 * KNOT, true, 50.0, false);
-        let silent = radiated_noise(&cfg, 2.0 * KNOT, true, 50.0, true);
-        let r = |n| hydrophone_range(&cfg, &env, &set, 8.0 * KNOT, n, 1.0);
-        assert!(r(fast) > r(slow) && r(slow) > r(silent));
-        // Own speed deafens: at twice the reference speed the set hears nothing.
-        assert_eq!(
-            hydrophone_range(&cfg, &env, &set, 30.0 * KNOT, fast, 1.0),
-            0.0
+        let slow = radiated_noise(&cfg, 6.0 * KNOT, true, 50.0, false);
+        let fast = radiated_noise(&cfg, 12.0 * KNOT, true, 50.0, false);
+        let heard = |noise, own_speed| Heard {
+            distance: 500.0,
+            noise,
+            area: 0.0,
+            own_speed,
+            health: 1.0,
+            ..Heard::default()
+        };
+        let r = |n| acoustic_rate(&cfg.hydrophone, &set, Rule::Ai, &heard(n, 0.0));
+        assert!(
+            r(fast) > r(slow) && r(slow) > 0.0,
+            "{} {}",
+            r(fast),
+            r(slow)
         );
+        // Own speed deafens: at the speed factor the strength halves.
+        let moving = acoustic_rate(&cfg.hydrophone, &set, Rule::Ai, &heard(fast, 15.0 * KNOT));
+        assert!(moving < r(fast));
     }
 
     #[test]
-    fn sonar_deaf_at_its_speed_factor() {
+    fn the_crews_sonar_has_no_threshold() {
+        // twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A).
         let cfg = AcousticConfig::default();
-        let env = SensorEnvironment::default();
-        let set = AcousticSet::ai_sonar();
-        assert!(sonar_range(&cfg, &env, &set, 10.0 * KNOT, 355.0, 1.0) > 3000.0);
-        assert_eq!(sonar_range(&cfg, &env, &set, 20.0 * KNOT, 355.0, 1.0), 0.0);
-        let end_on = sonar_range(&cfg, &env, &set, 0.0, 28.0, 1.0);
-        let side_on = sonar_range(&cfg, &env, &set, 0.0, 355.0, 1.0);
-        assert!(end_on < 0.7 * side_on);
+        let set = AcousticSet::boat_sonar();
+        let heard = |distance| Heard {
+            distance,
+            noise: 1.0,
+            area: 355.0,
+            own_speed: 0.0,
+            health: 1.0,
+            ..Heard::default()
+        };
+        let crew = Rule::Crew { realistic: true };
+        let near = acoustic_rate(&cfg.sonar, &set, crew, &heard(500.0));
+        let far = acoustic_rate(&cfg.sonar, &set, crew, &heard(3500.0));
+        assert!(near > far && far > 0.0, "{near} {far}");
+        assert_eq!(acoustic_rate(&cfg.sonar, &set, crew, &heard(4001.0)), 0.0);
     }
 
     #[test]
-    fn classes_follow_contacts_cfg() {
+    fn first_report_classes_are_fixed() {
         let cfg = AcousticConfig::default();
         assert_eq!(cfg.range_class(999.0), RangeClass::Short);
         assert_eq!(cfg.range_class(2999.0), RangeClass::Medium);

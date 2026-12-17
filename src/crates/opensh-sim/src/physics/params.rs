@@ -173,10 +173,11 @@ impl Default for ShipParams {
 }
 
 impl ShipParams {
-    /// True for merchant and civilian types (`UnitType` 100–105: replenishment, tanker,
-    /// cargo, troop transport, coastal vessel, environmental).
+    /// True for merchant and civilian types (`UnitType` 100–104: replenishment, tanker,
+    /// cargo, troop transport, coastal vessel; 105, the icebergs and buoys, is no kind,
+    /// twoteam/ai_escorts_spec_two_team.md 1.1 (A)).
     pub fn is_merchant(&self) -> bool {
-        (100..=105).contains(&self.unit_type)
+        (100..=104).contains(&self.unit_type)
     }
 
     /// True for warship types (`UnitType` 0–13: patrol craft … auxiliary cruiser).
@@ -288,8 +289,20 @@ pub struct SubmarineParams {
     pub depths: Depths,
     /// Surfaced endurance (fuel), e.g. VIIC 6500 nm at 12 kt.
     pub range_surfaced: Endurance,
-    /// Submerged endurance (battery), e.g. VIIC 80 nm at 4 kt.
+    /// Submerged endurance (battery), e.g. VIIC 80 nm at 4 kt. The battery's capacity is
+    /// set by it: the boat covers this range at this speed on a full battery
+    /// (twoteam/behaviour_spec_two_team.md 1.2 (A); `model::battery_drain`).
     pub range_submerged: Endurance,
+    /// Number of screws: the `.sim`'s `Propulsion.Propellers` list (0 without the list).
+    /// The packs' electric floor counts the first screw only
+    /// (`model::electric_floor_drain`).
+    pub screw_count: u32,
+    /// The `.sim`'s submerged draught (`obj_Hydro.Submerged.draught`, m; 0 when the file
+    /// gives none). Use [`SubmarineParams::engines_line`].
+    pub submerged_draught: f64,
+    /// The hull's own crush depth and wear (`.zon`, [`HullCrush`]); `None`: the class's
+    /// `MaxDepth` stands in (`damage::crush_depth`).
+    pub hull_crush: Option<HullCrush>,
     /// Raw `Ballast.ManBT_flood_speed` (*Likely* kg/s into the main tanks).
     pub ballast_flood_speed: f64,
     /// Raw `Front_diveplane.drag` / `Rear_diveplane.drag` (the planes' gain, *guess*).
@@ -329,6 +342,12 @@ pub struct SubmarineParams {
     /// What raises and lowers the boat's fittings besides their own orders, from the
     /// model's state graphs (`data::load_unit_class`; `fittings`).
     pub fittings: crate::fittings::FittingRules,
+    /// Where each torpedo tube opens, in the boat's model space (x to starboard, y up, z aft;
+    /// the model's origin midships at the waterline), in tube order: the middle of the
+    /// tube's cap or shutter from the model's tube doors (`data::load_unit_class`,
+    /// `opensh_assets::tube_doors`). `None` for a tube whose door the model lacks (and for
+    /// all tubes of a class without a model): a torpedo then starts at the hull's tip.
+    pub tube_mouths: Box<[Option<[f64; 3]>]>,
 }
 
 /// Height of a submarine's tower top above its surfaced waterline (m) for a class whose
@@ -336,6 +355,23 @@ pub struct SubmarineParams {
 /// (`documentation/simulation/physics-review-submarine.md` item 1; tower top 9.40 m above the keel at a 4.74 m
 /// draught, `notes/history/uboat-performance.md`).
 pub const TOWER_HEIGHT: f64 = 4.7;
+
+/// The hull's own crush values: the root `ColisionableObject` of the boat's `.zon`
+/// (`notes/formats/zon.md`; twoteam/diving_spec_two_team.md 8.2, 8.3 (A)).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HullCrush {
+    /// `CrashDepth` (m): the healthy hull's crush depth (not the cfg's `CrashDepth`).
+    pub depth: f64,
+    /// `CrashSpeed`: hit points a second the hull loses at its effective crush depth.
+    pub speed: f64,
+    /// `Hit_Points` of the same object: the scale `speed` is counted in (*our reading*,
+    /// A?: the spec counts "hit points" without naming whose).
+    pub hit_points: f64,
+}
+
+/// Depth below the submerged draught at which the engines' line lies (m;
+/// twoteam/diving_spec_two_team.md 4.1 (A)).
+pub const ENGINES_LINE_MARGIN: f64 = 1.5;
 
 impl SubmarineParams {
     /// Height of the tower's top above the surfaced waterline (m): the model's
@@ -347,7 +383,56 @@ impl SubmarineParams {
             .filter(|t| t.is_finite() && *t > 0.0)
             .unwrap_or(TOWER_HEIGHT)
     }
+
+    /// The boat's submerged draught (m): the `.sim`'s, or where that is 0 the hull's full
+    /// height, keel to the top of the tower (twoteam/diving_spec_two_team.md 1.5 (A)).
+    pub fn submerged_depth(&self) -> f64 {
+        if self.submerged_draught > 0.0 {
+            self.submerged_draught
+        } else {
+            self.ship.hull.draught + self.tower_height()
+        }
+    }
+
+    /// The engines' line (keel depth, m): deeper than this the boat counts as submerged
+    /// and the diesels hand over to the motors, shallower as surfaced; the submerged
+    /// draught plus [`ENGINES_LINE_MARGIN`] (twoteam/diving_spec_two_team.md 4.1 (A)).
+    pub fn engines_line(&self) -> f64 {
+        self.submerged_depth() + ENGINES_LINE_MARGIN
+    }
+
+    /// The boat's surfaced draught (m): the hull's (cfg `Draft`, else the `.sim`'s
+    /// `Surfaced.draught`; twoteam/diving_spec_two_team.md 1.5 (A)).
+    pub fn surfaced_draught(&self) -> f64 {
+        self.ship.hull.draught
+    }
+
+    /// The share of full the main ballast is ordered to for an ordered keel depth `ordered`
+    /// (m): (ordered − surfaced draught) / (1.2 × (submerged − surfaced draught)), between
+    /// empty and full (twoteam/diving_spec_two_team.md 2.3 (A)): deep orders fill it, orders
+    /// not much deeper than the hull leave it part full, one shallower than the surfaced
+    /// draught empties it.
+    pub fn ballast_share(&self, ordered: f64) -> f64 {
+        let (surfaced, submerged) = (self.surfaced_draught(), self.submerged_depth());
+        let span = BALLAST_SHARE_SPAN * (submerged - surfaced);
+        if span <= 0.0 {
+            return if ordered > surfaced { 1.0 } else { 0.0 };
+        }
+        ((ordered - surfaced) / span).clamp(0.0, 1.0)
+    }
+
+    /// An order at or shallower than the submerged draught counts as "surface" once the
+    /// keel is that shallow (`keel`, m): the depth order no longer steers, the planes go to
+    /// level and the dive tank back to half (twoteam/diving_spec_two_team.md 1.5 (A)).
+    pub fn at_hull_order(&self, ordered: f64, keel: f64) -> bool {
+        let line = self.submerged_depth();
+        ordered <= line && keel <= line
+    }
 }
+
+/// The span of the main ballast's ordered share: 1.2 × the gap between the two draughts
+/// ([`SubmarineParams::ballast_share`]; twoteam/diving_spec_two_team.md 2.3 (A)).
+pub const BALLAST_SHARE_SPAN: f64 = 1.2;
 
 #[cfg(test)]
 mod tests {

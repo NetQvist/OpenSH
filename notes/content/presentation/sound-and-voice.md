@@ -219,9 +219,17 @@ and bomb "shake/scream/breathe" cues, many `Particles.*`, a `Land` group, `7DD_E
 | `DEFEAT` (loop) | 2 | 1 | 2 |
 | `JOY` | 3 | 1 | 1 |
 
-The data names no trigger for any state; `JOY` is read by its name (OpenSH plays it in
-harbour after a patrol and when the mission is accomplished, *ours*). OAE's eight states all name
-`Empty.ogg`, which OAE does not ship (silence); GWX's `JOY` is `Happy_Times_4`.
+The data names no trigger for any state. The situations that pick each set are from the
+two-team specification (twoteam/behaviour_spec_two_team.md 8.4 (A); how each situation is
+recognised A?): Battle while the boat attacks, after a failed attack and under attack on the
+surface; Tension down to 15 m and High Tension deeper while hunted or attacked submerged; Joy
+after a successful attack (a target destroyed); Victory for a mission ended with its goals met,
+Defeat for every other end; a new set waits for `MinDuration` raised to at least `FadeTime` +
+4 s, only Victory and Defeat cut in (after about 4 s). (The 15 m switch of the two tension moods
+is the observer's, 2026-12-14, above.) Where the specification disagrees with an earlier OpenSH
+reading (Joy never chosen, Victory after a sinking, High Tension cutting in) the specification
+is built. OAE's eight states all name `Empty.ogg`, which OAE does not ship (silence); GWX's
+`JOY` is `Happy_Times_4`.
 Extra stock files outside the states: `Menu_Master LOOP` (main menu) and `Credits_Master LOOP`
 (credits); 34 `.ogg` stereo 44.1 kHz, 0.84 h, 68 MB. OAE reduces the playlist to one track
 (`Menu_Master LOOP` only is shipped, a 22.05 kHz file). GWX adds `Going_Down`, `Happy_Times_1..4`,

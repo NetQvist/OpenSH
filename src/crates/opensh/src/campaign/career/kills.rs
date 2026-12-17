@@ -64,6 +64,13 @@ impl CareerRun {
             {
                 fig.tonnage = p.mass / 1000.0;
             }
+            // The log books a warship at its displacement and a merchant with up to 5 % more,
+            // fixed by its name.
+            fig.tonnage = opensh_campaign::career::logged_tonnage(
+                &u.name,
+                fig.tonnage,
+                kind == KillKind::Merchant,
+            );
             let kill = Kill {
                 class: class.name.clone(),
                 name: u.name.clone(),

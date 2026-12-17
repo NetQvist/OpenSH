@@ -227,11 +227,12 @@ fn a_new_boat_takes_its_types_days_in_the_yard() {
     assert_eq!(c.date, CampaignTime::parse("1940-06-29T08:00").unwrap());
 }
 
-/// The emblems: the own flotilla's badge at once, another's never, the personal ones
-/// after a patrol that sank a ship; a chosen emblem stays with a new boat.
+/// The emblems by the earned renown (twoteam/behaviour_spec_two_team.md 4.21): none below
+/// `FirstRankRenown`, the current flotilla's badge from it, the personal pictures too from
+/// `SecondRankRenown`, other flotillas' badges never; spending does not take the right
+/// away; a chosen emblem stays with a new boat.
 #[test]
-fn emblems_follow_the_flotilla_and_the_patrols() {
-    use crate::career::{Kill, KillSide, PatrolRecord};
+fn emblems_follow_the_renown() {
     use crate::emblems::EmblemOffer;
     let (mut cat, ini) = yard();
     let e = |p: &str, f| EmblemOffer {
@@ -245,14 +246,28 @@ fn emblems_follow_the_flotilla_and_the_patrols() {
         e("Flotillas/7th", Some(1)),
     ];
     cat.emblem_days = 1;
-    let (mut c, rules) = viic("1941-06-01T08:00", 3500.0);
+    let emblems = |cat: &Catalogue, c: &Career, rules: &CareerRules| -> Vec<Item> {
+        let offered = cat.offers(c, rules);
+        offered
+            .iter()
+            .map(|o| o.item)
+            .filter(|i| matches!(i, Item::Emblem(_)))
+            .collect()
+    };
+    // Below `FirstRankRenown` (1000): nothing is offered, nothing may be taken.
+    let (mut c, rules) = viic("1941-06-01T08:00", 900.0);
     c.flotilla = 0;
-    let offered: Vec<Item> = cat.offers(&c, &rules).iter().map(|o| o.item).collect();
-    assert!(offered.contains(&Item::Emblem(0)) && offered.contains(&Item::Emblem(1)));
-    assert!(
-        !offered.contains(&Item::Emblem(2)),
-        "another flotilla's badge"
+    assert!(emblems(&cat, &c, &rules).is_empty());
+    assert_eq!(
+        cat.check(&c, &rules, Item::Emblem(1)),
+        Err(Refusal::NoEmblemRight)
     );
+    // The balance does not count, the earned renown does.
+    c.renown = 5000.0;
+    assert!(emblems(&cat, &c, &rules).is_empty());
+    // From it: the current flotilla's badge.
+    c.renown_earned = 1000.0;
+    assert_eq!(emblems(&cat, &c, &rules), vec![Item::Emblem(1)]);
     assert_eq!(
         cat.check(&c, &rules, Item::Emblem(0)),
         Err(Refusal::NoEmblemRight)
@@ -266,20 +281,19 @@ fn emblems_follow_the_flotilla_and_the_patrols() {
         cat.check(&c, &rules, Item::Emblem(1)),
         Err(Refusal::AlreadyFitted)
     );
-    // A patrol with an own-side ship sunk gives no right; an enemy one does.
-    let sunk = |side| PatrolRecord {
-        kills: vec![Kill {
-            side,
-            ..Kill::default()
-        }],
-        ..PatrolRecord::default()
-    };
-    c.patrols.push(sunk(KillSide::Axis));
+    // From `SecondRankRenown` (3500): the personal pictures too, the badge first; the
+    // other flotilla's badge never. Spending the balance changes nothing.
+    c.renown_earned = 3500.0;
+    c.renown = 0.0;
     assert_eq!(
-        cat.check(&c, &rules, Item::Emblem(0)),
+        emblems(&cat, &c, &rules),
+        vec![Item::Emblem(1), Item::Emblem(0)]
+    );
+    assert_eq!(
+        cat.check(&c, &rules, Item::Emblem(2)),
         Err(Refusal::NoEmblemRight)
     );
-    c.patrols.push(sunk(KillSide::Allied));
+    c.renown = 3500.0;
     assert_eq!(cat.check(&c, &rules, Item::Emblem(0)), Ok(()));
     assert_eq!(
         parse_item(&describe(Item::Emblem(2))),

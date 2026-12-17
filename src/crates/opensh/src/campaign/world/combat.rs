@@ -129,7 +129,7 @@ impl WorldRun {
         convoy_at: impl Fn(u64) -> Option<DVec3>,
     ) {
         let pack = world::attacks::pack_at(&self.orders, t);
-        for (n, p) in pack.iter().enumerate() {
+        for p in &pack {
             if self.pack_spawned.contains(&p.name) || !in_bubble.contains(&p.group) {
                 continue;
             }
@@ -146,13 +146,13 @@ impl WorldRun {
             };
             self.pack_spawned.push(p.name.clone());
             let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
-            let a = std::f64::consts::FRAC_PI_4
-                + n as f64 * std::f64::consts::TAU / world::pack_gate::MAX_BOATS as f64;
-            let start = origin.offset(at + heading_vector(a) * PACK_SPAWN_M);
+            // The boat appears at its place 25 km from the player's boat as she reported
+            // (`pack_gate::places`) and heads for the convoy.
+            let start = WorldPos(p.place);
             let goal = origin.offset(at);
             let [long, lat, _] = start.to_mission();
             let [glong, glat, _] = goal.to_mission();
-            let heading = (a.to_degrees() + 180.0).rem_euclid(360.0);
+            let heading = start.bearing_to(goal);
             let unit = opensh_sim::mission::mis::MisUnit {
                 section: format!("Campaign pack {}", p.name),
                 name: p.name.clone(),

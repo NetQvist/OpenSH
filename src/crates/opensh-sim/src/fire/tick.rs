@@ -3,8 +3,8 @@
 use super::*;
 
 /// Runs fires (after damage): ignitions from this tick's hits, cargo explosions, the size
-/// of each fire (a ship zone's from its damage, a boat's by its own growth and fighting),
-/// damage, fires going out, burning oil on the sea.
+/// of each fire (a ship zone's from its damage), damage, fires going out, burning oil on
+/// the sea, and the named effects of a boat's rooms ([`boat_effects`]; a boat never burns).
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let table = state.fire.table.clone().unwrap_or_default();
     for i in 0..state.fire.rows.len().min(state.units.len()) {
@@ -19,8 +19,14 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             continue;
         }
         let pending = std::mem::take(&mut state.fire.rows[i].pending);
-        for (n, p) in pending.iter().enumerate() {
-            check(state, &table, id, p.zone, Some(*p), n as u64, events);
+        for p in &pending {
+            check(state, &table, id, p.zone, Some(*p), events);
+        }
+        if state.units[i].kind == UnitKind::Submarine
+            && state.units[i].alive
+            && (state.tick.0 + i as u64).is_multiple_of(u64::from(TICKS_PER_SECOND))
+        {
+            boat_effects(state, id, events);
         }
         if state.fire.rows[i].fires.iter().all(Option::is_none) {
             continue;
@@ -30,88 +36,17 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             burn_damage(state, id, events);
         }
     }
+    // Burning oil on the sea is a sight only: it damages no boat and burns no man on deck
+    // (twoteam/damage_control_spec_two_team.md 2.3 (A)).
     oil_update(state);
-    oil_burns_boats(state, events);
-}
-
-/// Surfaced boats inside burning oil: hull damage and burns to the men on deck.
-pub(super) fn oil_burns_boats(state: &mut SimState, events: &mut Vec<SimEvent>) {
-    if state.fire.oil.is_empty() {
-        return;
-    }
-    let every_10_s = state
-        .tick
-        .0
-        .is_multiple_of(10 * u64::from(TICKS_PER_SECOND));
-    let ids: Vec<UnitId> = state.live_ids().collect();
-    for id in ids {
-        let i = id.index();
-        if state.units[i].kind != UnitKind::Submarine || !state.units[i].alive {
-            continue;
-        }
-        let body = state.bodies[i];
-        if !crate::physics::SubmarineParams::surfaced(&body) {
-            continue;
-        }
-        let heat = state
-            .fire
-            .oil
-            .iter()
-            .filter(|o| {
-                let d = body.position - o.position;
-                d.x.hypot(d.z) <= o.radius
-            })
-            .map(|o| o.intensity)
-            .fold(0.0, f64::max);
-        if heat <= 0.0 {
-            continue;
-        }
-        damage::fire_damage(state, id, heat * OIL_BOAT_DAMAGE * DT, 0.0, None, events);
-        if every_10_s {
-            oil_burn_crew(state, id, heat);
-        }
-    }
-}
-
-/// A man on the bridge or at the deck gun may be burnt (every 10 s in burning oil).
-pub(super) fn oil_burn_crew(state: &mut SimState, id: UnitId, heat: f64) {
-    use crate::crew::Compartment as C;
-    let (seed, tick) = (state.seed, state.tick);
-    if unit_random(seed, tick, id, Stream::OilBurn.salt()) >= OIL_CREW_BURN * heat {
-        return;
-    }
-    let Some(crew) = state.crew.get_mut(id) else {
-        return;
-    };
-    let mut men = crew.members_in(C::Bridge);
-    men.extend(crew.members_in(C::DeckGun));
-    if men.is_empty() {
-        return;
-    }
-    let pick =
-        (unit_random(seed, tick, id, Stream::OilBurnPick.salt()) * men.len() as f64) as usize;
-    let _ = crew.wound(men[pick.min(men.len() - 1)], BURN_DAMAGE);
 }
 
 /// Every tick: a ship zone's fire takes the size its damage gives (the highest fire line
-/// reached takes over); a boat's grows, burns its fuel and is fought; fires under water
-/// go out.
+/// reached takes over); fires under water go out. A fire in a boat's compartment (only from
+/// an older save: a boat never burns, twoteam/damage_control_spec_two_team.md 2.1 (A)) goes
+/// out at once.
 pub(super) fn burn(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
-    let alive = state.units[i].alive;
-    let fight = if !alive {
-        0.0
-    } else if state.units[i].kind == UnitKind::Submarine {
-        let repair = if state.sensors.acoustic.silent_running(id) {
-            0.0
-        } else {
-            crate::crew::efficiency(state, id, crate::crew::System::Repair)
-                .max(damage::LOCAL_REPAIR)
-        };
-        repair / BOAT_FIGHT_TIME
-    } else {
-        0.0
-    };
     let body = state.bodies[i];
     let mut out: Vec<(usize, bool)> = Vec::new();
     let mut taken: Vec<(usize, FireKind)> = Vec::new();
@@ -120,41 +55,20 @@ pub(super) fn burn(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>)
         let Some(f) = slot else { continue };
         let z = &r.zones[k];
         let top = world_position(&body, z.centre).y + z.half.y;
-        // A submarine's compartments are inside the hull: only a destroyed hull drowns
-        // them (they go out when the boat is lost).
-        let drowned = if z.compartment.is_some() {
-            !alive
-        } else {
-            top < DROWNED
-        };
-        if drowned {
-            out.push((k, f.kind == FireKind::Oil));
+        if z.compartment.is_some() || top < DROWNED {
+            out.push((k, f.kind == FireKind::Oil && z.compartment.is_none()));
             *slot = None;
             continue;
         }
-        if z.compartment.is_none() {
-            // A ship zone: size from its damage past the line reached; a hull break's own
-            // fire keeps its size as the least.
-            let share = r.damage[k] / z.hit_points.max(1e-9);
-            if let Some((kind, intensity)) = zone_fire(z, share) {
-                if kind != f.kind && f.kind != FireKind::Oil {
-                    f.kind = kind;
-                    taken.push((k, kind));
-                }
-                f.intensity = intensity.max(f.floor);
+        // A ship zone: size from its damage past the line reached; a hull break's own fire
+        // keeps its size as the least.
+        let share = r.damage[k] / z.hit_points.max(1e-9);
+        if let Some((kind, intensity)) = zone_fire(z, share) {
+            if kind != f.kind && f.kind != FireKind::Oil {
+                f.kind = kind;
+                taken.push((k, kind));
             }
-            continue;
-        }
-        let g = GROWTH[f.kind.index()];
-        let mut d = g * f.intensity * (1.0 - f.intensity) - fight * f.intensity;
-        f.fuel -= f.intensity * DT;
-        if f.fuel <= 0.0 {
-            d -= f.intensity / DIE_DOWN;
-        }
-        f.intensity = (f.intensity + d * DT).clamp(0.0, 1.0);
-        if f.intensity < OUT {
-            out.push((k, false));
-            *slot = None;
+            f.intensity = intensity.max(f.floor);
         }
     }
     for (k, kind) in taken {
@@ -182,91 +96,86 @@ pub(super) fn burn(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>)
             },
         });
     }
-    if alive
-        && state.units[i].kind == UnitKind::Submarine
-        && state.fire.burning(id)
-        && let Some(crew) = state.crew.get_mut(id)
-    {
-        crew.set_repairing(true);
-    }
 }
 
-/// Once a second: damage to the hull, boat compartments and crew from the fires.
+/// Once a second: damage to a ship's hull girder from its fires (together capped).
 pub(super) fn burn_damage(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
     let r = &state.fire.rows[i];
-    let mut structure: Vec<(f64, f64, Option<usize>)> = Vec::new();
-    for f in r
+    let mut structure: Vec<(f64, f64)> = r
         .fires
         .iter()
-        .enumerate()
-        .filter_map(|(a, f)| Some((a, f.as_ref()?)))
-    {
-        let (a, f) = f;
-        let za = &r.zones[a];
-        let rate = if za.compartment.is_some() {
-            BOAT_FIRE_DAMAGE
-        } else {
-            FIRE_STRUCTURE
-        };
-        structure.push((f.intensity * rate, -za.centre.z, za.compartment));
-    }
+        .zip(r.zones.iter())
+        .filter(|(_, z)| z.compartment.is_none())
+        .filter_map(|(f, z)| Some((f.as_ref()?.intensity * FIRE_STRUCTURE, -z.centre.z)))
+        .collect();
     // A ship's girder: the fires' load together, capped.
-    let load: f64 = structure
-        .iter()
-        .filter(|s| s.2.is_none())
-        .map(|s| s.0 / FIRE_STRUCTURE)
-        .sum();
+    let load: f64 = structure.iter().map(|s| s.0 / FIRE_STRUCTURE).sum();
     if load > FIRE_STRUCTURE_CAP {
         let k = FIRE_STRUCTURE_CAP / load;
-        for s in structure.iter_mut().filter(|s| s.2.is_none()) {
+        for s in &mut structure {
             s.0 *= k;
         }
     }
-    for (amount, along, compartment) in structure {
-        damage::fire_damage(state, id, amount, along, compartment, events);
-        if let Some(c) = compartment {
-            burn_crew(state, id, c, amount / BOAT_FIRE_DAMAGE);
+    for (amount, along) in structure {
+        damage::fire_damage(state, id, amount, along, None, events);
+    }
+}
+
+/// A boat's rooms play their data's named effects (`Zones.cfg` `Effect<n>`: `#dc_bubbles`,
+/// `#Oil_trace`; twoteam/damage_control_spec_two_team.md 2.2 (D, A)) by the room's own
+/// structure damage (`damage::DamageState::location_damage`, which repairs bring down),
+/// dived and surfaced alike: each time the damage changes the line with the highest
+/// percent reached takes over (a `ZoneEffect`); below the lowest line the effect stops
+/// (`ZoneEffectStopped`) and starts afresh once the room is damaged past it again. The
+/// zone's `effects_done` holds the bit of the line playing.
+pub(super) fn boat_effects(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
+    let i = id.index();
+    let tick = state.tick;
+    let zones = state.fire.rows[i].zones.clone();
+    for (k, z) in zones.iter().enumerate() {
+        let Some(place) = z
+            .compartment
+            .filter(|_| !z.effects.is_empty())
+            .and_then(damage::equipment::location_of_hull)
+        else {
+            continue;
+        };
+        let share = state.damage.location_damage(id, place);
+        let line = z
+            .effects
+            .iter()
+            .enumerate()
+            .take(32)
+            .filter(|(_, e)| share >= e.start)
+            .max_by(|a, b| a.1.start.total_cmp(&b.1.start))
+            .map(|(n, _)| n);
+        let playing = line.map_or(0, |n| 1u32 << n);
+        let done = &mut state.fire.rows[i].effects_done[k];
+        if *done == playing {
+            continue;
+        }
+        let was = std::mem::replace(done, playing);
+        match line {
+            Some(n) => events.push(SimEvent {
+                tick,
+                kind: SimEventKind::ZoneEffect {
+                    unit: id,
+                    zone: k as u16,
+                    position: world_position(&state.bodies[i], z.centre),
+                    name: z.effects[n].name.clone(),
+                },
+            }),
+            None if was != 0 => events.push(SimEvent {
+                tick,
+                kind: SimEventKind::ZoneEffectStopped {
+                    unit: id,
+                    zone: k as u16,
+                },
+            }),
+            None => {}
         }
     }
-}
-
-/// The crew compartment of a boat compartment (stern first, `damage::BOAT_COMPARTMENTS`).
-pub(super) fn crew_compartment(c: usize) -> crate::crew::Compartment {
-    use crate::crew::Compartment as C;
-    [
-        C::SternTorpedo,
-        C::ElectricEngines,
-        C::DieselEngines,
-        C::SternQuarters,
-        C::CommandRoom,
-        C::RadioRoom,
-        C::BowQuarters,
-        C::BowTorpedo,
-    ][c.min(7)]
-}
-
-/// A boat fire of `intensity` may burn a man in its compartment (checked every 10 s).
-pub(super) fn burn_crew(state: &mut SimState, id: UnitId, c: usize, intensity: f64) {
-    if !(state.tick.0 / u64::from(TICKS_PER_SECOND)).is_multiple_of(10) {
-        return;
-    }
-    let (seed, tick) = (state.seed, state.tick);
-    let Some(crew) = state.crew.get_mut(id) else {
-        return;
-    };
-    if unit_random(seed, tick, id, Stream::FireCrewBurn.salt() + c as u64)
-        >= BURN_CHANCE * intensity
-    {
-        return;
-    }
-    let men = crew.members_in(crew_compartment(c));
-    if men.is_empty() {
-        return;
-    }
-    let pick = (unit_random(seed, tick, id, Stream::FireCrewPick.salt() + c as u64)
-        * men.len() as f64) as usize;
-    let _ = crew.wound(men[pick.min(men.len() - 1)], BURN_DAMAGE);
 }
 
 /// Burning oil spreads to its radius, burns, dies down and goes.

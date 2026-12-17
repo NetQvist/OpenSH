@@ -10,51 +10,78 @@ fn level_bomber(state: &SimState, id: UnitId) -> bool {
         .is_some_and(|p| p.level_bomber)
 }
 
-/// Spacing of the stick on the water (m): a level bomber's [`LEVEL_STICK_SPACING`], else
-/// [`STICK_SPACING`].
-fn stick_spacing(state: &SimState, id: UnitId) -> f64 {
+/// Half-width of the release window (m) of a crew of `skill` (0.2 green .. 1 elite):
+/// 500 - 450 x skill, 410 m to 50 m (twoteam/behaviour_spec_two_team.md 11.5 (A)).
+pub fn release_half_width(skill: f64) -> f64 {
+    (RELEASE_WINDOW_BASE - RELEASE_WINDOW_PER_SKILL * skill.clamp(0.0, 1.0)).max(0.0)
+}
+
+/// The window a pass of `stores` stores releases in (m, half-width): the crew's, and for a
+/// level bomber 40 m more per extra bomb.
+fn window_of(state: &SimState, id: UnitId, stores: usize) -> f64 {
+    let base = release_half_width(crate::asw::crew_skill(state, id));
     if level_bomber(state, id) {
-        LEVEL_STICK_SPACING
+        base + RELEASE_WINDOW_PER_EXTRA_BOMB * stores.saturating_sub(1).min(1000) as f64
     } else {
-        STICK_SPACING
+        base
     }
 }
 
-/// Starts a run: the stick size and this run's aiming errors.
+/// How early in its window a level bomber's stick goes (m ahead of the ideal point), drawn
+/// from the uniform `u`: about half a window on average (twoteam/behaviour_spec_two_team.md
+/// 11.5 (A)).
+fn early_by(window: f64, u: f64) -> f64 {
+    window * u
+}
+
+/// The release rate (per s) of an aircraft other than a level bomber inside its window:
+/// its ground speed over half of (the distance left to the drop point + the window), at most
+/// [`RELEASE_RATE_MAX`] (twoteam/behaviour_spec_two_team.md 11.5 (A)); drawn afresh every
+/// moment, after a release as before.
+pub fn release_rate(speed: f64, ahead: f64, window: f64) -> f64 {
+    let half = (ahead + window).max(0.0) / 2.0;
+    if half <= 0.0 {
+        return RELEASE_RATE_MAX;
+    }
+    (speed.max(0.0) / half).min(RELEASE_RATE_MAX)
+}
+
+/// The largest cross-track miss at which a store is let go (m): 50 m plus a tenth of the
+/// height for a crew without skill, less as the skill grows (twoteam/behaviour_spec_two_team.md
+/// 11.5 (A)). Nothing is drawn at random across the track.
+pub fn cross_limit(skill: f64, height: f64) -> f64 {
+    CROSS_LIMIT_BASE + (1.0 - skill.clamp(0.0, 1.0)) * CROSS_HEIGHT_SHARE * height.max(0.0)
+}
+
+/// Starts a run: the stick size, and for a level bomber how early in the window it goes.
 pub(super) fn start_run(state: &mut SimState, id: UnitId) {
     let i = id.index();
-    let h = state.bodies[i].position.y.max(1.0);
     let usable = state.air.rows[i]
         .target
         .and_then(|t| prey_of(state, t))
         .map_or(0, |prey| usable_stores(&state.air.rows[i].stores, prey));
-    let seed = state.seed;
-    let tick = state.tick;
-    let u = |salt: u64| unit_random(seed, tick, id, Stream::BombRun.salt() + salt);
-    let along = crate::guns::ballistics::normal(u(1), u(2)) * (ALONG_ERROR + ALONG_ERROR_PER_M * h);
-    let cross = crate::guns::ballistics::normal(u(3), u(4)) * CROSS_ERROR;
-    // A torpedo goes alone.
     let level = level_bomber(state, id);
-    let stick = if torpedo_next(state, id) {
-        1
-    } else if level {
-        // A level bomber's whole load in one pass (twoteam/behaviour_spec_two_team.md 2.10 (A)).
-        usize::MAX
+    // The aircraft's level-bomber setting decides (twoteam/behaviour_spec_two_team.md 2.10
+    // (A)): a level bomber drops its whole load in one pass as a stick; any other aircraft
+    // one store per release, several in a pass when the chance comes again, and more passes
+    // while stores remain. Aerial torpedoes go the same way (11.5 (A)).
+    let along = if level {
+        let u = unit_random(state.seed, state.tick, id, Stream::BombRun.salt() + 1);
+        early_by(window_of(state, id, usable), u)
     } else {
-        STICK
+        0.0
     };
     let r = &mut state.air.rows[i];
     r.phase = AttackPhase::Run;
     r.run = Run {
         released: 0,
-        stick: usable.min(stick),
+        stick: usable,
         along_error: along,
-        cross_error: cross,
         next: 0.0,
     };
 }
 
-/// In the run: release the stick when the impact point reaches the target.
+/// In the run: let stores go as the impact point reaches the target.
 pub(super) fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
     let body = state.bodies[i];
@@ -67,8 +94,11 @@ pub(super) fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEven
         let age = (state.tick.0 - r.datum_at.0) as f64 * DT;
         (r.datum + r.datum_velocity * age, r.datum_velocity)
     };
+    // The store leaves with the aircraft's own velocity (11.5 (A)): in a dive it falls the
+    // height in less time than from level flight.
     let h = body.position.y.max(0.0);
-    let fall = (2.0 * h / G).sqrt();
+    let vy = body.vertical_speed;
+    let fall = (vy + (vy * vy + 2.0 * G * h).sqrt()) / G;
     let fwd = body.forward();
     let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
     let impact = body.position + fwd * body.speed * fall;
@@ -77,51 +107,52 @@ pub(super) fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEven
     let ahead = d.x * fwd.x + d.z * fwd.z;
     let across = d.x * right.x + d.z * right.z;
     let run = r.run;
-    let half_stick = (run.stick.saturating_sub(1)) as f64 * stick_spacing(state, id) / 2.0;
-    let mut released_now = false;
-    let mut aim = body.heading;
-    if run.released == 0 && torpedo_next(state, id) {
-        // A torpedo: dropped when its point of entry is within its dropping range of the
-        // target, the aircraft headed within the limit of the torpedo's course to it.
-        match torpedo::drop_course(impact, tp + tv * fall, tv, run.along_error) {
-            torpedo::Drop::Wait => return,
-            torpedo::Drop::Missed => {
-                state.air.rows[i].phase = AttackPhase::Breakaway;
-                return;
-            }
-            torpedo::Drop::Release { course, range } => {
-                if flight::angle_to(body.heading, course).abs() > torpedo::AIM_LIMIT {
-                    state.air.rows[i].phase = AttackPhase::Breakaway;
-                    return;
-                }
-                // The across error of the run, as an angle at the dropping range.
-                aim = course + run.cross_error / range.max(1.0);
-                released_now = true;
-            }
-        }
-    } else if run.released == 0 {
-        if ahead <= half_stick + run.along_error {
-            if across.abs() > CROSS_LIMIT {
-                // Not lined up: fly on and come round again.
-                state.air.rows[i].phase = AttackPhase::Breakaway;
-                return;
-            }
-            released_now = true;
-        } else if ahead < -200.0 {
-            state.air.rows[i].phase = AttackPhase::Breakaway;
-            return;
-        }
-    } else {
+    let level = level_bomber(state, id);
+    let window = window_of(state, id, run.stick);
+    let released_now = if level && run.released > 0 {
+        // A level bomber's later stores follow by the stick's spacing.
         let r = &mut state.air.rows[i];
         r.run.next -= DT;
-        released_now = r.run.next <= 0.0;
-    }
+        r.run.next <= 0.0
+    } else {
+        if ahead < -window {
+            // Past the window: fly on and come round again.
+            let r = &mut state.air.rows[i];
+            if r.run.released > 0 {
+                r.attacks += 1;
+            }
+            r.phase = AttackPhase::Breakaway;
+            return;
+        }
+        // Let go only inside the window, with the target ahead and more than 20 m below,
+        // and the path within the skill's cross-track limit (twoteam/behaviour_spec_two_team.md
+        // 11.5 (A)).
+        let to = tp - body.position;
+        let target_ahead = to.x * fwd.x + to.z * fwd.z > 0.0;
+        let skill = crate::asw::crew_skill(state, id);
+        if ahead > window
+            || !target_ahead
+            || body.position.y - tp.y < RELEASE_MIN_ABOVE_TARGET
+            || across.abs() > cross_limit(skill, body.position.y)
+        {
+            return;
+        }
+        if level {
+            let half_stick = run.stick.saturating_sub(1) as f64 * LEVEL_STICK_SPACING / 2.0;
+            ahead <= half_stick + run.along_error
+        } else {
+            // Within the larger of 3 s of flight and 250 m of the target, then a chance
+            // every moment.
+            let gate = (RELEASE_GATE_TIME * body.speed).max(RELEASE_GATE_MIN);
+            let u = unit_random(state.seed, state.tick, id, Stream::BombRun.salt() + 8);
+            horizontal(to) <= gate && u < release_rate(body.speed, ahead, window) * DT
+        }
+    };
     if !released_now {
         return;
     }
     // A ship takes bombs and straight torpedoes only (depth charges stay aboard for a
     // boat).
-    let spacing = stick_spacing(state, id);
     let pick = prey_of(state, t).and_then(|prey| next_store(&state.air.rows[i].stores, prey));
     let r = &mut state.air.rows[i];
     let Some(store) = pick.map(|k| r.stores.remove(k)) else {
@@ -129,14 +160,16 @@ pub(super) fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEven
         return;
     };
     r.run.released += 1;
-    r.run.next = spacing / body.speed.max(1.0);
+    r.run.next = LEVEL_STICK_SPACING / body.speed.max(1.0);
+
     if let Some(t) = r.target {
         // The stick falling makes the attack plain even to a boat that never saw the
         // aircraft.
         announce(state, id, t, true, events);
     }
     let r = &mut state.air.rows[i];
-    let position = body.position + right * r.run.cross_error;
+    // The store leaves with the aircraft's own velocity and falls freely (11.5 (A)).
+    let position = body.position;
     let velocity = fwd * body.speed + DVec3::Y * body.vertical_speed;
     // The first stick of depth charges of an aircraft brings a homing torpedo along
     // where the data set has them (`homing`).
@@ -161,7 +194,7 @@ pub(super) fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEven
         velocity,
         params: store,
         target: Some(t),
-        aim,
+        aim: body.heading,
     });
     if let Some(t) = homing {
         homing::drop(state, id, t, impact, events);
@@ -284,5 +317,41 @@ pub(super) fn fall(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>)
             tick: state.tick,
             kind: SimEventKind::AircraftCrashed { unit: id, position },
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_release_window_narrows_with_skill() {
+        // 11.5 (A): half-width 500 - 450 x skill, 410 m green to 50 m elite.
+        assert!((release_half_width(0.2) - 410.0).abs() < 1e-9);
+        assert!((release_half_width(1.0) - 50.0).abs() < 1e-9);
+        assert!(release_half_width(0.6) < release_half_width(0.4));
+    }
+
+    #[test]
+    fn skill_tightens_the_cross_track_miss() {
+        // 50 m + (1 - skill) x a tenth of the height.
+        assert!((cross_limit(1.0, 300.0) - 50.0).abs() < 1e-9);
+        assert!((cross_limit(0.2, 300.0) - 74.0).abs() < 1e-9);
+        assert!(cross_limit(0.2, 300.0) > cross_limit(0.6, 300.0));
+    }
+
+    #[test]
+    fn the_release_chance_is_drawn_every_moment_and_grows_towards_the_drop_point() {
+        // 11.5 (A): ground speed / half of (distance left + window), at most 4 a second.
+        assert!((release_rate(100.0, 300.0, 100.0) - 0.5).abs() < 1e-12);
+        assert!(release_rate(100.0, 0.0, 100.0) > release_rate(100.0, 300.0, 100.0));
+        assert_eq!(release_rate(100.0, -100.0, 100.0), RELEASE_RATE_MAX);
+        assert_eq!(release_rate(100.0, 20.0, 30.0), RELEASE_RATE_MAX);
+        // A level bomber goes about half a window early on average.
+        let mean = (0..1000)
+            .map(|k| early_by(100.0, (f64::from(k) + 0.5) / 1000.0))
+            .sum::<f64>()
+            / 1000.0;
+        assert!((mean - 50.0).abs() < 0.1);
     }
 }

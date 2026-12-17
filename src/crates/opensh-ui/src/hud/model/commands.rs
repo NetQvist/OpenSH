@@ -163,6 +163,14 @@ pub enum PageCommand {
     RecognitionSelect,
     /// Notepad range sheet: start a stadimeter measurement (`Get angle`).
     Stadimeter,
+    /// Notepad page: the expert / casual targeting button was clicked (switch it over).
+    ExpertTargeting,
+    /// Chronometer: a click on the face (first starts the stopwatch, second stops it, third
+    /// resets it to 0; `documentation/game/periscope-and-tdc.md`).
+    Chronometer,
+    /// Chronometer: the launched-torpedo icon at this place (top first) was clicked; its
+    /// time shows on the red needle.
+    SelectTorpedo(usize),
     /// Captain's log: a new entry written by the player.
     LogEntry(String),
     /// Radio messages: send a status report.
@@ -280,10 +288,14 @@ pub struct DamageCompartmentModel {
     pub level: u8,
     /// Water in it, 0..1 of its volume.
     pub flooding: f32,
-    /// Seconds until the damage is down to 30 % (the "clock damage till 30 %" position;
-    /// `None`: no damage or nobody working), as the page shows it (the packs: rounded up to
-    /// whole hours, `DamageModel::estimate_hours`).
+    /// Seconds until its damage is down to nothing (`None`: no damage or nobody working),
+    /// as the page shows it (the packs: rounded up to whole hours,
+    /// `DamageModel::estimate_hours`). The compartment's info text.
     pub repair_time: Option<f32>,
+    /// The room's repair clock (the "clock damage till 30 %" position, which is only a
+    /// name): seconds until its damage is down to its `Critic Flotation`; `None` below it
+    /// (twoteam/damage_control_spec_two_team.md 5.7 (A)).
+    pub clock_time: Option<f32>,
     /// Seconds until it is full of water (the "clock floodingmax" position).
     pub flood_time: Option<f32>,
     /// Destroyed (red, not repairable).

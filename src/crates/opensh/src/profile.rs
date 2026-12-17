@@ -21,8 +21,7 @@ use opensh_sim::sensors::factors::{
 };
 use opensh_sim::supplies::AirModel;
 use opensh_sim::tuning::{
-    BadWeatherLimit, DieselOverload, FailurePeriod, FatigueImmunity, SilentSeepage, SnorkelWind,
-    StormReload, Tuning,
+    BadWeatherLimit, DieselOverload, FailurePeriod, SilentSeepage, SnorkelWind, StormReload, Tuning,
 };
 use opensh_sim::weapons::KNOT;
 use opensh_sim::{AttentionReason, SimEvent, SimEventKind, SimState, UnitKind};
@@ -141,7 +140,7 @@ impl SetRules {
         SetRules {
             profile: profile.profile.id,
             world: world_rules(&profile.settings),
-            reports: report_rules(&profile.settings),
+            reports: report_rules(vfs, &profile.settings),
             optics: std::sync::Arc::new(read_optics(vfs)),
             cameras: std::sync::Arc::new(crate::station_eye::read_cameras(vfs)),
         }
@@ -154,13 +153,8 @@ impl SetRules {
     }
 }
 
-/// The officers' report rules of a data set (`opensh_gamesound::events::ReportRules`): profile
-/// `[REPORTS]` `RangeSteps` ("bound:step" pairs in metres, ascending, then the step beyond
-/// the last bound), `SmokeInterval` (hours between smoke reports; empty: none),
-/// `SmokeGroup` (ships), `IncomingTorpedo` (the aircraft homing-torpedo warning) and the
-/// visibility report's depths `VisibilityHiddenBelow` / `VisibilityClearBelow` (m). The
-/// data has no answer; stock: none.
-pub fn report_rules(settings: &ProfileSettings) -> opensh_gamesound::events::ReportRules {
+/// The report rules the profile alone gives: `[REPORTS] RangeSteps`.
+pub fn range_rules(settings: &ProfileSettings) -> opensh_gamesound::events::ReportRules {
     let mut rules = opensh_gamesound::events::ReportRules::default();
     if let Some(r) = settings.get_list("REPORTS", "RangeSteps") {
         log_value("RangeSteps", &r);
@@ -175,6 +169,21 @@ pub fn report_rules(settings: &ProfileSettings) -> opensh_gamesound::events::Rep
             }
         }
     }
+    rules
+}
+
+/// The officers' report rules of a data set (`opensh_gamesound::events::ReportRules`): profile
+/// `[REPORTS]` `RangeSteps` ("bound:step" pairs in metres, ascending, then the step beyond
+/// the last bound), `SmokeInterval` (hours between smoke reports; empty: none; the group
+/// size is the data's `Small Contact Min Size`, `Contacts.cfg`, read from `vfs`),
+/// `IncomingTorpedo` (the aircraft homing-torpedo warning) and the
+/// visibility report's depths `VisibilityHiddenBelow` / `VisibilityClearBelow` (m). The
+/// data has no answer; stock: none.
+pub fn report_rules(
+    vfs: &Vfs,
+    settings: &ProfileSettings,
+) -> opensh_gamesound::events::ReportRules {
+    let mut rules = range_rules(settings);
     for (key, slot) in [
         ("VisibilityHiddenBelow", &mut rules.visibility_hidden_below),
         ("VisibilityClearBelow", &mut rules.visibility_clear_below),
@@ -189,9 +198,12 @@ pub fn report_rules(settings: &ProfileSettings) -> opensh_gamesound::events::Rep
         .filter(|r| r.value > 0.0);
     if let Some(r) = interval {
         log_value("SmokeInterval", &r);
-        let group = settings
-            .get_i64("REPORTS", "SmokeGroup")
-            .map_or(2, |g| g.value.max(1) as usize);
+        // A group of at least `Small Contact Min Size` ships (stock 3, the packs 4;
+        // twoteam/crew_reports_spec_two_team.md 10.1, 9.1 (A)): the data's.
+        let group = opensh_campaign::world::RadioContacts::load(vfs)
+            .sizes
+            .small
+            .max(1);
         rules.smoke = Some(opensh_gamesound::events::SmokeRule {
             group,
             interval: r.value * 3600.0,

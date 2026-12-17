@@ -80,9 +80,9 @@ pub struct Career {
     pub decorations: Vec<Decoration>,
     /// The captain's log: what happened, when.
     pub log: Vec<LogEntry>,
-    /// The other boats' ships and tonnage sunk over the career, from the patrols' world
-    /// (`world::BoatAttacks::tally`), for the aces list (`awards::Aces::standings_with`).
-    pub other_boats: Vec<crate::awards::OtherBoat>,
+    /// Men killed on the patrol that is being closed ([`Career::crew_returned`]); the patrol's
+    /// record takes it ([`PatrolRecord::deaths`]).
+    pub patrol_deaths: u32,
 }
 
 /// An entry of the captain's log.

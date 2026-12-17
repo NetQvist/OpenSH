@@ -1,7 +1,7 @@
-//! Forests on the land around the eye (`documentation/rendering/forests.md`): the patches of
-//! `Terrain/Forests` stamped onto the terrain types that carry them on the mission's day
-//! ([`opensh_world::forests`]), drawn as instances of the kit's tree models
-//! ([`opensh_render::forest`]).
+//! Forests on the land around the eye (`documentation/rendering/forests.md`): one patch of
+//! `Terrain/Forests` per coastal 5 km square without buildings, of the terrain type the
+//! square carries on the mission's day ([`opensh_world::forests`]), drawn as instances of
+//! the kit's tree models ([`opensh_render::forest`]).
 //!
 //! A worker thread loads the patches and builds the tree kit's scene (uploaded on the render
 //! thread a slice per frame, as a harbour area), then stamps square blocks of
@@ -9,7 +9,7 @@
 //! for; those beyond it plus two blocks are dropped. Trees are CPU data only (32 bytes
 //! each); the GPU holds the kit once.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
@@ -26,7 +26,7 @@ use opensh_render::{
     DrawInstance, ForestBatch, ForestSettings, ForestTree, Renderer, SceneUpload, UploadedScene,
 };
 use opensh_vfs::Vfs;
-use opensh_world::forests::{ForestRules, ForestSet, place_block};
+use opensh_world::forests::{ForestRules, ForestSet, TILE, TileSite, place_block};
 
 use super::LandData;
 
@@ -42,6 +42,67 @@ fn block_distance(key: BlockKey, x: f64, z: f64) -> f64 {
     let dx = (x0 - x).max(0.0).max(x - (x0 + FOREST_BLOCK));
     let dz = (z0 - z).max(0.0).max(z - (z0 + FOREST_BLOCK));
     dx.hypot(dz)
+}
+
+/// Samples per side of a forest square when looking for its coast: every [`COAST_STEP`]
+/// over the square, both edges included (26 × 26 points; twoteam/behaviour_spec_two_team.md
+/// 5.16 (A)).
+const COAST_SAMPLES: usize = 26;
+
+/// Distance between the coast samples (metres; twoteam/behaviour_spec_two_team.md 5.16 (A)).
+const COAST_STEP: f64 = 200.0;
+
+/// The world as the forest squares see it: the terrain, the land cover's types and the
+/// squares that hold buildings (a harbour or settlement with a placement file).
+struct Site<'a> {
+    ground: TerrainGround,
+    cover: &'a opensh_world::LandCover,
+    built: HashSet<(i64, i64)>,
+    /// Per square, whether it is coastal and unbuilt.
+    squares: HashMap<(i64, i64), bool>,
+    min_height: f32,
+}
+
+impl Site<'_> {
+    /// True if the square is coastal: its highest sample at least `min_height` and its
+    /// lowest below sea level (not a share of the square: one high and one low point do).
+    fn coastal(&mut self, i: i64, j: i64) -> bool {
+        let (x0, z0) = (i as f64 * TILE, j as f64 * TILE);
+        let (mut high, mut low) = (f32::MIN, f32::MAX);
+        for a in 0..COAST_SAMPLES {
+            for b in 0..COAST_SAMPLES {
+                let h = self
+                    .ground
+                    .height(x0 + a as f64 * COAST_STEP, z0 + b as f64 * COAST_STEP)
+                    as f32;
+                high = high.max(h);
+                low = low.min(h);
+            }
+        }
+        high >= self.min_height && low < 0.0
+    }
+}
+
+impl TileSite for Site<'_> {
+    fn forested(&mut self, i: i64, j: i64) -> bool {
+        if self.built.contains(&(i, j)) {
+            return false;
+        }
+        if let Some(known) = self.squares.get(&(i, j)) {
+            return *known;
+        }
+        let coastal = self.coastal(i, j);
+        self.squares.insert((i, j), coastal);
+        coastal
+    }
+
+    fn type_at(&self, x: f64, z: f64) -> u8 {
+        self.cover.type_at(WorldPos::new(x, 0.0, z).to_geo())
+    }
+
+    fn ground(&mut self, x: f64, z: f64) -> f32 {
+        self.ground.height(x, z) as f32
+    }
 }
 
 /// What the worker sends back.
@@ -273,9 +334,24 @@ impl Worker {
                     }
                 };
                 drop(cache);
-                let rules = ForestRules::of(&cover.texturing);
-                let type_at = |x: f64, z: f64| cover.type_at(WorldPos::new(x, 0.0, z).to_geo());
-                let mut ground = TerrainGround::new(data.db.clone());
+                let rules = ForestRules::default();
+                let built = data
+                    .locations
+                    .locations
+                    .iter()
+                    .filter(|l| l.file.is_some())
+                    .map(|l| {
+                        let w = l.world().0;
+                        ((w.x / TILE).floor() as i64, (w.z / TILE).floor() as i64)
+                    })
+                    .collect();
+                let mut site = Site {
+                    ground: TerrainGround::new(data.db.clone()),
+                    cover: &cover,
+                    built,
+                    squares: HashMap::new(),
+                    min_height: rules.min_height,
+                };
                 let mut placed = Vec::new();
                 while let Ok(key) = rx.recv() {
                     let (x0, z0) = (key.0 as f64 * FOREST_BLOCK, key.1 as f64 * FOREST_BLOCK);
@@ -283,10 +359,9 @@ impl Worker {
                     place_block(
                         &set,
                         &by_type,
-                        &type_at,
+                        &mut site,
                         rules,
                         [x0, z0, x0 + FOREST_BLOCK, z0 + FOREST_BLOCK],
-                        &mut |x, z| ground.height(x, z) as f32,
                         &mut placed,
                     );
                     let trees = placed
@@ -299,7 +374,7 @@ impl Worker {
                                 .flatten()?;
                             Some(ForestTree {
                                 position: DVec3::new(t.x, f64::from(t.y), t.z),
-                                rotation,
+                                rotation: Quat::from_rotation_y(t.yaw) * rotation,
                                 kind,
                                 rank: t.rank,
                             })

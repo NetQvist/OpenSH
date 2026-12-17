@@ -54,7 +54,7 @@ Module `seabed` (`src/crates/opensh-sim/src/seabed.rs`), run right after physics
   it has once been clear of it. So does a unit that comes into play (`detail`) below the
   floor: out of play no floor is looked at (`SeabedState::enter_play`).
 - *Wrecks*: a lost unit comes to rest with its keel on the floor under it (`damage`,
-  "Sinking motion"; without a floor at 150 m, `WRECK_REST_DEPTH`) and stays there; its oil
+  "Sinking motion"; without a floor at 500 m, `WRECK_REST_DEPTH`, twoteam/behaviour_spec_two_team.md 7.6 (A)) and stays there; its oil
   slick and debris stay on the surface ("Hazards and aftermath", "Aftermath").
 - *Outputs*: `SimEventKind::SeabedContact { unit, speed, damaged }` once per contact (a
   `Damaged` follows a damaging one); `PlayerView::depth_under_keel` (least along the hull,

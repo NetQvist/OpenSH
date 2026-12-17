@@ -18,7 +18,7 @@ and `fire` goes through the TDC as the fire key does, as headless. Example:
 | `telegraph stop\|slow\|third\|standard\|full\|flank\|slow-astern\|half-astern\|full-astern\|emergency-astern` | telegraph |
 | `course <deg>` / `turn <deg>` | steer to a course / change the ordered course |
 | `rudder <deg>` | hold the rudder (positive = starboard) |
-| `depth <m>`, `deeper`, `shallower`, `surface`, `periscope`, `crash` | depth orders |
+| `depth <m>`, `deeper`, `shallower`, `dive`, `surface`, `periscope`, `crash` | depth orders (`dive`: the D key, on down towards `MaxDepth`) |
 | `periscope up` / `periscope down` / `periscope stop` [`obs`] | raise / lower the attack (with `obs` the observation) periscope all the way, or stop it where it is (`Action::PeriscopeStop`); a headless run looking through a periscope (`--view periscope`, `--station attack-periscope`/`obs-periscope`) starts with it raised and keeps it up as a player at the station would: on a data set with a periscope speed limit (GWX 7 kn, OAE 7.5 kn) the simulation lowers it while the boat is faster, and the run orders it up again once she is slow enough (`Session::station_scope`); a scripted order for that periscope ends this |
 | `fire [tube] [bearing=<deg>] [depth=<m>] [speed=<n>]` | fire; tubes count from 0. Without `bearing=` through the TDC as the fire key does: the tube, depth and speed set on it, the view bearing as its input unless it is locked, then along its solution; with `bearing=` straight on that course, bypassing the TDC |
 | `tdc lock` / `tdc unlock` | lock on the contact nearest the view bearing / unlock |

@@ -3,10 +3,11 @@
 use super::*;
 
 /// Why men cannot be sent into a hull compartment of the boat (`None`: they can, or it is
-/// not a hull compartment): destroyed ("Compartment destroyed!" 416, the quarters' 415) or
-/// flooded to [`INACCESSIBLE_FLOODING`] ("Compartment flooded!" 381, the quarters' 380).
-/// Shared by the damage-control team's orders and the crew's moves (*our reading* of the
-/// data's lines: when they are given is not observed).
+/// not a hull compartment): damaged to [`WRECKED_ROOM`] or destroyed ("Compartment
+/// destroyed!" 416, the quarters' 415) or flooded to [`INACCESSIBLE_FLOODING`]
+/// ("Compartment flooded!" 381, the quarters' 380). Shared by the damage-control team's
+/// orders and the crew's moves (twoteam/damage_control_spec_two_team.md 4.1 (A); the
+/// quarters' own lines are *our reading*).
 pub fn blocked(
     state: &SimState,
     unit: UnitId,
@@ -17,7 +18,7 @@ pub fn blocked(
     row.hull.filter(|h| h.submarine)?;
     let c = equipment::hull_index(at).filter(|&c| c < row.capacity.len() && row.present(c))?;
     let quarters = at.is_quarters();
-    if row.destroyed[c] {
+    if row.destroyed[c] || structure_share(row, c) >= WRECKED_ROOM {
         return Some(if quarters {
             CrewRefusal::QuartersDestroyed
         } else {
@@ -125,18 +126,29 @@ pub(in crate::damage) fn upkeep(state: &mut SimState, id: UnitId, events: &mut V
             },
         });
     }
+    // The work is done in steps of one second's worth once a second has gathered
+    // ([`WORK_STEP_TICKS`]); between them nobody's work shows, but the team still works.
+    let dt = if tick.0.is_multiple_of(WORK_STEP_TICKS) {
+        WORK_STEP_TICKS as f64 * DT
+    } else {
+        0.0
+    };
     let mut team_working = false;
     for &place in &places {
-        team_working |= work_at(&env, row, place, at, id, tick, events);
+        team_working |= work_at(&env, row, place, at, id, tick, dt, events);
     }
     if let Some(crew) = state.crew.get_mut(id) {
         crew.set_repairing(team_working);
     }
 }
 
-/// The repair work at `place` this tick (the team there when `at` is `place`): leaks first,
-/// then the structure, then the most damaged equipment. Returns whether the team worked
+/// The repair work at `place` this tick (the team there when `at` is `place`): every job
+/// at once, each at the place's full speed (twoteam/damage_control_spec_two_team.md 4.6
+/// (A)): leaks sealed, the water standing in the room cleared while any hole still lets
+/// water in (spec 5.5), the structure and its hole mended together (5.4), every damaged item
+/// repaired, `dt` seconds' worth (0: no step this tick). Returns whether the team works
 /// (a step of [`upkeep`]).
+#[allow(clippy::too_many_arguments)]
 fn work_at(
     env: &Env,
     row: &mut Row,
@@ -144,22 +156,27 @@ fn work_at(
     at: Option<Compartment>,
     id: UnitId,
     tick: crate::time::Tick,
+    dt: f64,
     events: &mut Vec<SimEvent>,
 ) -> bool {
-    let mut team_working = false;
     let team_here = at == Some(place);
+    let speed = env.speed(row, place, team_here);
+    if speed <= 0.0 {
+        return false;
+    }
+    let team_working = team_here && env.team > 0.0 && env.team_strength > 0.0;
+    if dt <= 0.0 {
+        return team_working;
+    }
     let (local, team) = env.power(row, place, team_here);
     let hull = equipment::hull_index(place);
-    // Leaks first.
+    // Leaks (scripted and sea-floor leaks) are sealed at their own rate.
     if let Some(c) = hull
         && row.leak[c] > 0.0
+        && (local > 0.0 || team > 0.0)
     {
-        if local <= 0.0 && team <= 0.0 {
-            return team_working;
-        }
-        let decay = (-DT * local.max(team) / LEAK_REPAIR_TIME).exp();
+        let decay = (-dt * local.max(team) / LEAK_REPAIR_TIME).exp();
         row.leak[c] *= decay;
-        team_working |= team > 0.0;
         if row.leak[c] < LEAK_STOPPED {
             row.leak[c] = 0.0;
             events.push(SimEvent {
@@ -170,100 +187,111 @@ fn work_at(
                 },
             });
         }
-        return team_working;
     }
-    // Then the water standing in the room: the crew clears it at the repair pace (a whole
-    // room in [`FLOOD_CLEAR_PACE`] at speed 1; the realism switch slows it as every repair),
-    // unless a hole in the structure still lets water in (its structure is mended first).
+    // The water standing in the room: cleared at the repair pace (a whole room in
+    // [`FLOOD_CLEAR_PACE`] at speed 1; the realism switch slows it as every repair), even
+    // while the sea still comes in (the level falls only when the clearing beats the
+    // inflow, spec 5.5).
     if let Some(c) = hull
-        && !row.destroyed[c]
         && row.flooded[c] > 0.0
-        && row.hole_inflow(c) <= 0.0
     {
-        let clear = env.clear_speed(row, place, team_here);
-        if clear <= 0.0 {
-            return team_working;
-        }
         row.flooded[c] = (row.flooded[c]
-            - row.capacity[c] * clear * DT / (FLOOD_CLEAR_PACE * env.slow))
+            - row.capacity[c] * speed * dt / (FLOOD_CLEAR_PACE * env.slow))
             .max(0.0);
-        team_working |= team_here && env.team > 0.0 && env.team_strength > 0.0;
-        return team_working;
     }
-    // Then the structure, then the equipment, most damaged first, at the basic pace
-    // times the crew's speed (the team on top where it works).
-    let speed = env.speed(row, place, team_here);
-    if speed <= 0.0 {
-        return team_working;
-    }
-    let team_helps = team_here && env.team > 0.0 && env.team_strength > 0.0;
-    if let Some(c) = hull.filter(|&c| !row.destroyed[c]) {
-        let share = structure_share(row, c);
-        if share > 0.0 {
-            let cap = row.zone(c).hit_points * ZONE_HP_SCALE;
-            let step = speed * DT / env.pace(share, false);
-            let flooding = row.hole_inflow(c) > 0.0;
-            row.zone_damage[c] = (row.zone_damage[c] - step * cap).max(0.0);
-            // The hole closes with the structure; below `Critic Flotation` the water
-            // stops (`LeakStopped`).
-            row.hole[c] = row.hole[c].min(row.zone_damage[c]);
-            if flooding && row.hole_inflow(c) <= 0.0 {
-                events.push(SimEvent {
-                    tick,
-                    kind: SimEventKind::LeakStopped {
-                        unit: id,
-                        compartment: c as u8,
-                    },
-                });
+    for job in jobs_at(row, place) {
+        match job {
+            Job::Structure(c) => {
+                let cap = row.zone(c).hit_points * ZONE_HP_SCALE;
+                let step = speed * dt / env.pace(false) * cap;
+                let flooding = row.hole_inflow(c) > 0.0;
+                row.zone_damage[c] = (row.zone_damage[c] - step).max(0.0);
+                // The hole shrinks with the damage at the same pace (spec 5.4); below
+                // `Critic Flotation` the water stops (`LeakStopped`).
+                row.hole[c] = (row.hole[c] - step).clamp(0.0, row.zone_damage[c]);
+                if flooding && row.hole_inflow(c) <= 0.0 {
+                    events.push(SimEvent {
+                        tick,
+                        kind: SimEventKind::LeakStopped {
+                            unit: id,
+                            compartment: c as u8,
+                        },
+                    });
+                }
+                if row.zone_damage[c] <= 0.0 {
+                    events.push(SimEvent {
+                        tick,
+                        kind: SimEventKind::CompartmentRepaired {
+                            unit: id,
+                            compartment: c as u8,
+                        },
+                    });
+                }
             }
-            team_working |= team_helps;
-            if row.zone_damage[c] <= 0.0 {
-                events.push(SimEvent {
-                    tick,
-                    kind: SimEventKind::CompartmentRepaired {
-                        unit: id,
-                        compartment: c as u8,
-                    },
-                });
+            // A zone outside the pressure hull: its own structure.
+            Job::Outer(o) => {
+                let Some(z) = row.outer[o] else { continue };
+                let cap = z.hit_points * ZONE_HP_SCALE;
+                let step = speed * dt / env.pace(false);
+                row.outer_damage[o] = (row.outer_damage[o] - step * cap).max(0.0);
+                if row.outer_damage[o] <= 0.0 {
+                    events.push(SimEvent {
+                        tick,
+                        kind: SimEventKind::CompartmentRepaired {
+                            unit: id,
+                            compartment: (super::super::BOAT_COMPARTMENTS.len() + o) as u8,
+                        },
+                    });
+                }
             }
-            return team_working;
+            Job::Item(k) => {
+                let cap = row.equipment[k].hit_points * ZONE_HP_SCALE;
+                let step = speed * dt / env.pace(true);
+                row.item_damage[k] = (row.item_damage[k] - step * cap).max(0.0);
+                super::super::report_item(row, id, k, tick, events);
+            }
         }
-    }
-    // A zone outside the pressure hull: its own structure first, as a compartment's.
-    if let Some(o) = equipment::outer_index(place).filter(|&o| row.outer_damage[o] > 0.0)
-        && let Some(z) = row.outer[o]
-    {
-        let share = row.outer_share(o);
-        let cap = z.hit_points * ZONE_HP_SCALE;
-        let step = speed * DT / env.pace(share, false);
-        row.outer_damage[o] = (row.outer_damage[o] - step * cap).max(0.0);
-        team_working |= team_helps;
-        if row.outer_damage[o] <= 0.0 {
-            events.push(SimEvent {
-                tick,
-                kind: SimEventKind::CompartmentRepaired {
-                    unit: id,
-                    compartment: (super::super::BOAT_COMPARTMENTS.len() + o) as u8,
-                },
-            });
-        }
-        return team_working;
-    }
-    let worst = (0..row.equipment.len())
-        .filter(|&k| {
-            row.equipment[k].location == place && !row.item_destroyed[k] && row.item_damage[k] > 0.0
-        })
-        // The most damaged; the first in data order among equals.
-        .min_by(|&a, &b| item_share(row, b).total_cmp(&item_share(row, a)));
-    if let Some(k) = worst {
-        let share = item_share(row, k);
-        let cap = row.equipment[k].hit_points * ZONE_HP_SCALE;
-        let step = speed * DT / env.pace(share, true);
-        row.item_damage[k] = (row.item_damage[k] - step * cap).max(0.0);
-        team_working |= team_helps;
-        super::super::report_item(row, id, k, tick, events);
     }
     team_working
+}
+
+/// One repair job of a location.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Job {
+    /// A hull compartment's structure (index into the hull rows).
+    Structure(usize),
+    /// A zone outside the pressure hull (tower, casing, flak; index into `outer`).
+    Outer(usize),
+    /// An item of equipment (index into `equipment`).
+    Item(usize),
+}
+
+/// The repair jobs waiting at `place`, all worked at once: the structure (a compartment's or
+/// an outer zone's) and the items. Destroyed parts and items at whole damage wait for port.
+fn jobs_at(row: &Row, place: Compartment) -> Vec<Job> {
+    let mut jobs = Vec::new();
+    if let Some(c) = equipment::hull_index(place)
+        && !row.destroyed[c]
+        && structure_share(row, c) > 0.0
+    {
+        jobs.push(Job::Structure(c));
+    }
+    if let Some(o) = equipment::outer_index(place)
+        && row.outer_damage[o] > 0.0
+        && row.outer[o].is_some()
+    {
+        jobs.push(Job::Outer(o));
+    }
+    jobs.extend(
+        (0..row.equipment.len())
+            .filter(|&k| {
+                row.equipment[k].location == place
+                    && item_repairable(row, k)
+                    && row.item_damage[k] > 0.0
+            })
+            .map(Job::Item),
+    );
+    jobs
 }
 
 /// Flooding levels and the "cannot stop the flooding" report after the water moved: the

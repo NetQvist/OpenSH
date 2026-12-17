@@ -88,6 +88,11 @@ persist_struct!(Row {
     standard_propulsion[if_saved],
     storm_cap[if_saved],
     sea_scale[if_saved],
+    snorkel_time[if_saved],
+    tank_wanted[if_saved],
+    fast_tank[if_saved],
+    maintain[if_saved],
+    fast_blow[if_saved],
 });
 
 impl Default for PendingOrder {

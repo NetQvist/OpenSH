@@ -19,6 +19,7 @@ impl Launcher {
                 unloading: false,
                 reload_order: 0,
                 door: Door::default(),
+                loaded_on: 0,
             })
             .collect();
         let s = fit.slots;
@@ -49,6 +50,7 @@ impl Launcher {
             in_port: false,
             salvos: fit.salvos.clone(),
             eject_seconds: fit.eject_seconds,
+            mouths: Box::default(),
         }
     }
 
@@ -143,6 +145,7 @@ impl Launcher {
                         unloaded.push((t.stern, k));
                     } else {
                         t.loaded = Some(k);
+                        t.loaded_on = 0;
                         done.push(i as u8);
                     }
                 } else {

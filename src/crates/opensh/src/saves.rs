@@ -419,6 +419,10 @@ pub fn rebuild(
         date: scenario.state.asw.date,
     };
     opensh_sim::save::restore(&mut scenario.state, &file.doc, Some(&data))?;
+    // Loading a mission sets the patrol's copy of manual targeting (the notepad's expert /
+    // casual button) back from the realism setting (twoteam/behaviour_spec_two_team.md 3.6 (A)).
+    let realism = scenario.state.realism;
+    scenario.state.set_realism(realism);
     match (patrol.as_mut(), file.doc.section(CAMPAIGN_SECTION)) {
         (Some(p), Some(s)) => p.load_state(s)?,
         (Some(_), None) => bail!(SaveError::Missing {

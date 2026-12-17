@@ -53,27 +53,56 @@ const G: f64 = 9.81;
 /// Detection and attack range for choosing a target (m): beyond, an aircraft keeps its
 /// patrol. *Guess* (about the radar range of the early sets).
 pub const ENGAGE_RANGE: f64 = 20_000.0;
-/// Distance from the target at which the attack run starts (m). *Guess* (a straight
-/// run-in of half a minute).
-pub const RUN_IN: f64 = 3000.0;
-/// Stores in one stick (*historical*: patrol aircraft dropped sticks of 4–6 depth charges
-/// and kept some for a second run).
-pub const STICK: usize = 4;
-/// Spacing of the stick on the water (m; *historical*: about 60 ft, 18 m).
-pub const STICK_SPACING: f64 = 18.0;
+/// Flight time out from the target at which the attack run starts (s): the reach is this
+/// times the aircraft's top speed (twoteam/behaviour_spec_two_team.md 11.5 (A)).
+pub const APPROACH_TIME: f64 = 25.0;
+/// Beyond half the reach the aircraft flies at the target at the reach × tan of this angle
+/// (rad; twoteam/behaviour_spec_two_team.md 11.5 (A): about 0.27 × the reach, tan 15°), not
+/// its cruise height.
+pub const APPROACH_HEIGHT_ANGLE: f64 = 15.0 * std::f64::consts::PI / 180.0;
+/// Within half the reach it dives at a point this angle × distance below the target's top
+/// (rad; twoteam/behaviour_spec_two_team.md 11.5 (A): 1.5°, about 2.6 % of the distance).
+pub const DIVE_AIM_ANGLE: f64 = 1.5 * std::f64::consts::PI / 180.0;
+/// After a pass the aircraft climbs out to this many reaches before it turns in again
+/// (twoteam/behaviour_spec_two_team.md 11.5 (A): 1.1).
+pub const BREAKAWAY_REACHES: f64 = 1.1;
+/// Climb angle of the pull-out after a pass (rad; twoteam/behaviour_spec_two_team.md 11.5 (A):
+/// about 15 degrees).
+pub const PULL_OUT_ANGLE: f64 = 15.0 * std::f64::consts::PI / 180.0;
+/// Lowest height held in an attack (m; twoteam/behaviour_spec_two_team.md 11.5 (A)); the
+/// data's `min_height` is kept where it is higher. Aerial torpedoes are dropped under the
+/// same floor (no aircraft is a torpedo bomber).
+pub const ATTACK_HEIGHT_FLOOR: f64 = 50.0;
+/// Half-width of the release window (m) is this minus [`RELEASE_WINDOW_PER_SKILL`] times the
+/// crew's skill (`asw::Skill`: 0.2 green .. 1 elite): 410 m green to 50 m elite
+/// (twoteam/behaviour_spec_two_team.md 11.5 (A), corrected).
+pub const RELEASE_WINDOW_BASE: f64 = 500.0;
+/// See [`RELEASE_WINDOW_BASE`].
+pub const RELEASE_WINDOW_PER_SKILL: f64 = 450.0;
+/// A level bomber's window grows by this per extra bomb of the stick (m;
+/// twoteam/behaviour_spec_two_team.md 11.5 (A)).
+pub const RELEASE_WINDOW_PER_EXTRA_BOMB: f64 = 40.0;
+/// A bomb is let go only with the target at least this far below the aircraft (m;
+/// twoteam/behaviour_spec_two_team.md 11.5 (A)).
+pub const RELEASE_MIN_ABOVE_TARGET: f64 = 20.0;
+/// Cross-track miss under which a bomb is let go: this plus (1 - skill) times
+/// [`CROSS_HEIGHT_SHARE`] of the height (m; twoteam/behaviour_spec_two_team.md 11.5 (A)).
+pub const CROSS_LIMIT_BASE: f64 = 50.0;
+/// Share of the height added to the cross-track limit for a crew without skill
+/// (twoteam/behaviour_spec_two_team.md 11.5 (A): a tenth).
+pub const CROSS_HEIGHT_SHARE: f64 = 0.1;
 /// Spacing of a level bomber's stick on the water (m): one store about every 40 m of travel
 /// (twoteam/behaviour_spec_two_team.md 2.10 (A); no data key holds it).
 pub const LEVEL_STICK_SPACING: f64 = 40.0;
-/// Largest cross-track miss at which the stick is still dropped (m); otherwise the run is
-/// broken off and flown again. *Guess.*
-pub const CROSS_LIMIT: f64 = 60.0;
-/// Release error along the track: σ = this + `ALONG_ERROR_PER_M` × height (m). *Guess*
-/// (low-level attacks by eye).
-pub const ALONG_ERROR: f64 = 30.0;
-/// Along-track error per metre of height.
-pub const ALONG_ERROR_PER_M: f64 = 0.2;
-/// Release error across the track (m; σ). *Guess.*
-pub const CROSS_ERROR: f64 = 20.0;
+/// Aircraft other than level bombers release only with the target within the larger of
+/// this much flight at their present speed (s) and [`RELEASE_GATE_MIN`]
+/// (twoteam/behaviour_spec_two_team.md 11.5 (A)).
+pub const RELEASE_GATE_TIME: f64 = 3.0;
+/// See [`RELEASE_GATE_TIME`] (m).
+pub const RELEASE_GATE_MIN: f64 = 250.0;
+/// The release rate inside the window is at most this (per s; twoteam/behaviour_spec_two_team.md
+/// 11.5 (A): for the aircraft that are not level bombers; a level bomber's stick has no cap).
+pub const RELEASE_RATE_MAX: f64 = 4.0;
 /// Seconds after a boat dives during which an aircraft still attacks the swirl
 /// (*historical*: aircraft attacked boats still visible or dived less than about half a
 /// minute).
@@ -187,8 +216,8 @@ struct Run {
     released: usize,
     /// Stores in this stick.
     stick: usize,
+    /// How early a level bomber's stick goes (m ahead of the ideal point).
     along_error: f64,
-    cross_error: f64,
     /// Seconds to the next release of the stick.
     next: f64,
 }
@@ -228,6 +257,8 @@ struct Row {
     run: Run,
     attacks: u32,
     params: Option<Arc<AircraftParams>>,
+    /// The elevator's deflection in an attack dive (rad; `flight::fly_with`; not saved).
+    elevator: f64,
 }
 
 impl Row {

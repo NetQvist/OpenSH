@@ -520,9 +520,7 @@ fn receiver(state: &mut SimState, i: usize, all: &[Emitter], events: &mut Vec<Si
     let alive = state.units[i].alive;
     let aerial = aerial_height(state, id, set, set_on_snorkel);
     let mut health = state.damage.equipment_health(id, RECEIVER_SLOT);
-    if family.uses_crew {
-        health *= crate::crew::efficiency(state, id, crate::crew::System::Radio);
-    }
+    health *= crate::crew::radio_set_factor(state, id, family.uses_crew);
     let side = state.units[i].side;
     let from = state.bodies[i].position;
     let row = &mut state.sensors.warning.rows[i];

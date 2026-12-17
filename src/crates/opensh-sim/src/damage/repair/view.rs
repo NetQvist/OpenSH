@@ -30,7 +30,7 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
                 health,
                 status: SystemStatus::of(health, destroyed),
                 system: e.system,
-                repair_time: if destroyed || share <= 0.0 {
+                repair_time: if !item_repairable(row, k) || share <= 0.0 {
                     None
                 } else {
                     env.time(share, 0.0, true, speed)
@@ -74,7 +74,6 @@ fn location_view(
     let hull_index = equipment::hull_index(place);
     let team_here = at == Some(place);
     let (local, team) = env.power(row, place, team_here);
-    let speed = env.speed(row, place, team_here);
     let items: Vec<usize> = (0..row.equipment.len())
         .filter(|&k| row.equipment[k].location == place)
         .collect();
@@ -102,32 +101,41 @@ fn location_view(
         ),
     };
     let accessible = env.accessible(row, place);
+    let speed = env.speed(row, place, team_here);
+    let structure = place_structure(row, place);
+    // The info text's time: the leaks sealed and the place's own damage down to nothing,
+    // all at once at the present pace (twoteam/damage_control_spec_two_team.md 4.6, 5.7
+    // (A)); blank with too few men.
     let repair_time = if destroyed {
         None
     } else {
-        let sealing = if leak > 0.0 {
-            leak_time(leak, local.max(team))
-        } else {
-            Some(0.0)
+        let sealing = match leak > 0.0 {
+            true if speed > 0.0 => leak_time(leak, local.max(team)),
+            true => None,
+            false => Some(0.0),
         };
-        let structure = place_structure(row, place);
-        let shares: Vec<(f64, bool)> = items
-            .iter()
-            .map(|&k| (item_share(row, k), row.item_destroyed[k]))
-            .collect();
-        match (sealing, clock_work(env, structure, &shares, speed)) {
-            (Some(a), Some(b)) if a + b > 0.0 => Some(a + b),
+        match (sealing, env.time(structure, 0.0, false, speed)) {
+            (Some(a), Some(b)) if a.max(b) > 0.0 => Some(a.max(b)),
             _ => None,
         }
     };
+    // The room's clock on the page: until its damage is down to its `Critic Flotation`
+    // (the leak stops), hidden below that; the rooms inside the hull only (spec 5.7 (A)).
+    let clock = hull_index.filter(|_| !destroyed).and_then(|c| {
+        let limit = row.zone(c).critic_flotation;
+        (structure > limit)
+            .then(|| env.time(structure, limit, false, speed))
+            .flatten()
+            .filter(|t| *t > 0.0)
+    });
     let flood_time = (hull_index.is_some() && inflow > 0.0 && flooding < 1.0).then(|| {
         let c = hull_index.unwrap_or(0);
         (row.capacity[c] - row.flooded[c]).max(0.0) / inflow
     });
     // The men in the room clear the water at the repairs' work speed (the
     // observer's account: no depth term, the water still coming in not allowed
-    // for, realistic repair time doubling it); the water leaves at this clock's pace.
-    let clear = env.clear_speed(row, place, team_here);
+    // for, realistic repair time doubling it); none in a room 99 % flooded.
+    let clear = speed;
     let recovery_time = hull_index.and_then(|c| {
         (row.flooded[c] > 0.0 && clear > 0.0 && row.capacity[c] > 0.0)
             .then(|| row.fill(c) * FLOOD_CLEAR_PACE / clear * env.slow)
@@ -146,6 +154,7 @@ fn location_view(
         accessible,
         repair_time,
         estimate: repair_time.map(|t| shown_estimate(t, env.estimate_step)),
+        clock,
         flood_time,
         recovery_time,
         team: team_here,

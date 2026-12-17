@@ -133,7 +133,12 @@ pub(super) fn think_one(
     let held = state.asw.rows[i]
         .target
         .and_then(|t| state.sensors.acoustic.sonar_fix(id, t));
+    // 8.2 (A): a ship first damaged (any water in her hull; our ships have no rudder,
+    // propeller or engine zones yet) leaves her hunt, once.
+    let hurt = state.damage.flooding(id) > 0.0;
     let row = &mut state.asw.rows[i];
+    let first_damage = hurt && !row.damaged;
+    row.damaged |= hurt;
     let (fresh_quality, fix_age) = take_fix(row, &s, held, tick);
     // The remembered depth: the boat's depth at the last detection (charges are set to
     // it, twoteam/ai_escorts_spec_two_team.md 4.6 (A)).
@@ -145,15 +150,25 @@ pub(super) fn think_one(
 
     // Mode changes.
     let was = row.mode;
-    change_mode(
-        row,
-        &state.units,
-        &s,
-        ctx,
-        (fresh_quality, fix_age),
-        pending,
-        events,
-    );
+    if first_damage && row.mode != EscortMode::Patrol {
+        row.set_mode(EscortMode::Patrol, tick);
+        row.partner = None;
+        pending.released.push(id);
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::EscortGaveUp { escort: id },
+        });
+    } else {
+        change_mode(
+            row,
+            &state.units,
+            &s,
+            ctx,
+            (fresh_quality, fix_age),
+            pending,
+            events,
+        );
+    }
 
     // Illumination at night (3.5, 3.7 (A)), at most the guns' reach away (*data*:
     // `Sim.cfg [AI Cannons] Max fire range`).
@@ -181,22 +196,11 @@ pub(super) fn think_one(
             state.sensors.acoustic.set_sonar_active(id, false);
         }
         state.ai.resume(id);
-        if state.ram.target(id).is_some() {
-            state.ram.set(id, None, false);
-        }
         return;
     }
-    let (mut helm, mut speed) = steer(row, &s, ctx, (fresh_quality, fix_age));
-    // A surfaced boat in sight and close: ram it (`notes/manual/enemy-threats.md`; 4.5
-    // (A): a visible boat near the surface is not charged, the escort comes on at full
-    // speed).
-    match ram_course(state, id, fix_age, s.max_speed) {
-        Some((c, sp, target, opening)) => {
-            (helm, speed) = (Helm::Course(c), sp);
-            state.ram.set(id, Some(target), opening);
-        }
-        None => state.ram.set(id, None, false),
-    }
+    // No ramming run (twoteam/ai_escorts_spec_two_team.md 7.5 (A)): a boat in sight near the
+    // surface gets no charges and the escort comes on through the lead point (4.5 (A)).
+    let (helm, speed) = steer(row, &s, ctx, (fresh_quality, fix_age));
     state.sensors.acoustic.set_sonar_active(id, true);
     let row = &mut state.asw.rows[i];
     match helm {
@@ -376,10 +380,11 @@ pub(super) fn take_fix(
 }
 
 /// The escort's mode changes on the fix (`fix`: fresh quality and age;
-/// twoteam/ai_escorts_spec_two_team.md 3.4, 3.5, 3.8 (A)): a contact held by any sensor
-/// brings an attack (the group's plan calls more, [`call_help`]) when the escort has
-/// charges, else a search of it; a remembered datum (an alarm, a contact lost) a search;
-/// the hunt ends on the search time, after an hour's attack or when the boat is gone.
+/// twoteam/ai_escorts_spec_two_team.md 3.3, 3.4, 3.5, 3.8 (A)): a contact held by any
+/// sensor brings an attack (the group's plan calls more, [`call_help`]), with or without
+/// charges left (no ammunition check, 3.3 (A)); a remembered datum (an alarm, a contact
+/// lost) a search; the hunt ends on the search time, after an hour's attack or when the
+/// boat is gone.
 pub(super) fn change_mode(
     row: &mut Escort,
     units: &[crate::state::UnitInfo],
@@ -392,7 +397,6 @@ pub(super) fn change_mode(
     let (tick, cfg) = (ctx.tick, &ctx.cfg);
     let id = s.id;
     let (fresh_quality, fix_age) = fix;
-    let armed = row.ammo() > 0;
     // How long a lost contact is searched: the data's lost-contact time × the crew's
     // persistence (fitted to the observer's rule of thumb, which ranks above 3.8 (A)).
     let search_time = cfg.lost_contact_time * row.skill.persistence();
@@ -400,14 +404,10 @@ pub(super) fn change_mode(
     match row.mode {
         EscortMode::Patrol => {
             if fresh_quality.is_some() {
-                if armed {
-                    row.set_mode(EscortMode::Attack, tick);
-                    // An escort already called to the attack is part of its caller's plan.
-                    if row.partner.is_none() {
-                        pending.calls.push(id);
-                    }
-                } else {
-                    row.set_mode(EscortMode::Investigate, tick);
+                row.set_mode(EscortMode::Attack, tick);
+                // An escort already called to the attack is part of its caller's plan.
+                if row.partner.is_none() {
+                    pending.calls.push(id);
                 }
             } else if let Some(a) = row.alarm.take() {
                 row.datum = flat(a);
@@ -417,7 +417,7 @@ pub(super) fn change_mode(
             }
         }
         EscortMode::Investigate | EscortMode::Search => {
-            if fresh_quality.is_some() && armed {
+            if fresh_quality.is_some() {
                 // The search ends at once: the contact is firm or heard (3.5 (A)).
                 row.set_mode(EscortMode::Attack, tick);
                 if row.partner.is_none() {
@@ -439,7 +439,7 @@ pub(super) fn change_mode(
         EscortMode::Attack => {
             if age(tick, row.since) > ATTACK_LIMIT {
                 give_up = true;
-            } else if (!armed || fix_age > cfg.attack_fix_age) && row.run.is_none() {
+            } else if fix_age > cfg.attack_fix_age && row.run.is_none() {
                 // The contact is only remembered now: the plan becomes a search (3.4 (A)).
                 search_reckoned(row, tick);
             }

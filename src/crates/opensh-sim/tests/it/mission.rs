@@ -551,10 +551,20 @@ fn heavy_fog_limits_sighting_to_the_fog_range() {
         }
         s.bodies[ship.index()].position = glam::DVec3::new(0.0, 0.0, -range);
         s.bodies[ship.index()].speed = 0.0;
-        for _ in 0..20 * 60 {
+        // Ten minutes: the watch's rate (twoteam/ai_escorts_spec_two_team.md 2.5, the
+        // player's crew (A): the record's 1 / `SweepPeriod`, the fog term's straight line
+        // to the fog's end, the overcast's light) is slow at half the fog's range.
+        for k in 0..20 * 600 {
             opensh_sim::step(&mut s, &[], &mut Vec::new());
+            if s.sensors.holds(player, ship) {
+                eprintln!(
+                    "{range} m in heavy fog: sighted after {:.1} s",
+                    k as f64 / 20.0
+                );
+                return true;
+            }
         }
-        s.sensors.holds(player, ship)
+        false
     };
     // Inside the fog, clear of the sea's own loss (waves and crest masking at the sample's
     // 7 m/s wind shorten the range, `documentation/simulation/sensors.md`, "Range").

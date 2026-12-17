@@ -198,17 +198,6 @@ pub(super) fn next_store(stores: &[StoreParams], prey: Prey) -> Option<usize> {
     }
 }
 
-/// Whether the aircraft's next drop on its target is a straight-running torpedo (flown
-/// low and released at range, [`torpedo`]).
-pub(super) fn torpedo_next(state: &SimState, id: UnitId) -> bool {
-    let r = &state.air.rows[id.index()];
-    r.target
-        .and_then(|t| prey_of(state, t))
-        .and_then(|prey| next_store(&r.stores, prey))
-        .and_then(|k| r.stores[k].torpedo)
-        .is_some_and(|t| !t.homing)
-}
-
 /// Order of preference of the prey by the aircraft's role (lower first; *our choice*
 /// after the roles the data names): fighters hostile aircraft (bombers and patrol aircraft
 /// before fighters), then ships, then boats; bombers ships, then boats; patrol aircraft

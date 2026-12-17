@@ -174,7 +174,7 @@ pub enum Refusal {
     NoRoom,
     /// A boat type the flotilla does not sail (`office`).
     NotInFlotilla,
-    /// An emblem the captain has no right to (`crate::emblems::may_carry`).
+    /// An emblem the captain's renown gives no right to (`crate::emblems::may_carry`).
     NoEmblemRight,
 }
 

@@ -72,7 +72,7 @@ base on a career patrol it raises or lowers the victory pennants,
 `Report_nearest_warship_sound_contact` and `Repeat_last_report` have no key in any set, the
 sonar operator's menu gives all six): `opensh::sonar_watch`, the sound man answers with the
 data's lines (4900 "Sweeping!", 4912 / 4922 the nearest (warship) contact, 4913 / 4923 none,
-4919 "Following contact …"). Following, he looks every 10 s of game time: with no contact
+4919 "Following contact …": kind, bearing, the change word 4230 / 4231 / 4232 (speed against the sound man's previous look at any contact, more than 1 kn: slowing or increasing, else constant), aspect; twoteam/crew_reports_spec_two_team.md 6.2, 6.5 (A)). Following, he looks every 10 s of game time: with no contact
 followed he takes the nearest one within 25 km heard in the last 30 s (4919) or says 4913 /
 4923 and stops following; then 4920 "… now on Bearing …" only when the bearing in whole
 degrees changed or the speed changed by more than 1 kn since the look before, and 4921 "…

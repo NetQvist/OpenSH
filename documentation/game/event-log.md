@@ -26,8 +26,8 @@ intact; radio, radar, hydrophones and items without a voice line repaired; said 
 officer whose voice line it is: periscopes,
 tubes and guns the weapons officer, radio and radar the radio man, hydrophone the sound man,
 the rest the chief), "We cannot stop the flooding!!!" (4518, `FloodingUncontrolled`; the
-weapons officer, whose line it is in the data), "We're taking damage" at crush depth (604), the worst flooding level
-rising (592–594), a warning at 90 % of crush depth (514), "We are diving too deep" below
+weapons officer, whose line it is in the data), "We're taking damage" at crush depth (604), each room's flooding level
+rising once per level (twoteam/behaviour_spec_two_team.md 6.14 (A): under a third full, from a third, from 60 %; `observe::flooding_line`, from 2 % full as before; the damage page's own levels unchanged) (592–594), a warning at 90 % of crush depth (514), "We are diving too deep" below
 crush depth (515), the battery passing 30/20/10 % (4420, *our steps*) and empty (4421),
 rig/secure for silent running (1003/1004), crew refusals (the refusal strings); WE tube
 ready (659), "We've been spotted" when an enemy gains contact on the boat (596), "We're under
@@ -35,7 +35,9 @@ attack" when shells hit it (602), "Enemy ship is ramming us" on a collision with
 (606), "Meediiiiiic!!!" then "Men down on the deck!" when a man of the crew is newly
 wounded or killed (590/591, `game/sound.md` "Casualty calls"); SO "Enemy ship engaging us" when a warship fires at the boat (599). Reports: WO sightings of ships, submarines and aircraft
 ("Ship spotted, sir! Bearing 045! Medium range!", 810–812; the range class comes from the contact
-range limits in `Contacts.cfg` `[ContactRange]`, defaults 1000/3000/20000 m), radar contacts of
+range word of a first report is fixed: short below 1000 m, medium below 3000 m, else long, at
+any distance, twoteam/crew_reports_spec_two_team.md 3.3 (A); `Contacts.cfg [ContactRange]` serves only
+the sound man's reports on request, 6.7), radar contacts of
 ships and aircraft (814; a radar-only submarine is not reported,
 twoteam/crew_reports_spec_two_team.md 4.1 (A)). **One report per new contact**
 (twoteam/crew_reports_spec_two_team.md 2.1–2.3 (A)): a contact is reported only when no sense
@@ -63,13 +65,14 @@ names them): SO "Incoming torpedo, sir!" when an aircraft drops a homing torpedo
 IncomingTorpedo=1`; stock says its own drop line; a ship's torpedo gives no warning in any
 set; twoteam/crew_reports_spec_two_team.md 10.2 (A)); WO "Smoke on the horizon, sir!"
 (`SmokeOnHorizon`; the packs only, `ReportRules::smoke`, profile `[REPORTS]
-SmokeInterval=12`, `SmokeGroup=2`) in place of a new contact's "Ship spotted"
+SmokeInterval=12`) in place of a new contact's "Ship spotted"
 (twoteam/crew_reports_spec_two_team.md 10.1 (A); no range limit), when it is day (not while
 the game's sun clock says night, `EventLog::set_night`; the packs' documents), the boat is
 surfaced, the weather at the boat is clear or light fog (fog level 0 or 1; without a weather,
-a visibility of at least 10 km), the ship sails with at least one more enemy ship within 4 km
-(the packs' documents: two or more; the radius *ours*), and the last smoke report is 12 game
-hours back; neither line has a data string, and stock has no voice file for the torpedo line
+a visibility of at least 10 km), the ship sails with enough enemy ships within 4 km (the
+radius *ours*) to make a group of at least `Small Contact Min Size` ships (the data's
+`Contacts.cfg`: stock 3, the packs 4; twoteam/crew_reports_spec_two_team.md 10.1 (A)), and the last
+smoke report is 12 game hours back, and any group of at least `Small Contact Min Size` enemy warships or merchants in the contact plot counts (the new ship's or another, a radio-known one through `EventLog::set_radio_groups`; not yet fed by the game) (the packs fix the 12 hours); neither line has a data string, and stock has no voice file for the torpedo line
 (text only there). Ranges the officers report in metres (the sound man's
 sonar echo) are rounded by the data set's `ReportRules::range_steps` (profile `[REPORTS]
 RangeSteps`; both packs 50 m to 500 m, 100 m to 2 km, 200 m to 4 km, 500 m to 9 km,

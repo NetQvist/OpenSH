@@ -48,9 +48,11 @@ pub const DEFAULT_DEPTH: f64 = 4.0;
 /// Widest spread angle (OBSERVED: the TDC's spread dial reads 0–20 degrees,
 /// `notes/observed/ui/stations.md`).
 pub const MAX_SPREAD: f64 = 20.0 * PI / 180.0;
-/// HISTORICAL: seconds between the torpedoes of a salvo: 2.5 s, local firing on the captured
-/// VIIC (`notes/history/torpedoes.md` \[R\]; the data and the manual give none). To be measured.
-pub const SALVO_INTERVAL: f64 = 2.5;
+/// Seconds between the torpedoes of a salvo from one torpedo room: 3 s (twoteam/behaviour_spec_two_team.md
+/// 3.4 (A); the data and the manual give none; no observation of the interval yet; replaces
+/// the historical 2.5 s of `notes/history/torpedoes.md` \[R\]). The bow and the stern room
+/// fire independently of each other.
+pub const SALVO_INTERVAL: f64 = 3.0;
 
 /// Salvo presets the TDC shows: the salvo knob's eight positions (`Dials.cfg`
 /// `DIAL_TUBES_SALVO_SEL`, `RealVal=0.5,8.5`); no boat of the data has more `[Salvo]` rows.
@@ -96,6 +98,13 @@ pub enum TdcCommand {
     /// bearing, range, course and speed once; auto-update dead-reckons them afterwards.
     /// Refused under manual targeting and for a contact not held.
     Estimate(UnitId),
+    /// Expert targeting (true: the player measures range, AOB and speed; the crew's
+    /// estimate is refused) or casual targeting (false), the notepad page's button
+    /// (twoteam/behaviour_spec_two_team.md 3.6 (A)): it switches the patrol's copy of the
+    /// realism option `ManualTargetingSystem` (`TdcConfig::manual_targeting`); the stored
+    /// setting, the realism percentage and the renown scaling stay as they were, and each
+    /// mission load sets the copy back from the setting (`SimState::set_realism`).
+    ManualTargeting(bool),
     /// Clear the target data: range 0, speed 0, AOB 0, unlocked (manual: the notepad's X;
     /// speed 0 turns the optic into a point-and-shoot sight). Torpedo settings are kept.
     Reset,
@@ -389,6 +398,10 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         fire(state, unit, events);
         return;
     }
+    if let TdcCommand::ManualTargeting(on) = command {
+        state.tdc.config.manual_targeting = on;
+        return;
+    }
     // A held contact, or a ship the boat has in plain sight (the optic draws it).
     let holds = |t: UnitId| {
         t != unit && (state.sensors.holds(unit, t) || sight::in_plain_sight(state, unit, t))
@@ -404,6 +417,9 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         }
         _ => None,
     };
+    // The weapons officer's range, rounded in the packs (`Tuning::estimate_range`).
+    let rounding =
+        matches!(command, TdcCommand::Estimate(_)).then(|| state.tuning.estimate_range.clone());
     // Salvo on with no tubes chosen: the boat's first preset (the knob's first position).
     let first_preset = state.weapons.salvos(unit).first().map(SalvoPreset::mask);
     let Some(Some(tdc)) = state.tdc.rows.get_mut(unit.index()) else {
@@ -433,7 +449,7 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
             Some((own, truth)) => {
                 let rel = solve::plane(truth.position) - solve::plane(own.position);
                 tdc.bearing = solve::compass(rel);
-                tdc.range = rel.length();
+                tdc.range = rounding.map_or(rel.length(), |r| r.round(rel.length()));
                 // Sternway reverses the true course.
                 tdc.target_course =
                     (truth.heading + if truth.speed < 0.0 { PI } else { 0.0 }).rem_euclid(TAU);
@@ -476,17 +492,29 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
 /// [`SALVO_INTERVAL`] apart, each fanned over the spread (tube order = port to starboard).
 /// Tubes whose doors are not open are ordered open together first and the shots wait
 /// until the last of them is (`weapons::DOOR_SECONDS` from shut; the observer, 2026-12-13);
-/// each torpedo is aimed when it leaves. Refused while a salvo of the unit is still
-/// running (or waiting for its doors).
+/// each torpedo is aimed when it leaves. Each torpedo room (bow, stern) fires one torpedo per
+/// [`SALVO_INTERVAL`]; the rooms are independent, so a salvo of the other room may start
+/// while one runs. Refused while a salvo of the same room of the unit is still running (or
+/// waiting for its doors).
 fn fire(state: &mut SimState, unit: UnitId, events: &mut Vec<SimEvent>) {
     let Some(tdc) = state.tdc.get(unit).copied() else {
         return;
     };
-    if state.tdc.salvo_pending(unit) > 0 {
-        tracing::debug!(?unit, "fire refused: salvo still running");
+    let rooms = state.weapons.tubes(unit);
+    let stern_of = |tube: u8| rooms.get(tube as usize).is_some_and(|v| v.stern);
+    let tubes = tdc.firing_tubes(rooms.len());
+    if state
+        .tdc
+        .pending
+        .iter()
+        .any(|p| p.unit == unit && tubes.iter().any(|&t| stern_of(t) == stern_of(p.tube)))
+    {
+        tracing::debug!(
+            ?unit,
+            "fire refused: salvo of this torpedo room still running"
+        );
         return;
     }
-    let tubes = tdc.firing_tubes(state.weapons.tubes(unit).len());
     let n = tubes.len();
     let interval = (SALVO_INTERVAL * TICKS_PER_SECOND as f64).round() as u64;
     // Below the launch depth no door opens: the first shot is refused at once.
@@ -499,20 +527,25 @@ fn fire(state: &mut SimState, unit: UnitId, events: &mut Vec<SimEvent>) {
             .max()
             .unwrap_or(0)
     };
+    // Shots already placed in each room (bow, stern): a room fires one per interval.
+    let mut placed = [0u64; 2];
     for (i, tube) in tubes.into_iter().enumerate() {
         let offset = if tdc.salvo {
             fan_offset(i, n, tdc.spread)
         } else {
             0.0
         };
+        let room = usize::from(stern_of(tube));
+        let nth = placed[room];
+        placed[room] += 1;
         let shot = PendingShot {
             unit,
-            at: Tick(state.tick.0 + wait + i as u64 * interval),
+            at: Tick(state.tick.0 + wait + nth * interval),
             tube,
             offset,
             tdc,
         };
-        if i == 0 && wait == 0 {
+        if nth == 0 && wait == 0 {
             launch_shot(state, &shot, events);
         } else {
             state.tdc.pending.push(shot);

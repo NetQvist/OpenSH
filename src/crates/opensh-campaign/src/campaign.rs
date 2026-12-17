@@ -175,7 +175,12 @@ fn path_points(
             PathPoint {
                 east: w.long + de,
                 north: w.lat + dn,
-                speed_kn: w.speed_kn.max(0.0),
+                // NaN (no `Speed` key) keeps the speed, 0 stops the unit there.
+                speed_kn: if w.speed_kn.is_finite() {
+                    w.speed_kn.max(0.0)
+                } else {
+                    f64::NAN
+                },
                 jump: w
                     .loop_to
                     .and_then(|l| usize::try_from(l).ok())

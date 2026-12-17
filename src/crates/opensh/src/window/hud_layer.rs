@@ -17,8 +17,16 @@ pub(super) struct HudLayer {
     /// The last camera station chosen (shown while the camera is the one it set: the
     /// command room's or the free camera, the deck gun's or the binoculars').
     pub(super) external_station: Station,
-    /// Simulation time of the player's last torpedo launch (the chronometer runs from it).
+    /// Simulation time the stopwatch was started at (`None`: stopped or reset; the player
+    /// starts, stops and resets it with clicks on the chronometer).
     pub(super) chronometer_start: Option<f64>,
+    /// The stopwatch's reading while stopped (0: reset).
+    pub(super) chronometer_held: f32,
+    /// The launched torpedo whose time the chronometer's red needle shows.
+    pub(super) torpedo_selected: Option<opensh_sim::UnitId>,
+    /// Each torpedo the player launched: when, and the TDC's run-time estimate then
+    /// (`None`: no solution); the red needle counts it down.
+    pub(super) torpedo_estimates: Vec<(opensh_sim::UnitId, f64, Option<f32>)>,
     /// Mission orders for the orders page.
     pub(super) orders: Option<OrdersModel>,
     /// The left button went down on the HUD (its release goes there too).
@@ -49,6 +57,9 @@ impl HudLayer {
             page: None,
             external_station: Station::CommandRoom,
             chronometer_start: None,
+            chronometer_held: 0.0,
+            torpedo_selected: None,
+            torpedo_estimates: Vec::new(),
             orders,
             pressed: false,
             captains_log: Default::default(),
@@ -70,6 +81,16 @@ impl HudLayer {
 /// The stopwatch stops counting at this many seconds (59:59).
 pub(super) const STOPWATCH_LIMIT: f32 = 3599.0;
 
+/// The player's launched torpedoes still running, in the order of the HUD's icons.
+fn running_torpedoes(snap: &Snapshot) -> Vec<opensh_sim::UnitId> {
+    let own = snap.player.as_ref().map(|p| p.id);
+    snap.units
+        .iter()
+        .filter(|u| u.kind == opensh_sim::UnitKind::Torpedo && u.alive && u.launcher == own)
+        .map(|u| u.id)
+        .collect()
+}
+
 impl Game {
     /// The original HUD's instruments for `snap`, with the message log's `log_lines`.
     pub(super) fn hud_model(
@@ -78,9 +99,12 @@ impl Game {
         now: f64,
         log_lines: &opensh_ui::hud::SharedList<opensh_ui::hud::LogLine>,
     ) -> opensh_ui::hud::HudModel {
-        let chronometer = self.hud.chronometer_start.map_or(0.0, |t| {
-            (now - t).clamp(0.0, f64::from(STOPWATCH_LIMIT)) as f32
-        });
+        let chronometer = self
+            .hud
+            .chronometer_start
+            .map_or(self.hud.chronometer_held, |t| {
+                (now - t).clamp(0.0, f64::from(STOPWATCH_LIMIT)) as f32
+            });
         let mut model = opensh_hud::game_hud::model(&HudContext {
             snapshot: snap,
             info: &self.info,
@@ -104,6 +128,28 @@ impl Game {
             attack_target: self.map.attack_target_on_screen(),
         });
         model.compression_at_max = self.link.compression >= self.link.limits.maximum;
+        model.expert_targeting = snap
+            .player
+            .as_ref()
+            .is_some_and(|p| p.realism.manual_targeting);
+        // The launched-torpedo icons: the selected one (if it still runs) puts its time left
+        // on the chronometer's red needle.
+        let selected = self
+            .hud
+            .torpedo_selected
+            .and_then(|id| running_torpedoes(snap).iter().position(|&t| t == id));
+        model.torpedo_selected = selected;
+        if let (Some(i), Some(tdc)) = (selected, model.tdc.as_mut()) {
+            let id = running_torpedoes(snap)[i];
+            tdc.run_time = self
+                .hud
+                .torpedo_estimates
+                .iter()
+                .find(|t| t.0 == id)
+                .and_then(|&(_, launched, estimate)| {
+                    estimate.map(|e| (e - (now - launched) as f32).max(0.0))
+                });
+        }
         model.hydrophone = self.hydrophone_manned().then(|| self.hydrophone.notes());
         model
     }
@@ -132,6 +178,38 @@ impl Game {
                 P::RecognitionPage(d) => self.attack_action(AttackAction::BookTurn(d)),
                 P::RecognitionSelect => self.attack_action(AttackAction::Identify),
                 P::Stadimeter => self.attack_action(AttackAction::StadimeterStart),
+                P::ExpertTargeting => {
+                    let on = self
+                        .link
+                        .latest()
+                        .and_then(|s| s.player.as_ref().map(|p| p.realism.manual_targeting));
+                    if let Some(on) = on {
+                        self.send_command(opensh_sim::Command::Tdc(
+                            opensh_sim::tdc::TdcCommand::ManualTargeting(!on),
+                        ));
+                    }
+                }
+                // First click starts the stopwatch, the second stops it, the third resets.
+                P::Chronometer => {
+                    let now = self.link.latest().map(|s| s.tick.seconds());
+                    if let (Some(start), Some(now)) = (self.hud.chronometer_start, now) {
+                        self.hud.chronometer_held =
+                            (now - start).clamp(0.0, f64::from(STOPWATCH_LIMIT)) as f32;
+                        self.hud.chronometer_start = None;
+                    } else if self.hud.chronometer_held > 0.0 {
+                        self.hud.chronometer_held = 0.0;
+                    } else {
+                        self.hud.chronometer_start = now;
+                    }
+                }
+                P::SelectTorpedo(i) => {
+                    let id = self
+                        .link
+                        .latest()
+                        .and_then(|s| running_torpedoes(&s).get(i).copied());
+                    self.hud.torpedo_selected =
+                        id.filter(|&t| Some(t) != self.hud.torpedo_selected);
+                }
                 P::TorpedoCard(t) => self.attack_action(AttackAction::TorpedoCard(t)),
                 P::ToggleAutoLoading => {
                     let on = self

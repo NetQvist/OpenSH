@@ -620,6 +620,7 @@ pub fn damage_model(
                 level: if l.destroyed { 3 } else { l.level.tint() },
                 flooding: l.flooding.clamp(0.0, 1.0) as f32,
                 repair_time: l.estimate.map(|t| t as f32),
+                clock_time: l.clock.map(|t| t as f32),
                 flood_time: l.flood_time.map(|t| t as f32),
                 destroyed: l.destroyed,
                 state: l.level as u8,

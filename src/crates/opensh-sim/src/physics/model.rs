@@ -178,37 +178,56 @@ pub const INWARD_HEEL: f64 = 0.2;
 /// standard about 5½ h, flank about 2¾ h / 20 nm): power ∝ u³ and nearly no Peukert loss
 /// (was 3 × 1.25 with a hotel load, historical; the observer's input wins).
 pub const ENDURANCE_EXPONENT: f64 = 3.1;
-/// Share of the rated submerged top speed by battery charge (charge, share): the usable
-/// motor power falls as the charge runs down. twoteam/behaviour_spec_two_team.md 1.1 (A):
-/// 50 % about 4/5, 30 % about 2/3, 20 % about 1/2, 10 % under 1/3, 5 % about 1/6; the
-/// 10 % point (0.30) and the top end (the full rated speed from 75 % up, linear from 50 %)
-/// are *guess*: a nearly full battery gives the data's flank speed (a flank run from full
-/// charge reads the data speed for its first hours). Interpolated linearly between the points.
-pub const BATTERY_SPEED_CURVE: [(f64, f64); 8] = [
+/// The battery's usable power as a share of the motors' rating at charge `c` (0..1) and
+/// battery health `health` (0..1): `health · (2 − c) · c`, full at a full undamaged battery.
+/// twoteam/behaviour_spec_two_team.md 1.1 (A): the usable power is about `2·(2 − c)·c` and
+/// each of the two battery zones' damage comes off the factor 2, so the battery's health
+/// (`DamageState::system_health`, the zones' mean) scales it. `c` is the charge as a share
+/// of what the damaged battery holds ([`battery_cap`]): damage cuts the power and the
+/// capacity (1.2 (A)).
+pub fn battery_power_share(c: f64, health: f64) -> f64 {
+    let c = c.clamp(0.0, 1.0);
+    health.clamp(0.0, 1.0) * (2.0 - c) * c
+}
+
+/// Share of the rated submerged propeller speed by the battery's usable power share
+/// ([`battery_power_share`]; power share, speed share), interpolated linearly between the
+/// points. twoteam/behaviour_spec_two_team.md 1.1 (A), no plateau: charge 90 % about 0.99,
+/// 75 % 0.96, 60 % 0.89, 50 % about 4/5, 30 % about 0.63, 20 % about 1/2, 10 % under 1/3
+/// (0.30, *guess* within "under"), 5 % about 1/6; each point placed at its charge's power
+/// share, so a damaged battery reads the same curve (one zone wrecked, power share 0.5:
+/// about 0.62 at full charge, as the item gives).
+pub const BATTERY_SPEED_CURVE: [(f64, f64); 10] = [
     (0.0, 0.0),
-    (0.05, 1.0 / 6.0),
-    (0.10, 0.30),
-    (0.20, 0.5),
-    (0.30, 2.0 / 3.0),
-    (0.50, 0.8),
-    (0.75, 1.0),
+    (0.0975, 1.0 / 6.0),
+    (0.19, 0.30),
+    (0.36, 0.5),
+    (0.51, 0.63),
+    (0.75, 0.8),
+    (0.84, 0.89),
+    (0.9375, 0.96),
+    (0.99, 0.99),
     (1.0, 1.0),
 ];
-/// Smallest battery health the drain divides by (a wrecked battery still gives some
-/// capacity; *guess*).
-pub const MIN_BATTERY_HEALTH: f64 = 0.1;
 
 /// The share of the rated submerged top speed the motors deliver at battery charge `soc`
-/// ([`BATTERY_SPEED_CURVE`]).
-pub fn battery_speed_factor(soc: f64) -> f64 {
-    let soc = soc.clamp(0.0, 1.0);
+/// with battery health `health` ([`battery_power_share`], [`BATTERY_SPEED_CURVE`]).
+pub fn battery_speed_factor(soc: f64, health: f64) -> f64 {
+    let power = battery_power_share(soc, health);
     for w in BATTERY_SPEED_CURVE.windows(2) {
         let ((x0, y0), (x1, y1)) = (w[0], w[1]);
-        if soc <= x1 {
-            return y0 + (y1 - y0) * (soc - x0) / (x1 - x0);
+        if power <= x1 {
+            return y0 + (y1 - y0) * (power - x0) / (x1 - x0);
         }
     }
     1.0
+}
+
+/// The most charge (share of the undamaged battery's capacity) a battery at `health` (0..1,
+/// the two battery zones' mean) holds: each zone's damage takes up to half of the capacity
+/// (twoteam/behaviour_spec_two_team.md 1.2 (A), twoteam/diving_spec_two_team.md 11.2 (A)).
+pub fn battery_cap(health: f64) -> f64 {
+    health.clamp(0.0, 1.0)
 }
 
 /// Recharge rate on the bulk charge (share per second): flat to half in 2 h. The observer,
@@ -233,6 +252,34 @@ pub fn battery_drain(e: &super::params::Endurance, v_max: f64, v: f64) -> f64 {
     let v = v.abs().min(1.5 * v_max);
     let t_ref = e.range / e.speed;
     (v / e.speed).powf(ENDURANCE_EXPONENT) / t_ref
+}
+
+/// The motors' drain with a data set's electric floor (share per second): while the electric
+/// screws turn at all (`motors` > 0, [`battery_drain`]), the first screw draws at least
+/// `watts`, the others their own need, so with `screws` screws turning equally the drain is
+/// `max(floor, motors / n) + motors · (n − 1) / n`; nothing while they stand.
+/// twoteam/behaviour_spec_two_team.md 1.2 (A): the packs' patch raises the drain to at least
+/// about 22 kW whenever the electric screws turn, with two screws 22 kW plus the second
+/// screw's own need; stock has no floor. The floor's share comes from the battery's
+/// capacity, which the data's submerged range sets ([`battery_drain`]): the motors' rated
+/// power (`Propulsion::power`, the data's `E_propulsion` `eng_power`) at the electric flank
+/// speed drains [`battery_drain`] of the battery per second, so `watts` drain
+/// `watts / power` of that. Without power or endurance data, or `watts` 0: `motors`.
+pub fn electric_floor_drain(
+    e: &super::params::Endurance,
+    electric_power: f64,
+    v_max: f64,
+    screws: u32,
+    motors: f64,
+    watts: f64,
+) -> f64 {
+    if motors <= 0.0 || watts <= 0.0 || electric_power <= 0.0 || v_max <= 0.0 {
+        return motors.max(0.0);
+    }
+    let floor = watts / electric_power * battery_drain(e, v_max, v_max);
+    let n = f64::from(screws.max(1));
+    let each = motors / n;
+    floor.max(each) + each * (n - 1.0)
 }
 
 /// Battery recharge rate (share per second) at charge `soc`: [`CHARGE_RATE`], tapering

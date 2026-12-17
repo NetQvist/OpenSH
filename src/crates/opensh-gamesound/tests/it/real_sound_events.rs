@@ -165,8 +165,8 @@ fn roster_voices(vfs: &Vfs, path: &str) -> [Option<u8>; 6] {
             Post::Helm => officer(3),
             Post::Navigation => officer(13),
             Post::Weapons => officer(8),
-            Post::Radio => radio.first().copied(),
-            Post::Sonar => radio.get(1).copied(),
+            Post::Sonar => radio.first().copied(),
+            Post::Radio => radio.get(1).copied(),
         }
         .filter(|v| *v > 0)
     })
@@ -277,11 +277,11 @@ fn real_sound_events_casualty_calls() {
     }
 }
 
-/// Back in harbour the director picks Joy, and the set's music config lists its tracks,
+/// Back in harbour the director picks Normal (Joy is never chosen), and the set's music config lists its tracks,
 /// each a file of the set (OAE names an `Empty.ogg` it does not ship: silence there).
 #[test]
 #[ignore = "needs OPENSH_DATA"]
-fn real_sound_events_joy_back_in_harbour() {
+fn real_sound_events_back_in_harbour_is_normal() {
     use opensh_audio::music::Situation;
     use opensh_formats::music::MusicConfig;
     for (label, vfs) in opensh_testkit::data_sets() {
@@ -305,7 +305,7 @@ fn real_sound_events_joy_back_in_harbour() {
         if label != "oae" {
             assert_eq!(present, joy.tracks.len(), "[{label}]");
         }
-        // Out of harbour and back: Joy.
+        // Out of harbour and back: Normal.
         let mut state = SimState::new(1);
         let class = state.add_class(UnitClass {
             name: "boat".into(),
@@ -326,12 +326,17 @@ fn real_sound_events_joy_back_in_harbour() {
             d.situation(&Snapshot::capture(&state), 0.0),
             Situation::Begin
         );
+        // The situation is judged at the music's checks (`music::CHECK_INTERVAL`, 10 s):
+        // each time is at or past the next check.
         opensh_sim::fittings::set_harbour(&mut state, boat, false);
         assert_eq!(
-            d.situation(&Snapshot::capture(&state), 1.0),
+            d.situation(&Snapshot::capture(&state), 10.0),
             Situation::Normal
         );
         opensh_sim::fittings::set_harbour(&mut state, boat, true);
-        assert_eq!(d.situation(&Snapshot::capture(&state), 2.0), Situation::Joy);
+        assert_eq!(
+            d.situation(&Snapshot::capture(&state), 5000.0),
+            Situation::Normal
+        );
     }
 }

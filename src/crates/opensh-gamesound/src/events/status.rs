@@ -9,7 +9,6 @@ use opensh_sim::snapshot::{PlayerView, Snapshot};
 use opensh_sim::weapons::TubeView;
 
 use super::EventLog;
-use crate::messages::FloodLevel;
 use crate::speech::{Report, Role, TubeState, equipment_group};
 
 pub use opensh_player::reports::StatusReport;
@@ -71,15 +70,10 @@ pub fn status_reports(p: &PlayerView, ask: StatusReport) -> Vec<Report> {
             let worst = p
                 .compartments
                 .iter()
-                .map(|c| FloodLevel::of(c.flooding, c.leaking))
-                .max()
-                .unwrap_or(FloodLevel::None);
-            if worst >= FloodLevel::Light {
-                v.push(Report::Flooding(match worst {
-                    FloodLevel::Critical => 2,
-                    FloodLevel::Serious => 1,
-                    _ => 0,
-                }));
+                .filter_map(|c| super::observe::flooding_line(c.flooding, c.leaking))
+                .max();
+            if let Some(level) = worst {
+                v.push(Report::Flooding(level));
             }
             v.extend(equipment_reports(p, |_| true));
             or_no_damage(v, true)
@@ -282,11 +276,26 @@ mod tests {
             accessible: true,
             repair_time: None,
             estimate: None,
+            clock: None,
             flood_time: None,
             recovery_time: None,
             team: false,
         };
         p.damage.as_mut().unwrap().locations = vec![casing];
         assert!(status_reports(&p, StatusReport::Damage).contains(&Report::CompartmentDamaged(9)));
+    }
+
+    /// A room's flooding call by its fill: 592 with any water, 593 from 35 %, 594 from 60 %
+    /// (twoteam/behaviour_spec_two_team.md 6.14 (A)); nothing while dry.
+    #[test]
+    fn flooding_calls_follow_a_rooms_fill() {
+        use super::super::observe::flooding_line;
+        assert_eq!(flooding_line(0.0, true), None);
+        assert_eq!(flooding_line(0.001, true), Some(0));
+        assert_eq!(flooding_line(0.1, false), Some(0));
+        assert_eq!(flooding_line(0.34, false), Some(0));
+        assert_eq!(flooding_line(0.35, false), Some(1));
+        assert_eq!(flooding_line(0.59, false), Some(1));
+        assert_eq!(flooding_line(0.6, false), Some(2));
     }
 }

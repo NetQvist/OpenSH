@@ -7,14 +7,22 @@
 //! harbour, patrol, under depth charges, and going deeper than about 15 m switches between
 //! the two tension moods).
 //!
-//! The rules (*ours* where not stated): Defeat once the player's boat is lost; Victory when
-//! a ship the player's torpedoes hit sinks, for the config's minimum play time; Joy (the
-//! config's `JOY` state, by its name the happy one) for that time when the mission is
-//! accomplished; Battle while a torpedo runs; under threat (depth charges sinking near the
-//! boat, the boat detected by an enemy, a hostile warship among the contacts) High tension
-//! below [`TENSION_DEPTH`] or with charges in the water, else Tension; in harbour Joy once
-//! the boat has come back from sea, else Begin (the patrol's start); else Normal. Pure and
-//! deterministic: times are simulation seconds.
+//! The rules (twoteam/behaviour_spec_two_team.md 8.4 (A); each situation's recognition):
+//! the situation is re-judged about every [`CHECK_INTERVAL`] seconds and keeps its set
+//! between two checks; Defeat and Victory (the mission's goals met) cut in at once. At a
+//! check: Joy when a ship the player's torpedoes hit sank in the interval (before every other
+//! test); Battle while a torpedo of the player's runs (attacking), at the check that finds
+//! the run over without a sinking (the failed attack, "Torpedo missed") and at one more check;
+//! under attack, an opposed enemy having fired at the boat in the interval (a shell, an
+//! aircraft's bomb or torpedo, depth charges or a torpedo in the water near it) while an
+//! enemy holds the boat, the boat on the surface (*ours*: `PlayerView::surfaced` stands for
+//! the highest point more than about 1 m above the sea, A?) gives Battle, submerged the
+//! tension sets; hunted (the boat detected by an enemy, a hostile warship among the
+//! contacts): Tension with the keel down to [`TENSION_DEPTH`], High tension deeper; in
+//! harbour Begin (the patrol's start) until the boat has been at sea; else Normal. A
+//! mission left from the menu is Victory with its goals met (a career patrol always), else
+//! Defeat ([`MusicDirector::left_from_menu`]). Pure and deterministic: times are simulation
+//! seconds.
 
 use std::collections::HashSet;
 
@@ -25,21 +33,35 @@ use opensh_sim::{ShipCategory, Side, SimEvent, SimEventKind, Snapshot, UnitId, U
 /// Keel depth below which a threat is High tension rather than Tension (m; the observer,
 /// 2026-12-14: "deeper than about 15 m").
 pub const TENSION_DEPTH: f64 = 15.0;
-/// Depth charges sinking further than this from the boat are no threat to it (m, ours).
+/// Depth charges and enemy torpedoes further than this from the boat are no threat to it (m,
+/// ours).
 pub const CHARGE_RANGE: f64 = 2000.0;
-/// Victory's length when no music config says (the stock config's `MinDuration`, s).
+/// Kept for callers that build a director with the music's minimum play time; the checks
+/// themselves come every [`CHECK_INTERVAL`] (s).
 pub const DEFAULT_VICTORY_HOLD: f64 = 20.0;
+/// How often the situation is judged (s; twoteam/behaviour_spec_two_team.md 8.4 (A): about
+/// every 10 s).
+pub const CHECK_INTERVAL: f64 = 10.0;
 
 /// The music situation from the state of the game.
 #[derive(Debug, Clone)]
 pub struct MusicDirector {
-    victory_until: f64,
-    /// Joy for the mission accomplished until this time.
-    joy_until: f64,
-    /// The boat has been out of harbour (a later harbour is the return: Joy).
+    /// The set the last check chose.
+    judged: Situation,
+    /// The next check's time.
+    next_check: f64,
+    /// An opposed enemy fired at the boat since the last check.
+    fired_since: bool,
+    /// A ship the player's torpedoes hit sank since the last check.
+    sunk_since: bool,
+    /// A torpedo of the player's ran at the last check (the attack goes on).
+    attacking: bool,
+    /// Checks of Battle still to give after a failed attack.
+    battle_checks: u32,
+    /// The mission's goals were met (or the mission was left from the menu with them met).
+    victory: bool,
+    /// The boat has been out of harbour (a later harbour is no longer the patrol's start).
     been_at_sea: bool,
-    /// How long Victory and the mission's Joy stay after a sinking (the music config's `MinDuration`).
-    victory_hold: f64,
     defeat: bool,
     /// Units the player's torpedoes hit (a later sinking is the player's).
     hit_by_player: HashSet<UnitId>,
@@ -56,49 +78,90 @@ fn hostile(a: Side, b: Side) -> bool {
 }
 
 impl MusicDirector {
-    /// A director whose Victory lasts `victory_hold` seconds (the music config's
-    /// `MinDuration`).
-    pub fn new(victory_hold: f64) -> Self {
+    /// A director (`_hold`: the music's minimum play time, which the player applies itself).
+    pub fn new(_hold: f64) -> Self {
         Self {
-            victory_until: f64::NEG_INFINITY,
-            joy_until: f64::NEG_INFINITY,
+            judged: Situation::Normal,
+            next_check: f64::NEG_INFINITY,
+            fired_since: false,
+            sunk_since: false,
+            attacking: false,
+            battle_checks: 0,
+            victory: false,
             been_at_sea: false,
-            victory_hold: victory_hold.max(0.0),
             defeat: false,
             hit_by_player: HashSet::new(),
         }
     }
 
-    /// Takes a tick batch's events (`snap`: the state after them): the sinkings.
+    /// The mission was left from the menu: Victory when its goals are met at that moment or
+    /// for a career patrol (which ends the normal way), else Defeat (twoteam/
+    /// behaviour_spec_two_team.md 8.4 (A?)).
+    pub fn left_from_menu(&mut self, goals_met: bool, career_patrol: bool) {
+        if goals_met || career_patrol {
+            self.victory = true;
+        } else {
+            self.defeat = true;
+        }
+    }
+
+    /// Takes a tick batch's events (`snap`: the state after them): the sinkings and what is
+    /// fired at the boat.
     pub fn on_events(&mut self, events: &[SimEvent], snap: &Snapshot) {
         let Some(player) = snap.player.as_ref().map(|p| p.id) else {
             return;
         };
         let unit = |id: UnitId| snap.unit(id);
+        let side = unit(player).map(|u| u.side);
+        let foe = |id: UnitId| {
+            side.zip(unit(id).map(|u| u.side))
+                .is_some_and(|(a, b)| hostile(a, b))
+        };
         for e in events {
-            let t = e.tick.seconds();
             match &e.kind {
                 SimEventKind::Sunk { unit } if *unit == player => self.defeat = true,
                 SimEventKind::Sunk { unit } if self.hit_by_player.contains(unit) => {
-                    self.victory_until = t + self.victory_hold;
+                    self.sunk_since = true;
                 }
-                SimEventKind::MissionStatusChanged {
-                    status: MissionStatus::Accomplished,
-                } => self.joy_until = t + self.victory_hold,
                 SimEventKind::TorpedoHit {
                     torpedo, target, ..
-                }
-                | SimEventKind::TorpedoDud { torpedo, target }
-                    if unit(*torpedo).and_then(|u| u.launcher) == Some(player) =>
-                {
+                } if unit(*torpedo).and_then(|u| u.launcher) == Some(player) => {
                     self.hit_by_player.insert(*target);
                 }
+                // Fire aimed at the boat by an opposed enemy.
+                SimEventKind::GunFired {
+                    unit: shooter,
+                    target: Some(t),
+                    ..
+                } if *t == player && foe(*shooter) => self.fired_since = true,
+                SimEventKind::AircraftAttacking { aircraft, target }
+                | SimEventKind::HomingTorpedoDropped { aircraft, target }
+                    if *target == player && foe(*aircraft) =>
+                {
+                    self.fired_since = true;
+                }
+                SimEventKind::AirTorpedoDropped {
+                    aircraft,
+                    target: Some(t),
+                } if *t == player && foe(*aircraft) => self.fired_since = true,
+                SimEventKind::DepthChargesInWater { escort, .. }
+                | SimEventKind::HedgehogFired { escort, .. }
+                    if foe(*escort) =>
+                {
+                    self.fired_since = true;
+                }
+                SimEventKind::MissionStatusChanged { status } => match status {
+                    MissionStatus::Accomplished => self.victory = true,
+                    MissionStatus::Failed | MissionStatus::BoatLost => self.defeat = true,
+                    MissionStatus::InProgress => {}
+                },
                 _ => {}
             }
         }
     }
 
-    /// The situation at simulation time `time` with the newest snapshot.
+    /// The situation at simulation time `time` with the newest snapshot: the last check's,
+    /// unless one is due.
     pub fn situation(&mut self, snap: &Snapshot, time: f64) -> Situation {
         let view = snap.player.as_ref();
         let player = view.and_then(|p| snap.unit(p.id));
@@ -109,17 +172,53 @@ impl MusicDirector {
             self.defeat = true;
             return Situation::Defeat;
         }
-        if time < self.victory_until {
+        if self.victory {
             return Situation::Victory;
         }
-        if time < self.joy_until {
+        // A time that jumped back (a loaded game) is a new check too.
+        if time >= self.next_check || time < self.next_check - CHECK_INTERVAL {
+            self.next_check = time + CHECK_INTERVAL;
+            self.judged = self.judge(snap);
+            self.fired_since = false;
+            self.sunk_since = false;
+        }
+        self.judged
+    }
+
+    /// One check.
+    fn judge(&mut self, snap: &Snapshot) -> Situation {
+        let view = snap.player.as_ref();
+        let player = view.and_then(|p| snap.unit(p.id));
+        let own = view.map(|p| p.id);
+        let torpedo = |own_run: bool| {
+            snap.units.iter().any(|u| {
+                u.kind == UnitKind::Torpedo
+                    && u.alive
+                    && (u.launcher.is_some() && u.launcher == own) == own_run
+                    && (own_run
+                        || player
+                            .is_some_and(|b| (u.position - b.position).length() < CHARGE_RANGE))
+            })
+        };
+        // A successful attack, before every other test.
+        if self.sunk_since {
+            self.attacking = false;
+            self.battle_checks = 0;
             return Situation::Joy;
         }
-        if snap
-            .units
-            .iter()
-            .any(|u| u.kind == UnitKind::Torpedo && u.alive)
-        {
+        // Attacking: a torpedo of the player's runs; the check that finds the run over
+        // without a sinking is the failed attack ("Torpedo missed"), and Battle stays one
+        // more check.
+        if torpedo(true) {
+            self.attacking = true;
+            return Situation::Battle;
+        }
+        if std::mem::take(&mut self.attacking) {
+            self.battle_checks = 1;
+            return Situation::Battle;
+        }
+        if self.battle_checks > 0 {
+            self.battle_checks -= 1;
             return Situation::Battle;
         }
         let (Some(view), Some(boat)) = (view, player) else {
@@ -130,23 +229,27 @@ impl MusicDirector {
             .iter()
             .any(|c| (c.position - boat.position).length() < CHARGE_RANGE);
         let detected = view.detection_time.is_some_and(|t| t <= 0.0);
+        // Under attack: fire at the boat in the interval while an enemy holds it as a
+        // contact (depth charges falling near it mean the escort holds it).
+        let attacked = (self.fired_since || charges || torpedo(false)) && (detected || charges);
+        if attacked && view.surfaced {
+            return Situation::Battle;
+        }
         let warship = snap.contacts.iter().any(|c| {
             snap.unit(c.target).is_some_and(|u| {
                 u.alive && u.category == ShipCategory::Warship && hostile(u.side, boat.side)
             })
         });
-        if charges || ((detected || warship) && view.keel_depth > TENSION_DEPTH) {
-            return Situation::HighTension;
-        }
-        if detected || warship {
-            return Situation::Tension;
-        }
-        if view.fittings.in_harbour {
-            return if self.been_at_sea {
-                Situation::Joy
+        // Hunted or attacked submerged: the tension moods by depth.
+        if attacked || detected || warship {
+            return if view.keel_depth > TENSION_DEPTH {
+                Situation::HighTension
             } else {
-                Situation::Begin
+                Situation::Tension
             };
+        }
+        if view.fittings.in_harbour && !self.been_at_sea {
+            return Situation::Begin;
         }
         Situation::Normal
     }

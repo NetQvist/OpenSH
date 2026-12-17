@@ -5,7 +5,10 @@
 //! The data has no layout for the page (the command names the radio room's view and its
 //! title string), so the scope is OpenSH's own, in the map's style: heading up, rings
 //! at a quarter of the range, the beam, and the echoes as squares. The range scales are
-//! the set's range, a half and a quarter of it (*guess*, `documentation/open-values.md`).
+//! the short and the long range, 4.5 and 15 km (twoteam/behaviour_spec_two_team.md 8.6
+//! (A); no data key holds them, `documentation/open-values/`), labelled in hectometres
+//! (8.6 (A)). The range label lower left is the nearest echo under the beam at that moment,
+//! in metres on four drums ([`range_drums`]; twoteam/behaviour_spec_two_team.md 8.6 (A)).
 //! The weather's clutter at the set (`opensh_sim::sensors::clutter`) shows as speckle:
 //! the sea's thick round the centre and thinning out to its reach, the rain's over the
 //! whole scope; it changes once a second of game time (*our choice*).
@@ -17,8 +20,9 @@ use opensh_player::text_ids as tx;
 use opensh_render::RgbaImage;
 use opensh_sim::Snapshot;
 
-/// The range scales as shares of the set's range: the switch steps through them.
-pub const SCALES: [f64; 3] = [1.0, 0.5, 0.25];
+/// The range scales (m): short and long (twoteam/behaviour_spec_two_team.md 8.6 (A); no
+/// data key holds them). The switch steps through them.
+pub const SCALES: [f64; 2] = [4500.0, 15_000.0];
 
 const BACKGROUND: Rgba = [4, 22, 8, 235];
 const RING: Rgba = [40, 150, 60, 160];
@@ -79,7 +83,7 @@ pub fn draw(
         );
         return Some(c.into_image());
     };
-    let range = radar.max_range * SCALES[scale % SCALES.len()];
+    let range = SCALES[scale % SCALES.len()];
     let state = m.text(match (radar.on, radar.working) {
         (false, _) => tx::RADAR_OFF,
         (true, false) => tx::NOT_WORKING,
@@ -88,11 +92,11 @@ pub fn draw(
             opensh_sim::sensors::radar::RadarMode::Focus { .. } => tx::FOCUS,
         },
     });
-    let km = format!("{:.1}", range / 1000.0);
-    let title = m.line(tx::RADAR_TITLE, &[&radar.name, state, &km]);
+    let hm = format!("{}", (range / 100.0).round());
+    let title = m.line(tx::RADAR_TITLE, &[&radar.name, state, &hm]);
     centred(&mut c, centre.x, top, &title, TEXT, text_scale);
     for k in 1..=4 {
-        let label = format!("{:.1}", range * f64::from(k) / 4000.0);
+        let label = format!("{}", (range * f64::from(k) / 400.0).round());
         let at = centre + DVec2::new(3.0, -radius * f64::from(k) / 4.0 + 2.0);
         c.text(at.x as i32, at.y as i32, &label, DIM, 1);
     }
@@ -125,6 +129,15 @@ pub fn draw(
             let at = centre + DVec2::new(a.sin(), -a.cos()) * radius * r;
             c.fill_rect(at.x as i32 - 3, at.y as i32 - 3, 7, 7, BLIP);
         }
+        // The range to the nearest echo under the beam, lower left, on four drums.
+        let label = range_drums(under_beam(radar, heading, range));
+        c.text(
+            (centre.x - radius) as i32,
+            (centre.y + radius) as i32 - Canvas::text_height(text_scale),
+            &label,
+            TEXT,
+            text_scale,
+        );
         let held = format!("{} CONTACTS", radar.contacts.len());
         centred(
             &mut c,
@@ -136,6 +149,50 @@ pub fn draw(
         );
     }
     Some(c.into_image())
+}
+
+/// The range (m) of the nearest echo under the beam right now that lies inside the scale
+/// `range`: the echoes whose bearing lies in the arc from where the beam stood a tick before
+/// to where it stands now, widened ahead (in the direction it moves) by the set's sweep arc,
+/// the beam width (at rest, by half of it to either side: the focused sector); `None` with
+/// none (twoteam/behaviour_spec_two_team.md 8.6 (A)). `heading` is the boat's compass
+/// heading.
+fn under_beam(
+    radar: &opensh_sim::sensors::radar::RadarView,
+    heading: f64,
+    range: f64,
+) -> Option<f64> {
+    use std::f64::consts::{PI, TAU};
+    let wrap = |a: f64| (a + PI).rem_euclid(TAU) - PI;
+    // The arc, as offsets from the previous position along the way the beam went.
+    let step = wrap(radar.beam - radar.previous_beam);
+    let (lo, hi) = if step.abs() < 1e-9 {
+        (-radar.beam_width * 0.5, radar.beam_width * 0.5)
+    } else if step > 0.0 {
+        (0.0, step + radar.beam_width)
+    } else {
+        (step - radar.beam_width, 0.0)
+    };
+    radar
+        .contacts
+        .iter()
+        .filter(|rc| {
+            let off = wrap(rc.bearing - heading - radar.previous_beam);
+            (lo..=hi).contains(&off)
+        })
+        .map(|rc| rc.range)
+        .min_by(f64::total_cmp)
+        .filter(|r| *r <= range)
+}
+
+/// The range label's four digit drums: metres, the thousands drum stopping at 9 (12 345 m
+/// reads `9345`), `0000` with no echo (twoteam/behaviour_spec_two_team.md 8.6 (A)).
+pub fn range_drums(range: Option<f64>) -> String {
+    let Some(r) = range else {
+        return "0000".to_string();
+    };
+    let m = r.max(0.0).round() as u64;
+    format!("{:04}", (m / 1000).min(9) * 1000 + m % 1000)
 }
 
 /// The clutter's speckle on a scope of range `range` (m) in game second `second`: unit
@@ -174,6 +231,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_range_drums_stop_at_nine_thousand() {
+        assert_eq!(range_drums(None), "0000");
+        assert_eq!(range_drums(Some(742.4)), "0742");
+        assert_eq!(range_drums(Some(4500.0)), "4500");
+        assert_eq!(range_drums(Some(12_345.0)), "9345");
+    }
+
+    #[test]
+    fn the_label_follows_the_echo_under_the_beam() {
+        use opensh_sim::UnitId;
+        use opensh_sim::UnitKind;
+        use opensh_sim::sensors::radar::{RadarContactView, RadarMode, RadarView};
+        let echo = |bearing: f64, range: f64| RadarContactView {
+            target: UnitId(1),
+            bearing,
+            range,
+            kind: UnitKind::Ship,
+            age: 0.0,
+        };
+        let radar = RadarView {
+            name: String::new(),
+            on: true,
+            working: true,
+            beam: 0.5,
+            previous_beam: 0.5,
+            beam_width: 0.1,
+            mode: RadarMode::Sweep,
+            max_range: 10_000.0,
+            windows: Vec::new(),
+            revolving: true,
+            contacts: vec![echo(0.52, 3000.0), echo(0.9, 1000.0), echo(0.48, 6000.0)],
+            clutter: opensh_sim::sensors::clutter::Clutter::NONE,
+            clutter_range: 0.0,
+        };
+        // The nearest under the beam, not the nearest overall (1000 m is off the beam).
+        assert_eq!(under_beam(&radar, 0.0, 15_000.0), Some(3000.0));
+        // Outside the selected scale: no value.
+        assert_eq!(under_beam(&radar, 0.0, 2500.0), None);
+        // A moving beam covers the arc since the last tick, widened ahead by its width: an echo
+        // the beam just passed counts, one it has left behind (before the arc) does not.
+        let mut moving = radar.clone();
+        moving.previous_beam = 0.3;
+        moving.contacts.push(echo(0.35, 500.0));
+        moving.contacts.push(echo(0.25, 100.0));
+        assert_eq!(under_beam(&moving, 0.0, 15_000.0), Some(500.0));
+        // The heading moves the compass bearings under the beam.
+        assert_eq!(under_beam(&radar, 0.4, 15_000.0), Some(1000.0));
+    }
+
+    #[test]
     fn the_range_switch_cycles() {
         let mut i = 0;
         for _ in 0..SCALES.len() {
@@ -190,6 +297,7 @@ mod tests {
             on: true,
             working: true,
             beam: 0.0,
+            previous_beam: 0.0,
             beam_width: 0.1,
             mode: opensh_sim::sensors::radar::RadarMode::Sweep,
             max_range: 10_000.0,

@@ -554,19 +554,27 @@ fn a_torpedo_bomber_drops_low_and_its_torpedo_runs_into_the_ship() {
         });
         assert!(dropped.is_some(), "seed {seed}: the torpedo is dropped");
         lowest = lowest.min(w.state.bodies[plane.index()].position.y);
-        assert!(lowest < 60.0, "seed {seed}: dropped low, at {lowest:.0} m");
-        // Dropped within reach of the ship, not on top of her.
-        let run = w.state.air.torpedo_runs()[0];
-        let range = run.position.x.hypot(run.position.z);
+        // The torpedo goes as a bomb does (twoteam/behaviour_spec_two_team.md 11.5 (A): no
+        // lower drop height, the floor the larger of 50 m and the aircraft's `min_height`;
+        // let go only with the ship within the larger of 3 s of flight and 250 m). Dropped
+        // over her, it may strike the hull as it falls instead of running.
         assert!(
-            (300.0..1300.0).contains(&range),
-            "seed {seed}: in at {range:.0} m"
+            lowest >= 49.0,
+            "seed {seed}: above the floor, at {lowest:.0} m"
         );
-        assert_eq!(run.target, Some(ship));
-        w.run_until(120.0, |_| false);
+        let gate = (3.0 * w.state.bodies[plane.index()].speed).max(250.0);
+        if let Some(run) = w.state.air.torpedo_runs().first().copied() {
+            let range = run.position.x.hypot(run.position.z);
+            eprintln!("seed {seed}: dropped at {lowest:.0} m, in at {range:.0} m");
+            assert!(range <= gate + 50.0, "seed {seed}: in at {range:.0} m");
+            assert_eq!(run.target, Some(ship));
+        } else {
+            eprintln!("seed {seed}: dropped at {lowest:.0} m onto the ship");
+        }
+        w.run_until(900.0, |w| w.state.air.torpedo_runs().is_empty());
         let hit = w.count(
             |k| matches!(k, SimEventKind::AirTorpedoHit { target, aircraft, .. } if *target == ship && *aircraft == plane),
-        );
+        ) + w.count(|k| matches!(k, SimEventKind::StoreHit { target, .. } if *target == ship));
         hits += hit;
         if hit > 0 {
             assert!(

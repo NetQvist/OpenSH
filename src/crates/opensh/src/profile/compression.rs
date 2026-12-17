@@ -37,8 +37,9 @@ pub struct CompressionLimits {
     /// A headquarters radio message drops compression to this (`None`: it does not, stock;
     /// OAE ×16). Profile `[COMPRESSION RULES] RadioMessage`.
     pub radio_message: Option<u32>,
-    /// Fatigue builds and recovers only at or below this compression (`None`: always,
-    /// stock; GWX: the data's `3DRender`). Profile `FatigueUpTo3DRender`.
+    /// Fatigue builds and recovers only at or below this compression: the data's
+    /// `3DRender` in every set (twoteam/crew_spec_two_team.md 4.2 (D/A)); `None` (always)
+    /// only with the profile's `FatigueUpTo3DRender=false`.
     pub fatigue_max: Option<u32>,
     /// The minimum the player can switch on (the packs' Shift+N, ×128): contacts (ships and
     /// aircraft) and the contact dialog do not drop compression below it while it runs at
@@ -144,7 +145,7 @@ impl CompressionLimits {
             fatigue_max: settings
                 .get_bool(RULES, "FatigueUpTo3DRender")
                 .inspect(|r| log_value("FatigueUpTo3DRender", r))
-                .is_some_and(|r| r.value)
+                .is_none_or(|r| r.value)
                 .then_some(limits.render_3d),
             dialog: rule("DialogLaterCap").map(|later_cap| DialogRule {
                 later_cap,

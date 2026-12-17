@@ -20,17 +20,27 @@ model's form: `u_ref` and the range `R_ref` of the boat's `Ranges.Surfaced` (*da
 `.sim`; one point per boat, 12 kt in every set), `t_ref = R_ref / u_ref`, `u` the engine
 output as a speed (throttle × surfaced flank; on the snorkel the surfaced speed of the same
 share of the motors' power, `V_s·(u/V_e)·∛(P_e/P_d)`), so the data's range at its speed
-comes out exactly and the range at `u` is `R_ref·(u/u_ref)^(1−k)`. `k` = 2.47
-(*historical*: the Type VIIC's 8 500 nm at 10 kt against the data's 6 500 nm at 12 kt).
-VIIC (`real_supplies_viic_fuel_range`): stock 6 500 nm at 12 kt, 8 498 at 10, about 3 900 at
-flank; OAE 7 830 / 10 237 nm; GWX 9 713 / 12 698 nm. A diesel charging the battery
-(battery below full) burns 0.7 × the 12-kt rate on top (*guess*). Since the output, not the
-speed made good, sets the burn, a head sea shortens the range. Dry tanks: no diesels, the
-motors drive the surfaced hull on the battery (as when diving, `surfaced_motor_speed`), no
-snorkel, no charging. Classes without `Ranges` in their `.sim` (OAE and GWX IIB, VIIC/41,
-XIV, XXIII) never run dry. A damaged fuel tank (`Basic.cfg` slot `FuelTank`, equipment
-health from "Damage control") leaks (1 − health) × 5 % of the tanks per hour
-(`FUEL_LEAK_RATE`, *guess*).
+comes out exactly and the range at `u` is `R_ref·(u/u_ref)^(1−k)`. `k` = 3 (the burn goes
+as the cube of the revolutions, so the range as the inverse square of the speed;
+twoteam/behaviour_spec_two_team.md 1.8 (A), corrected from the square). The rated burn is the
+burn at the diesels' flank speed; a running diesel never burns below `fuel::IDLE_BURN` = 0.1
+of it, which the cube reaches below about 46 % of the revolutions (about 8 kt on a Type VIIC),
+also while engaged without power (spec 1.8 (A); the observed "burning fuel at the least
+rate" of a diving boat, `notes/observed/handling/dive-sequence.md`); `fuel::range_at`
+includes the floor. Damaged screws (`BoatSystem::Propellers` health) scale the propulsion
+burn down with their health, never below the floor (`fuel::burn_rate_damaged`, spec 1.8 (A)).
+VIIC (`real_supplies_viic_fuel_range`): stock 6 500 nm at 12 kt (the data), about 9 400 at
+10, about 3 000 at flank (the other sets scale with their data range). A diesel charging the
+battery (battery below full) burns 0.7 × the 12-kt rate on top (*guess*). Since the output,
+not the speed made good, sets the burn, a head sea shortens the range. Dry tanks: no
+diesels, the motors drive the surfaced hull on the battery (as when diving,
+`surfaced_motor_speed`), no snorkel, no charging. Classes without `Ranges` in their `.sim`
+(OAE and GWX IIB, VIIC/41, XIV, XXIII) never run dry. A damaged fuel tank (`Basic.cfg` slot
+`FuelTank`, equipment health from "Damage control") leaks while the fuel is above its
+remaining health (its hit points alone, `damage::equipment_condition`: 0.3 keeps 30 %, no
+"not working" cut-off): a tenth of the excess per second (`FUEL_LEAK_RATE`; spec 1.8 (A)), so
+the tanks fall to that share within about half a minute and stay there; only a destroyed tank
+empties.
 
 **Compressed air** (`Realism::limited_compressed_air`). The store is the physics row's share
 (`PhysicsState::air`; capacity: "Physics", vertical plane, *historical* 800 m³ free air on a
@@ -39,8 +49,10 @@ up from 50 m used 29 % of the bank in `tests/it/supplies.rs`), blowing the dive 
 tank (physics: its volume, `NEGATIVE_SHARE` of the mass, at the depth's pressure, on the
 same free-air scale: about 1 % of a VIIC's bank at 20 m), each torpedo launch 1 % and each
 diesel start 0.5 % of the capacity (*guesses*; the OAE manual names the three uses, no
-amounts). The compressors refill it at 2 m³/min free air (*historical*) surfaced and on the
-snorkel, × the compressor's health (`Basic.cfg` slot `Compressor`;
+amounts). The compressor refills it whenever the boat counts as surfaced (the keel above
+the engines' line, or on the snorkel), whether the diesels drive or not: empty to full in
+8 h for a stock VIIC, the time in proportion to the boat's reserve (`vertical::air_recharge`;
+twoteam/diving_spec_two_team.md 5.4 (A; A? for the 8 h)), × the compressor's health (`Basic.cfg` slot `Compressor`;
 `supplies::compressor_health`; the fuel tank's and the compressor's slots are found by name
 once per boat fit, `SupplyItem`); a damaged compressor also loses (1 − health) × 2 % of the
 capacity per hour (`AIR_LEAK_RATE`, *guess*). Empty: neither the main tanks nor the dive

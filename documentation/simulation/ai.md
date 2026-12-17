@@ -17,7 +17,8 @@ the player and dead units.
 | Zig-zag | `Route::zigzag`: legs of (course offset, seconds) cycled from the route's first tick; `ZigZag::standard()` is ±30° for 4 minutes each; `ZigZag::evasive()` ±30° for 2 minutes each, an alerted merchant's run (below) *(guess: the data has no zig-zag, evasion or merchant crew values; the `.cfg` files of stock, OAE and GWX were searched)*. |
 | Alarm | `ai::alarm`, after `damage` each tick: a live AI ship is alerted (`AiState::alerted`, `alerted_since`, `alert`) by rounds fired at it, a shell hit on it, any damage to it, or an explosion within 2000 m *(guesses)*; a torpedo launch alone alerts nobody (observed in the original stock game: a C2 steaming at 6-7 kn still made 7 kn 32 s after a torpedo was fired at it from 500 m and was hit amidships; the 5000 m launch alarm, a guess, is gone). An armed merchant (a surface gun) is also alerted when it holds a surfaced hostile boat in sight within its guns' reach (`guns::surface_reach`: the longest surface mount's range, capped at `[AI Cannons] Max fire range`); an unarmed one only by the attacks above. Observed in the original stock game: in four test missions a stopped armed C2 900 m from the surfaced boat reported "Enemy ship engaging us" at the mission start, before any shot, fired within seconds and got under way at once (stern-on, 1099 m about 85 s after the shot; OpenSH runs about 200 m in the 85 s after the alarm). An alerted merchant's helmsman orders flank speed; alerted merchants may open fire ("Guns"). Each attack also records where its threat was (`AiState::threat`: the unit that fired, an explosion unless it is the ship's own hit within 0.75 L), updated by a hostile boat the ship holds in sight. An alerted *unarmed* merchant on a helmsman's route (not a convoy member: the convoy steers those) runs: it steers straight away from the threat to 10 km (`ai::FLEE_RANGE` *(guess)*), then its route's course, always on `ZigZag::evasive` legs (phase 37 s × unit index), the observed rule of thumb (from play: unarmed merchants almost always turn away, run and zig-zag); armed merchants keep their course and fight (observed below). Unarmed merchants are still not alerted by the sight of a surfaced boat (observed, "Ramming" and `notes/observed/combat/sinking.md`: a C2 kept 7 kn and its heading with the boat surfaced 500 m off). Observed in the original stock game: a stopped C2 opened fire as the boat fired a torpedo at 900 m and made 7 kn 60 s later, its heading unchanged; OpenSH's ship physics reaches 6.9 kn on stock, 6.7 kn on the packs (the steam plants' static thrust ratio is fitted to it, "Physics"; 3.5 kn before). Tests `tests/it/shelling.rs`, `real_shelling`. |
 | Torpedo evasion | While any torpedo runs, a helmsman whose ship's lookouts see a torpedo heading for its hull (`weapons::wake::sighted_torpedoes`, `threat`: only within 10–600 m, less often at night, in a sea or on a ship busy with contacts, any drive; twoteam/ai_escorts_spec_two_team.md 6.2 (A), `weapons.md`; the helmsman asks `wake::nearest_threat`, the same nearest threat without building the list) puts the rudder hard over away from the nearest one (`wake::dodge_side`) and orders full speed, the class telegraph's Ahead Full *(data)*, astern if it was going astern (6.3 (A)); the route's course is ordered again once no wake threatens. Units steered by `asw` or `convoy` keep their own steering. Test: `tests/it/weapons.rs` `ships_turn_hard_away_from_a_torpedo_they_see`. |
-| Out of the fight | A ship down to 20 % hull integrity or flooded to half its reserve buoyancy stops and steers no more (`asw::dropped_out`, twoteam/ai_escorts_spec_two_team.md 8.2 (A)); a convoy member leaves its station as a straggler first. |
+| Out of the fight | A ship with water in compartments making up 80 % of her hull, however little in each, or listing more than 60°, stops and steers no more (`asw::dropped_out`, twoteam/ai_escorts_spec_two_team.md 8.2 (A); `escorts.md`, "Out of the fight"); a convoy member leaves its station as a straggler first. |
+| Kinds of unit | `ai::kinds::AiKind::of_type` (twoteam/ai_escorts_spec_two_team.md 1.1 (D for the keys, A for the rule)): cfg `UnitType` 0–4 escort, 5–13 heavy warship (the packs' 5 and 12 docks and special ships included), 100–104 merchant, 200–203 submarine (the packs' whales, dolphins and `BARR`, 203: placed neutral, so never hunted), 300–306 aircraft, 400–408 shore, any other (14, 15, 16, 105) none; `ShipParams::is_merchant` is 100–104. Only escorts hunt, only submarines. The main-target preference between kinds (3.2 (A), `target_preference`): escorts submarine 4, escort 3, merchant and aircraft 2, heavy warship 1; merchants 4/3/2/1 and aircraft 4; heavy warships heavy warship 4, escort 3, merchant 2, submarine 1; aircraft submarine and merchant 4, heavy warship 3, escort and aircraft 1; submarines heavy warship 4, merchant 3, submarine and escort 2. Used by the escorts' target choice and the searchlights' (`searchlights.md`). |
 
 **Docked ships.** A ship or boat the mission marks `DockedShip` (*data*: `MisUnit::docked`,
 `UnitInfo::docked`) lies stopped at its berth for good: it spawns at speed 0 whatever its
@@ -86,8 +87,10 @@ share)`, the turn term *guess*: a ship already turned off the wanted course keep
 side rather than swing across, through a shoal or a hull, to an equally cheap course on the
 other), else the least unsafe; it holds that until the
 wanted velocity is safe again, then gives the wanted course and speed back. Obstacles:
-ships and submarines with the keel above 15 m; escorts that are hunting (not on patrol)
-ignore hostile submarines, so they still ram. The player is never steered.
+ships and submarines with the keel above 15 m; a ship whose hull mass (`.sim`
+`obj_Hydro.mass`, else the surfaced displacement; `ShipParams::mass`) is above 800 long tons
+ignores hostile submarines (`avoid::RAM_MASS`, twoteam/ai_escorts_spec_two_team.md 7.5 (A)),
+lighter ones and friendly or neutral boats are avoided. The player is never steered.
 Hazards: the nets and minefields that would hold or mine the unit (a field of an observer that
 threatens it, `hazards::FieldOwner::threatens_ship` for ships; a net whose top the keel
 reaches, a surfaced boat passes over; a minefield whose shallowest mines the keel reaches)
@@ -120,44 +123,22 @@ the same run without avoidance: 11 collisions.
 
 ### Ramming
 
-Module `ram` (`src/crates/opensh-sim/src/ram.rs`), on the tick's orders after `avoid`.
-the observed rule of thumb (observed in play): unarmed merchants almost
-always turn away, run and zig-zag rather than come at the boat; a merchant rams rarely,
-mostly when the boat sits a few hundred metres off her bow; escorts are the ones that come
-at it. So:
-
-- *Merchants* (cfg `UnitType` 100–105, no surface gun, on a helmsman's route) ram only
-  opportunistically: a hostile (not neutral) surfaced submarine they hold
-  (`sensors.holds`, visual) within 400 m (`ram::OPPORTUNITY_RANGE`) and within 25° of the
-  bow (`BOW_ARC`, on her course) *(guesses within the rule of thumb)*. She runs at flank
-  speed for the intercept point and keeps the target while it stays surfaced, held, within
-  800 m and 60° of the bow (`MERCHANT_GIVE_UP`, `GIVE_UP_ARC` *(guesses)*), re-evaluated
-  once a second (staggered); then the route's course and speed come back
-  (`AvoidState::wanted`). Ramming overrides avoidance. Armed merchants fight with their gun
-  instead (observed in the original stock game: an armed C2
-  shelled a stopped boat at 900 m for ten minutes and never closed; `tests/it/shelling.rs`).
-  Attacked, an unarmed merchant runs and zig-zags ("AI", Alarm).
-- *Escorts* ram through the escort AI ("Escorts and depth charges", Ramming) with the same
-  steering, `ram::steer`.
-
-Steering (`ram::steer`): aim at the intercept point (`intercept_course`: lead on the boat's
-present velocity; straight at it if it cannot be caught). A pure pursuit of a heavy hull
-overshoots (its turn goes on for the yaw time after the rudder eases) and passes the boat,
-or circles it when the boat lies inside its turning circle, so the rammer steers the tangent
-from its turning circle to the point (`turn_in_course`, `φ = θ_c ± asin(R/d_c)`, the circle
-of the hard-over diameter `2L/(K′·δ_max)` set 0.5 × speed × yaw time ahead for the lag
-*(guess)*); a point within 15° of the bow it runs at directly; a point inside the circle
-makes it open out, straight away from the boat, to 1.75 turning diameters (`ram::OPEN_OUT`
-*(guess)*), then turn back in on the tangent and a straight run; nearly astern (beyond 150°)
-it always turns to starboard. Queries `state.ram.target(id)`, `state.ram.opening(id)`,
-`UnitView::ramming`; the impact is `collision`'s.
+No ship turns towards a boat in order to ram it; there is no ramming decision
+(twoteam/ai_escorts_spec_two_team.md 7.5 (A)). A ship above 800 long tons of `.sim` hull mass
+simply does not steer clear of a hostile submarine (`avoid::RAM_MASS`, "Collision
+avoidance"), so a heavy hull runs over a boat in its path by keeping on. Escorts make no
+ramming run ("Escorts and depth charges", Ramming): on an attack run they steer through the
+lead point at full speed, which rams a visible boat near the surface. Merchants make no runs:
+they keep their course and station, and a heavy merchant merely does not swerve; attacked,
+an unarmed merchant runs and zig-zags ("AI", Alarm), an armed one fights with its gun
+(observed in the original stock game: an armed C2 shelled a stopped boat at 900 m for ten
+minutes and never closed to ram; `tests/it/shelling.rs`). The impact is `collision`'s.
+Module `ram` keeps the shared helpers (`ram::armed`, `ram::intercept_course`).
 
 Tests `tests/it/ram.rs` (an 8 kt, 11 kt-flank 140 m cargo ship and a stopped boat): a boat
-300–400 m off her bow is rammed within 2 min (`merchant_rams_a_boat_close_off_her_bow`); a
-boat abeam, astern, on the bow at 900 m or 1.3–1.6 km off is never taken, and one 1.4 km
-dead ahead only once it is within the opportunity range
-(`merchant_does_not_turn_in_from_afar_or_abeam`); attacked, she runs from a boat on her beam
-at flank speed on zig-zag legs and never turns in (`attacked_merchant_runs_and_zigzags`);
-an escort rams a boat 150 m abeam, inside its circle (`escort_rams_a_boat_close_abeam`); a
-neutral merchant leaves the boat alone, and when the boat dives the merchant gives up and
-comes back to her course.
+off her bow but clear of her track, abeam or farther off is passed on her course
+(`merchant_never_turns_in_on_a_boat`); a boat dead ahead is run down without a swerve
+(`heavy_merchant_keeps_on_over_a_boat_in_her_path`); attacked, she runs from a boat on her
+beam at flank speed on zig-zag legs (`attacked_merchant_runs_and_zigzags`); an escort runs
+down a boat 150 m abeam (`escort_runs_down_a_boat_close_abeam`); a neutral merchant keeps
+clear (`neutral_merchants_keep_clear`).

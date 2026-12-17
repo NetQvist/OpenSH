@@ -4,7 +4,7 @@
 //!   index) its `HitPoints`, `Multiplier`, `CargoType` (`None`, `Ammo`, `Fuel`, `Custom`)
 //!   and the fire effects it starts (`Effect<n>=#Fire_small, 40`: a small fire from 40 %
 //!   damage; `#Fire_big`: a big one); `[Global Params]` `CargoExplosionRange`,
-//!   `AmmoForceMultiplyer`, `FuelForceMultiplyer`.
+//!   (the file's `AmmoForceMultiplyer` / `FuelForceMultiplyer` lines are not used).
 //! - The unit's `.zon` (`notes/formats/zon.md`): the `…ZonesCtrl` boxes (`Boxes[].Min/Max`
 //!   in the target node's space, original units; `Type` = zone id), placed in model space
 //!   (engine frame, metres: +X starboard, +Y up, −Z bow) through the node chain of the
@@ -81,6 +81,9 @@ pub struct ZoneDef {
     pub hit_points: f64,
     /// `Multiplier` on hits to the zone.
     pub multiplier: f64,
+    /// `Flotability` (0 when the zone has none): what a box of this type adds to a ship's
+    /// drop-out sum while it holds water (`asw::dropped_out`).
+    pub flotability: f64,
     /// `CargoType`.
     pub cargo: ZoneCargo,
     /// The first fire effect and the damage share (0..1) at which it starts.
@@ -123,11 +126,6 @@ pub struct ZoneTable {
     /// `FuelExplosion`: the effect a fuel explosion plays (`None` as above: GWX's line is
     /// commented out, so its fuel blasts have no fireball).
     pub fuel_explosion: Option<String>,
-    /// `AmmoForceMultiplyer` (stock 4, mods 1.5): an ammunition zone explodes with this
-    /// many times its hit points.
-    pub ammo_force: f64,
-    /// `FuelForceMultiplyer` (0.5 in all sets).
-    pub fuel_force: f64,
 }
 
 impl Default for ZoneTable {
@@ -138,8 +136,6 @@ impl Default for ZoneTable {
             cargo_explosion_range: 25.0,
             ammo_explosion: None,
             fuel_explosion: None,
-            ammo_force: 4.0,
-            fuel_force: 0.5,
         }
     }
 }
@@ -161,12 +157,6 @@ impl ZoneTable {
             };
             table.ammo_explosion = name("AmmoExplosion");
             table.fuel_explosion = name("FuelExplosion");
-            if let Some(v) = num("AmmoForceMultiplyer") {
-                table.ammo_force = v;
-            }
-            if let Some(v) = num("FuelForceMultiplyer") {
-                table.fuel_force = v;
-            }
         }
         let Some(list) = ini.section("Zones List") else {
             return table;
@@ -215,6 +205,10 @@ impl ZoneTable {
                     name: s.name.clone(),
                     hit_points: s.get_f64("HitPoints").filter(|v| *v > 0.0).unwrap_or(1.0),
                     multiplier: s.get_f64("Multiplier").filter(|v| *v > 0.0).unwrap_or(1.0),
+                    flotability: s
+                        .get_f64("Flotability")
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                        .unwrap_or(0.0),
                     cargo,
                     fire,
                     fire_lines,
@@ -305,7 +299,7 @@ pub struct BurnZone {
     /// Fire effect and its start share.
     pub fire: Option<(FireSize, f64)>,
     /// Every fire line by rising start share (the highest reached takes over; empty for
-    /// boat compartments, which keep their own fire model).
+    /// boat compartments, which never burn).
     pub fire_lines: Vec<(FireSize, f64)>,
     /// Index of the boat compartment (`damage::BOAT_COMPARTMENTS`) for submarines.
     pub compartment: Option<usize>,
@@ -506,10 +500,11 @@ fn merge(mut zones: Vec<BurnZone>) -> Vec<BurnZone> {
     out
 }
 
-/// A boat's fire zones: one per compartment she has (`spans`: metres forward of
+/// A boat's compartment zones: one per compartment she has (`spans`: metres forward of
 /// midships, `damage::BOAT_COMPARTMENTS` order, [`crate::damage::equipment::compartment_spans`]),
-/// low in the hull, a small fire each, with the compartment's stock hit points; empty for
-/// classes that are not submarines.
+/// low in the hull, with the compartment's stock hit points; empty for classes that are not
+/// submarines. They never burn (twoteam/damage_control_spec_two_team.md 2.1 (A)): only their
+/// named effects play (set by `fire::set_boat_compartments`).
 pub fn boat_zones(class: &UnitClass, spans: &[Option<[f64; 2]>]) -> Vec<BurnZone> {
     let ClassParams::Submarine(p) = &class.params else {
         return Vec::new();
@@ -528,7 +523,7 @@ pub fn boat_zones(class: &UnitClass, spans: &[Option<[f64; 2]>]) -> Vec<BurnZone
                 hit_points: c.hit_points,
                 multiplier: 1.0,
                 cargo: ZoneCargo::None,
-                fire: Some((FireSize::Small, 1.0)),
+                fire: None,
                 fire_lines: Vec::new(),
                 compartment: Some(i),
                 effects: Vec::new(),
@@ -543,7 +538,8 @@ pub fn boat_zones(class: &UnitClass, spans: &[Option<[f64; 2]>]) -> Vec<BurnZone
 /// points along the middle 70 % of the hull, deck cargo the stock `Load` zone (20 hit
 /// points, small fire from 40 %), a fuel bunker of 100 hit points (multiplier 5) at the
 /// machinery space, warships ammunition bunkers of 50 hit points fore and aft).
-/// Submarines get their eight compartments (see `fire`); aircraft and torpedoes nothing.
+/// Submarines get their eight compartments (no fire, see `fire`); aircraft and torpedoes
+/// nothing.
 pub fn fallback_zones(class: &UnitClass) -> Vec<BurnZone> {
     let (p, submarine) = match &class.params {
         ClassParams::Ship(p) => (p, false),
@@ -665,7 +661,6 @@ mod tests {
         // A commented-out line is no effect.
         assert_eq!(t.ammo_explosion.as_deref(), Some("#Splinter_explosion"));
         assert_eq!(t.fuel_explosion, None);
-        assert_eq!(t.ammo_force, 1.5);
         assert!(!t.zones[&0].burnable());
         assert_eq!(t.zones[&1].fire, Some((FireSize::Small, 0.4)));
         assert_eq!(t.zones[&2].cargo, ZoneCargo::Fuel);

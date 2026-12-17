@@ -56,7 +56,6 @@ persist_struct!(Run {
     released,
     stick,
     along_error,
-    cross_error,
     next
 });
 persist_struct!(RadarSet {
@@ -268,7 +267,7 @@ persist_struct!(Row {
     announced,
     run,
     attacks,
-} [skip: params]);
+} [skip: params, elevator]);
 
 persist_struct!(HomingRun {
     aircraft,
@@ -371,7 +370,6 @@ mod tests {
                 released: 1,
                 stick: 4,
                 along_error: -7.5,
-                cross_error: 3.25,
                 next: 0.6,
             };
             r.attacks = 2;

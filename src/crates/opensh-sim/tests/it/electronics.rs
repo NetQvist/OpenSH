@@ -249,6 +249,7 @@ fn escort_radar(name: &str, min_surface: f64) -> AswFit {
             max_range: 10_000.0,
             min_surface,
         }),
+        eye: Default::default(),
     }
 }
 
@@ -301,6 +302,7 @@ fn hydrophone_fit() -> AswFit {
         sonar: None,
         launchers: Vec::new(),
         radar: None,
+        eye: Default::default(),
     }
 }
 

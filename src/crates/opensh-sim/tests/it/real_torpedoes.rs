@@ -43,6 +43,14 @@ fn real_torpedoes_classes() {
                 p.impulse,
                 speeds.join(", ")
             );
+            // The measured length: the model's box along its axis, a 7 m class torpedo.
+            println!("{label} {}: length {:.2} m", c.name, p.length);
+            assert!(
+                (7.0..=7.6).contains(&p.length),
+                "{label} {}: length {:.2} m",
+                c.name,
+                p.length
+            );
             let again = load_torpedo_class(&vfs, &c.name).expect("by name");
             assert_eq!(again.name, c.name);
             // The surface strip: on the steam (`G7a`) models only, 0.15 (1.5 m) half
@@ -201,5 +209,73 @@ fn real_torpedoes_eject_time_and_start_depth() {
             "oae" => assert!(seen.contains(&1271), "{label}: {seen:?}"),
             _ => {}
         }
+    }
+}
+
+/// Every boat class of every set has a mouth for each of its tubes from its model's tube
+/// doors (`SubmarineParams::tube_mouths`): the bow tubes forward of midships (z < 0, z runs
+/// aft), the stern tubes aft (`documentation/simulation/weapons.md`).
+#[test]
+#[ignore]
+fn real_torpedoes_tube_mouths() {
+    for (label, vfs) in data_sets() {
+        let units: Vec<String> = vfs
+            .files_in("data/Submarine")
+            .into_iter()
+            .filter(|e| e.extension() == "cfg")
+            .filter_map(|e| {
+                let mut parts = e.path.rsplit('/');
+                let file = parts.next()?;
+                let folder = parts.next()?;
+                file[..file.len() - 4]
+                    .eq_ignore_ascii_case(folder)
+                    .then(|| folder.to_string())
+            })
+            .collect();
+        let mut checked = 0;
+        let mut missing = Vec::new();
+        for unit in &units {
+            let Ok(class) = opensh_sim::data::load_unit_class(&vfs, unit) else {
+                continue;
+            };
+            let ClassParams::Submarine(p) = &class.params else {
+                continue;
+            };
+            let Ok(fit) = load_submarine_fit(&vfs, unit, 1941) else {
+                continue;
+            };
+            let tubes = usize::from(fit.fore_tubes) + usize::from(fit.aft_tubes);
+            if tubes == 0 {
+                continue;
+            }
+            checked += 1;
+            println!(
+                "{label} {unit}: {}+{} tubes, mouths {:?}",
+                fit.fore_tubes, fit.aft_tubes, p.tube_mouths
+            );
+            if p.tube_mouths.len() < tubes || p.tube_mouths[..tubes].iter().any(Option::is_none) {
+                missing.push(unit.clone());
+                continue;
+            }
+            // A boat without a torpedo load (the packs' VIIF transport) is not checked for
+            // the side: its fit counts 5 bow tubes where her model's fifth door is aft.
+            if fit.tubes.iter().all(Option::is_none) {
+                continue;
+            }
+            for (k, m) in p.tube_mouths[..tubes].iter().enumerate() {
+                let z = m.unwrap()[2];
+                if k < usize::from(fit.fore_tubes) {
+                    assert!(z < 0.0, "{label} {unit}: bow tube {k} at z {z}");
+                } else {
+                    assert!(z > 0.0, "{label} {unit}: stern tube {k} at z {z}");
+                }
+            }
+        }
+        println!("{label}: {checked} boats with tubes, without mouths {missing:?}");
+        assert!(checked >= 8, "{label}: {checked}");
+        assert!(
+            missing.is_empty(),
+            "{label}: tubes without mouths {missing:?}"
+        );
     }
 }

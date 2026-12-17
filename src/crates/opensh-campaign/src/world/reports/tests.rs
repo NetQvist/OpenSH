@@ -204,3 +204,51 @@ fn a_report_is_heard_in_the_range_of_what_was_sighted() {
     }
     assert!(all.is_empty(), "{}", all.len());
 }
+
+/// Radio news of a group the boat's own sensors held within 90 s is dropped.
+#[test]
+fn news_of_a_group_held_in_the_last_90_seconds_is_ignored() {
+    let report = |group| ContactReport {
+        group,
+        ..ContactReport::default()
+    };
+    let mut held = HeldGroups::default();
+    // The entry stands 10 minutes without a sensor, so it has not decayed by 190 s.
+    held.note(7, 100.0, true, 600.0);
+    let mut reports = vec![report(7), report(8)];
+    held.filter(&mut reports, 190.0);
+    assert_eq!(reports, vec![report(8)], "held 90 s ago: ignored");
+    let mut reports = vec![report(7)];
+    held.filter(&mut reports, 190.5);
+    assert_eq!(reports.len(), 1, "held longer ago: heard");
+    assert!(!held.recent(7, 190.5));
+}
+
+/// A ship's sensor mark follows the sensors; a group's stays from the sighting that made
+/// its entry until the entry decays (twoteam/crew_reports_spec_two_team.md 2.4 (A)).
+#[test]
+fn a_groups_mark_is_not_renewed_by_later_sightings() {
+    let mut held = HeldGroups::default();
+    // A lone ship held every 10 s for a minute: its news is dropped throughout.
+    for k in 0..7 {
+        held.note(1, 100.0 + 10.0 * f64::from(k), true, 60.0);
+    }
+    assert!(held.recent(1, 160.0 + 80.0));
+    // A group sighted at 100 s and again every 10 s: its mark stays at 100 s.
+    for k in 0..7 {
+        held.note(2, 100.0 + 10.0 * f64::from(k), false, 60.0);
+    }
+    assert!(held.recent(2, 190.0));
+    assert!(!held.recent(2, 191.0), "its news gets through after 90 s");
+    // Lost for longer than the entry stands, then sighted again: a new entry, a new mark.
+    held.note(2, 300.0, false, 60.0);
+    assert!(held.recent(2, 350.0));
+}
+
+/// The radio log's heading is the data's string 4193, not a literal.
+#[test]
+fn headquarters_lines_carry_the_sender_of_the_data() {
+    let named = WorldTexts::from_table(StringTable::parse(b"[STRINGS]\r\n4193=Command\r\n"));
+    assert_eq!(named.hq_line("Convoy sighted."), "Command: Convoy sighted.");
+    assert_eq!(WorldTexts::default().hq_line("Hi."), "Hi.");
+}

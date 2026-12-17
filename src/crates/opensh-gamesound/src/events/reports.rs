@@ -46,6 +46,10 @@ impl EventLog {
             SimEventKind::FittingRefused { unit, fitting } if player(*unit) => {
                 one(Report::FittingRefused(*fitting))
             }
+            // Too few men at the engines (string 716; the message log only, no speaker).
+            SimEventKind::CrewShort { unit, compartment } if player(*unit) => {
+                one(Report::CrewShort(*compartment))
+            }
             // An order the crew cannot carry out (`opensh_sim::crew::posts`).
             SimEventKind::OrderRefused { unit, reason } if player(*unit) => {
                 one(Report::Refusal(*reason))
@@ -122,7 +126,7 @@ impl EventLog {
                 if matches!(contact.kind, UnitKind::Ship | UnitKind::Aircraft) {
                     one(Report::RadarContact {
                         bearing: whole_degrees(contact.bearing),
-                        range: self.messages.range_class(contact.range),
+                        range: self.messages.first_range_class(contact.range),
                     })
                 } else {
                     Vec::new()
@@ -146,7 +150,9 @@ impl EventLog {
                 ..
             } if player(*observer) => one(Report::SonarEcho {
                 bearing: whole_degrees(*bearing),
-                range: self.rules.round_range(*range),
+                // Not rounded: only the watch officer's nearest contact and the weapons
+                // officer's range are (twoteam/behaviour_spec_two_team.md 3.7 (A)).
+                range: range.max(0.0).round() as u32,
             }),
             SimEventKind::SurvivorsLaunched { seen: true, .. } if snapshot.player.is_some() => {
                 one(Report::Survivors)
@@ -312,7 +318,7 @@ impl EventLog {
         Some(Report::Spotted {
             kind,
             bearing: whole_degrees(c.bearing),
-            range: self.messages.range_class(c.range),
+            range: self.messages.first_range_class(c.range),
         })
     }
 

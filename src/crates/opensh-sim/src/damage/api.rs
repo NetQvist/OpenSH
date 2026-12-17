@@ -32,7 +32,11 @@ impl DamageState {
             ClassParams::Submarine(p) => Some(p.depths),
             _ => None,
         };
-        self.rows.push(Row::new(hull, depths));
+        let mut row = Row::new(hull, depths);
+        if let ClassParams::Submarine(p) = &class.params {
+            row.hull_crush = p.hull_crush;
+        }
+        self.rows.push(row);
         self.keel.on_spawn();
     }
 
@@ -72,8 +76,9 @@ impl DamageState {
     }
 
     /// Repairs a share (0..1) of a unit's hull damage, flooding, leaks and equipment damage
-    /// (a supply boat's quick repair, a port's full one; `opensh_campaign::world`). A share of
-    /// 1 also restores destroyed equipment and compartments.
+    /// (a supply boat's quick repair, a port's full one; `opensh_campaign::world`), the
+    /// compartments' holes with their damage. A share of 1 also restores destroyed equipment
+    /// and compartments (twoteam/damage_control_spec_two_team.md 8: everything in port).
     pub fn repair_hull(&mut self, id: UnitId, share: f64) {
         let Some(row) = self.rows.get_mut(id.index()) else {
             return;
@@ -87,6 +92,7 @@ impl DamageState {
             .chain(row.leak.iter_mut())
             .chain(row.breach.iter_mut())
             .chain(row.zone_damage.iter_mut())
+            .chain(row.hole.iter_mut())
             .chain(row.item_damage.iter_mut())
             .chain(row.outer_damage.iter_mut())
         {
@@ -307,6 +313,18 @@ impl DamageState {
             .map_or(1.0, |k| row.item_health(k))
     }
 
+    /// Remaining health 0..1 of one equipment item by slot (1 if the boat has no such
+    /// slot): 0 only when destroyed, whether or not the item still works.
+    pub fn equipment_condition(&self, id: UnitId, slot: u16) -> f64 {
+        let Some(row) = self.rows.get(id.index()) else {
+            return 1.0;
+        };
+        row.equipment
+            .iter()
+            .position(|e| e.slot == slot)
+            .map_or(1.0, |k| row.item_condition(k))
+    }
+
     /// Sets one item's health 0..1 by slot (scripts and tests; no event); 0 destroys a
     /// `Destructible` item.
     pub fn set_equipment_health(&mut self, id: UnitId, slot: u16, health: f64) {
@@ -519,14 +537,17 @@ impl DamageState {
             .collect()
     }
 
-    /// The keel depth below which the sea now wears the boat's hull (m): [`CRUSH_ONSET`]
-    /// of the class's `MaxDepth`, less [`CRUSH_LOSS`] of it with a fully damaged structure,
-    /// never shallower than [`CRUSH_FLOOR`] of it. `None` for ships.
+    /// The boat's effective crush depth (m, at her centre of mass): 10 m plus the rest of
+    /// the hull's own crush depth (`.zon` `CrashDepth`, else the class's `MaxDepth`) times
+    /// the hull's remaining strength (twoteam/diving_spec_two_team.md 8.2 (A)), the hull's
+    /// own spread once per mission on the player's boat in a data set that does so
+    /// ([`crush_spread`], 8.5 (A)). `None` for ships.
     pub fn crush_depth(&self, id: UnitId) -> Option<f64> {
         let row = self.rows.get(id.index())?;
         let (h, d) = (row.hull?, row.depths?);
-        let structure = (row.damage / h.hit_points).clamp(0.0, 1.0);
-        Some(d.max * (CRUSH_ONSET - CRUSH_LOSS * structure).max(CRUSH_FLOOR))
+        let left = (1.0 - row.damage / h.hit_points).clamp(0.0, 1.0);
+        let own = row.hull_crush.map_or(d.max, |c| c.depth) * (1.0 + row.crush_spread);
+        Some(CRUSH_FLOOR_DEPTH + (own - CRUSH_FLOOR_DEPTH).max(0.0) * left)
     }
 
     /// True once the unit is lost and its wreck is moving or resting.
@@ -583,7 +604,7 @@ pub fn load_equipment(
     state.damage.set_equipment(unit, eq);
     state.damage.set_compartment_spans(unit, spans);
     state.damage.set_outer_spans(unit, outer);
-    crate::fire::set_boat_compartments(state, unit, &spans);
+    crate::fire::set_boat_compartments(vfs, state, unit, &spans);
     if let Some(armour) = equipment::HullArmour::load(vfs, &model) {
         state.damage.set_hull_armour(unit, armour);
     }

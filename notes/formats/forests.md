@@ -74,10 +74,15 @@ Identical. (The mods did not touch vegetation patches; they only add `HSand/HRoc
 textures and a terrain type 9, `bfd.md`.)
 
 ## Open questions
-- Patch placement algorithm (how patches tile; density by terrain type/slope/height); whether instances
-  beyond the model extent wrap. OpenSH's rule (a grid of the extent plus one mean
-  spacing, trees above the beach and below the rock slope) is *our choice*
-  (`documentation/rendering/forests.md`). The two-team specification says only that
-  coasts carry forests from these patches, hundreds to about two thousand trees per patch
-  (twoteam/behaviour_spec_two_team.md 5.16 (A)).
+- Patch placement: the two-team specification (twoteam/behaviour_spec_two_team.md 5.16 (A),
+  corrected by the analysis team's answers) puts ONE copy of the type's patch on each
+  coastal 5 km terrain tile without buildings, its middle within 1 km of the tile's centre,
+  turned at random, trees on ground below 6 m dropped; hundreds to about two thousand trees
+  per patch. OpenSH does that (`documentation/rendering/forests.md`). The analysis team's
+  round-2 answers (twoteam/behaviour_spec_two_team.md 5.16 (A)) fix the rest: tiles of 5000 m
+  on multiples of 5000 m from the world origin (map 0/0), coastal when the highest of 26 x 26
+  samples 200 m apart (edges included) is at least 6 m and the lowest below 0 m (no share),
+  the type read at the tile's centre through the `Terrain.cfg` section whose dates hold the
+  mission date, any location model listed for the tile removes the forest, no slope limit.
+  The earlier repeating grid, slope rule, 20 x 20 samples and nearest-land-point type are gone.
 - Units (10 m per model unit assumed, Likely: see "Tree models").

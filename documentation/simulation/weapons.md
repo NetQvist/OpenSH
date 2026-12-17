@@ -45,11 +45,13 @@ reload takes
 `load_time` *(data)* × 60 s *(fitted: stock 1.32 → 79 s with a fresh crew, the large late boat's 0.35
 → 21 s)* at the torpedo room's crew level, and 6 times as long with `RealisticReload` on
 (`weapons::REALISTIC_RELOAD_FACTOR`). The room's speed by efficiency level is
-`EfficiencyLevel::reload_speed`: High 1, Normal 2/3, Minimal 1/3; a room below the data's
-`Interval1` (None) with men in it reloads at the Minimal speed × its effect / `Interval1`,
-slower the more men are short (`crew::under_manned_reload_speed`, *our choice*: the data
-gives no minimum crew for a reload, and the stock Type IIA starts its careers with 5 men,
-effect 6.0, in its 11-place bow room against `Interval1` 6.1, so it reloads at 0.33); an
+`EfficiencyLevel::reload_speed`: High 1, Normal 2/3, Minimal 1/3; a room below its row's
+`Interval1` (None) reloads nothing, whatever men are in it, until men are added or a
+qualified officer takes the seat (twoteam/crew_spec_two_team.md 7.1 (A); no reduced pace; the
+earlier Minimal-pace fallback is gone). The stock Type IIA starts its careers with 5 men in
+its bow room, which the specification puts at about 4.7 against `Interval1` 5.1, so its first
+reload waits for a man more (the start crew's level is printed by the ignored real-data
+test `real_crew_under_manned_iia_bow_room_reloads_nothing`); an
 empty room does not reload, nor does any room while rigged for silent running (stock manual; `weapons::reload_rates`). So the stock medium boat reloads a tube in 120 s at a Normal crew with the
 switch off (*observation*, `notes/observed/combat/sinking.md`: two tubes fired together reported
 ready after about 2 and 4 min; the anchor) and in about 8 min fresh, 12 min Normal, 24 min
@@ -201,10 +203,22 @@ or held. The rules (`notes/observed/combat/torpedo-camera.md`, "The doors"):
   together (`weapons::open_for_shot`) and schedules its shots from the moment the last is
   open, a salvo's then `SALVO_INTERVAL` apart, each aimed when it leaves; a second fire order
   while they wait is refused like one during a salvo. `W` while a shot waits drops it.
-- **After the shot.** The door is held open for the boat's `eject_time` (*data*, `wpn_SubTorpedoSys`, read
-  into `SubmarineFit::eject_seconds`: 1.2 s in stock; `EJECT_SECONDS` without the key)
-  and then shuts by itself over the same 5 s *(guess: the clip played back)*; the empty tube
-  cannot be opened again until it is reloaded.
+- **After the shot.** The torpedo slides out of the tube over the boat's eject time
+  (`eject_time`, *data*, `wpn_SubTorpedoSys`, read into `SubmarineFit::eject_seconds`: 1.2 s
+  in stock, 1.2 or 1.271 in the packs; `EJECT_SECONDS` = 1.2 s when not set, never under
+  `EJECT_MIN_SECONDS` = 0.5 s: twoteam/behaviour_spec_two_team.md 3.4 (A)): meanwhile it moves
+  with the boat (`TorpedoRun::ejecting`) and starts its own run at the end of it. It starts
+  inside its tube with its nose at the tube's mouth (`launch::tube_start`): the middle of the
+  tube's door in the boat's model (`SubmarineParams::tube_mouths`, from
+  `opensh_assets::tube_doors`: bow tubes side by side at their own places, the stern tube
+  aft, the height from the model, at least 0.5 m down); a tube the model has no door for
+  starts at the hull's tip (`hulls` length, `TUBE_DEPTH` below the boat); the TDC's launch point (`LoadedTube::offset`) is the mouth's distance along the launch heading, else half the hull length. During the eject it
+  slides along the tube, its own length (`TorpedoParams::length`: the class's model's bounding
+  box along its axis, *data*, 7.1-7.5 m; `TORPEDO_LENGTH` 7.2 m where no model is found)
+  over the eject time, so its tail clears the mouth as the run starts. The door is
+  held open for that time and then shuts by itself over the same 5 s *(guess: the clip
+  played back)*; the empty tube cannot be opened again until it is reloaded. Not modelled:
+  the boat's motion added to the torpedo's at the start of its run.
 - **Reloads.** The room works on a tube (reload or unload) only with its door shut: the work
   waits while the door is held open and shuts (6.2 s after a shot); a reload or unload also
   orders the door shut. Real U-boats likewise shut the outer door and drained the tube into
@@ -247,51 +261,86 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   by her keel: 450 effect units at the keel box, `damage::keel`). A contact still fires
   the impact part.
 - *Failures* with a mission date (`WeaponsConfig::date`, `YYYYMMDD`; `None` = no dated
-  failures). The stock data has the `DudTorpedoes` switch but no rates, angle limits or
-  sea-state sensitivity, so the model is observed: no special 1939-41
-  penalty; early torpedoes stay unreliable until 1943-07-01, then improve in one step. With
-  the switch **off** the failure rates are a quarter (`OPTION_OFF_SCALE`,
-  `Reliability::scaled`); depth error and circular runs are unchanged. Rolled at launch from
-  the seed, the tick and the torpedo (`launch_faults`, `Faults`), per period
-  (`reliability::reliability(date, propulsion)`):
+  failures). The stock data has the `DudTorpedoes` switch but no rates. The torpedo types
+  fall into three groups by the data's `type` (`TorpedoFamily::of_type`: the index of
+  `Basic.cfg` `[TORPEDO_TYPEn]`, whose comments name the types, *data*; `TypeGroup`,
+  twoteam/behaviour_spec_two_team.md 2.6 (A)): early (the `T_I` family before 1943-07-01,
+  `T_II`), middle (the `T_III` family; the `T_I` family from 1943-07-01) and late (`T_IV`,
+  `T_V`, `T_XI`, `T_VII`); that date is the only one. The date is the game's date when the
+  torpedo enters its tube (B 2.6 (A)), not the mission date and not the moment of firing: its
+  pistol, dud chances, magnetic rating, depth error and the packs' failure rate are those of
+  that day, including tubes loaded at the start and on a save load. Each loaded tube is
+  stamped with `WeaponsConfig::date` at the next tick after the torpedo enters it (the start,
+  a finished reload, a move from a store; a save load stamps anew; `flight::stamp_tubes`,
+  `Tube::loaded_on`), the fired torpedo carries it (`TorpedoRun::dated`). The simulation keeps
+  one date, so within a mission it is the mission's. The arming distance and the gyro limit
+  are the class's own data (the fit of the mission's year); no date-dependent change of them
+  is known. With the switch **off** every chance
+  is a quarter (`OPTION_OFF_SCALE`, `Reliability::scaled`), except a graze past 90 degrees,
+  which always fails; depth error and circular runs are unchanged. Rolled at launch from
+  the seed, the tick and the torpedo (`launch_faults`, `Faults`;
+  `reliability::reliability(date, family, propulsion)`):
 
-  | Rate | Before 1943-07-01 | From 1943-07-01 | Source |
-  |---|---|---|---|
-  | Impact, hit within 40 degrees of square | 1/100 | 1/100 | observed |
-  | Impact, 40-70 degrees off square | 1/3 | 1/20 | observed |
-  | Impact, more than 70 degrees off square | always (bounces) | always | observed |
-  | Magnetic premature, calm sea | 2 % | 1 % | observed: "rarely" *(figure guess)* |
-  | Magnetic premature, heavy sea (H_s of 5 m and more) | 50 % | 10 % | observed: "a good share", "far steadier" *(figures guess)*; linear between |
-  | Magnetic fails to sense | 10 % | 5 % | *guess* |
-  | Depth error | +1.8 m: electric to 1942-02-09, steam to 1940-08-01 | none | history [C], [W] |
+  | Rate | Early | Middle | Late | Source |
+  |---|---|---|---|---|
+  | Impact, under 40 degrees off square | 1 % | 1 % | 1 % | 2.7 (A) |
+  | Impact, 40 to 69 degrees | 33 % | 5 % | 1 % | 2.7 (A) |
+  | Impact, 69 to 85 degrees | always | always | 1 % | 2.7 (A) |
+  | Impact, 85 to 90 degrees | always | always | 50 % | 2.7 (A) |
+  | Impact, past 90 degrees (running along or away from the face) | always | always | always | 2.7 (A) |
+  | Magnetic premature: rating | 0.5 | 0.15 | 0.05 | 2.6 (A) |
+  | Magnetic fails to sense | 10 % before 1943-07-01, then 5 % | | | *guess* |
+  | Depth error | +1.8 m: electric to 1942-02-09, steam to 1940-08-01 | | | history [C], [W] |
 
-  `impact_dud_chance(square, middle, angle)` bands by the angle off square (90 degrees minus
-  the track-to-hull angle); `premature_chance(r, H_s)` interpolates calm to heavy sea. A
-  premature fires uniformly between the arming distance and the solution's run
-  (`TorpedoPremature` + `Explosion` at the torpedo, which still damages a ship close by). The depth error adds to
-  the set depth (so a G7e set at draught + 1.5 m passes under the magnetic range until
-  1942: the historical "running deep"). A circular runner (0.5 % per shot *(guess)*) turns
-  at its full rate from 75 m of run (`TorpedoCircling`) and can hit the boat that fired it
-  once armed. `WeaponsConfig::dud_chance` adds a flat dud chance on top (tests, mods).
-  A data set's own rates (`Tuning::torpedo.failure_periods`, profile key
-  `[TORPEDOES] FailurePeriods`; OAE: 20/35 %, from July 1940 10/20 %, from July 1942 5/10 % (the pack's patch settings file; the patch's own defaults 25/15, 10/10, 3/2 are GWX's optional values),
-  mod-pack documentation (clean-room rewrite, `oae/hsie-patch-v16b1`)) replace the impact-dud and magnetic-failure columns
-  (`dated_reliability`; they replace the middle impact band and the sense failure, the
-  quarter applies after). With `WaveDepthFailure` (OAE) a torpedo set shallower than
-  0.4 × wind (m, wind in m/s) fails with a chance of 98 % at or above wind / 4, falling
-  linearly to 0 at 0.4 × wind (the period rates act through the pistols), and then runs at
-  25 m (`wave_depth_fault`; `tuning::TorpedoTuning::wave_failure_chance`).
+  The angle off square is taken to the face of the target's hull box the torpedo strikes
+  (`run::off_square`: the side or the end nearest the contact point; 0 square on, past 90
+  degrees when a faster ship's bow overtakes the torpedo); `Reliability::impact_dud`,
+  `IMPACT_BANDS`. A magnetic premature is a hazard per second of sea state × rating ×
+  speed (kn) ÷ the speed setting's range (m), so a constant hazard per metre past the
+  arming distance, the same at every speed (`Reliability::premature_hazard`, drawn once at
+  launch into `Faults::premature_at`): a full run carries about 1.9 × sea state × rating;
+  none in a calm. The sea state is the modelled sea's WMO figure (the enemy's wave figure,
+  `launch::sea_state`). It detonates as `TorpedoPremature` + `Explosion` at the torpedo,
+  which still damages a ship close by. The depth error adds to the set depth (so a G7e set
+  at draught + 1.5 m passes under the magnetic range until 1942: the historical "running
+  deep"). A circular runner (0.5 % per shot *(guess)*) turns at its full rate from 75 m of
+  run (`TorpedoCircling`) and can hit the boat that fired it once armed.
+  `WeaponsConfig::dud_chance` adds a flat dud chance on top (tests, mods). A dud on an
+  armed pistol that is only a soft graze runs on (B 2.7 (A); A? for the exact speed): the
+  torpedo's speed into the struck face, relative to the target, is below 0.4 m/s
+  (`run::SOFT_GRAZE_SPEED`, `run::closing_speed`: at 15-22 m/s within about 1-1.5 degrees of
+  parallel). Its course then turns along the hull (`run::turn_along`, set `GRAZE_CLEARANCE`
+  0.5 m off the face), the pistol stays armed, and it can strike again and fire (the same
+  impact roll against the new angle). A harder dud ends the run (`TorpedoDud`: it stops and
+  is gone), so nearly every dud does.
+- *The packs' failure at firing* (`Tuning::torpedo`, profile `[TORPEDOES]
+  WaveDepthFailure`: on in OAE, off in GWX and stock; twoteam/behaviour_spec_two_team.md 2.6
+  (D values, A rule)). Added to the failures above, it replaces nothing and does not depend
+  on `DudTorpedoes`: a torpedo fails at firing with its period's rate for the pistol set
+  (`FailurePeriods`, read from the packs' patch settings file `Val3`..`Val8`: OAE impact
+  20 %, from July 1940 10 %, from July 1942 5 %; magnetic 35 %, 20 %, 10 %) when set at
+  least 0.4 × wind deep (m, wind in m/s), 98 % when shallower than wind / 4, linear between
+  (`TorpedoTuning::launch_failure_chance`), and then runs at 25 m (`wave_depth_fault`).
 - *Torpedoes seen by lookouts* (`weapons::wake`): a ship turns away from a torpedo only
-  when a lookout sees it, never beyond about 600 m nor closer than 10 m, much less often at
-  night or in a sea, and × 0.4 on a ship busy with contacts (hunting, or holding a hostile
-  ship, boat or aircraft); steam and electric alike (twoteam/ai_escorts_spec_two_team.md
-  6.2 (A); twoteam/behaviour_spec_two_team.md 2.9 (A)). Per ship and torpedo one fixed draw
-  decides whether its lookouts see it at all, with the chance `sight_chance` = (0.2 + 0.8
-  daylight) × (1 − H_s / 4 m) (`NIGHT_SHARE`, `LOST_IN_WAVES`, *guesses*) × `BUSY_SHARE`,
-  and a second the distance from which they do, `sight_distance` = `SIGHT_MIN` 10 m to
-  `SIGHT_MAX` 600 m, drawn evenly (*ours*), capped by the visibility; one draw per pair
-  stands for the specification's single reaction to a torpedo already dodged.
-  `wake::sighted_torpedoes(state, ship)` lists the running torpedoes of any drive a live
+  when a lookout sees it (twoteam/ai_escorts_spec_two_team.md 6.2 (A);
+  twoteam/behaviour_spec_two_team.md 2.9 (A)): it watches every torpedo closing on it
+  faster than 0.1 m/s (`CLOSING_MIN`) at any distance up to the visibility, counted as at
+  least 10 m and at most 600 m (`VIS_MIN`, `VIS_MAX`); there is no shortest sighting
+  distance and no near-miss distance. The mean time to notice one is 30 s (`NOTICE_TIME`) ×
+  (distance ÷ visibility) ÷ daylight × (1 + sea state) (`notice_rate`: about 15 s at 300 m
+  in clear daylight and a calm sea, very long at night), × 1/0.4 on a ship busy with
+  contacts (hunting, or holding a hostile ship, boat or aircraft; `BUSY_SHARE`). The light is
+  the scene's daylight alone (sky and sun or moon; star shells, fires and searchlights do not
+  count), held between `LIGHT_FLOOR` = 0.0001 and 1 (6.2 (A): the floor 0.0001 of full daylight, the light capped at 1; at the floor a torpedo at 300 m in 600 m visibility in a calm takes about 150 000 s on average, so on a dark night it is effectively never seen). Only
+  the `T_I` family (`TorpedoFamily::visible_track`) is ever seen; every other type, the
+  electric ones included, is never seen and never dodged (6.2 (A); behaviour_spec 2.9 (A)).
+  A torpedo closing at its own speed from beyond the visibility is first seen
+  where that rate summed over its run reaches the pair's one fixed exponential draw
+  (`sight_distance` = vis × exp(−draw × 30 s × (1 + sea state) × speed ÷ (daylight × share ×
+  vis)), *ours*: the closed form of the rule, rounds taken as continuous); at 40 kn in a
+  calm sea by day a typical first sighting is about 200 m. Not modelled: the ×0.01 on a
+  torpedo already dodged.
+  `wake::sighted_torpedoes(state, ship)` lists the running `T_I` torpedoes a live
   ship (or surfaced boat) sees, with the closest approach, its time, a `threat` flag
   (passes within half the hull length + 30 m) and a `first` flag (seen for the first time
   this tick; a first sighting gives the escorts a contact, "Escorts", Torpedo alarm);

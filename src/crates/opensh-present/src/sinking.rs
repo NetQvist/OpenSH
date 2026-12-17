@@ -26,8 +26,10 @@ use crate::shape::{HullShape, pose_transform};
 use opensh_sim::pose::UnitPose;
 
 /// A sunk hull deeper than this with no fire left is no longer handed to the renderer
-/// (metres; the renderer's suggestion) once its aftermath is over ([`AFTERMATH`]).
-pub const DROP_DEPTH: f64 = 100.0;
+/// (metres) once its aftermath is over ([`AFTERMATH`]): the depth where the simulation's
+/// wreck comes to rest without a known sea floor (`opensh_sim::damage::WRECK_REST_DEPTH`,
+/// twoteam/behaviour_spec_two_team.md 7.6 (A)), so a wreck is drawn all the way down.
+pub const DROP_DEPTH: f64 = 500.0;
 /// Seconds after the loss for which a sunk ship stays with the renderer although its hull
 /// is deep: its debris floats and its oil slick thins out on the sea where it went down
 /// (`opensh_render::sinking::AFTERMATH`: the last debris piece is waterlogged and gone).
@@ -46,11 +48,26 @@ fn deck_height(length: f32) -> f32 {
     (FREEBOARD_SHARE * length).clamp(1.0, 12.0)
 }
 
-/// The deck points a ship of `length` lets debris go from, as shares of its length from
-/// the centre (one per [`DEBRIS_SPACING`] of deck, at most [`DEBRIS_MAX_PER_SHIP`]).
+/// Points the deck line is watched at (the waterline's crossing times are kept per point;
+/// a ship's debris slots read the nearest point).
+const DECK_SAMPLES: usize = 160;
+
+/// The watched deck points, as shares of the ship's length from the centre.
+fn deck_samples() -> impl Iterator<Item = f32> {
+    (0..DECK_SAMPLES).map(|k| (k as f32 + 0.5) / DECK_SAMPLES as f32 - 0.5)
+}
+
+/// The debris slots of a box of `length`: one per [`DEBRIS_SPACING`] of its length (at most
+/// [`DEBRIS_MAX_PER_SHIP`]) as shares of it from the centre (twoteam/
+/// behaviour_spec_two_team.md 7.1 (A): the box of the piece with the sinking-effects entry).
 fn deck_points(length: f32) -> impl Iterator<Item = f32> {
     let n = ((length / DEBRIS_SPACING).floor() as usize).clamp(0, DEBRIS_MAX_PER_SHIP);
     (0..n).map(move |j| (j as f32 + 0.5) / n as f32 - 0.5)
+}
+
+/// The watched point nearest to the share `f` of the length from the centre.
+fn sample_of(f: f32) -> usize {
+    (((f + 0.5) * DECK_SAMPLES as f32) as usize).min(DECK_SAMPLES - 1)
 }
 
 /// The renderer's loss mode of the simulation's.
@@ -74,6 +91,23 @@ pub struct SinkModel {
     /// The class has a sinking-effects entry in its data (`.zon`
     /// `SinkingEffects`): only such ships shed debris as they go down.
     pub sinking_entry: bool,
+    /// The bounding box of the model piece that carries the sinking-effects entry
+    /// ([`debris_box`]): its length sets the debris spacing and its extent where the pieces
+    /// start (twoteam/behaviour_spec_two_team.md 7.1 (A)); `None`: the ship's hull box.
+    pub debris_box: Option<HullBox>,
+}
+
+/// The debris box of a model piece with bounds `min`..`max` (model space): its length along
+/// the ship, its width across, and from its bottom to its top (the pieces start at half that
+/// height).
+pub fn debris_box(min: Vec3, max: Vec3) -> HullBox {
+    HullBox {
+        centre: Vec3::new(0.5 * (min.x + max.x), 0.0, 0.5 * (min.z + max.z)),
+        length: max.z - min.z,
+        beam: max.x - min.x,
+        draught: -min.y,
+        freeboard: max.y,
+    }
 }
 
 /// The hull box of a unit's model (model space): waterplane centre, length and beam from
@@ -319,7 +353,7 @@ impl SinkTracker {
         }
         let pose = UnitPose::of(u);
         let deck = deck_height(length);
-        let points: Vec<f32> = deck_points(length).collect();
+        let points: Vec<f32> = deck_samples().collect();
         let track = self.decks.entry(u.id).or_insert_with(|| {
             points
                 .iter()
@@ -357,9 +391,8 @@ impl SinkTracker {
             return Vec::new();
         };
         deck_points(hull.length)
-            .zip(track)
             .enumerate()
-            .filter_map(|(slot, (f, point))| match *point {
+            .filter_map(|(slot, f)| match track[sample_of(f)] {
                 DeckPoint::Crossed(t, pose) => Some(DebrisRelease {
                     slot: slot as u32,
                     z: hull.centre.z + f * hull.length,
@@ -393,7 +426,7 @@ impl SinkTracker {
             }
             let lost = self.lost.get(&u.id).copied();
             let over = lost.is_none_or(|t| input.time - t > AFTERMATH);
-            if pose.position.y < -DROP_DEPTH && u.fires.is_empty() && over {
+            if pose.position.y <= -DROP_DEPTH && u.fires.is_empty() && over {
                 continue;
             }
             let Some((shape, sink)) = (input.model)(u) else {
@@ -442,7 +475,8 @@ impl SinkTracker {
                 oil,
                 seed: u.id.0.wrapping_mul(0x9E37_79B9),
                 releases: if sink.sinking_entry {
-                    self.releases(u.id, &hull, input.time, input.origin)
+                    let debris = sink.debris_box.unwrap_or(hull);
+                    self.releases(u.id, &debris, input.time, input.origin)
                 } else {
                     Vec::new()
                 },

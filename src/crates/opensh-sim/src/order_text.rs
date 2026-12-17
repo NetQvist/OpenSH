@@ -228,6 +228,7 @@ words!(
         ManualInput(on),
         Lock(u),
         Estimate(u),
+        ManualTargeting(on),
         Reset,
         Depth(v),
         SpeedSetting(v),

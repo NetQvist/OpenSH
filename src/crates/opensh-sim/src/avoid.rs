@@ -8,8 +8,10 @@
 //! rule of the road) and reduced speeds, and holds it until the wanted velocity is safe
 //! again; then it gives the wanted course and speed back. A simple velocity-obstacle rule:
 //! enough for convoy station keeping, escorts weaving through a convoy, and ships keeping
-//! clear of a surfaced boat. Escorts hunting (not on patrol) do not avoid hostile
-//! submarines, so they can still ram.
+//! clear of a surfaced boat. A ship whose hull mass is above [`RAM_MASS`] does not steer
+//! clear of a hostile submarine (twoteam/ai_escorts_spec_two_team.md 7.5 (A); no ramming
+//! run): lighter ships avoid it like any other hull, and a heavy ship still avoids friendly
+//! and neutral boats.
 //!
 //! Hazards (`barriers`): the nets and minefields that would hold or mine the unit
 //! (`hazards`: a net whose top its keel reaches, a minefield whose shallowest mines it
@@ -47,6 +49,11 @@ pub const CLEARANCE: f64 = 100.0;
 pub const TURN_LAG: f64 = 20.0;
 /// Units are re-evaluated every this many ticks (staggered by id).
 pub const INTERVAL: u64 = 20;
+/// A ship heavier than this (kg; 800 long tons, twoteam/ai_escorts_spec_two_team.md 7.5
+/// (A)) does not avoid hostile submarines. The mass is the hull's `.sim` `obj_Hydro.mass`
+/// (its surfaced `displacement` when that is missing), not the cfg `Displacement`
+/// (`ShipParams::mass`, *data*).
+pub const RAM_MASS: f64 = 800.0 * 1016.047;
 /// Submarines with the keel deeper than this (m) are not obstacles to ships.
 pub const SUBMERGED_KEEL: f64 = 15.0;
 /// Clearance kept from a net or a minefield's band beyond the half length (m). *Guess*
@@ -545,11 +552,12 @@ fn note_wishes(state: &mut SimState, orders: &[Order]) {
     }
 }
 
-/// Fills `out` with the hulls near enough to matter to `me` (escorts hunting ignore
-/// hostile submarines).
+/// Fills `out` with the hulls near enough to matter to `me` (a ship heavier than
+/// [`RAM_MASS`] ignores hostile submarines).
 fn neighbours(state: &SimState, hulls: &[Hull], me: &Hull, near: &mut Near, out: &mut Vec<Hull>) {
     let side = state.units[me.id.index()].side;
-    let hunting = state.asw.controls(me.id);
+    let heavy = matches!(&state.class_of(me.id).params,
+        ClassParams::Ship(p) if p.mass > RAM_MASS);
     let range = me.velocity.length() * LOOK_AHEAD + NEIGHBOUR_MARGIN;
     if !near.built {
         near.built = true;
@@ -582,7 +590,7 @@ fn neighbours(state: &SimState, hulls: &[Hull], me: &Hull, near: &mut Near, out:
         .map(|k| &hulls[k])
         .filter(|o| o.id != me.id)
         .filter(|o| {
-            !(hunting && o.submarine && crate::sensors::acoustic::hostile(side, o.hostile_side))
+            !(heavy && o.submarine && crate::sensors::acoustic::hostile(side, o.hostile_side))
         })
         .filter(|o| {
             let r = range + o.velocity.length() * LOOK_AHEAD;

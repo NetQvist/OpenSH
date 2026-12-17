@@ -2,7 +2,8 @@
 //!
 //! A route starts at the group's or unit's own position with its own speed and runs
 //! through the waypoints in order. A waypoint's `Speed` applies from that waypoint on
-//! (0 keeps the current speed, as in the sim's mission loader). On reaching waypoint `k`
+//! (no `Speed` key, NaN, keeps the current speed; 0 stops the unit at that waypoint for
+//! good, twoteam/behaviour_spec_two_team.md 9.4 (A), as in the sim's mission loader). On reaching waypoint `k`
 //! with `Loop = L`, the next waypoint is `L` (a 0-based index) with `LoopProbability`
 //! percent, else `k + 1`: in the random layer most such jumps point *forward* (2229 of
 //! 3094 stock jumps skip exactly one waypoint at 50 %, i.e. alternative routes), the rest
@@ -22,7 +23,8 @@ pub(crate) struct PathPoint {
     pub east: f64,
     /// Map metres north.
     pub north: f64,
-    /// Speed from here on, knots; 0 keeps the current speed.
+    /// Speed from here on, knots; NaN (no `Speed` key) keeps the current speed, 0 stops the
+    /// unit here for good.
     pub speed_kn: f64,
     /// `Loop` target and probability.
     pub jump: Option<(usize, i64)>,
@@ -63,6 +65,12 @@ pub(crate) struct Motion {
     pub next: Option<usize>,
     /// State.
     pub state: MotionState,
+}
+
+/// Whether arriving at waypoint `p` stops the unit for good: a `Speed` of 0 (not a missing
+/// one, NaN, which keeps the speed).
+fn stops(p: &PathPoint) -> bool {
+    p.speed_kn.is_finite() && p.speed_kn <= 0.0
 }
 
 /// Compass bearing in degrees from `a` to `b` (map metres; east, north).
@@ -143,6 +151,9 @@ pub(crate) fn walk(
         pos = (p.east, p.north);
         if p.speed_kn > 0.0 {
             speed = p.speed_kn;
+        } else if stops(&p) {
+            // A waypoint speed of 0 stops the unit at that waypoint for good.
+            return rest(pos, course, Some(target));
         }
 
         // Arrival at `target`: fast-forward a deterministic cycle.
@@ -244,6 +255,9 @@ pub(crate) fn route_bound(
         pos = (p.east, p.north);
         if p.speed_kn > 0.0 {
             speed = p.speed_kn;
+        } else if stops(p) {
+            // Stopped there for good.
+            return RouteBound::Endless;
         }
     }
     if back(false) {
@@ -276,7 +290,7 @@ mod tests {
         let pts = [
             // 20 knots from waypoint 0 on, i.e. on the second leg.
             pt(0.0, 10_000.0, 20.0, None),
-            pt(10_000.0, 10_000.0, 0.0, None),
+            pt(10_000.0, 10_000.0, f64::NAN, None),
         ];
         let m = walk(
             (0.0, 0.0),
@@ -314,10 +328,10 @@ mod tests {
     fn endless_cycle_is_fast_forwarded() {
         // A square patrol of 4 km sides looping back to waypoint 0 for ever.
         let pts = [
-            pt(0.0, 1000.0, 0.0, None),
-            pt(1000.0, 1000.0, 0.0, None),
-            pt(1000.0, 0.0, 0.0, None),
-            pt(0.0, 0.0, 0.0, Some((0, 100))),
+            pt(0.0, 1000.0, f64::NAN, None),
+            pt(1000.0, 1000.0, f64::NAN, None),
+            pt(1000.0, 0.0, f64::NAN, None),
+            pt(0.0, 0.0, f64::NAN, Some((0, 100))),
         ];
         let lap = minutes(4000.0, 10.0);
         let start = (0.0, 0.0);
@@ -348,9 +362,9 @@ mod tests {
     #[test]
     fn forward_jump_skips_a_waypoint() {
         let pts = [
-            pt(0.0, 1000.0, 0.0, Some((2, 50))),
-            pt(5000.0, 1000.0, 0.0, None),
-            pt(0.0, 3000.0, 0.0, None),
+            pt(0.0, 1000.0, f64::NAN, Some((2, 50))),
+            pt(5000.0, 1000.0, f64::NAN, None),
+            pt(0.0, 3000.0, f64::NAN, None),
         ];
         let t = minutes(1000.0, 10.0) + minutes(1000.0, 10.0);
         let taken = walk((0.0, 0.0), 10.0, 0.0, &pts, PathEnd::Delete, t, |_, _| true);
@@ -365,9 +379,9 @@ mod tests {
         assert!(bound >= minutes(1000.0 + 5000.0 + 5000.0f64.hypot(2000.0), 10.0) - 1e-6);
         // A chance jump back: certain to end, after any number of laps.
         let back = [
-            pt(0.0, 1000.0, 0.0, None),
-            pt(5000.0, 1000.0, 0.0, Some((0, 50))),
-            pt(0.0, 3000.0, 0.0, None),
+            pt(0.0, 1000.0, f64::NAN, None),
+            pt(5000.0, 1000.0, f64::NAN, Some((0, 50))),
+            pt(0.0, 3000.0, f64::NAN, None),
         ];
         assert!(matches!(
             route_bound((0.0, 0.0), 10.0, &back, &[]),
@@ -376,8 +390,27 @@ mod tests {
     }
 
     #[test]
+    fn a_waypoint_speed_of_zero_stops_the_unit_there() {
+        let pts = [
+            pt(0.0, 1000.0, f64::NAN, None),
+            pt(0.0, 2000.0, 0.0, None),
+            pt(0.0, 3000.0, 5.0, None),
+        ];
+        let m = walk((0.0, 0.0), 10.0, 0.0, &pts, PathEnd::Delete, 1e6, |_, _| {
+            false
+        });
+        assert_eq!(m.state, MotionState::Stopped);
+        assert_eq!((m.east, m.north), (0.0, 2000.0));
+        assert_eq!(m.next, Some(1));
+        assert_eq!(
+            route_bound((0.0, 0.0), 10.0, &pts, &[]),
+            RouteBound::Endless
+        );
+    }
+
+    #[test]
     fn no_speed_means_stopped() {
-        let pts = [pt(0.0, 1000.0, 0.0, None)];
+        let pts = [pt(0.0, 1000.0, f64::NAN, None)];
         let m = walk(
             (0.0, 0.0),
             0.0,

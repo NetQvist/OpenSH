@@ -56,6 +56,10 @@ pub enum Action {
     Depth(f64),
     /// Change the ordered depth by metres (positive = deeper).
     DepthStep(f64),
+    /// Dive (the data's `Dive`, key D): go on down towards the boat's `MaxDepth` until
+    /// another order stops her (observed: a stock VIIC still diving at 139 m,
+    /// `notes/observed/handling/diving.md`; twoteam/diving_spec_two_team.md 1.2 (A?)).
+    Dive,
     /// Hold the current depth.
     MaintainDepth,
     /// Surface.
@@ -262,6 +266,9 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
         }
         Action::Depth(m) => Command::Depth(m.max(0.0)),
         Action::DepthStep(m) => Command::Depth((ordered_depth + m).max(0.0)),
+        // A boat without a `MaxDepth` (not a submarine) has nowhere to dive: one step.
+        Action::Dive if at.player.depths.max > 0.0 => Command::Depth(at.player.depths.max),
+        Action::Dive => Command::Depth((ordered_depth + DEPTH_STEP).max(0.0)),
         Action::MaintainDepth => Command::Depth(at.depth.max(0.0)),
         Action::Surface => Command::Depth(0.0),
         Action::PeriscopeDepth => Command::Depth(at.periscope_depth),

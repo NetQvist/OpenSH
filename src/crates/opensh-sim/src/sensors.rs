@@ -2,22 +2,24 @@
 //! guess: `documentation/simulation/sensors.md`, section "Sensors"; data: `notes/content/rules/sim.md`
 //! (`Sim.cfg` `[Visual]`, `Contacts.cfg`), `notes/content/rules/sensors.md` (`Sensors.cfg`).
 //!
-//! Every live ship and submarine observes every other unit each tick. A target inside the
-//! observer's effective visual range builds up detection progress at the rate 1/t, with
-//! the detection time t growing linearly with range (`Sim.cfg`: at sensitivity × range
-//! the time doubles); at 1 the contact is gained. A held contact is kept while in range and
-//! lost after the precise-contact decay time (`Contacts.cfg`) out of range; within the
-//! tracking-bonus time (`Sensors.cfg`) it is re-acquired almost at once. Hydrophone and
-//! active sonar: [`acoustic`]. Radar comes later.
+//! Every live ship, submarine and aircraft observes the units in its eye's band. The
+//! detection follows one of two rules (`detect`; `documentation/simulation/sensors.md`,
+//! "Detection rule"): the enemy's eyes look once per detection round with a chance from
+//! the `Sim.cfg` strength (twoteam/ai_escorts_spec_two_team.md 2.1, 2.3–2.5 (A)), the
+//! player's watch each tick with a chance from the `Sensors.cfg` straight-line rate (2.5,
+//! the player's crew (A)). A held contact is kept while it is renewed and lost after the
+//! precise-contact decay time (`Contacts.cfg`) without a renewal. Hydrophone and active
+//! sonar: [`acoustic`]; radar: [`radar`].
 //!
 //! With a modelled sea (`SimState::sea`) the sea state comes from the waves, a periscope
 //! is blind while a wave covers its head, a boat below the surface is seen while its
-//! tower breaks the surface, and crests hide low targets ([`wave_masking`]).
+//! tower breaks the surface.
 
 pub mod acoustic;
 pub mod clutter;
 pub mod daylight;
 pub mod decoy;
+pub mod detect;
 pub mod factors;
 pub mod intercept;
 pub mod library;
@@ -52,8 +54,6 @@ use table::{TrackRow, TrackTable};
 
 /// Geometric horizon distance per square root of height (m per √m, standard refraction).
 const HORIZON_PER_SQRT_M: f64 = 3570.0;
-/// Eye height that the height factor is relative to (a submarine's bridge, m).
-const REFERENCE_EYE_HEIGHT: f64 = 5.0;
 /// Eye height on a surfaced submarine's bridge (m). Guess, consistent with history: the
 /// Type VIIC tower top is 4.7 m above the waterline (`notes/history/uboat-performance.md`).
 pub const BRIDGE_EYE_HEIGHT: f64 = 5.0;
@@ -76,17 +76,6 @@ const SHIP_SILHOUETTE: f64 = 0.4;
 /// `.sns` links); only the fallback when the set's own value is missing
 /// ([`VisualConfig::aircraft_range`]).
 pub const AIRCRAFT_VISUAL_RANGE: f64 = 8000.0;
-/// Largest loss of range at the roughest sea (sea state 9), before the waves factor.
-const WAVES_MAX_LOSS: f64 = 0.5;
-/// Largest loss of range for a target hidden by crests (crest height ≥ its visible
-/// height), before the waves factor. *Guess.*
-const WAVES_MASK_LOSS: f64 = 0.6;
-
-/// Merchant lookouts' range against a periscope, as a share of a warship's. *Guess*, from the
-/// observer's rule of thumb (2026-12-12, from play; not data): merchant lookouts are much less
-/// sharp than escorts'.
-pub const MERCHANT_PERISCOPE_LOOKOUT: f64 = 0.5;
-
 /// A held contact in sight is re-evaluated every this many ticks (staggered by observer and
 /// target), and taken as still in sight in between: a contact leaving sight is noticed up to
 /// 0.2 s late, against the 60 s it is kept out of sight (`Contacts.cfg`). Contacts being
@@ -94,10 +83,9 @@ pub const MERCHANT_PERISCOPE_LOOKOUT: f64 = 0.5;
 /// (`documentation/simulation/performance.md`, "Performance").
 pub const HELD_RECHECK_TICKS: u64 = 5;
 
-/// Time (s) over which an interrupted detection's full progress fades away. *Guess.*
-pub const PROGRESS_FADE: f64 = 60.0;
-/// The light a hull above the water (a ship, a surfaced boat) is seen by at night, at
-/// least: its silhouette against the night sky's horizon. *Fit* to the observation (by an
+/// The light a hull above the water is seen by at night, at least, by the shore defences'
+/// eyes (`land`; the sensors' own detection rule has no such floor since it follows
+/// twoteam/ai_escorts_spec_two_team.md 2.3–2.5 (A)). *Fit* to the observation (by an
 /// agent playing the original stock game, 2026-12-12; `documentation/simulation/escorts.md`,
 /// "Escorts at night"): on a clear, calm, moonless night destroyers sighted a surfaced
 /// Type VIIC coming at 9–10 kn at about 2.3 km within a minute (and the boat's watch
@@ -196,6 +184,17 @@ pub struct VisualConfig {
     /// (`MaxRange`; stock 8000, OAE and GWX 16000); twoteam/behaviour_spec_two_team.md
     /// 3.1 (A). Infinite when the set is missing.
     pub watch_range: f64,
+    /// The `AI_Visual` set's `MinRange` (m; the enemy eye's band starts there).
+    pub ai_min_range: f64,
+    /// The `AI_Visual` set's own `Sensitivity` (0 in every set: `Sim.cfg`'s applies;
+    /// twoteam/ai_escorts_spec_two_team.md 2.3 (A)).
+    pub ai_sensitivity: f64,
+    /// The player's watch's record (`Sensors.dat` `Visual`; twoteam/ai_escorts_spec_two_team.md
+    /// 2.5, the player's crew (A): its base rate, sweep, ranges and `Surface`; read as one
+    /// all-round sector, as the spec reads stock's watch).
+    pub watch: detect::CrewRecord,
+    /// ... and through a periscope (`Sensors.dat` `Periscope`).
+    pub periscope: detect::CrewRecord,
 }
 
 /// The boats' sensor library.
@@ -217,7 +216,8 @@ pub struct ContactView {
 /// What an observer knows about one target.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct Track {
-    /// Detection progress 0..1 while not held.
+    /// 1 marks a ping heard from the target (`acoustic::manual_ping`): the contact is made
+    /// at the next step; otherwise 0.
     progress: f64,
     /// Contact held.
     held: bool,
@@ -227,28 +227,27 @@ struct Track {
     last_position: DVec3,
     /// Velocity when last detected (horizontal, m/s; acoustic sensors).
     last_velocity: DVec3,
-    /// When the contact was last lost (tracking bonus), if ever.
+    /// When the contact was last lost, if ever.
     lost_at: Option<Tick>,
     /// In sight at the last evaluation (a held contact is re-evaluated every
     /// [`HELD_RECHECK_TICKS`]).
     in_view: bool,
-    /// Seconds still needed to gain the contact at the present rate, while it builds up
-    /// (`None` when the target is out of reach or already held). Saved with the track, so a
+    /// The mean seconds to gain the contact at the present rate (one over the rate), while
+    /// the target is in reach and not held (`None` otherwise). Saved with the track, so a
     /// restored patrol reports the same figure before its next evaluation.
     eta: Option<f64>,
 }
 
 impl Track {
-    /// Seconds until `observer` holds the target: 0 when held, the time still needed while
-    /// the detection builds up, `None` out of reach.
+    /// Seconds until `observer` holds the target: 0 when held, the mean time at the
+    /// present rate while it may be detected, `None` out of reach.
     fn time_to_hold(&self) -> Option<f64> {
         if self.held { Some(0.0) } else { self.eta }
     }
 
-    /// Records one tick of progress at `rate / time` per second (sets [`Track::eta`]).
-    fn note_eta(&mut self, rate: f64, time: f64) {
-        self.eta =
-            (rate > 0.0 && time.is_finite()).then(|| (1.0 - self.progress).max(0.0) * time / rate);
+    /// Records the present rate per second (sets [`Track::eta`]).
+    fn note_rate(&mut self, rate: f64) {
+        self.eta = (rate > 0.0 && rate.is_finite()).then(|| 1.0 / rate);
     }
 }
 
@@ -285,6 +284,9 @@ pub struct SensorState {
     pub electronics: Option<std::sync::Arc<library::ElectronicsLibrary>>,
     /// The equipment tables that turn a boat fit into set names (`library::equip`).
     pub equipment: Option<std::sync::Arc<library::EquipmentTable>>,
+    /// The enemy's detection rounds (`detect::Rounds`; twoteam/ai_escorts_spec_two_team.md
+    /// 2.1 (A)).
+    pub rounds: detect::Rounds,
 }
 
 impl SensorState {
@@ -292,6 +294,7 @@ impl SensorState {
     pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass) {
         self.tracks.push_row();
         self.positions.push(DVec3::ZERO);
+        self.rounds.widen(self.positions.len());
         // Deepest reference-point depth with a raised periscope above water (submarines).
         let limit = match &class.params {
             ClassParams::Submarine(p) => {
@@ -375,8 +378,9 @@ impl SensorState {
     }
 
     /// Seconds until `observer` holds `target` by any of its sensors (sight, hydrophone,
-    /// active sonar): 0 when held, the time still needed while a detection builds up at
-    /// its present rate, `None` while the target is out of every sensor's reach.
+    /// active sonar): 0 when held, the mean time at the present rate (one over the rate;
+    /// the enemy's rounds add their wait) while it may be detected, `None` while the target
+    /// is out of every sensor's reach.
     pub fn time_to_detect(&self, observer: UnitId, target: UnitId) -> Option<f64> {
         let visual = self
             .tracks
@@ -407,8 +411,8 @@ enum Shape {
 /// The observer's terms of the visual range (computed once per observer and tick).
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct EyeTerms {
-    /// Range gain of the eye height (`(eye / 5 m)^(0.5 × height factor)`).
-    gain: f64,
+    /// The eye's height (m).
+    height: f64,
     /// √eye (horizon distance).
     root: f64,
 }
@@ -440,24 +444,8 @@ struct Shown {
     /// Top height above the water (m) and its square root.
     top: f64,
     top_root: f64,
-    /// Crest masking factor (1 for aircraft).
-    masking: f64,
     /// The environment by the light on the target (night, fire, star shells).
     env: SensorEnvironment,
-    /// A hull above the water: seen against the night horizon close in.
-    outline: bool,
-    /// The bright background it may be seen against (only where it could raise the light).
-    backdrop: Option<Backdrop>,
-    /// A submerged boat shown by its periscopes.
-    periscope: bool,
-    /// Upper bound of the range before the fog, per unit of eye gain (culling only;
-    /// [`Shown::bound`]).
-    reach: f64,
-    /// Upper bound of the factors after the fog: light, night and crests (the waves
-    /// term is the observer's sea, [`Shown::bound`]).
-    post: f64,
-    /// Largest light-of-night factor on the horizon-capped range.
-    night_max: f64,
 }
 
 /// Margin on the culling bound for the rounding of its different order of operations.
@@ -476,18 +464,6 @@ pub fn apply_electronics_order(
         Command::LaunchDecoy => decoy::launch(state, order.unit, events),
         _ => {}
     }
-}
-
-/// The bright background a hull above the water may be seen against
-/// (`daylight::place`): the twilight glow over the sun, the moon's glitter path.
-#[derive(Debug, Clone, Copy)]
-struct Backdrop {
-    sky: daylight::place::PlaceSky,
-    /// The wind at the target (m/s): the glitter path's width.
-    wind: f64,
-    /// The largest daylight it can give (culling).
-    max: f64,
-    moonlit: Option<(factors::Moonlight, f64)>,
 }
 
 /// What lights a target and where it stands in the weather (`shown_target`): its raised
@@ -510,10 +486,12 @@ struct Look<'a> {
     tick: Tick,
     n: usize,
     cfg: &'a VisualConfig,
-    /// The visual fog weight.
-    kf: f64,
-    /// The largest culling terms over the targets shown (`range_bound`).
-    widest: [f64; 5],
+    /// The largest √top over the targets shown (the horizon's culling bound).
+    widest_top_root: f64,
+    /// The scenario seed (the detection draws).
+    seed: u64,
+    /// The enemy's detection rounds.
+    rounds: &'a detect::Rounds,
     /// Visit every target (`SimState::set_brute_force_pairs`).
     brute: bool,
     realistic: bool,
@@ -540,14 +518,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn detection_time_doubles_at_sensitivity_range() {
-        let cfg = VisualConfig::default();
-        let t = detection_time(&cfg, 100.0, 10_000.0).unwrap();
-        assert!((t - 2.0 * cfg.detection_time).abs() < 1e-12);
-        assert!(detection_time(&cfg, 10_001.0, 10_000.0).is_none());
-    }
-
-    #[test]
     fn eyes_are_capped_by_their_sets() {
         // twoteam/behaviour_spec_two_team.md 2.1, 3.1 (A): synthetic set ranges.
         let cfg = VisualConfig {
@@ -564,31 +534,34 @@ mod tests {
     }
 
     #[test]
-    fn night_and_fog_shrink_range() {
+    fn night_and_fog_lower_the_enemy_eyes_rate() {
+        // twoteam/ai_escorts_spec_two_team.md 2.4 (A): stock keys, a 626 m² target at 2 km.
         let cfg = VisualConfig::default();
-        let day = visual_range(&cfg, &SensorEnvironment::default(), 5.0, 626.0, 20.0, 4.6);
-        let night = SensorEnvironment {
-            daylight: 0.0,
-            visibility: 2000.0,
-            sea_state: 2.0,
+        let sight = |daylight, visibility| Sighting {
+            distance: 2000.0,
+            band: (0.0, 8000.0),
+            env: SensorEnvironment {
+                daylight,
+                visibility,
+                sea_state: 2.0,
+            },
+            area: 626.0,
+            target_speed: 0.0,
+            own_speed: 0.0,
+            target_share: 0.0,
+            own_share: 0.0,
+            eye: 10.0,
+            top: 12.0,
+            waves: 0.2,
+            wave_height: 0.1,
         };
-        let dark = visual_range(&cfg, &night, 5.0, 626.0, 20.0, 4.6);
-        assert!(day > 8000.0, "{day}");
-        assert!(dark < 1000.0, "{dark}");
-    }
-
-    #[test]
-    fn the_waves_term_is_the_observers_sea() {
-        let cfg = VisualConfig::default();
-        assert_eq!(waves_term(&cfg, 0.0), 1.0);
-        assert!(waves_term(&cfg, 5.0) < waves_term(&cfg, 3.0));
-        assert!(waves_term(&cfg, 9.0) >= 1.0 - WAVES_MAX_LOSS);
-        let env = |sea_state| SensorEnvironment {
-            sea_state,
-            ..SensorEnvironment::default()
-        };
-        let calm = visual_range(&cfg, &env(2.0), 10.0, 626.0, 20.0, 0.0);
-        let rough = visual_range(&cfg, &env(5.0), 10.0, 626.0, 20.0, 0.0);
-        assert!(rough < calm, "{calm} {rough}");
+        let day = cfg.ai_rate(&sight(1.0, 20_000.0), 0.0);
+        assert!(day > 0.0);
+        assert!(cfg.ai_rate(&sight(0.14, 20_000.0), 0.0) < day);
+        assert_eq!(cfg.ai_rate(&sight(1.0, 1500.0), 0.0), 0.0);
+        // The crew's watch: no threshold, slower by night.
+        let watch = cfg.crew_rate(&sight(1.0, 20_000.0), &cfg.watch, true, None);
+        let night = cfg.crew_rate(&sight(0.14, 20_000.0), &cfg.watch, true, None);
+        assert!(watch > 0.0 && night < watch, "{watch} {night}");
     }
 }

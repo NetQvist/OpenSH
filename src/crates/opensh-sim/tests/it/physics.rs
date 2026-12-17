@@ -6,9 +6,7 @@ use std::f64::consts::PI;
 
 use glam::DVec3;
 
-use opensh_sim::physics::{
-    HullDims, KNOT, Propulsion, ShipParams, SubmarineParams, dive, model, vertical,
-};
+use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams, model, vertical};
 use opensh_sim::state::ClassParams;
 use opensh_sim::{
     Body, Command, EngineOrder, Order, Side, SimState, TICKS_PER_SECOND, UnitClass, UnitId,
@@ -106,13 +104,18 @@ fn flank_reaches_data_speed_surfaced_and_submerged() {
         v / KNOT
     );
 
+    // Submerged flank falls with the charge from full (no plateau, the answer to
+    // twoteam/behaviour_spec_two_team.md B 1.1 (A)): the data's 7.6 kt times the battery's
+    // factor at the charge left.
     run(&mut s, &[order(id, Command::Depth(50.0))], 1200.0);
     let b = s.bodies[id.index()];
     let v = b.speed;
+    let rated = 7.6 * KNOT * model::battery_speed_factor(s.physics.battery(id), 1.0);
     assert!(
-        (v / (7.6 * KNOT) - 1.0).abs() < 0.02,
-        "submerged {} kt",
-        v / KNOT
+        (v / rated - 1.0).abs() < 0.02,
+        "submerged {} kt (rated at this charge {})",
+        v / KNOT,
+        rated / KNOT
     );
     assert!((viic_at(5.8, 4.53).keel_depth(&b) - 50.0).abs() < 0.1);
 }
@@ -171,7 +174,11 @@ fn speed_order_holds_an_exact_speed() {
     // More than the plant gives: flank. A telegraph order cancels the speed.
     run(&mut s, &[order(id, Command::Speed(30.0 * KNOT))], 1200.0);
     let v = s.bodies[id.index()].speed / KNOT;
-    assert!((v - 7.6).abs() < 0.1, "{v}");
+    let rated = 7.6 * model::battery_speed_factor(s.physics.battery(id), 1.0);
+    assert!(
+        (v - rated).abs() < 0.1,
+        "{v} (rated at this charge {rated})"
+    );
     assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Flank);
     run(
         &mut s,
@@ -189,7 +196,7 @@ fn speed_order_holds_an_exact_speed() {
 /// at `4 kt / dive::PLANE_DRAG_FLOOR` to dive at about 4 kt (from 4 kt she dives at
 /// 3.3 kt). Stopped, the planes give
 /// nothing and she sinks only on the dive tank's small descent weight
-/// (`dive::descent_fill`; the observer, 2026-12-14,
+/// (`dive::ordinary_tank_wanted`; the observer, 2026-12-14,
 /// `notes/observed/handling/dive-sequence.md`: "stopped, she sinks only as far as the extra
 /// weight carries her"; was 0 by history, a trimmed boat at rest).
 #[test]
@@ -211,14 +218,18 @@ fn submerged_depth_rate_from_the_planes() {
     }
     let (w4, p4, v4) = rate(4.0 / dive::PLANE_DRAG_FLOOR);
     assert!((v4 - 4.0).abs() < 0.2, "{v4}");
+    // The hull settles short of the stern planes' ordered 14°, the more the slower she
+    // goes (twoteam/diving_spec_two_team.md 3.3 (A); history's 12-15° at 4 kt yields).
     assert!(
-        (0.40..0.55).contains(&w4) && (-15.5..-11.5).contains(&p4),
+        (0.40..0.55).contains(&w4) && (-14.0..-6.0).contains(&p4),
         "{w4} {p4}"
     );
     assert!(rate(2.0).0 < 0.15);
     let stopped = rate(0.0);
+    // Stopped she sinks on the dive tank's depth keeping alone (twoteam/diving_spec_two_team.md
+    // 3.5 (A); about 0.2 m/s from 60 m towards 250 m, was under 0.12 m/s).
     assert!(
-        (0.0..0.12).contains(&stopped.0) && stopped.1 == 0.0,
+        (0.0..0.25).contains(&stopped.0) && stopped.1 == 0.0,
         "{stopped:?}"
     );
 }
@@ -546,7 +557,7 @@ fn crash_dive() {
     // (`notes/observed/handling/diving.md`; the manual gives 27 s); fully under about 25 s (the
     // observer's runs, `notes/observed/handling/handling-response.md`).
     assert!((16.0..27.0).contains(&periscope.unwrap()));
-    assert!(min_pitch < 0.0 && min_pitch > -vertical::CRASH_PITCH_CAP - 1e-9);
+    assert!(min_pitch < 0.0 && min_pitch > -vertical::ORDERED_PITCH - 1e-9);
 }
 
 #[test]
@@ -785,19 +796,8 @@ fn heel_in_a_hard_over_turn() {
 }
 
 /// A boat at keel depth `keel` and `kt` knots with the snorkel ordered up, run `seconds`;
-/// returns the state and the share of the time the diesels ran on it (with `valve`, the
-/// share of the time the head valve was shut instead).
+/// returns the state and the share of the time the diesels ran on it.
 fn snorkel_run(keel: f64, kt: f64, seconds: f64, sea: Option<f64>) -> (SimState, UnitId, f64) {
-    snorkel_share(keel, kt, seconds, sea, false)
-}
-
-fn snorkel_share(
-    keel: f64,
-    kt: f64,
-    seconds: f64,
-    sea: Option<f64>,
-    valve: bool,
-) -> (SimState, UnitId, f64) {
     let (mut s, id) = sub_world(Body {
         position: DVec3::new(0.0, -viic_at(5.8, 4.53).depths.reference_depth(keel), 0.0),
         speed: kt * KNOT,
@@ -825,12 +825,7 @@ fn snorkel_share(
     let mut on = 0;
     for _ in 0..ticks {
         step(&mut s, &[], &mut events);
-        let hit = if valve {
-            s.physics.snorkel_valve_shut(id) > 0.0
-        } else {
-            s.physics.snorkelling(id)
-        };
-        if hit {
+        if s.physics.snorkelling(id) {
             on += 1;
         }
     }
@@ -838,7 +833,7 @@ fn snorkel_share(
 }
 
 #[test]
-fn snorkel_needs_depth_and_low_speed_and_charges() {
+fn snorkel_needs_depth_and_charges() {
     // At the class's snorkel depth (10 m) and 4 kt: diesels on, the battery charges.
     let (mut s, id, share) = snorkel_run(10.0, 4.0, 60.0, None);
     assert!(share > 0.99, "{share}");
@@ -855,13 +850,17 @@ fn snorkel_needs_depth_and_low_speed_and_charges() {
             .as_ref()
             .is_some_and(|p| p.snorkelling && p.snorkel_ordered)
     );
-    // Too deep (13 m) or too fast (7.5 kt): no.
+    // Too deep (13 m, the head under the calm sea): no. Fast (7.5 kt): yes, stock has no snorkel speed limit
+    // (twoteam/diving_spec_two_team.md 6.2 (A)).
     assert_eq!(snorkel_run(13.0, 4.0, 30.0, None).2, 0.0);
-    assert_eq!(snorkel_run(10.0, 7.5, 5.0, None).2, 0.0);
+    assert!(snorkel_run(10.0, 7.5, 5.0, None).2 > 0.99);
 }
 
+/// Stock: flank on the snorkel is the diesels' full power through the submerged hull
+/// (twoteam/diving_spec_two_team.md 6.2 (A); `physics::snorkel_top_speed`: 7.6 kn ×
+/// ∛(3200 / 750) = 12.3 kn on the VIIC).
 #[test]
-fn snorkel_speed_is_capped_at_six_knots() {
+fn snorkel_flank_is_the_diesels_full_power() {
     let (mut s, id, _) = snorkel_run(10.0, 4.0, 5.0, None);
     let mut events = Vec::new();
     step(
@@ -873,19 +872,20 @@ fn snorkel_speed_is_capped_at_six_knots() {
         step(&mut s, &[], &mut events);
     }
     let kt = s.bodies[id.index()].speed / KNOT;
+    let top = opensh_sim::physics::snorkel_top_speed(&viic_at(5.8, 4.53)) / KNOT;
+    println!("snorkel flank {kt:.2} kt (top {top:.2})");
     assert!(s.physics.snorkelling(id), "still snorkelling at {kt:.2} kt");
-    assert!((5.5..=6.05).contains(&kt), "{kt}");
+    assert!((top - 12.3).abs() < 0.1, "{top}");
+    assert!((kt / top - 1.0).abs() < 0.03, "{kt}");
 }
 
+/// No head valve: the waves at the head play no part, the diesels run on in a high sea
+/// (twoteam/diving_spec_two_team.md 6.1 (A?)).
 #[test]
-fn snorkel_head_valve_shuts_in_a_high_sea() {
-    let shut = |wind| snorkel_share(10.0, 4.0, 300.0, Some(wind), true).2;
-    // At 4 kt and the class's snorkel depth the head stays clear up to about 14 m/s wind
-    // (H_s 4.4 m); in 16 m/s crests wash over it for a few seconds at a time.
-    let (calm, rough) = (shut(8.0), shut(16.0));
-    println!("snorkel head valve shut: 8 m/s {calm:.4}, 16 m/s {rough:.4}");
-    assert_eq!(calm, 0.0);
-    assert!(rough > 0.0, "{rough}");
+fn snorkel_runs_on_in_a_high_sea() {
+    let share = snorkel_run(10.0, 4.0, 120.0, Some(16.0)).2;
+    println!("snorkelling in 16 m/s: {share:.4}");
+    assert!(share > 0.99, "{share}");
 }
 
 /// One second of a dive trace: (time s, keel m, vertical speed m/s, pitch °).
@@ -921,8 +921,8 @@ fn print_trace(name: &str, samples: &[Sample]) {
 }
 
 /// The user's playtest: crash dive from flank on the surface, catch her at 60 m, then
-/// periscope depth. The angles stay historical (`vertical::CRASH_PITCH_CAP` down,
-/// `vertical::RISE_PITCH_CAP` up, the angle builds at most `vertical::PITCH_RATE`), the
+/// periscope depth. The hull stays within the stern planes' ordered angle
+/// (`vertical::ORDERED_PITCH` either way, the angle builds at most `vertical::PITCH_RATE`), the
 /// boat is under in history's time and she comes up to periscope depth without broaching.
 #[test]
 fn crash_dive_and_periscope_return_angles() {
@@ -1062,7 +1062,7 @@ fn normal_dive_angles() {
     println!("normal dive from 17 kt: afloat {afloat:.1}°, under {deepest:.1}°");
     assert!(afloat >= -10.0 - 1e-6, "{afloat}");
     assert!(
-        deepest >= -vertical::DIVE_PITCH_CAP.to_degrees() - 1e-6,
+        deepest >= -vertical::ORDERED_PITCH.to_degrees() - 1e-6,
         "{deepest}"
     );
 }
@@ -1440,8 +1440,8 @@ fn observed_surfacing_from_periscope_depth() {
 /// is back at her normal waterline within about 30-40 s of the order and stays there,
 /// anything left under about 0.5 m (the observer, 2026-12-13,
 /// `notes/observed/handling/surfacing.md`). Checked: the keel rounded as the gauge shows it
-/// within 1 m of each reading from 40 s on, and within 0.5 m of the trim from 40 s on, at
-/// Full and stopped (the speed does not change it).
+/// within 1 m of each reading from 40 s on, and within 0.5 m of the trim from 110 s on (the
+/// specification's blow rates), at Full and stopped.
 #[test]
 fn surfacing_back_at_trim_within_forty_seconds() {
     let observed = [12.0, 11.0, 8.0, 7.0, 6.0, 6.0, 6.0];
@@ -1475,11 +1475,11 @@ fn surfacing_back_at_trim_within_forty_seconds() {
         }
         if telegraph == EngineOrder::Full {
             // From 40 s the gauge within a metre of the 6 m read; before, while she is still
-            // coming up, within the 2.5 m of `observed_crash_dive_and_periscope_depth` (ours
-            // is up a few seconds early).
+            // coming up, within the 3 m of `observed_crash_dive_and_periscope_depth` (ours
+            // is up a few seconds early on the specification's planes).
             for (i, o) in observed.iter().enumerate().skip(1) {
                 let keel = run[2 * i - 1].1;
-                let tol = if i >= 4 { 1.0 } else { 2.5 };
+                let tol = if i >= 4 { 1.0 } else { 3.0 };
                 assert!(
                     (keel.round() - o).abs() <= tol,
                     "at {} s: keel {keel:.2}, observed {o}",
@@ -1487,8 +1487,14 @@ fn surfacing_back_at_trim_within_forty_seconds() {
                 );
             }
         }
+        // The observer's 30-40 s back at the waterline yields to the specification's ordinary
+        // blow (twoteam/diving_spec_two_team.md 5.1 (A): air at 12 atm, about 700 l/s near
+        // the surface, stopped while the diesels' exhaust gives more than 300 l/s, which
+        // blows 800 l/s at their full throttle): she rides about 1 m low at 40 s at Full and
+        // is within 0.5 m of her waterline by about 100 s (recorded in
+        // `notes/observed/handling/surfacing.md`, "Specification used").
         for (t, (d, _, _)) in times.iter().zip(&run) {
-            if *t >= 40.0 {
+            if *t >= 110.0 {
                 assert!(*d <= 0.5, "{telegraph:?}: {d:.2} m low at {t} s");
             }
         }
@@ -1520,12 +1526,14 @@ fn observed_crash_dive_and_periscope_depth() {
         &times,
         keel,
     );
+    // 3 m: with the specification's planes (twoteam/diving_spec_two_team.md 3.2, 1.5)
+    // she reaches the surfaced draught about 2.8 m ahead of the record at 20 s (was 2.5).
     check_series(
         "surface and ahead full from 12 m, m",
         &times,
         &observed,
         &up,
-        2.5,
+        3.0,
     );
     // The crash dive 66.1 s after the surface order (game time 152.4 s against 86.3 s,
     // the run's `times.txt`), at the observed 10 kt, as she was then: gauge 6 m, water
@@ -1560,13 +1568,16 @@ fn observed_crash_dive_and_periscope_depth() {
     }
     let last = *speeds.last().unwrap();
     assert!(speeds[0] >= 9.5 && (7.0..8.2).contains(&last), "{last}");
-    // Coasting through the change to the motors she bleeds way as the recording (7, 6, 6,
-    // 6 kn at 20-36 s; whole knots on the gauge).
-    for (o, m) in obs_speed[4..8].iter().zip(&speeds[4..8]) {
+    // The recording bleeds way from 15 s (9, 7, 6, 6 kn at 15-31 s); with the engines' line
+    // at the submerged draught + 1.5 m (twoteam/diving_spec_two_team.md 4.1 (A), which
+    // wins over the observation) the diesels drive about 5 s longer and the way goes
+    // later: not asserted, printed above (an open question for the analysis team). Once
+    // on the motors she makes the recording's speed again.
+    for (o, m) in obs_speed[6..8].iter().zip(&speeds[6..8]) {
         assert!((m - o).abs() <= 1.0, "observed {o} kn, model {m:.2} kn");
     }
     println!("crash dive: hull {:.1}°", pitch.to_degrees());
-    assert!(pitch >= -vertical::CRASH_PITCH_CAP - 1e-9);
+    assert!(pitch >= -vertical::ORDERED_PITCH - 1e-9);
 
     let times = [
         0.1, 5.2, 10.2, 15.3, 20.5, 25.6, 30.6, 35.7, 40.7, 45.8, 50.8, 56.2, 61.3, 66.5, 71.6,
@@ -1598,7 +1609,7 @@ fn observed_crash_dive_and_periscope_depth() {
         &rise,
         5.0,
     );
-    assert!(up <= vertical::RISE_PITCH_CAP + 1e-9);
+    assert!(up <= vertical::ORDERED_PITCH + 1e-9);
 }
 
 /// From periscope depth at flank (7.6 kt; the crash dive's flank still rung): dive deep,
@@ -1666,8 +1677,11 @@ fn observed_dive_deep_and_surface() {
         up = up.max(s.bodies[id.index()].pitch);
         keel(s) - offset
     });
-    check_series("surfacing from 145 m, m", &times, &observed, &surface, 3.0);
-    assert!(up <= vertical::RISE_PITCH_CAP + 1e-9);
+    // 4 m: with the bow planes at the specification's 3°/s (twoteam/diving_spec_two_team.md
+    // 3.1 (A); was 3 m with the 6°/s fitted to the observed runs) she comes up about 3.5 m
+    // behind the recording near the end.
+    check_series("surfacing from 145 m, m", &times, &observed, &surface, 4.0);
+    assert!(up <= vertical::ORDERED_PITCH + 1e-9);
 }
 
 /// An ordered speed is held (within 0.1 kt after 120 s), submerged and surfaced, at low
@@ -1841,19 +1855,16 @@ fn plant(s: &SimState, id: UnitId) -> Plant {
     }
 }
 
-/// Runs `s` until she passes `SurfaceDepth` (down when `down`; ours: leaving the surfaced
-/// trim, `physics::step`), then samples the plant at `times` after the crossing.
+/// Runs `s` until her keel passes the engines' line (down when `down`;
+/// `SubmarineParams::engines_line`, twoteam/diving_spec_two_team.md 4.1 (A)), then samples
+/// the plant at `times` after the crossing.
 fn changeover_series(s: &mut SimState, id: UnitId, down: bool, times: &[f64]) -> Vec<Plant> {
     let mut events = Vec::new();
-    // Going down she passes it leaving her surfaced trim; coming up within
-    // `dive::RESTART_DIP` of it (`physics::step`).
     let below = |s: &SimState| {
-        let depth = s.bodies[id.index()].depth();
-        if down {
-            !SubmarineParams::surfaced(&s.bodies[id.index()])
-        } else {
-            depth > model::SURFACED_TOLERANCE + dive::RESTART_DIP
-        }
+        let ClassParams::Submarine(p) = &s.class_of(id).params else {
+            return false;
+        };
+        p.depths.keel_depth(s.bodies[id.index()].depth()) > p.engines_line()
     };
     let mut t = 0.0;
     while below(s) != down {
@@ -2051,13 +2062,9 @@ fn periscope_run(wind: f64, telegraph: EngineOrder, seconds: f64) -> Vec<(f64, f
     out
 }
 
-/// A boat ordered to periscope depth holds it level, in a calm sea and in a seaway: the
-/// crew trims for the suction at the ordered depth, not for the stronger suction they pass
-/// just under the surface (`vertical::trim_suction`), and the planes' lift carries the trim
-/// water and the suction together. Before: in an 8 m/s sea a stock-like VIIC came to
-/// periscope depth 2.4-3.3° bow-up and stayed so for a minute and more (slow, standard,
-/// flank; the observer saw it from under water), flank then held 2.6° bow-down, stopped she
-/// sank on to 21 m, in a 14 m/s sea to 257 m.
+/// A boat ordered to periscope depth holds it level, in a calm sea and in a seaway: no
+/// suction of the waves pulls her up and nobody trims for one (twoteam/diving_spec_two_team.md
+/// 10.3 (A?)).
 #[test]
 fn periscope_depth_is_held_level_in_a_seaway() {
     let depth = viic_at(5.8, 4.53).depths.periscope;
@@ -2075,15 +2082,17 @@ fn periscope_depth_is_held_level_in_a_seaway() {
                 .map(|x| format!("{:.0} s {:.1} m {:.2}° {:.0} kg", x.0, x.1, x.2, x.3))
                 .collect();
             println!("{wind} m/s {t:?}: {}", line.join(" | "));
-            // Never past the ordered depth by more than the helmsman's settling.
             let deepest = r.iter().map(|x| x.1).fold(0.0, f64::max);
+            // The bow planes ease her in with no fixed end distance
+            // (twoteam/diving_spec_two_team.md 3.2 (A)): 1.3 m past at Standard, 2.0 m at
+            // Flank from the surface (was under 1 m with the helmsman's braking).
             assert!(
-                deepest < depth + 1.0,
+                deepest < depth + 2.5,
                 "{wind} {t:?}: down to {deepest:.1} m"
             );
-            // Stopped in a 14 m/s sea she does not get under the suction (nor does she
-            // sink past the depth); under way she gets there and holds it level from a
-            // minute after she arrives.
+            // Stopped in a 14 m/s sea she may not get there (nor does she sink past the
+            // depth); under way she gets there and holds it level from a minute after she
+            // arrives.
             if t == EngineOrder::Stop && wind > 10.0 {
                 continue;
             }
@@ -2093,8 +2102,11 @@ fn periscope_depth_is_held_level_in_a_seaway() {
                 .unwrap_or_else(|| panic!("{wind} {t:?}: never at {depth} m"))
                 .0;
             assert!(arrived <= 240.0, "{wind} {t:?}: at depth after {arrived} s");
+            // Stopped she holds it on the dive tank's slow pumps alone and swings about it
+            // (twoteam/diving_spec_two_team.md 3.5 (A)).
+            let band = if t == EngineOrder::Stop { 0.5 } else { 0.3 };
             for x in r.iter().filter(|x| x.0 >= arrived + 60.0) {
-                assert!((x.1 - depth).abs() < 0.3, "{wind} {t:?}: {x:?}");
+                assert!((x.1 - depth).abs() < band, "{wind} {t:?}: {x:?}");
                 assert!(x.2.abs() < 0.3, "{wind} {t:?}: pitch {x:?}");
             }
         }

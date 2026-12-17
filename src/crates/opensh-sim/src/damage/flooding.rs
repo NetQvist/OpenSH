@@ -40,6 +40,7 @@ pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
     // the team (none while silent, manual, unless the boat must pump, `physics`).
     repair::upkeep(state, id, events);
     hurt_crew(state, id);
+    state.damage.rows[i].crush_spread = crush_spread(state, id);
     let crush = state.damage.crush_depth(id);
     let body = state.bodies[i];
     let tick = state.tick;
@@ -73,12 +74,22 @@ pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
     }
     row.pumping = false;
     let keel = keel_of(row, &body);
+    // The centre of mass: half the surfaced draught above the keel (*our reading*, A?).
+    let centre = keel - 0.5 * row.depths.map_or(0.0, |d| d.keel);
     if let Some(crush) = crush
-        && keel > crush
+        && centre > CRUSH_START * crush
     {
-        let max = row.depths.map_or(crush, |d| d.max).max(1.0);
-        row.damage +=
-            hull.hit_points * CRUSH_WEAR * ((keel - crush) / max).powf(CRUSH_EXPONENT) * DT;
+        // Straight-line wear from the start to the `.zon`'s `CrashSpeed` at the effective
+        // crush depth and on beyond it; the wear lowers the crush depth, so she wears
+        // faster and faster (twoteam/diving_spec_two_team.md 8.3 (A)). `CrashSpeed` is in
+        // the `.zon` hull's own hit points; the loss runs at [`CRUSH_LOSS_SHARE`] of it
+        // (8.3 (A?): the observed times).
+        let start = CRUSH_START * crush;
+        let share = row
+            .hull_crush
+            .map_or(CRUSH_SPEED_SHARE, |c| c.speed / c.hit_points)
+            * CRUSH_LOSS_SHARE;
+        row.damage += hull.hit_points * share * (centre - start) / (crush - start).max(1.0) * DT;
         let warn = row
             .crush_warned
             .is_none_or(|t| (tick.0 - t.0) as f64 * DT >= CRUSH_WARNING_INTERVAL);
@@ -109,10 +120,6 @@ pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
 pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
     let keel = keel_of(&state.damage.rows[i], &state.bodies[i]);
-    let hatches_open = state
-        .fittings
-        .get(id)
-        .is_up(crate::fittings::Fitting::Hatches);
     let keel_loss = state.damage.keel.loss_due(id, state.tick);
     let sections = state.damage.keel.has_sections(id);
     let pace = if state.realism.realistic_ship_sinking_time {
@@ -145,9 +152,6 @@ pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
                 let q = row.sea_inflow(c, pf);
                 row.flooded[c] = (row.flooded[c] + q * DT).min(row.capacity[c]);
             }
-            if hatches_open && !row.broken {
-                row.hatch_flow(DT);
-            }
             if row.flooded_total() < hull.reserve {
                 return;
             }
@@ -176,101 +180,4 @@ pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
         tick: state.tick,
         kind: SimEventKind::Sunk { unit: id },
     });
-}
-
-/// The command room ([`BOAT_COMPARTMENTS`] order): the rooms' interior hatches are its
-/// bulkhead doors (*data*: the packs' hatch parts are the command room's, fore and aft).
-pub(crate) const HATCH_ROOM: usize = 4;
-
-impl Row {
-    /// The compartments the command room's open hatches join it to: the present
-    /// compartments next to it along the hull, aft and forward (by their spans, else the
-    /// [`BOAT_COMPARTMENTS`] order).
-    pub(crate) fn hatch_neighbours(&self) -> [Option<usize>; 2] {
-        let n = self.capacity.len();
-        if HATCH_ROOM >= n || !self.present(HATCH_ROOM) {
-            return [None, None];
-        }
-        let middle = |c: usize| {
-            self.spans
-                .get(c)
-                .copied()
-                .flatten()
-                .map_or(c as f64, |[lo, hi]| 0.5 * (lo + hi))
-        };
-        let here = middle(HATCH_ROOM);
-        let others = || (0..n).filter(|&c| c != HATCH_ROOM && self.present(c));
-        let aft = others()
-            .filter(|&c| middle(c) < here)
-            .max_by(|&a, &b| middle(a).total_cmp(&middle(b)));
-        let fore = others()
-            .filter(|&c| middle(c) >= here)
-            .min_by(|&a, &b| middle(a).total_cmp(&middle(b)));
-        [aft, fore]
-    }
-
-    /// Water passing the open interior hatches for `dt` seconds: between the command room
-    /// and each neighbour the fuller (by share) pours into the other at the rate a whole
-    /// hole would fill the receiving compartment (its `FloodingTime`, *data*; the rule
-    /// *ours*), until both stand at the same share.
-    pub(crate) fn hatch_flow(&mut self, dt: f64) {
-        for other in self.hatch_neighbours().into_iter().flatten() {
-            let (a, b) = (HATCH_ROOM, other);
-            let (ca, cb) = (self.capacity[a], self.capacity[b]);
-            if ca <= 0.0 || cb <= 0.0 {
-                continue;
-            }
-            let (fa, fb) = (self.flooded[a] / ca, self.flooded[b] / cb);
-            let (from, to, cf, ct) = if fa > fb {
-                (a, b, ca, cb)
-            } else {
-                (b, a, cb, ca)
-            };
-            let level = (self.flooded[a] + self.flooded[b]) / (ca + cb);
-            let excess = self.flooded[from] - level * cf;
-            let time = self.zones.get(to).map_or(0.0, |z| z.flooding_time);
-            if excess <= 0.0 || time <= 0.0 {
-                continue;
-            }
-            let moved = (ct / time * dt).min(excess);
-            self.flooded[from] -= moved;
-            self.flooded[to] = (self.flooded[to] + moved).min(ct);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A boat row of eight equal compartments, the command room half full.
-    fn row() -> Row {
-        let mut r = Row {
-            capacity: vec![40.0; 8],
-            flooded: vec![0.0; 8],
-            zones: BOAT_COMPARTMENTS.to_vec(),
-            ..Row::default()
-        };
-        r.flooded[HATCH_ROOM] = 20.0;
-        r
-    }
-
-    #[test]
-    fn open_hatches_share_the_command_rooms_water_with_its_neighbours() {
-        let mut r = row();
-        assert_eq!(r.hatch_neighbours(), [Some(3), Some(5)]);
-        for _ in 0..10_000 {
-            r.hatch_flow(DT);
-        }
-        let total: f64 = r.flooded.iter().sum();
-        assert!((total - 20.0).abs() < 1e-9, "water kept: {total}");
-        for c in [3, 4, 5] {
-            assert!(
-                (r.flooded[c] - 20.0 / 3.0).abs() < 1e-6,
-                "{c}: {}",
-                r.flooded[c]
-            );
-        }
-        assert_eq!(r.flooded[2], 0.0);
-    }
 }

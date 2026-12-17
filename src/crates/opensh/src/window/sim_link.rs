@@ -416,11 +416,27 @@ impl Game {
             if !p.events.is_empty() {
                 self.log.extend(&p.events, Some(&p.snapshot));
                 self.hud.dirty = true;
+                // A torpedo of the player's leaves: the red needle times it from the TDC's
+                // estimate of the run at that moment (the manual: "computed from the range
+                // known ... at the moment of firing").
                 let player = p.snapshot.player.as_ref().map(|q| q.id);
-                if p.events.iter().any(|e| {
-                    matches!(e.kind, opensh_sim::SimEventKind::TorpedoFired { shooter, .. } if Some(shooter) == player)
-                }) {
-                    self.hud.chronometer_start = Some(p.snapshot.tick.seconds());
+                let now = p.snapshot.tick.seconds();
+                let estimate = p
+                    .snapshot
+                    .player
+                    .as_ref()
+                    .and_then(|q| q.tdc.as_ref())
+                    .and_then(|t| t.solution)
+                    .map(|s| s.run_time as f32);
+                for e in &p.events {
+                    if let opensh_sim::SimEventKind::TorpedoFired {
+                        shooter, torpedo, ..
+                    } = e.kind
+                        && Some(shooter) == player
+                    {
+                        self.hud.torpedo_estimates.retain(|t| now - t.1 < 3600.0);
+                        self.hud.torpedo_estimates.push((torpedo, now, estimate));
+                    }
                 }
             }
             if let Some(sound) = sound.as_deref_mut() {
@@ -462,8 +478,9 @@ impl Game {
             self.hud.dirty |= s.changed;
             if let Some(snap) = self.link.interp.latest() {
                 let tick = snap.tick;
-                for text in s.new_radio {
-                    let line = self.log.messages().line(tx::RADIO_LINE, &[&text]);
+                for (text, own) in s.new_radio {
+                    let line =
+                        own.unwrap_or_else(|| self.log.messages().line(tx::RADIO_LINE, &[&text]));
                     self.log.push(tick, line);
                 }
             }

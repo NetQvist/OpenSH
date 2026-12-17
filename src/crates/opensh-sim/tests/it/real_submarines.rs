@@ -120,8 +120,8 @@ fn real_submarine_dive_angles() {
                  {back:.0} s, up {up:.1}°, highest keel {highest:.2} m",
                 p.depths.periscope
             );
-            assert!(down >= -vertical::CRASH_PITCH_CAP.to_degrees() - 1e-6);
-            assert!(up <= vertical::RISE_PITCH_CAP.to_degrees() + 1e-6);
+            assert!(down >= -vertical::ORDERED_PITCH.to_degrees() - 1e-6);
+            assert!(up <= vertical::ORDERED_PITCH.to_degrees() + 1e-6);
             // Observed (2026-12-12): a stock VIIC from 10 kt about 20 s, a IXC from flank
             // about 40 s; the museum's shorter dive times give the IID and XXI 5 s of flooding
             // ("Per-boat handling"): the XXI from 17 kt is under in about 10 s.

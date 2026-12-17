@@ -231,6 +231,7 @@ impl Launcher {
                 if self.tubes[ti].loaded.is_some() || self.tubes[ti].reloading.is_some() {
                     return Err(TransferRefusal::Occupied);
                 }
+                self.tubes[ti].loaded_on = self.tubes[fi].loaded_on;
                 self.tubes[fi].loaded = None;
                 self.tubes[ti].loaded = Some(k);
             }
@@ -251,6 +252,7 @@ impl Launcher {
                 }
                 let k = self.store(s)[fi].take().ok_or(TransferRefusal::Empty)?;
                 self.tubes[ti].loaded = Some(k);
+                self.tubes[ti].loaded_on = 0;
             }
             (a, b) => {
                 let k = self.store(a)[fi].take().ok_or(TransferRefusal::Empty)?;

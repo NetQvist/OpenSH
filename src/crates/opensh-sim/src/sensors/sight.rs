@@ -1,4 +1,5 @@
-//! The visual model: its constants from the data, eye heights, exposure and ranges.
+//! The visual model: its constants from the data, eye heights, exposure, and the eye's
+//! rates under the two detection rules (`detect`).
 
 use super::*;
 
@@ -28,6 +29,27 @@ impl Default for VisualConfig {
             aircraft_range: AIRCRAFT_VISUAL_RANGE,
             ai_range: f64::INFINITY,
             watch_range: f64::INFINITY,
+            ai_min_range: 0.0,
+            ai_sensitivity: 0.0,
+            // Stand-ins until the data's records are read (`load`).
+            watch: detect::CrewRecord {
+                sweep_period: 15.0,
+                sweep_arc: 0.0,
+                prob_inside: 0.0,
+                sectors: std::f64::consts::TAU,
+                precise_range: 6000.0,
+                max_range: 8000.0,
+                surface: 150.0,
+            },
+            periscope: detect::CrewRecord {
+                sweep_period: 30.0,
+                sweep_arc: 0.0,
+                prob_inside: 0.0,
+                sectors: std::f64::consts::TAU,
+                precise_range: 5000.0,
+                max_range: 6000.0,
+                surface: 150.0,
+            },
         }
     }
 }
@@ -105,6 +127,34 @@ impl VisualConfig {
             c.aircraft_range = r;
             c.ai_range = r;
         }
+        if let Some(r) = sensor_set_value(vfs, AI_SENSORS, "obj_Sensor", "AI_Visual", "MinRange")
+            .filter(|r| r.is_finite() && *r >= 0.0)
+        {
+            c.ai_min_range = r;
+        }
+        if let Some(s) = sensor_set_value(vfs, AI_SENSORS, "obj_Sensor", "AI_Visual", "Sensitivity")
+        {
+            c.ai_sensitivity = s.max(0.0);
+        }
+        // A key the record lacks counts 0, as in the library (`library::sets`).
+        let record = |set: &str, r: &mut detect::CrewRecord| {
+            let value = |key: &str| {
+                sensor_set_value(vfs, BOAT_SENSORS, "SensorData", set, key)
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+            };
+            if let Some(v) = value("SweepPeriod") {
+                r.sweep_period = v;
+            }
+            r.sweep_arc = value("SweepArc").unwrap_or(0.0).to_radians();
+            r.prob_inside = value("ProbInsideArc").unwrap_or(0.0);
+            r.precise_range = value("PreciseRange").unwrap_or(0.0);
+            if let Some(v) = value("MaxRange").filter(|v| *v > 0.0) {
+                r.max_range = v;
+            }
+            r.surface = value("Surface").unwrap_or(0.0);
+        };
+        record("Visual", &mut c.watch);
+        record("Periscope", &mut c.periscope);
         if let Some(r) = sensor_set_value(vfs, BOAT_SENSORS, "SensorData", "Visual", "MaxRange")
             .filter(|r| r.is_finite() && *r > 0.0)
         {
@@ -130,6 +180,56 @@ impl VisualConfig {
             cap = cap.min(self.watch_range);
         }
         cap
+    }
+}
+
+/// An enemy ship's or boat's eyes: band (m), lowest target top (m) and own sensitivity
+/// (0: `Sim.cfg`'s).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct AiEyeLimits {
+    pub(super) band: (f64, f64),
+    pub(super) min_height: f64,
+    pub(super) sensitivity: f64,
+}
+
+/// The eyes of enemy unit `id` (not an aircraft): the visual record its `.sns` links on
+/// the date (twoteam/ai_escorts_spec_two_team.md 2.13 (A): each class's own record, the
+/// packs' `WP_Visual` too), `AI_Visual`'s values without a fit, `None` when its `.sns`
+/// links no visual record (it sees nothing).
+pub(super) fn ai_eye(state: &SimState, id: UnitId) -> Option<AiEyeLimits> {
+    use crate::asw::data::EyeFit;
+    let cfg = &state.sensors.visual;
+    match state.asw.rows.get(id.index()).map(|r| &r.eye) {
+        Some(EyeFit::Own(e)) => Some(AiEyeLimits {
+            band: e.band,
+            min_height: e.min_height,
+            sensitivity: e.sensitivity,
+        }),
+        Some(EyeFit::Blind) => None,
+        _ => Some(AiEyeLimits {
+            band: (cfg.ai_min_range, cfg.ai_range),
+            min_height: cfg.ai_min_height,
+            sensitivity: cfg.ai_sensitivity,
+        }),
+    }
+}
+
+/// The end of unit `id`'s eye band (m; [`VisualConfig::eye_cap`], an enemy ship's or
+/// boat's own record's [`ai_eye`], 0 when it has none); the data's long contact range
+/// where nothing caps it.
+pub(super) fn unit_eye_cap(state: &SimState, id: UnitId, through_periscope: bool) -> f64 {
+    let info = &state.units[id.index()];
+    let cfg = &state.sensors.visual;
+    let aircraft = info.kind == UnitKind::Aircraft;
+    let cap = if !info.player && !aircraft {
+        ai_eye(state, id).map_or(0.0, |e| e.band.1)
+    } else {
+        cfg.eye_cap(info.player, aircraft, through_periscope)
+    };
+    if cap.is_finite() {
+        cap
+    } else {
+        cfg.nominal_range
     }
 }
 
@@ -214,19 +314,6 @@ pub fn tower_exposure(body: &Body, height: f64, wave: &WaveView) -> f64 {
     height + body.position.y + wave.pose.heave - wave.surface
 }
 
-/// Range multiplier for a target whose visible height is `visible` (m) in a sea of
-/// significant height `hs` (m): crests (about `H_s/2` high) hide a low target, so
-/// `1 − k·WAVES_MASK_LOSS·min(1, H_s/(2·visible))` with `k` the visual waves factor
-/// (`Sim.cfg` × `Sensors.cfg`, as for the sea-state term).
-pub fn wave_masking(cfg: &VisualConfig, hs: f64, visible: f64) -> f64 {
-    if hs <= 0.0 {
-        return 1.0;
-    }
-    let kw = (cfg.waves_factor * cfg.family_waves).clamp(0.0, 1.0);
-    let hidden = (hs / (2.0 * visible.max(0.1))).min(1.0);
-    1.0 - kw * WAVES_MASK_LOSS * hidden
-}
-
 /// A target's silhouette, independent of the observer: its shape (area or side/end
 /// areas), top height (m) and visible height (m), or `None` if it is not visible at all
 /// (submerged submarine, torpedo, wreck under water). A boat below the surface is seen
@@ -288,186 +375,163 @@ impl Shape {
             }
         }
     }
-
-    /// An upper bound of [`Shape::area`] from any side.
-    pub(super) fn max_area(self, aspect_weight: f64) -> f64 {
-        match self {
-            Self::Fixed(area) => area,
-            Self::Aspect { side, end } => {
-                (1.0 - aspect_weight).abs() * side.abs() + aspect_weight.abs() * side.max(end).abs()
-            }
-        }
-    }
 }
 
 impl EyeTerms {
-    pub(super) fn new(cfg: &VisualConfig, eye: f64) -> Self {
+    pub(super) fn new(eye: f64) -> Self {
         Self {
-            gain: (eye / REFERENCE_EYE_HEIGHT).powf(0.5 * cfg.height_factor),
+            height: eye,
             root: eye.max(0.0).sqrt(),
         }
     }
 }
 
-/// Effective visual range (m) of an observer with eye height `eye` against a target of
-/// silhouette `area`, top height `top` and speed `speed` in `env`.
-pub fn visual_range(
-    cfg: &VisualConfig,
-    env: &SensorEnvironment,
-    eye: f64,
-    area: f64,
-    top: f64,
-    speed: f64,
-) -> f64 {
-    visual_range_from(
-        cfg,
-        env,
-        EyeTerms::new(cfg, eye),
-        area,
-        top.max(0.0).sqrt(),
-        speed,
-    )
+/// The geometric horizon between an eye with √height `eye_root` and a target top with
+/// √height `top_root` (m): nothing is seen beyond it.
+pub(super) fn horizon(eye_root: f64, top_root: f64) -> f64 {
+    HORIZON_PER_SQRT_M * (eye_root + top_root)
 }
 
-/// [`visual_range`] from the observer's precomputed terms and √top (same arithmetic).
-pub(super) fn visual_range_from(
-    cfg: &VisualConfig,
-    env: &SensorEnvironment,
-    eye: EyeTerms,
-    area: f64,
-    top_root: f64,
-    speed: f64,
-) -> f64 {
-    let mut r = cfg.nominal_range * cfg.range_factor;
-    r *= (area / cfg.enemy_surface).sqrt().clamp(0.02, 3.0);
-    r *= 1.0 + cfg.enemy_speed_weight * (speed.abs() / cfg.enemy_speed).min(2.0);
-    r *= eye.gain;
-    let kf = (cfg.fog_factor * cfg.family_fog).clamp(0.0, 1.0);
-    r *= 1.0 - kf + kf * (env.visibility / r).min(1.0);
-    let kl = (cfg.light_factor * cfg.family_light).clamp(0.0, 1.0);
-    r *= 1.0 - kl * (1.0 - env.daylight.clamp(0.0, 1.0));
-    r *= waves_term(cfg, env.sea_state);
-    let horizon = HORIZON_PER_SQRT_M * (eye.root + top_root);
-    r.min(horizon)
+/// What an observer's eye has of one target this tick: the terms both detection rules
+/// read (`detect`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Sighting {
+    /// Horizontal distance (m).
+    pub(super) distance: f64,
+    /// The eye's sensor band: its set's minimum and maximum range (m).
+    pub(super) band: (f64, f64),
+    /// Light on the target (0..1, with the data set's night factor), the visibility (the
+    /// thicker of the two places) and the observer's sea.
+    pub(super) env: SensorEnvironment,
+    /// Area of the target seen from the eye (m²): its width across the line of sight ×
+    /// its visible height.
+    pub(super) area: f64,
+    /// The target's and the observer's speeds (m/s).
+    pub(super) target_speed: f64,
+    pub(super) own_speed: f64,
+    /// The crew's speed terms' shares of the target's and the observer's speeds
+    /// ([`speed_share`]).
+    pub(super) target_share: f64,
+    pub(super) own_share: f64,
+    /// The eye's height (m).
+    pub(super) eye: f64,
+    /// The target's top above the water (m).
+    pub(super) top: f64,
+    /// The enemy's wave figure and the crew's wave height (m) at the observer
+    /// (`detect::wave_figure`).
+    pub(super) waves: f64,
+    pub(super) wave_height: f64,
 }
 
-/// The visual range's waves term in sea state `sea_state` (WMO 0..9): `1 − k·`
-/// `WAVES_MAX_LOSS``·sea/9`, `k` the visual waves factor (Sim × family). The sea is the
-/// observer's (`weather::local_sea::unit_sea_state`).
-pub fn waves_term(cfg: &VisualConfig, sea_state: f64) -> f64 {
-    let kw = (cfg.waves_factor * cfg.family_waves).clamp(0.0, 1.0);
-    1.0 - kw * WAVES_MAX_LOSS * (sea_state / 9.0).clamp(0.0, 1.0)
-}
-
-impl Shown {
-    /// Sets the culling bounds ([`Shown::reach`], [`Shown::night_max`]) for a target moving
-    /// at `speed`.
-    pub(super) fn with_bounds(
-        mut self,
-        cfg: &VisualConfig,
-        speed: f64,
-        night_visibility: f64,
-    ) -> Self {
-        let (shape, masking, env, outline) = (self.shape, self.masking, self.env, self.outline);
-        // Each factor of `visual_range_from` bounded alone: fog ≤ 1, area at its largest,
-        // the light (and the night visibility on top) at the larger of the target's light and
-        // the night outline's.
-        let kl = (cfg.light_factor * cfg.family_light).clamp(0.0, 1.0);
-        let night = |d: f64| 1.0 - (1.0 - night_visibility) * (1.0 - d.clamp(0.0, 1.0));
-        let light = |d: f64| 1.0 - kl * (1.0 - d.clamp(0.0, 1.0));
-        let levels = [
-            env.daylight,
-            if outline && env.daylight < SILHOUETTE_NIGHT_LIGHT {
-                SILHOUETTE_NIGHT_LIGHT
-            } else {
-                env.daylight
-            },
-            self.backdrop.map_or(env.daylight, |b| b.max),
-        ];
-        let (mut night_max, mut lit_max) = (0.0f64, 0.0f64);
-        let mut bounded = true;
-        for d in levels {
-            bounded &= night(d) >= 0.0;
-            night_max = night_max.max(night(d));
-            lit_max = lit_max.max(light(d) * night(d));
+/// A unit's speed `speed` (m/s) as the crew's speed terms count it: knots ÷ (screws × top
+/// speed in m/s) (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A)); a boat's
+/// screws from its `.sim` (two where it lists none), a ship's two (A?: the ships' screw
+/// counts are not read), the top speed the surfaced or ship plant's.
+pub(super) fn speed_share(state: &SimState, id: UnitId, speed: f64) -> f64 {
+    let (screws, top) = match &state.class_of(id).params {
+        ClassParams::Submarine(p) => {
+            let screws = if p.screw_count == 0 { 2 } else { p.screw_count };
+            (screws, p.ship.max_speed())
         }
-        let speed_gain = 1.0 + cfg.enemy_speed_weight * (speed.abs() / cfg.enemy_speed).min(2.0);
-        // Odd data (negative factors) could flip signs: no culling then.
-        bounded &= cfg.nominal_range * cfg.range_factor > 0.0 && speed_gain > 0.0;
-        let (reach, post) = if bounded {
-            (
-                cfg.nominal_range
-                    * cfg.range_factor
-                    * (shape.max_area(cfg.aspect) / cfg.enemy_surface)
-                        .sqrt()
-                        .clamp(0.02, 3.0)
-                    * speed_gain,
-                lit_max * masking.abs(),
-            )
-        } else {
-            (f64::INFINITY, f64::INFINITY)
-        };
-        let unbounded = |x: f64| if x.is_nan() { f64::INFINITY } else { x };
-        self.reach = unbounded(reach);
-        self.post = unbounded(post);
-        self.night_max = if bounded {
-            night_max * masking.abs()
-        } else {
-            f64::INFINITY
-        };
-        self
-    }
-
-    /// An upper bound of the effective range (m) for an observer with `eye`, lookout
-    /// efficiency `lookouts` and local visibility `visibility` (m; infinite without a
-    /// visibility field), before the observer's caps; `kf` is the visual fog weight,
-    /// `waves` the waves term of the observer's sea ([`waves_term`]).
-    pub(super) fn bound(
-        &self,
-        eye: EyeTerms,
-        lookouts: f64,
-        visibility: f64,
-        kf: f64,
-        waves: f64,
-    ) -> f64 {
-        range_bound(
-            eye,
-            lookouts,
-            kf,
-            [
-                self.reach,
-                self.post * waves,
-                self.env.visibility.min(visibility),
-                self.top_root,
-                self.night_max,
-            ],
-        )
-    }
-}
-
-/// The culling bound of [`Shown::bound`] from a target's terms `[reach, post, visibility,
-/// √top, night_max]`. Non-decreasing in every term, so the terms' largest values over
-/// several targets bound each of them (the broad phase's query radius).
-pub(super) fn range_bound(eye: EyeTerms, lookouts: f64, kf: f64, terms: [f64; 5]) -> f64 {
-    let [reach, post, visibility, top_root, night_max] = terms;
-    let r0 = eye.gain * reach;
-    // `visual_range_from`'s fog term, `r·(1 − kf + kf·min(1, v/r))`, is non-decreasing in r.
-    let fogged = if kf <= 0.0 {
-        r0
-    } else if kf >= 1.0 {
-        r0.min(visibility)
-    } else {
-        r0 * (1.0 - kf) + kf * r0.min(visibility)
+        ClassParams::Ship(p) => (2, p.max_speed()),
+        _ => return 0.0,
     };
-    let horizon = HORIZON_PER_SQRT_M * (eye.root + top_root);
-    let b = (fogged * post).min(horizon * night_max) * lookouts;
-    let b = b * (1.0 + CULL_MARGIN) + CULL_MARGIN;
-    if b.is_nan() { f64::INFINITY } else { b }
+    if top > 0.0 {
+        (speed.abs() / KNOT) / (f64::from(screws) * top)
+    } else {
+        0.0
+    }
 }
 
-/// Time (s) to detect a target at `range` with effective range `max_range`; `None`
-/// beyond it.
-pub fn detection_time(cfg: &VisualConfig, range: f64, max_range: f64) -> Option<f64> {
-    (range <= max_range && max_range > 0.0)
-        .then(|| cfg.detection_time * (1.0 + range / (cfg.sensitivity * max_range)))
+impl VisualConfig {
+    /// The `Sim.cfg` `[Visual]` keys of the enemy's rule (twoteam/ai_escorts_spec_two_team.md
+    /// 2.4 (D, A)).
+    pub fn ai_keys(&self) -> detect::AiKeys {
+        detect::AiKeys {
+            detection_time: self.detection_time,
+            sensitivity: self.sensitivity,
+            fog: self.fog_factor,
+            light: self.light_factor,
+            waves: self.waves_factor,
+            surface: self.enemy_surface,
+            enemy_speed: self.enemy_speed,
+            own_speed: 0.0,
+            noise: 0.0,
+        }
+    }
+
+    /// The `Sensors.cfg` `Visual` keys of the crew's rule with the base rate of the set's
+    /// record `set` (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (D, A)).
+    pub fn crew_keys(&self, set: &detect::CrewRecord) -> detect::CrewKeys {
+        detect::CrewKeys {
+            base_rate: set.base_rate(),
+            sweeping: set.sweeping(),
+            range: self.range_factor,
+            fog: self.family_fog,
+            light: self.family_light,
+            waves: self.family_waves,
+            own_speed: 0.0,
+            aspect: self.aspect,
+            enemy_speed: self.enemy_speed_weight,
+            noise: 0.0,
+            height: self.height_factor,
+            tracking: self.tracking_modifier,
+            decay: self.tracking_decay,
+        }
+    }
+
+    /// The enemy eye's rate per second on a sighting (2.3–2.5 (A)): 0 at or below the
+    /// sensitivity.
+    pub(super) fn ai_rate(&self, s: &Sighting, own_sensitivity: f64) -> f64 {
+        let k = self.ai_keys();
+        let sens = k.sensitivity_for(own_sensitivity);
+        let look = detect::AiLook {
+            distance: s.distance,
+            band: s.band,
+            visibility: s.env.visibility,
+            light: s.env.daylight,
+            waves: s.waves,
+            area: s.area,
+            target_speed: s.target_speed,
+            own_speed: s.own_speed,
+            noise: 1.0,
+        };
+        detect::ai_rate(detect::ai_strength(&k, sens, &look), sens, k.detection_time)
+    }
+
+    /// The player's watch's rate per second on a sighting (2.5, the player's crew (A)),
+    /// before the crew factor and the sweep's window: the record `set`'s base rate (`held`:
+    /// the held value, `detect::crew_held`) times the terms; with `realistic` off only fog
+    /// and light. The fog band runs from 0 m to the visibility (A?: the weather carries
+    /// only the fog's end); the aspect term's seen area is half the target's width across
+    /// the line of sight × its visible height (a boat's raised mast is not added, A?).
+    pub(super) fn crew_rate(
+        &self,
+        s: &Sighting,
+        set: &detect::CrewRecord,
+        realistic: bool,
+        held: Option<f64>,
+    ) -> f64 {
+        let (lo, hi) = s.band;
+        if !(s.distance >= lo && s.distance <= hi) || hi <= lo {
+            return 0.0;
+        }
+        let v = s.env.visibility;
+        let look = detect::CrewLook {
+            distance: s.distance,
+            precise_range: set.precise_range.min(hi),
+            max_range: hi,
+            fog: (v < hi).then_some((0.0, v.max(0.0))),
+            light: s.env.daylight,
+            wave_height: s.wave_height,
+            target_height: s.top,
+            seen_area: 0.5 * s.area,
+            surface: set.surface,
+            own_speed: s.own_share,
+            enemy_speed: s.target_share,
+            revs: None,
+            sensor_height: s.eye,
+        };
+        detect::crew_rate(&self.crew_keys(set), &look, realistic, held)
+    }
 }

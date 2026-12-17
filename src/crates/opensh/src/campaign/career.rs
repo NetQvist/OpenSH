@@ -146,6 +146,9 @@ pub struct PatrolBoard {
     /// The orders page's words: the heading (the grid) and an objective done / not done
     /// (the set's lines, [`opensh_campaign::career::patrol_ids`]).
     pub words: [String; 3],
+    /// How headquarters' radio lines are laid out on the radio messages page and in the
+    /// message log ([`opensh_campaign::world::RadioFormat`]).
+    pub radio_format: opensh_campaign::world::RadioFormat,
 }
 
 /// The board shared between the simulation thread and the window.
@@ -227,9 +230,6 @@ pub struct CareerRun {
     port: Option<String>,
     /// That port is a foreign one.
     port_foreign: bool,
-    /// The other boats' tonnage table of the patrol (from the world,
-    /// [`Self::set_other_boats`]), added to the career's at the end (the aces list).
-    other_boats: Vec<opensh_campaign::world::BoatTally>,
 }
 
 impl CareerRun {
@@ -263,6 +263,14 @@ impl CareerRun {
                 patrol_ids::INCOMPLETE,
             ]
             .map(|id| texts.text(id)),
+            radio_format: opensh_campaign::world::RadioFormat::new(
+                &texts,
+                if career.hull.is_empty() {
+                    &career.boat_name
+                } else {
+                    &career.hull
+                },
+            ),
             goal: tracker.square.clone(),
             switches,
             ..PatrolBoard::default()
@@ -288,7 +296,6 @@ impl CareerRun {
             abandon: Abandon::default(),
             status_replies: Default::default(),
             port: None,
-            other_boats: Vec::new(),
             port_foreign: false,
         })
     }
@@ -475,11 +482,6 @@ impl CareerRun {
             .collect()
     }
 
-    /// The other boats' tonnage table of the patrol so far (`world::BoatAttacks::tally`).
-    pub fn set_other_boats(&mut self, tally: Vec<opensh_campaign::world::BoatTally>) {
-        self.other_boats = tally;
-    }
-
     /// Ends the patrol now (back in base, or `lost`): report, refit, next orders, save.
     pub fn end(&mut self, t: CampaignTime, hull: f64, lost: bool) {
         self.end_as(t, hull, lost, None);
@@ -497,15 +499,12 @@ impl CareerRun {
         if !lost && !self.crew_health.is_empty() {
             self.career.crew_returned(&self.crew_health);
         }
-        // The other boats' sinkings join the career's aces list.
-        self.career.add_other_boats(
-            self.other_boats
-                .iter()
-                .map(|b| (b.boat.as_str(), b.ships, b.tonnage)),
-        );
-        let record = self
-            .data
-            .finish_patrol(&mut self.career, &self.tracker, t, hull, lost);
+        // Completed: ended normally with the boat afloat in or at a base (twoteam/
+        // behaviour_spec_two_team.md 4.10 (A)); a capture or a rescue ends the career.
+        let completed = !lost && ends.is_none();
+        let record =
+            self.data
+                .finish_patrol_as(&mut self.career, &self.tracker, t, hull, lost, completed);
         if let Some(e) = ends {
             self.career.ended = Some(e);
             self.career.orders = None;

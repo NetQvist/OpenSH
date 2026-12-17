@@ -2,7 +2,7 @@
 
 use std::f64::consts::PI;
 
-use glam::DVec3;
+use glam::{DVec3, Vec3Swizzles};
 use opensh_sim::physics::{HullDims, ShipParams, SubmarineParams};
 use opensh_sim::state::ClassParams;
 use opensh_sim::weapons::{Guidance, KNOT, SubmarineFit, TorpedoParams};
@@ -152,6 +152,9 @@ fn torpedo_of(events: &[SimEvent]) -> UnitId {
         .expect("a torpedo was fired")
 }
 
+/// Half a torpedo's length: where its centre lies beyond the muzzle once it is out.
+const HALF_TORPEDO: f64 = opensh_sim::weapons::TORPEDO_LENGTH / 2.0;
+
 const MERCHANT: HullDims = HullDims {
     length: 120.0,
     beam: 16.0,
@@ -172,7 +175,8 @@ fn run_time_and_range_per_setting() {
             .iter()
             .find(|e| matches!(e.kind, SimEventKind::TorpedoRanOut { torpedo } if torpedo == t))
             .expect("ran out");
-        let expected = range / (kn * KNOT);
+        // The run starts when the torpedo is out of its tube, after the eject time.
+        let expected = range / (kn * KNOT) + opensh_sim::weapons::EJECT_SECONDS;
         let seconds = end.tick.seconds();
         assert!(
             (seconds - expected).abs() <= 0.06,
@@ -183,8 +187,56 @@ fn run_time_and_range_per_setting() {
         assert!(!state.units[t.index()].alive);
         // Straight north from the bow: the run ends `range` metres from the launch point.
         let p = state.bodies[t.index()].position;
-        assert!((-p.z - 33.5 - range).abs() < 1.0, "{p}");
+        // (the torpedo starts nose at the bow's tip and slides out its own length first)
+        assert!((-p.z - 33.5 - HALF_TORPEDO - range).abs() < 1.0, "{p}");
         assert!(p.x.abs() < 1e-6);
+    }
+}
+
+/// A torpedo starts inside its tube with its nose at the muzzle and has slid out (its tail at
+/// the muzzle) when the eject time ends, bow tube and stern tube alike.
+#[test]
+fn torpedo_slides_out_of_its_tube() {
+    let (mut state, boat, _) = scenario(None);
+    // Tube 0 opens 28 m ahead and 1 m to starboard, the stern tube 29 m aft (model space:
+    // x to starboard, z aft).
+    let class = state.units[boat.index()].class.0 as usize;
+    if let ClassParams::Submarine(sub) = &mut state.classes[class].params {
+        sub.tube_mouths = Box::new([
+            Some([1.0, -2.0, -28.0]),
+            None,
+            None,
+            None,
+            Some([0.0, -2.0, 29.0]),
+        ]);
+    }
+    let length = opensh_sim::weapons::TORPEDO_LENGTH;
+    for (tube, mouth, dir) in [
+        (
+            0u8,
+            DVec3::new(1.0, -2.0, -28.0),
+            DVec3::new(0.0, 0.0, -1.0),
+        ),
+        (4u8, DVec3::new(0.0, -2.0, 29.0), DVec3::new(0.0, 0.0, 1.0)),
+    ] {
+        let mut events = Vec::new();
+        step(&mut state, &[fire(boat, tube, 0.0, 4.0, 0)], &mut events);
+        let t = torpedo_of(&events);
+        let nose = |s: &SimState| s.bodies[t.index()].position + dir * (length / 2.0);
+        // Just launched (one tick of sliding at most): the nose is at the muzzle.
+        assert!(
+            (nose(&state) - mouth).xz().length() < 0.5,
+            "{}",
+            nose(&state)
+        );
+        // Never ahead of the muzzle by more than its own length, until the eject ends.
+        while state.weapons.run(t).unwrap().ejecting > 0.0 {
+            step(&mut state, &[], &mut events);
+        }
+        let tail = state.bodies[t.index()].position - dir * (length / 2.0);
+        assert!((tail - mouth).xz().length() < 0.5, "{tail}");
+        assert!(state.bodies[t.index()].position.y < 0.0);
+        state.weapons.open_doors_at_once(boat);
     }
 }
 
@@ -201,7 +253,11 @@ fn gyro_turn_to_course() {
     assert!((b.heading - PI / 2.0).abs() < 1e-9, "{}", b.heading);
     // A quarter circle of the gyro turn radius, then straight east.
     let r = opensh_sim::weapons::TURN_RADIUS;
-    assert!((b.position.z - (-33.5 - r)).abs() < 1.0, "{}", b.position);
+    assert!(
+        (b.position.z - (-33.5 - HALF_TORPEDO - r)).abs() < 1.0,
+        "{}",
+        b.position
+    );
     assert!(b.position.x > r);
     assert!((b.depth() - 4.0).abs() < 1e-9);
 }
@@ -270,8 +326,8 @@ fn hit_on_stationary_broadside_target() {
     assert_eq!(Some(hit.1), ship);
     assert!((hit.2.z - (-1000.0 + 8.0)).abs() < 1e-6, "{}", hit.2);
     assert!(hit.2.x.abs() < 1e-6);
-    let distance = 1000.0 - 8.0 - 33.5;
-    let expected = distance / (40.0 * KNOT);
+    let distance = 1000.0 - 8.0 - 33.5 - HALF_TORPEDO;
+    let expected = distance / (40.0 * KNOT) + opensh_sim::weapons::EJECT_SECONDS;
     assert!((hit.0.seconds() - expected).abs() <= 0.06);
     assert!(events.iter().any(|e| matches!(
         e.kind,
@@ -913,8 +969,9 @@ fn electric_torpedoes_ran_deep_until_1942() {
 #[test]
 fn torpedoes_are_seen_only_close_steam_and_electric_alike() {
     use opensh_sim::weapons::{Propulsion, wake};
-    // twoteam/ai_escorts_spec_two_team.md 6.2 (A): never beyond about 600 m nor closer
-    // than 10 m; the drive makes no difference (twoteam/behaviour_spec_two_team.md 2.9 (A)).
+    // twoteam/ai_escorts_spec_two_team.md 6.2 (A): never beyond the visibility, counted
+    // as at most 600 m; no shortest distance; the drive makes no difference
+    // (twoteam/behaviour_spec_two_team.md 2.9 (A)).
     for propulsion in [Propulsion::Steam, Propulsion::Electric] {
         for range in [170.0, 1200.0] {
             let mut class = torpedo_class();
@@ -930,13 +987,13 @@ fn torpedoes_are_seen_only_close_steam_and_electric_alike() {
                 state.seed = seed;
                 launch(&mut state, boat, vec![], 0.0);
                 let mut events = Vec::new();
-                for _ in 0..20 {
+                for _ in 0..40 {
                     step(&mut state, &[], &mut events);
                 }
                 let s = wake::sighted_torpedoes(&state, ship.unwrap());
                 if let Some(w) = s.first() {
                     seen_any = true;
-                    assert!(w.distance <= wake::SIGHT_MAX && w.distance >= wake::SIGHT_MIN);
+                    assert!(w.distance <= wake::VIS_MAX);
                     assert!(w.threat && w.time_to_closest > 0.0, "{s:?}");
                 }
             }
@@ -963,7 +1020,7 @@ fn ships_turn_hard_away_from_a_torpedo_they_see() {
         let ship = ship.unwrap();
         launch(&mut state, boat, vec![], 0.0);
         let mut events = Vec::new();
-        for _ in 0..20 {
+        for _ in 0..40 {
             step(&mut state, &[], &mut events);
         }
         let seen = wake::sighted_torpedoes(&state, ship);

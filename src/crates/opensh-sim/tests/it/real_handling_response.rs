@@ -172,6 +172,17 @@ impl Table {
         });
     }
 
+    /// An observed point the specification overrides: printed against the model, not
+    /// asserted (the observation stays recorded, `notes/observed/handling/`).
+    fn spec(&mut self, what: impl Into<String>, observed: f64, model: f64) {
+        self.add(
+            format!("{} (specification)", what.into()),
+            observed,
+            model,
+            f64::INFINITY,
+        );
+    }
+
     /// Prints every point and asserts each within its tolerance.
     fn check(self, title: &str) {
         println!("| {title} | observed | model | tolerance |");
@@ -1302,17 +1313,14 @@ fn real_handling_response_crash_and_blow_angles() {
         down.to_degrees(),
         2.0,
     );
-    t.add(
-        "blow from 60 m: steepest bow up (°)",
-        15.0,
-        up.to_degrees(),
-        2.0,
-    );
-    t.add(
+    // The hull's angle is the stern planes' ordered 14° at most, settled short of it, and
+    // the planes go level at the submerged draught (twoteam/diving_spec_two_team.md 3.3,
+    // 1.5 (A)).
+    t.spec("blow from 60 m: steepest bow up (°)", 15.0, up.to_degrees());
+    t.spec(
         "blow from 60 m: the bow breaks first (pitch at 9 m, °)",
         15.0,
         broke.1.to_degrees(),
-        7.0,
     );
     t.add("blow from 60 m: level after 9 m (s)", 5.0, level, 5.0);
     t.add("blow: 47 m to 18 m (s)", 19.0, passed[1] - passed[0], 4.0);
@@ -1383,7 +1391,7 @@ fn real_handling_response_crash_then_periscope() {
                 );
                 let what = format!("{at}, {order:?}, P after {wait} s");
                 assert!(
-                    steepest <= vertical::CRASH_PITCH_CAP + 1e-6,
+                    steepest <= vertical::ORDERED_PITCH + 1e-6,
                     "{what}: {:.1}° bow down",
                     steepest.to_degrees()
                 );
@@ -1436,7 +1444,7 @@ fn real_handling_response_sea_floor() {
     // 32 m at 156 s after D, about 0.2 m/s below periscope depth (whole metres from shots
     // about every 5 s: ±2 m). Below periscope depth the planes alone give a slow boat
     // about half of that; the rest is the diving tank flooded while she descends
-    // (`dive::DIVE_TANK_DESCENT`).
+    // (`dive::ordinary_tank_wanted`).
     let mut r = Run::new(&class, &p, p.depths.surface, 0.0);
     r.order(Command::Telegraph(EngineOrder::Slow));
     r.to(3.0);

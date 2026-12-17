@@ -325,17 +325,7 @@ pub(super) fn compartment_hit(
             *slot += (row.zone_damage[c].min(total) - was.min(total)) / total;
         }
     }
-    if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
-        row.destroyed[c] = true;
-        row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);
-        events.push(SimEvent {
-            tick,
-            kind: SimEventKind::CompartmentDestroyed {
-                unit,
-                compartment: c as u8,
-            },
-        });
-    }
+    row.wreck(unit, c, was, tick, events);
     // The zones outside the pressure hull over it (tower, casing, flak) take the outside
     // share on their own structure, as their gear does.
     for o in 0..row.outer.len() {
@@ -492,26 +482,14 @@ pub(super) fn boat_shell_hit(
     let struck = struck.map(|o| OUTER_ZONES[o].location);
     // Structure: the pressure hull under the burst; a tower hit leaves it whole (the
     // observer, 2026-12-13).
-    let zone = *row.zone(c);
-    let limit = zone.hit_points * ZONE_HP_SCALE;
+    let was = row.zone_damage[c];
     if pierced && below {
-        let was = row.zone_damage[c];
         row.zone_damage[c] += shell_compartment_damage(&scale, charge, share);
         report_compartment(row, unit, c, was, tick, events);
     }
     // Otherwise the pressure hull holds, or the round burst on the tower or the casing:
     // no structure damage (the observer, 2026-12-13).
-    if !row.destroyed[c] && row.zone_damage[c] >= limit {
-        row.destroyed[c] = true;
-        row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);
-        events.push(SimEvent {
-            tick,
-            kind: SimEventKind::CompartmentDestroyed {
-                unit,
-                compartment: c as u8,
-            },
-        });
-    }
+    row.wreck(unit, c, was, tick, events);
     let Some(k) = picked else {
         return struck;
     };

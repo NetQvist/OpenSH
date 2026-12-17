@@ -158,7 +158,9 @@ impl Report {
                 number(Some("Bearing"), whole_degrees(c.bearing), 3, None),
                 P(range_phrase(c.range)),
             ],
-            Self::Hydrophone(HydrophoneReport::Following(c) | HydrophoneReport::NowOn(c)) => {
+            Self::Hydrophone(
+                HydrophoneReport::Following(c, _) | HydrophoneReport::NowOn(c),
+            ) => {
                 vec![
                     P(contact_class_phrase(c.class)),
                     P(aspect_phrase(c.aspect)),

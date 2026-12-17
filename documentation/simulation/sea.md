@@ -211,8 +211,8 @@ keep station at their slowest ship ("Convoys", Guide). Tests `ships_ease_down_in
 - Sea state for the sensors' sea terms = the WMO (Douglas) code of `H_s` (interpolated:
   5 m/s 2.8, 10 m/s 4.3, 15 m/s 5.5), replacing the game's `SensorEnvironment::sea_state`,
   read where each unit is (the field's `H_s` × the hull's sea scale): the observer's for the
-  visual waves term, the hydrophone's sea noise, the sonar's and the radar's waves terms and
-  radar swamping; the target's for crest masking and a periscope's feather.
+  waves terms of the detection rule (eyes, hydrophone, sonar, radar) and radar swamping;
+  the target's for a periscope's feather. Crests hide nothing beyond the rule's waves term.
   The crew's rough sea (`ROUGH_SEA_STATE` 4, `H_s` 2.5 m: guns unmanned without the class
   data, `BadWeather` fatigue) starts at about 8.7 m/s.
 - Periscope: blind while washed: the drawn water at midship comes within 0.25 `H_s` of the
@@ -226,11 +226,7 @@ keep station at their slowest ship ("Convoys", Guide). Tests `ships_ease_down_in
 - Broaching: a boat below the surface is seen while its tower top (the model's height above
   the calm reference point, `SubmarineParams::tower_height`, plus heave) is above the local water (`tower_exposure`); the
   silhouette height is the exposed part (at most 2.5 m).
-- Crests hide low targets: range × `1 − k·0.6·min(1, H_s/(2·visible height))` (`H_s` where
-  the target is; `k` = the
-  visual waves factor, `wave_masking`; *guess* 0.6). At 15 m/s: a surfaced boat (2.5 m) × 0.52,
-  a merchant (9 m) × 0.87.
-- Hydrophone sea noise and the sonar's waves term from the listener's sea state
+- The hydrophone's and the sonar's waves terms from the listener's sea state
   (`simulation/sensors-periscopes-acoustic.md`, "Acoustic sensors").
 
 **Cost and degradation policy.** Per sampled unit and tick, release, 50 units round the

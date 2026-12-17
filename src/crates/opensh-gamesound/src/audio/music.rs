@@ -96,11 +96,14 @@ impl GameAudio {
     }
 }
 
-/// A situation director whose Victory lasts the music config's minimum play time
-/// (`MinDuration`; [`crate::music::DEFAULT_VICTORY_HOLD`] without music).
+/// A situation director whose Joy and battle holds last the music's minimum play time
+/// (`MinDuration`, at least `FadeTime` + 4 s; [`crate::music::DEFAULT_VICTORY_HOLD`] without
+/// music).
 pub(super) fn new_director(player: Option<&MusicPlayer>) -> MusicDirector {
     MusicDirector::new(player.map_or(crate::music::DEFAULT_VICTORY_HOLD, |m| {
-        f64::from(m.config().general.min_duration)
+        f64::from(opensh_audio::music::effective_min_duration(
+            &m.config().general,
+        ))
     }))
 }
 

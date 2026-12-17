@@ -31,7 +31,7 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
   Events raised by the engine: the player's torpedo launch (`Torpedo_Launch_Left/Right` by the tube's side, on the boat in the
   launch course's frame), 2.25 s later the run shot (`Torpedo_Cruise` on the torpedo), the player's torpedo hit (the four
   impact shots by front/back and side of the hit point in the ship's frame, with the `[TorpedoImpact]` shake and blur), a ship or
-  boat sinking, an escort's depth charge launch and a charge's detonation, an aircraft hit, dropping a store or attacking the
+  boat sinking (the shot starts once the hull's reference point is a little under the sea, `SINK_SHOT_DEPTH_SHARE` 2 % of her length, at least 2 m, *guess*, or 240 s after the loss at the latest; twoteam/behaviour_spec_two_team.md 7.5 (A)), an escort's depth charge launch and a charge's detonation, an aircraft hit, dropping a store or attacking the
   player's boat, and a failed or lost mission (the end shots, by whether the boat is dived). Other units' events show only within
   `EVENT_RANGE_M` (4 km, *guess*) of the player. `Torpedo_Target_Left` is not raised. Without the file the torpedo-only shots
   described next run as before (and the hit lingers `HIT_LINGER_S`).

@@ -21,7 +21,8 @@ pub struct RankParams {
     pub morale_min: f64,
     /// `MoraleMax`: highest morale (a fresh crew starts here).
     pub morale_max: f64,
-    /// `MoraleStep` (meaning unknown; unused).
+    /// `MoraleStep`: morale a healthy man regains per 10 min in the quarters, up to
+    /// `MoraleMax` (twoteam/crew_spec_two_team.md 5.2 (A)).
     pub morale_step: f64,
     /// `FatigueMin`: lowest fatigue.
     pub fatigue_min: f64,
@@ -29,11 +30,14 @@ pub struct RankParams {
     pub fatigue_max: f64,
     /// `FatigueStep`: fatigue a man recovers per 10 min resting in the quarters (the observer, 2026-12-12).
     pub fatigue_step: f64,
-    /// `CoefMorale`: weight of missing morale on the man's effect.
+    /// `CoefMorale`: the share of his worth a man keeps at no morale (the worth's morale
+    /// factor is `(1 − CoefMorale)·morale + CoefMorale`; twoteam/crew_spec_two_team.md 3.1 (A)).
     pub coef_morale: f64,
-    /// `CoefFatigue`: weight of fatigue on the man's effect.
+    /// `CoefFatigue`: the share of his worth a man keeps at full fatigue (the fatigue factor
+    /// is `1 − (1 − CoefFatigue)·fatigue`; twoteam/crew_spec_two_team.md 3.1 (A)).
     pub coef_fatigue: f64,
-    /// `QualEffect`: the man's effect in a compartment that matches his qualification.
+    /// `QualEffect`: a qualified petty officer's own worth multiplier, a qualified officer's
+    /// in a leader seat the whole room's (twoteam/crew_spec_two_team.md 3.2, 3.3 (A)).
     pub qual_effect: f64,
     /// `Hp`: hit points when healthy.
     pub hit_points: f64,
@@ -43,8 +47,12 @@ pub struct RankParams {
     pub dead: f64,
     /// `SunkShips`: morale change when the boat sinks a ship.
     pub sunk_ships: f64,
-    /// `TorpedoHit`: morale change when one of the boat's torpedoes hits.
+    /// `TorpedoHit` as the data writes it (0.05 in every set); not used: the original reads
+    /// the torpedo-hit morale from `TorpedoImpact` ([`RankParams::torpedo_impact`]).
     pub torpedo_hit: f64,
+    /// `TorpedoImpact`: morale change when one of the boat's torpedoes hits; no set has the
+    /// key, so 0 (twoteam/crew_spec_two_team.md 5.1 (A)).
+    pub torpedo_impact: f64,
     /// `Experience`: experience of a man of this rank (promotion threshold).
     pub experience: f64,
 }
@@ -67,6 +75,7 @@ impl Default for RankParams {
             dead: 0.0,
             sunk_ships: 0.0,
             torpedo_hit: 0.0,
+            torpedo_impact: 0.0,
             experience: 0.0,
         }
     }
@@ -181,6 +190,7 @@ impl CrewRules {
                 dead: f("Dead", d.dead),
                 sunk_ships: f("SunkShips", d.sunk_ships),
                 torpedo_hit: f("TorpedoHit", d.torpedo_hit),
+                torpedo_impact: f("TorpedoImpact", d.torpedo_impact),
                 experience: f("Experience", d.experience),
             });
         }
@@ -235,9 +245,22 @@ impl CrewRules {
             .unwrap_or_default()
     }
 
-    /// The efficiency row of a compartment with `capacity` slots: the row with that slot
-    /// count, else the next larger one, else the largest (`None` if the table is empty).
-    pub fn row(&self, capacity: u32) -> Option<EfficiencyRow> {
+    /// The efficiency row of a station with `places` men's places (its leader seats not
+    /// counted, [`BoatLayout::places`]): the first row whose `NumberOfCrew` equals it, else
+    /// the table's last row (twoteam/crew_spec_two_team.md 3.4 (D/A); `None` if the table is
+    /// empty).
+    pub fn row(&self, places: u32) -> Option<EfficiencyRow> {
+        self.efficiency
+            .iter()
+            .find(|r| r.crew == places)
+            .or(self.efficiency.last())
+            .copied()
+    }
+
+    /// The row of the quarters' bar (they have no level, twoteam/crew_spec_two_team.md 3.5
+    /// (A); the bar is *ours*): the row with `capacity` slots, else the next larger one, else
+    /// the largest.
+    pub fn quarters_row(&self, capacity: u32) -> Option<EfficiencyRow> {
         let exact = self.efficiency.iter().find(|r| r.crew == capacity);
         let larger = || {
             self.efficiency
@@ -270,6 +293,15 @@ const CAPACITY: [[u32; COMPARTMENTS]; 4] = [
     [5, 2, 6, 9, 9, 15, 17, 13, 9, 3, 2, 11],
     [5, 2, 6, 11, 11, 13, 17, 17, 0, 0, 0, 11],
 ];
+
+/// Leader seats per compartment id (twoteam/crew_spec_two_team.md 2.2 (A)): one on the
+/// bridge (it counts for the deck gun and the flak too, which have none), one in the radio
+/// room, three in the command room (CE, NO, WP), one in each other room and the
+/// damage-control team. The observed slot counts ([`CAPACITY`]) include them; a station's
+/// threshold row is chosen by the men's places without them ([`BoatLayout::places`]),
+/// which the observed bars confirm (a stock VIIC's bridge with only its officer: 0.27 of
+/// the 4-place row's `Interval3`, `notes/observed/crew/crew-screen.md`).
+pub const SEATS: [u32; COMPARTMENTS] = [1, 1, 3, 1, 1, 1, 1, 1, 1, 0, 0, 1];
 
 /// Roster type labels of the four `[SUBMARINEn]` sections when the data gives no version
 /// name (the roster file names: `crew_config_<label>_<tier>.cfg`).
@@ -304,6 +336,11 @@ impl BoatLayout {
     /// Slots of a compartment (0 if the boat has none).
     pub fn capacity(&self, c: Compartment) -> u32 {
         self.capacity[c.id()]
+    }
+
+    /// The men's places of a compartment: its slots less its leader seats ([`SEATS`]).
+    pub fn places(&self, c: Compartment) -> u32 {
+        self.capacity(c).saturating_sub(SEATS[c.id()])
     }
 
     /// Whether the boat has the compartment.
@@ -533,9 +570,9 @@ pub fn parse_roster(ini: &Ini, rules: &CrewRules) -> Vec<RosterEntry> {
     out
 }
 
-/// Crew tier 1..3 for a mission unit's `CrewRating` (0..4). *(guess: the data has three
-/// rosters per type and the missions give the player boat a rating 0..4; 0-1 → 1, 2 → 2,
-/// 3-4 → 3. Career selection is unknown.)*
+/// Crew tier 1..3 for a `CrewRating` (0..4): 0-1 → 1, 2 → 2, 3-4 → 3 *(guess)*. The
+/// player's crew no longer uses it ([`tier_for_year`]); kept for the multiplayer seats'
+/// grades (`net_game`).
 pub fn tier_for_crew_rating(rating: i64) -> u8 {
     match rating {
         i64::MIN..=1 => 1,
@@ -544,12 +581,89 @@ pub fn tier_for_crew_rating(rating: i64) -> u8 {
     }
 }
 
+/// The roster tier 1..3 of a boat type's starting crew by the year (twoteam/
+/// crew_spec_two_team.md 1.4 (A)): 1939-1940 tier 1, 1941-1942 tier 2, 1943 on tier 3; the
+/// Type XXI (roster label `XXI`) 1943 and before tier 1, 1944 tier 2, 1945 on tier 3. A
+/// single mission uses its own year (the mission's `CrewRating` has no effect on the
+/// player's crew, 9.1 (A)).
+pub fn tier_for_year(label: &str, year: i32) -> u8 {
+    if label.eq_ignore_ascii_case("XXI") {
+        return match year {
+            ..=1943 => 1,
+            1944 => 2,
+            _ => 3,
+        };
+    }
+    match year {
+        ..=1940 => 1,
+        1941..=1942 => 2,
+        _ => 3,
+    }
+}
+
+/// `Sensors.cfg` `[SensorParameters]` `<sense> uses crew efficiency` of the senses whose
+/// crew factor the crew gives ([`crate::crew::efficiency`]; the radar's and the warning
+/// receiver's own switches are read by `sensors`). Where a switch is false the crew factor
+/// counts only when it is 0 (twoteam/crew_spec_two_team.md 7.3 (D/A)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CrewSensorSwitches {
+    /// `Visual uses crew efficiency` (stock false, the packs true).
+    pub visual: bool,
+    /// `Hydrophone uses crew efficiency` (true in every set; the sonar's switch, also true
+    /// in every set, follows it: both use the radio room's sound man).
+    pub hydrophone: bool,
+}
+
+impl Default for CrewSensorSwitches {
+    /// Every factor counts (rules built without the file).
+    fn default() -> Self {
+        Self {
+            visual: true,
+            hydrophone: true,
+        }
+    }
+}
+
+impl CrewSensorSwitches {
+    /// Reads `data/Cfg/Sensors.cfg` (missing keys: true).
+    pub fn load(vfs: &Vfs) -> Self {
+        let d = Self::default();
+        let Ok(bytes) = vfs.read("data/Cfg/Sensors.cfg") else {
+            return d;
+        };
+        let ini = Ini::parse(&bytes, Comments::Inline);
+        let get = |k: &str, d: bool| {
+            ini.section("SensorParameters")
+                .and_then(|s| s.get_bool(k))
+                .unwrap_or(d)
+        };
+        Self {
+            visual: get("Visual uses crew efficiency", d.visual),
+            hydrophone: get("Hydrophone uses crew efficiency", d.hydrophone),
+        }
+    }
+}
+
 /// Loads the crew of a submarine class at a tier (1..3, clamped): the rules, the boat
 /// layout and the roster `crew_config_<type>_<tier>.cfg`, placed with [`Crew::new`].
 pub fn load_crew(vfs: &Vfs, class_name: &str, tier: u8) -> Result<Crew, DataError> {
+    load_crew_with(vfs, class_name, |_| tier)
+}
+
+/// [`load_crew`] with the roster tier of the year ([`tier_for_year`]).
+pub fn load_crew_for_year(vfs: &Vfs, class_name: &str, year: i32) -> Result<Crew, DataError> {
+    load_crew_with(vfs, class_name, |label| tier_for_year(label, year))
+}
+
+fn load_crew_with(
+    vfs: &Vfs,
+    class_name: &str,
+    tier: impl Fn(&str) -> u8,
+) -> Result<Crew, DataError> {
     let basic = read_basic(vfs)?;
     let rules = CrewRules::from_ini(&basic);
     let layout = BoatLayout::for_class(&basic, class_name);
+    let tier = tier(&layout.label);
     let path = roster_path(&layout.label, tier.clamp(1, 3));
     let bytes = vfs
         .read(&path)
@@ -564,7 +678,9 @@ pub fn load_crew(vfs: &Vfs, class_name: &str, tier: u8) -> Result<Crew, DataErro
             message: "no crew member".into(),
         });
     }
-    Ok(Crew::new(rules, layout, roster))
+    let mut crew = Crew::new(rules, layout, roster);
+    crew.sensor_switches = CrewSensorSwitches::load(vfs);
+    Ok(crew)
 }
 
 #[cfg(test)]
@@ -668,5 +784,9 @@ mod tests {
     #[test]
     fn tiers() {
         assert_eq!([0, 1, 2, 3, 4].map(tier_for_crew_rating), [1, 1, 2, 3, 3]);
+        let vii = [1939, 1940, 1941, 1942, 1943, 1945].map(|y| tier_for_year("VII", y));
+        assert_eq!(vii, [1, 1, 2, 2, 3, 3]);
+        let xxi = [1943, 1944, 1945].map(|y| tier_for_year("XXI", y));
+        assert_eq!(xxi, [1, 2, 3]);
     }
 }

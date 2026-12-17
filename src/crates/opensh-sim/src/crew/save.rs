@@ -194,7 +194,6 @@ impl CrewMember {
             voice: 0,
             fatigue_ceiling_cut: 0.0,
             fatigue_immune: false,
-            compartment_boost: 0.0,
         }
     }
 }
@@ -219,8 +218,6 @@ persist_struct!(CrewMember {
     // Saves before the decoration rules lack these (none then).
     fatigue_ceiling_cut [if_saved],
     fatigue_immune [if_saved],
-    // Saves before the Knight's Cross rule lack it (none then).
-    compartment_boost [if_saved],
 });
 
 persist_struct!(Crew {
@@ -237,11 +234,12 @@ persist_struct!(Crew {
     hit [vec UnitId(0)],
     last_refusal [option CrewRefusal::CompartmentFull],
     full,
+    started [if_saved "0"],
     // Saves before the deck men lack them (nobody on deck; the crew on deck, if up, take
     // their men again at the next update).
     on_deck [if_saved "n"],
     deck_since [if_saved],
-} [skip: rules, layout]);
+} [skip: rules, layout, ruined, sensor_switches, short_warned]);
 
 /// Key of [`CrewState::fatigue_held`].
 const FATIGUE_HELD: &str = "fatigue_held";

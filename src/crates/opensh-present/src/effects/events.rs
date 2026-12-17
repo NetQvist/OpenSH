@@ -2,10 +2,6 @@
 
 use super::*;
 
-/// Edge of a zone box (m) at which a cargo explosion's effect plays at its authored size
-/// (*our choice*: the specification names no scale).
-const CARGO_EFFECT_SIZE: f64 = 4.0;
-
 impl EffectsTracker {
     fn burst(
         &mut self,
@@ -40,14 +36,20 @@ impl EffectsTracker {
             {
                 self.start_zone_effect(*unit, *zone, *position, name, t);
             }
+            // A boat room repaired below its lowest effect line: the effect is released and
+            // dies away (twoteam/damage_control_spec_two_team.md 2.2 (A)).
+            if let SimEventKind::ZoneEffectStopped { unit, zone } = e.kind {
+                for fx in &mut self.zone_fx {
+                    if fx.unit == unit && fx.zone == zone && fx.end > t {
+                        fx.end = t;
+                    }
+                }
+            }
             if let SimEventKind::CargoExplosionEffect {
-                position,
-                effect,
-                size,
-                ..
+                position, effect, ..
             } = &e.kind
             {
-                self.start_cargo_explosion(*position, effect, *size, t);
+                self.start_cargo_explosion(*position, effect, t);
             }
             match e.kind {
                 SimEventKind::TorpedoHit {
@@ -159,10 +161,10 @@ impl EffectsTracker {
     }
 
     /// A ship's cargo explosion plays the cargo's own effect (`Zones.cfg` `AmmoExplosion` /
-    /// `FuelExplosion`, `twoteam/behaviour_spec_two_team.md` 6.8 (D/A)) at the zone, scaled by
-    /// the zone box's size ([`CARGO_EFFECT_SIZE`] metres = the effect as authored: *our
-    /// choice*, the spec gives no scale). A name the library lacks is logged once.
-    fn start_cargo_explosion(&mut self, position: DVec3, name: &str, size: f64, t: f64) {
+    /// `FuelExplosion`, `twoteam/behaviour_spec_two_team.md` 6.8 (A)) at the zone, once at its
+    /// library size, unscaled (the zone's size sets the blast's strength and reach in the
+    /// simulation, not the picture). A name the library lacks is logged once.
+    fn start_cargo_explosion(&mut self, position: DVec3, name: &str, t: f64) {
         let Some(effect) = self
             .zone_names
             .iter()
@@ -174,8 +176,7 @@ impl EffectsTracker {
             }
             return;
         };
-        let scale = (size / CARGO_EFFECT_SIZE).clamp(0.5, 3.0) as f32;
-        self.burst(PointEffectKind::Data(effect), position, false, t, scale);
+        self.burst(PointEffectKind::Data(effect), position, false, t, 1.0);
     }
 
     /// A damage zone's named effect starts: the data's effect of that name, at the zone on

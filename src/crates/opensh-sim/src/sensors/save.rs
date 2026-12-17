@@ -3,7 +3,8 @@
 //! Saved: the environment (daylight, visibility, sea state), the sky clock's changing part
 //! and the light by place of its last update (`daylight/save.rs`), every observer's visual tracks and last positions, and the
 //! hydrophone/sonar, periscope, radar, warning, decoy and radar-intercept tables (each in
-//! its module).
+//! its module), and the enemy's detection rounds (`detect::Rounds`: each unit's next round
+//! and its length).
 //!
 //! Left out: the visual constants (`visual`: read from the data) and the shared libraries
 //! (`electronics`, `equipment`: `Arc` data tables).
@@ -51,6 +52,8 @@ impl Persist for SensorState {
         self.warning.save(s, &k("warning"));
         self.decoys.save(s, &k("decoys"));
         self.intercept.save(s, &k("intercept"));
+        self.rounds.next.save(s, &k("round_next"));
+        self.rounds.length.save(s, &k("round_length"));
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
@@ -81,7 +84,16 @@ impl Persist for SensorState {
         self.radar.load(s, &k("radar"))?;
         self.warning.load(s, &k("warning"))?;
         self.decoys.load(s, &k("decoys"))?;
-        self.intercept.load(s, &k("intercept"))
+        self.intercept.load(s, &k("intercept"))?;
+        // Saves from before the detection rounds lack them: every enemy unit then has a
+        // round at once.
+        self.rounds.next.clear();
+        self.rounds.length.clear();
+        if s.get(&join(&k("round_next"), "n")).is_some() {
+            self.rounds.next.load(s, &k("round_next"))?;
+            self.rounds.length.load(s, &k("round_length"))?;
+        }
+        Ok(())
     }
 }
 
@@ -110,5 +122,19 @@ mod tests {
         a.positions = vec![DVec3::ONE, DVec3::new(7.0, 0.0, 1.0)];
         let mut b = SensorState::default();
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);
+    }
+
+    /// The detection rounds: the next rounds and their lengths come back; the last round
+    /// (read within its tick only, not saved) does not count as a difference.
+    #[test]
+    fn detection_rounds_round_trip() {
+        let mut a = SensorState::default();
+        a.rounds.begin(7, UnitId(0), Tick(40), false);
+        a.rounds.begin(7, UnitId(2), Tick(41), true);
+        assert!(a.rounds.round(UnitId(2), Tick(41)).is_some());
+        let mut b = SensorState::default();
+        assert_eq!(round_trip(&a, &mut b).unwrap(), None);
+        assert_eq!(b.rounds, a.rounds);
+        assert!(b.rounds.due(UnitId(1), Tick(41)));
     }
 }

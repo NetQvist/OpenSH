@@ -384,6 +384,8 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
         _ => None,
     };
     let held = creep_holds_gauge(state, order.unit);
+    let keel = sub.as_ref().map(|p| p.keel_depth(&body));
+    let tank_fix = state.tuning.crash_tank_fix;
     // A depth order is "pending" (reported when reached) if it moves the boat.
     let moves = |depth: f64| {
         sub.as_ref().is_some_and(|p| {
@@ -415,6 +417,10 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
         }
         Command::Depth(d) => {
             row.surface_dive = SubmarineParams::surfaced(&body);
+            if let Some(keel) = keel {
+                set_dive_tank(row, d.max(0.0), keel, tank_fix);
+            }
+            row.fast_blow = None;
             row.helm.ordered_depth = d.max(0.0);
             row.gauge_held = None;
             row.crash = false;
@@ -430,6 +436,16 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
                 row.helm.ordered_depth = 0.0;
                 row.crash = false;
                 row.blowing = true;
+                row.maintain = false;
+                // The emergency's fast blow at the store's full pressure: to 0.9 flooded,
+                // or to empty when she is lighter already; the dive tank only lowered
+                // (twoteam/diving_spec_two_team.md 2.4, 5.2 (A)).
+                row.fast_blow = Some(if row.flood > vertical::EMERGENCY_FAST_SHARE {
+                    vertical::EMERGENCY_FAST_SHARE
+                } else {
+                    0.0
+                });
+                row.tank_wanted = row.tank_wanted.min(dive::DIVE_TANK_TRIM);
                 row.depth_ordered = true;
                 row.depth_pending = moves(0.0);
             }
@@ -448,6 +464,11 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
                 row.depth_pending = moves(depth);
                 row.crash = true;
                 row.crash_vents = true;
+                // The dive tank's fast mode steers the depth (twoteam/diving_spec_two_team.md
+                // 4.4 (A)).
+                row.fast_tank = true;
+                row.maintain = false;
+                row.fast_blow = None;
                 row.blowing = false;
                 row.depth_ordered = true;
                 row.telegraph_ordered = true;
@@ -473,6 +494,27 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
         | Command::Debug(_)
         | Command::HoldFatigue(_) => {}
     }
+}
+
+/// The dive tank for a depth order to `ordered` (m) with the keel at `keel` (m): "maintain
+/// current depth" (an order to the depth she is at) orders it to half, fast when it is
+/// more than a fifth of its range away (3.6 (A?)); any other order full when deeper,
+/// empty when shallower, for the pumps (2.4 (A)). An ordinary order ends the fast mode at
+/// once: in stock the dive tank stays as it is (the crash dive's fault), with the packs'
+/// fix (`tank_fix`) it is set to half at once (twoteam/diving_spec_two_team.md 4.4 (A)).
+fn set_dive_tank(row: &mut Row, ordered: f64, keel: f64, tank_fix: bool) {
+    let trim = dive::DIVE_TANK_TRIM;
+    row.maintain = (ordered - keel).abs() <= dive::MAINTAIN_MATCH;
+    if row.maintain {
+        row.tank_wanted = trim;
+        row.fast_tank = (row.negative - trim).abs() > dive::MAINTAIN_FAST_SHARE;
+        return;
+    }
+    if row.fast_tank && tank_fix {
+        row.negative = trim;
+    }
+    row.fast_tank = false;
+    row.tank_wanted = if ordered > keel { 1.0 } else { 0.0 };
 }
 
 /// Rigged for silent running Ahead Slow is the most (the stock manual, p. 29: rigging sets
@@ -527,7 +569,8 @@ pub fn silent_orders(state: &SimState, orders: &mut Vec<Order>) {
 /// alarm: it breaks the transfer off and the boat waits the crew's securing time
 /// (`weapons::interrupt_transfer`); any dive waits while the deck is being secured. A
 /// crash dive with too little water under the keel (`Tuning::crash_dive_keel`) is refused
-/// with the depth under the keel ([`crate::crew::CrewRefusal::ShallowCrashDive`]).
+/// ([`crate::crew::CrewRefusal::ShallowCrashDive`]: the player hears only "We're in
+/// shallow waters, sir!", twoteam/diving_spec_two_team.md 4.6 (A)).
 pub fn refuse_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut Vec<SimEvent>) {
     if !state.tuning.dive_waits_for_transfer && state.tuning.crash_dive_keel.is_none() {
         return;
@@ -599,24 +642,32 @@ pub(super) fn creep_depth(state: &SimState, unit: UnitId) -> Option<f64> {
         .map(|s| s.depth)
 }
 
-/// The creep's first gauge fault (the pack's add-on, a known defect): a blow ordered with
-/// the keel below the seepage depth while rigged for silent running does not set the
-/// gauge's ordered depth to the surface; it keeps its reading until the next depth order
-/// (`Row::gauge_held`). The blow itself works as always. *Our choice*: only below the
-/// seepage depth, where the creep acts.
-fn creep_holds_gauge(state: &SimState, unit: UnitId) -> bool {
+/// Under a data set's silent-running creep (`Tuning::silent_depth_creep`), with the gauge
+/// below the seepage depth at up to [`vertical::CREEP_SLOW_SPEED`], the crept ordered depth
+/// is not given up: a shallower order is put back to it (twoteam/diving_spec_two_team.md
+/// 11.5 (A?)).
+fn creep_holds(state: &SimState, unit: UnitId) -> bool {
     let ClassParams::Submarine(p) = &state.class_of(unit).params else {
         return false;
     };
-    creep_depth(state, unit).is_some_and(|below| p.keel_depth(&state.bodies[unit.index()]) > below)
+    let body = &state.bodies[unit.index()];
+    creep_depth(state, unit).is_some_and(|below| p.keel_depth(body) > below)
+        && body.speed.abs() <= vertical::CREEP_SLOW_SPEED
 }
 
-/// The creep's second gauge fault (the pack's add-on, a known defect): rigged for silent
-/// running with the gauge's ordered depth (as shown, [`PhysicsState::helm`]) below the
-/// seepage depth, a depth order shallower than it by up to
-/// [`vertical::CREEP_REFUSE_WINDOW`] is not taken (the pack: after 200 m no 190 m). The
-/// gauge simply stays (*our choice*: no reply from the crew). A larger step up, a deeper
-/// order, a blow and a crash dive go through. Runs before the orders are applied.
+/// The creep's hold on the gauge: an emergency blow ordered while the crept depth holds
+/// ([`creep_holds`]) still blows (the tanks answer), but the gauge's ordered depth keeps
+/// the crept depth until the next depth order (`Row::gauge_held`;
+/// twoteam/diving_spec_two_team.md 11.5 (A?)).
+fn creep_holds_gauge(state: &SimState, unit: UnitId) -> bool {
+    creep_holds(state, unit)
+}
+
+/// The creep's hold on depth orders: while the crept depth holds (`creep_holds`: below
+/// the seepage depth at up to 1.8 kt) a depth order shallower than the gauge's ordered
+/// depth is put back to it at once (it is not taken; *our choice*: no reply from the
+/// crew). A deeper order, a blow and a crash dive go through
+/// (twoteam/diving_spec_two_team.md 11.5 (A?)). Runs before the orders are applied.
 pub fn refuse_creep_orders(state: &SimState, orders: &mut Vec<Order>) {
     if !state.tuning.silent_depth_creep {
         return;
@@ -625,15 +676,10 @@ pub fn refuse_creep_orders(state: &SimState, orders: &mut Vec<Order>) {
         let Command::Depth(d) = o.command else {
             return true;
         };
-        let Some(below) = creep_depth(state, o.unit) else {
-            return true;
-        };
-        if !matches!(state.class_of(o.unit).params, ClassParams::Submarine(_)) {
+        if !creep_holds(state, o.unit) {
             return true;
         }
-        let gauge = state.physics.helm(o.unit).ordered_depth;
-        let up = gauge - d.max(0.0);
-        !(gauge > below && up > 0.0 && up <= vertical::CREEP_REFUSE_WINDOW)
+        d.max(0.0) >= state.physics.helm(o.unit).ordered_depth
     });
 }
 
@@ -642,16 +688,18 @@ pub fn refuse_creep_orders(state: &SimState, orders: &mut Vec<Order>) {
 pub(super) enum CrashTarget {
     /// The keel depth (m).
     Level(f64),
-    /// Too little water: the depth under the keel now (m).
+    /// Too little water: the depth under the keel now (m; not told to the player, who
+    /// hears only "We're in shallow waters, sir!").
     TooShallow(f64),
 }
 
 /// The crash dive of `unit` now: `None` if not a boat or deeper than its `CrashDepth`.
 /// With a data set's least water under the keel (`Tuning::crash_dive_keel`, OAE's tuning
-/// file) and a known floor, the dive levels off at floor − periscope depth − that minimum
-/// when that is shallower than the class's own level (the file's own example: 50 m of
-/// sea, periscope depth 13 m, minimum 7 m: 30 m); not deeper than periscope depth at all:
-/// refused.
+/// file) and a known floor, the dive levels off at the sea depth less that minimum (never
+/// below nothing) when that is shallower than the class's own level: 50 m of sea and a 4 m
+/// minimum give 46 m; the periscope depth enters only as the limit: a level shallower than
+/// it refuses the dive (twoteam/diving_spec_two_team.md 4.6 (A), re-checked: the file's
+/// own comment, which also takes off the periscope depth, is not what the pack does).
 pub(super) fn crash_target(state: &SimState, unit: UnitId) -> Option<CrashTarget> {
     let ClassParams::Submarine(p) = &state.class_of(unit).params else {
         return None;
@@ -668,8 +716,8 @@ pub(super) fn crash_target(state: &SimState, unit: UnitId) -> Option<CrashTarget
     let Some(floor) = state.seabed.depth_at(body.position.x, body.position.z) else {
         return Some(CrashTarget::Level(level));
     };
-    let corrected = floor - p.depths.periscope - min;
-    if corrected <= p.depths.periscope {
+    let corrected = (floor - min).max(0.0);
+    if corrected < p.depths.periscope {
         return Some(CrashTarget::TooShallow(floor - keel));
     }
     Some(CrashTarget::Level(level.min(corrected)))

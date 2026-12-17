@@ -235,7 +235,7 @@ fn playlist_in_sequence_wraps() {
 }
 
 #[test]
-fn playlist_shuffle_is_a_seeded_bag_without_repeats() {
+fn playlist_shuffle_is_a_seeded_random_pick() {
     let run = |seed| {
         let (mut rig, cfg) = two_track_rig();
         let mut player = MusicPlayer::new(cfg, seed);
@@ -243,18 +243,8 @@ fn playlist_shuffle_is_a_seeded_bag_without_repeats() {
         tracks_played(&mut rig, &mut player, 9.0)
     };
     let a = run(11);
-    assert!(a.len() >= 9, "{a:?}");
+    assert!(a.len() >= 6, "{a:?}");
     assert_eq!(a, run(11), "same seed, same order");
-    for bag in a.chunks_exact(3) {
-        let mut b = bag.to_vec();
-        b.sort();
-        assert_eq!(
-            b,
-            ["a.wav", "b.wav", "c.wav"],
-            "each track once per bag: {a:?}"
-        );
-    }
-    assert!(a.windows(2).all(|w| w[0] != w[1]), "{a:?}");
     assert!((12..16).any(|s| run(s) != a), "the seed changes the order");
 }
 
@@ -290,11 +280,16 @@ fn situation_change_waits_for_certainty_and_minimum_duration() {
     player.set_situation(Situation::Battle);
     step(&mut rig, &mut player, 1.0, &mut t);
     assert_eq!(player.current_track(), Some("calm.wav"), "min duration");
+    // MinDuration 2 is raised to FadeTime + 4 s = 4.25 s.
     step(&mut rig, &mut player, 1.0, &mut t);
+    assert_eq!(player.current_track(), Some("calm.wav"), "raised minimum");
+    step(&mut rig, &mut player, 2.5, &mut t);
     assert_eq!(player.current_track(), Some("fight.wav"));
-    // Victory cuts in at once (after the certainty time) and loops (name has LOOP).
+    // Victory cuts in after about 4 s of the current track (and loops: name has LOOP).
     player.set_situation(Situation::Victory);
-    step(&mut rig, &mut player, 0.7, &mut t);
+    step(&mut rig, &mut player, 3.0, &mut t);
+    assert_eq!(player.current_track(), Some("fight.wav"), "4 s first");
+    step(&mut rig, &mut player, 1.0, &mut t);
     assert_eq!(player.current_track(), Some("win LOOP.wav"));
     step(&mut rig, &mut player, 6.0, &mut t);
     assert_eq!(player.current_track(), Some("win LOOP.wav"), "loops");
@@ -303,6 +298,38 @@ fn situation_change_waits_for_certainty_and_minimum_duration() {
     step(&mut rig, &mut player, 1.0, &mut t);
     assert!(!player.is_playing());
     assert_eq!(rig.mixer.active_streams(), 0);
+}
+
+#[test]
+fn high_tension_waits_for_the_raised_minimum() {
+    let mut files = MemoryFiles::default();
+    for n in ["calm", "high"] {
+        files.insert(
+            &format!("data/Sound/Music/{n}.wav"),
+            constant(8000, 30.0, 4096),
+        );
+    }
+    let cfg = config(
+        &[("NORMAL", &["calm.wav"]), ("HIGH TENSION", &["high.wav"])],
+        "CertainityTime=0\r\nMinDuration=1\r\nFadeTime=2",
+    );
+    let mut rig = Rig::new(files);
+    let mut player = MusicPlayer::new(cfg, 1);
+    player.set_situation(Situation::Normal);
+    for _ in 0..4 {
+        rig.step_all(0.05, &mut player);
+    }
+    assert_eq!(player.current_track(), Some("calm.wav"));
+    // Only victory and defeat cut in; the minimum is FadeTime + 4 s = 6 s, not MinDuration 1.
+    player.set_situation(Situation::HighTension);
+    for _ in 0..100 {
+        rig.step_all(0.05, &mut player);
+    }
+    assert_eq!(player.current_track(), Some("calm.wav"), "waits");
+    for _ in 0..30 {
+        rig.step_all(0.05, &mut player);
+    }
+    assert_eq!(player.current_track(), Some("high.wav"));
 }
 
 /// The menu track played over battle music (a mission left for the menu) stays: the
@@ -370,7 +397,7 @@ fn tracks_cross_fade_without_a_gap() {
 #[test]
 fn missing_and_placeholder_tracks_are_skipped() {
     let mut files = MemoryFiles::default();
-    files.insert("data/Sound/Music/real.wav", constant(8000, 1.0, 4096));
+    files.insert("data/Sound/Music/real.wav", constant(8000, 6.0, 4096));
     files.insert("data/Sound/Music/Empty.wav", constant(8000, 1.0, 0));
     let cfg = config(
         &[
@@ -382,13 +409,13 @@ fn missing_and_placeholder_tracks_are_skipped() {
     let mut rig = Rig::new(files);
     let mut player = MusicPlayer::new(cfg, 3);
     player.set_situation(Situation::Normal);
-    let seq = tracks_played(&mut rig, &mut player, 3.0);
+    let seq = tracks_played(&mut rig, &mut player, 5.0);
     assert!(seq.iter().all(|t| t == "real.wav"), "{seq:?}");
     assert!(!seq.is_empty());
-    // A situation with nothing playable leaves the old music running.
+    // A situation whose set is an empty file (after the raised minimum play time) fades the music out to silence.
     player.set_situation(Situation::Joy);
     rig.step_all(0.05, &mut player);
-    assert!(player.is_playing());
+    assert!(!player.is_playing());
 }
 
 #[test]

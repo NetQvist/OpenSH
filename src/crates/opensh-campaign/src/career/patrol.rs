@@ -113,6 +113,44 @@ pub struct Kill {
     pub time: CampaignTime,
 }
 
+/// Share of the displacement that bounds a merchant's extra logged tonnage (twoteam/
+/// behaviour_spec_two_team.md 4.8 (A)).
+pub const LOGGED_TONNAGE_RANGE: f64 = 0.05;
+/// Share of the range added to the name's character sum before it is folded (4.8 (A)).
+pub const LOGGED_TONNAGE_OFFSET: f64 = 0.71;
+
+/// The tonnage the log books for the sinking of the ship `ship` (its mission name) of
+/// `displacement` tons: a warship exactly its displacement; a merchant (`UnitType` 100 to
+/// 104) the displacement in whole tons plus a share worked out from its name, the same
+/// name always giving the same tonnage (twoteam/behaviour_spec_two_team.md 4.8 (A)): the
+/// range is 5 % of the displacement rounded down to whole tons (a 5 000 t class has 250 steps,
+/// 0 to 249 t; under 20 t there is no share); every character of the name counts by its
+/// character code (digits, spaces and punctuation too, case matters; a character of the
+/// upper half of the 8-bit set counts negative, its code less 256, A?); 71 % of the range
+/// (rounded down) is added and the share is the remainder of the total divided by the
+/// range.
+pub fn logged_tonnage(ship: &str, displacement: f64, merchant: bool) -> f64 {
+    if !merchant {
+        return displacement;
+    }
+    let tons = displacement.round();
+    let range = (tons * LOGGED_TONNAGE_RANGE).floor() as i64;
+    if range <= 0 {
+        return tons;
+    }
+    let code = |c: char| -> i64 {
+        let c = c as u32;
+        match c {
+            0..=127 => i64::from(c),
+            128..=255 => i64::from(c) - 256,
+            _ => i64::from((c & 0xFF) as u8 as i8),
+        }
+    };
+    let sum: i64 = ship.chars().map(code).sum();
+    let offset = (range as f64 * LOGGED_TONNAGE_OFFSET).floor() as i64;
+    tons + (sum + offset).rem_euclid(range) as f64
+}
+
 impl Kill {
     /// Renown for the kill: `RenownAwarded` × the side multiplier (the own side's is
     /// negative). `WrongShipSunk` has no effect (twoteam/behaviour_spec_two_team.md 4.2
@@ -360,6 +398,14 @@ pub struct PatrolRecord {
     pub renown: f64,
     /// Hull integrity at the end, 0..1.
     pub hull: f64,
+    /// Men killed on the patrol (officers, petty officers and seamen; the wounded are not
+    /// counted): the further awards' "no man lost" (`awards`).
+    pub deaths: u32,
+    /// The patrol counted as completed: ended normally, the boat afloat, with a friendly
+    /// base within about 25 km (the end page offers "Dock at"); tonnage, hull and losses
+    /// play no part, and a patrol that loses the boat or ends the career is never completed
+    /// (twoteam/behaviour_spec_two_team.md 4.10 (A)).
+    pub completed: bool,
 }
 
 /// The renown of a patrol, item by item (the observer, 2026-12-13: sunk tonnage, warship

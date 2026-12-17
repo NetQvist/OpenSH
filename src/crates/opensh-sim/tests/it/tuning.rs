@@ -5,6 +5,7 @@ use glam::DVec3;
 use opensh_sim::physics::{HullDims, ShipParams, SubmarineParams};
 use opensh_sim::state::ClassParams;
 use opensh_sim::tuning::{StormReload, Tuning};
+use opensh_sim::weapons::Pistol;
 use opensh_sim::{
     AttentionReason, Body, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitId, UnitKind,
     step,
@@ -129,7 +130,9 @@ fn shallow_torpedoes_fail_in_a_seaway() {
     state.set_realism(realism);
     let fails = |state: &SimState, depth: f64| {
         (100..300)
-            .filter(|&k| opensh_sim::weapons::wave_depth_fault(state, UnitId(k), depth) > 0.0)
+            .filter(|&k| {
+                opensh_sim::weapons::wave_depth_fault(state, UnitId(k), depth, Pistol::Impact) > 0.0
+            })
             .count()
     };
     // Stock: never.
@@ -149,14 +152,14 @@ fn shallow_torpedoes_fail_in_a_seaway() {
     assert!((60..140).contains(&mid), "{mid}");
     // A failed torpedo runs at 25 m.
     let extra = (100..300)
-        .map(|k| opensh_sim::weapons::wave_depth_fault(&state, UnitId(k), 2.0))
+        .map(|k| opensh_sim::weapons::wave_depth_fault(&state, UnitId(k), 2.0, Pistol::Impact))
         .find(|&e| e > 0.0)
         .unwrap();
     assert_eq!(extra, 23.0);
-    // Only with the realism switch.
+    // Not tied to the realism switch (twoteam/behaviour_spec_two_team.md 2.6 (A)).
     realism.dud_torpedoes = false;
     state.set_realism(realism);
-    assert_eq!(fails(&state, 2.0), 0);
+    assert!(fails(&state, 2.0) >= 185, "{}", fails(&state, 2.0));
 }
 
 #[test]
@@ -260,7 +263,8 @@ fn silent_creep_blow_leaves_the_gauge_reading() {
         // The blow works either way.
         assert!(risen > 5.0);
         if creep {
-            assert_eq!(gauge, before);
+            // The gauge keeps the crept depth (it may creep on a few ticks).
+            assert!((gauge - before).abs() < 0.05, "{gauge} {before}");
             // The next depth order sets the gauge again.
             order(&mut state, boat, Command::Depth(50.0));
             assert_eq!(state.physics.helm(boat).ordered_depth, 50.0);
@@ -270,21 +274,24 @@ fn silent_creep_blow_leaves_the_gauge_reading() {
     }
 }
 
+/// At up to 1.8 kt every shallower depth order is put back to the crept depth; a deeper
+/// one is taken (twoteam/diving_spec_two_team.md 11.5 (A?)).
 #[test]
-fn silent_creep_refuses_a_slightly_shallower_order() {
+fn silent_creep_refuses_a_shallower_order() {
     use opensh_sim::Command;
     for creep in [false, true] {
         let (mut state, boat) = silent_at_120(creep);
+        let speed = state.bodies[boat.index()].speed / opensh_sim::physics::KNOT;
         let gauge = state.physics.helm(boat).ordered_depth;
         order(&mut state, boat, Command::Depth(gauge - 2.0));
         let after = state.physics.helm(boat).ordered_depth;
         if creep {
-            assert_eq!(after, gauge);
-            // A bigger step up and a deeper order are taken.
+            assert!(speed <= 1.8, "{speed}");
+            assert!((after - gauge).abs() < 0.01, "{after} {gauge}");
             order(&mut state, boat, Command::Depth(gauge - 20.0));
-            assert_eq!(state.physics.helm(boat).ordered_depth, gauge - 20.0);
+            assert!(state.physics.helm(boat).ordered_depth > gauge - 0.01);
             order(&mut state, boat, Command::Depth(gauge + 5.0));
-            assert_eq!(state.physics.helm(boat).ordered_depth, gauge + 5.0);
+            assert!((state.physics.helm(boat).ordered_depth - (gauge + 5.0)).abs() < 0.01);
         } else {
             assert_eq!(after, gauge - 2.0);
         }

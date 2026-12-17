@@ -14,19 +14,19 @@ fn every_named_patch_loads_with_hundreds_of_trees() {
         for p in &set.patches {
             let targets: std::collections::BTreeSet<_> = p.trees.iter().map(|t| t.target).collect();
             println!(
-                "[{label}] {}: {} trees, {} models, period {:.0} x {:.0} m",
+                "[{label}] {}: {} trees, {} models, extent {:.0} x {:.0} m",
                 p.name,
                 p.trees.len(),
                 targets.len(),
-                p.period[0],
-                p.period[1]
+                p.extent[0],
+                p.extent[1]
             );
             assert!(
                 (600..=2300).contains(&p.trees.len()),
                 "[{label}] {}",
                 p.name
             );
-            assert!(p.period.iter().all(|&v| (2_000.0..8_000.0).contains(&v)));
+            assert!(p.extent.iter().all(|&v| (2_000.0..8_000.0).contains(&v)));
         }
         // Summer and winter of the temperate type (0) carry different patches.
         let (summer, winter) = (set.by_type(&cover, 701), set.by_type(&cover, 115));

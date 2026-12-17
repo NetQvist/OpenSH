@@ -218,9 +218,8 @@ pub struct Turret {
     /// The `Fire.Muzzles` offsets (engine frame, metres in `fire`'s frame).
     pub muzzle_offsets: Vec<Vec3>,
     /// The gun's wreck model, mounted beside the gun (root node; its subtree is drawn only
-    /// once the mount is destroyed): the library model the data's `ObjectRemains` names, else
-    /// the `Damage_` library file of the gun's name ([`UnitOptions::wrecks`]). `None`: the
-    /// gun has none.
+    /// once the mount is destroyed): the library model the data's `ObjectRemains` names
+    /// ([`UnitOptions::wrecks`]). `None`: the gun has none.
     pub wreck: Option<usize>,
 }
 
@@ -292,6 +291,11 @@ pub struct Model {
     /// Every `ExtAnimCtl` of the model: the clip it names and its value range, bound or
     /// not (the gun crews' clips live in the crew library: `crate::tower_crew`).
     pub ext_drivers: Vec<(String, Driver)>,
+    /// The node of the model piece that carries the unit's sinking-effects entry (the
+    /// `.zon`'s `SinkingEffects` controller; the hull piece): its bounding box sets the
+    /// debris spacing and start (`twoteam/behaviour_spec_two_team.md` 7.1 (A)). `None`:
+    /// no entry, or its target is not in the model.
+    pub sinking_piece: Option<usize>,
 }
 
 impl Model {
@@ -529,6 +533,11 @@ impl<'a> ModelBuilder<'a> {
         self.sources
             .get(&(opensh_vfs::normalise(path), id))
             .copied()
+    }
+
+    /// Sets the model's sinking-effects piece (`unit` module).
+    pub(crate) fn set_sinking_piece(&mut self, node: Option<usize>) {
+        self.model.sinking_piece = node;
     }
 
     /// Adds a funnel (`unit` module).

@@ -269,8 +269,9 @@ water (the stern lifting in a heavy sea) gives no push.
   2026-12-14 the diving tank holds a small extra weight while she descends, as the observer
   describes, scaled by how far the planes fall short of the steepest path (none at
   standard and above) and fitted to the record's slow dive: 0.21 m/s, 5.7 / 15.9 / 32.0 m
-  at 30 / 78 / 156 s against 6 / 16 / 32 (`dive::descent_fill`,
-  `documentation/simulation/depth.md`).
+  at 30 / 78 / 156 s against 6 / 16 / 32 (then `dive::descent_fill`; since 2026-12-17 the
+  specification's depth keeping, `dive::ordinary_tank_wanted`: 5.8 / 26.3 / 44.3 m, see
+  "Specification used" below; `documentation/simulation/depth.md`).
 
 ## The alarm call (the observer, 2026-12-14)
 - In OpenSH the crash dive's line showed in the log at once, but the crew's alarm call was
@@ -349,3 +350,24 @@ the alarm call and dive sounds: `opensh_gamesound::sound_map::order_cues` (`BELL
 `a_dive_refused_for_the_deck_transfer_reads_the_packs_lines`,
 `the_crash_dive_alarm_call_cuts_through_the_queue` (opensh-gamesound),
 `real_sound_crash_dive_rings_the_bell_for_ten_seconds` (real data); `documentation/simulation/README.md`, "The dive sequence".
+
+## Specification used (2026-12-17)
+
+Where the specification and this account differ, our build follows
+twoteam/diving_spec_two_team.md and this account stays recorded: the changeover clock runs
+from the engines' line (the `.sim`'s submerged draught + 1.5 m, 4.1 (A)), not from leaving
+the surfaced trim; both plane pairs move at 3°/s (3.1 (A)); the main ballast floods at the
+same rate in crash and ordinary dives (2.2 (A)); the bow planes give no force until fully
+out (3.7 (A)). The times of the changeover (4 s fade, 8 s, 5 s wait) agree with this account.
+The disagreements are on the analysis team's question list (r2boat).
+
+## Specification used (2026-12-17, the tanks and planes)
+
+The dive tank and planes now follow twoteam/diving_spec_two_team.md 2.4, 3.2-3.6 and 4.4:
+the bow planes steer the depth and the stern planes the hull's angle (14° ordered, settling
+short), the dive tank is a tenth of the reserve, filled and emptied by the slow pumps in
+ordinary depth keeping and through its vent and with compressed air in a crash dive. This
+account's "the dive tank floods at once and is pumped back to half at the depth" stays
+recorded; in our build an ordinary order orders it full or empty for the pumps (25 l/s), so
+it changes the weight slowly. The hull's rising resistance (4.1) now takes the way off in a
+dive while the diesels still push. Figures against the records: `notes/observed/handling/diving.md`.

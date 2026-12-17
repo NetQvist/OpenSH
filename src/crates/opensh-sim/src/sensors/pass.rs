@@ -23,10 +23,62 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
 /// What the per-unit visual terms ([`visual_terms`]) hand the observers' passes.
 struct VisualTerms {
     cfg: VisualConfig,
-    kf: f64,
-    widest: [f64; 5],
+    widest_top_root: f64,
     realistic: bool,
     night_visibility: f64,
+}
+
+/// Starts the enemy units' detection rounds due this tick (twoteam/ai_escorts_spec_two_team.md
+/// 2.1 (A)), before anything that acts "after a round" (the sensors, the contact sharing,
+/// the torpedo checks, the guns' and lights' targets): a unit with no hostile unit within
+/// the band of any of its sensors goes on in slow rounds.
+pub fn begin_rounds(state: &mut SimState) {
+    let tick = state.tick;
+    let n = state.units.len();
+    state.sensors.rounds.widen(n);
+    let due: Vec<UnitId> = state
+        .live_ids()
+        .filter(|&id| {
+            let u = &state.units[id.index()];
+            u.alive
+                && !u.player
+                && u.kind != UnitKind::Torpedo
+                && state.sensors.rounds.due(id, tick)
+        })
+        .collect();
+    for id in due {
+        let slow = !hostile_in_band(state, id);
+        state.sensors.rounds.begin(state.seed, id, tick, slow);
+    }
+}
+
+/// Whether a live hostile unit lies within the widest band of `id`'s sensors: its eyes,
+/// hydrophone, sonar and radar (2.1 (A)).
+fn hostile_in_band(state: &SimState, id: UnitId) -> bool {
+    let i = id.index();
+    let me = &state.units[i];
+    let eyes = unit_eye_cap(state, id, false);
+    let a = &state.sensors.acoustic;
+    let widest = eyes
+        .max(a.hydrophone(id).map_or(0.0, |s| s.max_range))
+        .max(a.sonar_set(id).map_or(0.0, |s| s.max_range))
+        .max(
+            state
+                .asw
+                .rows
+                .get(i)
+                .and_then(|r| r.radar.as_ref())
+                .map_or(0.0, |s| s.max_range),
+        )
+        .max(state.air.radar_range_of(id));
+    let at = state.bodies[i].position;
+    state.live_ids().any(|t| {
+        let u = &state.units[t.index()];
+        t != id && u.alive && u.kind != UnitKind::Torpedo && acoustic::hostile(me.side, u.side) && {
+            let d = state.bodies[t.index()].position - at;
+            d.x * d.x + d.z * d.z <= widest * widest
+        }
+    })
 }
 
 /// The first step of [`update`]: the periscopes move, and the per-unit terms of the visual
@@ -120,7 +172,6 @@ fn visual_terms(
         }
         shown_target(
             state,
-            &cfg,
             env,
             t,
             Lit {
@@ -130,23 +181,20 @@ fn visual_terms(
                 visibility: local_visibility.get(t).copied(),
                 moonlit,
             },
-            night_visibility,
         )
     });
-    let widest = broad_phase(state, scratch, n);
-    let kf = (cfg.fog_factor * cfg.family_fog).clamp(0.0, 1.0);
+    let widest_top_root = broad_phase(state, scratch, n);
     VisualTerms {
         cfg,
-        kf,
-        widest,
+        widest_top_root,
         realistic,
         night_visibility,
     }
 }
 
 /// The targets' velocities and the broad phase of the visual passes (part of
-/// [`visual_terms`]); returns the widest culling terms.
-fn broad_phase(state: &SimState, scratch: &mut VisualScratch, n: usize) -> [f64; 5] {
+/// [`visual_terms`]); returns the largest √top of the targets shown (the horizon's bound).
+fn broad_phase(state: &SimState, scratch: &mut VisualScratch, n: usize) -> f64 {
     let VisualScratch {
         shown,
         velocities,
@@ -167,23 +215,19 @@ fn broad_phase(state: &SimState, scratch: &mut VisualScratch, n: usize) -> [f64;
             velocities[t] = velocity(t);
         }
     }
-    // The broad phase: the targets shown by position, and the largest of their culling terms
-    // (`range_bound`), which bound every target's.
+    // The broad phase: the targets shown by position, and the largest √top, which bounds
+    // every target's horizon.
     index.rebuild(shown.iter().enumerate().filter_map(|(t, s)| {
         s.as_ref()?;
         let p = state.bodies[t].position;
         Some((t as u32, p.x, p.z))
     }));
-    shown.iter().flatten().fold([0.0f64; 5], |m, s| {
-        let terms = [s.reach, s.post, s.env.visibility, s.top_root, s.night_max];
-        std::array::from_fn(|k| {
-            let v = if terms[k].is_nan() {
-                f64::INFINITY
-            } else {
-                terms[k]
-            };
-            m[k].max(v)
-        })
+    shown.iter().flatten().fold(0.0f64, |m, s| {
+        if s.top_root.is_nan() {
+            f64::INFINITY
+        } else {
+            m.max(s.top_root)
+        }
     })
 }
 
@@ -210,11 +254,11 @@ fn visual_passes(
     } = scratch;
     let VisualTerms {
         cfg,
-        kf,
-        widest,
+        widest_top_root,
         realistic,
         night_visibility,
     } = terms;
+    let rounds = std::mem::take(&mut state.sensors.rounds);
     state.sensors.positions.clear();
     state
         .sensors
@@ -248,8 +292,9 @@ fn visual_passes(
         tick,
         n,
         cfg: &cfg,
-        kf,
-        widest,
+        widest_top_root,
+        seed: state.seed,
+        rounds: &rounds,
         brute,
         realistic,
         night_visibility,
@@ -286,6 +331,7 @@ fn visual_passes(
         }
     }
     state.sensors.tracks = tracks;
+    state.sensors.rounds = rounds;
 }
 
 /// The sensors' light and visual constants this tick (as the visual pass uses them): the
@@ -331,43 +377,27 @@ pub(super) fn as_seen(raw: f64, moonlit: Option<(factors::Moonlight, f64)>) -> f
     }
 }
 
-impl Backdrop {
-    /// The daylight a hull is seen by against it along compass bearing `bearing_deg`.
-    pub(super) fn daylight(&self, bearing_deg: f64) -> f64 {
-        as_seen(
-            daylight::daylight_of_lux(self.sky.backlight_lux(bearing_deg, self.wind)),
-            self.moonlit,
-        )
-    }
-}
-
 /// What target `t` shows this tick, whoever looks (`None`: nothing to see).
 pub(super) fn shown_target(
     state: &SimState,
-    cfg: &VisualConfig,
     env: SensorEnvironment,
     t: usize,
     lit: Lit,
-    night_visibility: f64,
 ) -> Option<Shown> {
     let info = &state.units[t];
     if info.removed {
         return None;
     }
     let tb = &state.bodies[t];
-    let (shape, top, masking) = if info.kind == UnitKind::Aircraft {
-        // An aircraft: its presented area at its height, never hidden by crests.
+    let (shape, top) = if info.kind == UnitKind::Aircraft {
+        // An aircraft: its presented area at its height.
         let ClassParams::Aircraft(p) = &state.classes[info.class.0 as usize].params else {
             return None;
         };
         if !info.alive {
             return None;
         }
-        (
-            Shape::Fixed(p.presented_area()),
-            tb.position.y.max(1.0),
-            1.0,
-        )
+        (Shape::Fixed(p.presented_area()), tb.position.y.max(1.0))
     } else {
         // Props without a recognition page (buoys, icebergs, wrecks) are no contacts.
         if !is_contact(&state.classes[info.class.0 as usize].params) {
@@ -376,10 +406,8 @@ pub(super) fn shown_target(
         let target = UnitId(t as u32);
         let dims = state.damage.hull(target)?;
         let wave = state.physics.waves(target);
-        let (shape, top, visible) = silhouette(info.kind, tb, &dims, &wave, lit.scope)?;
-        // The crests where the target is.
-        let hs = local_sea::unit_significant_height(state, target);
-        (shape, top, wave_masking(cfg, hs, visible))
+        let (shape, top, _) = silhouette(info.kind, tb, &dims, &wave, lit.scope)?;
+        (shape, top)
     };
     let (lit_by, flared) = (lit.glow, lit.flare);
     let mut env = env;
@@ -392,22 +420,6 @@ pub(super) fn shown_target(
     if let Some(p) = place {
         env.daylight = as_seen(p.light.daylight, lit.moonlit);
     }
-    // A hull above the water stands out against the night sky's horizon (a periscope
-    // head does not), and against the twilight glow and the moon's glitter behind it.
-    let outline = info.kind == UnitKind::Ship
-        || (info.kind == UnitKind::Submarine && tb.depth() <= SURFACED_MAX_DEPTH);
-    let backdrop = place.filter(|_| outline).and_then(|sky| {
-        let max = as_seen(
-            daylight::daylight_of_lux(sky.backlight_max_lux()),
-            lit.moonlit,
-        );
-        (max > env.daylight).then(|| Backdrop {
-            sky,
-            wind: crate::weather::wind_at(state, tb.position).unwrap_or(0.0),
-            max,
-            moonlit: lit.moonlit,
-        })
-    });
     let env = if lit_by > 0.0 || flared > 0.0 {
         let mut e = env;
         e.daylight += (1.0 - e.daylight.clamp(0.0, 1.0))
@@ -416,20 +428,10 @@ pub(super) fn shown_target(
     } else {
         env
     };
-    let shown = Shown {
+    Some(Shown {
         shape,
         top,
         top_root: top.max(0.0).sqrt(),
-        masking,
         env,
-        outline,
-        backdrop,
-        periscope: info.kind == UnitKind::Submarine
-            && tb.depth() > SURFACED_MAX_DEPTH
-            && lit.scope.is_some(),
-        reach: f64::INFINITY,
-        post: f64::INFINITY,
-        night_max: f64::INFINITY,
-    };
-    Some(shown.with_bounds(cfg, tb.speed, night_visibility))
+    })
 }

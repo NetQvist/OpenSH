@@ -514,10 +514,12 @@ pub fn logs(data: &CareerData, c: &Career) -> LogsView {
             .iter()
             .map(|e| log_line(data, c, e.at, &e.event))
             .collect(),
-        decorations: (0..7).map(held).collect(),
+        decorations: (0..opensh_campaign::awards::DECORATION_STRINGS.len())
+            .map(held)
+            .collect(),
         aces: data
             .aces
-            .standings_with(c.date, &c.captain, tonnage, &c.other_boats)
+            .standings(c.date, &c.captain, tonnage)
             .into_iter()
             .map(|a| (a.name, a.tonnage))
             .collect(),

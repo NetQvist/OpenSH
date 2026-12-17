@@ -101,6 +101,9 @@ pub struct MissionLaunch {
     /// An academy exam of this course (menu order; `academy::COURSES`): the game scores
     /// it when the mission ends (`academy::AcademyRules::result`).
     pub exam: Option<usize>,
+    /// The academy course (menu order), training or exam: the boat's guns and the date are
+    /// set as the course asks (twoteam/behaviour_spec_two_team.md 10.3 (A)).
+    pub course: Option<usize>,
 }
 
 /// What the game should do.
@@ -142,6 +145,9 @@ pub enum Action {
     /// "Return to base" at the dock prompt (`debrief::Debrief::dock_prompt`): end the
     /// career patrol at the port docked at; the game resumes until the patrol ends.
     EndPatrolAtPort,
+    /// Open a video file of the data in the system's own player (the academy's View
+    /// Tutorial); OpenSH does not play videos itself. The file's real path.
+    OpenVideo(std::path::PathBuf),
     /// Something chosen that OpenSH does not have yet (saved careers, multiplayer, ...).
     NotAvailable(&'static str),
     /// The controls page's new keys: per changed command (name as in the data), its keys

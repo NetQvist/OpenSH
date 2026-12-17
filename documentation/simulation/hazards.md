@@ -65,13 +65,14 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   from January 1942 and `#26` from May 1943: a 5 km wide arc about 100 km west of Brest from
   49.05N to 47.17N, density 10 / 15, mines 4–15 m deep) are `Side=1`, `Origin=British`, so
   Allied (every boat is threatened now, so their owner no longer matters; test `real_hazards_brest_fields_by_owner`); the German
-  fields of the harbour approach (`Side=2`) now act on Axis boats too. The crossing figures that follow are from before the band moved (mines 4–15 m deep); with the band centred on `HeightIntervalMin` they are to be measured again. Read as above, the
-  arc is 10 km wide; an OAE VIIC crossing it straight sets off on average 0.049 (`#23`) and
-  0.066 (`#26`) mines surfaced (9.1 m swept, 10 a km², only mines between 4 m and the 4.6 m
-  keel), 0.69 / 0.94 at periscope depth (the hull from 1.3 to 12 m), none with its keel at
-  30 m (the tower top below 15 m), and 0.091 through Brest's small `Minefield#36` surfaced
-  (test `real_hazards_brest_field_crossings`; *observed*: about 0.05 / 0.08, 1–1.5
-  and none). No
+  fields of the harbour approach (`Side=2`) now act on Axis boats too. With the band centred on `HeightIntervalMin` (mines 10–20 m deep in `#23` and `#26`, 2–4 m
+in `#36`) and the arc read as 10 km wide, an OAE VIIC crossing it straight sets off on
+average no mine surfaced (`#23`, `#26`: the keel at 4.6 m), 0.32 / 0.40 at periscope depth
+(the hull from 1.3 to 12 m), 0.15 / 0.14 with its keel at 30 m (the tower top at about 19 m,
+inside the band), and 0.091 through Brest's small `Minefield#36` surfaced (9.1 m swept,
+test `real_hazards_brest_field_crossings`). *Observed* (kept; the specification wins): about
+0.05 / 0.08 surfaced, 1–1.5 at periscope depth and none at 30 m, against the earlier band
+(4–15 m deep), which gave 0.049 / 0.066, 0.69 / 0.94 and none. No
   detection: no report, no sound contact, not on the map; the crew learns of a
   mine when it goes off.
 - *Nets*: the panels (87.4 m each, from `AntiSubNet.dat`) hang from the net's `Height`

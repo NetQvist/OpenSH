@@ -42,6 +42,10 @@ pub(super) struct Hearing<'a> {
     /// Each unit's share of its full revolutions (speed / class top speed): the boat
     /// hydrophone's `RPMDetLevel` gate.
     shares: &'a [f64],
+    /// `[Mech]` `Waves amplitude` (m; the enemy's wave figure, `detect::wave_figure`).
+    amplitude: f64,
+    /// Each unit's enemy detection round this tick (`detect::Rounds::round`).
+    rounds: &'a [Option<f64>],
 }
 
 /// The acoustic sensors' per-unit buffers, refilled every tick (`scratch`; read through
@@ -59,6 +63,8 @@ pub(crate) struct AcousticScratch {
     velocities: Vec<DVec3>,
     seas: Vec<f64>,
     shares: Vec<f64>,
+    /// Each unit's enemy detection round this tick (its length, s; `detect::Rounds`).
+    rounds: Vec<Option<f64>>,
     /// Decoys taken for boats this tick: (listener, decoy).
     taken: Vec<(UnitId, u32)>,
     /// The targets by position (broad phase) and the ones a pass visits.
@@ -137,6 +143,9 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
     });
     let seed = state.seed;
     fill_targets(state, buf, env.sea_state, &play, gone);
+    buf.rounds.clear();
+    buf.rounds
+        .extend((0..n).map(|i| state.sensors.rounds.round(UnitId(i as u32), tick)));
     Hearing {
         tick,
         n,
@@ -158,6 +167,8 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         velocities: &buf.velocities,
         seas: &buf.seas,
         shares: &buf.shares,
+        amplitude: state.sea.config().amplitude,
+        rounds: &buf.rounds,
     }
 }
 
@@ -291,6 +302,17 @@ pub(super) struct Listener {
     /// `unlimited`.
     env: SensorEnvironment,
     speed: f64,
+    /// Its speed as the crew's own-speed term counts it (`sight::speed_share`).
+    own_share: f64,
+}
+
+impl Listener {
+    /// The sea's mean rise or fall where the listener is ÷ `amplitude` (m; 1 for the
+    /// height itself): twoteam/ai_escorts_spec_two_team.md 2.4 (A; A? the surface averaged).
+    fn waves(&self, amplitude: f64) -> f64 {
+        use crate::sensors::detect;
+        detect::wave_figure(detect::significant_height_of(self.env.sea_state), amplitude)
+    }
 }
 
 /// Runs hydrophone and sonar detection and the pinging reports (after visual detection).
@@ -356,6 +378,8 @@ fn listen(
     events: &mut Vec<SimEvent>,
 ) {
     let (tick, n) = (h.tick, h.n);
+    let own_share =
+        crate::sensors::sight::speed_share(state, UnitId(o as u32), state.bodies[o].speed);
     let acoustic = &mut state.sensors.acoustic;
     // Decoys in the water may be taken for the boat that launched them (`decoy`).
     let decoys = &state.sensors.decoys;
@@ -391,6 +415,7 @@ fn listen(
         unlimited,
         env,
         speed,
+        own_share: if unlimited { 0.0 } else { own_share },
     };
     let hhealth = state.damage.system_health(observer, BoatSystem::Hydrophone) * h.operators[o];
     let ears = Ears {
@@ -492,18 +517,27 @@ pub(super) fn hydrophone_pass(
     let player = h.players.contains(&l.observer);
     let any_decoys = !decoys.decoys().is_empty();
     let (o, observer, ob, okeel) = (l.o, l.observer, l.ob, l.okeel);
+    // The enemy listens only at its detection rounds (twoteam/ai_escorts_spec_two_team.md
+    // 2.1 (A)).
+    let Some(rule) = rule_of(h, l) else {
+        return;
+    };
     let hset = acoustic.hydrophones[o]
         .as_ref()
         .filter(|s| !h.deaf[o] && listening(s, okeel));
-    // No range beats the set's own (`hydrophone_range`: every other factor ≤ 1).
-    let hreach = hset.map_or(0.0, |s| s.max_range * cfg.hydrophone.range_factor);
+    // No set hears beyond its own range.
+    let hreach = hset.map_or(0.0, |s| s.max_range);
     let (row, busy) = acoustic.hydro.pass(o);
     ears.near.gather(n, ob.position, hreach, busy);
+    let crew = hset
+        .map(|s| cfg.hydrophone.crew_keys(s))
+        .unwrap_or_default();
     let mut cursor = 0;
     for t in ears.near.visit.iter() {
         let mut signal = None;
         let det = hset.filter(|_| t != o && !l.disturbed).and_then(|set| {
-            let (tb, _, tk, noise) = h.targets[t]?;
+            let (tb, td, tk, noise) = h.targets[t]?;
+            let tk_height = td.height;
             if beyond(&ob, &tb, hreach) {
                 return None;
             }
@@ -523,17 +557,35 @@ pub(super) fn hydrophone_pass(
                 h.factors
                     .ranges(h.ai[o], h.boats[t], okeel, tk, h.floors[t])
             };
-            let r = hydrophone_range(cfg, &l.env, set, l.speed, noise, hhealth) * fh;
-            let real = acoustic_detection_time(&cfg.hydrophone, g.range, r)
-                .map(|time| (time, tb.position, h.velocities[t]));
-            if real.is_some() && player {
+            let heard = |distance, noise| Heard {
+                distance,
+                noise,
+                area: 0.0,
+                own_speed: l.speed,
+                own_share: l.own_share,
+                revs: h.shares[t],
+                target_height: tk_height,
+                waves: l.waves(h.amplitude),
+                wave_height: l.waves(1.0),
+                health: hhealth * fh,
+            };
+            let rate = acoustic_rate(&cfg.hydrophone, set, rule, &heard(g.range, noise));
+            if rate > 0.0 && player {
+                // How loud it is: the rate against the set's at the boat.
+                let full = acoustic_rate(&cfg.hydrophone, set, rule, &heard(set.min_range, 1.0));
+                let margin = if full > 0.0 {
+                    (rate / full).min(0.999)
+                } else {
+                    0.0
+                };
                 signal = Some(HydrophoneSignal {
                     target: UnitId(t as u32),
                     bearing: g.bearing,
                     range: g.range,
-                    reach: r,
+                    reach: g.range / (1.0 - margin),
                 });
             }
+            let real = Some((rate, tb.position, h.velocities[t]));
             if !any_decoys {
                 return real;
             }
@@ -548,10 +600,10 @@ pub(super) fn hydrophone_pass(
             let lure = decoys.lure(&query, |d| {
                 let dg = geometry(&ob, okeel, &decoy_body(d), -d.position.y);
                 covers(set, &dg, -d.position.y)
-                    .then(|| acoustic_detection_time(&cfg.hydrophone, dg.range, r))
-                    .flatten()
+                    .then(|| acoustic_rate(&cfg.hydrophone, set, rule, &heard(dg.range, noise)))
+                    .filter(|r| *r > 0.0)
             });
-            lure.map(|l| (l.time, l.position, l.velocity)).or(real)
+            lure.map(|l| (l.rate, l.position, l.velocity)).or(real)
         });
         if let Some(s) = signal {
             if Some(observer) == h.player {
@@ -560,8 +612,18 @@ pub(super) fn hydrophone_pass(
                 acoustic.heard_others.push((observer, s));
             }
         }
+        let look = StepLook {
+            tick,
+            seed,
+            observer,
+            target: UnitId(t as u32),
+            kind: crate::sensors::detect::HYDROPHONE,
+            round: h.rounds[o],
+            crew: &crew,
+            decay: cfg.hydrophone_decay,
+        };
         let (gained, track) = step(row, busy, &mut cursor, t, |track| {
-            track_step(track, det, tick, &cfg.hydrophone, cfg.hydrophone_decay)
+            track_step(track, det, &look)
         });
         // A track gained or held is kept.
         let Some(track) = track else {
@@ -604,6 +666,18 @@ pub(super) fn hydrophone_pass(
     }
 }
 
+/// The rule a listener follows now: the enemy's at its detection rounds only (`None` in
+/// between), the player's crew's every tick.
+fn rule_of(h: &Hearing, l: &Listener) -> Option<Rule> {
+    if h.ai[l.o] {
+        h.rounds[l.o].map(|_| Rule::Ai)
+    } else {
+        Some(Rule::Crew {
+            realistic: !l.unlimited,
+        })
+    }
+}
+
 /// The active-sonar pass of one listener over the targets in reach and those not idle:
 /// detection (or a decoy's echo taken for the boat, noted in `taken`) and the track.
 #[allow(clippy::too_many_arguments)]
@@ -620,17 +694,22 @@ pub(super) fn sonar_pass(
     let (tick, seed) = (h.tick, h.seed);
     let any_decoys = !decoys.decoys().is_empty();
     let (o, observer, ob, okeel) = (l.o, l.observer, l.ob, l.okeel);
+    let Some(rule) = rule_of(h, l) else {
+        return;
+    };
     let sset = acoustic.sonars[o]
         .as_ref()
         .filter(|s| acoustic.sonar_active[o] && listening(s, okeel));
-    // `sonar_range` never exceeds the set's own.
-    let sreach = sset.map_or(0.0, |s| s.max_range * cfg.sonar.range_factor);
+    // No set reaches beyond its own range.
+    let sreach = sset.map_or(0.0, |s| s.max_range);
     let (row, busy) = acoustic.sonar.pass(o);
     ears.near.gather(h.n, ob.position, sreach, busy);
+    let crew = sset.map(|s| cfg.sonar.crew_keys(s)).unwrap_or_default();
     let mut cursor = 0;
     for t in ears.near.visit.iter() {
         let det = sset.filter(|_| t != o && !l.disturbed).and_then(|set| {
             let (tb, td, tk, _) = h.targets[t]?;
+            let tk_height = td.height;
             if beyond(&ob, &tb, sreach) {
                 return None;
             }
@@ -647,16 +726,21 @@ pub(super) fn sonar_pass(
                 h.factors
                     .ranges(h.ai[o], h.boats[t], okeel, tk, h.floors[t])
             };
-            let r = sonar_range(
-                cfg,
-                &l.env,
-                set,
-                l.speed,
-                echo_area(&td, tb.heading, g.bearing),
-                shealth,
-            ) * fs;
-            let real = acoustic_detection_time(&cfg.sonar, g.range, r)
-                .map(|time| (time, tb.position, h.velocities[t]));
+            let heard = |distance, area| Heard {
+                distance,
+                noise: 1.0,
+                area,
+                own_speed: l.speed,
+                own_share: l.own_share,
+                revs: h.shares[t],
+                target_height: tk_height,
+                waves: l.waves(h.amplitude),
+                wave_height: l.waves(1.0),
+                health: shealth * fs,
+            };
+            let area = echo_area(&td, tb.heading, g.bearing);
+            let rate = acoustic_rate(&cfg.sonar, set, rule, &heard(g.range, area));
+            let real = Some((rate, tb.position, h.velocities[t]));
             if !any_decoys {
                 return real;
             }
@@ -666,26 +750,41 @@ pub(super) fn sonar_pass(
                 observer,
                 observer_position: ob.position,
                 target: UnitId(t as u32),
-                boat_echo: echo_area(&td, tb.heading, g.bearing),
+                boat_echo: area,
             };
             let lure = decoys.lure(&query, |d| {
                 let dg = geometry(&ob, okeel, &decoy_body(d), -d.position.y);
                 if !covers(set, &dg, -d.position.y) {
                     return None;
                 }
-                let dr = sonar_range(cfg, &l.env, set, ob.speed, d.surface, shealth);
-                acoustic_detection_time(&cfg.sonar, dg.range, dr)
+                Some(acoustic_rate(
+                    &cfg.sonar,
+                    set,
+                    rule,
+                    &heard(dg.range, d.surface),
+                ))
+                .filter(|r| *r > 0.0)
             });
             match lure {
                 Some(l) => {
                     taken.push((observer, l.decoy));
-                    Some((l.time, l.position, l.velocity))
+                    Some((l.rate, l.position, l.velocity))
                 }
                 None => real,
             }
         });
+        let look = StepLook {
+            tick,
+            seed,
+            observer,
+            target: UnitId(t as u32),
+            kind: crate::sensors::detect::SONAR,
+            round: h.rounds[o],
+            crew: &crew,
+            decay: cfg.sonar_decay,
+        };
         step(row, busy, &mut cursor, t, |track| {
-            track_step(track, det, tick, &cfg.sonar, cfg.sonar_decay)
+            track_step(track, det, &look)
         });
     }
 }
@@ -706,55 +805,80 @@ pub(super) fn beyond(listener: &Body, target: &Body, reach: f64) -> bool {
     !(reach > 0.0 && d.x * d.x + d.z * d.z <= b * b)
 }
 
-/// Advances one track with a detection (time to detect, position, velocity) or none;
-/// returns true when the contact is gained this tick.
+/// One listener's look at one target for [`track_step`]: the draw's keys, the enemy's
+/// round (`None` for the crew), the crew's keys for a held contact and how long a contact
+/// is kept unheard (s).
+pub(super) struct StepLook<'a> {
+    pub(super) tick: Tick,
+    pub(super) seed: u64,
+    pub(super) observer: UnitId,
+    pub(super) target: UnitId,
+    pub(super) kind: u64,
+    pub(super) round: Option<f64>,
+    pub(super) crew: &'a crate::sensors::detect::CrewKeys,
+    pub(super) decay: f64,
+}
+
+/// Advances one track with a look (rate per second, position, velocity; `None` outside
+/// the set's limits): a draw against the look's chance (`detect::look_chance`); returns
+/// true when the contact is gained this tick.
 pub(super) fn track_step(
     track: &mut Track,
     det: Option<(f64, DVec3, DVec3)>,
-    tick: Tick,
-    f: &AcousticFamily,
-    decay: f64,
+    look: &StepLook,
 ) -> bool {
-    match det {
-        Some((time, position, velocity)) => {
-            track.last_seen = tick;
-            track.last_position = position;
-            track.last_velocity = velocity;
-            if !track.held {
-                let bonus = track
-                    .lost_at
-                    .is_some_and(|l| (tick.0 - l.0) as f64 * DT <= f.tracking_decay);
-                let rate = if bonus { f.tracking_modifier } else { 1.0 };
-                track.progress += rate * DT / time;
-                track.note_eta(rate, time);
-                if track.progress >= 1.0 {
-                    track.held = true;
-                    track.progress = 0.0;
-                    return true;
-                }
-            }
-            false
-        }
-        None => {
-            track.eta = None;
-            // A ping heard (progress 1 set by `manual_ping`) makes a contact on the
-            // sender's last position.
-            if !track.held && track.progress >= 1.0 {
-                track.held = true;
-                track.progress = 0.0;
-                track.last_seen = tick;
-                return true;
-            }
-            // Progress fades over one base detection time (sweeps and turns interrupt an
-            // acoustic contact without losing what was built; *guess*).
-            track.progress = (track.progress - DT / f.detection_time.max(DT)).max(0.0);
-            if track.held && (tick.0 - track.last_seen.0) as f64 * DT >= decay {
-                track.held = false;
-                track.lost_at = Some(tick);
-            }
-            false
-        }
+    use crate::sensors::detect;
+    let tick = look.tick;
+    // A ping heard (progress 1 set by `manual_ping`) makes a contact on the sender's last
+    // position.
+    if !track.held && track.progress >= 1.0 {
+        track.held = true;
+        track.progress = 0.0;
+        track.last_seen = tick;
+        track.eta = None;
+        return true;
     }
+    let unseen = tick.0.saturating_sub(track.last_seen.0) as f64 * DT;
+    // The enemy: a contact the set holds itself works ×200, at least 50/s (2.6 (A)). The
+    // crew: a contact within the decay time (2.5, the player's crew (A)): the held value
+    // × a sweeping set's rate, else in place of the base rate (at least 1 per second).
+    let known = if track.held {
+        detect::Known::Own
+    } else {
+        detect::Known::No
+    };
+    let held = (look.round.is_none() && (track.held || track.lost_at.is_some()))
+        .then(|| detect::crew_held(look.crew, unseen))
+        .flatten();
+    let chance = det.map_or(0.0, |(rate, ..)| {
+        let rate = match held {
+            Some(h) if look.crew.sweeping => rate * h,
+            Some(h) if look.crew.base_rate > 0.0 => rate / look.crew.base_rate * h.max(1.0),
+            _ => rate,
+        };
+        detect::look_chance(rate, known, look.round)
+    });
+    if let Some((_, position, velocity)) = det
+        && chance > 0.0
+        && detect::draw(look.seed, tick, look.observer, look.target, look.kind) < chance
+    {
+        track.last_seen = tick;
+        track.last_position = position;
+        track.last_velocity = velocity;
+        track.eta = None;
+        let gained = !track.held;
+        track.held = true;
+        return gained;
+    }
+    match det {
+        Some((rate, ..)) if !track.held => track.note_rate(rate),
+        _ => track.eta = None,
+    }
+    if track.held && unseen >= look.decay {
+        track.held = false;
+        track.lost_at = Some(tick);
+    }
+    false
 }
 
 /// Clears the progress of every track of `observer`'s row and drops the contacts of a dead

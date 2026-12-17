@@ -197,7 +197,9 @@ fn unstepped(
     let other = state.spawn(
         "other",
         UnitKind::Ship,
-        Side::Allies,
+        // The boat's own side: an enemy escort now turns on her the moment it sees her
+        // (no reaction delay) and would not hold the course the test sets.
+        Side::Axis,
         oc,
         false,
         Body {

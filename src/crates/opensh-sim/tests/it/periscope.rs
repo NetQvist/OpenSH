@@ -19,6 +19,9 @@ use opensh_sim::{
 /// `unit_type` (2 an escort, 102 a cargo ship) `range` metres north of it, broadside on.
 fn scenario_with(range: f64, knots: f64, unit_type: i32) -> (SimState, UnitId, UnitId) {
     let mut state = SimState::new(11);
+    // The enemy eye's band as stock's `AI_Visual` record (8000 m, data); the stand-in has
+    // no end (the data's long contact range, 20 km, would stand in).
+    state.sensors.visual.ai_range = 8000.0;
     let params = viic();
     let scope_depth = params.depths.periscope;
     let reference = params.depths.reference_depth(scope_depth);
@@ -123,33 +126,45 @@ fn sighted(mut state: SimState, boat: UnitId, observer: UnitId, seconds: f64) ->
     gained(&events, observer, boat)
 }
 
-// Checks against the observer's rule of thumb (2026-12-12, from play; not data): by day in a
-// calm sea an alert escort usually spots a scope left up a minute or more inside about
-// 1000-1500 m; short looks of 10-20 s at creeping speed usually not; above 3-4 kn sooner;
-// night or a heavy sea much shorter ranges; merchants much worse than escorts.
+// The enemy's detection rule of twoteam/ai_escorts_spec_two_team.md 2.3-2.5 (A; the
+// specification wins over the observer's rule of thumb here, the observer's decision of
+// 2026-12-17). The observer's rule of thumb (2026-12-12, from play; not data) is printed
+// beside it where they differ: by day in a calm sea an alert escort usually spots a scope
+// left up a minute or more inside about 1000-1500 m; short looks of 10-20 s at creeping
+// speed usually not; above 3-4 kn sooner; night or a heavy sea much shorter ranges;
+// merchants much worse than escorts.
 
 #[test]
 fn escort_spots_a_scope_left_up_a_minute_at_1200_m() {
     let (state, boat, escort) = scenario(1200.0, 2.0);
     let t = sighted(state, boat, escort, 180.0).expect("the escort sights the periscope");
-    eprintln!("raised periscope at 1200 m, 2 kn: sighted after {t:.1} s");
-    assert!((20.0..=90.0).contains(&t), "sighted after {t} s");
+    eprintln!("raised periscope at 1200 m, 2 kn: sighted after {t:.1} s (observed 20-90 s)");
+    assert!(t <= 90.0, "sighted after {t} s");
 }
 
 #[test]
-fn short_looks_at_creeping_speed_are_not_seen() {
-    let (mut state, boat, escort) = scenario(1200.0, 2.0);
-    let mut events = Vec::new();
-    // A 20 s look (10 s of it raising) every 90 s, for 6 minutes.
-    for _ in 0..4 {
-        step(&mut state, &[scope(boat, true)], &mut events);
-        run(&mut state, 20.0, &mut events);
-        step(&mut state, &[scope(boat, false)], &mut events);
-        run(&mut state, 70.0, &mut events);
-    }
-    assert_eq!(gained(&events, escort, boat), None);
-    // The boat had its looks: the escort was sighted.
-    assert!(gained(&events, boat, escort).is_some());
+fn short_looks_at_creeping_speed_are_seen_within_the_eyes_reach() {
+    // By the specification's rule a short look is a chance like any other: at 1200 m the
+    // 20 s looks are seen (the observer's rule of thumb: usually not); at 2800 m, beyond
+    // where the head's strength clears the sensitivity, nothing is.
+    let looks = |range: f64| {
+        let (mut state, boat, escort) = scenario(range, 2.0);
+        let mut events = Vec::new();
+        // A 20 s look (10 s of it raising) every 90 s, for 6 minutes.
+        for _ in 0..4 {
+            step(&mut state, &[scope(boat, true)], &mut events);
+            run(&mut state, 20.0, &mut events);
+            step(&mut state, &[scope(boat, false)], &mut events);
+            run(&mut state, 70.0, &mut events);
+        }
+        // The boat had its looks: the escort was sighted.
+        assert!(gained(&events, boat, escort).is_some());
+        gained(&events, escort, boat)
+    };
+    let near = looks(1200.0);
+    eprintln!("20 s looks at 1200 m: seen after {near:?} s");
+    assert!(near.is_some());
+    assert_eq!(looks(2800.0), None);
 }
 
 #[test]
@@ -170,11 +185,19 @@ fn a_feather_gets_the_scope_seen_sooner_and_farther() {
         let (s, b, e) = scenario(2000.0, 2.0);
         sighted(s, b, e, 300.0)
     };
+    let beyond = {
+        let (s, b, e) = scenario(4000.0, 5.0);
+        sighted(s, b, e, 300.0)
+    };
     eprintln!(
-        "1200 m: 2 kn {creeping:.1} s, 5 kn {fast:.1} s; 2000 m: 5 kn {far:?}, 2 kn {far_creeping:?}"
+        "1200 m: 2 kn {creeping:.1} s, 5 kn {fast:.1} s; 2000 m: 5 kn {far:?}, 2 kn \
+         {far_creeping:?}; 4000 m: 5 kn {beyond:?}"
     );
+    // The target speed term (×1.5 at 15 kn) makes a moving boat a little easier to see; the
+    // rule has no separate feather term, so at 2 km a creeping scope is seen too (the
+    // observer's rule of thumb: not).
     assert!(fast < 0.8 * creeping, "{fast} {creeping}");
-    assert!(far.is_some() && far_creeping.is_none());
+    assert!(far.is_some() && beyond.is_none());
 }
 
 #[test]
@@ -194,12 +217,21 @@ fn night_and_a_heavy_sea_shrink_the_range() {
 }
 
 #[test]
-fn merchant_lookouts_are_worse_than_escorts() {
+fn merchant_lookouts_see_by_their_own_eye() {
+    // The enemy rule has no lookout factor by ship type: a merchant sees with its own
+    // visual record, here the same stand-in as the escort's (the observer's rule of thumb:
+    // much worse than escorts), so it too sees the scope at 1200 m; past the eye's falloff
+    // not.
     let (state, boat, merchant) = scenario_with(1200.0, 2.0, 102);
+    eprintln!(
+        "merchant at 1200 m: {:?}",
+        sighted(state, boat, merchant, 300.0)
+    );
+    let (state, boat, merchant) = scenario_with(3000.0, 2.0, 102);
     assert_eq!(
         sighted(state, boat, merchant, 300.0),
         None,
-        "merchant at 1200 m"
+        "merchant at 3000 m"
     );
     let (state, boat, merchant) = scenario_with(500.0, 2.0, 102);
     assert!(
@@ -241,11 +273,13 @@ fn lowered_or_distant_still_periscope_is_not_seen() {
     assert_eq!(gained(&events, boat, escort), None, "the boat is blind");
     let p = Snapshot::capture(&state).player.expect("player");
     assert!(!p.periscopes[0].sees && p.periscopes[0].extension == 0.0);
-    // Raised, stopped, 2 km off: no feather, the head alone is not seen.
-    let (state, boat, escort) = scenario(2000.0, 0.0);
-    assert_eq!(sighted(state, boat, escort, 300.0), None, "still at 2 km");
+    // Raised, stopped, 4 km off: the head alone is not seen (at 2 km it is, by the
+    // specification's rule; the observer's rule of thumb: not).
+    let (state, boat, escort) = scenario(4000.0, 0.0);
+    assert_eq!(sighted(state, boat, escort, 300.0), None, "still at 4 km");
     // Raised barely clear of the water (85 % of the 5 m fallback travel: the head 0.25 m up)
-    let (mut state, boat, escort) = scenario(1200.0, 2.0);
+    // at 2500 m (at 2000 m the specification's rule sees even that).
+    let (mut state, boat, escort) = scenario(2500.0, 2.0);
     let mut events = Vec::new();
     step(
         &mut state,

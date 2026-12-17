@@ -1,7 +1,8 @@
 //! Escort surface-search radar (owner: asw): ships with a dated `.sns` radar (`Type271`,
-//! `Type286`, `TypeSG`...; `AI_Sensors.dat` `MaxRange`, `MinSurface`) see a surfaced boat,
-//! or a raised periscope head, out to the range of `air::radar_range` (the aircraft's radar
-//! equation and constants) within the radar horizon. Model in
+//! `Type286`, `TypeSG`...; `AI_Sensors.dat` `MaxRange`, `MinSurface`) look for a surfaced
+//! boat, or a raised periscope head, at their detection rounds with the enemy's rule
+//! (`sensors::detect`; `Sim.cfg [Radar]`; twoteam/ai_escorts_spec_two_team.md 2.1–2.6 (A))
+//! within the set's range, its smallest echo and the radar horizon. Model in
 //! `documentation/simulation/escorts.md`, "Escorts and depth charges".
 
 use glam::DVec3;
@@ -11,13 +12,6 @@ use crate::sensors::acoustic::{Fix, hostile};
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
-/// Sweeps every this many ticks per escort (staggered by id).
-const SWEEP_TICKS: u64 = 20;
-/// Detection time at zero range (s), growing with range as the aircraft's. *Guess* (as
-/// `air::RADAR_TIME`).
-const RADAR_TIME: f64 = crate::air::RADAR_TIME;
-/// A track not swept for this long is dropped (s). *Guess.*
-const LOST_TIME: f64 = 30.0;
 /// Visible height of a surfaced boat (m; as `sensors` and `air`).
 const BOAT_HEIGHT: f64 = 2.5;
 /// Radar horizon per square root of height (m per √m, 4/3 earth radius; as `air`).
@@ -61,19 +55,27 @@ pub fn ship_radar_range(set: &RadarSet, aerial: f64, area: f64, height: f64) -> 
     radar_range(set, area).min(horizon)
 }
 
-/// Sweeps the escorts' radars (before they decide).
+/// Sweeps the escorts' radars at their detection rounds (before they decide).
 pub(crate) fn sweep(state: &mut SimState) {
     let tick = state.tick;
     let rows = state.asw.rows.len();
+    let family = state.sensors.radar.family;
+    let keys = crate::sensors::detect::AiKeys {
+        detection_time: family.detection_time,
+        sensitivity: family.sensitivity,
+        waves: family.sim_waves,
+        surface: family.surface,
+        ..Default::default()
+    };
     // A removed unit (not alive) sweeps nothing.
     for i in state.live_ids().map(|id| id.index()).filter(|&i| i < rows) {
-        if !(tick.0 + i as u64).is_multiple_of(SWEEP_TICKS) {
+        let me = UnitId(i as u32);
+        let Some(round) = state.sensors.rounds.round(me, tick) else {
             continue;
-        }
+        };
         let Some(set) = state.asw.rows[i].radar.clone() else {
             continue;
         };
-        let me = UnitId(i as u32);
         let info = &state.units[i];
         if !info.alive || info.player || !state.detail.full(me) {
             continue;
@@ -85,6 +87,13 @@ pub(crate) fn sweep(state: &mut SimState) {
         let from = state.bodies[i].position;
         // The weather's clutter at the escort (`sensors::clutter`).
         let clutter = crate::sensors::clutter::at_unit(state, me, from);
+        let sea_state = crate::weather::local_sea::unit_sea_state(state, me)
+            .unwrap_or(state.sensors.environment.sea_state);
+        // The wave figure (twoteam/ai_escorts_spec_two_team.md 2.4 (A)).
+        let waves = crate::sensors::detect::wave_figure(
+            crate::sensors::detect::significant_height_of(sea_state),
+            state.sea.config().amplitude,
+        );
         let band = crate::sensors::warning::Band::of_enemy_set(&set);
         let mut seen = std::mem::take(&mut state.scratch.asw.seen);
         seen.clear();
@@ -100,39 +109,69 @@ pub(crate) fn sweep(state: &mut SimState) {
             let d = b.position - from;
             let range = d.x.hypot(d.z);
             let area = clutter.through(band, area, range, aerial);
-            let r = ship_radar_range(&set, aerial, area, height) * clutter.range_factor(band);
-            if r > 0.0 && range <= r {
-                seen.push((
-                    t,
-                    RADAR_TIME * (1.0 + range / r),
-                    b.position,
-                    b.forward() * b.speed,
-                ));
+            // The limits (2.2 (A)): the set's range, its smallest echo, the horizon.
+            let horizon = RADAR_HORIZON * (aerial.max(0.0).sqrt() + height.max(0.0).sqrt());
+            if range > set.max_range.min(horizon) || area < set.min_surface {
+                continue;
             }
+            let look = crate::sensors::detect::AiLook {
+                distance: range,
+                band: (0.0, set.max_range),
+                visibility: f64::INFINITY,
+                light: 1.0,
+                waves,
+                area,
+                target_speed: 0.0,
+                own_speed: 0.0,
+                noise: 1.0,
+            };
+            let s = keys.sensitivity;
+            let rate = crate::sensors::detect::ai_rate(
+                crate::sensors::detect::ai_strength(&keys, s, &look) * clutter.range_factor(band),
+                s,
+                keys.detection_time,
+            );
+            // Another sensor of the ship holding the boat helps (2.6 (A)).
+            let a = &state.sensors.acoustic;
+            let helped = a.hears(me, t) || a.sonar_fix(me, t).is_some();
+            seen.push((t, rate, helped, b.position, b.forward() * b.speed));
         }
+        let seed = state.seed;
         let row = &mut state.asw.rows[i];
-        let step = SWEEP_TICKS as f64 * DT;
-        for &(t, time, position, velocity) in seen.iter() {
+        for &(t, rate, helped, position, velocity) in seen.iter() {
+            use crate::sensors::detect::Known;
+            let held = row.radar_tracks.iter().any(|k| k.target == t && k.held);
+            let known = match (held, helped) {
+                (true, _) => Known::Own,
+                (false, true) => Known::Helped,
+                _ => Known::No,
+            };
+            let chance = crate::sensors::detect::look_chance(rate, known, Some(round));
+            let draw =
+                crate::sensors::detect::draw(seed, tick, me, t, crate::sensors::detect::RADAR);
+            if draw.partial_cmp(&chance) != Some(std::cmp::Ordering::Less) {
+                continue;
+            }
             match row.radar_tracks.iter_mut().find(|k| k.target == t) {
                 Some(k) => {
-                    k.progress = (k.progress + step / time).min(1.0);
-                    k.held |= k.progress >= 1.0;
+                    k.held = true;
                     k.last_seen = tick;
                     k.position = position;
                     k.velocity = velocity;
                 }
                 None => row.radar_tracks.push(RadarTrack {
                     target: t,
-                    progress: step / time,
-                    held: step / time >= 1.0,
+                    progress: 0.0,
+                    held: true,
                     last_seen: tick,
                     position,
                     velocity,
                 }),
             }
         }
+        // A contact the set no longer renews is kept the precise-contact decay time.
         row.radar_tracks
-            .retain(|k| tick.0.saturating_sub(k.last_seen.0) as f64 * DT <= LOST_TIME);
+            .retain(|k| tick.0.saturating_sub(k.last_seen.0) as f64 * DT <= family.contact_decay);
         state.scratch.asw.seen = seen;
     }
 }

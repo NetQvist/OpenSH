@@ -79,12 +79,21 @@ game, all on one renderer and one sound output.
   screen page (4:3, centred, sides extended). The pictures carry the empty progress
   bar frame at a place that differs per data set (stock bottom left, OAE middle left, GWX
   shorter at the bottom); OpenSH detects the frame in the picture's pixels (once, when the picture loads, kept with it;
-  the stock position as fallback; the museum's `Media.cfg` `[Loading] Path=x,y ...` line,
-  when active and wholly inside the 1024x768 canvas, sets the bar's left, top and length
-  instead and keeps the frame's height; the one active line in the data, GWX's, has y 1001
-  and is ignored) and fills its inside dark red from the left (the loading
+  the stock position as fallback) and fills its inside dark red from the left (the loading
   screens observed in screenshots of the original,
-  `notes/observed/ui/loading-screens.md`). Their one-bit alpha is clear everywhere,
+  `notes/observed/ui/loading-screens.md`). An active `[Loading] Path=x,y ...` line of the
+  museum's `Media.cfg` is a route instead (`loading::route_spec`, `curve_dots`; twoteam/
+  behaviour_spec_two_team.md 10.5 (A)): a smooth curve through the points (a Catmull-Rom
+  spline, the bends *ours*), x from the left and y upwards from the bottom edge in the
+  1024x768 frame (scaled with the page), filled with one `Point.tga` dot per screen unit that
+  is revealed from the first point with the progress, tinted by the section's `Color`
+  (`r,g,b,a`, white when missing), with `EndZone.tga` centred at `EndZone=x,y` (none when
+  empty). The one active line in the data, GWX's, has y 1001, above the screen, so GWX's
+  museum loading shows no progress line (the intent of that A?). Without a `Path` the
+  observed fill inside the picture's frame stays: the specification's default route
+  `59,690 250,690 550,690` read with y from the bottom would lie 690 units above the bottom
+  edge, where no loading picture has a frame (the stock frame is at 690 from the top, the
+  OAE frame at 378), a question for the analysis team. Their one-bit alpha is clear everywhere,
   so the picture is drawn opaque. Progress: progress is real work, not a pace from `Cfg/progress.cfg` (see `notes/formats/cfg.md`): 20 % when the mission file is read (on a
   worker thread), the rest by unit models uploaded (built on worker threads, uploaded about
   40 ms per frame, so the window stays responsive; `loading.md`). The simulation thread
@@ -110,7 +119,17 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
 
 - **Naval academy** (`opensh-ui` `screens/academy.rs`, `ui/screens.md`): the five courses start
   the course's mission from `data/NavalAcademy/<course>/<language>/` like a single
-  mission (the player's realism, the mission's boat), as Training or Exam
+  mission (the player's realism, the mission's boat; an exam's boat carries what its course gives,
+  `AcademyFit` (`AcademyFit::of_course`, applied by `menu::load_launch` through
+  `opensh_sim::mission::retain_player_guns`; twoteam/behaviour_spec_two_team.md 10.3 (A):
+  the boat first gets its type's standard fit for 1939 (`fit_class_boat`: tower, the six
+  gun slots and the dated equipment, replacing the mission's; which type the academy sets
+  up is A?, the mission's own class is used), then only the gun slots change: Navigation and Torpedoes none, Naval Artillery the deck gun only,
+  Flak Artillery the first flak mount of that fit only (`A01`; none when its 1939 fit has none), Convoy Attack the mission's own; training and exam
+  alike (`MissionLaunch::course`), and the start clock is 1 September 1939 at a random hour and
+  minute (`opensh_sim::mission::set_start_clock`; A?
+  which the course page's check box chooses)), as
+  Training or Exam
   (`MissionLaunch::exam` = the course). When an exam ends (Exit To Menu on the
   debriefing, after the boat's loss too) `modes::record_exam` scores it from the
   `Debriefing`: the completed objectives' `RenownAwarded` plus the class `RenownAwarded`

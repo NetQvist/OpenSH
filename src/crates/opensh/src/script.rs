@@ -118,6 +118,7 @@ fn parse_order(s: &str) -> Result<Action> {
         "depth" => Action::Depth(number(words.next(), "depth")?),
         "deeper" => Action::DepthStep(DEPTH_STEP),
         "shallower" => Action::DepthStep(-DEPTH_STEP),
+        "dive" => Action::Dive,
         "surface" => Action::Surface,
         "periscope" => match words.next() {
             None => Action::PeriscopeDepth,

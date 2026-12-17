@@ -4,11 +4,12 @@ use super::*;
 
 #[test]
 fn creaks_only_inside_and_by_depth() {
-    // A healthy stock Type VIIC: MaxDepth 300 m, crush onset 240 m.
+    // A healthy stock Type VIIC: effective crush depth 346 m (the `.zon` hull's; the stress
+    // is the keel depth's share of it, so the levels begin at about 115, 173 and 231 m).
     let mut p = opensh_sim::snapshot::PlayerView {
         surfaced: false,
         keel_depth: 120.0,
-        crush_depth: Some(240.0),
+        crush_depth: Some(346.0),
         ..Default::default()
     };
     let creaks = HullCreaks::new(
@@ -19,17 +20,18 @@ fn creaks_only_inside_and_by_depth() {
         1,
     );
     let level = |s: Option<HullState>| s.map(|s| creaks.level(creaks.stress(&s)));
-    // Inside: level 2 between 100 and 150 m.
+    // Inside: level 2 between about 115 and 173 m.
     assert_eq!(level(creak_state(&p, 1.0, 0.0, true, 1)), Some(2));
     // Outside the hull (deck, external camera) or time compressed: nothing.
     assert_eq!(creak_state(&p, 1.0, 0.0, false, 1), None);
     assert_eq!(creak_state(&p, 1.0, 0.0, true, 2), None);
-    // At 210 m: the worst level.
-    p.keel_depth = 210.0;
+    // At 240 m: the worst level.
+    p.keel_depth = 240.0;
     assert_eq!(level(creak_state(&p, 1.0, 0.0, true, 1)), Some(4));
-    // Half the hull gone (crush depth 125 m): 120 m now creaks at the worst level too.
+    // Half the hull gone (crush depth 10 + 336 / 2 = 178 m): 120 m now creaks at the
+    // worst level too.
     p.keel_depth = 120.0;
-    p.crush_depth = Some(125.0);
+    p.crush_depth = Some(178.0);
     assert_eq!(level(creak_state(&p, 0.5, 0.0, true, 1)), Some(4));
     // Surfaced: nothing.
     p.surfaced = true;

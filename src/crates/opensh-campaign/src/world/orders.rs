@@ -13,8 +13,9 @@
 //! - it is carried out when the boat comes within the data's long contact range of the
 //!   group (`Contacts.cfg` `[ContactRange] Long`: stock 20 km, OAE and GWX 16 km), and
 //!   fails when it runs out or the group is gone;
-//! - the friendly boats within [`JOIN_RANGE_M`] of the contact join (the pack); each is
-//!   there after its distance at [`PACK_SPEED_KN`]; once all are there headquarters waits
+//! - the friendly boats within [`JOIN_RANGE_M`] of the contact join (the pack); each is set
+//!   straight to its place 25 km from the player's boat when the pack forms, with no travel
+//!   and no later arrival (twoteam/behaviour_spec_two_team.md 4.14 (A)); headquarters waits
 //!   for dark and no fog at the contact, then says the pack has assembled and the attack
 //!   is on. With no friendly boat near, headquarters says to attack alone; before 1940
 //!   there are no pack boats. The dark-and-no-fog wait and the 1939 rule are the packs'
@@ -58,10 +59,6 @@ use super::{WorldTexts, fill, text_ids};
 pub const INTERCEPT_RANGE_M: f64 = 500_000.0;
 /// Friendly boats within this distance of a contact join the pack (map metres). *Guess*.
 pub const JOIN_RANGE_M: f64 = 400_000.0;
-/// Speed of the pack's boats closing on the contact (knots). *Guess*: a Type VII's
-/// cruising speed surfaced.
-pub const PACK_SPEED_KN: f64 = 12.0;
-const KNOT_M_PER_MIN: f64 = opensh_core::units::NAUTICAL_MILE / 60.0;
 /// The first year with pack boats (mod-pack documentation: none in 1939).
 pub const FIRST_PACK_YEAR: i32 = 1940;
 /// The pack's attack is ordered only below this mission fog level at the boat (0 none,
@@ -83,11 +80,9 @@ pub struct PackRules {
     /// A pack not assembled this long (minutes) after the order gives up (4885..4887).
     /// *Guess*: two days.
     pub wait_max_min: f64,
-    /// From this wind at the boat (m/s) the pack's boats make only [`Self::storm_progress`]
-    /// of their way. *Guess*: Beaufort 7; documents: "higher wind, more late arrivals".
+    /// From this wind at the boat (m/s) it is a storm: no pack forms and a pack that cannot
+    /// assemble gives the weather as its reason. *Guess*: Beaufort 7.
     pub storm_wind: f64,
-    /// Share of the way made in a storm. *Guess*.
-    pub storm_progress: f64,
     /// Headquarters' pack messages come up to this many minutes late (rolled). *Guess*;
     /// documents: "messages may come late or be lost".
     pub late_max_min: f64,
@@ -114,7 +109,6 @@ impl Default for PackRules {
             contact_lost_min: 180.0,
             wait_max_min: 2880.0,
             storm_wind: 13.9,
-            storm_progress: 0.5,
             late_max_min: 30.0,
             lost_share: 0.05,
             open_sea_m: 150_000.0,
@@ -230,6 +224,9 @@ pub struct PackBoat {
     pub arrives: CampaignTime,
     /// Sunk on the way ([`PackRules::loss_share`]): it never arrives.
     pub lost: bool,
+    /// Where it appears (map metres, `WorldPos`'s vector): one of the four places 25 km from
+    /// the player's boat at the report ([`super::pack_gate::places`]).
+    pub place: glam::DVec3,
 }
 
 /// The pack gathering on an order's contact.
@@ -521,7 +518,7 @@ impl WorldOrders {
                 last_pack,
                 self.conditions,
                 self.rules.storm_wind,
-                by_player,
+                by_player.then_some(report.speed_kn),
                 n,
             );
         let loss = self.rules.loss_in(year);
@@ -532,15 +529,20 @@ impl WorldOrders {
                 let d = f.position.horizontal_distance(report.position);
                 (d <= JOIN_RANGE_M).then(|| PackBoat {
                     name: f.name.clone(),
-                    arrives: t.plus_minutes(d / (PACK_SPEED_KN * KNOT_M_PER_MIN)),
+                    // No travel: the boat stands at its place at once.
+                    arrives: t,
                     lost: false,
+                    place: glam::DVec3::ZERO,
                 })
             })
             .collect();
         boats.sort_by(|a, b| a.arrives.cmp(&b.arrives).then_with(|| a.name.cmp(&b.name)));
         boats.truncate(super::pack_gate::MAX_BOATS);
+        // All four places are used in turn; fewer boats appear only when fewer are near.
+        let places = super::pack_gate::places(WorldPos::from_geo(boat), report.course_deg);
         for (i, b) in boats.iter_mut().enumerate() {
             b.lost = Roll::new(self.seed, Purpose::PackLoss, &[n, i as u64]).unit(0) < loss;
+            b.place = places[i % places.len()].0;
         }
         let order = InterceptOrder {
             group: report.group,
@@ -560,13 +562,10 @@ impl WorldOrders {
             player_holds: by_player,
             updated: t,
         };
-        let mut out = vec![OrderEvent::Issued(format!(
-            "BdU: {}",
-            fill(
-                &texts.text(text_ids::OWN_OPERATE),
-                &[order.objective(texts)]
-            )
-        ))];
+        let mut out = vec![OrderEvent::Issued(texts.hq_line(&fill(
+            &texts.text(text_ids::OWN_OPERATE),
+            &[order.objective(texts)],
+        )))];
         if !self.packs {
             self.orders.push(order);
             return out;
@@ -621,15 +620,7 @@ impl WorldOrders {
         if let Some(p) = at {
             order.last_known = p.0;
         }
-        // A storm at the boat: the pack's boats under way make only part of their way.
-        let dt = t.minutes_since(order.updated).max(0) as f64;
         order.updated = order.updated.max(t);
-        if order.pack.gathering() && weather.wind >= rules.storm_wind {
-            let lag = dt * (1.0 - rules.storm_progress);
-            for b in order.pack.boats.iter_mut().filter(|b| b.arrives > t) {
-                b.arrives = b.arrives.plus_minutes(lag);
-            }
-        }
         if order.pack.gathering() {
             let live: Vec<&PackBoat> = order.pack.boats.iter().filter(|b| !b.lost).collect();
             let last_due = order.pack.boats.iter().map(|b| b.arrives).max();

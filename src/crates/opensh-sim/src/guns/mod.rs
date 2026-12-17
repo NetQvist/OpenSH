@@ -569,6 +569,21 @@ impl GunState {
         }
     }
 
+    /// Keeps the deck mounts if `deck` and the first `flak` flak mounts (an academy
+    /// course's boat, [`crate::mission::retain_player_guns`]).
+    pub fn retain_stations(&mut self, id: UnitId, deck: bool, flak: usize) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            let mut flak_seen = 0;
+            r.mounts.retain(|m| match m.station {
+                GunStation::Deck => deck,
+                GunStation::Flak => {
+                    flak_seen += 1;
+                    flak_seen <= flak
+                }
+            });
+        }
+    }
+
     /// Fire mode of a station.
     pub fn mode(&self, id: UnitId, station: GunStation) -> FireMode {
         self.rows

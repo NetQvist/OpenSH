@@ -41,8 +41,9 @@ pub fn starts(table: &FlotillaTable, rules: &CareerRules) -> Vec<CareerStart> {
                 .cloned()
                 .unwrap_or_else(|| FALLBACK_BOAT.to_string());
             let base = fl.base_at(e.from);
+            // The row of the boat's type family (4.13).
             let pool = e.pools[month as usize - 1]
-                .first()
+                .get(e.boat.0)
                 .cloned()
                 .unwrap_or_default();
             out.push(CareerStart {

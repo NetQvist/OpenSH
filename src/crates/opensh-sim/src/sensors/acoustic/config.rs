@@ -37,8 +37,18 @@ pub struct AcousticSet {
     pub elevations: (f64, f64),
     /// Width of a manual ping's beam (boat sets: `SweepArc`); 0 = the whole arc.
     pub beam: f64,
-    /// Raw `Sensitivity` (AI sets) — recorded, not used (meaning Unknown).
+    /// The set's own `Sensitivity` (AI sets; 0: none): replaces `Sim.cfg`'s when not zero
+    /// (twoteam/ai_escorts_spec_two_team.md 2.3, 2.5 (A)).
     pub raw_sensitivity: f64,
+    /// `SweepPeriod` (s; boat sets, 0 = none): with `SweepArc` and `ProbInsideArc` the crew
+    /// rule's base rate (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A)).
+    pub sweep_period: f64,
+    /// `ProbInsideArc` (boat sets).
+    pub prob_in_beam: f64,
+    /// `PreciseRange` (m; boat sets): the crew's range line starts there.
+    pub precise_range: f64,
+    /// `Surface` (m²; boat sets): the crew's aspect term's needed area at `MaxRange`.
+    pub surface: f64,
     /// `RPMDetLevel` (boat sets): a target below this share of its full revolutions is
     /// not heard (twoteam/behaviour_spec_two_team.md 3.2 (A); 0 = no gate).
     pub rpm_level: f64,
@@ -62,6 +72,10 @@ impl AcousticSet {
             elevations: (deg(80.0), deg(170.0)),
             beam: 0.0,
             raw_sensitivity: 0.0,
+            sweep_period: 0.0,
+            prob_in_beam: 0.0,
+            precise_range: 0.0,
+            surface: 0.0,
             rpm_level: 0.0,
         }
     }
@@ -90,8 +104,12 @@ impl AcousticSet {
             sensor_heights: Some((-500.0, -8.0)),
             bearings: (deg(10.0), deg(150.0)),
             elevations: (0.0, deg(360.0)),
-            beam: 0.0,
+            beam: deg(16.0),
             raw_sensitivity: 0.0,
+            sweep_period: 30.0,
+            prob_in_beam: 0.95,
+            precise_range: 0.0,
+            surface: 0.0,
             rpm_level: 0.25,
         }
     }
@@ -110,6 +128,10 @@ impl AcousticSet {
             elevations: (0.0, deg(360.0)),
             beam: deg(5.0),
             raw_sensitivity: 0.0,
+            sweep_period: 10.0,
+            prob_in_beam: 0.95,
+            precise_range: 0.0,
+            surface: 50.0,
             rpm_level: 0.0,
         }
     }
@@ -159,14 +181,29 @@ pub struct AcousticConfig {
     pub hydrophone_decay: f64,
     /// How long a sonar contact is kept without an echo (s; `Sim.cfg [Sonar] Lose time`).
     pub sonar_decay: f64,
-    /// Range class limits (m; `Contacts.cfg [ContactRange] Short`, `Medium`).
-    pub short_range: f64,
-    /// See `short_range`.
-    pub medium_range: f64,
     /// Speed class thresholds of merchants (m/s; `[ContactSpeeds] Merchant`).
     pub merchant_speeds: [f64; 4],
     /// Speed class thresholds of warships, U-boats included (m/s; `Warship`).
     pub warship_speeds: [f64; 4],
+}
+
+/// A first report's "Short range" below this, metres (twoteam/crew_reports_spec_two_team.md
+/// 3.3 (A): fixed, not `Contacts.cfg [ContactRange]`).
+pub const FIRST_REPORT_SHORT_M: f64 = 1000.0;
+/// A first report's "Medium range" below this, metres (same citation).
+pub const FIRST_REPORT_MEDIUM_M: f64 = 3000.0;
+
+/// The range class of `range` metres in a first report (the watch officer's sighting, the
+/// radar contact, the sound man's first report): below [`FIRST_REPORT_SHORT_M`] short,
+/// below [`FIRST_REPORT_MEDIUM_M`] medium, else long, whatever the distance.
+pub fn first_report_class(range: f64) -> RangeClass {
+    if range < FIRST_REPORT_SHORT_M {
+        RangeClass::Short
+    } else if range < FIRST_REPORT_MEDIUM_M {
+        RangeClass::Medium
+    } else {
+        RangeClass::Long
+    }
 }
 
 impl Default for AcousticConfig {
@@ -204,8 +241,6 @@ impl Default for AcousticConfig {
             },
             hydrophone_decay: 600.0,
             sonar_decay: 30.0,
-            short_range: 1000.0,
-            medium_range: 3000.0,
             merchant_speeds: [0.1 * KNOT, 8.0 * KNOT, 12.0 * KNOT, 35.0 * KNOT],
             warship_speeds: [0.1 * KNOT, 8.0 * KNOT, 19.0 * KNOT, 35.0 * KNOT],
         }
@@ -302,8 +337,6 @@ impl AcousticConfig {
             "Decay Time For Imprecise Sensor Contacts",
             &mut c.hydrophone_decay,
         );
-        set(&contacts, "ContactRange", "Short", &mut c.short_range);
-        set(&contacts, "ContactRange", "Medium", &mut c.medium_range);
         let speeds = |key: &str, field: &mut [f64; 4]| {
             let v: Option<Vec<f64>> = contacts
                 .as_ref()
@@ -327,15 +360,11 @@ impl AcousticConfig {
         c
     }
 
-    /// The range class of `range` metres.
+    /// The range class of `range` metres in a first report: fixed limits, not
+    /// `Contacts.cfg [ContactRange]` (that serves the sound man's reports on request;
+    /// twoteam/crew_reports_spec_two_team.md 3.3 (A), 6.7 (A)).
     pub fn range_class(&self, range: f64) -> RangeClass {
-        if range < self.short_range {
-            RangeClass::Short
-        } else if range < self.medium_range {
-            RangeClass::Medium
-        } else {
-            RangeClass::Long
-        }
+        first_report_class(range)
     }
 
     /// The speed class of a unit of `class` at `speed` m/s.

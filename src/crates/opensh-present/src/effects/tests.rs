@@ -1184,7 +1184,7 @@ fn a_zone_effect_rides_the_ship_and_a_higher_line_takes_over() {
 }
 
 #[test]
-fn a_cargo_explosion_plays_its_effect_scaled_by_the_zone_size() {
+fn a_cargo_explosion_plays_its_effect_unscaled() {
     let mut tracker = EffectsTracker::default();
     tracker.set_zone_effects(vec![(
         "#Splinter_explosion".into(),
@@ -1214,5 +1214,5 @@ fn a_cargo_explosion_plays_its_effect_scaled_by_the_zone_size() {
         b.kind,
         PointEffectKind::Data(opensh_render::DataEffectId(3))
     );
-    assert!((b.strength - 2.0).abs() < 1e-6);
+    assert!((b.strength - 1.0).abs() < 1e-6);
 }

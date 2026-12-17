@@ -32,17 +32,18 @@ fn tuning_from_the_built_in_profiles() {
     assert!(!gwx.torpedo.wave_depth_failure);
     assert!(gwx.dive_waits_for_transfer);
     assert!(gwx.silent_seepage.is_none());
-    assert!((gwx.periscope_max_speed.unwrap() - 7.0 * KNOT).abs() < 1e-12);
-    assert!((gwx.periscope_blur_speed.unwrap() - 4.5 * KNOT).abs() < 1e-12);
+    // GWX ships the patch's periscope rule off (twoteam/diving_spec_two_team.md 7.2 (A)).
+    assert_eq!(gwx.periscope_max_speed, None);
+    assert_eq!(gwx.periscope_blur_speed, None);
+    // The packs' crash-dive tank fix (4.4 (A)).
+    assert!(gwx.crash_tank_fix && oae.crash_tank_fix && !stock.crash_tank_fix);
     assert_eq!(gwx.night_visibility, 0.5);
     assert_eq!(gwx.boat_collision_factor, 8.0);
     assert_eq!(gwx.repair_estimate_step, Some(3600.0));
     assert_eq!(gwx.air, AirModel::oxygen(2.0, 2.5));
-    assert_eq!(gwx.crew.knights_cross_boost, Some(0.25));
     assert!(!gwx.random_start_weather && gwx.sensor_factors.random_sonar == 0.0);
-    assert!(oae.crew.knights_cross_boost.is_none());
     // The visibility report's depths (`[REPORTS]`): GWX hides it, OAE's meter clears.
-    let reports = |id| report_rules(&ProfileSettings::built_in(id));
+    let reports = |id| report_rules(&vfs, &ProfileSettings::built_in(id));
     let (g, o) = (reports(ProfileId::Gwx), reports(ProfileId::Oae));
     assert_eq!(
         (g.visibility_hidden_below, g.visibility_clear_below),
@@ -53,6 +54,9 @@ fn tuning_from_the_built_in_profiles() {
         (None, Some(20.0))
     );
     assert_eq!(reports(ProfileId::Stock).visibility_hidden_below, None);
+    // The smoke report's group is the data's `Small Contact Min Size` (no file here: stock's 3).
+    assert_eq!(g.smoke.map(|r| r.group), Some(3));
+    assert_eq!(reports(ProfileId::Stock).smoke, None);
     // The living world: stock has no orders, packs, kill reports, fog grounding or
     // pack U-tanker rules (the observer, 2026-12-14); the packs as their documents say.
     let world = |id| world_rules(&ProfileSettings::built_in(id));
@@ -67,7 +71,7 @@ fn tuning_from_the_built_in_profiles() {
     );
     let (o, g) = (world(ProfileId::Oae), world(ProfileId::Gwx));
     assert_eq!(o.contact_report_interval_min, Some(55.0));
-    assert_eq!(g.contact_report_interval_min, Some(25.0));
+    assert_eq!(g.contact_report_interval_min, Some(55.0));
     assert!(o.intercept_orders && o.wolfpacks && o.pack_tanker && !o.boat_kill_reports);
     assert!(g.intercept_orders && g.wolfpacks && g.pack_tanker && !g.boat_kill_reports);
     assert_eq!(

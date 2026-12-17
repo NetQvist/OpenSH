@@ -91,24 +91,99 @@ impl AswConfig {
     }
 }
 
-/// Combined damage at which a ship drops out of the fight: it stops its engines and takes
-/// no further part, no hunting, no steering (twoteam/ai_escorts_spec_two_team.md 8.2 (A):
-/// "about 80 %"). Read against the hull's integrity (`damage`: the lower of strength and
-/// reserve buoyancy left).
-pub const DROP_OUT_DAMAGE: f64 = 0.8;
-/// Flooded share of the reserve buoyancy at which a ship drops out (8.2 (A): "buoyancy
-/// falls below half").
-pub const DROP_OUT_FLOODING: f64 = 0.5;
+/// A ship drops out of the fight for good (engines stopped, no hunting, no steering) when
+/// the `Flotability` of her typed damage boxes holding any water, however little, adds up
+/// to this (twoteam/ai_escorts_spec_two_team.md 8.2 (A)): each box of the class's `.zon`
+/// whose zone type has a non-zero `Flotability` (`data/Zones.cfg`) counts once with its
+/// type's value, so same-type boxes count again; a ship whose boxes total under it never
+/// drops out by flooding. Our flooding compartments are lengthwise splits of the hull
+/// without a type: a box holds water when the compartment its centre lies in does
+/// ([`FloatBox`], [`flotation_sum`]).
+pub const DROP_OUT_FLOTATION: f64 = 80.0;
+/// Without typed boxes (a class with no `.zon`, or none of its boxes typed): the share of
+/// the compartments holding water that stands in for the sum, *ours*.
+pub const DROP_OUT_FLOODED: f64 = 0.8;
+/// ... or when she lies more than this off upright (rad; 8.2 (A): 60°). Gun and rudder
+/// damage never cause a drop-out.
+pub const DROP_OUT_HEEL: f64 = 60.0 * std::f64::consts::PI / 180.0;
 
-/// True for a live AI ship out of the fight ([`DROP_OUT_DAMAGE`], [`DROP_OUT_FLOODING`]).
+/// A damage box of a class that carries `Flotability` (twoteam/ai_escorts_spec_two_team.md
+/// 8.2 (A)).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FloatBox {
+    /// Metres forward of midships (the centre of the box; model −Z is the bow).
+    pub along: f64,
+    /// Its zone type's `Flotability`.
+    pub flotability: f64,
+}
+
+/// The boxes of the class model `model` (`.dat` path) whose zone type has a `Flotability`,
+/// each once (*data*: the class's `.zon`, `data/Zones.cfg`).
+pub fn float_boxes(vfs: &Vfs, model: &str) -> Vec<FloatBox> {
+    let table = crate::air::parts::zones_of(vfs);
+    crate::fire::data::placed_boxes(vfs, model)
+        .into_iter()
+        .filter_map(|b| {
+            let def = table.0.zones.get(&u32::try_from(b.zone).ok()?)?;
+            (def.flotability > 0.0).then(|| FloatBox {
+                along: -(b.lo.z + b.hi.z) / 2.0,
+                flotability: def.flotability,
+            })
+        })
+        .collect()
+}
+
+/// The summed `Flotability` of the `boxes` lying in a compartment that holds any water:
+/// the hull of `length` m is split into `fill.len()` equal compartments, stern first (`fill`
+/// how full each is, 0..1); a box counts by the compartment its centre lies in.
+pub fn flotation_sum(boxes: &[FloatBox], length: f64, fill: &[f64]) -> f64 {
+    let n = fill.len();
+    if n == 0 || length <= 0.0 {
+        return 0.0;
+    }
+    boxes
+        .iter()
+        .filter(|b| {
+            let k = ((b.along / length + 0.5) * n as f64)
+                .floor()
+                .clamp(0.0, (n - 1) as f64);
+            fill[k as usize] > 0.0
+        })
+        .map(|b| b.flotability)
+        .sum()
+}
+
+/// True for a live AI ship out of the fight ([`DROP_OUT_FLOTATION`], [`DROP_OUT_HEEL`]).
 pub fn dropped_out(state: &SimState, id: UnitId) -> bool {
-    state
+    if !state
         .units
         .get(id.index())
         .is_some_and(|u| u.alive && !u.player && u.kind == UnitKind::Ship)
-        && state.damage.hull(id).is_some()
-        && (state.damage.integrity(id) <= 1.0 - DROP_OUT_DAMAGE
-            || state.damage.flooding(id) >= DROP_OUT_FLOODING)
+        || state.damage.hull(id).is_none()
+    {
+        return false;
+    }
+    // The flooded hull's list (the sea's rolling is not counted).
+    let heel = state.damage.posture(id).map_or(0.0, |p| p.list.abs());
+    if heel > DROP_OUT_HEEL {
+        return true;
+    }
+    let fill = state.damage.compartments(id);
+    match state.asw.floats.get(&state.class_of(id).model) {
+        Some(boxes) if !boxes.is_empty() => {
+            let length = state.damage.hull(id).map_or(0.0, |h| h.length);
+            flotation_sum(boxes, length, &fill) >= DROP_OUT_FLOTATION
+        }
+        _ => flooded_share(&fill) >= DROP_OUT_FLOODED,
+    }
+}
+
+/// The share of compartments holding any water (`fill`: how full each is, 0..1).
+pub fn flooded_share(fill: &[f64]) -> f64 {
+    if fill.is_empty() {
+        return 0.0;
+    }
+    fill.iter().filter(|&&f| f > 0.0).count() as f64 / fill.len() as f64
 }
 
 /// True while a ship is busy with contacts (twoteam/ai_escorts_spec_two_team.md 6.2 (A)):
@@ -233,6 +308,12 @@ pub struct AswState {
     /// restored scenario is equipped anew). Each group read them again before: 118 times
     /// in a career patrol's first load, 2 GB.
     pub(crate) library: Option<std::sync::Arc<AswLibrary>>,
+    /// The `Flotability` boxes of each ship class by model path ([`float_boxes`]; read by
+    /// [`equip`] / [`equip_units`], not saved).
+    pub(crate) floats: std::collections::HashMap<String, std::sync::Arc<Vec<FloatBox>>>,
+    /// The top of each ship's and boat's main model above its origin (the waterline, m) by
+    /// model path, for the aircraft's aim height (`air`; read with the boxes, not saved).
+    pub(crate) tops: std::collections::HashMap<String, f64>,
 }
 
 /// A charge that went off this tick: where, its rolled damage effect and its record, its
@@ -406,6 +487,7 @@ pub fn set_fit(state: &mut SimState, id: UnitId, fit: AswFit) {
     if let Some(row) = state.asw.rows.get_mut(id.index()) {
         row.launchers = fit.launchers;
         row.radar = fit.radar;
+        row.eye = fit.eye;
     }
 }
 
@@ -438,6 +520,44 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
     for id in state.ids() {
         let fit = lib.fit(vfs, state.class_of(id), state.fit_date(id, date));
         set_fit(state, id, fit);
+        load_floats(vfs, state, id);
+    }
+}
+
+/// The highest point of a model's parts above its origin (m); `None` when it has no part
+/// or the top is not above the waterline.
+fn model_top(m: &opensh_assets::Model) -> Option<f64> {
+    let top = m
+        .parts
+        .iter()
+        .map(|p| {
+            let opensh_core::bounds::Aabb { min: a, max: b } = p.mesh.bounds;
+            p.transform
+                .transform_point3(a)
+                .y
+                .max(p.transform.transform_point3(b).y)
+        })
+        .reduce(f32::max)?;
+    (top > 0.0).then_some(f64::from(top))
+}
+
+/// Reads the `Flotability` boxes and the model top of a unit's class once.
+fn load_floats(vfs: &Vfs, state: &mut SimState, id: UnitId) {
+    if !matches!(
+        state.units[id.index()].kind,
+        UnitKind::Ship | UnitKind::Submarine
+    ) {
+        return;
+    }
+    let model = state.class_of(id).model.clone();
+    if !state.asw.tops.contains_key(&model)
+        && let Some(top) = crate::data::boat_model(vfs, &model).and_then(|m| model_top(&m))
+    {
+        state.asw.tops.insert(model.clone(), top);
+    }
+    if state.units[id.index()].kind == UnitKind::Ship && !state.asw.floats.contains_key(&model) {
+        let boxes = std::sync::Arc::new(float_boxes(vfs, &model));
+        state.asw.floats.insert(model, boxes);
     }
 }
 
@@ -455,6 +575,7 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
     for &id in ids {
         let fit = lib.fit(vfs, state.class_of(id), state.fit_date(id, date));
         set_fit(state, id, fit);
+        load_floats(vfs, state, id);
     }
 }
 
@@ -478,10 +599,52 @@ pub(crate) struct AswScratch {
     jolted: Vec<UnitId>,
     /// One escort radar sweep's echoes: boat, time to hold it, position, velocity
     /// (`radar::sweep`).
-    seen: Vec<(UnitId, f64, DVec3, DVec3)>,
+    seen: Vec<(UnitId, f64, bool, DVec3, DVec3)>,
 }
 
 /// Deterministic number in [0, 1) for the ASW AI (seed, tick, unit, salt).
 pub(crate) fn roll(state: &SimState, tick: Tick, unit: UnitId, salt: u64) -> f64 {
     unit_random(state.seed, tick, unit, Stream::AswAi.salt() + salt)
+}
+
+#[cfg(test)]
+mod flotation_tests {
+    use super::*;
+
+    #[test]
+    fn flotation_counts_each_box_in_a_wet_compartment_once() {
+        // A 100 m hull in four compartments, stern first: boxes at -40 (30), -10 (40),
+        // 10 (40), 10 again (3) and 40 (30).
+        let boxes = [
+            FloatBox {
+                along: -40.0,
+                flotability: 30.0,
+            },
+            FloatBox {
+                along: -10.0,
+                flotability: 40.0,
+            },
+            FloatBox {
+                along: 10.0,
+                flotability: 40.0,
+            },
+            FloatBox {
+                along: 12.0,
+                flotability: 3.0,
+            },
+            FloatBox {
+                along: 40.0,
+                flotability: 30.0,
+            },
+        ];
+        assert_eq!(flotation_sum(&boxes, 100.0, &[0.0; 4]), 0.0);
+        // Water in the second compartment alone: its one box.
+        assert_eq!(flotation_sum(&boxes, 100.0, &[0.0, 0.1, 0.0, 0.0]), 40.0);
+        // The third holds two boxes: 43; with the second 83, past the drop-out sum.
+        assert_eq!(flotation_sum(&boxes, 100.0, &[0.0, 0.0, 0.2, 0.0]), 43.0);
+        assert!(flotation_sum(&boxes, 100.0, &[0.0, 0.1, 0.2, 0.0]) >= DROP_OUT_FLOTATION);
+        // All wet is the ship's total, 143; a ship totalling under 80 could never reach it.
+        assert_eq!(flotation_sum(&boxes, 100.0, &[1.0; 4]), 143.0);
+        assert_eq!(flotation_sum(&boxes[..1], 100.0, &[1.0; 4]), 30.0);
+    }
 }

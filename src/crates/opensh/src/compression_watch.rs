@@ -1,17 +1,23 @@
 //! The time-compression ceilings the game holds from the simulation's state while a
 //! situation lasts (`documentation/simulation/attention.md`, "Game-side triggers"): land
 //! close to the player's boat (`Main.cfg [TIME COMPRESSION] LandProximity`), an enemy
-//! hunting her (`HunterState`), a contact held on an enemy ship or submarine
-//! (`EnemyDetected`) or aircraft (`AirEnemyDetected`), an escort hunting her or depth
-//! charges falling (`PrayState`), damage still going on
-//! (`CriticalDamage`) and a station worn out (`CrewEfficiency`). While a situation lasts the
-//! compression cannot be raised past its value; when it ends the player may raise it again
-//! (nothing raises it by itself). ADR 0010: the simulation never reads the compression; this
+//! hunting her (`HunterState`), an escort hunting her or depth charges falling
+//! (`PrayState`), damage still going on (`CriticalDamage`) and a station worn out
+//! (`CrewEfficiency`). While a situation lasts the compression cannot be raised past its
+//! value; when it ends the player may raise it again (nothing raises it by itself). A new
+//! contact (`EnemyDetected`, `AirEnemyDetected`, any side) or a radio report that creates
+//! a new entry of the contact plot within [`RADIO_REPORT_RANGE_M`] of the boat
+//! (`RadioReport`; a report that only refreshes an entry still standing, a stale one too,
+//! cuts nothing) holds nothing: it cuts the compression once, at that moment, and the
+//! player may raise it again at once
+//! (twoteam/behaviour_spec_two_team.md 1.6 (A), twoteam/crew_reports_spec_two_team.md 2.6
+//! (A); those cuts are the attention events, `CompressionLimits::limit`, and
+//! `crate::sim_thread` for the reports). ADR 0010: the simulation never reads the compression; this
 //! watch only reads the state (the floor through the state's `SeabedSource`, the detection
 //! through `opensh_sim::attention::player_detected`, the player's sensor tracks, damage and
 //! crew) and never changes it, so a run's results are the same with or without it.
 //!
-//! Each situation is checked on its own interval (the land and the hunt, contacts and damage
+//! Each situation is checked on its own interval (the land and the hunt and damage
 //! every second, the crew every [`CREW_CHECK_SECONDS`]); the ceiling in between is the last
 //! one found. Each ceiling lasts only while its cause lasts (no hold time; land is looked
 //! for ahead on the course, [`land_ahead`], so turning away clears it). The ceilings hold
@@ -20,7 +26,7 @@
 use glam::DVec2;
 use opensh_sim::crew::{Compartment, EfficiencyLevel};
 use opensh_sim::state::ClassParams;
-use opensh_sim::{Side, SimState, TICKS_PER_SECOND, UnitId, UnitKind};
+use opensh_sim::{Side, SimState, TICKS_PER_SECOND, UnitId};
 
 use crate::profile::CompressionLimits;
 
@@ -35,6 +41,13 @@ pub const CREW_EFFICIENCY: u32 = 1;
 /// while the boat is hunted by an escort or depth-charged ([`prayed_on`]).
 pub const PRAY_STATE: u32 = 8;
 
+/// A radio contact report brings `RadioReport` only when what it names (the reported ship's
+/// own place, a group's leader's) is within this of the player's boat, metres, and only when
+/// it creates a new entry of the contact plot (twoteam/behaviour_spec_two_team.md 1.6 (A):
+/// "about 100 km", measured from the boat, twoteam/crew_reports_spec_two_team.md 2.6 (A);
+/// no data key carries it). The campaign applies it to the reports it hands out.
+pub const RADIO_REPORT_RANGE_M: f64 = 100_000.0;
+
 /// The look-ahead along the course, metres (twoteam/behaviour_spec_two_team.md 1.6 (A):
 /// "about 200 m"; no data key carries it; `documentation/open-values/sensors.md`).
 pub const LOOK_AHEAD_METRES: f64 = 200.0;
@@ -48,7 +61,7 @@ pub const KEEL_CLEARANCE: f64 = 5.0;
 const SAMPLE_STEP: f64 = 100.0;
 /// Simulation seconds between land checks (turning away clears it at once, so every second).
 pub const LAND_CHECK_SECONDS: u64 = 1;
-/// Simulation seconds between checks of the hunt, the contacts and the damage.
+/// Simulation seconds between checks of the hunt and the damage.
 pub const FAST_CHECK_SECONDS: u64 = 1;
 /// Simulation seconds between checks of the crew (fatigue changes over minutes).
 pub const CREW_CHECK_SECONDS: u64 = 10;
@@ -114,30 +127,6 @@ pub fn prayed_on(state: &SimState) -> bool {
         })
 }
 
-/// The enemy contacts the player's boat holds on its sensor tracks: (a ship or submarine,
-/// an aircraft). Live units of the other side only (neutrals do not hold compression).
-pub fn player_contacts(state: &SimState) -> (bool, bool) {
-    let Some(player) = state.player() else {
-        return (false, false);
-    };
-    let side = state.units[player.index()].side;
-    let (mut ship, mut air) = (false, false);
-    for c in state.sensors.contacts_of(player) {
-        let Some(u) = state.units.get(c.target.index()) else {
-            continue;
-        };
-        if !u.alive || u.removed || u.side == side || u.side == Side::Neutral {
-            continue;
-        }
-        match u.kind {
-            UnitKind::Ship | UnitKind::Submarine => ship = true,
-            UnitKind::Aircraft => air = true,
-            UnitKind::Torpedo => {}
-        }
-    }
-    (ship, air)
-}
-
 /// Damage still going on aboard the player's boat: a fire, or flooding not under control
 /// (`DamageState::flooding_unchecked`: a leak or hole still being worked on, or water the
 /// pumps cannot keep up with; *our reading* of `CriticalDamage` held: the damage the
@@ -166,22 +155,18 @@ pub fn crew_exhausted(state: &SimState) -> bool {
         .filter(|&c| crew.status(c).level == EfficiencyLevel::None)
         .any(|c| {
             let mut living = false;
-            let mut boost = 0.0f64;
             let rested: f64 = crew
                 .members
                 .iter()
                 .filter(|m| m.compartment == Some(c) && m.alive())
                 .map(|m| {
                     living = true;
-                    boost = boost.max(m.compartment_boost);
                     let mut fresh = m.clone();
                     fresh.fatigue = crew.rules.rank(m.grade).fatigue_min;
                     crew.effect(&fresh, c)
                 })
                 .sum();
-            living
-                && opensh_sim::crew::model::level(rested * (1.0 + boost.max(0.0)), crew.row(c))
-                    > EfficiencyLevel::None
+            living && opensh_sim::crew::model::level(rested, crew.row(c)) > EfficiencyLevel::None
         })
 }
 
@@ -195,10 +180,6 @@ pub struct CompressionWatch {
     hunted: bool,
     /// An escort hunts the boat or depth charges fall ([`prayed_on`]).
     pray: bool,
-    /// A contact held on an enemy ship or submarine.
-    ship_contact: bool,
-    /// A contact held on an enemy aircraft.
-    air_contact: bool,
     /// Damage going on ([`critical_damage`]).
     damaged: bool,
     /// A station worn out ([`crew_exhausted`]).
@@ -227,8 +208,6 @@ impl CompressionWatch {
             self.next_fast = every(FAST_CHECK_SECONDS);
             self.hunted(opensh_sim::attention::player_detected(state));
             self.prayed(prayed_on(state));
-            let (ship, air) = player_contacts(state);
-            self.contacts(ship, air);
             self.damaged = critical_damage(state);
         }
         if tick >= self.next_crew {
@@ -238,18 +217,12 @@ impl CompressionWatch {
         self.ceiling(limits)
     }
 
-    /// The lowest ceiling of the situations that hold (`None`: none). A contact's is not
-    /// below the player's minimum while it is switched on (the packs' Shift+N,
-    /// [`CompressionLimits::minimum`]).
+    /// The lowest ceiling of the situations that hold (`None`: none). Contacts hold none.
     pub fn ceiling(&self, limits: &CompressionLimits) -> Option<u32> {
-        let minimum = limits.minimum.filter(|_| limits.minimum_on);
-        let contact = |c: u32| minimum.map_or(c, |m| c.max(m));
         [
             self.land.then_some(limits.land_proximity),
             self.hunted.then_some(limits.hunter_state),
             self.pray.then_some(limits.pray_state),
-            self.ship_contact.then(|| contact(limits.enemy_detected)),
-            self.air_contact.then(|| contact(limits.air_enemy_detected)),
             self.damaged.then_some(limits.critical_damage),
             self.exhausted.then_some(limits.crew_efficiency),
         ]
@@ -272,12 +245,6 @@ impl CompressionWatch {
     /// One pray check: an escort hunts the boat or depth charges fall.
     pub fn prayed(&mut self, pray: bool) {
         self.pray = pray;
-    }
-
-    /// One contact check: an enemy ship or submarine held, an enemy aircraft held.
-    pub fn contacts(&mut self, ship: bool, air: bool) {
-        self.ship_contact = ship;
-        self.air_contact = air;
     }
 
     /// Sets the damage and crew situations ([`Self::check`] reads them from the state).

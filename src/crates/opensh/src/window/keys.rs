@@ -120,7 +120,8 @@ pub(super) fn key_action(code: KeyCode, shift: bool) -> Option<Action> {
         KeyCode::KeyE => Action::BlowBallast,
         KeyCode::KeyP => Action::PeriscopeDepth,
         KeyCode::KeyD if shift => Action::DepthStep(-DEPTH_STEP),
-        KeyCode::KeyD => Action::DepthStep(DEPTH_STEP),
+        // D: the data's `Dive`, on down towards `MaxDepth` (observed; not a 10 m step).
+        KeyCode::KeyD => Action::Dive,
         KeyCode::KeyA => Action::MaintainDepth,
         KeyCode::KeyC => Action::CrashDive,
         KeyCode::Enter | KeyCode::NumpadEnter => Action::Fire(FireSpec::default()),
@@ -392,10 +393,10 @@ impl Game {
             KeyCode::F1 => self.toggle_help(),
             // The data's `Toggle_hydrophone_view`: the sound station (`crate::hydrophone`).
             KeyCode::KeyH if !self.input.shift && !self.input.ctrl => self.toggle_hydrophone(),
-            // Radar on/off: the data binds no key (`Radar_toggle_on_off`); ours.
-            KeyCode::KeyR if self.input.shift => self.order(Action::Radar(None)),
+            // Radar on/off has no key (twoteam/behaviour_spec_two_team.md 8.6 (A)): the
+            // room's switch only.
             // The data's `Radar_view` / `Toggle_radar_view`: the radar page.
-            KeyCode::KeyR => {
+            KeyCode::KeyR if !self.input.shift => {
                 self.hud.radar_page = self.hud.radar_page.is_none().then_some(0);
                 self.hud.dirty = true;
             }

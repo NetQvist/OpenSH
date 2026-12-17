@@ -27,7 +27,7 @@ missions run on top of it). The rules below are what OpenSH implements; each is 
 its evidence level.
 
 ### Random layer (RND)
-- Spawn attempts at `entry + DelayMin + k * DelayMinInterv` (minutes) for `k = 1, 2, ...` (the first roll is one interval after the start, twoteam/behaviour_spec_two_team.md 9.1a; no interval: one attempt at `k = 0`)
+- Spawn attempts at `entry + k * DelayMinInterv` (minutes) for `k = 1, 2, ...` (the first roll is one interval after the group's own entry date and time; `DelayMin` has no effect on a random group; twoteam/behaviour_spec_two_team.md 9.1 (A?); no interval: one attempt at `k = 0`)
   while inside `[GameEntry, GameExit)`; each succeeds with the group's `SpawnProbability`.
   Likely, from the key names and value ranges (`notes/formats/mis/README.md`). Plausibility check
   only: the intervals of the convoy templates are consistent with the historical sailing
@@ -84,7 +84,7 @@ order, area or thread count.
 ## Movement
 Positions are map metres (`Long`, `Lat`; 120 km per degree on both axes) and routes run on
 straight lines in map space, the same space the sim moves units in. A waypoint's `Speed`
-applies from that waypoint on; 0 keeps the current speed. `Loop = L` at waypoint `k` sends
+applies from that waypoint on; a missing `Speed` key keeps the current speed, a `Speed` of 0 stops the unit at that waypoint for good (twoteam/behaviour_spec_two_team.md 9.4 (A); in the layers as in a mission). `Loop = L` at waypoint `k` sends
 the unit to waypoint `L` (0-based) with `LoopProbability` percent, else to `k + 1`; most
 jumps in the random layer point forward (route alternatives), the rest back (patrol
 cycles). Deterministic cycles are fast-forwarded, so years of patrol loops cost one lap.

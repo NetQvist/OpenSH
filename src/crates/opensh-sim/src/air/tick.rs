@@ -33,9 +33,55 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
         let goal = goal(state, id, events);
         let p = state.air.rows[i].params.clone().expect("aircraft row");
+        let attacking = state.air.rows[i].mode == AirMode::Attack;
+        let breaking_away = attacking && state.air.rows[i].phase == AttackPhase::Breakaway;
+        // An attack dive (not a level bomber) may sink as fast as it flies: the line to the
+        // aim point below the target is steep at first (twoteam/behaviour_spec_two_team.md
+        // 11.5 (A)).
+        let diving = attacking && !breaking_away && !p.level_bomber;
+        let target_at = state.air.rows[i]
+            .target
+            .map(|t| horizontal(state.bodies[t.index()].position - state.bodies[i].position));
         let body = &mut state.bodies[i];
         let before = body.position;
-        flight::fly(body, &goal, p.min_speed, p.max_speed, DT);
+        let climb = if breaking_away {
+            (body.speed * PULL_OUT_ANGLE.tan()).max(flight::CLIMB_RATE)
+        } else {
+            flight::CLIMB_RATE
+        };
+        let sink = if diving {
+            body.speed.max(flight::DESCENT_RATE)
+        } else {
+            flight::DESCENT_RATE
+        };
+        // Within half the reach the dive steers with the elevator, looking at the target
+        // (at most 3 km ahead; 11.5 (A?)).
+        let steering = diving && target_at.is_some_and(|d| d <= think::run_in(&p) / 2.0);
+        let look = target_at.unwrap_or(0.0);
+        let elevator = &mut state.air.rows[i].elevator;
+        if !steering {
+            *elevator = 0.0;
+        }
+        let dive = steering.then_some((look, elevator));
+        let body = &mut state.bodies[i];
+        flight::fly_with(
+            body,
+            &goal,
+            (p.min_speed, p.max_speed),
+            (climb, sink),
+            dive,
+            DT,
+        );
+        // The dive aims at the point below the target's top; the aircraft itself never goes
+        // below the attack's floor (11.5 (A)): it levels off there, also when its last store
+        // has gone and it turns for home still in the dive.
+        let floor = p.min_height.max(super::ATTACK_HEIGHT_FLOOR);
+        let in_dive = diving || body.vertical_speed < -flight::DESCENT_RATE;
+        if in_dive && body.position.y < floor {
+            body.position.y = floor;
+            body.vertical_speed = body.vertical_speed.max(0.0);
+            body.pitch = body.pitch.max(0.0);
+        }
         let flown = (body.position - before).length();
         let burn = (body.speed / p.cruise_speed.max(1.0)).powi(2).max(1.0);
         let r = &mut state.air.rows[i];

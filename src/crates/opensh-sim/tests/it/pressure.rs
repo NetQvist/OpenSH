@@ -1,11 +1,14 @@
-//! Pressure damage below the crush depth, fitted to the observer's figures (2026-12-12; stock
-//! Type VIIC, `MaxDepth` 300 m): no damage on a healthy hull until about 240 m; holding
-//! 300 m she lasts 3½–4 min, at 350 m about 2 min; at about 80 % hull the damage starts at
-//! about 195 m, at half hull about 125 m (`documentation/simulation/damage.md`, "Damage").
+//! Pressure damage (twoteam/diving_spec_two_team.md 8.2, 8.3 (A)): the effective crush depth
+//! is 10 m plus the rest of the hull's own crush depth (the `.zon`'s, here the stand-in
+//! class's `MaxDepth` 300 m) times the hull's remaining strength; the hull wears from seven
+//! tenths of it at the centre of mass, in a straight line to the `CrashSpeed` share at the
+//! crush depth (`documentation/simulation/damage.md`, "Crush depth"). The observer's
+//! figures (stock VIIC: safe to about 240 m, 3½–4 min at 300 m, about 2 min at 350 m) are
+//! printed beside ours, not asserted.
 
 use crate::common::boat_class;
 use glam::DVec3;
-use opensh_sim::damage::{CRUSH_LOSS, CRUSH_ONSET};
+use opensh_sim::damage::{CRUSH_FLOOR_DEPTH, CRUSH_START};
 use opensh_sim::{
     Body, Side, SimEvent, SimEventKind, SimState, TICKS_PER_SECOND, UnitId, UnitKind, step,
 };
@@ -46,12 +49,19 @@ fn hold(s: &mut SimState, id: UnitId, keel: f64, limit: f64) -> (Option<f64>, Ve
     (None, events)
 }
 
+/// Keel depth whose centre of mass (half the stand-in's 4.5 m surfaced draught above
+/// the keel) is at `centre`.
+fn keel_for(centre: f64) -> f64 {
+    centre + 0.5 * 4.5
+}
+
 #[test]
-fn healthy_hull_is_safe_to_240_m() {
+fn healthy_hull_wears_from_seven_tenths_of_its_crush_depth() {
     let (mut s, id) = boat();
     let crush = s.damage.crush_depth(id).unwrap();
-    assert!((crush - 240.0).abs() < 1e-9, "{crush}");
-    let (lost, events) = hold(&mut s, id, 238.0, 600.0);
+    assert!((crush - 300.0).abs() < 1e-9, "{crush}");
+    let start = CRUSH_START * crush;
+    let (lost, events) = hold(&mut s, id, keel_for(start - 2.0), 300.0);
     assert!(lost.is_none());
     assert!(s.damage.integrity(id) > 0.999, "{}", s.damage.integrity(id));
     assert!(
@@ -59,57 +69,81 @@ fn healthy_hull_is_safe_to_240_m() {
             .iter()
             .any(|e| matches!(e.kind, SimEventKind::CrushDepth { .. }))
     );
+    let (mut s, id) = boat();
+    hold(&mut s, id, keel_for(start + 10.0), 60.0);
+    assert!(s.damage.integrity(id) < 1.0);
 }
 
 #[test]
 fn time_to_loss_at_300_and_350_m() {
     let (mut s, id) = boat();
-    let (t300, events) = hold(&mut s, id, 300.0, 600.0);
+    let (t300, events) = hold(&mut s, id, 300.0, 3600.0);
     let t300 = t300.expect("lost at 300 m");
     let (mut s, id) = boat();
-    let (t350, _) = hold(&mut s, id, 350.0, 600.0);
+    let (t350, _) = hold(&mut s, id, 350.0, 3600.0);
     let t350 = t350.expect("lost at 350 m");
-    println!("time to loss: 300 m {t300:.0} s, 350 m {t350:.0} s");
-    assert!((210.0..=240.0).contains(&t300), "{t300}");
-    assert!((105.0..=135.0).contains(&t350), "{t350}");
-    // The crew hears the hull: a crush-depth warning every 10 s while below it.
+    println!(
+        "time to loss: 300 m {t300:.0} s, 350 m {t350:.0} s (observed in the original stock \
+         game: about 210-240 s and 120 s)"
+    );
+    assert!(t350 < t300, "{t350} {t300}");
+    // The crew hears the hull: a crush-depth warning every 10 s while it wears.
     let warnings = events
         .iter()
         .filter(|e| matches!(e.kind, SimEventKind::CrushDepth { .. }))
         .count();
-    assert!(warnings >= 20, "{warnings}");
+    assert!(warnings >= (t300 / 10.0) as usize - 1, "{warnings}");
 }
 
 #[test]
-fn wear_is_gradual_then_lost_at_once() {
+fn wear_grows_as_the_hull_weakens() {
     let (mut s, id) = boat();
-    // Half-way to the break at 300 m she is worn but whole.
-    let (lost, _) = hold(&mut s, id, 300.0, 110.0);
-    assert!(lost.is_none());
-    let mid = s.damage.integrity(id);
-    assert!((0.2..0.95).contains(&mid), "{mid}");
+    hold(&mut s, id, 300.0, 30.0);
+    let a = 1.0 - s.damage.integrity(id);
+    hold(&mut s, id, 300.0, 30.0);
+    let b = 1.0 - s.damage.integrity(id) - a;
+    println!("hull lost at 300 m: first 30 s {a:.4}, next 30 s {b:.4}");
+    assert!(b > a, "{a} {b}");
     assert!(s.units[id.index()].alive);
 }
 
 #[test]
 fn a_damaged_hull_is_hurt_shallower() {
-    let onset = |hull: f64| 300.0 * (CRUSH_ONSET - CRUSH_LOSS * (1.0 - hull));
-    // The observer: about 195 m at 80 % hull, about 125 m at half hull.
-    assert!((onset(0.8) - 195.0).abs() < 3.0, "{}", onset(0.8));
-    assert!((onset(0.5) - 125.0).abs() < 3.0, "{}", onset(0.5));
-    // In the simulation: wear the hull at depth, then read the crush depth back.
+    let crush = |hull: f64| CRUSH_FLOOR_DEPTH + (300.0 - CRUSH_FLOOR_DEPTH) * hull;
+    // Half strength: about half the depth (spec 8.2).
+    assert!((crush(0.5) - 155.0).abs() < 1e-9);
     let (mut s, id) = boat();
     hold(&mut s, id, 300.0, 90.0);
     let hull = s.damage.integrity(id);
-    let crush = s.damage.crush_depth(id).unwrap();
-    println!("after 90 s at 300 m: hull {hull:.3}, crush depth {crush:.1} m");
-    assert!(
-        (crush - onset(hull)).abs() < 0.5,
-        "{crush} vs {}",
-        onset(hull)
-    );
-    // Above the new crush depth the wear stops.
+    let now = s.damage.crush_depth(id).unwrap();
+    println!("after 90 s at 300 m: hull {hull:.3}, crush depth {now:.1} m");
+    assert!((now - crush(hull)).abs() < 0.5, "{now} vs {}", crush(hull));
+    // Above the start of the wear it stops.
     let before = s.damage.integrity(id);
-    hold(&mut s, id, crush - 2.0, 60.0);
+    hold(&mut s, id, keel_for(CRUSH_START * now - 2.0), 60.0);
     assert!(s.damage.integrity(id) >= before - 1e-9);
+}
+
+/// OAE spreads the player boat's own crush depth once per mission by up to
+/// `Tuning::crush_depth_spread` either way (twoteam/diving_spec_two_team.md 8.5 (A)): the
+/// spread is fixed for the scenario's seed and stays within the share.
+#[test]
+fn crush_depth_spread_is_fixed_per_mission_and_within_its_share() {
+    let mut seen = Vec::new();
+    for seed in 0..8 {
+        let (mut s, id) = boat();
+        s.seed = seed;
+        s.tuning.crush_depth_spread = Some(0.05);
+        let mut events = Vec::new();
+        step(&mut s, &[], &mut events);
+        let first = s.damage.crush_depth(id).unwrap();
+        for _ in 0..10 {
+            step(&mut s, &[], &mut events);
+        }
+        assert_eq!(s.damage.crush_depth(id).unwrap(), first);
+        let own = CRUSH_FLOOR_DEPTH + (300.0 - CRUSH_FLOOR_DEPTH);
+        assert!((first - own).abs() <= 0.05 * 300.0 + 1e-9, "{first}");
+        seen.push(first);
+    }
+    assert!(seen.iter().any(|&c| (c - seen[0]).abs() > 1e-6), "{seen:?}");
 }

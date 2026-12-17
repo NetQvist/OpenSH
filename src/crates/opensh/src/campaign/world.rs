@@ -63,8 +63,6 @@ const AI_SHOT_INTERVAL: f64 = 600.0;
 const AI_TORPEDO_DEPTH: f64 = 3.0;
 /// A torpedo that ends this close to a ship struck it (m). *Guess*: half a long hull.
 const STRIKE_RADIUS_M: f64 = 120.0;
-/// A pack boat brought into the bubble starts this far from its convoy (m; twoteam/behaviour_spec_two_team.md 4.14 (A)).
-const PACK_SPAWN_M: f64 = world::pack_gate::APPEAR_M;
 
 /// Minutes until headquarters answers the player's contact report ("Contact report
 /// received. Good work!", 4196), least and most (rolled). *Ours*, from the observer's
@@ -183,6 +181,13 @@ pub struct WorldRun {
     /// The contact reports heard while they stand (the data's decay times), for stock's
     /// "Report contacts" (not saved: a loaded patrol starts with none).
     heard: Vec<world::ContactReport>,
+    /// The groups the boat's own sensors held lately: radio news of them is ignored
+    /// ([`world::HeldGroups`], twoteam/crew_reports_spec_two_team.md 2.4 (A)).
+    held: world::HeldGroups,
+    /// A radio contact report about something within
+    /// [`crate::compression_watch::RADIO_REPORT_RANGE_M`] of the boat came in since the
+    /// last [`Self::take_radio_cut`] (it cuts the time compression once).
+    radio_cut: bool,
     /// Pack boats brought into the bubble (names).
     pack_spawned: Vec<String>,
     /// AI torpedoes running.
@@ -275,6 +280,8 @@ impl WorldRun {
             port_foreign: false,
             friends: Vec::new(),
             heard: Vec::new(),
+            held: world::HeldGroups::default(),
+            radio_cut: false,
             pack_spawned: Vec::new(),
             ai_torpedoes: Vec::new(),
             struck: Vec::new(),
@@ -326,6 +333,23 @@ impl WorldRun {
         at >= self.next_report
     }
 
+    /// Notes the entries (`pack_key`s, with whether the group is a lone ship and whether
+    /// the lookouts or radar hold it) the boat's own sensors hold at game second `now`:
+    /// radio news of an entry whose sensor mark is under 90 s old is ignored
+    /// ([`world::HeldGroups`]). Lookouts and radar hold an entry for the data's precise
+    /// decay time, the hydrophone and the sonar alone for the imprecise one.
+    pub fn note_held(&mut self, groups: impl IntoIterator<Item = (u64, bool, bool)>, now: f64) {
+        let c = self.reports.contacts;
+        for (group, single, precise) in groups {
+            let decay = if precise {
+                c.precise_decay_s
+            } else {
+                c.imprecise_decay_s
+            };
+            self.held.note(group, now, single, decay);
+        }
+    }
+
     /// The data set's switches this world runs under.
     pub fn rules(&self) -> &world::WorldRules {
         &self.world_rules
@@ -353,6 +377,30 @@ impl WorldRun {
         let t = super::career::class_figures(vfs, catalog, class).tonnage;
         self.tonnage.insert(class.to_string(), t);
         t
+    }
+
+    /// A radio contact report heard with the boat at `boat`: one about something within
+    /// [`crate::compression_watch::RADIO_REPORT_RANGE_M`] of the boat cuts the time
+    /// compression once (twoteam/behaviour_spec_two_team.md 1.6 (A), measured from the
+    /// boat: twoteam/crew_reports_spec_two_team.md 2.6 (A)).
+    fn note_radio_report(&mut self, report: &world::ContactReport, boat: WorldPos) {
+        // Only a report that creates a new entry of the contact plot cuts it; one that
+        // refreshes an entry still standing, a stale one too, changes nothing
+        // (twoteam/crew_reports_spec_two_team.md 2.6 (A)).
+        let fresh =
+            !world::plot_holds(&self.heard, report.group, report.at, &self.reports.contacts);
+        if fresh
+            && report.position.horizontal_distance(boat)
+                <= crate::compression_watch::RADIO_REPORT_RANGE_M
+        {
+            self.radio_cut = true;
+        }
+    }
+
+    /// Whether a radio contact report came in near the boat since the last call (the
+    /// simulation thread then cuts the compression to `RadioReport`, once).
+    pub fn take_radio_cut(&mut self) -> bool {
+        std::mem::take(&mut self.radio_cut)
     }
 
     fn say(&mut self, t: CampaignTime, text: String) {
@@ -414,9 +462,7 @@ impl WorldRun {
         self.wind = wind_speed(state);
         self.orders.conditions = world::PackConditions {
             wind: self.wind,
-            speed_kn: state.player().map_or(0.0, |p| {
-                state.bodies[p.index()].speed.abs() * opensh_core::units::MS_TO_KNOTS
-            }),
+            at: centre,
         };
         self.air_weather = air_weather(state);
         // The enemy detecting the boat raises its air strike probability (*data*:
@@ -437,19 +483,23 @@ impl WorldRun {
             self.next_report = now + REPORT_INTERVAL;
             let reach = self.reports.contacts.reach_m();
             let groups = campaign.spawns_in(t, &Area::around(centre, reach), self.seed);
-            let scan = self.reports.scan(&groups, t, boat, PLAYER_SIDE);
+            let mut scan = self.reports.scan(&groups, t, boat, PLAYER_SIDE);
+            // News of a contact the boat's own sensors held in the last 90 s is ignored.
+            self.held.filter(&mut scan.reports, now);
             let c = self.reports.contacts;
             let keep = c.important_decay_min.max(c.opportunity_decay_min);
             self.heard.retain(|r| ((t.0 - r.at.0) as f64) <= keep);
-            self.heard.extend(scan.reports.iter().cloned());
             for r in &scan.reports {
                 self.stats.reports += 1;
+                self.note_radio_report(r, boat);
                 let line = r.text(&self.texts);
                 self.say(t, line);
                 for e in self.orders.on_report(r, centre, &scan.friends, &self.texts) {
                     self.order_event(t, e);
                 }
             }
+            // The entries stand from now on: later reports of them only refresh them.
+            self.heard.extend(scan.reports.iter().cloned());
             self.friends = scan.friends;
             self.abstract_attacks(vfs, catalog, &groups, t, in_bubble);
         }

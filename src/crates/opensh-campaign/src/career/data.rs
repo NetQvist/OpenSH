@@ -6,7 +6,7 @@ use opensh_vfs::Vfs;
 use super::berths::{Berth, base_key, load_berths};
 use super::*;
 use crate::awards::{Aces, medal_scores};
-use crate::barracks::{Barracks, BarracksRules, Rosters, start_tier};
+use crate::barracks::{Barracks, BarracksRules, PatrolTally, Rosters, start_tier_of};
 use crate::flotilla::{Flotilla, FlotillaTable, year_month, year_month_of};
 use crate::refit::{BoatFit, Catalogue};
 use crate::time::{CampaignTime, MINUTES_PER_DAY};
@@ -80,8 +80,12 @@ impl CareerData {
             career.fit = self.year_fit(career.boat, year);
         }
         if career.barracks.men.is_empty() {
-            career.barracks =
-                Barracks::new_crew(&self.rosters, &self.crew, career.boat.0, start_tier(year));
+            career.barracks = Barracks::new_crew(
+                &self.rosters,
+                &self.crew,
+                career.boat.0,
+                start_tier_of(career.boat.0, year),
+            );
             if !career.barracks.men.is_empty() {
                 career.sync_crew_count();
             }
@@ -128,7 +132,7 @@ impl CareerData {
         let fl = self.flotilla(f)?;
         let base = fl.base_at(year_month_of(start))?;
         let patrol = number.saturating_sub(1);
-        let grid = fl.patrol_grid(start, patrol, seed).or_else(|| {
+        let grid = fl.patrol_grid(start, patrol, seed, boat.0).or_else(|| {
             let g = self.flotillas.replacement_grid(f, start, patrol, seed)?;
             tracing::info!(grid = %g, "no grid in the flotilla's pool: a replacement");
             Some(g)
@@ -237,7 +241,7 @@ impl CareerData {
             barracks: Barracks::default(),
             decorations: Vec::new(),
             log: Vec::new(),
-            other_boats: Vec::new(),
+            patrol_deaths: 0,
         };
         c.log(LogEvent::Started);
         self.complete(&mut c);
@@ -255,6 +259,21 @@ impl CareerData {
         hull: f64,
         lost: bool,
     ) -> PatrolRecord {
+        self.finish_patrol_as(career, tracker, end, hull, lost, !lost)
+    }
+
+    /// [`Self::finish_patrol`] with the patrol's "completed" mark given: it ended normally
+    /// with the boat afloat and a friendly base within about 25 km (twoteam/
+    /// behaviour_spec_two_team.md 4.10 (A)); a lost boat's patrol never is.
+    pub fn finish_patrol_as(
+        &self,
+        career: &mut Career,
+        tracker: &PatrolTracker,
+        end: CampaignTime,
+        hull: f64,
+        lost: bool,
+        completed: bool,
+    ) -> PatrolRecord {
         let r = &self.rules;
         let done = (tracker.reached.is_some(), tracker.station_done.is_some());
         let account = RenownAccount::of(r, &tracker.kills, tracker.aircraft_kills, done, lost)
@@ -271,6 +290,8 @@ impl CareerData {
             kills: tracker.kills.clone(),
             renown,
             hull: hull.clamp(0.0, 1.0),
+            deaths: std::mem::take(&mut career.patrol_deaths),
+            completed: completed && !lost,
         };
         career.renown += renown;
         // The decorations' score: the positive items only (4.10); the rank goes by the
@@ -290,9 +311,22 @@ impl CareerData {
         }
         career.rank = rank;
         career.decorate(&self.medal_scores, end);
+        career.further_awards(end);
         if !lost {
             let tonnage: f64 = record.kills.iter().map(|k| k.tonnage).sum();
-            career.crew_after_patrol(&self.crew, renown, tonnage);
+            career.crew_after_patrol(
+                &self.crew,
+                &PatrolTally {
+                    renown,
+                    tonnage,
+                    ships: record
+                        .kills
+                        .iter()
+                        .filter(|k| matches!(k.kind, KillKind::Merchant | KillKind::Warship))
+                        .count() as u32,
+                    aircraft: tracker.aircraft_kills,
+                },
+            );
         }
         if lost {
             career.ended = Some(CareerEnd::BoatLost);

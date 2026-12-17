@@ -33,6 +33,7 @@ impl Row {
                 Vec::new()
             },
             depths,
+            hull_crush: None,
             flood: hull.and_then(|h| h.ship).map(|m| ship::Flood::new(&m)),
             spans,
             outer: if submarine {
@@ -84,8 +85,9 @@ impl Row {
         }
     }
 
-    /// Whether the crew compartment `at` is destroyed or flooded to `share` of its capacity
-    /// (false for rooms outside the pressure hull, absent rooms and ships).
+    /// Whether the crew compartment `at` is destroyed, damaged to
+    /// [`repair::WRECKED_ROOM`] or flooded to `share` of its capacity (false for rooms
+    /// outside the pressure hull, absent rooms and ships).
     pub(crate) fn ruined(&self, at: crate::crew::Compartment, share: f64) -> bool {
         if self.hull.is_none_or(|h| !h.submarine) {
             return false;
@@ -95,7 +97,45 @@ impl Row {
         else {
             return false;
         };
-        self.destroyed[c] || self.flooded[c] >= share * self.capacity[c]
+        self.destroyed[c]
+            || self.flooded[c] >= share * self.capacity[c]
+            || self.zone_damage[c] >= repair::WRECKED_ROOM * self.zone(c).hit_points * ZONE_HP_SCALE
+    }
+
+    /// Compartment `c`'s damage rose from `was` (charge units): a submarine's room passing
+    /// [`repair::WRECKED_ROOM`] of its hit points is lost: `CompartmentDestroyed` once
+    /// (the player hears 634 "%s destroyed, sir!"; the men in it are lost, `crew::update`);
+    /// at whole damage it counts as fully holed (`destroyed`, its open hull floods it in
+    /// `FloodingTime`). A ship's compartment reports at whole damage
+    /// (twoteam/damage_control_spec_two_team.md 3.1, 4.1, 5.4 (A)).
+    pub(super) fn wreck(
+        &mut self,
+        unit: UnitId,
+        c: usize,
+        was: f64,
+        tick: Tick,
+        events: &mut Vec<SimEvent>,
+    ) {
+        let zone = *self.zone(c);
+        let cap = zone.hit_points * ZONE_HP_SCALE;
+        let lost = if self.hull.is_some_and(|h| h.submarine) {
+            repair::WRECKED_ROOM * cap
+        } else {
+            cap
+        };
+        if was < lost && self.zone_damage[c] >= lost {
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::CompartmentDestroyed {
+                    unit,
+                    compartment: c as u8,
+                },
+            });
+        }
+        if !self.destroyed[c] && self.zone_damage[c] >= cap {
+            self.destroyed[c] = true;
+            self.inflow[c] += self.capacity[c] / zone.flooding_time.max(1.0);
+        }
     }
 
     /// Whether boat compartment `c` exists on this boat (ships: every compartment).
@@ -270,6 +310,16 @@ impl Row {
         } else {
             h.clamp(0.0, 1.0)
         }
+    }
+
+    /// Remaining health of item `k` by its hit points alone: 0 only when destroyed, not
+    /// cut off at the "not working" threshold (a fuel tank keeps that share of its fuel;
+    /// twoteam/behaviour_spec_two_team.md 1.8 (A)).
+    pub(super) fn item_condition(&self, k: usize) -> f64 {
+        if self.item_destroyed[k] {
+            return 0.0;
+        }
+        (1.0 - self.item_damage[k] / (self.equipment[k].hit_points * ZONE_HP_SCALE)).clamp(0.0, 1.0)
     }
 
     /// Health of an aggregate system (1 without items).

@@ -18,7 +18,7 @@ use crate::tuning::AttentionCaps;
 /// Why the player's attention is wanted.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AttentionReason {
-    /// The player gained a contact on a non-Axis unit.
+    /// The player gained a contact on a unit (any side).
     EnemyContact {
         /// The unit seen.
         target: UnitId,
@@ -195,13 +195,12 @@ pub fn update(state: &SimState, first: usize, events: &mut Vec<SimEvent>) {
 /// The attention events of player boat `player` among `events` (a step of [`update`]).
 fn raise_for(state: &SimState, player: UnitId, events: &[SimEvent], raised: &mut Vec<SimEvent>) {
     let here = state.bodies[player.index()].position;
-    let own_side = state.units[player.index()].side;
     let distance = |p: glam::DVec3| (p.x - here.x).hypot(p.z - here.z);
     for event in events {
         let reason = match event.kind {
-            SimEventKind::ContactGained { observer, target }
-                if observer == player && state.units[target.index()].side != own_side =>
-            {
+            // A new contact cuts the compression once, whatever its side (neutral and
+            // friendly ones too; twoteam/behaviour_spec_two_team.md 1.6 (A)).
+            SimEventKind::ContactGained { observer, target } if observer == player => {
                 Some(AttentionReason::EnemyContact { target })
             }
             SimEventKind::AircraftAttacking { aircraft, target }
@@ -308,9 +307,9 @@ pub fn boat_detected(state: &SimState, player: UnitId) -> bool {
 
 /// Seconds until an enemy detects the player's boat (the stealth meter's reading; its
 /// levels are named by minutes, `3 min - highest` to `1000 min - lowest`, data): 0 while
-/// [`player_detected`], else the shortest time still needed by a live enemy unit whose
-/// sensors are building up a detection of the boat; `None` with no enemy in reach (the
-/// meter's lowest level). Observed: green at flank with nothing near, orange then red
+/// [`player_detected`], else the shortest mean time to a detection over the live enemy
+/// units whose sensors have a chance at the boat now (one over the detection rate,
+/// `sensors::detect`); `None` with no enemy in reach (the meter's lowest level). Observed: green at flank with nothing near, orange then red
 /// about 30 s after flank with destroyers near.
 pub fn player_detection_time(state: &SimState) -> Option<f64> {
     detection_time(state, state.player()?)

@@ -31,9 +31,7 @@ use opensh_vfs::Vfs;
 use crate::layers::Layer;
 use crate::spawn::GroupKey;
 
-pub use attacks::{
-    AttackRules, Attackers, BoatAttack, BoatAttacks, BoatTally, PackAttacker, SunkShip,
-};
+pub use attacks::{AttackRules, Attackers, BoatAttack, BoatAttacks, PackAttacker, SunkShip};
 pub use land::site_specs;
 pub(crate) use orders::line as roll_line;
 pub use orders::{
@@ -42,7 +40,8 @@ pub use orders::{
 pub use pack_gate::PackConditions;
 pub use reports::{
     ContactKind, ContactReport, ContactReports, ContactSize, ContactSizes, FriendlyBoat,
-    RadioContacts, ReportScan, Reporter, nearest_contact_line, nearest_radio_contact,
+    HELD_NEWS_IGNORED_S, HeldGroups, RadioContacts, ReportScan, Reporter, nearest_contact_line,
+    nearest_radio_contact, plot_holds,
 };
 pub use resupply::{
     DockKind, DockRefusal, OperationStep, ResupplyRules, ResupplyState, SupplyPoint, TankerSupply,
@@ -235,6 +234,108 @@ pub mod text_ids {
     pub const OWN_CREW_CAPTURED: u32 = 90219;
     /// Headquarters' name as a radio sender (all sets).
     pub const BDU: u32 = 4193;
+    /// The radio log's heading of a headquarters message ("Radio Message", all sets).
+    pub const RADIO_MESSAGE: u32 = 4190;
+    /// The message log's line for a headquarters message received ("Radio Message
+    /// Received", all sets).
+    pub const RADIO_RECEIVED: u32 = 4191;
+    /// The layout of a headquarters message (`From: %s|To: %s|%s`: sender, receiver, text).
+    pub const MESSAGE_LAYOUT: u32 = 4192;
+    /// The radio log's heading of a radio contact report ("Radio Contact Report").
+    pub const RADIO_CONTACT_REPORT: u32 = 4194;
+}
+
+/// Marks a headquarters line that is a radio contact report, in the logs that hold lines as
+/// plain text ([`WorldTexts::hq_contact_line`], [`RadioFormat::entry`]); an invisible
+/// character, removed by [`plain`].
+pub const CONTACT_MARK: char = '\u{2063}';
+
+/// The line without [`CONTACT_MARK`].
+pub fn plain(line: &str) -> &str {
+    line.strip_prefix(CONTACT_MARK).unwrap_or(line)
+}
+
+/// A radio log line as the radio messages page and the message log show it
+/// (twoteam/crew_reports_spec_two_team.md 8.3 (A)).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RadioEntry {
+    /// The page's heading after the time (key 4194 for a radio contact report, 4190 for any
+    /// other headquarters message); empty for a line that is not from headquarters.
+    pub heading: String,
+    /// The message: the data's layout `From: BdU|To: <boat>|<text>` for a headquarters
+    /// message, else the plain line.
+    pub text: String,
+    /// The message log's line for it (key 4191 for a headquarters message that is not a
+    /// contact report); `None`: the line's text goes there with the radio prefix.
+    pub log_line: Option<String>,
+}
+
+/// How headquarters' radio lines are laid out in a set: the data's strings 4190 to 4194 and
+/// the boat's name as the receiver (twoteam/crew_reports_spec_two_team.md 8.3 (A): every
+/// headquarters message is "from BdU", laid out by 4192; only radio contact reports are
+/// headed 4194, all others 4190 with the log line 4191). Empty (default): lines stay plain.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RadioFormat {
+    sender: String,
+    layout: String,
+    message: String,
+    contact: String,
+    received: String,
+    boat: String,
+}
+
+impl RadioFormat {
+    /// The set's layout with `boat` as the receiver (`None` strings: no headquarters layout).
+    pub fn new(texts: &WorldTexts, boat: &str) -> Self {
+        let get = |id| {
+            texts
+                .get(id)
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default()
+        };
+        RadioFormat {
+            sender: get(text_ids::BDU),
+            layout: texts.get(text_ids::MESSAGE_LAYOUT).unwrap_or_default(),
+            message: get(text_ids::RADIO_MESSAGE),
+            contact: get(text_ids::RADIO_CONTACT_REPORT),
+            received: get(text_ids::RADIO_RECEIVED),
+            boat: boat.to_string(),
+        }
+    }
+
+    /// One logged radio line as the pages show it.
+    pub fn entry(&self, raw: &str) -> RadioEntry {
+        let contact = raw.starts_with(CONTACT_MARK);
+        let line = plain(raw);
+        let body = (!self.sender.is_empty())
+            .then(|| line.strip_prefix(&format!("{}: ", self.sender)))
+            .flatten();
+        let Some(body) = body else {
+            return RadioEntry {
+                heading: String::new(),
+                text: line.to_string(),
+                log_line: None,
+            };
+        };
+        let text = if self.layout.is_empty() {
+            line.to_string()
+        } else {
+            fill(
+                &self.layout,
+                &[self.sender.clone(), self.boat.clone(), body.to_string()],
+            )
+        };
+        RadioEntry {
+            heading: if contact {
+                &self.contact
+            } else {
+                &self.message
+            }
+            .clone(),
+            text,
+            log_line: (!contact && !self.received.is_empty()).then(|| self.received.clone()),
+        }
+    }
 }
 
 /// The world's message lines: the set's strings over OpenSH's own
@@ -278,6 +379,22 @@ impl WorldTexts {
     /// True if the set (or OpenSH's own table) has the string.
     pub fn has(&self, id: u32) -> bool {
         self.get(id).is_some()
+    }
+
+    /// A headquarters radio line: the sender's name (the set's string 4193,
+    /// [`text_ids::BDU`]; the radio log's heading) before `line`; the bare line where no
+    /// table has the name.
+    pub fn hq_line(&self, line: &str) -> String {
+        match self.get(text_ids::BDU) {
+            Some(sender) => format!("{sender}: {line}"),
+            None => line.to_string(),
+        }
+    }
+
+    /// [`Self::hq_line`] for a radio contact report: marked ([`CONTACT_MARK`]) so that the
+    /// radio page heads it "Radio Contact Report" ([`RadioFormat::entry`]).
+    pub fn hq_contact_line(&self, line: &str) -> String {
+        format!("{CONTACT_MARK}{}", self.hq_line(line))
     }
 }
 

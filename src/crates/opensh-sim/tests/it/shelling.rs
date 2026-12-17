@@ -154,10 +154,6 @@ fn armed_merchant_engages_a_surfaced_boat_on_sight() {
     );
     let speed = w.state.bodies[ship.index()].speed / KNOT;
     assert!(speed > 1.0, "it gets under way: {speed:.1} kn");
-    assert!(
-        w.state.ram.target(ship).is_none(),
-        "an armed merchant does not ram"
-    );
 }
 
 /// A submerged boat does not alarm an armed merchant.

@@ -361,6 +361,38 @@ fn the_data_shots_start_by_priority_and_place_the_camera_in_the_subjects_frame()
     assert!(!cam.is_open());
 }
 
+/// The sinking shot of another ship waits until her hull is under the sea.
+#[test]
+fn the_sinking_shot_waits_for_the_hull_to_go_under() {
+    let script = EventScript {
+        shots: vec![shot(
+            script::event::SHIP_SINK,
+            100,
+            script::Path::new(vec![wp(0.0, 5.0, 30.0, 0.0)], false),
+        )],
+    };
+    let mut cam = EventCam::new(true);
+    cam.set_script(Some(script));
+    let with_ship = |t: u64, y: f64| {
+        let mut s = snapshot(t, &[]);
+        s.units.push(UnitView {
+            id: UnitId(5),
+            kind: UnitKind::Ship,
+            alive: false,
+            length: 100.0,
+            position: DVec3::new(0.0, y, -300.0),
+            ..UnitView::default()
+        });
+        s
+    };
+    let lost = event(10, SimEventKind::Sunk { unit: UnitId(5) });
+    cam.on_events(&[lost], &with_ship(10, 0.0));
+    cam.observe(&with_ship(20, -0.5));
+    assert!(!cam.is_open(), "still afloat");
+    cam.observe(&with_ship(30, -2.5));
+    assert_eq!(cam.event(), Some(script::event::SHIP_SINK));
+}
+
 /// The real file in every set: 16 shots with their chains (needs the data).
 #[test]
 #[ignore = "needs OPENSH_DATA"]

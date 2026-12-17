@@ -447,6 +447,11 @@ struct Row {
     repair: RepairState,
     /// The boat's depths (submarines).
     depths: Option<crate::physics::Depths>,
+    /// The hull's own crush values (`.zon`; submarines with them).
+    hull_crush: Option<crate::physics::HullCrush>,
+    /// Signed share added to the hull's own crush depth: the mission's random spread of the
+    /// player boat's (`Tuning::crush_depth_spread`, [`crush_spread`]); 0 otherwise.
+    crush_spread: f64,
     /// Last crush-depth warning.
     crush_warned: Option<Tick>,
     broken: bool,
@@ -514,6 +519,22 @@ pub struct DamageState {
 
 /// Applies this tick's hits (from the event list: every event of this tick, also those a
 /// caller queued before the step), flooding and sinking.
+/// The mission's spread of `id`'s hull crush depth, a signed share: on the player's boat in a
+/// data set with `Tuning::crush_depth_spread` (OAE 0.05) a uniform draw within plus or minus
+/// that share, else 0 (twoteam/diving_spec_two_team.md 8.5 (A)). The draw is a hash of the
+/// scenario seed and the unit alone, so it is the same all mission and after a load (the
+/// save keeps the seed).
+pub fn crush_spread(state: &SimState, id: UnitId) -> f64 {
+    let Some(share) = state.tuning.crush_depth_spread else {
+        return 0.0;
+    };
+    if !state.units.get(id.index()).is_some_and(|u| u.player) {
+        return 0.0;
+    }
+    let u = unit_random(state.seed, Tick(0), id, Stream::CrushSpread.salt());
+    share * (2.0 * u - 1.0)
+}
+
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let mut scratch = std::mem::take(&mut state.scratch.damage);

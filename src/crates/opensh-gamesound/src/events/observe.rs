@@ -4,6 +4,28 @@
 
 use super::*;
 
+/// Fill of a room from which "heavy flooding" is called (twoteam/behaviour_spec_two_team.md
+/// 6.14 (A), corrected: from 35 %; no data key holds it).
+pub(super) const FLOODING_HEAVY: f64 = 0.35;
+/// Fill of a room from which "critical flooding" is called (6.14 (A): from 60 %).
+pub(super) const FLOODING_CRITICAL: f64 = 0.6;
+
+/// The flooding call of a room by its fill (0: "flooding" as soon as it holds any water,
+/// 1: heavy, 2: critical; strings 592..594, twoteam/behaviour_spec_two_team.md 6.14 (A));
+/// `None` while it is dry (a leak with no water in yet calls nothing).
+pub(super) fn flooding_line(fill: f64, _leaking: bool) -> Option<u8> {
+    if fill <= 0.0 {
+        return None;
+    }
+    Some(if fill >= FLOODING_CRITICAL {
+        2
+    } else if fill >= FLOODING_HEAVY {
+        1
+    } else {
+        0
+    })
+}
+
 impl EventLog {
     /// A man of the crew newly wounded or killed (more men hurt than at the last look):
     /// the call for the medic, then "Men down on the deck!" (the weapons officer's file's
@@ -90,8 +112,10 @@ impl EventLog {
 
     /// Whether a new "Ship spotted" of `target` is reported as smoke on the horizon
     /// ([`SmokeRule`]; twoteam/crew_reports_spec_two_team.md 10.1 (A)): the packs' rule,
-    /// by day (the packs' documents), the boat surfaced, clear weather or light fog, the
-    /// ship in a group of enemy ships, the last smoke report long enough ago.
+    /// by day (the packs' documents), the boat surfaced, clear weather or light fog, some
+    /// group of enemy warships or merchants of at least the lowest convoy class anywhere in
+    /// the contact plot (the new ship's group or another, a group known by radio too:
+    /// [`EventLog::set_radio_groups`]), the last smoke report long enough ago.
     pub(super) fn smoke_due(&self, snapshot: &Snapshot, target: UnitId) -> bool {
         let Some(rule) = self.rules.smoke else {
             return false;
@@ -112,19 +136,22 @@ impl EventLog {
         if self.night || !p.surfaced || !clear || !is_enemy(snapshot, target) {
             return false;
         }
-        let Some(ship) = unit(snapshot, target) else {
-            return false;
-        };
-        let group = snapshot
+        let need = rule.group.max(1);
+        if self.radio_groups.iter().any(|&n| n >= need) {
+            return true;
+        }
+        // Every group of the plot counts: the group of each ship the senses hold (and of the
+        // new one), not only that of the ship just spotted.
+        let ships: Vec<&UnitView> = snapshot
             .units
             .iter()
             .filter(|u| u.alive && u.kind == UnitKind::Ship && is_enemy(snapshot, u.id))
-            .filter(|u| {
-                (u.position.x - ship.position.x).hypot(u.position.z - ship.position.z)
-                    <= CONVOY_RADIUS
-            })
-            .count();
-        group >= rule.group.max(1)
+            .filter(|u| matches!(u.category, ShipCategory::Warship | ShipCategory::Merchant))
+            .collect();
+        ships
+            .iter()
+            .filter(|u| u.id == target || self.held.contains(&u.id))
+            .any(|u| group_size(&ships, u) >= need)
     }
 
     /// Notes which units the boat's senses hold now (lookouts, radar, hydrophone); the
@@ -180,20 +207,24 @@ impl EventLog {
                 Report::SecureSilent
             });
         }
-        let worst = p
-            .compartments
-            .iter()
-            .map(|c| FloodLevel::of(c.flooding, c.leaking))
-            .max()
-            .unwrap_or(FloodLevel::None);
-        if worst > self.flooding && worst >= FloodLevel::Light {
-            reports.push(Report::Flooding(match worst {
-                FloodLevel::Critical => 2,
-                FloodLevel::Serious => 1,
-                _ => 0,
-            }));
+        // Each room's flooding call once per band (592 / 593 / 594, for every room): a band's
+        // call is made on entering it unless made already; entering a band clears the calls
+        // of the bands below it, and an empty room clears all three, so a level that falls
+        // back into a lower band and rises again is called again
+        // (twoteam/behaviour_spec_two_team.md 6.14 (A)).
+        self.flooding.resize(p.compartments.len(), 0);
+        for (said, c) in self.flooding.iter_mut().zip(&p.compartments) {
+            match flooding_line(c.flooding, c.leaking) {
+                None => *said = 0,
+                Some(l) => {
+                    let bit = 1u8 << l;
+                    if *said & bit == 0 {
+                        reports.push(Report::Flooding(l));
+                    }
+                    *said = (*said | bit) & !(bit - 1);
+                }
+            }
         }
-        self.flooding = worst;
         if let Some(crush) = p.crush_depth.filter(|c| *c > 0.0) {
             let deep = p.keel_depth >= crush * CRITICAL_DEPTH_SHARE;
             if deep && !self.deep_warned {

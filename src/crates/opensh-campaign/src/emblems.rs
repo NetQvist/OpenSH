@@ -6,23 +6,22 @@
 //! - The pictures: every `.tga` directly in `data/Emblems/SubEmblems` (the personal
 //!   emblems; no file of any set names them, `notes/content/units/library.md`) and the
 //!   flotillas' badges (`Flotilla.cfg` `Emblem<F>`, those that exist).
-//! - Who may carry which (*ours*, `documentation/open-values.md`; the data has no rule and
-//!   the manual says only that the right depends on patrol performance, not on renown): a
-//!   flotilla's badge for the boats of that flotilla, from the start; the personal emblems
-//!   after the first patrol that sank an enemy or neutral ship ([`PERSONAL_RIGHT_PATROLS`]).
+//! - Who may carry which (twoteam/behaviour_spec_two_team.md 4.21 (D for the values, A for
+//!   the rule); `[RENOWN] FirstRankRenown` and `SecondRankRenown`, *data*; the renown is the
+//!   career's earned renown, the running total of the positive items, which spending does
+//!   not lower): below `FirstRankRenown` none is offered; from it the badge of the flotilla
+//!   the boat now serves in; from `SecondRankRenown` also the personal pictures; the other
+//!   flotillas' badges never ([`may_carry`]). No year is read from the pictures; the year
+//!   rule belongs to dated `[SPECIAL2]` entries, which no set has.
 
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
 
-use crate::career::Career;
-use crate::career::KillSide;
+use crate::career::{Career, CareerRules};
 use crate::flotilla::FLOTILLA_CFG;
 
 /// The folder of the personal emblems; the flotillas' badges lie in its `Flotillas` folder.
 pub const SUB_EMBLEMS: &str = "data/Emblems/SubEmblems";
-
-/// Patrols with a ship sunk that give the right to a personal emblem (*ours*).
-pub const PERSONAL_RIGHT_PATROLS: usize = 1;
 
 /// One emblem picture.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,20 +98,16 @@ fn stem(path: &str) -> String {
     stem.trim().to_string()
 }
 
-/// Patrols of `career` that sank at least one enemy or neutral ship.
-pub fn successful_patrols(career: &Career) -> usize {
-    career
-        .patrols
-        .iter()
-        .filter(|p| p.kills.iter().any(|k| k.side != KillSide::Axis))
-        .count()
-}
-
-/// Whether `career` may carry `emblem` (the rule above).
-pub fn may_carry(career: &Career, emblem: &EmblemOffer) -> bool {
+/// Whether `career` may carry `emblem` (the rule above): by the career's earned renown
+/// ([`Career::renown_earned`], never lowered by spending), below `FirstRankRenown` none,
+/// from it the badge of the flotilla the boat now serves in, from `SecondRankRenown` all
+/// offered: that badge and the personal pictures. The other flotillas' badges are never
+/// offered (twoteam/behaviour_spec_two_team.md 4.21 (A)).
+pub fn may_carry(career: &Career, rules: &CareerRules, emblem: &EmblemOffer) -> bool {
+    let earned = career.renown_earned;
     match emblem.flotilla {
-        Some(f) => f == career.flotilla,
-        None => successful_patrols(career) >= PERSONAL_RIGHT_PATROLS,
+        Some(f) => f == career.flotilla && earned >= rules.first_rank_renown,
+        None => earned >= rules.second_rank_renown,
     }
 }
 

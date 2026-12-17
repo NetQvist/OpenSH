@@ -109,29 +109,49 @@ pub(super) fn nearest_step(telegraph: &Telegraph, fraction: f64) -> EngineOrder 
 
 /// Battery: drains while the motors drive, with their output (throttle × the electric
 /// flank speed; nothing at stop, so a coasting boat draws nothing), the data's endurance
-/// (`Ranges.Submerged`) reproduced exactly; charges while the diesels run (surfaced or on
-/// the snorkel) with a tapering finish. One diesel charges while the other drives, so the
-/// charge does not depend on the speed and charging does not slow the boat (the observer,
-/// 2026-12-12; [`model::battery_drain`], [`model::battery_charge`]). Only in recharge
+/// (`Ranges.Submerged`) reproduced exactly; with a data set's electric floor (`floor_watts`,
+/// the packs) the first screw draws at least that while the screws turn
+/// ([`model::electric_floor_drain`]); charges while the diesels run (surfaced or on the
+/// snorkel) with a tapering finish. One diesel charges while the other drives, so the
+/// charge does not depend on the speed; with both diesels whole the drive has half their
+/// power meanwhile (`step::Drive::charge_half`; twoteam/behaviour_spec_two_team.md 1.3
+/// (A?), built over the observer's 2026-12-12 report that charging does not slow the boat,
+/// kept in `notes/observed/handling/`; [`model::battery_drain`], [`model::battery_charge`]). Only in recharge
 /// mode (`charging`; standard propulsion: the diesels run but none charges). A larger
 /// battery (`capacity`, the fitted batteries' `Energy`) drains that much slower; its charge
 /// rate is the same fraction per second (*ours*: the data gives no charge rule for it).
-pub(super) fn step_battery(
-    p: &SubmarineParams,
-    row: &mut Row,
-    diesels: bool,
-    charging: bool,
-    drain: bool,
-    capacity: f64,
-) {
-    if diesels {
-        if charging {
-            row.battery = (row.battery + DT * model::battery_charge(row.battery)).min(1.0);
+/// Battery damage lowers what it holds: the charge never exceeds `cap` (share of the
+/// undamaged capacity, [`model::battery_cap`]; charge above it is lost).
+pub(super) struct BatteryStep {
+    pub(super) diesels: bool,
+    pub(super) charging: bool,
+    pub(super) drain: bool,
+    pub(super) floor_watts: f64,
+    pub(super) capacity: f64,
+    pub(super) cap: f64,
+}
+
+/// One tick of the battery ([`BatteryStep`]).
+pub(super) fn step_battery(p: &SubmarineParams, row: &mut Row, b: &BatteryStep) {
+    let cap = b.cap.clamp(0.0, 1.0);
+    if b.diesels {
+        if b.charging && cap > 0.0 {
+            // The taper follows the charge in what the damaged battery holds.
+            let relative = (row.battery / cap).min(1.0);
+            row.battery += DT * model::battery_charge(relative) * cap;
         }
-    } else if drain {
-        let motors = row.throttle.abs() * p.electric.max_speed;
-        let rate = model::battery_drain(&p.range_submerged, p.electric.max_speed, motors)
-            / capacity.max(1e-3);
+    } else if b.drain {
+        let v = row.throttle.abs() * p.electric.max_speed;
+        let motors = model::battery_drain(&p.range_submerged, p.electric.max_speed, v);
+        let rate = model::electric_floor_drain(
+            &p.range_submerged,
+            p.electric.power,
+            p.electric.max_speed,
+            p.screw_count,
+            motors,
+            b.floor_watts,
+        ) / b.capacity.max(1e-3);
         row.battery = (row.battery - rate * DT).max(0.0);
     }
+    row.battery = row.battery.min(cap);
 }

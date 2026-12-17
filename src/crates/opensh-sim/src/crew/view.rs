@@ -34,10 +34,11 @@ pub struct CompartmentView {
     pub crew: Vec<u16>,
     /// Efficiency state.
     pub level: EfficiencyLevel,
-    /// Efficiency multiplier (1.0 = Normal).
+    /// The level's value in play: None 0, Minimal 1/3, Normal 2/3, High 1
+    /// (twoteam/crew_spec_two_team.md 3.4 (A)).
     pub efficiency: f64,
-    /// The green bar: effect sum / `Interval3`, 0..1 *(guess: the observed bars are
-    /// continuous)*.
+    /// The green bar: effect sum / `Interval3`, 0..1, continuous; 0 in a ruined room
+    /// (`Crew::bar`, twoteam/crew_spec_two_team.md 3.4 (A)).
     pub bar: f64,
     /// Mean fatigue of the living men as a fraction of their maximum, 0..1.
     pub fatigue: f64,
@@ -112,8 +113,8 @@ pub fn view(state: &SimState, unit: UnitId) -> Option<CrewView> {
                 capacity: crew.layout.capacity(c),
                 crew: ids,
                 level: s.level,
-                efficiency: s.level.factor(),
-                bar: crew.row(c).map_or(0.0, |r| frac(s.effect, r.intervals[2])),
+                efficiency: s.level.value(),
+                bar: crew.bar(c),
                 fatigue,
             }
         })

@@ -18,7 +18,7 @@ such file; the keys read as the highest compression per situation, Likely;
 
 | Reason | When | Max |
 |--------|------|----:|
-| `EnemyContact { target }` | the player gains a contact on a unit of another side than the boat's | 8 *(data: `EnemyDetected=8`)* |
+| `EnemyContact { target }` | the player gains a contact on a unit, of any side (neutral and friendly too; one cut at that moment, the player may raise the compression again at once; twoteam/behaviour_spec_two_team.md 1.6, crew_reports_spec_two_team.md 2.6 (A)) | 8 *(data: `EnemyDetected=8`; `AirEnemyDetected=1` for an aircraft)* |
 | `Damaged` | the player's boat is damaged | 1 *(data: `CriticalDamage=1`, applied to any damage: guess)* |
 | `Explosion { distance }` | an explosion within 2000 m *(guess)* | 1 *(guess)* |
 | `TorpedoLaunched { shooter, torpedo }` | another unit fires within 5000 m *(guess: hydrophone distance)* | 1 *(guess)* |
@@ -75,8 +75,8 @@ one-off drops (above) stay as they are on top.
 | Land | the sea floor ahead comes within 5 m of the keel (`KEEL_CLEARANCE`): the floor of `SeabedSource` (the world relief) sampled every 100 m along the course, in the direction the boat moves, out to 200 m plus 200 s of travel at her speed (`land_ahead`; twoteam/behaviour_spec_two_team.md 1.6 (A); every second of game time). No hold: turning away clears it at once. A harbour is land close by. | `LandProximity` *(data: packs 128; stock 4 from its user-folder settings file)* |
 | Hunted | an enemy holds the boat (`attention::player_detected`: on its sensors or radar, an escort hunting her, an aircraft attacking her; every second); no hold time (twoteam/behaviour_spec_two_team.md 1.6 (A)) | `HunterState` *(data: 32 in all sets)* |
 | Pray | an enemy escort hunts the boat (target her, not on patrol) or an enemy's depth charge is in the water within 2000 m (`prayed_on`; every second; the range *ours*) | `PrayState` *(data: 8 in all sets)* |
-| Ship contact | the player's boat holds a sensor track on a live enemy ship or submarine (`SensorState::contacts_of`; neutrals do not count; every second) | `EnemyDetected` *(data: 8)*, not below the player's minimum while it is on |
-| Aircraft contact | the same on an enemy aircraft | `AirEnemyDetected` *(data: 1)*, not below the player's minimum while it is on |
+| Contacts | none: a new contact cuts once through its attention event (above), the data's `EnemyDetected` / `AirEnemyDetected`, not below the player's minimum while it is on; nothing is held while the contact lasts | – |
+| Radio report | a radio contact report about something within 100 km of the boat (`RADIO_REPORT_RANGE_M`, measured from the boat; the campaign's `WorldRun::take_radio_cut`) cuts once, only when the report creates a new entry of the radio contact plot (a refresh of a standing entry cuts nothing) | `RadioReport` *(data: 8)* |
 | Damage | damage still going on: a fire aboard (`FireState::burning`) or flooding not under control (`DamageState::flooding_unchecked`: a leak or hole the crew is still working on, or water the pumps cannot keep up with; a breach the pumps hold does not count, as breaches are only sealed in port; every second; *our reading*) | `CriticalDamage` *(data: 1)* |
 | Worn-out crew | a compartment other than the quarters, with living men, at no efficiency (`EfficiencyLevel::None`) while the same men rested (fatigue at their rank's minimum) would work it (every 10 s; *our reading*) | `CrewEfficiency` *(data: 1)* |
 

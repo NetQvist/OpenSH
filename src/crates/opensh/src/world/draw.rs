@@ -188,7 +188,7 @@ impl World {
         }
         if m.guns.iter().any(guns::GunRig::has_wreck) {
             let sunk = options.guns.and_then(|g| g.sunk_of(unit.id));
-            guns::pose_wrecks(out, first, rest, &m.guns, sunk, whole, transform);
+            guns::pose_wrecks(out, first, rest, &m.guns, (lays, sunk), whole, transform);
         }
         let turns = masts::ScopeTurns::for_unit(options.scope_turns, unit.id);
         if whole && !m.masts.is_empty() {

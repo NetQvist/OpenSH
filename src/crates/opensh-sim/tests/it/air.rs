@@ -145,7 +145,9 @@ fn patrol_aircraft_attacks_a_surfaced_boat_with_depth_charges() {
          integrity {:.2}",
         w.state.damage.integrity(boat)
     );
-    assert!((2..=4).contains(&released), "{released}");
+    // A level bomber drops its whole load (6 stores) in one pass
+    // (twoteam/behaviour_spec_two_team.md 2.10).
+    assert!((2..=6).contains(&released), "{released}");
     assert_eq!(launched, released);
     assert_eq!(detonated, released);
 }

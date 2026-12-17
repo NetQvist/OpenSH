@@ -156,7 +156,11 @@ fn real_world_land_defences() {
                 .map(|g| (&g.name, g.max_range, g.damage))
                 .collect::<Vec<_>>()
         );
-        let boat = WorldPos::from_geo(site_geo).travel(270.0, 4000.0).to_geo();
+        // Along the site's own heading, inside its guns' traverse (due west put the stock
+        // Dover battery's boat 96° off its heading, outside every mount's arc).
+        let boat = WorldPos::from_geo(site_geo)
+            .travel(site.heading.to_degrees(), 4000.0)
+            .to_geo();
         let mut sim = boat_at(vfs, boat, t);
         sim.sensors.environment.visibility = 20_000.0;
         sim.sensors.environment.daylight = 1.0;
@@ -499,8 +503,12 @@ fn real_world_reports_and_orders() {
             started.elapsed()
         );
         assert!(made > 0, "{label}: no contact report");
-        if orders_on {
+        if orders_on && made > singles {
+            // An intercept order answers a group's report; a single ship's draws none
+            // (GWX's run now makes one report, a single ship).
             assert!(issued > 0, "{label}: no intercept order");
+        } else if orders_on {
+            println!("{label}: no group reported, no order expected");
         } else {
             assert_eq!(issued, 0, "{label}: no intercept orders in stock");
         }

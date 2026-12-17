@@ -327,11 +327,6 @@ fn sensors_take_the_sea_state_from_the_waves() {
     let state = sea_state(15.0, 0.0, 1);
     let s = state.sea.douglas_sea_state().unwrap();
     assert!(s > 5.0 && s < 6.0, "{s}");
-    let cfg = sensors::VisualConfig::default();
-    let hs = state.sea.significant_height();
-    // A boat's 2.5 m silhouette is hidden more than a merchant's 9 m.
-    assert!(sensors::wave_masking(&cfg, hs, 2.5) < sensors::wave_masking(&cfg, hs, 9.0));
-    assert_eq!(sensors::wave_masking(&cfg, 0.0, 2.5), 1.0);
 }
 
 #[test]

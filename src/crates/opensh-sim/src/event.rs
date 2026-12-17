@@ -137,6 +137,15 @@ pub enum SimEventKind {
         /// Decoys left.
         left: u32,
     },
+    /// The diesel or the electric room is below its row's `Interval1` while its drive is in
+    /// use: "Not enough crew in %s compartment, sir!" (716), once until the level has
+    /// recovered (`crew::update`; twoteam/crew_spec_two_team.md 3.6 (A)).
+    CrewShort {
+        /// The boat.
+        unit: UnitId,
+        /// The room.
+        compartment: crate::crew::Compartment,
+    },
     /// An order the crew cannot carry out was dropped (an officer off his post, a gun not
     /// crewed; `crew::posts`).
     OrderRefused {
@@ -544,6 +553,15 @@ pub enum SimEventKind {
         position: DVec3,
         /// The effect name as written in the zone (`#Small_splinter_explosion`).
         name: String,
+    },
+    /// A boat room's named effect stopped: repairs brought the room's damage below its
+    /// lowest effect line; the effect is released and dies away
+    /// (twoteam/damage_control_spec_two_team.md 2.2 (A)).
+    ZoneEffectStopped {
+        /// The unit.
+        unit: UnitId,
+        /// Burn zone index on the unit.
+        zone: u16,
     },
     /// A fire went out (burnt out, put out or under water).
     FireOut {

@@ -22,8 +22,9 @@ pub fn class_cfg_number(vfs: &Vfs, catalog: &UnitCatalog, class: &str, key: &str
 /// The loading steps after spawning, shared by every scenario: the realism switches of
 /// the data's `[Normal]` preset (`realism::RealismSettings`; stock values if the file is
 /// missing), sensor and depth-charge fits for `date` (`YYYYMMDD`, `asw::equip`) and the
-/// player's crew for `crew_rating` (`crew::load_player_crew`; a boat whose roster does
-/// not load sails without a crew, with a warning).
+/// player's crew of the year of `date` (`crew::load_player_crew_for_date`; the mission's
+/// `crew_rating` no longer picks it; a boat whose roster does not load sails without a
+/// crew, with a warning).
 pub fn finish_scenario(vfs: &Vfs, state: &mut SimState, date: u32, crew_rating: i64) {
     finish_scenario_with(vfs, state, date, crew_rating, Equipment::shared(vfs));
 }
@@ -33,7 +34,7 @@ pub fn finish_scenario_with(
     vfs: &Vfs,
     state: &mut SimState,
     date: u32,
-    crew_rating: i64,
+    _crew_rating: i64,
     equipment: Equipment,
 ) {
     let settings = crate::realism::RealismSettings::load(vfs).unwrap_or_else(|e| {
@@ -52,7 +53,7 @@ pub fn finish_scenario_with(
     crate::collision::hull::equip(vfs, state);
     crate::hazards::equip(vfs, state);
     crate::deck_cargo::equip(vfs, state, date);
-    if let Err(e) = crate::crew::load_player_crew(vfs, state, crew_rating) {
+    if let Err(e) = crate::crew::load_player_crew_for_date(vfs, state, date) {
         tracing::warn!(error = %e, "player crew not loaded; the boat sails without a crew");
     }
 }
@@ -83,6 +84,30 @@ pub fn fit_class_boat(state: &mut SimState, basic: &opensh_formats::ini::Ini, ye
         }
         let p = PlayerBoat { class, boat, year };
         fit_boat(state, id, &p, basic, &fit);
+    }
+}
+
+/// Takes the guns not allowed off every player boat (a naval academy course's boat, in
+/// training and exam alike, twoteam/behaviour_spec_two_team.md 10.3 (A); the course's
+/// `AcademyFit` says which stay): `deck` keeps the deck gun, `flak` the first that many
+/// flak mounts. Call it after the mission has loaded.
+pub fn retain_player_guns(state: &mut SimState, deck: bool, flak: usize) {
+    let players: Vec<UnitId> = state.players().collect();
+    for id in players {
+        state.guns.retain_stations(id, deck, flak);
+    }
+}
+
+/// Sets a scenario's start to the local clock time `local` (year, month, day, hour, minute)
+/// of its origin's time zone and restarts the daylight clock on it (a naval academy
+/// course starts on 1 September 1939 at a random hour and minute, twoteam/
+/// behaviour_spec_two_team.md 10.3 (A)). The equipment dated by the mission's own date
+/// stays as loaded.
+pub fn set_start_clock(scenario: &mut Scenario, local: (i32, u32, u32, u32, u32)) {
+    let t = (local.0, local.1, local.2, local.3, local.4, 0);
+    scenario.start_utc = super::load::shift_hours(t, -scenario.clock_offset_h);
+    if let Some(clock) = scenario.state.sensors.sky {
+        scenario.state.sensors.sky = sky_clock(scenario.start_utc, clock.origin, &scenario.weather);
     }
 }
 
@@ -158,4 +183,56 @@ pub(crate) fn add_class_with_fit(
         state.weapons.register_fit(&class.name, fit);
     }
     state.add_class(class)
+}
+
+#[cfg(test)]
+mod academy_tests {
+    use super::*;
+    use crate::guns::GunParams;
+    use crate::state::Side;
+    use std::sync::Arc;
+
+    fn boat() -> (SimState, UnitId) {
+        let mut state = SimState::new(1);
+        let class = state.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(Default::default()),
+        });
+        let id = state.spawn(
+            "boat",
+            UnitKind::Submarine,
+            Side::Axis,
+            class,
+            true,
+            Body::default(),
+        );
+        state.guns.set_mounts(
+            id,
+            vec![
+                Arc::new(GunParams::stand_in_deck_gun()),
+                Arc::new(GunParams::stand_in_flak()),
+            ],
+        );
+        (state, id)
+    }
+
+    #[test]
+    fn each_course_keeps_its_guns() {
+        let kept = |deck, flak| {
+            let (mut state, id) = boat();
+            retain_player_guns(&mut state, deck, flak);
+            state.guns.mounts(id).len()
+        };
+        assert_eq!(kept(false, 0), 0);
+        assert_eq!(kept(true, 0), 1);
+        assert_eq!(kept(false, 1), 1);
+        assert_eq!(kept(true, usize::MAX), 2);
+        let (mut state, id) = boat();
+        retain_player_guns(&mut state, false, 1);
+        assert_eq!(
+            state.guns.mounts(id)[0].station,
+            crate::guns::GunStation::Flak
+        );
+    }
 }

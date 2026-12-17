@@ -24,8 +24,24 @@ pub const ATTACK_BANK: f64 = 45.0 * PI / 180.0;
 pub const CLIMB_RATE: f64 = 5.0;
 /// Largest sink rate (m/s; a diving approach). *Guess.*
 pub const DESCENT_RATE: f64 = 12.0;
+/// Largest change of the climb or sink rate (m/s²). *Guess.*
+pub const VERTICAL_ACCELERATION: f64 = 3.0;
+/// The elevator's largest deflection in an attack dive (rad; twoteam/behaviour_spec_two_team.md
+/// 11.5 (A?): about 10°).
+pub const ELEVATOR_LIMIT: f64 = 10.0 * PI / 180.0;
+/// How fast the elevator moves (rad/s; 11.5 (A?): about 10°/s).
+pub const ELEVATOR_RATE: f64 = 10.0 * PI / 180.0;
+/// The pitch rate (flight-path angle, 1/s) a deflection gives. *Ours* (11.5 (A?) gives no
+/// figure): full deflection pitches the path at 10°/s.
+pub const PITCH_PER_DEFLECTION: f64 = 1.0;
+/// The elevator's command per radian of path-angle error (11.5 (A?) "damped"; *ours*).
+pub const ELEVATOR_GAIN: f64 = 0.5;
+/// The damping: the error is taken as predicted this many seconds ahead (*ours*).
+pub const ELEVATOR_DAMPING: f64 = 0.5;
+/// The dive looks at the aim point at most this far ahead (m; 11.5 (A?): 3 km).
+pub const DIVE_LOOK_MAX: f64 = 3000.0;
 /// Time constant of the height keeping (s). *Guess.*
-const HEIGHT_TAU: f64 = 8.0;
+pub const HEIGHT_TAU: f64 = 8.0;
 /// Speed change (m/s²). *Guess.*
 pub const ACCELERATION: f64 = 1.5;
 /// Roll rate (rad/s) towards the wanted bank. *Guess.*
@@ -63,6 +79,33 @@ pub fn turn_radius(v: f64, bank: f64) -> f64 {
 
 /// Advances `body` by `dt` seconds towards `goal`, within `min_speed..=max_speed`.
 pub fn fly(body: &mut Body, goal: &Goal, min_speed: f64, max_speed: f64, dt: f64) {
+    fly_with(
+        body,
+        goal,
+        (min_speed, max_speed),
+        (CLIMB_RATE, DESCENT_RATE),
+        None,
+        dt,
+    );
+}
+
+/// [`fly`] with the speed range `(min, max)` (m/s) and the largest climb and sink rates
+/// `(climb, sink)` (m/s) given: a pull-out climbs at an angle, not at the patrol rate, and an
+/// attack dive sinks faster than [`DESCENT_RATE`]. With `dive` = `Some((look, elevator))` the
+/// aircraft steers the path angle to `goal.height` at `look` m ahead (at most
+/// [`DIVE_LOOK_MAX`]) with the elevator (`elevator`: its present deflection, rad), rate
+/// limited, limited in deflection and damped (twoteam/behaviour_spec_two_team.md 11.5
+/// (A?)), instead of the height keeping.
+pub fn fly_with(
+    body: &mut Body,
+    goal: &Goal,
+    speeds: (f64, f64),
+    rates: (f64, f64),
+    dive: Option<(f64, &mut f64)>,
+    dt: f64,
+) {
+    let (min_speed, max_speed) = speeds;
+    let (climb, sink) = rates;
     // Speed.
     let want = goal.speed.clamp(min_speed, max_speed.max(min_speed));
     let dv = (want - body.speed).clamp(-ACCELERATION * dt, ACCELERATION * dt);
@@ -80,9 +123,20 @@ pub fn fly(body: &mut Body, goal: &Goal, min_speed: f64, max_speed: f64, dt: f64
     body.turn_rate = rate;
     body.heading = (body.heading + rate * dt).rem_euclid(TAU);
     // Height.
-    let vs = ((goal.height - body.position.y) / HEIGHT_TAU).clamp(-DESCENT_RATE, CLIMB_RATE);
-    let dvs = (vs - body.vertical_speed).clamp(-3.0 * dt, 3.0 * dt);
-    body.vertical_speed += dvs;
+    if let Some((look, elevator)) = dive {
+        let wanted = (goal.height - body.position.y).atan2(look.clamp(1.0, DIVE_LOOK_MAX));
+        let rate = PITCH_PER_DEFLECTION * *elevator;
+        let command = (ELEVATOR_GAIN * (wanted - body.pitch - ELEVATOR_DAMPING * rate))
+            .clamp(-ELEVATOR_LIMIT, ELEVATOR_LIMIT);
+        *elevator += (command - *elevator).clamp(-ELEVATOR_RATE * dt, ELEVATOR_RATE * dt);
+        let path = body.pitch + PITCH_PER_DEFLECTION * *elevator * dt;
+        body.vertical_speed = (body.speed * path.tan()).clamp(-sink, climb);
+    } else {
+        let vs = ((goal.height - body.position.y) / HEIGHT_TAU).clamp(-sink, climb);
+        let dvs = (vs - body.vertical_speed)
+            .clamp(-VERTICAL_ACCELERATION * dt, VERTICAL_ACCELERATION * dt);
+        body.vertical_speed += dvs;
+    }
     body.pitch = body.vertical_speed.atan2(body.speed);
     // Move.
     body.position += body.forward() * body.speed * dt;
@@ -113,6 +167,40 @@ mod tests {
         assert!((b.position.y - 300.0).abs() < 2.0, "{}", b.position.y);
         assert!((b.speed - 70.0).abs() < 1e-6);
         assert!(b.roll.abs() < 0.05);
+    }
+
+    #[test]
+    fn the_dive_steers_with_a_limited_elevator() {
+        // 3 km out at 80 m/s from 600 m, aiming at the water: the path steepens smoothly
+        // to about the line to the aim point, the elevator never past its limit and the
+        // path angle changing at most at the elevator's rate.
+        let mut b = Body {
+            position: DVec3::new(0.0, 600.0, 0.0),
+            speed: 80.0,
+            ..Body::default()
+        };
+        let goal = Goal {
+            heading: 0.0,
+            height: 10.0,
+            speed: 80.0,
+            bank: ATTACK_BANK,
+        };
+        let mut elevator = 0.0;
+        let mut last = b.pitch;
+        for _ in 0..(10 * 20) {
+            fly_with(
+                &mut b,
+                &goal,
+                (30.0, 90.0),
+                (CLIMB_RATE, 80.0),
+                Some((3000.0, &mut elevator)),
+                0.05,
+            );
+            assert!(elevator.abs() <= ELEVATOR_LIMIT + 1e-12);
+            assert!((b.pitch - last).abs() <= PITCH_PER_DEFLECTION * ELEVATOR_LIMIT * 0.05 + 1e-9);
+            last = b.pitch;
+        }
+        assert!(b.pitch < -0.05 && b.pitch > -0.5, "{}", b.pitch);
     }
 
     #[test]

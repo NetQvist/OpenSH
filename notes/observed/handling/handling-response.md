@@ -71,6 +71,18 @@ Every depth order starts with a delay; holding a depth overshoots.
   zero about 4½ m below the surfaced waterline on the VIIC); refit to that datum on
   2026-12-13 (`documentation/simulation/depth.md`, "Depth datum").
 
+## Charging and speed (the observer, 2026-12-12)
+- One diesel charges while the other drives: the charge did not depend on the speed, and
+  charging did not slow the boat (flank on the surface stayed at the data's 17 kt).
+
+### Specification used (2026-12-17)
+twoteam/behaviour_spec_two_team.md 1.3 and diving_spec_two_team.md 6.2 (A?) say that with both
+diesels healthy and a charge running only one diesel drives, so a VIIC makes about 14 kt
+instead of 17 surfaced and about 10 kt snorkelling, rising in a step once the battery is full.
+Our build follows the specification (half the diesels' power: about 13½ kt surfaced, 9.8 kt
+on the snorkel); this observation stays recorded and the disagreement is on the analysis
+team's question list (dive2).
+
 ## Not yet observed
 - The speed in the depth runs; maintain depth from a dive at a known speed.
 - Heel in a hard turn; the rudder and the telegraph with a thinned crew.

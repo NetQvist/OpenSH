@@ -11,7 +11,7 @@ use opensh_formats::text::decode_cp1252;
 use opensh_sim::crew::{Compartment, CrewRefusal};
 use opensh_sim::damage::BoatSystem;
 use opensh_sim::sensors::acoustic::{
-    Aspect, ContactClass, RangeClass, SoundContactView, SpeedClass,
+    Aspect, ContactClass, RangeClass, SoundContactView, SpeedChange, SpeedClass,
 };
 use opensh_vfs::Vfs;
 
@@ -34,6 +34,8 @@ pub mod id {
     pub const TORPEDO_DUD: u32 = 710;
     /// Torpedo miss report.
     pub const TORPEDO_MISSED: u32 = 711;
+    /// "Not enough crew in %s compartment, sir!" (the diesel or electric room).
+    pub const CREW_SHORT: u32 = 716;
     /// Tube fired (tube number).
     pub const FIRING_TUBE: u32 = 650;
     /// Hull hit report.
@@ -80,8 +82,11 @@ pub mod id {
     pub const NO_SOUND_CONTACT: u32 = 4913;
     /// The sound room's range phrases, short, medium, long (+0 … +2).
     pub const SONAR_RANGES: u32 = 4916;
-    /// Tracking a sound contact (type, bearing, speed, aspect).
+    /// Tracking a sound contact (type, bearing, change word, aspect; the third word is one
+    /// of the change words, not a speed word: twoteam/crew_reports_spec_two_team.md 6.2).
     pub const FOLLOWING_CONTACT: u32 = 4919;
+    /// Change words: slowing down, constant speed, increasing speed (+0 … +2).
+    pub const CHANGE_WORDS: u32 = 4230;
     /// A tracked contact's new bearing (type, bearing, speed, aspect).
     pub const CONTACT_NOW_ON: u32 = 4920;
     /// A tracked contact lost (type, bearing).
@@ -461,7 +466,14 @@ impl Messages {
         self.range_class_word(self.range_class(metres))
     }
 
-    /// The range class of a range in metres (the classes of [`Messages::range_word`]).
+    /// The range class of a first report (a sighting, a radar contact): fixed limits, not
+    /// `[ContactRange]` (twoteam/crew_reports_spec_two_team.md 3.3 (A)).
+    pub fn first_range_class(&self, metres: f64) -> RangeClass {
+        opensh_sim::sensors::acoustic::first_report_class(metres)
+    }
+
+    /// The range class of a range in metres by `Contacts.cfg [ContactRange]`: the sound
+    /// man's reports on request (twoteam/crew_reports_spec_two_team.md 6.7 (D/A)).
     pub fn range_class(&self, metres: f64) -> RangeClass {
         if metres < self.ranges[0] {
             RangeClass::Short
@@ -498,6 +510,18 @@ impl Messages {
             ContactClass::Warship => self.text(id::WARSHIP),
             ContactClass::Merchant => self.text(id::MERCHANT),
         }
+    }
+
+    /// The change word of a followed contact's first report (4230 to 4232).
+    pub fn contact_change(&self, change: SpeedChange) -> &str {
+        self.text(
+            id::CHANGE_WORDS
+                + match change {
+                    SpeedChange::Slowing => 0,
+                    SpeedChange::Constant => 1,
+                    SpeedChange::Increasing => 2,
+                },
+        )
     }
 
     /// The speed words (stationary to very fast).
@@ -593,9 +617,10 @@ impl Messages {
             CrewRefusal::CompartmentDestroyed => id::QUARTERS_DESTROYED + 1,
             CrewRefusal::DeadToRepairTeam => id::DEAD_TO_REPAIR_TEAM,
             CrewRefusal::WoundedToRepairTeam => id::DEAD_TO_REPAIR_TEAM + 1,
-            CrewRefusal::ShallowCrashDive { under_keel } => {
-                return self.line(id::DEPTH_UNDER_KEEL, &[&under_keel.to_string()]);
-            }
+            // A crash dive refused in shallow water: the watch officer's "We're in shallow
+            // waters, sir!" (twoteam/diving_spec_two_team.md 4.6 (A); was the depth under the
+            // keel, 4705).
+            CrewRefusal::ShallowCrashDive { .. } => id::SHALLOW_WATERS,
             // The gun rooms' reports (the observer, 2026-12-13, screenshot).
             CrewRefusal::DeckGunNotCrewed => {
                 let room = self.text(id::FORWARD_DECK);
@@ -803,6 +828,9 @@ mod tests {
         assert_eq!(r, [500.0, 2000.0, 9000.0]);
         let msgs = Messages { ranges: r, ..m };
         assert_eq!(msgs.range_word(1500.0), "Mid");
+        // A first report ignores `[ContactRange]` (fixed 1 / 3 km), a request follows it.
+        assert_eq!(msgs.first_range_class(2500.0), RangeClass::Medium);
+        assert_eq!(msgs.range_class(2500.0), RangeClass::Long);
         assert_eq!(Messages::showing_ids().range_word(25000.0), "#803");
     }
 }

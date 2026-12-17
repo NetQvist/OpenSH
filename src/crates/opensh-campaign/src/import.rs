@@ -17,7 +17,7 @@ use opensh_formats::ini::{Comments, Ini, Section};
 use opensh_sim::crew::Health;
 use opensh_sim::crew::data::parse_roster;
 
-use crate::awards::{DECORATION_STRINGS, Decoration};
+use crate::awards::{Decoration, MEDAL_COUNT};
 use crate::barracks::{Barracks, Medal, start_tier};
 use crate::career::{
     Career, CareerData, CareerEnd, Kill, KillKind, KillSide, LogEvent, PatrolRecord,
@@ -487,7 +487,7 @@ pub fn import(
         barracks: Barracks::default(),
         decorations,
         log: Vec::new(),
-        other_boats: Vec::new(),
+        patrol_deaths: 0,
     };
     log_patrols(&mut c, started);
     import_crew(data, old, &mut c, started, &mut report);
@@ -663,6 +663,9 @@ fn patrol_records(
                 kills: kills_of(s, end),
                 renown: s.float_or("DeltaRenown", 0.0),
                 hull: (s.float_or("HullIntegrity", 100.0) / 100.0).clamp(0.0, 1.0),
+                // The imported file does not say how many men died on a patrol.
+                deaths: 0,
+                completed: true,
             }
         })
         .collect();
@@ -681,7 +684,7 @@ fn decorations_of(cs: &Section, date: CampaignTime, report: &mut ImportReport) -
         };
         match u8::try_from(v)
             .ok()
-            .filter(|&i| usize::from(i) < DECORATION_STRINGS.len())
+            .filter(|&i| usize::from(i) < MEDAL_COUNT)
         {
             Some(index) => {
                 decorations.push(Decoration { index, at: date });

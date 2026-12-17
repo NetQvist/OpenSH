@@ -371,6 +371,36 @@ fn manual_targeting_lock_gives_the_bearing_only() {
     assert_eq!((t.range, t.target_speed), (0.0, 0.0));
 }
 
+/// twoteam/behaviour_spec_two_team.md 3.7 (A): with the packs' range steps the weapons
+/// officer's range is rounded (here 100 m up to 2 km); stock keeps it exact.
+#[test]
+fn the_estimate_range_is_rounded_by_the_data_sets_steps() {
+    let (mut state, boat, ship) =
+        scenario(0.0, DVec3::new(900.0, 0.0, -1300.0), 1.5 * PI, 8.0 * KNOT);
+    state.tuning.estimate_range = opensh_sim::tuning::RangeRounding {
+        steps: vec![(2_000.0, 100.0)],
+        beyond: 500.0,
+    };
+    let mut events = Vec::new();
+    for _ in 0..30 * 20 {
+        step(&mut state, &[], &mut events);
+    }
+    step(
+        &mut state,
+        &[
+            tdc(boat, TdcCommand::Lock(Some(ship))),
+            tdc(boat, TdcCommand::Estimate(ship)),
+        ],
+        &mut events,
+    );
+    let t = *state.tdc.get(boat).unwrap();
+    let (_, range, _, _) = truth(&state, boat, ship);
+    assert!((range - t.range).abs() <= 51.0, "{} {range}", t.range);
+    // Dead-reckoned over the order's tick (a fraction of a metre) from a multiple of 100.
+    let off = t.range - (t.range / 100.0).round() * 100.0;
+    assert!(off.abs() < 0.5, "{}", t.range);
+}
+
 #[test]
 fn point_and_shoot_without_target_speed() {
     let (mut state, boat, _) = scenario(0.0, DVec3::new(0.0, 0.0, -20_000.0), 0.0, 0.0);
@@ -447,7 +477,7 @@ fn salvo_fires_at_the_interval_and_fans_over_the_spread() {
     assert_eq!(state.tdc.salvo_pending(boat), 2);
     // A fire order during the salvo is refused.
     step(&mut state, &[tdc(boat, TdcCommand::Fire)], &mut events);
-    for _ in 0..6 * 20 {
+    for _ in 0..8 * 20 {
         step(&mut state, &[], &mut events);
     }
     assert_eq!(state.tdc.salvo_pending(boat), 0);
@@ -474,6 +504,48 @@ fn salvo_fires_at_the_interval_and_fans_over_the_spread() {
     // The tubes are empty now: a second salvo fires nothing.
     let again = run(&mut state, &[tdc(boat, TdcCommand::Fire)], 0.1);
     assert!(fired(&again).is_empty());
+}
+
+/// twoteam/behaviour_spec_two_team.md 3.4 (A): each torpedo room fires on its own, so a stern
+/// shot goes while a bow salvo is still running, but a second bow order is refused.
+#[test]
+fn bow_and_stern_rooms_fire_independently() {
+    let (mut state, boat, _) = scenario(0.0, DVec3::new(0.0, 0.0, -20_000.0), 0.0, 0.0);
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[
+            tdc(boat, TdcCommand::Salvo(true)),
+            tdc(boat, TdcCommand::SalvoTubes(0b0011)),
+            tdc(boat, TdcCommand::Fire),
+        ],
+        &mut events,
+    );
+    assert_eq!(state.tdc.salvo_pending(boat), 1);
+    events.clear();
+    step(
+        &mut state,
+        &[
+            tdc(boat, TdcCommand::Fire),
+            tdc(boat, TdcCommand::Salvo(false)),
+            tdc(boat, TdcCommand::Tube(4)),
+            tdc(boat, TdcCommand::Fire),
+        ],
+        &mut events,
+    );
+    let tubes: Vec<u8> = events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::TorpedoFired { tube, .. } => Some(tube),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        tubes,
+        vec![4],
+        "the stern fires at once; the bow order is refused"
+    );
+    assert_eq!(state.tdc.salvo_pending(boat), 1);
 }
 
 /// The observer, 2026-12-13: a salvo from shut tubes opens their doors together, fires the

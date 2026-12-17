@@ -239,8 +239,6 @@ pub struct SimState {
     pub player_course: Vec<glam::DVec3>,
     /// Collision avoidance memory of the AI units (`avoid`).
     pub avoid: crate::avoid::AvoidState,
-    /// Merchants ramming a surfaced boat (`ram`).
-    pub ram: crate::ram::RamState,
     /// Hull pairs in contact (`collision`).
     pub collisions: crate::collision::Contacts,
     /// Aircraft: flight, patrols, attacks, stores falling (`air`).

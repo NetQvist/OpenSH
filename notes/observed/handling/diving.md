@@ -112,10 +112,38 @@ is very sensitive to it: from 75 % the model follows the recorded dive within 2.
 - Depth rate at other speeds (slow, standard) and stopped.
 
 ## OpenSH use
-`src/crates/opensh-sim/src/physics/vertical.rs` (`PATH_CAP` 19.5°, hull caps 12° / 12° crash /
-12.5° up, `PITCH_RATE` 2°/s, `FLOOD_TIME` 7.9 s, `dive.rs` `PLANE_DRAG`, `AIR_BLOW_RATE` 70 % per minute, the exhaust's `EXHAUST_*`, `surfacing.md`),
+`src/crates/opensh-sim/src/physics/vertical.rs` (`PATH_CAP` 19.5°, `ORDERED_PITCH` 14° and
+`HULL_SETTLE_FLOW`, `MAX_DIVE_RATE` 1.15 m/s, `MAX_DEPTH_RATE` 1.28 m/s, `PITCH_RATE` 2°/s,
+`dive.rs` `PLANE_DRAG`, `PATH_TAU`, the blows in `surfacing.md`),
 `physics/orders.rs` (`ACK_DEPTH`, `PLANES_DELAY` 6.5 s, `ACK_CRASH`), `physics/model.rs`
 (`SUBMERGED_DRAG`); regression tests `observed_*` in
 `src/crates/opensh-sim/tests/it/physics.rs`; the periscope-depth run from 58 m as the
 reference for `real_handling_response_crash_then_periscope` (P ordered during a crash dive;
 `tests/it/real_handling_response.rs`); `documentation/simulation/physics.md`, "Physics".
+
+## Specification used (2026-12-17)
+
+The two-team diving specification now sets the dive model where it and these records
+disagree; the records stay as observed. Our build follows twoteam/diving_spec_two_team.md:
+the engines' line at the `.sim`'s submerged draught + 1.5 m (4.1 (A); stock VIIC 7.9 m), one
+main-ballast flood rate for crash and ordinary dives (`ManBT_flood_speed` as litres a second
+times the pressure share, 2.2 (A)) and 3°/s for both pairs of planes (3.1 (A)). Against the
+crash dive from 10 kt above: the depths stay within 1.3 m, but our way falls later (11.5 kt
+to 20 s, then 5.9 kt by 31 s, against the recorded 9 and 7 kn at 15 and 20 s); the rise from
+145 m comes up within 3.5 m. The disagreement is on the analysis team's question list
+(`tools/local/twoteam/questions-for-analysis-team.md`, r2boat).
+
+## Specification used (2026-12-17, planes, tanks and resistance)
+
+With the specification's plane laws (3.2, 3.3), dive tank (2.4, 3.5, 4.4) and the hull's
+rising resistance (4.1) the records above are met as follows (stock VIIC; old build in
+brackets): the dive from periscope depth within 2.75 m (1.95), the rise from 145 m within
+2.06 m (3.51), the crash dive from 10 kt within 2.51 m (1.21) and its replay within 1.01 m
+(1.47), P after a crash dive within 1.82 m (1.70); "surface and ahead full" from 12 m is up
+2.8 m early at 20 s (2.0). The hull settles at 11.7-12.7° in a crash dive and a blow from
+60 m (the records' 14-15° bow up in the blow are past the specification's ordered 14°; not
+asserted). The bow planes at 41 / 57 / 60 m of a crash dive to 70 m: 30 / 3 / 1.9° (observed
+27.5 / - / 0). The crash dive from flank still keeps her way until the deck is under (17 kt
+at 20 s against the recorded 11; old build the same): the main ballast floods at a third of
+its rate at the surfaced draught (2.2), so she is under only after about 30 s. The
+disagreements are on the analysis team's question list (dive2).

@@ -18,6 +18,17 @@ p. 40: AOB corrected automatically as the optic moves; p. 43: other ships of a c
 the same course get a correct AOB). `Reset` clears range, speed and AOB and the lock;
 torpedo settings stay.
 
+**Targeting mode** (`TdcCommand::ManualTargeting`; the notepad page's expert / casual
+button): the button switches the patrol's copy of the realism option `ManualTargetingSystem`
+(`TdcConfig::manual_targeting`): expert sets it (`Estimate` refused), casual clears it. The
+stored realism setting is not touched, so the realism percentage and the renown scaling
+stay as they were; each mission load (a new mission, a loaded save) sets the copy back from
+the setting (`SimState::set_realism`; twoteam/behaviour_spec_two_team.md 3.6 (A)).
+**Estimate range rounding:** `Estimate` stores the range rounded by `Tuning::estimate_range`
+(`tuning::RangeRounding`, the profile's `[REPORTS] RangeSteps`: OAE and GWX 50 m to 1 km,
+100 m to 2 km, 200 m to 4 km, 500 m to 9 km, 1 km to 12 km, 2 km beyond, to the nearest
+step; stock empty = exact; twoteam/behaviour_spec_two_team.md 3.7 (A)).
+
 **Auto-update** (default on; `TdcCommand::AutoUpdate`): each tick the
 believed relative position (bearing, range) moves by (target velocity − own velocity) × DT
 and the range follows. With the **optic input** on (default; manual: the TDC normally takes
@@ -71,10 +82,14 @@ first-turn side, second gyro angle, pattern angle; commands `StraightRun`, `Patt
 launches through `weapons::fire`. Tubes whose doors are not open are ordered open together
 first and the shots wait until the last is open (5 s from shut; Weapons, "Tube doors").
 A salvo then fires its first tube at once and each further
-tube `SALVO_INTERVAL` = 2.5 s later *(historical: local firing on the captured VIIC,
-`notes/history/torpedoes.md`; the data and manual give none)*; each torpedo gets its
+tube of its room `SALVO_INTERVAL` = 3 s later, counted from the start of each eject, the
+same for both rooms and every boat *(twoteam/behaviour_spec_two_team.md 3.4 (A): a fixed
+rule, not data; no observation yet)*; each torpedo slides out over the boat's eject time and
+starts its run at its end (Weapons, "Tube doors"); each torpedo gets its
 tube's solution at its own launch tick plus its fan offset (n torpedoes evenly over the
-spread, tube order = port to starboard). A fire order while a salvo is running is refused;
+spread, tube order = port to starboard). The bow and the stern room fire independently:
+each room's shots are one interval apart, so a stern salvo may be ordered while a bow salvo
+runs. A fire order while a salvo of the same room is running is refused;
 `TdcState::salvo_pending` counts the torpedoes still to go; a dead boat's pending shots
 are dropped.
 

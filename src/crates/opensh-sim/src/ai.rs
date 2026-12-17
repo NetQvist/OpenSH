@@ -13,13 +13,14 @@
 //! (the boat in sight, the gun that fired at it, an explosion) to [`FLEE_RANGE`] and
 //! zig-zags ([`ZigZag::evasive`]); the observer's rule of thumb (the observer, 2026-12-12, from
 //! play): unarmed merchants almost always turn away, run and zig-zag rather than come at
-//! the boat (they ram only a boat close off the bow, `ram`). Observed by an
+//! the boat (no ship turns in to ram, `ram`). Observed by an
 //! agent playing the original stock game (2026-12-12): a stopped armed merchant went from
 //! 0 to 7 kn within 60 s and its deck gun opened fire; in later runs a stopped armed merchant 900 m from the surfaced boat reported "Enemy
 //! ship engaging us" at the mission start, before any shot, got under way at once (6–7 kn,
 //! 1099 m after about 85 s) and fired within seconds.
 
 pub mod boats;
+pub mod kinds;
 mod save;
 
 use glam::DVec3;

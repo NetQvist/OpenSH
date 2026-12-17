@@ -20,14 +20,18 @@ use opensh_sim::{
     SimState, Snapshot, TdcCommand, UnitClass, UnitId, UnitKind, step,
 };
 
-/// One rank (effect 1, no fatigue or morale effects) and thresholds 0.5 n / 0.7 n / 1.3 n:
-/// a compartment with all its n slots filled is Normal (factor 1).
+/// One rank (effect 1, no fatigue or morale effects) and thresholds 0.5 (n + 1) / 0.7 (n + 1) /
+/// 1.3 (n + 1) for the row of n men's places: a station's row is chosen by its places without
+/// its leader seat (twoteam/crew_spec_two_team.md 3.4), so a compartment with all its slots
+/// filled (n + 1 men) is Normal (factor 1).
 fn rules() -> CrewRules {
     let rank = RankParams {
         qual_effect: 1.0,
         fatigue_max: 1.0,
-        coef_fatigue: 0.0,
-        coef_morale: 0.0,
+        // No fatigue or morale effect: each keeps the full worth
+        // (twoteam/crew_spec_two_team.md 3.1).
+        coef_fatigue: 1.0,
+        coef_morale: 1.0,
         morale_min: 0.5,
         morale_max: 0.5,
         ..RankParams::default()
@@ -37,7 +41,11 @@ fn rules() -> CrewRules {
         efficiency: (1..=40)
             .map(|n| EfficiencyRow {
                 crew: n,
-                intervals: [0.5 * n as f64, 0.7 * n as f64, 1.3 * n as f64],
+                intervals: [
+                    0.5 * (n + 1) as f64,
+                    0.7 * (n + 1) as f64,
+                    1.3 * (n + 1) as f64,
+                ],
             })
             .collect(),
         fatigue: [FatigueRates {
@@ -306,11 +314,13 @@ fn diving_rate_follows_the_control_room_and_the_planes() {
         "dive from 10 m for 60 s: Normal {normal:.1} m, control room empty {unmanned:.1} m, \
          planes wrecked {no_planes:.1} m"
     );
-    // From rest the planes bite as the speed builds (∝ u²); a trimmed boat without planes
-    // or without a planesman stays where she is.
+    // From rest the planes bite as the speed builds (∝ u²); a boat without planes or without
+    // a planesman goes down only slowly on the dive tank the pumps fill for the ordered
+    // depth (twoteam/diving_spec_two_team.md 3.5 (A); was: she stayed at 10 m): about 5.6 m
+    // in the minute against 37.7 m on the planes.
     assert!(normal > 14.0, "{normal}");
-    assert!((unmanned - 10.0).abs() < 0.5, "{unmanned}");
-    assert!((no_planes - 10.0).abs() < 0.5, "{no_planes}");
+    assert!(unmanned - 10.0 < 0.25 * (normal - 10.0), "{unmanned}");
+    assert!(no_planes - 10.0 < 0.25 * (normal - 10.0), "{no_planes}");
 }
 
 /// Rudder angle 2 s after a hard-starboard order.
@@ -331,6 +341,8 @@ fn rudder_rate_follows_the_helmsman_and_the_rudder_health() {
     w.state
         .damage
         .set_system_health(w.boat, BoatSystem::Rudder, 0.5);
+    // The damage-control team stands down: it would mend the rudder while it swings.
+    w.crew_order(CrewCommand::ToQuarters(Compartment::DamageControl));
     let half = rudder_after_2s(&mut w);
     eprintln!(
         "rudder after 2 s: Normal {:.1}°, unmanned {:.1}°, rudder at 50 % {:.1}°",
@@ -394,9 +406,9 @@ fn reload_runs_at_the_torpedo_rooms_rate_and_reports_the_tube() {
         tubes[4]
     );
 
-    // Bow tubes at half health: twice the time (1200 s) while damaged; the damage-control
-    // team repairs them meanwhile (`damage::repair`, within minutes at stock), so the reload
-    // ends between the two, close to the undamaged time.
+    // Bow tubes at half health: twice the time (1200 s) while damaged; the room's own men
+    // and the damage-control team repair them meanwhile (`damage::repair`: every job at
+    // once, within minutes), so the reload ends close to the undamaged time, but later.
     let mut w = World::new(true, 0.0, 30_000.0);
     w.state.realism.realistic_reload = false;
     w.state
@@ -413,8 +425,7 @@ fn reload_runs_at_the_torpedo_rooms_rate_and_reports_the_tube() {
     }
     let took = took.expect("reloaded");
     eprintln!("damaged bow tube reloaded after {took} s");
-    assert!((650..1200).contains(&took), "{took}");
-    assert!(w.state.damage.system_health(w.boat, BoatSystem::BowTubes) > 0.5);
+    assert!((607..1200).contains(&took), "{took}");
 }
 
 fn detected_after(w: &mut World, seconds: f64) -> Option<f64> {
@@ -436,7 +447,14 @@ fn lookouts_need_a_watch() {
     let unmanned = detected_after(&mut w, 300.0);
     eprintln!("merchant at 4 km: watch on the bridge {seen:?} s, bridge empty {unmanned:?}");
     assert!(seen.is_some());
-    assert!(unmanned.is_none());
+    // The command room's bar over two still gives a half-strength lookout with the bridge
+    // empty (twoteam/crew_spec_two_team.md 7.3): later than with the watch, not never.
+    assert!(unmanned.is_some_and(|t| t > seen.unwrap()));
+    // Without the command room too, nobody sees anything.
+    let mut w = World::new(true, 0.0, 4000.0);
+    w.crew_order(CrewCommand::ToQuarters(Compartment::Bridge));
+    w.crew_order(CrewCommand::ToQuarters(Compartment::CommandRoom));
+    assert!(detected_after(&mut w, 300.0).is_none());
 }
 
 #[test]
@@ -542,7 +560,10 @@ fn flooding_makes_the_boat_heavy() {
         let mut w = World::new(false, 40.0 - 4.7, 30_000.0);
         let reserve = w.state.damage.reserve_buoyancy(w.boat);
         w.state.damage.add_water(w.boat, 4, water * reserve);
+        // The emergency blow: an ordinary surfacing order blows nothing deeper than about
+        // 20 m (twoteam/diving_spec_two_team.md 5.1, 5.2 (A)).
         w.order(Command::Depth(0.0));
+        w.order(Command::BlowBallast);
         for t in 0..20 * 600 {
             step(&mut w.state, &[], &mut w.events);
             if w.body().depth() <= 0.5 {

@@ -46,9 +46,8 @@ impl GameAudio {
             }
         }
         // Hull creaks: inside the hull, submerged, at 1× only (the observer, 2026-12-12: heard
-        // only from inside); the stress is the keel depth's share of the class's
-        // `MaxDepth`, shrunk with the hull as the crush depth shrinks (crush depth /
-        // `CRUSH_ONSET`; the scheduler's reference depth is 1).
+        // only from inside); the stress is the keel depth's share of the boat's effective
+        // crush depth, which shrinks with the hull (the scheduler's reference depth is 1).
         let dt = self
             .boat
             .creak_last
@@ -71,8 +70,9 @@ impl GameAudio {
 
 /// What the creak scheduler hears of the player's boat, or `None` when no creak can sound:
 /// surfaced, not listening from inside the hull, time compressed, or no crush depth. The
-/// depth is the keel depth's share of the class's `MaxDepth` shrunk with the hull (crush
-/// depth / `CRUSH_ONSET`), for a scheduler whose reference depth is 1.
+/// depth is the keel depth's share of the effective crush depth
+/// (`opensh_sim::damage::DamageState::crush_depth`, shrunk with the hull), for a scheduler
+/// whose reference depth is 1.
 pub(super) fn creak_state(
     p: &opensh_sim::snapshot::PlayerView,
     integrity: f64,
@@ -85,7 +85,7 @@ pub(super) fn creak_state(
         return None;
     }
     Some(HullState {
-        depth: (p.keel_depth * opensh_sim::damage::CRUSH_ONSET / crush) as f32,
+        depth: (p.keel_depth / crush) as f32,
         depth_rate: depth_rate as f32,
         damage: (1.0 - integrity).clamp(0.0, 1.0) as f32,
     })

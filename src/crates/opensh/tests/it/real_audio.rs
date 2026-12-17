@@ -128,8 +128,11 @@ fn real_audio_slice_render() {
 }
 
 /// The escort scenario: every depth charge is a loud peak at its detonation time. The
-/// boat crash dives at once and runs at standard: an escort that sights a boat left on the
-/// surface rams it (`documentation/simulation/ai.md`, "Ramming") instead of laying charges.
+/// boat runs surfaced at standard for a minute (the escort 2.1 km off sights her) and then
+/// crash dives: an escort that sights a boat left on the surface rams it
+/// (`documentation/simulation/ai.md`, "Ramming") instead of laying charges. Dived at once,
+/// she is neither seen nor heard by the detection rule (twoteam/ai_escorts_spec_two_team.md
+/// 2.3-2.5 (A)) and no charge falls.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_audio_escort_depth_charges() {
@@ -138,7 +141,13 @@ fn real_audio_escort_depth_charges() {
         return;
     };
     let start = std::time::Instant::now();
-    let (mix, events) = render(&root, "escort", "t=0:telegraph standard; t=0:crash", 430, 1);
+    let (mix, events) = render(
+        &root,
+        "escort",
+        "t=0:telegraph standard; t=60:crash",
+        430,
+        1,
+    );
     println!("escort: 430 s of sound rendered in {:.2?}", start.elapsed());
     let charges: Vec<f64> = events
         .iter()

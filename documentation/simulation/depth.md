@@ -47,133 +47,139 @@ well as the crest.
   (1.3 m − d)/1.3 m`, ≥ 0 (1.3 m to the deck, *historical*; above the trim the hull out of
   the water pushes down). Flooding the main tanks lets the boat settle; once under, a
   trimmed boat with flooded tanks is neutral.
-- *Planes set the path* (`vertical::{helmsman_rate, path_limits, hull_pitch, wanted_pitch,
-  pitch_step}`): the depth helmsman wants `w* = −error/16 s`, no more than the steepest
-  path gives (`u·sin γ_max`: out-of-trim drift such as the negative tank comes off the
-  angle) and no faster than he can still check before the depth: `|w*| ≤ √(2·a·(|error| −
-  w_closing·4 s))` with the braking `a = 0.35·u·γ̇_max` *(tuning: no overshoot)*. He orders
-  the path angle `γ* = asin(clamp((w* − w_b)/u, −sin γ_max, sin γ_max))`, γ_max = 19.5° down,
-  in a crash dive too (`PATH_CAP`), 20.5° up (`RISE_PATH_CAP`: the recorded rises at 1.22-1.25 m/s), never more than the planes hold, `13°·(u/4 kt)²` ×
-  plane health × diving crew (≤ 1). *Observed in the original stock game* (`notes/observed/handling/diving.md`): a
-  VIIC at the submerged flank dives, crash-dives and rises at 1.2 m/s (7 kt shown while
-  diving), a path about 19-20° steep, while the hull in the side view is pitched only 11-13°. The **hull's
-  pitch** follows the path up to its own caps (`hull_pitch`): 12° down (*historical*
-  12-15°, the observed crash dive 11-12°), 12° in a crash dive and 12.5° up (*observed in the original stock game*: 11-12° down crash-diving, 11-13° up rising; were 15° and 8°, from history and
-  playtest of OpenSH). 13° at 4 kt is *tuned* to history's 0.46 m/s (a boat diving at 4 kt
-  through the water, the planes' drag taken: 0.53 m/s with the dive tank's descent weight,
-  12°; test `submerged_depth_rate_from_the_planes`). While the deck is not yet under
-  the waterplane holds her nearly level: the angle grows from 2° to 10° as the tanks flood
-  *(historical: "2° rising to 10° as the bridge screen dips")*; the hull keeps that limit
-  down to 0.5 m below the awash depth while the main tanks are not yet full
-  (`vertical::afloat`, `AFLOAT_MARGIN`, *tuning*), so a boat hanging at the awash depth on
-  her last reserve does not take the planes' full angle each time she dips under (stock
-  VIIC from 17 kt: 8.0° afloat; test `normal_dive_angles`). The path follows `γ*` with
-  a 3 s lag but at most 2°/s × plane authority (at least a quarter of it) *(observed in the original stock game, `notes/observed/handling/diving.md`: a
-  1.2 m/s descent turns to a 1.2 m/s rise in about 20 s once the planes answer; was a
-  1.5°/s guess)*; the hull no faster. `w = u·sin γ + w_b`, lagged 4 s. While the deck is
-  not yet under, the planes only add their lift `c_L·u²·m·sin γ/sin 10°` to the buoyancy.
-  After a depth order given submerged the planes stay where they are for 7.2 s
-  (`orders::PLANES_DELAY`, "Order execution"; 5 s for an order to surface,
-  `SURFACE_PLANES_DELAY`, whose HP blow waits 7.2 s, `BLOW_DELAY`; a newer depth order
-  meanwhile keeps them at least 4 s more, `PLANES_REORDER_DELAY`, was 4.4 s); under water
-  the vents answer the order at once; on the surface the vents and the planes act at once,
-  with the tower still out after half the delay ("The dive sequence"). Then the
-  helmsman steers for the new one: a boat diving at 1.2 m/s goes on down about 20 s and 18 m
-  after "maintain depth" and settles about 45 s after it *(tuning to observed runs on the
-  stock game at 1×, default realism, Type VIIC: 17 m from 42 m, 15 m from 23 m,
-  about 20 s, settled about a minute later)*.
+- *Planes* (`vertical::{bow_plane_share, stern_plane_share, ordered_pitch, hull_settle,
+  path_limits, pitch_step}`; twoteam/diving_spec_two_team.md 3.1-3.4 (A)): the **bow
+  planes steer the depth**: full dive or rise at 4 m of depth error with no vertical
+  speed, level when she sinks or rises at a sixteenth of the remaining error a second
+  (`BOW_FULL_ERROR`, `BOW_LEVEL_TIME`), so she slows smoothly towards the depth with no
+  fixed end distance. The **stern planes steer the hull's angle**: the ordered pitch is
+  14° bow down (or up) at 20 m or more of error, in proportion below, level on depth
+  (`ORDERED_PITCH`, `ORDERED_PITCH_ERROR`), full plane at 4° off it (`STERN_FULL_GAP`);
+  the easing by the pitch rate is left to the hull's own lag (*our reading*). The hull
+  settles short of the 14°, the shorter the slower she goes and the weaker her stern planes:
+  `θ = θ*·q/(q + 1.27)` with `q` the stern planes' flow (`HULL_SETTLE_FLOW`, *tuning*: 12°
+  at a VIIC's flank; the observed 11-13°). Going astern the pairs swap tasks, the senses
+  reversed. The path angle is a share of the steepest path (with the bow planes not yet
+  rigged out the stern planes' share, astern the stern planes'): 19.5° down
+  (`PATH_CAP`), 20.5° up (`RISE_PATH_CAP`, *observed* rises at 1.22-1.25 m/s), never more
+  than the planes hold, `13°·(u/4 kt)²` × plane health × diving crew (≤ 1). The
+  specification leaves the planes' power open: the recorded dives decide it, so the
+  planes take out-of-trim drift (the dive tank's weight) off the angle and she changes
+  depth at most 1.15 m/s going down (`MAX_DIVE_RATE`, *observed* 1.1-1.2 m/s in the dives
+  and crash dives of a stock VIIC) and 1.28 m/s coming up (`MAX_DEPTH_RATE`, the observed
+  rises at 1.22-1.25 m/s; `notes/observed/handling/diving.md`). The share is
+  half the bow planes' angle and half on the hull's against the angle she settles at
+  (`PATH_BOW_SHARE`, *our reading* of the two pairs acting together, 3.1 (A)), with a
+  2.75 s lag (`dive::PATH_TAU`, *tuning* to the recorded dive from periscope depth, the
+  rise from 145 m and the bow planes level near the crash depth) at most 2°/s × plane authority (at least a quarter);
+  the hull no faster. While the deck is not yet under the waterplane holds her nearly
+  level: 2° rising to 10° as the tanks flood *(historical)*, kept down to 0.5 m below the
+  awash depth while the main tanks are not yet full (`vertical::afloat`, `AFLOAT_MARGIN`,
+  *tuning*), and the planes only add their lift `c_L·u²·m·sin γ/sin 10°` to the
+  buoyancy. `w = u·sin γ + w_b`, lagged 4 s. After a depth order given submerged the
+  planes stay where they are for 7.2 s (`orders::PLANES_DELAY`, "Order execution"; 5 s
+  for an order to surface, `SURFACE_PLANES_DELAY`, whose blow waits 7.2 s, `BLOW_DELAY`;
+  a newer depth order meanwhile keeps them at least 4 s more, `PLANES_REORDER_DELAY`);
+  under water the vents and the dive tank answer the order at once; on the surface the
+  vents and the planes act at once, with the tower still out after half the delay. The
+  specification puts the dead time of a dive in the bow planes' rigging, the slow flood
+  near the surface and the rising resistance (3.1 (A?)); those are built, and the
+  submerged delay stays fitted to the observed maintain-depth runs (*tuning*).
 - *The dive sequence* (`physics::dive`; observed account,
   `notes/observed/handling/dive-sequence.md`). A make-depth order (P or a dial click; the crash dive
   stays its own order) runs as a sequence of plane, tank and engine states, all in
   `Row` and saved:
   - *Planes* (`PhysicsState::planes(id)` = [bow, stern] in rad, + rise; Snapshot
-    `UnitView::planes`): the planesmen command `30° × w*/w_max` (`MAX_PLANE_ANGLE`) and the
-    planes slew there at 3°/s (`STERN_PLANE_RATE`, *observed*: about 10 s to the 30° stop;
-    the bow planes at 6°/s, `BOW_PLANE_RATE`, *tuning* so that the observed maintain-depth
-    runs and the observed dive from periscope depth hold with one dead time) × plane
-    authority (at least a quarter). The
-    path angle follows what the planes are set to (`deflection`, the planes weighted by
-    their flow, `handling.plane_flows`), lagged 1.5 s (`PATH_TAU`, *tuning*), up to the
-    same γ_max; descent and rise at most 1.28 m/s (`vertical::MAX_DEPTH_RATE`, *observed*
-    1.2-1.24 m/s, `notes/observed/handling/diving.md`; 1.28 *tuning* to the observed rise from 145 m).
+    `UnitView::planes`): the planesmen set them by the laws above (`MAX_PLANE_ANGLE` 30°
+    × the share) and they slew there at 3°/s at every depth and speed, bow and stern alike
+    in every boat (`STERN_PLANE_RATE`, `BOW_PLANE_RATE`; twoteam/diving_spec_two_team.md
+    3.1 (A); the observer: about 10 s to the 30° stop) × plane authority (at least a
+    quarter). Their flow is the screws' wash for the stern planes and the speed through
+    the water for the bow planes (`handling.plane_flows`).
   - *Bow planes* (`PhysicsState::bow_planes_out(id)` 0 folded … 1 rigged out; Snapshot
     `UnitView::bow_planes_out`): folded while surfaced; they rig out over 8 s
-    (`BOW_UNFOLD_TIME`, *observed*) when a dive is ordered or the boat is submerged, and
-    act only once fully out; they fold again on the surface once level (within 1°,
-    `BOW_FOLD_ANGLE`, *guess*).
+    (`BOW_UNFOLD_TIME`, *observed*) when a dive is ordered, the boat is submerged or the
+    main ballast holds any water, and act only once fully out; they fold again on the
+    surface only once exactly level and with the main ballast completely empty
+    (`BOW_FOLD_ANGLE`, `dive::rig_bow_planes`; twoteam/diving_spec_two_team.md 3.7 (A)).
   - *Dive tank* (the negative tank; `PhysicsState::dive_tank(id)` 0..1, half at trim,
-    `DIVE_TANK_TRIM`): floods full at a make-depth order from the surface to push her down,
-    and is pumped back to half as she nears the depth (aims at the error ahead of
-    `w·12 s`, `DIVE_TANK_LEAD`, across 3 m, `DIVE_TANK_BAND`, *tuning*; going down it only
-    fills, coming up it empties only once she has stopped sinking). It floods full only in
-    a dive ordered on the surface, and only to max(`PeriscopeDepth`, tower) + 3 m when the
-    order is that shallow; a dive ordered deeper floods it full only until the deck is
-    under. Otherwise, descending under water (below that depth, and in any order given
-    submerged) with more than `model::DEPTH_REACHED` (1 m) to go it holds a small extra
-    weight, trimmed back by the same lead as she levels off (`dive::descent_fill`): from
-    the trim with planes whose flow reaches the full path (`PATH_CAP`) to
-    `DIVE_TANK_DESCENT` 0.531 with no flow, by the share of the steepest path the planes
-    fall short (by their flow alone: damaged planes are not made up for), times the
-    control-room crew (none: no weight) (about 0.16 t on a stock VIIC at ahead slow,
-    0.21 t stopped; nothing at standard and above, where the helmsman would only take it
-    off the planes' angle again). *Observed account* (
-    `notes/observed/handling/dive-sequence.md`, "Tanks and planes in a dive": the path runs
-    steeper than the hull partly by the diving tank's small extra weight, flooded while
-    descending and trimmed back when levelling; slow she goes down mostly on it), *fit* to
-    the recorded slow dive (`notes/observed/handling/sea-floor.md`: ahead slow, D 3 s after
-    the telegraph, 6 / 16 / 32 m at 30 / 78 / 156 s; model 5.7 / 15.9 / 32.0 m at 2.5 kn,
-    0.21 m/s; the planes alone gave 0.10 m/s; test `real_handling_response_sea_floor`).
-    Stopped she sinks about 0.1 m/s on it. Coming up it only empties: P from depth comes up
-    on the planes and this tank, no main-ballast blow. A crash dive floods it full until
-    periscope depth; surfacing leaves it at half.
-  - *Main ballast*: the tanks fill at `flood_share(d) = 1 − (2/3)·e^(−d/26 m)` of the full
-    rate (d the reference depth below the surfaced draught; `dive::flood_share`,
-    `FLOOD_SHARE_SURFACED` 1/3, `FLOOD_SHARE_DEPTH` 26 m: "about
-    1/3 surfaced, 1/2 around periscope depth, 3/4 by 30 m, approaching full deeper"; the
-    exponential and its 26 m a *fit* through those points, within 0.01), in an ordinary
-    and a crash dive alike; the full rate is the flood time above (VIIC 7.9 s, `FLOOD_TIME`, *fit* to the recorded crash dives).
-    An ordinary dive floods at 0.3 of the crash dive's rate (`ORDINARY_FLOOD_SHARE`,
-    *tuning*: the stock VIIC deck under at Standard in 20-30 s, P at slow under in 25-40 s;
-    the same rate as 0.4 of the earlier 5.72 s),
-    the crash dive at the full rate (`PhysicsState::main_flooded(id)`). The vents a crash
-    dive opened stay open when a depth order ends it (P ordered while she is still going
-    under): the tanks go on filling at the crash rate until full (`Row::crash_vents`,
-    *our choice*), so she does not hang bow-down at the surface on half-full tanks.
-  - *Blow ballast* (`Command::BlowBallast`, key `E`, the HUD's emergency surface; an
-    ordinary surfacing is `Depth(0)`): the HP blow starts at any depth and goes on to 30 %
-    flooded, as an ordinary surfacing
-    (the same air moves
-    less water deeper and more near the surface: × (10 + 6)/(10 + d), Boyle), the planes stay at full rise
-    and the hull at up to 15° (`vertical::BLOW_PITCH_CAP`) until the bow is out, then she
-    levels; the ordinary rise keeps `RISE_PITCH_CAP` 12.5° and eases off. Observed screenshots: blown from 60 m about 15° bow-up through 47 and 18 m (19 s
-    apart), the bow breaking at 9 m 6 s later, nearly level 7 s after. Model (test
-    `real_handling_response_crash_and_blow_angles`): 15.0°, 47 to 18 m in 15.5 s, 18 to
-    9 m in 4.3 s at 15°, level 6.7 s later, up 57.7 s after the order from 61 m (blown on
-    the way down to 70 m).
-  - *Crash dive planes*: held at full dive from the order, eased linearly back to level
-    over 10 m and level 10 m above the ordered crash depth (`vertical::crash_plane_share`,
-    `CRASH_PLANES_LEVEL`, `CRASH_PLANES_EASE`; observed screenshots: hard over at 12 and
-    41 m, nearly in line at 57 m, straight at 60 m of 70 m); the path follows the
-    helmsman's rate throughout the crash dive, not the planes, so the descent keeps the
-    observed about 1.2 m/s and she goes on sinking to the crash depth with the planes level
-    (model, stock VIIC from 17 kt: bow planes 30° at 41 m, 9° at 57 m, 0° at 60 m; deepest
-    70.02 m, settled at 70.00 m).
-    The helmsman eases the descent as for any depth (`−error / DEPTH_TAU`, 16 s, braking
-    share `CRASH_BRAKE_SHARE` 1.0): 1.2 m/s until about 50 m, 1.0 m/s at 58 m (observed
-    1.0 m/s there, `notes/observed/handling/diving.md`). A depth order that ends the crash
-    dive reaches the planes only after the planes' delay; until then the planesmen go on
-    levelling her off for the crash depth (`vertical_step::crash_levelling`, the old
-    target in `planes_target`), not holding the path she had at the order. Recorded P at
-    58 m: 62, 64, 65 m every 5 s, then up; model (test
-    `observed_crash_dive_and_periscope_depth`, from 60.2 m at the order) 64.2, 66.7,
-    66.9 m, then up, within 2.7 m throughout (tolerance 5).
-    A crash dive is ignored below `CrashDepth` (`vertical::crash_allowed`).
+    `DIVE_TANK_TRIM`; twoteam/diving_spec_two_team.md 2.1, 2.4, 3.5, 3.6, 4.4 (A)): a tenth
+    of the reserve (`vertical::DIVE_TANK_SHARE`), so full or empty she is heavy or light by
+    a twentieth of it (stock VIIC 5.2 t). A depth order orders it full (deeper than the keel)
+    or empty (shallower); from then on the depth keeping sets its wanted fill
+    (`dive::ordinary_tank_wanted`): the signal `c = error/20 m + w/1 m/s`; within a
+    twentieth (`KEEPING_DEAD_BAND`) the fill stays where the order put it, otherwise half +
+    half × `c` × `1/(1 + 2·kt)` (a fifth at 2 kt, a ninth at 4, a fifteenth at 7: the law
+    through the three figures is *ours*) × `min(1, 10 m/keel)`. In an ordinary order the
+    pumps alone fill and empty it, 25 kg/s near the surface falling to nothing at 180 m
+    × the pumps' health (`DIVE_PUMP_RATE`, `dive_pump_rate`); too deep for them it floods
+    through its vent. *Fast mode* (`Row::fast_tank`; a crash dive, the reset of "maintain"):
+    the vent floods up to 1 000 kg/s × the sea pressure's share (`DIVE_VENT_RATE`; a VIIC
+    from half to full in about 15 s near the surface) and compressed air empties it; in a
+    crash dive in proportion to the same signal (full at 20 m to go or 1 m/s; dead band a
+    tenth, `dive::fast_tank_flow`), blown back towards half, never below; once at exactly
+    half the boat returns to ordinary depth keeping. *Maintain current depth* (an order to
+    the depth she is at, within `MAINTAIN_MATCH` 0.25 m, *our reading* of "exactly";
+    3.6 (A?)) orders it to half, fast when more than a fifth of its range away
+    (`MAINTAIN_FAST_SHARE`). **The crash dive's fault** (stock): an ordinary order given
+    before the fast mode ends ends it at once with the tank as it is, and the pumps need
+    minutes to empty it (up to 5 t at 25 kg/s), so the boat hangs heavy past the new
+    order. **The packs' fix** (`Tuning::crash_tank_fix`, profile `[DIVING]
+    CrashDiveTankFix`, on in OAE and GWX as shipped; 4.4 (A)): the tank is set to half at
+    once. At the surface and at the end of an emergency blow it is ordered to half (the
+    emergency only lowers it).
+  - *Main ballast*: ordered to a share of full for a depth order: (ordered − surfaced
+    draught) / (1.2 × (submerged − surfaced draught)), between empty and full
+    (`SubmarineParams::ballast_share`; twoteam/diving_spec_two_team.md 2.3 (A)): deep orders
+    fill it, an order not much deeper than the hull leaves it part full and she rides low
+    (1.5 (A?)), one shallower than the surfaced draught empties it. "Maintain" keeps it as it
+    is shallower than the submerged draught and fills it below. The vents let water in at
+    the `.sim`'s `ManBT_flood_speed` read as litres a second (the full rate: a VIIC's
+    104 t in 10.4 s, `SubmarineHandling::flood_time`) times the sea pressure's share at the
+    keel, `flood_share(k) = k / (k + 10.3 m)` (`dive::flood_share`: about 1/3 at 5 m, 1/2 at
+    12 m, 3/4 at 30 m, 0.9 at 100 m), a crash dive and an ordinary dive at the same rate
+    (2.2 (A)).
+  - *Orders shallower than the hull* (1.5 (A)): an order at or shallower than the submerged
+    draught counts as "surface" once the keel is that shallow
+    (`SubmarineParams::at_hull_order`): the depth order no longer steers, the planes go to
+    level and the dive tank back to half.
+  - *Ordinary surfacing* (`Depth(0)`, any order shallower than the surfaced draught; 5.1
+    (A)): after `BLOW_DELAY` the main ballast is blown by the diesels' exhaust once they run
+    with the keel shallower than 10 m (800 kg/s × the throttle, `EXHAUST_RATE`) and by
+    compressed air at no more than 12 atm (`ORDINARY_BLOW_PRESSURE`) only with the keel
+    shallower than 2.5 × the submerged draught (`AIR_BLOW_LINE`, A?), and not while the
+    exhaust gives more than 300 kg/s; air blows `100 × (supply − p)/p` kg/s against the sea
+    pressure `p = 1 + keel/10` atm (`vertical::air_blow_rate`: 700 kg/s near the surface,
+    500 at 10 m, 300 at 20 m). Deeper she comes up on the planes and the dive tank.
+  - *Emergency blow* (`Command::BlowBallast`, key `E`; 5.2 (A)): the main ballast is blown
+    at the store's full pressure at any depth (about 2 900 kg/s at 60 m from a full store)
+    down to 0.9 full when started above it, else until empty (`Row::fast_blow`,
+    `EMERGENCY_FAST_SHARE`); then the ordinary blow. The dive tank is only lowered.
+  - *Compressed air* (`PhysicsState::air`; 5.3-5.5 (A)): the store holds 205 atm
+    (`AIR_STORE_PRESSURE`); blowing a volume costs in proportion to it and to the sea
+    pressure (the whole main ballast the whole store at 9.5 atm, `AIR_COST_PRESSURE`, *our
+    reading* of "nearly the whole store at 80 m"; 35-45 atm near the surface); a blow does
+    nothing while the store's pressure is below the sea's. Without the realism option the
+    store stays full. The compressor runs whenever she counts as surfaced (snorkel
+    included).
+  - *Crash dive planes*: the same laws as any depth order (3.2, 3.3), the dive tank
+    steering the depth fast (above). A depth order that ends the crash dive reaches the
+    planes only after the planes' delay; until then the planesmen go on levelling her off
+    for the crash depth (`vertical_step::crash_levelling`, the old target in
+    `planes_target`). A crash dive is ignored at `CrashDepth` or below it
+    (`vertical::crash_allowed`; 1.2 (A)).
+  - *Dive* (the `D` key, `Action::Dive`): an order on down towards the class's `MaxDepth`
+    (*data*); the boat does not stop by herself before it (the observer: `D` kept her
+    diving to 139 m, `notes/observed/handling/diving.md`; twoteam/diving_spec_two_team.md
+    1.2 (A)). Without a `MaxDepth` the ordered depth goes 10 m deeper.
   - *Crash dive in shallow water* (`Tuning::crash_dive_keel`; OAE, stock none): with a
-    known floor the crash dive levels off at floor − `PeriscopeDepth` − the minimum when
-    that is shallower than its own level (`physics::crash_target`; the data's own example:
-    50 m of sea, periscope depth 13 m, minimum 7 m: 30 m); when that is no deeper than
-    periscope depth the order is refused with the depth under the keel ("Depth under keel
-    is %.0f meters!", `CrewRefusal::ShallowCrashDive`). The minimum is OAE's global tuning
+    known floor the crash dive levels off at the sea depth less the minimum (never below
+    nothing) when that is shallower than its own level (`physics::crash_target`: 50 m of
+    sea and the 4 m minimum give 46 m); when that is shallower than periscope depth the
+    order is refused, and the player hears only "We're in shallow waters, sir!" (string
+    4409, `CrewRefusal::ShallowCrashDive`; twoteam/diving_spec_two_team.md 4.6 (A),
+    re-checked against the tuning file's own comment and example, which also take off the
+    periscope depth: the spec's reading is what the pack does). The minimum is OAE's global tuning
     file's `Minimum depth under keel crash dive` (*data*: 4 m) while its switch `Switch
     crash depth correction on or off` is on.
   - *Stern pitch cap*: near the surface the bow goes down no further than keeps the screws'
@@ -192,20 +198,27 @@ well as the crest.
     1.0 m under the calm surface, level at periscope depth 28-33 s after P at 5-10 s, 22-27 s
     at 20 s, 49-63 s at 40 s (from about 25 m, or off the floor at 25 m); the test's limit
     80 s (*our limit*; the recorded P from 58 m was at 13-14 m about 70 s later).
-  - *Diesels and motors* (`dive::step_changeover`; every time an *estimate*,
-    `notes/observed/handling/dive-sequence.md`): a clock runs while she is past her
-    `SurfaceDepth` and back while she is above it, 0 (fully surfaced) to 8 s (fully
-    submerged, `SUBMERGE_TIME`; `PhysicsState::counts_submerged`). The original's gauge
-    reads about `SurfaceDepth` surfaced, ours the model's draught, so in a dive she passes
-    it leaving her surfaced trim (more than 0.5 m down, `SubmarineParams::surfaced`, the
-    same test the crews going below use); otherwise she counts as above it within 1.5 m of
-    the trim (`dive::RESTART_DIP`, *guess*: riding low while the last ballast is blown). Diving, the diesels' power fades evenly to none
+  - *Diesels and motors* (`dive::step_changeover`; twoteam/diving_spec_two_team.md 4.1 (A),
+    whose times agree with `notes/observed/handling/dive-sequence.md`): a clock runs while
+    the keel is below the engines' line and back while she is above it, 0 (fully surfaced)
+    to 8 s (fully submerged, `SUBMERGE_TIME`; `PhysicsState::counts_submerged`). The line is
+    the `.sim`'s submerged draught + 1.5 m (`SubmarineParams::engines_line`; where the
+    `.sim` gives 0, the hull's height keel to tower top stands in), both ways alike with no
+    dip: stock VIIC and IXC 7.9 m, IIA 6.9 m, XXI 9.5 m. Diving, the diesels' power fades evenly to none
     over the first 4 s (`DIESEL_FADE`); they stay engaged without power to 8 s; then
     nothing drives her for 5 s (`MOTOR_WAIT`) and the motors are engaged at once at the
     telegraph's setting (a crash dive's flank already rung). So full drive about 4 s,
     coasting from about 5 to 13 s, power again from about 13 s. While the diesels are
-    engaged in a crash dive she holds the way she has instead of gathering more. Back
-    above `SurfaceDepth` during the first 8 s the clock runs back and the diesels push again
+    engaged in a crash dive the engine room keeps the throttle she had (flank only once the
+    motors engage, 4.4 (A?)). **The hull's resistance rises as she goes under** while the
+    diesels still push (4.1 (A; figures A?)): from the surfaced value with the deck out to
+    the submerged value with the tower under, in a straight line (*our reading* of "as
+    each part of the hull goes under"); the submerged value is the one the motors' power
+    and top speed imply, so the ratio is `(V_d / V_snorkel)³` (`step::resistance_rise`;
+    stock VIIC 2.6, the specification's "about 2⅓"), and the same power holds `∛` of it
+    less speed: about 12.3 kt at full diesel power once the tower is under, 7.3 kt from a
+    10 kt push. Back
+    above the line during the first 8 s the clock runs back and the diesels push again
     once it is under 4 s; back above during the wait, the wait starts over and the motors
     are not engaged. Surfacing has no wait: the motors drive at normal power until the
     clock is back at 0, then the diesels at full power at once. The thrust is the plant's
@@ -214,7 +227,7 @@ well as the crest.
     7-8 s, at the motors' revolutions about 3 s after they engage); the battery drains only
     with the motors engaged, the diesels burn by the power they give. In the wait she
     coasts on a drag blended from the surfaced hull's (deck out) to the submerged hull's
-    (tower under) (*our choice*). Off the diesels with
+    (tower under), the same band. Off the diesels with
     the deck still out the motors drive against the surfaced hull's drag
     (`physics::surfaced_motor_speed`), under water at the submerged speed. Tests
     `changeover_diving_fades_waits_and_engages_the_motors`, `changeover_surfacing_has_no_pause`
@@ -267,113 +280,84 @@ well as the crest.
 - *Drift*: `w_b = ±√(2g|F|/(ρ·C_D·L·B))`, C_D = 1 *(tuning)*: stopped 1 t heavy 0.21 m/s,
   5 t 0.48 m/s. Dynamic lift `c_L·u²·m_sub` (c_L = 0.0012 s²/m², *tuning*: 10 t at 6 kt)
   carries out-of-trim weight that works against the helmsman.
-- *Out of trim*: damage water (`damage.flooding × R`), the dive (negative) tank (0.4 % of
-  m_sub, *historical* 3.5 t, ± half of it about the trim at half full; flooded in 5 s,
-  blown in 10 s; "The dive sequence")
+- *Out of trim*: damage water (`damage.flooding × R`), the dive (negative) tank (± a
+  twentieth of the reserve about the trim at half full; "The dive sequence")
   and the crew's trim: trim tanks (± 1.5 % of m_sub, *guess*; flooded at 100 kg/s, *guess*)
   and pumps (15 kg/s, *historical* 30–80 m³/h, × (1 − d/200 m) × pump health, *tuning*)
-  work against the sea's suction and damage water. The crew trims for the suction at the
-  deeper of where she is and the ordered depth (`vertical::trim_suction`, *our choice*): on
-  the way down the tanks do not take in water for the strong suction just under the surface,
-  which the slow pumps would then need minutes to put out (she came to periscope depth
-  2.4–3.3° bow-up on the planes and stayed so for a minute and more). The planes' and hull's
-  lift carries only what is left of the trim water less the suction, so a boat at a held
-  depth sits level (under 0.3° from a minute after arriving, in calm and in 8 and 14 m/s
-  seas; `periscope_depth_is_held_level_in_a_seaway`). A boat spawns trimmed for the sea. Damage
+  work against damage water. No suction of the waves pulls her up near the surface and
+  nobody trims for one (twoteam/diving_spec_two_team.md 10.3 (A?)); a boat at a held depth
+  sits level (`periscope_depth_is_held_level_in_a_seaway`). A boat spawns trimmed. Damage
   water the pumps put overboard leaves the damage model's compartments
   (`take_pumped_out`, fullest first, together with the bilge pumps of "Damage"). Rigged for
   silent running the pumps stop, unless the boat sinks more than 20 m past the ordered depth
   (`SILENT_PUMP_SLIP`, *guess*) or loses a quarter of its reserve
   (`damage::SILENT_PUMP_LIMIT`, *guess*): then the crew pumps anyway until back within 5 m
   and under half the limit (`PhysicsState::pumps_anyway`). Running pumps are heard
-  ("Acoustic sensors"; `pumping`). *Depth creep* (`Tuning::silent_depth_creep`; OAE, with
-  its seepage, `Tuning::silent_seepage`): rigged for silent running below the seepage depth,
-  a boat sinking past her ordered depth takes the ordered depth down with her (the gauge
-  creeps down), so the crew never starts the pumps for the slip; only a slip within
-  `CREEP_WINDOW` *(guess 2 m)* beyond the depth-reached band is followed, so a fresh order
-  further off stands. The creep keeps the pack add-on's two known gauge faults
-  (`physics::orders`): a blow ordered with the keel below the seepage depth still blows,
-  but the gauge's ordered depth keeps its reading (`PhysicsState::helm`; `Row::gauge_held`,
-  saved) until the next depth order or crash dive; and with the gauge's ordered depth below
-  the seepage depth, a depth order shallower by up to `CREEP_REFUSE_WINDOW` *(our choice,
-  10 m: the pack's example of 190 m after 200 m)* is dropped without a reply
-  (`refuse_creep_orders`, before the orders are applied); a bigger step up, a deeper order,
-  a blow and a crash dive go through. Stock and GWX: no creep, no faults (tests
-  `tests/it/tuning.rs`, `silent_creep_*`).
+  ("Acoustic sensors"; `pumping`). *Depth creep* (`Tuning::silent_depth_creep`; OAE, GWX ships it off; twoteam/diving_spec_two_team.md
+  11.5 (A?)): rigged for silent running with the keel below the seepage depth
+  (`Tuning::silent_seepage`, 100 m) the ordered depth itself grows, 0.0025 m/s at up to
+  1.8 kt and 0.001 m/s at up to 3.3 kt, nothing faster, to 300 m at most
+  (`vertical::{creep_rate, CREEP_MAX_DEPTH}`; about 9 m an hour at the slowest). At up to
+  1.8 kt any shallower depth order is put back to the crept depth at once
+  (`refuse_creep_orders`, before the orders are applied; no reply, *our choice*), and an
+  emergency blow still blows while the gauge keeps the crept depth (`Row::gauge_held`,
+  saved) until the next depth order; a deeper order and a crash dive go through. Stock and
+  GWX: no creep (tests `tests/it/tuning.rs`, `silent_creep_*`).
 - *Snorkel* (`Command::Snorkel(bool)`, review item 4): with the snorkel ordered up, the
-  boat submerged, the keel at most the class's `SnorkelDepth` + 1 m (*data + tuning*) and
-  at most 6 kt (*historical*: faster tore the mast), the diesels drive submerged: speed
-  capped at min(electric flank, 6 kt) on the submerged hull, the battery charges as on the
-  surface, the boat is as loud as on diesels. The head stands 1.5 m (*tuning*) above the
-  calm sea at the snorkel depth; while the sea at midship (wave surface less the hull's
-  heave) covers it the head valve is shut, and after 10 s shut (*tuning*) the diesels stop
-  (electric drive) until it opens. Queries `snorkel_ordered`, `snorkelling`,
-  `snorkel_valve_shut`. VIIC at 10 m keel, 4 kt (tests `tests/it/physics.rs`): a half-charged battery
-  gains charge over 10 min; 13 m keel or 7.5 kt: no snorkel; flank ordered: 6.0 kt; the head valve
-  stays open up to about 14 m/s wind (H_s 4.4 m) and shuts for a few seconds per crest at
-  16 m/s; above about 17 m/s the sea's suction lifts the boat out of snorkel depth at 4 kt
-  (keel 7.1 m; it stays on the snorkel there). Wind limits (`Tuning::snorkel_wind`, the
-  pack's the patch settings file (data) `Val20`/`Val21`: OAE 10 / 13 m/s, GWX 10 / 15 m/s; stock none):
-  above the first the engine room answers at most Ahead Slow while snorkelling (the order
-  stands; VIIC 2.4 kt = 0.40 of the snorkel's 6 kt), above the second the snorkel cannot be
-  used (tests `tests/it/battery.rs`).
-- *Ballast*: vents flood the main tanks in 7.9 s at the full rate, a third of it near the
-  surface (`dive::flood_share`) *(tuning to observed runs on the stock game at 1×,
-  default realism, Type VIIC: crash-diving from 10 kn awash about 15 s, fully
-  under about 25 s, model 13.5 s / 21.7 s; the observed crash dive from 10 kt, ordered a
-  minute after surfacing, within 2.2 m point by point from its recorded start state
-  (tolerance 3.5); a clean surfaced VIIC from 17 kt at
-  periscope depth after 22.7 s, observed about 20 s; from flank the IXC 4.0 m behind the VIIC at 75 s and under
-  5 s later, the IIA 1.9 m behind and under 2 s sooner (*observed*: the IXC a few metres
-  behind, the IIA level or slightly ahead, under first); was 5.72 s, 13 s at a flat rate, 10 s, observed in the original
-  stock game, `notes/observed/handling/diving.md`, and before that 22 s)*. Until the deck
-  is under, the main tanks set how deep she floats (the planes add only their lift); she
-  goes under once they are nearly full, so the time to periscope depth follows the tanks'
-  state at the order. Surfacing: the
-  boat rises bow up on the planes, the helmsman easing as for any depth with the deck out
-  as his aim (1.3 m above the surfaced trim), and blows near the surface (above 6 m
-  reference depth), or at once when the planes give less than 0.2 m/s or her out-of-trim weight (not
-  the planes' own dive) sinks her faster than that; the blow waits 7.2 s after the order
-  (`orders::BLOW_DELAY`; "Depth datum"). HP air blows 70 % of the tanks per minute at
-  6 m reference depth (`AIR_BLOW_RATE`) *(observed in the original stock game,
-  `notes/observed/handling/orders.md`: from periscope depth stopped she rises only about 3 m
-  per 10 s; was 70 % in 20 s)*, × (10 + 6)/(10 + d) at other depths (Boyle: 1.6 × at the
-  surface, less deeper); each m³ of tank costs `1 + d/10` m³ of free air (Boyle); capacity
-  7.9 m³ free air per m³ of reserve *(historical: VIIC 800 m³)*, recharged on the surface
-  at 2 m³/min per 800 *(historical)*. The HP air stops at 30 % flooded (she floats 0.39 m low,
-  `EXHAUST_FLOAT`; she floats at `flood × AWASH_DEPTH`, `vertical::float_depth`); a boat
-  heavy with damage water (her out-of-trim weight leaving her less than 10 % of the reserve
-  of lift with the tanks blown that far, `BLOW_MARGIN`) is blown dry with HP air instead (`vertical::blow_stop`, *our choice*:
-  the usual blow would leave her sinking or on the floor; test
-  `a_flooded_boat_rests_on_the_floor_and_blows_off_it`), and once
-  the deck is out the diesel exhaust blows alongside it and finishes: her waterline rises at
-  0.05 m/s (`EXHAUST_RISE`), easing off as `√(sinkage / 1.3 m)` (`EXHAUST_EASE`;
-  `vertical::exhaust_rate`) *(tuning to the recorded surfacing, `notes/observed/handling/diving.md`:
-  from 12 m at 4 kt, surface and ahead full, the gauge at 12, 11, 8, 7, 6, 6, 6 m every
-  10 s; *observed*, `notes/observed/handling/surfacing.md`: back at her
-  waterline within about 30-40 s, anything left under 0.5 m; was 30 % → empty in 1 min,
-  0.7 m low at 40 s)*. Model (test `surfacing_back_at_trim_within_forty_seconds`, stock
-  VIIC; ahead full / stopped): 0.23 / 0.16 m low at 40 s, at her trim by about 60 s; the
-  gauge 8, 5, 5, 5, 5 m at 20-60 s (the record 8, 7, 6, 6, 6: ours is up a few seconds
-  early). The exhaust goes by time, not by way or sea. A boat riding low dives faster
-  (less to flood). Ours is dry a minute after surfacing, but the recorded crash dive 66 s
-  after a surfacing began on a 6 m gauge (a fresh boat reads 5 m): the tests that use it
-  start with the tanks 75 % full, the least water at which she reads 6 m
-  (`PhysicsState::set_main_flooded`; `notes/observed/handling/diving.md`), and the model
-  follows that dive within 2.2 m (tolerance 3.5). The diesels take over once she counts as
-  fully surfaced, 8 s after the keel rises past `SurfaceDepth` ("Diesels and motors").
+  boat submerged and the keel at most the class's `SnorkelDepth` + 1.5 m, the snorkel head
+  still above the calm sea (*data*; twoteam/diving_spec_two_team.md 6.1 (A)),
+  the diesels drive submerged at any speed: stock has no snorkel speed limit and the
+  diesels give their full power (twoteam/diving_spec_two_team.md 6.2 (A)), so flank on the
+  snorkel is the diesels' power through the submerged hull, `V_e·∛(P_d/P_e)`
+  (`physics::snorkel_top_speed`, *our reading*; stock VIIC 7.6 kn × ∛(3200/750) = 12.3 kn);
+  the battery charges as on the
+  surface, the boat is as loud as on diesels and counts as surfaced (the compressor runs).
+  The head stands 1.5 m (*tuning*) above the calm sea at the snorkel depth; the waves at
+  the head play no part: no head valve, no cut-out (spec 6.1 (A?)). The top speed is the
+  submerged hull's wherever the engines' line lies. Queries `snorkel_ordered`,
+  `snorkelling`. VIIC at 10 m keel, 4 kt (tests `tests/it/physics.rs`): a half-charged
+  battery gains charge over 10 min; 13 m keel: no snorkel; 7.5 kt: snorkelling; flank
+  ordered: the 12.3 kn; in a 16 m/s sea she snorkels on. *Snorkel rule* (`Tuning::snorkel_wind`, the
+  packs' executable patch; its winds from the patch settings file (data) `Val20`/`Val21`;
+  on in OAE (10 / 13 m/s), off as GWX ships it (its file holds 10 / 15), none in stock:
+  profile `[DIVING] SnorkelRule`; twoteam/diving_spec_two_team.md 6.3 (A)): after 20 s on
+  the snorkel's diesels with the keel deeper than 10 m (`Row::snorkel_time`,
+  `vertical::SNORKEL_RULE_DELAY`, `SNORKEL_RULE_DEPTH`) the engine room holds the
+  telegraph to 0.45 of the snorkel's flank, which is the diesels' surfaced flank power
+  through the submerged hull (VIIC 5.5 kn), above the first wind 0.25, above the second
+  to telegraph 0: the snorkel stays up, the diesels keep running and the battery keeps
+  charging (`vertical::snorkel_cap`); the order stands (twoteam/diving_spec_two_team.md
+  6.3 (A); tests `tests/it/battery.rs`).
+- *Ballast*: vents flood the main tanks at `ManBT_flood_speed` (VIIC 10.4 s at the full
+  rate) times the sea pressure's share (above). Timings with the specification's rules
+  (`tests/it/physics.rs`, stock-valued VIIC): a clean surfaced VIIC at periscope depth from
+  12 kt after 20 s and from 17 kt after 19 s (observed about 20 s); the observed crash
+  dive from 10 kt, ordered a minute after surfacing, within 2.5 m point by point from its
+  recorded start state (tolerance 3.5), the hull's rising resistance taking her way off as
+  she goes under; the recorded dive from periscope depth within 2.75 m (tolerance 4.5) and
+  the rise from 145 m within 2.1 m (tolerance 4). Open (the analysis team's question list,
+  dive2): the crash dive from flank keeps 17 kt until the deck is under (about 30 s; the
+  record 11 kt at 20 s), the slow dive sinks faster than recorded (26 / 44 m at 78 / 156 s
+  against 16 / 32), the ordinary surfacing rides about 1 m low at 40 s on the
+  specification's blow rates (the record: back at the waterline in 30-40 s). The tests that use the recorded crash
+  dive start with the tanks 75 % full, the least water at which she reads 6 m
+  (`PhysicsState::set_main_flooded`; `notes/observed/handling/diving.md`). The diesels
+  take over once she counts as fully surfaced, 8 s after the keel rises past the
+  engines' line ("Diesels and motors").
   *Open:* a blow from deep, the emergency blow and surfacing with flooding are not
-  recorded; the record's quick recovery stands for all of them.
-  A heavy boat deep down may not have the air to come up.
+  recorded. A boat heavier than a tenth of her reserve at depth does not come up on an
+  emergency blow (5.2: the fast blow stops at nine tenths full) unless her planes lift her
+  within the ordinary blow's line.
 - *Sea*: a dived boat does not move with the waves; a boat going
   under rides them less and less with the share of her waterplane still out
-  (`simulation/sea.md`, Sea). Near-surface suction
-  `ρ·L·B·k_p·(H_s/4)²·exp(−2k_p·d_axis)` pulls the boat up (C_s = 1, *tuning*; VIIC in a
-  10 m/s wind: 2.0 t at a 9 m axis depth, 0.06 t at 30 m).
+  (`simulation/sea.md`, Sea). No near-surface suction (twoteam/diving_spec_two_team.md
+  10.3 (A?)).
 - `CrashDive` = ordered depth `CrashDepth` on the gauge's datum, the keel depth
-  (`vertical::crash_level`; stock 70 m in every boat, OAE and GWX 80 m; no shallower than
-  10 m below periscope depth, no deeper than `MaxDepth`) + telegraph flank. She slows as
-  she nears it and settles there, no early levelling (*observed*); the helmsman's
-  approach uses `CRASH_BRAKE_SHARE` 1.0 (0.35 for a normal depth), and the crash dive
-  ends within 1 m of it. Ordered from deeper than `CrashDepth` it does nothing. While damage says a boat is sinking, physics leaves its depth and
+  (`vertical::crash_level`; per boat from the class's data: stock 70 m in every boat, OAE
+  70 m but the VIIC 80, GWX 80 m in the VIIB, VIIC and IX, 70 in the II and XXI; no
+  shallower than 10 m below periscope depth, no deeper than `MaxDepth`) + telegraph flank,
+  which the engine room takes up only when the motors engage: on the diesels the throttle
+  stays where it was (twoteam/diving_spec_two_team.md 4.1, 4.4 (A?)). She slows as she
+  nears it on the bow planes' law and settles there, and the crash dive ends within 1 m of
+  it. Ordered at `CrashDepth` or deeper it does nothing. While damage says a boat is sinking, physics leaves its depth and
   attitude alone.

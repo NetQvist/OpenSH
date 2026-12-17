@@ -46,7 +46,7 @@ pub use load::{
     load_torpedo_classes,
 };
 pub use pattern::{Program, Steering};
-pub use reliability::{Faults, Pistol, Propulsion, Reliability};
+pub use reliability::{Faults, Pistol, Propulsion, Reliability, TorpedoFamily, TypeGroup};
 pub use run::{Hull, TorpedoRun};
 pub use stores::{
     DECK_WORK_ENEMY_RANGE, Store, StorePlace, TransferView, WeaponsCommand, move_torpedo,
@@ -84,10 +84,18 @@ pub const TUBE_DEPTH: f64 = 3.0;
 /// Closing plays the clip backwards in the same time (*our choice*; the data has no
 /// closing clip).
 pub const DOOR_SECONDS: f64 = 5.0;
-/// DATA: seconds a tube's door stays open after a shot before it shuts: the
-/// `eject_time` of the boats' `wpn_SubTorpedoSys` (1.2 s in stock, 1.2 or 1.271 in the
-/// mods, `notes/formats/sim/README.md`), read as the time the torpedo takes to leave the tube.
+/// The eject time when the data sets none (s): the torpedo slides out of the tube over the
+/// boat's `eject_time` (`wpn_SubTorpedoSys`; 1.2 s in stock, 1.2 or 1.271 in the mods,
+/// `notes/formats/sim/README.md`), starts its run at the end of it, and the outer door then
+/// closes (twoteam/behaviour_spec_two_team.md 3.4 (A): 1.2 s when not set).
 pub const EJECT_SECONDS: f64 = 1.2;
+/// A torpedo's length (m) when its class has no model to measure ([`TorpedoParams::length`]):
+/// the 7.2 m of the drawn placeholder (`opensh_present::shape::TORPEDO_HALF`), *our choice*.
+/// A torpedo starts inside its tube with its nose at the muzzle and slides out over the eject
+/// time by its own length ([`launch::fire`]).
+pub const TORPEDO_LENGTH: f64 = 7.2;
+/// The shortest eject time (s; twoteam/behaviour_spec_two_team.md 3.4 (A)).
+pub const EJECT_MIN_SECONDS: f64 = 0.5;
 
 /// Motion sub-steps per tick for running torpedoes (ADR 0016: a fixed count).
 pub const SUBSTEPS: u32 = 4;
@@ -178,6 +186,9 @@ pub struct TorpedoParams {
     /// controller (`notes/content/units/weapon-models.md`): only the steam models have one.
     /// `None` = none (the electric types: only their bubble stream shows).
     pub surface_wake: Option<SurfaceWake>,
+    /// The torpedo's length (m): its model's bounding box along its axis
+    /// (`load_torpedo_classes`); [`TORPEDO_LENGTH`] when no model is found.
+    pub length: f64,
 }
 
 /// A torpedo's surface wake strip from the data (`ShipWake` of its library model; the
@@ -210,6 +221,7 @@ impl Default for TorpedoParams {
             arming_distance: ARMING_DISTANCE,
             propulsion: Propulsion::Steam,
             surface_wake: None,
+            length: TORPEDO_LENGTH,
         }
     }
 }
@@ -219,6 +231,11 @@ impl TorpedoParams {
     pub fn setting(&self, index: u8) -> Option<(f64, f64)> {
         let i = (index as usize).min(self.speeds.len().checked_sub(1)?);
         Some(self.speeds[i])
+    }
+
+    /// The torpedo's type family by its data `type` ([`TorpedoFamily::of_type`]).
+    pub fn family(&self) -> TorpedoFamily {
+        TorpedoFamily::of_type(self.type_index)
     }
 }
 
@@ -304,8 +321,8 @@ fn type_index(class: &UnitClass) -> Option<i32> {
 pub struct LoadedTube<'a> {
     /// Stern tube (fires astern).
     pub stern: bool,
-    /// Distance of the tube mouth from the reference point along the launch heading (half
-    /// the hull length, as in [`apply_order`]).
+    /// Distance of the tube mouth from the reference point along the launch heading (the
+    /// tube's mouth in the boat's model, else half the hull length).
     pub offset: f64,
     /// The loaded torpedo class.
     pub params: &'a TorpedoParams,
@@ -354,6 +371,9 @@ struct Tube {
     reload_order: u64,
     /// The outer door ([`DOOR_SECONDS`]).
     door: Door,
+    /// The game date (`YYYYMMDD`) the torpedo in the tube entered it, 0 until stamped (at
+    /// the next tick: [`WeaponsConfig::date`]; a save load stamps its tubes anew); not saved.
+    loaded_on: u32,
 }
 
 /// A tube's outer door: ordered open or shut, how far it is open, how long it must stay
@@ -463,6 +483,9 @@ struct Launcher {
     /// Seconds a door stays open after a shot ([`SubmarineFit::eject_seconds`]); not saved
     /// (from the fit).
     eject_seconds: f64,
+    /// Where each tube opens in the boat's model ([`SubmarineParams::tube_mouths`]); set at
+    /// spawn, not saved.
+    mouths: Box<[Option<[f64; 3]>]>,
 }
 
 /// Places of the bow room's internal store a U-tanker loads ([`WeaponsState::restock_tanker`]).
@@ -531,7 +554,13 @@ impl WeaponsState {
             _ => None,
         };
         let hull = class_hull(class);
-        let launcher = fit.map(|f| Launcher::new(f, self.config.reload_factor));
+        let launcher = fit.map(|f| {
+            let mut l = Launcher::new(f, self.config.reload_factor);
+            if let ClassParams::Submarine(sub) = &class.params {
+                l.mouths = sub.tube_mouths.clone();
+            }
+            l
+        });
         if matches!(class.params, ClassParams::Submarine(_)) && fit.is_none() {
             tracing::debug!(class = %class.name, "submarine without a registered torpedo fit");
         }
@@ -668,7 +697,16 @@ impl WeaponsState {
         };
         Some(LoadedTube {
             stern: t.stern,
-            offset: self.hulls[id.index()].map_or(0.0, |h| h.length / 2.0),
+            offset: l
+                .mouths
+                .get(tube as usize)
+                .copied()
+                .flatten()
+                .filter(|m| (m[2] > 0.0) == t.stern)
+                .map_or_else(
+                    || self.hulls[id.index()].map_or(0.0, |h| h.length / 2.0),
+                    |m| m[2].abs(),
+                ),
             params,
         })
     }

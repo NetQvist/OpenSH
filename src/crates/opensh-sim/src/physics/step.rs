@@ -63,7 +63,7 @@ pub(super) fn step_ship_heel(body: &mut Body, hull: &HullResponse, draught: f64,
 pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt) {
     let ship = &p.ship;
     let surfaced = SubmarineParams::surfaced(body);
-    step_snorkel(p, row, body, surfaced, hurt.snorkel, hurt.no_fuel);
+    step_snorkel(p, row, body, surfaced, hurt.no_fuel);
     let drive = drive_mode(p, row, body, &hurt, surfaced);
     let Drive {
         diesel_drive,
@@ -77,15 +77,13 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
     let immersion = screw_immersion(p, row, body);
     let dynamics = submarine_dynamics(p, row, &hurt, &drive, immersion);
     let h = &p.handling;
-    // In a wind that restricts the snorkel to slow (`Tuning::snorkel_wind`) the engine
-    // room answers at most Ahead Slow while snorkelling; the order itself stands. Rigged
-    // for silent running Ahead Slow is the most either way (the stock manual, p. 29; a
-    // crash dive excepted, *ours*): an order above it (a speed order) is answered at Ahead
-    // Slow or Slow Astern (`orders::silent_orders` rings the telegraph down).
+    // Rigged for silent running Ahead Slow is the most (the stock manual, p. 29; a crash
+    // dive excepted, *ours*): an order above it (a speed order) is answered at Ahead Slow or
+    // Slow Astern (`orders::silent_orders` rings the telegraph down); the order itself
+    // stands.
     let mut capped = None;
-    let wind_cap = row.snorkelling && hurt.snorkel == SnorkelLimit::Slow;
     let silent_cap = hurt.silent && !row.crash;
-    if (wind_cap || silent_cap) && row.telegraph_ordered {
+    if silent_cap && row.telegraph_ordered {
         let wanted = match row.helm.ordered_speed {
             Some(v) => speed_fraction(&ship.telegraph, v, max_speed),
             None => ship.telegraph.fraction(row.helm.telegraph),
@@ -102,13 +100,34 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
             row.helm.ordered_speed = None;
         }
     }
-    // A crash dive rings flank, yet on the diesels until the changeover she only keeps the
-    // way she had (observed: a VIIC crash-diving from 10 kn reads 10, 10, 9, 7 kn every
-    // 5 s, `notes/observed/handling/diving.md`); the flank is there when the motors engage.
+    // A data set's snorkel rule (`Tuning::snorkel_wind`; OAE, twoteam/diving_spec_two_team.md
+    // 6.3 (A)): settled on the snorkel's diesels the engine room holds the telegraph to a
+    // share of flank, lower in wind, nothing above the second wind; the order stands.
+    let rule = (row.snorkelling && row.snorkel_time >= vertical::SNORKEL_RULE_DELAY)
+        .then(|| vertical::snorkel_cap(hurt.snorkel))
+        .flatten();
+    if let Some(share) = rule
+        && row.telegraph_ordered
+    {
+        let wanted = match row.helm.ordered_speed {
+            Some(v) => speed_fraction(&ship.telegraph, v, max_speed),
+            None => ship.telegraph.fraction(row.helm.telegraph),
+        };
+        if wanted.abs() > share {
+            capped.get_or_insert((row.helm.telegraph, row.helm.ordered_speed));
+            row.helm.ordered_speed = Some(share * max_speed * wanted.signum());
+        }
+    }
+    // A crash dive rings flank, yet on the diesels until the changeover the engine room
+    // keeps the throttle she had, and the hull's rising resistance takes the way off
+    // (observed: a VIIC crash-diving from 10 kn reads 10, 10, 9, 7 kn every 5 s,
+    // `notes/observed/handling/diving.md`; twoteam/diving_spec_two_team.md 4.1 (A): a dive
+    // from 10 kt that does not gain speed fits an unchanged telegraph, the flank A?); the
+    // flank is there when the motors engage.
     let mut held = None;
     if row.crash && row.diesel_dive && capped.is_none() {
         held = Some((row.helm.telegraph, row.helm.ordered_speed));
-        row.helm.ordered_speed = Some(body.speed.max(0.0).min(row.throttle.max(0.0) * max_speed));
+        row.helm.ordered_speed = Some(row.throttle.max(0.0) * max_speed);
     }
     step_engine(
         &ship.telegraph,
@@ -148,10 +167,16 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
     step_battery(
         p,
         row,
-        row.diesels,
-        charging,
-        hurt.battery_drain && row.motors,
-        hurt.boost.battery * hurt.battery_health.max(model::MIN_BATTERY_HEALTH),
+        &BatteryStep {
+            diesels: row.diesels,
+            charging,
+            drain: hurt.battery_drain && row.motors,
+            floor_watts: hurt.electric_floor,
+            // The fitted batteries' upgrade scales the capacity; damage caps what it holds
+            // (twoteam/behaviour_spec_two_team.md 1.2 (A)).
+            capacity: hurt.boost.battery,
+            cap: model::battery_cap(hurt.battery_health),
+        },
     );
     // The screws' wash over the rudder and the stern planes (the observer, 2026-12-12):
     // none from screws without power or out of the water.
@@ -175,10 +200,31 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
     step_heel(body, !SubmarineParams::surfaced(body));
 }
 
+/// The battery counts as full within this share of what it holds (the charge's taper never
+/// quite reaches it; *ours*).
+const CHARGE_FULL_MARGIN: f64 = 1.0e-4;
+
+/// The diesels' share of the power while one charges ([`Drive::charge_half`]): half.
+pub const CHARGING_POWER_SHARE: f64 = 0.5;
+
+/// How much the hull's resistance rises from the surfaced to the submerged value: the
+/// submerged one set so that the motors' power just reaches the submerged top speed, the
+/// surfaced one so that the diesels' reaches the surfaced top speed (power ∝ speed³):
+/// `(V_d / V_snorkel)³` with [`snorkel_top_speed`] (stock VIIC about 2.6;
+/// twoteam/diving_spec_two_team.md 4.1, 6.2 (A; "about 2⅓" A?)); 1 without power data.
+pub fn resistance_rise(p: &SubmarineParams) -> f64 {
+    let (surfaced, snorkel) = (p.ship.max_speed(), snorkel_top_speed(p));
+    if snorkel > 0.0 && surfaced > snorkel {
+        (surfaced / snorkel).powi(3)
+    } else {
+        1.0
+    }
+}
+
 /// What drives a submarine this tick ([`drive_mode`]).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Drive {
-    /// The diesels are engaged (surfaced, or still in the first seconds below `SurfaceDepth`):
+    /// The diesels are engaged (surfaced, or still in the first seconds below the engines' line):
     /// their dynamics (the surfaced hull's drag), their fuel, their sound.
     diesel_drive: bool,
     /// The motors (or the coast during the wait) against the surfaced hull's drag: the hull
@@ -193,10 +239,17 @@ pub(super) struct Drive {
     power: f64,
     /// The plant's undamaged top speed (m/s).
     max_speed: f64,
+    /// The share of the hull from the deck to the tower top under water (0..1): on the
+    /// diesels her resistance rises from the surfaced to the submerged hull's with it
+    /// (twoteam/diving_spec_two_team.md 4.1 (A)).
+    under: f64,
+    /// A charge is running with both diesels whole: one charges, only the other drives
+    /// (twoteam/behaviour_spec_two_team.md 1.3, diving_spec 6.2 (A?)).
+    charge_half: bool,
 }
 
 /// Diesels or motors ([`dive::step_changeover`]): the clock runs while the keel is below
-/// the boat's `SurfaceDepth`; the diesels fade over its first [`dive::DIESEL_FADE`], stay
+/// the boat's engines' line (`SubmarineParams::engines_line`); the diesels fade over its first [`dive::DIESEL_FADE`], stay
 /// engaged with no power until she counts as fully submerged ([`dive::SUBMERGE_TIME`]),
 /// then nothing drives her for [`dive::MOTOR_WAIT`] before the motors are engaged at the
 /// telegraph's setting; surfacing, the motors drive until she counts as fully surfaced,
@@ -211,20 +264,12 @@ pub(super) fn drive_mode(
 ) -> Drive {
     let ship = &p.ship;
     let has_motors = p.electric.max_speed > 0.0;
-    // Past `SurfaceDepth`: in the original the gauge reads about `SurfaceDepth` surfaced
-    // (the observer, 2026-12-14: why a VIIC's reads about 6 m), so passing it going down is
-    // leaving the surfaced trim; ours reads the model's draught surfaced (`Depths::keel`),
-    // so in a dive the clock runs once she is deeper than her surfaced trim
-    // ([`SubmarineParams::surfaced`]). Otherwise (coming up, or no dive ordered) she
-    // counts as above it within [`dive::RESTART_DIP`] of the trim, so riding low while
-    // the tanks are still being blown does not run it (*our reading*).
+    // The engines' line: the keel deeper than the submerged draught + 1.5 m counts as
+    // submerged, shallower as surfaced, both ways alike with no dip
+    // (twoteam/diving_spec_two_team.md 4.1 (A)).
+    let below = p.depths.keel_depth(body.depth()) > p.engines_line();
     let going_down =
         row.crash || (row.flood > 0.0 && row.helm.ordered_depth > p.depths.surface + 0.5);
-    let below = if going_down {
-        !surfaced
-    } else {
-        body.depth() > model::SURFACED_TOLERANCE + dive::RESTART_DIP
-    };
     if row.under_clock < 0.0 {
         // Spawned (or loaded from a save without the changeover): settled as she lies.
         row.under_clock = if below { dive::SUBMERGE_TIME } else { 0.0 };
@@ -266,21 +311,35 @@ pub(super) fn drive_mode(
     let tower = p.tower_height().max(vertical::AWASH_DEPTH + 0.1);
     let under =
         ((body.depth() - vertical::AWASH_DEPTH) / (tower - vertical::AWASH_DEPTH)).clamp(0.0, 1.0);
-    let max_speed = if diesel_drive {
+    // On the snorkel the hull meets the submerged resistance, wherever the engines' line
+    // lies (twoteam/diving_spec_two_team.md 6.2 (A)).
+    let max_speed = if row.snorkelling {
+        snorkel_top_speed(p)
+    } else if diesel_drive {
         ship.max_speed()
     } else if afloat_motors {
         surfaced_motor_speed(p)
-    } else if row.snorkelling {
-        p.electric.max_speed.min(vertical::SNORKEL_MAX_SPEED)
     } else {
         p.electric.max_speed
     };
+    // One diesel charges and only the other drives while a charge runs (recharge mode,
+    // the battery short of what it holds) with both whole; with one damaged the charging
+    // one drives too (twoteam/behaviour_spec_two_team.md 1.3, diving_spec 6.2 (A?)). The
+    // charge itself is [`super::engine::step_battery`]'s.
+    let on_diesels = diesel_drive || row.snorkelling;
+    let charge_half = on_diesels
+        && has_motors
+        && !row.standard_propulsion
+        && hurt.diesels_whole
+        && row.battery < model::battery_cap(hurt.battery_health) - CHARGE_FULL_MARGIN;
     Drive {
         diesel_drive,
         afloat_motors,
         coast: coast.then_some(under),
         power,
         max_speed,
+        under,
+        charge_half,
     }
 }
 
@@ -326,6 +385,8 @@ pub(super) fn submarine_dynamics(
         coast,
         power,
         max_speed,
+        under,
+        charge_half,
     } = *drive;
     let h = &p.handling;
     // The surfaced hull's drag (the diesels' dynamics).
@@ -344,8 +405,17 @@ pub(super) fn submarine_dynamics(
             ship.mass,
         )
     } else if diesel_drive {
-        // The surfaced hull drags more than the power implies (the observed coast).
-        surfaced_hull()
+        // The surfaced hull drags more than the power implies (the observed coast). Going
+        // under, each part of the hull passes to the submerged resistance as the water over
+        // it deepens while the diesels still push: the same power holds a lower speed,
+        // about 12½ kt at a VIIC's full diesel power once the tower is under, 7½ kt from a
+        // 10 kt push (twoteam/diving_spec_two_team.md 4.1 (A; figures A?)).
+        let mut d = surfaced_hull();
+        let rise = 1.0 + (resistance_rise(p) - 1.0) * under;
+        d.kappa *= rise;
+        d.lambda *= rise;
+        d.max_speed /= rise.cbrt();
+        d
     } else {
         let mut d = SpeedDynamics::new(
             &p.electric,
@@ -354,7 +424,7 @@ pub(super) fn submarine_dynamics(
         d.kappa *= h.submerged_drag;
         d.lambda *= h.submerged_drag;
         // The planes put over to dive or rise take way off ([`dive::PLANE_DRAG`]).
-        let planes = (row.planes[0].abs() * row.bow_out.clamp(0.0, 1.0)).max(row.planes[1].abs())
+        let planes = (row.planes[0].abs() * dive::bow_force(row.bow_out)).max(row.planes[1].abs())
             / MAX_PLANE_ANGLE;
         let ordered = row.throttle.abs() * d.max_speed;
         if ordered > 0.0 {
@@ -370,15 +440,28 @@ pub(super) fn submarine_dynamics(
     if row.snorkelling {
         dynamics.max_speed = max_speed;
     } else if !diesel_drive {
-        // The usable motor power falls with the charge (twoteam/behaviour_spec_two_team.md
-        // 1.1 (A)); a flat battery gives none. Only with limited batteries.
+        // The usable motor power falls with the charge (only with limited batteries) and
+        // with battery damage (always; twoteam/behaviour_spec_two_team.md 1.1 (A)); a flat
+        // battery gives none.
         if row.battery <= 0.0 {
             dynamics.max_speed = 0.0;
-        } else if hurt.battery_drain {
-            dynamics.max_speed *= model::battery_speed_factor(row.battery);
+        } else {
+            // The charge as a share of what the damaged battery holds.
+            let cap = model::battery_cap(hurt.battery_health);
+            let charge = if hurt.battery_drain && cap > 0.0 {
+                (row.battery / cap).min(1.0)
+            } else {
+                1.0
+            };
+            dynamics.max_speed *= model::battery_speed_factor(charge, hurt.battery_health);
         }
     }
     dynamics.max_speed *= hurt.speed_factor * hurt.plant;
+    // Half the diesels' power while one charges: the same hull at ∛½ of the speed (stock
+    // VIIC about 13½ kt surfaced, 10 kt on the snorkel).
+    if charge_half {
+        dynamics.max_speed *= CHARGING_POWER_SHARE.cbrt();
+    }
     // A diesel upgrade (`SpeedBoost`) raises the diesels' top speed, not the snorkel's.
     if diesel_drive {
         dynamics.max_speed *= hurt.boost.diesel_speed;
@@ -411,45 +494,53 @@ pub fn surfaced_motor_speed(p: &SubmarineParams) -> f64 {
     }
 }
 
-/// The snorkel: up when ordered, the keel at most [`vertical::SNORKEL_DEPTH_MARGIN`] below
-/// the class's snorkel depth and at most [`vertical::SNORKEL_MAX_SPEED`]; the head valve
-/// shuts while the water at midship covers the head (its height above the calm sea at the
-/// snorkel depth is [`vertical::SNORKEL_HEAD`]), and after
-/// [`vertical::SNORKEL_SHUT_TIME`] shut the diesels stop until it opens.
+/// The snorkel's top speed (m/s): the diesels' full power driving the submerged hull,
+/// `V_e·∛(P_d/P_e)` (the submerged drag being the one the motors' data implies; power ∝
+/// speed³), at least the motors' flank speed; the motors' flank speed without power data.
+/// Stock limits neither the speed nor the wind on the snorkel, the diesels giving their
+/// full power (twoteam/diving_spec_two_team.md 6.2 (A); the law is *our reading*: stock VIIC
+/// 7.6 kn × ∛(3200 / 750) = 12.3 kn, of which OAE's rule allows 0.45, 5.5 kn).
+pub fn snorkel_top_speed(p: &SubmarineParams) -> f64 {
+    let (d, e) = (&p.ship.propulsion, &p.electric);
+    if d.power > 0.0 && e.power > 0.0 && e.max_speed > 0.0 {
+        e.max_speed * (d.power / e.power).cbrt().max(1.0)
+    } else {
+        e.max_speed
+    }
+}
+
+/// The snorkel: up when ordered, the boat counts as surfaced and her diesels run while
+/// the snorkel head stands above the calm sea, the keel at most
+/// [`vertical::SNORKEL_DEPTH_MARGIN`] below the class's snorkel depth; the waves at the
+/// head play no part, there is no head valve and no cut-out (twoteam/diving_spec_two_team.md
+/// 6.1 (A, A? for the waves)); no speed limit (6.2 (A); a data set's rule caps the
+/// telegraph instead, [`vertical::snorkel_cap`]). The time on the snorkel's diesels with
+/// the gauge deeper than [`vertical::SNORKEL_RULE_DEPTH`] counts for the rule
+/// (`Row::snorkel_time`).
 ///
-/// `limit`: in a wind above the data set's limit (`Tuning::snorkel_wind`) the snorkel
-/// cannot be used; `no_fuel`: with dry tanks the diesels cannot run on it.
+/// `no_fuel`: with dry tanks the diesels cannot run on it.
 pub(super) fn step_snorkel(
     p: &SubmarineParams,
     row: &mut Row,
     body: &Body,
     surfaced: bool,
-    limit: SnorkelLimit,
     no_fuel: bool,
 ) {
-    let usable = row.snorkel_ordered
+    let keel = p.keel_depth(body);
+    row.valve_shut = 0.0;
+    row.snorkelling = row.snorkel_ordered
         && !no_fuel
-        && limit != SnorkelLimit::Closed
         && !surfaced
-        && p.keel_depth(body) <= p.depths.snorkel + vertical::SNORKEL_DEPTH_MARGIN
-        && body.speed.abs() <= vertical::SNORKEL_MAX_SPEED + 0.05;
-    if !usable {
-        row.snorkelling = false;
-        row.valve_shut = 0.0;
+        && keel <= p.depths.snorkel + vertical::SNORKEL_DEPTH_MARGIN;
+    if !row.snorkelling {
+        row.snorkel_time = 0.0;
         return;
     }
-    let view = row.waves.view();
-    let head = body.position.y
-        + view.pose.heave
-        + p.depths.reference_depth(p.depths.snorkel)
-        + vertical::SNORKEL_HEAD;
-    let water = if view.active { view.surface } else { 0.0 };
-    if water > head {
-        row.valve_shut += DT;
+    row.snorkel_time = if row.snorkelling && keel > vertical::SNORKEL_RULE_DEPTH {
+        row.snorkel_time + DT
     } else {
-        row.valve_shut = 0.0;
-    }
-    row.snorkelling = row.valve_shut < vertical::SNORKEL_SHUT_TIME;
+        0.0
+    };
 }
 
 /// Rudder (helmsman or held angle, rate-limited at `rate_factor` × the handling's rate:

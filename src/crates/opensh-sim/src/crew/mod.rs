@@ -35,8 +35,8 @@ pub use arrange::Arrangement;
 pub use posts::Post;
 
 pub use data::{
-    BoatLayout, CrewRules, EfficiencyRow, Exposure, FatigueRates, RankParams, load_crew,
-    tier_for_crew_rating,
+    BoatLayout, CrewRules, CrewSensorSwitches, EfficiencyRow, Exposure, FatigueRates, RankParams,
+    load_crew, load_crew_for_year, tier_for_crew_rating, tier_for_year,
 };
 
 /// Number of compartment ids (`[FATIGUE_COEF]` blocks 0..11, menu strings 245..256).
@@ -253,12 +253,9 @@ pub struct CrewMember {
     /// His fatigue ceiling lies this far below the rank's `FatigueMax` (decorations:
     /// `Basic.cfg [MEDALS_CREW] DecreaseFatigueMax` per medal, *data*).
     pub fatigue_ceiling_cut: f64,
-    /// He no longer tires (the packs' decoration rule, `tuning::CrewTuning`).
+    /// He holds the German Cross or the Knight's Cross: fatigue 0 and morale 1.0 whatever
+    /// his rank (twoteam/crew_spec_two_team.md 5.3 (A)).
     pub fatigue_immune: bool,
-    /// While he is alive in a compartment, its effect sum × (1 + this) (GWX's Knight's
-    /// Cross, `tuning::CrewTuning::knights_cross_boost`; 0: none). Several holders in one
-    /// compartment: the largest counts.
-    pub compartment_boost: f64,
 }
 
 impl CrewMember {
@@ -282,7 +279,6 @@ impl CrewMember {
             voice: 0,
             fatigue_ceiling_cut: 0.0,
             fatigue_immune: false,
-            compartment_boost: 0.0,
         }
     }
 
@@ -324,8 +320,21 @@ pub enum EfficiencyLevel {
 }
 
 impl EfficiencyLevel {
-    /// Multiplier for the compartment's systems (1.0 = normal). *(guess: the manual names
-    /// the states only; None stops the system.)*
+    /// The level's value in play: None 0, Minimal 0.33, Normal 0.66, High 1.0
+    /// (twoteam/crew_spec_two_team.md 3.4 (A)); the torpedo rooms' reload pace (7.1) and the
+    /// radio room's single men's sensor factors (7.3).
+    pub fn value(self) -> f64 {
+        match self {
+            EfficiencyLevel::None => 0.0,
+            EfficiencyLevel::Minimal => 1.0 / 3.0,
+            EfficiencyLevel::Normal => 2.0 / 3.0,
+            EfficiencyLevel::High => 1.0,
+        }
+    }
+
+    /// OpenSH's older multiplier, kept where the specification finds no crew effect yet to
+    /// observe (diving and steering, twoteam/crew_spec_two_team.md 7.6 (A?)) and for the
+    /// damage code's local crews: None 0, Minimal 0.5, Normal 1, High 1.25. *(guess)*
     pub fn factor(self) -> f64 {
         match self {
             EfficiencyLevel::None => 0.0,
@@ -338,17 +347,13 @@ impl EfficiencyLevel {
 
 impl EfficiencyLevel {
     /// Speed of the torpedo room's reloads and transfers relative to a High crew (the work
-    /// times are the fresh-crew times): None 0, Minimal 1/3, Normal 2/3, High 1. *(Fitted:
-    /// the observer, 2026-12-12, from play: fresh crew 8 min, a tired room 12, a badly
-    /// undermanned one 24 with realistic reload on; and the observation of 120 s at the
-    /// default crew with it off, a fresh crew taking 80 s.)*
+    /// times are the fresh-crew times): the level's [`EfficiencyLevel::value`], None 0,
+    /// Minimal 1/3, Normal 2/3, High 1 (twoteam/crew_spec_two_team.md 7.1 (A); the same as
+    /// fitted to the observer's play, 2026-12-12: fresh crew 8 min, a tired room 12, a badly
+    /// undermanned one 24 with realistic reload on; 120 s at the default crew with it off,
+    /// a fresh crew taking 80 s).
     pub fn reload_speed(self) -> f64 {
-        match self {
-            EfficiencyLevel::None => 0.0,
-            EfficiencyLevel::Minimal => 1.0 / 3.0,
-            EfficiencyLevel::Normal => 2.0 / 3.0,
-            EfficiencyLevel::High => 1.0,
-        }
+        self.value()
     }
 }
 
@@ -577,19 +582,32 @@ pub struct Crew {
     last_refusal: Option<CrewRefusal>,
     /// Effect sum of each compartment's starting crew, fresh and healthy ([`Crew::strength`]).
     full: [f64; COMPARTMENTS],
+    /// Men placed in each compartment at the start ([`Crew::started`]).
+    started: [u32; COMPARTMENTS],
     /// The men up on deck with the crew on deck ([`Crew::on_deck`]).
     on_deck: Vec<u16>,
     /// When the crew on deck last came up (the fitting's change tick) for the men in
     /// `on_deck`; `None` while they are below.
     deck_since: Option<crate::time::Tick>,
+    /// Rooms fully flooded or wrecked: zero efficiency whatever men stand in them
+    /// (twoteam/behaviour_spec_two_team.md 1.4 (A)). Set each update from the damage state
+    /// ([`Crew::set_ruined`]); not saved.
+    ruined: [bool; COMPARTMENTS],
+    /// `Sensors.cfg`'s crew switches of the visual and sound senses (read with the crew;
+    /// not saved).
+    pub sensor_switches: CrewSensorSwitches,
+    /// The "not enough crew" warning (716) was given for the diesel / electric room and the
+    /// level has not recovered since (not saved: a loaded boat warns once more).
+    short_warned: [bool; 2],
 }
 
 /// Hit points a man keeps when a first hit wounds him (he then mends in the quarters; the
 /// next hit kills him). twoteam/behaviour_spec_two_team.md 1.5 (A): "just above 0".
 pub const WOUNDED_HIT_POINTS: f64 = 1.0;
 
-/// Effect of a wounded man relative to a healthy one. *(guess)*
-pub const WOUNDED_EFFECT: f64 = 0.5;
+/// Effect of a wounded man relative to a healthy one: none, a wounded man stops working
+/// (twoteam/behaviour_spec_two_team.md 1.4 (A)).
+pub const WOUNDED_EFFECT: f64 = 0.0;
 
 /// Crews by unit (only the player's boat has one so far).
 #[derive(Debug, Clone, Default)]

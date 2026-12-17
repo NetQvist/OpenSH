@@ -263,14 +263,21 @@ fn fast_dive_into_the_floor_damages() {
             order(id, Command::Depth(150.0)),
             order(id, Command::Telegraph(EngineOrder::Flank)),
         ],
-        120.0,
+        4.0,
         &mut events,
     );
+    // The planes' lowest health on the way: the men mend them while she lies there (every
+    // job at once at full pace, twoteam/damage_control_spec_two_team.md 4.6).
+    let mut planes = 1.0f64;
+    for _ in 0..116 {
+        run(&mut s, &[], 1.0, &mut events);
+        planes = planes.min(
+            s.damage
+                .system_health(id, opensh_sim::damage::BoatSystem::BowPlanes),
+        );
+    }
     let c = contacts(&events, id);
     let integrity = s.damage.integrity(id);
-    let planes = s
-        .damage
-        .system_health(id, opensh_sim::damage::BoatSystem::BowPlanes);
     println!("dive: contacts {c:?}, integrity {integrity:.3}, bow planes {planes:.2}");
     assert_eq!(c.len(), 1, "{c:?}");
     assert!(c[0].1 && c[0].0 > 1.0, "{c:?}");
@@ -465,8 +472,11 @@ fn an_ai_ship_keeps_off_a_bank_on_her_route() {
 }
 
 /// A boat heavy with damage water in her bow compartment, stopped and out of battery,
-/// sinks onto the floor: resting there she is in contact (held up, no vertical speed);
-/// ordered to the surface the chief blows the tanks dry and she lifts off and comes up.
+/// sinks onto the floor: resting there she is in contact (held up, no vertical speed); an
+/// emergency blow lifts her off and she comes up. The blow at depth gives about a tenth of
+/// her reserve (twoteam/diving_spec_two_team.md 5.2 (A): the fast blow stops at nine tenths
+/// full, the ordinary blow does nothing deeper than its line), so she carries less damage
+/// water than the 0.77 of the reserve she had when the blow emptied the tanks at any depth.
 #[test]
 fn a_flooded_boat_rests_on_the_floor_and_blows_off_it() {
     let (mut s, id) = boat(40.0, 0.0, FlatSeabed(47.5));
@@ -474,7 +484,7 @@ fn a_flooded_boat_rests_on_the_floor_and_blows_off_it() {
     let last = s.damage.compartments(id).len() - 1;
     let mut events = Vec::new();
     run(&mut s, &[order(id, Command::Depth(40.0))], 5.0, &mut events);
-    s.damage.add_water(id, last, 0.77 * reserve);
+    s.damage.add_water(id, last, 0.08 * reserve);
     s.physics.set_battery(id, 0.0);
     // The pumps are wrecked: the water stays.
     s.damage
@@ -494,7 +504,7 @@ fn a_flooded_boat_rests_on_the_floor_and_blows_off_it() {
         );
     }
     assert!(s.seabed.in_contact(id), "keel {:.2}", keel(&s, id));
-    run(&mut s, &[order(id, Command::Depth(0.0))], 1.0, &mut events);
+    run(&mut s, &[order(id, Command::BlowBallast)], 1.0, &mut events);
     for _ in 0..12 {
         run(&mut s, &[], 50.0, &mut events);
         let b = s.bodies[id.index()];

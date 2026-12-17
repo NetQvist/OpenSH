@@ -53,12 +53,15 @@ pub struct RadarFamily {
     /// `Sim.cfg [Radar] Waves factor` (stock 1.0, OAE and GWX 0.9): the global multiplier
     /// on the family's waves weight, as for the visual and acoustic sets.
     pub sim_waves: f64,
-    /// `Sim.cfg [Radar] Detection time` (s; 1 in every set): loaded, not applied: the
-    /// radar's echo is a per-sweep chance (`prob_in_beam`), with no detection delay.
+    /// `Sim.cfg [Radar] Detection time` (s; 1 in every set): the enemy's radar rule
+    /// (`asw::radar`; twoteam/ai_escorts_spec_two_team.md 2.5 (A)); the boats' own radar
+    /// sees by its per-sweep chance (`prob_in_beam`).
     pub detection_time: f64,
-    /// `Sim.cfg [Radar] Sensitivity` (0.01 in every set): loaded, not applied (see
-    /// `detection_time`).
+    /// `Sim.cfg [Radar] Sensitivity` (0.01 in every set): the enemy's radar rule.
     pub sensitivity: f64,
+    /// `Sim.cfg [Radar] Enemy surface factor` (m²; 5.0 in every set): the enemy's radar
+    /// rule's area term.
+    pub surface: f64,
     /// `Radar aspect` (1: the echo follows the target's aspect fully).
     pub aspect: f64,
     /// `Radar uses crew efficiency` (stock false, the packs true).
@@ -76,6 +79,7 @@ impl Default for RadarFamily {
             sim_waves: 1.0,
             detection_time: 1.0,
             sensitivity: 0.01,
+            surface: 5.0,
             aspect: 1.0,
             uses_crew: false,
             contact_decay: 60.0,
@@ -109,6 +113,7 @@ impl RadarFamily {
             f.sim_waves = get("Waves factor").unwrap_or(f.sim_waves);
             f.detection_time = get("Detection time").unwrap_or(f.detection_time);
             f.sensitivity = get("Sensitivity").unwrap_or(f.sensitivity);
+            f.surface = get("Enemy surface factor").unwrap_or(f.surface);
         }
         if let Some(c) = read("data/Cfg/Contacts.cfg") {
             f.contact_decay = c
@@ -189,7 +194,11 @@ pub struct RadarView {
     pub working: bool,
     /// The beam's relative bearing (radians, clockwise from the bow).
     pub beam: f64,
-    /// Beam width (radians).
+    /// Where the beam stood one tick before (radians, relative): the beam of a frame is the
+    /// arc from here to [`Self::beam`] widened ahead by [`Self::beam_width`] (twoteam/
+    /// behaviour_spec_two_team.md 8.6 (A)).
+    pub previous_beam: f64,
+    /// Beam width (radians): the set's `SweepArc`.
     pub beam_width: f64,
     /// Sweep or focus.
     pub mode: RadarMode,
@@ -221,6 +230,8 @@ struct Row {
     mode: RadarMode,
     phase: f64,
     beam: f64,
+    /// `beam` before the last tick's move.
+    previous_beam: f64,
     tracks: Vec<RadarTrack>,
 }
 
@@ -395,11 +406,7 @@ pub fn echo(state: &SimState, t: UnitId, from: DVec3, aspect_weight: f64) -> Opt
 fn health(state: &SimState, id: UnitId, family: &RadarFamily) -> f64 {
     let set = state.damage.equipment_health(id, RADAR_SLOT);
     let aerial = state.damage.equipment_health(id, AERIAL_SLOT);
-    let crew = if family.uses_crew {
-        crate::crew::efficiency(state, id, crate::crew::System::Radio)
-    } else {
-        1.0
-    };
+    let crew = crate::crew::radio_set_factor(state, id, family.uses_crew);
     set.min(aerial) * crew
 }
 
@@ -569,6 +576,7 @@ fn move_beams(
         DEFAULT_SWEEP
     };
     let previous = row.beam;
+    row.previous_beam = previous;
     let (beam, dwell) = match row.mode {
         RadarMode::Sweep => {
             row.phase = (row.phase + DT / period).rem_euclid(1.0);
@@ -728,6 +736,7 @@ pub fn view(state: &SimState, id: UnitId) -> Option<RadarView> {
         on: row.on,
         working: row.working,
         beam: row.beam,
+        previous_beam: row.previous_beam,
         beam_width: set.beam,
         mode: row.mode,
         max_range: set.max_range * state.sensors.radar.family.range_factor,
@@ -814,6 +823,8 @@ mod save {
         // Saves before the fixed forward set's sweep was saved restart it.
         front_phase [if_saved],
         front_beam [if_saved],
+        // The beam before the last tick (the sweep's swept arc this tick and the view).
+        previous_beam [if_saved],
     } [skip: set, front]);
 
     impl Persist for RadarState {

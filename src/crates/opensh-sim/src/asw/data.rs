@@ -32,6 +32,39 @@ use crate::state::{ClassParams, UnitClass};
 
 /// AI sensor library (`obj_Sensor` bodies).
 pub const AI_SENSORS_DAT: &str = "data/Library/AI_Sensors.dat";
+/// The AI sensor libraries a unit's `.sns` may link a visual record from (the packs add
+/// two to the stock one; twoteam/ai_escorts_spec_two_team.md 2.13 (A)).
+pub const AI_SENSOR_LIBRARIES: [&str; 3] = [
+    AI_SENSORS_DAT,
+    "data/Library/AI_Sensors_WP.dat",
+    "data/Library/AI_Sensors_SB.dat",
+];
+
+/// An AI visual record (`obj_Sensor` `Type` 0): a class's own eyes when its `.sns` links
+/// it (twoteam/ai_escorts_spec_two_team.md 2.13 (A)).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AiEye {
+    /// Record name.
+    pub name: String,
+    /// `MinRange` and `MaxRange` (m): the eye's band.
+    pub band: (f64, f64),
+    /// `MinHeight` (m): the lowest target top it sees.
+    pub min_height: f64,
+    /// `Sensitivity` (0: `Sim.cfg`'s applies).
+    pub sensitivity: f64,
+}
+
+/// Which eyes a unit has (twoteam/ai_escorts_spec_two_team.md 2.13 (A)).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum EyeFit {
+    /// No data read: the `AI_Visual` values of the visual configuration.
+    #[default]
+    Config,
+    /// The visual record its `.sns` links on the date.
+    Own(AiEye),
+    /// Its `.sns` links no visual record on the date: it sees nothing.
+    Blind,
+}
 /// The boats' sensor library (`SensorData` bodies).
 pub const BOAT_SENSORS_DAT: &str = "data/Library/Sensors.dat";
 /// Depth-charge racks and throwers.
@@ -194,6 +227,8 @@ pub struct AswFit {
     pub launchers: Vec<Launcher>,
     /// Surface-search radar (ships; dated `.sns` `R` link).
     pub radar: Option<RadarSet>,
+    /// The eyes (dated `.sns` link to a visual record).
+    pub eye: EyeFit,
 }
 
 impl AswFit {
@@ -216,6 +251,7 @@ impl AswFit {
             sonar,
             launchers,
             radar: None,
+            eye: EyeFit::Config,
         }
     }
 }
@@ -231,6 +267,9 @@ pub struct AswLibrary {
     pub charges: BTreeMap<u64, DepthChargeParams>,
     /// Radars (`obj_Sensor` `Type` 1) by lower-case node name.
     pub radars: BTreeMap<String, RadarSet>,
+    /// Visual records (`obj_Sensor` `Type` 0) of every AI sensor library by lower-case
+    /// node name ([`AI_SENSOR_LIBRARIES`]; the first library holding a name wins).
+    pub eyes: BTreeMap<String, AiEye>,
 }
 
 impl AswLibrary {
@@ -472,6 +511,32 @@ impl AswLibrary {
                 }
             }
         }
+        for path in AI_SENSOR_LIBRARIES {
+            if !vfs.exists(path) {
+                continue;
+            }
+            let Some((dat, _)) = scenes(vfs, path, path) else {
+                continue;
+            };
+            for c in dat.controllers.iter().filter(|c| c.class == "obj_Sensor") {
+                let (Some(t), Some(name)) = (tree(c), dat.name(c.target)) else {
+                    continue;
+                };
+                if t.get("Type").and_then(Value::as_i32) != Some(0) {
+                    continue;
+                }
+                let Some(max_range) = t.number("MaxRange").filter(|r| *r > 0.0) else {
+                    continue;
+                };
+                let name = name.trim();
+                lib.eyes.entry(name.to_ascii_lowercase()).or_insert(AiEye {
+                    name: name.into(),
+                    band: (t.number("MinRange").unwrap_or(0.0).max(0.0), max_range),
+                    min_height: t.number("MinHeight").unwrap_or(0.0).max(0.0),
+                    sensitivity: t.number("Sensitivity").unwrap_or(0.0).max(0.0),
+                });
+            }
+        }
         if let Some((dat, _)) = scenes(vfs, BOAT_SENSORS_DAT, BOAT_SENSORS_DAT) {
             for c in dat.controllers.iter().filter(|c| c.class == "SensorData") {
                 if let (Some(t), Some(name)) = (tree(c), dat.name(c.target))
@@ -500,6 +565,17 @@ impl AswLibrary {
         if let Ok(bytes) = vfs.read(&opensh_vfs::sibling(model, "sns")) {
             fit.hydrophone = None;
             fit.sonar = None;
+            // The eyes: the first visual record linked on the date (one per kind; A? which
+            // wins when two are linked). Ships and AI boats only; aircraft keep theirs.
+            if matches!(
+                class.params,
+                ClassParams::Ship(_) | ClassParams::Submarine(_)
+            ) {
+                fit.eye = select_equipment(&bytes, &options)
+                    .iter()
+                    .find_map(|e| self.eyes.get(&e.link.trim().to_ascii_lowercase()))
+                    .map_or(EyeFit::Blind, |e| EyeFit::Own(e.clone()));
+            }
             for e in select_equipment(&bytes, &options) {
                 let link = e.link.to_ascii_lowercase();
                 if e.node.to_ascii_uppercase().starts_with('R') {
@@ -592,6 +668,10 @@ fn ai_set(t: &PropertyTree, name: &str) -> Option<AcousticSet> {
         ),
         beam: 0.0,
         raw_sensitivity: t.number("Sensitivity").unwrap_or(0.0),
+        sweep_period: 0.0,
+        prob_in_beam: 0.0,
+        precise_range: 0.0,
+        surface: 0.0,
         rpm_level: 0.0,
     })
 }
@@ -635,6 +715,10 @@ fn boat_set(t: &PropertyTree, name: &str) -> Option<AcousticSet> {
         elevations: (elevations.0.to_radians(), elevations.1.to_radians()),
         beam: t.number("SweepArc").unwrap_or(0.0).to_radians(),
         raw_sensitivity: 0.0,
+        sweep_period: t.number("SweepPeriod").unwrap_or(0.0),
+        prob_in_beam: t.number("ProbInsideArc").unwrap_or(0.0),
+        precise_range: t.number("PreciseRange").unwrap_or(0.0),
+        surface: t.number("Surface").unwrap_or(0.0),
         rpm_level: t.number("RPMDetLevel").unwrap_or(0.0),
     })
 }

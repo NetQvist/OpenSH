@@ -120,20 +120,23 @@ fn a_tanker_without_fire_lines_does_not_catch_fire_by_chance() {
     }
 }
 
+/// The player's boat never burns (twoteam/damage_control_spec_two_team.md 2.1 (A)): her
+/// compartments take no fire, from a script or from a hit.
 #[test]
-fn damage_control_puts_out_a_boat_fire() {
+fn a_boat_never_burns() {
     let (mut state, _) = scenario(5, tanker());
     let boat = UnitId(0);
     assert_eq!(state.fire.zones(boat).len(), 8);
-    assert!(state.fire.ignite(boat, 2, FireKind::Small));
-    let ev = run(&mut state, 600.0, Vec::new());
-    let out = ev
-        .iter()
-        .find(|e| matches!(e.kind, SimEventKind::FireOut { unit, .. } if unit == boat))
-        .map(|e| e.tick.seconds());
-    eprintln!("boat diesel-room fire out after {out:?} s");
-    assert!(out.is_some_and(|s| s < 600.0));
-    assert!(state.units[boat.index()].alive);
+    assert!(!state.fire.ignite(boat, 2, FireKind::Small));
+    let ev = run(&mut state, 60.0, Vec::new());
+    assert_eq!(
+        count(
+            &ev,
+            |k| matches!(k, SimEventKind::FireStarted { unit, .. } if *unit == boat)
+        ),
+        0
+    );
+    assert!(!state.fire.burning(boat));
 }
 
 #[test]
@@ -171,7 +174,8 @@ fn deterministic() {
 }
 
 #[test]
-fn a_surfaced_boat_in_burning_oil_is_damaged() {
+fn a_surfaced_boat_in_burning_oil_takes_no_harm() {
+    // Burning oil is a sight only (twoteam/damage_control_spec_two_team.md 2.3 (A)).
     let run_with = |oil: bool| {
         let (mut state, target) = scenario(3, tanker());
         let boat = state.player().unwrap();
@@ -185,7 +189,7 @@ fn a_surfaced_boat_in_burning_oil_is_damaged() {
     };
     let (clear, burnt) = (run_with(false), run_with(true));
     println!("boat integrity after 2 min: clear {clear:.3}, in burning oil {burnt:.3}");
-    assert!(burnt < clear - 0.05, "{burnt} vs {clear}");
+    assert!((burnt - clear).abs() < 1e-9, "{burnt} vs {clear}");
 }
 
 #[test]

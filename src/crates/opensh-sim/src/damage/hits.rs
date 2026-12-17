@@ -266,16 +266,16 @@ pub(crate) struct SeabedBlow<'a> {
     pub systems: &'a [BoatSystem],
     /// Charge units against each item of `systems`.
     pub external: f64,
-    /// New leak (m³/s at 50 m; the crew can stop it).
-    pub leak: f64,
-    /// New breach (m³/s at 50 m; not sealed at sea).
-    pub breach: f64,
 }
 
-/// A submarine hits the sea floor (`seabed`): structure, outside gear, leaks and breaches
-/// of one compartment (`SeabedBlow`). A hull past its hit points breaks. Emits
-/// `CompartmentDamaged`, `CompartmentDestroyed`, `SystemDamaged`, `EquipmentDamaged` and `Leak` as other hits do;
-/// the caller sends the one `Damaged`. Live submarines only.
+/// A submarine hits the sea floor (`seabed`): a small blast at the contact point. The
+/// compartment's structure takes the damage and, the contact lying below the waterline, the
+/// same as hole, so it leaks by the ordinary rule once the hole passes its `Critic
+/// Flotation` and the crew mends it as any other; no separate grounding leaks; the hull's
+/// hit points take it too (twoteam/damage_control_spec_two_team.md 3.1a (A)). Its outside
+/// gear is hit as well (`SeabedBlow`). A hull past its hit points breaks. Emits
+/// `CompartmentDamaged`, `CompartmentDestroyed`, `SystemDamaged`, `EquipmentDamaged` and
+/// `Leak` as other hits do; the caller sends the one `Damaged`. Live submarines only.
 pub(crate) fn seabed_hit(
     state: &mut SimState,
     unit: UnitId,
@@ -295,8 +295,6 @@ pub(crate) fn seabed_hit(
     let blow = SeabedBlow {
         structure: blow.structure * severity,
         external: blow.external * severity,
-        leak: blow.leak * severity,
-        breach: blow.breach * severity,
         ..*blow
     };
     let blow = &blow;
@@ -306,7 +304,9 @@ pub(crate) fn seabed_hit(
         return;
     }
     row.damage += blow.structure.max(0.0);
+    let flooding = row.hole_inflow(c) > 0.0;
     damage_compartment(row, unit, c, blow.structure, tick, events);
+    row.open_to_sea(c, blow.structure);
     if blow.external > 0.0 {
         let mut hit_systems: Vec<BoatSystem> = Vec::new();
         for k in 0..row.equipment.len() {
@@ -326,14 +326,8 @@ pub(crate) fn seabed_hit(
         }
         report_systems(row, unit, &hit_systems, tick, events);
     }
-    // Reported when the compartment starts to take water (a breach that widens is not a
-    // new leak).
-    let dry = row.leak[c] <= 0.0 && row.breach[c] <= 0.0;
-    if blow.leak > 0.0 || blow.breach > 0.0 {
-        row.leak[c] += blow.leak.max(0.0);
-        row.breach[c] += blow.breach.max(0.0);
-    }
-    if (blow.leak > 0.0 || blow.breach > 0.0) && dry {
+    // Reported when the compartment starts to take water.
+    if !flooding && !row.destroyed[c] && row.hole_inflow(c) > 0.0 {
         events.push(SimEvent {
             tick,
             kind: SimEventKind::Leak {
@@ -351,8 +345,8 @@ pub(crate) fn seabed_hit(
     }
 }
 
-/// Adds `structure` (charge units) to boat compartment `c`'s damage (not the hull's) and
-/// destroys it past its hit points: `CompartmentDamaged`, `CompartmentDestroyed`.
+/// Adds `structure` (charge units) to boat compartment `c`'s damage (not the hull's):
+/// `CompartmentDamaged`, `CompartmentDestroyed` ([`Row::wreck`]).
 fn damage_compartment(
     row: &mut Row,
     unit: UnitId,
@@ -364,18 +358,7 @@ fn damage_compartment(
     let was = row.zone_damage[c];
     row.zone_damage[c] += structure.max(0.0);
     super::shells::report_compartment(row, unit, c, was, tick, events);
-    let zone = *row.zone(c);
-    if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
-        row.destroyed[c] = true;
-        row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);
-        events.push(SimEvent {
-            tick,
-            kind: SimEventKind::CompartmentDestroyed {
-                unit,
-                compartment: c as u8,
-            },
-        });
-    }
+    row.wreck(unit, c, was, tick, events);
 }
 
 /// Adds `amount` (charge units) to boat item `k`'s damage, at most its hit points

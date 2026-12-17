@@ -70,7 +70,17 @@ else of the contact under the crosshair (`tdc_panel::AttackUi::card`; ship = the
 recognition entry's display name), drawn as `2942m`, `46Port`, `8Kts`. Its tick (Accept,
 `tdc send`) sends `TdcCommand::Estimate(target)`: range, course and speed taken once, then
 dead-reckoned by the TDC's auto-update. Manual: the card shows the notepad and the tick
-sends the notepad (below); `Estimate` is refused. The gyro-angle counter shows the TDC's
+sends the notepad (below); `Estimate` is refused. The page's targeting button (the item
+`Expert targeting` in `SolParams`, strings 2044 "Expert targeting" / 2045 "Casual targeting")
+shows the mode in force and switches it (`TdcCommand::ManualTargeting`): expert = the patrol's
+copy of the realism option `ManualTargetingSystem` on (the player measures), casual = off (the
+crew's estimate); the stored setting, the realism percentage and the renown stay as they
+were, and each mission load sets the copy back from the setting (twoteam/behaviour_spec_two_team.md
+3.6 (A)). In OAE and GWX the estimate's range is rounded by the profile's `[REPORTS]
+RangeSteps` (`Tuning::estimate_range`: 50 m to 1 km, 100 m to 2 km, 200 m to 4 km, 500 m to
+9 km, 1 km to 12 km, 2 km beyond, to the nearest step; twoteam/behaviour_spec_two_team.md 3.7
+(A)); stock keeps it exact. The same steps round the watch officer's nearest-contact report;
+no other report (sound man, radar, sonar echo) is rounded. The gyro-angle counter shows the TDC's
 solution and so changes when the card is sent. The weapons officer's "target nearest"
 orders lock and send. No realism setting for the tick was found in the data. With the TDC's
 input switch on manual (`simulation/tdc.md`, "Input switch") the TDC page's bearing, range,
@@ -147,7 +157,16 @@ stadimeter, clock twice, send, fire) hit a synthetic crossing merchant;
 attack on the slice scenario's merchant (stock: identified KLS, stadimeter 2832 m at 60 s,
 clock 8.0 kn AOB 52 P, fired at 122 s, impact at 272 s).
 
-**Open:** the depth meter (the head height is in `PeriscopeView::head_height`); the chronometer and
-launched-torpedo panel; the AOB tool; display names and nationalities
+**Chronometer and launched torpedoes** (manual p. 18; twoteam/behaviour_spec_two_team.md 3.6
+(A)). A click on the chronometer's face starts the stopwatch, the next stops it, the third
+resets it (`PageCommand::Chronometer`; held at 59:59; it no longer starts by itself at a
+launch). The launched-torpedo icons (`Torp1`..`Torp6`, up to six) are clickable
+(`PageCommand::SelectTorpedo`): the selected one is tinted and the red needle (dials 40/41,
+`DIAL_TORP_ESTIM_*`) counts down its time left, the TDC's run-time estimate at the moment
+of firing (`Game::torpedo_estimates`) minus the time since, so a wrong range makes the
+timer wrong as the manual says; a second click deselects, and with none selected the
+needle shows the solution's estimate for the next shot.
+
+**Open:** the depth meter (the head height is in `PeriscopeView::head_height`); the AOB tool; display names and nationalities
 in the manual; the manual-targeting realism switch in the game's options; reading the optic
 values from the camera library at run time.

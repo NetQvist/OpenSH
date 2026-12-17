@@ -313,7 +313,22 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
                     params.screw_radius = Some(reach);
                 }
                 params.fittings = fitting_rules(vfs, &m);
+                params.tube_mouths = model_tube_mouths(vfs, &model, &m);
             }
+            // The hull's own crush depth and wear rate (`.zon` `ColisionableObject`
+            // `CrashDepth`, `CrashSpeed`, `Hit_Points`; twoteam/diving_spec_two_team.md 8.2,
+            // 8.3 (A)).
+            params.hull_crush = crate::damage::equipment::colisionable_object(vfs, &model)
+                .and_then(|t| {
+                    let depth = t.number("CrashDepth").filter(|d| *d > 0.0)?;
+                    let speed = t.number("CrashSpeed").filter(|v| *v > 0.0)?;
+                    let hp = t.number("Hit_Points").filter(|h| *h > 0.0)?;
+                    Some(crate::physics::HullCrush {
+                        depth,
+                        speed,
+                        hit_points: hp,
+                    })
+                });
             // The packs' "Environmental" submarines (wreck, sea life) are no contacts.
             params.ship.contact = params.ship.unit_type != ENVIRONMENTAL_SUBMARINE;
             ClassParams::Submarine(params)
@@ -471,6 +486,21 @@ fn model_screws(m: &opensh_assets::Model) -> Option<([f64; 2], f64)> {
     let height = hubs.iter().map(|(h, _)| f64::from(h.y)).sum::<f64>() / n;
     let reach = hubs.iter().map(|(_, r)| f64::from(*r)).sum::<f64>() / n;
     Some(([along.abs(), height], reach))
+}
+
+/// Where the model's torpedo tubes open (model space, tube order): the middle of each tube's
+/// door from the model's tube doors (`opensh_assets::tube_doors`); `None` for a tube
+/// without door nodes or tracks (and the list ends at the last tube the model has).
+fn model_tube_mouths(vfs: &Vfs, path: &str, m: &opensh_assets::Model) -> Box<[Option<[f64; 3]>]> {
+    let mut cache = opensh_assets::AssetCache::new();
+    let system = opensh_assets::torpedo_system(vfs, &mut cache, path);
+    let doors = opensh_assets::tube_doors(vfs, &mut cache, path, m, &system);
+    let len = doors.iter().map(|d| d.tube + 1).max().unwrap_or(0);
+    let mut out = vec![None; len];
+    for d in doors {
+        out[d.tube] = Some([d.mouth.x, d.mouth.y, d.mouth.z].map(f64::from));
+    }
+    out.into_boxed_slice()
 }
 
 /// Tower heights above the waterline as a share of the boat's length that are believed
@@ -673,6 +703,14 @@ fn submarine_params(
         },
         range_surfaced: endurance("Surfaced"),
         range_submerged: endurance("Submerged"),
+        screw_count: ship_tree.map_or(0, |s| {
+            match s.tree.get(&format!("{}Propulsion.Propellers", s.prefix)) {
+                Some(controllers::Value::Array(v)) => v.len() as u32,
+                _ => 0,
+            }
+        }),
+        submerged_draught: ship_f("obj_Hydro.Submerged.draught").unwrap_or(0.0),
+        hull_crush: None,
         ballast_flood_speed: sub("Ballast.ManBT_flood_speed").unwrap_or(0.0),
         dive_plane_drag: [
             sub("Front_diveplane.drag").unwrap_or(0.0),
@@ -692,6 +730,7 @@ fn submarine_params(
         screws: None,
         screw_radius: None,
         fittings: Default::default(),
+        tube_mouths: Box::default(),
     };
     params.handling = Box::new(SubmarineHandling::derive(&params));
     params

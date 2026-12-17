@@ -121,17 +121,8 @@ pub struct PackAttacker {
     pub name: String,
     /// The convoy ([`pack_key`]).
     pub group: u64,
-}
-
-/// One line of the other boats' tonnage table.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct BoatTally {
-    /// The boat.
-    pub boat: String,
-    /// Ships sunk this patrol.
-    pub ships: u32,
-    /// Tonnage sunk this patrol.
-    pub tonnage: f64,
+    /// Where it appears (map metres, `WorldPos`'s vector; [`super::PackBoat::place`]).
+    pub place: glam::DVec3,
 }
 
 /// The other boats' attacks during a patrol.
@@ -199,22 +190,6 @@ impl BoatAttacks {
         out.command = command
             .and_then(|c| out.units.iter().position(|u| u.name == c))
             .unwrap_or(0);
-        out
-    }
-
-    /// The other boats' tonnage table of the patrol, most tonnage first.
-    pub fn tally(&self) -> Vec<BoatTally> {
-        let mut by: BTreeMap<&str, BoatTally> = BTreeMap::new();
-        for k in &self.kills {
-            let e = by.entry(k.boat.as_str()).or_insert_with(|| BoatTally {
-                boat: k.boat.clone(),
-                ..BoatTally::default()
-            });
-            e.ships += 1;
-            e.tonnage += k.tonnage;
-        }
-        let mut out: Vec<BoatTally> = by.into_values().collect();
-        out.sort_by(|a, b| b.tonnage.total_cmp(&a.tonnage));
         out
     }
 
@@ -360,6 +335,7 @@ pub fn pack_at(orders: &super::WorldOrders, t: CampaignTime) -> Vec<PackAttacker
                 .map(|b| PackAttacker {
                     name: b.name.clone(),
                     group: o.group,
+                    place: b.place,
                 })
                 .collect()
         })
@@ -407,6 +383,6 @@ mod tests {
             .find(|g| kind_of(g, &ContactSizes::default()).0 == ContactKind::Convoy)
             .unwrap();
         assert_eq!(a.strip(convoy).units.len(), convoy.units.len() - sunk);
-        assert_eq!(a.tally()[0].ships as usize, sunk);
+        assert_eq!(a.kills.len(), sunk);
     }
 }

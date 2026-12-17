@@ -27,6 +27,7 @@ fn build_from(t: &SinkTracker, units: &[UnitView], time: f64, origin: DVec3) -> 
                 break_z: 1.0,
                 has_halves: true,
                 sinking_entry: true,
+                debris_box: None,
             },
         ))
     };
@@ -82,7 +83,7 @@ fn damaged_ships_and_losses_are_timed() {
 fn deep_wrecks_stay_for_their_aftermath_then_are_dropped() {
     let mut t = SinkTracker::default();
     let mut wreck = ship(false, 0.0, Some(LossMode::Founder));
-    wreck.position.y = -150.0;
+    wreck.position.y = -DROP_DEPTH - 100.0;
     t.observe(&Snapshot {
         index: Default::default(),
         removed_oil: Vec::new(),
@@ -133,6 +134,7 @@ fn debris_is_let_go_only_where_the_waterline_crosses_the_deck() {
                     break_z: 1.0,
                     has_halves: false,
                     sinking_entry: entry,
+                    debris_box: None,
                 },
             ))
         };
@@ -178,4 +180,47 @@ fn debris_is_let_go_only_where_the_waterline_crosses_the_deck() {
             .debris(12)
             .is_empty()
     );
+}
+
+#[test]
+fn the_debris_spacing_is_the_length_of_the_piece_with_the_sinking_entry() {
+    let hurt = |pitch: f64| UnitView {
+        pitch,
+        position: DVec3::new(1000.0, 0.0, -500.0),
+        ..ship(true, 0.4, None)
+    };
+    let mut t = SinkTracker::default();
+    t.observe(&snap(0, vec![hurt(0.0)]));
+    t.observe(&snap(100, vec![hurt(0.2)]));
+    t.observe(&snap(200, vec![hurt(-0.2)]));
+    let count = |piece: Option<HullBox>| {
+        let u = hurt(-0.2);
+        let poses = [UnitPose::of(&u)];
+        let model = |_: &UnitView| {
+            Some((
+                HullShape::from_half_extents(Vec3::new(9.5, 10.0, 70.0)),
+                SinkModel {
+                    break_z: 1.0,
+                    has_halves: false,
+                    sinking_entry: true,
+                    debris_box: piece,
+                },
+            ))
+        };
+        let b = t.build(&ShipsInput {
+            time: 100.0,
+            units: std::slice::from_ref(&u),
+            poses: &poses,
+            origin: DVec3::ZERO,
+            wind: Vec3::ZERO,
+            model: &model,
+        });
+        b.ships[0].releases.len()
+    };
+    // A 140 m box has 14 slots, a 30 m piece 3; the pieces start inside that box.
+    let short = debris_box(Vec3::new(-5.0, -3.0, -15.0), Vec3::new(5.0, 7.0, 15.0));
+    assert_eq!((short.length, short.beam), (30.0, 10.0));
+    assert_eq!((short.draught, short.freeboard), (3.0, 7.0));
+    assert!(count(Some(short)) <= 3);
+    assert!(count(None) > count(Some(short)));
 }

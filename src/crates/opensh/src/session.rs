@@ -367,7 +367,8 @@ impl Session {
             .state
             .tuning
             .periscope_max_speed
-            .is_none_or(|v| body.speed.abs() <= v);
+            .is_none_or(|v| body.speed.abs() <= v)
+            || !opensh_sim::sensors::periscope::speed_rule_applies(&self.state, boat, body);
         let periscopes = &mut self.state.sensors.periscopes;
         let down = periscopes
             .mast(boat, scope)

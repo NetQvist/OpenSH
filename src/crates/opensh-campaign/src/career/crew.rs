@@ -6,7 +6,9 @@ use opensh_sim::crew::data::BoatLayout;
 use opensh_sim::crew::{Compartment, Health, Qualification};
 
 use super::{Career, LogEvent};
-use crate::barracks::{BarracksRules, CrewRefusal, Group, Medal, free_place, patrol_experience};
+use crate::barracks::{
+    BarracksRules, CrewRefusal, Group, Medal, PatrolTally, free_place, patrol_experience,
+};
 
 impl Career {
     /// Enlists a recruit for his value in renown.
@@ -205,8 +207,14 @@ impl Career {
         } else {
             mr.hp_step
         };
-        m.morale_bonus += mr.morale;
-        m.fatigue_bonus += mr.fatigue;
+        // `IncreaseMoraleMin` belongs to the U-boat war badge and `DecreaseFatigueMax` to
+        // the wound badge, once each; they do not add up per decoration (twoteam/
+        // crew_spec_two_team.md 5.3 (A), which decoration each is: A?).
+        match medal {
+            Medal::Badge => m.morale_bonus = mr.morale,
+            Medal::Wound => m.fatigue_bonus = mr.fatigue,
+            _ => {}
+        }
         let name = m.name.clone();
         self.log(LogEvent::Medal {
             name,
@@ -238,6 +246,7 @@ impl Career {
         for id in lost {
             if let Some(i) = self.barracks.men.iter().position(|m| m.id == id) {
                 let m = self.barracks.men.remove(i);
+                self.patrol_deaths += 1;
                 self.log(LogEvent::Lost { name: m.name });
             }
         }
@@ -248,14 +257,15 @@ impl Career {
     /// (decorated men gain `Experience` times more), the promotions and medals earned,
     /// a wound badge for each man wounded (*ours*), the wounded healed for the next patrol
     /// (*ours*: the stay in base is weeks long) and marked as wounded on it.
-    pub fn crew_after_patrol(&mut self, rules: &BarracksRules, renown: f64, tonnage: f64) {
-        let gain = patrol_experience(renown);
+    pub fn crew_after_patrol(&mut self, rules: &BarracksRules, tally: &PatrolTally) {
+        let (renown, tonnage) = (tally.renown, tally.tonnage);
+        let gain = patrol_experience(tally);
         let patrol = self.patrols.len() as u32;
-        let mut wounded = 0;
+        // The wound badge goes to the wounded men who do not hold it yet.
+        let wounded = Medal::Wound.eligible(&self.barracks.men);
         for m in &mut self.barracks.men {
             if m.wounded {
                 m.wounded_at = Some(patrol);
-                wounded += 1;
             }
             m.patrols += 1;
             let f = if m.medals.is_empty() {
@@ -268,8 +278,7 @@ impl Career {
         }
         let promotions = rules.promotions_for(renown);
         self.barracks.tokens.promotions += promotions;
-        let cap = self.barracks.men.len() as u32;
-        let mut earned = rules.medals_for(renown, tonnage, cap);
+        let mut earned = rules.medals_for(renown, tonnage, &self.barracks.men);
         if wounded > 0 {
             earned.push((Medal::Wound, wounded));
         }

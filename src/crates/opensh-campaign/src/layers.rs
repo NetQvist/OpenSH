@@ -187,8 +187,9 @@ pub struct RandomGroup {
     pub lat: f64,
     /// Height in metres (aircraft altitude; 0 for ships).
     pub height: f64,
-    /// `DelayMin` (always 60): minutes from the entry time to the first spawn attempt
-    /// (Likely).
+    /// `DelayMin` (always 60): read but without effect on a random group; the spawn rolls
+    /// count from the group's own entry date and time (twoteam/behaviour_spec_two_team.md
+    /// 9.1 (A?)).
     pub delay_min: i64,
     /// `DelayMinInterv`: minutes between spawn attempts (Likely; e.g. the 1939 homeward
     /// Halifax convoy template spawns every 5.46 days, the historical mean interval).
@@ -338,7 +339,9 @@ fn opt_text(s: &Section, key: &str) -> Option<String> {
 fn waypoint(s: &Section) -> MisWaypoint {
     let loop_to = s.int_or("Loop", -1);
     MisWaypoint {
-        speed_kn: s.float_or("Speed", 0.0),
+        // No `Speed` key: NaN, the unit keeps its speed; 0 stops it there (twoteam/
+        // behaviour_spec_two_team.md 9.4 (A): in campaign layers too).
+        speed_kn: s.float_or("Speed", f64::NAN),
         radius: s.float_or("Radius", 0.0),
         loop_to: (loop_to >= 0).then_some(loop_to),
         loop_probability: s.int_or("LoopProbability", 100),

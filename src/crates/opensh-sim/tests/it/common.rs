@@ -39,6 +39,8 @@ pub fn viic_hull() -> SubmarineParams {
             rpm: 290.0,
         },
         submerged_mass: 865.0e3,
+        // The stock VIIC `.sim`'s submerged draught (the engines' line at 7.9 m).
+        submerged_draught: 6.4,
         ..SubmarineParams::default()
     }
 }

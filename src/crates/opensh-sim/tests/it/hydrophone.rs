@@ -1,89 +1,101 @@
-//! Hydrophone ranges against the observer's account (2026-12-12; ranks above guesses, below
-//! the data and observation): a merchant at 7–9 kn in calm water is heard out to about
-//! 8–12 km; a convoy no further than its loudest ship; a destroyer at 17 kn or more at the
-//! set's full 20 km, creeping at 5 kn about 3 km; rough seas cut the ranges further; the
-//! listener's own speed: no sudden deafness, about a fifth of the reach lost at 8 kn and
-//! half at 15 kn. Stock constants (`AcousticConfig::default`), the boat's 20 km set.
+//! The boat's hydrophone under the crew's detection rule (twoteam/ai_escorts_spec_two_team.md
+//! 2.5, the player's crew (A); `documentation/simulation/sensors.md`, "Detection rule"):
+//! a rate from the set's base rate and straight-line terms, no threshold. The observer's
+//! account of hearing ranges (2026-12-12: a merchant at 7–9 kn heard to about 8–12 km, a
+//! convoy no further than its loudest ship, a creeping destroyer at about 3 km) was the fit
+//! of the former model; the observer decided (2026-12-17) that the specification's rule
+//! wins over values fitted to observed detection timings (`notes/observed/`, detection).
+//! Stock constants (`AcousticConfig::default`), the boat's 20 km set.
 
 use glam::DVec3;
 use opensh_sim::physics::{HullDims, ShipParams, SubmarineParams};
-use opensh_sim::sensors::SensorEnvironment;
-use opensh_sim::sensors::acoustic::{
-    AcousticConfig, AcousticSet, hydrophone_range, radiated_noise, warship_quiet,
-};
+use opensh_sim::sensors::acoustic::{AcousticConfig, AcousticSet, Heard, Rule, acoustic_rate};
 use opensh_sim::state::ClassParams;
 use opensh_sim::weapons::KNOT;
 use opensh_sim::{Body, Side, SimState, UnitClass, UnitId, UnitKind, step};
 
-/// Range (m) at which the stopped boat's hydrophone hears a surface ship at `knots`, in
-/// sea state `sea`, the boat moving at `own` kn.
-fn range(knots: f64, warship: bool, sea: f64, own: f64) -> f64 {
+/// The rate (per second) at which the stopped boat's hydrophone hears a surface ship at
+/// `knots` `distance` m off, in sea state `sea`, the boat moving at `own` kn: the crew's
+/// rule (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A)).
+fn rate(knots: f64, warship: bool, sea: f64, own: f64, distance: f64) -> f64 {
     let cfg = AcousticConfig::default();
-    let env = SensorEnvironment {
-        sea_state: sea,
-        ..SensorEnvironment::default()
+    // The crew's noise term reads the target's revolutions against the set's
+    // `RPMDetLevel`; revolutions follow speed, a merchant's top 10 kn, a destroyer's 32 kn
+    // (stand-ins).
+    let top = if warship { 32.0 } else { 10.0 };
+    let heard = Heard {
+        distance,
+        noise: 1.0,
+        area: 0.0,
+        own_speed: own * KNOT,
+        own_share: own / (2.0 * 8.9),
+        revs: (knots / top).min(1.0),
+        target_height: 10.0,
+        waves: 0.0,
+        wave_height: opensh_sim::sensors::detect::wave_figure(
+            opensh_sim::sensors::detect::significant_height_of(sea),
+            1.0,
+        ),
+        health: 1.0,
     };
-    let mut noise = radiated_noise(&cfg, knots * KNOT, false, 0.0, false);
-    if warship {
-        noise *= warship_quiet(&cfg, knots * KNOT);
-    }
-    hydrophone_range(
-        &cfg,
-        &env,
+    acoustic_rate(
+        &cfg.hydrophone,
         &AcousticSet::boat_hydrophone(),
-        own * KNOT,
-        noise,
-        1.0,
+        Rule::Crew { realistic: true },
+        &heard,
     )
 }
 
 #[test]
-fn merchant_at_7_to_9_kn_is_heard_8_to_12_km_off() {
-    for kn in [7.0, 8.0, 9.0] {
-        let r = range(kn, false, 1.0, 0.0);
-        eprintln!("merchant {kn} kn: {r:.0} m");
-        assert!((8000.0..=12_100.0).contains(&r), "{kn} kn: {r}");
-    }
+fn a_merchant_is_heard_out_to_the_sets_range() {
+    // No threshold: a chance anywhere within the set's 20 km, falling with distance.
+    let near = rate(8.0, false, 1.0, 0.0, 8000.0);
+    let far = rate(8.0, false, 1.0, 0.0, 19_000.0);
+    eprintln!("merchant 8 kn: {near:.3}/s at 8 km, {far:.3}/s at 19 km");
+    assert!(near > far && far > 0.0);
+    assert_eq!(rate(8.0, false, 1.0, 0.0, 20_001.0), 0.0);
 }
 
 #[test]
-fn destroyer_fast_at_full_range_creeping_about_3_km() {
-    let fast = range(17.0, true, 1.0, 0.0);
-    let creeping = range(5.0, true, 1.0, 0.0);
-    eprintln!("destroyer 17 kn {fast:.0} m, 5 kn {creeping:.0} m");
-    assert!(fast >= 19_500.0, "{fast}");
-    assert!((2000.0..=4000.0).contains(&creeping), "{creeping}");
-    assert!(range(25.0, true, 1.0, 0.0) >= fast);
+fn a_fast_destroyer_is_heard_faster_than_a_creeping_one() {
+    let fast = rate(17.0, true, 1.0, 0.0, 10_000.0);
+    let creeping = rate(10.0, true, 1.0, 0.0, 10_000.0);
+    let crawling = rate(5.0, true, 1.0, 0.0, 10_000.0);
+    eprintln!("destroyer 17 kn {fast:.3}/s, 10 kn {creeping:.3}/s, 5 kn {crawling:.3}/s");
+    assert!(fast > creeping && creeping > 0.0);
+    // Under a quarter of its revolutions (`RPMDetLevel` 0.25) it is not heard at all
+    // (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A)).
+    assert_eq!(crawling, 0.0);
 }
 
 #[test]
-fn rough_seas_cut_the_ranges() {
-    let calm = range(8.0, false, 2.0, 0.0);
-    assert_eq!(calm, range(8.0, false, 0.0, 0.0));
-    let rough = range(8.0, false, 6.0, 0.0);
-    let storm = range(8.0, false, 8.0, 0.0);
-    eprintln!("merchant 8 kn: calm {calm:.0} m, sea state 6 {rough:.0} m, 8 {storm:.0} m");
-    assert!(rough < 0.8 * calm && storm < rough);
+fn rough_seas_lower_the_rate() {
+    let calm = rate(8.0, false, 2.0, 0.0, 10_000.0);
+    let rough = rate(8.0, false, 6.0, 0.0, 10_000.0);
+    let storm = rate(8.0, false, 8.0, 0.0, 10_000.0);
+    eprintln!("merchant 8 kn: calm {calm:.3}/s, sea state 6 {rough:.3}/s, 8 {storm:.3}/s");
+    assert!(rough < calm && storm < rough);
 }
 
 #[test]
-fn own_speed_dulls_the_set_smoothly() {
-    let still = range(8.0, false, 1.0, 0.0);
-    let at = |kn: f64| range(8.0, false, 1.0, kn) / still;
+fn own_speed_dulls_the_set_in_a_straight_line() {
+    let still = rate(8.0, false, 1.0, 0.0, 10_000.0);
+    let at = |kn: f64| rate(8.0, false, 1.0, kn, 10_000.0) / still;
     eprintln!("own speed: 8 kn {:.2}, 15 kn {:.2}", at(8.0), at(15.0));
-    assert!((0.75..=0.85).contains(&at(8.0)), "{}", at(8.0));
-    assert!((0.45..=0.55).contains(&at(15.0)), "{}", at(15.0));
-    // No sudden deafness: no step of more than 8 % of the reach per knot.
+    // Stock speed factor 0.5: 1 − 0.5 × knots ÷ (screws × top speed in m/s), the stand-in
+    // boat 2 screws and 8.9 m/s (twoteam/ai_escorts_spec_two_team.md 2.5 (A)).
+    let line = |kn: f64| 1.0 - 0.5 * kn / (2.0 * 8.9);
+    assert!((at(15.0) - line(15.0)).abs() < 1e-9, "{}", at(15.0));
     for kn in 0..25 {
         let (a, b) = (at(kn as f64), at(kn as f64 + 1.0));
         assert!(b <= a && a - b < 0.08, "{kn} kn: {a} -> {b}");
     }
 }
 
-/// A convoy is heard no further than its loudest ship: four merchants at 8 kn 14 km off
-/// are not heard, one of them brought to 9 km is.
+/// The crew's rule has no threshold: four merchants at 8 kn 14 km off are all heard
+/// within three minutes, and one brought to 9 km too.
 #[test]
-fn convoy_heard_no_further_than_its_loudest_ship() {
+fn a_convoy_14_km_off_is_heard() {
     let heard = |near: Option<f64>| {
         let mut state = SimState::new(3);
         let sub = state.add_class(UnitClass {
@@ -152,6 +164,6 @@ fn convoy_heard_no_further_than_its_loudest_ship() {
             .filter(|&&s| state.sensors.acoustic.hydrophone_fix(boat, s).is_some())
             .count()
     };
-    assert_eq!(heard(None), 0, "a convoy of 8 kn merchants 14 km off");
-    assert_eq!(heard(Some(9000.0)), 1, "its nearest ship at 9 km");
+    assert_eq!(heard(None), 4, "a convoy of 8 kn merchants 14 km off");
+    assert_eq!(heard(Some(9000.0)), 4, "its nearest ship at 9 km");
 }

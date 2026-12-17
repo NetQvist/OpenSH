@@ -61,6 +61,10 @@ replaces our guess; the rest stays in `documentation/open-values.md`.
   2 km, aims at the nearest spotted contact inside 2 km and sweeps back and forth around it:
   about ±45° while the contact is only a vague sighting, about ±22° once it is firmly
   identified. It goes dark when nothing is left inside 2 km.
+- (our note) Not observation: the analysis team reads these sweeps as a boat first only
+  remembered (±45°) and then held by hydrophone or radar alone (±22°), the eyes never
+  holding it at night; a ship whose own lookouts hold the boat gives a steady beam
+  (twoteam/behaviour_spec_two_team.md 11.1 (A)). The sweeps observed fit that rule.
 - Order: spotting first, then the beam swings on. The light shows the boat she has been
   seen; it does not help them see her: night spotting stays the normal lookouts
   (`Sim.cfg` `[Visual]`).

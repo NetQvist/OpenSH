@@ -12,7 +12,7 @@
 //! (strings 1411..1414). The best result per course and profile is kept
 //! ([`AcademyRecords`], in the settings file) and shown on the certificate and the course
 //! page; passing all five courses adds `[PLAYER_RENOWN] AcademyBonus` to a new career's
-//! renown ([`career_bonus`]). The tutorial videos are not played (no movie playback).
+//! renown ([`career_bonus`]). The tutorial video opens in the system's own player ([`Action::OpenVideo`]; no in-engine movie playback).
 
 use opensh_formats::ini::{Comments, Ini};
 use opensh_formats::menu::{ItemId, ItemKind};
@@ -37,6 +37,48 @@ pub const COURSES: [&str; 5] = [
 
 /// The flak course's index (it counts aircraft, the others ships).
 pub const FLAK_COURSE: usize = 2;
+
+/// What the boat of a course carries, in training and in the exam alike (twoteam/
+/// behaviour_spec_two_team.md 10.3 (A)): only the six gun slots change (the deck gun `M01`,
+/// the flak `A01`, `A02`, `S01` to `S03`); radar, hydrophone, sonar, periscopes, sights and
+/// the torpedoes stay as they are, and no ammunition is set. Navigation and Torpedoes empty
+/// all six, Naval Artillery keeps the deck gun only, Flak Artillery the first flak slot
+/// only, Convoy Attack leaves them. The game applies it after the mission has loaded
+/// (`menu::load_launch`, `opensh_sim::mission::retain_player_guns`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcademyFit {
+    /// No deck gun and no flak.
+    Bare,
+    /// The deck gun only.
+    DeckGun,
+    /// The first flak slot only.
+    Flak,
+    /// The guns as the boat has them.
+    Everything,
+}
+
+impl AcademyFit {
+    /// The fit of course `index` (menu order, [`COURSES`]); an unknown course gets
+    /// everything.
+    pub fn of_course(index: usize) -> AcademyFit {
+        match COURSES.get(index).copied() {
+            Some("Navigation" | "Torpedoes") => AcademyFit::Bare,
+            Some("Naval Artillery") => AcademyFit::DeckGun,
+            Some("Flak Artillery") => AcademyFit::Flak,
+            _ => AcademyFit::Everything,
+        }
+    }
+
+    /// Whether the boat keeps its deck gun, and how many of its flak slots (the first ones).
+    pub fn guns(self) -> (bool, usize) {
+        match self {
+            AcademyFit::Bare => (false, 0),
+            AcademyFit::DeckGun => (true, 0),
+            AcademyFit::Flak => (false, 1),
+            AcademyFit::Everything => (true, usize::MAX),
+        }
+    }
+}
 
 /// Menu string of the first course button (Navigation; the others follow).
 pub const COURSE_STRING: u32 = 1350;
@@ -510,6 +552,22 @@ pub fn load_course(vfs: &Vfs, index: usize, lang: &str, fits: &dyn Fn(&str) -> b
     }
 }
 
+/// The real file of course `index`'s tutorial video (`.wmv` beside the course mission, the
+/// menu language's folder, else English); `None` when the data has none.
+pub fn tutorial_video(vfs: &Vfs, index: usize, lang: &str) -> Option<std::path::PathBuf> {
+    let folder = COURSES.get(index).copied().unwrap_or(COURSES[0]);
+    let base = format!("data/NavalAcademy/{folder}");
+    [language_folder(lang), "English"]
+        .into_iter()
+        .find_map(|l| {
+            let entry = vfs
+                .files_in(&format!("{base}/{l}"))
+                .into_iter()
+                .find(|e| e.extension() == "wmv")?;
+            vfs.provenance(&entry.path).map(|p| p.real.to_path_buf())
+        })
+}
+
 /// The manual panel's measure: the font of the layout's `ManualText` item, its width (canvas
 /// units) and the lines that fit its height; `None` without the item or its font.
 fn manual_box(ui: &mut Ui) -> Option<(BitmapFont, f32, usize)> {
@@ -686,7 +744,13 @@ impl Screen for AcademyCourse {
                 }
                 self.show_page(cx);
             }
-            Some(strings::TUTORIAL) => cx.emit(Action::NotAvailable("academy tutorial video")),
+            Some(strings::TUTORIAL) => {
+                let lang = cx.data.settings.languages.text.clone();
+                match tutorial_video(&cx.ui.vfs, self.index, &lang) {
+                    Some(path) => cx.emit(Action::OpenVideo(path)),
+                    None => cx.emit(Action::NotAvailable("academy tutorial video")),
+                }
+            }
             Some(strings::START) => match self.course.mission.clone() {
                 Some(mission) => {
                     tracing::info!(
@@ -699,6 +763,7 @@ impl Screen for AcademyCourse {
                         boat: None,
                         realism: cx.data.settings.realism,
                         exam: self.exam.then_some(self.index),
+                        course: Some(self.index),
                     }));
                 }
                 None => cx.emit(Action::NotAvailable("academy course without a mission")),
@@ -712,6 +777,24 @@ impl Screen for AcademyCourse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_course_has_its_equipment() {
+        let fits: Vec<AcademyFit> = (0..COURSES.len()).map(AcademyFit::of_course).collect();
+        assert_eq!(
+            fits,
+            vec![
+                AcademyFit::Bare,
+                AcademyFit::DeckGun,
+                AcademyFit::Flak,
+                AcademyFit::Bare,
+                AcademyFit::Everything
+            ]
+        );
+        assert_eq!(AcademyFit::of_course(99), AcademyFit::Everything);
+        assert_eq!(AcademyFit::DeckGun.guns(), (true, 0));
+        assert_eq!(AcademyFit::Flak.guns(), (false, 1));
+    }
 
     #[test]
     fn manual_pages_group_headings_and_paragraphs() {

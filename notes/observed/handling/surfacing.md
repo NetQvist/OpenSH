@@ -32,10 +32,22 @@ gauge read 12, 11, 8, 7, 6, 6, 6 m at 0, 10, 20, 30, 40, 50 and 60 s.
 - A blow from deep, an emergency blow, and surfacing with flooding, timed on the gauge.
 
 ## OpenSH use
-`src/crates/opensh-sim/src/physics/vertical.rs` (`EXHAUST_FLOAT`, `EXHAUST_RISE`,
-`EXHAUST_EASE`, `exhaust_rate`), `physics/vertical_step.rs` (the exhaust alongside the HP
-air once the deck is out), `physics/dive.rs` (`step_changeover`: the diesels back once she
+`src/crates/opensh-sim/src/physics/vertical.rs` (`EXHAUST_RATE`, `EXHAUST_AIR_STOP`,
+`air_blow_rate`), `physics/vertical_step.rs` (`ballast`: the specification's ordinary and
+emergency blows), `physics/dive.rs` (`step_changeover`: the diesels back once she
 counts as fully surfaced); test
 `surfacing_back_at_trim_within_forty_seconds`
 (`src/crates/opensh-sim/tests/it/physics.rs`); `documentation/simulation/depth.md`,
 "Ballast".
+
+## Specification used (2026-12-17, the tanks and blows)
+
+The ordinary surfacing now follows twoteam/diving_spec_two_team.md 5.1 (A): compressed air at
+no more than 12 atm only with the keel shallower than 2.5 × the submerged draught, the
+diesels' exhaust (800 l/s at full throttle) once they run with the keel shallower than 10 m,
+and no air while the exhaust gives more than 300 l/s. The record above (back at the
+waterline within 30-40 s) stays as observed: with the specification's rates a VIIC at Full
+rides about 1 m low at 40 s (tanks 0.79 full) and is within 0.5 m of her waterline after
+about 100 s; the gauge still reads 5-6 m from 20 s on. The disagreement is on the analysis
+team's question list (dive2). The emergency blow (5.2) gives about a tenth of the reserve at
+depth; the ordinary blow does nothing deeper than its line.

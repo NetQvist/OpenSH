@@ -243,22 +243,6 @@ impl LibraryIndex {
         self.names.get(&id).map(String::as_str)
     }
 
-    /// The wreck model of the library gun `gun` when no data link names one: the root of
-    /// the `Damage_<gun>` library file, names compared without underscores and case
-    /// (`88mm_UDeck_Gun_High` has `Damage_88mmUDeck_Gun_High`). Our reading of the file
-    /// names (Likely).
-    pub fn wreck_of(&self, gun: &str) -> Option<&(String, ObjectId)> {
-        let squash = |s: &str| s.replace('_', "").to_ascii_lowercase();
-        let want = squash(gun);
-        let file = self.files.iter().find(|f| {
-            let stem = f.rsplit('/').next().unwrap_or(f).trim_end_matches(".dat");
-            stem.get(..7)
-                .is_some_and(|p| p.eq_ignore_ascii_case("damage_"))
-                && squash(&stem[7..]) == want
-        })?;
-        self.roots.values().find(|(p, _)| p.as_str() == &**file)
-    }
-
     /// The library file and root node named `name` (case-insensitive).
     pub fn find(&self, name: &str) -> Option<&(String, ObjectId)> {
         self.roots.get(&name.to_lowercase())
@@ -281,6 +265,7 @@ pub fn load_unit(
     b.add_file(dat_path, Mat4::from_translation(Vec3::NEG_Y * lift))?;
     let sim_path = opensh_vfs::sibling(dat_path, "sim");
     add_funnels(&mut b, dat_path, &sim_path);
+    add_sinking_piece(&mut b, dat_path);
     add_own_turrets(&mut b, dat_path, &sim_path);
     add_extensibles(&mut b, dat_path);
     add_focusables(&mut b, dat_path);
@@ -481,6 +466,23 @@ fn add_fitting_placements(b: &mut ModelBuilder<'_>, dat_path: &str) {
             tracing::debug!("{dat_path}: placing {path}: {e}");
         }
     }
+}
+
+/// Notes the model piece the same-stem `.zon`'s `SinkingEffects` controller sits on
+/// ([`Model::sinking_piece`]).
+fn add_sinking_piece(b: &mut ModelBuilder<'_>, dat_path: &str) {
+    let Some(zon) = opensh_vfs::sibling_of(dat_path, "dat", "zon") else {
+        return;
+    };
+    let Ok(scene) = crate::shared::unit_scene(b.vfs(), &zon) else {
+        return;
+    };
+    let node = scene
+        .controllers
+        .iter()
+        .filter(|c| c.class == "SinkingEffects")
+        .find_map(|c| b.node_from(dat_path, c.target));
+    b.set_sinking_piece(node);
 }
 
 /// Adds the funnels of the `obj_Funnel` controllers in `sim_path` (if it exists) whose

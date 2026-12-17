@@ -118,6 +118,7 @@ impl CareerRun {
         let fl = self.data.flotillas.get(self.career.flotilla);
         let number = self.tracker.orders.number;
         let current = self.tracker.orders.grid.clone();
+        let family = self.career.boat.0;
         let answer = self.grid_change.update(
             &GridRules::default(),
             t,
@@ -125,7 +126,7 @@ impl CareerRun {
             |salt| {
                 let fl = fl?;
                 (0..4)
-                    .filter_map(|k| fl.patrol_grid(t, number + 1 + k, seed ^ salt))
+                    .filter_map(|k| fl.patrol_grid(t, number + 1 + k, seed ^ salt, family))
                     .find(|g| *g != current)
             },
             &self.texts,

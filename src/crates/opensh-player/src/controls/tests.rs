@@ -152,6 +152,7 @@ fn the_room_switches_act_on_the_radar_and_the_tubes() {
         on: true,
         working: true,
         beam: 0.5,
+        previous_beam: 0.5,
         beam_width: 0.1,
         mode: RadarMode::Sweep,
         max_range: 10_000.0,

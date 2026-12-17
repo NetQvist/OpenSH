@@ -1,11 +1,14 @@
 //! Torpedoes in the water per tick ([`update`]): the launchers' upkeep, each torpedo's run
 //! and its outcome (part of [`super`]).
 
+use glam::DVec3;
+
 use super::*;
 
 /// Launches due salvo torpedoes (`tdc::fire_due`), advances reloads and running torpedoes
 /// by one tick; resolves hits and run-outs.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
+    stamp_tubes(state);
     crate::tdc::fire_due(state, events);
     tick_launchers(state, events);
     let mut scratch = std::mem::take(&mut state.scratch.weapons);
@@ -13,6 +16,24 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         advance_torpedo(state, i, &mut scratch.targets, events);
     }
     state.scratch.weapons = scratch;
+}
+
+/// Stamps every loaded tube not yet stamped with the game's date (the tubes loaded at the
+/// start, on a save load and by a finished reload or a move: twoteam/behaviour_spec_two_team.md
+/// B 2.6 (A): the torpedo's pistol, dud chances, arming distance and gyro limit are those of
+/// the date it entered its tube). The simulation keeps one date, [`WeaponsConfig::date`]
+/// (the mission's, set by the game on every load); without it nothing is stamped.
+fn stamp_tubes(state: &mut SimState) {
+    let Some(date) = state.weapons.config.date else {
+        return;
+    };
+    for row in state.weapons.launchers.iter_mut().flatten() {
+        for t in &mut row.tubes {
+            if t.loaded.is_some() && t.loaded_on == 0 {
+                t.loaded_on = date;
+            }
+        }
+    }
 }
 
 /// The torpedoes' per-tick buffer (`scratch`): one torpedo's homing targets.
@@ -107,6 +128,29 @@ fn advance_torpedo(
         return;
     };
     let mut body = state.bodies[i];
+    if torpedo.ejecting > 0.0 {
+        // Still sliding out of the tube: it moves with the boat and starts its run at the
+        // end of the eject time (twoteam/behaviour_spec_two_team.md 3.4 (A)).
+        let boat = state.bodies[torpedo.shooter.index()];
+        let f = boat.forward();
+        body.position += glam::DVec3::new(f.x, 0.0, f.z) * boat.speed * DT;
+        // It slides along its tube, its own length over the eject time (nose out first).
+        let total = state.weapons.launchers[torpedo.shooter.index()]
+            .as_ref()
+            .map_or(EJECT_SECONDS, |l| l.eject_seconds)
+            .max(DT);
+        body.position += heading_vector(body.heading) * (params.length * DT / total);
+        torpedo.ejecting -= DT;
+        body.speed = if torpedo.ejecting > 1e-9 {
+            boat.speed
+        } else {
+            torpedo.ejecting = 0.0;
+            torpedo.speed
+        };
+        state.bodies[i] = body;
+        state.weapons.runs[i] = Some(torpedo);
+        return;
+    }
     fill_targets(state, id, targets);
     let was_circling = torpedo
         .faults
@@ -127,16 +171,18 @@ fn advance_torpedo(
     let warhead = Warhead {
         impulse: params.impulse,
         propulsion: params.propulsion,
+        family: params.family(),
     };
     state.bodies[i] = body;
     let impact_roll = torpedo.faults.impact_roll;
+    let dated = torpedo.dated;
     state.weapons.runs[i] = Some(torpedo);
     resolve(
         state,
         id,
         outcome,
         warhead,
-        body.heading,
+        (body.heading, dated),
         impact_roll,
         events,
     );
@@ -149,6 +195,8 @@ struct Warhead {
     impulse: f64,
     /// `TorpedoParams::propulsion`.
     propulsion: Propulsion,
+    /// `TorpedoParams::family`.
+    family: TorpedoFamily,
 }
 
 /// A torpedo's outcome this tick: running on, run out, premature, under the keel, or a
@@ -158,7 +206,7 @@ fn resolve(
     id: UnitId,
     outcome: run::Outcome,
     params: Warhead,
-    heading: f64,
+    (heading, dated_on): (f64, u32),
     impact_roll: f64,
     events: &mut Vec<SimEvent>,
 ) {
@@ -223,19 +271,46 @@ fn resolve(
             position,
             armed,
         } => {
-            state.units[i].alive = false;
-            state.bodies[i].speed = 0.0;
-            let dated = match state.weapons.config.date {
+            let date = if dated_on != 0 {
+                Some(dated_on)
+            } else {
+                state.weapons.config.date
+            };
+            let mut face = DVec3::ZERO;
+            let dated = match date {
                 Some(date) => {
-                    let r = dated_reliability(state, date, params.propulsion);
-                    let angle = heading - state.bodies[target.index()].heading;
-                    reliability::impact_dud_chance(r.impact_square, r.impact_dud, angle)
+                    let r = dated_reliability(state, date, params.family, params.propulsion);
+                    let off = state.weapons.hulls[target.index()].map_or(0.0, |hull| {
+                        face = run::face_outward(position, &state.bodies[target.index()], &hull);
+                        run::off_square(position, heading, &state.bodies[target.index()], &hull)
+                    });
+                    r.impact_dud(off)
                 }
                 _ => 0.0,
             };
-            let dud = !armed
-                || impact_roll < dated
+            let failed = impact_roll < dated
                 || roll(state.seed, tick.0, id) < state.weapons.config.dud_chance;
+            // A soft graze of an armed pistol that fails runs on (B 2.7 (A)): turned along
+            // the hull, the pistol still armed, free to strike and fire again; a harder dud
+            // ends the run.
+            if failed
+                && armed
+                && face != DVec3::ZERO
+                && run::closing_speed(
+                    heading,
+                    state.bodies[i].speed,
+                    &state.bodies[target.index()],
+                    face,
+                ) < run::SOFT_GRAZE_SPEED
+            {
+                if let Some(torpedo) = state.weapons.runs[i].as_mut() {
+                    run::turn_along(&mut state.bodies[i], torpedo, face);
+                }
+                return;
+            }
+            state.units[i].alive = false;
+            state.bodies[i].speed = 0.0;
+            let dud = !armed || failed;
             if dud {
                 events.push(SimEvent {
                     tick,

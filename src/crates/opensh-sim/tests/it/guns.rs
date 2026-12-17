@@ -83,6 +83,14 @@ impl World {
         w
     }
 
+    /// Another merchant where the first one was (the old one may have sunk).
+    fn fresh_target(&mut self) -> UnitId {
+        let body = self.state.bodies[self.ship.index()];
+        let class = self.state.add_class(merchant_class());
+        self.state
+            .spawn("ship2", UnitKind::Ship, Side::Allies, class, false, body)
+    }
+
     fn order(&mut self, command: Command) {
         step(
             &mut self.state,
@@ -213,7 +221,9 @@ fn ammunition_choice_and_count() {
         station: GunStation::Deck,
         ammo: AmmoKind::ArmourPiercing,
     }));
-    w.run_until(60.0, |_| false);
+    // A dozen seconds: a few hits set off her machinery spaces' fuel and she founders
+    // (twoteam/behaviour_spec_two_team.md 6.8), which ends the firing.
+    w.run_until(12.0, |_| false);
     let views = guns::station_views(&w.state, w.boat);
     let ap = views[0]
         .rounds
@@ -284,9 +294,15 @@ fn a_new_shell_type_costs_one_reload_cycle() {
             .map(|e| e.tick.seconds())
             .collect()
     };
-    w.run_until(40.0, |_| false);
+    // The first target founders after a few hits (6.8); the second one takes the rest.
+    w.run_until(14.0, |_| false);
     let before = times(&w);
-    assert!(before.len() >= 3);
+    assert!(before.len() >= 3, "{before:?}");
+    let second = w.fresh_target();
+    w.order(Command::Guns(GunCommand::Target {
+        station: GunStation::Deck,
+        target: Some(second),
+    }));
     let round = before[before.len() - 1] - before[before.len() - 2];
     let gun = GunParams::stand_in_deck_gun();
     assert!(gun.ammo.iter().any(|a| a.kind == AmmoKind::AntiAircraft));
@@ -303,7 +319,7 @@ fn a_new_shell_type_costs_one_reload_cycle() {
         station: GunStation::Deck,
         ammo: AmmoKind::AntiAircraft,
     }));
-    w.run_until(40.0, |_| false);
+    w.run_until(24.0, |_| false);
     let after: Vec<f64> = times(&w).into_iter().filter(|&t| t > last).collect();
     assert!(after.len() >= 2);
     let gap = after[0] - last;

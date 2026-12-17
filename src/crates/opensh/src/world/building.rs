@@ -64,10 +64,15 @@ pub(super) fn load_model(
     let pennant_points = opensh_assets::pennants::pennant_points(&model);
     let mut roles = Vec::new();
     let sinking_entry = opensh_fxdata::sinking::has_sinking_effects(vfs, path);
+    let debris_box = model
+        .sinking_piece
+        .and_then(|n| model.subtree_bounds(n))
+        .map(|b| opensh_present::sinking::debris_box(b.min, b.max));
     let mut sink = SinkModel {
         break_z: shape.centre.z,
         has_halves: false,
         sinking_entry,
+        debris_box,
     };
     if let Some((whole, halves)) = load_halves(vfs, cache, path, &model) {
         let world = node_transforms(&model);
@@ -99,6 +104,7 @@ pub(super) fn load_model(
             break_z: break_z(&halves).unwrap_or(shape.centre.z),
             has_halves: true,
             sinking_entry,
+            debris_box,
         };
     }
     let scene = importer.finish();
@@ -155,6 +161,7 @@ pub(super) fn build_weapon(model: &Model, label: &str, start: Instant) -> BuiltM
             break_z: shape.centre.z,
             has_halves: false,
             sinking_entry: false,
+            debris_box: None,
         },
         shape,
         propellers: props,

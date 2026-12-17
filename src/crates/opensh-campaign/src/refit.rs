@@ -294,19 +294,22 @@ impl Catalogue {
                 .filter(|e| e.fits(career.boat))
                 .map(|e| Item::Equip(e.string)),
         );
-        // The own flotilla's badge first, then the personal emblems (another flotilla's
-        // badge is not offered).
-        let emblems = |badge: bool| {
+        // The emblems the earned renown gives the right to (`emblems::may_carry`): the
+        // current flotilla's badge first, then the personal emblems (the other flotillas'
+        // badges are never offered).
+        let emblems = |rank: u8| {
             self.emblems
                 .iter()
                 .enumerate()
                 .filter(move |(_, e)| match e.flotilla {
-                    Some(f) => badge && f == career.flotilla,
-                    None => !badge,
+                    Some(f) if f == career.flotilla => rank == 0,
+                    Some(_) => rank == 2,
+                    None => rank == 1,
                 })
+                .filter(|(_, e)| crate::emblems::may_carry(career, rules, e))
                 .filter_map(|(i, _)| u16::try_from(i).ok().map(Item::Emblem))
         };
-        items.extend(emblems(true).chain(emblems(false)));
+        items.extend(emblems(0).chain(emblems(1)).chain(emblems(2)));
         items
             .into_iter()
             .map(|item| Offer {
@@ -426,7 +429,7 @@ impl Catalogue {
                 {
                     return Err(Refusal::AlreadyFitted);
                 }
-                if !crate::emblems::may_carry(career, o) {
+                if !crate::emblems::may_carry(career, rules, o) {
                     return Err(Refusal::NoEmblemRight);
                 }
             }

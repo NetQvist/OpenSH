@@ -224,6 +224,17 @@ impl Optic {
             Self::bind_solution(&mut o, tree, sol, hot);
         }
         Self::bind_levels(&mut o, tree, page);
+        // The page's expert / casual targeting button, the chronometer's face (start, stop,
+        // reset) and the launched-torpedo icons (select the torpedo the red needle times).
+        if let Some(e) = o.expert {
+            hot.insert(e, Hot::Page(PageCommand::ExpertTargeting));
+        }
+        if let Some(d) = find::node(tree, page, "Chrono").and_then(|c| find::id(tree, c, "Dial")) {
+            hot.insert(d, Hot::Page(PageCommand::Chronometer));
+        }
+        for (i, &(icon, _)) in o.launched.iter().enumerate() {
+            hot.insert(icon, Hot::Page(PageCommand::SelectTorpedo(i)));
+        }
         // The torpedo panel: `Torpedoes` (OAE: `TorpedoesAttPer`, `TorpedoesUZO`, ...);
         // GWX keeps the buttons beside the group, so they are looked up page-wide.
         let torpedoes = find::children(tree, page)
@@ -397,8 +408,14 @@ impl Optic {
             state.set_visible(p, sheet.is_none() || self.notepad_modes.is_empty());
         }
         self.update_sheets(ui, state, model);
+        // The targeting button names the mode in force: strings 2044 "Expert targeting"
+        // (the player measures) and 2045 "Casual targeting" (the crew's estimate).
         if let Some(e) = self.expert {
-            state.set_visible(e, false);
+            state.set_visible(e, true);
+            state.set_text(
+                e,
+                ui.menu_string(if model.expert_targeting { 2044 } else { 2045 }),
+            );
         }
         let tdc = model.tdc.as_ref();
         // The card: the crew's estimate (or the notepad), in the observed form `501m`,
@@ -446,6 +463,10 @@ impl Optic {
         for (i, &(t, slot)) in self.launched.iter().enumerate() {
             state.set_visible(t, i < model.torpedoes_running);
             state.set_value(t, slot);
+            state.set_tint(
+                t,
+                (model.torpedo_selected == Some(i)).then_some(SELECTED_TORPEDO),
+            );
         }
         // Depth scale: the yellow column rises to the keel depth, the red marker sits at
         // the periscope depth (Likely, observed: the column followed the depth readout).
@@ -538,6 +559,9 @@ impl Optic {
         }
     }
 }
+
+/// The tint of the launched-torpedo icon whose time the red needle shows.
+const SELECTED_TORPEDO: [u8; 4] = [255, 150, 110, 255];
 
 /// `%.0f` without a trailing `.0` for whole numbers.
 pub(super) fn trim_float(v: f32) -> String {

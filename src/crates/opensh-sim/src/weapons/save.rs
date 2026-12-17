@@ -57,7 +57,7 @@ persist_struct!(Tube {
     unloading,
     reload_order,
     door,
-});
+} [skip: loaded_on]);
 
 persist_struct!(Shot {
     tube,
@@ -153,6 +153,8 @@ impl TorpedoRun {
             program,
             pistol: Pistol::Impact,
             faults: Faults::NONE,
+            ejecting: 0.0,
+            dated: 0,
         }
     }
 }
@@ -168,6 +170,10 @@ persist_struct!(TorpedoRun {
     steering,
     pistol,
     faults,
+    // Saves before the eject rule have no key: the torpedo runs.
+    ejecting [if_saved],
+    // Saves before the dated tube entry have none: the mission's date.
+    dated [if_saved],
 });
 
 persist_struct!(Launcher {
@@ -191,7 +197,7 @@ persist_struct!(Launcher {
     slots,
     auto_loading,
     in_port,
-} [skip: kinds, salvos, eject_seconds]);
+} [skip: kinds, salvos, eject_seconds, mouths]);
 
 impl Persist for WeaponsState {
     fn save(&self, s: &mut DocSection, key: &str) {
@@ -301,6 +307,8 @@ mod tests {
                     premature_at: Some(900.0),
                     ..Faults::NONE
                 },
+                ejecting: 0.5,
+                dated: 19430701,
             }),
         ];
         let mut b = WeaponsState {

@@ -85,7 +85,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
   twelve officer faces only): their files show the data's large figures; the patrol history
   page has no chart in any set's layout. Not compared with the original: the barracks of the
   other observed starts (VIIB 1939, IXC 1943, XXI), the dockyard's other tabs, the awards mode
-  and the personnel files; how the flotilla's grid row is picked for later patrols. M;
+  and the personnel files. M;
   `opensh-campaign`, `opensh-ui`. Blocked.
 - **Campaign world** (`campaign/living-world.md`): air patrols, shore batteries and flak,
   contact reports, intercept orders (packs only), U-tanker and port resupply, other boats
@@ -138,7 +138,7 @@ screen), kept possible (`instructions/code-conventions.md`, `roadmap.md`).
 ## Open questions
 Gathered from the blocked items above; answers go to `notes/observed/` and then here.
 - Career: the barracks at the other starts, the dockyard's other tabs, the awards mode, the
-  personnel files; how a later patrol's grid is picked; how emblem rights are earned and shown.
+  personnel files; how emblems show.
 - Campaign world: any observation of air traffic, contact reports, resupply and other boats.
 - Navigation map: (the patrol area is intentionally not drawn, twoteam/behaviour_spec_two_team.md 8.11 (A)); warship and stale contacts; whether finishing a plot with a
   point other than the boat selected starts following.

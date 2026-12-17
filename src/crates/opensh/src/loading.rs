@@ -14,6 +14,15 @@
 //! dark red fill growing from the left, no text. OpenSH fills the inside of the frame; the
 //! picture is placed like a stock screen page
 //! (ADR 0008: uniform scale, centred, sides extended).
+//!
+//! An active `Path` in the museum's `Media.cfg` (GWX) is a route instead ([`route_spec`],
+//! [`curve_dots`]): a smooth curve through the points filled with one `point.tga` dot per
+//! screen unit, revealed from the first point with the progress, tinted by `Color`, with
+//! `endzone.tga` at `EndZone` (twoteam/behaviour_spec_two_team.md 10.5 (A)); GWX's line lies
+//! above the screen, so its museum loading shows no progress line. Without a `Path` the
+//! observed fill inside the picture's own frame is kept (the spec's default route would lie
+//! 690 units above the bottom, which fits no observed frame; a question for the analysis
+//! team).
 
 use opensh_formats::ini::{Comments, Ini};
 use opensh_formats::tga;
@@ -40,12 +49,15 @@ pub type Bar = (f32, f32, f32, f32);
 
 /// A loaded loading picture: its texture and the bar frame found in its pixels (once, when
 /// the picture is loaded).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Picture {
     /// The picture's texture.
     pub texture: TextureId,
     /// The bar's rectangle on the 1024x768 canvas ([`detect_frame`], else the stock `BAR`).
     pub bar: Bar,
+    /// The route drawn instead of the bar's fill when the data's `Media.cfg` has an active
+    /// `Path` ([`route_spec`]).
+    pub route: Option<Route>,
 }
 
 /// Luma (0..255) of an RGBA pixel.
@@ -169,50 +181,171 @@ fn detect_pass(rgba: &[u8], width: u32, height: u32, bridge: bool) -> Option<Bar
     best.map(|b| b.2)
 }
 
-/// Folder of the museum's `Media.cfg`, the one picture config whose `[Loading] Path` is used
-/// (no mission folder's file has an active one).
+/// The museum's `Media.cfg`, the one picture config whose `[Loading] Path` is used (no
+/// mission folder's file has an active one).
 const MUSEUM_CFG: &str = "data/Museum/Media.cfg";
 
-/// The bar from a `Media.cfg` `[Loading] Path=x,y x,y ...` line (`bytes` is the file), given
-/// the `frame` found in the picture. The points are on the 1024×768 canvas; the data's default
-/// is `59,690 250,690 550,690`, whose first point is the stock frame's top-left corner (our
-/// reading, medium confidence). So the bar starts at the first point, runs to the last
-/// point's x and keeps the frame's height. A path with a point outside the canvas (GWX's
-/// active line has y 1001, which fits neither the canvas nor the frame drawn in its picture)
-/// or with fewer than two points is ignored: `None`.
-pub fn path_bar(bytes: &[u8], frame: Bar) -> Option<Bar> {
-    let ini = Ini::parse(bytes, Comments::Inline);
-    let line = ini.get("Loading", "Path")?;
-    let pts: Vec<(f32, f32)> = line
-        .split_whitespace()
-        .map(|p| {
-            let (x, y) = p.split_once(',')?;
-            Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
-        })
-        .collect::<Option<_>>()?;
-    let (first, last) = (*pts.first()?, *pts.last()?);
-    let inside =
-        |&(x, y): &(f32, f32)| (0.0..=CANVAS.0).contains(&x) && (0.0..CANVAS.1).contains(&y);
-    if pts.len() < 2 || !pts.iter().all(inside) || last.0 <= first.0 {
-        return None;
-    }
-    Some((first.0, first.1, last.0 - first.0, frame.3))
+/// The route a `Media.cfg` `[Loading]` section describes (twoteam/behaviour_spec_two_team.md
+/// 10.5 (A)): the points of `Path` (pairs "x,y" on the 1024×768 canvas, x from the left, y up
+/// from the bottom edge), the tint of `Color` (`r,g,b,a`, white when missing) and the end
+/// marker's spot of `EndZone` (`x,y`; none when empty or missing).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteSpec {
+    /// The listed points.
+    pub points: Vec<(f32, f32)>,
+    /// The dots' tint.
+    pub color: [u8; 4],
+    /// Where the end marker stands.
+    pub end_zone: Option<(f32, f32)>,
 }
 
-/// The bar of the picture at `picture` when the museum's `Media.cfg` names it and has a usable
-/// `Path` ([`path_bar`]), else `frame`.
-fn cfg_path_bar(vfs: &Vfs, picture: &str, frame: Bar) -> Bar {
-    let Ok(bytes) = vfs.read(MUSEUM_CFG) else {
-        return frame;
+/// Reads a `Media.cfg`'s `[Loading]` route (`bytes` is the file): `None` without an active
+/// `Path` of at least two points (the line commented out or missing).
+pub fn route_spec(bytes: &[u8]) -> Option<RouteSpec> {
+    let ini = Ini::parse(bytes, Comments::Inline);
+    let pair = |v: &str| -> Option<(f32, f32)> {
+        let (x, y) = v.split_once(',')?;
+        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
     };
+    let points: Vec<(f32, f32)> = ini
+        .get("Loading", "Path")?
+        .split_whitespace()
+        .map(pair)
+        .collect::<Option<_>>()?;
+    if points.len() < 2 {
+        return None;
+    }
+    let mut color = [255u8; 4];
+    if let Some(c) = ini.get("Loading", "Color") {
+        let v: Vec<u8> = c
+            .split(',')
+            .filter_map(|n| n.trim().parse::<f32>().ok())
+            .map(|n| n.clamp(0.0, 255.0) as u8)
+            .collect();
+        if v.len() >= 3 {
+            color[..v.len().min(4)].copy_from_slice(&v[..v.len().min(4)]);
+        }
+    }
+    let end_zone = ini.get("Loading", "EndZone").and_then(pair);
+    Some(RouteSpec {
+        points,
+        color,
+        end_zone,
+    })
+}
+
+/// The smooth curve through the route's points as one position per screen unit of length,
+/// from the first point on (twoteam/behaviour_spec_two_team.md 10.5 (A): one leg per pair of
+/// neighbours, the bends taken from the neighbouring points; here a Catmull-Rom spline, the
+/// shape of the bends being ours). The positions are on the canvas with y from the top (the
+/// route's y counted up from the bottom edge, 768 - y).
+pub fn curve_dots(points: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    let at = |i: isize| points[i.clamp(0, points.len() as isize - 1) as usize];
+    // The curve as a fine polyline first.
+    let mut line: Vec<(f32, f32)> = Vec::new();
+    for leg in 0..points.len().saturating_sub(1) {
+        let (p0, p1, p2, p3) = (
+            at(leg as isize - 1),
+            at(leg as isize),
+            at(leg as isize + 1),
+            at(leg as isize + 2),
+        );
+        let len = ((p2.0 - p1.0).powi(2) + (p2.1 - p1.1).powi(2)).sqrt();
+        let steps = (len * 8.0).ceil().max(1.0) as usize;
+        for k in 0..=steps {
+            let t = k as f32 / steps as f32;
+            let (t2, t3) = (t * t, t * t * t);
+            let f = |a: f32, b: f32, c: f32, d: f32| {
+                0.5 * (2.0 * b
+                    + (c - a) * t
+                    + (2.0 * a - 5.0 * b + 4.0 * c - d) * t2
+                    + (3.0 * b - a - 3.0 * c + d) * t3)
+            };
+            line.push((f(p0.0, p1.0, p2.0, p3.0), f(p0.1, p1.1, p2.1, p3.1)));
+        }
+    }
+    // One dot per unit of length along it, from the first point.
+    let mut dots = Vec::new();
+    let Some(&first) = line.first() else {
+        return dots;
+    };
+    dots.push((first.0, CANVAS.1 - first.1));
+    let mut carry = 0.0f32;
+    for w in line.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let d = (b.0 - a.0).hypot(b.1 - a.1);
+        let mut walked = 0.0f32;
+        while d > 0.0 && carry + (d - walked) >= 1.0 {
+            walked += 1.0 - carry;
+            carry = 0.0;
+            let f = walked / d;
+            dots.push((a.0 + (b.0 - a.0) * f, CANVAS.1 - (a.1 + (b.1 - a.1) * f)));
+        }
+        carry += d - walked;
+    }
+    dots
+}
+
+/// A route ready to draw: its dots on the canvas and the pictures of the dot and the end
+/// marker.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Route {
+    /// One position per screen unit of the curve (canvas, y from the top; [`curve_dots`]).
+    pub dots: Vec<(f32, f32)>,
+    /// The dots' tint.
+    pub color: [u8; 4],
+    /// The dot picture (`data/menu/loading/point.tga`) and its size in texels.
+    pub dot: (TextureId, (f32, f32)),
+    /// The end marker (`endzone.tga`), its size and spot, when `EndZone` names one.
+    pub end: Option<EndMarker>,
+}
+
+/// The end marker of a route: its picture, size and spot (canvas, y from the top).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EndMarker {
+    /// The picture.
+    pub texture: TextureId,
+    /// Its size in texels.
+    pub size: (f32, f32),
+    /// Where it stands (its centre).
+    pub at: (f32, f32),
+}
+
+/// The loaded picture of a loading folder file, with its size.
+fn load_small(ui: &mut Ui, name: &str) -> Option<(TextureId, (f32, f32))> {
+    let path = format!("{LOADING_DIR}/{name}");
+    let img = tga::decode(&ui.vfs.read(&path).ok()?).ok()?;
+    let size = (img.width as f32, img.height as f32);
+    let t = Texture::from_rgba(&path, img.width, img.height, img.rgba);
+    Some((ui.textures.insert(t), size))
+}
+
+/// The route of the museum's `Media.cfg` when it names `picture` and has an active `Path`
+/// (no other `Media.cfg` of the three sets has one), with its pictures loaded.
+fn cfg_route(ui: &mut Ui, picture: &str) -> Option<Route> {
+    let bytes = ui.vfs.read(MUSEUM_CFG).ok()?;
     let named = Ini::parse(&bytes, Comments::Inline)
         .get("Loading", "Map")
-        .map(|m| format!("{LOADING_DIR}/{}", m.trim()));
-    if named.is_some_and(|n| n.eq_ignore_ascii_case(picture)) {
-        path_bar(&bytes, frame).unwrap_or(frame)
-    } else {
-        frame
+        .map(|m| format!("{LOADING_DIR}/{}", m.trim()))?;
+    if !named.eq_ignore_ascii_case(picture) {
+        return None;
     }
+    let spec = route_spec(&bytes)?;
+    let dot = load_small(ui, "Point.tga")?;
+    let end = spec.end_zone.and_then(|(x, y)| {
+        let (t, size) = load_small(ui, "EndZone.tga")?;
+        Some(EndMarker {
+            texture: t,
+            size,
+            at: (x, CANVAS.1 - y),
+        })
+    });
+    Some(Route {
+        dots: curve_dots(&spec.points),
+        color: spec.color,
+        dot,
+        end,
+    })
 }
 
 /// Fill colour (ours: the observed dark red, by eye).
@@ -252,11 +385,12 @@ pub fn load_picture(ui: &mut Ui, path: &str) -> Option<Picture> {
                 px[3] = 255;
             }
             let frame = detect_frame(&img.rgba, img.width, img.height).unwrap_or(BAR);
-            let bar = cfg_path_bar(&ui.vfs, path, frame);
+            let route = cfg_route(ui, path);
             let texture = Texture::from_rgba(path, img.width, img.height, img.rgba);
             Some(Picture {
                 texture: ui.textures.insert(texture),
-                bar,
+                bar: frame,
+                route,
             })
         }
         Err(e) => {
@@ -275,7 +409,7 @@ pub fn picture_rect(w: f32, h: f32) -> Rect {
 
 /// The loading screen: `picture` (from [`load_picture`]; black without one) and
 /// the bar at `progress` (0..1), for a `w`×`h` screen.
-pub fn draw(ui: &Ui, picture: Option<Picture>, progress: f32, (w, h): (u32, u32)) -> DrawList {
+pub fn draw(ui: &Ui, picture: Option<&Picture>, progress: f32, (w, h): (u32, u32)) -> DrawList {
     let (w, h) = (w as f32, h as f32);
     let page = picture_rect(w, h);
     let mut bar = BAR;
@@ -287,14 +421,15 @@ pub fn draw(ui: &Ui, picture: Option<Picture>, progress: f32, (w, h): (u32, u32)
     if let Some(Picture {
         texture: id,
         bar: found,
+        ..
     }) = picture
-        && let Some(t) = ui.textures.get(id)
+        && let Some(t) = ui.textures.get(*id)
     {
         // The screen is the top 4:3 part of the texture.
-        bar = found;
+        bar = *found;
         let (tw, th) = (t.width() as f32, t.height() as f32);
         list.cmds.push(DrawCmd::Image {
-            texture: id,
+            texture: *id,
             src: Rect::new(0.0, 0.0, tw, th.min(tw * CANVAS.1 / CANVAS.0)),
             dst: page,
             tint: [255; 4],
@@ -304,7 +439,9 @@ pub fn draw(ui: &Ui, picture: Option<Picture>, progress: f32, (w, h): (u32, u32)
     }
     let s = page.w / CANVAS.0;
     let p = progress.clamp(0.0, 1.0);
-    if p > 0.0 {
+    if let Some(route) = picture.and_then(|p| p.route.as_ref()) {
+        draw_route(&mut list, route, page, p);
+    } else if p > 0.0 {
         list.cmds.push(DrawCmd::Fill {
             dst: Rect::new(
                 page.x + bar.0 * s,
@@ -318,6 +455,37 @@ pub fn draw(ui: &Ui, picture: Option<Picture>, progress: f32, (w, h): (u32, u32)
     list
 }
 
+/// The route's dots revealed from the first point on with the progress, tinted, and the end
+/// marker (twoteam/behaviour_spec_two_team.md 10.5 (A)); what falls outside the picture's
+/// page is not drawn (GWX's museum route lies above it).
+fn draw_route(list: &mut DrawList, route: &Route, page: Rect, progress: f32) {
+    let s = page.w / CANVAS.0;
+    let inside =
+        |x: f32, y: f32| x >= page.x && y >= page.y && x < page.x + page.w && y < page.y + page.h;
+    let mut put = |texture: TextureId, size: (f32, f32), at: (f32, f32), tint: [u8; 4]| {
+        let (x, y) = (
+            page.x + (at.0 - size.0 * 0.5) * s,
+            page.y + (at.1 - size.1 * 0.5) * s,
+        );
+        if inside(x + size.0 * 0.5 * s, y + size.1 * 0.5 * s) {
+            list.cmds.push(DrawCmd::Image {
+                texture,
+                src: Rect::new(0.0, 0.0, size.0, size.1),
+                dst: Rect::new(x, y, size.0 * s, size.1 * s),
+                tint,
+                clip: None,
+            });
+        }
+    };
+    let shown = (route.dots.len() as f32 * progress).floor() as usize;
+    for &d in route.dots.iter().take(shown) {
+        put(route.dot.0, route.dot.1, d, route.color);
+    }
+    if let Some(m) = route.end {
+        put(m.texture, m.size, m.at, [255; 4]);
+    }
+}
+
 /// The caption under the loading bar (a multiplayer battle's "Synchronizing", "Changing
 /// Files" or "Generating" line, `LoadingView::caption`): `text` centred on the picture's
 /// page just below the bar, in the first font the layout has, as tall as the bar's frame
@@ -325,7 +493,7 @@ pub fn draw(ui: &Ui, picture: Option<Picture>, progress: f32, (w, h): (u32, u32)
 pub fn draw_caption(
     ui: &mut Ui,
     list: &mut DrawList,
-    picture: Option<Picture>,
+    picture: Option<&Picture>,
     text: &str,
     (w, h): (u32, u32),
 ) {
@@ -385,15 +553,29 @@ mod tests {
     }
 
     #[test]
-    fn path_places_the_bar() {
-        let frame = (59.0, 690.0, 555.0, 14.0);
-        let cfg = b"[Loading]\nMap=a.tga\nPath=100,600 300,600 500,600\n";
-        assert_eq!(path_bar(cfg, frame), Some((100.0, 600.0, 400.0, 14.0)));
-        // Off the canvas, commented out or missing: no path.
-        let off = b"[Loading]\nPath=211,1001 500,1001 749,1001\n";
-        assert_eq!(path_bar(off, frame), None);
-        let none = b"[Loading]\n;Path=100,600 300,600\n";
-        assert_eq!(path_bar(none, frame), None);
+    fn route_is_read_from_the_cfg() {
+        let cfg = b"[Loading]\nMap=a.tga\nPath=100,600 300,600 500,600\nColor=255,128,0,200\nEndZone=500,600\n";
+        let spec = route_spec(cfg).unwrap();
+        assert_eq!(
+            spec.points,
+            [(100.0, 600.0), (300.0, 600.0), (500.0, 600.0)]
+        );
+        assert_eq!(spec.color, [255, 128, 0, 200]);
+        assert_eq!(spec.end_zone, Some((500.0, 600.0)));
+        // Commented out or missing: no route; no colour: white; empty marker: none.
+        assert_eq!(route_spec(b"[Loading]\n;Path=100,600 300,600\n"), None);
+        let plain = route_spec(b"[Loading]\nPath=1,1 9,1\nEndZone=\n").unwrap();
+        assert_eq!((plain.color, plain.end_zone), ([255; 4], None));
+    }
+
+    #[test]
+    fn curve_has_one_dot_per_unit_from_the_first_point() {
+        // A straight route of 400 units, y 100 up from the bottom.
+        let dots = curve_dots(&[(100.0, 100.0), (300.0, 100.0), (500.0, 100.0)]);
+        assert_eq!(dots[0], (100.0, 668.0));
+        assert!((dots.len() as i32 - 401).abs() <= 1, "{}", dots.len());
+        assert!(dots.windows(2).all(|w| w[1].0 > w[0].0));
+        assert!((dots.last().unwrap().0 - 500.0).abs() < 1.5);
     }
 
     #[test]

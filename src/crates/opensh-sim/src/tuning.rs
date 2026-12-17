@@ -51,26 +51,30 @@ impl Default for AttentionCaps {
     }
 }
 
-/// One period of a data set's own torpedo failure rates: from `from` (`YYYYMMDD`,
-/// inclusive) on, until the next period.
+/// One period of a data set's own torpedo failure rates (the packs' patch settings file,
+/// OAE): from `from` (`YYYYMMDD`, inclusive) on, until the next period.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FailurePeriod {
     /// First day (`YYYYMMDD`).
     pub from: u32,
-    /// Chance that the impact pistol fails on a hit (replaces the history's rate).
+    /// Chance that a torpedo fired with the impact pistol fails at launch.
     pub impact_dud: f64,
-    /// Chance that the magnetic pistol fails to sense a hull (replaces the history's rate).
+    /// Chance that a torpedo fired with the magnetic pistol fails at launch.
     pub magnetic_failure: f64,
 }
 
-/// Torpedo failure settings (used only with the realism switch `DudTorpedoes`).
+/// The packs' torpedo failure at firing (twoteam/behaviour_spec_two_team.md 2.6 (D values,
+/// A rule): OAE only, GWX ships it switched off). It is added to the dated failures
+/// (`weapons::reliability`), replaces nothing and does not depend on `DudTorpedoes`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TorpedoTuning {
-    /// The data set's own failure rates by period, oldest first; empty: OpenSH's
-    /// historical table (`weapons::reliability`).
+    /// The data set's failure rates by period, oldest first (the packs' patch settings
+    /// file `Val3`..`Val8`); empty: no base rate.
     pub failure_periods: Vec<FailurePeriod>,
-    /// Shallow runs fail in a seaway: a torpedo set shallower than `0.4 × wind` (m, wind in
-    /// m/s) may run deep; see [`TorpedoTuning::wave_failure_chance`].
+    /// The failure at firing is on (profile `[TORPEDOES] WaveDepthFailure`): a torpedo
+    /// fails with its period's rate when set at least `0.4 × wind` deep (m, wind in m/s),
+    /// 98 % shallower than `wind / 4`, linear between; see
+    /// [`TorpedoTuning::launch_failure_chance`].
     pub wave_depth_failure: bool,
 }
 
@@ -95,10 +99,13 @@ impl TorpedoTuning {
     /// Chance that a torpedo set to run at `depth` (m) fails in a seaway of `wind` (m/s)
     /// and runs at [`WAVE_FAILURE_DEPTH`]: [`WAVE_FAILURE_MAX`] at or above the shallow
     /// limit (`wind / 4`), falling linearly to `base` at the safe depth (`0.4 × wind`),
-    /// `base` deeper. 0 when the switch is off.
+    /// `base` deeper (and in a calm). 0 when the switch is off.
     pub fn wave_failure_chance(&self, depth: f64, wind: f64, base: f64) -> f64 {
-        if !self.wave_depth_failure || wind <= 0.0 {
+        if !self.wave_depth_failure {
             return 0.0;
+        }
+        if wind <= 0.0 {
+            return base;
         }
         let shallow = WAVE_SHALLOW_DEPTH_PER_WIND * wind;
         let safe = WAVE_SAFE_DEPTH_PER_WIND * wind;
@@ -110,6 +117,20 @@ impl TorpedoTuning {
             let t = (depth - shallow) / (safe - shallow);
             WAVE_FAILURE_MAX + t * (base - WAVE_FAILURE_MAX)
         }
+    }
+
+    /// The failure chance at firing on `date` of a torpedo set to `depth` in a wind of
+    /// `wind` (m/s), fired with the magnetic pistol or not: [`Self::wave_failure_chance`]
+    /// with the period's rate for that pistol as the base (0 without a table).
+    pub fn launch_failure_chance(&self, date: u32, magnetic: bool, depth: f64, wind: f64) -> f64 {
+        let base = self.period(date).map_or(0.0, |p| {
+            if magnetic {
+                p.magnetic_failure
+            } else {
+                p.impact_dud
+            }
+        });
+        self.wave_failure_chance(depth, wind, base)
     }
 }
 
@@ -180,25 +201,29 @@ impl SilentSeepage {
     }
 }
 
-/// What the wind allows on the snorkel ([`SnorkelWind::limit`]).
+/// What a data set's snorkel rule allows ([`SnorkelWind::limit`]; the telegraph shares are
+/// the physics' `vertical::snorkel_cap`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnorkelLimit {
-    /// No limit.
+    /// No rule (stock, and GWX as shipped): the diesels' full power.
     Free,
-    /// At most Ahead Slow while snorkelling.
+    /// The rule in calm weather: a capped telegraph once settled on the snorkel.
+    Calm,
+    /// Above the first wind: a lower cap ("slow").
     Slow,
-    /// The snorkel cannot be used.
+    /// Above the second wind: the telegraph held to nothing.
     Closed,
 }
 
-/// Snorkelling limited by the wind (the packs' patch settings file (data), `Val20`/`Val21`: OAE
-/// above 10 m/s at most "slow", above 13 m/s impossible; GWX 10 and 15; the patch's own
-/// defaults 7 and 10). Stock has none.
+/// A data set's snorkel rule with its wind limits (the packs' patch settings file (data),
+/// `Val20`/`Val21`: OAE above 10 m/s "slow", above 13 m/s "impossible"; GWX's file holds 10
+/// and 15 but GWX ships with the rule off, twoteam/diving_spec_two_team.md 6.3 (A): the
+/// profile's `[DIVING] SnorkelRule`). Stock has none.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SnorkelWind {
-    /// Wind (m/s) above which the boat snorkels at most at Ahead Slow.
+    /// Wind (m/s) above which the lower cap holds.
     pub slow: f64,
-    /// Wind (m/s) above which the snorkel cannot be used.
+    /// Wind (m/s) above which the telegraph is held to nothing.
     pub max: f64,
 }
 
@@ -210,7 +235,7 @@ impl SnorkelWind {
         } else if wind > self.slow {
             SnorkelLimit::Slow
         } else {
-            SnorkelLimit::Free
+            SnorkelLimit::Calm
         }
     }
 }
@@ -254,28 +279,30 @@ pub struct BadWeatherLimit {
     pub storm_intervals: u32,
 }
 
-/// Who stops tiring once decorated (the packs: holders of the German Cross; stock: none).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FatigueImmunity {
-    /// Only officers (OAE); else every man (GWX).
-    pub officers_only: bool,
-    /// Only men holding every qualification their rank allows (OAE's "enough
-    /// qualifications"; which number is enough is *ours*).
-    pub qualified_only: bool,
+/// A range rounded to steps that grow with the distance (the packs' officers; stock: none).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RangeRounding {
+    /// Rows `(bound, step)` in metres, ascending: a range up to `bound` is rounded to a
+    /// multiple of `step`.
+    pub steps: Vec<(f64, f64)>,
+    /// The step beyond the last bound.
+    pub beyond: f64,
 }
 
-/// Crew rules a data set may tune (`crew`).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct CrewTuning {
-    /// Men in an idle engine room rest as in the quarters (GWX; stock: false).
-    pub idle_engines_rest: bool,
-    /// Men immune to fatigue by decoration, applied when a career crew is built
-    /// (`crew::CrewMember::fatigue_immune`; `None`: nobody, stock).
-    pub fatigue_immunity: Option<FatigueImmunity>,
-    /// Holders of the Knight's Cross raise their compartment's effect sum by this share,
-    /// applied when a career crew is built (`crew::CrewMember::compartment_boost`; `None`:
-    /// no effect, stock and OAE).
-    pub knights_cross_boost: Option<f64>,
+impl RangeRounding {
+    /// `metres` rounded to its step; unchanged without rows (stock).
+    pub fn round(&self, metres: f64) -> f64 {
+        let step = self
+            .steps
+            .iter()
+            .find(|(bound, _)| metres <= *bound)
+            .map_or(self.beyond, |(_, step)| *step);
+        if step > 0.0 && !self.steps.is_empty() {
+            (metres / step).round() * step
+        } else {
+            metres
+        }
+    }
 }
 
 /// Everything a data set may tune (module docs). `Default` is stock.
@@ -310,7 +337,12 @@ pub struct Tuning {
     pub periscope_blur_speed: Option<f64>,
     /// Visual detection range in full darkness × this, eased to 1 by daylight (1 = stock).
     pub night_visibility: f64,
-    /// Snorkelling limited by the wind (`None`: never, stock).
+    /// The least drain on the battery while the electric screws turn (kW, the first screw;
+    /// 0 = none, stock; the packs 22: twoteam/behaviour_spec_two_team.md 1.2 (A), from the
+    /// packs' patch, no data key). Nothing while the screws stand or the diesels drive.
+    pub electric_floor_kw: f64,
+    /// A data set's snorkel rule: the telegraph capped on the snorkel, lower in wind
+    /// (`None`: no rule, stock and GWX).
     pub snorkel_wind: Option<SnorkelWind>,
     /// Diesels damaged by running hard (`None`: never, stock).
     pub diesel_overload: Option<DieselOverload>,
@@ -330,13 +362,23 @@ pub struct Tuning {
     pub external_reload: Option<ExternalReload>,
     /// Least water under the keel a crash dive leaves (m; OAE's tuning file, `Minimum
     /// depth under keel crash dive`): in shallow water the crash dive levels off at the
-    /// floor − periscope depth − this, and with less water than that it is refused
-    /// (`physics`; `None`: stock, no correction).
+    /// sea depth − this, and is refused when that is shallower than periscope depth
+    /// (`physics`, twoteam/diving_spec_two_team.md 4.6 (A); `None`: stock, no correction).
     pub crash_dive_keel: Option<f64>,
     /// Rigged for silent running below the seepage depth, the ordered depth follows the
     /// boat down as she grows heavier (OAE; stock false: the crew pumps once she sinks
-    /// past it, `physics`).
+    /// past it, `physics`); twoteam/diving_spec_two_team.md 11.5 (A?): the ordered depth
+    /// itself grows slowly at low speed, shallower orders put back to it up to 1.8 kt.
     pub silent_depth_creep: bool,
+    /// The packs' fix of the crash dive's dive tank: when its fast mode ends (an order given
+    /// during a crash dive) the dive tank is set to half at once; stock false leaves it
+    /// flooded for the pumps (`physics`, twoteam/diving_spec_two_team.md 4.4 (A)).
+    pub crash_tank_fix: bool,
+    /// The player boat's hull crush depth is spread at random once per mission by up to
+    /// this share either way (OAE's tuning file, `Percentage of the crush depth that is
+    /// randomized at start of mission` with its switch on; `None`: stock, GWX;
+    /// twoteam/diving_spec_two_team.md 8.5 (A)).
+    pub crush_depth_spread: Option<f64>,
     /// A near depth charge pushes the boat this many metres off her depth at full jolt
     /// (`asw::jolt_boats`; GWX; 0: stock, the lurch only).
     pub charge_push: f64,
@@ -365,8 +407,10 @@ pub struct Tuning {
     /// twoteam/behaviour_spec_two_team.md 2.15 (A), the only wave term is Sim.cfg `[Radar]`
     /// `Waves factor`).
     pub radar_clutter: bool,
-    /// Crew rules (fatigue).
-    pub crew: CrewTuning,
+    /// The range the weapons officer passes to the TDC with the attack card's tick is
+    /// rounded to these steps (the packs, the profile's `[REPORTS]` `RangeSteps`, as the
+    /// officers' reports; twoteam/behaviour_spec_two_team.md 3.7 (A); stock: exact).
+    pub estimate_range: RangeRounding,
 }
 
 impl Default for Tuning {
@@ -384,6 +428,7 @@ impl Default for Tuning {
             periscope_max_speed: None,
             periscope_blur_speed: None,
             night_visibility: 1.0,
+            electric_floor_kw: 0.0,
             snorkel_wind: None,
             diesel_overload: None,
             bad_weather: None,
@@ -393,6 +438,8 @@ impl Default for Tuning {
             external_reload: None,
             crash_dive_keel: None,
             silent_depth_creep: false,
+            crash_tank_fix: false,
+            crush_depth_spread: None,
             charge_push: 0.0,
             air_homing: None,
             fixed_front_radar: false,
@@ -400,9 +447,9 @@ impl Default for Tuning {
             radar_resumes_after_waves: false,
             enemy_radar_intercept: false,
             radar_clutter: false,
+            estimate_range: RangeRounding::default(),
             random_start_weather: false,
             polar_wind_floor: crate::weather::POLAR_WIND_FLOOR,
-            crew: CrewTuning::default(),
         }
     }
 }
@@ -442,8 +489,8 @@ mod tests {
             slow: 10.0,
             max: 13.0,
         };
-        assert_eq!(w.limit(0.0), SnorkelLimit::Free);
-        assert_eq!(w.limit(10.0), SnorkelLimit::Free);
+        assert_eq!(w.limit(0.0), SnorkelLimit::Calm);
+        assert_eq!(w.limit(10.0), SnorkelLimit::Calm);
         assert_eq!(w.limit(10.5), SnorkelLimit::Slow);
         assert_eq!(w.limit(13.0), SnorkelLimit::Slow);
         assert_eq!(w.limit(13.5), SnorkelLimit::Closed);
@@ -495,7 +542,7 @@ mod tests {
         assert_eq!(t.wave_failure_chance(5.0, 10.0, 0.05), 0.05);
         let mid = t.wave_failure_chance(3.25, 10.0, 0.05);
         assert!((mid - (WAVE_FAILURE_MAX + 0.05) / 2.0).abs() < 1e-12);
-        assert_eq!(t.wave_failure_chance(1.0, 0.0, 0.05), 0.0);
+        assert_eq!(t.wave_failure_chance(1.0, 0.0, 0.05), 0.05);
     }
 
     #[test]

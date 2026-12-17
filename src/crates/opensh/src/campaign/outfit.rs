@@ -8,7 +8,7 @@
 //! default load in the boat's torpedo fit before the boat is built ([`apply_load`]), and
 //! the crew is the career's men ([`career_crew`]: fresh, the wounded back at work).
 
-use opensh_campaign::barracks::{Crewman, Group, Medal};
+use opensh_campaign::barracks::{Crewman, Medal};
 use opensh_campaign::career::{Career, CareerData};
 use opensh_campaign::refit::{BoatFit, Catalogue, Slot};
 use opensh_sim::crew::Crew;
@@ -16,7 +16,6 @@ use opensh_sim::crew::data::{BoatLayout, CrewRules};
 use opensh_sim::sensors::acoustic::AcousticSet;
 use opensh_sim::sensors::library::{self, Category, ElectronicsFit, EquipmentTable};
 use opensh_sim::state::ClassParams;
-use opensh_sim::tuning::CrewTuning;
 use opensh_sim::weapons::load::SubmarineFit;
 use opensh_sim::{SimState, UnitClass, UnitId};
 use opensh_vfs::Vfs;
@@ -143,15 +142,10 @@ pub fn apply_load(fit: &mut SubmarineFit, classes: &[UnitClass], load: &[(usize,
 
 /// The career's men as the boat's crew: the data's rank rules and the boat type's layout;
 /// every man rested (fatigue at his rank's floor; the observer, 2026-12-13: fatigue resets in
-/// port), the wounded back at work; holders of the German Cross immune to fatigue and
-/// holders of the Knight's Cross raising their compartment where the data set's `tuning`
-/// says so.
-pub fn career_crew(
-    basic: &opensh_formats::ini::Ini,
-    class: &str,
-    men: &[Crewman],
-    tuning: CrewTuning,
-) -> Crew {
+/// port), the wounded back at work; every holder of the German Cross or the Knight's Cross
+/// has fatigue 0 and morale 1.0 whatever his rank (the original's own rule in every data
+/// set; twoteam/crew_spec_two_team.md 5.3 (A)).
+pub fn career_crew(basic: &opensh_formats::ini::Ini, class: &str, men: &[Crewman]) -> Crew {
     let rules = CrewRules::from_ini(basic);
     let layout = BoatLayout::for_class(basic, class);
     let roster = men
@@ -159,14 +153,8 @@ pub fn career_crew(
         .map(|m| {
             let mut e = m.roster_entry(&rules);
             e.member.health = opensh_sim::crew::Health::Healthy;
-            e.member.fatigue_immune = tuning.fatigue_immunity.is_some_and(|i| {
-                m.medals.contains(&Medal::GermanCross)
-                    && (!i.officers_only || m.group() == Group::Officer)
-                    && (!i.qualified_only || m.fully_qualified())
-            });
-            if m.medals.contains(&Medal::KnightsCross) {
-                e.member.compartment_boost = tuning.knights_cross_boost.unwrap_or(0.0);
-            }
+            e.member.fatigue_immune =
+                m.medals.contains(&Medal::GermanCross) || m.medals.contains(&Medal::KnightsCross);
             e
         })
         .collect();
@@ -243,7 +231,7 @@ pub fn equip_player(vfs: &Vfs, data: &CareerData, state: &mut SimState, outfit: 
     );
     if !outfit.men.is_empty() {
         let class = state.class_of(player).name.clone();
-        let crew = career_crew(&data.basic, &class, &outfit.men, state.tuning.crew);
+        let crew = career_crew(&data.basic, &class, &outfit.men);
         state.crew.assign(player, crew);
     }
     // The places at the guns follow the fitted guns.

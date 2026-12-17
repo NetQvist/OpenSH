@@ -30,10 +30,6 @@ const COURSE_EPSILON: f64 = 0.5 * std::f64::consts::PI / 180.0;
 /// detection round (twoteam/ai_escorts_spec_two_team.md 2.1 (A): rounds 0.7–1.3 s apart)
 /// with room for the sensors' own update steps.
 const FRESH: f64 = 5.0;
-/// An escort rams a surfaced boat it holds a fresh fix on within this range (m). *Guess*
-/// (`notes/manual/enemy-threats.md`: surfaced boats face ramming; about the range at which
-/// a boat sighted at night or in poor visibility could no longer dive away).
-const RAM_RANGE: f64 = 4000.0;
 /// Hydrophone range estimate: the true range × (0.6 .. 1.4), redrawn every 30 s. *Guess.*
 const HYDRO_RANGE_SPREAD: (f64, f64) = (0.6, 0.8);
 /// Hydrophone range estimates are redrawn this often (ticks).
@@ -69,7 +65,8 @@ pub const LEAD_PASSED: f64 = 50.0;
 /// 4.5 (A)); full speed for the run across.
 pub const OVER_BOX: f64 = 200.0;
 /// A boat in sight and shallower than this is not depth-charged (m; 4.5 (A): "about 7 m");
-/// the escort keeps coming at full speed.
+/// the escort keeps steering through the lead point at full speed (no ramming run, 7.5
+/// (A)).
 pub const NO_CHARGE_DEPTH: f64 = 7.0;
 /// Racks roll while the lead point is within this of the stern (m; 4.5 (A)) ...
 pub const RACK_REACH: f64 = 100.0;
@@ -78,9 +75,10 @@ pub const RACK_MIN_SPEED: f64 = 6.0 * KNOT;
 /// No charges are dropped in water shallower than this (m; 4.5 (A): "deeper than 15 m";
 /// twoteam/behaviour_spec_two_team.md 2.4 (A)).
 pub const SHALLOW_WATER: f64 = 15.0;
-/// The racks' mean interval: max([`RACK_SPAN`] / (n × speed) − [`RACK_LESS`],
-/// [`RACK_MIN_INTERVAL`]) s, n [`RACK_N_FRESH`] when the boat was detected within
-/// [`RACK_FRESH`], else [`RACK_N_OLD`] (4.5 (A); 15 kt: about 6 s fresh, 12 s old).
+/// Each rack's mean interval: max([`RACK_SPAN`] / (n × speed) − [`RACK_LESS`],
+/// [`RACK_MIN_INTERVAL`]) s, n [`RACK_N_FRESH`] when a sensor of the ship itself detected
+/// the boat within [`RACK_FRESH`], else [`RACK_N_OLD`] (4.5 (A); 15 kt: about 6 s fresh,
+/// 12 s old; every rack on its own random clock).
 pub const RACK_SPAN: f64 = 200.0;
 /// See [`RACK_SPAN`].
 pub const RACK_LESS: f64 = 0.5;
@@ -96,9 +94,11 @@ pub const RACK_FRESH: f64 = 60.0;
 pub const KGUN_ALONG: f64 = 50.0;
 /// ... and within this to the side (m), thrown out to that side distance (4.5 (A)) ...
 pub const KGUN_SIDE: f64 = 150.0;
-/// ... at this rate per m/s of own speed (per s) ...
+/// ... each loaded thrower on its own random clock at this rate per m/s of own speed (per
+/// s) ...
 pub const KGUN_RATE: f64 = 0.04;
-/// ... at most this many a second (4.5 (A)).
+/// ... at most this many a second (4.5 (A)); a thrower then reloads (its data
+/// `reload_time`).
 pub const KGUN_MAX_RATE: f64 = 2.0;
 /// The hedgehog fires with the lead point within this to the side, and its distance ahead
 /// within this of the weapon's throw distance (m; 4.5 (A)).
@@ -107,10 +107,14 @@ pub const HEDGEHOG_WINDOW: f64 = 30.0;
 const HEDGEHOG_SLOW_SPEED: f64 = 5.0 * KNOT;
 /// ... for this long after the salvo (s). *Guess.*
 const HEDGEHOG_SLOW_TIME: f64 = 15.0;
-/// Each charge is set to the contact's remembered depth plus or minus up to this (m;
-/// twoteam/ai_escorts_spec_two_team.md 4.6 (A)); its own `depth_precision` comes on top
-/// ([`super::launch`]).
+/// Each charge is set to the contact's depth plus or minus up to this (m;
+/// twoteam/ai_escorts_spec_two_team.md 4.6 (A)), kept within [`DEPTH_SETTING`]; its own
+/// `depth_precision` comes on top ([`super::launch`]).
 pub const DEPTH_SPREAD: f64 = 25.0;
+/// Racks and K-guns set no charge shallower than the first nor deeper than the second (m;
+/// twoteam/ai_escorts_spec_two_team.md 4.6 (A), twoteam/behaviour_spec_two_team.md 2.4
+/// (A): 20 m to 100 m; the 500 m for ships created from 1942 on is (A?), to observe first).
+pub const DEPTH_SETTING: (f64, f64) = (20.0, 100.0);
 /// An attack lasts at most this long (s; twoteam/ai_escorts_spec_two_team.md 3.8 (A):
 /// one hour); then the escort goes back to its station.
 pub const ATTACK_LIMIT: f64 = 3600.0;
@@ -124,9 +128,6 @@ pub const SPIRAL_EASE: f64 = 40.0 * 60.0;
 /// The escort commander's rough fix on the attacker lies this far from the victim (m;
 /// twoteam/ai_escorts_spec_two_team.md 6.1, 6.3 (A): 1.5–2.5 km).
 pub const FIX_DISTANCE: (f64, f64) = (1500.0, 2500.0);
-/// A contact spreads one unit per detection round (s; twoteam/ai_escorts_spec_two_team.md
-/// 2.11 (A), rounds about a second apart, 2.1).
-pub const ALARM_STEP: f64 = 1.0;
 /// Another group hears of a contact through its leader within this (m; 2.11 (A): 20 km).
 pub const SHARE_RANGE: f64 = 20_000.0;
 /// Bombs in a hedgehog salvo. *Historical*: 24 (\[HH\], `notes/history/asw.md`).
@@ -198,14 +199,13 @@ enum Phase {
     Opening(DVec3, f64),
 }
 
-/// A run over the boat: the lead point, the charges rolled, when the racks and the K-guns
-/// may go next, and whether the hedgehog fired on this pass.
+/// A run over the boat: the lead point, the charges rolled and whether the hedgehog fired
+/// on this pass. The racks and K-guns roll on their own random clocks
+/// ([`run_patterns`]); a thrower's reload is [`Escort::reloads`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Run {
     aim: DVec3,
     dropped: u32,
-    next_drop: Tick,
-    next_throw: Tick,
     hedgehog: bool,
 }
 
@@ -217,6 +217,9 @@ pub(crate) struct Escort {
     pub(crate) skill: Skill,
     pub(crate) radar: Option<RadarSet>,
     pub(crate) radar_tracks: Vec<super::radar::RadarTrack>,
+    /// The unit's eyes (`.sns` visual link; not saved: derived from the date like the
+    /// radar).
+    pub(crate) eye: super::data::EyeFit,
     target: Option<UnitId>,
     datum: DVec3,
     velocity: DVec3,
@@ -243,6 +246,11 @@ pub(crate) struct Escort {
     stars_fired: u32,
     next_star: Tick,
     pending_salvo: Option<(DVec3, Launcher)>,
+    /// When each launcher (by index) is loaded again: a K-gun reloads after each throw
+    /// (its data `reload_time`, 4.5 (A)); empty or short: all loaded.
+    reloads: Vec<Tick>,
+    /// The ship has been damaged (8.2 (A)): it left its hunt once, when first damaged.
+    damaged: bool,
 }
 
 impl Escort {
@@ -253,6 +261,7 @@ impl Escort {
             skill: Skill::default(),
             radar: None,
             radar_tracks: Vec::new(),
+            eye: super::data::EyeFit::Config,
             target: None,
             datum: DVec3::ZERO,
             velocity: DVec3::ZERO,
@@ -276,6 +285,8 @@ impl Escort {
             stars_fired: 0,
             next_star: Tick(0),
             pending_salvo: None,
+            reloads: Vec::new(),
+            damaged: false,
         }
     }
 
@@ -295,14 +306,18 @@ impl Escort {
         }
     }
 
+    /// Sets the row hunting `target` at `datum` (unit tests of other modules).
+    #[cfg(test)]
+    pub(crate) fn force_hunt(&mut self, target: UnitId, datum: DVec3) {
+        self.mode = EscortMode::Attack;
+        self.target = Some(target);
+        self.datum = datum;
+    }
+
     /// Drops the salvo held back for a unit released for good ([`super::AswState::release`]).
     pub(crate) fn release(&mut self) {
         self.pending_salvo = None;
         self.queued_alarm = None;
-    }
-
-    fn ammo(&self) -> u32 {
-        self.launchers.iter().map(|l| l.ammo).sum()
     }
 
     /// The hedgehog with a salvo left.
@@ -386,12 +401,23 @@ fn better(a: (UnitId, Fix, u8), b: Option<(UnitId, Fix, u8)>) -> bool {
     b.is_none_or(|(_, bf, bq)| a.2 > bq || (a.2 == bq && a.1.at > bf.at))
 }
 
-/// The best current knowledge of a hostile submarine: (target, fix, quality 2 sonar,
-/// 1 visual or radar, 0 hydrophone with an estimated range or the boat's radar heard).
+/// A later contact replaces the main target only when it is at least this much nearer (m;
+/// twoteam/ai_escorts_spec_two_team.md 3.2 (A)).
+pub const TARGET_NEARER: f64 = 100.0;
+
+/// The escort's own knowledge of its main target among the hostile submarines it holds:
+/// (target, fix, quality 2 sonar, 1 visual or radar, 0 hydrophone with an estimated range
+/// or the boat's radar heard). Per boat the best fix (higher quality, then newer); among
+/// the boats (twoteam/ai_escorts_spec_two_team.md 3.2 (A); only submarines are hunted, so
+/// the kinds' preference, [`crate::ai::target_preference`], ties): the one the fewest
+/// other escorts already hunt, then the nearest, the present target kept unless another
+/// is [`TARGET_NEARER`] nearer.
 fn best_fix(state: &SimState, id: UnitId) -> Option<(UnitId, Fix, u8)> {
     let me = &state.units[id.index()];
     let from = state.bodies[id.index()].position;
-    let mut best: Option<(UnitId, Fix, u8)> = None;
+    let current = state.asw.rows[id.index()].target;
+    // (hunters, distance, knowledge) of the best boat so far.
+    let mut best: Option<(usize, f64, (UnitId, Fix, u8))> = None;
     for t in state.live_ids() {
         let info = &state.units[t.index()];
         if t == id
@@ -401,40 +427,70 @@ fn best_fix(state: &SimState, id: UnitId) -> Option<(UnitId, Fix, u8)> {
         {
             continue;
         }
-        let a = &state.sensors.acoustic;
-        let candidates = [
-            a.sonar_fix(id, t).map(|f| (f, 2u8)),
-            state.sensors.visual_fix(id, t).map(|f| (f, 1u8)),
-            super::radar::fix(state, id, t).map(|f| (f, 1u8)),
-            // The boat's own radar heard (`sensors::intercept`: bearing, rough range).
-            state.sensors.intercept.fix(id, t).map(|f| (f, 0u8)),
-            a.hydrophone_fix(id, t).map(|f| {
-                let d = f.position - from;
-                let r = roll(
-                    state,
-                    Tick(f.at.0 / HYDRO_ESTIMATE_TICKS),
-                    id,
-                    u64::from(t.0),
-                );
-                let k = HYDRO_RANGE_SPREAD.0 + HYDRO_RANGE_SPREAD.1 * r;
-                let est = from + DVec3::new(d.x, 0.0, d.z) * k;
-                (
-                    Fix {
-                        position: est,
-                        velocity: DVec3::ZERO,
-                        at: f.at,
-                    },
-                    0u8,
-                )
-            }),
-        ];
-        for (f, q) in candidates.into_iter().flatten() {
-            if better((t, f, q), best) {
-                best = Some((t, f, q));
-            }
+        let Some(k) = own_fix(state, id, t) else {
+            continue;
+        };
+        let hunters = state
+            .asw
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|&(j, r)| {
+                j != id.index() && r.mode != EscortMode::Patrol && r.target == Some(t)
+            })
+            .count();
+        // The present target counts as nearer by the margin.
+        let d = horizontal_hypot(k.1.position - from)
+            - if Some(t) == current {
+                TARGET_NEARER
+            } else {
+                0.0
+            };
+        if best.is_none_or(|(bh, bd, _)| hunters < bh || (hunters == bh && d < bd)) {
+            best = Some((hunters, d, k));
         }
     }
-    best
+    best.map(|(_, _, k)| k)
+}
+
+/// `id`'s own best knowledge of boat `t` by its sensors (higher quality, then newer):
+/// sonar 2, eyes or radar 1, hydrophone (range estimated) or the boat's radar heard 0.
+fn own_fix(state: &SimState, id: UnitId, t: UnitId) -> Option<(UnitId, Fix, u8)> {
+    let from = state.bodies[id.index()].position;
+    let a = &state.sensors.acoustic;
+    let candidates = [
+        a.sonar_fix(id, t).map(|f| (f, 2u8)),
+        state.sensors.visual_fix(id, t).map(|f| (f, 1u8)),
+        super::radar::fix(state, id, t).map(|f| (f, 1u8)),
+        // The boat's own radar heard (`sensors::intercept`: bearing, rough range).
+        state.sensors.intercept.fix(id, t).map(|f| (f, 0u8)),
+        a.hydrophone_fix(id, t).map(|f| {
+            let d = f.position - from;
+            let r = roll(
+                state,
+                Tick(f.at.0 / HYDRO_ESTIMATE_TICKS),
+                id,
+                u64::from(t.0),
+            );
+            let k = HYDRO_RANGE_SPREAD.0 + HYDRO_RANGE_SPREAD.1 * r;
+            let est = from + DVec3::new(d.x, 0.0, d.z) * k;
+            (
+                Fix {
+                    position: est,
+                    velocity: DVec3::ZERO,
+                    at: f.at,
+                },
+                0u8,
+            )
+        }),
+    ];
+    let mut known: Option<(UnitId, Fix, u8)> = None;
+    for (f, q) in candidates.into_iter().flatten() {
+        if better((t, f, q), known) {
+            known = Some((t, f, q));
+        }
+    }
+    known
 }
 
 /// Star shells a unit's guns carry (`SS` slots; the escort AI counts what it fires).
@@ -455,7 +511,9 @@ fn star_stock(state: &SimState, id: UnitId) -> u32 {
         .sum()
 }
 
-/// The free escorts of `convoy` (on patrol, armed, no alarm waiting), but `except`.
+/// The free escorts of `convoy` (on patrol, no alarm waiting), but `except`. Ammunition
+/// is not considered: an escort with no charges left is still free and still sent
+/// (twoteam/ai_escorts_spec_two_team.md 3.3 (A)).
 fn free_escorts(
     state: &SimState,
     convoy: crate::convoy::ConvoyId,
@@ -468,7 +526,7 @@ fn free_escorts(
         .filter(|&u| Some(u) != except && is_escort(state, u.index()))
         .filter(|&u| {
             let r = &state.asw.rows[u.index()];
-            r.mode == EscortMode::Patrol && r.queued_alarm.is_none() && r.ammo() > 0
+            r.mode == EscortMode::Patrol && r.queued_alarm.is_none()
         })
         .collect()
 }
@@ -593,14 +651,15 @@ fn sightings(state: &SimState, out: &mut Vec<Attacked>) {
 }
 
 /// Torpedo attacks reach the escorts (twoteam/ai_escorts_spec_two_team.md 6.1, 6.3, 2.11,
-/// 3.4 (A)): a hit (a dud's strike too, *our choice*) on a ship that does not hold its
-/// attacker, or a torpedo a ship sees for the first time while it holds no contacts, gives
-/// a remembered contact at the rough fix. It spreads one unit per detection round
-/// ([`ALARM_STEP`], nearest first) to the victim's group and to the groups whose leader
-/// lies within [`SHARE_RANGE`] and is no merchant (an escort alone leads itself); each
-/// group plans a search on it: its nearest free escort runs to the fix, unless one of
-/// the group already hunts that boat. At night the hit ship fires a star shell over the
-/// fix if her guns carry one.
+/// 3.4 (A); twoteam/behaviour_spec_two_team.md 2.3 (A)): a hit (a dud's strike too, *our
+/// choice*) on a ship that does not hold its attacker, or a torpedo a ship sees for the
+/// first time while it holds no contacts, gives a remembered contact at the rough fix. The
+/// victim offers it to its group's leader at once: the group's nearest free escort
+/// searches it in the same tick (an escort alone searches itself). The contact then
+/// spreads ([`spread`]): every holder passes it to one more unit at each of its detection
+/// rounds (`sensors::detect::Rounds`); another group's leader that takes it plans a search at once, its
+/// nearest free escort running to the fix. A group already hunting that boat only keeps
+/// its hunt. At night the hit ship fires a star shell over the fix if her guns carry one.
 pub(crate) fn alarms(
     state: &mut SimState,
     events: &mut Vec<SimEvent>,
@@ -643,71 +702,29 @@ pub(crate) fn alarms(
     }
     sightings(state, hits);
     let night = state.sensors.environment.daylight < NIGHT;
-    let mut told: Vec<(f64, usize)> = Vec::new();
     let mut flares: Vec<(UnitId, DVec3)> = Vec::new();
     for a in hits.iter() {
-        let side = state.units[a.victim.index()].side;
-        let at = state.bodies[a.victim.index()].position;
-        told.clear();
-        // The groups that hear of it: the victim's convoy, convoys led by a warship within
-        // the share range, escorts sailing alone within it.
-        let own = state.convoy.convoy_of(a.victim);
-        let mut groups: Vec<crate::convoy::ConvoyId> = own.into_iter().collect();
-        for c in (0..state.convoy.count() as u32).map(crate::convoy::ConvoyId) {
-            if Some(c) == own {
+        // The victim's own group: its leader sends the nearest free escort at once.
+        let own = group_of(state, a.victim);
+        let mut searches: Vec<(Tick, usize)> = Vec::new();
+        if let Some(u) = group_search(state, own, a) {
+            searches.push((tick, u));
+        }
+        // The spread: other groups' leaders that take the contact plan a search.
+        for (due, leader) in spread(state, a.victim) {
+            let group = group_of(state, leader);
+            if group == own {
                 continue;
             }
-            let Some(leader) = state.convoy.leader(c) else {
-                continue;
-            };
-            let led = state.units.get(leader.index()).is_some_and(|u| {
-                u.alive
-                    && u.side == side
-                    && matches!(&state.class_of(leader).params,
-                        crate::state::ClassParams::Ship(p) if !p.is_merchant())
-            });
-            if led && horizontal_hypot(state.bodies[leader.index()].position - at) <= SHARE_RANGE {
-                groups.push(c);
+            if let Some(u) = group_search(state, group, a) {
+                searches.push((due, u));
             }
         }
-        for c in groups {
-            let members = state.convoy.members(c);
-            let hunted = members.iter().any(|&u| {
-                let r = &state.asw.rows[u.index()];
-                r.mode != EscortMode::Patrol && a.shooter.is_some() && r.target == a.shooter
-            });
-            if hunted {
-                continue;
+        for (due, u) in searches {
+            let r = &mut state.asw.rows[u];
+            if r.queued_alarm.is_none_or(|(d, _)| due < d) {
+                r.queued_alarm = Some((due, a.fix));
             }
-            if let Some((d, u)) = free_escorts(state, c, None)
-                .into_iter()
-                .map(|u| (horizontal_hypot(state.bodies[u.index()].position - at), u))
-                .min_by(|x, y| x.0.total_cmp(&y.0).then(x.1.0.cmp(&y.1.0)))
-            {
-                told.push((d, u.index()));
-            }
-        }
-        told.extend(
-            state
-                .live_ids()
-                .map(|id| id.index())
-                .filter(|&i| {
-                    state.units[i].side == side
-                        && state.convoy.convoy_of(UnitId(i as u32)).is_none()
-                        && is_escort(state, i)
-                })
-                .filter(|&i| {
-                    let r = &state.asw.rows[i];
-                    r.mode == EscortMode::Patrol && r.queued_alarm.is_none()
-                })
-                .map(|i| (horizontal_hypot(state.bodies[i].position - at), i))
-                .filter(|(d, _)| *d <= SHARE_RANGE),
-        );
-        told.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
-        told.dedup_by_key(|t| t.1);
-        for (k, &(_, i)) in told.iter().enumerate() {
-            let due = Tick(tick.0 + (k as f64 * ALARM_STEP / DT).round() as u64);
-            state.asw.rows[i].queued_alarm = Some((due, a.fix));
         }
         // 6.1 (A): at night the hit ship fires an illumination round over the fix.
         if a.hit
@@ -721,7 +738,7 @@ pub(crate) fn alarms(
     for (ship, at) in flares {
         super::fire_star_shell(state, ship, at, events);
     }
-    // Alarms due arrive (the nearest escort's in the tick of the attack).
+    // Alarms due arrive (the victim's group's in the tick of the attack).
     for i in state.live_ids().map(|id| id.index()) {
         let r = &mut state.asw.rows[i];
         if let Some((due, fix)) = r.queued_alarm
@@ -733,18 +750,159 @@ pub(crate) fn alarms(
     }
 }
 
+/// A unit's group: its convoy, or the unit alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Convoy(crate::convoy::ConvoyId),
+    Alone(UnitId),
+}
+
+fn group_of(state: &SimState, id: UnitId) -> Group {
+    state
+        .convoy
+        .convoy_of(id)
+        .map_or(Group::Alone(id), Group::Convoy)
+}
+
+/// The leader of a group (a unit alone leads itself).
+fn leader_of(state: &SimState, g: Group) -> Option<UnitId> {
+    match g {
+        Group::Convoy(c) => state.convoy.leader(c),
+        Group::Alone(u) => Some(u),
+    }
+}
+
+/// The escort a group's leader sends to search attack `a`'s fix (3.4, 3.5 (A)): the
+/// group's nearest free escort to the victim; none when one of the group already hunts the
+/// attacker (that hunt is only refreshed, 3.2 (A)).
+fn group_search(state: &SimState, g: Group, a: &Attacked) -> Option<usize> {
+    let at = state.bodies[a.victim.index()].position;
+    let members = match g {
+        Group::Convoy(c) => state.convoy.members(c),
+        Group::Alone(u) => vec![u],
+    };
+    let hunted = members.iter().any(|&u| {
+        let r = &state.asw.rows[u.index()];
+        r.mode != EscortMode::Patrol && a.shooter.is_some() && r.target == a.shooter
+    });
+    if hunted {
+        return None;
+    }
+    let free: Vec<UnitId> = match g {
+        Group::Convoy(c) => free_escorts(state, c, None),
+        Group::Alone(u) => {
+            let r = &state.asw.rows[u.index()];
+            (is_escort(state, u.index())
+                && r.mode == EscortMode::Patrol
+                && r.queued_alarm.is_none())
+            .then_some(u)
+            .into_iter()
+            .collect()
+        }
+    };
+    free.into_iter()
+        .map(|u| (horizontal_hypot(state.bodies[u.index()].position - at), u))
+        .min_by(|x, y| x.0.total_cmp(&y.0).then(x.1.0.cmp(&y.1.0)))
+        .map(|(_, u)| u.index())
+}
+
+/// How a contact first held by `first` spreads over its side
+/// (twoteam/ai_escorts_spec_two_team.md 2.11 (A)): at each of its detection rounds after it
+/// took the contact (2.1 (A): 0.7–1.3 s apart, 7–13 s in slow rounds; `sensors::detect::
+/// Rounds::ahead`, each holder in the rounds it runs now) every holder passes it to **one**
+/// unit of its side that holds none, the first suitable one in unit order (not the
+/// nearest), of any kind: a unit of the holder's own group at any distance; for a unit of
+/// another group (or one alone), that group's leader instead, if it lies within
+/// [`SHARE_RANGE`] of the holder, is no merchant and holds no contacts. Returns the tick
+/// each unit took it at, in the order they took it; the positions are those of the moment
+/// of the attack.
+fn spread(state: &SimState, first: UnitId) -> Vec<(Tick, UnitId)> {
+    let side = state.units[first.index()].side;
+    let units: Vec<UnitId> = state
+        .live_ids()
+        .filter(|&u| {
+            let info = &state.units[u.index()];
+            info.alive
+                && !info.player
+                && info.side == side
+                && matches!(
+                    info.kind,
+                    UnitKind::Ship | UnitKind::Submarine | UnitKind::Aircraft
+                )
+        })
+        .collect();
+    let mut held = vec![false; state.units.len()];
+    held[first.index()] = true;
+    // Units already busy with contacts of their own take none.
+    for &u in &units {
+        if u != first && super::busy_with_contacts(state, u) {
+            held[u.index()] = true;
+        }
+    }
+    let merchant = |u: UnitId| {
+        matches!(&state.class_of(u).params,
+            crate::state::ClassParams::Ship(p) if p.is_merchant())
+    };
+    let (seed, rounds) = (state.seed, &state.sensors.rounds);
+    // A holder's first pass: its first round after the tick it took the contact.
+    let pass_after = |h: UnitId, after: Tick| {
+        rounds
+            .ahead(seed, h, Tick(after.0 + 1), rounds.slow(h))
+            .next()
+            .unwrap_or(Tick(after.0 + 1))
+    };
+    // The passes due, earliest first (then by holder id, for a fixed order).
+    let mut due = std::collections::BinaryHeap::new();
+    due.push(std::cmp::Reverse((pass_after(first, state.tick), first.0)));
+    let mut out = Vec::new();
+    while let Some(std::cmp::Reverse((when, hid))) = due.pop() {
+        let h = UnitId(hid);
+        {
+            let gh = group_of(state, h);
+            let at = state.bodies[h.index()].position;
+            let pick = units.iter().find_map(|&u| {
+                let gu = group_of(state, u);
+                let to = if gu == gh && matches!(gh, Group::Convoy(_)) {
+                    u
+                } else {
+                    let l = leader_of(state, gu)?;
+                    if !state.units.get(l.index()).is_some_and(|i| i.alive) {
+                        return None;
+                    }
+                    let near =
+                        horizontal_hypot(state.bodies[l.index()].position - at) <= SHARE_RANGE;
+                    if !near || merchant(l) {
+                        return None;
+                    }
+                    l
+                };
+                (!held[to.index()]).then_some(to)
+            });
+            // A holder that finds no one never will (the holders only grow): it stops.
+            if let Some(to) = pick {
+                held[to.index()] = true;
+                out.push((when, to));
+                due.push(std::cmp::Reverse((pass_after(to, when), to.0)));
+                due.push(std::cmp::Reverse((pass_after(h, when), h.0)));
+            }
+        }
+    }
+    out
+}
+
 /// Rolls the depth charges and fires the K-guns of the runs over the boat
 /// (twoteam/ai_escorts_spec_two_team.md 4.5 (A)), and the hedgehog salvos decided this
 /// tick. Racks: while the lead point is within [`RACK_REACH`] of the stern and the escort
-/// makes more than [`RACK_MIN_SPEED`], one charge (the racks in turn) at random intervals
-/// averaging the [`RACK_SPAN`] rule (*our choice*: each interval drawn evenly in 0.5–1.5 ×
-/// the mean). K-guns: while the point is within [`KGUN_ALONG`] ahead or behind and
-/// [`KGUN_SIDE`] to the side, at [`KGUN_RATE`] per m/s (at most [`KGUN_MAX_RATE`] a
-/// second; *ours*: a thrower then waits its data `reload_time` shared over the throwers),
-/// thrown to the point's side distance. None in water shallower than [`SHALLOW_WATER`],
-/// none while the escort rams. Each charge is set to the contact's remembered depth ±
-/// [`DEPTH_SPREAD`] (its own precision comes in [`super::launch`]); without one, the
-/// charge's default depth.
+/// makes more than [`RACK_MIN_SPEED`], every rack with charges rolls one on its own random
+/// clock (a chance per tick of the tick over the [`rack_interval`]; *ours*: a Poisson
+/// clock). K-guns: while the point is within [`KGUN_ALONG`] ahead or behind and
+/// [`KGUN_SIDE`] to the side, every loaded thrower fires on its own random clock at
+/// [`KGUN_RATE`] per m/s (at most [`KGUN_MAX_RATE`] a second), thrown to the point's side
+/// distance, then reloads (its data `reload_time`). None in water shallower than
+/// [`SHALLOW_WATER`]. Each charge is set to the contact's depth (the boat's real depth at
+/// the last detection, else the remembered one; without one, the charge's default depth)
+/// ± [`DEPTH_SPREAD`], kept within [`DEPTH_SETTING`] (4.6 (A)); its own precision comes in
+/// [`super::launch`].
 pub(crate) fn run_patterns(
     state: &mut SimState,
     launches: &mut Vec<(DVec3, usize)>,
@@ -760,10 +918,7 @@ pub(crate) fn run_patterns(
         };
         let id = UnitId(i as u32);
         let body = state.bodies[i];
-        // An escort that is ramming a surfaced boat drops nothing: a charge set to the
-        // shallowest depth would burst under its own stern.
-        let ramming = state.ram.target(id).is_some();
-        if !state.units[i].alive || ramming || state.asw.rows[i].mode != EscortMode::Attack {
+        if !state.units[i].alive || state.asw.rows[i].mode != EscortMode::Attack {
             state.asw.rows[i].run = None;
             continue;
         }
@@ -781,60 +936,57 @@ pub(crate) fn run_patterns(
         let (ahead, side) = (to.dot(fwd), to.dot(right));
         let speed = body.speed.abs();
         let stern = flat(body.position - fwd * (length / 2.0));
-        let fresh = state.asw.rows[i]
-            .fix_at
-            .is_some_and(|at| age(tick, at) < RACK_FRESH);
-        let rolls = (
-            roll(state, tick, id, 0xD6_0000),
-            roll(state, tick, id, 0xD6_0001),
-        );
+        // "Old" is no detection of the boat by any sensor of this ship for 60 s (4.5 (A)):
+        // a partner's fix does not count.
+        let target = state.asw.rows[i].target;
+        let fresh = target
+            .and_then(|t| own_fix(state, id, t))
+            .is_some_and(|(_, f, _)| age(tick, f.at) < RACK_FRESH);
+        let nl = state.asw.rows[i].launchers.len();
+        let rolls: Vec<f64> = (0..nl)
+            .map(|k| roll(state, tick, id, 0xD6_0000 + k as u64))
+            .collect();
         launches.clear();
         let row = &mut state.asw.rows[i];
+        if row.reloads.len() < nl {
+            row.reloads.resize(nl, Tick(0));
+        }
         let rack = |l: &Launcher| l.kind == LauncherKind::Rack && l.ammo > 0;
-        if horizontal_hypot(run.aim - stern) <= RACK_REACH
-            && speed > RACK_MIN_SPEED
-            && tick >= run.next_drop
-        {
-            let n = row.launchers.iter().filter(|l| rack(l)).count();
-            let pick = (0..row.launchers.len())
-                .filter(|&k| rack(&row.launchers[k]))
-                .nth(run.dropped as usize % n.max(1));
-            if let Some(k) = pick {
-                row.launchers[k].ammo -= 1;
-                launches.push((stern, k));
-                run.dropped += 1;
+        if horizontal_hypot(run.aim - stern) <= RACK_REACH && speed > RACK_MIN_SPEED {
+            let chance = DT / rack_interval(speed, fresh);
+            for (k, r) in rolls.iter().enumerate() {
+                if rack(&row.launchers[k]) && *r < chance {
+                    row.launchers[k].ammo -= 1;
+                    launches.push((stern, k));
+                    run.dropped += 1;
+                }
             }
-            let mean = rack_interval(speed, fresh);
-            let wait = mean * (0.5 + rolls.0);
-            run.next_drop = Tick(tick.0 + (wait / DT).round().max(1.0) as u64);
         }
-        if ahead.abs() <= KGUN_ALONG && side.abs() <= KGUN_SIDE && tick >= run.next_throw {
-            let rate = (KGUN_RATE * speed).min(KGUN_MAX_RATE);
-            let throwers: Vec<usize> = (0..row.launchers.len())
-                .filter(|&k| {
-                    let l = &row.launchers[k];
-                    l.kind == LauncherKind::Thrower && l.ammo > 0
-                })
-                .collect();
-            if !throwers.is_empty() && rolls.1 < rate * DT {
-                let k = throwers[run.dropped as usize % throwers.len()];
+        if ahead.abs() <= KGUN_ALONG && side.abs() <= KGUN_SIDE {
+            let chance = (KGUN_RATE * speed).min(KGUN_MAX_RATE) * DT;
+            for (k, r) in rolls.iter().enumerate() {
                 let l = &mut row.launchers[k];
-                l.ammo -= 1;
-                let reload = l.reload / throwers.len() as f64;
-                launches.push((flat(body.position + right * side), k));
-                run.dropped += 1;
-                run.next_throw = Tick(tick.0 + (reload / DT).round() as u64);
+                if l.kind == LauncherKind::Thrower
+                    && l.ammo > 0
+                    && tick >= row.reloads[k]
+                    && *r < chance
+                {
+                    l.ammo -= 1;
+                    row.reloads[k] = Tick(tick.0 + (l.reload / DT).round() as u64);
+                    launches.push((flat(body.position + right * side), k));
+                    run.dropped += 1;
+                }
             }
         }
-        // The run's first charge: `DepthChargesInWater` with the charges a run straight
-        // across would put in (racks over the reach at this speed, plus the K-guns).
+        // The run's first charges: `DepthChargesInWater` with the charges a run straight
+        // across would put in (each rack over the reach at this speed, plus the K-guns).
         if run.dropped > 0 && run.dropped as usize == launches.len() {
-            let racks: u32 = row
+            let racks: Vec<u32> = row
                 .launchers
                 .iter()
                 .filter(|l| rack(l))
                 .map(|l| l.ammo)
-                .sum();
+                .collect();
             let throwers = row
                 .launchers
                 .iter()
@@ -842,11 +994,12 @@ pub(crate) fn run_patterns(
                 .count() as u32;
             let across =
                 (2.0 * RACK_REACH / (speed.max(0.1) * rack_interval(speed, fresh))).ceil() as u32;
+            let from_racks: u32 = racks.iter().map(|&n| across.min(n)).sum();
             events.push(SimEvent {
                 tick,
                 kind: SimEventKind::DepthChargesInWater {
                     escort: id,
-                    count: run.dropped + across.min(racks) + throwers,
+                    count: run.dropped + from_racks + throwers,
                 },
             });
         }
@@ -857,14 +1010,21 @@ pub(crate) fn run_patterns(
             let params = state.asw.rows[i].launchers[k].charge.clone();
             let salt = (attacks * 256 + u64::from(run.dropped)) * 64 + n as u64;
             let r = roll(state, tick, id, 0xD5_0000_0000 + salt);
-            let setting = depth.unwrap_or(params.default_depth) + DEPTH_SPREAD * (2.0 * r - 1.0);
+            let setting = depth_setting(depth.unwrap_or(params.default_depth), r);
             launch(state, id, pos, setting, &params, salt, events);
         }
     }
 }
 
-/// The racks' mean interval (s) at own `speed` (m/s), the boat detected within
-/// [`RACK_FRESH`] or not (twoteam/ai_escorts_spec_two_team.md 4.5 (A)).
+/// The depth a rack or K-gun sets a charge to (m) for the contact's depth `depth` and a draw
+/// `r` in `[0, 1)`: ± [`DEPTH_SPREAD`], kept within [`DEPTH_SETTING`]
+/// (twoteam/ai_escorts_spec_two_team.md 4.6 (A)).
+pub fn depth_setting(depth: f64, r: f64) -> f64 {
+    (depth + DEPTH_SPREAD * (2.0 * r - 1.0)).clamp(DEPTH_SETTING.0, DEPTH_SETTING.1)
+}
+
+/// Each rack's mean interval (s) at own `speed` (m/s), the boat detected by the ship's own
+/// sensors within [`RACK_FRESH`] or not (twoteam/ai_escorts_spec_two_team.md 4.5 (A)).
 pub fn rack_interval(speed: f64, fresh: bool) -> f64 {
     let n = if fresh { RACK_N_FRESH } else { RACK_N_OLD };
     (RACK_SPAN / (n * speed.max(0.1)) - RACK_LESS).max(RACK_MIN_INTERVAL)

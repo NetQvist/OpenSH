@@ -113,18 +113,34 @@ pub(super) fn think(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
     }
 }
 
+/// The reach (m): [`APPROACH_TIME`] of flight at the aircraft's top speed; a run starts
+/// within it.
+pub(super) fn run_in(p: &AircraftParams) -> f64 {
+    APPROACH_TIME * p.max_speed
+}
+
+/// The height (m) an attacking aircraft (not a level bomber) is sent to at horizontal
+/// distance `dist` from a target whose top is at `top`, with a reach of `reach` and a floor
+/// of `floor` (twoteam/behaviour_spec_two_team.md 11.5 (A)): beyond half the reach the
+/// approach height, the reach × tan [`APPROACH_HEIGHT_ANGLE`] (never below the floor);
+/// within it a straight dive from the present height at a point [`DIVE_AIM_ANGLE`] ×
+/// distance below the top (the aim point itself: the elevator steers at it,
+/// `flight::fly_with`; the aircraft levels off at the floor, `tick`, A?).
+pub fn attack_height(dist: f64, top: f64, reach: f64, floor: f64) -> f64 {
+    if dist > reach / 2.0 {
+        (reach * APPROACH_HEIGHT_ANGLE.tan()).max(floor)
+    } else {
+        top - DIVE_AIM_ANGLE.tan() * dist
+    }
+}
+
 /// Where the aircraft flies this tick.
 pub(super) fn goal(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) -> Goal {
     let i = id.index();
     let body = state.bodies[i];
     let p = state.air.rows[i].params.clone().expect("aircraft row");
-    let attack_height = if torpedo_next(state, id) {
-        torpedo::DROP_HEIGHT
-    } else if p.level_bomber {
-        state.air.rows[i].height.max(p.min_height)
-    } else {
-        p.min_height.max(15.0)
-    };
+    // The floor of an attack, aerial torpedoes too (no aircraft is a torpedo bomber).
+    let floor = p.min_height.max(ATTACK_HEIGHT_FLOOR);
     let cruise_height = state.air.rows[i].height;
     match state.air.rows[i].mode {
         AirMode::Patrol => patrol_goal(state, id),
@@ -169,9 +185,18 @@ pub(super) fn goal(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>)
             }
             let error = flight::angle_to(body.heading, heading_to).abs();
             let phase = r.phase;
+            let run_in = run_in(&p);
+            // A level bomber keeps its waypoint height and never dives; any other aircraft
+            // flies the approach height and dives within half the reach.
+            let height = if p.level_bomber {
+                cruise_height.max(floor)
+            } else {
+                let top = tp.y.max(0.0) + target_top(state, t);
+                attack_height(dist, top, run_in, floor)
+            };
             let attack = Goal {
                 heading: heading_to,
-                height: attack_height,
+                height,
                 speed: p.max_speed,
                 bank: ATTACK_BANK,
             };
@@ -180,7 +205,7 @@ pub(super) fn goal(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>)
                     let usable = t
                         .and_then(|t| prey_of(state, t))
                         .is_some_and(|prey| usable_stores(&r.stores, prey) > 0);
-                    if dist <= RUN_IN {
+                    if dist <= run_in {
                         if error <= 30f64.to_radians() && usable {
                             start_run(state, id);
                         } else if error > 60f64.to_radians() {
@@ -191,12 +216,20 @@ pub(super) fn goal(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>)
                 }
                 AttackPhase::Run => attack,
                 AttackPhase::Breakaway => {
-                    if dist >= RUN_IN {
+                    if dist >= BREAKAWAY_REACHES * run_in {
                         state.air.rows[i].phase = AttackPhase::Approach;
                     }
+                    // The pull-out: a climb at [`PULL_OUT_ANGLE`] (`flight::fly_with`) back
+                    // to the approach height (a level bomber to its own), out to
+                    // [`BREAKAWAY_REACHES`] × the reach.
+                    let climb_to = if p.level_bomber {
+                        cruise_height.max(floor)
+                    } else {
+                        (run_in * APPROACH_HEIGHT_ANGLE.tan()).max(floor)
+                    };
                     Goal {
                         heading: body.heading,
-                        height: attack_height + 50.0,
+                        height: climb_to,
                         ..attack
                     }
                 }
@@ -208,6 +241,22 @@ pub(super) fn goal(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>)
             speed: body.speed,
             bank: 0.0,
         },
+    }
+}
+
+/// Height of a target's top above its reference point (m): the top of its main model's
+/// box (twoteam/behaviour_spec_two_team.md 11.5 (A); (A?) whether the masts are inside it:
+/// we take every part of the model), read with the class's other data
+/// (`asw::AswState::tops`); without a model a boat's [`BOAT_HEIGHT`], a ship's
+/// [`SHIP_ECHO_HEIGHT`] (*guess*).
+fn target_top(state: &SimState, t: Option<UnitId>) -> f64 {
+    let Some(t) = t else { return SHIP_ECHO_HEIGHT };
+    if let Some(top) = state.asw.tops.get(&state.class_of(t).model) {
+        return *top;
+    }
+    match state.units[t.index()].kind {
+        UnitKind::Submarine => BOAT_HEIGHT,
+        _ => SHIP_ECHO_HEIGHT,
     }
 }
 

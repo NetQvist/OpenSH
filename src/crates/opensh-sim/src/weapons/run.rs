@@ -64,6 +64,13 @@ pub struct TorpedoRun {
     pub pistol: Pistol,
     /// Failures decided at launch (`reliability`); [`Faults::NONE`] for a sound torpedo.
     pub faults: Faults,
+    /// Seconds the torpedo still slides out of its tube (the boat's eject time at launch):
+    /// until then it moves with the boat and does not run (twoteam/behaviour_spec_two_team.md
+    /// 3.4 (A)).
+    pub ejecting: f64,
+    /// The game date (`YYYYMMDD`) its tube was loaded on, which sets its pistol, dud
+    /// chances and arming (twoteam/behaviour_spec_two_team.md B 2.6 (A)); 0: the mission's.
+    pub dated: u32,
 }
 
 /// A unit a torpedo can hit.
@@ -228,6 +235,64 @@ pub fn under_keel(p: DVec3, t: &Target) -> bool {
         && (0.0..=MAGNETIC_RANGE).contains(&below)
 }
 
+/// How far (radians, 0..π) a torpedo running on `heading` (compass) strikes off square to
+/// the face of a target's hull box at the contact point `p`: 0 square on, past π/2 running
+/// along or away from the face (the target overtook it). The face is the side or the end
+/// the point lies nearest to, relative to the box's half extents.
+pub fn off_square(p: DVec3, heading: f64, body: &Body, hull: &Hull) -> f64 {
+    let outward = face_outward(p, body, hull);
+    let track = DVec3::new(heading.sin(), 0.0, -heading.cos());
+    track.dot(-outward).clamp(-1.0, 1.0).acos()
+}
+
+/// The horizontal unit normal pointing out of the face of a target's hull box the contact
+/// point `p` lies nearest to (the side or the end, relative to the half extents).
+pub fn face_outward(p: DVec3, body: &Body, hull: &Hull) -> DVec3 {
+    let forward = body.forward();
+    let starboard = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
+    let d = p - body.position;
+    let (x, z) = (d.dot(starboard), d.dot(forward));
+    let side = x.abs() / (hull.beam / 2.0).max(1e-6);
+    let end = z.abs() / (hull.length / 2.0).max(1e-6);
+    let outward = if end > side {
+        forward * z.signum()
+    } else {
+        starboard * x.signum()
+    };
+    DVec3::new(outward.x, 0.0, outward.z).normalize_or_zero()
+}
+
+/// A dud that runs on (twoteam/behaviour_spec_two_team.md B 2.7 (A; A? for the exact
+/// speed)): the torpedo's speed into the hull face, relative to the target, is below this
+/// (m/s).
+pub const SOFT_GRAZE_SPEED: f64 = 0.4;
+/// A struck torpedo that runs on is set this far off the face (m), clear of the hull box.
+pub const GRAZE_CLEARANCE: f64 = 0.5;
+
+/// The speed (m/s) at which a torpedo on `heading` at `speed` closes on the hull face with
+/// outward normal `outward` of a target moving with `target` (relative velocity into the
+/// face; negative when the face runs away from it).
+pub fn closing_speed(heading: f64, speed: f64, target: &Body, outward: DVec3) -> f64 {
+    let own = DVec3::new(heading.sin(), 0.0, -heading.cos()) * speed;
+    let theirs = target.forward() * target.speed;
+    (own - theirs).dot(-outward)
+}
+
+/// Turns a torpedo that struck a face of normal `outward` along it: the heading becomes the
+/// track's part along the face (the way it was already going), the gyro course with it, and
+/// the torpedo is set [`GRAZE_CLEARANCE`] off the face. Straight on (no part along it) keeps
+/// the heading.
+pub fn turn_along(body: &mut Body, run: &mut TorpedoRun, outward: DVec3) {
+    let track = DVec3::new(body.heading.sin(), 0.0, -body.heading.cos());
+    let along = track - outward * track.dot(outward);
+    if along.length() > 1e-6 {
+        let a = along.normalize();
+        body.heading = wrap_pi(a.x.atan2(-a.z));
+        run.course = body.heading;
+    }
+    body.position += outward * GRAZE_CLEARANCE;
+}
+
 /// First parameter s in [0, 1] at which the segment `a → b` lies inside the hull box of a
 /// body, if any (slab test in the hull's frame).
 pub fn segment_box(a: DVec3, b: DVec3, body: &Body, hull: &Hull) -> Option<f64> {
@@ -279,6 +344,68 @@ mod tests {
     fn wrap() {
         assert!((wrap_pi(3.0 * PI / 2.0) + PI / 2.0).abs() < 1e-12);
         assert!((wrap_pi(-PI) - PI).abs() < 1e-12);
+    }
+
+    #[test]
+    fn off_square_to_the_struck_face() {
+        let hull = Hull {
+            length: 100.0,
+            beam: 10.0,
+            draught: 6.0,
+            freeboard: 5.0,
+        };
+        // Target heading north at the origin; a torpedo running east strikes the port side
+        // square on, one running north-east 45 degrees off; one running north into the
+        // stern end square on; a bow overtaking a torpedo running north meets it from behind.
+        let t = body_at(0.0, 0.0, 0.0);
+        let port = DVec3::new(-5.0, -3.0, 0.0);
+        assert!(off_square(port, PI / 2.0, &t, &hull).abs() < 1e-9);
+        assert!((off_square(port, PI / 4.0, &t, &hull) - PI / 4.0).abs() < 1e-9);
+        assert!(off_square(DVec3::new(0.0, -3.0, 50.0), 0.0, &t, &hull).abs() < 1e-9);
+        let bow = DVec3::new(0.0, -3.0, -50.0);
+        assert!((off_square(bow, 0.0, &t, &hull) - PI).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_soft_graze_turns_along_the_face() {
+        let hull = Hull {
+            length: 100.0,
+            beam: 10.0,
+            draught: 6.0,
+            freeboard: 5.0,
+        };
+        let t = body_at(0.0, 0.0, 0.0);
+        let port = DVec3::new(-5.0, -3.0, 0.0);
+        let outward = face_outward(port, &t, &hull);
+        assert!((outward - DVec3::new(-1.0, 0.0, 0.0)).length() < 1e-9);
+        // 20 m/s running 1 degree off parallel towards the port side: 0.35 m/s into the hull.
+        let heading = 1.0f64.to_radians();
+        assert!(closing_speed(heading, 20.0, &t, outward) < SOFT_GRAZE_SPEED);
+        // 3 degrees off parallel is too hard.
+        assert!(closing_speed(3.0f64.to_radians(), 20.0, &t, outward) > SOFT_GRAZE_SPEED);
+        let mut body = Body {
+            position: port,
+            heading,
+            speed: 20.0,
+            ..Body::default()
+        };
+        let mut run = TorpedoRun {
+            shooter: UnitId(0),
+            course: heading,
+            depth: 3.0,
+            speed: 20.0,
+            range: 5000.0,
+            travelled: 400.0,
+            program: Program::Straight,
+            steering: Steering::start(&Program::Straight),
+            pistol: Pistol::Impact,
+            faults: Faults::NONE,
+            ejecting: 0.0,
+            dated: 0,
+        };
+        turn_along(&mut body, &mut run, outward);
+        assert!(body.heading.abs() < 1e-9, "north, along the hull");
+        assert!((body.position.x + 5.5).abs() < 1e-9, "clear of the face");
     }
 
     #[test]

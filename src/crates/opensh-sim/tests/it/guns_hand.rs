@@ -165,7 +165,28 @@ fn the_player_lays_and_fires_the_deck_gun_at_a_ship() {
     let (fired, hits) = (w.fired(), w.hits(ship));
     eprintln!("laid on the ship at 1.5 km: {fired} rounds, {hits} hits");
     assert_eq!(fired, 12, "one round a pull");
-    assert!(hits >= 8, "laid on her, most rounds strike: {hits}");
+    // Four hits set off her machinery spaces' fuel (twoteam/behaviour_spec_two_team.md 6.8)
+    // and she founders within half a minute: judge the rounds fired before she went (a
+    // shell takes about 2 s to arrive).
+    let lost = w
+        .events
+        .iter()
+        .find_map(|e| {
+            matches!(e.kind, SimEventKind::Sunk { unit } if unit == ship).then(|| e.tick.seconds())
+        })
+        .unwrap_or(f64::MAX);
+    let early = w
+        .events
+        .iter()
+        .filter(|e| {
+            matches!(e.kind, SimEventKind::GunFired { unit, .. } if unit == w.boat)
+                && e.tick.seconds() <= lost - 3.0
+        })
+        .count();
+    assert!(
+        hits >= early.saturating_sub(1) && hits >= 4,
+        "laid on her, most rounds strike: {hits} of {early}"
+    );
     // Rounds are used from the magazine.
     let left: u32 = guns::station_views(&w.state, w.boat)[0]
         .rounds

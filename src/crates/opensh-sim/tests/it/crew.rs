@@ -19,6 +19,11 @@ fn rules() -> CrewRules {
         qual_effect,
         fatigue_max: 0.8,
         coef_fatigue: 0.5,
+        // Morale keeps the full worth (the worth's morale factor is
+        // `(1 − CoefMorale)·morale + CoefMorale`).
+        coef_morale: 1.0,
+        // Resting in the quarters recovers one `FatigueStep` per 10 min (4.4).
+        fatigue_step: 0.5,
         morale_min: 0.2,
         morale_max: 0.8,
         wounded: -0.1,
@@ -176,7 +181,8 @@ fn placement_from_roster() {
 #[test]
 fn efficiency_states() {
     let r = rules();
-    // Radio room: 2 slots → thresholds 1.0 / 1.4 / 2.6.
+    // Radio room: 2 slots, one a leader seat, so the row of 1 place: thresholds 0.5 / 0.7 /
+    // 1.3 (twoteam/crew_spec_two_team.md 3.4: the men's places without the seats).
     let radio = |men: Vec<RosterEntry>| {
         Crew::new(r.clone(), BoatLayout::full(1), men).status(Compartment::RadioRoom)
     };
@@ -184,55 +190,62 @@ fn efficiency_states() {
     assert_eq!(radio(vec![]).level, EfficiencyLevel::None);
     assert_eq!(
         radio(vec![man(&r, 0, None, at)]).level,
-        EfficiencyLevel::Minimal
-    );
-    assert_eq!(
-        radio(vec![man(&r, 0, None, at), man(&r, 0, None, at)]).level,
         EfficiencyLevel::Normal
     );
-    // A qualified petty officer counts with his rank's effect (2), an unqualified one 1.
+    // A worn-out man (fatigue 0.8: worth 1 - 0.5 x 0.8 = 0.6) only reaches Minimal.
+    let mut tired = man(&r, 0, None, at);
+    tired.member.fatigue = 0.8;
+    assert_eq!(radio(vec![tired]).level, EfficiencyLevel::Minimal);
+    assert_eq!(
+        radio(vec![man(&r, 0, None, at), man(&r, 0, None, at)]).level,
+        EfficiencyLevel::High
+    );
+    // A qualified petty officer counts his worth times his rank's effect (3), an
+    // unqualified one 1.
     let s = radio(vec![
         man(&r, 2, Some(Qualification::Radio), at),
         man(&r, 0, None, at),
     ]);
     assert_eq!((s.effect, s.level), (4.0, EfficiencyLevel::High));
     let s = radio(vec![man(&r, 2, Some(Qualification::Gunner), at)]);
-    assert_eq!((s.effect, s.level), (1.0, EfficiencyLevel::Minimal));
+    assert_eq!((s.effect, s.level), (1.0, EfficiencyLevel::Normal));
     assert_eq!(EfficiencyLevel::Normal.factor(), 1.0);
     assert_eq!(EfficiencyLevel::None.factor(), 0.0);
 }
 
-/// GWX's Knight's Cross: a holder raises his compartment's effect sum (largest boost only).
+/// A holder of the German Cross or the Knight's Cross has fatigue 0 and morale 1.0 whatever
+/// his rank; the others tire (twoteam/crew_spec_two_team.md 5.3 (A)).
 #[test]
-fn decorated_man_raises_his_compartment() {
-    let r = rules();
-    let at = Compartment::RadioRoom.id() as i64;
-    let decorated = |boost: f64| {
-        let mut m = man(&r, 0, None, at);
-        m.member.compartment_boost = boost;
-        m
-    };
-    let radio = |men: Vec<RosterEntry>| {
-        Crew::new(r.clone(), BoatLayout::full(1), men).status(Compartment::RadioRoom)
-    };
-    // 1 man (Minimal) and a holder at 0.5: 2 × 1.5 = 3 (High).
-    let s = radio(vec![man(&r, 0, None, at), decorated(0.5)]);
-    assert_eq!((s.effect, s.level), (3.0, EfficiencyLevel::High));
-    let s = radio(vec![decorated(0.25), decorated(0.5)]);
-    assert_eq!(s.effect, 3.0);
+fn a_decorated_man_keeps_fatigue_zero_and_full_morale() {
+    let mut w = world();
+    let men = c(&w).members_in(Compartment::CommandRoom);
+    let (held, plain) = (usize::from(men[0]), usize::from(men[1]));
+    {
+        let crew = w.state.crew.get_mut(w.boat).unwrap();
+        crew.members[held].fatigue_immune = true;
+        crew.members[held].morale = 0.2;
+    }
+    run(&mut w, 60 * 20);
+    let crew = c(&w);
+    assert_eq!(
+        (crew.members[held].fatigue, crew.members[held].morale),
+        (0.0, 1.0)
+    );
+    assert!(crew.members[plain].fatigue > 0.0);
 }
 
 #[test]
 fn efficiency_for_systems() {
     let w = world();
-    // Diesel: 2 × 2 + 5 = 9 vs 7 / 13 → Normal; electric empty → None; bridge 4 of 6
-    // slots → Minimal.
+    // Diesel: 2 × 2 + 5 = 9 vs the 9-place row's 4.5 / 6.3 / 11.7 → Normal, so it works
+    // (on or off, 7.2); electric empty → None, off; the lookouts: the bridge's bar, 4 men
+    // over the 5-place row's `Interval3` 6.5 (7.3).
     assert_eq!(crew::efficiency(&w.state, w.boat, System::Propulsion), 1.0);
     assert_eq!(
         crew::efficiency(&w.state, w.boat, System::ElectricEngines),
         0.0
     );
-    assert_eq!(crew::efficiency(&w.state, w.boat, System::Lookouts), 0.5);
+    assert!((crew::efficiency(&w.state, w.boat, System::Lookouts) - 4.0 / 6.5).abs() < 1e-9);
     // A unit without a crew is unaffected.
     assert_eq!(
         crew::efficiency(&w.state, UnitId(9), System::BowReload),
@@ -247,17 +260,16 @@ fn fatigue_rates_and_recovery() {
     run(&mut w, seconds * 20);
     let crew = c(&w);
     let at = |cmp: Compartment| crew.members[usize::from(crew.members_in(cmp)[0])].fatigue;
-    // Command room works all the time: 0.1 + 0.2 per 10 min.
-    assert!((at(Compartment::CommandRoom) - 0.03).abs() < 1e-9);
-    // Bow torpedo room idle (no reload): regular only.
-    assert!((at(Compartment::BowTorpedo) - 0.01).abs() < 1e-9);
-    // Diesels at stop: regular only.
-    assert!((at(Compartment::DieselEngines) - 0.01).abs() < 1e-9);
+    // Every station but the quarters tires by its specific rate (0.2 per 10 min) whether it
+    // works or not; the regular rate is not added (twoteam/crew_spec_two_team.md 4.3).
+    assert!((at(Compartment::CommandRoom) - 0.02).abs() < 1e-9);
+    assert!((at(Compartment::BowTorpedo) - 0.02).abs() < 1e-9);
+    assert!((at(Compartment::DieselEngines) - 0.02).abs() < 1e-9);
     // Quarters: recovery, never below the minimum.
     assert_eq!(at(Compartment::BowQuarters), 0.0);
-    // Fatigue lowers the effect: 1 − 0.5 × 0.03 per man.
+    // Fatigue lowers the effect: 1 − 0.5 × 0.02 per man.
     let s = crew.status(Compartment::CommandRoom);
-    assert!((s.effect - 5.0 * (1.0 - 0.5 * 0.03)).abs() < 1e-9);
+    assert!((s.effect - 5.0 * (1.0 - 0.5 * 0.02)).abs() < 1e-9);
     // Clamped at the rank's maximum.
     run(&mut w, 3600 * 20);
     let crew = c(&w);
@@ -290,7 +302,7 @@ fn stress_crew_fatigue_timing_per_ten_minutes() {
     for cmp in [Compartment::CommandRoom, Compartment::BowTorpedo] {
         r.fatigue[cmp.id()] = FatigueRates {
             regular: [Some(0.01), Some(0.01)],
-            specific: [Some(0.04), Some(0.04)],
+            specific: [Some(0.05), Some(0.05)],
             bad_weather: 0.0,
         };
     }
@@ -335,8 +347,8 @@ fn diving_and_surfacing_move_the_crew() {
     set_depth(&mut w, 0.0);
     assert!(SubmarineParams::surfaced(&w.state.bodies[w.boat.index()]));
     assert_eq!(c(&w).members_in(Compartment::DieselEngines), diesel);
-    // A watch from the quarters, enough to work (6 slots → Normal at 4.2).
-    assert_eq!(c(&w).status(Compartment::Bridge).men, 5);
+    // A watch from the quarters, enough to work (5 places → Normal at 3.5: 4 men).
+    assert_eq!(c(&w).status(Compartment::Bridge).men, 4);
     assert_eq!(level(&w, Compartment::Bridge), EfficiencyLevel::Normal);
 }
 
@@ -414,7 +426,20 @@ fn crew_orders() {
         CrewCommand::Man(Compartment::RadioRoom),
     )
     .unwrap();
-    assert_eq!(c(&w).status(Compartment::RadioRoom).men, 2);
+    // The radio room's row is the one-place row: one man works it.
+    assert_eq!(c(&w).status(Compartment::RadioRoom).men, 1);
+    // Ordered again it already works: nothing more is taken; with both slots taken by hand
+    // the order is refused.
+    let extra = c(&w).members_in(Compartment::CommandRoom)[1];
+    crew::apply_command(
+        &mut w.state,
+        w.boat,
+        CrewCommand::MoveMember {
+            member: extra,
+            to: Compartment::RadioRoom,
+        },
+    )
+    .unwrap();
     assert_eq!(
         crew::apply_command(
             &mut w.state,
@@ -423,7 +448,14 @@ fn crew_orders() {
         ),
         Err(CrewRefusal::CompartmentFull)
     );
-    // Compartment to compartment: as many as needed (stern room, 6 slots: 4.2 → 5 men).
+    // Compartment to compartment: as many as needed (stern room, 6 slots, 5 places: Normal
+    // at 3.5 → 4 men; it works already with its 4, so it is emptied first).
+    crew::apply_command(
+        &mut w.state,
+        w.boat,
+        CrewCommand::ToQuarters(Compartment::SternTorpedo),
+    )
+    .unwrap();
     crew::apply_command(
         &mut w.state,
         w.boat,
@@ -433,8 +465,8 @@ fn crew_orders() {
         },
     )
     .unwrap();
-    assert_eq!(c(&w).status(Compartment::SternTorpedo).men, 5);
-    assert_eq!(c(&w).status(Compartment::BowTorpedo).men, 10);
+    assert_eq!(c(&w).status(Compartment::SternTorpedo).men, 4);
+    assert_eq!(c(&w).status(Compartment::BowTorpedo).men, 7);
     // One man.
     let m = c(&w).members_in(Compartment::CommandRoom)[0];
     let order = CrewCommand::MoveMember {
@@ -486,18 +518,24 @@ fn wounds_deaths_and_burial() {
     let morale = crew.members[0].morale;
     assert_eq!(crew.wound(m, 4.0), Some(Health::Wounded));
     assert!((crew.members[0].morale - (morale - 0.1)).abs() < 1e-12);
-    assert_eq!(crew.status(Compartment::RadioRoom).effect, 1.5);
+    // A wounded man counts for nothing (twoteam/behaviour_spec_two_team.md 1.4 (A)).
+    assert_eq!(crew.status(Compartment::RadioRoom).effect, 1.0);
     assert_eq!(crew.kill(m), Some(Health::Dead));
     // The dead keep their slot until buried.
     assert_eq!(crew.status(Compartment::RadioRoom).men, 2);
     assert_eq!(crew.status(Compartment::RadioRoom).effect, 1.0);
     crew::apply_command(&mut w.state, w.boat, CrewCommand::BuryDead).unwrap();
     assert_eq!(c(&w).status(Compartment::RadioRoom).men, 1);
-    // A wounded man heals in the quarters (1 hit point per hour).
+    // A wounded man heals in a quarters with a medic (a petty officer holding the
+    // qualification): 1 hit point per 10 minutes (twoteam/crew_spec_two_team.md 8.2).
     let crew = w.state.crew.get_mut(w.boat).unwrap();
-    let q = crew.members_in(Compartment::BowQuarters)[0];
+    let quarters = crew.members_in(Compartment::BowQuarters);
+    let (q, medic) = (quarters[0], quarters[1]);
+    let medic = &mut crew.members[usize::from(medic)];
+    medic.crew_type = CrewType::PettyOfficer;
+    medic.add_qualification(Qualification::Medic);
     crew.wound(q, 0.5);
-    run(&mut w, 3600 * 20 / 2 + 20);
+    run(&mut w, 3 * 60 * 10 * 20 + 20);
     assert_eq!(c(&w).members[usize::from(q)].health, Health::Healthy);
 }
 
@@ -510,8 +548,8 @@ fn snapshot_shows_the_crew() {
     let bridge = &view.compartments[0];
     assert_eq!(bridge.compartment, Compartment::Bridge);
     assert_eq!((bridge.capacity, bridge.crew.len()), (6, 4));
-    assert_eq!(bridge.level, EfficiencyLevel::Minimal);
-    assert!((bridge.bar - 4.0 / 7.8).abs() < 1e-9);
+    assert_eq!(bridge.level, EfficiencyLevel::Normal);
+    assert!((bridge.bar - 4.0 / 6.5).abs() < 1e-9);
     assert_eq!(bridge.fatigue, 0.0);
 }
 
@@ -796,8 +834,8 @@ fn orders_need_their_officer_at_his_post() {
 fn the_radio_room_holds_the_radioman_and_the_sound_man() {
     use opensh_sim::crew::Post;
     // The data's radio room (compartment 1, two places, two radiomen in every roster):
-    // its first man the radioman, the second the sound man; each post empty without its
-    // man or with him dead, and his orders refused with his own line.
+    // its first man the sound man, the second the radioman (7.3 (A?)); each post empty
+    // without its man or with him dead, and his orders refused with his own line.
     let r = rules();
     let roster = (0..2)
         .map(|_| RosterEntry {
@@ -811,22 +849,22 @@ fn the_radio_room_holds_the_radioman_and_the_sound_man() {
     assert!(c(&w).at_post(Post::Radio) && c(&w).at_post(Post::Sonar));
     let men = c(&w).members_in(Compartment::RadioRoom);
     drag(&mut w, men[1], Compartment::BowQuarters).unwrap();
-    assert!(c(&w).at_post(Post::Radio) && !c(&w).at_post(Post::Sonar));
+    assert!(c(&w).at_post(Post::Sonar) && !c(&w).at_post(Post::Radio));
     let view = opensh_sim::crew::view(&w.state, w.boat).unwrap();
-    assert_eq!(view.away, [Post::Sonar]);
-    assert_eq!(
-        order(&mut w, Command::SonarPing { bearing: 0.0 }),
-        [CrewRefusal::PostEmpty(Post::Sonar)]
-    );
-    // The radioman killed: his post empty too.
-    w.state.crew.get_mut(w.boat).unwrap().kill(men[0]);
-    assert!(!c(&w).at_post(Post::Radio));
+    assert_eq!(view.away, [Post::Radio]);
     assert_eq!(
         order(
             &mut w,
             Command::Report(opensh_sim::command::RadioReport::Weather)
         ),
         [CrewRefusal::PostEmpty(Post::Radio)]
+    );
+    // The sound man killed: his post empty too.
+    w.state.crew.get_mut(w.boat).unwrap().kill(men[0]);
+    assert!(!c(&w).at_post(Post::Sonar));
+    assert_eq!(
+        order(&mut w, Command::SonarPing { bearing: 0.0 }),
+        [CrewRefusal::PostEmpty(Post::Sonar)]
     );
 }
 

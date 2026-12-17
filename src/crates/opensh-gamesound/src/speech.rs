@@ -24,9 +24,11 @@ use opensh_audio::speaker::{Channel, SpeechRequest};
 use opensh_audio::{MessageTable, SHARED_SET, SpeechIndex};
 use opensh_core::angle::compass_degrees;
 use opensh_sim::EngineOrder;
-use opensh_sim::crew::{CrewRefusal, CrewView, Post};
+use opensh_sim::crew::{Compartment, CrewRefusal, CrewView, Post};
 use opensh_sim::damage::BoatSystem;
-use opensh_sim::sensors::acoustic::{Aspect, ContactClass, RangeClass, SoundContactView};
+use opensh_sim::sensors::acoustic::{
+    Aspect, ContactClass, RangeClass, SoundContactView, SpeedChange,
+};
 use opensh_sim::sensors::periscope::{Scope, StopReason};
 use opensh_sim::snapshot::PlayerView;
 
@@ -398,8 +400,8 @@ pub enum HydrophoneReport {
         /// Asked for a warship.
         warship: bool,
     },
-    /// Tracking a contact: type, bearing, speed, aspect (4919).
-    Following(SoundContactView),
+    /// Tracking a contact: type, bearing, change word, aspect (4919).
+    Following(SoundContactView, SpeedChange),
     /// The followed contact moved: type, bearing, speed, aspect (4920).
     NowOn(SoundContactView),
     /// The followed contact is no longer heard: type, last bearing (4921).
@@ -500,6 +502,9 @@ pub enum Report {
     HomingTorpedoDropped,
     /// A refused move on the weapons page (string 721).
     TransferNotPossible,
+    /// "Not enough crew in %s compartment, sir!" (716) for the diesel or electric room: the
+    /// message log only, no speaker and no voice line.
+    CrewShort(Compartment),
     /// The minutes to wait before a dive (strings 4823, with the alarm 4822; the packs): a
     /// dive refused while torpedoes come in from the deck containers.
     DiveWait {

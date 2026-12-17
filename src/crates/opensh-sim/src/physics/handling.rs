@@ -144,14 +144,11 @@ pub mod anchor {
     pub const LENGTH: f64 = 67.4;
     /// Submerged flank speed (m/s; `E_propulsion.max_speed` 7.6 kt).
     pub const SUBMERGED_SPEED: f64 = (7.6_f32 as f64) * KNOT;
-    /// Seconds to flood the main tanks per second of `reserve / ManBT_flood_speed`:
-    /// the VIIC's 104 t / 10 000 = 10.4 s against its full-rate flood time
-    /// ([`super::super::vertical::FLOOD_TIME`], *fit* to the observed VIIC crash dives).
-    /// Every boat's flood time is its ballast over its flood rate on this one constant (the
-    /// observer, 2026-12-13: the main ballast, submerged less surfaced displacement, against
-    /// `ManBT_flood_speed` sets the dive; the museum's "Dive time" is description text the
-    /// game does not use; `notes/observed/handling/dive-sequence.md`).
-    pub const FLOOD_RATIO: f64 = super::super::vertical::FLOOD_TIME / 10.4;
+    /// Seconds to flood the main tanks per second of `reserve / ManBT_flood_speed`: 1, the
+    /// `.sim`'s rate read as litres a second (twoteam/diving_spec_two_team.md 2.2 (A): a
+    /// VIIC's 104 t at 10 000 l/s, about 10.4 s at the full rate). The museum's "Dive time"
+    /// is description text the game does not use.
+    pub const FLOOD_RATIO: f64 = 1.0;
 }
 
 /// Authority of a control surface with no propeller wash over it, from the observer
@@ -215,8 +212,8 @@ pub struct SubmarineHandling {
     /// swing (the observer, 2026-12-12).
     pub yaw_inertia: f64,
     /// Main-tank flood time (s): (submerged − surfaced displacement) / `ManBT_flood_speed`
-    /// × [`anchor::FLOOD_RATIO`] (the VIIC's 104 000 kg / 10 000 = 10.4 s against the
-    /// full-rate flood time; the observer, 2026-12-13, for every boat), within 2-60 s.
+    /// × [`anchor::FLOOD_RATIO`] (the VIIC's 104 000 kg / 10 000 = 10.4 s;
+    /// twoteam/diving_spec_two_team.md 2.2 (A)), within 2-60 s.
     pub flood_time: f64,
 }
 

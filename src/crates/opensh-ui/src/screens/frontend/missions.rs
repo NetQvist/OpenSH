@@ -157,6 +157,7 @@ impl Screen for SingleMissions {
                     boat,
                     realism: cx.data.settings.realism,
                     exam: None,
+                    course: None,
                 }));
                 Nav::Stay
             }

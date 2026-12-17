@@ -38,7 +38,7 @@
 //! | [`tdc`] | torpedo data computer: target data, firing solution, salvos | weapons |
 //! | [`crew`] | crew, compartments, efficiency, fatigue, crew orders | crew |
 //! | [`avoid`] | AI collision avoidance: closest point of approach, steer or slow clear | core |
-//! | [`ram`] | ramming a surfaced boat: escorts steer at it, merchants opportunistically | core |
+//! | [`ram`] | no ramming decision (heavy hulls keep on, escorts run through the lead point); shared helpers | core |
 //! | [`collision`] | unit-unit hull collisions on the data's `.zon` boxes: separation, impulse, damage to the struck zones | core |
 //! | `broad` | the spatial broad phase of the pairwise queries: points sorted along x, id sets | core |
 //! | [`realism`] | the realism switches and presets (`GameplaySettings.cfg`) | core |

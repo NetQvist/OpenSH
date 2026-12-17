@@ -161,14 +161,18 @@ fn heard(knots: f64, range: f64, silent: bool) -> bool {
 
 #[test]
 fn hydrophone_range_grows_with_boat_speed() {
-    // Expected effective ranges (stock values, sea state 2): 2 kt ≈ 550 m, 7 kt ≈ 1940 m,
-    // 2 kt rigged for silent running ≈ 280 m.
-    assert!(heard(2.0, 400.0, false));
-    assert!(!heard(2.0, 900.0, false));
-    assert!(heard(7.0, 1500.0, false));
-    assert!(!heard(7.0, 2500.0, false));
-    assert!(!heard(2.0, 400.0, true));
-    assert!(heard(2.0, 200.0, true));
+    // The enemy's rule (twoteam/ai_escorts_spec_two_team.md 2.3-2.5, 2.10 (A)): the cube-law
+    // noise against the sensitivity (stock 0.03). Within 90 s: 2 and 4 kt not heard even at
+    // 200 m, 5 kt to 400 m, 7 kt to 900 m, 9 kt to 1500 m; rigged for silent running not
+    // heard at all (was: 2 kt about 550 m, 7 kt about 1940 m, silent 2 kt about 280 m).
+    assert!(!heard(2.0, 200.0, false));
+    assert!(heard(5.0, 400.0, false));
+    assert!(!heard(5.0, 900.0, false));
+    assert!(heard(7.0, 900.0, false));
+    assert!(!heard(7.0, 1500.0, false));
+    assert!(heard(9.0, 1500.0, false));
+    assert!(!heard(9.0, 2500.0, false));
+    assert!(!heard(7.0, 200.0, true));
 }
 
 #[test]
@@ -203,9 +207,11 @@ fn sonar_time(range: f64) -> Option<f64> {
 
 #[test]
 fn sonar_ranges_and_close_range_blind_spot() {
-    // 1000 m: t = 20 s × (1 + 1000 / (0.03 × 4000)) ≈ 187 s.
+    // The enemy's rule (twoteam/ai_escorts_spec_two_team.md 2.3-2.5 (A), stock `Detection
+    // time` 20 s): 500 m about 30 s, 1000 m about 48 s, 2000 m 160 s, 3000 m 306 s (was
+    // 1000 m about 187 s).
     let t = sonar_time(1000.0).expect("gained at 1000 m");
-    assert!((150.0..230.0).contains(&t), "{t}");
+    assert!((30.0..90.0).contains(&t), "{t}");
     // Under the beam: 56 m below at 200 m is 15.6° down, the beam reaches 10°.
     assert!(sonar_time(200.0).is_none());
     // Out of range.
@@ -214,9 +220,9 @@ fn sonar_ranges_and_close_range_blind_spot() {
 
 #[test]
 fn escort_attack_run_drops_a_pattern_over_the_boat() {
-    // The boat creeps east at 5 kt, 60 m deep, 1000 m north of a stopped escort that can
-    // hear it (≈ 1380 m).
-    let mut w = World::new(at(0.0, 1000.0, 60.0), 90.0, 5.0 * KNOT, 0.0, Side::Allies);
+    // The boat runs east at 7 kt, 60 m deep, 800 m north of a stopped escort that can hear
+    // it (to about 900 m, `hydrophone_range_grows_with_boat_speed`).
+    let mut w = World::new(at(0.0, 800.0, 60.0), 90.0, 7.0 * KNOT, 0.0, Side::Allies);
     let escort = w.escort;
     w.state.asw.date = 19420601;
     let ammo = w.state.asw.ammo(escort);
@@ -253,8 +259,8 @@ fn escort_attack_run_drops_a_pattern_over_the_boat() {
         blasts.len()
     );
     // Charges roll every few seconds while the run carries the escort over the boat, each
-    // set to the boat's real depth ± 25 m plus the charge's own precision (5 m), no
-    // shallower than 2 m (twoteam/behaviour_spec_two_team.md 2.4 (A)).
+    // set to the boat's real depth ± 25 m kept within 20–100 m, plus the charge's own
+    // precision (5 m) (twoteam/ai_escorts_spec_two_team.md 4.6 (A)).
     let depths: Vec<f64> = w
         .events
         .iter()
@@ -266,7 +272,9 @@ fn escort_attack_run_drops_a_pattern_over_the_boat() {
     let real = w.state.bodies[w.boat.index()].depth();
     eprintln!("boat at {real:.1} m, depth settings {depths:.0?}");
     assert!(
-        depths.iter().all(|d| (d - real).abs() <= 31.0 && *d >= 2.0),
+        depths.iter().all(|d| (d - real).abs() <= 31.0
+            && (asw::escort::DEPTH_SETTING.0 - 5.0..=asw::escort::DEPTH_SETTING.1 + 5.0)
+                .contains(d)),
         "{depths:?}"
     );
     assert!(blasts.len() >= 5, "{}", blasts.len());
@@ -281,11 +289,12 @@ fn escort_attack_run_drops_a_pattern_over_the_boat() {
 }
 
 #[test]
-fn a_torpedo_hit_sends_the_escorts_to_a_rough_fix_one_at_a_time() {
+fn a_torpedo_hit_spreads_to_the_escorts_one_round_at_a_time() {
     // twoteam/behaviour_spec_two_team.md 2.3 (A), twoteam/ai_escorts_spec_two_team.md 6.1,
     // 2.11 (A): the fix lies 1.5–2.5 km from the victim, escorts go there (not to the
-    // wreck), the alarm spreads one escort per detection round (about a second), nearest
-    // first.
+    // wreck). A merchant sailing alone has no escort to send; the contact spreads, each
+    // holder passing it to one unit a detection round (about a second), the first suitable
+    // in unit order: the first escort after one round, the second after two.
     let mut w = World::new(at(180.0, 15_000.0, 80.0), 0.0, 0.0, 0.0, Side::Allies);
     w.state.detail.set_force_full(true);
     let m = w.state.add_class(merchant_class());
@@ -316,20 +325,26 @@ fn a_torpedo_hit_sends_the_escorts_to_a_rough_fix_one_at_a_time() {
     let mut events = std::mem::take(&mut w.events);
     asw::update(&mut w.state, &mut events);
     w.events = events;
-    assert!(w.state.asw.alarmed(w.escort), "the nearest escort at once");
-    assert!(!w.state.asw.alarmed(second), "the next one later");
+    assert!(!w.state.asw.alarmed(w.escort) && !w.state.asw.alarmed(second));
     let first = w.escort;
-    let t = w
-        .run_until(60.0, |w| {
-            w.state.asw.escort(second).unwrap().mode != EscortMode::Patrol
-        })
-        .expect("the second escort hears of it");
-    assert!((0.9..=1.2).contains(&t), "{t:.1} s");
+    let hunting = |w: &World, u| w.state.asw.escort(u).unwrap().mode != EscortMode::Patrol;
+    let t1 = w
+        .run_until(60.0, |w| hunting(w, first))
+        .expect("the first escort hears of it");
+    let t2 = t1
+        + w.run_until(60.0, |w| hunting(w, second))
+            .expect("the second escort hears of it");
+    eprintln!("first escort after {t1:.2} s, second after {t2:.2} s");
+    // Each unit looks in its own rounds 0.7-1.3 s apart, their phases apart (2.1 (A)): the
+    // first escort hears within a round of the hit, the second later, within a round of a
+    // holder's next round (was: 1 s and 2 s, the rounds in step).
+    assert!(t1 > 0.0 && t1 <= 1.3, "{t1:.2} s");
+    assert!(t2 > t1 && t2 <= t1 + 1.3, "{t2:.2} s");
     let wreck = w.state.bodies[victim.index()].position;
     let a = w.state.asw.escort(first).unwrap();
     let b = w.state.asw.escort(second).unwrap();
     let off = (a.datum - wreck).with_y(0.0).length();
-    eprintln!("datum {off:.0} m from the victim after {t:.1} s");
+    eprintln!("datum {off:.0} m from the victim");
     assert!((1490.0..=2510.0).contains(&off), "{off:.0} m");
     assert!((a.datum - b.datum).length() < 1e-6, "one fix for both");
 }
@@ -523,7 +538,9 @@ fn damage_falls_off_with_distance_the_same_at_any_depth() {
     assert_eq!(out, 1.0);
     // Only the distance matters, not the depth (the observer, 2026-12-12).
     let shallow = after_one_charge(30.0, 10.0, 32.0).0;
-    let deep = after_one_charge(200.0, 10.0, 202.0).0;
+    // 150 m: below the pumps' 180 m limit (twoteam/behaviour_spec_two_team.md 6.16 (A)) a
+    // boat at 200 m sinks about 30 m while the charge falls and is out of its reach.
+    let deep = after_one_charge(150.0, 10.0, 152.0).0;
     assert!((deep - shallow).abs() < 0.01, "{deep} vs {shallow}");
     // A charge set too shallow (25 m above the boat) does far less.
     let above = after_one_charge(60.0, 0.0, hull_depth - 25.0).0;
@@ -613,8 +630,13 @@ fn leaks_are_pumped_and_stopped() {
         0,
         &mut ev,
     );
-    w.run(60.0);
-    let early = w.state.damage.flooding(w.boat);
+    // The room's men clear the water while the hole still leaks (twoteam/
+    // damage_control_spec_two_team.md 5.5): the level shows as a peak, not at the minute.
+    let mut early: f64 = 0.0;
+    for _ in 0..60 {
+        w.run(1.0);
+        early = early.max(w.state.damage.flooding(w.boat));
+    }
     assert!(early > 0.0);
     w.run(3600.0);
     assert!(w.state.units[w.boat.index()].alive);
@@ -684,11 +706,11 @@ fn an_escort_is_not_hurt_by_her_own_pattern_at_attack_speed() {
 fn below_crush_depth_the_hull_fails() {
     let mut w = World::new(at(0.0, 0.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);
     w.state.bodies[w.escort.index()].position = DVec3::new(-3000.0, 0.0, 0.0);
-    // Push the boat 80 m below its 240 m crush depth (0.8 of `MaxDepth` 300 m; physics
-    // would not take it there).
+    // Push the boat 20 m below its 300 m crush depth (the stand-in class's `MaxDepth`, no
+    // `.zon`; physics would not take it there).
     w.state.bodies[w.boat.index()].position.y = -320.0;
     let crush = w.state.damage.crush_depth(w.boat).unwrap();
-    assert!((crush - 240.0).abs() < 1e-9, "{crush}");
+    assert!((crush - 300.0).abs() < 1e-9, "{crush}");
     let boat_id = w.boat;
     w.state.bodies[boat_id.index()].position.y = -320.0;
     for _ in 0..20 * 30 {
@@ -813,36 +835,33 @@ fn attack_runs_are_deterministic() {
     assert_eq!(a.1, b.1);
 }
 
-/// An escort that sights a surfaced boat close by rams it (`notes/manual/enemy-threats.md`).
+/// No ramming run (twoteam/ai_escorts_spec_two_team.md 4.5, 7.5 (A)): an escort that sights
+/// a surfaced boat comes on through its lead point at full speed and drops no charges on a
+/// boat in sight shallower than about 7 m.
 #[test]
-fn escort_rams_a_surfaced_boat_in_sight() {
+fn an_escort_makes_no_ramming_run_and_spares_a_surfaced_boat_its_charges() {
     // Surfaced, stopped, 2 km north of a stopped escort.
     let mut w = World::new(at(0.0, 2000.0, 0.0), 90.0, 0.0, 0.0, Side::Allies);
     let (boat, escort) = (w.boat, w.escort);
-    let t = w.run_until(600.0, |w| {
-        w.events.iter().any(|e| {
-            matches!(e.kind, SimEventKind::Collision { a, b, .. }
-                if (a, b) == (boat, escort) || (a, b) == (escort, boat))
-        })
-    });
-    let t = t.expect("the escort rammed within 10 min");
-    let speed = w
-        .events
-        .iter()
-        .find_map(|e| match e.kind {
-            SimEventKind::Collision { speed, .. } => Some(speed),
-            _ => None,
-        })
-        .unwrap();
-    eprintln!(
-        "escort rams a surfaced boat 2 km off after {t:.0} s at {:.1} kt closing; boat \
-         integrity {:.2}, escort {:.2}",
-        speed / KNOT,
-        w.state.damage.integrity(boat),
-        w.state.damage.integrity(escort)
+    let mut closest = f64::INFINITY;
+    let mut attacked = false;
+    for _ in 0..600 * 20 {
+        step(&mut w.state, &[], &mut w.events);
+        attacked |= w.state.asw.escort(escort).unwrap().mode == EscortMode::Attack;
+        let d = (w.state.bodies[escort.index()].position - w.state.bodies[boat.index()].position)
+            .with_y(0.0)
+            .length();
+        closest = closest.min(d);
+    }
+    eprintln!("closest approach {closest:.0} m");
+    assert!(attacked, "the escort attacked");
+    assert!(closest < 300.0, "it came over the boat: {closest:.0} m");
+    assert!(
+        !w.events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::DepthChargeLaunched { .. })),
+        "no charges on a boat in sight on the surface"
     );
-    assert!(speed > 5.0 * KNOT);
-    assert!(w.state.damage.integrity(boat) < w.state.damage.integrity(escort));
 }
 
 #[test]
@@ -883,7 +902,9 @@ fn pumps_are_heard_and_silent_running_stops_them() {
             w.run(1.0);
             peak = peak.max(w.state.damage.flooding(w.boat));
         }
-        assert!(w.state.units[w.boat.index()].alive);
+        // Quiet, with the leak open and no depth kept, the boat sinks deeper and the leak
+        // grows: she may be lost within the ten minutes (the crew is not mending it).
+        assert!(silent || w.state.units[w.boat.index()].alive);
         (
             peak.max(early),
             w.state.damage.flooding(w.boat),
@@ -892,14 +913,19 @@ fn pumps_are_heard_and_silent_running_stops_them() {
             quiet,
         )
     };
+    // The enemy hears the cube-law noise of twoteam/ai_escorts_spec_two_team.md 2.10 (A): a
+    // stopped boat's 0.013 unless she runs silent (the old relative-noise model, `quiet`, is
+    // printed only).
     let (early, late, pumping, noise, quiet) = flood(false);
-    eprintln!("pumping: flooding {early:.4} -> {late:.4}, noise {noise:.3} vs {quiet:.3}");
-    assert!(pumping && noise > quiet + 0.05, "{noise} {quiet}");
-    // The pumps move ballast and trim water, not flood water: the water stays.
-    assert!(late >= early - 1e-9, "{early} {late}");
+    eprintln!("pumping: flooding {early:.4} -> {late:.4}, noise {noise:.3} (old model {quiet:.3})");
+    let loud = noise;
+    assert!(pumping && loud > 0.01, "{noise}");
+    // The pumps move ballast and trim water, not flood water: the room's men clear it
+    // (5.5), so it only goes down.
+    assert!(late <= early + 1e-9, "{early} {late}");
     let (early, late, pumping, noise, quiet) = flood(true);
-    eprintln!("silent: flooding {early:.4} -> {late:.4}, noise {noise:.3} vs {quiet:.3}");
-    assert!(!pumping && noise <= quiet + 1e-9);
+    eprintln!("silent: flooding {early:.4} -> {late:.4}, noise {noise:.3} (old model {quiet:.3})");
+    assert!(!pumping && noise < loud, "{noise} {loud}");
     // The water rises while quiet (the crew is not clearing it either).
     assert!(early > 0.015, "{early} {late}");
 }
@@ -1114,18 +1140,27 @@ fn periscope_depth_exposes_the_boat_and_fast_is_loud() {
 }
 
 /// Going deep alone does not hide the boat: at 100 m and 5 kt the hydrophone hears it as
-/// far as at 20 m, and the sonar gains it at 1500 m; slow and silent cuts the range far
-/// more.
+/// fast as at 20 m, and the sonar gains it at 1500 m; slow and silent cuts the rate far
+/// more (the enemy's rule, twoteam/ai_escorts_spec_two_team.md 2.3–2.5 (A); a calm sea
+/// 300 m off).
 #[test]
 fn depth_alone_does_not_hide_the_boat_slow_and_silent_does() {
-    use opensh_sim::sensors::SensorEnvironment;
-    use opensh_sim::sensors::acoustic::{AcousticConfig, hydrophone_range, radiated_noise};
+    use opensh_sim::sensors::acoustic::{
+        AcousticConfig, Heard, Rule, acoustic_rate, radiated_noise,
+    };
     let cfg = AcousticConfig::default();
-    let env = SensorEnvironment::default();
     let set = AcousticSet::ai_hydrophone();
     let range = |knots: f64, keel: f64, silent: bool| {
-        let n = radiated_noise(&cfg, knots * KNOT, true, keel, silent);
-        hydrophone_range(&cfg, &env, &set, 0.0, n, 1.0)
+        let noise = radiated_noise(&cfg, knots * KNOT, true, keel, silent);
+        let heard = Heard {
+            distance: 300.0,
+            noise,
+            area: 0.0,
+            own_speed: 0.0,
+            health: 1.0,
+            ..Heard::default()
+        };
+        acoustic_rate(&cfg.hydrophone, &set, Rule::Ai, &heard)
     };
     let (shallow, deep, quiet) = (
         range(5.0, 20.0, false),
@@ -1133,8 +1168,9 @@ fn depth_alone_does_not_hide_the_boat_slow_and_silent_does() {
         range(2.0, 20.0, true),
     );
     println!(
-        "hydrophone range: 5 kt at 20 m {shallow:.0} m, at 100 m {deep:.0} m; 2 kt silent {quiet:.0} m"
+        "hydrophone rate at 300 m: 5 kt at 20 m {shallow:.4}/s, at 100 m {deep:.4}/s; 2 kt silent {quiet:.4}/s"
     );
+    assert!(deep > 0.0);
     assert!(deep >= 0.9 * shallow);
     assert!(quiet < 0.5 * deep);
     // A pinging escort still gains a stopped boat 100 m down at 1500 m.

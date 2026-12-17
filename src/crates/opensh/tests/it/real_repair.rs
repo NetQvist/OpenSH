@@ -79,8 +79,14 @@ fn real_repair_equipment_and_hull_by_data_set() {
             "{label}: factor {data_factor}, command room strength {strength:.2}, team \
              {team:.2}; pump at 30 %: estimate {estimate:.0} s (expected {expected:.0} s)"
         );
-        assert!((estimate - expected).abs() <= 0.01 * expected, "{label}");
-        assert!((strength - 1.0).abs() < 0.05, "{label}: a fresh data crew");
+        // (the men's repair starts in the tick before the page is read: up to a second off)
+        assert!(
+            (estimate - expected).abs() <= 0.01 * expected + 1.0,
+            "{label}"
+        );
+        // A fresh data crew is at full strength or more: a qualified officer in a leader seat
+        // multiplies the room's sum (twoteam/crew_spec_two_team.md 3.3), so the bar can pass 1.
+        assert!(strength >= 0.95, "{label}: a fresh data crew");
         if data_factor == 1.0 {
             let took = run_until(&mut s, 120.0, |k| {
                 matches!(k, SimEventKind::EquipmentRepaired { slot: PUMP, .. })

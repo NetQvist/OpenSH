@@ -32,7 +32,7 @@ pub use tick::*;
 use wave_ride::*;
 
 pub use params::{
-    Depths, Endurance, HullDims, HydroDrag, KNOT, NAUTICAL_MILE, Propulsion, ShipParams,
+    Depths, Endurance, HullCrush, HullDims, HydroDrag, KNOT, NAUTICAL_MILE, Propulsion, ShipParams,
     SubmarineParams, Telegraph,
 };
 
@@ -54,8 +54,8 @@ use engine::*;
 pub(crate) use kinematic::settle;
 pub use orders::{apply_order, crew_answers, refuse_creep_orders, refuse_dives, silent_orders};
 use orders::{carry_out_orders, indicate};
-pub use step::surfaced_motor_speed;
 use step::*;
+pub use step::{snorkel_top_speed, surfaced_motor_speed};
 use vertical_step::*;
 
 /// Largest diving-plane angle (30°): the plane dials' range (`notes/formats/interior.md`,
@@ -101,15 +101,15 @@ struct Row {
     throttle: f64,
     /// A crash dive is in progress.
     crash: bool,
-    /// The vents a crash dive opened: the main tanks go on flooding at the crash dive's
-    /// rate until full, even once a depth order has ended the crash dive.
+    /// The vents a crash dive opened (kept in saves; one flood rate for every dive and the
+    /// main ballast's share from the order, twoteam/diving_spec_two_team.md 2.2, 2.3 (A)).
     crash_vents: bool,
     /// Battery charge 0..1 (submarines).
     battery: f64,
     /// Main ballast tanks flooded, 0 (surfaced trim) ..1 (diving trim).
     flood: f64,
-    /// Path (glide) angle the planes hold, rad, + = up (submarines; the hull's pitch
-    /// follows it up to its caps, `vertical::hull_pitch`).
+    /// Path (glide) angle the planes hold, rad, + = up (submarines; the hull's pitch is the
+    /// stern planes' ordered angle, `vertical::ordered_pitch`).
     path: f64,
     /// Depth the planesmen still steer for while a new depth order reaches the planes
     /// (`planes_wait` > 0; `orders::PLANES_DELAY`).
@@ -172,7 +172,7 @@ struct Row {
     /// ([`dive::step_changeover`]).
     diesel_dive: bool,
     /// The changeover clock (s): 0 fully surfaced ..= [`dive::SUBMERGE_TIME`] fully
-    /// submerged, running while the keel is below `SurfaceDepth` and back above it
+    /// submerged, running while the keel is below the engines' line and back above it
     /// ([`dive::step_changeover`]); negative until set from the boat's depth.
     under_clock: f64,
     /// The motors are engaged (else the diesels, or nothing during the wait).
@@ -182,8 +182,8 @@ struct Row {
     /// Shaft revolutions per minute now (signed; submarines), following the plant's power at
     /// the throttle [`dive::SHAFT_TAU`] behind.
     shaft_rpm: f64,
-    /// The last depth order was given on the surface: the dive tank may push her down
-    /// all the way to the depth ([`dive::dive_tank_target`]).
+    /// The last depth order was given on the surface (kept in saves; the dive tank's
+    /// depth keeping no longer depends on it, [`dive::ordinary_tank_wanted`]).
     surface_dive: bool,
     /// The ordered depth the depth gauge still shows after a blow under a data set's
     /// silent-running creep (`Tuning::silent_depth_creep`, [`orders`]: the gauge is not set
@@ -200,6 +200,22 @@ struct Row {
     /// The wave field's height scale where the unit is (`weather::local_sea`; 1: one sea
     /// everywhere), reviewed each simulated second with the storm cap.
     sea_scale: f64,
+    /// Seconds on the snorkel's diesels with the gauge deeper than
+    /// [`vertical::SNORKEL_RULE_DEPTH`] (a data set's snorkel rule, `Tuning::snorkel_wind`).
+    snorkel_time: f64,
+    /// The dive tank's wanted fill in ordinary depth keeping (0..1; set full or empty by a
+    /// depth order, then moved by [`dive::ordinary_tank_wanted`]).
+    tank_wanted: f64,
+    /// The dive tank is in its fast mode (a crash dive, or the reset of "maintain"): it
+    /// floods through its vent and is blown with compressed air until it is back at half
+    /// (twoteam/diving_spec_two_team.md 2.4, 4.4 (A)).
+    fast_tank: bool,
+    /// The last depth order was "maintain current depth" (an order to the depth she was at,
+    /// [`dive::MAINTAIN_MATCH`]; twoteam/diving_spec_two_team.md 2.3, 3.6 (A?)).
+    maintain: bool,
+    /// An emergency blow's fast blow at the store's full pressure runs while the main
+    /// ballast is fuller than this (twoteam/diving_spec_two_team.md 5.2 (A)); `None`: none.
+    fast_blow: Option<f64>,
 }
 
 impl Default for Row {
@@ -248,6 +264,11 @@ impl Default for Row {
             standard_propulsion: false,
             storm_cap: None,
             sea_scale: 1.0,
+            snorkel_time: 0.0,
+            tank_wanted: dive::DIVE_TANK_TRIM,
+            fast_tank: false,
+            maintain: false,
+            fast_blow: None,
         }
     }
 }
@@ -378,8 +399,12 @@ struct Hurt {
     heavy: f64,
     /// The battery drains (`Realism::limited_batteries`).
     battery_drain: bool,
-    /// Health of the batteries, 0..1: the share of the capacity still usable (drains the
-    /// charge that much faster).
+    /// A data set's electric floor in watts while the electric screws turn
+    /// (`Tuning::electric_floor_kw`; 0: none, stock, or without limited batteries;
+    /// `model::electric_floor_drain`).
+    electric_floor: f64,
+    /// Health of the batteries, 0..1: scales their usable power and their capacity
+    /// (`model::battery_power_share`, `model::battery_cap`).
     battery_health: f64,
     /// Blowing the tanks uses HP air (`Realism::limited_compressed_air`).
     air_limited: bool,
@@ -397,9 +422,12 @@ struct Hurt {
     creep_below: Option<f64>,
     /// Health of the pumps, 0..1.
     pumps: f64,
-    /// The sea's significant height (m) and peak wavenumber (1/m), for the suction near
-    /// the surface.
+    /// The sea's significant height (m; the screws' cover near the surface) and peak
+    /// wavenumber (1/m, unused since the suction went, spec 10.3).
     sea: (f64, f64),
     /// The fitted systems' factors (`fit::Boost`; the player's boat only).
     boost: crate::fit::Boost,
+    /// Both diesels are whole: a charge running then takes one of them off the screws
+    /// (twoteam/behaviour_spec_two_team.md 1.3 (A?); diving_spec 6.2 (A?)).
+    diesels_whole: bool,
 }

@@ -5,8 +5,10 @@ use super::*;
 pub struct BoardSync {
     /// Something changed (redraw the HUD).
     pub changed: bool,
-    /// Radio messages new since the last sync (for the message log).
-    pub new_radio: Vec<String>,
+    /// Radio messages new since the last sync (for the message log): the plain text and
+    /// the data's own log line for it, if it has one (a headquarters message that is not a
+    /// contact report, "Radio Message Received").
+    pub new_radio: Vec<(String, Option<String>)>,
     /// The patrol ended (reported once).
     pub ended: Option<PatrolEnd>,
 }
@@ -130,12 +132,16 @@ impl BoardReader {
         *orders = Some(orders_of(&b));
         for (t, text) in b.radio.iter().skip(self.radio_seen) {
             let (_, _, _, h, m) = t.ymd_hm();
+            // Headquarters' messages: the data's layout, headed by their kind
+            // (twoteam/crew_reports_spec_two_team.md 8.3 (A)).
+            let e = b.radio_format.entry(text);
             radio.push(opensh_ui::hud::LogLine {
                 time: (h as u8, m as u8),
-                role: String::new(),
-                text: text.clone(),
+                role: e.heading,
+                text: e.text.clone(),
             });
-            out.new_radio.push(text.clone());
+            out.new_radio
+                .push((opensh_campaign::world::plain(text).to_string(), e.log_line));
         }
         self.radio_seen = b.radio.len();
         if !self.end_seen && b.ended.is_some() {
@@ -148,10 +154,7 @@ impl BoardReader {
 
 /// A headquarters radio line: the sender's name (the set's line) before `line`.
 pub(crate) fn hq_line(texts: &WorldTexts, line: &str) -> String {
-    match texts.get(world_ids::BDU) {
-        Some(sender) => format!("{sender}: {line}"),
-        None => line.to_string(),
-    }
+    texts.hq_line(line)
 }
 
 /// The orders page of a board.

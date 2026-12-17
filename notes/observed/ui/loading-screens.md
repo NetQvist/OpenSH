@@ -77,3 +77,6 @@ Nothing mod-related visible; the start-up screen shows the stock logo and a 2005
   were captured.
 - Is the artwork chosen per mode or random? Three images from the same family were seen.
 - Does the cropped "UB" lettering in screen 3 form a longer word?
+
+## Specification used where it disagrees (2026-12-18)
+twoteam/answers_round3_misc.md 10.5 (A) reads the museum `Media.cfg` `Path` as a route with y counted upwards from the bottom edge and a default `59,690 250,690 550,690`. The observation above (the red fill grows inside the picture's own empty frame, stock at about 0.90 of the screen height from the top, which is the default's y 690 counted from the top) disagrees with that axis, so the observed fill inside the picture's frame is kept where no `Path` is active, and an active `Path` is drawn as the answer says (bottom-up; GWX's y 1001 is off-screen either way). The disagreement is a question for the analysis team (`tools/local/twoteam/questions-for-analysis-team.md`, "r3misc").

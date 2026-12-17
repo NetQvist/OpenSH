@@ -11,7 +11,7 @@ file next to the settings file. From the data set:
   `Main.cfg [TIME COMPRESSION]` in the mod packs, the profile's values for stock):
   `EnemyDetected` caps on an enemy ship contact, `AirEnemyDetected` on an aircraft,
   `CriticalDamage` on damage and collisions (the simulation's own cap for every other
-  attention event), held while the contact or the damage lasts, `LandProximity` near land,
+  attention event; a new contact cuts once, damage holds while it lasts), `LandProximity` near land,
   `HunterState` while hunted, `CrewEfficiency` with a worn-out station (the game-side
   ceilings, `simulation/attention.md`), `PrayState` (applied: hunted by an escort or depth-charged), the switches
   `SoundEffects`, `CharacterAnim` and `Particles` (one-shot sounds, crew animations and
@@ -29,10 +29,9 @@ file next to the settings file. From the data set:
   depth-charge disturbance time from a data set's global tuning file in `data/Cfg`
   (`opensh_app::profile::GlobalTuning`, the OAE data), else `[SENSORS] DisturbanceTime`;
   `[SENSORS] HydrophoneDeafOnSnorkel`, `RandomSonar`, `RandomThermocline`;
-  `[WEATHER] RandomStart`, `PolarWindFloor`; `[REPAIR] EquipmentFactor`, `RealisticFactor`;
+  `[WEATHER] RandomStart`, `PolarWindFloor`; `[REPAIR] EquipmentFactor`, `RealisticFactor`; `[BATTERY] ElectricFloorKw`;
   `[TORPEDOES] FailurePeriods`, `WaveDepthFailure`, `StormReloadWind`/`StormReloadDepth`;
-  `[COMPRESSION RULES] FogChange`; `[CREW] IdleEnginesRest`, `FatigueImmune`,
-  `FatigueImmuneQualified`. The game's own
+  `[COMPRESSION RULES] FogChange`. (The crew's rest and decoration rules are the original's own in every set, no profile keys: `simulation/crew.md`.) The game's own
   compression rules (`CompressionLimits`: `[COMPRESSION RULES]` radio, minimum key, dialog,
   fatigue) and the officers' report rules (`report_rules` → `opensh_gamesound::events::ReportRules`,
   `[REPORTS]`, set at data opening), the living world's switches (`world_rules` →

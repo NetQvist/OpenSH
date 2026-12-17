@@ -127,6 +127,7 @@ pub(crate) fn world_sized(
                 sonar: Some(AcousticSet::ai_sonar()),
                 launchers: Vec::new(),
                 radar: None,
+                eye: Default::default(),
             },
         );
     }

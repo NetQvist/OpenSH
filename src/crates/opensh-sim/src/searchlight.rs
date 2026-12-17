@@ -2,25 +2,28 @@
 //! `L` mounts of their `.eqp`, *data*: 33 stock classes, escorts and warships) and of the
 //! coastal searchlight sites (`land`).
 //!
-//! The rule is the observer's (2026-12-13, `notes/observed/career/campaign-world.md`), the same in all
-//! three sets and for ships and shore alike:
-//! - off by day; at night a light comes on when a contact its owner has **spotted** is
-//!   within [`REACH_M`], aims at the nearest such contact and sweeps back and forth around
-//!   it: ±[`SWEEP_VAGUE_DEG`] while the contact is only a vague sighting, ±[`SWEEP_FIRM_DEG`]
-//!   once it is firmly identified; it goes dark when nothing is left within reach; every
-//!   sea contact, a surfaced boat too, gets the sweep (the observation; it ranks above
-//!   twoteam/behaviour_spec_two_team.md 11.1 (A)'s steady beam on a submarine, and
-//!   twoteam/ai_escorts_spec_two_team.md 11.1 (A) agrees); an aircraft held by the
-//!   owner's sensors gets a steady beam (twoteam/ai_escorts_spec_two_team.md 11.1 (A));
-//! - the beam aims at the contact's last known position (the owner's held fix) and
-//!   the lamp trains and elevates at [`TRAIN_RATE_DEG_S`] within [`ELEVATION_MIN_DEG`]..
+//! The rule (the observer, 2026-12-13, `notes/observed/career/campaign-world.md`;
+//! twoteam/behaviour_spec_two_team.md 11.1 (A); twoteam/ai_escorts_spec_two_team.md 11.1
+//! (A)):
+//! - off by day; at night a light comes on when a contact its owner knows of is within
+//!   [`REACH_M`], a fixed pointing limit in every set (the lamp's own range only sets how far
+//!   its beam is drawn, [`BeamView::reach`]); with several, the highest preference
+//!   (aircraft; then submarines, escorts and heavy warships alike; merchants last), then
+//!   the nearest; it goes dark when nothing is left within the limit;
+//! - a ship's light: an aircraft, or a contact the ship's own lookouts hold, gets a steady
+//!   beam at once (ships and boats alike); a sea contact held only by radar, hydrophone or
+//!   sonar is swept ±[`SWEEP_FIRM_DEG`] at half the rate; a contact only remembered (the
+//!   escort's hunt, no sensor holding it) ±[`SWEEP_VAGUE_DEG`]. The observed ±45° then ±22°
+//!   on a surfaced boat at night fits a contact first remembered and then held by
+//!   hydrophone or radar while the eyes, their chance cut by the night, never hold it
+//!   (twoteam/behaviour_spec_two_team.md 11.1 (A));
+//! - a shore site's light (no sensors of its own, only its sight): sweeps ±45° while the
+//!   contact is new and ±22.5° once held for [`IDENTIFY_S`] (the observation);
+//! - the beam aims at the contact's last known position (the owner's fix) and the lamp
+//!   trains and elevates at [`TRAIN_RATE_DEG_S`] within [`ELEVATION_MIN_DEG`]..
 //!   [`ELEVATION_MAX_DEG`]; a sweep runs at a rate drawn afresh at each re-aim;
 //! - spotting comes first: the light shows the boat she has been seen, it does not help
 //!   anyone see her (night spotting stays the lookouts' and the sites' own sight).
-//!
-//! A ship's spotting is its sensors' (a held contact, `sensors`); a site's is its sight
-//! (`land`). "Firmly identified" is read as held for [`IDENTIFY_S`] (*guess*: the
-//! simulation keeps no identification level).
 
 mod data;
 mod save;
@@ -35,13 +38,17 @@ use crate::physics::SubmarineParams;
 use crate::state::{SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
-/// How far a searchlight reaches (m) when its lamp has no record (`data`): the observer, 2026-12-13 ("about 2 km", ships and
-/// shore batteries alike, the same in all three sets).
+/// The fixed pointing limit (m): a light turns only on contacts within it, whatever its
+/// lamp's range (the observer, 2026-12-13: "about 2 km", ships and shore batteries alike,
+/// the same in all three sets; twoteam/behaviour_spec_two_team.md 11.1 (A)); also how far a
+/// lamp without a record draws its beam.
 pub const REACH_M: f64 = 2000.0;
-/// Half the sweep around a contact only vaguely sighted (degrees; the observer).
+/// Half the sweep around a contact only remembered (a site's: new) (degrees; the observer;
+/// twoteam/behaviour_spec_two_team.md 11.1 (A): 45).
 pub const SWEEP_VAGUE_DEG: f64 = 45.0;
-/// Half the sweep around a contact identified in part (degrees; the observer's "about 22",
-/// twoteam/behaviour_spec_two_team.md 11.1 (A): 22.5).
+/// Half the sweep around a contact held only by radar, hydrophone or sonar (a site's: held
+/// a while) (degrees; the observer's "about 22", twoteam/behaviour_spec_two_team.md 11.1
+/// (A): 22.5).
 pub const SWEEP_FIRM_DEG: f64 = 22.5;
 /// The slowest sweep rate of a rough contact (degrees per second; twoteam/behaviour_spec_two_team.md 11.1 (A)).
 pub const SWEEP_RATE_MIN_DEG_S: f64 = 1.5;
@@ -58,7 +65,7 @@ pub const ELEVATION_MIN_DEG: f64 = -10.0;
 pub const ELEVATION_MAX_DEG: f64 = 89.0;
 /// Salt of the sweep-rate draws.
 const SWEEP_SALT: u64 = 0x5EA2_C11A_0000;
-/// Seconds a contact is held before it counts as firmly identified. *Guess.*
+/// Seconds a shore site's contact is held before its light narrows the sweep. *Guess.*
 pub const IDENTIFY_S: f64 = 20.0;
 /// Height of a ship's light above her waterline (m). *Guess* (a bridge or searchlight
 /// platform; the mount's node is kept in [`Searchlight::node`] for the picture).
@@ -79,7 +86,8 @@ pub struct Searchlight {
     pub target: Option<u32>,
     /// When it took that contact.
     pub since: Tick,
-    /// Reach from the lamp's own record (m; 0 = no record: [`REACH_M`]).
+    /// The lamp's own range from its record (m; 0 = no record: [`REACH_M`]): how far its
+    /// beam is drawn.
     pub reach: f64,
     /// Half the cone's opening from the record (degrees; 0 = no record).
     pub cone_deg: f64,
@@ -112,7 +120,7 @@ impl Searchlight {
         self
     }
 
-    /// How far this light reaches (m): its record's, else [`REACH_M`].
+    /// How far this light's beam is drawn (m): its record's range, else [`REACH_M`].
     pub fn reach_m(&self) -> f64 {
         if self.reach > 0.0 {
             self.reach
@@ -264,15 +272,26 @@ pub fn update(state: &mut SimState) {
     };
     for i in 0..state.searchlights.lights.len() {
         let l = &state.searchlights.lights[i];
-        let target = if dark {
+        // An enemy ship's light re-picks its contact only at her detection rounds and keeps
+        // it in between while it is still one a light can turn on
+        // (twoteam/ai_escorts_spec_two_team.md 2.1 (A)); a shore light and the player's
+        // ships every tick.
+        let repick = l.unit.is_none_or(|u| {
+            state.units.get(u as usize).is_none_or(|info| info.player)
+                || state.sensors.rounds.acts(UnitId(u), tick)
+        });
+        let target = if !dark {
+            None
+        } else if repick {
             origin(state, l)
                 .and_then(|(from, side)| nearest_spotted(state, &candidates, l, from, side))
         } else {
-            None
+            l.target.filter(|&t| candidates.contains(&UnitId(t)))
         };
-        let aim = target.and_then(|t| aim_point(state, &state.searchlights.lights[i], t));
+        let known = target.and_then(|t| knowledge(state, &state.searchlights.lights[i], t));
+        let aim = known.map(|k| k.0);
         let from = origin(state, &state.searchlights.lights[i]).map(|o| o.0);
-        let steady = target.is_some_and(|t| state.units[t as usize].kind == UnitKind::Aircraft);
+        let ship_level = known.and_then(|k| k.1);
         let seed = state.seed;
         let owner = UnitId(state.searchlights.lights[i].unit.unwrap_or(0));
         let l = &mut state.searchlights.lights[i];
@@ -287,8 +306,8 @@ pub fn update(state: &mut SimState) {
             continue;
         };
         let held = tick.0.saturating_sub(l.since.0) as f64 * DT;
-        let level = if steady {
-            0
+        let level = if let Some(level) = ship_level {
+            level
         } else if held < IDENTIFY_S {
             1
         } else {
@@ -348,22 +367,58 @@ pub fn update(state: &mut SimState) {
     }
 }
 
-/// Where a light aims: the contact's last known position (the owning ship's held fix), the
-/// true place for a site's light (it has no tracks).
-fn aim_point(state: &SimState, l: &Searchlight, t: u32) -> Option<DVec3> {
+/// Where a light aims and, for a ship's light, its sweep level (0 steady: held by the eyes,
+/// 1 remembered: ±45°, 2 held by radar, hydrophone or sonar: ±22.5° at half rate): the
+/// contact's last known position by the owning ship's best knowledge (eyes, then radar,
+/// hydrophone or sonar, then the escort's remembered datum); an aircraft steady (held by
+/// any sensor). A site's light (no
+/// tracks) aims at the true place and has no ship level.
+fn knowledge(state: &SimState, l: &Searchlight, t: u32) -> Option<(DVec3, Option<u8>)> {
+    let target = UnitId(t);
     let truth = state.bodies[t as usize].position;
-    // A fix far from the contact (over a quarter of the reach; a contact held by another sensor has no visual one) is no
-    // fix at all.
-    let fix = l
-        .unit
-        .and_then(|u| state.sensors.visual_fix(UnitId(u), UnitId(t)))
-        .map(|f| f.position)
-        .filter(|p| p.distance(truth) <= l.reach_m() / 4.0);
-    let p = fix.unwrap_or(truth);
-    Some(p + DVec3::Y * 2.0)
+    let up = DVec3::Y * 2.0;
+    let Some(u) = l.unit.map(UnitId) else {
+        return Some((truth + up, None));
+    };
+    let aircraft = state.units[t as usize].kind == UnitKind::Aircraft;
+    // A fix far from the contact (over a quarter of the limit) is no fix at all.
+    let near = |p: DVec3| p.distance(truth) <= REACH_M / 4.0;
+    if let Some(f) = state.sensors.visual_fix(u, target) {
+        let p = if near(f.position) { f.position } else { truth };
+        return Some((p + up, Some(0)));
+    }
+    let a = &state.sensors.acoustic;
+    let heard = crate::asw::radar::fix(state, u, target)
+        .or_else(|| a.sonar_fix(u, target))
+        .or_else(|| a.hydrophone_fix(u, target))
+        .map(|f| f.position);
+    if let Some(p) = heard {
+        let p = if near(p) { p } else { truth };
+        return Some((p + up, Some(if aircraft { 0 } else { 2 })));
+    }
+    let remembered = state
+        .asw
+        .escort(u)
+        .filter(|v| v.mode != crate::asw::EscortMode::Patrol && v.target == Some(target))
+        .map(|v| v.datum);
+    remembered.map(|p| (DVec3::new(p.x, truth.y.max(0.0), p.z) + up, Some(1)))
 }
 
-/// The nearest contact within reach the light's owner has spotted.
+/// The light's preference between kinds of contact (twoteam/ai_escorts_spec_two_team.md
+/// 11.1 (A)): aircraft; then submarines, escorts and heavy warships alike; merchants last.
+fn light_preference(state: &SimState, id: UnitId) -> u8 {
+    use crate::ai::kinds::AiKind;
+    match AiKind::of(state, id) {
+        AiKind::Aircraft => 3,
+        AiKind::Submarine | AiKind::Escort | AiKind::HeavyWarship => 2,
+        AiKind::Merchant => 1,
+        AiKind::Shore | AiKind::None => 0,
+    }
+}
+
+/// The contact a light turns on: among those within [`REACH_M`] its owner knows of (a
+/// ship's: held by any of her sensors or remembered by her hunt, [`knowledge`]; a site's:
+/// in its sight), the highest [`light_preference`], then the nearest.
 fn nearest_spotted(
     state: &SimState,
     candidates: &[UnitId],
@@ -377,9 +432,9 @@ fn nearest_spotted(
         .filter(|&id| crate::sensors::acoustic::hostile(side, state.units[id.index()].side))
         .map(|id| (id, horizontal(state.bodies[id.index()].position - from)))
         .filter(|&(id, d)| {
-            d <= l.reach_m()
+            d <= REACH_M
                 && match (l.unit, l.site) {
-                    (Some(u), _) => state.sensors.holds(UnitId(u), id),
+                    (Some(_), _) => knowledge(state, l, id.0).is_some(),
                     (None, Some(s)) => state
                         .land
                         .sites
@@ -388,7 +443,11 @@ fn nearest_spotted(
                     _ => false,
                 }
         })
-        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .max_by(|a, b| {
+            light_preference(state, a.0)
+                .cmp(&light_preference(state, b.0))
+                .then(b.1.total_cmp(&a.1))
+        })
         .map(|(id, _)| id.0)
 }
 
@@ -501,20 +560,21 @@ mod tests {
     }
 
     #[test]
-    fn a_lamps_own_reach_decides() {
-        // A 500 m lamp does not light a contact at 1500 m; a 4 km lamp lights one at 3 km.
+    fn the_pointing_limit_is_fixed_and_the_lamp_sets_the_beams_length() {
+        // twoteam/behaviour_spec_two_team.md 11.1 (A): a 500 m lamp still lights a contact
+        // at 1500 m (its beam drawn 500 m); a 4 km lamp does not light one at 3 km.
         let mut s = scene(0.0, 1500.0);
         s.searchlights.lights[0].reach = 500.0;
+        s.searchlights.lights[0].color = 0xFFEEDD;
         s.sensors.force_hold(UnitId(1), UnitId(0));
         update(&mut s);
-        assert_eq!(s.searchlights.lights[0].target, None);
+        let b = beams(&s);
+        assert_eq!((b.len(), b[0].reach, b[0].color), (1, 500.0, 0xFFEEDD));
         let mut far = scene(0.0, 3000.0);
         far.searchlights.lights[0].reach = 4000.0;
-        far.searchlights.lights[0].color = 0xFFEEDD;
         far.sensors.force_hold(UnitId(1), UnitId(0));
         update(&mut far);
-        let b = beams(&far);
-        assert_eq!((b.len(), b[0].reach, b[0].color), (1, 4000.0, 0xFFEEDD));
+        assert_eq!(far.searchlights.lights[0].target, None);
     }
 
     #[test]
@@ -544,10 +604,12 @@ mod tests {
     }
 
     #[test]
-    fn a_rough_contact_sweeps_slowly_and_narrows_once_identified() {
+    fn a_remembered_contact_is_swept_wide_and_slowly() {
+        // 11.1 (A): a contact only remembered (the escort's hunt, no sensor holding it):
+        // ±45° at 1.5–4.5° a second.
         let mut s = scene(0.0, 1000.0);
         s.units[0].kind = UnitKind::Ship;
-        s.sensors.force_hold(UnitId(1), UnitId(0));
+        s.asw.rows[1].force_hunt(UnitId(0), DVec3::new(1000.0, 0.0, 0.0));
         let vague = run(&mut s, 0, 200.0);
         let widest = vague.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
         assert!((widest - SWEEP_VAGUE_DEG).abs() < 2.0, "{widest}");
@@ -556,18 +618,17 @@ mod tests {
             .map(|w| (w[1] - w[0]).abs() / DT)
             .fold(0.0_f64, f64::max);
         assert!(fastest <= SWEEP_RATE_MAX_DEG_S + 0.1, "{fastest}");
-        let firm = run(&mut s, (200.0 / DT) as u64, 200.0);
-        let widest = firm.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
-        assert!((widest - SWEEP_FIRM_DEG).abs() < 2.0, "{widest}");
     }
 
     #[test]
-    fn a_surfaced_boat_is_swept_an_aircraft_held_steady() {
+    fn an_aircraft_and_a_contact_in_sight_are_held_steady() {
+        // 11.1 (A): a contact the ship's own lookouts hold gets a steady beam at once, ships
+        // and boats alike; an aircraft too.
         let mut s = scene(0.0, 1000.0);
+        s.units[0].kind = UnitKind::Ship;
         s.sensors.force_hold(UnitId(1), UnitId(0));
         let offs = run(&mut s, 0, 200.0);
-        let widest = offs.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
-        assert!((widest - SWEEP_VAGUE_DEG).abs() < 2.0, "{widest}");
+        assert!(offs.iter().all(|a| a.abs() < 0.5), "{offs:?}");
         let mut s = scene(0.0, 1000.0);
         s.units[0].kind = UnitKind::Aircraft;
         s.bodies[0].position.y = 300.0;

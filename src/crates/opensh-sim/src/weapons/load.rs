@@ -70,8 +70,8 @@ pub struct SubmarineFit {
     pub aft_reload_seconds: f64,
     /// Seconds to move one torpedo from an external container (`External.Fore.xfer_time`).
     pub transfer_seconds: f64,
-    /// Seconds a tube's door stays open after a shot (`eject_time`;
-    /// [`super::EJECT_SECONDS`] for a set without the key).
+    /// The eject time (s): the torpedo slides out of the tube and starts its run at its end,
+    /// and the door then closes (`eject_time`, [`eject_seconds`]).
     pub eject_seconds: f64,
     /// Places of the stores (`Basic.cfg` counts); zero = as many as loaded.
     pub slots: StoreSlots,
@@ -102,6 +102,7 @@ pub fn load_torpedo_classes(vfs: &Vfs) -> Result<Vec<UnitClass>, DataError> {
     let sim = read_scene(vfs, TORPEDO_SIM)?;
     let dat = read_scene(vfs, TORPEDO_DAT).ok();
     let wakes = dat.as_ref().map(surface_wakes).unwrap_or_default();
+    let lengths = model_lengths(vfs, dat.is_some());
     let mut out = Vec::new();
     for c in &sim.controllers {
         let wrapped = match c.class.as_str() {
@@ -125,6 +126,9 @@ pub fn load_torpedo_classes(vfs: &Vfs) -> Result<Vec<UnitClass>, DataError> {
             .unwrap_or_else(|| format!("type{}", params.type_index));
         params.propulsion = super::Propulsion::of_designation(&name);
         params.surface_wake = wakes.get(&name.to_ascii_lowercase()).copied();
+        if let Some(&length) = lengths.get(&c.target) {
+            params.length = length;
+        }
         out.push(UnitClass {
             name,
             model: TORPEDO_DAT.to_string(),
@@ -191,6 +195,40 @@ fn surface_wakes(dat: &Scene) -> BTreeMap<String, SurfaceWake> {
                     depths: pair("Height.MinHeight", "Height.MaxHeight"),
                 },
             );
+        }
+    }
+    out
+}
+
+/// The length (m) of each torpedo model of the library by its root node: the model's
+/// bounding box along its axis (Z; body, screws and pistol), measured on the geometry
+/// (`notes/content/units/weapon-models.md`: 7.1-7.5 m). Empty without the library model.
+fn model_lengths(
+    vfs: &Vfs,
+    has_dat: bool,
+) -> std::collections::HashMap<opensh_formats::container::ObjectId, f64> {
+    let mut out = std::collections::HashMap::new();
+    if !has_dat {
+        return out;
+    }
+    let mut cache = opensh_assets::AssetCache::new();
+    let mut b = opensh_assets::ModelBuilder::new(vfs, &mut cache);
+    b.set_geometry_only(true);
+    if b.add_file(TORPEDO_DAT, glam::Mat4::IDENTITY).is_err() {
+        return out;
+    }
+    let Ok(scene) = b.scene(TORPEDO_DAT) else {
+        return out;
+    };
+    for root in scene.roots() {
+        let Some(node) = b.node_from(TORPEDO_DAT, root.id) else {
+            continue;
+        };
+        if let Some(bounds) = b.model().subtree_bounds(node) {
+            let length = f64::from(bounds.max.z - bounds.min.z);
+            if length > 0.0 {
+                out.insert(root.id, length);
+            }
         }
     }
     out
@@ -465,11 +503,17 @@ fn torpedo_system(vfs: &Vfs, path: &str) -> Result<TorpedoSystem, DataError> {
         fore_load: f("Rooms.Fore.load_time"),
         aft_load: f("Rooms.Aft.load_time"),
         transfer: f("External.Fore.xfer_time"),
-        eject: tree
-            .number("eject_time")
-            .filter(|t| t.is_finite() && *t >= 0.0)
-            .unwrap_or(super::EJECT_SECONDS),
+        eject: eject_seconds(tree.number("eject_time")),
     })
+}
+
+/// The eject time of a torpedo system's `eject_time` (s): [`super::EJECT_SECONDS`] when not
+/// set (absent, zero or not a number), never under [`super::EJECT_MIN_SECONDS`]
+/// (twoteam/behaviour_spec_two_team.md 3.4 (A)).
+pub(super) fn eject_seconds(data: Option<f64>) -> f64 {
+    data.filter(|t| t.is_finite() && *t > 0.0)
+        .unwrap_or(super::EJECT_SECONDS)
+        .max(super::EJECT_MIN_SECONDS)
 }
 
 /// Finds a submarine unit by folder name or `ClassName`: (folder, cfg path, cfg).

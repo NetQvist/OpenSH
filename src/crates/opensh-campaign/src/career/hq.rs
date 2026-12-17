@@ -44,7 +44,7 @@ pub fn replies(
     if wrong {
         return texts
             .get(WRONG_SHIP)
-            .map(|l| format!("BdU: {l}"))
+            .map(|l| texts.hq_line(&l))
             .into_iter()
             .collect();
     }
@@ -59,7 +59,7 @@ pub fn replies(
             out.push(l);
         }
     }
-    out.into_iter().map(|l| format!("BdU: {l}")).collect()
+    out.into_iter().map(|l| texts.hq_line(&l)).collect()
 }
 
 /// The packs' "occasional communications" (4851–4858): headquarters' plain
@@ -74,7 +74,9 @@ pub const WEATHER_ACK: u32 = 4853;
 /// names weather news, [`WEATHER_ACK`]); `None` where the set lacks it (stock). The report
 /// changes nothing else.
 pub fn weather_reply(texts: &WorldTexts) -> Option<String> {
-    texts.get(WEATHER_ACK).map(|l| format!("BdU: {l}"))
+    // A plain log entry: no sender, no radio heading (twoteam/crew_reports_spec_two_team.md
+    // 8.3 (A)).
+    texts.get(WEATHER_ACK)
 }
 
 /// Headquarters' reply to a status report of a patrol that has sunk `tonnage` so far (the
@@ -89,7 +91,7 @@ pub fn status_reply(texts: &WorldTexts, seed: u64, n: u64, tonnage: f64) -> Opti
     } else {
         Some(roll_line(texts, ACKNOWLEDGEMENTS, seed, n)).filter(|l| !l.is_empty())
     }?;
-    Some(format!("BdU: {line}"))
+    Some(texts.hq_line(&line))
 }
 
 /// The status report's reply for a patrol without tonnage ("Be more aggressive!", string
@@ -145,7 +147,7 @@ impl StatusReplies {
         } else {
             STATUS_NO_TONNAGE
         };
-        texts.get(id).map(|l| format!("BdU: {l}"))
+        texts.get(id).map(|l| texts.hq_line(&l))
     }
 }
 
@@ -157,7 +159,7 @@ mod tests {
     #[test]
     fn status_reply_grades_the_patrol() {
         let t = WorldTexts::from_table(StringTable::parse(
-            b"[STRINGS]\r\n4838=Results noted (a).\t; 20000- 40000t\r\n4840=Results noted (b).\r\n\
+            b"[STRINGS]\r\n4193=BdU\r\n4838=Results noted (a).\t; 20000- 40000t\r\n4840=Results noted (b).\r\n\
               4851=Noted.\r\n",
         ));
         assert_eq!(
@@ -174,15 +176,18 @@ mod tests {
 
     #[test]
     fn weather_reply_only_where_the_set_has_the_line() {
-        let t = WorldTexts::from_table(StringTable::parse(b"[STRINGS]\r\n4853=Weather noted.\r\n"));
-        assert_eq!(weather_reply(&t).as_deref(), Some("BdU: Weather noted."));
+        let t = WorldTexts::from_table(StringTable::parse(
+            b"[STRINGS]\r\n4193=BdU\r\n4853=Weather noted.\r\n",
+        ));
+        // A plain log entry, no sender (twoteam/crew_reports_spec_two_team.md 8.3 (A)).
+        assert_eq!(weather_reply(&t).as_deref(), Some("Weather noted."));
         assert!(weather_reply(&WorldTexts::default()).is_none());
     }
 
     #[test]
     fn replies_follow_the_grades() {
         let t = WorldTexts::from_table(StringTable::parse(
-            b"[STRINGS]\r\n4835=Enemies only.\r\n4838=Results noted (c).\t; 20000- 40000t\r\n\
+            b"[STRINGS]\r\n4193=BdU\r\n4835=Enemies only.\r\n4838=Results noted (c).\t; 20000- 40000t\r\n\
               4843=Results noted (d).\r\n4844=Results noted (e).\r\n",
         ));
         assert_eq!(
@@ -201,7 +206,7 @@ mod tests {
     #[test]
     fn status_replies_come_late_and_once_per_two_hours() {
         let t = WorldTexts::from_table(StringTable::parse(
-            b"[STRINGS]\r\n4197=More!\r\n4198=Well done.\r\n",
+            b"[STRINGS]\r\n4193=BdU\r\n4197=More!\r\n4198=Well done.\r\n",
         ));
         let mut s = StatusReplies::default();
         let t0 = CampaignTime(10_000);

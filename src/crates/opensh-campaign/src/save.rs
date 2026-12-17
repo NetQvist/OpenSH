@@ -14,8 +14,6 @@
 //! - `[barracks]` (tier, next id, promotions and medals to hand out), `[man <id>]` per crewman
 //!   and `[recruit <id>]` per man in base;
 //! - `[awards]` (`Decoration<k>=index|time`) and `[log]` (`Entry<k>=time|kind|fields`);
-//! - `[other boats]` (`Boat<k>=name|ships|tonnage`): the other boats' sinkings over the
-//!   career, for the aces list (absent when there are none).
 //!
 //! The parts after `[patrol <n>]` are optional: a career without them gets the year's
 //! default fit and a starting crew from the data (`CareerData::complete`).
@@ -157,7 +155,9 @@ pub fn to_doc(c: &Career) -> SaveDoc {
                 pair(u8::from(p.objectives.0), u8::from(p.objectives.1)),
             )
             .set("Renown", p.renown)
-            .set("Hull", p.hull);
+            .set("Hull", p.hull)
+            .set("Deaths", p.deaths)
+            .set("Completed", p.completed);
         for (k, kill) in p.kills.iter().enumerate() {
             s.set(&format!("Kill{k}"), kill_line(kill));
         }
@@ -174,15 +174,6 @@ pub fn to_doc(c: &Career) -> SaveDoc {
     let l = doc.section_mut("log");
     for (k, e) in c.log.iter().enumerate() {
         l.set(&format!("Entry{k}"), log_line(e));
-    }
-    if !c.other_boats.is_empty() {
-        let o = doc.section_mut("other boats");
-        for (k, b) in c.other_boats.iter().enumerate() {
-            o.set(
-                &format!("Boat{k}"),
-                format!("{}|{}|{}", b.name, b.ships, b.tonnage),
-            );
-        }
     }
     doc
 }
@@ -536,6 +527,10 @@ fn patrol(s: &DocSection, number: u32) -> Result<PatrolRecord, SaveError> {
             .collect(),
         renown: or(s, "Renown", 0.0),
         hull: or(s, "Hull", 1.0),
+        deaths: or(s, "Deaths", 0u32),
+        // Saves from before the mark: a patrol that ended the career lost the boat; the
+        // others ended in a base.
+        completed: or(s, "Completed", true),
     })
 }
 
@@ -610,27 +605,6 @@ fn log_of(doc: &SaveDoc) -> Vec<LogEntry> {
         .unwrap_or_default()
 }
 
-/// The other boats' standings.
-fn other_boats_of(doc: &SaveDoc) -> Vec<crate::awards::OtherBoat> {
-    doc.section("other boats")
-        .map(|s| {
-            (0..10_000)
-                .map_while(|k| s.get(&format!("Boat{k}")))
-                .filter_map(|v| {
-                    let mut p = v.rsplitn(3, '|');
-                    let tonnage = p.next()?.trim().parse().ok()?;
-                    let ships = p.next()?.trim().parse().ok()?;
-                    Some(crate::awards::OtherBoat {
-                        name: p.next()?.to_string(),
-                        ships,
-                        tonnage,
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// How the career ended, if it did.
 fn ended_of(c: &DocSection) -> Option<CareerEnd> {
     match c.get("Ended").unwrap_or("") {
@@ -672,7 +646,7 @@ pub fn from_doc(doc: &SaveDoc) -> Result<Career, SaveError> {
         barracks: barracks_from_doc(doc),
         decorations: decorations_of(doc),
         log: log_of(doc),
-        other_boats: other_boats_of(doc),
+        patrol_deaths: 0,
         captain: c.get("Captain").unwrap_or("").to_string(),
         flotilla: c.parse("Flotilla")?,
         flotilla_string: or(c, "FlotillaString", 0),

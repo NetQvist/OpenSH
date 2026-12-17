@@ -65,7 +65,8 @@ fn real_supplies_viic_fuel_range() {
             let used = before - s.supplies.fuel(id);
             let speed = s.bodies[id.index()].speed / KNOT;
             let nm = 0.5 / used * speed;
-            let law = fuel::range_at(&table, kt * KNOT).unwrap() / NAUTICAL_MILE;
+            let law =
+                fuel::range_at(&table, p.ship.max_speed(), kt * KNOT).unwrap() / NAUTICAL_MILE;
             println!("{label} VIIC: {kt:.0} kt ({speed:.2} made good) {nm:.0} nm, law {law:.0} nm");
             assert!(
                 (nm - law).abs() < 0.02 * law,

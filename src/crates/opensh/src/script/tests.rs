@@ -142,7 +142,7 @@ fn rejects_bad_entries() {
         "t=x:surface",
         "t=-1:surface",
         "t=1 surface",
-        "dive",
+        "dive now",
         "course",
         "course abc",
         "telegraph warp",

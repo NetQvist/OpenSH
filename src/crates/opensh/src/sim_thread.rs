@@ -617,6 +617,12 @@ impl Runner {
             .patrol
             .as_mut()
             .is_some_and(|p| p.after_tick(&mut self.state, &self.events[first..], &requests));
+        // A radio contact report about something near the boat cuts it once (`RadioReport`).
+        let radio_report = self
+            .patrol
+            .as_mut()
+            .is_some_and(|p| p.take_radio_cut())
+            .then_some(self.limits.radio_report);
         if let Some(r) = self.recorder.as_mut() {
             r.after_tick(&self.state);
         }
@@ -643,6 +649,7 @@ impl Runner {
             .limit(&self.events[first..], &self.state, self.compression)
             .into_iter()
             .chain(radio_cap)
+            .chain(radio_report)
             .chain(self.ceiling)
             .min()
             .filter(|&m| m < self.compression)

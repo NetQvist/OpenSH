@@ -1,4 +1,4 @@
-//! The acoustic model's pure functions: default sets, radiated noise, ranges, detection time,
+//! The acoustic model's pure functions: default sets, radiated noise, the detection rate,
 //! echo area, the listening geometry and contact descriptions (part of [`super`]).
 
 use super::*;
@@ -48,60 +48,145 @@ pub fn cavitation_speed(keel_depth: f64) -> f64 {
     CAVITATION_SPEED * (1.0 + keel_depth.max(0.0) / 10.0).sqrt()
 }
 
-/// Effective hydrophone range (m) of `set` against a target of radiated noise `noise`,
-/// for a listener moving at `own_speed` m/s with the set at `health` (0..1): set range ×
-/// range factor × (noise / sea noise)^(noise factors) × own-speed term. Sea noise = 1 +
-/// waves factors × (sea state − [`CALM_SEA_STATE`])² (rough seas drown the target,
-/// *guess of form*); own-speed term: [`OWN_SPEED_EXPONENT`].
-pub fn hydrophone_range(
-    cfg: &AcousticConfig,
-    env: &SensorEnvironment,
-    set: &AcousticSet,
-    own_speed: f64,
-    noise: f64,
-    health: f64,
-) -> f64 {
-    let f = &cfg.hydrophone;
-    let kn = (f.noise * f.family_noise).max(0.0);
-    let kw = (f.waves * f.family_waves).clamp(0.0, 1.0);
-    let rough = (env.sea_state.clamp(0.0, 9.0) - CALM_SEA_STATE).max(0.0);
-    let sea_noise = 1.0 + kw * rough * rough;
-    let loud = (noise / sea_noise).clamp(0.0, 1.0).powf(kn);
-    let v = (own_speed.abs() / f.speed_reference.max(0.1)).min(2.0);
-    let own = (1.0 - f.family_speed * v.powf(OWN_SPEED_EXPONENT)).max(0.0);
-    set.max_range * f.range_factor * loud * own * health.clamp(0.0, 1.0)
+/// What a listener has of one target this tick: the terms both detection rules read
+/// (`sensors::detect`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Heard {
+    /// Distance to the target (m; the listening geometry's range).
+    pub distance: f64,
+    /// The target's radiated noise (1 = a surface ship at the hydrophone's reference
+    /// speed; [`radiated_noise`]).
+    pub noise: f64,
+    /// The hull area the target presents to the sonar (m²; [`echo_area`]).
+    pub area: f64,
+    /// The listener's own speed (m/s), and as the crew's own-speed term counts it (knots ÷
+    /// (screws × top speed in m/s)).
+    pub own_speed: f64,
+    pub own_share: f64,
+    /// The target's share of its full revolutions (the crew's noise term against the
+    /// set's `RPMDetLevel`).
+    pub revs: f64,
+    /// The target's height (m; the crew's waves term).
+    pub target_height: f64,
+    /// The sea where the listener is: the enemy's wave figure and the crew's wave height
+    /// (m) (`detect::wave_figure`).
+    pub waves: f64,
+    pub wave_height: f64,
+    /// The set's health times its crew factor and the data set's extra factors (0..1).
+    pub health: f64,
 }
 
-/// Effective sonar range (m) of `set` against a target presenting `area` m² of hull, for
-/// a sender moving at `own_speed` m/s: × (area / reference)^(¼ × aspect weight)
-/// (two-way spreading), × (1 − (own speed / speed factor)⁴), × the waves term.
-pub fn sonar_range(
-    cfg: &AcousticConfig,
-    env: &SensorEnvironment,
-    set: &AcousticSet,
-    own_speed: f64,
-    area: f64,
-    health: f64,
-) -> f64 {
-    let f = &cfg.sonar;
-    let aspect = if f.surface_reference > 0.0 {
-        (area.max(0.0) / f.surface_reference)
-            .powf(0.25 * f.family_aspect)
-            .clamp(ASPECT_TERM.0, ASPECT_TERM.1)
-    } else {
-        1.0
-    };
-    let own = (1.0 - (own_speed.abs() / f.speed_reference.max(0.1)).powi(4)).max(0.0);
-    let kw = (f.waves * f.family_waves).clamp(0.0, 1.0);
-    let waves = 1.0 - kw * (env.sea_state / 9.0).clamp(0.0, 1.0);
-    (set.max_range * f.range_factor * aspect * own * waves * health.clamp(0.0, 1.0))
-        .min(set.max_range * f.range_factor)
+/// Which rule a listener follows: the enemy's, or the player's crew's (with or without
+/// "Realistic sensors").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rule {
+    /// The enemy's (twoteam/ai_escorts_spec_two_team.md 2.3–2.5 (A)).
+    Ai,
+    /// The player's crew's (2.5, the player's crew (A)); `realistic`: all terms count.
+    Crew { realistic: bool },
 }
 
-/// Time (s) to detect at `range` with effective range `max_range` for a family.
-pub fn acoustic_detection_time(f: &AcousticFamily, range: f64, max_range: f64) -> Option<f64> {
-    (range <= max_range && max_range > 0.0)
-        .then(|| f.detection_time * (1.0 + range / (f.sensitivity.max(1e-6) * max_range)))
+impl AcousticFamily {
+    /// The `Sim.cfg` keys of the enemy's rule for this family (2.4 (D, A)): waves, own
+    /// speed, the hydrophone's noise and the sonar's echo area.
+    pub fn ai_keys(&self, kind: AcousticKind) -> crate::sensors::detect::AiKeys {
+        crate::sensors::detect::AiKeys {
+            detection_time: self.detection_time,
+            sensitivity: self.sensitivity,
+            waves: self.waves,
+            surface: if kind == AcousticKind::Sonar {
+                self.surface_reference
+            } else {
+                0.0
+            },
+            own_speed: self.speed_reference,
+            noise: if kind == AcousticKind::Hydrophone {
+                self.noise
+            } else {
+                0.0
+            },
+            ..Default::default()
+        }
+    }
+
+    /// The `Sensors.cfg` keys of the crew's rule for this family with the base rate of
+    /// `set`'s record (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A):
+    /// `detect::crew_base_rate` over the set's bearing sectors, both sides of the bow; no
+    /// `Detection time` fallback; stock hydrophone 340° ÷ 16° × 0.95 ÷ 30 s ≈ 0.67/s,
+    /// the answer's figure). The sweep's window is not turned for the acoustic sets: the
+    /// rate counts at every bearing they cover (A?: the answer gives the hydrophone's
+    /// figure as its average).
+    pub fn crew_keys(&self, set: &AcousticSet) -> crate::sensors::detect::CrewKeys {
+        let sweeping = set.beam > 0.0;
+        let sectors = (2.0 * (set.bearings.1 - set.bearings.0)).clamp(0.0, std::f64::consts::TAU);
+        let base_rate = crate::sensors::detect::crew_base_rate(
+            set.sweep_period,
+            set.beam,
+            set.prob_in_beam,
+            sectors,
+        );
+        crate::sensors::detect::CrewKeys {
+            base_rate,
+            sweeping,
+            range: self.range_factor,
+            waves: self.family_waves,
+            own_speed: self.family_speed,
+            aspect: self.family_aspect,
+            noise: self.family_noise,
+            tracking: self.tracking_modifier,
+            decay: self.tracking_decay,
+            ..Default::default()
+        }
+    }
+}
+
+/// The rate per second at which `set` (a family `f` of kind `set.kind`) detects a target
+/// under `rule`: 0 outside the set's range band or where a term ends the chance.
+pub fn acoustic_rate(f: &AcousticFamily, set: &AcousticSet, rule: Rule, h: &Heard) -> f64 {
+    use crate::sensors::detect;
+    let (lo, hi) = (set.min_range, set.max_range);
+    if !(h.distance >= lo && h.distance <= hi) || hi <= lo {
+        return 0.0;
+    }
+    let health = h.health.clamp(0.0, 1.0);
+    match rule {
+        Rule::Ai => {
+            let k = f.ai_keys(set.kind);
+            let s = k.sensitivity_for(set.raw_sensitivity);
+            let look = detect::AiLook {
+                distance: h.distance,
+                band: (lo, hi),
+                visibility: f64::INFINITY,
+                light: 1.0,
+                waves: h.waves,
+                area: h.area,
+                target_speed: 0.0,
+                own_speed: h.own_speed,
+                noise: h.noise,
+            };
+            let strength = detect::ai_strength(&k, s, &look) * health;
+            detect::ai_rate(strength, s, k.detection_time)
+        }
+        Rule::Crew { realistic } => {
+            let k = f.crew_keys(set);
+            let look = detect::CrewLook {
+                distance: h.distance,
+                precise_range: set.precise_range.min(hi),
+                max_range: hi,
+                fog: None,
+                light: 1.0,
+                wave_height: h.wave_height,
+                target_height: h.target_height,
+                seen_area: 0.5 * h.area,
+                surface: set.surface,
+                own_speed: h.own_share,
+                enemy_speed: 0.0,
+                revs: (set.kind == AcousticKind::Hydrophone).then_some((h.revs, set.rpm_level)),
+                sensor_height: 0.0,
+            };
+            detect::crew_rate(&k, &look, realistic, None) * health
+        }
+    }
 }
 
 /// Hull area a target presents to a sonar on bearing `los_bearing` (m²): length × beam
@@ -157,10 +242,6 @@ pub(super) fn listening(set: &AcousticSet, listener_keel: f64) -> bool {
 /// Keel depth of a unit (m below the sea).
 pub(super) fn keel_depth(body: &Body, dims: Option<&HullProfile>) -> f64 {
     body.depth() + dims.map_or(0.0, |d| d.draft)
-}
-
-pub(super) fn is_submerged_boat(kind: UnitKind, body: &Body) -> bool {
-    kind == UnitKind::Submarine && body.depth() > crate::sensors::SURFACED_MAX_DEPTH
 }
 
 /// Report class of a unit.

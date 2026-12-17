@@ -198,6 +198,9 @@ pub struct EventCam {
     active: Option<play::Active>,
     /// The player's torpedo whose run shot starts at the time.
     cruise_due: Option<(UnitId, f64)>,
+    /// Ships lost near the player whose sinking shot waits for the hull to go under
+    /// ([`play::SINK_SHOT_DEPTH_SHARE`]), with the time of the loss.
+    sinking_due: Vec<(UnitId, f64)>,
 }
 
 impl EventCam {

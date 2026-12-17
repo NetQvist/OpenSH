@@ -140,7 +140,7 @@ can end with `SimEventKind::Attention` events (enemy contact, damage, explosions
 launches nearby, the player's torpedo hitting, a sinking, a depth order reached; reasons and
 limits in `simulation/attention.md`, "Attention"), each with the highest compression it allows. The
 simulation thread checks every tick of a batch with the data set's limits
-(`profile::CompressionLimits::limit`: the data's `EnemyDetected`, `AirEnemyDetected` and
+(`profile::CompressionLimits::limit`: the data's `EnemyDetected`, `AirEnemyDetected` (a cut once per new contact) and
 `CriticalDamage` for those situations, else the simulation's own); when the limit is below the current compression it drops to it at once, ends the batch and publishes
 (the HUD and the window take the new compression from the publication). Raising it again is
 the player's choice. Headless runs have no compression, so nothing changes there.

@@ -44,7 +44,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
         for mi in 0..state.guns.rows[i].mounts.len() {
             let station = state.guns.rows[i].mounts[mi].station;
-            if !usable(state, id, station) {
+            // A boat's flak mount works by its own men (twoteam/crew_spec_two_team.md 3.5).
+            let mount_crew = flak_mount_crew(state, id, mi);
+            if !usable(state, id, station) || mount_crew == Some(0.0) {
                 state.guns.rows[i].mounts[mi].target = None;
                 continue;
             }
@@ -58,7 +60,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 }
                 continue;
             }
-            let target = choose_target(state, id, &state.guns.rows[i].mounts[mi]);
+            let target = if picks_now(state, id) {
+                choose_target(state, id, &state.guns.rows[i].mounts[mi])
+            } else {
+                kept_target(state, state.guns.rows[i].mounts[mi].target)
+            };
             let Some(t) = target else {
                 state.guns.rows[i].mounts[mi].target = None;
                 // No unit to engage: a land site, if ordered or in reach firing at will.
@@ -79,7 +85,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             let tb = state.bodies[t.index()];
             let bearing = crate::air::flight::bearing(body.position, tb.position);
             let relative = (bearing - body.heading).rem_euclid(std::f64::consts::TAU);
-            let crew = crate::crew::efficiency(state, id, station.system()).max(0.0);
+            let crew = mount_crew
+                .unwrap_or_else(|| crate::crew::efficiency(state, id, station.system()))
+                .max(0.0);
             let disabled = mount_health(state, id, mi) <= MOUNT_DISABLED;
             let solution = solution_elevation(state, id, mi, t);
             let m = &mut state.guns.rows[i].mounts[mi];
@@ -212,6 +220,28 @@ pub fn in_sector(lo: f64, hi: f64, relative: f64) -> bool {
     } else {
         r >= lo || r <= hi
     }
+}
+
+/// Whether `id`'s guns choose their targets this tick: an enemy ship's or AI boat's only
+/// at its detection rounds (twoteam/ai_escorts_spec_two_team.md 2.1 (A):
+/// `sensors::detect::Rounds`), everyone else's (the player's boats and ships, aircraft)
+/// every tick.
+fn picks_now(state: &SimState, id: UnitId) -> bool {
+    let info = &state.units[id.index()];
+    let enemy = !info.player
+        && !state.guns.rows[id.index()].player
+        && matches!(info.kind, UnitKind::Ship | UnitKind::Submarine);
+    !enemy || state.sensors.rounds.acts(id, state.tick)
+}
+
+/// The target a mount keeps between its unit's rounds: the one it is laid on while that is
+/// alive and, a boat, still surfaced (*our reading*: the round re-picks, the mount does not
+/// fire at a dived boat in between).
+fn kept_target(state: &SimState, target: Option<UnitId>) -> Option<UnitId> {
+    target.filter(|t| {
+        let u = &state.units[t.index()];
+        u.alive && (u.kind != UnitKind::Submarine || surfaced_boat(state, *t))
+    })
 }
 
 /// The ammunition slot a mount uses against `t`, if any is left.

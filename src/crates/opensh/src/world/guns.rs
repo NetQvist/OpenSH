@@ -72,22 +72,13 @@ pub struct GunRig {
     /// ([`opensh_assets::Turret::wreck`]; empty without one).
     intact_instances: Vec<usize>,
     wreck_instances: Vec<usize>,
-    /// How far (m) the intact gun sinks into the deck: its height.
-    sink_depth: f32,
 }
 
-/// Seconds the intact gun takes to sink into the deck once its mount is wrecked
-/// (*guess*, `documentation/open-values/`).
-pub const WRECK_SINK_TIME: f64 = 4.0;
-
-/// A rig's sunk share (0..1) after `seconds`: growing while its mount is `wrecked` (at once
-/// without a time step), back to whole when it is not (repaired).
-fn sunk_share(share: f32, wrecked: bool, seconds: Option<f64>) -> f32 {
-    if !wrecked {
-        return 0.0;
-    }
-    let step = seconds.map_or(1.0, |s| s.max(0.0) / WRECK_SINK_TIME);
-    (f64::from(share) + step).min(1.0) as f32
+/// A rig's gone share (0 whole, 1 gone): the intact gun vanishes at once when its mount is
+/// `wrecked` (`twoteam/behaviour_spec_two_team.md` 7.4 (A)), and is whole again when it is
+/// not (repaired).
+fn sunk_share(wrecked: bool) -> f32 {
+    if wrecked { 1.0 } else { 0.0 }
 }
 
 /// A transform that shrinks an instance to a point: how a wreck stays out of sight while
@@ -138,7 +129,6 @@ impl GunRig {
                     }
                 }
                 let (mut intact_instances, mut wreck_instances) = (Vec::new(), Vec::new());
-                let mut sink_depth = 0.0;
                 if let Some(w) = t.wreck {
                     let (whole, wreck) = (subtree(model, t.root), subtree(model, w));
                     for (p, range) in model.parts.iter().zip(parts) {
@@ -148,9 +138,6 @@ impl GunRig {
                             intact_instances.extend(range.clone());
                         }
                     }
-                    sink_depth = model
-                        .subtree_bounds(t.root)
-                        .map_or(0.0, |b| b.max.y - b.min.y);
                 }
                 let aim = barrel_pivot.unwrap_or(train_pivot);
                 let bore = aim.transform_vector3(Vec3::NEG_Z).normalize_or_zero();
@@ -180,7 +167,6 @@ impl GunRig {
                     bore,
                     intact_instances,
                     wreck_instances,
-                    sink_depth,
                 })
             })
             .collect()
@@ -396,8 +382,9 @@ type MountAim<'a> = (&'a GunParams, Option<(UnitPose, bool)>, bool);
 /// Lays `rigs` (their lays in `lays`) of a mount standing at `pose` on the targets of the
 /// simulation's `mounts` (in mount order: the n-th rig of a gun name is the n-th mount of
 /// that name); the rig carrying `player`'s eye follows the view instead. A wrecked mount
-/// (the third of its tuple) stays at rest and its rig's `sunk` share (0..1) grows over
-/// [`WRECK_SINK_TIME`] (at once without a time step).
+/// (the third of its tuple) keeps the lay it had (the wreck copies it once, at the
+/// destruction; `twoteam/behaviour_spec_two_team.md` 7.4 (A)) and its rig's `sunk` share
+/// goes to 1 at once.
 fn lay_rigs(
     rigs: &[GunRig],
     lays: &mut Vec<Lay>,
@@ -418,9 +405,8 @@ fn lay_rigs(
             .nth(*nth);
         *nth += 1;
         let wrecked = !rig.wreck_instances.is_empty() && mount.is_some_and(|m| m.2);
-        *sunk = sunk_share(*sunk, wrecked, input.sim_seconds);
+        *sunk = sunk_share(wrecked);
         if *sunk > 0.0 {
-            *lay = Lay::default();
             continue;
         }
         let (want, seconds) = if let Some(p) = player.filter(|p| rig.carries(p.eye_node)) {
@@ -629,18 +615,21 @@ pub(crate) fn pose_instances(
 
 /// Swaps wrecked guns for their wreck models in a unit's drawn instances (from `first`; `rest`
 /// are the model's instances at rest): a wreck is shrunk out of sight while its mount is
-/// whole; once wrecked the wreck shows and the intact gun sinks into the deck by its
-/// `sunk` share (`None`: whole), and is gone at 1. `sink` false (a ship broken in two)
-/// keeps the intact guns up.
+/// whole; once wrecked the wreck shows, turned as the gun was when it was destroyed (its
+/// training, once; the wreck is a still model afterwards: twoteam/
+/// behaviour_spec_two_team.md 7.4 (A)), and the intact gun is gone at once. `laid` is the
+/// rigs' lays and their `sunk` shares (`None`: at rest, whole). `sink` false (a ship broken
+/// in two) keeps the intact guns up.
 pub(crate) fn pose_wrecks(
     out: &mut [DrawInstance],
     first: usize,
     rest: &[DrawInstance],
     rigs: &[GunRig],
-    sunk: Option<&[f32]>,
+    laid: (Option<&[Lay]>, Option<&[f32]>),
     sink: bool,
     transform: Mat4,
 ) {
+    let (lays, sunk) = laid;
     for (k, rig) in rigs.iter().enumerate() {
         if rig.wreck_instances.is_empty() {
             continue;
@@ -655,14 +644,16 @@ pub(crate) fn pose_wrecks(
             }
             continue;
         }
-        let down = Mat4::from_translation(Vec3::NEG_Y * rig.sink_depth * share);
-        for &i in &rig.intact_instances {
+        let lay = lays.and_then(|l| l.get(k)).copied().unwrap_or_default();
+        let (turn, _) = rig.transforms(lay);
+        for &i in &rig.wreck_instances {
             if let (Some(d), Some(r)) = (out.get_mut(first + i), rest.get(i)) {
-                d.transform = if share >= 1.0 {
-                    transform * hidden()
-                } else {
-                    transform * down * r.transform
-                };
+                d.transform = transform * turn * r.transform;
+            }
+        }
+        for &i in &rig.intact_instances {
+            if let Some(d) = out.get_mut(first + i) {
+                d.transform = transform * hidden();
             }
         }
     }

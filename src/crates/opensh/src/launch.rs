@@ -11,19 +11,16 @@
 //!   renderer's eject cloud. And per running torpedo (the nearest [`MAX_TRAILS`] within
 //!   [`TRAIL_RANGE`]) with a data trail generator, its screws' recent path: the renderer's
 //!   bubble trail.
-//! - [`adjust_poses`]: the simulation launches the torpedo at once from the bow's centre
-//!   line at its running speed; for the first seconds the torpedo is drawn instead coming
-//!   out of its tube mouth along the launch path ([`opensh_render::launch::travel`]),
-//!   blended back onto the simulated track between [`BLEND_START`] and [`BLEND_END`]
-//!   seconds. Only the picture moves: the simulation's track and hits are untouched.
+//!
+//! The torpedo itself is drawn where the simulation has it: inside its tube at the shot and
+//! sliding out over the eject time (`opensh_sim::weapons`), with no timing of its own. Its
+//! trail starts when its screws are out of the tube mouth.
 
 use glam::{DVec3, Vec3};
 use opensh_core::angle::wrap_pi_shifted;
-use opensh_core::math::smooth01_f64;
 use opensh_render::DataEffectId;
 use opensh_render::launch::{
     LAUNCH_LIFE, LaunchFrame, LaunchVisual, MAX_TRAILS, TrackPoint, TrailVisual, launch_direction,
-    travel,
 };
 use opensh_sim::UnitKind;
 use opensh_sim::snapshot::{UnitView, unit_in};
@@ -33,13 +30,6 @@ use crate::effects::EffectsTracker;
 use crate::world::{TORPEDO_HALF, World};
 use opensh_sim::pose::{UnitPose, pose_in};
 use opensh_sim::pose::{pose_point, pose_rotation};
-
-/// Seconds after the shot when the drawn torpedo starts to blend from the launch path onto
-/// its simulated track, and when it is fully on it (*our choice*: it has passed the
-/// observed camera ahead of the bow by 1.5 s; the torpedo camera follows from 2.25 s).
-pub const BLEND_START: f64 = 1.5;
-/// See [`BLEND_START`].
-pub const BLEND_END: f64 = 2.5;
 
 pub use opensh_present::launch::{Launch, record};
 
@@ -158,15 +148,26 @@ pub fn visuals(
             trail_samples((time, pose.position, pose.heading), effects.track(u.id));
         // Emitting since the screws left the tube, else since the torpedo was first seen.
         let start = match launch {
-            Some(l) => l.time + f64::from(screws_out(torpedo_speed(l, units))),
+            Some(l) => l.time,
             None => samples.last().map_or(time, |s| s.0),
         };
         if start >= time {
             continue;
         }
+        let tail_now = pose_point(pose, Vec3::new(0.0, 0.0, TORPEDO_HALF.z));
+        // The screws are out of the mouth when the tail lies beyond it along the tube.
+        let out_of_tube = |tail: DVec3, at: f64| {
+            tube.as_ref().is_none_or(|(_, t)| {
+                let mouth = t.mouth - (t.velocity * (time - at) as f32).as_dvec3();
+                let d = t.direction.as_dvec3();
+                (tail - mouth).dot(DVec3::new(d.x, 0.0, d.z)) >= 0.0
+            })
+        };
+        if !out_of_tube(tail_now, time) {
+            continue;
+        }
         let first = out.track.len() as u32;
         // Now: the drawn torpedo's screws.
-        let tail_now = pose_point(pose, Vec3::new(0.0, 0.0, TORPEDO_HALF.z));
         out.track.push(TrackPoint {
             ago: 0.0,
             position: (tail_now - origin).as_vec3(),
@@ -174,22 +175,11 @@ pub fn visuals(
         let mut ago = TRAIL_STEP;
         while ago <= TRAIL_SPAN && time - ago >= start {
             let at = time - ago;
-            let Some(mut tail) = sim_tail(&samples, at) else {
+            let Some(tail) = sim_tail(&samples, at) else {
                 break;
             };
-            // While leaving the tube the torpedo is drawn along the launch path.
-            if let Some((l, tube)) = &tube {
-                let since = at - l.time;
-                if since < BLEND_END {
-                    let mouth = tube.mouth - (tube.velocity * (time - at) as f32).as_dvec3();
-                    let along = f64::from(travel(since as f32, torpedo_speed(l, units)))
-                        - 2.0 * f64::from(TORPEDO_HALF.z);
-                    let drawn = mouth + tube.direction.as_dvec3() * along;
-                    tail = drawn.lerp(
-                        tail,
-                        smooth01_f64((since - BLEND_START) / (BLEND_END - BLEND_START)),
-                    );
-                }
+            if !out_of_tube(tail, at) {
+                break;
             }
             out.track.push(TrackPoint {
                 ago: ago as f32,
@@ -208,17 +198,6 @@ pub fn visuals(
         });
     }
     out
-}
-
-/// Seconds after the shot when a torpedo running at `speed` has its screws out of the tube
-/// (its nose a torpedo length beyond the mouth on [`travel`]'s path).
-fn screws_out(speed: f32) -> f32 {
-    let length = 2.0 * TORPEDO_HALF.z;
-    let mut t = opensh_render::launch::EJECT_DELAY;
-    while travel(t, speed) < length && t < LAUNCH_LIFE {
-        t += 0.01;
-    }
-    t
 }
 
 /// A torpedo's path samples, newest first (time, reference point, heading): the drawn pose
@@ -254,51 +233,15 @@ fn sim_tail(samples: &[(f64, DVec3, f64)], at: f64) -> Option<DVec3> {
     })
 }
 
-/// Draws each torpedo of the last [`BLEND_END`] seconds coming out of its tube (see the
-/// module notes): its pose follows the launch path, then blends onto the simulated one.
-pub fn adjust_poses(
-    launches: &[Launch],
-    time: f64,
-    units: &[UnitView],
-    poses: &mut [UnitPose],
-    world: &World,
-) {
-    for l in launches {
-        let age = time - l.time;
-        if !(0.0..BLEND_END).contains(&age) {
-            continue;
-        }
-        let Some(tube) = tube_of(l, units, poses, world) else {
-            continue;
-        };
-        let speed = torpedo_speed(l, units);
-        let Some(pose) = poses.iter_mut().find(|p| p.id == l.torpedo) else {
-            continue;
-        };
-        // The torpedo's middle half its length behind its nose on the launch path.
-        let nose = f64::from(travel(age as f32, speed));
-        let along = nose - f64::from(TORPEDO_HALF.z);
-        let drawn = tube.mouth + tube.direction.as_dvec3() * along;
-        let d = tube.direction;
-        let heading = f64::from(d.x).atan2(-f64::from(d.z));
-        let pitch = f64::from(d.y.clamp(-1.0, 1.0).asin());
-        let w = smooth01_f64((age - BLEND_START) / (BLEND_END - BLEND_START));
-        pose.position = drawn.lerp(pose.position, w);
-        pose.heading = heading + wrap_pi_shifted(pose.heading - heading) * w;
-        pose.pitch = pitch + (pose.pitch - pitch) * w;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn launch_paths_wrap_and_blend_smoothly() {
+    fn launch_paths_wrap() {
         assert!(
             (wrap_pi_shifted(3.5 * std::f64::consts::PI) + 0.5 * std::f64::consts::PI).abs() < 1e-9
         );
-        assert!((smooth01_f64(0.5) - 0.5).abs() < 1e-12);
     }
 
     /// The trail starts at the drawn torpedo's screws, not ahead of them: the display

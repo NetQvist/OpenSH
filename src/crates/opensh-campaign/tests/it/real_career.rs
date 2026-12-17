@@ -72,7 +72,7 @@ fn every_flotilla_has_bases_and_patrol_grids() {
                     "{label}: F{} {y}-{m}: no base",
                     f.index
                 );
-                let grid = f.patrol_grid(t, 3, 1);
+                let grid = f.patrol_grid(t, 3, 1, 0);
                 assert!(
                     grid.is_some(),
                     "{label}: F{} {y}-{m:02}: no placeable patrol grid in {:?}",

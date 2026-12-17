@@ -121,7 +121,6 @@ subsystems! {
     "sea" => sea,
     "seabed" => seabed,
     "avoid" => avoid,
-    "ram" => ram,
     "collisions" => collisions,
     "weapons" => weapons,
     "tdc" => tdc,

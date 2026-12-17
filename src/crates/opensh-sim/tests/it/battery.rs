@@ -90,15 +90,54 @@ fn endurance_at_each_telegraph_step() {
     assert!(table.windows(2).all(|w| w[0].0 > w[1].0), "{table:?}");
 }
 
-/// twoteam/behaviour_spec_two_team.md 1.1 (A): the top speed falls with the charge.
+/// twoteam/behaviour_spec_two_team.md 1.1 (A, answered 2026-12-17): the top speed falls with
+/// the charge, no plateau; battery damage cuts the power, not the capacity.
 #[test]
 fn top_speed_falls_with_the_charge() {
-    use opensh_sim::physics::model::battery_speed_factor as f;
-    for (soc, share) in [(0.5, 0.8), (0.3, 2.0 / 3.0), (0.2, 0.5), (0.05, 1.0 / 6.0)] {
-        assert!((f(soc) - share).abs() < 1e-9, "{soc}");
+    use opensh_sim::physics::model::battery_speed_factor;
+    let f = |soc| battery_speed_factor(soc, 1.0);
+    for (soc, share) in [
+        (0.9, 0.99),
+        (0.75, 0.96),
+        (0.6, 0.89),
+        (0.5, 0.8),
+        (0.3, 0.63),
+        (0.2, 0.5),
+        (0.05, 1.0 / 6.0),
+    ] {
+        assert!((f(soc) - share).abs() < 1e-9, "{soc}: {}", f(soc));
     }
     assert!(f(0.1) < 1.0 / 3.0 && f(1.0) == 1.0 && f(0.0) == 0.0);
-    // Flank at 50 % charge (draining) settles near four fifths of the full-charge speed; damaged batteries drain faster.
+    // One of the two battery zones wrecked (health 0.5): about 0.62 at full charge; both
+    // wrecked: no electric drive.
+    assert!((battery_speed_factor(1.0, 0.5) - 0.62).abs() < 0.01);
+    assert_eq!(battery_speed_factor(1.0, 0.0), 0.0);
+    // Damage takes capacity (one zone wrecked: the charge held to half) but does not drain
+    // the battery faster (twoteam/behaviour_spec_two_team.md 1.2 (A),
+    // twoteam/diving_spec_two_team.md 11.2 (A)).
+    let used = |health: f64| {
+        let (mut s, id) = boat(50.0, 4.0);
+        if health < 1.0 {
+            s.damage
+                .set_system_health(id, BoatSystem::Batteries, health);
+        }
+        let mut events = Vec::new();
+        let slow = order(id, Command::Telegraph(EngineOrder::Slow));
+        run(
+            &mut s,
+            &[order(id, Command::Depth(50.0)), slow],
+            600.0,
+            &mut events,
+        );
+        1.0 - s.physics.battery(id)
+    };
+    let (sound, damaged) = (used(1.0), used(0.5));
+    println!("10 min at slow: battery used {sound:.5} sound, {damaged:.5} half damaged");
+    assert!(
+        (damaged - (0.5 + sound)).abs() < 1e-3,
+        "{damaged} vs {sound}"
+    );
+    // Flank at 50 % charge (draining) settles near four fifths of the full-charge speed.
     let settled = |soc: f64| {
         let (mut s, id) = boat(50.0, 4.0);
         s.physics.set_battery(id, soc);
@@ -160,9 +199,15 @@ fn stress_battery_recharge_curve_on_the_surface_at_any_speed() {
         assert!((half - 0.5).abs() < 0.01, "{half}");
         assert!((0.79..0.86).contains(&four), "{four}");
         assert_eq!(full, 1.0);
-        // Charging does not slow the boat: flank stays at the data's 17 kt.
+        // While the charge runs one diesel charges and only the other drives: flank falls
+        // to about 17 kt × ∛½ = 13.5 kt (twoteam/behaviour_spec_two_team.md 1.3 (A?); the
+        // observer's report that charging does not slow her is kept in the notes).
         if telegraph == EngineOrder::Flank {
-            assert!((speed - 17.0).abs() < 0.4, "{speed}");
+            assert!((speed - 13.5).abs() < 0.5, "{speed}");
+            // Full: the speed comes back up in a step.
+            run(&mut s, &[], 120.0, &mut events);
+            let after = s.bodies[id.index()].speed / KNOT;
+            assert!((after - 17.0).abs() < 0.4, "{after}");
         }
         marks.push((half, four));
     }
@@ -170,9 +215,10 @@ fn stress_battery_recharge_curve_on_the_surface_at_any_speed() {
     assert!((marks[0].0 - marks[1].0).abs() < 1e-9 && (marks[0].1 - marks[1].1).abs() < 1e-9);
 }
 
-/// A boat on the snorkel at 10 m keel and 4 kt (orders given), `wind` m/s with waves.
+/// A boat on the snorkel at 10.5 m keel (deeper than the snorkel rule's 10 m; the VIIC's
+/// snorkel depth is 10 m) and 4 kt (orders given), `wind` m/s with waves.
 fn snorkel_boat(wind: Option<f64>) -> (SimState, UnitId, Vec<SimEvent>) {
-    let (mut s, id) = boat(10.0, 4.0);
+    let (mut s, id) = boat(10.5, 4.0);
     if let Some(w) = wind {
         s.sea = opensh_sim::sea::Sea::new(
             opensh_ocean::SeaState::wind(w, opensh_sim::sea::wind_direction(90.0)),
@@ -184,7 +230,7 @@ fn snorkel_boat(wind: Option<f64>) -> (SimState, UnitId, Vec<SimEvent>) {
     step(
         &mut s,
         &[
-            order(id, Command::Depth(10.0)),
+            order(id, Command::Depth(10.5)),
             order(id, Command::Speed(4.0 * KNOT)),
             order(id, Command::Snorkel(true)),
         ],
@@ -209,13 +255,16 @@ fn snorkel_charges_as_on_the_surface() {
     assert!((snorkel - surfaced).abs() < 1e-3, "{snorkel} vs {surfaced}");
 }
 
+/// A data set's snorkel rule (OAE; twoteam/diving_spec_two_team.md 6.3 (A)): settled on the
+/// snorkel the telegraph is held to 0.45 of flank, 0.25 above the first wind, nothing above
+/// the second (the patch settings file's 10 and 13 m/s); stock: the diesels' full power.
 #[test]
-fn snorkel_wind_limits_from_the_data() {
+fn snorkel_rule_and_wind_limits_from_the_data() {
     let limits = SnorkelWind {
         slow: 10.0,
         max: 13.0,
     };
-    // Stock (no limit) in 11 m/s: flank on the snorkel makes the snorkel's 6 kt.
+    let top = opensh_sim::physics::snorkel_top_speed(&crate::common::viic_at(5.8, 4.53)) / KNOT;
     let flank_on_snorkel = |tuned: bool, wind: f64| {
         let (mut s, id, mut events) = snorkel_boat(Some(wind));
         if tuned {
@@ -235,19 +284,24 @@ fn snorkel_wind_limits_from_the_data() {
         )
     };
     let (on, kt, _) = flank_on_snorkel(false, 11.0);
-    println!("stock, 11 m/s: snorkelling {on}, {kt:.2} kt");
-    assert!(on && kt > 5.5, "{kt}");
-    // Above 10 m/s: at most Ahead Slow (0.40 of the snorkel's 6 kt); the order stands.
-    let (on, kt, ordered) = flank_on_snorkel(true, 11.0);
-    println!("limited, 11 m/s: snorkelling {on}, {kt:.2} kt");
+    println!("stock, 11 m/s: snorkelling {on}, {kt:.2} kt (top {top:.2})");
+    assert!(on && kt > 0.95 * top, "{kt}");
+    // The rule in a light wind: 0.45 of the snorkel's flank; the order stands.
+    let (on, kt, ordered) = flank_on_snorkel(true, 6.0);
+    println!("rule, 6 m/s: snorkelling {on}, {kt:.2} kt");
     assert!(on, "still snorkelling");
-    assert!((kt - 0.4 * 6.0).abs() < 0.2, "{kt}");
+    assert!((kt - 0.45 * top).abs() < 0.2, "{kt}");
     assert_eq!(ordered, EngineOrder::Flank);
-    // Above 13 m/s: no snorkel.
-    let (mut s, id, mut events) = snorkel_boat(Some(14.0));
-    s.tuning.snorkel_wind = Some(limits);
-    run(&mut s, &[], 60.0, &mut events);
-    assert!(!s.physics.snorkelling(id) && !s.physics.diesels_running(id));
+    // Above 10 m/s: 0.25.
+    let (on, kt, _) = flank_on_snorkel(true, 11.0);
+    println!("rule, 11 m/s: snorkelling {on}, {kt:.2} kt");
+    assert!(on && (kt - 0.25 * top).abs() < 0.2, "{kt}");
+    // Above 13 m/s: the telegraph held to nothing; the diesels still run on the snorkel.
+    let (on, kt, ordered) = flank_on_snorkel(true, 14.0);
+    println!("rule, 14 m/s: snorkelling {on}, {kt:.2} kt");
+    // Nothing drives her: she coasts down (quadratic drag, slow at the end).
+    assert!(on && kt < 0.6, "{kt}");
+    assert_eq!(ordered, EngineOrder::Flank);
 }
 
 /// The packs' overload law with a ten times higher base chance (shorter runs, the same

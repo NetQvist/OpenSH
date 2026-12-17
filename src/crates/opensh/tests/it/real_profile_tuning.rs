@@ -58,6 +58,9 @@ fn real_profile_tuning_oae() {
         assert_eq!(t.night_visibility, 0.5);
         assert!((t.periscope_blur_speed.unwrap() - 5.0 * KNOT).abs() < 1e-9);
         assert!((t.periscope_max_speed.unwrap() - 7.5 * KNOT).abs() < 1e-9);
+        // The global tuning file's random crush depth (twoteam/diving_spec_two_team.md 8.5).
+        assert_eq!(t.crush_depth_spread, Some(0.05));
+        assert!(t.crash_tank_fix);
         // the patch settings file Val20/21 (snorkel winds), Val9..16 (diesels), Val22/23 (bad weather).
         let w = t.snorkel_wind.expect("snorkel wind limits");
         assert_eq!((w.slow, w.max), (10.0, 13.0));
@@ -108,11 +111,14 @@ fn real_profile_tuning_gwx() {
         assert!(!t.hydrophone_deaf_on_snorkel && t.silent_seepage.is_none());
         assert!(t.storm_reload.is_some());
         assert_eq!(t.night_visibility, 0.5);
-        assert!((t.periscope_blur_speed.unwrap() - 4.5 * KNOT).abs() < 1e-9);
-        assert!((t.periscope_max_speed.unwrap() - 7.0 * KNOT).abs() < 1e-9);
-        // the patch settings file Val20/21, Val9..16, Val22/23.
-        let w = t.snorkel_wind.expect("snorkel wind limits");
-        assert_eq!((w.slow, w.max), (10.0, 15.0));
+        // The patch settings file holds the periscope speeds (Val18/19: 4.5, 7.0), but GWX
+        // ships the rule off (profile `[SENSORS] PeriscopeRule`;
+        // twoteam/diving_spec_two_team.md 7.2 (A)).
+        assert!(t.periscope_blur_speed.is_none() && t.periscope_max_speed.is_none());
+        assert!(t.crash_tank_fix && t.crush_depth_spread.is_none());
+        // the patch settings file Val9..16, Val22/23; its snorkel winds (Val20/21: 10, 15)
+        // stay unused, GWX shipping the snorkel rule off (profile `[DIVING] SnorkelRule`).
+        assert!(t.snorkel_wind.is_none());
         let d = t.diesel_overload.expect("diesel overload");
         assert_eq!((d.base, d.floor), (2e-4, 1e-6));
         assert_eq!(

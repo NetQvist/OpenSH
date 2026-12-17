@@ -137,6 +137,8 @@ pub fn attack_plot(state: &SimState, unit: UnitId) -> Option<AttackPlot> {
             let body = state.bodies[t.index()];
             let sound = TorpedoRun {
                 faults: Faults::NONE,
+                ejecting: 0.0,
+                dated: 0,
                 ..r.clone()
             };
             Some(RunningPlot {
@@ -198,6 +200,8 @@ pub fn torpedo_path(
         steering: Steering::start(&program),
         pistol: weapons::Pistol::Impact,
         faults: Faults::NONE,
+        ejecting: 0.0,
+        dated: 0,
     };
     predict(params, body, r)
 }

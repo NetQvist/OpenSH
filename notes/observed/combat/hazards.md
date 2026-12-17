@@ -205,3 +205,25 @@ position through its waypoints (`notes/formats/mis/README.md`); the net model ha
 its top (`AntiSubNet.dat`, our measurement of the model's bounds). No damage record or rule
 for the net is in any set (searched 2026-12-13: no `.zon`, `.sim` or cfg entry; the
 `.dsd` links only the two collision sounds).
+
+## Specification used (2026-12-17)
+
+The crush rule now follows twoteam/diving_spec_two_team.md 8.2, 8.3 (A): the effective crush
+depth is 10 m plus the rest of the hull's `.zon` `CrashDepth` (stock VIIC 346 m) times the
+hull's remaining strength, the wear starting at seven tenths of it and growing in a straight
+line to the `.zon`'s `CrashSpeed`. A healthy stock VIIC now starts to wear at about 244 m
+keel (observed about 240 m, agreeing); held at 300 m a stock VIIC (`CrashSpeed` 2 over 250
+hit points) was lost in about 1 min (observed 3½–4 min), at 350 m in about 40 s (observed
+about 2 min), and a hull at half strength fails at about half the depth
+(observed onset about 125 m at half hull). The analysis team's round-3 answer
+(twoteam/diving_spec_two_team.md 8.3 (A?)) keeps the observation: both observed times fit
+the rule with the loss at about 0.27 of `CrashSpeed` (no source for the factor found). With
+it a stock VIIC held at 300 m keel is lost in about 218 s and at 350 m in about 146 s
+(fixround, 2026-12-17, from the rule; not yet measured in a real-data run).
+
+The mine depth band now follows twoteam/behaviour_spec_two_team.md 11.2 (A): centred on
+`HeightIntervalMin`, OAE's `#23` and `#26` lie 10–20 m down. Measured (finaltest,
+2026-12-18, `real_hazards_brest_field_crossings`, same crossings as above): surfaced none in
+either field, periscope depth 0.32 / 0.40, keel at 30 m 0.15 / 0.14, `#36` surfaced 0.091.
+The observed figures above (0.05 / 0.08 surfaced, 1–1.5 at periscope depth, none at 30 m)
+stay recorded; the specification wins and the disagreement is with the analysis team.

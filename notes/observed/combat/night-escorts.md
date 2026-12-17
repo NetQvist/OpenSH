@@ -10,7 +10,19 @@ Observed by an agent playing the original stock game (2026-12-12). One mission m
 third (9–10 kn) towards three merchants 4 km north with two destroyers as escorts (2.5 and
 5.5 km north). Bridge view, 1024 x 768, compression 1x, a shot about every 6 s; three tries.
 Screenshots local only. The timings are in `documentation/simulation/escorts.md` ("Escorts at night"); this
-note keeps the look. Sizes measured from the screenshots (our measurements).
+note keeps the look. The timings stay recorded here and there: the observer decided (2026-12-17)
+that the two-team specification wins over our values fitted to observed detection timings
+(twoteam/ai_escorts_spec_two_team.md 2.3–2.5 (A)), while observations are still taken into
+account. The hull night-light floor fitted to these tries (sighted at about 2.3 km within a
+minute) was dropped from the enemy's detection; by the rule the destroyers see the boat
+bow-on near 800 m after about 145 s on average (estimate), a disagreement put to the
+analysis team. Their round-3 answer (twoteam/answers_round3_detect.md, observed night escorts
+(A for the rule, A? for the reconciliation)) keeps the rule and expects the boat on diesels to
+be heard first; built exactly so, OpenSH's escorts at the sky clock's 0.14 sighted the boat at
+1.4–1.7 km after 183, 297 and 418 s (three seeds, 2026-12-18, `real_asw_night_surfaced_boat`),
+not heard first because the escorts' hydrophone records reach only 10 m and more down (data);
+put back to the analysis team. The same decision covers the hydrophone account of 2026-12-12
+(`documentation/simulation/sensors-periscopes-acoustic.md`). Sizes measured from the screenshots (our measurements).
 
 - **The dark**: without a light the sea is almost black, a faint dark blue band at the
   horizon and stars; only the horizon line can be made out.
@@ -39,3 +51,13 @@ note keeps the look. Sizes measured from the screenshots (our measurements).
 
 Still open: the scene from the external camera; the interval between shells; the
 searchlight seen beam-on and from the side.
+
+The same decision covers the rule of thumb for periscope sightings and the escorts' night
+searchlights (finaltest, 2026-12-18, the detection rule on the stock data): an escort sees a
+periscope at 1200 m at 2 kn after about 17 s, sees 20 s looks at 1200 m and a still scope at
+2 km, and a cargo ship sees as well as an escort (`tests/it/periscope.rs`; observed: short
+looks and merchants' lookouts usually miss it); by night (light 0.14) a destroyer lights a
+stopped surfaced boat at 400 m after 35 s (stock), 27 s (OAE), 168 s (GWX) and does not see
+her at 1000 m in 10 minutes (`real_gunfire_escort_searchlights`; with the earlier fitted night
+rule she was lit at 1500 m after 27–46 s). The observations stay recorded in
+`documentation/simulation/sensors-periscopes-acoustic.md` and here.

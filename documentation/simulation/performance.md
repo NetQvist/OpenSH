@@ -27,10 +27,9 @@ ticks a second and a snapshot 0.10 ms, off the render thread.
   slope), bit-identical to three full samples; the per-tick rotation of the components runs
   four at a time (`sincos_turns4`) without the library remainder call. Same sampling rate,
   same components.
-- **Visual sensors:** what a target shows (silhouette, top, crest masking, its light) and
+- **Visual sensors:** what a target shows (silhouette, top, its light) and
   the observer's eye terms are computed once per tick instead of once per pair; a pair
-  beyond a conservative bound of the effective range (squared distance first) skips the
-  exact rule. Both are exact. A held contact in sight is re-evaluated every 5 ticks
+  beyond its eye's band and horizon (squared distance first) skips the exact rule. Both are exact. A held contact in sight is re-evaluated every 5 ticks
   (`HELD_RECHECK_TICKS`, staggered by observer and target) and kept in sight in between:
   its loss is noticed at most 0.2 s late against the 60 s it is kept anyway. Contacts being
   gained are evaluated every tick (detection times unchanged). In a convoy by day nearly

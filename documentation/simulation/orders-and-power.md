@@ -45,23 +45,53 @@ assumes GM 0.6–1.2 m; the band caps the data's 3.8 m at 1.4 m), 140 m cargo sh
 never writes their height, and leaves pitch/roll to damage while they flood or sink.
 
 **Battery and top speed.** With limited batteries the submerged (motor) top speed is the
-rated one times a charge factor (`model::BATTERY_SPEED_CURVE`, linear between points;
-twoteam/behaviour_spec_two_team.md 1.1 (A)): 75 % up 1 (the data's rated speed), 50 % 4/5, 30 % 2/3, 20 % 1/2, 10 %
-0.30, 5 % 1/6, 0 % none. Battery damage (`BoatSystem::Batteries` health) cuts the usable
-capacity: the charge drains that much faster (health floor 0.1). The snorkel and diesels
-are unaffected.
+rated one times a factor of the battery's power share `s = health·(2 − c)·c` (charge `c`,
+battery health; `model::battery_power_share`, `model::battery_speed_factor`): the factor
+runs through `model::BATTERY_SPEED_CURVE`, linear in `s` between points, so that at full
+health it falls without a plateau: 90 % charge 0.99, 75 % 0.96, 60 % 0.89, 50 % 0.8, 30 %
+0.63, 20 % 1/2, 10 % under 1/3, 5 % 1/6, 0 % none (twoteam/behaviour_spec_two_team.md 1.1
+(A) and the analysis team's answer to its question B 1.1 (A); the points at 0.99 /
+0.96 / 0.89 come from the answer, the curve through them in `s` is *our reading*). Battery
+damage (`BoatSystem::Batteries` health, the two battery zones' mean) cuts the power and the
+capacity: the charge is held to the health's share of the undamaged capacity
+(`model::battery_cap`; one zone wrecked caps it at half, the charge above is lost) and `c`
+counts against what the damaged battery holds, so the top speed falls with the share (half
+health at full charge about 0.62 of rated, none at health 0; twoteam/behaviour_spec_two_team.md
+1.1, 1.2 (A), twoteam/diving_spec_two_team.md 11.2 (A)). Without limited batteries the
+charge counts as full. The snorkel and diesels are unaffected.
 
 **Battery.** `dSoC/dt = −(u/u_ref)^3.1 / t_ref` while the motors drive, `u` = |throttle| ×
 the electric flank speed (the motors' output, so nothing at stop, even while the boat
 coasts) and `t_ref`, `u_ref` the endurance of `Ranges.Submerged` *(data)*, which comes out
-exactly. The exponent 3.1 (power ∝ u³, nearly no Peukert loss, no hotel load) is fitted to
-observed play (stock VIIC). VIIC
+exactly: the battery's capacity is not stored, it is set so that the boat covers the
+`.sim`'s submerged `miles` at its `knots` on a full battery (twoteam/behaviour_spec_two_team.md
+1.2 (A)). The exponent 3.1 (power ∝ u³, nearly no Peukert loss) is fitted to observed play
+(stock VIIC); the specification's "roughly the cube, a little more at the top end" agrees.
+**Electric floor** (`Tuning::electric_floor_kw`, profile `[BATTERY] ElectricFloorKw`: 0 in
+stock, 22 in OAE and GWX; twoteam/behaviour_spec_two_team.md 1.2 (A), fixed in the packs'
+patch, no data key): while the electric screws turn at all, the first screw draws at least
+22 kW and the others their own need, so with the `.sim`'s two screws (`Propulsion.Propellers`,
+`SubmarineParams::screw_count`) the drain is `max(floor, m/2) + m/2` for the motors' drain
+`m` (`model::electric_floor_drain`). Nothing while the screws stand or the diesels drive
+(surfaced, or on the snorkel), so a surfaced boat with her diesels stopped draws nothing, in
+every set. As a share of the battery the floor is `kW / P_e · drain(flank)`: the motors' rated
+power `P_e` (the `.sim`'s `E_propulsion` `eng_power`) at the electric flank speed drains the
+battery at its flank rate, which the capacity above sets. At a creep the packs' battery runs
+down at about 22 kW; once the screws draw more themselves the floor no longer matters, and a
+slow range is shorter than the stated one. VIIC
 simulated per telegraph step (`tests/it/battery.rs`): Slow 46.8 h / 142 nm, One-third
 15.6 h / 68 nm (observed about 16 h / 68 nm), Standard 5.5 h / 33 nm (about 5½ h), Full 3.3 h /
 24 nm, Flank 2.7 h / 21 nm (about 2¾ h / 20 nm), 4 kt 20.0 h / 80 nm (the data). Charge
 while the diesels run (surfaced on diesels, or on the snorkel; `PhysicsState::diesels_running`):
 one diesel charges flat out while the other drives, so the charge does not depend on the
-speed and does not slow the boat; 25 %/h to half, then the rate falls with
+speed; with both diesels whole the drive has only half their power while a charge runs
+(the battery short of what it holds), the same hull at ∛½ of the speed: a stock VIIC about
+13½ kt surfaced instead of 17 and 9.8 kt on the snorkel instead of 12.3, rising in a step
+once the battery is full (`physics::step` `Drive::charge_half`, `CHARGING_POWER_SHARE`;
+twoteam/behaviour_spec_two_team.md 1.3 and diving_spec 6.2 (A?), built over the observer's
+report that charging does not slow the boat, kept in `notes/observed/handling/`); with the
+diesels damaged the charging one drives too and no speed is lost (how the charge rate then
+depends on the speed is not built); 25 %/h to half, then the rate falls with
 the charge still missing (floor 0.47 of it): half after 2.0 h, 80 % after 3.8 h, full after
 5.5 h (observed: about 2, 4 and 5½ h). On the snorkel exactly as surfaced. **Propulsion
 mode** (`Command::Propulsion`, the chief's "Recharge" / "Standard" menu entries, the data's
@@ -72,10 +102,9 @@ default and the boat goes back to it whenever she is fully submerged, so she sur
 recharge (mod-pack documentation, clean-room rewrite, `oae/fistful-of-iron`: the boat goes
 into recharge mode on surfacing). The order acts at once (*ours*: the engine room's switch,
 no crew delay); the chief answers "Standard propulsion!" / "Recharging batteries!" (strings
-4406 / 4407, his voice lines). The mode does not change the speed: one diesel charges while
-the other drives, as above (the pack's document calls recharge mode a nuisance when chasing
-a target, which suggests the original slows the boat; not followed, the rule above
-stands). The OAE and GWX
+4406 / 4407, his voice lines). Recharge mode costs speed while the charge runs, as above
+(the pack's document calls recharge mode a nuisance when chasing a target); standard
+propulsion gives the diesels' full power. The OAE and GWX
 classes have their own `Ranges.Submerged` (*data*; e.g. GWX VIIC 59 nm at 4 kt), so their
 table scales with it. A career boat's fitted batteries divide the drain by their `Energy`
 and a diesel upgrade multiplies the diesels' top speed by its `SpeedBoost`

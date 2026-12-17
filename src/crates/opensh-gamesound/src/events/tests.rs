@@ -187,6 +187,7 @@ fn mod_added_lines_have_their_situations() {
         p.surfaced = true;
     }
     far.units[1].position = glam::DVec3::new(0.0, 0.0, -9_000.0);
+    far.units[1].category = opensh_sim::state::ShipCategory::Merchant;
     let rules = ReportRules {
         smoke: Some(SmokeRule {
             group: 2,
@@ -205,6 +206,16 @@ fn mod_added_lines_have_their_situations() {
     let mut packs = test_log();
     packs.set_rules(rules);
     assert_eq!(smoke(&mut packs, &far, 2), 0, "a lone ship");
+    // A group known by radio counts in the plot, whichever ship is new (10.1).
+    let mut radio = packs.clone();
+    radio.set_radio_groups(vec![1]);
+    assert_eq!(smoke(&mut radio, &far, 2), 0, "too small a group");
+    radio.set_radio_groups(vec![3]);
+    assert_eq!(
+        smoke(&mut radio, &far, 2),
+        1,
+        "a group elsewhere in the plot"
+    );
     far.units.push(UnitView {
         id: UnitId(5),
         position: glam::DVec3::new(1_000.0, 0.0, -9_000.0),

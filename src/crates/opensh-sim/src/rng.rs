@@ -53,16 +53,8 @@ pub(crate) enum Stream {
     CollisionHit,
     /// A ship's loss: how she goes down (three draws).
     Loss,
-    /// Burning oil: whether a man on deck is burnt.
-    OilBurn,
-    /// Burning oil: which man.
-    OilBurnPick,
-    /// A boat fire's ignition rolls (`fire::check`).
-    FireSpread,
-    /// A fire burning a man in a compartment.
-    FireCrewBurn,
-    /// Which man a fire burns.
-    FireCrewPick,
+    /// A cargo explosion's strength spread (60-140 %).
+    CargoSpread,
     /// A gun's laying error, first axis (ship target).
     GunLayX,
     /// A gun's laying error, second axis (ship target).
@@ -107,12 +99,18 @@ pub(crate) enum Stream {
     RadarBeam,
     /// A man collapsing in bad air (combined with his index by xor).
     Collapse,
+    /// The length of an enemy unit's next detection round (`sensors::detect::Rounds`).
+    DetectionRound,
+    /// A sensor's detection draw (combined with the target and the sensor kind by xor).
+    Detection,
+    /// The mission's spread of the player boat's crush depth (`damage::crush_spread`).
+    CrushSpread,
 }
 
 impl Stream {
     /// Every stream (for the collision check).
     #[cfg(test)]
-    const ALL: [Stream; 43] = [
+    const ALL: [Stream; 42] = [
         Stream::AircraftJump,
         Stream::BombRun,
         Stream::AircraftCharge,
@@ -129,11 +127,7 @@ impl Stream {
         Stream::ExplosionHits,
         Stream::CollisionHit,
         Stream::Loss,
-        Stream::OilBurn,
-        Stream::OilBurnPick,
-        Stream::FireSpread,
-        Stream::FireCrewBurn,
-        Stream::FireCrewPick,
+        Stream::CargoSpread,
         Stream::GunLayX,
         Stream::GunLayY,
         Stream::ShoreLayX,
@@ -156,6 +150,9 @@ impl Stream {
         Stream::Intercept,
         Stream::RadarBeam,
         Stream::Collapse,
+        Stream::DetectionRound,
+        Stream::Detection,
+        Stream::CrushSpread,
     ];
 
     /// The stream's salt base.
@@ -177,11 +174,7 @@ impl Stream {
             Stream::ExplosionHits => 0xF1_0000,
             Stream::CollisionHit => 0xC0_0000,
             Stream::Loss => 0x51_0000,
-            Stream::OilBurn => 0xF5_0000,
-            Stream::OilBurnPick => 0xF5_0001,
-            Stream::FireSpread => 0xF0_0000,
-            Stream::FireCrewBurn => 0xF2_0000,
-            Stream::FireCrewPick => 0xF3_0000,
+            Stream::CargoSpread => 0xCA_6000,
             Stream::GunLayX => 0x6A_0000,
             Stream::GunLayY => 0x6B_0000,
             Stream::ShoreLayX => 0x6A_8000,
@@ -204,6 +197,9 @@ impl Stream {
             Stream::Intercept => 0x494E_5445_5200_0000,
             Stream::RadarBeam => 0x5241_4441_0000_0000,
             Stream::Collapse => 0xA1F0_0000,
+            Stream::DetectionRound => 0x524F_554E_4400_0000,
+            Stream::Detection => 0x4445_5445_4300_0000,
+            Stream::CrushSpread => 0x4352_5553_4800_0000,
         }
     }
 }

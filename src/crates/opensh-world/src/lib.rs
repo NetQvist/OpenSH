@@ -44,7 +44,7 @@ pub use coast::Coastline;
 pub use environment::{
     EnvColorSet, EnvColors, FogDistance, SeaConstants, SeaFoam, UnderwaterConstants, WaveBand,
 };
-pub use forests::{ForestPatch, ForestRules, ForestSet, PlacedTree};
+pub use forests::{ForestPatch, ForestRules, ForestSet, PlacedTree, TileCopy, TileSite};
 pub use landcover::{LandCover, TerrainTexturing};
 pub use locations::{Location, Locations};
 pub use opensh_formats::bfd::CellId;

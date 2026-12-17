@@ -5,7 +5,8 @@
 //!   boat's range table (`Ranges.Surfaced`, data) and while they charge the battery. An
 //!   empty tank stops the diesels: the boat runs on its battery (physics reads
 //!   [`SuppliesState::fuel`]). A damaged fuel tank (`Basic.cfg` slot `FuelTank`) leaks
-//!   ([`FUEL_LEAK_RATE`]). Realism `LimitedFuel` off: nothing is burnt or lost.
+//!   down to its remaining health's share of the tanks ([`FUEL_LEAK_RATE`]); only a
+//!   destroyed tank empties. Realism `LimitedFuel` off: nothing is burnt or lost.
 //! - **Compressed air**: the store is the physics row's (`PhysicsState::air`, a share of
 //!   the capacity): physics blows the tanks with it and the compressors refill it surfaced
 //!   or on the snorkel (a damaged compressor at its health's share, [`compressor_health`]);
@@ -42,10 +43,10 @@ pub const TORPEDO_AIR: f64 = 0.01;
 /// clean-room rewrite, `oae/oae-edition-manual`: the diesels are started with compressed
 /// air; no amount).
 pub const DIESEL_START_AIR: f64 = 0.005;
-/// Fuel a wrecked fuel tank loses per hour (share of the tanks), scaled by its damage
-/// (1 − health). *Guess* (the data has the `FuelTank` slot and the chief's "fuel tanks
-/// damaged / heavily damaged" voice lines, no amount).
-pub const FUEL_LEAK_RATE: f64 = 0.05;
+/// Share per second of the fuel above what a damaged tank holds (its health: share of the
+/// tanks) that leaks out: most of it is gone within half a minute
+/// (twoteam/behaviour_spec_two_team.md 1.8 (A), corrected; no data key holds it).
+pub const FUEL_LEAK_RATE: f64 = 0.1;
 /// HP air a wrecked compressor loses per hour (share of the capacity; its air lines),
 /// scaled by its damage. *Guess* (no data).
 pub const AIR_LEAK_RATE: f64 = 0.02;
@@ -226,7 +227,7 @@ pub fn view(state: &SimState, id: UnitId) -> Option<SuppliesView> {
     let row = state.supplies.row(id);
     let model = state.tuning.air;
     let v = state.physics.throttle(id).abs() * p.ship.max_speed();
-    let range = fuel::range_at(&p.range_surfaced, v).map(|r| r * row.fuel);
+    let range = fuel::range_at(&p.range_surfaced, p.ship.max_speed(), v).map(|r| r * row.fuel);
     Some(SuppliesView {
         fuel: row.fuel,
         compressed_air: state.physics.air(id),
@@ -257,6 +258,24 @@ pub fn item_health(state: &SimState, id: UnitId, item: SupplyItem) -> f64 {
     items
         .slot(item)
         .map_or(1.0, |slot| state.damage.equipment_health(id, slot))
+}
+
+/// The share of the tanks the fuel tank still holds: its remaining health (0.3 keeps 30 %),
+/// not cut off where the tank stops working; 0 only for a destroyed tank (twoteam/
+/// behaviour_spec_two_team.md 1.8 (A)); 1 for a boat without the slot.
+fn tank_holds(state: &SimState, id: UnitId) -> f64 {
+    let equipment = state.damage.equipment(id);
+    let items = state
+        .supplies
+        .items
+        .0
+        .get(id.index())
+        .filter(|i| i.of_len == Some(equipment.len()))
+        .copied()
+        .unwrap_or_else(|| Items::find(equipment));
+    items
+        .slot(SupplyItem::FuelTank)
+        .map_or(1.0, |slot| state.damage.equipment_condition(id, slot))
 }
 
 /// Health 0..1 of the compressor (physics scales the HP-air recharge by it).
@@ -339,6 +358,8 @@ struct Plant {
     range: Endurance,
     /// Submerged mass (kg).
     submerged_mass: f64,
+    /// The snorkel's top speed (m/s; `physics::snorkel_top_speed`).
+    snorkel: f64,
 }
 
 impl Plant {
@@ -348,6 +369,7 @@ impl Plant {
             electric: p.electric,
             range: p.range_surfaced,
             submerged_mass: p.submerged_mass,
+            snorkel: crate::physics::snorkel_top_speed(p),
         }
     }
 }
@@ -385,30 +407,36 @@ fn burn_fuel(state: &mut SimState, id: UnitId, p: &Plant) {
     // while engaged without power (`physics::dive`).
     let throttle = state.physics.throttle(id).abs() * state.physics.diesel_power(id);
     let v = if state.physics.snorkelling(id) {
-        let u = throttle
-            * p.electric
-                .max_speed
-                .min(crate::physics::vertical::SNORKEL_MAX_SPEED);
+        let u = throttle * p.snorkel;
         fuel::snorkel_speed(&p.diesel, &p.electric, u)
     } else {
         throttle * p.diesel.max_speed
     };
-    let mut rate = fuel::burn_rate(&p.range, p.diesel.max_speed, v);
+    // The cube of the revolutions, less with damaged screws, plus a charging diesel's own
+    // burn; never below the running diesel's tenth (twoteam/behaviour_spec_two_team.md 1.8
+    // (A)).
+    let screws = state
+        .damage
+        .system_health(id, crate::damage::BoatSystem::Propellers);
+    let mut rate = fuel::propulsion_burn(&p.range, p.diesel.max_speed, v, screws);
     if state.physics.battery(id) < 1.0 && state.physics.charging(id) {
         rate += fuel::charge_rate(&p.range);
     }
+    let rate = rate.max(fuel::idle_burn(&p.range, p.diesel.max_speed));
     let row = state.supplies.row_mut(id);
     row.fuel = (row.fuel - rate * DT).max(0.0);
 }
 
-/// Fuel from a damaged tank and HP air from a damaged compressor ([`FUEL_LEAK_RATE`],
-/// [`AIR_LEAK_RATE`]).
+/// Fuel from a damaged tank (the fuel above what it holds, [`FUEL_LEAK_RATE`]) and HP air
+/// from a damaged compressor ([`AIR_LEAK_RATE`]).
 fn leak(state: &mut SimState, id: UnitId) {
     if state.realism.limited_fuel {
-        let lost =
-            (1.0 - item_health(state, id, SupplyItem::FuelTank)) * FUEL_LEAK_RATE * DT / 3600.0;
+        let holds = tank_holds(state, id);
         let row = state.supplies.row_mut(id);
-        row.fuel = (row.fuel - lost).max(0.0);
+        let excess = row.fuel - holds;
+        if excess > 0.0 {
+            row.fuel -= excess * FUEL_LEAK_RATE * DT;
+        }
     }
     if state.realism.limited_compressed_air {
         let lost = (1.0 - compressor_health(state, id)) * AIR_LEAK_RATE * DT / 3600.0;
@@ -579,6 +607,38 @@ mod tests {
         assert_eq!(item_health(&s, id, SupplyItem::FuelTank), 0.0);
         update(&mut s, 0, &[]);
         assert!(s.supplies.fuel(id) < 1.0 && s.physics.air(id) < 1.0);
+    }
+
+    #[test]
+    fn a_damaged_fuel_tank_keeps_its_remaining_health() {
+        let mut s = SimState::new(1);
+        let class = s.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(SubmarineParams::default()),
+        });
+        let id = s.spawn(
+            "u",
+            UnitKind::Submarine,
+            crate::Side::Axis,
+            class,
+            true,
+            Body::default(),
+        );
+        s.realism.limited_fuel = true;
+        s.damage
+            .set_equipment(id, crate::damage::equipment::BoatEquipment::type_vii());
+        // 0.25 health: below the "not working" cut-off, yet 25 % of the fuel stays.
+        s.damage.set_equipment_health(id, 8, 0.25);
+        assert_eq!(item_health(&s, id, SupplyItem::FuelTank), 0.0);
+        for _ in 0..20_000 {
+            update(&mut s, 0, &[]);
+        }
+        assert!(
+            (s.supplies.fuel(id) - 0.25).abs() < 1e-3,
+            "{}",
+            s.supplies.fuel(id)
+        );
     }
 
     #[test]

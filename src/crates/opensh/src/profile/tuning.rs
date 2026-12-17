@@ -69,6 +69,14 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
     tuning_repair(&mut t, settings, patch.as_ref());
     tuning_torpedoes(&mut t, settings, patch.as_ref());
     tuning_patch_limits(&mut t, patch.as_ref());
+    // The patch's snorkel rule as the set ships it: GWX's file holds the winds but the rule
+    // is off (twoteam/diving_spec_two_team.md 6.3 (A)).
+    if let Some(r) = settings.get_bool("DIVING", "SnorkelRule") {
+        log_value("SnorkelRule", &r);
+        if !r.value {
+            t.snorkel_wind = None;
+        }
+    }
     if let Some(r) = settings.get_bool("SENSORS", "RadarResumesAfterWaves") {
         log_value("RadarResumesAfterWaves", &r);
         t.radar_resumes_after_waves = r.value;
@@ -120,35 +128,6 @@ fn tuning_attention_crew(
             .get_bool(RULES, "FogChangeNearSurface")
             .is_some_and(|r| r.value);
     }
-    if let Some(r) = settings.get_bool("CREW", "IdleEnginesRest") {
-        log_value("IdleEnginesRest", &r);
-        t.crew.idle_engines_rest = r.value;
-    }
-    if let Some(r) = settings.get("CREW", "FatigueImmune") {
-        log_value("FatigueImmune", &r);
-        let qualified_only = settings
-            .get_bool("CREW", "FatigueImmuneQualified")
-            .inspect(|q| log_value("FatigueImmuneQualified", q))
-            .is_some_and(|q| q.value);
-        t.crew.fatigue_immunity = match r.value.trim() {
-            "officers" => Some(FatigueImmunity {
-                officers_only: true,
-                qualified_only,
-            }),
-            "all" => Some(FatigueImmunity {
-                officers_only: false,
-                qualified_only,
-            }),
-            _ => None,
-        };
-    }
-    if let Some(r) = settings
-        .get_f64("CREW", "KnightsCrossBoost")
-        .filter(|r| r.value > 0.0)
-    {
-        log_value("KnightsCrossBoost", &r);
-        t.crew.knights_cross_boost = Some(r.value);
-    }
 }
 
 /// The sensors' disturbance, deafness and periscope and night limits.
@@ -196,6 +175,15 @@ fn tuning_sensors(
     {
         log_value("PeriscopeBlurSpeed", &r);
         t.periscope_blur_speed = Some(r.value * KNOT);
+    }
+    // GWX ships the patch's periscope rule off although its file holds the speeds
+    // (twoteam/diving_spec_two_team.md 7.2 (A)).
+    if let Some(r) = settings.get_bool("SENSORS", "PeriscopeRule") {
+        log_value("PeriscopeRule", &r);
+        if !r.value {
+            t.periscope_max_speed = None;
+            t.periscope_blur_speed = None;
+        }
     }
     if let Some(r) = patch
         .as_ref()
@@ -348,12 +336,19 @@ fn tuning_patch_limits(t: &mut Tuning, patch: Option<&PatchSettings>) {
 pub(super) const DATA_CRASH_DIVE_KEEL: &str = "Minimum depth under keel crash dive";
 /// Its on/off switch in the same file.
 pub(super) const DATA_CRASH_DIVE_SWITCH: &str = "Switch crash depth correction on or off";
+/// The share of the crush depth spread at random once per mission, in the data's global
+/// tuning file (OAE: 0.05; twoteam/diving_spec_two_team.md 8.5 (A)).
+pub(super) const DATA_CRUSH_RANDOM_SHARE: &str =
+    "Percentage of the crush depth that is randomized at start of mission";
+/// Its on/off switch in the same file.
+pub(super) const DATA_CRUSH_RANDOM_SWITCH: &str = "Switch randomize crush depth on or off";
 
 /// The packs' combat rules (`documentation/simulation/tuning.md`): deck-container
 /// reloads (`[TORPEDOES] ExternalReloadSlowOnly`, `ExternalReloadSecure` = shortest,
 /// longest seconds), the crash dive's least water under the keel (the data's global
 /// tuning file first, then `[DIVING] CrashDiveKeel`), the silent-running depth creep
-/// (`[DIVING] SilentDepthCreep`), the push of near charges (`[DIVING] ChargePush`, m),
+/// (`[DIVING] SilentDepthCreep`), the packs' crash-dive tank fix (`[DIVING]
+/// CrashDiveTankFix`), the random crush depth (the data's global tuning file), the push of near charges (`[DIVING] ChargePush`, m),
 /// the aircraft's homing torpedoes (`[AIRCRAFT] HomingTorpedoFrom` = `YYYYMMDD`,
 /// `HomingTorpedoSearch` s, `HomingTorpedoHullShare`) and the fixed forward radar beside
 /// a rotating one (`[SENSORS] FixedFrontRadar`). Stock: none of them.
@@ -400,9 +395,36 @@ pub(super) fn load_combat_rules(
         log_value("CrashDiveKeel", &r);
         t.crash_dive_keel = Some(r.value);
     }
+    if let Some(r) = settings
+        .get_f64("BATTERY", "ElectricFloorKw")
+        .filter(|r| r.value >= 0.0)
+    {
+        log_value("ElectricFloorKw", &r);
+        t.electric_floor_kw = r.value;
+    }
+    // The weapons officer's range for the TDC is rounded like the officers' reports.
+    let rules = range_rules(settings);
+    t.estimate_range = opensh_sim::tuning::RangeRounding {
+        steps: rules.range_steps,
+        beyond: rules.range_step_beyond,
+    };
     if let Some(r) = settings.get_bool("DIVING", "SilentDepthCreep") {
         log_value("SilentDepthCreep", &r);
         t.silent_depth_creep = r.value;
+    }
+    if let Some(r) = settings.get_bool("DIVING", "CrashDiveTankFix") {
+        log_value("CrashDiveTankFix", &r);
+        t.crash_tank_fix = r.value;
+    }
+    // OAE's random crush depth: the player boat's crush depth spread once per mission
+    // (twoteam/diving_spec_two_team.md 8.5 (A); the data's global tuning file).
+    if let Some(g) = global
+        && g.get_switch(DATA_CRUSH_RANDOM_SWITCH)
+            .is_some_and(|r| r.value)
+        && let Some(r) = g.get_f64(DATA_CRUSH_RANDOM_SHARE).filter(|r| r.value > 0.0)
+    {
+        log_value("CrushDepthSpread", &r);
+        t.crush_depth_spread = Some(r.value.min(1.0));
     }
     if let Some(r) = settings
         .get_f64("DIVING", "ChargePush")

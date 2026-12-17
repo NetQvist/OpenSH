@@ -18,7 +18,7 @@ persist_enum!(ContactKind {
     Ships as "ships",
 });
 persist_struct!(ContactReports { seed, slots, made } [skip: contacts]);
-persist_struct!(PackBoat { name, arrives, lost [if_saved] });
+persist_struct!(PackBoat { name, arrives, lost [if_saved], place [if_saved] });
 persist_struct!(Pack { boats, assembled, failed [if_saved] });
 persist_struct!(RadioLine { due, text });
 persist_struct!(InterceptOrder {
@@ -101,6 +101,7 @@ mod tests {
                         name: "U-99".into(),
                         arrives: t,
                         lost: true,
+                        place: glam::DVec3::new(5.0, 0.0, -7.0),
                     }],
                     assembled: true,
                     failed: true,

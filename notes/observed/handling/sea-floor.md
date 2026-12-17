@@ -55,8 +55,10 @@ destroyed by collision." 130-140 s after it.
 
 ## OpenSH use
 `src/crates/opensh-sim/src/seabed.rs` (`SUB_CHARGE`, `FRICTION_TIME`, `POUND_INTERVAL`,
-`POUND_SHARE`), `damage/hits.rs` (`seabed_hit`), `physics/dive.rs` (`DIVE_TANK_DESCENT`:
-the slow dive's rate below periscope depth), the gamesound reports
+`POUND_SHARE`), `damage/hits.rs` (`seabed_hit`), `physics/dive.rs` (`ordinary_tank_wanted`:
+the slow dive's rate below periscope depth, the specification's depth keeping; the slow dive
+reaches 26.3 / 44.3 m at 78 / 156 s against the recorded 16 / 32 m, on the analysis team's
+question list, dive2), the gamesound reports
 (`opensh-gamesound/src/events/reports.rs`; the casualty calls in `events/observe.rs`); test `real_handling_response_sea_floor`
 (`src/crates/opensh-sim/tests/it/real_handling_response.rs`);
 `documentation/simulation/sea-floor.md`.

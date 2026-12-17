@@ -486,7 +486,9 @@ fn real_handling_type_xxi_bow_planes_rig_out_dived() {
             unit: id,
             command: Command::Depth(0.0),
         };
-        run(&mut s, &[surface], 180.0);
+        // The ordinary blow empties the main ballast in a few minutes
+        // (twoteam/diving_spec_two_team.md 5.1 (A); the XXI's 198 t).
+        run(&mut s, &[surface], 400.0);
         let b = s.bodies[id.index()];
         assert!(SubmarineParams::surfaced(&b), "{label}: surfaced");
         assert_eq!(out(&s), 0.0, "{label}: folded surfaced again");

@@ -141,6 +141,11 @@ taken seconds apart, the observer double-clicking the top titles:
   2026-12-13): the bridge officer plus one man of the deck gun's own works the gun; the
   officer alone (the flak empty, its bar about three-quarters) does not make the flak
   fireable; a gun needs at least one man at its own places.
+  This agrees with the specification (twoteam/crew_spec_two_team.md 3.5 (A), round-3
+  answer): each flak mount has its own level from its own men only, without the bridge
+  officer, while the page's flak bar counts the whole station with the officer; an unmanned
+  mount is at None (A? that this stops it firing). For the deck gun the specification found
+  no separate level (A?), so the observation decides there.
 - (our note) Fitted against the data's thresholds (`[COMPARTMENT]`, one place 0.5/0.7/1.1,
   three 1.6/2.3/4.65, five 2.7/3.5/7.3): the bars give effects 0.84 (flak), 1.67 (casing)
   and 2.0 (the officer on the bridge): the officer's own effect, 2 (a `QualEffect` of 2),
@@ -242,3 +247,6 @@ Status: Likely (the observer's account, corrected the same day for the surface s
 
 - The six names are menu texts 423–428, worded alike in the three sets; the buttons are in
   the crew page's block of the stock page layout (`data/Menu/menu_1024_768.ini`).
+
+## Specification used where it disagrees (2026-12-18)
+The stock Type IIA's career start has five men in its bow torpedo room (about 4.7 against `Interval1` 5.1, level None). twoteam/crew_spec_two_team.md 7.1 (A) gives a room below `Interval1` no reload at all until men are added or a qualified officer takes the seat, and the implementation now follows it (the earlier Minimal-pace fallback, which let the IIA reload from the start, is removed). No reload of that room has been observed to contradict it; whether the original IIA's first reload waits for a man more is for the observer to check in play.

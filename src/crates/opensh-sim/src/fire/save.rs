@@ -41,8 +41,9 @@ persist_struct!(Row {
     fires,
     cooked,
     pending,
-    // Saves before the zones' named effects: none played yet.
-    effects_done [if_saved]
+    // Saves before the zones' named effects: none played yet (a list: probed by its
+    // length key).
+    effects_done [if_saved "n"]
 } [skip: zones]);
 
 impl Default for Fire {
@@ -113,6 +114,7 @@ mod tests {
                 None,
             ],
             cooked: vec![false, true, false],
+            effects_done: vec![0, 1, 3],
             pending: vec![Pending {
                 zone: 2,
                 effect: 9.5,

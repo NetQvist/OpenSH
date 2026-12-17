@@ -57,7 +57,8 @@ pub struct DateEntry {
     pub boat: (usize, usize),
     /// Starting renown.
     pub renown: f64,
-    /// Patrol pools by month (0 = January), rows of grid names (empty names dropped).
+    /// Patrol pools by month (0 = January), rows of grid names by the boat's type family
+    /// (empty names dropped; a row without grids stays in place as an empty one).
     pub pools: [Vec<Vec<String>>; 12],
     /// Torpedo supply: (type index, min, max).
     pub torpedoes: Vec<(usize, u32, u32)>,
@@ -105,50 +106,72 @@ impl Flotilla {
             .or_else(|| self.entries.first())
     }
 
-    /// The patrol pool rows for the month of `t` from the entry in effect; when that entry
-    /// has no pool for the month (the first entry of a flotilla starts its pools in its
-    /// start month), the nearest earlier entry or month with one.
+    /// The year block of `t`: the calendar year counted from the flotilla's first year (the
+    /// third digit of the pool keys, `Sept0010` = flotilla 0, block 0, row 1, grid 0), as an
+    /// index into [`Self::entries`], at most the last one (twoteam/
+    /// behaviour_spec_two_team.md 4.13 (A)).
+    pub fn block_at(&self, t: CampaignTime) -> usize {
+        let first = self.entries.first().map_or(0, |e| e.from.div_euclid(12));
+        let (year, ..) = t.ymd_hm();
+        let block = (year - first).max(0) as usize;
+        block.min(self.entries.len().saturating_sub(1))
+    }
+
+    /// The patrol pool rows (by boat type family, empty rows kept in place) for the month
+    /// of `t` from the entry of its year block ([`Self::block_at`]); when that entry has no
+    /// pool for the month, the nearest earlier block's, then a later one's.
     pub fn pool_at(&self, t: CampaignTime) -> Vec<Vec<String>> {
-        let ym = year_month_of(t);
-        let month = ym.rem_euclid(12) as usize;
-        let mut entries: Vec<&DateEntry> = self.entries.iter().filter(|e| e.from <= ym).collect();
-        entries.sort_by_key(|e| std::cmp::Reverse(e.from));
-        entries.extend(self.entries.iter().filter(|e| e.from > ym));
-        for e in &entries {
+        let month = year_month_of(t).rem_euclid(12) as usize;
+        let block = self.block_at(t);
+        let order = (0..=block)
+            .rev()
+            .chain(block + 1..self.entries.len())
+            .filter_map(|i| self.entries.get(i));
+        for e in order.clone() {
             if !e.pools[month].is_empty() {
                 return e.pools[month].clone();
             }
         }
-        // No entry has this month: any month of the entry in effect.
-        entries
-            .first()
+        // No entry has this month: any month of the entry of the block.
+        order
+            .clone()
+            .next()
             .and_then(|e| e.pools.iter().find(|p| !p.is_empty()))
             .cloned()
             .unwrap_or_default()
     }
 
-    /// The patrol grid of patrol number `patrol` (0 = the first) at `t`: a seeded pick among
-    /// the grids [`GridSquare::parse`] can place, for the first patrol from the pool's first
-    /// row only (observed: two new 1939 careers of the 1st Flotilla got `AN47` and `AN16`,
-    /// the first and the last value of the September pool's first row; the row's nearer
-    /// squares suit the first boats), for later patrols from the whole pool. `None` when
-    /// nothing can be placed.
-    pub fn patrol_grid(&self, t: CampaignTime, patrol: u32, seed: u64) -> Option<String> {
+    /// The patrol grid of patrol number `patrol` (0 = the first) at `t` for a boat of type
+    /// family `family` (0 Type II, 1 VII, 2 IX, 3 XXI: the index of `Basic.cfg`'s
+    /// `[SUBMARINE<n>]`): a seeded, even pick among the grids [`GridSquare::parse`] can place
+    /// in the row of that family of the pool of the year block, for every patrol, the
+    /// career's start and each transfer (twoteam/behaviour_spec_two_team.md 4.13 (A): one of
+    /// the five grids the file lists for the flotilla, month, year block and the boat's
+    /// row; observed: two new 1939 careers of the 1st Flotilla's Type IIA got `AN47` and
+    /// `AN16`, the first and the last value of the September pool's row 0). When that row
+    /// has no grid that can be placed, the nearest row below it stands in, then the others
+    /// (*ours*). `None` when nothing can be placed.
+    pub fn patrol_grid(
+        &self,
+        t: CampaignTime,
+        patrol: u32,
+        seed: u64,
+        family: usize,
+    ) -> Option<String> {
         let pool = self.pool_at(t);
-        let first_row: Vec<&String> = pool
-            .first()
-            .into_iter()
-            .flatten()
-            .filter(|g| GridSquare::parse(g).is_some())
-            .collect();
-        let placeable: Vec<&String> = if patrol == 0 && !first_row.is_empty() {
-            first_row
-        } else {
-            pool.iter()
+        let placeable_in = |rows: &[Vec<String>]| -> Vec<String> {
+            rows.iter()
                 .flatten()
                 .filter(|g| GridSquare::parse(g).is_some())
+                .cloned()
                 .collect()
         };
+        let own = family.min(pool.len().saturating_sub(1));
+        let placeable = (0..=own)
+            .rev()
+            .map(|r| placeable_in(&pool[r..=r]))
+            .find(|g| !g.is_empty())
+            .unwrap_or_else(|| placeable_in(&pool));
         if placeable.is_empty() {
             return None;
         }
@@ -287,15 +310,18 @@ fn flotilla(s: &Section, f: usize) -> Flotilla {
             let month = s.num(&format!("Month{f}{d}"))? as u32;
             let mut pools: [Vec<Vec<String>>; 12] = Default::default();
             for (m, key) in MONTH_KEYS.iter().enumerate() {
+                // Rows by their place (the boat's type family), empty ones kept up to the
+                // last row that has grids.
                 for y in 0..8 {
                     let row: Vec<String> = (0..8)
                         .filter_map(|i| s.value(&format!("{key}{f}{d}{y}{i}")))
                         .filter(|g| *g != "0")
                         .map(str::to_string)
                         .collect();
-                    if !row.is_empty() {
-                        pools[m].push(row);
-                    }
+                    pools[m].push(row);
+                }
+                while pools[m].last().is_some_and(Vec::is_empty) {
+                    pools[m].pop();
                 }
             }
             let torpedoes = (0..16)
@@ -376,30 +402,41 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_first_patrol_draws_from_the_first_row() {
+    fn the_boats_type_family_picks_the_row() {
         let t = table();
         let f = t.get(0).unwrap();
         let sept = CampaignTime::parse("1939-09-01T08:00").unwrap();
         let firsts: std::collections::BTreeSet<String> = (0..40)
-            .filter_map(|seed| f.patrol_grid(sept, 0, seed))
+            .filter_map(|seed| f.patrol_grid(sept, 0, seed, 0))
             .collect();
         assert_eq!(
             firsts.into_iter().collect::<Vec<_>>(),
             vec!["AN47", "AN56"],
-            "both values of the first row, never the second row's"
+            "both values of the Type II row, never the next row's"
         );
-        for seed in 0..20 {
-            let g = f.patrol_grid(sept, 3, seed).unwrap();
-            assert!(["AN47", "AN56", "AM55"].contains(&g.as_str()));
-        }
+        // Every later patrol draws from the boat's row too, not from the patrol's number
+        // (4.13); a Type VII boat takes the second row.
+        let laters: std::collections::BTreeSet<String> = (0..40)
+            .filter_map(|seed| f.patrol_grid(sept, 3, seed, 0))
+            .collect();
+        assert_eq!(laters.into_iter().collect::<Vec<_>>(), vec!["AN47", "AN56"]);
+        assert_eq!(f.patrol_grid(sept, 3, 5, 1).as_deref(), Some("AM55"));
+        // A family with no row falls back to the nearest row below.
+        assert_eq!(f.patrol_grid(sept, 0, 5, 3).as_deref(), Some("AM55"));
         // October: the unknown name cannot be placed; only AN15 is left.
         let oct = CampaignTime::parse("1939-10-20T08:00").unwrap();
-        assert!(matches!(f.patrol_grid(oct, 2, 7).as_deref(), Some("AN15")));
-        // 1941-03 uses the second entry; a month it lacks falls back to the first entry.
+        assert!(matches!(
+            f.patrol_grid(oct, 2, 7, 0).as_deref(),
+            Some("AN15")
+        ));
+        // 1941 is the third year block, past the last entry: the last entry's pools; a month
+        // it lacks falls back to the earlier block.
         let m41 = CampaignTime::parse("1941-03-05T08:00").unwrap();
-        assert_eq!(f.patrol_grid(m41, 1, 7).as_deref(), Some("BE55"));
+        assert_eq!(f.patrol_grid(m41, 1, 7, 0).as_deref(), Some("BE55"));
         let s41 = CampaignTime::parse("1941-09-05T08:00").unwrap();
-        assert!(f.patrol_grid(s41, 1, 7).is_some());
+        assert!(f.patrol_grid(s41, 1, 7, 1).is_some());
+        assert_eq!(f.block_at(m41), 1);
+        assert_eq!(f.block_at(sept), 0);
     }
 
     #[test]
@@ -410,7 +447,7 @@ pub(crate) mod tests {
             Flotilla2=908\r\nTO2=944\r\nNbDate2=1\r\nDate20=1939\r\nMonth20=9\r\nSept2000=BE55\r\n";
         let t = FlotillaTable::parse(&Ini::parse(text.as_bytes(), Comments::LineOnly));
         let sept = CampaignTime::parse("1940-09-01T08:00").unwrap();
-        assert!(t.get(1).unwrap().patrol_grid(sept, 1, 3).is_none());
+        assert!(t.get(1).unwrap().patrol_grid(sept, 1, 3, 0).is_none());
         assert_eq!(t.replacement_grid(1, sept, 1, 3).as_deref(), Some("BE55"));
         let late = CampaignTime::parse("1945-01-01T08:00").unwrap();
         assert_eq!(t.replacement_grid(1, late, 1, 3).as_deref(), Some("AN47"));

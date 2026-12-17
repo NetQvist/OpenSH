@@ -143,10 +143,10 @@ fn order(unit: UnitId, command: Command) -> Order {
 }
 
 #[test]
-fn enemy_contact_slows_to_8_friendly_does_not() {
+fn any_new_contact_slows_to_8_whatever_its_side() {
     let mut w = world();
     let enemy = add_ship(&mut w, Side::Allies, DVec3::new(0.0, 0.0, -4000.0));
-    add_ship(&mut w, Side::Axis, DVec3::new(0.0, 0.0, 4000.0));
+    let friend = add_ship(&mut w, Side::Axis, DVec3::new(0.0, 0.0, 4000.0));
     let events = run(&mut w.state, &[], 60.0);
     let gained = events
         .iter()
@@ -154,11 +154,9 @@ fn enemy_contact_slows_to_8_friendly_does_not() {
         .count();
     assert_eq!(gained, 2, "both ships seen");
     let r = reasons(&events);
-    assert_eq!(
-        r,
-        vec![(AttentionReason::EnemyContact { target: enemy }, 8)],
-        "only the enemy"
-    );
+    assert_eq!(r.len(), 2, "a cut for each, the friendly one too");
+    assert!(r.contains(&(AttentionReason::EnemyContact { target: enemy }, 8)));
+    assert!(r.contains(&(AttentionReason::EnemyContact { target: friend }, 8)));
     assert_eq!(attention::limit(&events), Some(8));
     assert_eq!(attention::limit(&[]), None);
 }

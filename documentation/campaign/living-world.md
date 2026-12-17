@@ -77,7 +77,15 @@ Text: headquarters' convoy and task-force reports in the data's "Convoy sighted.
 speed %d knots.|Estimated course %d degrees." (4202) / "Task Force sighted. ..." (4203)
 with "%s. Position %s" (4201, the size word with the ship count and the grid); single
 ships and a boat's own report in "Radio Report Received! %s %s, %s, Course %s, Speed %d
-KTS!" (816, all sets); `BdU:` or the boat's name in front. Stock has no friendly boats at
+KTS!" (816, all sets); every headquarters message is from BdU (string 4193), laid out by 4192 (`From|To|text`, the boat's
+name as receiver) and headed on the radio messages page by 4194 for a radio contact report and 4190
+for any other, with 4191 as the message log's line for those (`WorldTexts::hq_line`,
+`hq_contact_line`, `RadioFormat`; twoteam/crew_reports_spec_two_team.md 8.3 (A)); the weather reply is a plain
+entry. Radio news of an entry whose sensor mark (sight, radar, hydrophone, sonar; game time) is under
+90 s old is ignored: not logged, not heard, no order. A ship's mark follows its sensors; a group's
+stays from the sighting that made its entry (A?; `HeldGroups`; twoteam/crew_reports_spec_two_team.md 2.4
+(A)). A radio report cuts the time compression only when it creates a new entry of the radio plot
+(2.6 (A)). Stock has no friendly boats at
 sea: every report is headquarters'.
 
 **Orders and wolfpacks** (the packs only: `InterceptOrders`, `Wolfpacks`; observed; texts
@@ -87,9 +95,10 @@ open gives an order "Intercept the convoy reported in grid ...". It stands as lo
 reported contact: `Decay Time For Important Radio Contacts` (*data*), counted again from
 each new report of the group (our reading). It is done within the long contact range of the
 group (*data*) and failed when it lapses or the group is gone. The pack: friendly
-boats within 400 km (`JOIN_RANGE_M`, *guess*) of the convoy join, each arriving at 12 kn
-(`PACK_SPEED_KN`, *guess*; the documents: the time to the attack follows the boats'
-distance); before 1940 there are none (`FIRST_PACK_YEAR`, documents: "no wolfpack boats in
+boats within 400 km (`JOIN_RANGE_M`, *guess*) of the convoy join, each set straight to its
+place 25 km from the player's boat when the pack forms, with no travel and no later arrival
+(`PackBoat::arrives` is the report's time; twoteam/behaviour_spec_two_team.md 4.14 (A); only
+the position changes, afterwards the boat follows its own unit entry's orders, A?); before 1940 there are none (`FIRST_PACK_YEAR`, documents: "no wolfpack boats in
 1939"); no pack gives the data's "attack alone" line (strings 4863–4889 in the packs: first
 report, homing signals, pack assembled, pack failed; picked by the seed). When the last
 boat is there, headquarters waits for the dark at the convoy (sun 6° under the horizon) and
@@ -109,12 +118,11 @@ numbers are ours, `open-values.md`; deterministic from the seed, `Purpose::PackL
   of the plain acknowledgement. Any report of the group (the player's, a shadowing boat's,
   headquarters' own) keeps the pack on it; none for 3 h (`contact_lost_min`) and it loses
   the convoy: "Contact to pack lost. Attack alone!" (4892).
-- *Losses on the way*: each pack boat is sunk on the way with 5 % before 1943, 25 % in 1943,
-  40 % from 1944 (`loss_share`; documents: "from 1943 more lost"); a lost boat never
-  arrives; when every boat is lost, at the last one's arrival time: "Pack unable to reach
-  operation area. Attack alone!" (4888).
-- *Weather*: in wind of 13.9 m/s or more at the boat (`storm_wind`) the boats under way make
-  half their way (`storm_progress`; documents: "higher wind, more late arrivals"). A pack not
+- *Losses*: each pack boat is lost with 5 % before 1943, 25 % in 1943, 40 % from 1944
+  (`loss_share`; documents: "from 1943 more lost"; with no travel there is no "way", the
+  roll stays as the packs' documented rule); a lost boat does not appear; when every boat
+  is lost: "Pack unable to reach operation area. Attack alone!" (4888).
+- *Weather*: in wind of 13.9 m/s or more at the boat (`storm_wind`) no pack forms, and a pack not
   assembled 48 h after the order (`wait_max_min`) gives up: in fog "Pack reports local fog"
   (4886), in a storm "Weather expected to deteriorate" (4887), else "Pack is low on fuel"
   (4885). The contact lapsing or gone while the pack gathers: "Pack has disbanded" (4890).
@@ -138,14 +146,20 @@ numbers are ours, `open-values.md`; deterministic from the seed, `Purpose::PackL
   grid.
 - *When a pack forms* (`world::pack_gate`; numbers from the two-team specification
   4.14 (A), not observed, `open-values/audio-ui-campaign.md`; the packs' documents and the
-  data carry none): none before 20 August 1940 or from 1 October 1943, with the chance
-  rising linearly over 30 days (*guess*) from each end; none while the boat's own report is
-  made above 13 kt, within 3 days of the last pack that formed, or in wind of
-  `PackRules::storm_wind`; at most 5 boats (the nearest by arrival), which come into the
-  bubble 25 km from the convoy, spread evenly round it (`PACK_SPAWN_M`). A refused pack is
-  the "attack alone" case. The wind and speed are set by the game each update
-  (`WorldOrders::conditions`, not saved). Not applied: the spec's "mainly North Atlantic
-  lanes" (the open-sea rule stays).
+  data carry none): none before 20 August 1940 or from 30 September 1943; in steps, not a
+  fade: half the chance from 20 August 1940 to 14 July 1942 and from 30 April 1943, full in
+  between; none while the convoy speed the player's report carries (the estimate sent,
+  whole knots) is above 13 kt (the boat's own speed does not count; such a report starts
+  nothing and does not restart the wait), within 3 days of the last pack that formed, or in
+  wind of `PackRules::storm_wind`; at most 4 boats (the nearest by arrival), which come into
+  the bubble at their places: 25 km from the player's boat (A?) on the course the player entered
+  in the targeting data (rounded; no error) plus and minus 12° and 37° (`pack_gate::places`, `PackBoat::place`;
+  the merchant report's course and speed are those entries when the profile has wolfpacks). The chance
+  is also by sea area, in steps: 80 % in 42 to 67° N and 40 % in 27 to 42° N, both 12 to 50° W, none
+  elsewhere (`zone_chance`, the player boat's position, A?), multiplied with the window's; the open-sea
+  rule stays. A refused pack is
+  the "attack alone" case. The wind and the boat's place are set by the game each update
+  (`WorldOrders::conditions`, not saved).
 
 **The player's contact report** (`PatrolRequest::ContactReport`, the radio room's "Send
 contact report", 2906): the group in play nearest the boat within the long contact range is
@@ -275,6 +289,4 @@ menu sends contact (2906) and patrol (2908) reports in every set; its 2905 butto
 "Report contacts" in stock (the nearest contact heard) and "Abandon" in the packs; GWX's `&Request_New_grid` and OAE's fixed Shift+M (the profile's `[KEYS]
 Fixed`) ask for a new grid; the dock prompt ends a patrol at a port. The requests 2910–2913
 (air reconnaissance, air strike, supply, escort to base) have no item in any set and OpenSH
-adds none. The other boats' kills (`WorldAttacks::tally`) go into the career at the patrol's
-end (`Career::other_boats`, saved) and stand on the aces list beside the data's aces and the
-player (`Aces::standings_with`).
+adds none. The other boats' kills stay in the world; they are not on the aces list (the 15 are the data's aces).

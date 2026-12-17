@@ -216,3 +216,7 @@ moderately and shortens the stay in base to 20 days.
 - Naval Academy: which of levels 1 and 2 starts Average (see above); whether the realism
   percentage scales the exam's renown as it does a career's (GWX string 5018); whether a lost boat or an unfinished
   course fails the exam whatever the score (OpenSH: a lost boat fails).
+
+## Career rules taken from the specification (provenance)
+
+Provenance: two-team specification, twoteam/behaviour_spec_two_team.md 4.8, 4.9, 4.10, 4.13, 4.14, 4.16, 4.21, 9.4, 10.3 and twoteam/crew_reports_spec_two_team.md 2.4, 2.6, 8.3, 10.1, as corrected by the analysis team's second answers (all marks A unless named; never observed). The observer's rule: for behaviour the specification wins over observation, data files stay first, A? items are built as the best reading and marked A?. Built as A?: the group's sensor mark not renewed by later sightings (CR 2.4), the pack places measured from the player's boat and the sea-area position (4.14), the wound state for the wound badge (4.9), the academy date and the course-page check box (10.3), the GWX contact-report interval of 55 min (CR 9.2). Confidence: Likely.

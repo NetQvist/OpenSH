@@ -407,3 +407,30 @@ fn ammo_limits_layered() {
     assert_eq!(r.shell_slots_for(40, 0.105), 2);
     assert_eq!(r.shell_slots_for(5, 0.037), 0);
 }
+
+/// A merchant's logged tonnage is the displacement plus 0 to just under 5 % in whole tons,
+/// fixed by its name: the sum of its characters' codes and 71 % of the range, modulo the
+/// range; a warship is logged exactly (twoteam/behaviour_spec_two_team.md 4.8 (A)).
+#[test]
+fn logged_tonnage_adds_up_to_five_percent_per_merchant() {
+    let mut seen = std::collections::BTreeSet::new();
+    for n in 0..50 {
+        let name = format!("Ship {}", ["Alma", "Bruno", "Cäsar", "Dora", "Emil"][n % 5]);
+        let t = logged_tonnage(&name, 8000.0, true);
+        assert!((8000.0..8400.0).contains(&t), "{t}");
+        assert_eq!(t, logged_tonnage(&name, 8000.0, true));
+        seen.insert(t.to_bits());
+    }
+    assert!(seen.len() > 1, "ships differ");
+    // 5 000 t: range 250, steps of one ton; "A" is 65, 71 % of 250 is 177: (65 + 177) % 250.
+    assert_eq!(logged_tonnage("A", 5000.0, true), 5000.0 + 242.0);
+    // Digits and spaces count by code too, and case matters.
+    assert_ne!(
+        logged_tonnage("a 1", 5000.0, true),
+        logged_tonnage("A 1", 5000.0, true)
+    );
+    // Under 20 t: no share.
+    assert_eq!(logged_tonnage("Ship", 19.0, true), 19.0);
+    assert_eq!(logged_tonnage("Ship", 0.0, true), 0.0);
+    assert_eq!(logged_tonnage("Ship Alma", 8000.0, false), 8000.0);
+}

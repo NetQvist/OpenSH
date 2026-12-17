@@ -50,12 +50,14 @@ fn fuel_range_matches_the_range_table() {
     let at12 = fuel_range(Command::Speed(12.0 * KNOT), 12.0);
     println!("12 kt: {at12:.0} nm");
     assert!((at12 - 6500.0).abs() < 0.02 * 6500.0, "{at12}");
-    // Slower goes further (history: about 8 500 nm at 10 kt), flank much less.
+    // Slower goes further (the burn as the cube, the range as the inverse square:
+    // 6 500 × (12 / 10)² = 9 360 nm at 10 kt; twoteam/behaviour_spec_two_team.md 1.8 (A)),
+    // flank much less.
     let at10 = fuel_range(Command::Speed(10.0 * KNOT), 10.0);
     let flank = fuel_range(Command::Telegraph(EngineOrder::Flank), 17.0);
     println!("10 kt: {at10:.0} nm, flank: {flank:.0} nm");
-    assert!((at10 - 8500.0).abs() < 0.03 * 8500.0, "{at10}");
-    assert!(flank < 0.7 * at12, "{flank}");
+    assert!((at10 - 9360.0).abs() < 0.03 * 9360.0, "{at10}");
+    assert!(flank < 0.75 * at12, "{flank}");
 }
 
 #[test]
@@ -79,15 +81,26 @@ fn charging_burns_fuel_at_rest() {
         &[order(id, Command::Telegraph(EngineOrder::Stop))],
         60.0,
     );
-    assert_eq!(
-        s.supplies.fuel(id),
-        1.0,
-        "full battery at rest burns nothing"
+    // A full battery at rest: a running diesel burns its floor (a tenth of the rated burn,
+    // twoteam/behaviour_spec_two_team.md 1.8 (A)) and nothing for the charge.
+    let boat_params = viic_at(SURFACE, SURFACE);
+    let idle = supplies::fuel::burn_rate(
+        &boat_params.range_surfaced,
+        boat_params.ship.max_speed(),
+        0.0,
     );
+    let used = 1.0 - s.supplies.fuel(id);
+    assert!(
+        (used - idle * 60.0).abs() < 0.05 * idle * 60.0,
+        "full battery at rest burns the floor: {used} vs {}",
+        idle * 60.0
+    );
+    let before = s.supplies.fuel(id);
     s.physics.set_battery(id, 0.3);
     run(&mut s, &[], 3600.0);
-    let used = 1.0 - s.supplies.fuel(id);
-    let expected = supplies::fuel::charge_rate(&viic_at(SURFACE, SURFACE).range_surfaced) * 3600.0;
+    let used = before - s.supplies.fuel(id);
+    // The charge's burn, never below a running diesel's floor (spec 1.8 (A)).
+    let expected = supplies::fuel::charge_rate(&boat_params.range_surfaced).max(idle) * 3600.0;
     assert!(
         (used - expected).abs() < 0.01 * expected,
         "{used} vs {expected}"
@@ -146,15 +159,21 @@ fn blowing_uses_air_only_when_limited() {
     let (keel, air) = blow(1.0, true, 240.0);
     println!("limited: keel {keel:.1} m, air {air:.3}");
     assert!(keel < 10.0, "{keel}");
-    assert!(air < 0.9, "{air}");
+    // The blow from about 20 m keel up only, at most 12 atmospheres (twoteam/
+    // diving_spec_two_team.md 5.1, 5.3 (A)): about a tenth of the store (was more).
+    assert!(air < 0.95, "{air}");
     let (keel, air) = blow(1.0, false, 240.0);
     assert!(keel < 10.0, "{keel}");
     assert_eq!(air, 1.0);
-    // Out of air the tanks cannot be blown: stopped, she stays down.
+    // Out of air the main ballast cannot be blown: stopped, she rises on the dive tank
+    // alone (the pumps need no air, twoteam/diving_spec_two_team.md 5.1, 11.1 (A)) and stays
+    // awash with her main ballast full, about 7.1 m keel against 6.4 m blown.
     let (keel, air) = blow(0.0, true, 240.0);
     println!("no air: keel {keel:.1} m");
-    assert!(keel > 40.0, "{keel}");
-    assert_eq!(air, 0.0);
+    assert!(keel > SURFACE + 1.0, "{keel}");
+    // Nothing blown; with the keel above the engines' line she counts as surfaced and the
+    // compressor starts to refill (5.4 (A)).
+    assert!(air < 0.01, "{air}");
     // Without the switch an empty bank is no limit.
     let (keel, _) = blow(0.0, false, 240.0);
     assert!(keel < 10.0, "{keel}");
@@ -389,10 +408,10 @@ fn the_compressor_refills_at_its_health_and_an_empty_bank_waits_for_it() {
         "{half} vs {whole}"
     );
     assert!(wrecked < 0.0, "{wrecked}");
-    // Empty at depth: the blow does nothing; with the bank half refilled (about 70 min on
-    // the surface at this rate) it works again.
-    let (keel, _) = blow(0.0, true, 120.0);
-    assert!(keel > 40.0, "{keel}");
+    // Empty at depth: the blow does nothing (she rises awash on the dive tank alone); with
+    // the bank half refilled (about 70 min on the surface at this rate) it works again.
+    let (keel, _) = blow(0.0, true, 240.0);
+    assert!(keel > SURFACE + 1.0, "{keel}");
     let (keel, air) = blow(0.5, true, 240.0);
     println!("refilled bank: keel {keel:.1} m, air {air:.3}");
     assert!(keel < 10.0, "{keel}");

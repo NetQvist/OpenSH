@@ -24,7 +24,7 @@ hand OpenSH's own Fire, above) and `Cam_wheel_zoom` (the wheel: OpenSH's zoom ha
 | `S` | surface | yes |
 | `E` | blow ballast (emergency surface, the original's key help): `Command::BlowBallast`, the HP blow at once and up at about 15° until the bow breaks ("Blow ballast", text 1034) | yes |
 | `P` | periscope depth (the class's `PeriscopeDepth`; 11 m if the class has none) | yes |
-| `D` / Shift+`D` | 10 m deeper / shallower | `D` = dive in the original |
+| `D` / Shift+`D` | dive: on down towards the class's `MaxDepth` until another order (`Action::Dive`) / 10 m shallower | `D` yes (the data's `Dive`: the boat does not stop by itself, `notes/observed/handling/diving.md`); Shift+`D` new |
 | `A` | maintain current depth | yes |
 | `C` | crash dive | yes |
 | Enter | fire the selected tube (or the salvo) along the TDC's solution; while measuring: accept the stadimeter | yes |
@@ -58,9 +58,9 @@ hand OpenSH's own Fire, above) and `Cam_wheel_zoom` (the wheel: OpenSH's zoom ha
 | GWX Shift+`L` | the weapons officer identifies the target | yes (the pack's `WP_Identify_target`) |
 | `Z` | silent running on / off | yes |
 | Shift+`H` | active sonar ping along the view bearing; a boat without an active sonar (`PlayerView::sonar_fitted`) sends nothing and the sound man answers "sonar off" (the data's line and voice, as his menu's sonar orders) | new |
-| `R` | the radar page: a heading-up scope over the 3D view (the data's `Radar_view`; the data has no layout for it, only the radio room's view; `opensh_hud::radar_page`): rings at quarters of the range, the beam, the echoes; `Esc` closes | new |
-| Ctrl+`R` | on the radar page, the next range scale (the data's `Radar_toggle_range`, no key in any set; the set's range, a half, a quarter: *guess*) | new |
-| Shift+`R` | radar on / off (the data binds no key to `Radar_toggle_on_off`; ours); the HUD line shows the set, its contacts, the warning receiver's state (no bearing) and the decoys left | new |
+| `R` | the radar page: a heading-up scope over the 3D view (the data's `Radar_view`; the data has no layout for it, only the radio room's view; `opensh_hud::radar_page`): rings at quarters of the range labelled in hectometres, the beam, the echoes, the range label lower left (the nearest echo under the beam at that moment: the beam is the arc from where the sweep stood one tick before (`RadarView::previous_beam`) to where it stands now, widened ahead by the set's `SweepArc` (`beam_width`), a resting focused beam half of it to either side; in metres on four drums with the thousands drum stopping at 9, `0000` the moment no echo is under the beam or it lies outside the scale, no resting value: twoteam/behaviour_spec_two_team.md 8.6 (A)); `Esc` closes | new |
+| Ctrl+`R` | on the radar page, the next range scale (the data's `Radar_toggle_range`, no key in any set; short 4.5 km and long 15 km: twoteam/behaviour_spec_two_team.md 8.6 (A), no data key holds them) | new |
+| Shift+`R` | no built-in binding (radar on / off has no key: twoteam/behaviour_spec_two_team.md 8.6 (A); the radio room's switch and a pack's own key binding remain); the HUD line shows the set, its contacts, the warning receiver's state (no bearing) and the decoys left | new |
 | Ctrl+`J` | deploy a sonar decoy (the data's `Deploy_decoys`); "Deploying decoys!" (chief, voice), "Decoys not available!" when none is fitted or left | yes (`Commands_en.cfg`) |
 | F7 | crew and damage screen (below; again or Esc: close) | yes (crew management) |
 | Shift+F12 | debug marker poles on / off | new |

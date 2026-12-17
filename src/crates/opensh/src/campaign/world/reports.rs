@@ -6,6 +6,7 @@ impl WorldRun {
     /// order and pack follow as for any report ([`WorldOrders::on_report`]).
     pub fn boat_report(&mut self, t: CampaignTime, centre: GeoPos, report: &world::ContactReport) {
         self.stats.reports += 1;
+        self.note_radio_report(report, WorldPos::from_geo(centre));
         self.heard.push(report.clone());
         let line = report.text(&self.texts);
         self.say(t, line);

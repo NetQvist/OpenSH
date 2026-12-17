@@ -62,6 +62,33 @@ pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loade
     scenario
         .state
         .set_realism(Realism::from_flags(launch.realism));
+    // An academy course, training or exam: the course's guns and the date, 1 September
+    // 1939 at a random hour and minute (twoteam/behaviour_spec_two_team.md 10.3 (A)).
+    if let Some(course) = launch.course {
+        // The boat first gets its type's standard fit for 1939 (tower, the six gun slots and
+        // the dated equipment), replacing the mission's; only then the course empties
+        // slots, so "the first flak slot" is the A01 of that fit (twoteam/
+        // behaviour_spec_two_team.md 10.3 (A)).
+        if let Ok(bytes) = vfs.read(opensh_sim::weapons::load::BASIC_CFG) {
+            let basic =
+                opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::Inline);
+            opensh_sim::mission::fit_class_boat(&mut scenario.state, &basic, 1939);
+        }
+        let (deck, flak) = opensh_ui::screens::academy::AcademyFit::of_course(course).guns();
+        opensh_sim::mission::retain_player_guns(&mut scenario.state, deck, flak);
+        let mix = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (seed >> 31);
+        let minute_of_day = (mix >> 20) % (24 * 60);
+        opensh_sim::mission::set_start_clock(
+            &mut scenario,
+            (
+                1939,
+                9,
+                1,
+                (minute_of_day / 60) as u32,
+                (minute_of_day % 60) as u32,
+            ),
+        );
+    }
     Ok(Loaded {
         scenario,
         own_weather: true,
@@ -566,11 +593,14 @@ impl FrontEnd {
         match &mut self.loading {
             Some(l) => {
                 let ui = &mut self.ui;
-                let texture = *l.texture.get_or_insert_with(|| {
-                    l.picture
-                        .as_deref()
-                        .and_then(|p| crate::loading::load_picture(ui, p))
-                });
+                let texture = l
+                    .texture
+                    .get_or_insert_with(|| {
+                        l.picture
+                            .as_deref()
+                            .and_then(|p| crate::loading::load_picture(ui, p))
+                    })
+                    .as_ref();
                 let mut list = crate::loading::draw(ui, texture, l.progress, (w, h));
                 if let Some(c) = l.caption.as_deref() {
                     crate::loading::draw_caption(ui, &mut list, texture, c, (w, h));

@@ -14,12 +14,13 @@ use std::collections::VecDeque;
 use opensh_sim::command::Command;
 use opensh_sim::damage::SystemStatus;
 use opensh_sim::snapshot::UnitView;
+use opensh_sim::state::ShipCategory;
 use opensh_sim::supplies::{AirModel, SuppliesView};
 use opensh_sim::{
     EngineOrder, Side, SimEvent, SimEventKind, Snapshot, TICKS_PER_SECOND, Tick, UnitId, UnitKind,
 };
 
-use crate::messages::{FloodLevel, Messages, id};
+use crate::messages::{Messages, id};
 use crate::speech::{Allegiance, DeckWork, Report, Sighting, depth_order, whole_degrees};
 
 mod observe;
@@ -134,8 +135,9 @@ pub struct EventLog {
     deck_work: (bool, bool),
     /// Silent running when last seen.
     silent: Option<bool>,
-    /// Worst compartment flooding reported.
-    flooding: FloodLevel,
+    /// Each compartment's flooding calls made, one bit per band (`observe::flooding_line`):
+    /// entering a band clears the bands below it, an empty room all three.
+    flooding: Vec<u8>,
     /// The critical-depth warning was given (reset when shallower again).
     deep_warned: bool,
     /// The too-deep warning was given (reset when above crush depth again).
@@ -173,6 +175,9 @@ pub struct EventLog {
     held_before: std::collections::HashSet<UnitId>,
     /// Night (the sun below the game's night elevation): no smoke is seen.
     night: bool,
+    /// The sizes of the enemy groups known only by radio, which count in the plot as the
+    /// others do ([`EventLog::set_radio_groups`]).
+    radio_groups: Vec<usize>,
     /// The player mans the hydrophone: the sound man's automatic contact reports pause
     /// ([`EventLog::set_player_listening`]).
     player_listening: bool,
@@ -247,6 +252,31 @@ const SMOKE_VISIBILITY: f64 = 10_000.0;
 /// Ships within this range of each other make a group for the smoke report (m; *our
 /// choice*).
 const CONVOY_RADIUS: f64 = 4_000.0;
+
+/// The number of `ships` in the group of `of`: those joined to it by chains of ships within
+/// [`CONVOY_RADIUS`] of each other.
+fn group_size(ships: &[&UnitView], of: &UnitView) -> usize {
+    let near = |a: &UnitView, b: &UnitView| {
+        (a.position.x - b.position.x).hypot(a.position.z - b.position.z) <= CONVOY_RADIUS
+    };
+    let mut seen = vec![false; ships.len()];
+    let mut stack: Vec<&UnitView> = vec![of];
+    let mut count = 0;
+    if let Some(i) = ships.iter().position(|u| u.id == of.id) {
+        seen[i] = true;
+        count = 1;
+    }
+    while let Some(a) = stack.pop() {
+        for (i, b) in ships.iter().enumerate() {
+            if !seen[i] && near(a, b) {
+                seen[i] = true;
+                count += 1;
+                stack.push(b);
+            }
+        }
+    }
+    count
+}
 
 /// True if `torpedo` was launched by the player's boat.
 fn own_torpedo(snapshot: &Snapshot, torpedo: UnitId) -> bool {
@@ -324,6 +354,13 @@ impl EventLog {
     /// Sets whether it is night (the game's sun clock): the smoke report is by day only.
     pub fn set_night(&mut self, night: bool) {
         self.night = night;
+    }
+
+    /// The sizes (ships) of the enemy warship and merchant groups the radio reports hold
+    /// in the contact plot: for the smoke report a group known by radio counts as a sighted
+    /// one (twoteam/crew_reports_spec_two_team.md 10.1 (A)).
+    pub fn set_radio_groups(&mut self, sizes: Vec<usize>) {
+        self.radio_groups = sizes;
     }
 
     /// The player mans the hydrophone station (`true`) or has left it: while he listens

@@ -29,6 +29,8 @@
   52,7 where the original showed the icon; the file lists `Torp6` first), each with its
   `BmpState` material (slot 1: the sprite sheet's silvery first row; slot 0 crops a dark
   row). The event camera's own icons stay off while a page with this group shows.
+  Each icon is a button (`PageCommand::SelectTorpedo`): the selected one (`HudModel.torpedo_selected`)
+  is tinted and the chronometer's red needle times it (`documentation/game/periscope-and-tdc.md`).
 - `handle` returns whether the HUD consumed the input (then the camera must not see it).
   Hover shows the `Highlight` frame and tooltips (with no HUD button's tooltip hovered, the
   box most buttons use, the strip above the officers, shows the tooltip of the 3D object

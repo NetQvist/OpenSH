@@ -2,10 +2,11 @@
 //! contact hunted (target, datum, velocity, depth, fix time), the attack run and its
 //! phase, runs started, the last course and speed, partner, the lead, the hedgehog clock
 //! and salvos, star shells, any pending salvo, the alarm point and an alarm on its way, the
-//! radar tracks, the launchers (ammunition) and the crew skill.
+//! radar tracks, the launchers (ammunition) with the K-guns' reloads, whether the ship has
+//! been damaged, and the crew skill.
 //!
-//! Left out: the radar set (`Escort::radar`, from the data) and the spiral's last rudder
-//! (ordered again). The launchers load as saved, whatever the rebuilt fit has. Saves of
+//! Left out: the radar set and the eyes (`Escort::radar`, `Escort::eye`, from the data)
+//! and the spiral's last rudder (ordered again). The launchers load as saved, whatever the rebuilt fit has. Saves of
 //! the earlier escort model load: its direct-steering mode becomes an attack, keys it
 //! wrote that this model lacks are ignored, keys this model added default.
 
@@ -51,8 +52,6 @@ impl Default for Run {
         Self {
             aim: DVec3::ZERO,
             dropped: 0,
-            next_drop: Tick(0),
-            next_throw: Tick(0),
             hedgehog: false,
         }
     }
@@ -63,8 +62,6 @@ impl Persist for Run {
         let k = |f: &str| join(key, f);
         self.aim.save(s, &k("aim"));
         self.dropped.save(s, &k("dropped"));
-        self.next_drop.save(s, &k("next_drop"));
-        self.next_throw.save(s, &k("next_throw"));
         self.hedgehog.save(s, &k("hedgehog"));
     }
 
@@ -72,9 +69,9 @@ impl Persist for Run {
         let k = |f: &str| join(key, f);
         self.aim.load(s, &k("aim"))?;
         self.dropped.load(s, &k("dropped"))?;
-        self.next_drop.load(s, &k("next_drop"))?;
-        // Added with the specification's runs; an earlier save's run has none.
-        load_if_present(&mut self.next_throw, s, &k("next_throw"))?;
+        // Added with the specification's runs; an earlier save's run has none. The racks'
+        // and K-guns' clocks of earlier saves (`next_drop`, `next_throw`) are ignored: they
+        // roll on random clocks now.
         load_if_present(&mut self.hedgehog, s, &k("hedgehog"))
     }
 }
@@ -165,6 +162,8 @@ impl Persist for Escort {
         self.hedgehog_salvos.save(s, &k("hedgehog_salvos"));
         self.stars_fired.save(s, &k("stars_fired"));
         self.next_star.save(s, &k("next_star"));
+        self.reloads.save(s, &k("reloads"));
+        self.damaged.save(s, &k("damaged"));
         match &self.pending_salvo {
             None => {
                 s.set(&k("pending_salvo"), "");
@@ -211,6 +210,12 @@ impl Persist for Escort {
         self.hedgehog_salvos.load(s, &k("hedgehog_salvos"))?;
         self.stars_fired.load(s, &k("stars_fired"))?;
         self.next_star.load(s, &k("next_star"))?;
+        // Added with the answered specification (K-gun reloads, 4.5 (A); the first damage,
+        // 8.2 (A)); an earlier save has none.
+        if s.get(&k("reloads.n")).is_some() {
+            self.reloads.load(s, &k("reloads"))?;
+        }
+        load_if_present(&mut self.damaged, s, &k("damaged"))?;
         if raw(s, &k("pending_salvo"))?.is_empty() {
             self.pending_salvo = None;
         } else {
@@ -263,6 +268,8 @@ mod tests {
         a.queued_alarm = Some((Tick(400), DVec3::Z));
         a.radar_tracks = vec![RadarTrack::default()];
         a.pending_salvo = Some((DVec3::new(1.0, 2.0, 3.0), Launcher::stock_thrower()));
+        a.reloads = vec![Tick(0), Tick(77)];
+        a.damaged = true;
         let mut b = fresh();
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);
     }

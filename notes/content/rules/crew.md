@@ -277,10 +277,13 @@ is the damage-control team (GWX comment "repair station"). The unit of time is n
 - The damage-control team's slots and the per-date flak places; type variants (VIIC, IXB,
   IID) not observed; what exactly is summed and compared with `Interval1..3` (slot totals such
   as 17 are above the largest `NumberOfCrew` key, 15).
-- Selection rule for crew tier 1/2/3 (missions give the player boat `CrewRating` 2-3 in stock,
-  0-4 in GWX; OpenSH maps 0-1/2/3-4 to tiers 1/2/3, a guess; careers: tier 1 in 1939, tier 3 in
-  1943 observed, 1940-1942 not) and meaning of `Rank=11/12` in rosters and `Renown` 11/101/1001.
+- Selection rule for crew tier 1/2/3: by the year, not the mission's `CrewRating`
+  (twoteam/crew_spec_two_team.md 1.4, 9.1 (A), 2026-12-17; careers: tier 1 in 1939, tier 3 in
+  1943 observed). Still open: the meaning of `Rank=11/12` in rosters and `Renown` 11/101/1001.
 - The petty officers' and sailors' recruits (their tabs were not opened); where the recruits'
   names come from (the observed names are not all in the rosters).
-- Meaning of `MoraleStep`. The observer remembers a worn-out seaman at about 60 % and a petty officer at 65 %; the data's `CoefFatigue` gives 0.9 and 0.85 (data used).
+- ~~Meaning of `MoraleStep`~~: morale regained per 10 min in the quarters; `CoefFatigue` /
+  `CoefMorale` are the shares a man keeps at full fatigue / no morale (twoteam/crew_spec_two_team.md
+  3.1, 5.2 (A), 2026-12-17). The observer's memory of a worn-out seaman at about 60 % and a petty
+  officer at 65 % agrees with that reading (our earlier key-name reading gave 0.9 and 0.85).
 - Units of `Experience` gain per patrol (not in these files).

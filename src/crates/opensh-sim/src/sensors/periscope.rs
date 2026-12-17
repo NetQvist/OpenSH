@@ -156,6 +156,23 @@ pub const AUTO_LOWER_SINK_RATE: f64 = 0.15;
 /// A periscope counts as raised from this share of its travel (HUD lever, reports).
 pub const RAISED: f64 = 0.5;
 
+/// The data set's periscope speed rule (`Tuning::periscope_max_speed`,
+/// `Tuning::periscope_blur_speed`) acts only near periscope depth: with the depth gauge (keel
+/// depth) no shallower than this, by boat type (II, VII, IX, XXI; the crew layout's type, a
+/// boat without one as the VII). twoteam/diving_spec_two_team.md 7.2 (D for the values, A for
+/// the rule; A? which type is which, read as the II, VII, IX and XXI).
+pub const SPEED_RULE_DEPTH: [f64; 4] = [8.0, 9.0, 9.6, 12.0];
+
+/// Whether the periscope speed rule applies to `id` at `body` ([`SPEED_RULE_DEPTH`]).
+pub fn speed_rule_applies(state: &SimState, id: UnitId, body: &Body) -> bool {
+    let gauge = match &state.class_of(id).params {
+        ClassParams::Submarine(p) => p.keel_depth(body),
+        _ => body.depth(),
+    };
+    let t = state.crew.get(id).map_or(1, |c| c.layout.type_index.min(3));
+    gauge >= SPEED_RULE_DEPTH[t]
+}
+
 /// One of a boat's two periscopes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scope {
@@ -439,7 +456,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 && body.vertical_speed < -AUTO_LOWER_SINK_RATE;
             let reason = if !working(state, id, s) {
                 Some(StopReason::Damaged)
-            } else if let Some(limit) = max_speed.filter(|&v| body.speed.abs() > v) {
+            } else if let Some(limit) =
+                max_speed.filter(|&v| body.speed.abs() > v && speed_rule_applies(state, id, &body))
+            {
                 Some(StopReason::TooFast { limit })
             } else if full_under {
                 Some(StopReason::Diving)
@@ -489,7 +508,8 @@ pub fn views(state: &SimState, id: UnitId) -> [PeriscopeView; 2] {
     let blurred = state
         .tuning
         .periscope_blur_speed
-        .is_some_and(|v| body.speed.abs() > v);
+        .is_some_and(|v| body.speed.abs() > v)
+        && speed_rule_applies(state, id, body);
     Scope::ALL.map(|s| {
         let m = p.mast(id, s).unwrap_or_default();
         let working = working(state, id, s);

@@ -152,16 +152,22 @@ impl BarracksRules {
             .count() as u32
     }
 
-    /// Medals earned by a patrol of `renown` and `tonnage` (*ours*: one badge per
-    /// `RenownStep`, at most `cap`; one of each tonnage medal whose threshold is reached).
-    pub fn medals_for(&self, renown: f64, tonnage: f64, cap: u32) -> Vec<(Medal, u32)> {
+    /// Medals earned by a patrol of `renown` and `tonnage`: the patrol's renown divided by
+    /// `RenownStep` for the badge, its tonnage divided by each tonnage medal's threshold,
+    /// rounded down, so several of one medal in a patrol is normal (twoteam/
+    /// behaviour_spec_two_team.md 4.9 (A)). Each count is at most the men aboard `men` who
+    /// do not hold that medal yet, and for a graded medal who hold the grade below
+    /// ([`Medal::eligible`]).
+    pub fn medals_for(&self, renown: f64, tonnage: f64, men: &[Crewman]) -> Vec<(Medal, u32)> {
         let m = &self.medals;
-        let badges = if m.badge_renown > 0.0 {
-            ((renown.max(0.0) / m.badge_renown).floor() as u32).min(cap)
-        } else {
-            0
+        let count = |medal: Medal, value: f64, step: f64| -> u32 {
+            if step > 0.0 {
+                ((value.max(0.0) / step).floor() as u32).min(medal.eligible(men))
+            } else {
+                0
+            }
         };
-        let mut out = vec![(Medal::Badge, badges)];
+        let mut out = vec![(Medal::Badge, count(Medal::Badge, renown, m.badge_renown))];
         for (medal, t) in [
             (Medal::FrontClasp, m.clasp_tonnage),
             (Medal::IronCross2, m.cross2_tonnage),
@@ -169,15 +175,42 @@ impl BarracksRules {
             (Medal::GermanCross, m.german_tonnage),
             (Medal::KnightsCross, m.knights_tonnage),
         ] {
-            out.push((medal, u32::from(t > 0.0 && tonnage >= t)));
+            out.push((medal, count(medal, tonnage, t)));
         }
         out.retain(|(_, n)| *n > 0);
         out
     }
 }
 
-/// Experience every man aboard gains on a patrol: 5 plus 1 per 100 renown the patrol
-/// earned (*ours*; the data has no rule).
-pub fn patrol_experience(renown: f64) -> f64 {
-    5.0 + renown.max(0.0) / 100.0
+/// Experience points per man for a completed patrol (twoteam/behaviour_spec_two_team.md
+/// 4.9 (A); the data has no key for these).
+pub const EXPERIENCE_PER_PATROL: f64 = 1.0;
+/// Experience per ship sunk (4.9 (A)).
+pub const EXPERIENCE_PER_SHIP: f64 = 1.0;
+/// Experience per aircraft shot down: a third (4.9 (A)).
+pub const EXPERIENCE_PER_AIRCRAFT: f64 = 1.0 / 3.0;
+/// Tonnage that gives one point of experience (4.9 (A)).
+pub const EXPERIENCE_TONS: f64 = 10_000.0;
+
+/// What a completed patrol brought, for the crew's experience, promotions and medals.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PatrolTally {
+    /// The patrol's renown.
+    pub renown: f64,
+    /// Tonnage sunk.
+    pub tonnage: f64,
+    /// Ships sunk.
+    pub ships: u32,
+    /// Aircraft shot down.
+    pub aircraft: u32,
+}
+
+/// Experience every man aboard gains on a completed patrol: one point, plus one per ship
+/// sunk, a third per aircraft and one per 10 000 t (twoteam/behaviour_spec_two_team.md
+/// 4.9 (A)).
+pub fn patrol_experience(t: &PatrolTally) -> f64 {
+    EXPERIENCE_PER_PATROL
+        + EXPERIENCE_PER_SHIP * f64::from(t.ships)
+        + EXPERIENCE_PER_AIRCRAFT * f64::from(t.aircraft)
+        + t.tonnage.max(0.0) / EXPERIENCE_TONS
 }

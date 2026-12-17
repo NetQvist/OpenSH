@@ -109,12 +109,10 @@ fn the_stay_in_base_round_trips() {
             price: 400.0,
         },
     );
-    c.add_other_boats([("Type VIIC/41#35", 2, 9000.5)]);
     let back = from_text(&to_text(&c, &stock()), &stock()).unwrap();
     assert_eq!(back.fit, c.fit);
     assert_eq!(back.barracks, c.barracks);
     assert_eq!(back.decorations, c.decorations);
-    assert_eq!(back.other_boats, c.other_boats);
     assert_eq!(back.log, c.log);
     assert_eq!(back, c);
 }

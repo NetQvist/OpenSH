@@ -20,10 +20,12 @@
 //!
 //! A new contact (after being clear of the floor by [`CLEAR_MARGIN`]) sends
 //! `SeabedContact` and, above [`GENTLE_SPEED`] of impact speed, damages: a boat's hull and
-//! the compartments that touch, then (harder) the planes, rudder and screws at the touching
-//! end with a leak, and (harder still) a breach (`damage::seabed_hit`); a ship takes a
-//! contact hit at the keel (`damage::collision_hit`: hull hit points and a hole). The
-//! thresholds are guesses (`documentation/open-values.md`).
+//! the compartments that touch, each holed as much as it is damaged (a small blast at the
+//! contact point below the waterline: it leaks by the ordinary rule and the crew mends it,
+//! twoteam/damage_control_spec_two_team.md 3.1a (A)), then (harder) the planes, rudder and
+//! screws at the touching end (`damage::seabed_hit`); a ship takes a contact hit at the keel
+//! (`damage::collision_hit`: hull hit points and a hole). The thresholds are guesses
+//! (`documentation/open-values.md`).
 //!
 //! A unit whose keel is already below the floor when it is first sampled (a ship in a
 //! harbour the 1 km relief makes too shallow, a unit placed on a source set late, or one
@@ -80,10 +82,8 @@ impl SeabedSource for SlopedSeabed {
 /// tactic in shallow water).
 pub const GENTLE_SPEED: f64 = 0.5;
 /// Impact speed above which a boat's planes, rudder and screws at the touching end are hit
-/// and the hull leaks (m/s). *Guess.*
+/// (m/s). *Guess.*
 pub const HARD_SPEED: f64 = 1.0;
-/// Impact speed above which a boat's hull is breached (m/s). *Guess.*
-pub const BREACH_SPEED: f64 = 2.0;
 /// Share of a submarine's sliding speed along a gentle floor that counts as impact speed.
 /// *Guess* (a keel sliding on sand or mud at 7 kt scrapes about as hard as settling at
 /// 1.1 m/s).
@@ -109,11 +109,6 @@ pub const SUB_CHARGE: f64 = 67.0;
 /// grounding spreads over the bottom plating). *Guess*: a 10 000 t merchant grounding at
 /// 10 kt loses about 40 % of her hit points and is holed; at 4 kt about 5 %.
 pub const SHIP_CHARGE: f64 = 12.0;
-/// Leak opened in each touching compartment per m/s of impact above [`HARD_SPEED`]
-/// (m³/s at 50 m; the crew can stop it). *Guess.*
-pub const LEAK_PER_SPEED: f64 = 0.02;
-/// Breach opened per m/s above [`BREACH_SPEED`] (m³/s at 50 m). *Guess.*
-pub const BREACH_PER_SPEED: f64 = 0.05;
 /// Time constant in which a hull on the floor loses its way by friction (s); the engines
 /// still push against it. *Tuning* to the boats creeping along the bottom observed by an
 /// agent playing the original stock game (2026-12-12, `notes/observed/handling/sea-floor.md`):
@@ -481,7 +476,7 @@ fn settle(
                 })
                 .unwrap_or(1);
             let before = keel_at(body, h, pivot);
-            let steepest = crate::physics::vertical::CRASH_PITCH_CAP;
+            let steepest = crate::physics::vertical::ORDERED_PITCH;
             let target = slope.atan().clamp(-steepest, steepest);
             let turn = PITCH_RATE.to_radians() * DT;
             body.pitch += (target - body.pitch).clamp(-turn, turn);
@@ -571,8 +566,6 @@ fn strike(
                 structure: charge / n,
                 systems,
                 external: SUB_CHARGE * hard * hard * scale,
-                leak: LEAK_PER_SPEED * hard / n,
-                breach: BREACH_PER_SPEED * (impact - BREACH_SPEED).max(0.0) / n,
             };
             damage::seabed_hit(state, id, &blow, events);
         }

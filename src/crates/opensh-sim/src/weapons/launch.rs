@@ -217,8 +217,9 @@ pub struct Shot {
 /// Launches a torpedo: if the tube is loaded and the boat is shallow enough (else the
 /// refusal, string 4527, `refuse_too_deep`) and its door is open,
 /// spawns a torpedo unit, decides its failures ([`launch_faults`]), emits
-/// [`SimEventKind::TorpedoFired`] and returns it; the door then shuts after
-/// [`EJECT_SECONDS`]. With the door not fully open the shot is kept on the tube, the door
+/// [`SimEventKind::TorpedoFired`] and returns it. The torpedo slides out with the boat over
+/// the eject time ([`TorpedoRun::ejecting`], the boat's `eject_time`, [`EJECT_SECONDS`] when
+/// not set) and starts its run at its end; the door then shuts. With the door not fully open the shot is kept on the tube, the door
 /// ordered open, and the torpedo leaves once it is (`Door`; `None` now).
 pub fn fire(
     state: &mut SimState,
@@ -256,6 +257,8 @@ pub fn fire(
         return None;
     };
     let class = launcher.kinds[kind].clone();
+    // The date the torpedo entered its tube sets its failures (B 2.6 (A)).
+    let entered = t.loaded_on;
     let ClassParams::Torpedo(params) = &class.params else {
         return None;
     };
@@ -291,10 +294,14 @@ pub fn fire(
     };
     let gyro = opensh_core::angle::wrap_pi(course - launch_heading)
         .clamp(-params.max_gyro_angle, params.max_gyro_angle);
-    let half_length = state.weapons.hulls[shooter.index()].map_or(0.0, |h| h.length / 2.0);
     let dir = heading_vector(launch_heading);
-    let mut position = body.position + dir * half_length;
-    position.y = -(body.depth().max(0.0) + TUBE_DEPTH);
+    let (mut position, depth_below) = tube_start(state, shooter, &body, tube, stern, dir);
+    // The torpedo lies in its tube with its nose at the muzzle; it slides out over the eject
+    // time (`flight`), or is out at once when there is none.
+    let length = params.length;
+    let slid = if eject > 0.0 { 0.0 } else { length };
+    position += dir * (slid - length / 2.0);
+    position.y = depth_below;
     let torpedo_body = Body {
         position,
         heading: opensh_core::angle::wrap_pi(launch_heading),
@@ -319,8 +326,9 @@ pub fn fire(
         steering: Steering::start(&program),
         pistol: shot.pistol,
         faults: Faults::NONE,
+        ejecting: eject,
+        dated: entered,
     };
-    let planned = shot.aim_run.unwrap_or(range).min(range);
     let class_id = torpedo_class_id(state, &class);
     let side = state.units[shooter.index()].side;
     let id = state.spawn(
@@ -331,8 +339,9 @@ pub fn fire(
         false,
         torpedo_body,
     );
-    run.faults = launch_faults(state, id, params, shot.pistol, planned);
-    run.faults.depth_error += wave_depth_fault(state, id, run.depth);
+    let date = (entered != 0).then_some(entered);
+    run.faults = launch_faults_on(state, id, params, shot.pistol, range, date);
+    run.faults.depth_error += wave_depth_fault_on(state, id, run.depth, shot.pistol, date);
     run.depth += run.faults.depth_error;
     state.weapons.runs[id.index()] = Some(run);
     events.push(SimEvent {
@@ -346,22 +355,74 @@ pub fn fire(
     Some(id)
 }
 
-/// The failures of a torpedo just spawned as `torpedo`: none without a mission date; with
-/// the realism switch `DudTorpedoes` off a quarter of the rates; else rolled (from the seed, the tick and
-/// the torpedo, ADR 0016) against [`reliability::reliability`] for the date and the
-/// torpedo's drive, the premature chance by the sea ([`reliability::premature_chance`]).
+/// Where the nose of a torpedo in tube `tube` of `shooter` (hull `body`) lies: the tube's
+/// mouth from the boat's model ([`opensh_sim` `SubmarineParams::tube_mouths`]), else the
+/// hull's tip in the launch direction `dir`. Returns the point (horizontal part) and the
+/// height `y` of the torpedo's axis there ([`TUBE_DEPTH`] below the boat's depth without a
+/// mouth).
+fn tube_start(
+    state: &SimState,
+    shooter: UnitId,
+    body: &Body,
+    tube: u8,
+    stern: bool,
+    dir: glam::DVec3,
+) -> (glam::DVec3, f64) {
+    let mouth = match &state.classes[state.units[shooter.index()].class.0 as usize].params {
+        ClassParams::Submarine(sub) => sub.tube_mouths.get(usize::from(tube)).copied().flatten(),
+        _ => None,
+    };
+    // A mouth on the wrong end for its tube (a model whose tube order differs) is not used.
+    let mouth = mouth.filter(|m| (m[2] > 0.0) == stern);
+    if let Some([x, y, z]) = mouth {
+        let h = body.heading;
+        let (fwd, right) = (heading_vector(h), glam::DVec3::new(h.cos(), 0.0, h.sin()));
+        return (
+            body.position + fwd * -z + right * x,
+            (body.position.y + y).min(-MIN_MOUTH_DEPTH),
+        );
+    }
+    let half_length = state.weapons.hulls[shooter.index()].map_or(0.0, |h| h.length / 2.0);
+    (
+        body.position + dir * half_length,
+        -(body.depth().max(0.0) + TUBE_DEPTH),
+    )
+}
+
+/// The shallowest a tube mouth counts as (m below the surface): a surfaced boat's mouth
+/// lies under the water.
+const MIN_MOUTH_DEPTH: f64 = 0.5;
+
+/// The failures of a torpedo just spawned as `torpedo`: none without a mission date; else
+/// rolled (from the seed, the tick and the torpedo, ADR 0016) against
+/// [`reliability::reliability`] for the date, the torpedo's type family and drive (a quarter
+/// of the chances with the realism switch `DudTorpedoes` off), the premature hazard from
+/// the sea state and the speed setting's `range` ([`Reliability::premature_hazard`]: a
+/// hazard per metre of run, so a longer run is likelier to fire early).
 pub fn launch_faults(
     state: &SimState,
     torpedo: UnitId,
     params: &TorpedoParams,
     pistol: Pistol,
-    planned: f64,
+    range: f64,
 ) -> Faults {
-    let Some(date) = state.weapons.config.date else {
+    launch_faults_on(state, torpedo, params, pistol, range, None)
+}
+
+/// [`launch_faults`] for a torpedo whose tube was loaded on `date` (`None`: the mission's).
+pub fn launch_faults_on(
+    state: &SimState,
+    torpedo: UnitId,
+    params: &TorpedoParams,
+    pistol: Pistol,
+    range: f64,
+    date: Option<u32>,
+) -> Faults {
+    let Some(date) = date.or(state.weapons.config.date) else {
         return Faults::NONE;
     };
-    let r = dated_reliability(state, date, params.propulsion);
-    let premature = reliability::premature_chance(&r, state.sea.significant_height());
+    let r = dated_reliability(state, date, params.family(), params.propulsion);
+    let hazard = r.premature_hazard(sea_state(state), range);
     let u: [f64; 6] = std::array::from_fn(|k| {
         roll(
             state.seed ^ (k as u64 + 1).wrapping_mul(0xA24B_AED4_963E_E407),
@@ -369,22 +430,28 @@ pub fn launch_faults(
             torpedo,
         )
     });
-    Faults::roll(&r, pistol, premature, params.arming_distance, planned, u)
+    Faults::roll(&r, pistol, hazard, params.arming_distance, u)
 }
 
-/// The failure chances on `date` for a drive: OpenSH's historical table, with the impact
-/// and magnetic failure rates replaced by the data set's own table where it has one
-/// (`tuning::TorpedoTuning::failure_periods`).
+/// The sea state the pistols feel: the modelled sea's WMO figure, else the sensors'
+/// environment (the same wave figure as the enemy's wave modifier,
+/// twoteam/behaviour_spec_two_team.md 2.6 (A)).
+pub(super) fn sea_state(state: &SimState) -> f64 {
+    state
+        .sea
+        .douglas_sea_state()
+        .unwrap_or(state.sensors.environment.sea_state)
+}
+
+/// The failure chances on `date` of a torpedo of `family` and `propulsion`, a
+/// quarter of them with `DudTorpedoes` off.
 pub(super) fn dated_reliability(
     state: &SimState,
     date: u32,
-    propulsion: reliability::Propulsion,
+    family: reliability::TorpedoFamily,
+    propulsion: Propulsion,
 ) -> reliability::Reliability {
-    let mut r = reliability::reliability(date, propulsion);
-    if let Some(p) = state.tuning.torpedo.period(date) {
-        r.impact_dud = p.impact_dud;
-        r.magnetic_failure = p.magnetic_failure;
-    }
+    let r = reliability::reliability(date, family, propulsion);
     if state.realism.dud_torpedoes {
         r
     } else {
@@ -392,15 +459,31 @@ pub(super) fn dated_reliability(
     }
 }
 
-/// Extra running depth (m) of a torpedo set to `depth` that fails in the waves
-/// (`tuning::TorpedoTuning::wave_failure_chance`; with `DudTorpedoes` and the data set's
-/// switch only): it then runs at `tuning::WAVE_FAILURE_DEPTH`. 0 otherwise.
-pub fn wave_depth_fault(state: &SimState, torpedo: UnitId, depth: f64) -> f64 {
-    if !state.realism.dud_torpedoes || state.weapons.config.date.is_none() {
+/// Extra running depth (m) of a torpedo set to `depth` and fired with `pistol` that fails
+/// at firing under the packs' rule (`tuning::TorpedoTuning::launch_failure_chance`, with a
+/// mission date and the data set's switch; not tied to `DudTorpedoes`): it then runs at
+/// `tuning::WAVE_FAILURE_DEPTH`. 0 otherwise.
+pub fn wave_depth_fault(state: &SimState, torpedo: UnitId, depth: f64, pistol: Pistol) -> f64 {
+    wave_depth_fault_on(state, torpedo, depth, pistol, None)
+}
+
+/// [`wave_depth_fault`] for a torpedo whose tube was loaded on `date` (`None`: the mission's).
+pub fn wave_depth_fault_on(
+    state: &SimState,
+    torpedo: UnitId,
+    depth: f64,
+    pistol: Pistol,
+    date: Option<u32>,
+) -> f64 {
+    let Some(date) = date.or(state.weapons.config.date) else {
         return 0.0;
-    }
+    };
     let wind = state.sea.sea_state().map_or(0.0, |s| s.wind.speed);
-    let chance = state.tuning.torpedo.wave_failure_chance(depth, wind, 0.0);
+    let chance =
+        state
+            .tuning
+            .torpedo
+            .launch_failure_chance(date, pistol == Pistol::Magnetic, depth, wind);
     let u = roll(state.seed ^ 0x5DEE_CE66_D1CE_4E5B, state.tick.0, torpedo);
     if u < chance {
         (crate::tuning::WAVE_FAILURE_DEPTH - depth).max(0.0)

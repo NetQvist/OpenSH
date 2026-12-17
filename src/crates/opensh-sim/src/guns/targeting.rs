@@ -16,6 +16,31 @@ pub(super) fn manned(state: &SimState, id: UnitId, station: GunStation) -> bool 
     }
 }
 
+/// The crew factor of a crewed boat's flak mount `mi` (twoteam/crew_spec_two_team.md 3.5
+/// (A): each flak gun works by its own mount's level, from its own men only, without the
+/// bridge officer; A?: an unmanned mount, at None, does not fire): 0 at None, else the
+/// level's value, at least `crew::SENSOR_FLOOR` (7.4). `None` for other mounts and for
+/// units without a crew model.
+pub(super) fn flak_mount_crew(state: &SimState, id: UnitId, mi: usize) -> Option<f64> {
+    let row = &state.guns.rows[id.index()];
+    if row.mounts.get(mi)?.station != GunStation::Flak {
+        return None;
+    }
+    let crew = state.crew.get(id)?;
+    if !crew.layout.has(crate::crew::Compartment::Flak) {
+        return None;
+    }
+    let flak = |m: &&Mount| m.station == GunStation::Flak;
+    let k = row.mounts[..mi].iter().filter(flak).count();
+    let n = row.mounts.iter().filter(flak).count();
+    let level = crew.flak_mount_levels(n)[k];
+    Some(if level == crate::crew::EfficiencyLevel::None {
+        0.0
+    } else {
+        level.value().max(crate::crew::SENSOR_FLOOR)
+    })
+}
+
 /// The sea state for gunnery (the modelled sea's, else the sensors' environment).
 pub(super) fn sea_state(state: &SimState) -> f64 {
     state

@@ -257,7 +257,7 @@
 90658=NOT WORKING
 90659=SWEEP
 90660=FOCUS
-90661=%s %s   RANGE %s KM
+90661=%s %s   RANGE %s HM
 90662=No ship data loaded
 90663=  [IDENTIFIED]
 90664=(no silhouette)
@@ -416,7 +416,7 @@
 91008=	Depth
 91009=S or E	surface
 91010=P	periscope depth
-91011=D / Shift+D	10 m deeper / shallower
+91011=D / Shift+D	dive / 10 m shallower
 91012=A	maintain current depth
 91013=C	crash dive
 91014=	Sensors and crew

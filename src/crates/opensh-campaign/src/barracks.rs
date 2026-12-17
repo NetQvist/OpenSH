@@ -156,6 +156,17 @@ impl Medal {
             Medal::Badge | Medal::IronCross2 | Medal::Wound => None,
         }
     }
+
+    /// The men who could still receive this medal from a patrol's count: those who do not
+    /// hold it yet, for a graded medal only those who hold the grade below ([`Self::requires`]),
+    /// for the wound badge only the wounded (twoteam/behaviour_spec_two_team.md 4.9 (A)).
+    pub fn eligible(self, men: &[Crewman]) -> u32 {
+        men.iter()
+            .filter(|m| !m.medals.contains(&self))
+            .filter(|m| self.requires().is_none_or(|r| m.medals.contains(&r)))
+            .filter(|m| self != Medal::Wound || m.wounded)
+            .count() as u32
+    }
 }
 
 /// One man of the career.
@@ -426,15 +437,19 @@ pub const RECRUIT_TIER: u8 = 2;
 /// among twelve officer recruits on four boats; *ours*: the share).
 pub const RECRUIT_TIER3_ONE_IN: u64 = 12;
 
-/// The roster tier of a new career's crew by its start year (*ours*, fitted to the
-/// observed career starts: the 1939 crews are the tier-1 rosters', the 1943 Type IXC's the
-/// tier-3 roster's; 1941-1942 tier 2 in between).
+/// The roster tier of a new career's crew by its start year: 1939-1940 tier 1, 1941-1942
+/// tier 2, 1943 on tier 3 (twoteam/crew_spec_two_team.md 1.4 (A); the observed career starts
+/// agree: the 1939 crews are the tier-1 rosters', the 1943 Type IXC's the tier-3 roster's).
+/// A Type XXI's: [`start_tier_of`].
 pub fn start_tier(year: i32) -> u8 {
-    match year {
-        ..=1940 => 1,
-        1941..=1942 => 2,
-        _ => 3,
-    }
+    opensh_sim::crew::tier_for_year("VII", year)
+}
+
+/// [`start_tier`] of a boat type (`[SUBMARINEn]` index; 3 = the Type XXI: 1943 and before
+/// tier 1, 1944 tier 2, 1945 tier 3, twoteam/crew_spec_two_team.md 1.4 (A)).
+pub fn start_tier_of(boat_type: usize, year: i32) -> u8 {
+    let label = if boat_type == 3 { "XXI" } else { "VII" };
+    opensh_sim::crew::tier_for_year(label, year)
 }
 
 /// A man from a roster entry.

@@ -58,7 +58,6 @@ pub fn step_probed<P: StepProbe>(
     asw::orders(state, &mut all, events);
     asw::expand_orders(state, &mut all);
     crate::avoid::update(state, &mut all);
-    crate::ram::update(state, &mut all);
     crate::crew::posts::refuse_orders(state, &mut all, events);
     crate::physics::refuse_dives(state, &mut all, events);
     crate::physics::refuse_creep_orders(state, &mut all);
@@ -96,6 +95,8 @@ pub fn step_probed<P: StepProbe>(
     probe.after("collision");
     crate::hazards::update(state, events);
     probe.after("hazards");
+    // The enemy's detection rounds of this tick, before what acts after a round.
+    sensors::begin_rounds(state);
     air::update(state, events);
     probe.after("air");
     weapons::update(state, events);

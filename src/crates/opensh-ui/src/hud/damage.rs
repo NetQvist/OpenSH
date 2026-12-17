@@ -539,7 +539,7 @@ impl DamagePage {
         // Only the rooms inside the hull (radio room to stern torpedo room) have clocks.
         for c in m.compartments.iter().filter(|c| (1..=8).contains(&c.id)) {
             for (flooding, time, rects) in [
-                (false, c.repair_time, &layout.repair_clocks),
+                (false, c.clock_time, &layout.repair_clocks),
                 (true, c.flood_time, &layout.flood_clocks),
             ] {
                 if let (Some(t), Some(r)) = (time, rects.get(&c.id)) {

@@ -111,8 +111,6 @@ pub struct UnitView {
     /// `None` while afloat and for submarines. `pitch` and `roll` already show the
     /// flooding ship's trim and list and the wreck's motion.
     pub loss: Option<damage::LossMode>,
-    /// The unit (an AI merchant) is turning to ram a surfaced boat (`ram`).
-    pub ramming: bool,
     /// Fires burning on the unit (`fire`): positions in the unit's model space (the
     /// render model's frame), size and intensity. Kept while a sinking ship goes down
     /// until each fire is under water.
@@ -246,7 +244,6 @@ impl Default for UnitView {
             length: 0.0,
             beam: 0.0,
             loss: None,
-            ramming: false,
             fires: Vec::new(),
             burning_oil: Vec::new(),
             periscopes: [0.0; 2],
@@ -849,7 +846,6 @@ fn unit_view(state: &SimState, cache: &mut SnapshotCache, id: UnitId) -> UnitVie
         length,
         beam,
         loss: state.damage.loss_mode(id),
-        ramming: state.ram.target(id).is_some(),
         fires: state.fire.spots(id),
         burning_oil: state.fire.oil_of(id),
         periscopes: sensors::periscope::Scope::ALL.map(|s| {

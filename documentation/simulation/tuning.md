@@ -13,7 +13,6 @@ without tuning are unchanged.
 |---|---|---|---|
 | `attention` (`AttentionCaps`) | "Attention" | the constants | `[TIME COMPRESSION]` (data `Main.cfg` in the packs) |
 | `attention.fog_change`, `attention.fog_change_near_surface` | "Attention": fog setting in or lifting | none | `[COMPRESSION RULES] FogChange`, `FogChangeNearSurface` (OAE 16 near the surface, GWX 16) |
-| `crew` (`CrewTuning`) | crew fatigue ("Crew"): idle engine room as rest space, immunity by the German Cross | off, nobody | `[CREW] IdleEnginesRest` (GWX), `FatigueImmune` (OAE officers, GWX all), `FatigueImmuneQualified` (OAE) |
 | `disturbance_time` | acoustic sensors | 60 s | `[SENSORS] DisturbanceTime` (OAE: data) |
 | `hydrophone_deaf_on_snorkel` | acoustic sensors | off | `[SENSORS] HydrophoneDeafOnSnorkel` |
 | `equipment_repair_factor`, `realistic_repair_factor`, `repair_estimate_step` | damage control (equipment repairs only; every repair with realistic repair on; the page's compartment clocks) | 1, 2, none | the patch settings file `Val1` (packs: 60, data) else `[REPAIR] EquipmentFactor`; `[REPAIR] RealisticFactor`; `[REPAIR] EstimateStep` (OAE, GWX: 3600 s) |
@@ -24,6 +23,7 @@ without tuning are unchanged.
 | `external_reload` (`ExternalReload { slow_only, secure }`) | deck transfers (`weapons`, "Deck containers"): only at Ahead Slow or slower; an enemy coming near or a crash dive breaks the transfer off, and dives wait a drawn securing time | none | `[TORPEDOES] ExternalReloadSlowOnly`, `ExternalReloadSecure` (OAE, GWX: true, 240,780 s; mod-pack documentation) |
 | `crash_dive_keel` | crash dive in shallow water (`depth.md`, "Crash dive in shallow water") | none | data first: OAE's global tuning file `Minimum depth under keel crash dive` (4 m) with its switch; else `[DIVING] CrashDiveKeel` |
 | `silent_depth_creep` | silent running below the seepage depth: the ordered depth follows the boat down (`depth.md`) | off | `[DIVING] SilentDepthCreep` (OAE true) |
+| `electric_floor_kw` | least draw of the first electric screw while the screws turn (`orders-and-power.md`, "Battery") | 0 | `[BATTERY] ElectricFloorKw` (OAE and GWX 22, spec 1.2 (A)) |
 | `charge_push` | near depth charges push the boat off her depth (`damage.md`, "Jolt") | 0 | `[DIVING] ChargePush` (GWX 3 m, *guess*) |
 | `air_homing` (`AirHoming { from, search, hull_share }`) | aircraft homing torpedoes (`aircraft.md`) | none | `[AIRCRAFT] HomingTorpedoFrom`, `HomingTorpedoSearch`, `HomingTorpedoHullShare` (OAE 19430701, 600 s, 0.75; mod-pack documentation) |
 | `fixed_front_radar` | a fixed forward radar beside a rotating one (`sensors-radar.md`, "Radar") | off | `[SENSORS] FixedFrontRadar` (OAE true) |

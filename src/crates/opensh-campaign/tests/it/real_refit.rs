@@ -267,8 +267,9 @@ fn real_refit_renown_account_and_the_way_home() {
 }
 
 /// The emblems of every set: personal pictures in `SubEmblems`, every flotilla's badge
-/// that the data ships, and a new career is offered its own flotilla's badge (when shipped)
-/// and the personal ones (refused until a patrol sank a ship).
+/// that the data ships, and the renown gates of the offer by the earned renown (none below
+/// `FirstRankRenown`, the current flotilla's badge from it, the personal pictures too from
+/// `SecondRankRenown`; other flotillas' badges never).
 #[test]
 #[ignore]
 fn real_refit_emblems_are_offered() {
@@ -290,23 +291,29 @@ fn real_refit_emblems_are_offered() {
         let offers = data.offers(&c);
         let emblem = |i: &Item| matches!(i, Item::Emblem(_));
         let rows: Vec<_> = offers.iter().filter(|o| emblem(&o.item)).collect();
-        assert!(rows.len() > personal, "{label}: {} emblem rows", rows.len());
+        // The renown gates (twoteam/behaviour_spec_two_team.md 4.21): a new career's
+        // earned renown against the set's `FirstRankRenown` and `SecondRankRenown`.
+        let rules = &data.rules;
+        let own_badge = cat
+            .emblems
+            .iter()
+            .filter(|e| e.flotilla == Some(c.flotilla))
+            .count();
+        let expected = if c.renown_earned < rules.first_rank_renown {
+            0
+        } else if c.renown_earned < rules.second_rank_renown {
+            own_badge
+        } else {
+            own_badge + personal
+        };
+        assert_eq!(
+            rows.len(),
+            expected,
+            "{label}: emblem rows at {}",
+            c.renown_earned
+        );
         for o in &rows {
-            let Item::Emblem(i) = o.item else {
-                unreachable!()
-            };
-            let e = cat.emblem(i).unwrap();
-            match e.flotilla {
-                Some(f) => {
-                    assert_eq!(f, c.flotilla, "{label}: another flotilla's badge");
-                    assert!(o.status.is_ok(), "{label}: own badge refused");
-                }
-                None => assert_eq!(
-                    o.status,
-                    Err(opensh_campaign::refit::Refusal::NoEmblemRight),
-                    "{label}"
-                ),
-            }
+            assert!(o.status.is_ok(), "{label}: an offered emblem is refused");
         }
     });
 }

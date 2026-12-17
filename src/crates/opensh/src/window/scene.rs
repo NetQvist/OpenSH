@@ -250,14 +250,11 @@ impl Scene3d {
         &mut self,
         vfs: &Vfs,
         snap: &Snapshot,
-        poses: &mut [UnitPose],
+        _poses: &mut [UnitPose],
         clock: SceneClock,
         sound: Option<&mut GameAudio>,
     ) {
         let SceneClock { at, rate, dt } = clock;
-        // Torpedoes leaving their tubes are drawn coming out of the mouth (`launch`).
-        let launches = self.effects.launches();
-        crate::launch::adjust_poses(launches, at, &snap.units, poses, &self.world);
         // What the crew reacts to this frame, outside and in the room (`world::crew::cues`).
         let crew_cues = self.crews.frame_cues(
             vfs,

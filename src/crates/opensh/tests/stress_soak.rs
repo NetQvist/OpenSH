@@ -1162,7 +1162,7 @@ fn session_of(
     session.patrol = loaded.patrol;
     session.log = EventLog::new(
         Messages::load(vfs, "en"),
-        opensh::profile::report_rules(&profile.settings),
+        opensh::profile::report_rules(vfs, &profile.settings),
     );
     session.log.set_visibility(visibility);
     session.attack.book = RecognitionBook::load(vfs, "en");

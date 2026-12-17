@@ -94,12 +94,13 @@ fn real_crew_all_rosters_load() {
 }
 
 /// The stock Type IIA's tier-1 start crew has 5 men in its 11-place bow room (as the
-/// original's career start, `notes/observed/crew/crew-screen.md`): below the data's
-/// `Interval1` (the None state), yet it reloads, slower than a Minimal room
-/// (`crew::under_manned_reload_speed`); an empty room does not.
+/// original's career start, `notes/observed/crew/crew-screen.md`): when its sum is below the
+/// data's `Interval1` (the None state) the room reloads nothing, no reduced pace
+/// (twoteam/crew_spec_two_team.md 7.1 (A)); at or above it the room reloads at least at
+/// Minimal. The result is printed: the stock start crew's level is the question.
 #[test]
 #[ignore]
-fn real_crew_under_manned_iia_bow_room_reloads_slowly() {
+fn real_crew_under_manned_iia_bow_room_reloads_nothing() {
     use opensh_sim::crew::{System, reload_speed};
     use opensh_sim::data::load_unit_class;
     use opensh_sim::{Body, Side, SimState, UnitKind};
@@ -130,14 +131,8 @@ fn real_crew_under_manned_iia_bow_room_reloads_slowly() {
     eprintln!("reload speed {speed:.3} (Minimal {minimal:.3})");
     assert!(bow.men > 0);
     if bow.level == EfficiencyLevel::None {
-        let want = minimal * bow.effect / row.intervals[0];
-        assert!((speed - want).abs() < 1e-9, "{speed} vs {want}");
-        assert!(speed > 0.0 && speed < minimal);
+        assert_eq!(speed, 0.0);
     } else {
         assert!(speed >= minimal);
     }
-    assert_eq!(
-        opensh_sim::crew::under_manned_reload_speed(0.0, Some(6.1)),
-        0.0
-    );
 }

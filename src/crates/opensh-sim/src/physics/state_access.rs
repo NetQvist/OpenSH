@@ -168,7 +168,7 @@ impl PhysicsState {
     }
 
     /// Share of the diesels' power available while they run (0..1): full surfaced and on the
-    /// snorkel, fading as she passes her `SurfaceDepth` ([`dive::diesel_power`]); 0 when
+    /// snorkel, fading as she passes her engines' line ([`dive::diesel_power`]); 0 when
     /// they do not run.
     pub fn diesel_power(&self, id: UnitId) -> f64 {
         self.rows.get(id.index()).map_or(0.0, |r| {
@@ -224,12 +224,6 @@ impl PhysicsState {
         self.rows
             .get(id.index())
             .is_some_and(|r| r.diesels && !r.standard_propulsion)
-    }
-
-    /// The snorkel head valve is shut by the sea (seconds so far; 0 when open or not
-    /// snorkelling). After [`vertical::SNORKEL_SHUT_TIME`] the diesels stop.
-    pub fn snorkel_valve_shut(&self, id: UnitId) -> f64 {
-        self.rows.get(id.index()).map_or(0.0, |r| r.valve_shut)
     }
 
     /// Rigged for silent running, the crew pumps anyway: the boat sank more than

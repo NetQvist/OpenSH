@@ -100,7 +100,7 @@ Training/Exam radio pair, the course manual `NavalAcademyManual_<en|ge|fr>.log` 
 with Prev/Next (below), "Results: %s" with the course's
 grade, Start → `StartMission` with the course's `.mis` from
 `data/NavalAcademy/<course>/<language>/<title>/` and `exam: Some(course)` when Exam is
-checked; View Tutorial → `NotAvailable`). The rules (`AcademyRules`: levels, bonus, side
+checked; View Tutorial → `OpenVideo` with the real file of the course's `.wmv` (beside its mission; the shell opens it in the system's own player, nothing in quiet mode; no in-engine playback)). The rules (`AcademyRules`: levels, bonus, side
 multipliers from `Basic.cfg`), grades, results and the per-profile certificates
 (`AcademyRecords` in `Settings::academy`) live there too; the game scores the exam
 (`game/front-end.md`, "Naval academy"); `academy::career_bonus` adds `AcademyBonus` to a new

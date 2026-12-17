@@ -10,10 +10,13 @@
   of the flotilla entry's renown (manual: graduating gives bonus renown at career start;
   `opensh_ui::screens::academy::career_bonus`, added when NEW CAREER's Start makes the
   office). Exam scoring: `game/front-end.md`, "Naval academy".
-  `Flotilla::patrol_grid(t, patrol, seed)` draws patrol 1's grid, with a seed, among the
-  placeable grids of the pool's first row (two new 1939 careers of the 1st Flotilla got AN47, in screenshots of the
-  original, and AN16, observed in the original stock game: the row's first and last value; `notes/observed/career/career.md`).
-  Later patrols draw among all the month's grids that `grid` can place (ours). A new
+  `Flotilla::patrol_grid(t, patrol, seed, family)` draws every patrol's grid, with a seed, evenly among the
+  placeable grids of the row of the boat's type family (0 Type II, 1 VII, 2 IX, 3 XXI: the index of
+  `[SUBMARINE<n>]`) in the pool of the year block (the year counted from the flotilla's first year,
+  `Flotilla::block_at`) and month: the five grids of the flotilla, month, year block and row
+  (twoteam/behaviour_spec_two_team.md 4.13 (A); two new 1939 careers of the 1st Flotilla's Type IIA got AN47, in screenshots of the
+  original, and AN16, observed in the original stock game: the row's first and last value; `notes/observed/career/career.md`);
+  the nearest row below stands in when the row has no grid that can be placed. A new
   career from the menus takes the grid the orders page showed (the menus draw it,
   `CareerStart::draw_grid`). When the flotilla's pool has no grid that can be placed,
   `FlotillaTable::replacement_grid` gives one (the packs' rule: a missing grid is
@@ -79,6 +82,13 @@
   "flotilla moved" message, the player may return to the old or the new base); the boat
   and the flotilla stay, the next patrol leaves from the flotilla's base, and the patrol
   record names the base it came home to. Transfers to another flotilla: "Between patrols".
+- **Logged tonnage** (`career::logged_tonnage`, twoteam/behaviour_spec_two_team.md 4.8 (A)): a
+  warship exactly its `Displacement`; a merchant (`UnitType` 100-104) the displacement in whole
+  tons plus a share worked out from its mission name, the same name always the same tonnage:
+  the range is 5 % of the displacement rounded down in whole tons (5 000 t: 0-249 t; under 20 t
+  none), every character of the name counts by its code (digits, spaces, punctuation; case
+  matters; 8-bit characters above 127 negative, A?), 71 % of the range (rounded down) is
+  added and the share is the remainder after dividing by the range.
 - **Renown accounting** (sunk tonnage, warship bonuses, orders
   carried out, losses with their deductions, from the data's rules):
   `RenownAccount::of(rules, kills, aircraft, objectives, lost)` gives the patrol's renown item by
@@ -245,7 +255,7 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   `SpeedBoost`, `Energy`, `DaysSpent`) and emblems (below). `CareerData::offers(career)` lists everything with
   its price now, whether it is fitted and why it is refused (`refit::Refusal`: not yet,
   does not fit, already fitted 1780, downgrade 1967, not enough renown 48, no room, not a
-  boat of the flotilla, no right to the emblem). The page draws the fitted tower and guns over the boat from the
+  boat of the flotilla, no right to the emblem yet). The page draws the fitted tower and guns over the boat from the
   tower's `conning_barracks_<tower>.cfg` (`ui/screens.md`, "Career pages"). `CareerData::buy(career, item)` changes the fit, the load or the
   boat, takes the renown, adds the item's days in the yard to the stay (the departure
   moves by them, "Time in base") and writes the captain's log. A new boat takes its year's standard fit, its
@@ -257,9 +267,13 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   `Specials` tab's category `[SPECIAL2]` (menu string 1302, "Side Emblem", GWX "Conning
   Tower Emblem") lists the own flotilla's badge (`Flotilla.cfg` `Emblem<F>`, when the file
   exists: OAE lacks two) and then the personal emblems (every `.tga` directly in
-  `data/Emblems/SubEmblems`, named by the file); other flotillas' badges are not offered.
-  The badge is open from the start, a personal emblem from the first patrol that sank an
-  enemy or neutral ship (`Refusal::NoEmblemRight` before; *ours*, `open-values.md`). Price
+  `data/Emblems/SubEmblems`, named by the file). By the career's earned renown (`Career::renown_earned`,
+  the running total of the positive items, never lowered by spending;
+  twoteam/behaviour_spec_two_team.md 4.21 (D/A); `emblems::may_carry`): below `[RENOWN]
+  FirstRankRenown` the tab offers none (`Refusal::NoEmblemRight`), from it the badge of the flotilla the
+  boat now serves in, from `SecondRankRenown` also the personal pictures; the other
+  flotillas' badges are never offered. No year is read from the pictures; the year rule belongs to dated
+  `[SPECIAL2]` entries, which no set has and which are not built. Price
   `[SPECIAL2] Renown0`, days `DaysSpent` (0 in every set). The choice is the fit's
   `BoatFit::emblem` (saved as `[fit] Emblem=<path>`) and stays with a new boat (*ours*). It
   is drawn on the tower's emblem slot in the world (the player's boat, `world::fitted`), in
@@ -269,8 +283,9 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   `crew_config_<type>_<tier>.cfg`, grade, experience, patrols, qualifications 0..8, medals,
   compartment, wounded), the recruits and the pending promotions and medals (`Tokens`).
   The start crew (`Barracks::new_crew`) is the boat type's roster of the career's start tier
-  (`start_tier`: 1939-1940 tier 1, 1941-1942 tier 2, from 1943 tier 3; observed: 1939 tier 1,
-  1943 tier 3; the rest *ours*), the men aboard in roster order up to the group maxima, each in
+  (`start_tier_of`: 1939-1940 tier 1, 1941-1942 tier 2, from 1943 tier 3; the Type XXI 1943 and
+  before tier 1, 1944 tier 2, 1945 tier 3; twoteam/crew_spec_two_team.md 1.4 (A); observed: 1939
+  tier 1, 1943 tier 3), the men aboard in roster order up to the group maxima, each in
   his roster entry's start compartment (`RosterEntry::start_compartment`: the tier-1 rosters'
   electric-room men in the bow torpedo room; a stern-torpedo man of a boat without that room in
   the quarters of his roster slot, else not aboard; observed on four barracks pages) and the gun
@@ -295,18 +310,24 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   badge by the last patrol's wounds). A man's figure shows one qualification badge
   (`Qualification::badge`: his compartment's when he holds it, else his first; *ours*, fitted
   to the observed pages).
-  After a patrol (`crew_after_patrol`): every man aboard gains `5 + renown/100` experience
-  and a patrol (*ours*), the patrol earns promotions and medals (`Tokens`), the men who came
+  After a patrol (`crew_after_patrol`): every man aboard gains experience (one point
+  for the completed patrol, one per ship sunk, a third per aircraft shot down and one per
+  10 000 t; `PatrolTally`, `patrol_experience`; twoteam/behaviour_spec_two_team.md 4.9 (A))
+  and a patrol, the patrol earns promotions and medals (`Tokens`: the badge by the patrol's
+  renown over `RenownStep`, each other medal by the patrol's tonnage over its threshold, rounded
+  down, several of one medal in a patrol being normal, at most one per man aboard *ours*), the men who came
   back wounded are marked (`Crewman::wounded_at`, the file's "Was wounded on last patrol"
   1766) and earn a wound badge each, the wounded come back from hospital (`crew_returned`, from the simulation's crew health), the dead
   are struck off and replaced from the recruits. In port every man is rested
   (`opensh/src/campaign/outfit.rs` `career_crew`).
 - **Awards** (`awards`): the captain's decorations by `[PLAYER_RENOWN] MedalScore0..6`
-  (`Career::decorate`, logged), and the aces list (`Aces`, `data/Cfg/UboatAces.cfg`:
-  `standings(date, captain, tonnage)` puts the captain among them by tonnage to the date;
-  `standings_with` adds the other boats of the living world, `Career::other_boats`, their
-  ships and tonnage summed over the patrols from `WorldAttacks::tally` at each patrol's end,
-  *ours*).
+  (`Career::decorate`, logged), the three further awards of the patrols' counts (`Career::further_awards`,
+  twoteam/behaviour_spec_two_team.md 4.10 (A): U-boat badge 1988 after 3 completed patrols and one patrol (completed or not; a lost boat's tonnage counts too) of
+  10 000 t; front clasp 1989 and German Cross 1990 after 2 / 4 completed patrols with the hull whole and, apart,
+  with no man killed; a patrol is completed (`PatrolRecord::completed`) when it ended normally with the boat afloat and a friendly base within about 25 km (the dock page), whatever its tonnage, hull or losses, never when the boat was lost or the career ended (the award test also runs at the lost patrol's end); `PatrolRecord::deaths`, decoration indices 7 to 9, pictures `M1` to `M3`), and the aces list (`Aces`, `data/Cfg/UboatAces.cfg`:
+  `standings(date, captain, tonnage)` lists the 15 boats with the most tonnage to the date, then
+  the captain's own line last, with 0 when he has no tonnage (`ACES_SHOWN`; the 15 are the data's aces
+  only, the entries dated before the date; twoteam/behaviour_spec_two_team.md 4.16 (A))).
 - **Office** (`office`): transfers (`transfer_targets`: every other flotilla;
   `check_transfer`, *observed*, the same rule in every set, no random
   refusal): after the war's end (`WAR_END`) "Transfer not possible!" 721; likewise when

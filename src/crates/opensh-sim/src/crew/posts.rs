@@ -6,8 +6,9 @@
 //! order *(guess: the rosters list them so and the crew page's seats are CE, NO, WP)*. The
 //! sound man and the radioman are the radio room's two places (the data's compartment 1,
 //! "radio and sonar", two places, two radiomen in every roster of the three sets): the
-//! first man there the radioman, the second the sound man *(our reading: which seat is
-//! which is not in the data)*.
+//! first man there the sound man (hydrophone and sonar), the second the radioman (radar,
+//! radar warning receiver, direction finder; twoteam/crew_spec_two_team.md 7.3 (A?), read
+//! from the senses' type numbers; an earlier reading had them the other way round).
 //!
 //! Every order of an officer needs his post held, else it is refused with his post's line
 //! (strings 4970–4975: helm, charts, weapon officer, radioman, sound station, watch
@@ -40,9 +41,9 @@ pub enum Post {
     Navigation,
     /// The weapons officer's post (`Index` 8, *guess*).
     Weapons,
-    /// The radioman: the radio room's first place.
+    /// The radioman: the radio room's second place.
     Radio,
-    /// The sound man: the radio room's second place.
+    /// The sound man: the radio room's first place.
     Sonar,
 }
 
@@ -86,8 +87,8 @@ impl Post {
     /// The radio room's place of the post (the n-th man there).
     fn seat(self) -> Option<usize> {
         match self {
-            Post::Radio => Some(0),
-            Post::Sonar => Some(1),
+            Post::Sonar => Some(0),
+            Post::Radio => Some(1),
             _ => None,
         }
     }

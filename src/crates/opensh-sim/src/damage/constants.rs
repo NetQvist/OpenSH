@@ -119,8 +119,9 @@ pub(super) const FOUNDER_PER_TONNE: f64 = 0.02;
 pub(super) const PLUNGE_ACCELERATION: f64 = 0.15;
 pub(super) const PLUNGE_SPEED: f64 = 3.0;
 /// Depth where a wreck comes to rest where the sea floor is unknown (no `seabed` source,
-/// or none under the wreck) (m). With a known floor the wreck rests with its keel on it.
-pub const WRECK_REST_DEPTH: f64 = 150.0;
+/// or none under the wreck) (m): where a sunk ship stops and is gone. With a known floor
+/// the wreck rests with its keel on it. twoteam/behaviour_spec_two_team.md 7.6 (A): 500 m.
+pub const WRECK_REST_DEPTH: f64 = 500.0;
 /// Time constant of a wreck losing its way (s).
 pub(super) const WRECK_SPEED_DECAY: f64 = 30.0;
 
@@ -152,8 +153,9 @@ pub const LOCAL_REPAIR: f64 = 0.5;
 /// Leak inflow (m³/s at 50 m) below which the leak counts as stopped (`LeakStopped`).
 pub const LEAK_STOPPED: f64 = 1e-5;
 /// Ballast pumping rate of an undamaged boat at the surface (m³/s, shown on the damage
-/// page; it falls with depth, [`repair::pump_capacity`]). *Guess.*
-pub const PUMP_RATE: f64 = 0.05;
+/// page; it falls with depth, [`repair::pump_capacity`]): about 25 litres a second,
+/// twoteam/diving_spec_two_team.md 2.6 (A).
+pub const PUMP_RATE: f64 = 0.025;
 /// OpenSH hull hit points per point of the data's damage scale (a weapon's damage effect,
 /// a hull's `Hit_Points`). The stock Type VIIC's hull is 250 points (*data*:
 /// `ColisionableObject` `Hit_Points`; the observer, 2026-12-12: "a hull of about 250") and
@@ -239,28 +241,22 @@ pub fn ship_depth_charge_damage(
     scale.charge(effect.max(0.0)) * depth_charge_fall(damage, distance)
 }
 
-/// Share of the class's `MaxDepth` (*data*) at which the sea starts to hurt a healthy hull.
-/// The observer, 2026-12-12 (stock Type VIIC, `MaxDepth` 300 m: no pressure damage until
-/// about 240 m).
-pub const CRUSH_ONSET: f64 = 0.8;
-/// Share of `MaxDepth` the onset falls with a fully damaged hull structure (linear in the
-/// damage). Fitted to the observer, 2026-12-12 (VIIC: at about 80 % hull it starts at about
-/// 195 m, at half hull about 125 m; this gives 194 and 125 m).
-pub const CRUSH_LOSS: f64 = 0.77;
-/// The onset never comes shallower than this share of `MaxDepth`, however damaged the hull
-/// (stock VIIC 75 m), so the wear below it no longer lowers the onset further. *Guess*
-/// after the observer, 2026-12-13: a boat left with about a fifth of her hull by one close
-/// charge may keep sinking slowly at 60 m until the damage-control team catches up (the
-/// straight line through the observed points would put the onset at about 55 m and the
-/// wear would feed on itself until the hull broke). The observed points (240, 195, 125 m)
-/// lie above it.
-pub const CRUSH_FLOOR: f64 = 0.25;
-/// Hull wear below the onset: share of the hull's hit points per second at an excess of one
-/// whole `MaxDepth`, × (excess / `MaxDepth`)^[`CRUSH_EXPONENT`]. With the onset rising as
-/// the hull wears down to [`CRUSH_FLOOR`], fitted to the observer, 2026-12-12 (a healthy VIIC
-/// holding 300 m lasts 3½–4 min, at 350 m about 2 min; this gives 225 s and 119 s).
-pub const CRUSH_WEAR: f64 = 0.0178;
-/// Exponent of the excess depth in [`CRUSH_WEAR`] (fitted with it).
-pub const CRUSH_EXPONENT: f64 = 1.7;
+/// Depth (m) the effective crush depth never falls below: it is this plus the rest of the
+/// hull's own crush depth times the hull's remaining strength (twoteam/diving_spec_two_team.md
+/// 8.2 (A)).
+pub const CRUSH_FLOOR_DEPTH: f64 = 10.0;
+/// Share of the effective crush depth at which the hull starts to lose strength, measured at
+/// the boat's centre of mass (spec 8.3 (A; A? for the point measured: half the surfaced
+/// draught above the keel, *our reading*; the keel instead changes the observed times by
+/// about 2 s)).
+pub const CRUSH_START: f64 = 0.7;
+/// Hull wear at the effective crush depth where the class's `.zon` has no `CrashSpeed`: a
+/// share of the hull's hit points a second: the stock VIIC's `CrashSpeed` 2 over her hull
+/// object's 250 `Hit_Points` (*data*, standing in).
+pub const CRUSH_SPEED_SHARE: f64 = 0.008;
+/// The hull loses this share of `CrashSpeed` (twoteam/diving_spec_two_team.md 8.3 (A?):
+/// both observations, 3½–4 min at 300 m and about 2 min at 350 m for a stock VIIC, fit the
+/// rule with the loss at about 0.27 of `CrashSpeed`; no source for the factor was found).
+pub const CRUSH_LOSS_SHARE: f64 = 0.27;
 /// Interval of the crush-depth warning event (s).
 pub(super) const CRUSH_WARNING_INTERVAL: f64 = 10.0;

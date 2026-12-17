@@ -169,7 +169,7 @@ impl Report {
         }
         v.extend([
             Self::Hydrophone(HydrophoneReport::Sweeping),
-            Self::Hydrophone(HydrophoneReport::Following(c)),
+            Self::Hydrophone(HydrophoneReport::Following(c, SpeedChange::Constant)),
             Self::Hydrophone(HydrophoneReport::NowOn(c)),
             Self::Hydrophone(HydrophoneReport::Lost {
                 class: ContactClass::Merchant,
@@ -309,6 +309,7 @@ impl Report {
             Self::AirEmpty,
             Self::AirReserve(90),
             Self::BoatDestroyed,
+            Self::CrewShort(Compartment::DieselEngines),
             Self::Refusal(CrewRefusal::NoCrewAvailable),
             Self::Refusal(CrewRefusal::DeckGunRoughSea),
             Self::Equipment {

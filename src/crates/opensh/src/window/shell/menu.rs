@@ -81,6 +81,10 @@ impl Shell {
                     self.save_keys(changed);
                     Ok(())
                 }
+                UiAction::OpenVideo(path) => {
+                    open_in_system_player(&path);
+                    Ok(())
+                }
                 UiAction::NotAvailable(name) => {
                     tracing::info!("menu: {name} is not available in OpenSH yet");
                     Ok(())
@@ -138,5 +142,26 @@ impl Shell {
             }
         }
         self.menu_actions(event_loop, actions);
+    }
+}
+
+/// Opens a data video in the system's own player (the academy's View Tutorial; OpenSH
+/// does not play videos). Nothing starts in quiet mode (`OPENSH_QUIET`: no visible
+/// windows, no sound). The player is the system's default for the file type.
+fn open_in_system_player(path: &std::path::Path) {
+    if opensh_core::quiet::from_env() {
+        tracing::info!(path = %path.display(), "video player not started (quiet mode)");
+        return;
+    }
+    let mut cmd = if cfg!(windows) {
+        std::process::Command::new("explorer.exe")
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    match cmd.arg(path).spawn() {
+        Ok(_) => tracing::info!(path = %path.display(), "video opened in the system player"),
+        Err(e) => tracing::warn!(path = %path.display(), %e, "video player not started"),
     }
 }

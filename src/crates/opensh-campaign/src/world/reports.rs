@@ -334,8 +334,10 @@ impl ContactReport {
             return String::new();
         }
         match &self.reporter {
-            Reporter::Headquarters => format!("BdU: {line}"),
-            Reporter::Boat(name) => format!("{name}: {line}"),
+            // Every contact report is a message from headquarters (twoteam/
+            // crew_reports_spec_two_team.md 8.3 (A)); the boat that made it is named in it.
+            Reporter::Headquarters => texts.hq_contact_line(&line),
+            Reporter::Boat(name) => texts.hq_contact_line(&format!("{name}: {line}")),
         }
     }
 
@@ -368,8 +370,10 @@ impl ContactReport {
                 self.kind_word(texts),
                 fill(&texts.text(text_ids::OWN_SHIPS), &[self.ships.to_string()]),
                 self.grid_words(texts),
-                format!("{:03.0}", self.course_deg.rem_euclid(360.0)),
-                format!("{:.0}", self.speed_kn),
+                // Course and speed are cut off to whole numbers, not rounded
+                // (twoteam/crew_reports_spec_two_team.md 9.1 (A)).
+                format!("{:03.0}", self.course_deg.rem_euclid(360.0).trunc()),
+                format!("{:.0}", self.speed_kn.trunc()),
             ],
         )
     }
@@ -404,6 +408,27 @@ pub fn nearest_radio_contact(
         .min_by(|a, b| a.2.total_cmp(&b.2))
         // East is +x, south +z: north is -z.
         .map(|(dx, dz, d)| (compass_degrees(dx.atan2(-dz)), d / 1000.0))
+}
+
+/// Whether the radio contact plot holds an entry of `group` at `t` among the reports
+/// `heard`: one whose decay time ([`RadioContacts`]: important for warships, opportunity for
+/// the rest) has not run out. A report of such a group only refreshes its entry; a report of
+/// a group the plot does not hold creates one (twoteam/crew_reports_spec_two_team.md 2.6
+/// (A)).
+pub fn plot_holds(
+    heard: &[ContactReport],
+    group: u64,
+    t: CampaignTime,
+    contacts: &RadioContacts,
+) -> bool {
+    heard.iter().any(|r| {
+        let decay = if r.warship {
+            contacts.important_decay_min
+        } else {
+            contacts.opportunity_decay_min
+        };
+        r.group == group && (0.0..=decay).contains(&((t.0 - r.at.0) as f64))
+    })
 }
 
 /// The radio man's answer to the report-contacts order: the nearest radio contact's
@@ -628,6 +653,79 @@ impl ContactReports {
         self.made += reports.len() as u32;
         self.slots = seen;
         ReportScan { reports, friends }
+    }
+}
+
+/// How long radio news of a contact the boat's own sensors held is ignored, in seconds of
+/// game time, counted from the entry's sensor mark (twoteam/crew_reports_spec_two_team.md
+/// 2.4 (A)).
+pub const HELD_NEWS_IGNORED_S: f64 = 90.0;
+
+/// One entry of the boat's contact plot made by its own sensors.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HeldEntry {
+    /// Game second of the entry's sensor mark.
+    mark: f64,
+    /// Game second a sensor last held it (the entry decays from here).
+    last: f64,
+    /// Seconds it stands without a sensor ([`RadioContacts::precise_decay_s`] for lookouts
+    /// and radar, [`RadioContacts::imprecise_decay_s`] for the hydrophone and the sonar).
+    decay: f64,
+}
+
+/// The entries of the contact plot the boat's own sensors made (lookouts, radar,
+/// hydrophone, sonar; not the radar warning receiver, not earlier radio news), by
+/// [`pack_key`]: radio news of an entry whose sensor mark is under [`HELD_NEWS_IGNORED_S`]
+/// of game time old is ignored and changes nothing (the radio man has nothing to add to what
+/// the lookouts or the sound man already reported). Each ship and each group has its own
+/// entry, judged alone: a ship's mark is renewed whenever a sensor holds it; a group's is
+/// set when a sensor sighting of one of its ships creates the entry and not renewed by later
+/// sightings (twoteam/crew_reports_spec_two_team.md 2.4 (A, the group's later sightings
+/// A?)). An entry nobody holds decays and is made anew by the next sighting.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HeldGroups {
+    entries: BTreeMap<u64, HeldEntry>,
+}
+
+impl HeldGroups {
+    /// Notes that the boat's sensors hold the entry `group` at game second `now`: `single`
+    /// for a lone ship (its mark follows the sensors), else a group (its mark stays from the
+    /// sighting that made the entry); `decay_s` how long the entry stands without a sensor.
+    pub fn note(&mut self, group: u64, now: f64, single: bool, decay_s: f64) {
+        match self.entries.get_mut(&group) {
+            Some(e) if now - e.last <= e.decay => {
+                e.last = now;
+                e.decay = e.decay.max(decay_s);
+                if single {
+                    e.mark = now;
+                }
+            }
+            _ => {
+                self.entries.insert(
+                    group,
+                    HeldEntry {
+                        mark: now,
+                        last: now,
+                        decay: decay_s,
+                    },
+                );
+            }
+        }
+    }
+
+    /// True if the entry of `group` has a sensor mark within the last
+    /// [`HELD_NEWS_IGNORED_S`] seconds at `now`.
+    pub fn recent(&self, group: u64, now: f64) -> bool {
+        self.entries
+            .get(&group)
+            .is_some_and(|e| (0.0..=HELD_NEWS_IGNORED_S).contains(&(now - e.mark)))
+    }
+
+    /// Drops the news of entries held lately from `reports` (they change nothing); forgets
+    /// entries that have decayed.
+    pub fn filter(&mut self, reports: &mut Vec<ContactReport>, now: f64) {
+        self.entries.retain(|_, e| now - e.last <= e.decay);
+        reports.retain(|r| !self.recent(r.group, now));
     }
 }
 
