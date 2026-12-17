@@ -53,7 +53,7 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
         team_order: row.repair.order,
         team_power: if env.silent { 0.0 } else { env.team },
         pumping: row.pumping,
-        pump_capacity: pump_capacity(env.keel, state.damage.system_health(id, BoatSystem::Pumps)),
+        pump_capacity: pump_capacity(env.keel, pump_health(state, id)),
         inflow,
         uncontrolled: row.repair.uncontrolled,
         estimate_step: env.estimate_step,

@@ -131,6 +131,16 @@ pub fn pump_capacity(keel: f64, health: f64) -> f64 {
     PUMP_RATE * health.clamp(0.0, 1.0) / (1.0 + keel.max(0.0) / PUMP_HALF_DEPTH)
 }
 
+/// The health the bilge pumps work at: the pumps' own health, none while the boat has no
+/// electric power for them (a flat battery with no diesel running; the pumps are electric).
+/// No power draw or rule is in any set's data (open value): only gated, not drained.
+pub(crate) fn pump_health(state: &SimState, id: UnitId) -> f64 {
+    if state.physics.battery(id) <= 0.0 && !state.physics.diesels_running(id) {
+        return 0.0;
+    }
+    state.damage.system_health(id, BoatSystem::Pumps)
+}
+
 /// Compartment damage levels (menu strings 550–555). Cut-offs are *guesses*; the page
 /// art has four tints (none, yellow, orange, red; `tint`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

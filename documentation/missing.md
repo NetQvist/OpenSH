@@ -48,7 +48,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
     (`rendering/weather.md`);
     holes through plating, deck marks, smoke staining (`rendering/hull-marks.md`); steam where
     fire meets water, lasting wetness, the camera following a sinking ship under water, debris
-    by ship type (`rendering/sinking.md`); bomb shock rings, tracer colours by nation, more than
+    by ship type (`rendering/sinking.md`); bomb shock rings, more than
     8 lights (`rendering/gunfire.md`); hull shapes from the model's waterline
     (`rendering/hulls-in-water.md`); foam lingering after crests (`rendering/effects/particles.md`);
     light tracks, other boats' crews (`rendering/animation.md`); the glass sheet's middle discs
@@ -75,7 +75,6 @@ Constants that observation could confirm, by priority: `open-values.md`.
 
 ## Open checks and known failures
 - **Career soak** (`opensh::stress_soak stress_soak_career_patrol`, real data): a combat loss is a valid outcome (`ended=lost_in_combat`); only engine faults fail. Stock 1940/1942/1943 and OAE 1943 (seed 1) pass. Not finished (cut at 90 min on a loaded machine, no fault seen): OAE and GWX 1940 and 1942; GWX 1943 never ran; run them one or two at a time. Heap growth +2.4 MB per simulated day; open: spent torpedoes and sunk ships still in a group keep their rows; removed ships' searchlights and survivors' lifeboats not checked (`simulation/performance.md`, "Long patrols").
-- **Pumps run with a flat battery** (side finding of the soak).
 - **`real_combat_game_deck_gun_action` fails on OAE** (its armed merchant fires first and wrecks the deck); the test is meant for stock.
 - **Stock land sites:** the no-reads patrol test meets land sites only on OAE and GWX; a stock route past coast batteries is not covered.
 - **Dockyard picture placement:** `section_picture` still flips y-up positions with the stock 768; check its page's canvas on the packs.

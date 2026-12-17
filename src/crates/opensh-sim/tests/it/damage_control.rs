@@ -396,6 +396,34 @@ fn a_breach_is_held_shallow_but_not_below_a_depth() {
     assert!(deep > shallow);
 }
 
+/// The bilge pumps are electric: with a flat battery and no diesel running they put
+/// nothing overboard; with charge they do.
+#[test]
+fn the_pumps_stop_on_a_flat_battery() {
+    let flooded_after = |battery: f64| {
+        let mut w = World::new(30.0);
+        w.run(5.0);
+        let reserve = w.state.damage.reserve_buoyancy(w.boat);
+        w.state.damage.add_water(w.boat, 4, 0.1 * reserve);
+        let before = w.state.damage.flooding(w.boat);
+        w.state.physics.set_battery(w.boat, battery);
+        w.run(60.0);
+        (
+            before,
+            w.state.damage.flooding(w.boat),
+            w.view().pump_capacity,
+        )
+    };
+    let (before, after, capacity) = flooded_after(1.0);
+    assert!(
+        capacity > 0.0 && after < before,
+        "{before} {after} {capacity}"
+    );
+    let (before, after, capacity) = flooded_after(0.0);
+    assert_eq!(capacity, 0.0);
+    assert!(after >= before - 1e-12, "{before} {after}");
+}
+
 #[test]
 fn a_breach_the_pumps_hold_is_under_control() {
     // Held at 30 m: under control once the crew is done with it (it stays until port).

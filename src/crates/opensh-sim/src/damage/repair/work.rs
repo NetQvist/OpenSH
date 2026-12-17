@@ -82,7 +82,7 @@ pub(in crate::damage) fn upkeep(
     id: UnitId,
     events: &mut Vec<SimEvent>,
 ) -> f64 {
-    let pump_health = state.damage.system_health(id, BoatSystem::Pumps);
+    let pump_health = pump_health(state, id);
     let row = &state.damage.rows[id.index()];
     if row.equipment.is_empty() && row.zone_damage.is_empty() {
         return 0.0;
@@ -277,7 +277,7 @@ pub(in crate::damage) fn report_flooding(
 ) {
     let tick = state.tick;
     let body = state.bodies[id.index()];
-    let health = state.damage.system_health(id, BoatSystem::Pumps);
+    let health = pump_health(state, id);
     let row = &mut state.damage.rows[id.index()];
     let keel = super::super::keel_of(row, &body);
     let pf = pressure_factor(keel);

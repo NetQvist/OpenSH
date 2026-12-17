@@ -265,7 +265,7 @@ impl Hurt {
             }),
             silent: state.sensors.acoustic.silent_running(id),
             creep_below: orders::creep_depth(state, id),
-            pumps: health(BoatSystem::Pumps),
+            pumps: crate::damage::repair::pump_health(state, id),
             sea: if state.sea.has_waves() {
                 (
                     state.sea.significant_height(),

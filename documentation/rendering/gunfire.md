@@ -122,4 +122,10 @@ it; `--own-effects` leaves it out.
 **Not yet**: the flak and aircraft effects of the library, a
 shock ring on the sea for bombs, bullet splashes as short streaks, shadows of the smoke,
 sinking aircraft wreckage, a muzzle flash lighting the gun's own model (only the point
-light), tracer colours by nation, and more than 8 simultaneous lights.
+light), and more than 8 simultaneous lights.
+
+**Tracer colours by nation**: no set's data has them. The only tracer-like data is the shells'
+`trace` link, two effects per set (`Shell_trace_Fast` for the shell records, `Bulet_trace_Fast`
+for the rest), identical in structure across nations; no gun, ammo or sim record carries a
+colour or per-nation texture. A round with a linked trace draws that (above); `TRACER_COLOR`
+only serves rounds with no link (flak, the viewer's `--own-effects`).
