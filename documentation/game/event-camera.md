@@ -12,7 +12,7 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
   button (or `/`) closes it until the next launch; the icons stay while torpedoes run.
   Switched by the `EventCamera` video option and the `NoEventCamera` realism setting
   (icons off too). Only with the original HUD; the text HUD shows nothing.
-- **Camera** (*guesses* fitted to the observed shots): first the launch shot, 0–2.25 s,
+- **Fallback camera** (without the data file; *guesses* fitted to the observed shots): first the launch shot, 0–2.25 s,
   fixed in the boat's frame ahead of and below the tube mouth along the torpedo's launch
   course (`LAUNCH_EYE`: 11 m ahead, 3 m to starboard, 3 m down) looking back at a point
   4 m behind the mouth (`LAUNCH_LOOK`), so the hull end, the puff and the torpedo coming
@@ -22,6 +22,19 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
   port, 2 m up: warhead nearest, the bubbles and the boat behind it), then the side (11 m
   off) — kept 1 m under the local wave height while submerged; the hit from 28 m back,
   14 m off and 5 m above the sea, looking 6 m above the impact. Vertical field 55°.
+- **Data shots** (`event_cam::script`, `event_cam::play`; the set's `data/Library/EventCamera.dat`, the same in all sets, layout in
+  `notes/formats/dat/event-camera.md`): each event has a camera path and a target path of waypoints in the subject's frame
+  (the 10 m unit, converted at load), with the data's priority, same-priority cut and life time. A higher priority cuts the
+  running shot, an equal one only when the new event's `IntrSamePrio` is set, the same event on the same subject does not restart;
+  a shot ends at its life, a run shot also when its torpedo ends. The camera follows the segment speeds (m/s) on Hermite curves,
+  holds at a speed-0 end, and looks at the target path's point (*Likely* readings, `open-values/weapons.md`).
+  Events raised by the engine: the player's torpedo launch (`Torpedo_Launch_Left/Right` by the tube's side, on the boat in the
+  launch course's frame), 2.25 s later the run shot (`Torpedo_Cruise` on the torpedo), the player's torpedo hit (the four
+  impact shots by front/back and side of the hit point in the ship's frame, with the `[TorpedoImpact]` shake and blur), a ship or
+  boat sinking, an escort's depth charge launch and a charge's detonation, an aircraft hit, dropping a store or attacking the
+  player's boat, and a failed or lost mission (the end shots, by whether the boat is dived). Other units' events show only within
+  `EVENT_RANGE_M` (4 km, *guess*) of the player. `Torpedo_Target_Left` is not raised. Without the file the torpedo-only shots
+  described next run as before (and the hit lingers `HIT_LINGER_S`).
 - **Window.** `Page event camera` drawn from the layout with OpenSH's HUD placement (group
   `Event cam`, its `Border` and `Close`, found by name once per followed torpedo:
   `EventCam::window`, `WindowNodes`) on the HUD page's canvas (`UiTree::set_canvas`:

@@ -25,9 +25,13 @@ use opensh_ui::placement::Viewport;
 use opensh_ui::state::UiState;
 use opensh_ui::tree::{NodeIndex, Rect};
 
+mod play;
+pub mod script;
 mod shake;
 mod shots;
 mod window;
+pub use play::{CRUISE_AFTER_S, DIVED_BELOW_M, EVENT_RANGE_M, shot_look};
+pub use script::EventScript;
 pub use shake::*;
 pub use shots::*;
 pub use window::*;
@@ -187,6 +191,13 @@ pub struct EventCam {
     focused: bool,
     /// The hit shot's shake and blur from the data ([`EventCam::set_impact`]).
     impact: Option<ImpactShake>,
+    /// The data's event shots (`EventCamera.dat`); without them the torpedo-only fallback
+    /// shots above run.
+    script: Option<std::sync::Arc<EventScript>>,
+    /// The running scripted shot.
+    active: Option<play::Active>,
+    /// The player's torpedo whose run shot starts at the time.
+    cruise_due: Option<(UnitId, f64)>,
 }
 
 impl EventCam {
@@ -204,6 +215,7 @@ impl EventCam {
         self.enabled = enabled;
         if !enabled {
             self.follow = None;
+            self.active = None;
         }
     }
 
@@ -214,7 +226,7 @@ impl EventCam {
 
     /// The window is open.
     pub fn is_open(&self) -> bool {
-        self.enabled && self.follow.is_some()
+        self.enabled && (self.follow.is_some() || self.active.is_some())
     }
 
     /// The followed torpedo.
@@ -247,6 +259,7 @@ impl EventCam {
     /// Closes the window (its "X" button or the close key); the next launch opens it.
     pub fn close(&mut self) {
         self.follow = None;
+        self.active = None;
         self.focused = false;
     }
 
@@ -262,6 +275,19 @@ impl EventCam {
     /// observed). Nothing with the camera off or no torpedo running.
     pub fn activate(&mut self) {
         if !self.enabled || self.running.is_empty() {
+            return;
+        }
+        if self.scripted() {
+            let mut newest_first = self.running.clone();
+            newest_first.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let n = newest_first.len();
+            let i = self
+                .active
+                .and_then(|a| a.torpedo)
+                .and_then(|t| newest_first.iter().position(|r| r.0 == t))
+                .map_or(0, |i| (i + 1) % n);
+            self.active = None;
+            self.cruise_due = Some((newest_first[i].0, 0.0));
             return;
         }
         let mut newest_first = self.running.clone();
@@ -311,7 +337,9 @@ impl EventCam {
                     {
                         self.steam.push(*torpedo);
                     }
-                    if self.enabled {
+                    if self.enabled && self.scripted() {
+                        self.scripted_launch(*shooter, *torpedo, at, snapshot);
+                    } else if self.enabled {
                         let unit = |id: UnitId| snapshot.unit(id);
                         let mouth = unit(*shooter).zip(unit(*torpedo)).map(|(b, t)| {
                             let (ahead, right) = axes(b.heading);
@@ -332,6 +360,23 @@ impl EventCam {
                     }
                 }
                 SimEventKind::TorpedoHit {
+                    torpedo,
+                    target,
+                    position,
+                } if self.scripted() => {
+                    if self.running.iter().any(|r| r.0 == *torpedo) {
+                        let heading = snapshot.unit(*torpedo).map_or(0.0, |u| u.heading);
+                        self.scripted_impact(
+                            *target,
+                            *position,
+                            heading,
+                            e.tick.seconds(),
+                            snapshot,
+                        );
+                    }
+                    self.ended(*torpedo, None);
+                }
+                SimEventKind::TorpedoHit {
                     torpedo, position, ..
                 } => {
                     let heading = self.last.map_or(0.0, |l| l.1);
@@ -347,7 +392,11 @@ impl EventCam {
                 SimEventKind::TorpedoDud { torpedo, .. }
                 | SimEventKind::TorpedoRanOut { torpedo }
                 | SimEventKind::TorpedoPremature { torpedo, .. } => self.ended(*torpedo, None),
-                _ => {}
+                other => {
+                    if self.scripted() && self.enabled {
+                        self.scripted_event(other, e.tick.seconds(), snapshot);
+                    }
+                }
             }
         }
         self.observe_at(snapshot, now);
@@ -373,6 +422,10 @@ impl EventCam {
             .collect();
         for id in gone {
             self.ended(id, None);
+        }
+        if self.scripted() {
+            self.scripted_observe(snapshot, now);
+            return;
         }
         if let Some(f) = self.follow {
             if let Some(h) = f.hit
@@ -428,7 +481,11 @@ impl EventCam {
     /// The window drawn from `ui`'s layout for a `width`×`height` screen, its layout nodes
     /// found once per followed torpedo. `None` while closed or without the page.
     pub fn window(&mut self, ui: &mut Ui, width: u32, height: u32) -> Option<WindowLayout> {
-        let torpedo = self.follow.filter(|_| self.enabled)?.torpedo;
+        let torpedo = match self.follow.filter(|_| self.enabled) {
+            Some(f) => f.torpedo,
+            None if self.enabled && self.active.is_some() => UnitId(u32::MAX),
+            None => return None,
+        };
         // Focused: the picture over the whole screen, without the frame and its button
         // (V again or `/` gives the window back or closes it; *ours*: the original's
         // enlarged view was not observed).
@@ -454,8 +511,13 @@ impl EventCam {
     /// The picture's blur radius (pixels) at simulation time `time` in a picture `width`
     /// pixels wide: the data's impact blur after a hit, else 0.
     pub fn blur(&self, time: f64, width: u32) -> f32 {
-        match (self.follow.and_then(|f| f.hit), self.impact) {
-            (Some(h), Some(s)) => s.blur_px(time - h.at, width),
+        let hit_at = self
+            .follow
+            .and_then(|f| f.hit)
+            .map(|h| h.at)
+            .or_else(|| self.scripted_impact_start());
+        match (hit_at, self.impact) {
+            (Some(at), Some(s)) => s.blur_px(time - at, width),
             _ => 0.0,
         }
     }
@@ -470,6 +532,9 @@ impl EventCam {
         origin: DVec3,
         sea: &dyn Fn(f64, f64) -> f64,
     ) -> Option<Camera> {
+        if self.active.is_some() && self.enabled {
+            return self.scripted_camera(time, poses, origin, sea);
+        }
         let f = self.follow.filter(|_| self.enabled)?;
         let fov = FOV_Y_DEG.to_radians();
         let local = |p: DVec3| -> Vec3 { (p - origin).as_vec3() };

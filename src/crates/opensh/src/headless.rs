@@ -116,6 +116,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
             .event_camera,
     );
     event_cam.set_impact(opensh_hud::event_cam::ImpactShake::load(&vfs));
+    event_cam.set_script(opensh_hud::event_cam::EventScript::load(&vfs));
     // The remote camera (`--view remote`) rides the newest of the player's weapons through
     // the run, so a hit is still shown when the run ends on it.
     let mut remote_cam = crate::remote_cam::RemoteCam::default();

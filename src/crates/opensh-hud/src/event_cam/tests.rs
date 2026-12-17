@@ -285,3 +285,101 @@ fn the_camera_moves_around_the_torpedo_and_stays_under_water() {
     );
     assert!(c.forward().z > 0.5, "looking back at the boat");
 }
+
+fn wp(x: f64, y: f64, z: f64, speed: f64) -> script::Waypoint {
+    script::Waypoint {
+        pos: DVec3::new(x, y, z),
+        tangent: DVec3::ZERO,
+        speed,
+    }
+}
+
+fn shot(event: i32, priority: i32, camera: script::Path) -> script::EventShot {
+    script::EventShot {
+        event,
+        name: String::new(),
+        priority,
+        interrupt_same: false,
+        life: 10.0,
+        camera,
+        target: script::Path::new(vec![wp(0.0, 0.0, 0.0, 1.0)], false),
+        camera_follow: script::Follow::default(),
+        target_follow: script::Follow::default(),
+    }
+}
+
+#[test]
+fn a_path_runs_at_the_waypoint_speeds_and_holds_at_the_end() {
+    let p = script::Path::new(vec![wp(0.0, 0.0, 0.0, 2.0), wp(0.0, 0.0, 10.0, 0.0)], false);
+    assert!((p.run_time() - 5.0).abs() < 1e-6);
+    assert!((p.at(2.5).unwrap().z - 5.0).abs() < 0.5);
+    assert_eq!(p.at(99.0).unwrap(), DVec3::new(0.0, 0.0, 10.0));
+}
+
+#[test]
+fn the_data_shots_start_by_priority_and_place_the_camera_in_the_subjects_frame() {
+    let script = EventScript {
+        shots: vec![
+            shot(
+                script::event::TORPEDO_LAUNCH_RIGHT,
+                125,
+                script::Path::new(vec![wp(0.0, 1.0, 40.0, 0.0)], false),
+            ),
+            shot(
+                script::event::TORPEDO_CRUISE,
+                126,
+                script::Path::new(vec![wp(0.0, 0.0, 7.0, 0.0)], false),
+            ),
+        ],
+    };
+    let mut cam = EventCam::new(true);
+    cam.set_script(Some(script));
+    cam.on_events(&[fired(10, 1)], &snapshot(10, &[(1, true)]));
+    assert!(cam.is_open());
+    assert_eq!(cam.event(), Some(script::event::TORPEDO_LAUNCH_RIGHT));
+    let sea = |_: f64, _: f64| 0.0;
+    let boat = UnitPose {
+        id: BOAT,
+        position: DVec3::new(100.0, 0.0, 0.0),
+        heading: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+    };
+    let c = cam.camera(0.1, &[boat], DVec3::ZERO, &sea).expect("camera");
+    // 40 m ahead of the boat (north is -Z) and 1 m up; the torpedo's course is the boat's.
+    assert!((c.position.z + 40.0).abs() < 1e-3 && (c.position.x - 100.0).abs() < 1e-3);
+    // The cruise shot (higher priority) takes over after the launch shot's time.
+    let ticks_per_s = (1.0 / Tick(1).seconds()).round() as u64;
+    cam.observe(&snapshot(10 + 3 * ticks_per_s, &[(1, true)]));
+    assert_eq!(cam.event(), Some(script::event::TORPEDO_CRUISE));
+    // The run ends without a hit: the window closes.
+    let end = event(
+        10 + 4 * ticks_per_s,
+        SimEventKind::TorpedoRanOut { torpedo: UnitId(1) },
+    );
+    cam.on_events(&[end], &snapshot(10 + 4 * ticks_per_s, &[(1, false)]));
+    assert!(!cam.is_open());
+}
+
+/// The real file in every set: 16 shots with their chains (needs the data).
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_script_has_sixteen_shots() {
+    let Ok(root) = std::env::var("OPENSH_DATA") else {
+        return;
+    };
+    // Relative roots resolve against `src/` (two levels above the crate).
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(root);
+    let bytes = std::fs::read(root.join("data/Library/EventCamera.dat")).expect("file");
+    let script = EventScript::parse(&bytes).expect("script");
+    assert_eq!(script.shots.len(), 16);
+    let cruise = script.shot(script::event::TORPEDO_CRUISE).expect("cruise");
+    assert!(cruise.camera.looped() && cruise.camera.points().len() == 4);
+    assert_eq!(cruise.priority, 126);
+    let launch = script
+        .shot(script::event::TORPEDO_LAUNCH_LEFT)
+        .expect("launch");
+    assert!((launch.camera.points()[0].pos.z - 48.2).abs() < 0.5);
+}

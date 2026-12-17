@@ -494,6 +494,9 @@ impl Game {
         scene
             .event_cam
             .set_impact(opensh_hud::event_cam::ImpactShake::load(vfs));
+        scene
+            .event_cam
+            .set_script(opensh_hud::event_cam::EventScript::load(vfs));
         probe.at("sky and scene");
         Ok(scene)
     }
