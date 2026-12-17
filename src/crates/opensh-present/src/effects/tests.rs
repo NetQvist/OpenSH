@@ -752,6 +752,51 @@ fn bursts_from_events_end() {
 }
 
 #[test]
+fn a_bomb_hit_rings_the_sea_once_and_a_charge_burst_does_not_add_a_second() {
+    let mut t = EffectsTracker::default();
+    t.on_events(&[SimEvent {
+        tick: Tick(0),
+        kind: SimEventKind::StoreHit {
+            aircraft: UnitId(1),
+            target: UnitId(0),
+            position: DVec3::new(4.0, 0.5, 6.0),
+        },
+    }]);
+    let b = build(&t, &[], 0.1);
+    let rings: Vec<_> = b
+        .points
+        .iter()
+        .filter(|p| p.kind == PointEffectKind::ShockRing)
+        .collect();
+    assert_eq!(rings.len(), 1);
+    assert_eq!(rings[0].position, Vec3::new(4.0, 0.0, 6.0));
+    assert!(
+        b.points
+            .iter()
+            .any(|p| p.kind == PointEffectKind::Explosion)
+    );
+    // A shallow charge (a missed bomb) rings once, a little later, from the charge alone.
+    let mut t = EffectsTracker::default();
+    t.on_events(&[SimEvent {
+        tick: Tick(0),
+        kind: SimEventKind::DepthChargeDetonated {
+            position: DVec3::new(0.0, -10.0, 0.0),
+            strength: 1000.0,
+            range: 40.0,
+        },
+    }]);
+    let ring_count = |at: f64| {
+        build(&t, &[], at)
+            .points
+            .iter()
+            .filter(|p| p.kind == PointEffectKind::ShockRing)
+            .count()
+    };
+    assert_eq!(ring_count(0.05), 0);
+    assert_eq!(ring_count(0.3), 1);
+}
+
+#[test]
 fn a_depth_charge_bursts_at_its_depth_and_the_sea_answers_later() {
     let at = |depth: f64, time: f64| {
         let mut t = EffectsTracker::default();

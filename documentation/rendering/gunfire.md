@@ -140,8 +140,15 @@ a torpedo warhead's charge. `PointEffectKind::ShockRing` takes strength^(1/3) (a
 splash, scale 2.1 x size (0.3 to 1). Viewer: `--demo --ocean --gunfire --look-at=40,0,-60
 --distance 120 --pitch 25 --time 12.6` shows the four rings of the bomber's stick.
 
-**Not yet**: the game starting `PointEffectKind::ShockRing` (the presenter's events: a bomb
-striking, a shallow charge's shock reaching the sea), the flak and aircraft effects of the
+**Started by the game** (the presenter's events, `opensh_present::effects`): a bomb striking a
+hull (`StoreHit`) lays one on the sea beneath it at `BOMB_STRENGTH`; a depth charge going off
+at or above `COLUMN_DEPTH` (`opensh_fxdata::charge_bursts::depth_charge_bursts`, with or
+without the data's effects) lays one on the sea above it at `DEPTH_CHARGE_STRENGTH` 0.5
+(*ours*), delayed like the dome, 0.1 s + depth / 150 m/s. A missed bomb goes off in the
+simulation as a shallow charge, so it rings through the charge path; a bomb that strikes a
+hull explodes there and is no charge, so no store gets two rings.
+
+**Not yet**: the flak and aircraft effects of the
 library, bullet splashes as short streaks, shadows of the smoke, sinking aircraft wreckage, a muzzle flash lighting the gun's own model (only the point
 light), and more than 8 simultaneous lights.
 

@@ -50,6 +50,9 @@ pub struct ChargeBurst {
 /// high a second after the dome, a deep one only a boil seconds later. Dome 8 m ×
 /// e^(−depth / 25 m) after 0.1 s + depth / 150 m/s; column 6 + 34 × (1 − depth / 40 m)² m
 /// and boil 6 m → 1.2 m at 200 m, both after 0.4 s + depth / 12 m/s (the gas rising).
+///
+/// Either way, a charge down to [`COLUMN_DEPTH`] also rings the sea above it (OpenSH's own
+/// shock ring at strength 0.5, with the dome's delay; the data links none).
 pub fn depth_charge_bursts(depth: f64, charges: Option<&ChargeEffects>) -> Vec<ChargeBurst> {
     let d = depth.max(0.0);
     if let Some(c) = charges
@@ -70,6 +73,7 @@ pub fn depth_charge_bursts(depth: f64, charges: Option<&ChargeEffects>) -> Vec<C
                 on_surface: true,
             });
         }
+        push_ring(&mut out, d);
         return out;
     }
     let mut out = vec![ChargeBurst {
@@ -106,13 +110,52 @@ pub fn depth_charge_bursts(depth: f64, charges: Option<&ChargeEffects>) -> Vec<C
             on_surface: true,
         });
     }
+    push_ring(&mut out, d);
     out
+}
+
+/// OpenSH's own shock ring on the sea above a charge down to [`COLUMN_DEPTH`], with the
+/// sea's answer (same delay as the dome: 0.1 s + depth / 150 m/s). The data has no ring for
+/// charges. Strength [`DEPTH_CHARGE_STRENGTH`].
+fn push_ring(out: &mut Vec<ChargeBurst>, d: f64) {
+    if d <= COLUMN_DEPTH {
+        out.push(ChargeBurst {
+            kind: PointEffectKind::ShockRing,
+            strength: DEPTH_CHARGE_STRENGTH,
+            delay: 0.1 + d / 150.0,
+            on_surface: true,
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use opensh_render::DataEffectId;
+
+    #[test]
+    fn a_shallow_charge_rings_the_sea_once_with_or_without_the_data() {
+        let c = ChargeEffects {
+            under_explosion: Some(DataEffectId(3)),
+            water_explosion: Some(DataEffectId(2)),
+            ..ChargeEffects::default()
+        };
+        for charges in [None, Some(&c)] {
+            let rings = |d: f64| {
+                depth_charge_bursts(d, charges)
+                    .into_iter()
+                    .filter(|b| b.kind == PointEffectKind::ShockRing)
+                    .collect::<Vec<_>>()
+            };
+            let r = rings(30.0);
+            assert_eq!(r.len(), 1);
+            assert!(r[0].on_surface);
+            assert!((r[0].strength - DEPTH_CHARGE_STRENGTH).abs() < 1e-6);
+            assert!((r[0].delay - (0.1 + 30.0 / 150.0)).abs() < 1e-9);
+            assert_eq!(rings(COLUMN_DEPTH).len(), 1);
+            assert!(rings(COLUMN_DEPTH + 1.0).is_empty());
+        }
+    }
 
     #[test]
     fn the_data_s_blast_and_answer_replace_our_own() {
@@ -122,7 +165,8 @@ mod tests {
             ..ChargeEffects::default()
         };
         let shallow = depth_charge_bursts(20.0, Some(&c));
-        assert_eq!(shallow.len(), 2);
+        assert_eq!(shallow.len(), 3);
+        assert_eq!(shallow[2].kind, PointEffectKind::ShockRing);
         assert_eq!(shallow[0].kind, PointEffectKind::Data(DataEffectId(3)));
         assert!(!shallow[0].on_surface && shallow[0].delay == 0.0);
         assert_eq!(shallow[1].kind, PointEffectKind::Data(DataEffectId(2)));
@@ -130,6 +174,7 @@ mod tests {
         // Deeper the sea's answer shrinks, below the dome depth it is gone.
         assert!(depth_charge_bursts(70.0, Some(&c))[1].strength < 1.0);
         assert_eq!(depth_charge_bursts(150.0, Some(&c)).len(), 1);
+        assert_eq!(depth_charge_bursts(70.0, Some(&c)).len(), 2);
         // Without the data's effects: our own.
         assert_eq!(
             depth_charge_bursts(20.0, None)[0].kind,

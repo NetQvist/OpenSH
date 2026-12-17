@@ -103,6 +103,11 @@ impl EffectsTracker {
                         t,
                         BOMB_STRENGTH,
                     );
+                    // The blast's shock ring on the sea. A bomb that strikes a hull explodes
+                    // there and is not also a charge (the simulation sends the others in as
+                    // charges, `DepthChargeDetonated`), so no second ring comes from there.
+                    let surface = DVec3::new(position.x, 0.0, position.z);
+                    self.burst(PointEffectKind::ShockRing, surface, true, t, BOMB_STRENGTH);
                 }
                 // A land site destroyed: its magazine or structure goes up (*our choice*:
                 // a bomb's explosion, the data has no land unit's).

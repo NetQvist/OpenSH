@@ -173,6 +173,10 @@ view are left out before they are lit, see "Lighting"):
   TGA keeps its fourth byte as alpha even when its header declares none
   (`notes/formats/tga.md`, "Alpha bits"; one mod pack's bubble texture is such a file and
   drew as squares before).
+  A data effect's bitmap material is looked up in the particle library, then the material
+  library, then any library file that holds a textured material of that id (the shared
+  `LibraryIndex`): OAE's ring sprite `WaveCircle` (its shell and bullet water splashes) is
+  defined only in a further library file, and its bitmaps drew untextured before.
 
 ## Effects from the data
 

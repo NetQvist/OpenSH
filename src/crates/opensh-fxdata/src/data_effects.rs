@@ -567,11 +567,37 @@ impl Builder<'_> {
         mode: SpriteAlpha,
     ) -> Option<u16> {
         let (name, path, embedded) = match library.material(m).and_then(|m| m.texture.as_ref()) {
-            Some(t) => (t.name.clone(), PARTICLE_LIBRARY, t.embedded.clone()),
+            Some(t) => (
+                t.name.clone(),
+                PARTICLE_LIBRARY.to_string(),
+                t.embedded.clone(),
+            ),
             None => {
-                let mats = cache.scene(self.vfs, MATERIAL_LIBRARY).ok()?;
-                let t = mats.material(m)?.texture.as_ref()?;
-                (t.name.clone(), MATERIAL_LIBRARY, t.embedded.clone())
+                let from_materials =
+                    cache
+                        .scene(self.vfs, MATERIAL_LIBRARY)
+                        .ok()
+                        .and_then(|mats| {
+                            let t = mats.material(m)?.texture.as_ref()?;
+                            Some((
+                                t.name.clone(),
+                                MATERIAL_LIBRARY.to_string(),
+                                t.embedded.clone(),
+                            ))
+                        });
+                match from_materials {
+                    Some(found) => found,
+                    // Else any library file holding a textured material of that id (a
+                    // pack's effects name materials another library file defines, e.g. its
+                    // ring sprite of the shell and bullet water splashes).
+                    None => {
+                        let index = opensh_assets::unit::library_index(self.vfs, cache);
+                        let file = index.material_file(m)?.to_string();
+                        let scene = cache.scene(self.vfs, &file).ok()?;
+                        let t = scene.material(m)?.texture.as_ref()?;
+                        (t.name.clone(), file, t.embedded.clone())
+                    }
+                }
             }
         };
         let key = format!("{}:{mode:?}", name.to_ascii_lowercase());
@@ -583,7 +609,7 @@ impl Builder<'_> {
         }
         let asset = cache
             .textures
-            .resolve(self.vfs, &name, path, embedded.as_deref())?;
+            .resolve(self.vfs, &name, &path, embedded.as_deref())?;
         self.set.sprites.push((asset, mode));
         let i = (self.set.sprites.len() - 1) as u16;
         self.textures.insert(key, i);

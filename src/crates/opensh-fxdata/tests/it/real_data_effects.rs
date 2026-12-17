@@ -111,3 +111,23 @@ fn real_data_effects_weapons_link_their_effects() {
     });
     println!("effects per set: {sets:?}");
 }
+
+/// A pack's effects name materials another library file defines (the ring sprite of its
+/// shell and bullet water splashes): every bitmap that names a material gets its sprite.
+#[test]
+#[ignore]
+fn real_data_effects_water_splash_rings_resolve() {
+    opensh_testkit::par_sets(|label, vfs| {
+        let mut cache = AssetCache::new();
+        let set = DataEffectSet::load(vfs, &mut cache);
+        for (n, e) in set.effects.iter().filter(|(n, _)| {
+            n.eq_ignore_ascii_case("&Shell_water_explosion")
+                || n.eq_ignore_ascii_case("&Bullet_water_splash_deep")
+        }) {
+            let bitmaps = e.emitters.iter().flat_map(|g| g.bitmaps.iter());
+            let missing = bitmaps.filter(|b| b.sprite.is_none()).count();
+            println!("{label} {n}: {missing} bitmaps without a texture");
+            assert_eq!(missing, 0, "{label} {n}: every bitmap has its texture");
+        }
+    });
+}
