@@ -1,7 +1,8 @@
 //! Gunfire and air combat on screen (`documentation/rendering/gunfire.md`, "Gunfire and air combat"):
 //! muzzle flashes with their smoke, shell tracers and trails, shell splashes on the sea,
-//! flak air bursts, hits, falling bombs and depth charges, aircraft propeller discs, smoking
-//! and burning aircraft, and aircraft crashing into the sea.
+//! flak air bursts, hits, falling bombs and depth charges with the shock ring of a heavy
+//! splash, aircraft propeller discs, smoking and burning aircraft, and aircraft crashing
+//! into the sea.
 //!
 //! Engine-neutral and stateless, like [`crate::sinking`]: the caller (the game) describes
 //! what is happening this frame in plain values ([`crate::Renderer::set_combat`]), each
@@ -36,6 +37,10 @@ mod gunfire;
 use gunfire::*;
 mod helpers;
 use helpers::*;
+mod shock_ring;
+pub(crate) use shock_ring::shock_ring;
+use shock_ring::*;
+pub use shock_ring::{RING_LIFE, RING_PIECES, RING_REACH, RingShape, ring_shape};
 mod state;
 pub(crate) use state::*;
 #[cfg(test)]

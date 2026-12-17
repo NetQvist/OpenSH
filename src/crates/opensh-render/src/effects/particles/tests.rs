@@ -542,3 +542,30 @@ fn emitted_slots_are_unique_and_young_first_last() {
     assert!(v.windows(2).all(|w| w[0].1 > w[1].1 && w[0].0 < w[1].0));
     assert_eq!(v.last().unwrap().1, 0.25);
 }
+
+#[test]
+fn a_shock_ring_point_effect_lays_its_ring_and_ends() {
+    let light = Lighting::daylight(sun_direction(120.0, 30.0), SkyDesc::default());
+    let ring = |age: f32| {
+        let e = PointEffect {
+            kind: PointEffectKind::ShockRing,
+            position: Vec3::new(0.0, 0.0, -200.0),
+            age,
+            strength: 0.25,
+            seed: 6,
+        };
+        let cam = Vec3::new(0.0, 30.0, 0.0);
+        build(
+            &state(vec![e], vec![], 0.0),
+            0.0,
+            &[],
+            &[],
+            1.0,
+            cam,
+            &light,
+        )
+        .len()
+    };
+    assert_eq!(ring(0.3), crate::combat::RING_PIECES as usize);
+    assert_eq!(ring(crate::combat::RING_LIFE + 0.1), 0);
+}

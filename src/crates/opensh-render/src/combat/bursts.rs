@@ -12,6 +12,13 @@ pub(super) fn burst(b: &Burst, now: f64, v: &View, density: f32, wind: Vec3, d: 
     if a < 0.0 {
         return;
     }
+    // A bomb's or charge's splash (or the heaviest shells') throws a shock ring over the
+    // sea, with the data's splash or OpenSH's own.
+    if b.kind == BurstKind::Splash && b.size >= RING_MIN_SIZE && a < RING_LIFE {
+        let mut g = Vec::new();
+        shock_ring(b.position, (a, ring_scale(b.size)), b.seed, density, &mut g);
+        d.groups.push(g);
+    }
     if a < crate::effects::data_effect::MAX_DURATION
         && data_effect(
             v,

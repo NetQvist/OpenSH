@@ -394,3 +394,77 @@ fn bad_input_is_dropped() {
     assert!(!st.is_empty());
     assert!(CombatState::default().is_empty());
 }
+
+#[test]
+fn a_shock_ring_races_out_and_fades_within_its_life() {
+    assert!(ring_shape(-0.01, 1.0).is_none());
+    assert!(ring_shape(RING_LIFE, 1.0).is_none());
+    assert!(ring_shape(0.5, 0.0).is_none());
+    assert!(ring_shape(f32::NAN, 1.0).is_none());
+    assert_eq!(
+        crate::effects::PointEffectKind::ShockRing.duration(),
+        RING_LIFE
+    );
+    let at = |t: f32| ring_shape(t, 1.0).unwrap();
+    // Most of its reach in the first half second, never past it.
+    let ages = [0.0, 0.05, 0.1, 0.3, 0.6, 1.0, 1.19];
+    for w in ages.windows(2) {
+        let (a, b) = (at(w[0]), at(w[1]));
+        assert!(b.radius > a.radius && b.width > a.width, "{w:?}");
+    }
+    assert!(at(0.5).radius > 0.75 * RING_REACH && at(1.19).radius < RING_REACH);
+    // Faint at the burst, strongest early, all but gone at a second.
+    assert!(at(0.0).opacity < 1e-3);
+    assert!(at(0.05).opacity > 0.4);
+    assert!(at(0.05).opacity > at(0.5).opacity && at(0.5).opacity > at(1.0).opacity);
+    assert!(at(1.0).opacity < 0.03);
+    // The band is narrow beside the radius; the scale sizes it.
+    assert!(at(0.6).width < 0.2 * at(0.6).radius);
+    let half = ring_shape(0.6, 0.5).unwrap();
+    assert!((half.radius - 0.5 * at(0.6).radius).abs() < 1e-3);
+}
+
+#[test]
+fn a_bomb_splash_lays_a_flat_ring_on_the_sea_and_a_shell_none() {
+    let burst = |size: f32, age: f64| Burst {
+        kind: BurstKind::Splash,
+        position: Vec3::new(0.0, 0.0, -300.0),
+        time: 10.0 - age,
+        size,
+        seed: 5,
+        effect: None,
+    };
+    // The ring is the group of flat sheets (streak and sheet both set).
+    let rings = |b: Burst| -> Vec<Vec<Particle>> {
+        derive(&state_with(|s| s.bursts.push(b)), 1.0, &view())
+            .groups
+            .into_iter()
+            .filter(|g| g.iter().all(|p| p.sheet != Vec3::ZERO))
+            .collect()
+    };
+    let bomb = rings(burst(0.3, 0.4));
+    assert_eq!(bomb.len(), 1);
+    assert_eq!(bomb[0].len(), RING_PIECES as usize);
+    let s = ring_shape(0.4, ring_scale(0.3)).unwrap();
+    for p in &bomb[0] {
+        let r = glam::Vec2::new(p.pos.x, p.pos.z + 300.0).length();
+        assert!((r - s.radius).abs() < 0.05 * s.radius, "{r} {}", s.radius);
+        assert!(p.pos.y > 0.0 && p.pos.y < 1.0, "lies on the sea");
+        assert!(p.streak.y == 0.0 && p.sheet.y == 0.0);
+        assert!(p.albedo.min_element() > 0.5 && p.opacity > 0.0);
+    }
+    // Pieces overlap round the ring: no gaps.
+    let along: f32 = bomb[0].iter().map(|p| 2.0 * p.streak.length()).sum();
+    assert!(along > std::f32::consts::TAU * s.radius);
+    // A deck gun's splash throws none; the bomb's ring is gone after its life.
+    assert!(rings(burst(0.088, 0.4)).is_empty());
+    assert!(rings(burst(0.3, f64::from(RING_LIFE) + 0.1)).is_empty());
+    // Fewer pieces at low density, never fewer than a dozen.
+    let st = state_with(|s| s.bursts.push(burst(0.3, 0.4)));
+    let low = derive(&st, 0.1, &view());
+    assert!(
+        low.groups
+            .iter()
+            .any(|g| g.len() == 12 && g.iter().all(|p| p.sheet != Vec3::ZERO))
+    );
+}

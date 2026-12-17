@@ -48,7 +48,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
     (`rendering/weather.md`);
     holes through plating, deck marks, smoke staining (`rendering/hull-marks.md`); steam where
     fire meets water, lasting wetness, the camera following a sinking ship under water, debris
-    by ship type (`rendering/sinking.md`); bomb shock rings, more than
+    by ship type (`rendering/sinking.md`); bomb shock rings started by the game (the renderer draws them, `rendering/gunfire.md` "Shock ring"; the presenter does not yet start one on a bomb hit or a shallow charge), more than
     8 lights (`rendering/gunfire.md`); hull shapes from the model's waterline
     (`rendering/hulls-in-water.md`); foam lingering after crests (`rendering/effects/particles.md`);
     light tracks, other boats' crews (`rendering/animation.md`); the glass sheet's middle discs

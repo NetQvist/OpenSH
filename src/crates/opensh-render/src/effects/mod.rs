@@ -327,6 +327,11 @@ pub enum PointEffectKind {
     /// [`PointEffect::strength`] is its size factor (1: the data's size). Nothing when no
     /// such effect is registered.
     Data(DataEffectId),
+    /// The shock ring of a burst at or near the sea surface (a bomb striking, a shallow
+    /// charge): a pale ring flat on the sea at `position`, racing out to about
+    /// [`crate::combat::RING_REACH`] m × strength^(1/3) and gone after
+    /// [`crate::combat::RING_LIFE`] s (`documentation/rendering/gunfire.md`, "Shock ring").
+    ShockRing,
 }
 
 impl PointEffectKind {
@@ -341,6 +346,7 @@ impl PointEffectKind {
             Self::Dome => 16.0,
             Self::Flash => particles::FLASH_GONE,
             Self::Data(_) => data_effect::MAX_DURATION,
+            Self::ShockRing => crate::combat::RING_LIFE,
         }
     }
 }

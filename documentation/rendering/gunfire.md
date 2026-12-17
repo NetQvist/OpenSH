@@ -119,9 +119,30 @@ the same energy far away. Costs one streak per point (6 particles a round; no me
 frame time in the viewer). The deck gun's rounds of the viewer's `--gunfire` script draw
 it; `--own-effects` leaves it out.
 
-**Not yet**: the flak and aircraft effects of the library, a
-shock ring on the sea for bombs, bullet splashes as short streaks, shadows of the smoke,
-sinking aircraft wreckage, a muzzle flash lighting the gun's own model (only the point
+**Shock ring** (`combat::shock_ring`): a burst at or near the sea throws a pale ring flat on
+the sea, racing out and gone within about a second. The data has none for the bombs and
+charges: their links (`amun_DepthCharge` `water_explosion`: `@Depthcharge_deepwater` in stock
+and OAE, `@Hedgehog_deepwater` in GWX; the bombs' `$bomb_explosion` and `$bomb_halo`) lie
+flat on the sea (`Alignement` 2) only as white patches (`expl_hallo.tga` 15 m and two
+`twirl_soft_big.tga` 7 m, swelling to 1.8x over 15 s), which the data path draws already;
+the only ring bitmap, OAE's `WaveCircle` (a 36-frame 6x6 sequence growing 1-3x over 2.5 s),
+belongs to its shell and bullet splashes (`&Shell_water_explosion`,
+`&Bullet_water_splash_deep`), not to a bomb or charge. So the ring is OpenSH's own, every
+value *ours*: radius `RING_REACH` 40 m x scale x (1 - e^(-t/0.3 s)), band 0.12 x radius +
+0.8 m x scale wide, opacity 0.55 rising within 0.04 s and falling as (1 - t/1.2 s)^2, gone
+at `RING_LIFE` 1.2 s; the white of churned water (albedo 0.8), lit like the spray. Drawn
+as `RING_PIECES` (32, at least 12 at low density) flat sheets of the puff sprite round the
+circle, each 2.6x the spacing long so they read as one band, 0.5 m above the sea like the
+data's flat sprites: one group of 32 particles, no pass or shader of its own. Scale: 1 for
+a torpedo warhead's charge. `PointEffectKind::ShockRing` takes strength^(1/3) (a bomb's
+0.25: 0.63, about 25 m); in the combat frame a `BurstKind::Splash` of size `RING_MIN_SIZE`
+0.25 m and up (bombs and charges, and the 280 mm and heavier shells) lays one at its
+splash, scale 2.1 x size (0.3 to 1). Viewer: `--demo --ocean --gunfire --look-at=40,0,-60
+--distance 120 --pitch 25 --time 12.6` shows the four rings of the bomber's stick.
+
+**Not yet**: the game starting `PointEffectKind::ShockRing` (the presenter's events: a bomb
+striking, a shallow charge's shock reaching the sea), the flak and aircraft effects of the
+library, bullet splashes as short streaks, shadows of the smoke, sinking aircraft wreckage, a muzzle flash lighting the gun's own model (only the point
 light), and more than 8 simultaneous lights.
 
 **Tracer colours by nation**: no set's data has them. The only tracer-like data is the shells'

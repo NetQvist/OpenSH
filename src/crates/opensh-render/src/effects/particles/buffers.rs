@@ -240,6 +240,13 @@ fn point_particles(
             underwater_blast(e, density, sea_level, group);
         }
         PointEffectKind::Dome => dome(e, density, wind, group),
+        PointEffectKind::ShockRing => crate::combat::shock_ring(
+            e.position,
+            (e.age, e.strength.cbrt()),
+            e.seed,
+            density,
+            group,
+        ),
         // No particles: it whites out the view (`flash_veil`).
         PointEffectKind::Flash => {}
         PointEffectKind::Data(id) => {
