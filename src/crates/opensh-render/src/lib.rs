@@ -72,13 +72,11 @@ pub mod demo;
 pub mod effects;
 pub mod exposure;
 pub mod graphics;
-pub mod handle;
 pub mod hull_marks;
 pub mod hullwater;
 pub mod import;
 pub mod interior;
 pub mod launch;
-pub mod mipmap;
 pub mod ocean;
 pub mod overlay;
 pub mod primitives;
@@ -92,6 +90,11 @@ pub mod storm;
 pub mod terrain;
 pub mod ui2d;
 pub mod weather;
+
+/// Generational resource handles (`opensh_gfx::handle`).
+pub use opensh_gfx::handle;
+/// CPU mip-chain generation (`opensh_gfx::mipmap`).
+pub use opensh_gfx::mipmap;
 
 pub use bloom::BloomSettings;
 pub use bounds::Aabb;

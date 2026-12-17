@@ -6,7 +6,7 @@ Building blocks of `opensh-ui`, `opensh-app`, `opensh-fxdata`, `opensh-present`,
 
 | Need | Use | Crate |
 |------|-----|-------|
-| Original 2D screens: page lookup, canvas, ADR 0008 placement, bitmap fonts, draw list, CPU 2D raster, hit-testing | `Ui`, `tree::UiTree`, `placement::PagePlacement`, `draw::DrawList`, `raster::rasterize`, `state::UiState` | `opensh-ui` |
+| Original 2D screens: page lookup, canvas, ADR 0008 placement, bitmap fonts, draw list, CPU 2D raster, hit-testing | `Ui`, `tree::UiTree`, `placement::PagePlacement`, `draw::DrawList`, `raster::rasterize`, `state::UiState`; on the GPU `gpu::GpuUi` (generic over `opensh_gfx::ui2d::UiBackend`, which the renderer implements) | `opensh-ui` |
 | Interface item lookup by layout name (trimmed, case-insensitive; the only name compare): under a node, a direct child, across a screen's pages | `hud::find::{is_named, same_name (two names held as text), node, id, path, child, children, in_pages}`; screens use `ScreenCtx::{item_named, items_named, is_named}` | `opensh-ui` |
 | Menu string as shown (first `;` alternative, trailing blanks trimmed); the first alternative of any `;` value | `Ui::menu_string`, `format::first_alternative` (never re-split `;` by hand) | `opensh-ui` |
 | A line's width in a layout font; the pointer tooltip box (front-end hotspots; a screen opts in with `Screen::cursor_tooltips`) | `Ui::text_width`, `Ui::cursor_tooltip`, `Ui::tooltip_font` | `opensh-ui` |
@@ -61,7 +61,7 @@ Building blocks of `opensh-ui`, `opensh-app`, `opensh-fxdata`, `opensh-present`,
 
 | Need | Use | Crate |
 |------|-----|-------|
-| CPU 2D plotting (anti-aliased lines, circles, polygons, text) into an overlay image | `draw::Canvas` (the maps' chart canvas, the game's `map::draw`; `opensh-render` `overlay::OverlayCanvas` and `opensh-ui` `raster` are separate CPU blenders, to merge into one) | `opensh-map` |
+| CPU 2D plotting (anti-aliased lines, circles, polygons, text) into an overlay image | `draw::Canvas` (the maps' chart canvas, the game's `map::draw`; the glyph walk is shared with the renderer's `overlay::OverlayCanvas` (`opensh_render::overlay::text_pixels`); the blends stay separate: the overlay's is f32, this canvas's is f64 with coverage and an early exit; `opensh-ui` `raster` is premultiplied linear) | `opensh-map` |
 | Map plane ↔ latitude/longitude, map camera, scale bars, grid steps | `view::{MapFrame, MapCamera}` | `opensh-map` |
 
 ### opensh-player
@@ -79,7 +79,9 @@ Building blocks of `opensh-ui`, `opensh-app`, `opensh-fxdata`, `opensh-present`,
 | HUD clicks as orders (a HUD command → simulation commands and game operations; patrol requests; the orders text of a briefing; a repair team's refusal) | `game_hud::{ops, HudOp, GameOp, PatrolRequest, attack_command, orders_for, orders_of_briefing, officers_away, has_repair_team, repair_refusal}`; `officer_gate::{refusal, Refusal, Boat}` | `opensh-hud` |
 | Stations and their cameras (a station by name or key, its scope and view mode, whether it is available now, the optic's radius, the camera aimed at the page area) | `game_hud::{parse_station, station_key, station_scope, station_view, station_available, available_station, station_of_view, optic_open, optic_radius_of, aim_camera, replaces_pages, on_deck}` | `opensh-hud` |
 | The clock's text (UTC time, elapsed time) | `clock::{format_utc, format_elapsed}` | `opensh-hud` |
-| Optics and the attack notepad (zoom levels, reticle, bearing scale, lock pick, the TDC panel with its actions) | `periscope`, `eyepiece`, `tdc_panel::AttackUi` (its actions and drawing re-exported from `tdc_panel`) | `opensh-hud` |
+| Optics and the attack notepad (zoom levels, reticle, bearing scale, lock pick, the TDC panel with its actions) | `periscope`, `eyepiece`, `tdc_panel::AttackUi` | `opensh-hud` |
+| The HUD's GPU layer (texture upload and preload, the image under the pages, the optic mask, the event camera on screen; the renderer is passed in as a parameter) | `game_hud::{GameHud, Under, EventCamHud}` (`game_hud/gpu.rs`) | `opensh-hud` |
+| The event camera's logic and layout (which torpedo is followed, the shots, the impact shake, the window and icons) | `event_cam::{shake, shots, window}` (the game's `Scene3d::update_event_cam` renders the secondary view and fills `EventCamHud`) | `opensh-hud` |
 
 ### opensh-gamesound
 

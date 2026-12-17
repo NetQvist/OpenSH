@@ -54,10 +54,10 @@ impl Shell {
         let lang = self.settings.languages.text.clone();
         self.orders = match (&launch, &mission) {
             (Some(crate::menu::Launch::Mission(l)), _) => {
-                crate::game_hud::orders_of_briefing(&l.mission.briefing)
+                opensh_hud::game_hud::orders_of_briefing(&l.mission.briefing)
             }
             (Some(crate::menu::Launch::Career(_)), _) => None,
-            (None, Some(m)) => crate::game_hud::orders_for(&self.vfs, &lang, m),
+            (None, Some(m)) => opensh_hud::game_hud::orders_for(&self.vfs, &lang, m),
             _ => None,
         };
         self.front()?.loading = Some(LoadingView::new(picture));

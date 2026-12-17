@@ -173,15 +173,8 @@ impl MeshData {
     }
 }
 
-/// How texel values are interpreted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum ColorSpace {
-    /// sRGB-encoded colour (base colour, light maps). Decoded to linear by the sampler.
-    #[default]
-    Srgb,
-    /// Linear data (normal, roughness maps …).
-    Linear,
-}
+/// How texel values are interpreted (`opensh_gfx::ColorSpace`).
+pub use opensh_gfx::ColorSpace;
 
 /// RGBA8 texture image, rows top to bottom. Mipmaps are generated on upload.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

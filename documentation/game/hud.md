@@ -59,7 +59,7 @@ box opened ticked),
 `real_ui_hud_spotting_dialog` (the drawn dialog on all three sets).
 
 ### The original HUD (`opensh_hud::game_hud`)
-The model (`model`), the HUD's commands as orders (`ops`) and the stations (`stations`) live in the library crate `opensh-hud`; the GPU side (`opensh::game_hud::GameHud`: texture upload, the image under the pages, the optic mask, the event camera's window) stays in the game crate. The camera reaches the model through the `CameraView` trait (`opensh_hud::camera`), which the game's `View` implements.
+The model (`model`), the HUD's commands as orders (`ops`) and the stations (`stations`) live in the library crate `opensh-hud`; the GPU side lives there too (`opensh_hud::game_hud::{GameHud, Under, EventCamHud}`, file `opensh-hud/src/game_hud/gpu.rs`: texture upload and preload, the image under the pages, the optic mask, the event camera on screen; the renderer is passed in as a parameter). The game crate keeps the per-frame wiring. The camera reaches the model through the `CameraView` trait (`opensh_hud::camera`), which the game's `View` implements.
 - **Model.** Each frame `game_hud::model` fills the `HudModel` from the newest snapshot:
   clock (the mission clock, like the log: a mission file's zone time, `MissionInfo::time_at`; the sun and moon use UTC, `julian_at`), compression
   (red when the achieved rate is below 90 % of the requested one or paused), heading,

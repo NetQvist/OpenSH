@@ -98,7 +98,7 @@ impl Scene3d {
         let mut lighting = self.sky.apply(renderer, input.time, origin);
         self.apply_storm(renderer, input);
         crate::combat::light_by_flares(&mut lighting, &self.combat_view, origin);
-        self.night = self.sky.sun().sun_elevation_deg() < crate::game_hud::NIGHT_SUN_ELEVATION;
+        self.night = self.sky.sun().sun_elevation_deg() < opensh_hud::game_hud::NIGHT_SUN_ELEVATION;
         lighting
     }
 
@@ -149,6 +149,6 @@ impl Scene3d {
             let _ = renderer.set_secondary_view(None);
         }
         let icons = g.event_cam_icons(&self.event_cam.icon_kinds(), h);
-        g.set_event_cam(Some(crate::game_hud::EventCamHud { window, icons }));
+        g.set_event_cam(Some(opensh_hud::game_hud::EventCamHud { window, icons }));
     }
 }

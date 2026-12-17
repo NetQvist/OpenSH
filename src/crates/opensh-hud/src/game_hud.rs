@@ -1,8 +1,8 @@
 //! The original's HUD and station pages bound to the game (`documentation/game/hud.md`,
 //! "HUD"): the `opensh_ui::hud` model filled from the simulation snapshot each frame
 //! ([`model`]) and the player's clicks turned into game actions ([`ops`]); the stations,
-//! their cameras and the optic's opening ([`aim_camera`]). The game crate draws the HUD on
-//! the GPU (`opensh::game_hud::GameHud`).
+//! their cameras and the optic's opening ([`aim_camera`]); the HUD drawn on the GPU
+//! ([`GameHud`], `gpu`).
 
 use glam::Quat;
 use opensh_render::{Camera, RgbaImage};
@@ -33,10 +33,12 @@ mod log_lines;
 pub use log_lines::LogLines;
 
 mod crew_image;
+mod gpu;
 mod model;
 mod ops;
 mod stations;
 pub use crew_image::*;
+pub use gpu::{EventCamHud, GameHud, Under};
 pub use model::*;
 pub use ops::*;
 pub use stations::*;

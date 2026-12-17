@@ -21,5 +21,5 @@ Each file holds a table `| Need | Use | Crate |`, grouped by crate.
 | `opensh-core`, `opensh-vfs`, `opensh-formats`, `opensh-save`, `opensh-memtrack`, `opensh-testkit`, workspace dependencies (`glam`) | `base.md` |
 | `opensh-assets`, `opensh-world`, `opensh-ocean`, `opensh-audio` | `assets-world.md` |
 | `opensh-sim`, `opensh-campaign` | `sim.md` |
-| `opensh-render` | `render.md` |
+| `opensh-gfx`, `opensh-render` | `render.md` |
 | `opensh-ui`, `opensh-app`, `opensh-fxdata`, `opensh-present`, `opensh-map`, `opensh-player`, `opensh-gamesound`, `opensh-hud`, `opensh` (the game crate) | `ui-app.md` |

@@ -27,9 +27,9 @@ pub const TORPEDO_CHASE: [f64; 3] = [9.0, 1.2, 14.0];
 pub const SHELL_CHASE: [f64; 3] = [14.0, 2.0, 60.0];
 /// While a torpedo runs under water the camera stays this far below the local surface
 /// (metres), as the event camera does.
-pub const UNDER_SURFACE_M: f64 = crate::event_cam::UNDER_SURFACE_M;
+pub const UNDER_SURFACE_M: f64 = opensh_hud::event_cam::UNDER_SURFACE_M;
 /// Seconds a torpedo's hit is shown (the event camera's linger).
-pub const TORPEDO_LINGER_S: f64 = crate::event_cam::HIT_LINGER_S;
+pub const TORPEDO_LINGER_S: f64 = opensh_hud::event_cam::HIT_LINGER_S;
 /// Seconds a round's fall is shown (*ours*: its splash or burst).
 pub const SHELL_LINGER_S: f64 = 2.5;
 /// The fall of a round seen from behind its track: metres back along the track and the
@@ -351,7 +351,7 @@ fn fall_shot(s: &ShellView, sea: &dyn Fn(f64, f64) -> f64) -> (DVec3, DVec3) {
 /// The shot of an end: a torpedo hit is the event camera's hit shot over the sea of now.
 fn end_shot(e: End, sea: &dyn Fn(f64, f64) -> f64) -> (DVec3, DVec3) {
     match e.shot {
-        EndShot::Hit { impact, heading } => crate::event_cam::hit_shot(impact, heading, sea),
+        EndShot::Hit { impact, heading } => opensh_hud::event_cam::hit_shot(impact, heading, sea),
         EndShot::Fixed(eye, target) => (eye, target),
     }
 }

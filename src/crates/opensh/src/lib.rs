@@ -4,7 +4,7 @@
 //! The simulation (`opensh-sim`) runs on its own thread at 20 Hz × time compression and
 //! publishes snapshots ([`sim_thread`], ADR 0010); the main thread renders the newest two
 //! interpolated ([`interp`]), turns keys into orders ([`controls`]) and draws the data's
-//! stations and HUD ([`game_hud`]; the interim text HUD of `--overlay-hud` is `opensh_hud::overlay_hud`; what
+//! stations and HUD (`opensh_hud::game_hud`, its GPU layer `GameHud` and the event camera `opensh_hud::event_cam`; the interim text HUD of `--overlay-hud` is `opensh_hud::overlay_hud`; what
 //! they show is built in `opensh_hud`, whose modules (`periscope`, `tdc_panel`, `guns_ui`, `crew_ui`, ...) are used from there). Headless runs ([`headless`]) step the same simulation directly from a scripted
 //! order list ([`script`]) for deterministic screenshots and state dumps.
 //!
@@ -23,9 +23,7 @@
 //! | [`keymap`] | `opensh_present::keymap` re-exported: key bindings from the data set's keyboard command file |
 //! | [`script`] | The `--script` order syntax |
 //! | [`interp`] | Pose interpolation between two snapshots |
-//! | [`event_cam`] | The event camera: the torpedo picture-in-picture and torpedo icons |
 //! | [`remote_cam`] | The remote camera riding behind the player's weapons in flight |
-//! | [`game_hud`] | The original's HUD and station pages drawn on the GPU (the default); `opensh_hud::game_hud` re-exported in it: the model from the snapshot, HUD commands → game actions, the stations |
 //! | [`spotting`] | When the contact dialog opens and what its answers do |
 //! | [`text_ids`] | `opensh_player::text_ids` re-exported: ids of the lines the game and the maps show (the data's, else our own) |
 //! | [`interior`] | The boat's rooms: the station's room and eye point, mouse look, the gauges from the boat |
@@ -73,8 +71,6 @@ pub mod config;
 pub use opensh_player::controls;
 pub mod debug_weather;
 pub use opensh_present::effects;
-pub mod event_cam;
-pub mod game_hud;
 pub mod graphics;
 pub mod gun_hand;
 pub mod hazards;

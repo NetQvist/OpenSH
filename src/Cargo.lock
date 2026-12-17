@@ -1781,12 +1781,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensh-gfx"
+version = "0.1.0"
+dependencies = [
+ "opensh-core",
+]
+
+[[package]]
 name = "opensh-hud"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "glam",
  "opensh-assets",
  "opensh-core",
+ "opensh-formats",
  "opensh-gamesound",
  "opensh-map",
  "opensh-player",
@@ -1816,7 +1825,6 @@ dependencies = [
 name = "opensh-map"
 version = "0.1.0"
 dependencies = [
- "font8x8",
  "glam",
  "opensh-campaign",
  "opensh-core",
@@ -1896,6 +1904,7 @@ dependencies = [
  "glam",
  "opensh-assets",
  "opensh-core",
+ "opensh-gfx",
  "opensh-ocean",
  "thiserror 2.0.21",
  "tracing",
@@ -1947,6 +1956,7 @@ dependencies = [
  "opensh-assets",
  "opensh-core",
  "opensh-formats",
+ "opensh-gfx",
  "opensh-memtrack",
  "opensh-render",
  "opensh-sim",

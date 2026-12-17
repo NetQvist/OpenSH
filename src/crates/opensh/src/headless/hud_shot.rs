@@ -24,11 +24,11 @@ impl HudShot {
         view: &mut View,
     ) -> Result<HudShot> {
         let station = match &args.station {
-            Some(name) => crate::game_hud::parse_station(name)
+            Some(name) => opensh_hud::game_hud::parse_station(name)
                 .with_context(|| format!("unknown station `{name}`"))?,
-            None => crate::game_hud::station_of_view(view, Station::FreeCamera),
+            None => opensh_hud::game_hud::station_of_view(view, Station::FreeCamera),
         };
-        if let Some((mode, zoomed)) = crate::game_hud::station_view(station) {
+        if let Some((mode, zoomed)) = opensh_hud::game_hud::station_view(station) {
             let zoomed = zoomed || (args.zoom && mode != crate::view::ViewMode::Bridge);
             set_camera(view, mode, zoomed, snap);
             // At a gun `--zoom` takes its next zoom step (the deck gun's sight).
@@ -44,7 +44,7 @@ impl HudShot {
         let orders = args
             .mission
             .as_deref()
-            .and_then(|m| crate::game_hud::orders_for(vfs, &lang, m));
+            .and_then(|m| opensh_hud::game_hud::orders_for(vfs, &lang, m));
         let mut shot = HudShot {
             ghud,
             station,
@@ -102,7 +102,7 @@ impl HudShot {
             opensh_sim::guns::station_views(&session.state, p.id)
         });
         let log_lines = self.ghud.log_lines.of(&session.log, &session.info).clone();
-        let model = crate::game_hud::model(&HudContext {
+        let model = opensh_hud::game_hud::model(&HudContext {
             snapshot: snap,
             info: &session.info,
             station: self.station,
@@ -208,7 +208,7 @@ impl HudShot {
                 selected: None,
             };
             let messages = session.log.messages();
-            Some(crate::game_hud::crew_image(p, integrity, &screen, messages, w, h).0)
+            Some(opensh_hud::game_hud::crew_image(p, integrity, &screen, messages, w, h).0)
         } else {
             None
         };

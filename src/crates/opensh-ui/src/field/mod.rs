@@ -12,7 +12,7 @@
 //! the field's outline must cover each texel as the bitmap's own half-cut does to within
 //! [`MAX_AREA_DIFF`]; otherwise it keeps its bitmap ([`Verdict`]). Drawn 1:1 the GPU always
 //! uses the bitmap; the field only replaces the alpha of magnified quads
-//! (`opensh_render::Renderer::set_ui_texture_field`).
+//! (`opensh_gfx::ui2d::UiBackend::set_ui_texture_field`, the renderer's).
 
 mod contour;
 mod msdf;
@@ -336,7 +336,7 @@ struct Entry {
     rgb: Vec<[u8; 3]>,
 }
 
-/// A texture's fields packed for the GPU (`opensh_render::ui2d::UiField`).
+/// A texture's fields packed for the GPU (`opensh_gfx::ui2d::UiField`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldAtlas {
     /// Width in field texels.

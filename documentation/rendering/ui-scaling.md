@@ -166,7 +166,7 @@ measurable. Most frames reuse the layer (`ui-backend.md`) and pay none of it.
   samplers every forward material binds (repeat and clamp), so it reaches hulls, decks,
   interiors, crew and land models alike; the terrain and ocean samplers have fixed 16×.
   Only the effect sprites (camera-facing particles) have none, which they do not need.
-- **Mip chains**: generated on the CPU for every texture (`mipmap.rs`): full chains, 2×2
+- **Mip chains**: generated on the CPU for every texture (`opensh-gfx` `mipmap.rs`): full chains, 2×2
   box in linear light for sRGB textures, alpha-weighted colour for coverage alpha. Correct;
   a sharper downsampling kernel is in the proposal below.
 

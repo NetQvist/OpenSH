@@ -194,29 +194,8 @@ impl UploadedScene {
     }
 }
 
-/// Tightly packed RGBA8 image (sRGB-encoded, rows top to bottom), e.g. a screenshot.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RgbaImage {
-    /// Width in pixels.
-    pub width: u32,
-    /// Height in pixels.
-    pub height: u32,
-    /// `width * height * 4` bytes.
-    pub pixels: Vec<u8>,
-}
-
-impl RgbaImage {
-    /// The pixel at (`x`, `y`) (top-left origin). Panics when out of range.
-    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
-        let i = (y as usize * self.width as usize + x as usize) * 4;
-        [
-            self.pixels[i],
-            self.pixels[i + 1],
-            self.pixels[i + 2],
-            self.pixels[i + 3],
-        ]
-    }
-}
+/// Tightly packed RGBA8 image (`opensh_gfx::RgbaImage`).
+pub use opensh_gfx::RgbaImage;
 
 /// Counters of the last rendered frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

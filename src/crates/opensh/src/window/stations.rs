@@ -68,7 +68,7 @@ impl Game {
     /// is above water (`game_hud::station_available`; true without a snapshot yet).
     pub(super) fn station_available(&self, s: Station) -> bool {
         let snap = self.link.latest();
-        crate::game_hud::station_available(s, snap.as_ref().and_then(|n| n.player.as_ref()))
+        opensh_hud::game_hud::station_available(s, snap.as_ref().and_then(|n| n.player.as_ref()))
     }
 
     /// Switches to a station the player asked for (key, HUD button): a deck station while
@@ -103,7 +103,7 @@ impl Game {
         } else if let Some(p) = self.hud.page {
             p
         } else {
-            crate::game_hud::station_of_view(&self.view, self.hud.external_station)
+            opensh_hud::game_hud::station_of_view(&self.view, self.hud.external_station)
         }
     }
 
@@ -131,7 +131,7 @@ impl Game {
                 let out = self.map.close();
                 self.apply_map(out);
 
-                if let Some((mode, zoomed)) = crate::game_hud::station_view(s) {
+                if let Some((mode, zoomed)) = opensh_hud::game_hud::station_view(s) {
                     if mode == ViewMode::Free {
                         self.enter_free_camera();
                     } else if mode.gun() {
@@ -281,7 +281,7 @@ impl Game {
     /// unless the key that did it is let go first (`Input::periscope_hold`); `None`
     /// (`GameOp::TogglePeriscope`) raises it fully when it is down, else lowers it.
     pub(super) fn move_periscope(&mut self, up: Option<bool>) {
-        let scope = crate::game_hud::station_scope(self.station());
+        let scope = opensh_hud::game_hud::station_scope(self.station());
         let step = match up {
             Some(up) => {
                 let code = if up {
@@ -316,7 +316,7 @@ impl Game {
 
     /// Stops the station's periscope where it is (Delete).
     pub(super) fn stop_periscope(&mut self) {
-        let scope = crate::game_hud::station_scope(self.station());
+        let scope = opensh_hud::game_hud::station_scope(self.station());
         if let Some(action) = periscope_key(KeyCode::Delete, scope) {
             self.order(action);
         }

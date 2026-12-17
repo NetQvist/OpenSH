@@ -67,7 +67,7 @@ impl Game {
         if let Some(a) = &optic_area
             && frame.mode.first_person()
         {
-            crate::game_hud::aim_camera(&mut frame.camera, a.rect, w, h);
+            opensh_hud::game_hud::aim_camera(&mut frame.camera, a.rect, w, h);
         }
         self.update_hover(&poses, &frame);
         if let Some(sound) = sound {
@@ -190,7 +190,7 @@ impl Game {
             .and_then(|f| f.1)
             .filter(|_| self.view.optic().is_some() && self.station_is_optic());
         self.view.optic_radius = match &optic_area {
-            Some(a) => crate::game_hud::optic_radius_of(a, h),
+            Some(a) => opensh_hud::game_hud::optic_radius_of(a, h),
             None => opensh_hud::periscope::optic_radius(size.width, size.height),
         };
         (hud_frame, optic_area)

@@ -12,8 +12,8 @@
 //! are filled by [`extend_edges`] (`DrawCmd::ExtendEdges`).
 
 use opensh_core::color::{linear_to_srgb, srgb_to_linear};
-use opensh_render::mipmap::MipLevel;
-use opensh_render::{RgbaImage, UiRect};
+use opensh_gfx::mipmap::MipLevel;
+use opensh_gfx::{RgbaImage, ui2d::UiRect};
 
 use crate::assets::{Texture, TextureStore};
 use crate::draw::{DrawCmd, DrawList};
@@ -271,7 +271,7 @@ pub fn draw_into(img: &mut LayerImage, list: &DrawList, textures: &TextureStore)
                 }
                 let quad = Quad::new(tex, &lut, *src, *dst, *tint);
                 let (sin, cos) = degrees.to_radians().sin_cos();
-                let b = opensh_render::ui2d::rotated_bounds(
+                let b = opensh_gfx::ui2d::rotated_bounds(
                     UiRect::new(dst.x, dst.y, dst.w, dst.h),
                     *pivot,
                     *degrees,
@@ -280,7 +280,7 @@ pub fn draw_into(img: &mut LayerImage, list: &DrawList, textures: &TextureStore)
                 // As the GPU pass: the pixel centre turned back into the quad's frame,
                 // sampled there; the coverage of a pixel-sized box there by the quad.
                 let draw = |img: &mut LayerImage, x: u32, y: u32, cov: f32, px: f32, py: f32| {
-                    let [qx, qy] = opensh_render::ui2d::rotate_point([px, py], *pivot, -sin, cos);
+                    let [qx, qy] = opensh_gfx::ui2d::rotate_point([px, py], *pivot, -sin, cos);
                     let cx = ((qx + 0.5).min(dst.right()) - (qx - 0.5).max(dst.x)).clamp(0.0, 1.0);
                     let cy = ((qy + 0.5).min(dst.bottom()) - (qy - 0.5).max(dst.y)).clamp(0.0, 1.0);
                     let cov = cov * cx * cy;

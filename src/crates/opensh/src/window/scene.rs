@@ -87,8 +87,8 @@ pub(crate) struct Scene3d {
     pub(crate) sea_state: SeaState,
     pub(crate) sea_upload: SeaUpload,
     pub(crate) sea_stats: SeaStats,
-    /// The event camera following the player's torpedoes (`crate::event_cam`).
-    pub(crate) event_cam: crate::event_cam::EventCam,
+    /// The event camera following the player's torpedoes (`opensh_hud::event_cam`).
+    pub(crate) event_cam: opensh_hud::event_cam::EventCam,
     /// The remote camera riding the player's weapons in flight (`crate::remote_cam`).
     pub(crate) remote_cam: crate::remote_cam::RemoteCam,
     /// The `EventCamera` video option (the realism setting can still turn it off).
@@ -183,7 +183,7 @@ impl Scene3d {
             sea_state: start.sea_state,
             sea_upload: SeaUpload::default(),
             sea_stats: SeaStats::default(),
-            event_cam: crate::event_cam::EventCam::new(true),
+            event_cam: opensh_hud::event_cam::EventCam::new(true),
             remote_cam: crate::remote_cam::RemoteCam::default(),
             event_cam_option: true,
             event_cam_view: None,

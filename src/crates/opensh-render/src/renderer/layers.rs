@@ -189,3 +189,45 @@ impl Renderer {
         }
     }
 }
+
+/// The renderer as the 2D interface's backend (`opensh_ui::gpu::GpuUi`): each method is the
+/// renderer's own of the same name; [`crate::ui2d::UiBackend::render_ui_image`] renders the layer over
+/// [`crate::ui2d::blank_frame`].
+impl crate::ui2d::UiBackend for Renderer {
+    type Error = RenderError;
+
+    fn add_ui_texture(
+        &mut self,
+        levels: &[mipmap::MipLevel],
+    ) -> Result<UiTextureHandle, RenderError> {
+        Renderer::add_ui_texture(self, levels)
+    }
+
+    fn add_ui_mips(&mut self, handle: UiTextureHandle) -> bool {
+        Renderer::add_ui_mips(self, handle)
+    }
+
+    fn set_ui_texture_text(&mut self, handle: UiTextureHandle, text: bool) -> bool {
+        Renderer::set_ui_texture_text(self, handle, text)
+    }
+
+    fn set_ui_texture_field(
+        &mut self,
+        handle: UiTextureHandle,
+        field: &crate::ui2d::UiField<'_>,
+    ) -> bool {
+        Renderer::set_ui_texture_field(self, handle, field)
+    }
+
+    fn remove_ui_texture(&mut self, handle: UiTextureHandle) -> bool {
+        Renderer::remove_ui_texture(self, handle)
+    }
+
+    fn set_ui(&mut self, frame: Option<&UiFrame<'_>>) -> Result<(), RenderError> {
+        Renderer::set_ui(self, frame)
+    }
+
+    fn render_ui_image(&mut self, width: u32, height: u32) -> Result<RgbaImage, RenderError> {
+        self.render_image(&crate::ui2d::blank_frame(), width, height)
+    }
+}

@@ -1,6 +1,7 @@
 # Game: event and remote cameras
 
-### Event camera (`event_cam.rs`)
+### Event camera (`opensh_hud::event_cam`)
+The module and its files (`shake`, `shots`, `window`) are under `src/crates/opensh-hud/src/event_cam/`; the per-frame wiring stays in the game crate (`Scene3d::update_event_cam` in `opensh/src/window/scene/compose.rs` renders the secondary view and fills `EventCamHud`, which `opensh_hud::game_hud::GameHud` draws).
 A picture-in-picture window at the bottom left following the player's torpedo, and one
 torpedo icon per own torpedo in the water at the top left. Observed in the
 original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/combat/sinking.md`).
@@ -107,7 +108,7 @@ ship or boat afloat: the player's boat first, then the others in id order, round
 playback is watched freely, so no realism switch bars it; any ordinary camera works too.
 The controls page binds it.
 - Tests: `replay.rs` (`the_replay_camera_goes_round_the_ships_from_the_player`).
-- Tests: `event_cam.rs` (open on launch, close at the end, a hit lingers, newest and
+- Tests: `opensh-hud/src/event_cam/tests.rs` (open on launch, close at the end, a hit lingers, newest and
   fallback, close button and option, the focus, others' launches ignored, the launch shot ahead of
   the mouth looking back, shots around the torpedo under water); `real_eventcam::real_eventcam_layout` (`tests/it`): the picture's rectangle
   per set at its canvas size, on screen with the button in its top right and the frame's

@@ -110,6 +110,28 @@ impl Renderer {
         temporal: &crate::temporal::TemporalView,
         stats: &mut FrameStats,
     ) {
+        self.record_forward_pass(encoder, batches, view, (passes, post, split, timed), stats);
+        self.record_effect_passes(
+            encoder,
+            batches,
+            (out, post),
+            view,
+            (passes, timed),
+            temporal,
+            stats,
+        );
+        self.record_finish_passes(encoder, (out, post), timed, temporal);
+    }
+
+    /// The forward pass (stamps 2 and 3): the clouds and sky banks first in the main view.
+    fn record_forward_pass(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        batches: &crate::batch::Batches,
+        view: Option<ViewTargets<'_>>,
+        (passes, post, split, timed): (&Passes, Post<'_>, bool, bool),
+        stats: &mut FrameStats,
+    ) {
         let main = view.is_none();
         let device = &self.ctx.device;
         let cx = PassContext {
@@ -168,6 +190,43 @@ impl Renderer {
             stats,
         );
         mark(encoder, 3);
+    }
+
+    /// The motion vectors, effects, precipitation, glare, exposure, bloom, UI and tonemap
+    /// passes (stamps 4 to 9).
+    #[allow(clippy::too_many_arguments)]
+    fn record_effect_passes(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        batches: &crate::batch::Batches,
+        (out, post): (FrameOutput<'_>, Post<'_>),
+        view: Option<ViewTargets<'_>>,
+        (passes, timed): (&Passes, bool),
+        temporal: &crate::temporal::TemporalView,
+        stats: &mut FrameStats,
+    ) {
+        let main = view.is_none();
+        let device = &self.ctx.device;
+        let cx = PassContext {
+            targets: match view {
+                Some(v) => v.targets,
+                None => self.targets.as_ref().expect("targets created above"),
+            },
+            batches: &batches.batches,
+            shadow_batches: &batches.shadow,
+            meshes: &self.meshes,
+            materials: &self.materials,
+            instances: &self.instance_buffer,
+            frame_bind_group: &self.frame_bind_group,
+        };
+
+        let timer = &self.gpu_timer;
+        let mark = |encoder: &mut wgpu::CommandEncoder, i: u32| {
+            if timed {
+                timer.mark(encoder, i);
+            }
+        };
+
         // Motion vectors (`documentation/rendering/temporal.md`) right after the forward
         // pass: the particles then write their coverage into the temporal mask (the
         // reactive mask) under temporal anti-aliasing.
@@ -213,6 +272,18 @@ impl Renderer {
         self.tonemap
             .record(encoder, &cx, out.view, (out.format, post.encode));
         mark(encoder, 9);
+    }
+
+    /// The temporal pass, then the compose pass, and the last stamp (10).
+    fn record_finish_passes(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        (out, post): (FrameOutput<'_>, Post<'_>),
+        timed: bool,
+        temporal: &crate::temporal::TemporalView,
+    ) {
+        let device = &self.ctx.device;
+        let targets = post.motion.then(|| temporal.targets()).flatten();
         // The temporal pass, then the compose pass (`documentation/rendering/temporal.md`).
         if post.temporal
             && let (Some(t), Some((read, write))) = (targets, temporal.histories())
@@ -231,8 +302,8 @@ impl Renderer {
         if let Some(f) = post.finish {
             self.compose.record(encoder, f.view, f.format);
         }
-        mark(encoder, 10);
         if timed {
+            self.gpu_timer.mark(encoder, 10);
             self.gpu_timer.resolve(encoder);
         }
     }

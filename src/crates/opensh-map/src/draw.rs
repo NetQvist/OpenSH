@@ -2,14 +2,13 @@
 //! rectangles and text over an RGBA8 image (sRGB, straight alpha, top-left origin).
 //!
 //! The map is redrawn a few times per second at most and handed to the renderer as the
-//! overlay (`Renderer::set_overlay`), like the HUD. Text uses the overlay's 8×8 font
-//! ([`OverlayCanvas`]), drawn into a small canvas and blended in. ADR 0008 wants vector/SDF
+//! overlay (`Renderer::set_overlay`), like the HUD. Text uses the overlay's 8×8 font and
+//! glyph walk ([`text_pixels`], as [`OverlayCanvas::text`]) with this canvas's own blend. ADR 0008 wants vector/SDF
 //! drawing on the GPU for the styled UI later; this is the plain stand-in.
 
-use font8x8::legacy::BASIC_LEGACY;
 use glam::DVec2;
 use opensh_render::RgbaImage;
-use opensh_render::overlay::{GLYPH, OverlayCanvas};
+use opensh_render::overlay::{GLYPH, OverlayCanvas, text_pixels};
 
 /// An RGBA colour (sRGB, straight alpha).
 pub type Rgba = [u8; 4];
@@ -317,35 +316,9 @@ impl Canvas {
 
     /// One line of text with its top-left corner at (`x`, `y`).
     pub fn text(&mut self, x: i32, y: i32, text: &str, color: Rgba, scale: u32) {
-        // The built-in 8x8 face, straight onto the canvas (bit 0 is the leftmost pixel;
-        // non-ASCII shows as `?`).
-        let scale = scale.max(1) as i32;
-        let mut pen = x;
-        for ch in text.chars() {
-            let code = if ch.is_ascii() {
-                ch as usize
-            } else {
-                '?' as usize
-            };
-            for (gy, bits) in BASIC_LEGACY[code].iter().enumerate() {
-                for gx in 0..8 {
-                    if bits & (1 << gx) == 0 {
-                        continue;
-                    }
-                    for sy in 0..scale {
-                        for sx in 0..scale {
-                            self.blend(
-                                pen + gx * scale + sx,
-                                y + gy as i32 * scale + sy,
-                                color,
-                                1.0,
-                            );
-                        }
-                    }
-                }
-            }
-            pen += GLYPH as i32 * scale;
-        }
+        // The built-in 8x8 face, straight onto the canvas (the overlay's glyph walk; this
+        // canvas's own blend, which differs from the overlay's).
+        text_pixels(x, y, text, scale, |px, py| self.blend(px, py, color, 1.0));
     }
 
     /// Text on a translucent box with `pad` pixels around it.

@@ -1,6 +1,8 @@
-//! GPU backend glue: uploads the [`TextureStore`] to the renderer and hands a
-//! [`DrawList`] to [`Renderer::set_ui`] (`opensh_render::ui2d`), which draws it over the
-//! tonemapped frame with the same sampling rules as the CPU [`crate::raster`].
+//! GPU backend glue: uploads the [`TextureStore`] to a [`UiBackend`] (the renderer,
+//! `opensh_render::Renderer`) and hands a [`DrawList`] to [`UiBackend::set_ui`], which
+//! draws it over the tonemapped frame with the same sampling rules as the CPU
+//! [`crate::raster`]. The backend is a trait (`opensh_gfx::ui2d`), so this crate does not
+//! depend on the renderer.
 //!
 //! ```no_run
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -16,9 +18,9 @@
 //! # Ok(()) }
 //! ```
 
-use opensh_render::ui2d::{UiField, UiFieldRect};
-use opensh_render::{
-    RenderError, Renderer, RgbaImage, UiCommand, UiFrame, UiRect, UiTextureHandle,
+use opensh_gfx::RgbaImage;
+use opensh_gfx::ui2d::{
+    UiBackend, UiCommand, UiField, UiFieldRect, UiFrame, UiRect, UiTextureHandle,
 };
 
 use crate::assets::{TextureId, TextureStore};
@@ -31,7 +33,7 @@ fn rect(r: Rect) -> UiRect {
 
 /// The renderer-side copies of a [`TextureStore`] (index = `TextureId`). One per
 /// renderer; textures are uploaded once, when a draw list first needs them, with level 0
-/// only: a texture gets its mip chain (made on the GPU, [`Renderer::add_ui_mips`]) the first
+/// only: a texture gets its mip chain (made on the GPU, [`UiBackend::add_ui_mips`]) the first
 /// time a list draws it smaller than its size, so art drawn at its size or larger (most of
 /// the interface at 1080 lines and up) never holds mips. Turning items are turned by the
 /// GPU from that one copy.
@@ -90,7 +92,7 @@ impl GpuUi {
 
     /// Uploads every texture of the store not uploaded yet. A texture the renderer
     /// rejects is logged and left out (its quads are skipped).
-    pub fn upload(&mut self, renderer: &mut Renderer, textures: &TextureStore) {
+    pub fn upload<B: UiBackend + ?Sized>(&mut self, renderer: &mut B, textures: &TextureStore) {
         let _ = self.upload_ids(
             renderer,
             textures,
@@ -100,9 +102,9 @@ impl GpuUi {
 
     /// Like [`Self::upload`], only the textures in `ids` (those a draw list uses,
     /// [`textures_of`]). Returns the number of textures uploaded.
-    pub fn upload_ids(
+    pub fn upload_ids<B: UiBackend + ?Sized>(
         &mut self,
-        renderer: &mut Renderer,
+        renderer: &mut B,
         textures: &TextureStore,
         ids: impl IntoIterator<Item = TextureId>,
     ) -> usize {
@@ -178,9 +180,9 @@ impl GpuUi {
     /// Gives the uploaded textures that `cmds` draw smaller than their size their mip
     /// chains (once each; made on the GPU from level 0), so those quads sample the same
     /// levels as with chains uploaded from the store. Returns the number of chains made.
-    pub fn add_mips(
+    pub fn add_mips<B: UiBackend + ?Sized>(
         &mut self,
-        renderer: &mut Renderer,
+        renderer: &mut B,
         textures: &TextureStore,
         cmds: &[DrawCmd],
     ) -> usize {
@@ -234,7 +236,7 @@ impl GpuUi {
 
     /// Frees every texture's GPU copy; the next draw list uploads from the store again (a
     /// store started anew: the ids are not checked against the old textures).
-    pub fn release_all(&mut self, renderer: &mut Renderer) {
+    pub fn release_all<B: UiBackend + ?Sized>(&mut self, renderer: &mut B) {
         for slot in self.slots.drain(..).flatten().flatten() {
             renderer.remove_ui_texture(slot.handle);
         }
@@ -308,28 +310,28 @@ impl GpuUi {
     }
 
     /// Uploads new textures and sets `list` as the renderer's interface layer for a
-    /// `width`×`height` output (see [`Renderer::set_ui`]).
-    pub fn set(
+    /// `width`×`height` output (see [`UiBackend::set_ui`]).
+    pub fn set<B: UiBackend + ?Sized>(
         &mut self,
-        renderer: &mut Renderer,
+        renderer: &mut B,
         list: &DrawList,
         textures: &TextureStore,
         width: u32,
         height: u32,
-    ) -> Result<(), RenderError> {
+    ) -> Result<(), B::Error> {
         self.set_over(renderer, list, textures, width, height, None)
     }
 
     /// Like [`Self::set`], with an opaque `background` (sRGB) filled under the list.
-    pub fn set_over(
+    pub fn set_over<B: UiBackend + ?Sized>(
         &mut self,
-        renderer: &mut Renderer,
+        renderer: &mut B,
         list: &DrawList,
         textures: &TextureStore,
         width: u32,
         height: u32,
         background: Option<[u8; 3]>,
-    ) -> Result<(), RenderError> {
+    ) -> Result<(), B::Error> {
         self.upload(renderer, textures);
         self.add_mips(renderer, textures, &list.cmds);
         let mut commands = std::mem::take(&mut self.commands);
@@ -351,19 +353,18 @@ impl GpuUi {
     }
 }
 
-/// Renders `list` alone on the GPU over an opaque `background` (headless; the 3D frame
-/// is [`opensh_render::ui2d::blank_frame`]). The GPU counterpart of
-/// [`crate::raster::rasterize`].
-pub fn render_image(
-    renderer: &mut Renderer,
+/// Renders `list` alone on the GPU over an opaque `background` (headless; nothing in 3D,
+/// [`UiBackend::render_ui_image`]). The GPU counterpart of [`crate::raster::rasterize`].
+pub fn render_image<B: UiBackend + ?Sized>(
+    renderer: &mut B,
     gpu: &mut GpuUi,
     list: &DrawList,
     textures: &TextureStore,
     (width, height): (u32, u32),
     background: [u8; 3],
-) -> Result<RgbaImage, RenderError> {
+) -> Result<RgbaImage, B::Error> {
     gpu.set_over(renderer, list, textures, width, height, Some(background))?;
-    renderer.render_image(&opensh_render::ui2d::blank_frame(), width, height)
+    renderer.render_ui_image(width, height)
 }
 
 /// The textures the image commands (plain and turned) of `cmds` draw (with repeats).

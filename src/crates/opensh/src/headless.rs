@@ -12,7 +12,6 @@ use opensh_ui::hud::{OrdersModel, Station};
 
 use crate::cli::{Args, audio_options, start_view};
 use crate::combat::CombatView;
-use crate::game_hud::{GameHud, HudContext, Under};
 use crate::land::{Land, LandData};
 use crate::map::{MapScreen, MapState};
 use crate::menu::FrontEnd;
@@ -27,6 +26,7 @@ use opensh_gamesound::audio::GameAudio;
 use opensh_gamesound::events::EventLog;
 use opensh_gamesound::messages::Messages;
 use opensh_hud::crew_ui::CrewScreen;
+use opensh_hud::game_hud::{GameHud, HudContext, Under};
 use opensh_hud::overlay_hud::{self as hud, HudInput};
 use opensh_hud::recognition_ui::RecognitionBook;
 use opensh_sim::pose::UnitPose;
@@ -109,12 +109,12 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     let start = std::time::Instant::now();
     // The event camera follows the run's launches for the screenshot (the settings file's
     // `EventCamera` option when `--config` is given, else on).
-    let mut event_cam = crate::event_cam::EventCam::new(
+    let mut event_cam = opensh_hud::event_cam::EventCam::new(
         crate::config::load(args.config.as_deref(), &crate::menu::realism_model(&vfs))
             .video
             .event_camera,
     );
-    event_cam.set_impact(crate::event_cam::ImpactShake::load(&vfs));
+    event_cam.set_impact(opensh_hud::event_cam::ImpactShake::load(&vfs));
     // The remote camera (`--view remote`) rides the newest of the player's weapons through
     // the run, so a hit is still shown when the run ends on it.
     let mut remote_cam = crate::remote_cam::RemoteCam::default();
@@ -326,8 +326,8 @@ fn run_view(args: &Args, rules: &crate::profile::SetRules, session: &mut Session
     let start_mode = args
         .station
         .as_deref()
-        .and_then(crate::game_hud::parse_station)
-        .and_then(crate::game_hud::station_view)
+        .and_then(opensh_hud::game_hud::parse_station)
+        .and_then(opensh_hud::game_hud::station_view)
         .map_or(view.mode, |(mode, _)| mode);
     if start_mode.periscope() {
         session.station_scope = Some(crate::session::periscope_scope(start_mode));
@@ -369,7 +369,10 @@ fn final_screenshot(
     session: &mut Session,
     mut view: View,
     weather: &opensh_sim::mission::Weather,
-    cams: (crate::event_cam::EventCam, crate::remote_cam::RemoteCam),
+    cams: (
+        opensh_hud::event_cam::EventCam,
+        crate::remote_cam::RemoteCam,
+    ),
     out: &Path,
 ) -> Result<()> {
     // A locked optic looks at its target; the open manual page needs its silhouette.
@@ -381,8 +384,8 @@ fn final_screenshot(
         && let Some((mode, zoomed)) = args
             .station
             .as_deref()
-            .and_then(crate::game_hud::parse_station)
-            .and_then(crate::game_hud::station_view)
+            .and_then(opensh_hud::game_hud::parse_station)
+            .and_then(opensh_hud::game_hud::station_view)
     {
         set_camera(&mut view, mode, zoomed, &snap);
     }
@@ -490,7 +493,7 @@ fn wreck_page(
         state.tick.seconds(),
     )?;
     let cams = (
-        crate::event_cam::EventCam::new(false),
+        opensh_hud::event_cam::EventCam::new(false),
         crate::remote_cam::RemoteCam::default(),
     );
     screenshot(args, vfs, session, &view, sea, weather, cams, Some(front))
@@ -502,11 +505,11 @@ fn available_station_args<'a>(args: &'a Args, snap: &Snapshot) -> std::borrow::C
     let Some(asked) = args
         .station
         .as_deref()
-        .and_then(crate::game_hud::parse_station)
+        .and_then(opensh_hud::game_hud::parse_station)
     else {
         return std::borrow::Cow::Borrowed(args);
     };
-    let shown = crate::game_hud::available_station(asked, snap.player.as_ref());
+    let shown = opensh_hud::game_hud::available_station(asked, snap.player.as_ref());
     if shown == asked {
         return std::borrow::Cow::Borrowed(args);
     }

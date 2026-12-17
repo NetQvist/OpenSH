@@ -1,9 +1,9 @@
-//! The original's HUD and station pages drawn in the game (`documentation/game/hud.md`,
-//! "HUD"): the `opensh_ui::hud` binding filled from the model of `opensh_hud::game_hud`
-//! (re-exported here: the model from the snapshot, HUD commands → game actions, the
-//! stations) and drawn on the GPU over the 3D view ([`GameHud`]). The 3D optics view shows
-//! through the page's opening ([`aim_camera`]); the maps and the crew screen are drawn
-//! under the pages.
+//! The HUD's GPU layer (`documentation/game/hud.md`, "HUD"): the `opensh_ui::hud` binding
+//! filled from the model of [`super`] and drawn on the GPU over the 3D view ([`GameHud`]):
+//! texture upload and preload, the image under the pages (maps, crew screen), the optic
+//! mask and the event camera's window and icons ([`EventCamHud`]). The 3D optics view
+//! shows through the page's opening ([`super::aim_camera`]). Takes the renderer as a
+//! parameter; the game crate owns it and calls this each frame.
 
 use std::path::PathBuf;
 
@@ -23,7 +23,7 @@ use opensh_ui::screens::Input;
 use opensh_ui::tree::{CanvasPolicy, Rect};
 use opensh_vfs::Vfs;
 
-pub use opensh_hud::game_hud::*;
+use super::{LogLines, replaces_pages};
 
 /// Side of the generated circular mask texture (pixels).
 const MASK_SIZE: u32 = 512;
@@ -61,8 +61,8 @@ pub struct GameHud {
     /// The event camera's window and icons over the HUD ([`Self::set_event_cam`]).
     event_cam: Option<EventCamHud>,
     /// The periscope eyepiece's lens water (set each frame by the game).
-    pub eyepiece: opensh_hud::eyepiece::Eyepiece,
-    /// The message log's lines, kept between frames ([`HudContext::log_lines`]).
+    pub eyepiece: crate::eyepiece::Eyepiece,
+    /// The message log's lines, kept between frames ([`HudContext::log_lines`](super::HudContext::log_lines)).
     pub log_lines: LogLines,
 }
 
@@ -100,7 +100,7 @@ impl GameHud {
     }
 
     /// The textures not loaded yet that the HUD shows at `stations`: the pages' bitmaps
-    /// and font atlases, the damage sprites of boat type `boat_type` ([`boat_type`]), the
+    /// and font atlases, the damage sprites of boat type `boat_type` ([`boat_type`](super::boat_type)), the
     /// event camera's window and torpedo icons. Decode them anywhere
     /// ([`opensh_ui::assets::decode_textures`], a worker thread behind the loading screen)
     /// and hand them to [`Self::finish_preload`] (`documentation/ui/gpu-backend.md`, "Preloading"). A
@@ -488,7 +488,7 @@ impl GameHud {
     }
 
     /// The interface textures on the GPU: path, width, height and bytes of the levels there
-    /// (memory reports, `crate::memory::log_hud_textures`).
+    /// (memory reports, `opensh::memory::log_hud_textures`).
     pub fn texture_list(&self) -> Vec<(String, u32, u32, usize)> {
         let textures = &self.ui.textures;
         (0..textures.len() as u32)

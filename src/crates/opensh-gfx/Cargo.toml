@@ -1,0 +1,13 @@
+[package]
+name = "opensh-gfx"
+description = "Layer 1: renderer-neutral graphics types: RGBA images, mip chains, handles, the 2D interface layer's commands and backend trait, display options."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+opensh-core.workspace = true
+
+[lints]
+workspace = true

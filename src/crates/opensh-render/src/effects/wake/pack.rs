@@ -122,71 +122,30 @@ pub(crate) fn pack(
         } else {
             w.length * 1.5 + w.beam * 3.0
         };
-        let mut lo = bow - Vec2::splat(hull_half);
-        let mut hi = bow + Vec2::splat(hull_half);
-        // The foam's coordinate along the track: the bow's for the band along the hull,
-        // the stern's less the distance along the curve for the trail (one frame for both,
-        // fixed to the water).
         let run = run_coordinate(w.run);
         let flow = [run + 0.5 * w.length, 0.0];
         let stern_run = run - 0.5 * w.length;
-        for (k, c) in trail.iter().enumerate() {
-            let mut rel = c.pos - cam;
-            let mut hw = trail_half_width(w, c.age, c.dist, c.speed) + sweep_width(w, c.sweep);
-            if w.kind == WakeKind::Hull {
-                let offset = turn_spread(trail, k, w.beam, hw);
-                rel += offset;
-                hw += offset.length();
-            }
-            lo = lo.min(rel - Vec2::splat(2.0 * hw));
-            hi = hi.max(rel + Vec2::splat(2.0 * hw));
-            u.points[used + k] = [
-                rel.x,
-                rel.y,
-                hw,
-                trail_intensity(w, c.age, c.speed, c.curl.abs()),
-            ];
-            let j = used + k;
-            u.along[j / 4][j % 4] = stern_run - c.dist;
-            u.drift[j / 4][j % 4] = drift_at(w, c.age, c.speed);
-        }
-        let centre = 0.5 * (lo + hi);
-        let radius = 0.5 * (hi - lo).length();
-        let kind = match w.kind {
-            WakeKind::Hull => 0.0,
-            WakeKind::Submerged { .. } => 1.0,
-            WakeKind::Bubbles { .. } => 2.0,
+        let bounds = (bow - Vec2::splat(hull_half), bow + Vec2::splat(hull_half));
+        let (lo, hi) = write_trail(&mut u, (w, trail), (cam, used, stern_run), bounds);
+        let mut at = Packed {
+            count,
+            used,
+            chunks,
         };
-        let base = 4 * count;
-        set_flow(&mut u, count, flow);
-        if w.kind == WakeKind::Hull {
-            u.skirt[count / 4][count % 4] = strip_half_width(w, w.speed);
-        }
-        u.wakes[base] = [bow.x, bow.y, forward.x, forward.y];
-        u.wakes[base + 1] = [w.speed, w.length, w.beam, kind];
-        u.wakes[base + 2] = [amp, range, bow_strength(w), trail.len() as f32];
-        u.wakes[base + 3] = [used as f32, centre.x, centre.y, radius];
-        let n = write_chunks(&mut u, used, trail.len(), chunks);
-        u.reach[count] = [
-            hull_half * std::f32::consts::SQRT_2,
-            chunks as f32,
-            n as f32,
-            layer_mask(w),
-        ];
-        chunks += n;
-        used += trail.len();
-        count += 1;
+        write_entry(
+            &mut u,
+            &mut at,
+            (w, trail.len()),
+            (bow, forward, flow),
+            (amp, range, hull_half, (lo, hi)),
+        );
+        (count, used, chunks) = (at.count, at.used, at.chunks);
         // A torpedo's surface strip: its own entry (kind 3) along the young part of the
         // same curve, a thin white line over the bubbles.
         if let WakeKind::Bubbles {
             strip: Some(strip), ..
         } = w.kind
         {
-            let mut at = Packed {
-                count,
-                used,
-                chunks,
-            };
             pack_strip(
                 &mut u,
                 &mut at,
@@ -206,6 +165,87 @@ pub(crate) fn pack(
     scratch.order = order;
     scratch.track = track;
     (u, count as u32)
+}
+
+/// Writes the trail points of wake `w` (curve `trail`) from point `used` on: position,
+/// half width and intensity, the foam's coordinate along the track and its drift. Returns
+/// `bounds` grown to hold the trail.
+fn write_trail(
+    u: &mut WakeUniforms,
+    (w, trail): (&OwnedWake, &[CurvePoint]),
+    (cam, used, stern_run): (Vec2, usize, f32),
+    (mut lo, mut hi): (Vec2, Vec2),
+) -> (Vec2, Vec2) {
+    // The foam's coordinate along the track: the bow's for the band along the hull,
+    // the stern's less the distance along the curve for the trail (one frame for both,
+    // fixed to the water).
+    for (k, c) in trail.iter().enumerate() {
+        let mut rel = c.pos - cam;
+        let mut hw = trail_half_width(w, c.age, c.dist, c.speed) + sweep_width(w, c.sweep);
+        if w.kind == WakeKind::Hull {
+            let offset = turn_spread(trail, k, w.beam, hw);
+            rel += offset;
+            hw += offset.length();
+        }
+        lo = lo.min(rel - Vec2::splat(2.0 * hw));
+        hi = hi.max(rel + Vec2::splat(2.0 * hw));
+        u.points[used + k] = [
+            rel.x,
+            rel.y,
+            hw,
+            trail_intensity(w, c.age, c.speed, c.curl.abs()),
+        ];
+        let j = used + k;
+        u.along[j / 4][j % 4] = stern_run - c.dist;
+        u.drift[j / 4][j % 4] = drift_at(w, c.age, c.speed);
+    }
+    (lo, hi)
+}
+
+/// Writes wake `w`'s own entry (its `trail_len` points were written at `at.used`) and
+/// advances the counters. `(bow, forward, flow)`: the bow relative to the camera, the
+/// heading and the flow offset; `(amp, range, hull_half, (lo, hi))`: the Kelvin pattern,
+/// the hull's bounding half size and the bounds of everything the wake draws.
+fn write_entry(
+    u: &mut WakeUniforms,
+    at: &mut Packed,
+    (w, trail_len): (&OwnedWake, usize),
+    (bow, forward, flow): (Vec2, Vec2, [f32; 2]),
+    (amp, range, hull_half, (lo, hi)): (f32, f32, f32, (Vec2, Vec2)),
+) {
+    let Packed {
+        count,
+        used,
+        chunks,
+    } = *at;
+    let centre = 0.5 * (lo + hi);
+    let radius = 0.5 * (hi - lo).length();
+    let kind = match w.kind {
+        WakeKind::Hull => 0.0,
+        WakeKind::Submerged { .. } => 1.0,
+        WakeKind::Bubbles { .. } => 2.0,
+    };
+    let base = 4 * count;
+    set_flow(u, count, flow);
+    if w.kind == WakeKind::Hull {
+        u.skirt[count / 4][count % 4] = strip_half_width(w, w.speed);
+    }
+    u.wakes[base] = [bow.x, bow.y, forward.x, forward.y];
+    u.wakes[base + 1] = [w.speed, w.length, w.beam, kind];
+    u.wakes[base + 2] = [amp, range, bow_strength(w), trail_len as f32];
+    u.wakes[base + 3] = [used as f32, centre.x, centre.y, radius];
+    let n = write_chunks(u, used, trail_len, chunks);
+    u.reach[count] = [
+        hull_half * std::f32::consts::SQRT_2,
+        chunks as f32,
+        n as f32,
+        layer_mask(w),
+    ];
+    *at = Packed {
+        count: count + 1,
+        used: used + trail_len,
+        chunks: chunks + n,
+    };
 }
 
 /// The packing's counters: wakes, trail points and chunks written so far.

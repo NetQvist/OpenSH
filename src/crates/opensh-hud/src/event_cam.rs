@@ -7,9 +7,11 @@
 //! ahead and above looking back along it, then from the side), shows the hit (water column,
 //! smoke) and closes; its "X" button closes it.
 //!
-//! This module is the logic (which torpedo, open or closed, the camera); the renderer's
-//! secondary view draws the picture (`opensh_render::SecondaryView`) and the HUD shows it in
-//! the layout's `Event cam` group (`crate::game_hud`).
+//! This module is the logic and the layout (which torpedo, open or closed, the camera, where
+//! the window and icons go), pure functions of snapshots, events and the interface; the
+//! game crate renders the picture into the renderer's secondary view
+//! (`opensh_render::SecondaryView`, wired in its scene) and the HUD shows it in the
+//! layout's `Event cam` group ([`crate::game_hud::GameHud`]).
 
 use glam::{DVec3, Vec3};
 use opensh_render::Camera;
@@ -306,7 +308,7 @@ impl EventCam {
                     if snapshot
                         .units
                         .get(torpedo.index())
-                        .is_some_and(|u| crate::effects::steam_torpedo(&u.class))
+                        .is_some_and(|u| opensh_present::effects::steam_torpedo(&u.class))
                     {
                         self.steam.push(*torpedo);
                     }

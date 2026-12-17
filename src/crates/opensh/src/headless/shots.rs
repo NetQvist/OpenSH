@@ -57,7 +57,10 @@ pub(super) fn screenshot(
     view: &View,
     sea: sea::SeaGrids,
     weather: &opensh_sim::mission::Weather,
-    (event_cam, remote_cam): (crate::event_cam::EventCam, crate::remote_cam::RemoteCam),
+    (event_cam, remote_cam): (
+        opensh_hud::event_cam::EventCam,
+        crate::remote_cam::RemoteCam,
+    ),
     page: Option<&mut FrontEnd>,
 ) -> Result<RgbaImage> {
     let mut renderer = still_renderer(args, vfs)?;
@@ -86,7 +89,7 @@ pub(super) fn screenshot(
     }
     let optic = shot.as_ref().and_then(|s| s.optic(&view));
     view.optic_radius = match &optic {
-        Some(a) => crate::game_hud::optic_radius_of(a, h),
+        Some(a) => opensh_hud::game_hud::optic_radius_of(a, h),
         None => opensh_hud::periscope::optic_radius(args.width, args.height),
     };
     let mut poses = snapshot_poses(&snap);
@@ -103,7 +106,7 @@ pub(super) fn screenshot(
     if let Some(a) = &optic
         && frame.mode.first_person()
     {
-        crate::game_hud::aim_camera(&mut frame.camera, a.rect, w, h);
+        opensh_hud::game_hud::aim_camera(&mut frame.camera, a.rect, w, h);
     }
     load_land(&mut scene, &mut renderer, &frame)?;
     // A map station's opaque chart hides the 3D view (the window's `world_hidden`).

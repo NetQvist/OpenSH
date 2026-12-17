@@ -1,38 +1,5 @@
-use super::*;
-
-/// How the clouds are drawn (a graphics option of our own; `documentation/rendering/
-/// clouds.md`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CloudQuality {
-    /// No clouds (no deck, no cloud shadows).
-    Off,
-    /// The 2.5D deck on a sphere shell at the cloud base (`weather.md`, "Shading").
-    #[default]
-    Flat,
-    /// The main view's sky shows a ray-marched cloud layer over the same cloud map
-    /// (`pass::clouds`); reflections, shadows and the light under the clouds keep the deck.
-    Volumetric,
-}
-
-impl CloudQuality {
-    /// Any clouds are drawn.
-    pub fn on(self) -> bool {
-        self != Self::Off
-    }
-}
-
-impl FromStr for CloudQuality {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(match s.to_ascii_lowercase().as_str() {
-            "off" | "none" => Self::Off,
-            "flat" | "deck" => Self::Flat,
-            "volumetric" | "volume" => Self::Volumetric,
-            _ => return Err(format!("unknown clouds {s:?}: off, flat or volumetric")),
-        })
-    }
-}
+/// How the clouds are drawn (`opensh_gfx::options::CloudQuality`).
+pub use opensh_gfx::options::CloudQuality;
 
 /// Quality and on/off switches for the weather's costs (`Renderer::set_weather_settings`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,7 +12,7 @@ pub struct WeatherSettings {
     pub rain_ripples: bool,
     /// Draw the stars.
     pub stars: bool,
-    /// Thicken and thin the fog by position (the fog patches, [`Weather::fog_patches`]);
+    /// Thicken and thin the fog by position (the fog patches, [`super::Weather::fog_patches`]);
     /// off: the weather's fog everywhere.
     pub fog_patches: bool,
 }

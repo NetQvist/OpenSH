@@ -80,7 +80,7 @@ impl GunGate {
         let surfaced = snap
             .player
             .as_ref()
-            .is_none_or(crate::game_hud::bridge_above_water);
+            .is_none_or(opensh_hud::game_hud::bridge_above_water);
         let equipment = snap
             .player
             .as_ref()

@@ -79,7 +79,7 @@ impl Game {
             .hud
             .chronometer_start
             .map_or(0.0, |t| (now - t).clamp(0.0, 3599.0) as f32);
-        let mut model = crate::game_hud::model(&HudContext {
+        let mut model = opensh_hud::game_hud::model(&HudContext {
             snapshot: snap,
             info: &self.info,
             station: self.station(),
@@ -146,14 +146,14 @@ impl Game {
                     let command = self.link.latest().and_then(|s| {
                         s.player
                             .as_ref()
-                            .map(|p| crate::game_hud::move_command(p, from, to))
+                            .map(|p| opensh_hud::game_hud::move_command(p, from, to))
                     });
                     if let Some(opensh_sim::Command::Weapons(c)) = command {
                         self.order(Action::Weapons(c));
                     }
                 }
                 P::MoveCrewman { member, to } => {
-                    match crate::game_hud::compartment_named(self.log.messages(), &to) {
+                    match opensh_hud::game_hud::compartment_named(self.log.messages(), &to) {
                         Some(to) => {
                             self.order(Action::Crew(opensh_sim::crew::CrewCommand::MoveMember {
                                 member,
@@ -169,7 +169,8 @@ impl Game {
                     self.order(Action::Crew(opensh_sim::crew::CrewCommand::BuryDead));
                 }
                 P::ManStation(name) => {
-                    if let Some(c) = crate::game_hud::compartment_named(self.log.messages(), &name)
+                    if let Some(c) =
+                        opensh_hud::game_hud::compartment_named(self.log.messages(), &name)
                     {
                         self.order(Action::Crew(opensh_sim::crew::CrewCommand::Station(c)));
                     }
@@ -252,7 +253,7 @@ impl Game {
                 continue;
             }
             let officer = matches!(c, HudCommand::OfficerOrder { .. });
-            for op in crate::game_hud::ops(&c) {
+            for op in opensh_hud::game_hud::ops(&c) {
                 match op {
                     // An officer's order to both guns goes to the one fitted
                     // (`crate::officer_gate` refuses it when neither is).
@@ -288,7 +289,9 @@ impl Game {
             self.apply_pages(pages);
         }
         for c in attack {
-            self.send_command(opensh_sim::Command::Tdc(crate::game_hud::attack_command(c)));
+            self.send_command(opensh_sim::Command::Tdc(
+                opensh_hud::game_hud::attack_command(c),
+            ));
             self.hud.dirty = true;
         }
         for c in damage {
@@ -375,7 +378,7 @@ impl Game {
             return;
         };
         let target = id.and_then(|i| Compartment::from_id(i64::from(i)));
-        if let Some(sid) = crate::game_hud::repair_refusal(p, target) {
+        if let Some(sid) = opensh_hud::game_hud::repair_refusal(p, target) {
             let line = self.log.messages().text(sid);
             if !line.is_empty() {
                 let text = format!("CE: {line}");
@@ -504,7 +507,7 @@ impl Game {
                 && let Some(p) = snap.player.as_ref()
             {
                 let integrity = snap.units.get(p.id.index()).map_or(1.0, |u| u.integrity);
-                let (img, buttons) = crate::game_hud::crew_image(
+                let (img, buttons) = opensh_hud::game_hud::crew_image(
                     p,
                     integrity,
                     &self.crew,

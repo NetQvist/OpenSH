@@ -4,7 +4,7 @@ The officers' portraits in the HUD's bottom bar open their menus: a click on the
 shows his category row, a category (`&>Row`) opens its order row, an order (`&Name`) is
 given (`opensh-ui` binds them from the layout, `hud/` docs). Every set's layout
 (`data/Menu/menu_1024_768.ini`) defines its own rows; OpenSH maps each order entry by its
-layout name (`opensh::game_hud::officer_order`, `menu_op`) to a player action, a
+layout name (`opensh_hud::game_hud::ops`: `officer_order`, `menu_op`) to a player action, a
 simulation command or a game operation. The data's keyboard commands of the same orders
 (no key in any set unless named; the remapping page binds them) go the same way
 (`keymap::op`, `KeyOp::Officer`). Test: `real_officers_every_menu_order_works` checks that

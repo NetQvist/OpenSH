@@ -15,6 +15,7 @@ opensh-formats = { path = "crates/opensh-formats" }
 opensh-save = { path = "crates/opensh-save" }
 opensh-testkit = { path = "crates/opensh-testkit" }
 opensh-assets = { path = "crates/opensh-assets" }
+opensh-gfx = { path = "crates/opensh-gfx" }
 opensh-render = { path = "crates/opensh-render" }
 opensh-core = { path = "crates/opensh-core" }
 opensh-world = { path = "crates/opensh-world" }

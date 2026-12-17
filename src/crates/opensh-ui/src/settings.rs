@@ -255,7 +255,7 @@ pub const GAMMA_RANGE: (f32, f32) = (0.5, 2.0);
 pub const SHARPEN_MAX: u32 = 100;
 
 /// The interface images' magnifying filter (`documentation/rendering/ui-scaling.md`).
-pub use opensh_render::UiFilter;
+pub use opensh_gfx::options::UiFilter;
 
 /// The settings file's word for an interface filter (`Smooth`, `Edges`, `Pixels`).
 pub fn ui_filter_key(f: UiFilter) -> &'static str {
@@ -274,14 +274,14 @@ pub fn ui_filter_from_key(word: &str) -> Option<UiFilter> {
 }
 
 /// Reflections of hulls and the coast in the sea (`documentation/rendering/reflections.md`).
-pub use opensh_render::Reflections;
+pub use opensh_gfx::options::Reflections;
 
 /// Temporal upscaling (`documentation/rendering/temporal.md`).
-pub use opensh_render::Upscaling;
+pub use opensh_gfx::options::Upscaling;
 
 /// The weather's clouds: off, the flat deck or the volumetric layer
 /// (`documentation/rendering/clouds.md`).
-pub use opensh_render::CloudQuality;
+pub use opensh_gfx::options::CloudQuality;
 
 /// Every clouds choice, in the page's order.
 pub const CLOUDS: [CloudQuality; 3] = [

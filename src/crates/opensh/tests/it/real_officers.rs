@@ -6,8 +6,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use opensh::game_hud::{self, GameOp, HudOp};
 use opensh_formats::menu::{ItemKind, MenuLayout};
+use opensh_hud::game_hud::{self, GameOp, HudOp};
 use opensh_ui::hud::{HudCommand, Officer};
 use opensh_vfs::Vfs;
 

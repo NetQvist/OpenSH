@@ -87,33 +87,42 @@ impl OverlayCanvas {
     /// Draws one line of text with its top-left corner at (`x`, `y`); non-ASCII characters
     /// show as `?`. Returns the x after the last glyph.
     pub fn text(&mut self, x: i32, y: i32, text: &str, color: [u8; 4], scale: u32) -> i32 {
-        let scale = scale.max(1) as i32;
-        let mut pen = x;
-        for ch in text.chars() {
-            let code = if ch.is_ascii() {
-                ch as usize
-            } else {
-                '?' as usize
-            };
-            let rows = BASIC_LEGACY[code];
-            for (gy, bits) in rows.iter().enumerate() {
-                for gx in 0..8 {
-                    // Bit 0 is the leftmost pixel.
-                    if bits & (1 << gx) != 0 {
-                        let px = pen + gx * scale;
-                        let py = y + gy as i32 * scale;
-                        for sy in 0..scale {
-                            for sx in 0..scale {
-                                self.blend(px + sx, py + sy, color);
-                            }
+        text_pixels(x, y, text, scale, |px, py| self.blend(px, py, color))
+    }
+}
+
+/// Calls `pixel(x, y)` for every lit pixel of one line of `text` in the 8×8 font at
+/// `scale`, top-left corner at (`x`, `y`): glyph by glyph, rows top to bottom, columns
+/// left to right, each lit font pixel as a `scale`×`scale` block (rows, then columns);
+/// non-ASCII characters show as `?`. Returns the x after the last glyph. The one glyph
+/// walk of [`OverlayCanvas::text`] and the map canvas, which blend differently.
+pub fn text_pixels(x: i32, y: i32, text: &str, scale: u32, mut pixel: impl FnMut(i32, i32)) -> i32 {
+    let scale = scale.max(1) as i32;
+    let mut pen = x;
+    for ch in text.chars() {
+        let code = if ch.is_ascii() {
+            ch as usize
+        } else {
+            '?' as usize
+        };
+        let rows = BASIC_LEGACY[code];
+        for (gy, bits) in rows.iter().enumerate() {
+            for gx in 0..8 {
+                // Bit 0 is the leftmost pixel.
+                if bits & (1 << gx) != 0 {
+                    let px = pen + gx * scale;
+                    let py = y + gy as i32 * scale;
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            pixel(px + sx, py + sy);
                         }
                     }
                 }
             }
-            pen += GLYPH as i32 * scale;
         }
-        pen
+        pen += GLYPH as i32 * scale;
     }
+    pen
 }
 
 #[cfg(test)]

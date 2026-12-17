@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 
 use opensh_core::color::{linear_to_srgb_u8, srgb_u8_to_linear};
 
-use crate::scene::ColorSpace;
+use crate::ColorSpace;
 
 /// One mip level: width, height and tightly packed RGBA8 pixels.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,9 +67,10 @@ static SRGB: LazyLock<SrgbTables> = LazyLock::new(|| {
     }
 });
 
-/// The sRGB tables the GPU's interface mips use (`pass::ui2d_mips`): the linear value of
-/// each code, and for each code k < 255 the least linear value that encodes above k.
-pub(crate) fn srgb_tables() -> (&'static [f32; 256], &'static [f32; 255]) {
+/// The sRGB tables the GPU's interface mips use (the renderer's interface mip pass): the
+/// linear value of each code, and for each code k < 255 the least linear value that encodes
+/// above k.
+pub fn srgb_tables() -> (&'static [f32; 256], &'static [f32; 255]) {
     let t = &*SRGB;
     (&t.decode, &t.up)
 }

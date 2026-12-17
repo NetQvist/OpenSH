@@ -5,10 +5,10 @@
 //! roots are resolved against `src/`); run with
 //! `cargo test -p opensh --release --test real_hud -- --ignored --nocapture`.
 
-use opensh::game_hud::{self, GameHud, HudContext, HudOp};
 use opensh::script::ScriptEntry;
 use opensh::session::{Session, load_scenario, open_vfs};
 use opensh::view::View;
+use opensh_hud::game_hud::{self, GameHud, HudContext, HudOp};
 use opensh_sim::{EngineOrder, Snapshot, TICKS_PER_SECOND};
 use opensh_testkit::stock_root;
 use opensh_ui::hud::{DialKind, HudCommand, Station, Telegraph, telegraph_value};

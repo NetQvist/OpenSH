@@ -111,7 +111,7 @@ pub fn place_of_station(name: &str) -> Option<Place> {
 
 /// The interior data folder's type of a boat class (`game_hud::boat_type` order).
 pub fn boat_folder(class: &str) -> &'static str {
-    ["2", "7", "9", "21"][crate::game_hud::boat_type(class).min(3)]
+    ["2", "7", "9", "21"][opensh_hud::game_hud::boat_type(class).min(3)]
 }
 
 /// A loaded room.

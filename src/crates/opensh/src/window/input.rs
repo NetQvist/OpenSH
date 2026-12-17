@@ -506,8 +506,8 @@ impl Game {
 
     /// A game operation of the key table.
     fn key_op(&mut self, op: crate::keymap::KeyOp) {
-        use crate::game_hud::GameOp;
         use crate::keymap::KeyOp;
+        use opensh_hud::game_hud::GameOp;
         if let Some((officer, order)) = op.officer_order()
             && self.officer_refused(officer, order)
         {

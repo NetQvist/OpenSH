@@ -12,7 +12,7 @@ impl Game {
             GameOp::TogglePause => self.link.toggle_pause(),
             GameOp::TogglePeriscope => self.move_periscope(None),
             GameOp::PeriscopeLever(dir) => {
-                let scope = crate::game_hud::station_scope(self.station());
+                let scope = opensh_hud::game_hud::station_scope(self.station());
                 self.order(match dir.signum() {
                     0 => Action::PeriscopeStop(scope),
                     d => Action::Periscope {

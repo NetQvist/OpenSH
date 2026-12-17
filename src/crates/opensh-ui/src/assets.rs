@@ -1,7 +1,7 @@
 //! Images, bitmap fonts and strings of the 2D interface, loaded through the VFS.
 //!
 //! Textures are decoded once ([`opensh_formats::tga`]) and get a full sRGB-correct,
-//! alpha-weighted mip chain ([`opensh_render::mipmap`]) for downscaling. Fonts are the
+//! alpha-weighted mip chain ([`opensh_gfx::mipmap`]) for downscaling. Fonts are the
 //! `.off` glyph table plus its same-stem `.tga` atlas (`notes/formats/off.md`).
 
 use std::collections::HashMap;
@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use opensh_formats::menu::{MenuLayout, StringTable};
 use opensh_formats::off;
 use opensh_formats::tga;
-use opensh_render::ColorSpace;
-use opensh_render::mipmap::{self, MipLevel};
+use opensh_gfx::ColorSpace;
+use opensh_gfx::mipmap::{self, MipLevel};
 use opensh_vfs::Vfs;
 
 use crate::field::{ShapeField, TexelRect};

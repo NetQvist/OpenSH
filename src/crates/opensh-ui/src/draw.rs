@@ -46,7 +46,7 @@ pub enum DrawCmd {
     /// A textured quad turned `degrees` clockwise about `pivot` (screen pixels): `src`
     /// mapped onto `dst` as [`DrawCmd::Image`], then turned (`Display=5` items: needles,
     /// bearing rings, knobs). Both backends turn it while drawing (the GPU per pixel,
-    /// `opensh_render::UiCommand::Rotated`); no rotated copy of the texture is made.
+    /// `opensh_gfx::ui2d::UiCommand::Rotated`); no rotated copy of the texture is made.
     Rotated {
         /// Texture.
         texture: TextureId,

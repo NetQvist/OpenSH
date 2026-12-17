@@ -26,10 +26,10 @@ use opensh_ui::assets::Texture;
 use opensh_ui::hud::Station;
 use opensh_vfs::Vfs;
 
-use crate::game_hud::GameHud;
 use crate::interior::{Interiors, PreparedRooms};
 use crate::world::World;
 use crate::world::crew::{Crews, PreparedCrew};
+use opensh_hud::game_hud::GameHud;
 
 /// The stations of the boat whose gun stations are `guns`: every station, without the
 /// deck gun or the flak page when the boat has no such gun.
@@ -171,7 +171,7 @@ pub fn spawn_rooms(
 /// Starts decoding the HUD textures the boat's stations show, in key order, a part of
 /// about [`HUD_PART_BYTES`] at a time (`None` without a HUD or a thread).
 fn hud_job(vfs: &Vfs, hud: Option<&GameHud>, guns: &[StationView], class: &str) -> Option<HudJob> {
-    let keys = hud?.preload_paths(&boat_stations(guns), crate::game_hud::boat_type(class));
+    let keys = hud?.preload_paths(&boat_stations(guns), opensh_hud::game_hud::boat_type(class));
     let roots = vfs.roots().to_vec();
     let (tx, rx) = sync_channel(HUD_PARTS_AHEAD);
     spawn("preload hud", move || {

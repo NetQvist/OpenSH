@@ -4,8 +4,8 @@
 
 use std::path::PathBuf;
 
-use opensh::game_hud;
 use opensh::session::{load_scenario, open_vfs};
+use opensh_hud::game_hud;
 use opensh_sim::Snapshot;
 use opensh_ui::hud::{TubeLamp, TubeModel};
 

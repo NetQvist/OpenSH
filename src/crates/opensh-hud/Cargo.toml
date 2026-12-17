@@ -7,9 +7,11 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+anyhow.workspace = true
 glam.workspace = true
 opensh-assets.workspace = true
 opensh-core.workspace = true
+opensh-formats.workspace = true
 opensh-gamesound.workspace = true
 opensh-map.workspace = true
 opensh-player.workspace = true

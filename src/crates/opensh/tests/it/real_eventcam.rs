@@ -12,8 +12,8 @@
 
 use std::path::PathBuf;
 
-use opensh::event_cam::{self, WindowLayout};
-use opensh::game_hud::GameHud;
+use opensh_hud::event_cam::{self, WindowLayout};
+use opensh_hud::game_hud::GameHud;
 use opensh_ui::tree::Rect;
 
 fn root(var: &str) -> Option<PathBuf> {

@@ -191,7 +191,10 @@ impl Ui2dPass {
         filter: UiFilter,
         crisp_text: bool,
     ) {
-        let options = [filter.shader_value(), if crisp_text { 1.0 } else { 0.0 }];
+        let options = [
+            crate::graphics::ui_filter_shader_value(filter),
+            if crisp_text { 1.0 } else { 0.0 },
+        ];
         if options != self.options {
             self.options = options;
             queue.write_buffer(&self.screen_buffer, 8, bytemuck::cast_slice(&options));

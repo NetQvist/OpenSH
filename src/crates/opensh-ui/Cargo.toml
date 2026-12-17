@@ -10,8 +10,8 @@ rust-version.workspace = true
 opensh-assets.workspace = true
 opensh-core.workspace = true
 opensh-formats.workspace = true
+opensh-gfx.workspace = true
 opensh-memtrack.workspace = true
-opensh-render.workspace = true
 opensh-vfs.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
@@ -20,6 +20,7 @@ tracing.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 opensh-app.workspace = true
+opensh-render.workspace = true
 opensh-sim.workspace = true
 opensh-testkit = { workspace = true, features = ["image"] }
 winit.workspace = true

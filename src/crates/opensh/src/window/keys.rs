@@ -245,7 +245,7 @@ impl Game {
         }
         if self.hud.ghud.is_some()
             && !self.input.ctrl
-            && let Some(s) = crate::game_hud::station_key(code)
+            && let Some(s) = opensh_hud::game_hud::station_key(code)
         {
             // F11 again: the next flak gun (the original's "cycle flak cameras").
             if s == Station::FlakGun && self.station() == Station::FlakGun {

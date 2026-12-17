@@ -369,7 +369,7 @@ impl Game {
         crate::effects::use_data_effects(&data_effects, &mut scene.effects, &mut scene.combat);
         scene
             .event_cam
-            .set_impact(crate::event_cam::ImpactShake::load(vfs));
+            .set_impact(opensh_hud::event_cam::ImpactShake::load(vfs));
         probe.at("sky and scene");
         Ok(scene)
     }
@@ -390,7 +390,7 @@ impl Game {
                 .then_some(START_STATION)
         });
         if let Some(name) = start {
-            match crate::game_hud::parse_station(name) {
+            match opensh_hud::game_hud::parse_station(name) {
                 Some(s) => self.set_station(s),
                 None => anyhow::bail!("unknown station `{name}`"),
             }
