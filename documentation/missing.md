@@ -71,7 +71,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
 - **Career soak** (`opensh::stress_soak stress_soak_career_patrol`, real data): a combat loss is a valid outcome (`ended=lost_in_combat`); only engine faults fail. Stock 1940/1942/1943 and OAE 1943 (seed 1) pass. Not finished (cut at 90 min on a loaded machine, no fault seen): OAE and GWX 1940 and 1942; GWX 1943 never ran; run them one or two at a time. Heap growth +2.4 MB per simulated day before the spent units' release (not re-measured): spent torpedoes, wrecks at rest, formations whose members are all gone and released ships' and removed land sites' searchlights now give back their rows; lifeboats expire on their own (`simulation/performance.md`, "Long patrols"). Removed land sites give back their rows; the snapshot holds only the units in play (an id index, the removed units' burning oil as its own list), so a publish follows the units in play. Open: re-measure with the soak.
 - **`real_combat_game_deck_gun_action` fails on OAE** (its armed merchant fires first and wrecks the deck); the test is meant for stock.
 - **Dockyard picture placement on the packs:** the tower, gun and emblem pictures flip with the dockyard page's canvas (stock 768, OAE and GWX 1080); not yet compared with an observed pack dockyard (whether the packs' tower files are y-up on the 1080 canvas).
-- **Interface round, open:** does double-clicking a gun's name send the bridge watch below; the crew's flooding work rate (0.03 m3/s, ours) needs one observed Flooding Recovery time for a room of known size.
+- **Interface round, open:** the crew's flooding work rate (0.03 m3/s, ours) needs one observed Flooding Recovery time for a room of known size.
 - **Replays** are opt-in (`[Replays] Record=1`, a Graphics options row; `--record`/`--replay` always work).
 - The one function over about 120 lines is `role` in `opensh-gamesound` (`speech/classify.rs`, 123 lines), kept whole on purpose: one exhaustive match, so the compiler checks that every report is covered.
 
@@ -109,10 +109,8 @@ Constants that observation could confirm, by priority: `open-values.md`.
 - **Sound** (`audio.md` "Open items", `game/sound.md`): how the original picks music
   situations and whether it shuffles; the voice variants (K/P/S) and what picks them; mix
   levels and attention rules. S–M; `opensh-gamesound`, `opensh-audio`. Blocked.
-- **Watch view** (`keymap::UNHANDLED`): the data names a WATCH page (3725) and a camera
-  dummy, nothing of what it shows. S–M; `opensh`, `opensh-ui`. Blocked.
-- **Mod pages on wide screens** (`notes/formats/menu-ini/overview.md`): how a mod's 1024x768
-  pages show on a 1920x1080 canvas. S; `opensh-ui`. Blocked (needs a mod install).
+- **Watch view**: `Watch_view` shows the bridge (its page id is the conning deck's); the
+  WATCH title (3725) and camera dummy are not read. S; `opensh`. Blocked.
 
 ## Out of scope until asked for
 The mission editor and video playback (intro, tutorials, the start-up logo
@@ -160,7 +158,6 @@ Gathered from the blocked items above; answers go to `notes/observed/` and then 
   another at the same time shows none (OpenSH follows the no-moon reading,
   `rendering/weather.md`).
 - The WATCH view (3725): what it shows, if the original has it at all.
-- A mod's 1024x768 pages on a wide screen.
 - Weather (`open-values.md`, all ours): whether the original's fog lies in banks or is even;
   whether a ship is sighted farther against the afterglow after sunset or in the moon's path
   on the sea than on the dark side; whether air patrols still come in a storm, in heavy rain

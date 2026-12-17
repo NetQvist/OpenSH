@@ -79,10 +79,13 @@ game, all on one renderer and one sound output.
   screen page (4:3, centred, sides extended). The pictures carry the empty progress
   bar frame at a place that differs per data set (stock bottom left, OAE middle left, GWX
   shorter at the bottom); OpenSH detects the frame in the picture's pixels (once, when the picture loads, kept with it;
-  the stock position as fallback) and fills its inside dark red from the left (the loading
+  the stock position as fallback; the museum's `Media.cfg` `[Loading] Path=x,y ...` line,
+  when active and wholly inside the 1024x768 canvas, sets the bar's left, top and length
+  instead and keeps the frame's height; the one active line in the data, GWX's, has y 1001
+  and is ignored) and fills its inside dark red from the left (the loading
   screens observed in screenshots of the original,
   `notes/observed/ui/loading-screens.md`). Their one-bit alpha is clear everywhere,
-  so the picture is drawn opaque. Progress: 20 % when the mission file is read (on a
+  so the picture is drawn opaque. Progress: progress is real work, not a pace from `Cfg/progress.cfg` (see `notes/formats/cfg.md`): 20 % when the mission file is read (on a
   worker thread), the rest by unit models uploaded (built on worker threads, uploaded about
   40 ms per frame, so the window stays responsive; `loading.md`). The simulation thread
   starts paused and runs once everything is loaded. A load error returns to the menu

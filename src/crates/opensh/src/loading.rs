@@ -169,6 +169,52 @@ fn detect_pass(rgba: &[u8], width: u32, height: u32, bridge: bool) -> Option<Bar
     best.map(|b| b.2)
 }
 
+/// Folder of the museum's `Media.cfg`, the one picture config whose `[Loading] Path` is used
+/// (no mission folder's file has an active one).
+const MUSEUM_CFG: &str = "data/Museum/Media.cfg";
+
+/// The bar from a `Media.cfg` `[Loading] Path=x,y x,y ...` line (`bytes` is the file), given
+/// the `frame` found in the picture. The points are on the 1024×768 canvas; the data's default
+/// is `59,690 250,690 550,690`, whose first point is the stock frame's top-left corner (our
+/// reading, medium confidence). So the bar starts at the first point, runs to the last
+/// point's x and keeps the frame's height. A path with a point outside the canvas (GWX's
+/// active line has y 1001, which fits neither the canvas nor the frame drawn in its picture)
+/// or with fewer than two points is ignored: `None`.
+pub fn path_bar(bytes: &[u8], frame: Bar) -> Option<Bar> {
+    let ini = Ini::parse(bytes, Comments::Inline);
+    let line = ini.get("Loading", "Path")?;
+    let pts: Vec<(f32, f32)> = line
+        .split_whitespace()
+        .map(|p| {
+            let (x, y) = p.split_once(',')?;
+            Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+        })
+        .collect::<Option<_>>()?;
+    let (first, last) = (*pts.first()?, *pts.last()?);
+    let inside =
+        |&(x, y): &(f32, f32)| (0.0..=CANVAS.0).contains(&x) && (0.0..CANVAS.1).contains(&y);
+    if pts.len() < 2 || !pts.iter().all(inside) || last.0 <= first.0 {
+        return None;
+    }
+    Some((first.0, first.1, last.0 - first.0, frame.3))
+}
+
+/// The bar of the picture at `picture` when the museum's `Media.cfg` names it and has a usable
+/// `Path` ([`path_bar`]), else `frame`.
+fn cfg_path_bar(vfs: &Vfs, picture: &str, frame: Bar) -> Bar {
+    let Ok(bytes) = vfs.read(MUSEUM_CFG) else {
+        return frame;
+    };
+    let named = Ini::parse(&bytes, Comments::Inline)
+        .get("Loading", "Map")
+        .map(|m| format!("{LOADING_DIR}/{}", m.trim()));
+    if named.is_some_and(|n| n.eq_ignore_ascii_case(picture)) {
+        path_bar(&bytes, frame).unwrap_or(frame)
+    } else {
+        frame
+    }
+}
+
 /// Fill colour (ours: the observed dark red, by eye).
 const FILL: [u8; 4] = [122, 18, 14, 255];
 
@@ -205,7 +251,8 @@ pub fn load_picture(ui: &mut Ui, path: &str) -> Option<Picture> {
             for px in img.rgba.chunks_exact_mut(4) {
                 px[3] = 255;
             }
-            let bar = detect_frame(&img.rgba, img.width, img.height).unwrap_or(BAR);
+            let frame = detect_frame(&img.rgba, img.width, img.height).unwrap_or(BAR);
+            let bar = cfg_path_bar(&ui.vfs, path, frame);
             let texture = Texture::from_rgba(path, img.width, img.height, img.rgba);
             Some(Picture {
                 texture: ui.textures.insert(texture),
@@ -335,6 +382,18 @@ mod tests {
         // Rows below the 4:3 screen are black and must not count.
         px[768 * w * 4..].fill(0);
         px
+    }
+
+    #[test]
+    fn path_places_the_bar() {
+        let frame = (59.0, 690.0, 555.0, 14.0);
+        let cfg = b"[Loading]\nMap=a.tga\nPath=100,600 300,600 500,600\n";
+        assert_eq!(path_bar(cfg, frame), Some((100.0, 600.0, 400.0, 14.0)));
+        // Off the canvas, commented out or missing: no path.
+        let off = b"[Loading]\nPath=211,1001 500,1001 749,1001\n";
+        assert_eq!(path_bar(off, frame), None);
+        let none = b"[Loading]\n;Path=100,600 300,600\n";
+        assert_eq!(path_bar(none, frame), None);
     }
 
     #[test]

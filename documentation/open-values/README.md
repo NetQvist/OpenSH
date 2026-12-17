@@ -21,4 +21,5 @@ name the file and section where the value is documented; the code constant is ma
 | `audio-ui-campaign.md` | Speech, music, ambience, the interface and the campaign world. | checking speech, music, interface or campaign-world numbers. |
 | `career.md` | The dockyard, barracks, awards, aces and transfers. | checking the career desk against the original. |
 | `guesses-audit.md` | Guesses the docs mark that the tables did not list, one row per topic. | looking for a guess that no table above lists. |
+| `observation-topics.md` | The observer's open topics grouped as in the review, each linked to its entry or marked not listed. | planning what to observe next. |
 | `constants.md` | Values an asset file carries that the code still holds as a constant. | moving a constant into a data read. |
