@@ -729,6 +729,7 @@ fn caustic_plate_row(caustics: bool, t: f64) -> Vec<f32> {
         return vec![1.0];
     };
     r.set_bloom_settings(BloomSettings::OFF);
+    r.set_sun_shaft_settings(opensh_render::SunShaftSettings::OFF);
     r.set_exposure_settings(ExposureSettings::MANUAL);
     let grids = ocean_grids(0.5);
     r.set_ocean(Some(&ocean_frame(&grids, 0.5))).unwrap();

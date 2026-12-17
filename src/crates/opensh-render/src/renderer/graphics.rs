@@ -48,6 +48,8 @@ impl Renderer {
             .set_samples(device, self.forward.frame_layout(), samples);
         self.glare
             .set_samples(device, self.forward.frame_layout(), samples);
+        self.sun_shafts
+            .set_samples(device, self.forward.frame_layout(), samples);
         self.velocity
             .set_samples(device, self.forward.frame_layout(), samples);
         self.samples = samples;

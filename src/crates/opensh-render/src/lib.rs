@@ -134,6 +134,7 @@ pub use ocean::{
     OceanBlend, OceanCascade, OceanFrame, OceanInputError, OceanSet, OceanSettings, OceanTexels,
     OceanUploader, UnderwaterLook, WaterLook,
 };
+pub use pass::sun_shafts::SunShaftSettings;
 pub use renderer::{
     DrawInstance, FrameDesc, FrameStats, MAX_OUTPUT_SIZE, MaterialHandle, MaterialKind, MeshHandle,
     MeshKind, Renderer, RendererOptions, RgbaImage, TextureHandle, TextureKind, UploadedScene,

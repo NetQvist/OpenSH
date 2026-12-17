@@ -165,9 +165,37 @@ from the data ("From the data").
   next frame a sixteenth of a second later), `real_texanim_caustics_from_the_data` (the
   picture is a 1 × 4 sheet; the sensors library builds materials with caustics in every
   set).
-- **Not yet**: sun shafts (god rays), wakes fogged under water, the waterline meniscus,
-  the underside of whitecaps and wake foam, the original's band of dark specks along the
-  waterline.
+- **Sun shafts** (`pass/sun_shafts.rs`, `sun_shafts.wgsl`; OpenSH's own look: no set's
+  data has shafts or a value for them, and the observed original shows none): while the
+  camera is under water in daylight a full-screen pass, after the forward pass and before
+  the particles, marches each under-water pixel's view ray (`SunShaftSettings::steps`: 0
+  off, 6 cheap, 12 default, 24 high; dithered per pixel and per 60 Hz tick of the effects
+  clock, which the temporal anti-aliasing averages) up to what it hits, the surface or
+  `SHAFT_RANGE` 60 m (faded over its last third). Each sample is traced up the refracted
+  sun direction to the mean surface; there a light pattern says how much more or less than
+  the mean the waves let through: two layers of a tileable ridged noise (128², made once;
+  thin bright lines round dim cells) with tiles of 27.5 and 18.5 m (whole fractions of the
+  frame anchor's 1017.5 m period, so they run on when the render origin moves), drifting
+  across each other, multiplied and divided by the mean squared, minus 1. Only that
+  difference is added, the single scattering of the sun's share of the water's glow
+  (`water_inscatter`: the same light, phase towards the refracted sun and albedo hue) times
+  `SHAFT_CONTRAST` 0.6, so the water's fitted mean brightness stays (the 1080p frames
+  looking up towards a 50° sun: mean within ±3 % per third of the picture) and the gaps are
+  never darker than the glow they sit in. Along the ray the light falls off with depth and
+  the extinction as the glow does, and the columns blur into the even glow with depth
+  (`SHAFT_BLUR_DEPTH` 18 m, e-folding). None at night (no sun above the horizon: no pass),
+  little under a cloud deck (its mean sun transmittance), none above the water or for
+  pixels above the waterline when the camera crosses it. The data's caustics picture is not
+  used: it is a stack of bands that fade down a hull, not a tile of the surface. Cost
+  (RTX 4090, 1920×1080, looking up towards the sun, medians of 40 frames on the GPU timer's
+  "effects" slot): 0.045 ms cheap, 0.07 ms default, 0.11 ms high; nothing when not under
+  water. Sheets (viewer headless, the VIIC diving, off | on, local):
+  `tools/local/underwater/sheet.jpg` (looking up towards the sun), `sheet_periscope.jpg`
+  (about periscope depth, sun 25° up). Test: `gpu_under_water_sun_shafts_by_day_only`
+  (lit columns and dim gaps by day, the mean kept within 10 %; byte for byte the same
+  frame at night and above the water).
+- **Not yet**: wakes fogged under water, the waterline meniscus, the underside of
+  whitecaps and wake foam, the original's band of dark specks along the waterline.
 - **The dived boat close up** (`tools/local/uwhull/`, game headless, the VIIC at periscope
   depth at slow, the external camera 24 m out and 14° below; sheets before | after with
   numbers; sRGB box means): at 08:00 the upper hull 114,137,141 (before 188,191,183; the

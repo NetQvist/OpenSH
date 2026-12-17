@@ -318,6 +318,8 @@ pub struct Renderer {
     data_sky: crate::data_sky::DataSkyState,
     /// The sun halo, hidden by what stands in front of the sun.
     glare: crate::pass::glare::GlarePass,
+    /// Sun shafts under water (`pass::sun_shafts`).
+    sun_shafts: crate::pass::sun_shafts::SunShaftsPass,
     /// The main view's volumetric clouds (`documentation/rendering/clouds.md`).
     clouds: crate::pass::clouds::CloudsPass,
     /// The data's cloud banks on the sky (`pass::sky_banks`).
@@ -484,6 +486,12 @@ impl Renderer {
         let mark_textures = MarkTextures::new(&ctx, &[], &[]);
         let glare =
             crate::pass::glare::GlarePass::new(device, passes.forward.frame_layout(), samples);
+        let sun_shafts = crate::pass::sun_shafts::SunShaftsPass::new(
+            device,
+            &ctx.queue,
+            passes.forward.frame_layout(),
+            samples,
+        );
         let clouds = crate::pass::clouds::CloudsPass::new(
             device,
             passes.forward.frame_layout(),
@@ -537,6 +545,7 @@ impl Renderer {
             sky_textures,
             data_sky: crate::data_sky::DataSkyState::default(),
             glare,
+            sun_shafts,
             clouds,
             sky_banks,
             effects: EffectsState::default(),

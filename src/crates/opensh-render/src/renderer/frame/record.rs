@@ -188,6 +188,7 @@ impl Renderer {
                 .ocean
                 .then_some((&self.ocean, (reflection, self.sky_banks.sea_group(main)))),
             self.effects_pass.count() > 0
+                || self.sun_shafts.active()
                 || self.precip.count() > 0
                 || self.glare.active()
                 || post.motion,
@@ -276,6 +277,11 @@ impl Renderer {
                 .prepare_motion(&self.ctx.queue, main, time, self.velocity.uniforms());
         }
         let reactive = targets.filter(|_| post.temporal).map(|t| &t.mask);
+        // Sun shafts under water (`pass::sun_shafts`): part of the water's light, before the
+        // particles in front of it.
+        if main {
+            self.sun_shafts.record(device, encoder, &cx, stats);
+        }
         self.effects_pass
             .record(device, encoder, &cx, particle_motion, stats);
         mark(encoder, 4);

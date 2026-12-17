@@ -88,6 +88,17 @@ impl Renderer {
         }
         self.camera_under_water =
             frame_uniforms.water[1] > 0.5 && camera.position.y < frame_uniforms.water[0];
+        // Sun shafts while the camera is under water in daylight (`pass::sun_shafts`).
+        let shafts = self.camera_under_water && v.lighting.direction_to_sun.y > 0.0;
+        self.sun_shafts.prepare(
+            &self.ctx.queue,
+            shafts.then(|| crate::pass::sun_shafts::ShaftInput {
+                view_proj: glam::Mat4::from_cols_array_2d(&frame_uniforms.view_proj),
+                size: (v.width, v.height),
+                anchor: frame_uniforms.anchor,
+                time: self.effects.time,
+            }),
+        );
         self.ctx
             .queue
             .write_uniform(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniforms));

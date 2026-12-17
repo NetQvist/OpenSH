@@ -23,6 +23,7 @@ mod gpu_state_materials;
 mod gpu_temporal;
 mod gpu_terrain;
 mod gpu_texanim;
+mod gpu_under_water;
 mod gpu_upload;
 mod gpu_wake_edges;
 mod gpu_wake_hull;

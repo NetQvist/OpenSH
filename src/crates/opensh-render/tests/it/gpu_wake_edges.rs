@@ -131,6 +131,8 @@ fn gpu_wake_leaves_the_sea_ahead_of_the_stem_untouched() {
 fn gpu_wake_foam_shows_pale_from_below() {
     let Some(mut r) = renderer() else { return };
     r.set_exposure_settings(ExposureSettings::MANUAL);
+    // No sun shafts: they move with the effects clock, which the wakes set.
+    r.set_sun_shaft_settings(opensh_render::SunShaftSettings::OFF);
     let sea = opensh_ocean::SeaState::wind(3.0, DVec2::new(0.8, -0.6));
     let field =
         opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1).expect("field");

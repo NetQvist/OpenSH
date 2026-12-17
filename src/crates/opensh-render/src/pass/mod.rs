@@ -39,6 +39,7 @@ pub(crate) mod precip;
 pub(crate) mod reflection;
 pub(crate) mod shadow;
 pub(crate) mod sky_banks;
+pub(crate) mod sun_shafts;
 pub(crate) mod taa;
 pub(crate) mod terrain;
 pub(crate) mod tonemap;

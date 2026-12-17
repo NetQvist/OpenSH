@@ -580,6 +580,17 @@ impl Renderer {
         self.cull
     }
 
+    /// Sets the sun shafts under water (`documentation/rendering/under-water.md`, "Sun
+    /// shafts"); [`crate::SunShaftSettings::OFF`] draws none.
+    pub fn set_sun_shaft_settings(&mut self, settings: crate::SunShaftSettings) {
+        self.sun_shafts.set_settings(settings);
+    }
+
+    /// The sun shafts' settings in use.
+    pub fn sun_shaft_settings(&self) -> crate::SunShaftSettings {
+        self.sun_shafts.settings()
+    }
+
     /// Counters of the last frame.
     pub fn last_frame_stats(&self) -> FrameStats {
         self.stats

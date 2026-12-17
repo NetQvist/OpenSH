@@ -34,7 +34,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
     data has more, see the questions.) M; `opensh-sim`, `opensh-ui`.
 20. **Rendering not yet drawn** (each file's "Not yet"): reflections of blended geometry,
     particles and crests, refraction (`rendering/reflections.md`, `rendering/ocean.md`); under
-    water sun shafts, wakes fogged, the waterline meniscus and dark specks, the underside of
+    water wakes fogged, the waterline meniscus and dark specks, the underside of
     foam (`rendering/under-water.md`); volumetric clouds in the reflection and secondary view; with clouds Off the halo is still dimmed by the deck's mean sun transmittance; stock's volumetric clouds, all in the data's clouds fog, read as flat grey cut-outs (the flat layer shows soft wisps)
     (`rendering/clouds.md`), snow cover
     (`rendering/weather.md`);
