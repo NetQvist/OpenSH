@@ -23,7 +23,7 @@ override REFLECTION: bool = false;
 
 struct Material {
     base_color: vec4<f32>,
-    // x: roughness, y: metallic, z: alpha cutoff, w: unused.
+    // x: roughness, y: metallic, z: alpha cutoff, w: baked light map present.
     params: vec4<f32>,
     // rgb: emissive colour (times the base colour, unlit; tinted by frame.interior[0]
     // unless w is 1: an indicator bulb's own colour).
@@ -621,7 +621,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let v_dot_h = max(dot(v, h), 0.0);
 
     // Rain wets surfaces: darker (water fills the pores) and glossier.
-    let wet = max(wx_wetness(n), ship_wetness(in.world_pos));
+    let rain_film = wx_wetness(n) * (1.0 - under);
+    let wet = max(rain_film, ship_wetness(in.world_pos));
     // Damage marks are matte soot over the paint.
     let marks = hull_marks(in.world_pos, n, detail.dpx, detail.dpy);
     let roughness = mix(mix(clamp(material.params.x, 0.045, 1.0), 0.12, 0.7 * wet), 1.0, marks.a);
@@ -635,11 +636,12 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let diffuse_color = (base.rgb * (1.0 - metallic) * (1.0 - marks.a) + marks.rgb) * light_map
         * (1.0 - 0.45 * wet) * (1.0 - 0.75 * soot);
 
-    // Indoors the light maps already hold the lamps' diffuse light: the lamps add only
-    // their highlights (on gauge glass, pipes, the crew).
+    // The maps already contain diffuse lamplight. On unbaked opaque surfaces
+    // (especially the moving crew), let the same lamps shape the diffuse term.
     var lamp_diffuse = diffuse_color;
     if frame.interior[0].w > 0.5 {
-        lamp_diffuse = vec3<f32>(0.0);
+        lamp_diffuse = select(vec3<f32>(0.0), diffuse_color * 3.0,
+            material.params.w < 0.5 && ALPHA_MODE != 2u);
     }
 
     // Direct sun.
@@ -693,7 +695,21 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         if frame.weather.fill_tint.w > 0.5 {
             fill_hue = fill_luma * frame.weather.fill_tint.rgb;
         }
-        sky_fill += frame.sky_color.w * (1.0 - under) * fill_hue;
+        // More of the upper sky reaches shoulders and rail tops than the
+        // underside of a cap. Keep the low sun's warm fill on its own side,
+        // letting the cooler sky light the shaded side at dawn and dusk.
+        let day = 1.0 - night_share();
+        let open_sky = smoothstep(-0.75, 0.95, n.y);
+        let dusk = day * (1.0 - smoothstep(0.0, 0.24, frame.sun_dir.y));
+        fill_hue = mix(fill_hue, sky_fill, dusk * (1.0 - n_dot_l) * 0.55);
+        let shape = mix(1.0, 0.55 + 0.62 * open_sky, day);
+        sky_fill += frame.sky_color.w * (1.0 - under) * fill_hue * shape;
+        // A thin film catches the bright horizon at grazing angles. Keep
+        // the roughness blur and Fresnel falloff of the underlying material.
+        if frame.data_sky.tiles.w > 0.5 && rain_film > 0.0 {
+            let sky_view = smoothstep(-0.35, 0.15, env_y);
+            env = mix(env, frame.data_sky.band_color.rgb, rain_film * sky_view * (1.0 - marks.a));
+        }
     }
     var env_spec = f_env * env * (1.0 - 0.5 * roughness);
     if frame.interior[0].w > 0.5 {

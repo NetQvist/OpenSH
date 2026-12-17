@@ -52,8 +52,6 @@ const SNOW_BOX: f32 = 16.0;
 // observation*: the original's rain is many short thin streaks,
 // notes/observed/presentation/daylight.md, "Rain streaks").
 const STREAK_TIME: f32 = 0.03;
-// Light-wind drift scale (m/s). In stronger winds the response depends on drop speed.
-const RAIN_SLANT_WIND: f32 = 45.0;
 // Distance (m) from the eye over which streaks fade in: nearer ones would draw as long
 // strokes across the picture.
 const RAIN_NEAR: vec2<f32> = vec2<f32>(1.5, 4.0);
@@ -93,11 +91,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     } else {
         // Faster, heavier drops follow the air less closely. Keep the
         // response fixed per drop so advancing time never changes its path.
-        let speed = length(w.wind.xz);
-        let exposure = smoothstep(6.0, 15.0, speed);
-        let response = mix(speed / RAIN_SLANT_WIND, 0.8 - 0.3 * r2.x, exposure);
-        let drift = w.wind.xz * response;
-        vel = vec3<f32>(drift.x, -(5.5 + 3.5 * r2.x), drift.y);
+        vel = wx_rain_velocity(w.wind, r2.x);
     }
     var p = r.xyz * box_size + vel * t;
     if snow {
@@ -132,7 +126,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
         dir = along / len;
     }
     let perp = vec2<f32>(-dir.y, dir.x);
-    let size = select(DROP_WIDTH, FLAKE_SIZE, snow);
+    let size = select(DROP_WIDTH * (0.65 + 0.7 * r2.x), FLAKE_SIZE, snow);
     let real = size * px.viewport.w / ch.w;
     let width = max(real, MIN_WIDTH);
     // Corners: end 0 = tail, 1 = head; side -1 / +1. The quad reaches half a width past
@@ -193,6 +187,11 @@ fn shade(in: VsOut) -> vec4<f32> {
         // mean ambient, and a little of the sun; at night much more (RAIN_NIGHT_GAIN).
         let night = smoothstep(0.0, 1.0, clamp(-frame.sun_dir.y / 0.2079, 0.0, 1.0));
         radiance = (1.6 + RAIN_NIGHT_GAIN * night) * frame.sky_color.rgb + 0.02 * sun_e;
+        // The visible rain sky can be much brighter than the ambient dome.
+        // Use its mist colour for daylight glints without lifting night rain.
+        if frame.data_sky.tiles.w > 0.5 {
+            radiance = mix(max(radiance, frame.data_sky.band_color.rgb * 1.45), radiance, night);
+        }
     }
     let a = alpha * shape * fade * in.params.x;
     if a < 1e-4 {

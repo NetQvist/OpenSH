@@ -198,6 +198,11 @@ too bright in sRGB (twice in linear light) and its shaded side at about a third 
   horizon, grey at 9° below and blue at night (stock Atlantic 70, 85, 84 / 56, 29, 14 /
   32, 32, 32 / 13, 19, 30), as the original's hulls are (warm brown at 04:00, grey at
   03:00, blue-grey at night; `notes/observed/presentation/daylight.md`).
+- **Directional fill**: the extra daytime fill varies from 55% on downward-facing
+  surfaces to 117% on upward-facing surfaces. This approximates the difference
+  in sky exposure between a lookout's shoulders and the underside of his cap.
+  At low sun angles the shaded side takes up to 55% of its fill colour from
+  the sky and sea hemisphere. Both adjustments fade out at night.
 - **Low sun** (`weather::low_sun_hue`): as the sun sinks below 20° (`SUN_HUE_FROM_DEG`) its
   colour takes the hue of the tables' `SunLightColor` (a cool white at 15°, warm orange at
   2°: 221, 171, 130), all of it from 4° down (`SUN_HUE` 1), luminance kept: the

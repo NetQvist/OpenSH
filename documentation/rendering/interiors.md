@@ -61,8 +61,12 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
     (`fog_max`), in the data's colour as stored on screen (`fog_level` = 1 / exposure),
     tinted and dimmed with the room light. It gives the original's grey-blue haze and its
     lifted shadows.
-  - Lamps: point lights at the lamps (nearest 64, `InteriorLook::lamp`; every lamp reaches the whole room, `lighting.md`, "Point lights") add only their
-    highlights indoors (the maps hold their diffuse light). Each lamp draws the glow its
+  - Lamps: point lights at the lamps (nearest 64, `InteriorLook::lamp`; every lamp reaches the whole room, `lighting.md`, "Point lights") add highlights.
+    Surfaces with baked light maps already contain diffuse lamplight. Opaque and
+    cutout materials without maps, including the moving crew, receive directional
+    diffuse light from each lamp at 3 × the highlight intensity (our fit for the
+    room's ambient level). The material uniform `params.w` identifies mapped surfaces.
+    Each lamp draws the glow its
     `Halo_*` node's particle generator gives (`Lamp::glow`, `GlowSprite::of_generator`): one
     sprite per bitmap, largest first, in the bitmap's size (× the generator's `SizeScale`;
     stock 1.52, 0.38 and 0.11 m), colour (`ffc291`, `ffffdd`, `ffffff`) × opacity (above 1

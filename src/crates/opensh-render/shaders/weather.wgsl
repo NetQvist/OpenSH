@@ -703,9 +703,24 @@ fn wx_moon_disc(view: vec3<f32>, pixel: f32) -> vec3<f32> {
 
 // ---- Precipitation on surfaces --------------------------------------------------------
 
-// How wet a surface with normal `n` is (0 … 1): fully on top, less on the sides.
+// Horizontal response and fall speed shared by visible drops and the film
+// they deposit. The latter uses the midpoint of the drop distribution.
+fn wx_rain_velocity(wind: vec4<f32>, weight: f32) -> vec3<f32> {
+    let speed = length(wind.xz);
+    let response = mix(speed / 45.0, 0.8 - 0.3 * weight, smoothstep(6.0, 15.0, speed));
+    return vec3<f32>(wind.x * response, -(5.5 + 3.5 * weight), wind.z * response);
+}
+
+// Rain falls onto decks and blows against windward faces. A residual film
+// remains on the lee side. Use the streaks' mean fall speed and drift.
 fn wx_wetness(n: vec3<f32>) -> f32 {
-    return frame.weather.precip.z * (0.45 + 0.55 * smoothstep(-0.2, 0.8, n.y));
+    let w = frame.weather;
+    if w.precip.z <= 0.0 {
+        return 0.0;
+    }
+    let incoming = normalize(-wx_rain_velocity(w.wind, 0.5));
+    let exposure = max(0.7 * n.y, dot(n, incoming));
+    return w.precip.z * (0.25 + 0.75 * smoothstep(-0.35, 0.85, exposure));
 }
 
 // Slope (dh/dx, dh/dz) of the rings raindrops make on the water at world-anchored (x, z)

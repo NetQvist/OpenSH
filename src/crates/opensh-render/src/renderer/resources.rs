@@ -237,7 +237,12 @@ impl Renderer {
         let caustic_book = m.caustics.map(|c| (c, c.flip_book()));
         let uniforms = MaterialUniforms {
             base_color: m.base_color_factor.to_array(),
-            params: [m.roughness, m.metallic, cutoff, 0.0],
+            params: [
+                m.roughness,
+                m.metallic,
+                cutoff,
+                if m.light_map.is_some() { 1.0 } else { 0.0 },
+            ],
             emissive: m
                 .emissive
                 .extend(if m.emissive_untinted { 1.0 } else { 0.0 })

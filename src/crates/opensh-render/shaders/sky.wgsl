@@ -192,6 +192,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let ray = vec3<f32>(view.x, mu, view.z);
         var sky = pic.rgb * pic.a + (wx_stars(view, pixel) + wx_moon_disc(view, pixel)) * air * (1.0 - pic.a);
         sky = mix(sky, frame.data_sky.band_color.rgb, ds_band(el));
+        sky += ds_low_sun(ray);
         if wx_layer_on() {
             sky += ds_sun(view);
         }

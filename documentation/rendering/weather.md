@@ -238,20 +238,26 @@ during the mission) belong to the simulation; the renderer only draws the curren
 - **Rain and snow**: GPU particles (no buffers; position from a hash of the instance
   index, wrapped in a 24 m (rain) or 16 m (snow) box around the camera, falling at
   5.5–9 m/s or 0.7–1.3 m/s. Snow drifts with 0.7 × the wind. Rain starts with
-  wind × |wind| / 45 m/s (`RAIN_SLANT_WIND`). From 6 to 15 m/s it blends to
+  wind × |wind| / 45 m/s (`wx_rain_velocity`). From 6 to 15 m/s it blends to
   50–80% of wind speed, fastest-falling drops drifting least. These response
   fractions are visual approximations. Rain: camera-facing streaks the length of 30 ms of motion
   (`STREAK_TIME`), fading in from 1.5 to 4 m from the eye (`RAIN_NEAR`), so they stay short
   (a few per cent of the picture's height), core opacity 0.5 (`RAIN_ALPHA`), radiance 1.6 ×
   the sky's, rising by 16 × at night (`RAIN_NIGHT_GAIN`, full with the sun 12° down: the
-  original's night rain is clearly lit); snow: soft flakes with a little sway. At least 1.2 px
+  original's night rain is clearly lit). In daylight the data sky's haze band
+  sets a minimum glint of 1.45 × its radiance. Drop widths range from 65% to
+  135% of the nominal width, with larger drops falling faster.
+  Snow: soft flakes with a little sway. At least 1.2 px
   wide with coverage alpha, occluded by the depth buffer, not under water. Up to 80 000 drops
   (many short streaks evenly over the picture, as observed) / 16 000 flakes × intensity ×
   `precipitation_density`. Rain on the sea: animated ring
   ripples in the normal and less glint (anchored to the world: the cells repeat every
   1017.5 m, `RIPPLE_PERIOD_M`, and the frame's `anchor` carries the render origin reduced
   by that period); wet surfaces: darker diffuse, smoother (roughness
-  towards 0.12).
+  towards 0.12). The mean drop velocity determines which sides get wet in
+  wind. Decks retain water even in strong winds and sheltered surfaces keep
+  a quarter of the film. On models the film reflects the haze band where
+  the reflection faces skyward, strongest at grazing angles.
 - **Night**: the moon's light (art-directed: 4·10⁻⁴ of the sun's top-of-atmosphere value ×
   the phase law 10^(−0.4 (0.026|α| + 4·10⁻⁹ α⁴)) × `NightSky::moon_light_scale`, warm tint;
   the scale is 1 except where the data set has a moon light multiplier, OAE's 3.2 × the

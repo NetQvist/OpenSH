@@ -84,6 +84,12 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
   day, 2.37° at 4°; OAE 0.34° by day, 0.92° at the horizon; GWX 0.83°), in `SunColor` at
   `SUN_DISC_GAIN` 12 × the horizon (*our choice*: clipped white, as observed). The model's
   disc is not drawn.
+- **Low sun** (`atmosphere.wgsl`, `ds_low_sun`): the dome and the sea's
+  reflection both add forward scattering before the clouds. For this
+  approximation the sun path starts one aerosol scale height above the sea.
+  The existing transmittance table reddens the data's sunlight and the Mie
+  phase function sets the angular spread. The effect fades with cloud cover,
+  below the horizon and as the sun climbs above about 14°.
 - **Halo and glare** (`pass/glare.rs`, `shaders/glare.wgsl`): `data/Misc/sunhalo.tga` as a
   sprite round the sun (half-size `HALO_SIZE` 6.5 sun quads, *fit to the observation*: disc
   about 80 px, halo 400–600 px at 1920 px) in `SunHaloColor` as stored × the data's halo fade (full at the sun's 0°, gone at −1°) ×

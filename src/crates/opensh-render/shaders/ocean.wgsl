@@ -669,6 +669,7 @@ fn data_sky_over(pic: vec4<f32>, dir: vec3<f32>, cone: f32) -> vec3<f32> {
     let el = degrees(asin(clamp(dir.y, -1.0, 1.0)));
     var sky = pic.rgb * pic.a + wx_night_sky_mean() * (1.0 - pic.a);
     sky = mix(sky, frame.data_sky.band_color.rgb, ds_band(el));
+    sky += ds_low_sun(dir);
     if wx_layer_on() {
         // The data's cloud layer as the sky shows it, by the data's `CloudsReflection`.
         let c = wx_layer_level(wx_dome_uv(frame.camera_pos.xz, dir), wx_layer_lod(dir, cone));

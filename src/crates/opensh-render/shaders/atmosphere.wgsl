@@ -92,6 +92,21 @@ fn mie_phase(nu: f32) -> f32 {
     return k * (1.0 + nu * nu) / pow(max(1.0 + g2 - 2.0 * MIE_G * nu, 1e-4), 1.5);
 }
 
+// Forward scattering over the data's dome and its reflection. Approximate
+// the sun path through the lower atmosphere at one aerosol scale height.
+// The dome supplies the background and the brightness scale for each set.
+fn ds_low_sun(dir: vec3<f32>) -> vec3<f32> {
+    let sun = frame.sun_dir.xyz;
+    let low = smoothstep(-0.02, 0.0, sun.y) * (1.0 - smoothstep(0.04, 0.24, sun.y));
+    if low <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let through = transmittance(EARTH_RADIUS + MIE_SCALE_HEIGHT, sun.y);
+    let phase = mie_phase(clamp(dot(dir, sun), -1.0, 1.0)) / mie_phase(1.0);
+    let beam = frame.data_sky.sun_color.rgb * through;
+    return beam * (0.42 * low * phase * frame.weather.cloud_map2.z);
+}
+
 // In-scattered radiance (for a sun illuminance of 1) and transmittance along a ray that
 // starts at radius `r` with view cosine `mu`, sun cosine `mu_s` and view-sun cosine `nu`,
 // over `ray_length` metres in `steps` quadratically spaced steps (single scattering with
