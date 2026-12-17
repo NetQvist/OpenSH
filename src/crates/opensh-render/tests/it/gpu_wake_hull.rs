@@ -328,7 +328,10 @@ fn gpu_wake_foam_from_below_fogs_with_distance() {
         wakes: false,
         ..EffectsSettings::default()
     });
-    let without = render_below(&mut r, 6.0, 60.0, 1.0);
+    // (Exposed as the game's under-water metering about does: at the manual daylight
+    // exposure the view is near black, about 18 of 255, and the foam's sub-level
+    // differences fall to the 8-bit steps.)
+    let without = render_below(&mut r, 6.0, 60.0, 8.0);
     r.set_effects_settings(EffectsSettings {
         kelvin_waves: false,
         ..EffectsSettings::default()
@@ -350,7 +353,7 @@ fn gpu_wake_foam_from_below_fogs_with_distance() {
         wakes: &wakes,
         ..EffectsFrame::default()
     }));
-    let with = render_below(&mut r, 6.0, 60.0, 1.0);
+    let with = render_below(&mut r, 6.0, 60.0, 8.0);
     // Per band of rows over the trail (the middle fifth), the mean brightening.
     let n = SIZE / 2;
     let band = |y0: u32, y1: u32| {
@@ -364,8 +367,8 @@ fn gpu_wake_foam_from_below_fogs_with_distance() {
     };
     let bands: Vec<f32> = (0..8).map(|i| band(i * n / 16, (i + 1) * n / 16)).collect();
     eprintln!("wake from below, contrast by band (top = overhead): {bands:?}");
-    // (About 1.1 close overhead, 0.3 some 50 m off, 0.07 at the far end.)
-    assert!(bands[1] > 0.5, "the wake shows overhead: {bands:?}");
+    // (About 3.5 close overhead, 1.2 some 50 m off, 0.3 at the far end.)
+    assert!(bands[1] > 1.5, "the wake shows overhead: {bands:?}");
     assert!(
         bands[6] < 0.5 * bands[1],
         "the far wake is fogged: {bands:?}"

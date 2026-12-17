@@ -343,8 +343,10 @@ of the same zone ends the earlier one. See `simulation/fires.md`, "Named effects
 `FuelExplosion` names (stock and OAE both; GWX has no fuel line). On a
 `CargoExplosionEffect` event the tracker plays that effect as a point effect
 (`PointEffectKind::Data`) at the zone's centre in the mission frame (it does not ride the hull:
-the blast is short), scaled by `size / 4 m` clamped to 0.5 to 3 (*our choice*: the
-specification gives no scale; `twoteam/behaviour_spec_two_team.md` 6.8 (D/A)). An unknown name
+the blast is short), once at its library size, unscaled (the zone's size sets the blast's
+strength and reach in the simulation, not the picture; `twoteam/behaviour_spec_two_team.md`
+6.8 (A)). An unknown name
 is logged once and skipped. Ship fires are drawn from the snapshot's fire spots, one per
-zone, so a repeated `FireStarted` with a new kind replaces the zone's fire without a second
+zone, each at a random spot on the top of the zone's box and sized by the damage level only
+(the box's size scales neither the fire nor its smoke), so a repeated `FireStarted` with a new kind replaces the zone's fire without a second
 one.

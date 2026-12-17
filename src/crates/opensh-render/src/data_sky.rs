@@ -459,12 +459,13 @@ fn resample(pixels: &mut [u8], at: usize, w: usize, (tw, th): (usize, usize), sr
 /// Tiles per side of the moon atlas: 16 phases, new moon first, the full moon at the middle
 /// (tile 8), the waning crescent last (as the data's picture is drawn).
 pub const MOON_ATLAS_TILES: u32 = 4;
-/// The sun's elevation (degrees) below which the moon picture starts to show
-/// (twoteam/behaviour_spec_two_team.md 5.5 (A): "more than about 10 degrees below").
-pub const MOON_FADE_START_DEG: f32 = -10.0;
-/// Degrees of further sun depression over which the moon picture fades in fully. *Our
-/// choice* (the specification gives no ramp).
-pub const MOON_FADE_RANGE_DEG: f32 = 3.0;
+/// The sun's elevation (degrees) at and above which the moon picture is not shown
+/// (twoteam/behaviour_spec_two_team.md 5.5 (A?): none from 10 degrees above the horizon).
+pub const MOON_FADE_START_DEG: f32 = 10.0;
+/// The sun's elevation (degrees) at and below which the moon picture is fully opaque (5.5
+/// (A?): "full from 10 degrees below"; half at sunset). The ramp between is linear (*our
+/// choice*: the specification gives only the three points).
+pub const MOON_FADE_END_DEG: f32 = -10.0;
 
 /// The moon atlas tile for the moon's place `cycle` in its synodic cycle (0 and 1 = new,
 /// 0.5 = full): the tiles run in the cycle's order, 16 to a cycle.
@@ -478,10 +479,12 @@ pub fn moon_tile(cycle: f32) -> u32 {
     ((c * tiles + 0.5).floor() as u32) % (MOON_ATLAS_TILES * MOON_ATLAS_TILES)
 }
 
-/// The moon picture's opacity 0..1 with the sun at `sun_elevation_deg`: none until the sun
-/// is [`MOON_FADE_START_DEG`] below the horizon, full [`MOON_FADE_RANGE_DEG`] deeper.
+/// The moon picture's opacity 0..1 with the sun at `sun_elevation_deg`: none while the sun
+/// is [`MOON_FADE_START_DEG`] or more above the horizon, half at the horizon, full from
+/// [`MOON_FADE_END_DEG`] below it.
 pub fn moon_opacity(sun_elevation_deg: f32) -> f32 {
-    ((MOON_FADE_START_DEG - sun_elevation_deg) / MOON_FADE_RANGE_DEG).clamp(0.0, 1.0)
+    ((MOON_FADE_START_DEG - sun_elevation_deg) / (MOON_FADE_START_DEG - MOON_FADE_END_DEG))
+        .clamp(0.0, 1.0)
 }
 
 /// The cloud layer's fog share at a point of the cloud dome `depth` (its distance over the

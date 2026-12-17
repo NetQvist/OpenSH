@@ -43,7 +43,8 @@ pub(crate) struct WeatherUniforms {
     pub moon_sky: [f32; 4],
     /// Celestial → world rotation columns; `stars_x.w`: star brightness (0 = off);
     /// `stars_y.w`: how much the sky pass dims the overcast sky (1 − [`OVERCAST_SKY_SEEN`] at
-    /// full share, 0 for none).
+    /// full share, 0 for none); `stars_z.w`: how dark the sky is for the eye
+    /// ([`dark_sky_visibility`]).
     pub stars_x: [f32; 4],
     pub stars_y: [f32; 4],
     pub stars_z: [f32; 4],

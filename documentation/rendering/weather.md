@@ -248,10 +248,10 @@ during the mission) belong to the simulation; the renderer only draws the curren
   (the real radiance 2.1·10⁻⁶ of the sun, Lommel–Seeliger shading from the true sun
   direction, a few maria and earthshine). The moonless sky has an
   art-directed glow tuned to the night sky observed in screenshots of the original (`notes/observed/presentation/environment.md`; sRGB ≈ 4, 5, 7 at the exposure
-  limit). Stars: a procedural catalogue in a celestial cube map (192 cells per face edge,
-  3.2 % filled, about 7 000 stars, magnitudes from N(<m) ∝ 10^(m/2)), splatted as one-pixel
-  Gaussians, rotated with latitude and sidereal time, dimmed by the air and hidden by
-  clouds. Twilight glow (`weather::twilight_glow`, *art direction*): a direction-less
+  limit). Stars, Milky Way, airglow and the twilight arch: the 5 044 real stars down
+  to magnitude 6, binned by cell, rotated with latitude and sidereal
+  time, dimmed by the air and hidden by clouds, the faint ones and the Milky Way washed out
+  by moonlight and twilight (`weather::dark_sky_visibility`); each frame each star has a one in five chance of being drawn at a random 60-100 % of its size (the sky shimmers at the frame rate, twoteam/behaviour_spec_two_team.md 5.4 (A)); all in `sky.md`, "Stars". Twilight glow (`weather::twilight_glow`, *art direction*): a direction-less
   radiance added with the night glow (so to the sky, the sea's reflections, the water body's
   scale and the ambient), 1.5·10⁻³ of the sun's top-of-atmosphere value at 4° below the
   horizon, × 1.35 per degree higher, fading out above −2…+2° (the sky model takes over) and
@@ -278,7 +278,7 @@ during the mission) belong to the simulation; the renderer only draws the curren
 | `SPRAY_WIND`, `SPRAY_VISIBILITY_M` | 11 → 25 m/s, 2.5 km | guess |
 | Cloud optical depths, bases | 10/24/60, 1500/700/450 m | physics (typical cumulus, stratus, nimbostratus) |
 | `OVERCAST_TINT` | 0.88, 1.00, 1.32 (linear) | observed in storm screenshots of the original |
-| `MOON_LIGHT_RATIO`, `NIGHT_SKY_RATIO`, `STAR_RATIO` | 4·10⁻⁴; (1.4, 1.6, 2.0)·10⁻⁵; 4·10⁻⁷ | art direction tuned on observed screenshots of the original below at the auto-exposure limit of the time (`max_ev` 8; now 10, `lighting.md`); moon and blue lowered after the daylight comparison and the night bridge (the original shows no moonlit scene, near-grey night skies) |
+| `MOON_LIGHT_RATIO`, `NIGHT_SKY_RATIO`, `STAR_RATIO` | 4·10⁻⁴; (1.4, 1.6, 2.0)·10⁻⁵; 4·10⁻⁷ (a magnitude-0 star; the night sky's own values, `sky.md` "Stars") | art direction tuned on observed screenshots of the original below at the auto-exposure limit of the time (`max_ev` 8; now 10, `lighting.md`); moon and blue lowered after the daylight comparison and the night bridge (the original shows no moonlit scene, near-grey night skies) |
 | `TWILIGHT_AT_4`, `TWILIGHT_FALL_PER_DEG`, `TWILIGHT_END_DEG` | 1.5·10⁻³, 1.35, −12.5…−10° | art direction (daylight comparison) |
 | `TWILIGHT_SKY_GAIN` | 5 (sun 6.5–7.7° down) | our fit (daylight comparison, 21:00) |
 | `HAZE_DRAWN_SHARE`, `FOG_NEAR_SHARE` | 1, 0.3 | our fits (daylight comparison) |
@@ -287,7 +287,7 @@ during the mission) belong to the simulation; the renderer only draws the curren
 | `OVERCAST_DECK_RADIANCE`, `OVERCAST_EXPOSURE` | 1.2, 0.75 | art direction (daylight comparison) |
 | `OVERCAST_SKY_SEEN`, `OVERCAST_SUN` | 0.45 (model sky only); sun 15° → 35° | our fit (daylight comparison, overcast noon) |
 | `MOON_SUN_RATIO` | 2.1·10⁻⁶ | physics |
-| `MOON_FADE_START_DEG`, `MOON_FADE_RANGE_DEG` | −10°, 3° (`data_sky.rs`) | 10°: twoteam/behaviour_spec_two_team.md 5.5 (A); the 3° ramp is our choice |
+| `MOON_FADE_START_DEG`, `MOON_FADE_END_DEG` | +10°, −10° (`data_sky.rs`) | twoteam/behaviour_spec_two_team.md 5.5 (A): none from 10° above, half at sunset, full from 10° below, a straight line between |
 
 ### Cost
 

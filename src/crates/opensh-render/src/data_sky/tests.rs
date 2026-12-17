@@ -183,7 +183,7 @@ fn night_band_colour_does_not_blow_up_the_scale() {
 }
 
 #[test]
-fn the_moon_picture_follows_the_phase_and_fades_in_below_ten_degrees() {
+fn the_moon_picture_follows_the_phase_and_fades_in_from_ten_above_to_ten_below() {
     // New, first quarter, full, last quarter, and the cycle's end.
     assert_eq!(moon_tile(0.0), 0);
     assert_eq!(moon_tile(0.25), 4);
@@ -192,6 +192,7 @@ fn the_moon_picture_follows_the_phase_and_fades_in_below_ten_degrees() {
     assert_eq!(moon_tile(0.99), 0);
     assert_eq!(moon_opacity(20.0), 0.0);
     assert_eq!(moon_opacity(MOON_FADE_START_DEG), 0.0);
-    assert_eq!(moon_opacity(MOON_FADE_START_DEG - MOON_FADE_RANGE_DEG), 1.0);
+    assert!((moon_opacity(0.0) - 0.5).abs() < 1e-6, "half at sunset");
+    assert_eq!(moon_opacity(MOON_FADE_END_DEG), 1.0);
     assert_eq!(moon_opacity(-40.0), 1.0);
 }

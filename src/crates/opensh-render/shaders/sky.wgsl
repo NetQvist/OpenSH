@@ -7,9 +7,9 @@
 // Group 0 (`frame`) comes from frame.wgsl, the weather from weather.wgsl and the
 // atmosphere model from atmosphere.wgsl, all prepended by the renderer.
 //
-// Weather and night (weather.wgsl): the moonlit atmosphere (the same model lit by the
-// moon), the night sky's glow, the stars and the moon's disc behind the cloud deck, then
-// the fog along the ray.
+// Weather and night (weather.wgsl, sky_stars.wgsl): the moonlit atmosphere (the same model
+// lit by the moon), the night sky's glow, airglow, twilight arch, Milky Way, stars and the
+// moon's disc behind the cloud deck, then the fog along the ray.
 
 const VIEW_STEPS: u32 = 24u;
 // Steps of the moonlit atmosphere (dim: fewer suffice).
@@ -230,7 +230,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let pic = ds_sky(view);
         let air = transmittance(r, mu);
         let ray = vec3<f32>(view.x, mu, view.z);
-        var sky = pic.rgb * pic.a + (wx_stars(view, pixel) + ds_moon_or_disc(view, pixel)) * air * (1.0 - pic.a);
+        var sky = pic.rgb * pic.a + (sky_night(view, mu, pixel, air, false) + ds_moon_or_disc(view, pixel) * air) * (1.0 - pic.a);
         sky = mix(sky, frame.data_sky.band_color.rgb, ds_band(el));
         sky += ds_low_sun(ray);
         if wx_layer_on() {
@@ -279,7 +279,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     if !ground {
         let air = transmittance(r, mu);
-        color += (wx_stars(view, pixel) + wx_moon_disc(view, pixel)) * air;
+        color += sky_night(view, mu, pixel, air, true) + wx_moon_disc(view, pixel) * air;
         // The clouds in front of all of it.
         if sky_has_clouds(deck) {
             color = sky_clouded(color, view, deck, deck_dx, deck_dy, in.clip.xy);

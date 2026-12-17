@@ -176,7 +176,10 @@ fn night_light(
         let m = n.celestial_to_world;
         u.stars_x = m.x_axis.extend(sun_top * STAR_RATIO).to_array();
         u.stars_y = m.y_axis.extend(0.0).to_array();
-        u.stars_z = m.z_axis.extend(0.0).to_array();
+        u.stars_z = m
+            .z_axis
+            .extend(dark_sky_visibility(sun, moon_dir))
+            .to_array();
         u.night_sky = night_sky.extend(0.0).to_array();
     }
     let moon_up = moon_dir.y.max(0.0);

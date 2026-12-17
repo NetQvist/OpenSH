@@ -152,3 +152,24 @@ pub fn twilight_glow(sun_y: f32, haze: Option<Vec3>) -> Vec3 {
 /// top-of-atmosphere illuminance. *Art direction* (about 4000× the real ratio), so the
 /// brightest stars show as near-white points at the night exposure, as observed.
 pub(super) const STAR_RATIO: f32 = 4.0e-7;
+
+/// How dark the sky is for the eye (1 on a moonless night after astronomical twilight),
+/// for the Milky Way's contrast and the faintest stars seen (`sky_stars.wgsl`: the limiting
+/// magnitude is 6 + 1.25 log10 of it). Twilight: the limit rises half a magnitude per degree
+/// the sun is above 18° down (about magnitude 3 at 12° down); moonlight: a moon high in the
+/// sky at full phase brightens the sky about twelvefold (limit about 4.6), less by its phase
+/// law and as it sinks towards the horizon. *Our choice*, after the usual naked-eye limits
+/// (6 on a dark night, about 4.5 under a full moon, 3 at the end of nautical twilight).
+pub fn dark_sky_visibility(sun: Vec3, moon: Vec3) -> f32 {
+    let e = sun.y.clamp(-1.0, 1.0).asin().to_degrees();
+    let twilight = 10f32.powf(-0.8 * (0.5 * (e + 18.0)).max(0.0));
+    let moon = moon.try_normalize().unwrap_or(Vec3::NEG_Y);
+    let moon_e = moon.y.clamp(-1.0, 1.0).asin().to_degrees();
+    let phase = moon_phase_brightness(moon_phase_angle_deg(sun, moon));
+    let lit = MOON_WASH * phase * smoothstep(-2.0, 25.0, moon_e);
+    (twilight / (1.0 + lit)).clamp(0.0, 1.0)
+}
+
+/// A full moon high in the sky raises the sky's brightness for the eye by 1 + this
+/// ([`dark_sky_visibility`]).
+const MOON_WASH: f32 = 11.0;

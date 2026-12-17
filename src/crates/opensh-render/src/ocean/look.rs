@@ -35,7 +35,7 @@ pub struct WaterLook {
     /// the reflectance at grazing is `reflect_min + reflect_max`, at most 1).
     pub reflect_max: f32,
     /// Exponent of `(1 − cos θ)` of the rise (Schlick: 5; the data's `FresnelCoef`); the
-    /// low angles' ramp (`ocean.wgsl` `fresnel_look`) lifts it near the horizon.
+    /// low angles' curve (`ocean.wgsl` `fresnel_look`) lifts it near the horizon.
     pub fresnel_power: f32,
     /// The wake foam's colour (sRGB `0..1`; the tables' `ShipWakeAboveWaterColor`): the
     /// foam takes its hue, its brightness stays the frame's light on it

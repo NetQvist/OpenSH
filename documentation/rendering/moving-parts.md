@@ -69,8 +69,8 @@ model loads.
 ### Wrecked guns
 
 A mount whose health is nil is shown as a wreck (`twoteam/behaviour_spec_two_team.md` 7.4
-(A): wrecked guns are swapped for their `Damage_` library model, the intact gun sinks into
-the deck).
+(A): wrecked guns are swapped for their library wreck model, the intact gun vanishes at once;
+the wreck copies the gun's turn once, at the destruction).
 
 - **Which mount**: `MountTarget::wrecked` (`mount_targets`) is `mount_health <= 0`: a ship's
   or aircraft's mount shot to pieces, a boat's station whose equipment is destroyed or not
@@ -79,20 +79,23 @@ the deck).
   swapped (a destroyed site stops drawing its guns' motion only).
 - **Which model** (assembly, `UnitOptions::wrecks`, on in the game's world and off for a
   model drawn on its own): when a library gun is mounted, `add_library_wreck` mounts a wreck
-  beside it on the same mount point and records its root in `Turret::wreck`: the root of the
-  gun's `Damage_` library file (`LibraryIndex::wreck_of`: file name `Damage_<gun>` compared
-  without underscores and case, so `88mm_UDeck_Gun_High` finds `Damage_88mmUDeck_Gun_High`;
-  stock: the 2 cm twin, the 3.7 cm and the 8.8 cm), else the library root the gun's
-  `ObjectRemains` controller names (`notes/formats/controllers/dat-effects.md`; the other
-  boat guns' `…01_DM` copies, GWX ships' `…_destroyed`). A gun with neither keeps its intact
-  model. The wreck's camera dummies, crew graphs and clips are dropped (they would stand in
+  beside it on the same mount point and records its root in `Turret::wreck`: the library
+  root the gun's `ObjectRemains` controller names, looked up among all library files
+  (`LibraryIndex::find`; `notes/formats/controllers/dat-effects.md`: the stock guns' `…01` /
+  `…01_DM` copies, GWX ships' `…_destroyed`; twoteam/behaviour_spec_two_team.md 7.4 (A)). The
+  separate `Damage_*` library files are named by no controller and are not used. A gun
+  without the controller, or whose name no library root carries, keeps its intact model. The wreck's camera dummies, crew graphs and clips are dropped (they would stand in
   for the intact gun's).
 - **Drawing** (`world::guns::pose_wrecks`, after the gun lays): the wreck's instances are
   shrunk to a point while the mount is whole; once wrecked the intact gun (its root's whole
-  subtree, base included) sinks along the model's down axis by its own height over
-  `WRECK_SINK_TIME` (4 s, *guess*, `open-values/rendering-world.md`) and is gone at the end;
-  the wreck stands from the start in its place. The wrecked mount stays at rest, `GunAims`
-  keeps the share per rig (`sunk_of`). A ship broken in two keeps its intact guns and hides
+  subtree, base included) vanishes at once (7.4 (A)) and the wreck stands in its place, turned
+  by the training the gun had when it was destroyed (`GunAims` keeps that lay and the gone
+  share per rig, `sunk_of`, 0 or 1; the wreck is a still model afterwards and does not turn
+  on). The elevation goes only to named parts of the wreck; no wreck model has a part named by
+  an `ObjectRemains` entry on a moving part (in any set), so only the turn is copied.
+  Not built: the spec's loose-piece and drop-through-the-deck branches (the drop-through only
+  for a gun with neither collision spheres in its `.zon` nor an `ObjectRemains` entry; such a
+  gun keeps its intact model). A ship broken in two keeps its intact guns and hides
   the wrecks.
 
 In a career the player's boat carries the conning tower and guns of its fit
@@ -245,16 +248,15 @@ renderer.set_launches(Some(&LaunchFrame {
 - **Game side** (`opensh/src/launch.rs`, the record in `opensh-present/src/launch.rs`):
   `record` keeps each `TorpedoFired` event (the effects tracker, for 9 s); `visuals` places
   each at its tube's mouth on the shooter's model (`World::tube_mouth`) in the render frame,
-  along the tube's axis raised by `LAUNCH_RISE` (6°). The simulation launches the torpedo at
-  once from the bow at its running speed; `adjust_poses` draws it instead coming out of the
-  mouth along the launch path (`launch::travel`: still until 0.65 s, up to speed over
-  0.3 s) and blends it onto its simulated track between 1.5 and 2.5 s. Only the picture
-  moves. For the trails it hands the renderer the screws' recent path of the nearest 16
-  running torpedoes within 600 m (`MAX_TRAILS`, `TRAIL_RANGE`): the drawn tail now, then a
-  point every 0.1 s for 6 s (`TRAIL_STEP`, `TRAIL_SPAN`) from the effects tracker's
-  position samples older than the shown time (`trail_samples`: the drawn pose is the newest
-  point; the latest snapshot lies ahead of it, as the display clock runs behind), blended onto the launch path's tail while the drawn torpedo is, and the
-  time the screws left the tube.
+  along the tube's axis raised by `LAUNCH_RISE` (6°). The torpedo itself is drawn where the
+  simulation has it (it starts in its tube and slides out over the eject time,
+  `simulation/weapons.md`), with no launch timing of its own. For the trails it hands the
+  renderer the screws' recent path of the nearest 16 running torpedoes within 600 m
+  (`MAX_TRAILS`, `TRAIL_RANGE`): the drawn tail now, then a point every 0.1 s for 6 s
+  (`TRAIL_STEP`, `TRAIL_SPAN`) from the effects tracker's position samples older than the
+  shown time (`trail_samples`: the drawn pose is the newest point; the latest snapshot lies
+  ahead of it, as the display clock runs behind), only where the screws are out of the
+  tube's mouth.
 - **Eject cloud**: the eject generator drawn through the data-effect path
   (`data_effect::emit`) from the mouth, turned so its forward axis (−z) runs along the tube,
   left behind as the boat moves, fading at the surface. Its six bitmaps (dense fine bubbles

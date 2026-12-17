@@ -129,17 +129,24 @@ from the data ("From the data").
   (`water_glow`). Inside it the unpolarised Fresnel equations blend the reflection
   and transmission using both ray angles. The window's light is `UNDERSIDE_WINDOW_GAIN`
   0.4 of the sky and sun (not the radiance gain n² = 1.8), fades in over `UNDERSIDE_RIM_SOFT`
-  0.35 of the refracted ray's height above the horizon (a soft, wave-broken rim) and has
-  come down through the water like all daylight (`exp(−K_d·d)` over the distance to the
-  surface point: blue-grey close under, a dim lighter patch some tens of metres down); the
+  0.35 of the refracted ray's height above the horizon (a soft, wave-broken rim). What the
+  surface sends down to the eye has come down through the water like all daylight: the
+  window's light by `exp(−K_d·d)` over the view ray, the mirror's glow by `exp(−K̄·reach)`
+  (its hue kept), `reach` the view ray's length but no more than the window's longest slant
+  to the eye's depth (`depth / 0.666`, `UNDERSIDE_WINDOW_COS`: the ray's length grows
+  without end towards the horizon, the eye's depth does not), so window and mirror keep
+  the ratio they have at the surface. The surface is blue-grey close under, a bright
+  window in a dim mirror at 10–15 m, a soft lighter window some 25 m down, and by 50 m
+  only the water's own glow and the shafts, brighter towards the sun, with no rim
+  ("Circles round the camera"); the
   sun's spot is widened (`UNDERSIDE_SUN_SPREAD` 0.01 slope variance) and bounded
   (`UNDERSIDE_SUN_MAX` 4, the hue kept). Wake foam overhead is a pale sheet in the data's
   `ShipWakeUnderWaterColor` (`effects/wake-foam-trail.md`, "Foam from below"); the
   whitecaps are the same patches as seen from above (`whitecaps`, `ocean.md` "whitecaps",
   at their opacity there, `WHITECAP_OPACITY` 0.5) in the same colour and light, one foam
   layer with the wake's (the larger cover). Foam only lightens the water behind it, in that
-  water's hue: its brightness against the water's from 1 to at most
-  `UNDERSIDE_FOAM_OVER_WATER` 1.6 (the lit foam's own colour, through tens of metres of
+  water's hue: its brightness against the water's at the surface (the mirror undimmed)
+  from 1 to at most `UNDERSIDE_FOAM_OVER_WATER` 1.6 (the lit foam's own colour, through tens of metres of
   water, lost its red and drew saturated blue blotches over a 14 m/s sea). The foam's rows of the wake uniforms are written whenever they change,
   with or without wakes (`pass/ocean/foam.rs`, `write_wakes`). Then the water between
   camera and surface (`water_fog`), the foam with the rest: the wake fades into the
@@ -225,11 +232,31 @@ from the data ("From the data").
   15 m/s sea 4 m down, looking at the surface 10 m off: 2881 of 24 576 pixels outside the
   window brighter with foam than without, none darker; a subtle mottle, at most 2 % brighter
   there, as sparse as the whitecaps above), `gpu_wake_foam_from_below_fogs_with_distance`
-  (6 m down along a trail: the foam's contrast against the surface beside it about 1.1 grey
-  levels overhead, 0.3 some 50 m off, 0.07 at the far end, though the trail is densest
-  there). Cost of the whitecaps from below: about 0.2 ms at 1920×1080 looking up at the
+  (6 m down along a trail, at the under-water exposure: the foam's contrast against the
+  surface beside it about 3.5 grey levels overhead, 1.2 some 50 m off, 0.3 at the far end,
+  though the trail is densest there). Cost of the whitecaps from below: about 0.2 ms at 1920×1080 looking up at the
   surface (2.33–2.39 against 2.15–2.16 ms, best of 30 headless frames, GPU shared with other
   work); none above the water (the frames byte for byte the same).
+- <a id="circles-round-the-camera"></a>**Circles round the camera** (what to check when a
+  term depends on the view angle alone): a term that switches at a fixed angle from the
+  vertical draws a circle on the sea that follows the camera and grows with its height or
+  depth. Two did:
+  - *From below*: only the window's light was dimmed with the way down (`exp(−K_d·d)`),
+    the mirror round it kept the glow of the water just under the surface. The data's view
+    extinction (0.0121 /m) is a ninth of the daylight's falloff (0.11 /m), so from some
+    15 m down (away from the sun; at night from shallower still) the mirror outshone the window: a
+    dark disc 97° wide overhead, with the waves' ragged rim, in a lighter, textured
+    surface. Now both fade alike ("The surface from below"); the price is a dimmer mirror
+    under 10 m too (0.37 of its glow at 6 m, 0.22 at 9 m: the surface's streaks seen along
+    the water are fainter), the wake's and the whitecaps' foam kept as bright as before.
+  - *From above*: the sea's reflection ended at 20° over the facet (`ocean.md` "Shading",
+    the low angles' curve), so a calm sea showed a dark disc 2.75 camera heights in radius
+    under the camera, the pale reflected sky beginning at its edge. The curve now has no
+    end.
+  - Stills before | after (game headless, stock slice, local):
+    `tools/local/game/watercircle/pair_*.jpg` (looking up from 49 m, `up_*`, from 6, 13
+    and 26 m, `sh*`, under the own wake, `wake*`, and at night; a calm sea from 40–70 m
+    up, `above_c`, `camp`, `low19`).
 - **Not yet**: the waterline meniscus, the original's band of dark specks along the
   waterline.
 - **The dived boat close up** (`tools/local/uwhull/`, game headless, the VIIC at periscope

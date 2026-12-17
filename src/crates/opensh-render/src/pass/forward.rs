@@ -40,6 +40,10 @@ pub(crate) struct ForwardPass {
     sky_clouds_layout: wgpu::BindGroupLayout,
     /// The sky's group 2: the data's cloud banks' picture (`pass::sky_banks`).
     sky_banks_layout: wgpu::BindGroupLayout,
+    /// The sky's group 3: the night sky's stars by cell (`weather::star_grid`,
+    /// `sky_stars.wgsl`), made once.
+    sky_stars_layout: wgpu::BindGroupLayout,
+    sky_stars: wgpu::BindGroup,
     /// MSAA sample count of the pipelines.
     samples: u32,
     /// The main view's opaque and masked draws as a render bundle (`frame.md`, "Render
@@ -169,11 +173,11 @@ impl ForwardPass {
             ],
         });
         let sky_banks_layout = super::sky_banks::sky_layout(device);
+        let (sky_stars_layout, sky_stars) = sky_stars_group(device);
         let sky = sky_pipeline(
             device,
             &frame_layout,
-            &sky_clouds_layout,
-            &sky_banks_layout,
+            [&sky_clouds_layout, &sky_banks_layout, &sky_stars_layout],
             samples,
         );
         let mut pass = Self {
@@ -185,6 +189,8 @@ impl ForwardPass {
             sky,
             sky_clouds_layout,
             sky_banks_layout,
+            sky_stars_layout,
+            sky_stars,
             samples,
             bundle: DrawBundle::default(),
         };
@@ -199,8 +205,11 @@ impl ForwardPass {
         self.sky = sky_pipeline(
             device,
             &self.frame_layout,
-            &self.sky_clouds_layout,
-            &self.sky_banks_layout,
+            [
+                &self.sky_clouds_layout,
+                &self.sky_banks_layout,
+                &self.sky_stars_layout,
+            ],
             samples,
         );
     }
@@ -359,6 +368,7 @@ impl ForwardPass {
             pass.set_pipeline(&self.sky);
             pass.set_bind_group(1, clouds, &[]);
             pass.set_bind_group(2, banks, &[]);
+            pass.set_bind_group(3, &self.sky_stars, &[]);
             pass.draw(0..3, 0..1);
         }
         self.draw_batches(&mut pass, cx, blended, stats);
@@ -466,20 +476,74 @@ fn forward_pipeline(
     })
 }
 
+/// The sky's group 3: the star grid's two read-only storage buffers (`sky_stars.wgsl`),
+/// uploaded at creation.
+fn sky_stars_group(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
+    use wgpu::util::DeviceExt;
+    let entry = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("sky stars"),
+        entries: &[entry(0), entry(1)],
+    });
+    let grid = crate::weather::star_grid();
+    let stars = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("sky stars"),
+        contents: bytemuck::cast_slice::<crate::weather::GpuStar, u8>(&grid.stars),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let cells = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("sky star cells"),
+        contents: bytemuck::cast_slice(&grid.cell_starts),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("sky stars"),
+        layout: &layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: stars.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: cells.as_entire_binding(),
+            },
+        ],
+    });
+    (layout, group)
+}
+
+/// The sky pipeline; `groups` are its groups 1-3 (clouds, cloud banks, stars).
 fn sky_pipeline(
     device: &wgpu::Device,
     frame_layout: &wgpu::BindGroupLayout,
-    clouds_layout: &wgpu::BindGroupLayout,
-    banks_layout: &wgpu::BindGroupLayout,
+    groups: [&wgpu::BindGroupLayout; 3],
     samples: u32,
 ) -> wgpu::RenderPipeline {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("sky.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(with_frame!("atmosphere.wgsl", "sky.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(
+            with_frame!("atmosphere.wgsl", "sky_stars.wgsl", "sky.wgsl").into(),
+        ),
     });
+    let [clouds_layout, banks_layout, stars_layout] = groups;
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("sky"),
-        bind_group_layouts: &[Some(frame_layout), Some(clouds_layout), Some(banks_layout)],
+        bind_group_layouts: &[
+            Some(frame_layout),
+            Some(clouds_layout),
+            Some(banks_layout),
+            Some(stars_layout),
+        ],
         immediate_size: 0,
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {

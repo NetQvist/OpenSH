@@ -29,5 +29,6 @@ pub mod parallel;
 pub mod quiet;
 pub mod rng;
 pub mod sea_scale;
+pub mod stars;
 pub mod units;
 pub mod visibility;

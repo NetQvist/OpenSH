@@ -128,9 +128,11 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   - sky reflection by the water look's curve `bias + intensity · rise`, the bias (the data's
     `ReflBias`, scaled) added at every angle, not a floor, the intensity the wind band's
     `ReflIntensity` (twoteam/behaviour_spec_two_team.md 5.12 (A)), at most 1. The rise is
-    the larger of `(1 − cos θ)^p` and the low angles' ramp `1 − smoothstep(0, 20°, e)` of the
+    the larger of `(1 − cos θ)^p` and the low angles' curve `1 / (1 + (e / 10°)^2.5)` of the
     view's elevation `e` over the facet (`REFLECTION_MOSTLY_DEG` 10: the sea mostly reflected
-    sky from about 10° above the horizon down, fully at grazing; spec 5.12 (A), no data key),
+    sky from about 10° above the horizon down, fully at grazing; spec 5.12 (A), no data key;
+    `REFLECTION_TAIL` 2.5, *ours*: water's own reflectance from 17° up, with no end:
+    `under-water.md` "Circles round the camera"),
     with the exponent widened by the unresolved slopes (`p·e^{−2.69σ}`, the exponent of
     Bruneton et al. 2010, eq. 15) and the rise damped by `1 / (1 + 60 σ^1.5)` (their damping
     has 22.7; 60 is *our fit* to the daylight comparison with the original: the far sea

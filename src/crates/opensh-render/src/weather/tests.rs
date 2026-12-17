@@ -64,9 +64,10 @@ fn mission_levels_map_to_weather() {
         month: Some(1),
         ..Default::default()
     };
+    // No snow in any set: arctic seas get the same rain (twoteam 5.6 (A)).
     assert_eq!(
         Weather::from_mission(&arctic).precipitation,
-        PrecipitationKind::Snow
+        PrecipitationKind::Rain
     );
     let summer = MissionWeather {
         month: Some(7),
@@ -455,4 +456,58 @@ fn thin_layer_turns_the_deck_on_in_clear_weather() {
     // Its mean opacity takes its share of the sun.
     assert!((on.cloud_map2[2] - 0.9).abs() < 1e-5, "{:?}", on.cloud_map2);
     assert!(lit.ambient_fill.is_finite());
+}
+
+/// The star grid holds every star of the night sky, each in its own cell and in every cell
+/// a pixel within its reach falls in; the shader's cell arithmetic and constants are ours.
+#[test]
+fn star_grid_finds_every_star_near_it() {
+    use super::stars::{STAR_CELLS_PER_EDGE, STAR_REACH_DEG, star_cell};
+    let grid = star_grid();
+    let cells = (6 * STAR_CELLS_PER_EDGE * STAR_CELLS_PER_EDGE) as usize;
+    assert_eq!(grid.cell_starts.len(), cells + 1);
+    assert!(grid.cell_starts.windows(2).all(|w| w[0] <= w[1]));
+    assert_eq!(*grid.cell_starts.last().unwrap() as usize, grid.stars.len());
+    let all = opensh_core::stars::night_sky_stars();
+    assert!(grid.stars.len() >= all.len() && grid.stars.len() < all.len() * 3);
+    let in_cell = |c: u32, id: u32| {
+        let r = grid.cell_starts[c as usize] as usize..grid.cell_starts[c as usize + 1] as usize;
+        grid.stars[r].iter().any(|s| s.packed & 0xffff == id)
+    };
+    for (i, s) in all.iter().enumerate().step_by(7) {
+        let (a, d) = (s.0.to_radians(), s.1.to_radians());
+        let dir = Vec3::new(d.cos() * a.cos(), d.cos() * a.sin(), d.sin());
+        let (e1, e2) = dir.any_orthonormal_pair();
+        // Points around it at 0.9 of its reach.
+        for k in 0..16 {
+            let (sa, ca) = (k as f32 * std::f32::consts::FRAC_PI_8).sin_cos();
+            let r = (STAR_REACH_DEG.0 * 0.9).to_radians();
+            let p = (dir + (e1 * ca + e2 * sa) * r.tan()).normalize();
+            assert!(in_cell(star_cell(p), i as u32), "star {i} from {p}");
+        }
+    }
+    let src = include_str!("../../shaders/sky_stars.wgsl");
+    assert!(src.contains(&format!("SKY_STAR_CELLS: u32 = {STAR_CELLS_PER_EDGE}u;")));
+    let airglow = NIGHT_SKY_RATIO / STAR_RATIO;
+    assert!(src.contains(&format!(
+        "SKY_AIRGLOW: vec3<f32> = vec3<f32>({:.1}, {:.1}, {:.1});",
+        airglow.x, airglow.y, airglow.z
+    )));
+}
+
+/// The sky is fully dark only with the sun 18 degrees down and no moon up; a full moon
+/// high up and twilight wash it out.
+#[test]
+fn dark_sky_follows_sun_and_moon() {
+    let sun = |deg: f32| Vec3::new(0.0, deg.to_radians().sin(), -deg.to_radians().cos());
+    let down = Vec3::NEG_Y;
+    assert_eq!(dark_sky_visibility(sun(-25.0), down), 1.0);
+    assert!(dark_sky_visibility(sun(-12.0), down) < 0.01);
+    // A full moon opposite the sun, 25 degrees up.
+    let full = -sun(-25.0);
+    let v = dark_sky_visibility(sun(-25.0), full);
+    assert!((0.05..0.12).contains(&v), "{v}");
+    // A thin crescent near the sun washes out little.
+    let crescent = Vec3::new(0.0, 0.3, -0.95).normalize();
+    assert!(dark_sky_visibility(sun(-25.0), crescent) > 0.6);
 }

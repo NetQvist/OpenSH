@@ -38,6 +38,8 @@ mod frame;
 use frame::*;
 mod settings;
 pub use settings::*;
+mod stars;
+pub(crate) use stars::{GpuStar, star_grid};
 mod state;
 pub(crate) use state::*;
 #[cfg(test)]

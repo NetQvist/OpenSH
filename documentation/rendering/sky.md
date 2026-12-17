@@ -67,9 +67,12 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
 - **The moon**: the sky scene's `Moon` quad (half edge over `SkyObjRadius.MoonRadius` gives its
   angular size, 1.4° half-size in stock) with its 4 × 4 phase atlas (new moon first, full at
   tile 8; `SkyImages::moon`, an atlas layer like the sun's). The tile follows the moon's
-  place in its cycle (`data_sky::moon_tile`, `NightSky::moon_cycle`); the picture fades in
-  once the sun is more than 10° below the horizon, fully 3° deeper (`moon_opacity`; the
-  10° is twoteam/behaviour_spec_two_team.md 5.5 (A), the 3° ramp ours), "up" towards the zenith,
+  place in its cycle (`data_sky::moon_tile`, `NightSky::moon_cycle`); the picture's opacity
+  follows the sun: none at 10° above the horizon, half at the horizon, full from 10° below, a
+  straight line between (`moon_opacity`; twoteam/behaviour_spec_two_team.md 5.5 (A)); the sun's
+  height is its only input, weather, cloud cover and fog do not change the disc's opacity (the
+  cloud layer is drawn over it like over the rest of the sky; whether fog tints it is not
+  settled, 5.5 (A?), so it is not), "up" towards the zenith,
   its radiance the old disc's. It lights nothing (`weather.md`, "Night"). Without the data's
   sky the model's shaded disc is drawn.
 - **Haze band**: the sky scene's `fog` mesh and texture give the band's opacity by
@@ -146,3 +149,81 @@ Without the pictures (the viewer without data, tests) the model's sky is drawn.
 
 MSAA 4x is used when the adapter supports it for `Rgba16Float` and `Depth32Float`, else 1x
 with a warning (`RendererOptions::msaa_samples`). Samplers: trilinear, 16× anisotropic.
+
+## Stars
+
+The night sky (`shaders/sky_stars.wgsl`, prepended to the sky pass only, its group 3) is
+drawn behind the clouds, the haze band and the fog, under the data's sky picture where it
+lets the night through (the picture's alpha) and over the model's night glow without it.
+Graphics are our own choice here (the observer's rule): the aim is a clear night at sea as
+the eye sees it. Its pieces:
+
+- **The stars**: `opensh_core::stars::night_sky_stars` (`NIGHT_SKY_STARS`), the 5 044 real
+  stars down to magnitude 6 (`FAINT_LIMIT_MAG`, the naked eye's limit on a dark night):
+  right ascension and declination J2000 in degrees, visual magnitude, B-V colour index (0.6
+  where the list has none). Source: the public star list `stars.6.json` of the d3-celestial
+  project (BSD-3-Clause licence, Olaf Frohn), which carries the Hipparcos catalogue's data
+  (ESA, free to use with credit); the file header carries the licence's full text, and so does
+  `THIRD-PARTY-NOTICES.md` at the repository root. The table is generated from
+  the list, not edited by hand.
+- **Binning** (`weather::stars`, `star_grid`, made once into two read-only storage buffers by
+  `pass::forward`): the sky is a cube of 6 × 32² cells of about 2.8° (arc-tangent mapped,
+  `star_cell` and the shader's `sky_star_cell` share the arithmetic); every star goes into
+  each cell within 0.5° of it (2.5° for the stars with a glow), so a pixel tests only the
+  stars of its own cell (about 1.5 on average, a few more in the Milky Way). A test,
+  `star_grid_finds_every_star_near_it`, checks that a point within the reach finds its star.
+- **Each star** where `NightSky::celestial_to_world` (`celestial_rotation`: latitude and
+  local sidereal time from the date and time) puts it: a Gaussian 0.55 pixel wide carrying
+  its whole light (sub-pixel placement, anti-aliased), up to 1.3 × wider for the brightest.
+  Brightness: magnitude 1 at 10^(−0.4) × `STAR_RATIO`, the others by 0.75 of their real
+  magnitude difference (`SKY_STAR_GAMMA`: magnitude 6 at 1/32 of magnitude 1, not 1/100, so
+  the faint stars give the sky its grain); one star's peak radiance is capped softly at 2.2 ×
+  a magnitude-1 star's (`SKY_STAR_PEAK`): the bloom has no threshold, so a brighter point
+  would bloom into a disc (`mistakes.md`), and the brightest stars stay brighter by a wider
+  core and a faint glow (stars brighter than magnitude 1.5: 6 % of the light, 3 pixels wide).
+  No crosses or spikes (the naked eye sees none). Colour from B-V (blue-white, white,
+  yellowish, orange, red-orange), subtle and only on the bright stars (faint light is seen
+  without colour; none from magnitude 4).
+- **Shimmer** (twoteam/behaviour_spec_two_team.md 5.4 (A)): every frame each star has a one in
+  five chance (a hash of the star's catalogue index and the frame's animation clock,
+  `wx_hash`) of being drawn smaller, at a random 60-100 % of its size; while the game clock
+  stands still the shimmer stands still too.
+- **How dark the sky is** (`weather::dark_sky_visibility`, in `stars_z.w`): 1 on a moonless
+  night after astronomical twilight; twilight raises the limiting magnitude half a magnitude
+  per degree the sun is above 18° down, and a moon up raises the sky's brightness for the
+  eye 1 + 11 × its phase brightness × its height (full up to 25°). The limiting magnitude is
+  6 + 1.25 log10 of it (about 4.6 under a high full moon, 3 at the end of nautical twilight):
+  fainter stars fade out, and the Milky Way fades by it. The moon still lights nothing in
+  stock and GWX (5.5 (A), `weather.md`), so the moonlit sky's own brightening is not drawn;
+  only what it washes out.
+- **The Milky Way** (`sky_milky_way`): procedural in galactic coordinates
+  (`stars::EQUATORIAL_TO_GALACTIC`, J2000): a band along the galactic plane, wider and
+  brighter towards the galactic centre in Sagittarius with its bulge, brighter again in
+  Cygnus and Aquila, faint towards the anticentre, mottled by value noise; dust: the Great
+  Rift from Cygnus to Ophiuchus just north of the plane, the Ophiuchus clouds, the Coal Sack
+  and patchy lanes along the plane. Grey (no colour at that light), its brightest parts 1.8 ×
+  the airglow's luminance (`SKY_MILKY_WAY`) × how dark the sky is.
+- **Airglow** (`sky_airglow`): the night sky's own faint light, `NIGHT_SKY_RATIO` (in the
+  shader per unit of `STAR_RATIO`, `SKY_AIRGLOW`, kept equal by the test) × 0.5 at the zenith
+  (`SKY_AIRGLOW_GAIN`) rising to 2.3 × that at the horizon (the glowing layer seen edge-on):
+  a dark grey-blue, not black. Over the model's sky only the part above its flat night glow
+  is added.
+- **Twilight arch** (`sky_twilight`): a glow low over the horizon at the sun's azimuth from a
+  sun 6° down to the end of astronomical twilight (gone by 19.8° down), 0.8 airglow
+  luminances at the horizon with the sun 18° down, × 1.7 per degree higher, rising higher as
+  the sun comes up, warm low and blue-grey above. It adds to the data's twilight picture and
+  the direction-less twilight glow (`weather.md`).
+- **Extinction**: the stars and the Milky Way are seen through the air's transmittance along
+  the view (the transmittance table): dimmer towards the horizon, the stars a little redder
+  (half the table's reddening), the Milky Way without colour.
+
+Times: the campaign clock is UTC (`documentation/campaign/layers.md`, `CampaignTime`; the sun
+and moon from `astro` in UTC). On 1941-06-01 at 23:30 UTC off Brest (48.4° N, 4.6° W) the sun
+is 18.8° below the horizon at azimuth 349°: astronomical night only just (at that latitude
+the sun never goes lower than about 19.6° in early June, 18.2° at the solstice), so the arch
+is a faint glow low in the north; at 22:00 (13.3° down, azimuth 328°) it is a clear
+brightening of the north-western horizon.
+
+Cost: a pixel tests about one or two stars and, near the galactic plane, eight octaves of
+value noise; at 1280×720 (`--time-frames`, the bridge at night, the sky over half the view)
+the whole frame takes 4.0–4.2 ms with the land, 2.7–3.0 ms without, on the development GPU.

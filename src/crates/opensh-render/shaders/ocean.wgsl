@@ -627,13 +627,23 @@ fn fresnel_water(cos_theta: f32) -> f32 {
 // is mostly the reflected sky from about 10 degrees above the horizon down, fully at the
 // horizon (twoteam/behaviour_spec_two_team.md 5.12 (A); no data key holds it).
 const REFLECTION_MOSTLY_DEG: f32 = 10.0;
+// How fast the low angles' reflection falls with the elevation `e` over the facet:
+// 1 / (1 + (e / REFLECTION_MOSTLY_DEG)^REFLECTION_TAIL). At 2.5 it is water's own
+// (unpolarised Fresnel, n = 1.34) reflectance from 17 degrees up (0.15 at 20, 0.06 at 30,
+// 0.03 at 40 degrees, against 0.135, 0.061, 0.035) and within 0.015 of the ramp it
+// replaces up to 10 degrees. That ramp, 1 - smoothstep(0, 20 degrees, e), ended at 20
+// degrees: seen from above, a calm sea reflected nothing inside a cone of 70 degrees
+// round the point under the camera, a dark disc with a clear edge that followed the
+// camera (documentation/rendering/ocean.md, "Shading").
+const REFLECTION_TAIL: f32 = 2.5;
 
 // Mean reflectance of the sky in the water by the water look: the look's bias (the data's
 // `ReflBias`, added at every angle, not a floor) plus its intensity (the wind band's
 // `ReflIntensity`) times a rise from straight down to grazing (twoteam/
 // behaviour_spec_two_team.md 5.12 (A)). The rise is the larger of the look's exponent
 // (Schlick's form with the data's `FresnelCoef`; the defaults are water's) and the low
-// angles' ramp: half at REFLECTION_MOSTLY_DEG over the facet, full at grazing. Averaged
+// angles' curve: full at grazing, half at REFLECTION_MOSTLY_DEG over the facet, then
+// falling without an end as water's own reflectance does (REFLECTION_TAIL). Averaged
 // over the slopes the pixel does not resolve (variance `var_v` along the view): the
 // exponent of the fit of Bruneton, Neyret and Holzschuch 2010 (eq. 15, the look's
 // exponent for their 5) widens the rise towards grazing on rough water, and their damping
@@ -647,7 +657,7 @@ fn fresnel_look(cos_theta: f32, var_v: f32) -> f32 {
     let sigma = sqrt(max(var_v, 0.0));
     let c = clamp(cos_theta, 0.0, 1.0);
     let schlick = pow(1.0 - c, f.z * exp(-2.69 * sigma));
-    let low = 1.0 - smoothstep(0.0, 2.0 * radians(REFLECTION_MOSTLY_DEG), asin(c));
+    let low = 1.0 / (1.0 + pow(asin(c) / radians(REFLECTION_MOSTLY_DEG), REFLECTION_TAIL));
     let grazing = max(schlick, low);
     return min(f.x + f.y * grazing / (1.0 + 60.0 * sigma * sqrt(sigma)), 1.0);
 }
@@ -1378,6 +1388,9 @@ const UNDERSIDE_WINDOW_GAIN: f32 = 0.4;
 // Height (sine) over which the window's sky fades in from its rim: the waves and the
 // water blur the edge into a soft band (a hard ring of near-horizon sky before; fitted).
 const UNDERSIDE_RIM_SOFT: f32 = 0.35;
+// Cosine of the window's half-angle from the zenith (the critical angle, sqrt(1 - 1/n²)
+// for WATER_IOR): the longest slant on which the window's light comes down to the eye.
+const UNDERSIDE_WINDOW_COS: f32 = 0.6657;
 // The sun's spot through the window: widened by the water's forward scattering (slope
 // variance added) and bounded (the renderer's units; the noon sun's irradiance is about 3).
 const UNDERSIDE_SUN_SPREAD: f32 = 0.01;
@@ -1415,11 +1428,25 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
     }
     var r = reflect(ray, n);
     r = normalize(vec3<f32>(r.x, min(r.y, -0.02), r.z));
-    let below = water_glow(r);
+    // What the surface sends down to the eye, the mirror's glow like the window's sky
+    // (below), has come down through the water like all daylight: over the view ray, but
+    // no further than the window's own longest slant to the eye's depth (the ray's length
+    // grows towards the horizon while the eye is no deeper), so the two keep the ratio
+    // they have at the surface. With the window alone dimmed, the mirror round it kept
+    // the glow of the water just under the surface at any depth: from some 15 m down the
+    // window was a dark disc with a ragged rim in a lighter surface, the same angle wide
+    // wherever the camera went.
+    let reach = min(dist, dist * max(ray.y, 0.0) / UNDERSIDE_WINDOW_COS);
+    // The mirror at the surface, and as the eye sees it (the glow keeps the albedo's hue,
+    // as in `water_inscatter`: dimmed by the falloff's luminance).
+    let glow = water_glow(r);
+    let below = glow * exp(-luminance(water_kd()) * reach);
     let l = frame.sun_dir.xyz;
     let open_sun = wx_cloud_shadow(frame.camera_pos.xyz + ray * dist, l);
     let t = refract(ray, n, WATER_IOR);
     var color = below;
+    // The water's light behind the foam, at the surface (the mirror there undimmed).
+    var behind = glow;
     if dot(t, t) > 1e-6 {
         let tt = normalize(t);
         let through = water_transmission(max(dot(tt, -n), 0.0), max(dot(ray, -n), 0.0));
@@ -1434,18 +1461,20 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
         let rim = smoothstep(0.0, UNDERSIDE_RIM_SOFT, tt.y);
         let window = UNDERSIDE_WINDOW_GAIN * (sky + sun * open_sun) * water_light(dist);
         color = mix(below, window, through * rim);
+        behind = mix(glow, window, through * rim);
     }
     if foam > 0.0 {
         let e = frame.sun_color.rgb * max(l.y, 0.0) * open_sun + PI * frame.sky_color.rgb;
         let lit = wakes.foam[5].rgb * UNDERSIDE_FOAM_GAIN * e / PI * water_light(dist);
         // Foam only lightens the water behind it, in that water's hue: the lit foam's colour
         // through tens of metres of water lost its red and read as saturated blue blotches
-        // over rough seas. Its brightness against the water's, from 1 (as bright) to at
-        // most UNDERSIDE_FOAM_OVER_WATER (a set whose under-water wake colour is near white
-        // drew white blotches overhead).
-        let water_l = max(luminance(color), 1e-6);
+        // over rough seas. Its brightness against the water's at the surface, from 1 (as
+        // bright) to at most UNDERSIDE_FOAM_OVER_WATER (a set whose under-water wake colour
+        // is near white drew white blotches overhead). The foam's own light fades over the
+        // view ray, so what it adds is gone some tens of metres down or along.
+        let water_l = max(luminance(behind), 1e-6);
         let gain = clamp(luminance(lit) / water_l, 1.0, UNDERSIDE_FOAM_OVER_WATER);
-        color = mix(color, color * gain, foam);
+        color += behind * (gain - 1.0) * foam;
     }
     return water_fog(color, ray, dist);
 }

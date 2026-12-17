@@ -539,62 +539,6 @@ fn wx_hash(v: vec3<u32>) -> vec4<f32> {
     return vec4<f32>(vec4<u32>(x, w ^ (w >> 13u)) >> vec4<u32>(8u)) / 16777216.0;
 }
 
-// Stars cells per cube face edge, and the share of cells holding a star (about 7000 stars
-// down to magnitude 6.5, as many as the eye sees).
-const WX_STAR_CELLS: f32 = 192.0;
-const WX_STAR_SHARE: f32 = 0.032;
-
-// Radiance of the star field along unit `view` for a pixel of `pixel` radians: one star
-// at most per cell of a cube map in the celestial frame (rotated by latitude and sidereal
-// time, CPU), magnitudes from the number–magnitude law N(<m) ∝ 10^(m/2) up to the
-// brightest (about -1), each a Gaussian of a pixel's width carrying its whole light.
-fn wx_stars(view: vec3<f32>, pixel: f32) -> vec3<f32> {
-    let w = frame.weather;
-    let scale = w.stars_x.w;
-    if scale <= 0.0 {
-        return vec3<f32>(0.0);
-    }
-    let c = vec3<f32>(dot(w.stars_x.xyz, view), dot(w.stars_y.xyz, view), dot(w.stars_z.xyz, view));
-    let a = abs(c);
-    var face = 0u;
-    var uv: vec2<f32>;
-    var major: f32;
-    if a.x >= a.y && a.x >= a.z {
-        face = select(0u, 1u, c.x < 0.0);
-        uv = c.yz / a.x;
-        major = sign(c.x);
-    } else if a.y >= a.z {
-        face = select(2u, 3u, c.y < 0.0);
-        uv = c.xz / a.y;
-        major = sign(c.y);
-    } else {
-        face = select(4u, 5u, c.z < 0.0);
-        uv = c.xy / a.z;
-        major = sign(c.z);
-    }
-    let cell = floor((uv * 0.5 + 0.5) * WX_STAR_CELLS);
-    let h = wx_hash(vec3<u32>(vec2<u32>(cell + 1.0), face));
-    if h.x >= WX_STAR_SHARE {
-        return vec3<f32>(0.0);
-    }
-    // The star, kept off the cell's edges.
-    let sp = (cell + 0.15 + 0.7 * h.yz) / WX_STAR_CELLS * 2.0 - 1.0;
-    var s: vec3<f32>;
-    if face < 2u {
-        s = vec3<f32>(major, sp.x, sp.y);
-    } else if face < 4u {
-        s = vec3<f32>(sp.x, major, sp.y);
-    } else {
-        s = vec3<f32>(sp.x, sp.y, major);
-    }
-    let d = length(cross(c, normalize(s)));
-    let sigma = max(pixel * 0.55, 1e-5);
-    let mag = max(6.5 + 2.0 * log2(max(h.w, 1e-6)) * 0.30103, -1.2);
-    let flux = pow(10.0, -0.4 * mag) * scale;
-    let tint = mix(vec3<f32>(1.0, 0.82, 0.66), vec3<f32>(0.80, 0.88, 1.0), fract(h.x * 977.0));
-    return tint * flux * exp(-d * d / (2.0 * sigma * sigma)) / (2.0 * WX_PI * sigma * sigma);
-}
-
 // Soft blob for the moon's maria.
 fn wx_blob(p: vec2<f32>, c: vec2<f32>, r: f32) -> f32 {
     let d = length(p - c) / r;

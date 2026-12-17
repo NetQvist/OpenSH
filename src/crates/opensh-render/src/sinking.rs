@@ -290,9 +290,9 @@ pub const DEBRIS_FLOAT: f32 = 0.25;
 /// 0.2–0.6: the observed pieces stay close to the hull).
 pub const DEBRIS_SPREAD: (f32, f32) = (0.03, 0.15);
 /// Metres of deck line to a piece of debris: a ship lets go one piece for each stretch of
-/// this length that the waterline crosses (twoteam/behaviour_spec_two_team.md 7.1b (A):
-/// about one per few metres of deck; the 4 m is our reading of "a few").
-pub const DEBRIS_SPACING: f32 = 4.0;
+/// this length that the waterline crosses (twoteam/behaviour_spec_two_team.md 7.1 (A):
+/// about one piece per 10 m of hull length).
+pub const DEBRIS_SPACING: f32 = 10.0;
 /// Most pieces of debris a ship lets go (the biggest liners' deck lines).
 pub const DEBRIS_MAX_PER_SHIP: usize = 80;
 

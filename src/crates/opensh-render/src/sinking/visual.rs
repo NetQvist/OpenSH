@@ -144,7 +144,7 @@ impl ShipVisual<'_> {
     /// Debris: one piece of one of `kinds` models for each of the setup's releases, up to
     /// `count`. A release is a point of the deck line where the waterline crossed it, while
     /// the ship went down by the bow or stern or heavily trimmed (none for a ship that sank
-    /// level): the piece starts beside the hull there, on the sea. Afloat, every piece
+    /// level): the piece starts there at a random spot across the beam at the hull box's mid-height and falls to the sea. Afloat, every piece
     /// spreads out (0.03–0.15 m/s, decaying over 60 s), drifts downwind at 3 % of the wind,
     /// bobs and turns slowly, and after 10–20 minutes becomes waterlogged and sinks out of
     /// sight (*guesses*: the data's debris controller has no properties).
@@ -171,10 +171,12 @@ impl ShipVisual<'_> {
             if age <= 0.0 {
                 continue;
             }
-            let side = if r(3) < 0.5 { -1.0 } else { 1.0 };
-            let x = self.hull.centre.x + side * (0.5 * self.hull.beam + 1.0);
+            // twoteam/behaviour_spec_two_team.md 7.1 (A): at the crossing point, a random spot
+            // across the beam, at the hull box's mid-height.
+            let x = self.hull.centre.x + (r(3) - 0.5) * self.hull.beam;
+            let mid = 0.5 * (self.hull.freeboard - self.hull.draught);
             // Where it left the ship (the ship's pose then); the ship has moved on since.
-            let start = release.pose.transform_point3(Vec3::new(x, 0.0, release.z));
+            let start = release.pose.transform_point3(Vec3::new(x, mid, release.z));
             let dir = Vec2::from_angle(TAU * r(4));
             let dir3 = Vec3::new(dir.x, 0.0, dir.y);
             let afloat = age;
@@ -189,7 +191,10 @@ impl ShipVisual<'_> {
             }
             let horizontal =
                 Vec3::new(start.x, 0.0, start.z) + dir3 * spread + wind * 0.03 * afloat;
-            let pos = horizontal + Vec3::Y * (sea_level - sink);
+            // It drops from where it left the hull to the sea (never below it).
+            let high = (start.y - sea_level).max(0.0);
+            let fall = (high - 0.5 * 9.81 * afloat * afloat).max(0.0);
+            let pos = horizontal + Vec3::Y * (sea_level - sink + fall);
             let yaw = TAU * r(6) + 0.02 * (r(7) - 0.5) * afloat;
             let phase = tone_clock(time * f64::from(0.6 + 0.4 * r(8))) + TAU * r(9);
             let bob = (afloat / 2.0).min(1.0);

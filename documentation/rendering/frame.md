@@ -274,7 +274,9 @@ the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler).
    - **Sky** (`shaders/sky.wgsl`, with `Background::Sky`): after opaque, masked and ocean draws, a
      full-screen triangle at the far plane (reverse-Z depth 0, test `GreaterEqual`, no depth
      write), so only uncovered pixels are shaded; with `Background::Color` the clear colour
-     is used instead.
+     is used instead. Groups: the frame, the volumetric clouds' picture, the data's cloud
+     banks' picture and the night sky's star grid (`shaders/sky_stars.wgsl`, two read-only
+     storage buffers made once; `sky.md`, "Stars").
    - Blend (stub): premultiplied "over", no depth write, per-instance back-to-front order;
      no order-independent transparency. Drawn after the sky, so it blends over it.
 3b. **Motion vectors** (`shaders/velocity.wgsl`, `pass/velocity.rs`; `temporal.md`): only
