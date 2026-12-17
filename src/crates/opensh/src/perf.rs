@@ -171,7 +171,7 @@ impl Perf {
         self.shown || self.log.is_some()
     }
 
-    /// Takes the toggle key (Ctrl+Shift+F12) from a window event; true if it was it (the
+    /// Takes the toggle key (Ctrl+Shift+F12; Ctrl+F8, the help page's "Show current FPS") from a window event; true if it was it (the
     /// event then goes no further). Tracks the modifiers.
     pub fn key(&mut self, event: &winit::event::WindowEvent) -> bool {
         use winit::event::{ElementState, WindowEvent};
@@ -183,9 +183,13 @@ impl Perf {
                 false
             }
             WindowEvent::KeyboardInput { event, .. }
-                if event.physical_key == PhysicalKey::Code(KeyCode::F12)
-                    && self.ctrl
-                    && self.shift =>
+                if self.ctrl
+                    && event.physical_key
+                        == PhysicalKey::Code(if self.shift {
+                            KeyCode::F12
+                        } else {
+                            KeyCode::F8
+                        }) =>
             {
                 if event.state == ElementState::Pressed && !event.repeat {
                     self.toggle();

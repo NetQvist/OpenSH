@@ -150,7 +150,7 @@ replace the set's; `;` comments). The options' **Controls** page writes it
 (`ui/screens.md`): every command OpenSH implements with its keys; a command's other lines and
 comments in the file stay. **Print Screen** writes a PNG of the frame under
 `$OPENSH_BUILD/screenshots/` (else `tools/local/screenshots/`); the data has no screenshot
-command and binds no Print Screen. **OpenSH's own commands** (no set's file has them):
+command and binds no Print Screen. **Keys the help page lists outside the command file** (`en_help.txt`; the data has no command for them): the right mouse button returns to the previous view, the view its command's `GoBack=` line names in the set's file, else the station shown before (`window/go_back.rs`); NumPad Del hides / shows the interface; Ctrl+F11 takes a screenshot (as Print Screen); Ctrl+F8 shows the performance overlay with the frame rate; Escape opens the options. Insert / Delete are the observation periscope's up / down (`Rise_obs_periscope` / `Lower_obs_periscope`, held); OpenSH's torpedo speed and periscope stop use them only where a set leaves them unbound. `Watch_view` shows the bridge. **OpenSH's own commands** (no set's file has them):
 the chief engineer's supply reports, the questions of his report dials (`SupplyReport`,
 `GameOp::EngineerReport`): `Report_fuel_level` Ctrl+Shift+F, `Report_co2_level`
 Ctrl+Shift+O, `Report_compressed_air_level` Ctrl+Shift+A (chords no set binds;

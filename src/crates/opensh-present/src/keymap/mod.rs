@@ -53,7 +53,8 @@ use winit::keyboard::KeyCode as K;
 
 pub use opensh_app::keys::{
     Binding, Chord, Command, PackKeys, aliases, binding_name, chord, file_commands, overrides_path,
-    parse_binding, parse_overrides, parse_wheel, pressed, read_overrides, write_overrides,
+    parse_binding, parse_go_back, parse_overrides, parse_wheel, pressed, read_overrides,
+    write_overrides,
 };
 use opensh_player::controls::Action;
 use opensh_player::view::FreeMove;
@@ -110,6 +111,8 @@ pub struct KeyMap {
     /// Commands on the mouse wheel (the data's key code `0x05`, "M.wheel"): name (lower
     /// case), Shift, Ctrl ([`KeyMap::wheel_bound`]).
     wheel: Vec<(String, bool, bool)>,
+    /// The data's `GoBack=` lines: command -> the command its view goes back to (lower case).
+    back: HashMap<String, String>,
 }
 
 /// The keyboard language the data is set to: `data/Cfg/Main.cfg [SETTINGS]`
@@ -126,6 +129,13 @@ pub fn data_language(vfs: &opensh_vfs::Vfs) -> Option<&'static str> {
 }
 
 impl KeyMap {
+    /// The command the view of `command` goes back to (the data's `GoBack=`, any case).
+    pub fn go_back(&self, command: &str) -> Option<&str> {
+        self.back
+            .get(&command.to_ascii_lowercase())
+            .map(String::as_str)
+    }
+
     /// The table of a command file's text and the override file's text (`None`: none).
     pub fn build(commands: &str, overrides: Option<&str>) -> Self {
         Self::build_with(commands, &PackKeys::default(), overrides)
@@ -164,6 +174,7 @@ impl KeyMap {
         };
         let mut map = Self {
             wheel: parse_wheel(commands),
+            back: parse_go_back(commands).into_iter().collect(),
             defaults,
             commands: table
                 .iter()

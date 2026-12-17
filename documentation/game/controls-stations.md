@@ -9,10 +9,7 @@ the key, nothing of what the console does, so its commands are OpenSH's own: `he
 usual limits), `clear`, or any command of the key table by its data name (`Crash_dive`,
 `Set_course`, ...), done as its key does; Enter runs the line, Escape or Scroll Lock closes
 the console (its lines: our string table 90829–90831). Left without a function, each with
-its reason in `keymap::UNHANDLED`: `Watch_view` (the data names a WATCH
-page and a camera dummy, nothing of what it shows); the observation periscope's Insert /
-Delete (`Rise_obs_periscope` / `Lower_obs_periscope`: OpenSH's torpedo speed and periscope
-stop stay there); `Fire_gun` (Space: with a gun in the player's
+its reason in `keymap::UNHANDLED`: `Fire_gun` (Space: with a gun in the player's
 hand OpenSH's own Fire, above) and `Cam_wheel_zoom` (the wheel: OpenSH's zoom handling).
 
 | Key | Action | Original key? |
@@ -35,7 +32,7 @@ hand OpenSH's own Fire, above) and `Cam_wheel_zoom` (the wheel: OpenSH's zoom ha
 | `Q` / `W` | open / close the selected tube's door, every tube of the salvo selection (the weapons officer reports it). Only a loaded tube opens ("Tube N empty, sir!" / "Tube N loading, sir!" otherwise); a tube opened in advance fires at once, a shut one is opened by the fire key first ("Opening tube N!", the shot leaves when the door is open; every torpedo `.sim` has `auto_open`); after a shot the door shuts by itself | yes (the data's `Open_sel_torpedo_tube`, `Close_sel_torpedo_tube`) |
 | `I` | weapons screen (again or Esc: close; the weapons officer's "Weapons" order opens it too) | yes (`Weapons_mng`) |
 | Home / End | torpedo running depth ±1 m (1–25 m) | new |
-| Insert | next torpedo speed setting | new |
+| Insert (only where the set's file binds it to no command) | next torpedo speed setting | new |
 | `L` | lock the TDC on the contact nearest the crosshair inside the optic's field (external view: the nearest contact, camera turned to it); again: unlock | yes ("lock view to target") |
 | `N` | recognition manual (Left/Right page, Space identify, `N`/Esc close) | yes (manual p. 17; p. 39 says `M`) |
 | F2 / F3 / F4 | command room (the boat's interior, camera 3) / attack periscope / bridge view (surfaced only, see "Deck stations" below) | yes |
@@ -75,8 +72,12 @@ hand OpenSH's own Fire, above) and `Cam_wheel_zoom` (the wheel: OpenSH's zoom ha
 | Shift+`N` | OAE and GWX: the time-compression minimum (×128) on / off: contacts and the contact dialog no longer drop compression below it on the navigation map (`simulation/attention.md`); not in the data's command file (fixed key) | the packs' patch key |
 | Backspace or Pause | pause | yes (Backspace) |
 | `\` or Numpad `*` | sound off / on (message in the log) | new (both keys are unbound in the stock command table, `notes/content/rules/commands.md`) |
-| PgUp / PgDn (Ctrl: all the way) | raise / lower the periscope while the key is held: the scope moves at its own rate and stops where it is when the key is let go (the data's `Rise_periscope` / `Lower_periscope`, repeat flag `R`; `Input::periscope_hold`); Ctrl+PgUp / Ctrl+PgDn: all the way without holding (`Rise_whole_periscope` / `Lower_whole_periscope`); the observation periscope at its station (`O`), else the attack periscope (`Command::Periscope`, `simulation/sensors-periscopes-acoustic.md` Periscopes) | yes (the original's Insert/Delete for the observation periscope: Insert is the torpedo speed here, Delete stops the periscope) |
-| Delete | stop the station's periscope where it is (`Action::PeriscopeStop`; on the crew screen: to quarters) | new (the data's `Stop_periscope` and `Stop_obs_periscope` have no key in the stock, OAE or GWX command files; the original's Delete lowers the observation periscope) |
+| PgUp / PgDn (Ctrl: all the way) | raise / lower the periscope while the key is held: the scope moves at its own rate and stops where it is when the key is let go (the data's `Rise_periscope` / `Lower_periscope`, repeat flag `R`; `Input::periscope_hold`); Ctrl+PgUp / Ctrl+PgDn: all the way without holding (`Rise_whole_periscope` / `Lower_whole_periscope`); the observation periscope at its station (`O`), else the attack periscope (`Command::Periscope`, `simulation/sensors-periscopes-acoustic.md` Periscopes) | yes (Insert / Delete: the observation periscope up / down while held, from any station, the data's `Rise_obs_periscope` / `Lower_obs_periscope`, flag `R`) |
+| Delete (only where the set's file binds it to no command) | stop the station's periscope where it is (`Action::PeriscopeStop`; on the crew screen: to quarters) | new (the data's `Stop_periscope` and `Stop_obs_periscope` have no key in any set; Delete lowers the observation periscope wherever the file says so) |
+| Right mouse button | return to the previous view: the view shown goes to the view its command's `GoBack=` line names (each set's file; the packs differ from stock); a view with no such line goes back to the station shown before (`window/go_back.rs`) | yes (the help page: "Return to Previous View") |
+| NumPad Del | hide / show the interface | yes (the help page) |
+| Ctrl+F11 / Ctrl+F8 | take a screenshot / show the frame rate (the performance overlay, also Ctrl+Shift+F12); Print Screen takes a screenshot as well | yes (the help page) |
+| Escape | the options menu (closes an open page first) | yes (the help page) |
 | Del / Shift+Del (navigation map open) | Del removes the selected waypoint; Shift+Del, with the plot tool in hand, clears the route (the boat's start stays) | yes (the data's help page: "Delete Object", "Delete all objects for selected tool"; no command-table entry) |
 | Ctrl+click (plot tool, a waypoint selected) | inserts a waypoint after the selected one (a plain click drops the points after it; a click on the boat selects her start, which Del never removes) | yes (the help page: "Insert Waypoint") |
 | Shift+PgUp / Shift+PgDn | master volume ±10 % (unmutes) | new (PgUp/PgDn raise/lower the periscope there; Shift is unbound) |

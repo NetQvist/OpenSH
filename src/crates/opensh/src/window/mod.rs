@@ -63,6 +63,7 @@ use opensh_hud::tdc_panel::{AttackAction, AttackContext, AttackUi, TargetPick, h
 mod command_keys;
 mod debug_weather;
 mod frame;
+mod go_back;
 mod gun_hand;
 mod hud_layer;
 mod hud_ops;

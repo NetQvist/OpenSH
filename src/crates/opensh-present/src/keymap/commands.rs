@@ -13,19 +13,7 @@ use opensh_player::reports::SupplyReport;
 /// (`documentation/game/controls.md`, "The rest of the key table"; every other command of
 /// every set's keyboard files is [`implemented`] or reaches an implemented one through the
 /// profile's aliases).
-pub const UNHANDLED: [(&str, &str); 5] = [
-    (
-        "watch_view",
-        "the data names a WATCH page (3725) and a camera dummy, nothing of what it shows",
-    ),
-    (
-        "rise_obs_periscope",
-        "Insert keeps OpenSH's torpedo speed (the observer's decision)",
-    ),
-    (
-        "lower_obs_periscope",
-        "Delete keeps OpenSH's periscope stop (the observer's decision)",
-    ),
+pub const UNHANDLED: [(&str, &str); 2] = [
     (
         "fire_gun",
         "Space at a gun in the player's hand is OpenSH's Fire (`window/keys.rs`, the gun keys)",
@@ -79,6 +67,9 @@ fn op(name: &str) -> Option<KeyOp> {
         return Some(KeyOp::Report(*r));
     }
     Some(match name {
+        // The observation periscope's own keys (stock Insert / Delete, flag `R`: held).
+        "rise_obs_periscope" => KeyOp::ObsPeriscope(true),
+        "lower_obs_periscope" => KeyOp::ObsPeriscope(false),
         "report_depth_under_keel" | "get_depth_under_sub_keel" => KeyOp::DepthUnderKeel,
         "send_weather_report" => KeyOp::WeatherReport,
         "wp_solution_to_target" => KeyOp::OfficerSolution,
@@ -225,6 +216,9 @@ fn canonical(name: &str) -> Option<Chord> {
         "command_room_free_camera" => (K::F2, true, false),
         "periscope_camera" => (K::F3, false, false),
         "conning_deck_camera" => (K::F4, false, false),
+        // `Watch_view` has no key; its page id (`0x34000000`) is the conning deck's, so it
+        // shows the bridge (its own title 3725 and camera dummy are not read).
+        "watch_view" => (K::F4, false, false),
         "navigation_2d_map" => (K::F5, false, false),
         "attack_2d_map" => (K::F6, false, false),
         "crew_control" => (K::F7, false, false),

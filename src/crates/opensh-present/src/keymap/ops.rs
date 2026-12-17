@@ -5,6 +5,9 @@ use opensh_player::reports::SupplyReport;
 /// Game operations the table's commands ask for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum KeyOp {
+    /// The observation periscope up (`true`) or down while the key is held (the data's
+    /// `Rise_obs_periscope` / `Lower_obs_periscope`, repeat flag `R`; stock Insert / Delete).
+    ObsPeriscope(bool),
     /// Ask the chief engineer for a supply report (OpenSH's own commands).
     Report(SupplyReport),
     /// The navigator reports the water under the keel (`Report_depth_under_keel`, GWX's

@@ -418,6 +418,33 @@ pub fn parse_wheel(text: &str) -> Vec<(String, bool, bool)> {
     out
 }
 
+/// The data file's `GoBack=` lines: command name -> the command its view goes back to
+/// (both lower case; the right mouse button's "Return to Previous View").
+pub fn parse_go_back(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut name = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            name.clear();
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let k = k.trim().to_ascii_lowercase();
+        if k == "name" {
+            name = value_part(v).to_ascii_lowercase();
+        } else if k == "goback" && !name.is_empty() {
+            let to = value_part(v).to_ascii_lowercase();
+            if !to.is_empty() {
+                out.push((name.clone(), to));
+            }
+        }
+    }
+    out
+}
+
 /// The override lines of a `keys.ini` text: `(lower-case name, name as written, keys)`.
 pub fn parse_overrides(text: &str) -> Vec<(String, String, Vec<Binding>)> {
     text.lines()
@@ -564,6 +591,12 @@ mod tests {
         assert_eq!(
             parse_wheel("[Cmd2]\nName=Zoom\nKey0=0x05,c\n"),
             vec![("zoom".into(), false, true)]
+        );
+        assert_eq!(
+            parse_go_back(
+                "[Cmd1]\nName=Hydrophone_View\nGoBack=Interior_radio_camera\n[Cmd2]\nName=X\n"
+            ),
+            vec![("hydrophone_view".into(), "interior_radio_camera".into())]
         );
         let k = vec![parse_binding("F7").unwrap()];
         let out = write_overrides("; mine\ndive=F5\n", &[("Dive".into(), Some(k))]);

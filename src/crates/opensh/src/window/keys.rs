@@ -81,8 +81,9 @@ pub(super) fn gun_refusal(
 /// up / down at its own rate (the data's `Rise_periscope` / `Lower_periscope`, flag `R`:
 /// while held, the key's release stops it, `Input::periscope_hold`; with Ctrl the data's
 /// `Rise_whole_periscope` / `Lower_whole_periscope`: all the way, no holding), Delete
-/// stops it where it is (the data's `Stop_periscope`, which no set binds to a key:
-/// OpenSH's choice, free outside the crew screen).
+/// stops it where it is (the data's `Stop_periscope`, which no set binds to a key: OpenSH's
+/// choice, only where the set's file leaves Delete unbound; the data's `Lower_obs_periscope`
+/// takes Delete otherwise, `KeyOp::ObsPeriscope`).
 pub(super) fn periscope_key(code: KeyCode, scope: Scope) -> Option<Action> {
     let step = 1.0;
     Some(match code {

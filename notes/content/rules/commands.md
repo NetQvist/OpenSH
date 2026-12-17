@@ -179,9 +179,9 @@ running rig/secure, hydrophone volume, sonar ping, radar controls.
   `Toggle_lock_target` L. The view's turns are `To_left` / `To_right` / `To_up` /
   `To_down` on the arrows with `R`, their `_fast` on Shift and `_slow` on Ctrl; the file
   gives no rates. Our reading (Likely): a held PgUp / PgDn moves the scope only while held.
-- **Observer decision** (the observer, 2026-12-14): keep PgUp / PgDn as the raise / lower keys and
-  Insert / Delete as OpenSH has them for now (Insert the torpedo speed, Delete stops the
-  periscope; the file's `Rise_obs_periscope` / `Lower_obs_periscope` stay unbound); align
+- **Observer decision** (the observer, 2026-12-14; changed 2026-12-17: Insert / Delete follow the
+  file, `Rise_obs_periscope` / `Lower_obs_periscope`; OpenSH's torpedo speed and periscope stop
+  keep them only where a set leaves them unbound): keep PgUp / PgDn as the raise / lower keys; align
   the rest of the periscope station with the stock file: the scope moves while PgUp / PgDn
   is held, the arrows turn and tilt the view at normal, Shift fast and Ctrl slow speed at
   both scopes, `Unlock_target` and `Toggle_TDC_autoupdate` bindable.

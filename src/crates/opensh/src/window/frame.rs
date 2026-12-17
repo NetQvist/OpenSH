@@ -96,7 +96,10 @@ impl Game {
             return Ok(());
         }
         self.update_event_cam(renderer, &poses, &frame, time);
-        if let Some((list, _, _)) = hud_frame {
+        if self.input.hide_interface {
+            // NumPad Del: the interface is off; the world alone shows.
+            renderer.set_ui(None)?;
+        } else if let Some((list, _, _)) = hud_frame {
             let _tag = crate::memory::scope(crate::memory::Tag::HUD);
             let _perf = crate::perf::scope(crate::perf::Stage::HudUpload);
             self.present_hud(renderer, vfs, &snap, &list, optic_area, now)?;

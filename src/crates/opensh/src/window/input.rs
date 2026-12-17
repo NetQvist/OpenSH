@@ -19,6 +19,8 @@ pub(super) struct Input {
     pub(super) held: std::collections::HashSet<KeyCode>,
     /// A screenshot is wanted after this frame (the Print Screen key).
     pub(super) screenshot: bool,
+    /// The interface is hidden (NumPad Del, the help page's "Hide/show interface").
+    pub(super) hide_interface: bool,
     /// Where the left button went down off the HUD (a release near it is a click).
     pub(super) press_at: Option<PhysicalPosition<f64>>,
     /// The object under the mouse: what a click would do and its tooltip
@@ -30,8 +32,9 @@ pub(super) struct Input {
     /// The sound station's dial or knob held by the left button (`crate::hydrophone`).
     pub(super) grip: Option<crate::hydrophone::Grip>,
     /// The key that set the periscope going (the data's `Rise_periscope` /
-    /// `Lower_periscope`, repeat flag `R`): letting it go stops the scope.
-    pub(super) periscope_hold: Option<KeyCode>,
+    /// `Lower_periscope`, `Rise_obs_periscope` / `Lower_obs_periscope`, repeat flag `R`):
+    /// letting it go stops the scope (`None`: the station's own scope, else that one).
+    pub(super) periscope_hold: Option<(KeyCode, Option<Scope>)>,
 }
 
 impl Input {
@@ -47,6 +50,7 @@ impl Input {
             keymap,
             held: std::collections::HashSet::new(),
             screenshot: false,
+            hide_interface: false,
             press_at: None,
             hover: None,
             hover_cursor: (false, false),
@@ -369,9 +373,15 @@ impl Game {
             return GameSignal::None;
         };
         // Letting go of the key that raises or lowers the periscope stops it.
-        if event.state == ElementState::Released && self.input.periscope_hold == Some(code) {
+        if event.state == ElementState::Released
+            && let Some((held, scope)) = self.input.periscope_hold
+            && held == code
+        {
             self.input.periscope_hold = None;
-            self.stop_periscope();
+            match scope {
+                Some(scope) => self.order(Action::PeriscopeStop(scope)),
+                None => self.stop_periscope(),
+            }
         }
         if !self.input.track(code, &event) {
             return GameSignal::None;
@@ -381,6 +391,18 @@ impl Game {
             return GameSignal::None;
         }
         // Screenshot (ours; the data has no command for it and binds Print Screen nowhere).
+        // The help page's keys outside the key table: NumPad Del hides / shows the
+        // interface, Ctrl+F11 takes a screenshot (Ctrl+F8, the frame rate, is the
+        // performance overlay's: `perf.rs`).
+        if code == KeyCode::NumpadDecimal && !self.input.shift && !self.input.ctrl {
+            self.input.hide_interface = !self.input.hide_interface;
+            self.hud.dirty = true;
+            return GameSignal::None;
+        }
+        if code == KeyCode::F11 && self.input.ctrl && !self.input.shift {
+            self.input.screenshot = true;
+            return GameSignal::None;
+        }
         if code == KeyCode::PrintScreen {
             self.input.screenshot = true;
             return GameSignal::None;
@@ -419,7 +441,11 @@ impl Game {
             && !c.shift
             && !c.ctrl
         {
-            self.input.periscope_hold = Some(code);
+            self.input.periscope_hold = Some((code, None));
+        }
+        // The observation periscope's own keys hold the same way.
+        if let crate::keymap::Resolved::Op(crate::keymap::KeyOp::ObsPeriscope(_)) = &resolved {
+            self.input.periscope_hold = Some((code, Some(Scope::Observation)));
         }
         self.resolved_key(resolved, sound)
     }
@@ -514,6 +540,10 @@ impl Game {
             return;
         }
         match op {
+            KeyOp::ObsPeriscope(up) => self.order(Action::Periscope {
+                scope: Scope::Observation,
+                step: if up { 1.0 } else { -1.0 },
+            }),
             KeyOp::Report(ask) => self.game_op(GameOp::EngineerReport(ask)),
             KeyOp::DepthUnderKeel => self.game_op(GameOp::DepthUnderKeel),
             KeyOp::WeatherReport => self.game_op(GameOp::WeatherReport),
@@ -661,7 +691,7 @@ impl Game {
         if let Some(signal) = self.console_key(&event, sound.as_deref_mut()) {
             return signal;
         }
-        if self.hud.ghud.is_some() && self.hud_pointer(&event) {
+        if self.hud.ghud.is_some() && !self.input.hide_interface && self.hud_pointer(&event) {
             return GameSignal::None;
         }
         match event {
@@ -708,6 +738,14 @@ impl Game {
                 {
                     self.crew_action(CrewAction::ToQuarters(c));
                 }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } if self.hud.page.is_none() && !self.input.look.active() => {
+                // The help page: "Right Mouse Button: Return to Previous View".
+                self.go_back_view(sound);
             }
             WindowEvent::MouseInput {
                 state,

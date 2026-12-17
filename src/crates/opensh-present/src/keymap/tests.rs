@@ -323,3 +323,43 @@ fn a_commands_key_names_follow_the_table_and_overrides() {
     let o = KeyMap::build(set, Some("help=F8\n"));
     assert_eq!(o.key_names("help"), vec!["F8".to_string()]);
 }
+
+const OBS: &str = "[Cmd1]\nName=Rise_obs_periscope\nKey0=0x2D,R,\"Insert\"\n\
+[Cmd2]\nName=Lower_obs_periscope\nKey0=0x2E,R,\"Delete\"\n\
+[Cmd3]\nName=Watch_view\nGoBack=Conning_deck_camera\n\
+[Cmd4]\nName=Conning_deck_camera\nKey0=0x73,,\"F4\"\nGoBack=Conning_tower_camera\n";
+
+#[test]
+fn insert_and_delete_are_the_observation_periscope_when_the_data_says_so() {
+    let m = KeyMap::build(OBS, None);
+    assert_eq!(
+        m.resolve(K::Insert, false, false, false),
+        Resolved::Op(KeyOp::ObsPeriscope(true))
+    );
+    assert_eq!(
+        m.resolve(K::Delete, false, false, false),
+        Resolved::Op(KeyOp::ObsPeriscope(false))
+    );
+    // A set with no binding leaves the keys to OpenSH's own (the handler).
+    let none = KeyMap::build("[Cmd1]\nName=Dive\nKey0=0x44,C,\"D\"\n", None);
+    assert_eq!(
+        none.resolve(K::Insert, false, false, false),
+        Resolved::Key(chord(K::Insert, false, false))
+    );
+    assert!(!UNHANDLED.iter().any(|(u, _)| u.contains("obs_periscope")));
+}
+
+#[test]
+fn watch_view_shows_the_conning_deck_page_and_go_back_comes_from_the_data() {
+    assert_eq!(
+        command_resolved("Watch_view"),
+        command_resolved("Conning_deck_camera")
+    );
+    let m = KeyMap::build(OBS, None);
+    assert_eq!(m.go_back("Watch_View"), Some("conning_deck_camera"));
+    assert_eq!(
+        m.go_back("conning_deck_camera"),
+        Some("conning_tower_camera")
+    );
+    assert_eq!(m.go_back("nothing"), None);
+}

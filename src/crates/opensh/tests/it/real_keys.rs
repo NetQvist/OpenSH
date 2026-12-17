@@ -310,8 +310,7 @@ fn real_keys_last_keyed_commands() {
         // GWX's weapons officer identifies the target on Shift+L.
         let l = m.resolve(K::KeyL, true, false, false);
         assert_eq!(l == op(KeyOp::IdentifyTarget), gwx, "{var}: {l:?}");
-        // What is left keyed: the observation periscope's Insert / Delete (OpenSH's own
-        // there), and Space / the wheel done by OpenSH's handling.
+        // What is left keyed: Space / the wheel, done by OpenSH's handling.
         let mut rest = keyed_unimplemented(&vfs, &a);
         rest.sort();
         eprintln!("{var}: keyed, not implemented: {rest:?}");
