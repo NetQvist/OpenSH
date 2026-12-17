@@ -596,7 +596,10 @@ impl Game {
             KeyOp::CameraOnUnit => self.camera_on_unit(),
             KeyOp::TightCamera => self.toggle_tight_camera(),
             KeyOp::Console => self.toggle_console(),
-            KeyOp::FinalPage | KeyOp::NetFinalPage | KeyOp::NetSpectatorPage => {}
+            KeyOp::FinalPage
+            | KeyOp::NetFinalPage
+            | KeyOp::NetSpectatorPage
+            | KeyOp::MuseumCamera => {}
             KeyOp::RoomFreeCamera(room) => self.room_free_camera(room),
             KeyOp::Officer(officer, order) => {
                 self.apply_hud(vec![opensh_ui::hud::HudCommand::OfficerOrder {

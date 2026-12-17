@@ -9,7 +9,7 @@ the key, nothing of what the console does, so its commands are OpenSH's own: `he
 usual limits), `clear`, or any command of the key table by its data name (`Crash_dive`,
 `Set_course`, ...), done as its key does; Enter runs the line, Escape or Scroll Lock closes
 the console (its lines: our string table 90829–90831). Left without a function, each with
-its reason in `keymap::UNHANDLED`: `Museum_camera` (the museum's own camera); `Watch_view` (the data names a WATCH
+its reason in `keymap::UNHANDLED`: `Watch_view` (the data names a WATCH
 page and a camera dummy, nothing of what it shows); the observation periscope's Insert /
 Delete (`Rise_obs_periscope` / `Lower_obs_periscope`: OpenSH's torpedo speed and periscope
 stop stay there); `Fire_gun` (Space: with a gun in the player's

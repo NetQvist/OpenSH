@@ -97,6 +97,11 @@ pub enum KeyOp {
     /// no key in any set): the ship camera on the next ship or boat in the water, the
     /// player's first (`opensh::replay::next_watched`). Nothing outside a playback.
     ReplayCamera,
+    /// On the museum page (the data's `Museum_camera`, the `Museum` key context only; no key
+    /// in any set): the museum's camera back to its framed three-quarter view with the
+    /// turntable running (`opensh::modes::MuseumView::reset_camera`; *ours*: the data names
+    /// the command only). Nothing elsewhere.
+    MuseumCamera,
     /// An officer's category row opened as a click on his portrait does (`Some`: the
     /// data's `Maneuver_officer`, `Navigation_officer`, `Weapons_officer`,
     /// `Watch_officer`, `Radio_operator`, `Sonar_operator`) or closed (`None`: their

@@ -37,6 +37,8 @@ pub struct Modes {
     pub museum: Option<MuseumView>,
     /// The museum's scene loading ahead of the museum page ([`Modes::preload_museum`]).
     museum_preload: Option<ScenePreload>,
+    /// The keys (as `Input::Chord` names them) bound to the data's `Museum_camera`.
+    pub museum_keys: Vec<String>,
 }
 
 /// The museum mission's scene loading on a thread of its own ([`SceneStart`]; its units'
@@ -247,6 +249,8 @@ pub struct MuseumView {
     /// The museum mission's scene (`None`: loading, or it failed; a plain background).
     world: Option<MuseumWorld>,
     orbit: Orbit,
+    /// The framed three-quarter view the model came in with (`Museum_camera` returns to it).
+    home: Orbit,
     /// Orbit distance that frames the model (zoom limits).
     home_distance: f32,
     radius: f32,
@@ -277,6 +281,7 @@ impl MuseumView {
             loader: ModelLoader::spawn(vfs, preload),
             world: None,
             orbit: Orbit::frame(opensh_render::Aabb::EMPTY, 0.0, 0.0, DEFAULT_FOV_Y, 1.0),
+            home: Orbit::frame(opensh_render::Aabb::EMPTY, 0.0, 0.0, DEFAULT_FOV_Y, 1.0),
             home_distance: 1.0,
             radius: 1.0,
             aspect: 1.0,
@@ -364,6 +369,7 @@ impl MuseumView {
                     0.2
                 };
                 self.orbit = Orbit::frame(scene.bounds, 0.8, pitch, DEFAULT_FOV_Y, self.aspect);
+                self.home = self.orbit;
                 self.home_distance = self.orbit.distance;
                 self.radius = scene.bounds.radius();
                 tracing::info!(
@@ -375,6 +381,27 @@ impl MuseumView {
                 self.scene = Some((shown, scene));
             }
             Err(e) => tracing::warn!(model = shown.model, "museum: {e:#}"),
+        }
+    }
+
+    /// The data's `Museum_camera`: the camera back to the framed view of the model with the
+    /// turntable turning again (*ours*: the data names the command only).
+    pub fn reset_camera(&mut self) {
+        self.orbit = self.home;
+        self.drag = None;
+        self.idle = IDLE_RESUME_S;
+    }
+
+    /// A key press: true (and the camera reset) if `keys` (the keys of `Museum_camera`)
+    /// has the chord.
+    pub fn camera_key(&mut self, input: &opensh_ui::screens::Input, keys: &[String]) -> bool {
+        use opensh_ui::screens::Input;
+        match input {
+            Input::Chord(name) if keys.contains(name) => {
+                self.reset_camera();
+                true
+            }
+            _ => false,
         }
     }
 
@@ -600,6 +627,43 @@ mod tests {
     use opensh_sim::state::{ShipCategory, UnitId, UnitKind};
     use opensh_sim::time::Tick;
     use opensh_ui::screens::academy::Grade;
+
+    #[test]
+    fn the_museum_camera_key_returns_to_the_framed_view() {
+        use opensh_ui::screens::Input;
+        let vfs = Vfs::new(Vec::<std::path::PathBuf>::new()).expect("empty vfs");
+        let shown = museum::MuseumView {
+            model: "x".into(),
+            date: 19400101,
+            category: Category::Aircraft,
+        };
+        let mut view = MuseumView::new(shown, &vfs, None);
+        let home = Orbit::frame(
+            opensh_render::Aabb {
+                min: glam::Vec3::splat(-5.0),
+                max: glam::Vec3::splat(5.0),
+            },
+            0.8,
+            0.2,
+            DEFAULT_FOV_Y,
+            1.5,
+        );
+        view.home = home;
+        view.orbit = home;
+        view.orbit.drag(40.0, -25.0, DRAG_SPEED);
+        view.orbit.distance *= 2.0;
+        view.drag = Some((1.0, 1.0));
+        view.idle = 0.0;
+        let keys = vec!["F9".to_string()];
+        // Another key, or a key of no command, leaves the camera.
+        assert!(!view.camera_key(&Input::Chord("F8".into()), &keys));
+        assert!(!view.camera_key(&Input::Chord("F9".into()), &[]));
+        assert_ne!(view.orbit, home);
+        assert!(view.camera_key(&Input::Chord("F9".into()), &keys));
+        assert_eq!(view.orbit, home);
+        assert!(view.drag.is_none());
+        assert!(view.idle >= IDLE_RESUME_S, "the turntable runs again");
+    }
 
     fn debriefing(renown: f64, kills: &[(f64, Side)], status: MissionStatus) -> Debriefing {
         Debriefing {

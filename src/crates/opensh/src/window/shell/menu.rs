@@ -111,7 +111,13 @@ impl Shell {
             self.resume_game();
             return;
         }
-        // The museum's 3D view takes drags and the wheel over its area.
+        // The museum's 3D view takes the camera key, and drags and the wheel over its area.
+        if front.stack.current() == "museum"
+            && let Some(view) = self.modes.museum.as_mut()
+            && view.camera_key(&input, &self.modes.museum_keys)
+        {
+            return;
+        }
         if front.stack.current() == "museum"
             && let (Some(view), Some(rect)) = (
                 self.modes.museum.as_mut(),

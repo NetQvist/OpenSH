@@ -56,8 +56,8 @@ Constants that observation could confirm, by priority: `open-values.md`.
     map's target mark) and the glyphs the check turns down keep their bitmaps; the CPU raster
     magnifies with Catmull-Rom only. S; `opensh-ui`.
 23. **Keys** (`game/controls.md`, "The rest of the key table"): every command of the data's
-    keyboard files has a function except `keymap::UNHANDLED`: the
-    museum's camera, `Watch_view` (blocked: the data names it only),
+    keyboard files has a function except `keymap::UNHANDLED`:
+    `Watch_view` (blocked: the data names it only),
     the observation periscope's Insert / Delete (OpenSH's own there),
     `Fire_gun` and `Cam_wheel_zoom` (OpenSH's Space and wheel). The console's commands are
     OpenSH's own (the data gives its page and key only).

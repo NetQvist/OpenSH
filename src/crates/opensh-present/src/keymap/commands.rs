@@ -13,11 +13,7 @@ use opensh_player::reports::SupplyReport;
 /// (`documentation/game/controls.md`, "The rest of the key table"; every other command of
 /// every set's keyboard files is [`implemented`] or reaches an implemented one through the
 /// profile's aliases).
-pub const UNHANDLED: [(&str, &str); 6] = [
-    (
-        "museum_camera",
-        "the museum's own camera (context 5, Museum): the museum screen has it",
-    ),
+pub const UNHANDLED: [(&str, &str); 5] = [
     (
         "watch_view",
         "the data names a WATCH page (3725) and a camera dummy, nothing of what it shows",
@@ -158,6 +154,7 @@ fn op(name: &str) -> Option<KeyOp> {
         "deactivate_event_cam" | "try_deactivate_event_cam" => KeyOp::DeactivateEventCam,
         "remote_camera" => KeyOp::RemoteCamera,
         "replay_camera" => KeyOp::ReplayCamera,
+        "museum_camera" => KeyOp::MuseumCamera,
         _ => return menu_op(name),
     })
 }

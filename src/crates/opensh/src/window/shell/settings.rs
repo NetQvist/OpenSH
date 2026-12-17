@@ -47,6 +47,7 @@ impl Shell {
         if let Some(f) = self.front.as_mut() {
             f.stack.data.keys = map.rows();
         }
+        self.modes.museum_keys = map.key_names("museum_camera");
         if let Some(g) = self.game.as_mut() {
             g.input.keymap = map;
         }

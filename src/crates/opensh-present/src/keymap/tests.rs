@@ -258,6 +258,16 @@ fn the_net_page_commands_are_handled() {
 }
 
 #[test]
+fn the_museum_camera_command_is_handled() {
+    assert_eq!(
+        command_resolved("Museum_camera"),
+        Some(Resolved::Op(KeyOp::MuseumCamera))
+    );
+    assert!(implemented("museum_camera"));
+    assert!(!UNHANDLED.iter().any(|(u, _)| *u == "museum_camera"));
+}
+
+#[test]
 fn the_room_objects_commands_resolve() {
     assert_eq!(
         command_resolved("Radar_toggle_range"),

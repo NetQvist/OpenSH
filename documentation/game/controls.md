@@ -211,6 +211,11 @@ reading* of "tight"; the picture stays put at the switch). `Radio_room_free_came
 `Conning_tower_free_camera`: the free camera of the radio room / conning tower (the camera
 library's `_Dummy_Cam_FreeRadioRoom` / `FreeConningTower` movement), starting at the room's
 eye (cameras 8 / 15). `Final_page`: the mission's debriefing page (`Page final`) over the
-paused game, Continue back. `Choose_destination_point`: the navigator's "Plot course".
+paused game, Continue back. `Choose_destination_point`: the navigator's "Plot course". `Museum_camera` (the `Museum` key
+context 5 only; no key in any set, the controls page binds it; the data gives the name and
+the context, nothing of what it does): on the museum page the 3D view's camera back to its
+framed three-quarter view of the model, the turntable turning again (*ours*, the plainest
+reading of "camera"; the drag turns and the wheel zooms the view as before). Nothing
+elsewhere.
 
 The console, the gun stations and the deck stations: `controls-stations.md`.

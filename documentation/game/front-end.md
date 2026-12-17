@@ -129,7 +129,9 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   (`EffectsTracker`) and the surfaced boat's bridge watch (`world::crew::Crews`). The model sits at the scene's origin, a ship or boat
   riding the waves, an aircraft 20 m over its own size above them (*ours*). An orbit
   camera aimed into the area turns slowly (0.15 rad/s, *ours*) until the player drags it
-  (left button) or zooms (wheel, 0.3–3× the framing distance); the model carries the
+  (left button) or zooms (wheel, 0.3–3× the framing distance); the data's `Museum_camera` key
+  (none in any set; the controls page binds it) returns it to the framed view and the
+  turntable (*ours*); the model carries the
   equipment of the chosen year (1 July, inside the class's dates). The mission (about 0.5 s
   stock, 2–3 s in the mods; most of it the unit catalogue's weapon and sensor libraries:
   the gun range tables are worked out in parallel, the sensor sets the electronics library
