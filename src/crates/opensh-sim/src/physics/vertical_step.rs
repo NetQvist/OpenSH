@@ -356,6 +356,13 @@ fn trim(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) -> Trim {
     // The crew trims submerged: trim tanks against suction, bilge pumps against damage
     // water (not while running silent; the pumps lose rate with depth and with their
     // damage). Damage water pumped overboard leaves the damage model's compartments.
+    // The tanks are trimmed for the deeper of where she is and where she is going
+    // ([`v::trim_suction`]): taken in for the strong suction just under the surface on the
+    // way down, the water would leave her heavy at the ordered depth for minutes while the
+    // slow pumps put it out (bow-up on the planes; stopped, sinking on).
+    let trim_suction = v::trim_suction(depth, target, |d| {
+        vert.suction(hurt.sea.0, hurt.sea.1, d + 0.5 * ship.hull.draught)
+    });
     let damage_water = hurt.heavy * vert.reserve;
     let limit = crate::damage::SILENT_PUMP_LIMIT;
     let slip = depth - target;
@@ -368,10 +375,10 @@ fn trim(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) -> Trim {
     row.pumping = false;
     if !surfacing && depth >= v::AWASH_DEPTH && (!hurt.silent || row.pumps_anyway) {
         let tanks = v::TRIM_CAPACITY * vert.mass;
-        let wanted = (suction - damage_water).clamp(-damage_water - tanks, tanks);
+        let wanted = (trim_suction - damage_water).clamp(-damage_water - tanks, tanks);
         row.pumped = if !row.trimmed {
             // Spawned trimmed for the sea, not for damage water.
-            suction.clamp(-tanks, tanks)
+            trim_suction.clamp(-tanks, tanks)
         } else if wanted > row.pumped {
             // Taking water in is quick (flood valves); pumping out is slow.
             model::approach(row.pumped, wanted, v::TRIM_FLOOD_RATE * DT)
@@ -388,12 +395,16 @@ fn trim(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) -> Trim {
         };
     }
     row.trimmed = true;
-    let mut trim =
-        damage_water + row.pumped + dive::dive_tank_weight(row.negative, vert.negative_weight());
+    // Out of trim: the water carried less the sea's suction (+ = heavy). The trim water
+    // is there to balance the suction, so the hull's and planes' lift carries only what
+    // is left of the two: lifting the water alone left the suction to pull her up (at
+    // flank in a sea a steady 0.7-2.6° bow-down on the planes at a held depth).
+    let mut trim = damage_water + row.pumped - suction
+        + dive::dive_tank_weight(row.negative, vert.negative_weight());
     if !surfacing && depth >= v::AWASH_DEPTH && (-trim).signum() != wanted.signum() {
         trim = trim.signum() * (trim.abs() - vert.lift(body.speed)).max(0.0);
     }
-    let drift = vert.drift(vert.buoyancy(depth, row.flood, trim) + suction);
+    let drift = vert.drift(vert.buoyancy(depth, row.flood, trim));
     Trim {
         inertia,
         wanted,

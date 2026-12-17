@@ -306,6 +306,20 @@ impl Vertical {
     }
 }
 
+/// The suction the crew trims the boat for at reference depth `depth` with the ordered
+/// reference depth `target` (m below the surfaced trim): the suction (`at`, by reference
+/// depth) at the deeper of the two. On the way down the trim tanks take in only what the
+/// ordered depth needs, not the stronger suction just under the surface: taken in there,
+/// the water left her heavy at the ordered depth for minutes while the pumps
+/// ([`PUMP_RATE`]) put it out, held bow-up on the planes (a stock VIIC to periscope depth
+/// in an 8 m/s sea: 2-3° for a minute and more), stopped sinking on past it. Coming up
+/// she is trimmed for where she is, lighter than the ordered depth needs until she gets
+/// there (the valves flood in seconds, [`TRIM_FLOOD_RATE`]). *Our choice*: the crew trims
+/// for the depth being made.
+pub fn trim_suction(depth: f64, target: f64, at: impl Fn(f64) -> f64) -> f64 {
+    at(depth.max(target))
+}
+
 /// Share of the reserve buoyancy under water at reference depth `depth` (m below the
 /// surfaced trim): `d / AWASH_DEPTH`, all of it once the deck is under; above the trim
 /// negative (the hull out of the water pushes down).

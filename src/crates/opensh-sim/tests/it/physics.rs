@@ -2016,3 +2016,87 @@ fn hard_turn_at_flank_loses_speed() {
     assert!((at20 - 12.0).abs() < 1.5, "{at20}");
     assert!((at60 - 12.0).abs() < 1.0, "{at60}");
 }
+
+/// One periscope-depth run of [`viic_at`] in a sea of `wind` m/s at `telegraph`: ordered
+/// down from the surface at the start; every 10 s (keel m, hull pitch °, trim water kg).
+fn periscope_run(wind: f64, telegraph: EngineOrder, seconds: f64) -> Vec<(f64, f64, f64, f64)> {
+    let (mut s, id) = sub_world(Body::default());
+    if wind > 0.0 {
+        s.set_sea_state(opensh_ocean::SeaState::wind(wind, glam::DVec2::X));
+    }
+    let p = viic_at(5.8, 4.53);
+    let mut events = Vec::new();
+    step(
+        &mut s,
+        &[
+            order(id, Command::Telegraph(telegraph)),
+            order(id, Command::Depth(p.depths.periscope)),
+        ],
+        &mut events,
+    );
+    let mut out = Vec::new();
+    let ticks = (seconds * TICKS_PER_SECOND as f64) as usize;
+    for k in 1..=ticks {
+        step(&mut s, &[], &mut events);
+        if k % (10 * TICKS_PER_SECOND as usize) == 0 {
+            let b = s.bodies[id.index()];
+            out.push((
+                k as f64 / TICKS_PER_SECOND as f64,
+                p.keel_depth(&b),
+                b.pitch.to_degrees(),
+                s.physics.trim_water(id),
+            ));
+        }
+    }
+    out
+}
+
+/// A boat ordered to periscope depth holds it level, in a calm sea and in a seaway: the
+/// crew trims for the suction at the ordered depth, not for the stronger suction they pass
+/// just under the surface (`vertical::trim_suction`), and the planes' lift carries the trim
+/// water and the suction together. Before: in an 8 m/s sea a stock-like VIIC came to
+/// periscope depth 2.4-3.3° bow-up and stayed so for a minute and more (slow, standard,
+/// flank; the observer saw it from under water), flank then held 2.6° bow-down, stopped she
+/// sank on to 21 m, in a 14 m/s sea to 257 m.
+#[test]
+fn periscope_depth_is_held_level_in_a_seaway() {
+    let depth = viic_at(5.8, 4.53).depths.periscope;
+    for wind in [0.0, 8.0, 14.0] {
+        for t in [
+            EngineOrder::Stop,
+            EngineOrder::Slow,
+            EngineOrder::Standard,
+            EngineOrder::Flank,
+        ] {
+            let r = periscope_run(wind, t, 600.0);
+            let line: Vec<String> = r
+                .iter()
+                .filter(|x| [60.0, 90.0, 120.0, 180.0, 300.0, 600.0].contains(&x.0))
+                .map(|x| format!("{:.0} s {:.1} m {:.2}° {:.0} kg", x.0, x.1, x.2, x.3))
+                .collect();
+            println!("{wind} m/s {t:?}: {}", line.join(" | "));
+            // Never past the ordered depth by more than the helmsman's settling.
+            let deepest = r.iter().map(|x| x.1).fold(0.0, f64::max);
+            assert!(
+                deepest < depth + 1.0,
+                "{wind} {t:?}: down to {deepest:.1} m"
+            );
+            // Stopped in a 14 m/s sea she does not get under the suction (nor does she
+            // sink past the depth); under way she gets there and holds it level from a
+            // minute after she arrives.
+            if t == EngineOrder::Stop && wind > 10.0 {
+                continue;
+            }
+            let arrived = r
+                .iter()
+                .find(|x| (x.1 - depth).abs() < 0.3)
+                .unwrap_or_else(|| panic!("{wind} {t:?}: never at {depth} m"))
+                .0;
+            assert!(arrived <= 240.0, "{wind} {t:?}: at depth after {arrived} s");
+            for x in r.iter().filter(|x| x.0 >= arrived + 60.0) {
+                assert!((x.1 - depth).abs() < 0.3, "{wind} {t:?}: {x:?}");
+                assert!(x.2.abs() < 0.3, "{wind} {t:?}: pitch {x:?}");
+            }
+        }
+    }
+}

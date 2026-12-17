@@ -240,6 +240,12 @@ impl PhysicsState {
         self.rows.get(id.index()).is_some_and(|r| r.pumps_anyway)
     }
 
+    /// Water the crew holds in the trim tanks (kg, + = taken in, − = pumped out),
+    /// trimming against the sea's suction and damage water.
+    pub fn trim_water(&self, id: UnitId) -> f64 {
+        self.rows.get(id.index()).map_or(0.0, |r| r.pumped)
+    }
+
     /// The pumps are discharging water overboard (heard by the enemy's hydrophones).
     pub fn pumping(&self, id: UnitId) -> bool {
         self.rows.get(id.index()).is_some_and(|r| r.pumping)

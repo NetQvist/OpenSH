@@ -604,7 +604,7 @@ pub fn dump(snap: &Snapshot, info: &MissionInfo, log: &EventLog) -> String {
         };
         let _ = writeln!(
             out,
-            "unit {} {kind} {:?} \"{}\" ({}) alive={} pos=({:.1}, {:.1}, {:.1}) heading={:.1} speed={:.2}kn depth={:.1} integrity={:.2}",
+            "unit {} {kind} {:?} \"{}\" ({}) alive={} pos=({:.1}, {:.1}, {:.1}) heading={:.1} speed={:.2}kn depth={:.1} pitch={:.2} calm_pitch={:.2} integrity={:.2}",
             u.id.0,
             u.side,
             u.name,
@@ -616,6 +616,8 @@ pub fn dump(snap: &Snapshot, info: &MissionInfo, log: &EventLog) -> String {
             compass_degrees(u.heading),
             u.speed * MS_TO_KNOTS,
             -u.position.y,
+            u.pitch.to_degrees(),
+            (u.pitch - u.wave_pitch).to_degrees(),
             u.integrity
         );
     }

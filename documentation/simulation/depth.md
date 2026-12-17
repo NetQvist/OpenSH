@@ -272,7 +272,14 @@ well as the crest.
   blown in 10 s; "The dive sequence")
   and the crew's trim: trim tanks (± 1.5 % of m_sub, *guess*; flooded at 100 kg/s, *guess*)
   and pumps (15 kg/s, *historical* 30–80 m³/h, × (1 − d/200 m) × pump health, *tuning*)
-  work against the sea's suction and damage water. A boat spawns trimmed for the sea. Damage
+  work against the sea's suction and damage water. The crew trims for the suction at the
+  deeper of where she is and the ordered depth (`vertical::trim_suction`, *our choice*): on
+  the way down the tanks do not take in water for the strong suction just under the surface,
+  which the slow pumps would then need minutes to put out (she came to periscope depth
+  2.4–3.3° bow-up on the planes and stayed so for a minute and more). The planes' and hull's
+  lift carries only what is left of the trim water less the suction, so a boat at a held
+  depth sits level (under 0.3° from a minute after arriving, in calm and in 8 and 14 m/s
+  seas; `periscope_depth_is_held_level_in_a_seaway`). A boat spawns trimmed for the sea. Damage
   water the pumps put overboard leaves the damage model's compartments
   (`take_pumped_out`, fullest first, together with the bilge pumps of "Damage"). Rigged for
   silent running the pumps stop, unless the boat sinks more than 20 m past the ordered depth
