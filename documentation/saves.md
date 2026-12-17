@@ -276,8 +276,9 @@ figures' reaction clocks, `cues.*`: the running time, the last alarm, depth char
 damage, torpedo and shock, the boat's torpedoes still running, the mounts' last shots,
 the contact the bridge watch looks at; a frame's events and the harbour, set again each
 frame, are not; the men's fatigue, morale and places are the simulation's and saved) and
-`[game marks]` (the hits on the hulls, `unit.<id>=x y z side damage;…` in the unit's model
-frame, from which the damage marks follow, `rendering/hull-marks.md`). A
+`[game marks]` (the hits on the hulls, `unit.<id>=x y z side damage kind;…` in the unit's model
+frame, kind 0 shell, 1 torpedo, 2 from above, an older save's five numbers read as a shell; the
+fires' soot stains, `stain.<id>=zone x y z size dose;…`; from which the damage marks follow, `rendering/hull-marks.md`). A
 part that does not read is logged and left as at a mission start. Older saves load: one
 without `notepad.clock` has the clock stopped, one without `fire` keeps the panel's
 selection, one without `[game crew]` starts the crew calm, one without `[game marks]` has clean hulls.

@@ -29,7 +29,7 @@ bloom, histogram auto-exposure, ACES tonemap (a neutral curve indoors), a compos
 | `state-materials.md` | State-driven materials: indicator bulbs (`SelfColor`), cracked gauge glass (`TextureChanger`), lit windows at night (`CityLights`); switched instances and the shader's window glow. | touching interior bulbs or glass, lit windows, or the material uniforms. |
 | `texture-animation.md` | Animated textures: the data's `AnimatedTexture` flip-book, the sheet check, the material clock and UV transforms. | animating a material's texture or touching the material uniforms. |
 | `sinking.md` | Sinking ships. | changing how ships go down visually. |
-| `hull-marks.md` | Hull damage marks: scorch and dirt splotches where shells and torpedoes struck, from the data's `VisualDamage`. | changing how hits mark a hull. |
+| `hull-marks.md` | Hull damage marks: scorch and dirt splotches where shells, torpedoes and bombs struck (the data's `VisualDamage`), deck blast marks, holes through the plating, soot stains above fires. | changing how hits mark a hull. |
 | `land-sites.md` | Land sites (batteries, flak, searchlights, structures) drawn with their models, turned to their heading. | changing how land sites are drawn. |
 | `moving-parts.md` | Gun mounts, the fitted conning tower, radar aerials, control surfaces, torpedo-tube doors, torpedo launches, the fittings (aerial, flag, deck crew, hatches), OAE's victory pennants. | animating a model part or a torpedo launch; the career tower on the boat; turning radars; fittings and pennants. |
 | `periscope.md` | Periscope masts and the eyepiece. | changing periscope raise/lower or the optic overlay. |

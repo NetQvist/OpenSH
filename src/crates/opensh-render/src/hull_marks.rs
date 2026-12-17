@@ -1,15 +1,17 @@
 //! Hull damage marks (`documentation/rendering/hull-marks.md`): dark scorch and dirt
-//! splotches on a hull where it was hit, drawn by the forward shader on the hull's own
-//! surfaces (lit like the hull, `forward.wgsl` `hull_marks`).
+//! splotches on a hull where it was hit, shell holes through its plating, blast marks on
+//! its decks and soot stains above long fires, drawn by the forward shader on the hull's
+//! own surfaces (lit like the hull, `forward.wgsl` `hull_marks`).
 //!
 //! The caller hands over, every frame, each marked hull part as a [`HullMarkSet`]: its pose,
 //! its model-space box and the marks in it ([`HullMark`]: a centre on the hull, the side it
-//! was struck on, a radius and an opacity). The renderer keeps the nearest sets to the
-//! camera (at most [`MAX_MARK_SETS`], [`MAX_MARKS`] marks in all) and writes them into the
-//! frame uniforms. The look of a mark is the data's: a mask texture (the splotch's shape and
-//! colour) times a tiled dirt texture (its grain), both from texture arrays set once with
-//! [`crate::Renderer::set_hull_mark_textures`]. Stateless: the same input gives the same
-//! frame.
+//! was struck on, a radius, an opacity and its [`MarkKind`]). The renderer keeps the
+//! nearest sets to the camera (at most [`MAX_MARK_SETS`], [`MAX_MARKS`] marks in all) and
+//! writes them into the frame uniforms. The look of a scorch is the data's: a mask texture
+//! (the splotch's shape and colour) times a tiled dirt texture (its grain), both from
+//! texture arrays set once with [`crate::Renderer::set_hull_mark_textures`]; holes and
+//! stains are our own, the stains streaked by the dirt texture. Stateless: the same input
+//! gives the same frame.
 
 use glam::{Mat4, Vec3};
 
@@ -25,6 +27,39 @@ pub const MAX_MARK_TEXTURES: usize = 4;
 /// texture's edge, rounded up to a power of two and capped here.
 pub const MAX_MARK_TEXTURE_SIZE: u32 = 512;
 
+/// What a mark is, and how it is laid on the hull.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MarkKind {
+    /// The data's scorch splotch (mask times dirt): on a side's surfaces facing sideways
+    /// (`side` ±1) or under the keel, on the surfaces facing down (`side` 0).
+    #[default]
+    Scorch,
+    /// A hole torn through the plating (drawn by the shader, the data has no hole picture
+    /// of its own: a dark punched centre, a torn rim of bent plating, soot round it): on a
+    /// side (`side` ±1) or, `side` 0, in a deck (projected from above). `radius` is the
+    /// hole's with its rim and soot; the open centre is about half of it.
+    Hole,
+    /// The data's scorch splotch laid from above on the surfaces facing up (a shell or bomb
+    /// burst on a deck or a roof); `side` is ignored.
+    Deck,
+    /// Soot stain above a fire: on every surface in an upright column over `centre`
+    /// (the fire on its deck) of `radius` across and `turn` (m) high; streaked by the
+    /// dirt texture; `side` is ignored.
+    Stain,
+}
+
+impl MarkKind {
+    /// Its code in the uniforms (`forward.wgsl` `MARK_*`).
+    fn code(self) -> f32 {
+        match self {
+            Self::Scorch => 0.0,
+            Self::Hole => 1.0,
+            Self::Deck => 2.0,
+            Self::Stain => 3.0,
+        }
+    }
+}
+
 /// One mark on a hull (model space of its set).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HullMark {
@@ -37,8 +72,11 @@ pub struct HullMark {
     pub radius: f32,
     /// Opacity 0..1 (times the textures' alpha).
     pub alpha: f32,
-    /// Turn of the mask about the projection axis (radians), so marks differ.
+    /// Turn of the mask about the projection axis (radians), so marks differ; for a
+    /// [`MarkKind::Stain`] its height (m).
     pub turn: f32,
+    /// What it is.
+    pub kind: MarkKind,
 }
 
 /// The data's look of a hull's marks: which textures, and how the dirt is laid.
@@ -155,7 +193,7 @@ impl HullMarksState {
                     m.side.signum() * f32::from(m.side != 0.0),
                     m.alpha.min(1.0),
                     m.turn,
-                    0.0,
+                    m.kind.code(),
                 ];
                 marks += 1;
             }
@@ -175,7 +213,7 @@ pub(crate) struct HullMarkUniforms {
     /// Per set: three rows of world → model, (min, first mark), (max, mark count),
     /// (mask layer, dirt layer, dirt tiles, dirt turn).
     pub sets: [[f32; 4]; 6 * MAX_MARK_SETS],
-    /// Per mark: (centre, radius), (side, alpha, turn, 0).
+    /// Per mark: (centre, radius), (side, alpha, turn or stain height, kind).
     pub marks: [[f32; 4]; 2 * MAX_MARKS],
 }
 
@@ -212,6 +250,7 @@ mod tests {
             radius: 3.0,
             alpha: 0.5,
             turn: 0.0,
+            kind: MarkKind::Scorch,
         }
     }
 
@@ -241,6 +280,41 @@ mod tests {
         // Marks are packed (centre, radius), (side, alpha, turn).
         assert_eq!(u.marks[0], [5.0, 0.0, 0.0, 3.0]);
         assert_eq!(u.marks[1], [1.0, 0.5, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn kinds_are_packed_with_their_marks() {
+        let marks = [
+            HullMark {
+                kind: MarkKind::Hole,
+                ..mark(0.0)
+            },
+            HullMark {
+                side: 0.0,
+                kind: MarkKind::Deck,
+                ..mark(1.0)
+            },
+            HullMark {
+                side: 0.0,
+                turn: 12.0,
+                kind: MarkKind::Stain,
+                ..mark(2.0)
+            },
+        ];
+        let sets = [HullMarkSet {
+            pose: Mat4::IDENTITY,
+            min: Vec3::splat(-10.0),
+            max: Vec3::splat(10.0),
+            style: MarkStyle::default(),
+            marks: &marks,
+        }];
+        let mut s = HullMarksState::default();
+        s.refill(Some(&HullMarksFrame { sets: &sets }));
+        let u = s.uniforms(Vec3::ZERO);
+        assert_eq!(u.params[1], 3.0);
+        assert_eq!(u.marks[1], [1.0, 0.5, 0.0, 1.0]);
+        assert_eq!(u.marks[3], [0.0, 0.5, 0.0, 2.0]);
+        assert_eq!(u.marks[5], [0.0, 0.5, 12.0, 3.0]);
     }
 
     #[test]

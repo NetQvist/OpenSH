@@ -38,7 +38,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
     foam (`rendering/under-water.md`); volumetric clouds in the reflection and secondary view; with clouds Off the halo is still dimmed by the deck's mean sun transmittance; stock's volumetric clouds, all in the data's clouds fog, read as flat grey cut-outs (the flat layer shows soft wisps)
     (`rendering/clouds.md`), snow cover
     (`rendering/weather.md`);
-    holes through plating, deck marks, smoke staining (`rendering/hull-marks.md`); steam where
+    hull marks fading or washing off, stains leaning downwind (`rendering/hull-marks.md`); steam where
     fire meets water, lasting wetness, the camera following a sinking ship under water, debris
     by ship type (`rendering/sinking.md`); hull shapes from the model's waterline
     (`rendering/hulls-in-water.md`); foam lingering after crests (`rendering/effects/particles.md`);

@@ -249,14 +249,72 @@ fn fire_soot(p: vec3<f32>) -> f32 {
     return soot;
 }
 
-// Hull damage marks (src/hull_marks.rs, documentation/rendering/hull-marks.md): the
-// scorch and dirt splotches over the surface at `p` (render frame) with normal `n`, as
-// (colour times coverage, coverage); `dpx`, `dpy` are the screen derivatives of `p`, for
-// the textures' gradients (the loops are not in uniform control flow). A mark struck on a
-// side is projected across the hull onto that side's surfaces facing sideways (its square
-// in the hull's length and height); one on the centre line from below. The mask gives the
-// splotch's shape and colour, the dirt (tiled and turned as the data says) its grain: the
-// colour is mask times dirt, the coverage the mark's opacity times both alphas.
+// Hull damage marks (src/hull_marks.rs, documentation/rendering/hull-marks.md).
+// Mark kinds (src/hull_marks.rs `MarkKind`; 0 is the data's scorch on a side or under the
+// keel).
+const MARK_HOLE: u32 = 1u;
+const MARK_DECK: u32 = 2u;
+const MARK_STAIN: u32 = 3u;
+// Soot (linear; our choice): brown-black, as the fires leave it.
+const MARK_SOOT: vec3<f32> = vec3<f32>(0.018, 0.016, 0.014);
+// Bare steel at a hole's torn edge (linear; our choice): lighter than most paint, so the
+// torn rim shows round the dark opening.
+const MARK_STEEL: vec3<f32> = vec3<f32>(0.3, 0.27, 0.24);
+// A mark laid from above reaches this far (m) up and down at least: the deck under a
+// burst is found within it (the presenter's deck line is a guess).
+const MARK_DECK_REACH: f32 = 3.0;
+
+fn mark_rot(t: f32) -> mat2x2<f32> {
+    return mat2x2<f32>(cos(t), sin(t), -sin(t), cos(t));
+}
+
+// A hole torn through the plating, at `a` in its square (-1..1, turned; the open centre
+// about 0.4 across the half-size), as (colour times coverage, coverage): a dark open
+// centre with a torn outline, a rim of plating bent in round it (bare steel at its edge,
+// shaded by the sun on its bent slope; `away` is the direction away from the hole's middle
+// along the surface, render frame), soot round that. `seed` varies the outline, `grain`
+// (the dirt's alpha) the soot, `foot` is a pixel's size in square units (edges soften with
+// it, the rim's detail fades out when it is smaller than a pixel).
+fn mark_hole(a: vec2<f32>, seed: f32, away: vec3<f32>, grain: f32, foot: f32) -> vec4<f32> {
+    let rho = length(a);
+    let th = atan2(a.y, a.x);
+    let edge = 0.42 + 0.06 * sin(3.0 * th + 3.1 * seed) + 0.04 * sin(7.0 * th + 7.3 * seed)
+        + 0.025 * sin(13.0 * th + 1.7 * seed) + 0.015 * sin(23.0 * th + 4.9 * seed);
+    let soft = max(foot, 0.015);
+    let open = 1.0 - smoothstep(edge - soft, edge + soft, rho);
+    // Torn petals of uneven length.
+    let rim_w = 0.18 * (0.5 + 0.3 * sin(5.0 * th + 5.0 * seed) + 0.2 * sin(11.0 * th + 2.3 * seed));
+    let t = (rho - edge) / max(rim_w, 1e-3);
+    let detail = 1.0 - smoothstep(0.1, 0.3, foot);
+    let rim = step(0.0, t) * (1.0 - smoothstep(0.6, 1.0, t)) * detail;
+    // The plating is pushed in round the hole: its slope faces the middle, lit or shaded
+    // as the sun stands to it.
+    let slope = rim * (1.0 - t);
+    let shade = clamp(1.0 - 1.5 * slope * dot(away, frame.sun_dir.xyz), 0.3, 2.0);
+    let rim_rgb = mix(MARK_STEEL, MARK_SOOT, smoothstep(0.2, 0.9, t)) * shade;
+    // Scorched paint round it, thinning outwards.
+    let fade = 1.0 - smoothstep(edge, 1.0, rho);
+    let halo = pow(fade, 1.5) * (0.5 + 0.3 * grain);
+    var rgb = MARK_SOOT * halo;
+    var alpha = halo;
+    rgb = rgb * (1.0 - rim) + rim_rgb * rim;
+    alpha = alpha * (1.0 - rim) + rim;
+    // Nothing behind the opening is lit: near black.
+    rgb = rgb * (1.0 - open) + vec3<f32>(0.003) * open;
+    alpha = alpha * (1.0 - open) + open;
+    return vec4<f32>(rgb, alpha);
+}
+
+// The marks over the surface at `p` (render frame) with normal `n`, as (colour times
+// coverage, coverage); `dpx`, `dpy` are the screen derivatives of `p`, for the textures'
+// gradients (the loops are not in uniform control flow). A scorch struck on a side is
+// projected across the hull onto that side's surfaces facing sideways (its square in the
+// hull's length and height); one on the centre line from below onto the surfaces facing
+// down. The mask gives the splotch's shape and colour, the dirt (tiled and turned as the
+// data says) its grain: the colour is mask times dirt, the coverage the mark's opacity
+// times both alphas. A deck mark is the same splotch laid from above on the surfaces facing
+// up near its height; a hole (mark_hole) is laid as a side's scorch, or in a deck from
+// above; a stain darkens every surface in its column above a fire, streaked upwards.
 fn hull_marks(p: vec3<f32>, n: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> vec4<f32> {
     var rgb = vec3<f32>(0.0);
     var keep = 1.0;
@@ -278,49 +336,100 @@ fn hull_marks(p: vec3<f32>, n: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> vec
         let mx = vec3<f32>(dot(r0.xyz, dpx), dot(r1.xyz, dpx), dot(r2.xyz, dpx));
         let my = vec3<f32>(dot(r0.xyz, dpy), dot(r1.xyz, dpy), dot(r2.xyz, dpy));
         let style = frame.marks.sets[6u * s + 5u];
-        let dirt_turn = mat2x2<f32>(cos(style.w), sin(style.w), -sin(style.w), cos(style.w));
+        let dirt_turn = mark_rot(style.w);
         let first = u32(lo.w);
         let last = min(first + u32(hi.w), 64u);
         for (var k = first; k < last; k++) {
             let c = frame.marks.marks[2u * k];
             let q = frame.marks.marks[2u * k + 1u];
             let d = m - c.xyz;
+            let kind = u32(q.w + 0.5);
+            let inv_r = 1.0 / c.w;
+            let tile = 0.5 * style.z * inv_r;
+            if kind == MARK_STAIN {
+                // An upright column `q.z` high over the fire, widening upwards.
+                if d.y < -0.3 || d.y > q.z {
+                    continue;
+                }
+                let up = clamp(d.y / q.z, 0.0, 1.0);
+                let r = length(d.xz) * inv_r / (1.0 + 0.4 * up);
+                if r >= 1.0 {
+                    continue;
+                }
+                // The dirt stretched upwards: streaks.
+                let st = vec2<f32>(1.0, 0.2) * tile;
+                let dirt = textureSampleGrad(
+                    mark_dirt, mark_samp, vec2<f32>(d.x + d.z, d.y) * st + 0.5, i32(style.y),
+                    vec2<f32>(mx.x + mx.z, mx.y) * st, vec2<f32>(my.x + my.z, my.y) * st,
+                );
+                let u = (d.x + d.z) * inv_r;
+                let streak = (0.6 + 0.4 * dirt.a) * (0.8 + 0.2 * sin(7.0 * u + 2.0 * sin(3.0 * u)));
+                let alpha = clamp(
+                    q.y * (1.0 - smoothstep(0.5, 1.0, r)) * smoothstep(-0.3, 0.4, d.y)
+                        * (1.0 - smoothstep(0.45, 1.0, up)) * streak,
+                    0.0,
+                    1.0,
+                );
+                rgb = rgb * (1.0 - alpha) + MARK_SOOT * alpha;
+                keep *= 1.0 - alpha;
+                continue;
+            }
+            let on_side = q.x != 0.0 && kind != MARK_DECK;
             var plane: vec2<f32>;
             var gx: vec2<f32>;
             var gy: vec2<f32>;
-            var facing: f32;
-            if q.x != 0.0 {
+            var weight: f32;
+            if on_side {
                 if m.x * q.x < 0.0 {
                     continue;
                 }
                 plane = d.zy;
                 gx = mx.zy;
                 gy = my.zy;
-                facing = abs(nm.x);
+                weight = smoothstep(0.2, 0.7, abs(nm.x));
             } else {
                 plane = d.xz;
                 gx = mx.xz;
                 gy = my.xz;
-                facing = abs(nm.y);
+                if kind == 0u {
+                    // Under the keel: the surfaces facing down.
+                    weight = smoothstep(0.2, 0.7, -nm.y);
+                } else {
+                    // From above: the surfaces facing up near the mark's height.
+                    let reach = max(c.w, MARK_DECK_REACH);
+                    weight = smoothstep(0.2, 0.7, nm.y) * (1.0 - smoothstep(0.5, 1.0, abs(d.y) / reach));
+                }
             }
-            let inv_r = 1.0 / c.w;
-            let turn = mat2x2<f32>(cos(q.z), sin(q.z), -sin(q.z), cos(q.z));
+            let turn = mark_rot(q.z);
             let a = turn * (plane * inv_r);
             let reach = max(abs(a.x), abs(a.y));
-            let weight = smoothstep(0.2, 0.7, facing);
             if reach >= 1.0 || weight <= 0.0 {
+                continue;
+            }
+            let dirt = textureSampleGrad(
+                mark_dirt, mark_samp, dirt_turn * plane * tile + 0.5, i32(style.y),
+                dirt_turn * gx * tile, dirt_turn * gy * tile,
+            );
+            let edge = 1.0 - smoothstep(0.85, 1.0, reach);
+            if kind == MARK_HOLE {
+                // Away from the middle along the surface (model, then render frame).
+                let pd = transpose(turn) * a;
+                var dm = vec3<f32>(pd.x, 0.0, pd.y);
+                if on_side {
+                    dm = vec3<f32>(0.0, pd.y, pd.x);
+                }
+                let away = normalize(r0.xyz * dm.x + r1.xyz * dm.y + r2.xyz * dm.z + vec3<f32>(1e-6));
+                let foot = max(length(turn * gx), length(turn * gy)) * inv_r;
+                let h = mark_hole(a, q.z, away, dirt.a, foot);
+                let share = clamp(q.y * weight * edge, 0.0, 1.0);
+                rgb = rgb * (1.0 - h.a * share) + h.rgb * share;
+                keep *= 1.0 - h.a * share;
                 continue;
             }
             let mask = textureSampleGrad(
                 mark_masks, mark_samp, a * 0.5 + 0.5, i32(style.x),
                 turn * gx * (0.5 * inv_r), turn * gy * (0.5 * inv_r),
             );
-            let tile = 0.5 * style.z * inv_r;
-            let dirt = textureSampleGrad(
-                mark_dirt, mark_samp, dirt_turn * plane * tile + 0.5, i32(style.y),
-                dirt_turn * gx * tile, dirt_turn * gy * tile,
-            );
-            let edge = 1.0 - smoothstep(0.85, 1.0, reach);
             let alpha = clamp(mask.a * dirt.a * q.y * weight * edge, 0.0, 1.0);
             rgb = rgb * (1.0 - alpha) + mask.rgb * dirt.rgb * alpha;
             keep *= 1.0 - alpha;

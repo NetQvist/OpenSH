@@ -103,7 +103,7 @@ struct HullMarks {
     // Per set: three rows of world -> model, (min, first mark), (max, mark count),
     // (mask layer, dirt layer, dirt tiles, dirt turn).
     sets: array<vec4<f32>, 48>,
-    // Per mark: (centre, radius), (side, alpha, turn, 0).
+    // Per mark: (centre, radius), (side, alpha, turn or stain height, kind).
     marks: array<vec4<f32>, 128>,
 };
 

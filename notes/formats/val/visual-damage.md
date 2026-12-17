@@ -41,7 +41,10 @@ Part of [val.md](../val.md); the damage look of a model: survey and textures.
   splintered hole in grey. The mod packs replace the stock pair: their `Expl_mask01_a` is
   512², RLE, a torn blackened hole (RGB near white outside, dark inside, alpha the hole and
   its spatter, mean 22–25); `Damage_metal_a` 24-bit without alpha: OAE 35×36 a grey
-  bullet-hole picture, GWX 48² plain white (Confirmed bytes; the readings Likely).
+  bullet-hole picture, GWX 48² plain white (Confirmed bytes; the readings Likely). OAE's
+  `data/Misc` also holds further mask pictures (`Expl_mask01`–`08` with and without `_a`,
+  `Expl_SUB*`, `Expl_spare*`, `Damage_SUB`) that no controller or other file names (Confirmed,
+  2026-12-17).
 - **Reading** (Likely): a damage decal. The mask is the blot (shape in the alpha, colour in
   the RGB), the dirt a detail pattern over it (its colour multiplying the mask's, its alpha
   the coverage: stock black with an alpha pattern, GWX white, i.e. no change), tiled `DirtTileFactor` times across and
