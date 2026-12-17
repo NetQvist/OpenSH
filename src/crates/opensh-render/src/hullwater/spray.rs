@@ -175,11 +175,17 @@ pub(crate) fn crossing_spray(
                 if y < sea - 0.2 {
                     continue;
                 }
-                let size = (0.3 + 0.35 * w.speed) * (1.0 + 0.8 * a / life) * (0.8 + 0.4 * r(5));
-                let mut p =
-                    Particle::new(Vec3::new(xz.x, y.max(sea), xz.y), size, SpriteLayer::Spray);
+                // Harder impacts mainly throw water farther. Limit the width
+                // of each sheet so a plunging deck cannot spawn metre-scale balls.
+                let size = (0.18 + 0.12 * w.speed).min(0.72) * (0.8 + 0.4 * r(5));
+                let mut p = Particle::new(
+                    Vec3::new(xz.x, y.max(sea), xz.y),
+                    size,
+                    SpriteLayer::Droplets,
+                );
                 let vy = up - G * a;
-                p.streak = Vec3::new(-fwd.x * behind, vy, -fwd.y * behind) * 0.06;
+                let velocity = side * (sign * outward) - fwd * behind;
+                p.streak = Vec3::new(velocity.x, vy, velocity.y) * 0.08;
                 p.albedo = Vec3::splat(0.9);
                 p.opacity =
                     0.6 * smoothstep(0.0, 0.08, a) * (1.0 - smoothstep(0.6 * life, life, a));

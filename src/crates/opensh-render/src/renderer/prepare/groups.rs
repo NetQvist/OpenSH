@@ -175,6 +175,7 @@ impl Renderer {
             let hue = self.ocean.look().wake_chroma();
             let frame = wake::WashFrame {
                 time: self.effects.time,
+                wind: self.effects.wind,
                 density: fx.particle_density,
                 tint: hue / hue.max_element().max(1.0),
                 surface: &sea_surface,

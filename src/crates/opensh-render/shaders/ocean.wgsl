@@ -1087,7 +1087,12 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         let chn = u32(e.z);
         var r_lo = 1.0 + 0.4 * (pattern - 0.5) + 0.7 * (patches - 0.5);
         var cut = 2.0;
+        var trail_p = p;
         if kind == 0u {
+            // Fresh churn meets the displaced hull wash at the stern.
+            // Release it to travel with the waves over the first hull length.
+            let from_stern = length(qh + fwd * hull_len);
+            trail_p = mix(hp, p, smoothstep(0.15, 1.0, from_stern / max(hull_len, 1.0)));
             r_lo = 0.775 + 0.05 * (pattern - 0.5) + 0.1 * (patches - 0.5);
             cut = 1.1;
         } else if kind == 3u {
@@ -1097,7 +1102,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         for (var k = 0u; k < chn; k++) {
             let ch = wakes.chunks[ch0 + k];
             let hw = select(ch.w, max(ch.w, 0.6 * footprint), kind == 3u);
-            if r_lo <= 0.0 || (distance(p, ch.xy) - ch.z) * r_lo < 1.01 * cut * hw {
+            if r_lo <= 0.0 || (distance(trail_p, ch.xy) - ch.z) * r_lo < 1.01 * cut * hw {
                 in_reach = true;
                 break;
             }
@@ -1119,7 +1124,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         var near_drift = 0.0;
         for (var k = 0u; k < chn; k++) {
             let ch = wakes.chunks[ch0 + k];
-            if distance(p, ch.xy) - ch.z >= near {
+            if distance(trail_p, ch.xy) - ch.z >= near {
                 continue;
             }
             let s0 = first + k * WAKE_CHUNK_SEGMENTS;
@@ -1128,8 +1133,8 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
                 let p0 = wakes.points[i];
                 let p1 = wakes.points[i + 1u];
                 let ab = p1.xy - p0.xy;
-                let t = clamp(dot(p - p0.xy, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
-                let off = p - (p0.xy + ab * t);
+                let t = clamp(dot(trail_p - p0.xy, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+                let off = trail_p - (p0.xy + ab * t);
                 let dist = length(off);
                 if dist < near {
                     near = dist;
@@ -1168,7 +1173,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         for (var k = 0u; k < chn; k++) {
             let ch = wakes.chunks[ch0 + k];
             let ch_hw = select(ch.w, max(ch.w, 0.6 * footprint), kind == 3u);
-            if r_cull > 0.0 && (distance(p, ch.xy) - ch.z) * r_cull >= 1.01 * cut * ch_hw {
+            if r_cull > 0.0 && (distance(trail_p, ch.xy) - ch.z) * r_cull >= 1.01 * cut * ch_hw {
                 continue;
             }
             let s0 = first + k * WAKE_CHUNK_SEGMENTS;
@@ -1177,9 +1182,9 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
                 let p0 = wakes.points[i];
                 let p1 = wakes.points[i + 1u];
                 let ab = p1.xy - p0.xy;
-                let t_raw = dot(p - p0.xy, ab) / max(dot(ab, ab), 1e-6);
+                let t_raw = dot(trail_p - p0.xy, ab) / max(dot(ab, ab), 1e-6);
                 let t = clamp(t_raw, 0.0, 1.0);
-                let dist = distance(p, p0.xy + ab * t);
+                let dist = distance(trail_p, p0.xy + ab * t);
                 var hw = mix(p0.z, p1.z, t);
                 // No round cap past the old end of the strip (the distance to a polyline is a
                 // capsule there): beyond its last point it ends within a third of its half
@@ -1246,12 +1251,14 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             // shearing edges in the trail frame even on a tight curve.
             let astern = max(wake_along(first) - uv.x, 0.0);
             let young = exp(-astern / max(hull_len, 1.0));
-            let across = abs(uv.y + eddy * 0.24 * near_width) / near_width;
-            let shear = (across - 0.59) / 0.19;
+            // The turbulent core spreads into two uneven shear lines.
+            // Eddies open gaps in the older foam between them.
+            let across = abs(uv.y / near_width + eddy * (0.36 - 0.22 * young));
+            let shear = (across - mix(0.64, 0.42, young)) / (0.14 + 0.1 * young);
             let edges = exp(-shear * shear);
-            let screws = exp(-12.0 * across * across) * young;
-            let breakup = mix(1.0, 0.76, churn) * (0.84 * strand + 0.64 * eddy + 0.52 * (patches - 0.5));
-            let density = 0.46 + 0.22 * young + 0.36 * edges + 0.42 * screws;
+            let screws = exp(-12.0 * across * across) * young * young;
+            let breakup = mix(1.0, 0.8, churn) * (1.04 * strand + 0.94 * eddy + 0.62 * (patches - 0.5));
+            let density = 0.32 + 0.34 * young + 0.47 * edges + 0.52 * screws;
             trail_foam = WAKE_TRAIL_GAIN * min(best * density * max(0.04, 1.0 + breakup), 1.6);
             out.foam = max(out.foam, trail_foam);
             out.aerated = max(out.aerated, (0.19 + 0.17 * screws) * min(best, 1.0));

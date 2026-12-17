@@ -22,6 +22,8 @@ pub(crate) struct WashFrame<'a> {
     pub(crate) time: f64,
     /// Particle density (the graphics setting).
     pub(crate) density: f32,
+    /// Air velocity in world space (m/s).
+    pub(crate) wind: Vec3,
     /// The spray's tint (the wake's colour, at most white).
     pub(crate) tint: Vec3,
     /// The sea surface height at (x, z).
@@ -77,6 +79,7 @@ pub(super) fn wash_groups(
     let frame = WashFrame {
         time,
         density,
+        wind: Vec3::ZERO,
         tint: Vec3::ONE,
         surface,
     };
@@ -117,6 +120,7 @@ pub(super) fn hull_wash(
         density,
         tint,
         surface,
+        ..
     } = frame;
     // Each puff's identity (kind, slot), for following it from frame to frame (tests).
     let mut emit = |key: u64, p: Particle| {

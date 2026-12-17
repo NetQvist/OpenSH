@@ -26,7 +26,7 @@ const BURST_VEIL: f32 = 0.06;
 const BURST_OWN_LIFE: f32 = 0.4;
 /// How much wider a thrown particle is at its end than when thrown (it thins by as much:
 /// water breaking into drops and mist). *Our fit*.
-const BURST_SPREAD: f32 = 1.5;
+const BURST_SPREAD: f32 = 0.85;
 /// Spacing (m) of the sea's heights read along the stem's track for the bursts' gate,
 /// linearly interpolated in between ([`SeaTrack`]): the slots are a centimetre or two apart
 /// along the track, and the sea's finest waves bend it over decimetres (interpolating over
@@ -144,10 +144,13 @@ pub(super) fn bow_bursts(
     let scale = (width / 6.0).clamp(0.6, 1.5) * size_scale;
     // The sea along the stem's track, from the slope's base ahead of the stem to behind
     // where the oldest particle was thrown.
+    // Distance along the track is measured in metres of headway. Include
+    // the lateral sweep in both the sampled slope and the launch position.
+    let stem_motion = fwd + side * bow_sweep(w);
     track.fill(
         surface,
         bow,
-        fwd,
+        stem_motion,
         (-SLOPE_BASE, v * life + SLOPE_BASE),
         TRACK_STEP,
     );
@@ -155,6 +158,7 @@ pub(super) fn bow_bursts(
         w,
         seed,
         frame,
+        stem_motion,
         fwd,
         side,
         bow,
@@ -176,6 +180,7 @@ struct BowBurst<'a> {
     w: &'a OwnedWake,
     seed: u32,
     frame: WashFrame<'a>,
+    stem_motion: Vec2,
     fwd: Vec2,
     side: Vec2,
     /// The stem.
@@ -196,6 +201,7 @@ fn burst_particle(c: &BowBurst<'_>, track: &SeaTrack, k: u32, a: f32) -> Option<
         w,
         seed,
         frame,
+        stem_motion,
         fwd,
         side,
         bow,
@@ -209,27 +215,33 @@ fn burst_particle(c: &BowBurst<'_>, track: &SeaTrack, k: u32, a: f32) -> Option<
     let (v, l) = (w.speed, w.length);
     let r = |j| rand3(seed ^ 0x6275_7273, k, j);
     // Where the stem was when this particle was thrown.
-    let thrown = bow - fwd * (v * a);
+    let thrown = bow - stem_motion * (v * a);
     let here = track.at(v * a);
     let rise = here - mean;
     let slope = (track.at(v * a - SLOPE_BASE) - track.at(v * a + SLOPE_BASE)) / (2.0 * SLOPE_BASE);
-    let slam = smoothstep(BURST_SLAM.0, BURST_SLAM.1, v * slope);
+    // The advancing cheek meets the water harder than the retreating one.
+    let sign = if r(0) < 0.5 { 1.0 } else { -1.0 };
+    let load = 1.0 + sign * stem_motion.dot(side);
+    let slam = smoothstep(BURST_SLAM.0, BURST_SLAM.1, v * slope * load);
     let gate = slam * smoothstep(BURST_RISE.0, BURST_RISE.1, rise) * drive;
     if gate <= 0.01 {
         return None;
     }
     let kind = r(6);
     let t = a / life;
+    let wind = Vec2::new(frame.wind.x, frame.wind.z);
     if kind < BURST_VEIL {
         // A thin veil of mist, gone within a second.
         if a > 0.9 {
             return None;
         }
-        let out = (r(0) - 0.5) * 2.0 * width * (0.3 + 0.6 * a);
-        let xz = thrown + side * out - fwd * (0.03 * l * r(2));
+        // Fine mist takes up the wind faster than the solid sheets.
+        let out = sign * r(7) * width * (0.22 + 0.45 * a);
+        let drift = a - (1.0 - (-3.0 * a).exp()) / 3.0;
+        let xz = thrown + side * out - fwd * (0.03 * l * r(2)) + wind * drift;
         let mut p = Particle::new(
             Vec3::new(xz.x, here + 0.8 + 1.5 * a * r(1), xz.y),
-            (0.8 + 0.8 * r(3)) * (1.0 + a) * scale,
+            (0.6 + 0.5 * r(3)) * (1.0 + a) * scale,
             SpriteLayer::Puff,
         );
         p.albedo = 0.95 * tint;
@@ -240,8 +252,7 @@ fn burst_particle(c: &BowBurst<'_>, track: &SeaTrack, k: u32, a: f32) -> Option<
         return Some(p);
     }
     // Thrown up and out from either side of the stem (harder in a harder slam), a
-    // little forward with the bow; air drag slows the droplets (*guess*, 0.6 /s).
-    let sign = if r(0) < 0.5 { 1.0 } else { -1.0 };
+    // little forward with the bow.
     let hard = 0.6 + 0.5 * slam;
     // Each has its own share of the life (a burst thins out drop by drop: with one life
     // for all, its last drops hung over the deck as a row of like streaks at one height).
@@ -250,30 +261,43 @@ fn burst_particle(c: &BowBurst<'_>, track: &SeaTrack, k: u32, a: f32) -> Option<
         return None;
     }
     let up = (3.5 + 5.5 * r(1)) * hard;
-    let out = (1.5 + 3.0 * r(3)) * hard;
+    let out = (1.5 + 3.0 * r(3)) * hard * load;
     let ahead = 0.25 * v * r(4);
-    let drag = (1.0 - (-0.6 * a).exp()) / 0.6;
-    let y = up * drag - 0.5 * G * a * a;
-    let start = thrown + side * (sign * (0.15 + 0.35 * r(7)) * w.beam.min(9.0) * 0.5);
-    let xz = start + (side * (sign * out) + fwd * ahead) * drag;
+    let fan = kind < BURST_VEIL + BURST_FANS;
+    // Integrate horizontal drag relative to moving air. The heavier sheet
+    // resists the wind. Use the same velocity for the visible streak.
+    let rate = if fan {
+        0.35
+    } else {
+        0.75 + 0.65 * (1.0 - r(2))
+    };
+    let damp = (-rate * a).exp();
+    let travel = (1.0 - damp) / rate;
+    let launch = side * (sign * out) + stem_motion * ahead;
+    let start = thrown + side * (sign * (0.15 + 0.35 * r(7)) * width * 0.5);
+    let xz = start + launch * travel + wind * (a - travel);
+    let lift = (-0.6 * a).exp();
+    let y = up * (1.0 - lift) / 0.6 - 0.5 * G * a * a;
     let pos = Vec3::new(xz.x, here + 0.2 + y, xz.y);
     // Falls back into the sea: gone where it meets it.
     let sea = surface(xz.x, xz.y);
     if pos.y < sea - 0.1 && a > 0.1 {
         return None;
     }
-    let damp = (-0.6 * a).exp();
-    let vel2 = (side * (sign * out) + fwd * ahead) * damp;
-    let vel = Vec3::new(vel2.x, up * damp - G * a, vel2.y);
+    let vel2 = launch * damp + wind * (1.0 - damp);
+    let vel = Vec3::new(vel2.x, up * lift - G * a, vel2.y);
     let land = smoothstep(-0.1, 0.4, pos.y - sea);
-    let fan = kind < BURST_VEIL + BURST_FANS;
     // The water spreads as it flies, into drops and then mist: wider, thinner, and less
     // of a streak; what falls back thins out faster still.
     let spread = 1.0 + BURST_SPREAD * t;
     let falling = 1.0 - 0.6 * smoothstep(0.0, 5.0, -vel.y);
     let mut p = if fan {
         // A fan of water: a wide streak, breaking up as it flies.
-        let mut p = Particle::new(pos, (0.9 + 0.7 * r(2)) * scale * spread, SpriteLayer::Spray);
+        let mut p = Particle::new(
+            pos,
+            (0.42 + 0.4 * r(2)) * scale * spread,
+            SpriteLayer::Spray,
+        );
         p.streak = vel * 0.12 * (1.0 - 0.5 * t);
         p.opacity = 0.75 * gate * (1.0 - smoothstep(0.2, 1.0, t));
         p
@@ -282,7 +306,7 @@ fn burst_particle(c: &BowBurst<'_>, track: &SeaTrack, k: u32, a: f32) -> Option<
         // flight.
         let mut p = Particle::new(
             pos,
-            (0.2 + 0.4 * r(2)) * scale * spread,
+            (0.16 + 0.22 * r(2)) * scale * spread,
             SpriteLayer::Droplets,
         );
         p.streak = vel * 0.07 * (1.0 - 0.6 * t);

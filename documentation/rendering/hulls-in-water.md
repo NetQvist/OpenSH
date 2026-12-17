@@ -178,7 +178,9 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
     under at speed throws them for 4 s (fading 1.5 s), only on hulls without a stream set
     (the packs' data splashes the dive). 30 drops a second per metre of deck edge at full
     white water, at most 600 a hull (`SPRAY_MAX`), each living `2v/g + 0.4` s (0.5 … 2 s),
-    growing from `0.3 + 0.35 v` m, carried aft with 0.7 of the forward speed; within
+    with width `min(0.18 + 0.12 v, 0.72)` m varied by ±20% (*our fit*).
+    Streaks follow 0.08 s of outward, vertical and aft motion. The aft component
+    is 0.7 of the hull's forward speed. Drawn within
     1.2 km, scaled by `particle_density`. The data's bow spray and bow splashes are left
     as the data has them.
   - *Streams*: a stream set's node coming out of the sea runs its generator at a share of

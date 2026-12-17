@@ -38,10 +38,15 @@ Part of [effects](README.md); see also [wakes.md](wakes.md) and [wake-foam-trail
   screenshots; the data's bow spray generators: `Life` 0.75–4 s, `Size` 0.2–0.4 m growing
   to 1.5 ×, rates 250–1000 a second each, white and opaque early in life, emitting only within
   a height window of the sea, `FastGenHeightControl`). Each particle flies ballistically:
-  thrown up at `(3.5 + 5.5 r)·h` m/s and out to its side at `(1.5 + 3 r)·h` m/s (`h = 0.6 +
-  0.5 slam`), a little forward with the bow, slowed by air drag (0.6/s), gone where it
-  meets the sea. Each has its own share of the life (0.4 to all of it, `BURST_OWN_LIFE`)
-  and spreads as it flies: up to 2.5 × wider (`BURST_SPREAD`), thinner by as much, less
+  thrown up at `(3.5 + 5.5 r)·h` m/s and out to its side at `(1.5 + 3 r)·h·load` m/s
+  (`h = 0.6 + 0.5 slam`, `load = 1 ± bow_sweep` larger on the advancing side).
+  The launch point follows the stem's lateral motion through a turn. Horizontal
+  velocity approaches the wind exponentially, at 0.35/s for sheets, 0.75–1.4/s for
+  drops (smallest fastest) and 3/s for mist. These rates are visual estimates.
+  Streaks follow the flight velocity. Vertical launch speed decays at 0.6/s
+  under a separate gravity term. Drops end when they meet the sea.
+  Each has its own share of the life (0.4 to all of it, `BURST_OWN_LIFE`)
+  and spreads as it flies, up to 1.85 × wider (`BURST_SPREAD`), thinner by as much, less
   of a streak, and thinner still as it falls back (*our fit*: the burst ends as thinning
   mist; with one life for all, its last drops hung over the deck as a row of like
   upright streaks at one height). The bow generators' speed window sets when they throw
@@ -49,8 +54,8 @@ Part of [effects](README.md); see also [wakes.md](wakes.md) and [wake-foam-trail
   2.5–10, merchants' 1.5–4): none below `Min`, at `Min` the opacity, life and size scaled
   by its `MinParameters` (the VIIC's opacity 0.2), growing linearly to full at `Max`
   (`BowSpray::speeds`, `low`); without data `smoothstep(2, 7 m/s, U)` (*guess*). It is gated where the stem was when it was thrown, from the sea now:
-  the slam, `smoothstep(0.25, 1.2 m/s, U × slope)` with `slope` the sea's slope along the
-  heading there (the water climbing the stem as the bow drives into a front face; none on
+  the slam, `smoothstep(0.25, 1.2 m/s, U × slope × load)` with `slope` the sea's rise along
+  the stem's track per metre of headway (the water climbing the stem on a front face, none on
   a back face), × the sea's rise there above the hull's mean waterline (the sea at −L/4,
   0, L/4), `smoothstep(0, 0.4 m)` (*guesses*), × the speed window above: bursts
   come with the sea, not on a timer. Each class's bow spray generators set the burst
@@ -72,9 +77,9 @@ Part of [effects](README.md); see also [wakes.md](wakes.md) and [wake-foam-trail
   three times per slot was most of the wash's cost): within 3 mm of the sea on metre-long
   ripples (`the_sea_along_the_track_is_the_sea`), the gate within 1 % of reading every
   slot. Three kinds (*our choice*): 76 % streaks of droplets
-  (0.3–0.6 m wide, drawn stretched along their velocity over 0.07 s of flight, the
-  droplet-streak sprite, opacity 0.95 × gate), 18 % fans of water (0.9–1.6 m wide spray
-  sprites stretched over 0.12 s of flight, opacity 0.75, breaking up by 0.7 of the life)
+  (0.16–0.38 m wide before scaling, stretched along their velocity over 0.07 s of flight,
+  opacity 0.95 × gate), 18 % fans of water (0.42–0.82 m wide before scaling,
+  stretched over 0.12 s of flight, opacity 0.75 × gate, fading from 0.2 of the life)
   and 6 % a thin veil (puffs at opacity 0.12, gone within 0.9 s). No round puffs: clumps
   and mist puffs of 0.25–2 m (the earlier burst) read as cotton balls hanging over the
   casing and a grey haze drifting aft (*observed* on our build). Extinction 0.02 (white

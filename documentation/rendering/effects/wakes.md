@@ -104,7 +104,9 @@ has none:
   (`e^(−x/0.04 L)`; the bright splash there is the bow's spray particles). Nothing ahead of
   the stem: it fades in over `0 … max(0.03 L, 0.8 m)` behind the wake's bow (the stem
   meets the water a little aft of the hull's foremost point), and out over `1.0 … 1.3 L`
-  under the trail of the same width.
+  under the trail of the same width. At the stern the trail shares the hull's
+  displaced surface coordinates so a passing swell cannot pull the two apart.
+  The foam gradually moves with the water as it spreads astern.
   The Kelvin waves (slopes only) stay; they draw no foam.
 
   The variation is noise in the flow's frame at three scales: large patches

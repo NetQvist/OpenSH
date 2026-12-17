@@ -147,15 +147,19 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
   parcel of water keeps its streaks whatever the hull does next. (As the time the water
   was laid times the speed there, the whole trail's pattern jumped whenever the track's
   speed estimate changed.)
-  The fresh screw wash decays over one hull length measured along the track.
-  Streaks persist near the shearing edges at about 59% of the local half width
-  on each side. The nearest segment supplies width and cross-track distance
+  Within 0.15 hull lengths of the stern the trail uses the displaced water position,
+  matching the wash along the hull. It blends smoothly to the water's reference
+  coordinates by one hull length. Both segment searches and their bounds use
+  this same point. Other wake kinds keep their reference coordinates.
+  The concentrated screw wash decays over half a hull length measured along the track.
+  Streaks spread from 42% towards 64% of the local half width on each side as
+  the wash ages. The nearest segment supplies width and cross-track distance
   so the pattern follows a turn. These terms modulate the strip before the
-  `WAKE_TRAIL_GAIN` of 0.7. From 0.65 to 1.15 deposited intensity, breakup falls to 76%
+  `WAKE_TRAIL_GAIN` of 0.7. From 0.65 to 1.15 deposited intensity, breakup falls to 80%
   of its strength. This leaves fresh wash bright while the thinner edges and
   fading arcs separate into strands. Breakup combines centred streak contrast
-  (weight 0.84) and large patches (0.64), fading to zero over pixel footprints
-  of 0.5–2 m and 2–7 m respectively, with filtered world-anchored noise (0.52).
+  (weight 1.04) and large patches (0.94), fading to zero over pixel footprints
+  of 0.5–2 m and 2–7 m respectively, with filtered world-anchored noise (0.62).
   The underlying foam layers still come
   from the active data. The deposited strength is
   intensity `opacity·(0.7 + 0.3 smoothstep(1, 8 m/s, U))·max(white(a/T), 0.25·share(κ)·(1

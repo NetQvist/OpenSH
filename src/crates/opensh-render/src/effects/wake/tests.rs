@@ -898,13 +898,14 @@ fn the_bow_throws_spray_into_a_crest_only() {
     };
     let fwd = heading_forward(w.heading);
     let bow = Vec2::new(w.position.x, w.position.z) + fwd * (0.5 * w.length);
-    let bursts = |surface: &dyn Fn(f32, f32) -> f32| {
+    let bursts = |surface: &dyn Fn(f32, f32) -> f32, wind: Vec3| {
         let (mut ps, mut keys) = (Vec::new(), Vec::new());
         let mut track = SeaTrack::default();
         let frame = WashFrame {
             time: 100.0,
             density: 1.0,
             tint: Vec3::ONE,
+            wind,
             surface,
         };
         hull_wash(&w, 0, frame, &mut ps, &mut track, Some(&mut keys));
@@ -915,7 +916,7 @@ fn the_bow_throws_spray_into_a_crest_only() {
             .collect::<Vec<Particle>>()
     };
     // A flat sea: none.
-    assert!(bursts(&|_, _| 0.0).is_empty());
+    assert!(bursts(&|_, _| 0.0, Vec3::X * 15.0).is_empty());
     // The bow on the front face of a 1 m crest just ahead of it (the sea climbing the
     // stem), the hull's middle in the flat: spray wider than the hull, up to a few
     // metres over the sea, near the stem.
@@ -923,7 +924,7 @@ fn the_bow_throws_spray_into_a_crest_only() {
         let d = Vec2::new(x, z).distance(bow + fwd * 6.0);
         (1.0 - d / 15.0).max(0.0)
     };
-    let ps = bursts(&crest);
+    let ps = bursts(&crest, Vec3::ZERO);
     assert!(ps.len() > 20, "{}", ps.len());
     let top = ps.iter().map(|p| p.pos.y).fold(0.0f32, f32::max);
     assert!((1.5..=5.0).contains(&top), "{top}");
@@ -947,7 +948,19 @@ fn the_bow_throws_spray_into_a_crest_only() {
         let d = Vec2::new(x, z).distance(bow - fwd * 6.0);
         (1.0 - d / 15.0).max(0.0)
     };
-    assert!(bursts(&behind).len() < ps.len() / 10);
+    assert!(bursts(&behind, Vec3::ZERO).len() < ps.len() / 10);
+    // Reverse the crosswind on the same crest. The mist must move farther
+    // downwind than the dense fans, and the fans must also respond.
+    let shift = |layer| {
+        let centre = |wind| {
+            let drops = bursts(&crest, Vec3::X * wind);
+            let xs = drops.iter().filter(|p| p.layer == layer).map(|p| p.pos.x);
+            xs.clone().sum::<f32>() / xs.count() as f32
+        };
+        centre(12.0) - centre(-12.0)
+    };
+    let fan = shift(SpriteLayer::Spray);
+    assert!(fan > 0.0 && shift(SpriteLayer::Puff) > fan);
 }
 
 #[test]
@@ -970,6 +983,7 @@ fn a_class_bow_generators_set_its_bursts() {
             time: 100.0,
             density: 1.0,
             tint: Vec3::ONE,
+            wind: Vec3::ZERO,
             surface: &crest,
         };
         hull_wash(w, 0, frame, &mut ps, &mut track, Some(&mut keys));
