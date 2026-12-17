@@ -165,6 +165,19 @@ pub struct Objective {
     pub settled_at: Option<Tick>,
 }
 
+impl Objective {
+    /// Counts for the mission's status and is listed as a primary: type 0, or a hidden
+    /// type-2 objective once an event has shown it (twoteam/behaviour_spec_two_team.md 9.2a
+    /// (A)); hidden, it counts nothing.
+    pub fn counts_as_primary(&self) -> bool {
+        match self.importance {
+            Importance::Primary => true,
+            Importance::Hidden => self.shown,
+            _ => false,
+        }
+    }
+}
+
 /// A ship, boat or aircraft that died during the mission.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KillRecord {

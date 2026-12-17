@@ -213,6 +213,25 @@ pub enum PageCommand {
     /// Crew page: a compartment's title was double-clicked: man it from the quarters
     /// ([`CompartmentModel::name`]; the observer, 2026-12-13, screenshots).
     ManStation(String),
+    /// Crew page: a man was double-clicked: he goes to a free slot of another room
+    /// (`to`, [`CompartmentModel::name`]; the first one with a free place).
+    FreeSlot {
+        /// The man ([`CompartmentModel::members`]).
+        member: u16,
+        /// The room he goes to.
+        to: String,
+    },
+    /// Crew page: a room's name was right-clicked: its men go to the quarters
+    /// ([`CompartmentModel::name`]).
+    CrewToQuarters(String),
+    /// Crew page: a room was selected and another's name right-clicked: the other's men
+    /// move to the selected one.
+    CrewMoveRoom {
+        /// The room the men leave.
+        from: String,
+        /// The selected room.
+        to: String,
+    },
     /// Crew page: an enabled arrangement square was clicked: the whole crew rearranges
     /// itself (the square's menu string, 423 Damage Control .. 428 Surface Anti-Air Cruise
     /// Mode).

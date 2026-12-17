@@ -43,7 +43,8 @@ pub struct Career {
     pub hull: String,
     /// Current renown.
     pub renown: f64,
-    /// Renown earned over the career (the rank "score").
+    /// The positive items of the patrols' renown summed over the career (the decorations'
+    /// score; the rank goes by [`Career::renown`]).
     pub renown_earned: f64,
     /// Player rank level (0 = the first; `[PLAYER_RENOWN] RankLevel<n>`).
     pub rank: usize,
@@ -203,7 +204,7 @@ impl Career {
 
     /// The rank level of the captain.
     pub fn rank_level(&self, rules: &CareerRules) -> usize {
-        rules.rank_level(self.renown_earned)
+        self.rank.max(rules.rank_level(self.renown))
     }
 
     /// Totals over the career: patrols, ships sunk, tonnage.

@@ -145,6 +145,9 @@ pub(crate) struct PageState {
     /// Crew page: the compartment (of the crew model) whose title and description the
     /// panel below the row shows (the last title under the pointer).
     pub crew_info: Option<usize>,
+    /// Crew page: the room picked with a click on its name (of the crew model); a right
+    /// click on a man or another room's name sends men there.
+    pub crew_selected: Option<usize>,
     /// Damage page: the location (crew compartment id) last clicked, whose parts the
     /// description area lists.
     pub damage_sel: Option<u8>,
@@ -258,6 +261,8 @@ pub struct Hud {
     crew_drag: Option<CrewDrag>,
     /// The last press on a crew page title: (model compartment, [`Self::clock`]).
     crew_title_click: Option<(usize, f64)>,
+    /// The last click on a man of the crew page: (compartment, man) and the time.
+    crew_man_click: Option<((usize, usize), f64)>,
     /// Seconds of [`Hud::tick`]s (double clicks).
     clock: f64,
     /// The crew page's "Bury dead crew?" question is open (the message box over the HUD).
@@ -363,6 +368,7 @@ impl Hud {
             nomograph: instruments::Nomograph::default(),
             crew_drag: None,
             crew_title_click: None,
+            crew_man_click: None,
             clock: 0.0,
             bury_question: false,
             pressed: None,

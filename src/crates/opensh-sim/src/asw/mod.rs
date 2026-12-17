@@ -458,10 +458,8 @@ pub(crate) struct AswScratch {
     /// Which units are escorts, and each escort's own best fix (`escort::think`).
     escorts: Vec<bool>,
     own: Vec<Option<(UnitId, crate::sensors::acoustic::Fix, u8)>>,
-    /// This tick's torpedo attacks (`escort::Attacked`) and the star shells they bring
-    /// (`escort::alarms`).
+    /// This tick's torpedo attacks (`escort::Attacked`; `escort::alarms`).
     hits: Vec<escort::Attacked>,
-    flares: Vec<(UnitId, DVec3)>,
     /// One escort's charges to launch: position, launcher (`escort::run_patterns`).
     launches: Vec<(DVec3, usize)>,
     /// The live boats (body, length, beam), the charges going off, the boats a charge may

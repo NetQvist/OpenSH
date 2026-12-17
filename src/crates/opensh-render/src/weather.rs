@@ -208,7 +208,8 @@ pub struct MissionWeather {
     pub wind_speed: f64,
     /// `SeaType` (0 Atlantic, 80 Mediterranean, 150 Arctic colour table), if known.
     pub sea_type: Option<i64>,
-    /// Month 1..12 of the mission date, if known (for snow).
+    /// Month 1..12 of the mission date, if known (kept for callers; the weather drawn does
+    /// not depend on it: rain in every month).
     pub month: Option<u32>,
 }
 

@@ -304,11 +304,12 @@ impl WaterTables {
     /// at a sun elevation (degrees) and wind speed (m/s):
     /// - colours: `WaterLightColor`, `WaterDarkColor` and `FogColor` of the colour sets
     ///   around the sun's altitude, blended;
-    /// - reflectance: `EnvData.ReflBias` straight down, the wind band's `ReflIntensity` at
-    ///   grazing angles and `EnvData.FresnelCoef` as the exponent (our reading of the
-    ///   names; the band's own `FresnelCoef`, about half, gave far too bright a sea at
-    ///   mid distance against the observations). Without the sea constants, the
-    ///   renderer's default;
+    /// - reflectance: the wind band's `ReflIntensity` scales the reflection's rise towards
+    ///   grazing angles and `EnvData.ReflBias` (scaled, [`REFLECT_BIAS_SCALE`]) is added on
+    ///   top at every angle, not a floor (twoteam/behaviour_spec_two_team.md 5.12 (A));
+    ///   `EnvData.FresnelCoef` is the rise's exponent (our reading of the names; the band's
+    ///   own `FresnelCoef`, about half, gave far too bright a sea at mid distance against
+    ///   the observations). Without the sea constants, the renderer's default;
     /// - under water: `UnderwaterFogColor` as the far water's colour, with the extinction
     ///   of `EnvData.Underwater.Fog` ([`UnderwaterLook::from_fog`]).
     pub fn look(&self, weather: usize, sun_elevation_deg: f32, wind_speed: f32) -> WaterLook {
@@ -345,10 +346,12 @@ impl WaterTables {
     }
 }
 
-/// How much of `EnvData.ReflBias` is the reflectance straight down (our fit: 0 stock, 0.027
-/// GWX, 0.5 OAE). Read as the reflectance itself, OAE's 0.5 turns the whole sea into a pale
-/// mirror of the sky; as a tenth of it the sea keeps its dark body colour looking down and
-/// still brightens a little (0.05 straight down, water's own is about 0.02).
+/// How much of `EnvData.ReflBias` is the reflectance added at every angle (our fit: 0 stock,
+/// 0.027 GWX, 0.5 OAE). Read as the reflectance itself, OAE's 0.5 turns the whole sea into a
+/// pale mirror of the sky; as a tenth of it the sea keeps its dark body colour looking down
+/// and still brightens a little (0.05 straight down, water's own is about 0.02). The spec
+/// adds `ReflBias` as it stands (twoteam/behaviour_spec_two_team.md 5.12 (A)); its scale
+/// against our reflectance is unknown, so this fit stays until an OAE sea is observed.
 pub const REFLECT_BIAS_SCALE: f32 = 0.1;
 
 /// Under-water extinction (1/m) when the sky scene gives none: the stock `Underwater.Fog`

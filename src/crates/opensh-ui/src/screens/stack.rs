@@ -380,7 +380,7 @@ impl ScreenStack {
                     return actions;
                 }
                 Input::Key(k) => st.key(*k),
-                Input::Tick(_) | Input::Chord(_) => None,
+                Input::Tick(_) | Input::Chord(_) | Input::SecondaryDown { .. } => None,
             }
         };
         self.placed = placed;

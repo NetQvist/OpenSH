@@ -34,6 +34,7 @@ impl OceanPass {
         });
         let pipeline = ocean_pipeline(device, &pipeline_layout, &module, samples);
         let motion_layouts = motion_layouts(device, frame_layout, &layout);
+        let foam_history = foam_history::FoamHistory::new(device, &module);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ocean uniforms"),
             size: std::mem::size_of::<OceanUniforms>() as u64,
@@ -99,6 +100,7 @@ impl OceanPass {
             hull_map_view,
             hull_map_uniforms,
             hull_map_written: false,
+            foam_history,
             motion: SeaMotion {
                 layouts: motion_layouts,
                 pipeline: None,
@@ -152,6 +154,8 @@ fn bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 ..super::super::texture_entry(6, true)
             },
             uniform_entry(7, both),
+            // The whitecaps' foam history round the camera (`foam_history`).
+            super::super::texture_entry(8, true),
         ],
     })
 }

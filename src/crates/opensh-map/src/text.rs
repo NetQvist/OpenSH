@@ -56,15 +56,3 @@ pub(super) fn scale_labels(part: f64) -> ([String; 6], &'static str) {
     let labels = std::array::from_fn(|k| format!("{:.0}", (part * k as f64 / div).round()));
     (labels, unit)
 }
-
-/// Age of a fix as `40 s`, `12 min` or `2 h 05`.
-pub(super) fn age_text(seconds: f64) -> String {
-    let s = seconds.max(0.0).round() as u64;
-    if s < 60 {
-        format!("{s} s")
-    } else if s < 3600 {
-        format!("{} min", s / 60)
-    } else {
-        format!("{} h {:02}", s / 3600, (s / 60) % 60)
-    }
-}

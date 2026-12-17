@@ -82,7 +82,15 @@
   panel below the row (the first scroll text, widened over the second) shows its title
   and description (strings 180-191) until another title is pointed at; a double click on
   a title (two presses within 0.5 s) sends `PageCommand::ManStation(name)`, the game's
-  `CrewCommand::Station` (observed screenshots). `Hud::crew_titles` /
+  `CrewCommand::Station` (observed screenshots). Mouse actions (twoteam/
+  behaviour_spec_two_team.md 8.13, A): a press on a title also selects that room (kept lit);
+  a double click on a living man (two clicks within 0.5 s, no drag) sends
+  `PageCommand::FreeSlot` to the first other room of the page with a free place (*ours*: which
+  room; the simulation checks the move); a right click on a title sends
+  `PageCommand::CrewToQuarters`, or with another room selected `CrewMoveRoom` (its men go to
+  the selected room); a right click on a man sends `MoveCrewman` to the selected room
+  (`Hud::crew_secondary`, from `Input::SecondaryDown`; the window feeds right clicks in
+  `window/hud_layer.rs`). `Hud::crew_titles` /
   `crew_description` (tests). `Hud::crew_figures` / `crew_drag`
   give the men's screen rectangles and the drag, `crew_boxes` the boxes' (tests,
   headless). Dropping a man on the flak, deck casing, bridge or damage-control team box

@@ -29,9 +29,9 @@ Constants that observation could confirm, by priority: `open-values.md`.
     questions).
 18. **Radar, warning receivers, decoys, partial** (`simulation/sensors-radar.md` "Radar, warning
     receivers and decoys"): the radar page is OpenSH's own scope (the data has no layout for
-    it, only the radio room's view). (Weather clutter, the enemy's
-    reaction to the boat's radar and decoys plotted apart read what the data has; no set's
-    data has more, see the questions.) M; `opensh-sim`, `opensh-ui`.
+    it, only the radio room's view). (The enemy's radar and radio intercept and
+    weather clutter are off by default, decoys last their `life_time`: twoteam/behaviour_spec_two_team.md
+    2.13-2.15 (A).) M; `opensh-sim`, `opensh-ui`.
 20. **Rendering not yet drawn** (each file's "Not yet"): reflections of blended geometry,
     particles and crests, refraction (`rendering/reflections.md`, `rendering/ocean.md`); under
     water the waterline meniscus and dark specks (`rendering/under-water.md`); volumetric clouds in the reflection and secondary view; with clouds Off the halo is still dimmed by the deck's mean sun transmittance; stock's volumetric clouds, all in the data's clouds fog, read as flat grey cut-outs (the flat layer shows soft wisps)

@@ -64,6 +64,9 @@ impl CareerRun {
                 } else {
                     let line = self.texts.text(REPORT_SENT);
                     self.radio(t, line);
+                    // The answer (4197 / 4198) comes 10-60 min later, one per two hours.
+                    let seed = self.career.seed ^ u64::from(self.tracker.orders.number);
+                    self.status_replies.sent(t, seed);
                     if self.switches.hq_replies {
                         let tonnage: f64 = self
                             .tracker

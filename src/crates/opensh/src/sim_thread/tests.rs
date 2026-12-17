@@ -157,10 +157,7 @@ fn a_capture_is_at_the_tick_the_mailbox_ends() {
     let sim = SimThread::spawn(SimState::new(1), 64, false, None).unwrap();
     std::thread::sleep(Duration::from_millis(100));
     let (tx, rx) = mpsc::channel();
-    sim.send(SimControl::Capture {
-        anywhere: true,
-        reply: tx,
-    });
+    sim.send(SimControl::Capture { reply: tx });
     let captured = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
     assert_eq!(sim.drain().unwrap().snapshot.tick, captured.tick);
     // Held: no tick runs until released.
@@ -233,9 +230,12 @@ fn a_held_ceiling_clamps_raising_until_the_situation_ends() {
         opensh_sim::Side::Axis,
         class,
         true,
-        Default::default(),
+        opensh_sim::Body {
+            heading: std::f64::consts::FRAC_PI_2,
+            ..Default::default()
+        },
     );
-    state.set_seabed(Some(Arc::new(Coast(500.0))));
+    state.set_seabed(Some(Arc::new(Coast(150.0))));
     let mut r = Runner::new(state, 1024, false, rx, Arc::default());
     r.handle(SimControl::Limits(crate::profile::CompressionLimits {
         land_proximity: 4,

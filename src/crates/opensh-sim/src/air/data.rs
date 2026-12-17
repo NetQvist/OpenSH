@@ -11,7 +11,8 @@
 //!   height) and `level_bomber` (`notes/formats/sim/README.md`).
 //! - `.zon`: the largest `ColisionableObject` `Hit_Points` (the fuselage; stock patrol
 //!   aircraft 50) on the scale of the shells' `AmmoDamageInfo` effects
-//!   (`notes/formats/zon.md`).
+//!   (`notes/formats/zon.md`), the damage pool of a class without crash parts; the damage
+//!   boxes with their `Zones.cfg` zones, the parts the aircraft is damaged by ([`super::parts`]).
 //! - `.eqp`: per loadout the `B` pylons' links (`Bomb250Kg`, `AirDepthCharge`...; node
 //!   names with `Dummy` are placeholders) and the `T` pylons' links: torpedoes when the
 //!   link names one ([`names_torpedo`]; GWX: `AirTorpedo`, the racks `AiR_torp_rack`...),
@@ -35,7 +36,9 @@ use opensh_formats::ini::{Comments, Ini, Section};
 use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
 
+use super::parts::AirPart;
 use crate::asw::DepthChargeParams;
+use crate::damage::equipment::Penetration;
 use crate::guns::data::{AmmoDamage, GunLibrary, tree};
 use crate::physics::KNOT;
 
@@ -195,8 +198,14 @@ pub struct AircraftParams {
     pub length: f64,
     /// Wing span (m).
     pub span: f64,
-    /// Structural hit points (effect units of the shells' damage records).
+    /// Structural hit points (effect units of the shells' damage records): the damage pool
+    /// of a class without crash parts ([`AircraftParams::parts`]).
     pub hit_points: f64,
+    /// The damage boxes of its model with their zones (`parts`; empty: one pool of
+    /// [`AircraftParams::hit_points`]).
+    pub parts: Vec<AirPart>,
+    /// The armour rule of `Zones.cfg` `[Global Params]` its parts take hits by.
+    pub penetration: Penetration,
     /// Lowest flying height (m).
     pub min_height: f64,
     /// Level bomber: attacks from its patrol height.
@@ -304,6 +313,8 @@ impl AircraftParams {
             length: 19.5,
             span: 31.7,
             hit_points: 50.0,
+            parts: Vec::new(),
+            penetration: Penetration::default(),
             min_height: 100.0,
             level_bomber: false,
             loadouts: vec![Loadout {
@@ -352,6 +363,8 @@ pub fn load(vfs: &Vfs, ini: &Ini, unit: &Section, stem: &str) -> AircraftParams 
         length: cfg("Length").unwrap_or(d.length),
         span: cfg("Width").unwrap_or(d.span),
         hit_points: d.hit_points,
+        parts: Vec::new(),
+        penetration: Penetration::default(),
         min_height: d.min_height,
         level_bomber: false,
         loadouts: Vec::new(),
@@ -387,6 +400,10 @@ pub fn load(vfs: &Vfs, ini: &Ini, unit: &Section, stem: &str) -> AircraftParams 
             p.hit_points = hp;
         }
     }
+    // Its parts: the model's damage boxes with their zones (`parts`).
+    let zones = super::parts::zones_of(vfs);
+    p.parts = super::parts::load_parts(vfs, &format!("{stem}.dat"), &zones.0);
+    p.penetration = zones.1;
     let names: Vec<String> = ini
         .sections
         .iter()

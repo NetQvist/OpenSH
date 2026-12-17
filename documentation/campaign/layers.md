@@ -27,7 +27,7 @@ missions run on top of it). The rules below are what OpenSH implements; each is 
 its evidence level.
 
 ### Random layer (RND)
-- Spawn attempts at `entry + DelayMin + k * DelayMinInterv` (minutes) for `k = 0, 1, ...`
+- Spawn attempts at `entry + DelayMin + k * DelayMinInterv` (minutes) for `k = 1, 2, ...` (the first roll is one interval after the start, twoteam/behaviour_spec_two_team.md 9.1a; no interval: one attempt at `k = 0`)
   while inside `[GameEntry, GameExit)`; each succeeds with the group's `SpawnProbability`.
   Likely, from the key names and value ranges (`notes/formats/mis/README.md`). Plausibility check
   only: the intervals of the convoy templates are consistent with the historical sailing

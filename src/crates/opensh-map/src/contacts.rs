@@ -9,10 +9,14 @@
 //! - A fix is current while the reported position is the unit's position this tick (the
 //!   sensors update it while the target is in sight). Otherwise the contact shows where it
 //!   was last seen, with the time since; contacts the sensors dropped stay remembered for
-//!   the data's decay time (`Contacts.cfg` `Decay Time For Precise Sensor Contacts` after a
-//!   current fix, `Decay Time For Imprecise Sensor Contacts` for a contact only ever
-//!   estimated; stock, OAE and GWX: 60 s and 600 s; which sensor is "precise" is our
-//!   reading).
+//!   the data's decay time counted from the moment the sensors dropped them
+//!   (`Contacts.cfg` `Decay Time For Precise Sensor Contacts` after a current fix, `Decay
+//!   Time For Imprecise Sensor Contacts` for a contact only ever estimated; stock, OAE
+//!   and GWX: 60 s and 600 s; which sensor is "precise" is our reading). A dropped contact
+//!   fades evenly to nothing over that time ([`KnownContact::alpha`]; twoteam/
+//!   behaviour_spec_two_team.md 8.8 (D/A): no step and no age label). A contact never
+//!   fixed currently has an unknown side: grey (*our reading* of the spec's grey
+//!   "unknown").
 //! - Realism "No map contact update" (string 2348: it disables the navigation map's "god's
 //!   eye mode") hides them all: the player plots contacts with the tools (*Likely*).
 //! - From `Maps.cfg` `GroupsZoom` up, contacts of one type and side within a symbol's
@@ -59,6 +63,8 @@ pub struct KnownContact {
     pub fixed_at: f64,
     /// The sensors still hold it.
     pub held: bool,
+    /// Game time the sensors last held it (the start of its decay).
+    pub held_at: f64,
     /// A current (exact) fix was made at some time: the precise decay time applies once
     /// the sensors drop it, else the imprecise one.
     pub precise: bool,
@@ -72,6 +78,24 @@ impl KnownContact {
         } else {
             settings.imprecise_decay_s
         }
+    }
+
+    /// How much of its colour the map shows at game time `now`: 1 while the sensors hold
+    /// it, then falling evenly to 0 over its decay time.
+    pub fn alpha(&self, now: f64, settings: &RadioContacts) -> f64 {
+        if self.held {
+            return 1.0;
+        }
+        let decay = self.decay(settings);
+        if decay <= 0.0 {
+            return 0.0;
+        }
+        (1.0 - (now - self.held_at) / decay).clamp(0.0, 1.0)
+    }
+
+    /// The crew knows its side: a current fix was made (else the symbol is grey).
+    pub fn side_known(&self) -> bool {
+        self.precise
     }
 
     /// Seconds since the last current fix.
@@ -147,9 +171,11 @@ impl ContactBook {
                 size: DVec2::new(u.length, u.beam),
                 fixed_at: time,
                 held: true,
+                held_at: time,
                 precise: false,
             });
             entry.held = true;
+            entry.held_at = time;
             entry.pos = pos;
             entry.kind = kind;
             if fresh {
@@ -163,7 +189,7 @@ impl ContactBook {
         }
         let settings = self.settings;
         self.known
-            .retain(|_, k| k.held || time - k.fixed_at <= k.decay(&settings));
+            .retain(|_, k| k.held || time - k.held_at <= k.decay(&settings));
     }
 
     /// The remembered contacts, in unit order.
@@ -179,6 +205,49 @@ impl ContactBook {
     }
 }
 
+/// A contact reported by radio (headquarters or another boat): the reported position and
+/// when it was heard. The navigation map shows it fading over the data's decay time of its
+/// kind and within the data's display range ([`RadioContacts`]), also with the realism
+/// option "no map contact updates" (twoteam/behaviour_spec_two_team.md 8.8 (A)).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RadioContact {
+    /// Reported plane position.
+    pub pos: DVec2,
+    /// Game time (seconds) the report was heard.
+    pub heard_at: f64,
+    /// Warships (a single warship or a task force): the "important" contacts' range and
+    /// decay; any other report the "opportunity" contacts'.
+    pub important: bool,
+    /// Ships in the reported group.
+    pub ships: usize,
+}
+
+impl RadioContact {
+    /// How much of its colour the map shows at game time `now`, 0 once it decayed.
+    pub fn alpha(&self, now: f64, settings: &RadioContacts) -> f64 {
+        let decay_min = if self.important {
+            settings.important_decay_min
+        } else {
+            settings.opportunity_decay_min
+        };
+        let decay = decay_min * 60.0;
+        if decay <= 0.0 {
+            return 0.0;
+        }
+        (1.0 - (now - self.heard_at) / decay).clamp(0.0, 1.0)
+    }
+
+    /// Whether `own` lies within the data's display range of the report.
+    pub fn in_range(&self, own: DVec2, settings: &RadioContacts) -> bool {
+        let range = if self.important {
+            settings.important_range_m
+        } else {
+            settings.opportunity_range_m
+        };
+        (self.pos - own).length() <= range
+    }
+}
+
 /// A symbol on the map: one contact or a group.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
@@ -186,6 +255,8 @@ pub struct Group {
     pub kind: SymbolKind,
     /// Side.
     pub side: Side,
+    /// The members' side is known ([`KnownContact::side_known`]).
+    pub known: bool,
     /// Plane position (the members' mean).
     pub pos: DVec2,
     /// Members (unit ids).
@@ -198,7 +269,10 @@ pub fn group(contacts: &[&KnownContact], radius: f64) -> Vec<Group> {
     let mut groups: Vec<(DVec2, Group)> = Vec::new();
     for k in contacts.iter().filter(|k| k.alive) {
         match groups.iter_mut().find(|(anchor, g)| {
-            g.kind == k.kind && g.side == k.side && (*anchor - k.pos).length() <= radius
+            g.kind == k.kind
+                && g.side == k.side
+                && g.known == k.side_known()
+                && (*anchor - k.pos).length() <= radius
         }) {
             Some((_, g)) => {
                 let n = g.members.len() as f64;
@@ -210,6 +284,7 @@ pub fn group(contacts: &[&KnownContact], radius: f64) -> Vec<Group> {
                 Group {
                     kind: k.kind,
                     side: k.side,
+                    known: k.side_known(),
                     pos: k.pos,
                     members: vec![k.id],
                 },
@@ -285,11 +360,14 @@ mod tests {
         // Dropped by the sensors: remembered, then forgotten.
         let mut none = snap(moved, DVec2::new(3000.0, 4000.0));
         none.contacts.clear();
-        // Precise (last current fix at 10 s): forgotten after the data's decay, not before.
+        // Precise (last held at 70 s): forgotten after the data's decay, not before, and
+        // fading evenly to nothing meanwhile.
         let decay = book.settings().precise_decay_s;
-        book.update(&none, DVec2::ZERO, 10.0 + decay - 1.0, plane);
-        assert!(!book.contacts()[0].held);
-        book.update(&none, DVec2::ZERO, 10.0 + decay + 1.0, plane);
+        book.update(&none, DVec2::ZERO, 70.0 + decay / 2.0, plane);
+        let k = book.contacts()[0].clone();
+        assert!(!k.held);
+        assert!((k.alpha(70.0 + decay / 2.0, book.settings()) - 0.5).abs() < 1e-9);
+        book.update(&none, DVec2::ZERO, 70.0 + decay + 1.0, plane);
         assert!(book.contacts().is_empty());
     }
 
@@ -333,6 +411,7 @@ mod tests {
             size: DVec2::ZERO,
             fixed_at: 0.0,
             held: true,
+            held_at: 0.0,
             precise: true,
         };
         let list = [

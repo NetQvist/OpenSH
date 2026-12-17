@@ -42,18 +42,17 @@ sun is the drawn sun; dusk) and `tests/it/sim_slice.rs` (a night start in the he
 its contrast), the one mapping the renderer draws its fog with
 (`opensh_render::Weather::effective_visibility_m` delegates to it). The fog level's
 visibility (`Fog` 0..3 = 20, 12, 10, 2.1 km: level 0 a guess, level 1 observed in the
-original, levels 2 and 3 from the data's sea fog ends; `rendering/weather.md`), rain or snow by `Precip` (heavy
-rain 1.5 km, heavy snow 0.5 km *(guesses)*; snow in the Arctic sea type outside June to
-September; its extinction grows from none to the table's over the first fifth of the
+original, levels 2 and 3 from the data's sea fog ends; `rendering/weather.md`), rain by `Precip` (heavy
+rain 1.5 km *(guess)*; rain in every sea and month, the Arctic included: no snow in any set,
+twoteam/behaviour_spec_two_team.md 5.6 (A); its extinction grows from none to the table's over the first fifth of the
 intensity, `visibility::PRECIP_FADE_IN`, *our choice*, so a trace of rain from the
 weather's anomalies is no rain haze) and wind spray (from 11 m/s, full at 25 m/s: 2.5 km *(guesses)*) add as
-extinctions. The mission loader sets it (`mission::weather_visibility`, the header's
-`SeaType` and month); the game sets the renderer's own number (`opensh::sky::
+extinctions. The mission loader sets it (`mission::weather_visibility`); the game sets the renderer's own number (`opensh::sky::
 sensor_visibility`: the sea region at the origin, the wind after `--wind`) in the headless
 and window paths alike, and hands it to the watch officer's log (`EventLog::set_visibility`;
 far convoys as smoke below 10 km), which feeds the mods' HUD visibility report
 (`HudModel::visibility`, `Fog_*` levels, `opensh_ui::hud::fog_level`). While the weather
-changes, the weather step rewrites it from the conditions (the region's snow rule kept) and
+changes, the weather step rewrites it from the conditions and
 the log takes the snapshot's `WeatherView::visibility_m` (`EventLog::observe`); deterministic
 either way. The fog term of
 the range ("Sensors", Range) caps every observer by it, weighted by the data's fog
@@ -98,6 +97,6 @@ Ships slow in heavy weather by a rule of our own (`simulation/sea.md` "Heavy wea
 observed: no memory of AI convoys changing speed with the weather; no set's data has a
 rule). Tests: `weather::tests` (seasonal intervals, bounded rates, large changes with the fog by the
 sky and the wind floors, a mission with no variation keys still changing, fixed weather, sea
-steps, pack limits, patrol determinism, save, Arctic snow, uniform fog),
+steps, pack limits, patrol determinism, save, rain not snow in the Arctic, uniform fog),
 `opensh` `tests/it/real_weather.rs` (30 winter days of patrol weather in the three sets:
 wind ≤ 15 m/s, the packs' fog and storm lengths).

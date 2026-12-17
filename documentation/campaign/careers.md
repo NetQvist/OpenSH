@@ -81,14 +81,16 @@
   record names the base it came home to. Transfers to another flotilla: "Between patrols".
 - **Renown accounting** (sunk tonnage, warship bonuses, orders
   carried out, losses with their deductions, from the data's rules):
-  `RenownAccount::of(rules, kills, objectives, lost)` gives the patrol's renown item by
+  `RenownAccount::of(rules, kills, aircraft, objectives, lost)` gives the patrol's renown item by
   item: merchants, warships and submarines, other kills (count, tonnage, renown: the unit's
   `RenownAwarded` × the side's `[RENOWN]` factor `NEUTRAL`/`ALLIED`/`AXIS`; the data's
   warship bonus is the warships' larger `RenownAwarded`, no separate key), own-side ships
-  sunk with their deduction (the `AXIS` multiple and `WrongShipSunk`, *ours*: the flat
-  deduction applied per own-side ship; the data names no trigger), the orders carried out
+  sunk with their deduction (the `AXIS` multiple only: `WrongShipSunk` is read but has no
+  effect, twoteam/behaviour_spec_two_team.md 4.2 (D/A)), the orders carried out
   (`RenownReachGridObjCompleted`, `RenownPatrolGridObjCompleted`) and `CompletedPatrol`
-  (not for a lost boat). The data has no deduction for crew lost or damage.
+  (only for a boat that came home docked and sank at least one ship or aircraft, 4.3
+  (D/A); the aircraft the player shot down are counted in `PatrolTracker::aircraft_kills`,
+  they pay no renown). `RenownAccount::positive` is the sum of the positive items. The data has no deduction for crew lost or damage.
   `FirstRankRenown`/`SecondRankRenown` and `TransferFlotilla` are read into `CareerRules`
   (zeros kept) but unused, `MedalSettings` stays unused (meaning unknown,
   `notes/content/rules/career.md`). Every rules key is read from the set's `Basic.cfg`, a key
@@ -102,13 +104,15 @@
   read by `CareerData::load` through the layers) of the career's realism switches; the straight
   line between the spec's three points is *ours*.
 - `CareerData::finish_patrol` runs at the end of a patrol. Renown is the account's total
-  (above, scaled by the realism); the captain's rank follows the renown earned, the crew's promotions and medals
-  the patrol's renown and tonnage ("Between patrols"). It sets the rank by `RankLevel`. The
+  (above, scaled by the realism); the captain's rank follows the current renown balance (never
+  falling, 4.5 (D/A)), the crew's promotions and medals the patrol's renown and tonnage
+  ("Between patrols"). `Career::renown_earned` sums the positive items of the patrols and
+  scores the captain's decorations (4.10 (A)). It sets the rank by `RankLevel`. The
   next date is the return day plus the stay (below, "Time in base"), at a random hour and
   minute (below). The boat follows the
   flotilla's dated entry when that boat is newer; the torpedo load is the year's default
-  load. The next orders are set. The career ends when the boat is lost, when renown falls to
-  `EndCampaign`, after 8 May 1945, or at sea by capture after abandoning ship in the packs
+  load. The next orders are set. The career ends when the boat is lost, when a single patrol
+  scores below `EndCampaign` (the patrol's own renown, not the balance, 4.2 (D/A)), after 8 May 1945, or at sea by capture after abandoning ship in the packs
   (below; `CareerEnd::Captured`, saved as `Ended=captured`).
 
 ### Requests and outcomes at sea (`career::requests`, `career::hq`)
@@ -166,7 +170,12 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
 - **Status report** (`StatusReport`, all sets; the radio man's "Send patrol report" and
   the radio page's "Send Status Report"): sent surfaced with the radio aerial up ("Report
   sent!", 4811; submerged or the aerial down "Could not send report!", 4812: *ours*, as the
-  grid request; `simulation/fittings.md`). In the packs headquarters
+  grid request; `simulation/fittings.md`). In every set headquarters answers
+  10 to 60 minutes later (`hq::StatusReplies`, twoteam/behaviour_spec_two_team.md 4.15 (A)):
+  "Be more aggressive!" (4197) while the patrol has sunk no enemy tonnage, "Keep up the good
+  work!" (4198) with tonnage (the packs word both lines their own way, *data*); at most one
+  reply per two hours, a report inside that time (or while one waits) gets none; the pending
+  reply is saved with the patrol. In the packs headquarters also
   answers at once (*ours*) by the tonnage of the whole patrol so far (S, the register's OAE
   description; `hq::status_reply`): the line of its tonnage category (4838–4842), below
   20 000 t a rolled acknowledgement (4851–4858, *ours*).

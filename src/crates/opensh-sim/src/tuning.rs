@@ -357,6 +357,14 @@ pub struct Tuning {
     /// A radar switched off by high waves comes back on when they pass (the packs; stock:
     /// it stays off until ordered on again, `sensors::radar`).
     pub radar_resumes_after_waves: bool,
+    /// The enemy notices a boat's radar and takes a fix on it (`sensors::intercept`; our own
+    /// rule, off: twoteam/behaviour_spec_two_team.md 2.13 (A), nothing in the original
+    /// detects the boat's radar or radio).
+    pub enemy_radar_intercept: bool,
+    /// Sea and rain clutter on radar (`sensors::clutter`; our own model, off:
+    /// twoteam/behaviour_spec_two_team.md 2.15 (A), the only wave term is Sim.cfg `[Radar]`
+    /// `Waves factor`).
+    pub radar_clutter: bool,
     /// Crew rules (fatigue).
     pub crew: CrewTuning,
 }
@@ -390,6 +398,8 @@ impl Default for Tuning {
             fixed_front_radar: false,
             sensor_factors: crate::sensors::factors::SensorFactors::default(),
             radar_resumes_after_waves: false,
+            enemy_radar_intercept: false,
+            radar_clutter: false,
             random_start_weather: false,
             polar_wind_floor: crate::weather::POLAR_WIND_FLOOR,
             crew: CrewTuning::default(),

@@ -17,9 +17,12 @@ pub struct CompressionLimits {
     /// `HunterState`: an enemy holds the boat on its sensors or hunts her
     /// (`crate::compression_watch`).
     pub hunter_state: u32,
-    /// `PrayState`: read, not applied (the situation is not known;
-    /// `documentation/open-values.md`).
+    /// `PrayState`: an escort hunts the boat or depth charges fall
+    /// (`crate::compression_watch::prayed_on`).
     pub pray_state: u32,
+    /// `RadioReport`: a headquarters radio report drops compression to this (when the
+    /// profile has no `RadioMessage` rule of its own).
+    pub radio_report: u32,
     /// `SoundEffects`: above it no one-shot sound effect starts (loops go on).
     pub sound_effects: u32,
     /// `CharacterAnim`: above it the crew's animations stand still.
@@ -80,6 +83,7 @@ impl Default for CompressionLimits {
             land_proximity: crate::compression_watch::LAND_PROXIMITY,
             hunter_state: crate::compression_watch::HUNTER_STATE,
             pray_state: crate::compression_watch::PRAY_STATE,
+            radio_report: opensh_sim::attention::RADIO_REPORT,
             sound_effects: SOUND_EFFECTS,
             character_anim: CHARACTER_ANIM,
             particles: PARTICLES,
@@ -119,6 +123,7 @@ impl CompressionLimits {
             land_proximity: get("LandProximity", d.land_proximity),
             hunter_state: get("HunterState", d.hunter_state),
             pray_state: get("PrayState", d.pray_state),
+            radio_report: get("RadioReport", d.radio_report),
             sound_effects: get("SoundEffects", d.sound_effects),
             character_anim: get("CharacterAnim", d.character_anim),
             particles: get("Particles", d.particles),

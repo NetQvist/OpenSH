@@ -11,17 +11,26 @@ use super::draw::Canvas;
 use super::font::{chart_text, chart_text_height, chart_text_turned, chart_text_width};
 use super::palette::{
     AIRCRAFT, ATTACK_OWN, ATTACK_TORPEDO, ATTACK_TRACK, CARD, COURSE, COURSE_DONE, DEAD, DRAW,
-    DRAW_TEXT, LABEL_BACK, MOVING, OWN, OWN_MARK, PENDING, RADAR_BEAM, RADAR_BLIP, RING, SHIP,
-    SOLUTION, SOLUTION_INVALID, SOUND_LINE, SUB, TDC_TARGET, TORPEDO, TORPEDO_OLD,
+    DRAW_TEXT, LABEL_BACK, MOVING, OWN, OWN_MARK, PENDING, RADAR_BEAM, RADAR_BLIP, RADIO, RING,
+    SHIP, SOLUTION, SOLUTION_INVALID, SOUND_LINE, SUB, TDC_TARGET, TEXT, TORPEDO, TORPEDO_OLD,
 };
 use super::render::Plot;
 use super::style::SymbolKind;
-use super::symbols::{blit_tinted, fade, fading_tail, hull, side_color, symbol};
-use super::text::age_text;
+use super::symbols::{blit_tinted, faded, fading_tail, hull, side_color, symbol};
 use super::tools::direction;
 use super::view::{distance_text, duration_text};
 use super::{MapScreen, MapState, OWN_LENGTH, VECTOR_SECONDS, menu_id};
+use crate::text_ids as tx;
 use opensh_core::units::MS_TO_KNOTS;
+use opensh_sim::UnitId;
+
+/// The share of the true range a sound bearing's line is drawn at: 0.9 to 1.1, the same
+/// for a contact every time (twoteam/behaviour_spec_two_team.md 8.8: "give or take about
+/// 10 %").
+fn sound_error(id: UnitId) -> f64 {
+    let h = u64::from(id.0).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40;
+    0.9 + 0.2 * (h % 1000) as f64 / 999.0
+}
 
 /// A torpedo's dash on the attack map: length and width in layout pixels (the data's
 /// `Units/Torp.tga`, a 2 × 15 px bar in a 4 × 16 picture).
@@ -29,8 +38,9 @@ const TORPEDO_DASH: (f64, f64) = (15.0, 2.0);
 
 impl MapState {
     /// Hydrophone bearings: a line from the boat along each sound contact's bearing, as
-    /// long as its range word's band (`Contacts.cfg`), unless the contact is also held by
-    /// sight (*ours*: the original's way is not observed).
+    /// long as the contact's true range give or take about 10 % (fixed per contact;
+    /// twoteam/behaviour_spec_two_team.md 8.8 (A)), unless the contact is also held by
+    /// sight. A contact the snapshot no longer has falls back to its range word's band.
     pub(super) fn draw_sound_bearings(&self, c: &mut Canvas, p: &Plot, snap: &Snapshot) {
         let (Some(own), Some(player)) = (self.own, snap.player.as_ref()) else {
             return;
@@ -43,10 +53,13 @@ impl MapState {
             if snap.contacts.iter().any(|c| c.target == sc.target) {
                 continue;
             }
-            let reach: f64 = match sc.range {
-                opensh_sim::sensors::acoustic::RangeClass::Short => 1000.0,
-                opensh_sim::sensors::acoustic::RangeClass::Medium => 3000.0,
-                opensh_sim::sensors::acoustic::RangeClass::Long => 8000.0,
+            let reach: f64 = match snap.unit(sc.target) {
+                Some(u) => (crate::plane(u.position) - own.pos).length() * sound_error(sc.target),
+                None => match sc.range {
+                    opensh_sim::sensors::acoustic::RangeClass::Short => 1000.0,
+                    opensh_sim::sensors::acoustic::RangeClass::Medium => 3000.0,
+                    opensh_sim::sensors::acoustic::RangeClass::Long => 8000.0,
+                },
             };
             let reach = reach.max(60.0 * p.cam.mpp);
             let end = p
@@ -88,9 +101,12 @@ impl MapState {
     }
 
     /// The navigation map's contacts: the crew's knowledge ([`ContactBook`]), as the
-    /// data's symbols tinted by side, grouped from `GroupsZoom` up, as hulls below
-    /// `SymbolZoom`; out-of-date fixes faded with their age; the TDC's target ringed.
+    /// data's symbols tinted by side (grey where it is not known), grouped from
+    /// `GroupsZoom` up, as hulls below `SymbolZoom`; contacts the sensors dropped fade
+    /// evenly over their decay time, with no age label; the TDC's target ringed. Radio
+    /// contacts and the picked contact's info follow.
     pub(super) fn draw_nav_contacts(&self, c: &mut Canvas, p: &Plot, snap: &Snapshot) {
+        self.draw_radio_contacts(c, p);
         if self.no_map_update {
             return;
         }
@@ -124,7 +140,7 @@ impl MapState {
                 let s = p.cam.to_screen(k.pos, p.size);
                 let len = (k.size.x.max(20.0) / p.cam.mpp).max(8.0);
                 let beam = (k.size.y.max(4.0) / p.cam.mpp).max(3.0);
-                let color = fade(side_color(k.side), fresh(k));
+                let color = faded(side_color(k.side, k.side_known()), self.alpha_of(k));
                 hull(c, s, k.heading, len, beam, color);
             }
         } else {
@@ -138,7 +154,8 @@ impl MapState {
                 let members: Vec<&&KnownContact> =
                     live.iter().filter(|k| g.members.contains(&k.id)).collect();
                 let all_fresh = members.iter().all(|k| fresh(k));
-                let color = fade(side_color(g.side), all_fresh);
+                let alpha = members.iter().map(|k| self.alpha_of(k)).fold(0.0, f64::max);
+                let color = faded(side_color(g.side, g.known), alpha);
                 // A single, current, moving contact carries a short fading line astern, as
                 // observed (an enemy merchant: a red square with the line trailing behind it),
                 // and no vector ahead.
@@ -177,19 +194,6 @@ impl MapState {
                         ts,
                     );
                 }
-                // Age of an out-of-date fix ("12 min").
-                if !all_fresh {
-                    let age = members.iter().map(|k| k.age(self.time)).fold(0.0, f64::max);
-                    let text = age_text(age);
-                    chart_text(
-                        c,
-                        font,
-                        s + DVec2::new(10.0 * ls, 2.0 * ls),
-                        &text,
-                        color,
-                        ts,
-                    );
-                }
             }
         }
         if let Some(k) = lock.and_then(|id| live.iter().find(|k| k.id == id)) {
@@ -198,6 +202,122 @@ impl MapState {
                 Some(img) => blit_tinted(c, img, s, ls * 0.6, [255, 255, 255, 255]),
                 None => c.circle(s, 12.0 * ls, 2.0, SOLUTION),
             }
+        }
+    }
+
+    /// How strong a remembered contact's symbol shows now ([`KnownContact::alpha`]).
+    fn alpha_of(&self, k: &KnownContact) -> f64 {
+        k.alpha(self.time, self.contacts.settings())
+    }
+
+    /// The radio contacts: a symbol at the reported position within the data's display
+    /// range of the boat, fading evenly over the data's decay time. Shown also with "no
+    /// map contact updates" (spec 8.8).
+    fn draw_radio_contacts(&self, c: &mut Canvas, p: &Plot) {
+        let (Some(own), settings) = (self.own, self.contacts.settings()) else {
+            return;
+        };
+        let (ls, ts) = (self.layout_scale(), self.text_scale());
+        let font = self.art.pencil.as_ref().or(self.art.font.as_ref());
+        for r in &self.radio {
+            let alpha = r.alpha(self.time, settings);
+            if alpha <= 0.0 || !r.in_range(own.pos, settings) {
+                continue;
+            }
+            let s = p.cam.to_screen(r.pos, p.size);
+            let color = faded(side_color(opensh_sim::Side::Allies, true), alpha);
+            let kind = if r.important {
+                SymbolKind::Warship
+            } else {
+                SymbolKind::Merchant
+            };
+            match self.art.symbol(kind, settings.sizes.size(r.ships)) {
+                Some(img) => blit_tinted(c, img, s, ls, color),
+                None => symbol(c, s, UnitKind::Ship, true, color, p.scale),
+            }
+            c.circle(s, 9.0 * ls, 1.0, faded(RADIO, alpha));
+            if r.ships > 1 {
+                let at = s + DVec2::new(10.0 * ls, -14.0 * ls);
+                chart_text(c, font, at, &r.ships.to_string(), color, ts);
+            }
+        }
+    }
+
+    /// The live contact nearest to the screen point `at` within the pick radius, for a
+    /// click on the navigation map.
+    pub(super) fn contact_at(&self, at: DVec2, radius: f64) -> Option<UnitId> {
+        if self.no_map_update {
+            return None;
+        }
+        self.contacts
+            .contacts()
+            .into_iter()
+            .filter(|k| k.alive)
+            .map(|k| (k.id, (k.pos - at).length()))
+            .filter(|(_, d)| *d <= radius)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
+    }
+
+    /// The picked contact's few lines beside its symbol (twoteam/behaviour_spec_two_team.md
+    /// 8.9 (A)): what it is, its bearing and range from the boat, and its speed and course
+    /// while the fix is current.
+    pub(super) fn draw_selected_info(&self, c: &mut Canvas, p: &Plot) {
+        let Some(k) = self
+            .selected
+            .and_then(|id| self.contacts.contacts().into_iter().find(|k| k.id == id))
+        else {
+            return;
+        };
+        if self.no_map_update || !k.alive {
+            return;
+        }
+        let m = &self.messages;
+        let word = m.text(match k.kind {
+            SymbolKind::Aircraft => tx::AIRCRAFT,
+            SymbolKind::Submarine => tx::SUB,
+            _ => tx::SHIP,
+        });
+        let mut lines = vec![word.to_string()];
+        if let Some(own) = self.own {
+            let (r, b) = crate::tools::range_bearing(own.pos, k.pos);
+            lines.push(
+                m.line(
+                    tx::CURSOR_RANGE,
+                    &[&format!("{:03.0}", compass_degrees(b)), &distance_text(r)],
+                )
+                .trim()
+                .to_string(),
+            );
+        }
+        if k.age(self.time) < 1.0 && self.realism.contact_vectors && k.speed > 0.05 {
+            lines.push(m.line(
+                tx::SPEED_ON,
+                &[
+                    &format!("{:.1}", k.speed * MS_TO_KNOTS),
+                    &format!("{:03.0}", compass_degrees(k.heading)),
+                ],
+            ));
+        }
+        let (ls, ts) = (self.layout_scale(), self.text_scale());
+        let font = self.art.pencil.as_ref().or(self.art.font.as_ref());
+        let s = p.cam.to_screen(k.pos, p.size);
+        c.circle(s, 12.0 * ls, 1.5, SOLUTION);
+        let th = chart_text_height(font, ts);
+        let width = lines
+            .iter()
+            .map(|l| chart_text_width(font, l, ts))
+            .fold(0.0, f64::max);
+        let top = s + DVec2::new(16.0 * ls, -th);
+        c.fill_rect(
+            top.x as i32 - 2,
+            top.y as i32 - 2,
+            width as i32 + 4,
+            (th * lines.len() as f64) as i32 + 4,
+            LABEL_BACK,
+        );
+        for (i, l) in lines.iter().enumerate() {
+            chart_text(c, font, top + DVec2::new(0.0, th * i as f64), l, TEXT, ts);
         }
     }
 

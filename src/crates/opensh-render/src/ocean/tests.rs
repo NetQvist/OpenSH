@@ -11,7 +11,7 @@ fn water_look_sanitizes_and_is_relative_to_the_haze() {
     }
     .sanitized();
     assert_eq!(bad.light, WaterLook::default().light);
-    assert_eq!((bad.reflect_min, bad.reflect_max), (0.5, 0.5));
+    assert_eq!((bad.reflect_min, bad.reflect_max), (0.8, 0.5));
     assert_eq!(bad.fresnel_power, 16.0);
     let murky = UnderwaterLook {
         extinction: glam::Vec3::new(f32::NAN, 0.0, 0.0),
@@ -241,6 +241,13 @@ fn foam_threshold_matches_coverage() {
     assert!(whitecap_coverage(2.0) == 0.0 && whitecap_coverage(3.5) == 0.0);
     assert!(whitecap_coverage(5.0) > 0.003);
     assert!(whitecap_coverage(30.0) == 0.13);
+    // A set's onset: none up to it, the table's coverage from WHITECAP_ONSET_RAMP above it
+    // (stock 9 m/s: still 4 % at 10 m/s).
+    assert_eq!(whitecap_coverage_above(9.0, 9.0), 0.0);
+    assert_eq!(whitecap_coverage_above(8.0, 9.0), 0.0);
+    assert!((whitecap_coverage_above(10.0, 9.0) - 0.04).abs() < 1e-6);
+    assert!(whitecap_coverage_above(9.5, 9.0) < whitecap_coverage(9.5));
+    assert_eq!(whitecap_coverage_above(5.0, 0.0), whitecap_coverage(5.0));
     assert!(foam_streaks(10.0) == 0.0 && foam_streaks(17.0) == 1.0);
 }
 
@@ -310,6 +317,7 @@ fn whitecap_foam_uniform_is_clamped() {
         angle_max: 0.1,
         texture_scale: 30.0,
         frame_rate: 16.0,
+        ..WhitecapFoam::default()
     }
     .uniform();
     assert_eq!(u[0][0], 1.0);

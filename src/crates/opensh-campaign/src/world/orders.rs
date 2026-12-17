@@ -337,6 +337,8 @@ pub struct WorldOrders {
     pub rules: PackRules,
     /// The open-sea mask (not saved: read with the data).
     pub sea: OpenSea,
+    /// The boat's wind and speed for the pack gate (not saved: set by the game each update).
+    pub conditions: super::pack_gate::PackConditions,
 }
 
 /// One of the data's lines in `ids`, rolled; empty if the set has none (no line then).
@@ -368,6 +370,7 @@ impl WorldOrders {
             sent: 0,
             rules: PackRules::default(),
             sea: OpenSea::default(),
+            conditions: Default::default(),
         }
     }
 
@@ -503,9 +506,24 @@ impl WorldOrders {
         let n = self.orders.len() as u64;
         let year = t.ymd_hm().0;
         // No pack boats in 1939, and packs only in the open sea (the packs' documents).
+        let last_pack = self
+            .orders
+            .iter()
+            .filter(|o| !o.pack.boats.is_empty())
+            .map(|o| o.issued)
+            .max();
         let packs = self.packs
             && year >= FIRST_PACK_YEAR
-            && self.sea.is_open(report.position, self.rules.open_sea_m);
+            && self.sea.is_open(report.position, self.rules.open_sea_m)
+            && super::pack_gate::may_form(
+                self.seed,
+                t,
+                last_pack,
+                self.conditions,
+                self.rules.storm_wind,
+                by_player,
+                n,
+            );
         let loss = self.rules.loss_in(year);
         let mut boats: Vec<PackBoat> = friends
             .iter()
@@ -520,6 +538,7 @@ impl WorldOrders {
             })
             .collect();
         boats.sort_by(|a, b| a.arrives.cmp(&b.arrives).then_with(|| a.name.cmp(&b.name)));
+        boats.truncate(super::pack_gate::MAX_BOATS);
         for (i, b) in boats.iter_mut().enumerate() {
             b.lost = Roll::new(self.seed, Purpose::PackLoss, &[n, i as u64]).unit(0) < loss;
         }

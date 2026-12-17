@@ -55,7 +55,8 @@ struct Ocean {
     levels: array<vec4<f32>, 51>,
     // The data's whitecap foam (EnvSim.SeaFoam, ocean::WhitecapFoam): [0] x = slope gate on,
     // y = slope angle (rad) foam starts to build, z = angle it builds fully, w = 1 / metres
-    // of a foam tile (0: no foam texture); [1] x = foam frames a second.
+    // of a foam tile (0: no foam texture); [1] x = foam frames a second, yz = the foam
+    // history's corner relative to the camera (m), w = 1 / its side (1/m; 0: no history).
     whitecap: array<vec4<f32>, 2>,
 };
 @group(1) @binding(0) var<uniform> ocean: Ocean;
@@ -199,6 +200,24 @@ struct Wakes {
 @group(1) @binding(6) var hull_map_tex: texture_2d<f32>;
 // xy: corner of the map relative to the camera (x, z), z: texel size (m), w: 1 = in use.
 @group(1) @binding(7) var<uniform> hull_map: vec4<f32>;
+// The whitecaps' foam history round the camera (src/pass/ocean/foam_history.rs,
+// documentation/rendering/ocean.md "Foam rise and fade"): x the foam level kept, y the
+// folds' own level when it was stepped. Placed by ocean.whitecap[1].
+@group(1) @binding(8) var foam_history_tex: texture_2d<f32>;
+
+// The history's step (compute entry `foam_history_step` only; its own bind group 1).
+struct FoamHistory {
+    // xy: corner of texel (0, 0) relative to the camera (m), z: texel size (m), w: texels
+    // per side.
+    corner: vec4<f32>,
+    // xy: shift (texels) from the map before, z: most level gained this step, w: most lost.
+    step: vec4<f32>,
+    // x: 1 = start afresh from the folds.
+    flags: vec4<f32>,
+};
+@group(1) @binding(9) var<uniform> foam_history: FoamHistory;
+@group(1) @binding(10) var foam_history_prev: texture_2d<f32>;
+@group(1) @binding(11) var foam_history_out: texture_storage_2d<rgba16float, write>;
 
 // Reflections of objects (src/pass/reflection.rs, documentation/rendering/reflections.md):
 // the reflection pass's picture of the view mirrored at sea level (premultiplied colour,
@@ -604,8 +623,17 @@ fn fresnel_water(cos_theta: f32) -> f32 {
     return WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - clamp(cos_theta, 0.0, 1.0), 5.0);
 }
 
-// Mean reflectance of the sky in the water by the water look: from straight down to
-// grazing with the look's exponent (Schlick's form; the defaults are water's), averaged
+// View elevation over the facet (degrees) at which the sea is half sky reflection: the sea
+// is mostly the reflected sky from about 10 degrees above the horizon down, fully at the
+// horizon (twoteam/behaviour_spec_two_team.md 5.12 (A); no data key holds it).
+const REFLECTION_MOSTLY_DEG: f32 = 10.0;
+
+// Mean reflectance of the sky in the water by the water look: the look's bias (the data's
+// `ReflBias`, added at every angle, not a floor) plus its intensity (the wind band's
+// `ReflIntensity`) times a rise from straight down to grazing (twoteam/
+// behaviour_spec_two_team.md 5.12 (A)). The rise is the larger of the look's exponent
+// (Schlick's form with the data's `FresnelCoef`; the defaults are water's) and the low
+// angles' ramp: half at REFLECTION_MOSTLY_DEG over the facet, full at grazing. Averaged
 // over the slopes the pixel does not resolve (variance `var_v` along the view): the
 // exponent of the fit of Bruneton, Neyret and Holzschuch 2010 (eq. 15, the look's
 // exponent for their 5) widens the rise towards grazing on rough water, and their damping
@@ -617,8 +645,11 @@ fn fresnel_water(cos_theta: f32) -> f32 {
 fn fresnel_look(cos_theta: f32, var_v: f32) -> f32 {
     let f = ocean.look[2];
     let sigma = sqrt(max(var_v, 0.0));
-    let grazing = pow(1.0 - clamp(cos_theta, 0.0, 1.0), f.z * exp(-2.69 * sigma));
-    return f.x + (f.y - f.x) * grazing / (1.0 + 60.0 * sigma * sqrt(sigma));
+    let c = clamp(cos_theta, 0.0, 1.0);
+    let schlick = pow(1.0 - c, f.z * exp(-2.69 * sigma));
+    let low = 1.0 - smoothstep(0.0, 2.0 * radians(REFLECTION_MOSTLY_DEG), asin(c));
+    let grazing = max(schlick, low);
+    return min(f.x + f.y * grazing / (1.0 + 60.0 * sigma * sqrt(sigma)), 1.0);
 }
 
 // Sky radiance along `dir` (upwards) seen from the sea surface, the cloud deck averaged
@@ -627,7 +658,7 @@ fn sky_radiance(dir: vec3<f32>, cone: f32) -> vec3<f32> {
     if frame.sun_illuminance.w < 0.5 {
         return frame.sky_color.rgb;
     }
-    if frame.data_sky.tiles.w > 0.5 && frame.data_sky.halo_color.w > 0.5 {
+    if data_sky_reflects() {
         return data_sky_reflected(dir, cone);
     }
     let r = EARTH_RADIUS + MIN_ALTITUDE;
@@ -646,6 +677,13 @@ fn sky_radiance(dir: vec3<f32>, cone: f32) -> vec3<f32> {
         * luminance(frame.weather.night_sky.rgb)
         * gain * TWILIGHT_REFLECTION_EXTRA;
     return mix(fogged, sky + glow, clear);
+}
+
+// Whether the sea reflects the data's sky picture (`sky_radiance`): the sun is drawn and the
+// data's dome and halo are on.
+fn data_sky_reflects() -> bool {
+    return frame.sun_illuminance.w >= 0.5 && frame.data_sky.tiles.w > 0.5
+        && frame.data_sky.halo_color.w > 0.5;
 }
 
 // The data's sky as the sea reflects it (documentation/rendering/sky.md, "Sky from the
@@ -1377,6 +1415,60 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
     return water_fog(color, ray, dist);
 }
 
+// The whitecaps' fold at reference point `p` (x: in foam ramps round the threshold, 0.5 at
+// it) and the foam level of the fold with its halo (y: before the pattern, 0 … 1+).
+// Foam ramps in over ocean.micro.w around the threshold ocean.micro.y (both set on the CPU
+// so whitecaps cover the measured fraction of the sea for the wind).
+fn whitecap_folds(p: vec2<f32>, footprint: f32) -> vec2<f32> {
+    let ramp = max(ocean.micro.w, 1e-4);
+    let fold = (ocean.micro.y - foam_jacobian_at(p, footprint, 0.0)) / ramp + 0.5;
+    // The fold blurred (read coarser at the same point): the foam of a breaking crest lies
+    // in a soft halo round it.
+    let halo = foam_jacobian_at(p, footprint, WHITECAP_HALO_BIAS);
+    let halo_fold = (ocean.micro.y - halo) / ramp + 0.5;
+    return vec2<f32>(fold, max(fold, WHITECAP_HALO_WEIGHT * halo_fold));
+}
+
+// The foam history at reference point `p`: x the level kept, y the kept level minus the
+// folds' own (> 0 where foam lingers after a crest, < 0 where it is still building), faded
+// to 0 towards the map's edge; (0, 0) outside it or without a history.
+fn foam_lag(p: vec2<f32>) -> vec2<f32> {
+    let inv = ocean.whitecap[1].w;
+    if inv <= 0.0 {
+        return vec2<f32>(0.0);
+    }
+    let uv = (p - ocean.whitecap[1].yz) * inv;
+    let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
+    if edge <= 0.0 {
+        return vec2<f32>(0.0);
+    }
+    let h = textureSampleLevel(foam_history_tex, ocean_samp, uv, 0.0).xy;
+    return vec2<f32>(h.x, (h.x - h.y) * smoothstep(0.0, 0.1, edge));
+}
+
+// One step of the foam history (src/pass/ocean/foam_history.rs): each texel's level moves
+// towards the folds' foam there (`whitecap_folds`, read at the texel's size) by at most the
+// step's rise or fall; a texel new to the map (or a fresh start) takes the folds' level.
+@compute @workgroup_size(8, 8)
+fn foam_history_step(@builtin(global_invocation_id) id: vec3<u32>) {
+    let n = u32(foam_history.corner.w);
+    if id.x >= n || id.y >= n {
+        return;
+    }
+    let t = foam_history.corner.z;
+    let p = foam_history.corner.xy + (vec2<f32>(id.xy) + 0.5) * t;
+    let target_level = clamp(whitecap_folds(p, t).y, 0.0, 1.0);
+    var level = target_level;
+    if foam_history.flags.x < 0.5 {
+        let q = vec2<i32>(id.xy) + vec2<i32>(foam_history.step.xy);
+        if all(q >= vec2<i32>(0)) && all(q < vec2<i32>(i32(n))) {
+            let old = textureLoad(foam_history_prev, q, 0).x;
+            level = clamp(target_level, old - foam_history.step.w, old + foam_history.step.z);
+        }
+    }
+    textureStore(foam_history_out, vec2<i32>(id.xy), vec4<f32>(level, target_level, 0.0, 0.0));
+}
+
 // The whitecaps' cover at reference point `p` (x) and their foam pattern there (y): `crest`
 // the height over the waves' (0 … 1), `steep` how steep the face is (0 … 1), `filtered` the
 // share of the slopes the pixel no longer resolves, `n_y` the surface normal's y (the
@@ -1385,15 +1477,9 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
 fn whitecaps(p: vec2<f32>, footprint: f32, crest: f32, steep: f32, filtered: f32, n_y: f32) -> vec2<f32> {
     let count = u32(ocean.params.x);
     // Dense where the fold is strong, lacy towards its edges.
-    // Foam ramps in over ocean.micro.w around the threshold ocean.micro.y (both set on the
-    // CPU so whitecaps cover the measured fraction of the sea for the wind).
-    let ramp = max(ocean.micro.w, 1e-4);
-    let fold = (ocean.micro.y - foam_jacobian_at(p, footprint, 0.0)) / ramp + 0.5;
-    // The fold blurred (read coarser at the same point): the foam of a breaking crest lies
-    // in a soft halo round it.
+    let folds = whitecap_folds(p, footprint);
+    let fold = folds.x;
     let axis = ocean.wind.xy;
-    let halo = foam_jacobian_at(p, footprint, WHITECAP_HALO_BIAS);
-    let halo_fold = (ocean.micro.y - halo) / ramp + 0.5;
     // Dense in the core, broken up towards the soft edges (solid patches read as floating
     // sheets from above). The pattern fades to its mean 0.5 far away: there the cover is
     // about half, soft.
@@ -1407,8 +1493,12 @@ fn whitecaps(p: vec2<f32>, footprint: f32, crest: f32, steep: f32, filtered: f32
         let z = (tex - wakes.foam[5].w) / max(wakes.foam[0].x, 0.02);
         wpat = mix(wpat, clamp(0.5 + 0.25 * z, 0.0, 1.0), WHITECAP_TEXTURE_WEIGHT);
     }
+    // The foam's rise and fade (the data's SeaFoam speeds, `foam_lag`): less where it is
+    // still building, at least the level kept where a crest has passed.
+    let lag = foam_lag(p);
+    let kept = max(folds.y + min(lag.y, 0.0), mix(-1.0, lag.x, smoothstep(0.0, 0.1, lag.y)));
     // The edge moved by the pattern (no straight texel edges), so small soft patches.
-    let local = clamp(max(fold, WHITECAP_HALO_WEIGHT * halo_fold) + WHITECAP_EDGE_NOISE * (wpat - 0.5), 0.0, 1.0);
+    let local = clamp(kept + WHITECAP_EDGE_NOISE * (wpat - 0.5), 0.0, 1.0);
     // No foam at all where the surface is not folding: the brightest bits of the pattern
     // used to survive everywhere as small white cracks.
     // Soft-edged patches, denser towards the fold's core, mottled throughout by the
@@ -1847,10 +1937,13 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let reflected = mirrored * fresnel;
     var glint = glint_of(n, v, l, a2, n_dot_v, e_sun)
         + GLINT_BROAD_WEIGHT * glint_of(n, v, l, a2 + GLINT_BROAD_A2, n_dot_v, e_sun);
-    if frame.data_sky.tiles.w > 0.5 {
-        // The data's glitter by sun height and weather type (`SunReflectColor`: dim with a
-        // low sun, none under the overcast's tables).
-        glint *= frame.data_sky.sun_reflect.rgb;
+    if data_sky_reflects() {
+        // Under the data's sky the sun's glitter is the reflection picture's own (`reflex_*`,
+        // chosen by the sun's height, broken up by the ripples through the reflected
+        // rays): no separate highlight (twoteam/behaviour_spec_two_team.md 5.13 (A); the
+        // original shows strong glitter where the tables' `SunReflectColor` is black,
+        // notes/observed/presentation/environment.md).
+        glint = vec3<f32>(0.0);
     }
     if wx_on() {
         // In fog (level 1 and up, its share in thin.y) the sun's light reaches the sea

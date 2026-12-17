@@ -19,9 +19,14 @@ any frame rate or time compression sees the same ones, and the simulation never 
 The flashes stand around the player's boat (the camera's place without one), not the
 camera.
 
-**Strength** (`opensh_app::storm::storm_strength`, *our choice*): the storm deck's share
-(1 on the storm deck, the mix towards it on overcast) × the rain's intensity. No lightning
-without rain or on a broken deck.
+**Strength** (`opensh_app::storm::storm_strength`): 1 under a full overcast, with or without
+rain, in the lightning season; 0 otherwise (twoteam/behaviour_spec_two_team.md 5.7 (A)).
+Full overcast: an overcast or storm deck (the mix towards overcast on a broken one) times
+a smoothstep of the cover from 0.7 to 0.85 (`LIGHTNING_COVER`, *our choice*: rain raises the
+cover to at least 0.85). Season (`lightning_season`, from the mission's start date and the
+latitude of its origin, `opensh::sky::MissionSky`): April 1 to October 10, northern
+hemisphere only (`LIGHTNING_MONTHS`; the spec's "about April to early October", the 10th
+*our reading*).
 
 **Sprites** (`opensh_render::FlashSprite`, drawn by the precipitation pass after the rain):
 the effect's three data sprites with their textures, sizes, lives and opacity curves —
@@ -155,7 +160,8 @@ without a flash, by day with a flash, the external camera in a storm, rain at th
 the attack periscope and the UZO. Against the observed rain and storm shots of the
 original (external camera, day, `notes/observed/presentation/storm.md`): the same slanted
 streaks and grey haze; no drops on the external camera on either side; the original's shots
-show no lightning (none was caught), ours strikes only in a full storm.
+show no lightning (none was caught), ours strikes only under a full overcast in the
+lightning season.
 
 ## Cost
 

@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// Whether the aircraft is a level bomber (`level_bomber`, its cfg).
+fn level_bomber(state: &SimState, id: UnitId) -> bool {
+    state.air.rows[id.index()]
+        .params
+        .as_ref()
+        .is_some_and(|p| p.level_bomber)
+}
+
+/// Spacing of the stick on the water (m): a level bomber's [`LEVEL_STICK_SPACING`], else
+/// [`STICK_SPACING`].
+fn stick_spacing(state: &SimState, id: UnitId) -> f64 {
+    if level_bomber(state, id) {
+        LEVEL_STICK_SPACING
+    } else {
+        STICK_SPACING
+    }
+}
+
 /// Starts a run: the stick size and this run's aiming errors.
 pub(super) fn start_run(state: &mut SimState, id: UnitId) {
     let i = id.index();
@@ -16,7 +34,15 @@ pub(super) fn start_run(state: &mut SimState, id: UnitId) {
     let along = crate::guns::ballistics::normal(u(1), u(2)) * (ALONG_ERROR + ALONG_ERROR_PER_M * h);
     let cross = crate::guns::ballistics::normal(u(3), u(4)) * CROSS_ERROR;
     // A torpedo goes alone.
-    let stick = if torpedo_next(state, id) { 1 } else { STICK };
+    let level = level_bomber(state, id);
+    let stick = if torpedo_next(state, id) {
+        1
+    } else if level {
+        // A level bomber's whole load in one pass (twoteam/behaviour_spec_two_team.md 2.10 (A)).
+        usize::MAX
+    } else {
+        STICK
+    };
     let r = &mut state.air.rows[i];
     r.phase = AttackPhase::Run;
     r.run = Run {
@@ -51,7 +77,7 @@ pub(super) fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEven
     let ahead = d.x * fwd.x + d.z * fwd.z;
     let across = d.x * right.x + d.z * right.z;
     let run = r.run;
-    let half_stick = (run.stick.saturating_sub(1)) as f64 * STICK_SPACING / 2.0;
+    let half_stick = (run.stick.saturating_sub(1)) as f64 * stick_spacing(state, id) / 2.0;
     let mut released_now = false;
     let mut aim = body.heading;
     if run.released == 0 && torpedo_next(state, id) {
@@ -95,6 +121,7 @@ pub(super) fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEven
     }
     // A ship takes bombs and straight torpedoes only (depth charges stay aboard for a
     // boat).
+    let spacing = stick_spacing(state, id);
     let pick = prey_of(state, t).and_then(|prey| next_store(&state.air.rows[i].stores, prey));
     let r = &mut state.air.rows[i];
     let Some(store) = pick.map(|k| r.stores.remove(k)) else {
@@ -102,7 +129,7 @@ pub(super) fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEven
         return;
     };
     r.run.released += 1;
-    r.run.next = STICK_SPACING / body.speed.max(1.0);
+    r.run.next = spacing / body.speed.max(1.0);
     if let Some(t) = r.target {
         // The stick falling makes the attack plain even to a boat that never saw the
         // aircraft.
@@ -227,15 +254,22 @@ pub(super) fn land(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>,
     });
 }
 
-/// A shot-down aircraft falls into the sea.
+/// A shot-down aircraft glides into the sea with its engines off
+/// (twoteam/behaviour_spec_two_team.md 11.4 (A)): it slows to its slowest flying speed and
+/// sinks at [`parts::GLIDE_ANGLE`] below its path.
 pub(super) fn fall(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
+    let min_speed = state.air.rows[i]
+        .params
+        .as_ref()
+        .map_or(0.0, |p| p.min_speed);
     let body = &mut state.bodies[i];
     if body.position.y <= 0.0 {
         return;
     }
-    body.vertical_speed = (body.vertical_speed - G * DT).max(-60.0);
-    body.speed = (body.speed - 2.0 * DT).max(0.0);
+    body.speed = (body.speed - 2.0 * DT).max(min_speed.min(body.speed));
+    let sink = -body.speed.max(1.0) * parts::GLIDE_ANGLE.tan();
+    body.vertical_speed += (sink - body.vertical_speed).clamp(-G * DT, G * DT);
     body.roll = (body.roll + 0.3 * DT).min(1.2);
     body.pitch = body.vertical_speed.atan2(body.speed.max(1.0));
     let fwd = body.forward();

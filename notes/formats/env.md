@@ -218,7 +218,10 @@ frames a second (0: no animation in the mod sets). `MaskTextureScale` and `WindS
 only (Unknown, not used). The two-team specification 5.10 (A) says the foam fades about
 4 s after the crest passes and animates at about 9 frames a second; the data's numbers
 (2.5 s / 1.7 s, 16 / 0 frames a second) differ and win. Used by `opensh-render` (slope
-gate, texture scale, frame rate; the speeds are not used yet).
+gate, texture scale, frame rate, and the speeds as the whitecap foam history's rise and fall,
+`documentation/rendering/ocean.md` "Foam rise and fade"). The spec's corrected 5.10 (A) now
+also reads the rates from this block. No key of the block holds the wind from which
+whitecaps appear (spec 5.10 (A): about 9 / 7 / 5 m/s); those are constants of ours.
 
 ### Under water (`EnvData.Underwater`, `EnvSim.FogDistances`)
 Values as loaded (`real_world_environment_colours`, 2026-12-12): `Underwater.FresnelCoef`

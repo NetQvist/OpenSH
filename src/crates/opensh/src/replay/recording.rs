@@ -135,7 +135,7 @@ impl Recorder {
         patrol: Option<&PatrolStreamer>,
         spec: RecordSpec,
     ) -> Option<Recorder> {
-        let start = match crate::saves::capture(state, patrol, true) {
+        let start = match crate::saves::capture(state, patrol) {
             Ok(doc) => doc,
             Err(e) => {
                 tracing::warn!("no replay recorded: {e}");

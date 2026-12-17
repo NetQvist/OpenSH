@@ -563,6 +563,13 @@ impl OceanBlend {
         s
     }
 
+    /// The whitecaps' foam ramp of the blended surface for another `coverage` than its
+    /// sets' own (a set's onset, `ocean::whitecap_coverage_above`).
+    pub(crate) fn foam_ramp(&self, coverage: f32, scratch: &mut Vec<f32>) -> FoamRamp {
+        let other = (!self.is_single()).then_some((self.b.foam_samples.as_slice(), self.w));
+        foam_ramp_of(&self.a.foam_samples, other, coverage, scratch)
+    }
+
     /// Displacement `(Dx, h, Dz)` of the blended surface's point whose undisplaced
     /// reference point is world `(x, z)` (one read of the grids, no search).
     pub(crate) fn displacement_at(&self, world: DVec2) -> [f32; 3] {

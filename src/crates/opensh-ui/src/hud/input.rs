@@ -40,6 +40,7 @@ impl Hud {
             Input::PointerMoved { x, y } => self.pointer_moved(ui, x, y),
             Input::PointerDown { x, y } => self.pointer_down(ui, x, y),
             Input::PointerUp { x, y } => self.pointer_up(ui, x, y),
+            Input::SecondaryDown { x, y } => self.crew_secondary(ui, x, y),
             Input::Tick(dt) => {
                 self.tick(dt);
                 false

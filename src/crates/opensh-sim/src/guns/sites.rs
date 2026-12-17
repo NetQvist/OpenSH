@@ -195,6 +195,7 @@ pub(super) fn fire_at_site(
         outcome: ShellOutcome::Site { site: si, hit },
         damage,
         effect,
+        flight: None,
     });
     true
 }

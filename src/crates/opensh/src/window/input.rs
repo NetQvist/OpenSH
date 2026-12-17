@@ -694,6 +694,10 @@ impl Game {
         if self.hud.ghud.is_some() && !self.input.hide_interface && self.hud_pointer(&event) {
             return GameSignal::None;
         }
+        if matches!(event, WindowEvent::CursorLeft { .. }) && self.map.is_open() {
+            // Edge scrolling stops once the pointer is gone.
+            self.map.cursor_left();
+        }
         match event {
             WindowEvent::Focused(false) => self.input.lose_focus(),
             WindowEvent::CursorLeft { .. } if self.input.look.active() => self.input.end_drag(),

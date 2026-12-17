@@ -73,8 +73,8 @@ Decision records: `decisions/README.md` (0001 onwards).
   academy with exam scoring, museum, career start, mission objectives, triggers and events
   with the debriefing, free camera, periscope, UZO, binoculars, TDC, navigation and attack
   maps, crew screen and walk-around rooms, playable escorts, the console.
-- Saves (`saves.md`): patrol saves restore the whole simulation field by field; quick save and
-  load; career saves.
+- Saves (`saves.md`): patrol saves restore the whole simulation field by field (never refused, no
+  quick-save key); career saves.
 
 ### Audio (`audio.md`, ADR 0018, 0023)
 - Sound table, own mixer, 3D sound, underwater and inside-hull filters, music playlists with

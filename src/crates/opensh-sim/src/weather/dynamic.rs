@@ -32,7 +32,7 @@ impl DynamicWeather {
         w
     }
 
-    /// Sets the region (sea type, month 1..12): snow and the patrol's climate.
+    /// Sets the region (sea type, month 1..12): the patrol's climate.
     pub fn with_region(mut self, sea_type: Option<i64>, month: Option<u32>) -> Self {
         self.set_region(sea_type, month);
         self
@@ -113,7 +113,7 @@ impl DynamicWeather {
             };
         }
         let level = i64::from(c.precip_intensity > 0.0);
-        Precipitation::of_mission(level, self.sea_type, self.month)
+        Precipitation::of_level(level)
     }
 
     /// Sea-level visibility here now (m), the mapping the renderer draws with

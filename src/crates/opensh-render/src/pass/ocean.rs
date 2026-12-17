@@ -39,6 +39,7 @@ mod blend;
 mod build;
 mod draw;
 mod foam;
+mod foam_history;
 mod foam_tex;
 pub(crate) use foam_tex::*;
 mod pipelines;
@@ -155,6 +156,8 @@ pub(crate) struct OceanPass {
     motion: SeaMotion,
     /// The field's height scale by position (the weather's fronts; uniform by default).
     sea_scale: std::sync::Arc<opensh_core::sea_scale::SeaScale>,
+    /// The whitecaps' foam level round the camera, rising and fading at the data's rates.
+    foam_history: foam_history::FoamHistory,
 }
 
 impl OceanPass {
@@ -200,6 +203,24 @@ impl OceanPass {
         self.hull_map_builder.record(encoder);
     }
 
+    /// Records the step of the whitecaps' foam history (`foam_history`) at effects time
+    /// `time` (s) into `encoder`: once a frame, after the main view's
+    /// [`Self::record_blend`] and before the forward pass. Nothing without the sea or
+    /// when the data's foam neither rises nor fades over time.
+    pub fn record_foam(
+        &mut self,
+        queue: &crate::frame_queue::FrameQueue,
+        encoder: &mut wgpu::CommandEncoder,
+        time: f64,
+    ) {
+        let w = self.whitecap;
+        if self.state.is_none() || !w.lingers() {
+            return;
+        }
+        self.foam_history
+            .record(queue, encoder, time, (w.rise, w.fall));
+    }
+
     pub fn look(&self) -> WaterLook {
         self.look
     }
@@ -232,6 +253,7 @@ impl OceanPass {
         ),
         (hull_map, hull_uniforms): (&wgpu::TextureView, &wgpu::Buffer),
         sampler: &wgpu::Sampler,
+        foam_history: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ocean"),
@@ -268,6 +290,10 @@ impl OceanPass {
                 wgpu::BindGroupEntry {
                     binding: 7,
                     resource: hull_uniforms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(foam_history),
                 },
             ],
         })

@@ -28,10 +28,6 @@ pub struct Doctrine {
     /// Share of a convoy's escorts that may hunt at once (the rest keep the screen).
     /// *Guess* (the screen mattered, \[CWA\]).
     pub hunters_share: f64,
-    /// On a torpedo hit at night the screen fires star shells outward and sweeps
-    /// (Raspberry). *Historical*: devised at the Western Approaches Tactical Unit
-    /// (from February 1942), cancelled May 1943 (\[WATU\]).
-    pub raspberry: bool,
     /// Screening escorts sweep with their sonar on station once the convoy is alerted (an
     /// escort hunting, a torpedo hit; `convoy::drive::alerted`); before that they listen.
     /// *Historical*: the van screen's ASDIC mattered and a ship with a failed set weakened
@@ -54,7 +50,6 @@ impl Doctrine {
                 _ => 1.3,
             },
             hunters_share: if year >= 1943 { 0.5 } else { 0.34 },
-            raspberry: (19420223..=19430531).contains(&date),
             screen_pings: true,
         }
     }
@@ -128,8 +123,6 @@ mod tests {
         assert!(!a.coordinated && b.coordinated);
         assert!(!a.creeping && b.creeping);
         assert!(b.persistence > a.persistence);
-        assert!(Doctrine::for_date(19421001).raspberry);
-        assert!(!b.raspberry && !a.raspberry);
     }
 
     #[test]

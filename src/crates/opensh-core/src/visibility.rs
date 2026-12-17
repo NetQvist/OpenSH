@@ -44,7 +44,8 @@ pub const PRECIP_FADE_IN: f64 = 0.2;
 pub const SPRAY_WIND: (f64, f64) = (11.0, 25.0);
 /// Visibility in full spray (m). *Guess.*
 pub const SPRAY_VISIBILITY_M: f64 = 2500.0;
-/// Sea type of the Arctic colour table (`notes/formats/env.md`): snow there.
+/// Sea type of the Arctic colour table (`notes/formats/env.md`): its own colours and wind;
+/// the same rain as elsewhere (no snow in any set: twoteam/behaviour_spec_two_team.md 5.6 (A)).
 pub const ARCTIC_SEA_TYPE: i64 = 150;
 
 /// What falls.
@@ -55,24 +56,16 @@ pub enum Precipitation {
     None,
     /// Rain.
     Rain,
-    /// Snow.
+    /// Snow (tools and tests only: the game's weather never chooses it).
     Snow,
 }
 
 impl Precipitation {
-    /// What falls for a `Precip` level in sea type `sea_type` in `month` (1..12): snow
-    /// instead of rain in the Arctic sea type from October to May (*guess*: the data has no
-    /// temperature).
-    pub fn of_mission(precip: i64, sea_type: Option<i64>, month: Option<u32>) -> Self {
-        if precip <= 0 {
-            return Self::None;
-        }
-        let cold_month = month.is_some_and(|mo| !(6..=9).contains(&mo));
-        if sea_type == Some(ARCTIC_SEA_TYPE) && cold_month {
-            Self::Snow
-        } else {
-            Self::Rain
-        }
+    /// What falls for a mission's `Precip` level: rain in every sea and month (no snow in
+    /// any set, the Arctic included: twoteam/behaviour_spec_two_team.md 5.6 (A); the data
+    /// has no snow texture or effect).
+    pub fn of_level(precip: i64) -> Self {
+        if precip <= 0 { Self::None } else { Self::Rain }
     }
 }
 
@@ -163,18 +156,12 @@ pub fn effective_visibility_m(
     KOSCHMIEDER / (f + p + s + CLEAR_AIR_EXTINCTION)
 }
 
-/// The visibility (m) of a mission's weather keys: `Fog` and `Precip` levels, wind speed
-/// (m/s), sea type and month (for snow; see [`Precipitation::of_mission`]).
-pub fn mission_visibility_m(
-    fog: i64,
-    precip: i64,
-    wind_speed: f64,
-    sea_type: Option<i64>,
-    month: Option<u32>,
-) -> f64 {
+/// The visibility (m) of a mission's weather keys: `Fog` and `Precip` levels and wind speed
+/// (m/s; what falls: [`Precipitation::of_level`]).
+pub fn mission_visibility_m(fog: i64, precip: i64, wind_speed: f64) -> f64 {
     effective_visibility_m(
         fog_level_visibility(fog),
-        Precipitation::of_mission(precip, sea_type, month),
+        Precipitation::of_level(precip),
         precip_level_intensity(precip),
         wind_speed,
     )
@@ -199,10 +186,10 @@ mod tests {
     #[test]
     fn fog_levels_map_to_their_visibility() {
         // Clear air alone: the 20 km of fog level 0.
-        let clear = mission_visibility_m(0, 0, 5.0, None, None);
+        let clear = mission_visibility_m(0, 0, 5.0);
         assert!((clear - 20_000.0).abs() < 1.0, "{clear}");
         for (level, want) in FOG_LEVEL_VISIBILITY_M.iter().enumerate() {
-            let v = mission_visibility_m(level as i64, 0, 5.0, None, None);
+            let v = mission_visibility_m(level as i64, 0, 5.0);
             assert!((v - want).abs() / want < 0.01, "{level}: {v}");
         }
         // Heavy fog 500 m; out-of-range levels clamp.
@@ -211,17 +198,15 @@ mod tests {
     }
 
     #[test]
-    fn rain_snow_and_spray_add_up() {
-        let rain = mission_visibility_m(0, 2, 5.0, None, Some(1));
+    fn rain_and_spray_add_up() {
+        let rain = mission_visibility_m(0, 2, 5.0);
         assert!((rain - 1_395.0).abs() < 10.0, "{rain}");
-        let snow = mission_visibility_m(0, 2, 5.0, Some(ARCTIC_SEA_TYPE), Some(1));
-        assert!(snow < 500.0, "{snow}");
-        let summer = mission_visibility_m(0, 2, 5.0, Some(ARCTIC_SEA_TYPE), Some(7));
-        assert_eq!(summer, rain);
-        let gale = mission_visibility_m(0, 0, 25.0, None, None);
+        assert_eq!(Precipitation::of_level(2), Precipitation::Rain);
+        assert_eq!(Precipitation::of_level(0), Precipitation::None);
+        let gale = mission_visibility_m(0, 0, 25.0);
         assert!((gale - 2_220.0).abs() < 30.0, "{gale}");
         // Fog and a storm together: below either alone.
-        let both = mission_visibility_m(1, 2, 15.0, None, None);
+        let both = mission_visibility_m(1, 2, 15.0);
         assert!(both < rain && both < 5_000.0);
         assert!(effective_visibility_m(f64::NAN, Precipitation::Rain, f64::NAN, f64::NAN) > 0.0);
     }

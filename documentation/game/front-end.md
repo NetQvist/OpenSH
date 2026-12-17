@@ -131,13 +131,19 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   draws the chosen model under the page's open top (`Capture mouse` area) in the live
   scene of the data's museum mission (`data/Museum/Museum.mis`, as in the original): its date, time and weather, its sea and sky, its units moving
   (stepped on the render thread) with the game's smoke, wakes and hull washes
-  (`EffectsTracker`) and the surfaced boat's bridge watch (`world::crew::Crews`). The model sits at the scene's origin, a ship or boat
-  riding the waves, an aircraft 20 m over its own size above them (*ours*). An orbit
+  (`EffectsTracker`) and the surfaced boat's bridge watch (`world::crew::Crews`). A ship or aircraft is a unit of the scene itself (`MuseumWorld::show`, spawned from the
+  chosen class by `spawn_group` and fitted for the version's date, neutral, heading north, starting 8 km west of the scene's origin so it never meets the mission's own boat and merchant, *ours*)
+  under way on a straight course: ships at 0.4 of their top speed, aircraft at their top
+  speed 130 m up (twoteam/behaviour_spec_two_team.md 10.4 (A); `UnitCatalog` of the scene's
+  load), with the wake and spray of every unit; the camera follows it. Until its model has
+  built on its own thread, the page's model stands at the scene's origin (aircraft 20 m over
+  its own size above the sea, *ours*), as a U-boat does throughout (the spec's 40 m depth is
+  to be observed first). An orbit
   camera aimed into the area turns slowly (0.15 rad/s, *ours*) until the player drags it
   (left button) or zooms (wheel, 0.3–3× the framing distance); the data's `Museum_camera` key
   (none in any set; the controls page binds it) returns it to the framed view and the
   turntable (*ours*); the model carries the
-  equipment of the chosen year (1 July, inside the class's dates). The mission (about 0.5 s
+  equipment of the chosen year (1 June, inside the class's dates; twoteam/behaviour_spec_two_team.md 10.4 (A)). The mission (about 0.5 s
   stock, 2–3 s in the mods; most of it the unit catalogue's weapon and sensor libraries:
   the gun range tables are worked out in parallel, the sensor sets the electronics library
   lacks are searched for once each, never the decoys, and the aircraft and gun libraries

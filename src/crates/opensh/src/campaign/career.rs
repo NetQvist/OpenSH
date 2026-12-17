@@ -221,6 +221,8 @@ pub struct CareerRun {
     pub grid_change: GridChange,
     /// Abandoning the boat.
     pub abandon: Abandon,
+    /// The delayed answers to status reports.
+    status_replies: opensh_campaign::career::hq::StatusReplies,
     /// The port the boat is docked at (from the world).
     port: Option<String>,
     /// That port is a foreign one.
@@ -284,6 +286,7 @@ impl CareerRun {
             switches,
             grid_change: GridChange::default(),
             abandon: Abandon::default(),
+            status_replies: Default::default(),
             port: None,
             other_boats: Vec::new(),
             port_foreign: false,
@@ -369,6 +372,7 @@ impl CareerRun {
         self.world_objectives.save(s, "world_objectives");
         self.grid_change.save(s, "grid_change");
         self.abandon.save(s, "abandon");
+        self.status_replies.save(s, "status_replies");
         self.tracker.save(s, "tracker");
     }
 
@@ -397,6 +401,8 @@ impl CareerRun {
         self.world_objectives.load(s, "world_objectives")?;
         self.grid_change.load(s, "grid_change")?;
         self.abandon.load(s, "abandon")?;
+        // Older saves have none.
+        let _ = self.status_replies.load(s, "status_replies");
         self.tracker.load(s, "tracker")?;
         self.post();
         Ok(())

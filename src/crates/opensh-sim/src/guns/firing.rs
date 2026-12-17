@@ -7,6 +7,8 @@ use super::*;
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let sea = sea_state(state);
+    // The rounds at aircraft fly on (`flak`) before anything new is fired.
+    flak::fly(state);
     // Every player boat (several in multiplayer, ADR 0025): holds fire until ordered, and
     // its gun crews tire while their guns fire.
     let players: Vec<UnitId> = state.players().collect();
@@ -79,6 +81,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             let relative = (bearing - body.heading).rem_euclid(std::f64::consts::TAU);
             let crew = crate::crew::efficiency(state, id, station.system()).max(0.0);
             let disabled = mount_health(state, id, mi) <= MOUNT_DISABLED;
+            let solution = solution_elevation(state, id, mi, t);
             let m = &mut state.guns.rows[i].mounts[mi];
             if m.in_clip == 0 {
                 // Spent while badly damaged: silent until repaired, then a reload.
@@ -92,11 +95,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 continue;
             }
             if m.target != Some(t) {
-                let slew = crate::air::flight::angle_to(m.train, relative)
-                    .abs()
-                    .to_degrees()
-                    / m.gun.traverse_speed.max(1.0);
-                m.laid_at = Tick(tick.0 + ((slew + LAY_TIME) / DT).round() as u64);
+                // The crew lays on a new target ([`LAY_TIME`]) while the mount trains and
+                // elevates onto it at the data's speeds (below).
+                m.laid_at = Tick(tick.0 + (LAY_TIME / DT).round() as u64);
                 m.target = Some(t);
                 let u = unit_random(state.seed, tick, id, Stream::GunLayX.salt() + mi as u64);
                 let v = unit_random(state.seed, tick, id, Stream::GunLayY.salt() + mi as u64);
@@ -104,11 +105,19 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 m.bias = normal(u, v) * RANGE_ESTIMATE_ERROR * range;
                 m.ranged = 0;
             }
-            m.train = relative;
+            // Train and elevate towards the solution at the data's speeds; the gun fires
+            // only within its firing tolerance of it (twoteam/behaviour_spec_two_team.md
+            // 6.10 (A); `Fire.trav_tolerance` / `elev_tolerance`).
+            let on = lay_mount(m, relative, solution);
             if tick.0 < m.laid_at.0 {
                 continue;
             }
             m.cooldown -= DT * crew.max(0.25);
+            if !on {
+                // The loaders keep the round ready; it is fired once the gun bears.
+                m.cooldown = m.cooldown.max(0.0);
+                continue;
+            }
             let mut shots = 0;
             while state.guns.rows[i].mounts[mi].cooldown <= 0.0 && shots < 8 {
                 shots += 1;
@@ -255,7 +264,8 @@ struct Round {
     gun: Arc<GunParams>,
     /// The round has a shell link (a fused anti-aircraft round bursts near the target).
     has_shell: bool,
-    damage: AmmoDamage,
+    /// The shell's range (m; `Detonation.range`): a round at aircraft bursts there.
+    fuse_range: f64,
     origin: DVec3,
     /// The target's body and velocity.
     tb: crate::state::Body,
@@ -311,6 +321,7 @@ pub(super) fn fire_round(
     let shell = gun.ammo[slot].shell.as_ref();
     let damage = shell.map_or(AmmoDamage::SMALL, |s| s.damage);
     let has_shell = shell.is_some();
+    let fuse_range = shell.map_or(NO_FUSE, |s| s.fuse_range);
     let body = state.bodies[i];
     let tb = state.bodies[t.index()];
     let origin = if state.units[i].kind == UnitKind::Aircraft {
@@ -338,7 +349,7 @@ pub(super) fn fire_round(
         kind,
         gun,
         has_shell,
-        damage,
+        fuse_range,
         origin,
         tb,
         tv,
@@ -350,10 +361,13 @@ pub(super) fn fire_round(
         draws,
         ai_draws,
     };
-    let fate = if target_kind == UnitKind::Aircraft {
-        air_round(state, &round)
+    let (fate, flight) = if target_kind == UnitKind::Aircraft {
+        match air_round(state, &round) {
+            Some((fate, flight)) => (Some(fate), Some(flight)),
+            None => (None, None),
+        }
     } else {
-        surface_round(state, &round)
+        (surface_round(state, &round), None)
     };
     let Some((outcome, end, time)) = fate else {
         return false;
@@ -393,6 +407,7 @@ pub(super) fn fire_round(
         outcome,
         damage,
         effect,
+        flight,
     });
     true
 }
@@ -409,41 +424,95 @@ pub(super) fn round_draws(seed: u64, tick: Tick, id: UnitId, salt: u64) -> ([f64
     (draws, ai_draws)
 }
 
-/// A round at an aircraft: hit by the chance of [`ballistics::air_hit_probability`], else
-/// a burst scattered round the aircraft's future position. `None`: out of range.
-fn air_round(state: &SimState, r: &Round) -> Option<Fate> {
+/// A round at an aircraft, flown as a real shell (`flak`; twoteam/behaviour_spec_two_team.md
+/// 11.4 (A)): laid on the aircraft's position after the time of flight, raised by the
+/// round's drop, with the crew's angular error and lead error (the old hit chance's σ:
+/// [`ballistics::AIR_ANGULAR_SIGMA`], the sea's share, [`ballistics::AIR_LEAD_ERROR`] of the
+/// crossing travel, ÷ the crew factor) drawn across the line of fire; a time-fused round
+/// (AA) set to burst at that time of flight ([`FUSE_ERROR`]). Its planned fate (where it
+/// bursts or falls if it meets nothing) and its flight. `None`: out of range.
+fn air_round(state: &SimState, r: &Round) -> Option<(Fate, Flight)> {
     let (gun, tb, tv, rnd) = (&r.gun, &r.tb, r.tv, |k| r.rnd(k));
     let d = tb.position - r.origin;
     let dist = d.length();
     if r.ai_class.is_none() && dist > gun.max_range.max(gun.table.max_range()) {
         return None;
     }
-    let time = gun.table.time_to(dist);
-    let los = d / dist.max(1e-9);
+    let mut time = gun.table.time_to(dist);
+    let mut future = tb.position + tv * time;
+    for _ in 0..2 {
+        time = gun.table.time_to((future - r.origin).length());
+        future = tb.position + tv * time;
+    }
+    let to = future - r.origin;
+    let range = to.length().max(1.0);
+    let los = to / range;
     let crossing = (tv - los * tv.dot(los)).length();
-    let area = match &state.class_of(r.t).params {
-        ClassParams::Aircraft(p) => p.presented_area(),
-        _ => 100.0,
-    };
+    let crew = r.crew.clamp(0.5, 2.0);
+    let sigma = (ballistics::AIR_ANGULAR_SIGMA
+        + ballistics::SEA_ANGULAR_SIGMA * r.sea.max(0.0)
+        + ballistics::AIR_LEAD_ERROR * crossing * time / range)
+        / crew;
+    let aim = (to + DVec3::Y * 0.5 * ballistics::G * time * time).normalize_or(los);
+    let side = aim.cross(DVec3::Y).normalize_or(DVec3::X);
+    let up = side.cross(aim);
+    let dir =
+        (aim + side * (normal(rnd(1), rnd(2)) * sigma) + up * (normal(rnd(3), rnd(4)) * sigma))
+            .normalize_or(aim);
     let fused = matches!(r.kind, AmmoKind::AntiAircraft) && r.has_shell;
-    let radius = (area / std::f64::consts::PI).sqrt()
-        + if fused {
-            0.5 * r.damage.max_radius
-        } else {
-            0.0
-        };
-    let p = ballistics::air_hit_probability(dist, crossing, time, radius, r.sea, r.crew);
-    let future = tb.position + tv * time;
-    Some(if rnd(0) < p {
-        (ShellOutcome::Aircraft, future, time)
+    let fuse = if fused {
+        (time * (1.0 + FUSE_ERROR * normal(rnd(5), rnd(6)))).max(DT)
     } else {
-        let off = DVec3::new(
-            normal(rnd(1), rnd(2)),
-            normal(rnd(3), rnd(4)),
-            normal(rnd(5), rnd(6)),
-        ) * (radius * 3.0);
-        (ShellOutcome::Air, future + off, time)
-    })
+        NO_FUSE
+    };
+    let shooter = state.bodies[r.id.index()];
+    let carried = if r.from_air {
+        shooter.forward() * shooter.speed + DVec3::Y * shooter.vertical_speed
+    } else {
+        DVec3::ZERO
+    };
+    let flight = flak::launch(gun, r.origin, dir, carried, fuse, r.fuse_range);
+    let (_, end, ticks) = flak::plan(r.origin, flight);
+    Some(((ShellOutcome::Flak, end, ticks as f64 * DT), flight))
+}
+
+/// The elevation (rad) mount `mi` of `id` must reach to fire at `t`: against an aircraft
+/// the angle to its position after the time of flight, raised by the round's drop; against
+/// a surface target the range table's elevation for its range (the longest beyond it).
+fn solution_elevation(state: &SimState, id: UnitId, mi: usize, t: UnitId) -> f64 {
+    let gun = &state.guns.rows[id.index()].mounts[mi].gun;
+    let origin = state.bodies[id.index()].position + DVec3::Y * MUZZLE_HEIGHT;
+    let tb = state.bodies[t.index()];
+    if state.units[t.index()].kind == UnitKind::Aircraft {
+        let tv = tb.forward() * tb.speed + DVec3::Y * tb.vertical_speed;
+        let time = gun.table.time_to((tb.position - origin).length());
+        let to = tb.position + tv * time - origin;
+        let rise = to.y + 0.5 * ballistics::G * time * time;
+        return rise.atan2(horizontal(to).max(1e-6));
+    }
+    let range = horizontal(tb.position - origin);
+    gun.table
+        .at(range)
+        .or_else(|| gun.table.points.last().copied())
+        .map_or(0.0, |p| p.elevation)
+}
+
+/// Trains and elevates a crew-laid mount one tick towards the solution (`relative`
+/// bearing from the bow, `elevation`, rad) at the data's training and elevating speeds,
+/// within its arc and elevation limits; true when it lies within the data's firing
+/// tolerance of it (training and elevation).
+pub(super) fn lay_mount(m: &mut Mount, relative: f64, elevation: f64) -> bool {
+    let gun = m.gun.clone();
+    let train_step = gun.traverse_speed.max(0.1).to_radians() * DT;
+    m.train = train_towards(gun.traverse, m.train, relative, train_step);
+    let (lo, hi) = (gun.elevation.0.to_radians(), gun.elevation.1.to_radians());
+    let wanted = elevation.clamp(lo, hi.max(lo));
+    let elevation_step = gun.elevation_speed.max(0.1).to_radians() * DT;
+    m.elevation += (wanted - m.elevation).clamp(-elevation_step, elevation_step);
+    let off_train = crate::air::flight::angle_to(m.train, relative).abs();
+    let off_elevation = (elevation - m.elevation).abs();
+    off_train <= gun.train_tolerance.to_radians() + 1e-9
+        && off_elevation <= gun.elevation_tolerance.to_radians() + 1e-9
 }
 
 /// Where a round at a surface target is laid: the trajectory point, how far beyond the

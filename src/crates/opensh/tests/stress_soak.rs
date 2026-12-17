@@ -1258,7 +1258,7 @@ fn round_trip(
         .and_then(|r| r.save_path())
         .and_then(Path::parent)
         .map(Path::to_path_buf);
-    let body = saves::capture(&session.state, session.patrol.as_ref(), true)
+    let body = saves::capture(&session.state, session.patrol.as_ref())
         .map_err(|e| format!("capture: {e}"))?;
     let text = saves::compose(&Source::Career, "soak", &body, &save_profile);
     let file = saves::parse(&text, &save_profile).map_err(|e| format!("parse: {e}"))?;
@@ -1986,7 +1986,7 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
             if let Some((_, path)) = save_at.as_ref().filter(|(h, _)| *h == hours.len()) {
                 let rules = opensh::profile::SetRules::of(&vfs, &profile);
                 let save_profile = opensh::campaign::career::save_profile(&vfs, rules.profile);
-                if let Ok(body) = saves::capture(&session.state, session.patrol.as_ref(), true) {
+                if let Ok(body) = saves::capture(&session.state, session.patrol.as_ref()) {
                     let text = saves::compose(&Source::Career, "soak", &body, &save_profile);
                     let _ = std::fs::write(path, text);
                 }
@@ -2059,7 +2059,7 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
         for (h, x) in hashes.iter().enumerate() {
             let _ = writeln!(text, "hour {} {x:016x}", h + 1);
         }
-        if let Ok(doc) = saves::capture(&session.state, session.patrol.as_ref(), true) {
+        if let Ok(doc) = saves::capture(&session.state, session.patrol.as_ref()) {
             text.push_str(&doc.to_text());
         }
         let _ = std::fs::write(path, text);

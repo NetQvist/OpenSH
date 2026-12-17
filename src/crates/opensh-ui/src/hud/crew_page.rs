@@ -28,6 +28,16 @@ pub(super) struct CrewDrag {
 /// (seconds; *guess*: the desktop's usual 0.5 s).
 pub(super) const DOUBLE_CLICK_SECONDS: f64 = 0.5;
 
+/// The room a man of room `from` goes to on a double click: the first other room with a
+/// free place (the simulation checks the move).
+fn free_slot_room(crew: &model::CrewModel, from: usize) -> Option<usize> {
+    crew.compartments
+        .iter()
+        .enumerate()
+        .find(|&(k, c)| k != from && c.capacity > c.crew.len())
+        .map(|(k, _)| k)
+}
+
 impl Hud {
     /// The crew page when it shows the crew model.
     fn crew_page(&self) -> Option<&pages::Crew> {
@@ -105,7 +115,9 @@ impl Hud {
         if !d.moved {
             if from.dead.get(d.man.1).copied().unwrap_or(false) {
                 self.ask_bury(ui);
+                return true;
             }
+            self.crew_man_click(d.man);
             return true;
         }
         let Some(page) = self.crew_page() else {
@@ -125,6 +137,82 @@ impl Hud {
             self.page_commands.push(PageCommand::MoveCrewman {
                 member,
                 to: crew.compartments[t].name.clone(),
+            });
+        }
+        true
+    }
+
+    /// A click on a living man: the second within [`DOUBLE_CLICK_SECONDS`] sends him to a
+    /// free slot of another room (the first one in the page's order with a free place;
+    /// twoteam/behaviour_spec_two_team.md 8.13 (A): "he goes to a free slot").
+    fn crew_man_click(&mut self, man: (usize, usize)) {
+        let double = self
+            .crew_man_click
+            .is_some_and(|(last, at)| last == man && self.clock - at <= DOUBLE_CLICK_SECONDS);
+        if !double {
+            self.crew_man_click = Some((man, self.clock));
+            return;
+        }
+        self.crew_man_click = None;
+        let Some(crew) = self.model.crew.as_ref() else {
+            return;
+        };
+        let Some(&member) = crew
+            .compartments
+            .get(man.0)
+            .and_then(|c| c.members.get(man.1))
+        else {
+            return;
+        };
+        if let Some(to) = free_slot_room(crew, man.0) {
+            self.page_commands.push(PageCommand::FreeSlot {
+                member,
+                to: crew.compartments[to].name.clone(),
+            });
+        }
+    }
+
+    /// A right click on the crew page (8.13, A): on a room's name its men go to the
+    /// quarters, or, with another room selected, to that room; on a man he goes to the
+    /// selected room. True when it hit a name or a man.
+    pub(super) fn crew_secondary(&mut self, ui: &Ui, x: f32, y: f32) -> bool {
+        let Some(crew) = self.model.crew.as_ref() else {
+            return false;
+        };
+        let selected = self.page_state.crew_selected;
+        if let Some((k, _)) = self.crew_title_at(ui, x, y) {
+            let name = crew.compartments[k].name.clone();
+            self.page_commands.push(match selected {
+                Some(s) if s != k && s < crew.compartments.len() => PageCommand::CrewMoveRoom {
+                    from: name,
+                    to: crew.compartments[s].name.clone(),
+                },
+                _ => PageCommand::CrewToQuarters(name),
+            });
+            return true;
+        }
+        let Some(page) = self.crew_page() else {
+            return false;
+        };
+        let man = self
+            .placed
+            .iter()
+            .rev()
+            .filter(|p| p.rect.contains(x, y))
+            .find_map(|p| page.man_at(crew, ui.tree.layout.items[p.node].id));
+        let Some(man) = man else {
+            return false;
+        };
+        if let Some(s) = selected
+            && s != man.0
+            && let (Some(c), Some(&member)) = (
+                crew.compartments.get(s),
+                crew.compartments[man.0].members.get(man.1),
+            )
+        {
+            self.page_commands.push(PageCommand::MoveCrewman {
+                member,
+                to: c.name.clone(),
             });
         }
         true
@@ -171,6 +259,7 @@ impl Hud {
             return false;
         };
         self.page_state.crew_info = Some(k);
+        self.page_state.crew_selected = Some(k);
         // The tick box also picks the location for the damage page's detail.
         if let Some(loc) = self.damage_location_of(ui, k) {
             self.page_state.damage_sel = Some(loc);
@@ -301,7 +390,8 @@ impl Hud {
             .filter_map(|p| {
                 let id = ui.tree.layout.items[p.node].id;
                 let k = page.title_at(crew, id)?;
-                let lit = self.state.interaction(id) == crate::state::Interaction::Highlighted;
+                let lit = self.state.interaction(id) == crate::state::Interaction::Highlighted
+                    || self.page_state.crew_selected == Some(k);
                 Some((k, p.rect, lit))
             })
             .collect()
@@ -335,5 +425,26 @@ impl Hud {
     /// where the pointer went down, for tests and headless renders.
     pub fn crew_drag(&self) -> Option<((usize, usize), (f32, f32))> {
         self.crew_drag.map(|d| (d.man, d.start))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_double_clicked_man_goes_to_the_first_other_room_with_a_free_place() {
+        let room = |name: &str, men: usize, capacity: usize| model::CompartmentModel {
+            name: name.into(),
+            crew: vec![0; men],
+            capacity,
+            ..model::CompartmentModel::default()
+        };
+        let crew = model::CrewModel {
+            compartments: vec![room("a", 1, 1), room("b", 2, 2), room("c", 1, 3)],
+            ..model::CrewModel::default()
+        };
+        assert_eq!(free_slot_room(&crew, 0), Some(2));
+        assert_eq!(free_slot_room(&crew, 2), None);
     }
 }

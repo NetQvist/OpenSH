@@ -142,7 +142,7 @@ The table below lists the stock keys; the handler is written against them, and a
 first turned into the stock chord of the command the set bound it to (a key the set moved away
 from an implemented command does nothing; Enter and Space always pass, the screens use them).
 Commands OpenSH does not implement are ignored, and keys the table does not claim keep our own
-meaning (quick save and load, Shift+R radar, mute, ...). **Overrides:** `keys.ini` in the folder
+meaning (Shift+R radar, mute, ...). **Overrides:** `keys.ini` in the folder
 of the settings file, lines `Command=Key, Key` (command names as in the data, any case; keys
 `F5`, `Shift+F9`, `Ctrl+PageUp`, `A`, `Numpad4`, `Comma`..., `Mouse+Left` only while the mouse
 is captured, `NoMouse+Left` only while it is not; an empty list unbinds; a listed command's keys

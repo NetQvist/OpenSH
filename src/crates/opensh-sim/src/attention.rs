@@ -99,12 +99,13 @@ pub const SUNK: u32 = 1;
 /// gives reports (`Main.cfg` `RadioReport=8`).
 pub const ORDER_COMPLETED: u32 = 8;
 
-/// Largest compression when a mission message arrives or the mission is accomplished or
-/// failed. *Data* (Likely): `Main.cfg [TIME COMPRESSION] RadioReport=8` (OAE/GWX; stock
+/// Largest compression when the mission is accomplished or failed (and the headquarters'
+/// radio reports, game side). *Data* (Likely): `Main.cfg [TIME COMPRESSION] RadioReport=8` (OAE/GWX; stock
 /// ships no such file): a mission message is a radio message.
 pub const RADIO_REPORT: u32 = 8;
-/// Largest compression when a message marked critical arrives. *Guess*: real time, like
-/// the data's `CriticalDamage=1`.
+/// Largest compression when a mission message arrives, critical or not (twoteam/
+/// behaviour_spec_two_team.md 1.6 (A): every incoming mission message drops compression to
+/// 1x).
 pub const CRITICAL_MESSAGE: u32 = 1;
 
 /// Explosions within this horizontal distance of the player's boat raise attention
@@ -130,10 +131,10 @@ impl AttentionReason {
             Self::TorpedoImpact { .. } => caps.torpedo_impact,
             Self::Sunk { .. } => caps.sunk,
             Self::DepthReached { .. } => caps.order_completed,
-            Self::MissionMessage { critical: true } => CRITICAL_MESSAGE,
-            Self::MissionMessage { critical: false } | Self::MissionStatus { .. } => {
-                caps.radio_report
-            }
+            // Every incoming mission message drops compression to 1x
+            // (twoteam/behaviour_spec_two_team.md 1.6 (A)).
+            Self::MissionMessage { .. } => CRITICAL_MESSAGE,
+            Self::MissionStatus { .. } => caps.radio_report,
             Self::FogChanged { .. } => caps.fog_change.unwrap_or(u32::MAX),
         }
         .max(1)
@@ -337,6 +338,16 @@ mod tests {
     use super::*;
     use crate::physics::{ShipParams, SubmarineParams};
     use crate::state::{Body, ClassParams, Side, UnitClass, UnitKind};
+
+    #[test]
+    fn every_mission_message_drops_to_real_time() {
+        for critical in [false, true] {
+            assert_eq!(
+                AttentionReason::MissionMessage { critical }.max_compression(),
+                1
+            );
+        }
+    }
 
     #[test]
     fn the_boat_is_detected_when_an_enemy_holds_it() {

@@ -28,7 +28,13 @@ impl OceanPass {
         if blend.a.texels() != self.texels || blend.b.texels() != self.texels {
             return Err(OceanInputError::BadValue("texels"));
         }
-        let s = blend.stats(&mut self.foam_scratch);
+        let mut s = blend.stats(&mut self.foam_scratch);
+        // The set's own wind for whitecaps (none below it).
+        let coverage = crate::ocean::whitecap_coverage_above(s.wind_speed, self.whitecap.onset);
+        if coverage.to_bits() != s.coverage.to_bits() {
+            s.coverage = coverage;
+            s.foam = blend.foam_ramp(coverage, &mut self.foam_scratch);
+        }
         self.state = Some(OceanState {
             origin: blend.origin,
             sea_level: blend.sea_level,
@@ -82,6 +88,13 @@ impl OceanPass {
                 (&self.uniforms, &self.wake_buffer),
                 (&grids.displacement, &grids.derivatives, &self.foam),
                 (&self.hull_map_view, &self.hull_map_uniforms),
+                &self.sampler,
+                &self.foam_history.view,
+            );
+            self.foam_history.bind(
+                device,
+                &self.uniforms,
+                (&grids.displacement, &grids.derivatives),
                 &self.sampler,
             );
             self.textures = Some(OceanTextures { grids, bind_group });

@@ -88,10 +88,10 @@ pub struct CareerRules {
     pub completed_patrol: f64,
     /// Kill multipliers by side: neutral, allied (the enemy), axis (own side).
     pub side_multiplier: [f64; 3],
-    /// `[RENOWN] WrongShipSunk`: flat deduction per own-side ship sunk (*ours*: the
-    /// trigger; the data names no case).
+    /// `[RENOWN] WrongShipSunk`: read, but it has no effect (twoteam/behaviour_spec_two_team.md
+    /// 4.2 (D/A)): an own-side ship pays its renown times the `AXIS` multiplier instead.
     pub wrong_ship: f64,
-    /// `[RENOWN] EndCampaign`: the career ends at or below this renown.
+    /// `[RENOWN] EndCampaign`: the career ends when one patrol scores below this renown.
     pub end_campaign: f64,
     /// `[RENOWN] FirstRankRenown` (read from the data, what it grants is unknown, so the
     /// career does not use it; 0 in OAE is kept as 0).

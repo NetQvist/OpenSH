@@ -60,6 +60,13 @@ pub enum Input {
         /// y.
         y: f32,
     },
+    /// Secondary (right) button down.
+    SecondaryDown {
+        /// x.
+        x: f32,
+        /// y.
+        y: f32,
+    },
     /// Mouse wheel (positive = towards the user, scrolls down).
     Wheel {
         /// x.

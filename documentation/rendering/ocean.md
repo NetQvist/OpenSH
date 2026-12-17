@@ -82,7 +82,13 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   none up to 3.5 m/s (`WHITECAP_ONSET`), 0.4 % at 5 m/s, 2 % at 8, 4 % at 10, 6 % at 12,
   9 % at 15, 13 % from 20; linear between; several times the open ocean's
   `3.84·10⁻⁶ U^3.41` of Monahan & O'Muircheartaigh 1980, 1 % at 10 m/s and 4 % at 15, which drew
-  a few small specks where the original shows patches everywhere). The foam ramps in over a
+  a few small specks where the original shows patches everywhere). Each set has its own
+  wind below which there are none: stock 9, OAE 7, GWX 5 m/s (`WhitecapFoam::onset` from
+  `opensh_app::foam::whitecap_onset` by the data profile; twoteam/behaviour_spec_two_team.md
+  5.10 (A), no data key holds them); above it the table's coverage ramps in over 1 m/s
+  (`ocean::whitecap_coverage_above`, `WHITECAP_ONSET_RAMP`, *our choice*: stock still 4 % at
+  10 m/s, as observed). The onset is applied where the pass takes a blend
+  (`OceanPass::set_blend`, the threshold worked out again for the lower coverage). The foam ramps in over a
   Jacobian range around the threshold of at most 0.12, narrowed to the standard deviation of
   the sampled Jacobians (on a calm sea the Jacobian hardly varies, and a fixed 0.12 ramp put
   lacy foam on most of the surface at 1–2 m/s). The same samples give the axis the waves run
@@ -119,7 +125,12 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     `a² + b² = 1` (slope statistics kept), so its 37.5 m patch does not repeat visibly.
     Together these replace the fine, high-contrast pattern of dashes and the bright/dark
     pixel speckle the full-resolution slopes drew at mid distance with soft, broad waves;
-  - sky reflection by the water look's Fresnel curve `min + (max − min)(1 − cos θ)^p`,
+  - sky reflection by the water look's curve `bias + intensity · rise`, the bias (the data's
+    `ReflBias`, scaled) added at every angle, not a floor, the intensity the wind band's
+    `ReflIntensity` (twoteam/behaviour_spec_two_team.md 5.12 (A)), at most 1. The rise is
+    the larger of `(1 − cos θ)^p` and the low angles' ramp `1 − smoothstep(0, 20°, e)` of the
+    view's elevation `e` over the facet (`REFLECTION_MOSTLY_DEG` 10: the sea mostly reflected
+    sky from about 10° above the horizon down, fully at grazing; spec 5.12 (A), no data key),
     with the exponent widened by the unresolved slopes (`p·e^{−2.69σ}`, the exponent of
     Bruneton et al. 2010, eq. 15) and the rise damped by `1 / (1 + 60 σ^1.5)` (their damping
     has 22.7; 60 is *our fit* to the daylight comparison with the original: the far sea
@@ -158,7 +169,13 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     `gpu_render_ocean_cloud_reflection_has_no_hard_split` (640×360, broken cloud, 5/8/12
     m/s, looking 30° down from 12 m and 3° down from 3 m: neighbours jumping by more than
     8 sRGB levels were 4.4–8.2 % of the sea before, 0–0.3 % after; limit 1.5 %);
-  - sun glint: GGX with `α²` = unresolved slope variance of the pixel footprint (table above,
+  - sun glint: none under the data's sky (`data_sky_reflects`: the sea reflects the data's
+    `reflex_*` picture, chosen by the sun's height, whose painted glitter the ripples break
+    up through the reflected rays; twoteam/behaviour_spec_two_team.md 5.13 (A); the
+    original shows strong glitter where the tables' `SunReflectColor` is black,
+    `notes/observed/presentation/environment.md`, so that colour no longer tints a
+    highlight). On the atmosphere model's sky (no data sky, tools):
+    GGX with `α²` = unresolved slope variance of the pixel footprint (table above,
     by the footprint's mip level per cascade) + sub-grid ripples (Cox & Munk 1954 total
     `0.003 + 5.12·10⁻³ U` minus what the grids hold, at least 0.002) + the sun disc. Distant
     and small-scale waves therefore widen the glitter path instead of flickering (after
@@ -231,10 +248,23 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     frames (the wake foam's) are mixed into the pattern at 0.4 (`WHITECAP_TEXTURE_WEIGHT`,
     *our choice*), one tile per `TextureScale` metres, advancing `AnimationSpeed` frames
     a second (0 in the mod sets: the first frame stays). Without `SeaFoam` (default
-    `WhitecapFoam`) the whitecaps are the folds alone. Not done: `IncreaseSpeed` and
-    `DecreaseSpeed` (foam level rise and fall per second, fade 1 / `DecreaseSpeed` s) need
-    a foam level per point over time, which the stateless shader has none of
-    (`documentation/missing.md`). Above 10 m/s, foam streaks along
+    `WhitecapFoam`) the whitecaps are the folds alone.
+    <a id="foam-rise-and-fade"></a>**Foam rise and fade**: `IncreaseSpeed` and
+    `DecreaseSpeed` (`WhitecapFoam::rise`, `fall`: foam level gained and lost a second;
+    stock 1.2 / 0.4, OAE 2.0 / 0.6, GWX 0.9 / 0.6) drive a foam history round the camera
+    (`pass::ocean::foam_history`): 512 × 512 texels of 2 m, world-anchored, recentred in
+    whole texels when the camera has moved 64 texels. Once a frame after the main view's
+    grids are blended (`OceanPass::record_foam`, on the effects clock), a compute step
+    (`ocean.wgsl` `foam_history_step`) moves each texel's level towards the folds' foam there
+    (`whitecap_folds`, the fold with its halo, 0 … 1) by at most `rise·dt` up and
+    `fall·dt` down; texels new to the map, a first step, a step of more than 2 s or a
+    backwards clock take the folds' level. The shader adds the difference (`foam_lag`):
+    where foam is still building the cover is lower, where a crest has passed it keeps at
+    least the level held (stock: a full whitecap is gone about 2.5 s after its crest).
+    The difference fades out over the map's outer tenth; beyond the map the foam is the
+    folds' alone. Without rates (default `WhitecapFoam`) no history is kept. The picture
+    thus depends on the frames before (a headless frame after a fresh start shows the
+    folds alone). Above 10 m/s, foam streaks along
     the wind over the wave faces round the whitecaps. High, steep faces also
     shed foam as compression builds. Steepness uses the displaced normal before
     the grazing correction so looking away cannot trigger a breaker. Rough
@@ -263,8 +293,8 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
 - **Water look** (`WaterLook`, `Renderer::set_water_look`): `light`, `dark` and `haze`
   colours (sRGB `0..1`, display colours as the data has them), `ambient` and `sun` (the
   tables' `AmbientLightColor` and `SunLightColor`: the hue of the outdoor fill and of a low
-  sun, `lighting.md` "Fill light"; black for none) and `reflect_min`,
-  `reflect_max`, `fresnel_power`. The renderer divides the body colours (linear) by the
+  sun, `lighting.md` "Fill light"; black for none) and `reflect_min` (the bias added at
+  every angle), `reflect_max` (the rise's intensity), `fresnel_power`. The renderer divides the body colours (linear) by the
   haze's luminance (at least 0.008, `HAZE_LUMINANCE_FLOOR`: the night tables' near-black haze
   then leaves the night sea brighter than its sky, as observed) and scales them by `π·L_horizon/E` of the frame's clear-sky light
   (`ocean::body_scale`: the sky 1.5° above the horizon, 4 azimuths, over the sun and sky
@@ -274,12 +304,12 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   deck), so a body of that reflectance shows the colour's
   brightness relative to the horizon, as the data's colours do, at every sun height and
   exposure. Default: the original's noon sea as observed in screenshots of the original, `notes/observed/presentation/environment.md` (36,55,61 steep, horizon
-  165,177,187; dark 18,33,36 a guess), reflectance 0.02 straight down, 0.9 at grazing,
+  165,177,187; dark 18,33,36 a guess), reflectance 0.02 straight down (the bias), intensity 0.9,
   exponent 10 (fitted like the data mapping below).
   - From the data (`opensh_app::sea::WaterTables`, `notes/formats/env.md`): the sea
     region's `EnvColors` table (`WaterLightColor` → `light`, `WaterDarkColor` → `dark`,
     `FogColor` → `haze`, blended by sun altitude; weather type 0 clear, 1 broken cloud, 2
-    overcast/storm, our mapping), `EnvData.ReflBias` × `REFLECT_BIAS_SCALE` (0.1, our fit: OAE's 0.5 read as the reflectance itself made the whole sea a pale mirror of the sky) → `reflect_min`, the wind band's
+    overcast/storm, our mapping), `EnvData.ReflBias` × `REFLECT_BIAS_SCALE` (0.1, our fit: OAE's 0.5 read as the reflectance itself made the whole sea a pale mirror of the sky; the spec adds `ReflBias` as it stands, its scale against ours unknown) → `reflect_min`, the wind band's
     `ReflIntensity` → `reflect_max`, `EnvData.FresnelCoef` → `fresnel_power` (our reading,
     fitted to observed screenshots of the original above; stock: 0, 0.9, 10).
   - The game sets it every frame in `sky::MissionSky::apply` (region at the mission origin,
@@ -366,7 +396,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   noon: 27,43,52 vs 32,51,58 near, 50,72,90 vs 46,66,76 at mid distance); our sky is a
   deeper blue and the weather haze whiter, so the far sea is brighter and bluer than the
   original's; at 7 m/s our whitecaps still show where the original has none.
-- **Not yet**: refraction, foam
+- **Not yet**: refraction, wake foam
   persistence (wake foam is analytic, see "Effects"), GPU FFT, shallow water and
   shorelines, aerial perspective on other geometry, ocean on the `Background::Color` path
   reflects the flat `sky_color`.

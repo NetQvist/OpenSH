@@ -462,8 +462,8 @@ pub(crate) fn remove_units_unless(
     state.release_units(&gone);
 }
 
-/// An AI route from mission waypoints. A waypoint `Speed` of 0 keeps the current speed
-/// (`documentation/simulation/missions.md`, "Missions"); `Loop` (a 0-based waypoint index) becomes a
+/// An AI route from mission waypoints. A waypoint `Speed` of 0 stops the unit there
+/// (twoteam/behaviour_spec_two_team.md 9.4a (A)); a missing one keeps the speed; `Loop` (a 0-based waypoint index) becomes a
 /// jump; the route holds course after the last waypoint.
 pub(super) fn route_from(
     waypoints: &[mis::MisWaypoint],
@@ -483,7 +483,7 @@ pub(super) fn route_from(
             position.y = 0.0;
             Waypoint {
                 position,
-                speed: (w.speed_kn > 0.0).then_some(w.speed_kn * KNOT),
+                speed: w.speed_kn.is_finite().then(|| w.speed_kn.max(0.0) * KNOT),
                 jump: w.loop_to.and_then(|to| {
                     let to = usize::try_from(to).ok()?;
                     (to < count).then_some(Jump {

@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use glam::DVec2;
 use opensh_campaign::grid::GridSquare;
-use opensh_core::coords::GeoPos;
 use opensh_render::RgbaImage;
 
 use super::MapState;
@@ -13,8 +12,7 @@ use super::draw::Canvas;
 use super::font::{chart_text, chart_text_height};
 use super::grid::{GridDetail, GridText, GridView, draw_naval_grid};
 use super::palette::{
-    DEEP_TINT, GOAL_FILL, GOAL_LINE, HILL_RELIEF, HILL_TINT, LAND_TINT, PAPER_MEAN, PLACE,
-    PLACE_ENEMY, SEA_TINT,
+    DEEP_TINT, HILL_RELIEF, HILL_TINT, LAND_TINT, PAPER_MEAN, PLACE, PLACE_ENEMY, SEA_TINT,
 };
 use super::symbols::{blit_tinted, sample_bilinear};
 use super::view::MapCamera;
@@ -237,7 +235,6 @@ impl MapState {
         };
         draw_naval_grid(&mut c, &view, &text, &mut scratch);
         self.grid_scratch = scratch;
-        self.draw_goal(&mut c, size, &cam);
         if zoom < city_zoom * 0.99 {
             self.draw_places(&mut c, size, &cam);
         }
@@ -285,30 +282,6 @@ impl MapState {
             opensh_core::parallel::for_each(threads, bands, |n, out| band(n * rows, out));
         }
         self.paper = Some(ScaledPaper { rect, size, rgb });
-    }
-
-    /// The career's patrol square: outlined and lightly filled, with its name.
-    pub(super) fn draw_goal(&self, c: &mut Canvas, size: DVec2, cam: &MapCamera) {
-        let Some(g) = &self.goal else {
-            return;
-        };
-        let to =
-            |lon: f64, lat: f64| cam.to_screen(self.frame.plane(GeoPos::new(lon, lat, 0.0)), size);
-        let corners = [
-            to(g.west, g.north),
-            to(g.east, g.north),
-            to(g.east, g.south),
-            to(g.west, g.south),
-        ];
-        c.fill_convex(&corners, GOAL_FILL);
-        let w = 2.0 * self.layout_scale().max(1.0);
-        for k in 0..4 {
-            c.line(corners[k], corners[(k + 1) % 4], w, GOAL_LINE);
-        }
-        let ts = self.text_scale();
-        let font = self.art.pencil.as_ref().or(self.art.font.as_ref());
-        let at = corners[0] + DVec2::splat(4.0 * ts);
-        chart_text(c, font, at, &g.name, GOAL_LINE, ts);
     }
 
     /// Harbours shown on the map (`Locations.cfg` `ShowOnMap`): the city dot and the name

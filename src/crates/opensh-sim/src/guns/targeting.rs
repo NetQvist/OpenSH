@@ -24,7 +24,8 @@ pub(super) fn sea_state(state: &SimState) -> f64 {
         .unwrap_or(state.sensors.environment.sea_state)
 }
 
-/// Whether a station can fire now: alive, a boat surfaced, manned. The
+/// Whether a station can fire now: alive, a boat surfaced, manned, a ship's mounts not
+/// under water ([`mounts_awash`]). The
 /// sea limit applies when the guns are manned ([`guns_too_rough`]): a crew at the guns
 /// stays and fires (the observer, 2026-12-12, from play: crews are not washed off).
 pub(super) fn usable(state: &SimState, id: UnitId, station: GunStation) -> bool {
@@ -36,7 +37,7 @@ pub(super) fn usable(state: &SimState, id: UnitId, station: GunStation) -> bool 
         UnitKind::Submarine => {
             SubmarineParams::surfaced(&state.bodies[id.index()]) && manned(state, id, station)
         }
-        UnitKind::Ship => manned(state, id, station),
+        UnitKind::Ship => manned(state, id, station) && !mounts_awash(&state.bodies[id.index()]),
         UnitKind::Aircraft => true,
         UnitKind::Torpedo => false,
     }

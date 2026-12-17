@@ -219,12 +219,25 @@ impl HalfPoses {
     }
 }
 
+/// A piece of debris let go where the waterline crossed a ship's deck line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DebrisRelease {
+    /// Which piece (varies its kind and look).
+    pub slot: u32,
+    /// Model z of the deck point it left from.
+    pub z: f32,
+    /// Seconds since it was released.
+    pub age: f32,
+    /// Model → render frame of the ship when it was released.
+    pub pose: Mat4,
+}
+
 /// What [`ShipVisual::debris`] needs besides the ship.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DebrisSetup {
+pub struct DebrisSetup<'a> {
     /// Debris models (`0` = none drawn).
     pub kinds: usize,
-    /// Pieces per ship.
+    /// Most pieces per ship.
     pub count: usize,
     /// Wind at 10 m (m/s, render frame; x and z used).
     pub wind: Vec3,
@@ -233,15 +246,14 @@ pub struct DebrisSetup {
     /// Mean sea level in the render frame (−origin height: the render origin may be a
     /// camera's eye high above the sea).
     pub sea_level: f32,
-    /// Model → render frame of the ship at its first damage (`None`: estimated from the
-    /// pose now and the velocity).
-    pub hit_pose: Option<Mat4>,
-    /// Model → render frame of the ship when its loss began (`None`: estimated likewise).
-    pub loss_pose: Option<Mat4>,
+    /// The pieces let go so far (the caller notes where the waterline crossed the deck:
+    /// `opensh_present::sinking`); none: no debris.
+    pub releases: &'a [DebrisRelease],
 }
 
-impl DebrisSetup {
-    /// `kinds` models, `count` pieces, the sea at render height `sea_level`, no anchors.
+impl DebrisSetup<'_> {
+    /// `kinds` models, at most `count` pieces, the sea at render height `sea_level`, no
+    /// releases yet.
     pub fn new(kinds: usize, count: usize, wind: Vec3, time: f64, sea_level: f32) -> Self {
         Self {
             kinds,
@@ -249,8 +261,7 @@ impl DebrisSetup {
             wind,
             time,
             sea_level,
-            hit_pose: None,
-            loss_pose: None,
+            releases: &[],
         }
     }
 }
@@ -275,17 +286,15 @@ pub const DEBRIS_SCALE: f32 = 0.4;
 /// How far a floating piece's origin lies below the sea (m; *our fit*: most of a crate
 /// under water, little showing).
 pub const DEBRIS_FLOAT: f32 = 0.25;
-/// Launch speeds of debris thrown by a blast, from / to (m/s; *our fit*: they land within
-/// about 10–20 m of the hull, the observed pieces lie close along her waterline; was 9–21).
-pub const DEBRIS_THROW: (f32, f32) = (5.0, 12.0);
 /// Spreading speed of floating debris, from / to (m/s, decaying over 60 s; *our fit*, was
 /// 0.2–0.6: the observed pieces stay close to the hull).
 pub const DEBRIS_SPREAD: (f32, f32) = (0.03, 0.15);
-/// Seconds over which pieces wash out of a damaged hull still afloat (*guess*).
-pub const DEBRIS_WASH_OUT: f32 = 240.0;
-
-/// Gravity on thrown debris (m/s²).
-const DEBRIS_G: f32 = 9.81;
+/// Metres of deck line to a piece of debris: a ship lets go one piece for each stretch of
+/// this length that the waterline crosses (twoteam/behaviour_spec_two_team.md 7.1b (A):
+/// about one per few metres of deck; the 4 m is our reading of "a few").
+pub const DEBRIS_SPACING: f32 = 4.0;
+/// Most pieces of debris a ship lets go (the biggest liners' deck lines).
+pub const DEBRIS_MAX_PER_SHIP: usize = 80;
 
 /// Section motion of a hull broken in two, fitted to an observation (by an agent playing
 /// the original stock game, 2026-12-12, `notes/observed/combat/sinking.md`; a C2 broken amidships

@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
 
 use anyhow::{Context, Result};
@@ -18,7 +18,12 @@ use opensh_assets::AssetCache;
 use opensh_fxdata::sinking::DataSprite;
 use opensh_ocean::SeaState;
 use opensh_render::{DrawInstance, Lighting, Renderer};
+use opensh_sim::data::UnitCatalog;
+use opensh_sim::mission::mis::{AIR_CATEGORY, MisGroup, MisUnit, MisWaypoint};
+use opensh_sim::physics::KNOT;
+use opensh_sim::state::{ClassParams, UnitId};
 use opensh_sim::{SimEvent, SimState, Snapshot, UnitKind};
+use opensh_ui::screens::museum::{Category, MuseumView};
 use opensh_vfs::Vfs;
 
 use crate::effects::{EffectsInput, EffectsTracker, deck_height};
@@ -34,6 +39,20 @@ pub const MUSEUM_MISSION: &str = "data/Museum/Museum.mis";
 
 /// Simulated seconds stepped at most per frame (a long frame does not stall the menu).
 const MAX_STEP_S: f64 = 0.25;
+/// Share of its top speed a ship of the museum sails at (twoteam/behaviour_spec_two_team.md
+/// 10.4 (A); no data key holds it).
+const SHIP_SPEED_SHARE: f64 = 0.4;
+/// Height an aircraft of the museum flies at, metres (twoteam/behaviour_spec_two_team.md
+/// 10.4 (A); no data key holds it).
+const AIR_HEIGHT_M: f64 = 130.0;
+/// How far ahead the shown unit's course runs, map metres (it keeps sailing for any time
+/// the page stays open; *ours*).
+const COURSE_LENGTH_M: f64 = 4.0e6;
+/// How far west of the scene's origin the shown unit starts and sails north, map metres:
+/// clear of the museum mission's own traffic, which stays within about 4.5 km of the origin
+/// in every set (the boat's loop, the merchant's laps; `data/Museum/Museum.mis`), so a ship
+/// never meets them (*ours*; aircraft take no part in collisions).
+const CLEAR_OF_SCENE_M: f64 = 8000.0;
 
 /// What the scene's worker threads build for the GPU, one piece at a time.
 #[derive(Debug)]
@@ -52,6 +71,9 @@ pub struct SceneStart {
     weather: opensh_sim::mission::Weather,
     sky: MissionSky,
     date: u32,
+    catalog: UnitCatalog,
+    hold: Arc<opensh_assets::shared::Hold>,
+    out: Sender<Built>,
     built: Receiver<Built>,
 }
 
@@ -80,7 +102,8 @@ impl SceneStart {
         // read for a few values, the large scenes) is made once for the preload
         // (`opensh_assets::shared`), held until the last builder ends.
         let hold = Arc::new(opensh_assets::shared::hold());
-        let mut scenario = opensh_sim::mission::load_mission(vfs, MUSEUM_MISSION, 0)
+        let catalog = UnitCatalog::build(vfs);
+        let mut scenario = opensh_sim::mission::load_mission_with(vfs, &catalog, MUSEUM_MISSION, 0)
             .with_context(|| format!("loading {MUSEUM_MISSION}"))?;
         let weather = sea::scenario_weather(scenario.weather, true, None);
         let info = MissionInfo::of(&scenario)?;
@@ -94,13 +117,17 @@ impl SceneStart {
         );
         cancelled()?;
         let date = info.date_yyyymmdd();
-        let built = spawn_builders(vfs, &scenario.state, date, cancel, &hold);
+        let (out, built) = channel();
+        spawn_builders(vfs, &scenario.state, date, cancel, &hold, &out);
         Ok(SceneStart {
             state: scenario.state,
             weather,
             sky: MissionSky::new(info, sky::mission_weather(&weather, &info, sea_type))
                 .with_water(vfs, sea_type),
             date,
+            catalog,
+            hold,
+            out,
             built,
         })
     }
@@ -116,8 +143,8 @@ fn spawn_builders(
     date: u32,
     cancel: &Arc<AtomicBool>,
     hold: &Arc<opensh_assets::shared::Hold>,
-) -> Receiver<Built> {
-    let (out, built) = channel();
+    out: &Sender<Built>,
+) {
     let mut models: Vec<String> = Snapshot::capture(state)
         .units
         .iter()
@@ -156,7 +183,17 @@ fn spawn_builders(
             tracing::warn!("museum: model thread: {e}");
         }
     }
-    built
+}
+
+/// The unit the museum shows under way in the scene (the page's chosen class).
+#[derive(Debug)]
+struct Shown {
+    view: MuseumView,
+    id: UnitId,
+    /// The model builds on its own thread, asked for once.
+    asked: bool,
+    /// Drawn in the last frame: the static model gives way to it.
+    drawn: bool,
 }
 
 /// The museum mission's world.
@@ -174,6 +211,12 @@ pub struct MuseumWorld {
     crews: Crews,
     /// Models and sprites built on worker threads, not all uploaded yet.
     built: Receiver<Built>,
+    out: Sender<Built>,
+    _hold: Arc<opensh_assets::shared::Hold>,
+    /// The unit catalogue (the shown unit's class).
+    catalog: UnitCatalog,
+    /// The chosen unit under way.
+    shown: Option<Shown>,
     /// Simulated seconds not stepped yet (less than a tick).
     carry: f64,
     events: Vec<SimEvent>,
@@ -200,6 +243,9 @@ impl MuseumWorld {
             weather,
             sky,
             date,
+            catalog,
+            hold,
+            out,
             built,
         } = start;
         let world = World::new(renderer, date)?;
@@ -226,6 +272,10 @@ impl MuseumWorld {
             effects: EffectsTracker::default(),
             crews: Crews::default(),
             built,
+            out,
+            _hold: hold,
+            catalog,
+            shown: None,
             carry: 0.0,
             events,
             dt: 0.0,
@@ -279,6 +329,7 @@ impl MuseumWorld {
             Err(_) => {}
         }
         self.propellers.advance(&snap.units, time);
+        self.ask_shown_model(vfs, &snap);
         let poses: Vec<_> = crate::headless::snapshot_poses(&snap)
             .into_iter()
             .filter(|p| snap.unit(p.id).is_some_and(|u| self.world.is_prepared(u)))
@@ -305,6 +356,9 @@ impl MuseumWorld {
             &mut units,
         );
         out.extend(units);
+        if let Some(s) = &mut self.shown {
+            s.drawn = poses.iter().any(|p| p.id == s.id);
+        }
         // Smoke, wakes and washes, and the surfaced boat's crew (the mission's paths).
         self.effects.observe(&snap);
         let wind = self.sea_state.wind.direction * self.sea_state.wind.speed;
@@ -342,6 +396,145 @@ impl MuseumWorld {
             self.sky.follow(w);
         }
         self.sky.apply(renderer, time, frame.origin)
+    }
+
+    /// Shows `view`'s unit under way in the scene: ships at 40 % of their top speed,
+    /// aircraft at their top speed 130 m up (twoteam/behaviour_spec_two_team.md 10.4 (A)),
+    /// on a long straight course from the scene's origin, heading north, fitted for the
+    /// version's date. Nothing for a boat (shown as before) or a class that does not load;
+    /// the previous unit leaves. The same `view` again changes nothing.
+    pub fn show(&mut self, vfs: &Vfs, view: &MuseumView) {
+        if self.shown.as_ref().is_some_and(|s| s.view == *view) {
+            return;
+        }
+        if let Some(old) = self.shown.take() {
+            opensh_sim::mission::remove_units(&mut self.state, &[old.id]);
+        }
+        let Some((unit, group)) = self.course_of(vfs, view) else {
+            return;
+        };
+        let (ids, report) = opensh_sim::mission::spawn_group(
+            &mut self.state,
+            vfs,
+            &self.catalog,
+            &group,
+            view.date,
+        );
+        let Some(&id) = ids.first() else {
+            tracing::warn!(
+                class = unit.class,
+                skipped = report.skipped(),
+                "museum: unit not spawned"
+            );
+            return;
+        };
+        self.shown = Some(Shown {
+            view: view.clone(),
+            id,
+            asked: false,
+            drawn: false,
+        });
+    }
+
+    /// The unit and group (a straight course) that sail `view`'s class; `None` for a boat or
+    /// a class that does not load.
+    fn course_of(&self, vfs: &Vfs, view: &MuseumView) -> Option<(MisUnit, MisGroup)> {
+        let class = self.catalog.load(vfs, &view.class).ok()?;
+        let (type_code, speed_ms, height, category) = match (&class.params, view.category) {
+            (ClassParams::Ship(p), Category::Warships | Category::Merchants) => (
+                i64::from(p.unit_type),
+                p.max_speed() * SHIP_SPEED_SHARE,
+                0.0,
+                0,
+            ),
+            (ClassParams::Aircraft(a), Category::Aircraft) => (
+                i64::from(a.unit_type),
+                a.max_speed,
+                AIR_HEIGHT_M,
+                AIR_CATEGORY,
+            ),
+            _ => return None,
+        };
+        let [east, lat, _] = self
+            .state
+            .mission_origin
+            .unwrap_or(opensh_core::coords::WorldPos::ORIGIN)
+            .to_mission();
+        let long = east - CLEAR_OF_SCENE_M;
+        let speed_kn = speed_ms / KNOT;
+        let point = |lat: f64| MisWaypoint {
+            speed_kn,
+            long,
+            lat,
+            height,
+            loop_to: None,
+            ..MisWaypoint::default()
+        };
+        let unit = MisUnit {
+            section: "Museum".into(),
+            name: "Museum".into(),
+            class: view.class.clone(),
+            type_code,
+            origin: view.nation.clone(),
+            side: 0,
+            long,
+            lat,
+            height,
+            heading_deg: 0.0,
+            speed_kn,
+            crew_rating: opensh_sim::mission::mis::DEFAULT_CREW_RATING,
+            waypoints: vec![point(lat), point(lat + COURSE_LENGTH_M)],
+            ..MisUnit::default()
+        };
+        let group = MisGroup {
+            name: "Museum".into(),
+            command_unit_name: "Museum".into(),
+            category,
+            units: vec![unit.clone()],
+            ..MisGroup::default()
+        };
+        Some((unit, group))
+    }
+
+    /// Starts the shown unit's model on a thread of its own (once; the mission's units
+    /// built theirs at the start), under the key the world draws it by.
+    fn ask_shown_model(&mut self, vfs: &Vfs, snap: &Snapshot) {
+        let Some(shown) = self.shown.as_mut().filter(|s| !s.asked) else {
+            return;
+        };
+        let Some(unit) = snap.unit(shown.id) else {
+            return;
+        };
+        shown.asked = true;
+        let (key, model, date) = (
+            self.world.model_key(unit),
+            unit.model.to_string(),
+            shown.view.date,
+        );
+        if self.world.is_prepared(unit) || model.is_empty() {
+            return;
+        }
+        let (roots, out, hold) = (vfs.roots().to_vec(), self.out.clone(), self._hold.clone());
+        let spawned = std::thread::Builder::new()
+            .name("museum-build shown".into())
+            .spawn(move || {
+                let _hold = hold;
+                let Ok(vfs) = Vfs::shared(roots) else { return };
+                let mut cache = AssetCache::new();
+                let built = PreparedModel::build(&vfs, &mut cache, &model, date).with_key(key);
+                let _ = out.send(Built::Model(Box::new(built)));
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("museum: model thread: {e}");
+        }
+    }
+
+    /// Where the shown unit is once it is drawn (the camera's origin, mission frame), else
+    /// `None`: its model has not arrived, or there is none (a boat): the page's own model
+    /// stands in.
+    pub fn shown_origin(&self) -> Option<DVec3> {
+        let s = self.shown.as_ref().filter(|s| s.drawn)?;
+        self.state.bodies.get(s.id.index()).map(|b| b.position)
     }
 
     /// The first surfaced boat's bridge watch, posed on its deck.

@@ -1,10 +1,11 @@
 # Rendering: hull damage marks
 
 Shell, torpedo and bomb hits leave dark scorch and dirt splotches on a hull where they
-struck, growing and darkening as the damage there grows, blast marks on the deck where
-they burst on it and a hole torn through the plating at each hit; fires leave soot stains
-above them that darken the longer they burn. They are drawn by the forward shader on the
-hull's own surfaces, lit like the hull (matte soot over the paint), on ships and boats.
+struck, growing and darkening as the damage there grows, and blast marks on the deck where
+they burst on it. A hit that took less than the data's `MinDamage` leaves no mark. There are
+no holes and no soot stains: no set's data has one (twoteam/behaviour_spec_two_team.md 7.3b
+(A)). The marks are drawn by the forward shader on the hull's own surfaces, lit like the
+hull (matte soot over the paint), on ships and boats.
 
 ## The data
 
@@ -24,10 +25,11 @@ Every ship and boat `.val` has a `VisualDamage` controller on its hull mesh
 
 A mark at damage `d` %: `t = clamp((d − MinDamage) / (MaxDamage − MinDamage), 0, 1)`,
 radius `lerp(MinDamageRange, MaxDamageRange, t) × 10 m`, opacity
-`lerp(MinDamageAlpha, 1, t)`. Below `MinDamage` every hit still leaves the least mark
-(*our choice*). The stock merchant's: 3 m at half opacity for a shell, 6.5 m at 0.75 for a
+`lerp(MinDamageAlpha, 1, t)`. A mark whose hits took less than `MinDamage` between them is
+not drawn (twoteam/behaviour_spec_two_team.md 7.3a (A)); a hit that reported no damage adds
+none. The stock merchant's: 3 m at half opacity for a shell, 6.5 m at 0.75 for a
 torpedo taking half the hull, 10 m opaque from 90 %. A class without a complete controller
-gets no marks (no holes or stains either); a texture its set lacks (GWX names two `_small`
+gets no marks; a texture its set lacks (GWX names two `_small`
 files it does not have) is a transparent layer, so those marks do not show.
 
 No set's data has a hole, a deck mark or a soot stain of its own: no other controller or
@@ -35,8 +37,7 @@ key, and no hole, scorch or soot picture that a unit names besides the mask and 
 (searched: every `.val`, `.dat`, `.sim`, `.zon`, `.cfg` and `data/Misc` of the three sets;
 OAE's `data/Misc` holds further mask pictures that nothing names, so they are not used). The
 mod packs' masks are themselves pictures of torn holes. So the deck marks reuse the
-data's mask and dirt; the holes' look and the stains' are our own (the stains streaked by
-the data's dirt).
+data's mask and dirt; holes and stains are not drawn.
 
 ## Hits and damage (`opensh_present::hull_marks`)
 
@@ -67,25 +68,11 @@ earlier):
   side scorch stays), gathered the same way in the deck's plane, sized by the same data.
   The deck's height is the hull box's freeboard (`sinking::hull_box`: a share of the
   length, *guess*; the shader looks at least 3 m up and down for the deck).
-- **Stains**: one per fire's burn zone (at most 8, `MAX_STAINS`). Each snapshot adds the
-  fire's intensity times the time since the last one to its stain's dose (seconds at full
-  fire); a fire that is out leaves its stain as it is. Strength `1 − e^(−dose / 240 s)`
-  (`STAIN_BUILD`, *our choice*: 63 % after four minutes of full fire), opacity 0.9 times
-  that (`STAIN_DARKEST`); half-width twice the fire's half size, at least 4 m
-  (`STAIN_WIDTH`); height its width times `1 + 2 × strength`, so it climbs as it darkens;
-  centred on the fire, lifted to the deck as the fire itself is drawn (`sinking.md`).
-- **Holes**: one at each hit on a side and each hit from above (in the deck), none for a
-  torpedo under the keel. Size (the hole with its rim and soot) 0.25 of the least scorch's
-  radius at its damage for a shell (`HOLE_SHELL`: on the stock merchant 0.75 m, an opening
-  about 0.6 m across), 0.6 for a torpedo or a bomb (`HOLE_BLAST`: a torpedo taking half the
-  stock merchant's hull tears one about 3 m across) (*our choice*). A hit inside an earlier
-  hole's opening (0.42 of its radius, `HOLE_OPEN`) widens it instead (the areas add, at
-  most a blast's at full damage); at most 24 holes a hull (`MAX_HOLES`, the first hits').
 
-The hits and the stains are the record of the marks: saved in `[game marks]`
+The hits are the record of the marks: saved in `[game marks]`
 (`documentation/saves.md`; per hit `x y z side damage kind`, kind 0 shell, 1 torpedo, 2
-from above, an older save's five numbers read as a shell; per unit `stain.<id>=zone x y z
-size dose;…`), the marks follow from them again on load. The game's window updates the
+from above, an older save's five numbers read as a shell; an older save's `stain.<id>` lines
+are ignored), the marks follow from them again on load. The game's window updates the
 tracker with each published batch (`sim_link`), the headless runs with each tick's events
 (`Session`).
 
@@ -120,22 +107,10 @@ height), kind). In the forward shader a surface inside a set's box takes, per ma
   mask × dirt, coverage mask alpha × dirt alpha × the mark's opacity, faded over the
   square's outer 15 % (the mask's corners are not quite clear); the textures read with
   explicit gradients from the surface's screen derivatives (the loops are not in uniform
-  control flow);
-- a hole (`mark_hole`, laid as a side scorch, or from above in a deck): a near-black
-  opening (nothing behind it is lit) with a torn outline (a few sines of the angle, phased
-  by the mark's turn) about 0.42 of the radius out; round it a rim of plating pushed in,
-  bare steel at the torn edge going to soot, of uneven width (torn petals), shaded by the
-  sun on its slope (darker where the slope turns from the sun: the relief is in the
-  colour, the surface's normal is not changed); then scorched paint thinning out to the
-  radius, grained by the dirt's alpha. Edges soften with a pixel's size and the rim fades
-  out when it is smaller than a pixel. Not see-through: an opening into a hull with no
-  inside to show would need the interior drawn or the surface discarded, neither cheap nor
-  robust;
-- a stain: every surface, facing any way, in an upright column over the fire from 0.3 m
-  below its centre to its height, widening upwards to 1.4 times its half-width: soot
-  (brown-black), full in the inner half of the width, thinning to the edge, coming in over
-  the first 0.4 m and thinning out over the column's upper half, streaked upwards (the
-  data's dirt stretched five times upwards, and a slow wave across).
+  control flow).
+
+The shader still has a hole and a stain branch (`MarkKind::Hole`, `Stain`); the game
+sends neither, so they never draw.
 
 Marks are combined over one another. The result replaces that share of the paint's diffuse
 colour by the mask's colour (stock: black), makes it fully rough and not metallic (soot is
@@ -144,10 +119,8 @@ frames have no marks.
 
 Off path: no marks set (or none near) costs one loop test per fragment. Cost: per fragment
 inside a marked box, one box test per set and per mark a few arithmetic tests; two texture
-reads per scorch or deck mark that covers it, one per hole (and some arithmetic: an
-`atan2`, a few sines) or stain; outside the boxes one transform per set. The marks share
-the same 64 slots as before (a merchant shelled by a deck gun for ten minutes: 8 scorches,
-8 stains, 24 holes, 40 in all).
+reads per scorch or deck mark that covers it; outside the boxes one transform per set. The
+marks share the 64 slots.
 
 Stateless: the same input gives the same frame. Camera state does not feed the marks: they
 sit in the hull's model frame from the simulation's points.
@@ -163,10 +136,9 @@ nothing away from it), `gpu_hull_marks_stains_darken_above_the_fire` (soot above
 none below it or beyond its width), `visual_damage::tests::marks_grow_with_the_damage`,
 `real_hull_marks::*` (the stock merchant's controller and textures; every class of the
 three sets), `opensh_present::hull_marks::tests` (hits placed in the model frame where they
-struck and their damage, marks growing as hits land beside them, deck marks and holes from
-bursts on the deck and bombs, holes capped and widened by hits into them, stains growing
-with the fires' burning and kept when they are out, the save round trip with stains and an
-older save's hits).
+struck and their damage, marks growing as hits land beside them, none below `MinDamage`,
+deck marks from bursts on the deck and bombs and no holes or stains, the save round trip
+and an older save's hits and stain lines).
 
 ## Images
 

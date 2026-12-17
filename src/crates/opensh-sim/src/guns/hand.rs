@@ -2,11 +2,11 @@
 //! player lays one mount himself ([`GunCommand::Lay`]) and pulls its trigger
 //! ([`GunCommand::Fire`]); that mount's crew no longer chooses a target or fires.
 //!
-//! The mount trains and elevates towards the laid bearing and elevation at its traverse
-//! speed (the data's `obj_Turret` speed; elevation at the same rate, *ours*: the data has
-//! no elevation speed), within its traverse arc and elevation limits (*data*). A round goes
-//! where the gun points: the range table gives its range from the elevation, and it
-//! strikes the first hull its fall crosses, an aircraft its path meets, or the water; the
+//! The mount trains and elevates towards the laid bearing and elevation at its training and
+//! elevating speeds (the data's `obj_Turret.Traverse.speed` and `Elevation.speed`), within
+//! its traverse arc and elevation limits (*data*). A round goes where the gun points: the
+//! range table gives its range from the elevation, and it strikes the first hull its fall
+//! crosses or the water; a round laid at an aircraft flies as a real shell (`flak`); the
 //! gun's own dispersion (no crew laying error, the aim is the player's) and the sea's
 //! scatter it. Ammunition, clip, reload and the change of kind are the crew path's
 //! ([`super::firing`]); the loaders still need the crew (a station not manned does not
@@ -19,6 +19,11 @@ use super::*;
 /// A pull of the trigger keeps it pulled this long (s): a held key's repeats keep a clip
 /// gun firing, a single press fires one round (*ours*).
 pub const TRIGGER_HOLD: f64 = 0.25;
+/// A hand-laid round passing within this many times an aircraft's presented radius (plus
+/// a fused round's burst radius) of where the aircraft will be is a round at it, flown as a
+/// real shell (`flak`). *Ours* (wide enough that the round's scatter decides).
+pub const HAND_AIR_GATE: f64 = 4.0;
+
 /// Below this elevation (rad) a round's range comes from a flat trajectory from the muzzle
 /// height (drag-free); above, from the gun's range table (*ours*: the table starts at the
 /// muzzle's height and 0°).
@@ -85,7 +90,7 @@ pub(super) fn poses(row: &Row, station: GunStation) -> Vec<MountPose> {
                 row.hand[station.index()].filter(|h| h.lay.mount == index_in_station(row, mi));
             MountPose {
                 train: m.train,
-                elevation: hand.map_or(0.0, |h| h.elevation),
+                elevation: hand.map_or(m.elevation, |h| h.elevation),
                 traverse: m.gun.traverse,
                 limits: m.gun.elevation,
                 hand: hand.is_some(),
@@ -148,7 +153,9 @@ pub(super) fn update(
         .lay
         .elevation
         .clamp(lo.to_radians(), hi.to_radians().max(lo.to_radians()));
-    hand.elevation += (wanted - hand.elevation).clamp(-step, step);
+    let rise = m.gun.elevation_speed.max(1.0).to_radians() * DT;
+    hand.elevation += (wanted - hand.elevation).clamp(-rise, rise);
+    m.elevation = hand.elevation;
     state.guns.rows[i].hand[s] = Some(hand);
     let m = &mut state.guns.rows[i].mounts[mi];
     if m.in_clip == 0 {
@@ -233,14 +240,31 @@ fn fire(
         crew,
         draws: &draws,
     };
-    let struck = air_struck(state, id, &round, fused, damage)
-        .or_else(|| surface_struck(state, id, &round, kind));
-    let (target, outcome, end, time) = match struck {
-        Some(s) => (Some(s.target), s.outcome, s.end, s.time),
-        None => {
-            let (outcome, end, time) = miss(&round);
-            (None, outcome, end, time)
+    // Laid at an aircraft: the round flies as a real shell (`flak`) along the barrel,
+    // scattered by the gun's dispersion; a time-fused one set to burst at the aircraft.
+    let at_air = air_struck(state, id, &round, fused, damage);
+    let mut flight = None;
+    let (target, outcome, end, time) = match at_air {
+        Some(s) => {
+            let dir = scattered(&round);
+            let fuse = if fused {
+                (s.time * (1.0 + FUSE_ERROR * normal(draws[5], draws[6]))).max(DT)
+            } else {
+                NO_FUSE
+            };
+            let reach = shell.map_or(NO_FUSE, |s| s.fuse_range);
+            let f = flak::launch(&gun, origin, dir, DVec3::ZERO, fuse, reach);
+            let (_, end, ticks) = flak::plan(origin, f);
+            flight = Some(f);
+            (Some(s.target), ShellOutcome::Flak, end, ticks as f64 * DT)
         }
+        None => match surface_struck(state, id, &round, kind) {
+            Some(s) => (Some(s.target), s.outcome, s.end, s.time),
+            None => {
+                let (outcome, end, time) = miss(&round);
+                (None, outcome, end, time)
+            }
+        },
     };
     let effect = damage.min_effect + (damage.max_effect - damage.min_effect) * draws[7];
     let m = &mut state.guns.rows[i].mounts[mi];
@@ -271,8 +295,22 @@ fn fire(
         outcome,
         damage,
         effect,
+        flight,
     });
     true
+}
+
+/// The direction a hand-laid round leaves the barrel (unit): along the barrel scattered by
+/// the gun's dispersion and the sea (σ as [`air_struck`]'s, across and up).
+fn scattered(round: &Round<'_>) -> DVec3 {
+    let dir = round.los * round.e.cos() + DVec3::Y * round.e.sin();
+    let sigma = (ballistics::BASE_ANGULAR_SIGMA
+        + ballistics::SEA_ANGULAR_SIGMA * round.sea.max(0.0))
+        / round.crew.clamp(0.5, 2.0);
+    let up = round.perp.cross(dir).normalize_or(DVec3::Y);
+    (dir + round.perp * (normal(round.draws[1], round.draws[2]) * sigma)
+        + up * (normal(round.draws[3], round.draws[4]) * sigma))
+        .normalize_or(dir)
 }
 
 /// One round as laid: from `origin` along `los` (horizontal; `perp` to its right) at
@@ -290,9 +328,10 @@ struct Round<'a> {
     draws: &'a [f64; 8],
 }
 
-/// The aircraft a round laid along `los` at elevation `e` meets first: one whose position
-/// after the time of flight lies within its presented radius (plus half a fused round's
-/// burst) of the round's path, with the gun's dispersion and the sea's scatter.
+/// The aircraft a round laid along `los` at elevation `e` is laid at: the nearest whose
+/// position after the time of flight lies within [`HAND_AIR_GATE`] × (its presented radius
+/// plus a fused round's burst radius) of the round's path. Such a round flies as a real
+/// shell, which decides whether it strikes (`flak`).
 fn air_struck(
     state: &SimState,
     id: UnitId,
@@ -306,9 +345,6 @@ fn air_struck(
         e,
         gun,
         reach,
-        sea,
-        crew,
-        draws,
         ..
     } = *round;
     let dir = los * e.cos() + DVec3::Y * e.sin();
@@ -329,22 +365,9 @@ fn air_struck(
         }
         // The round's point at that distance, dropped by gravity over its flight.
         let round = dir * along - DVec3::Y * 0.5 * ballistics::G * time * time;
-        let sigma = along
-            * (ballistics::BASE_ANGULAR_SIGMA + ballistics::SEA_ANGULAR_SIGMA * sea.max(0.0))
-            / crew.clamp(0.5, 2.0);
-        let scatter = DVec3::new(
-            normal(draws[1], draws[2]),
-            normal(draws[3], draws[4]),
-            normal(draws[5], draws[6]),
-        ) * sigma;
-        let miss = (rel - round - scatter).reject_from(dir).length();
-        let area = match &state.class_of(t).params {
-            ClassParams::Aircraft(p) => p.presented_area(),
-            _ => 100.0,
-        };
-        let radius = (area / std::f64::consts::PI).sqrt()
-            + if fused { 0.5 * damage.max_radius } else { 0.0 };
-        if miss <= radius && best.as_ref().is_none_or(|b| along < b.along) {
+        let miss = (rel - round).reject_from(dir).length();
+        let radius = flak::presented_radius(state, t) + if fused { damage.max_radius } else { 0.0 };
+        if miss <= HAND_AIR_GATE * radius && best.as_ref().is_none_or(|b| along < b.along) {
             best = Some(Struck {
                 along,
                 target: t,

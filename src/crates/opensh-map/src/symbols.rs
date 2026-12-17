@@ -4,7 +4,7 @@ use glam::DVec2;
 use opensh_sim::{Side, UnitKind};
 
 use super::draw::{Canvas, Rgba};
-use super::palette::{PAPER_MEAN, SIDE_ENEMY, SIDE_NEUTRAL, SIDE_OWN};
+use super::palette::{PAPER_MEAN, SIDE_ENEMY, SIDE_NEUTRAL, SIDE_OWN, SIDE_UNKNOWN};
 use super::style::Art;
 use super::tools::direction;
 
@@ -131,8 +131,11 @@ pub(super) fn blit_tinted(c: &mut Canvas, img: &Art, centre: DVec2, scale: f64, 
     }
 }
 
-/// Symbol colour of a side.
-pub(super) fn side_color(side: Side) -> Rgba {
+/// Symbol colour of a side; grey when the crew does not know it (`known` false).
+pub(super) fn side_color(side: Side, known: bool) -> Rgba {
+    if !known {
+        return SIDE_UNKNOWN;
+    }
     match side {
         Side::Allies => SIDE_ENEMY,
         Side::Axis => SIDE_OWN,
@@ -152,6 +155,16 @@ pub(super) fn fade(color: Rgba, fresh: bool) -> Rgba {
             (u32::from(color[3]) * 11 / 20) as u8,
         ]
     }
+}
+
+/// A colour at `alpha` (0..1) of its own strength.
+pub(super) fn faded(color: Rgba, alpha: f64) -> Rgba {
+    [
+        color[0],
+        color[1],
+        color[2],
+        (f64::from(color[3]) * alpha.clamp(0.0, 1.0)).round() as u8,
+    ]
 }
 
 /// A hull outline of `len` × `beam` pixels heading `heading` (compass radians).

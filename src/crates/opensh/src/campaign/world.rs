@@ -63,8 +63,8 @@ const AI_SHOT_INTERVAL: f64 = 600.0;
 const AI_TORPEDO_DEPTH: f64 = 3.0;
 /// A torpedo that ends this close to a ship struck it (m). *Guess*: half a long hull.
 const STRIKE_RADIUS_M: f64 = 120.0;
-/// A pack boat brought into the bubble starts this far from its convoy (m). *Guess*.
-const PACK_SPAWN_M: f64 = 6000.0;
+/// A pack boat brought into the bubble starts this far from its convoy (m; twoteam/behaviour_spec_two_team.md 4.14 (A)).
+const PACK_SPAWN_M: f64 = world::pack_gate::APPEAR_M;
 
 /// Minutes until headquarters answers the player's contact report ("Contact report
 /// received. Good work!", 4196), least and most (rolled). *Ours*, from the observer's
@@ -412,6 +412,12 @@ impl WorldRun {
         let boat = WorldPos::from_geo(centre);
         self.fog = fog_level(state);
         self.wind = wind_speed(state);
+        self.orders.conditions = world::PackConditions {
+            wind: self.wind,
+            speed_kn: state.player().map_or(0.0, |p| {
+                state.bodies[p.index()].speed.abs() * opensh_core::units::MS_TO_KNOTS
+            }),
+        };
         self.air_weather = air_weather(state);
         // The enemy detecting the boat raises its air strike probability (*data*:
         // `AirStrike.cfg` `Enemy Air Strike Probability Increase on Player Detection`),

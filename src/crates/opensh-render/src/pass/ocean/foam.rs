@@ -96,6 +96,7 @@ impl OceanPass {
                 (&t.grids.displacement, &t.grids.derivatives, &self.foam),
                 (&self.hull_map_view, &self.hull_map_uniforms),
                 &self.sampler,
+                &self.foam_history.view,
             );
         }
         Ok(())

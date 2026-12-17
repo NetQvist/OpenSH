@@ -127,10 +127,7 @@ fn real_save_escort_scenario_resumes_identically() {
             .ids()
             .filter_map(|id| a.asw.escort(id))
             .any(|e| e.mode != opensh_sim::asw::EscortMode::Patrol);
-        eprintln!(
-            "{set} escort at the save: depth {depth:.0} m, escort hunting {hunting}, {:?}",
-            save::save_block(&a)
-        );
+        eprintln!("{set} escort at the save: depth {depth:.0} m, escort hunting {hunting}");
         assert!(depth > 5.0, "{set}: the boat should be submerged");
         let data = RestoreData {
             vfs,

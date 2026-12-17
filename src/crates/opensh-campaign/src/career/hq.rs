@@ -8,6 +8,7 @@
 
 use std::ops::Range;
 
+use crate::time::CampaignTime;
 use crate::world::{WorldTexts, roll_line};
 
 /// The tonnage-category lines (4838 for 20 000 t … 4842 for 100 000 t).
@@ -91,6 +92,63 @@ pub fn status_reply(texts: &WorldTexts, seed: u64, n: u64, tonnage: f64) -> Opti
     Some(format!("BdU: {line}"))
 }
 
+/// The status report's reply for a patrol without tonnage ("Be more aggressive!", string
+/// 4197 in every set; the packs word it their own way).
+pub const STATUS_NO_TONNAGE: u32 = 4197;
+/// The status report's reply for a patrol with tonnage ("Keep up the good work!", 4198).
+pub const STATUS_WITH_TONNAGE: u32 = 4198;
+/// At most one status report is answered per this many minutes
+/// (twoteam/behaviour_spec_two_team.md 4.15 (A)).
+pub const STATUS_INTERVAL_MIN: i64 = 120;
+/// The reply comes this many minutes after the report (lowest, highest; the same spec
+/// item, A).
+pub const STATUS_DELAY_MIN: (f64, f64) = (10.0, 60.0);
+
+/// Headquarters' delayed answers to status reports: one per two hours, 10 to 60 minutes
+/// after the report, by whether the patrol has sunk anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StatusReplies {
+    /// When the last answered report was sent.
+    pub last: Option<CampaignTime>,
+    /// When the reply to it is due.
+    pub due: Option<CampaignTime>,
+}
+
+opensh_save::persist_struct!(StatusReplies { last, due });
+
+impl StatusReplies {
+    /// A status report is sent at `t` (`seed` varies the delay): schedules its reply unless
+    /// one is waiting or the last answered report is less than two hours old. Returns
+    /// whether a reply will follow.
+    pub fn sent(&mut self, t: CampaignTime, seed: u64) -> bool {
+        if self.due.is_some() || self.last.is_some_and(|l| t.0 - l.0 < STATUS_INTERVAL_MIN) {
+            return false;
+        }
+        let mut x = (seed ^ t.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        x ^= x >> 29;
+        let share = (x.wrapping_mul(0xBF58_476D_1CE4_E5B9) >> 40) as f64 / (1u64 << 24) as f64;
+        let (lo, hi) = STATUS_DELAY_MIN;
+        self.last = Some(t);
+        self.due = Some(t.plus_minutes(lo + (hi - lo) * share));
+        true
+    }
+
+    /// The reply, once due at `t`: the line for a patrol with (`tonnage`) or without
+    /// tonnage, `None` before it is due or where the set lacks the line.
+    pub fn due(&mut self, t: CampaignTime, tonnage: bool, texts: &WorldTexts) -> Option<String> {
+        if self.due.is_none_or(|d| t.0 < d.0) {
+            return None;
+        }
+        self.due = None;
+        let id = if tonnage {
+            STATUS_WITH_TONNAGE
+        } else {
+            STATUS_NO_TONNAGE
+        };
+        texts.get(id).map(|l| format!("BdU: {l}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,5 +196,25 @@ mod tests {
             vec!["BdU: Enemies only.".to_string()]
         );
         assert!(replies(&WorldTexts::default(), 1, 0, 30_000.0, 0.0, 30_000.0, false).is_empty());
+    }
+
+    #[test]
+    fn status_replies_come_late_and_once_per_two_hours() {
+        let t = WorldTexts::from_table(StringTable::parse(
+            b"[STRINGS]\r\n4197=More!\r\n4198=Well done.\r\n",
+        ));
+        let mut s = StatusReplies::default();
+        let t0 = CampaignTime(10_000);
+        assert!(s.sent(t0, 7));
+        let due = s.due.unwrap();
+        assert!((10..=60).contains(&(due.0 - t0.0)));
+        assert!(!s.sent(t0.plus_minutes(5.0), 7), "one reply waits");
+        assert_eq!(s.due(t0.plus_minutes(5.0), false, &t), None);
+        assert_eq!(s.due(due, false, &t).as_deref(), Some("BdU: More!"));
+        // Within two hours of the last report: no new reply.
+        assert!(!s.sent(t0.plus_minutes(119.0), 7));
+        assert!(s.sent(t0.plus_minutes(120.0), 7));
+        let due = s.due.unwrap();
+        assert_eq!(s.due(due, true, &t).as_deref(), Some("BdU: Well done."));
     }
 }

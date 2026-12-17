@@ -67,8 +67,9 @@ fn mission_keys_become_the_weather() {
     let rain = mission_weather(&w, &info(7), Some(150));
     assert_eq!(rain.precipitation, PrecipitationKind::Rain);
     assert_eq!(rain.cloud_kind, CloudKind::Storm);
-    let snow = mission_weather(&w, &info(1), Some(150));
-    assert_eq!(snow.precipitation, PrecipitationKind::Snow);
+    // No snow in any set: the Arctic winter rains too.
+    let arctic = mission_weather(&w, &info(1), Some(150));
+    assert_eq!(arctic.precipitation, PrecipitationKind::Rain);
     assert!((rain.wind.length() - 12.0).abs() < 1e-3);
 }
 
@@ -125,7 +126,7 @@ fn the_sensors_see_as_far_as_the_drawn_fog() {
         let mut i = info(month);
         i.origin_lat_lon = (50.0, -20.0);
         let drawn = sensor_visibility(&w, &i, sea);
-        let sim = opensh_sim::mission::weather_visibility(&w, sea, Some(u32::from(month)));
+        let sim = opensh_sim::mission::weather_visibility(&w);
         assert!(
             (drawn - sim).abs() / sim < 1e-4,
             "{fog} {precip} {wind}: drawn {drawn}, sim {sim}"

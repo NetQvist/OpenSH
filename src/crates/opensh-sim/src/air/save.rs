@@ -1,5 +1,6 @@
 //! Save of the air table (`[sim air]`): per unit the aircraft row (mode, attack phase,
-//! route and the waypoint flown for, search square, height, speed, fuel, damage, the
+//! route and the waypoint flown for, search square, height, speed, fuel, damage (the pool
+//! and per part), the
 //! stores still aboard, radar and its tracks, base, target and datum, the run in
 //! progress, attack count), the stores falling through the air and the homing torpedoes
 //! in the water, the air bases and the date of the latest fit (a campaign patrol adds the
@@ -251,6 +252,8 @@ persist_struct!(Row {
     fuel,
     damage,
     hit_points,
+    // Saves before aircraft were damaged part by part have none.
+    parts [if_saved "n"],
     stores,
     radar,
     radar_tracks,
@@ -347,6 +350,7 @@ mod tests {
             r.fuel = 123_456.789_012;
             r.damage = 0.4;
             r.hit_points = 3.0;
+            r.parts = vec![0.25, 0.0, 4.5];
             r.stores = vec![StoreParams::stock_air_depth_charge(); 3];
             r.stores[1].contact_fuse = true;
             r.stores[1].damage = Some(array_damage([1.0, 2.0, 3.0, 4.0, 5.0]));

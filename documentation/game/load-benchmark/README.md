@@ -15,7 +15,7 @@ prints `bench-…` lines on stdout:
 |---|---|
 | `launch:<menu script>` | from the main menu, the menu script's launch (`game/front-end.md`, "Front end"), then waits until playable |
 | `play:<n>` / `idle:<n>` | draws n game / menu frames; prints their frame times and the sound device's cost |
-| `save:<name>` | saves (`--save-anywhere` lifts the save rules), prints its time and size |
+| `save:<name>` | saves, prints its time and size |
 | `menu` | Exit To Menu; times leaving the game and the menu's first frame |
 | `load:<name>` | loads the save from the saves folder, waits until playable |
 | `mem` | a memory line now |

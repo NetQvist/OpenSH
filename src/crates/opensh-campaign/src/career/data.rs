@@ -257,9 +257,9 @@ impl CareerData {
     ) -> PatrolRecord {
         let r = &self.rules;
         let done = (tracker.reached.is_some(), tracker.station_done.is_some());
-        let renown = RenownAccount::of(r, &tracker.kills, done, lost)
-            .scaled(r.realism_scale(&career.realism))
-            .total;
+        let account = RenownAccount::of(r, &tracker.kills, tracker.aircraft_kills, done, lost)
+            .scaled(r.realism_scale(&career.realism));
+        let renown = account.total;
         let record = PatrolRecord {
             number: tracker.orders.number,
             start: tracker.orders.start,
@@ -273,8 +273,10 @@ impl CareerData {
             hull: hull.clamp(0.0, 1.0),
         };
         career.renown += renown;
-        career.renown_earned += renown.max(0.0);
-        let rank = r.rank_level(career.renown_earned);
+        // The decorations' score: the positive items only (4.10); the rank goes by the
+        // current balance and never falls (4.5).
+        career.renown_earned += account.positive;
+        let rank = career.rank.max(r.rank_level(career.renown));
         career.patrols.push(record.clone());
         career.log_at(
             end,
@@ -297,7 +299,8 @@ impl CareerData {
             career.orders = None;
             return record;
         }
-        if career.renown <= r.end_campaign {
+        // A single patrol scoring below `EndCampaign` ends the career (4.2).
+        if renown < r.end_campaign {
             career.ended = Some(CareerEnd::Dismissed);
             career.orders = None;
             return record;

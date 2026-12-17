@@ -37,21 +37,39 @@ pub const FLASH_AMBIENT: f32 = 0.15;
 /// Speed of sound (m/s) for the thunder's delay.
 pub const SOUND_SPEED_M_S: f32 = 343.0;
 
-/// The storm's strength for the lightning (0 … 1): the share of the deck that is the storm
-/// deck times the rain's intensity. *Our choice*: the data ties lightning to no weather
-/// value; the observer saw none in the rain and storm shots taken.
-pub fn storm_strength(w: &Weather) -> f32 {
+/// Cloud cover from which the sky counts as fully overcast for the lightning, and the cover
+/// below it where it starts to: *our choice* (a deck with rain covers at least 0.85,
+/// `opensh_render::weather::mission`; the mission's overcast level 1.0).
+pub const LIGHTNING_COVER: (f32, f32) = (0.7, 0.85);
+
+/// First and last month (1..12) of the lightning season, and the last day of the last
+/// month: about April to early October (twoteam/behaviour_spec_two_team.md 5.7 (A); "early
+/// October" read as up to the 10th, *our reading*).
+pub const LIGHTNING_MONTHS: (u8, u8, u8) = (4, 10, 10);
+
+/// Whether a date (`month` 1..12, `day` 1..31) at `latitude_deg` lies in the lightning
+/// season: about April to early October, northern hemisphere only
+/// (twoteam/behaviour_spec_two_team.md 5.7 (A)).
+pub fn lightning_season(month: u8, day: u8, latitude_deg: f64) -> bool {
+    let (first, last, last_day) = LIGHTNING_MONTHS;
+    latitude_deg > 0.0 && ((first..last).contains(&month) || (month == last && day <= last_day))
+}
+
+/// The storm's strength for the lightning (0 … 1): under a full overcast (an overcast or
+/// storm deck, [`LIGHTNING_COVER`]), with or without rain, in the lightning season
+/// (`season`, [`lightning_season`]); none otherwise (twoteam/behaviour_spec_two_team.md 5.7
+/// (A); the data ties lightning to no weather value, its `Flash` gives the schedule; the
+/// observer saw none in the winter storm shots taken).
+pub fn storm_strength(w: &Weather, season: bool) -> f32 {
+    if !season {
+        return 0.0;
+    }
     let deck = match w.cloud_kind {
-        CloudKind::Storm => 1.0,
-        CloudKind::Overcast => w.cloud_mix,
-        _ => 0.0,
+        CloudKind::Storm | CloudKind::Overcast => 1.0,
+        CloudKind::Broken => w.cloud_mix,
     };
-    let rain = if w.precipitation == PrecipitationKind::Rain {
-        w.precipitation_intensity.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (deck * rain).clamp(0.0, 1.0)
+    let full = opensh_core::math::smoothstep(LIGHTNING_COVER.0, LIGHTNING_COVER.1, w.cloud_cover);
+    (deck * full).clamp(0.0, 1.0)
 }
 
 /// The renderer's spray sources ([`LensSprayReach`]).
@@ -246,9 +264,10 @@ impl StormLook {
         })
     }
 
-    /// The strike lit at `time_s` under `w` and its age (see [`LightningData::strike_at`]).
-    pub fn strike_at(&self, seed: u64, time_s: f64, w: &Weather) -> Option<(Strike, f32)> {
-        self.lightning.strike_at(seed, time_s, storm_strength(w))
+    /// The strike lit at `time_s` at the storm's `strength` ([`storm_strength`]) and its age
+    /// (see [`LightningData::strike_at`]).
+    pub fn strike_at(&self, seed: u64, time_s: f64, strength: f32) -> Option<(Strike, f32)> {
+        self.lightning.strike_at(seed, time_s, strength)
     }
 
     /// Where a strike stands from `anchor` (render frame, metres, at sea level): its point
@@ -405,10 +424,10 @@ fn texture(label: &str, i: &RgbaImage) -> TextureData {
 mod tests {
     use super::*;
 
-    fn weather(kind: CloudKind, mix: f32, rain: f32) -> Weather {
+    fn weather(kind: CloudKind, cover: f32, rain: f32) -> Weather {
         Weather {
             cloud_kind: kind,
-            cloud_mix: mix,
+            cloud_cover: cover,
             precipitation: PrecipitationKind::Rain,
             precipitation_intensity: rain,
             ..Weather::default()
@@ -416,16 +435,23 @@ mod tests {
     }
 
     #[test]
-    fn only_a_rainy_storm_deck_strikes() {
-        assert_eq!(storm_strength(&weather(CloudKind::Broken, 0.9, 1.0)), 0.0);
-        assert_eq!(storm_strength(&weather(CloudKind::Storm, 0.0, 1.0)), 1.0);
+    fn a_full_overcast_strikes_in_summer_rain_or_not() {
         assert_eq!(
-            storm_strength(&weather(CloudKind::Overcast, 0.5, 0.5)),
-            0.25
+            storm_strength(&weather(CloudKind::Broken, 0.5, 1.0), true),
+            0.0
         );
-        let mut dry = weather(CloudKind::Storm, 0.0, 1.0);
+        assert_eq!(
+            storm_strength(&weather(CloudKind::Storm, 1.0, 1.0), true),
+            1.0
+        );
+        let mut dry = weather(CloudKind::Overcast, 1.0, 0.0);
         dry.precipitation = PrecipitationKind::None;
-        assert_eq!(storm_strength(&dry), 0.0);
+        assert_eq!(storm_strength(&dry, true), 1.0);
+        assert_eq!(storm_strength(&dry, false), 0.0);
+        // About April to early October, northern hemisphere.
+        assert!(lightning_season(4, 1, 50.0) && lightning_season(10, 10, 50.0));
+        assert!(!lightning_season(10, 11, 50.0) && !lightning_season(3, 31, 50.0));
+        assert!(!lightning_season(7, 1, -30.0) && !lightning_season(1, 15, 50.0));
     }
 
     #[test]

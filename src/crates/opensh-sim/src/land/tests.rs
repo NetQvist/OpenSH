@@ -16,6 +16,9 @@ fn gun(name: &str, role: GunRole) -> GunParams {
         traverse: (0.0, 360.0),
         traverse_speed: 10.0,
         elevation: (0.0, 45.0),
+        elevation_speed: 10.0,
+        train_tolerance: 1.0,
+        elevation_tolerance: 1.0,
         barrels: 2,
         ammo: vec![AmmoSlot {
             kind: AmmoKind::HighExplosive,

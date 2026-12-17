@@ -90,12 +90,10 @@ pub enum SimControl {
     /// simulation's own).
     Limits(crate::profile::CompressionLimits),
     /// Capture a patrol save of the state between two ticks (`crate::saves::capture`);
-    /// refused in danger unless `anywhere`. Orders and requests already received are
+    /// never refused for danger. Orders and requests already received are
     /// carried out first (one tick), so none is lost to the save; everything up to the
     /// captured tick is published before the answer ([`Captured`]).
     Capture {
-        /// Save even in danger.
-        anywhere: bool,
         /// Where the result goes.
         reply: Sender<CaptureResult>,
     },
@@ -475,7 +473,7 @@ impl Runner {
                 // The minimum key changes the contacts' ceiling at once.
                 self.ceiling = self.watch.ceiling(&self.limits);
             }
-            SimControl::Capture { anywhere, reply } => self.capture(anywhere, &reply),
+            SimControl::Capture { reply } => self.capture(&reply),
             SimControl::ReplayCopy { reply } => {
                 let copy = match (&self.recorder, &self.playback) {
                     (Some(r), _) => Some(r.so_far(&self.state, self.patrol.as_ref())),
@@ -511,7 +509,7 @@ impl Runner {
 
     /// [`SimControl::Capture`]: pending orders first, everything published, then the
     /// capture; the thread holds still while the main thread saves its part.
-    fn capture(&mut self, anywhere: bool, reply: &Sender<CaptureResult>) {
+    fn capture(&mut self, reply: &Sender<CaptureResult>) {
         if !self.orders.is_empty() || !self.requests.is_empty() {
             self.tick();
             if let Some(n) = self.net.as_mut() {
@@ -521,8 +519,11 @@ impl Runner {
         self.send_snapshot();
         let (hold, held) = mpsc::channel();
         let tick = self.state.tick;
-        let result = crate::saves::capture(&self.state, self.patrol.as_ref(), anywhere)
-            .map(|doc| Captured { doc, tick, hold });
+        let result = crate::saves::capture(&self.state, self.patrol.as_ref()).map(|doc| Captured {
+            doc,
+            tick,
+            hold,
+        });
         if reply.send(result).is_ok() {
             // Returns when the main thread drops the capture (or never had one).
             let _ = held.recv_timeout(CAPTURE_HOLD);
@@ -627,7 +628,11 @@ impl Runner {
             return true;
         }
         // A headquarters message slows time where the data set says so.
-        let radio_cap = self.limits.radio_message.filter(|_| radio);
+        let radio_cap = radio.then(|| {
+            self.limits
+                .radio_message
+                .unwrap_or(self.limits.radio_report)
+        });
         // The situations that hold a ceiling while they last: land close by, an enemy
         // hunting the boat, contacts, damage, a worn-out crew (reads the state only).
         self.ceiling = self.watch.check(&self.state, &self.limits);

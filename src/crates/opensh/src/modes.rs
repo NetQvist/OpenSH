@@ -158,8 +158,8 @@ const TURN_SPEED: f32 = 0.15;
 const DRAG_SPEED: f32 = 0.008;
 /// Seconds after a drag before the turntable resumes.
 const IDLE_RESUME_S: f32 = 3.0;
-/// Height of an aircraft's model over the sea in the scene, metres above its own size
-/// (*ours*).
+/// Height of an aircraft's still model over the sea in the scene (shown while the unit under
+/// way has no model yet), metres above its own size (*ours*).
 const AIR_CLEARANCE_M: f64 = 20.0;
 
 /// A model request to the loader thread: the model path and equipment date.
@@ -480,17 +480,29 @@ impl MuseumView {
         camera.fov_y = fov_full;
         self.instances.clear();
         let shown = self.scene.as_ref().map(|(s, _)| s.category);
+        // The page's own model is drawn (no scene, or the shown unit not drawn yet).
+        let mut standing = true;
         let lighting = match self.world.as_mut() {
             Some(world) => {
                 world.advance(f64::from(dt));
-                // The model at the scene's origin: a ship or boat riding the waves, an
-                // aircraft over them.
-                let y = match shown {
-                    Some(Category::Aircraft) => f64::from(self.radius) + AIR_CLEARANCE_M,
-                    _ => world.water_height(DVec2::ZERO),
-                };
+                if let Some((view, _)) = &self.scene {
+                    world.show(vfs, view);
+                }
+                // A ship or aircraft is the scene's own unit under way, the camera follows
+                // it; until its model has arrived, and for a boat, the page's model stays
+                // at the scene's origin, a ship or boat riding the waves, an aircraft over
+                // them.
+                let origin = world.shown_origin();
+                standing = origin.is_none();
+                let origin = origin.unwrap_or_else(|| {
+                    let y = match shown {
+                        Some(Category::Aircraft) => f64::from(self.radius) + AIR_CLEARANCE_M,
+                        _ => world.water_height(DVec2::ZERO),
+                    };
+                    DVec3::new(0.0, y, 0.0)
+                });
                 camera.far = crate::view::FAR;
-                let frame = MuseumWorld::frame(camera, DVec3::new(0.0, y, 0.0));
+                let frame = MuseumWorld::frame(camera, origin);
                 world.draw(renderer, vfs, &frame, &mut self.instances)
             }
             None => Lighting {
@@ -498,7 +510,7 @@ impl MuseumView {
                 ..Lighting::default()
             },
         };
-        if let Some((_, s)) = &self.scene {
+        if standing && let Some((_, s)) = &self.scene {
             self.instances.extend_from_slice(&s.instances);
         }
         FrameDesc {
@@ -636,6 +648,8 @@ mod tests {
             model: "x".into(),
             date: 19400101,
             category: Category::Aircraft,
+            class: "x".into(),
+            nation: "x".into(),
         };
         let mut view = MuseumView::new(shown, &vfs, None);
         let home = Orbit::frame(

@@ -138,6 +138,22 @@ fn material_slot(scene: &Scene, model: &Model, id: ObjectId) -> usize {
         .unwrap_or(0)
 }
 
+/// Whether a unit's class has a sinking-effects entry: its `.zon` (next to the model)
+/// holds a `SinkingEffects` body (`notes/formats/zon.md`; stock 49 bodies). Only such ships
+/// shed debris as they go down (twoteam/behaviour_spec_two_team.md 7.1 (A)); false without
+/// a `.zon`.
+pub fn has_sinking_effects(vfs: &Vfs, model: &str) -> bool {
+    let Some(zon) = opensh_vfs::sibling_of(model, "dat", "zon") else {
+        return false;
+    };
+    opensh_assets::shared::unit_scene(vfs, &zon).is_ok_and(|scene| {
+        scene
+            .controllers
+            .iter()
+            .any(|c| c.class == "SinkingEffects")
+    })
+}
+
 /// The debris library assembled, with the root of each debris kind (the roots that draw
 /// something, in node order): the kinds of [`debris_models`] and [`debris_swimmers`].
 fn debris_library(vfs: &Vfs, cache: &mut AssetCache) -> Option<(Model, Vec<usize>)> {

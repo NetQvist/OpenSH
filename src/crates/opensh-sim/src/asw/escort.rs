@@ -83,8 +83,13 @@ const HEDGEHOG_FIX_AGE: f64 = 20.0;
 const APPROACH_LIMIT: f64 = 600.0;
 /// Star shells only below this daylight (0..1). *Guess.*
 const NIGHT: f64 = 0.3;
-/// One star shell per escort this often while it hunts at night (s). *Guess.*
-const STAR_INTERVAL: f64 = 60.0;
+/// One star shell per escort this often while it hunts at night (s): about every ten
+/// minutes (twoteam/behaviour_spec_two_team.md 2.3 (A)), in any year.
+const STAR_INTERVAL: f64 = 600.0;
+/// The same while the escort is engaged (attack runs, guiding a partner), the pace of the
+/// observed night engagement: two shells within about 70 s (`notes/observed/combat/night-escorts.md`);
+/// the interval there is open. *Guess.*
+const STAR_INTERVAL_ENGAGED: f64 = 60.0;
 /// An escort investigating a datum holds off at [`DIRECT_RANGE`] and sweeps this long
 /// before closing it (s). *Guess* (the data's sonar needs minutes on a target:
 /// `documentation/simulation/sensors-periscopes-acoustic.md`, "Acoustic sensors").
@@ -93,9 +98,6 @@ const DWELL: f64 = 300.0;
 /// time) gives up (s). *Guess*: a datum it cannot reach (beyond land, or moving away as
 /// fast as it runs).
 const INVESTIGATE_LIMIT: f64 = 3600.0;
-/// Raspberry star shells burst this far outward of the escort (m). *Guess.*
-const RASPBERRY_OUT: f64 = 1500.0;
-
 /// What an escort is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EscortMode {
@@ -567,18 +569,16 @@ fn misses(state: &SimState, out: &mut Vec<Attacked>) {
 /// ([`MISS_NOTICE`]) the attacked ship's side's escorts within
 /// [`super::AswConfig::alarm_range`] of her get the commander's rough fix as their datum,
 /// one at a time, nearest first, [`ALARM_STEP`] apart (twoteam/behaviour_spec_two_team.md
-/// 2.3 (A)); at night under the Raspberry doctrine a torpedoed ship's convoy escorts fire
-/// star shells outward.
+/// 2.3 (A)); an escort at night fires its star shells over that fix when it starts the hunt
+/// (`think`).
 pub(crate) fn alarms(
     state: &mut SimState,
-    events: &mut Vec<SimEvent>,
+    events: &mut [SimEvent],
     scratch: &mut super::AswScratch,
 ) {
     let tick = state.tick;
     let range = state.asw.config.alarm_range;
-    let doctrine = Doctrine::for_date(state.asw.date);
-    let night = state.sensors.environment.daylight < NIGHT;
-    let super::AswScratch { hits, flares, .. } = scratch;
+    let super::AswScratch { hits, .. } = scratch;
     hits.clear();
     let n = state.units.len();
     for e in events.iter().filter(|e| e.tick == tick) {
@@ -607,7 +607,6 @@ pub(crate) fn alarms(
         });
     }
     misses(state, hits);
-    flares.clear();
     let mut told: Vec<(f64, usize)> = Vec::new();
     for a in hits.iter() {
         let side = state.units[a.victim.index()].side;
@@ -626,34 +625,6 @@ pub(crate) fn alarms(
             let due = Tick(tick.0 + (k as f64 * ALARM_STEP / DT).round() as u64);
             state.asw.rows[i].queued_alarm = Some((due, a.fix));
         }
-        if !(a.hit && doctrine.raspberry && night) {
-            continue;
-        }
-        let Some(convoy) = state.convoy.convoy_of(a.victim) else {
-            continue;
-        };
-        for i in state.live_ids().map(|id| id.index()) {
-            let id = UnitId(i as u32);
-            if state.units[i].side != side
-                || !is_escort(state, i)
-                || state.convoy.convoy_of(id) != Some(convoy)
-                || state.asw.rows[i].mode != EscortMode::Patrol
-                || star_stock(state, id) <= state.asw.rows[i].stars_fired
-            {
-                continue;
-            }
-            let p = state.bodies[i].position;
-            let out = flat(p - a.position);
-            let dir = if out.length() > 1.0 {
-                out.normalize()
-            } else {
-                state.bodies[i].forward()
-            };
-            let r = &mut state.asw.rows[i];
-            r.stars_fired += 1;
-            r.next_star = Tick(tick.0 + (STAR_INTERVAL / DT) as u64);
-            flares.push((id, flat(p + dir * RASPBERRY_OUT)));
-        }
     }
     // Alarms due arrive (the nearest escort's in the tick of the attack).
     for i in state.live_ids().map(|id| id.index()) {
@@ -664,9 +635,6 @@ pub(crate) fn alarms(
             r.queued_alarm = None;
             r.alarm = Some(fix);
         }
-    }
-    for &(escort, position) in flares.iter() {
-        super::fire_star_shell(state, escort, position, events);
     }
 }
 

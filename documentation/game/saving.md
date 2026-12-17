@@ -11,12 +11,11 @@ asks "Overwrite game save?"), **Save and exit** saves and leaves for the main me
 in-game options; OpenSH adds **Save Replay** under them (the game's recording under a name,
 `game/replays.md`, "In the menus"). A game that cannot be saved (none at present) keeps the main menu
 with GO TO GAME. **SAVED MISSIONS** (single mission sub-menu) lists the saves
-(`Page LoadInMission`: Load Save, Delete Save with "Delete game save?"; when saves of the same run (the `[patrol]` source and seed, a career patrol's career file: `saves::run_of`) are later than the chosen one, Load Save asks string 94 and Delete Save string 1778 instead, and a yes removes those later saves too, before loading or with the deleted one). The result lines "Game saved successfully!" and "Save failed!" are strings 3022 and 3023 in the game's message log. Shift+F5 saves to
-`quicksave`, Shift+F9 loads it.
+(`Page LoadInMission`: Load Save, Delete Save with "Delete game save?"; when saves of the same run (the `[patrol]` source and seed, a career patrol's career file: `saves::run_of`) are later than the chosen one, Load Save asks string 94 and Delete Save string 1778 instead, and a yes removes those later saves too, before loading or with the deleted one). The result lines "Game saved successfully!" and "Save failed!" are strings 3022 and 3023 in the game's message log.
 
 - Saves are `<name>.patrol` in the `saves` folder next to the settings file.
-- Saving is refused in danger (`saves.md`, "When saving is allowed"); `--save-anywhere`
-  lifts the rule. The result goes to the message log with the data's strings ("Game saved
+- Saving is never refused for danger (`saves.md`, "When saving is allowed"); there is no
+  quick-save key. The result goes to the message log with the data's strings ("Game saved
   successfully!", "Save failed!" plus the reason; a load error "Error while loading the
   saved game!").
 - Loading rebuilds the scenario from the save's source with its seed on the loader thread

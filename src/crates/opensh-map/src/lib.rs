@@ -271,6 +271,12 @@ pub struct MapState {
     art: MapArt,
     places: Vec<Place>,
     contacts: ContactBook,
+    /// The contact picked by a click on the navigation map (its info lines show).
+    selected: Option<UnitId>,
+    /// The radio contacts to show on the navigation map ([`MapState::set_radio_contacts`]).
+    radio: Vec<contacts::RadioContact>,
+    /// When the map last scrolled at the screen edge (the pace of [`MapState::edge_scroll`]).
+    last_scroll: Option<Instant>,
     /// The land sites of the latest snapshot (`sites`).
     sites: Vec<sites::MapSite>,
     /// The land site last designated on the map for the deck gun.

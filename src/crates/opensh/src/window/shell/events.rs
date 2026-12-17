@@ -188,10 +188,6 @@ impl Shell {
                     tracing::error!("opening the menu: {e:#}");
                 }
             }
-            GameSignal::QuickSave => {
-                let _ = self.save_game(crate::saves::QUICK_SAVE);
-            }
-            GameSignal::QuickLoad => self.quick_load(),
             GameSignal::Debrief => {
                 let summary = self.game.as_ref().and_then(Game::mission_summary);
                 if let Some(model) = summary

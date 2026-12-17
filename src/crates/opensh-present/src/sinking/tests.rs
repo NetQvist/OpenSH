@@ -26,6 +26,7 @@ fn build_from(t: &SinkTracker, units: &[UnitView], time: f64, origin: DVec3) -> 
             SinkModel {
                 break_z: 1.0,
                 has_halves: true,
+                sinking_entry: true,
             },
         ))
     };
@@ -96,34 +97,20 @@ fn deep_wrecks_stay_for_their_aftermath_then_are_dropped() {
         land: Vec::new(),
         clock_shift_s: 0,
     });
-    // Two minutes after the loss her debris and oil are still on the sea.
+    // Two minutes after the loss her oil is still on the sea (seen deep and level at first:
+    // no debris was let go).
     let b = build(&t, std::slice::from_ref(&wreck), 120.0);
     assert_eq!(b.ships.len(), 1);
-    assert!(!b.debris(12).is_empty());
+    assert!(b.debris(12).is_empty());
     assert!(build(&t, &[wreck], AFTERMATH + 1.0).ships.is_empty());
 }
 
-#[test]
-fn debris_stays_on_the_sea_whatever_the_camera_height() {
-    let mut t = SinkTracker::default();
-    let mut hit = ship(true, 0.4, Some(LossMode::Break));
-    hit.position = DVec3::new(1000.0, 0.0, -500.0);
-    t.on_events(&[SimEvent {
-        tick: Tick(0),
-        kind: SimEventKind::Damaged {
-            unit: UnitId(0),
-            integrity: 0.4,
-        },
-    }]);
-    t.on_events(&[SimEvent {
-        tick: Tick(100),
-        kind: SimEventKind::Sunk { unit: UnitId(0) },
-    }]);
-    t.observe(&Snapshot {
+fn snap(tick: u64, units: Vec<UnitView>) -> Snapshot {
+    Snapshot {
         index: Default::default(),
         removed_oil: Vec::new(),
-        tick: Tick(100),
-        units: vec![hit.clone()],
+        tick: Tick(tick),
+        units,
         player: None,
         contacts: Vec::new(),
         depth_charges: Vec::new(),
@@ -132,32 +119,63 @@ fn debris_stays_on_the_sea_whatever_the_camera_height() {
         hazards: Default::default(),
         land: Vec::new(),
         clock_shift_s: 0,
-    });
-    let world = |time: f64, origin: DVec3| -> Vec<DVec3> {
-        build_from(&t, std::slice::from_ref(&hit), time, origin)
-            .debris(12)
-            .iter()
-            .map(|p| origin + p.transform.w_axis.truncate().as_dvec3())
-            .collect()
+    }
+}
+
+#[test]
+fn debris_is_let_go_only_where_the_waterline_crosses_the_deck() {
+    let build_with = |t: &SinkTracker, u: &UnitView, entry: bool| {
+        let poses = [UnitPose::of(u)];
+        let model = |_: &UnitView| {
+            Some((
+                HullShape::from_half_extents(Vec3::new(9.5, 10.0, 70.0)),
+                SinkModel {
+                    break_z: 1.0,
+                    has_halves: false,
+                    sinking_entry: entry,
+                },
+            ))
+        };
+        t.build(&ShipsInput {
+            time: 100.0,
+            units: std::slice::from_ref(u),
+            poses: &poses,
+            origin: DVec3::ZERO,
+            wind: Vec3::ZERO,
+            model: &model,
+        })
     };
-    // The camera moves (and climbs) between two frames: the debris stays put.
-    let low = world(90.0, DVec3::new(900.0, 3.0, -450.0));
-    let high = world(90.0, DVec3::new(1200.0, 450.0, -700.0));
-    assert!(low.len() >= 6, "{}", low.len());
-    assert_eq!(low.len(), high.len());
-    for (a, b) in low.iter().zip(&high) {
-        assert!((*a - *b).length() < 0.05, "{a} {b}");
+    let hurt = |pitch: f64, y: f64| UnitView {
+        pitch,
+        position: DVec3::new(1000.0, y, -500.0),
+        ..ship(true, 0.4, None)
+    };
+    // Going down by the bow: the deck line crosses the water, pieces are let go for
+    // the deck points that went under (about one per 4 m of deck).
+    let mut t = SinkTracker::default();
+    t.observe(&snap(0, vec![hurt(0.0, 0.0)]));
+    t.observe(&snap(100, vec![hurt(0.2, 0.0)]));
+    t.observe(&snap(200, vec![hurt(-0.2, 0.0)]));
+    let b = build_with(&t, &hurt(-0.2, 0.0), true);
+    let n = b.debris(12).len();
+    assert!(n > 5 && n < 35, "{n}");
+    // The pieces float on the sea where the ship was, not high up.
+    for p in b.debris(12) {
+        assert!(p.transform.w_axis.y < 0.05, "{:?}", p.transform.w_axis);
     }
-    // Landed: every piece floats low at sea level (world y 0), none at the camera's
-    // height.
-    for p in &high {
-        let float = f64::from(opensh_render::sinking::DEBRIS_FLOAT);
-        assert!(p.y > -float - 0.05 && p.y < 0.05, "{p}");
-    }
-    // Right after the hit: on ballistic arcs from the ship, within reach of a throw.
-    for p in world(1.5, DVec3::new(0.0, 300.0, 0.0)) {
-        assert!(p.y > -0.05 && p.y < 40.0, "{p}");
-        let off = DVec3::new(p.x - 1000.0, 0.0, p.z + 500.0).length();
-        assert!(off < 100.0, "{off}");
-    }
+    // A class without a sinking entry sheds none.
+    assert!(
+        build_with(&t, &hurt(-0.2, 0.0), false)
+            .debris(12)
+            .is_empty()
+    );
+    // A ship that sinks level: the whole deck line goes under at once; none.
+    let mut t = SinkTracker::default();
+    t.observe(&snap(0, vec![hurt(0.0, 0.0)]));
+    t.observe(&snap(100, vec![hurt(0.0, -20.0)]));
+    assert!(
+        build_with(&t, &hurt(0.0, -20.0), true)
+            .debris(12)
+            .is_empty()
+    );
 }

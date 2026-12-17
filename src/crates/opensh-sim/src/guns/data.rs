@@ -171,6 +171,15 @@ pub struct GunParams {
     pub traverse_speed: f64,
     /// Elevation limits (degrees).
     pub elevation: (f64, f64),
+    /// Elevating speed (degrees per second; `obj_Turret.Elevation.speed`, *data*; a mount
+    /// without one elevates at its training speed, *ours*).
+    pub elevation_speed: f64,
+    /// How far off the solution in training the mount still fires (degrees;
+    /// `Fire.trav_tolerance`, *data*; without one [`DEFAULT_TOLERANCE`]).
+    pub train_tolerance: f64,
+    /// How far off the solution in elevation the mount still fires (degrees;
+    /// `Fire.elev_tolerance`, *data*; without one [`DEFAULT_TOLERANCE`]).
+    pub elevation_tolerance: f64,
     /// Barrels (muzzles).
     pub barrels: u32,
     /// Magazine.
@@ -346,6 +355,9 @@ impl GunParams {
             traverse: (0.0, 360.0),
             traverse_speed: if role == GunRole::Surface { 10.0 } else { 90.0 },
             elevation,
+            elevation_speed: if role == GunRole::Surface { 10.0 } else { 90.0 },
+            train_tolerance: DEFAULT_TOLERANCE,
+            elevation_tolerance: DEFAULT_TOLERANCE,
             barrels: 1,
             ammo: ammo
                 .into_iter()
@@ -370,6 +382,10 @@ impl GunParams {
         }
     }
 }
+
+/// Firing tolerance of a mount whose data gives none (degrees, training and elevation).
+/// *Ours* (the middle of the data's 0–15).
+pub const DEFAULT_TOLERANCE: f64 = 5.0;
 
 /// Seconds per round of a gun whose data gives none (`recoil_time` and `reload_time`
 /// missing or 0), by its bore (m; [`calibre_in_name`]) and role. *Guesses* after historical
@@ -622,6 +638,15 @@ impl GunLibrary {
             .get("Fire.effect")
             .and_then(Value::as_id)
             .and_then(|id| self.effects.get(&id.0).cloned());
+        let traverse_speed = t
+            .number("obj_Turret.Traverse.speed")
+            .filter(|v| *v > 0.0)
+            .unwrap_or(10.0);
+        let tolerance = |k: &str| {
+            t.number(k)
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(DEFAULT_TOLERANCE)
+        };
         GunParams {
             name: name.to_string(),
             role,
@@ -634,11 +659,14 @@ impl GunLibrary {
                 t.number("obj_Turret.Traverse.min").unwrap_or(0.0),
                 t.number("obj_Turret.Traverse.max").unwrap_or(360.0),
             ),
-            traverse_speed: t
-                .number("obj_Turret.Traverse.speed")
-                .filter(|v| *v > 0.0)
-                .unwrap_or(10.0),
+            traverse_speed,
             elevation,
+            elevation_speed: t
+                .number("obj_Turret.Elevation.speed")
+                .filter(|v| *v > 0.0)
+                .unwrap_or(traverse_speed),
+            train_tolerance: tolerance("Fire.trav_tolerance"),
+            elevation_tolerance: tolerance("Fire.elev_tolerance"),
             barrels,
             ammo,
             table: RangeTable::new(muzzle_speed, max_range, angle, elevation.1.max(1.0)),

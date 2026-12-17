@@ -53,7 +53,7 @@ fn check(
     after: u64,
 ) {
     let profile = SaveProfile::new("test");
-    let body = saves::capture(state, patrol.as_ref(), true).unwrap();
+    let body = saves::capture(state, patrol.as_ref()).unwrap();
     let text = saves::compose(&source, "", &body, &profile);
     let file = saves::parse(&text, &profile).unwrap_or_else(|e| panic!("{label}: {e}"));
     assert_eq!(file.source, source);
@@ -180,25 +180,15 @@ fn real_saves_chosen_boat_resumes_identically() {
     );
 }
 
-/// Saving waits for the opening and refuses a running torpedo; with `anywhere` it saves.
+/// Saving is never refused for danger: even at the mission's opening it saves.
 #[test]
 #[ignore]
-fn real_saves_refused_in_danger() {
+fn real_saves_never_refused_in_danger() {
     let Some((_, vfs)) = opensh_testkit::first_set() else {
         return;
     };
-    let mut state = opensh_sim::asw::slice_escort_scenario(&vfs, 2)
+    let state = opensh_sim::asw::slice_escort_scenario(&vfs, 2)
         .unwrap()
         .state;
-    let refused = saves::capture(&state, None, false).unwrap_err();
-    assert_eq!(
-        refused,
-        saves::Refused::Danger(opensh_sim::save::SaveBlock::Opening)
-    );
-    assert!(saves::capture(&state, None, true).is_ok());
-    run(&mut state, None, 130);
-    eprintln!(
-        "after the opening: {:?}",
-        opensh_sim::save::save_block(&state)
-    );
+    assert!(saves::capture(&state, None).is_ok());
 }

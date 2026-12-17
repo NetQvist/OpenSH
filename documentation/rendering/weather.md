@@ -35,7 +35,7 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
 - `Weather` (plain data, `Copy`): cloud cover 0..1, `CloudKind` (Broken, Overcast, Storm:
   optical depth 10 / 24 / 60, base 1500 / 700 / 450 m, map tile 7 / 12 / 12 km), cloud base,
   fog visibility (m, Koschmieder 3.912 / V) and fog scale height, `PrecipitationKind` (None,
-  Rain, Snow) and intensity 0..1, surface wetness 0..1, wind vector (m/s, towards), time and
+  Rain, Snow; the game's weather never chooses snow, the kind is kept for tools) and intensity 0..1, surface wetness 0..1, wind vector (m/s, towards), time and
   origin. `Weather::preset(WeatherPreset)`: clear, partly, overcast, fog, rain, storm, snow.
   `Weather::effective_visibility_m()` is the sea-level visibility from fog, precipitation and
   spray together, computed by `opensh_core::visibility` (shared with the simulation); the
@@ -129,7 +129,7 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
 | `Fog` 0..3 | None, Light, Medium, Heavy | visibility 20 / 12 / 10 / 2.1 km; level 0 haze scale height 400 m, levels 1..3 sea fog 200 m | names Likely (order of strings); distances **guess** (20 km = the simulation's default visibility; history for thick fog) |
 | `Clouds` 0..2 | Clear, Partial, Overcast | cover 0 / 0.5 / 1; 2 → overcast deck | Likely |
 | `Precip` 0..2 | None, Medium, Heavy | intensity 0 / 0.5 / 1, rain; any rain raises cover to ≥ 0.85 (overcast deck; heavy → storm deck); rain visibility 12 → 1.5 km, wetness 0.5–1 | names Likely; physics of rain visibility; deck rule **guess** |
-| `SeaType` 150 + month not June–Sept. | — | snow instead of rain (visibility 4 → 0.5 km) | **guess** (no snow string or texture in the data) |
+| `SeaType` 150 (Arctic) | — | its own colour tables; the same rain as elsewhere, never snow in any month | twoteam/behaviour_spec_two_team.md 5.6 (A); the data has no snow string, texture or effect |
 | `WindHeading`, `WindSpeed` | — | wind towards the heading (as the game's sea); rain slant, cloud drift, spray haze above 11 m/s (full at 25 m/s, 2.5 km) | towards/from Unknown; spray **guess** |
 
 `FogRand`, `CloudsRand`, `PrecipRand`, `WindRand` and `WeatherRndInterval` (weather changes
@@ -211,7 +211,7 @@ during the mission) belong to the simulation; the renderer only draws the curren
   08:00 and 16:00; ours was 207 into the sun; *our fit*, daylight comparison), and not
   under the data's sky, whose fog is the tables' colour as stored (the original's heavy
   fog towards the sun is not brighter: `notes/observed/presentation/clouds.md`).
-- **Rain and snow**: GPU particles (no buffers; position from a hash of the instance
+- **Rain and snow** (snow only for tools: the game's weather never chooses it): GPU particles (no buffers; position from a hash of the instance
   index, wrapped in a 24 m (rain) or 16 m (snow) box around the camera, falling at
   5.5–9 m/s or 0.7–1.3 m/s. Snow drifts with 0.7 × the wind. Rain starts with
   wind × |wind| / 45 m/s (`wx_rain_velocity`). From 6 to 15 m/s it blends to
@@ -327,7 +327,7 @@ is −`--yaw`. Screenshots (`tools/local/weather/`, 1280×720, the 7C unit, ocea
 
 Compared with the original's storm (observed screenshots, `notes/observed/presentation/storm.md`): flat blue-grey overcast
 (ours ≈ 85, 88, 98 at the top), slanted white streaks over the whole view, horizon lost in
-grey haze, no glint, no lightning (ours strikes in a full storm only, `storm.md`) — matching. Not matching yet: the original's night sea is
+grey haze, no glint, no lightning (ours strikes only under a full overcast from April to early October, `storm.md`) — matching. Not matching yet: the original's night sea is
 brighter than its sky (sRGB ≈ 9, 17, 24 against 4, 5, 7, `notes/observed/presentation/environment.md`); ours is darker
 than the sky.
 

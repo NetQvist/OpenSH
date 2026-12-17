@@ -14,7 +14,7 @@ shows); the 3D view keeps running underneath. Sources: `notes/manual/sensors-and
 | `opensh-map/src/state.rs` | Opening and closing, the snapshot update (tracks, torpedo tracks, contacts, the navigator), cameras and zoom levels |
 | `opensh-map/src/input.rs` | Keys, mouse (press, drag, click, wheel), OpenSH's tool strip, the original page's tool buttons (`press_tool`), send to TDC |
 | `opensh-map/src/render.rs` | `render`/`draw`: the layers in order; title, tool cursor, scale bar, tool helper, info panel, compass rose |
-| `opensh-map/src/chart.rs` | The navigation map's chart: tinted paper, sea and land, the cached marks layer (grid, patrol area, places) |
+| `opensh-map/src/chart.rs` | The navigation map's chart: tinted paper, sea and land, the cached marks layer (grid, places) |
 | `opensh-map/src/overlays.rs` | Sound bearings, radar, contacts (both maps), range rings, tracks, plotted course, the TDC's solution, the own boat |
 | `opensh-map/src/drawings.rs` | The tools' drawings, finished and in progress: marks, ruler (`ruler_dots`), dividers, protractor, timed speed |
 | `opensh-map/src/symbols.rs`, `opensh-map/src/text.rs`, `opensh-map/src/palette.rs`, `opensh-map/src/places.rs` | Unit symbols, hulls and art blits; number formats and scale-bar labels; colours; the ports shown |
@@ -74,7 +74,7 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   scale (at most 320 tiles; missing tiles are rendered on several threads), so a pan
   reuses them. The chart is built in two layers (*ours*): the paper times the tints (row
   bands on several threads, the tints of each relief byte worked out once) and, over it,
-  the marks (naval grid, prime meridian and equator, labels, patrol area, places) on a
+  the marks (naval grid, prime meridian and equator, labels, places) on a
   transparent layer drawn for one camera. The composed chart is cached until the view,
   page rectangle or goal changes. While the chart is dragged the marks layer moves with
   it by whole pixels and is redrawn at most every 250 ms (`MARKS_REFRESH`) and once the
@@ -100,14 +100,20 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   replaces the squares: lines 50 layout pixels apart on the plane (`PixPerUnit`), every
   fifth darker (`MinorSqrs`), no labels. No graticule; the prime meridian blue and the
   equator red, translucent.
-- **Patrol area**: the career's goal square (`PatrolBoard.goal`, via
-  `BoardReader::goal` into `MapState::goal` when the game starts) outlined in red with a
-  light fill and its name in the pencil face (*ours*: not observed).
+- **Patrol area**: not drawn (twoteam/behaviour_spec_two_team.md 8.11, A: the orders name
+  the square only). The career's goal square (`PatrolBoard.goal`, via `BoardReader::goal`
+  into `MapState::goal`) still decides which large squares carry their two-digit numbers.
 - **Places**: harbours with `ShowOnMap` (`Locations.cfg`, one per name) as the city dot
   and a blue name, from `CityZoom` (10 000) down, as observed; red for an enemy port: the
   nearest naval base within 0.3° in the campaign's land layer (`Campaign_LND.mis`,
   `Class=NavalBase`) active at the mission's start has side 0 (British, American, ...;
   German bases are side 2). Observed: Southend and Dover red.
+- **Radio contacts** (`MapState::set_radio_contacts`, `contacts::RadioContact`): a report
+  heard shows on the navigation map as a symbol at the reported position within the
+  data's `Display Range To Important / Opportunity Radio Contacts` of the boat, fading
+  evenly over `Decay Time For Important / Opportunity Radio Contacts`; they show also with
+  "No map contact update" (8.8, A). The map crate has the drawing; the window does not feed
+  it yet.
 - **Scale bar** at the chart's lower left (27, 51 layout pixels from the corner): always
   250 layout pixels in five parts (one major square of the net), labelled in whole units,
   metres below a 10 km bar, else km (string 2698): `0 25 50 75 100 125 KM` at 500,
@@ -118,17 +124,23 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   its track dashed.
 - **Contacts** (`opensh-map/src/contacts.rs`): only the crew's knowledge — held contacts
   (`Snapshot::contacts`, at their last known position) and the sound man's bearings
-  (`PlayerView::sound_contacts`, a dashed line from the boat as long as the range word's
-  band: 1/3/8 km, *ours*) and, while the radar is on and working, its beam (a green line
+  (`PlayerView::sound_contacts`, a dashed line from the boat towards the contact as long as
+  the contact's true range give or take about 10 %, a factor of 0.9 to 1.1 fixed per
+  contact: twoteam/behaviour_spec_two_team.md 8.8, A; a contact the snapshot lacks falls
+  back to the range word's band, 1/3/8 km, *ours*) and, while the radar is on and working, its beam (a green line
   from the boat to the set's range) and its contacts not also in sight (green squares at
   the echo's bearing and range; `PlayerView::radar`, *ours*: the original's radar plot is
   not observed; the radio man reports new ones, "Radar contact, sir! Bearing NNN! <range>
   range!", string 814, spoken as "Single contact", the bearing and the range, and the receiver "Detecting radar signals!", 817). Type and side as the lookouts see them; course and speed only
   while in sight. A fix is current while the reported position is the unit's this tick;
-  otherwise the symbol fades and shows its age (`12 min`); contacts the sensors dropped
+  while the sensors hold a contact its symbol shows in full. Once they drop it the symbol
+  fades evenly to nothing over the decay time, counted from the moment it was dropped, with
+  no step and no age label (twoteam/behaviour_spec_two_team.md 8.8, D/A); a contact never
+  fixed currently has an unknown side and is grey (*ours*: the grey shade and which contacts
+  count as unknown). Contacts the sensors dropped
   stay remembered for the set's `Contacts.cfg` decay time (*data*: `Decay Time For Precise Sensor Contacts` 60 s after a current fix, `... Imprecise ...` 600 s for one only ever estimated; the same in all sets; which is which is *ours*). Symbols: the data's `Gui/Units` art by
   `Maps.cfg` `MatSymb<type><size>` (warship diamond, merchant square, submarine circle,
-  aircraft triangle) tinted by side (enemy red, own blue, neutral green: *ours*), wrecks
+  aircraft triangle) tinted by side (enemy red, own blue, neutral green, unknown grey: *ours*), wrecks
   the destroyed marks; below `SymbolZoom` (10) each contact as its hull; from `GroupsZoom`
   (100) contacts of one type and side within 16 layout pixels (`GROUP_RADIUS_PX`, *guess*: no data value) share one symbol sized by their number against the data's `Single` / `Small` / `Medium` / `Large Contact Min Size` (stock 1/3/7/13, OAE and GWX 1/4/8/16; single and small share the small art, medium and large take `MatSymb` slots 2 and 3: *ours*) with the count, so a convoy shows as the group the crew
   sees. A current single contact gets a 10-minute course vector when
@@ -232,7 +244,14 @@ hand until another is chosen; its picture from `Menu/MouseCurs` (`Mouse.cfg` nam
 spots: Line, Compass, Course, Pencil, Protractor, Eraser, Square for the timed speed) is
 drawn at the cursor and the window's cursor hidden meanwhile. Left click uses the tool; a
 drag with the ruler or the dividers draws from the press; after the release the far end keeps following the cursor and the next click ends it (observed; two clicks do the same), other drags of
-more than 4 px pan; the wheel zooms at the cursor; Tab / Shift+Tab step through the zoom
+more than 4 px pan; the arrow keys scroll the view by a tenth of the screen's shorter
+side and the view scrolls at 500 px/s while the pointer rests in the 3 px edge of the
+screen (both maps; twoteam/behaviour_spec_two_team.md 8.10, A; the step and speed are *ours*,
+`opensh-map/src/input.rs`); a click on a contact with no tool in hand (navigation map)
+picks it: a ring and a few lines beside it, what it is, its bearing and range from the boat
+and, while its fix is current, its speed and course (8.9, A; its sensor ranges as faint grey
+circles are not drawn: the snapshot carries no sensor ranges per unit); a click elsewhere
+puts the pick down; the wheel zooms at the cursor; Tab / Shift+Tab step through the zoom
 levels; right click cancels the drawing, then puts the tool down (with no tool it does
 nothing, as observed); Esc does the same and then closes the map; F5/F6 again closes it,
 F2/F3/F4/F12 leave it for that view. The newest drawing is red, earlier ones black with
@@ -280,8 +299,7 @@ ours draws the regular bands everywhere (`tools/local/game/map2/sbs_z1.jpg`). Th
 drawer's tab and buttons are the HUD's (it lowers on hover, as observed); friendly ships'
 blue symbols carry no fading line; the thin grey ellipse round the boat at the far zooms is
 not copied;
-The observation settles the eraser (a click on a mark removes it, a drag over it does not) and Clear map (removes the marks); what else the eraser removes, and the tool helper (the original showed nothing 2 s after it was chosen; OpenSH's shows the next step) are not settled; the patrol-area
-marking, warship and stale contacts, sound bearings and grouping thresholds are not
+The observation settles the eraser (a click on a mark removes it, a drag over it does not) and Clear map (removes the marks); what else the eraser removes, and the tool helper (the original showed nothing 2 s after it was chosen; OpenSH's shows the next step) are not settled; the warship and stale contacts, sound bearings and grouping thresholds are not
 observed (the contact colours and the "No map contact update" option are: enemy red, own
 blue, nothing drawn with the option); the attack map's land and grid when zoomed out;
 search patterns; a loader thread for chart cells; a navigator for headless scripts.

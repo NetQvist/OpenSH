@@ -44,28 +44,32 @@ fn boat_at(x: f64, coast: Option<f64>) -> SimState {
 }
 
 #[test]
-fn land_distance_finds_the_nearest_ring() {
-    assert_eq!(land_distance(&boat_at(0.0, Some(1500.0))), Some(LAND_RANGE));
-    assert_eq!(land_distance(&boat_at(0.0, Some(800.0))), Some(1000.0));
-    assert_eq!(land_distance(&boat_at(0.0, Some(0.0))), Some(0.0));
-    assert_eq!(land_distance(&boat_at(0.0, Some(5000.0))), None);
-    assert_eq!(land_distance(&boat_at(0.0, None)), None);
+fn land_is_looked_for_ahead_on_the_course() {
+    // Land from x = 1500; the boat at the origin.
+    let mut east = boat_at(0.0, Some(1500.0));
+    assert!(!land_ahead(&east), "stopped: only 200 m ahead");
+    let boat = east.player().unwrap();
+    east.bodies[boat.index()].heading = std::f64::consts::FRAC_PI_2;
+    east.bodies[boat.index()].speed = 7.0;
+    assert!(land_ahead(&east), "200 m + 200 s x 7 m/s reaches the coast");
+    east.bodies[boat.index()].speed = 4.0;
+    assert!(!land_ahead(&east), "1000 m ahead: not yet");
+    east.bodies[boat.index()].speed = 7.0;
+    east.bodies[boat.index()].heading = 3.0 * std::f64::consts::FRAC_PI_2;
+    assert!(!land_ahead(&east), "turned away: clear at once");
+    assert!(!land_ahead(&boat_at(0.0, None)), "no floor known");
 }
 
 #[test]
-fn land_holds_the_ceiling_until_it_clears() {
+fn land_holds_only_while_it_is_ahead() {
     let l = limits();
     let mut w = CompressionWatch::default();
-    w.land(None);
+    w.land(false);
     assert_eq!(w.ceiling(&l), None, "open sea");
-    w.land(Some(LAND_CLEAR_RANGE));
-    assert_eq!(w.ceiling(&l), None, "beyond the range: not yet");
-    w.land(Some(1000.0));
-    assert_eq!(w.ceiling(&l), Some(4), "inside: held");
-    w.land(Some(2500.0));
-    assert_eq!(w.ceiling(&l), Some(4), "between the ranges: still held");
-    w.land(None);
-    assert_eq!(w.ceiling(&l), None, "cleared: released");
+    w.land(true);
+    assert_eq!(w.ceiling(&l), Some(4), "land ahead: held");
+    w.land(false);
+    assert_eq!(w.ceiling(&l), None, "turned away: released at once");
 }
 
 #[test]
@@ -80,18 +84,19 @@ fn starting_in_port_is_held_at_once() {
 }
 
 #[test]
-fn being_hunted_holds_until_a_quiet_spell() {
+fn being_hunted_holds_without_a_hold_time() {
     let l = limits();
     let mut w = CompressionWatch::default();
-    let t = |s: u64| Tick(s * u64::from(TICKS_PER_SECOND));
-    w.hunted(t(0), false);
-    assert_eq!(w.ceiling(&l), None);
-    w.hunted(t(10), true);
+    w.hunted(true);
     assert_eq!(w.ceiling(&l), Some(32), "hunted: held");
-    w.hunted(t(20), false);
-    assert_eq!(w.ceiling(&l), Some(32), "lost briefly: still held");
-    w.hunted(t(10 + 121), false);
-    assert_eq!(w.ceiling(&l), None, "quiet for long enough: released");
+    w.hunted(false);
+    assert_eq!(w.ceiling(&l), None, "no hold time");
+    w.prayed(true);
+    assert_eq!(
+        w.ceiling(&l),
+        Some(l.pray_state),
+        "hunted by an escort or depth-charged"
+    );
 }
 
 #[test]
@@ -108,7 +113,7 @@ fn contacts_hold_while_held_and_the_minimum_lifts_them() {
     l.minimum_on = true;
     w.contacts(true, true);
     assert_eq!(w.ceiling(&l), Some(128), "the minimum lifts the contacts");
-    w.land(Some(0.0));
+    w.land(true);
     assert_eq!(w.ceiling(&l), Some(4), "not the other situations");
 }
 
@@ -116,15 +121,15 @@ fn contacts_hold_while_held_and_the_minimum_lifts_them() {
 fn the_lowest_ceiling_holds() {
     let l = limits();
     let mut w = CompressionWatch::default();
-    w.land(Some(0.0));
-    w.hunted(Tick(0), true);
+    w.land(true);
+    w.hunted(true);
     assert_eq!(w.ceiling(&l), Some(4));
     w.set_damage_and_crew(true, false);
     assert_eq!(w.ceiling(&l), Some(1));
     w.set_damage_and_crew(false, true);
     assert_eq!(w.ceiling(&l), Some(1));
     w.set_damage_and_crew(false, false);
-    w.land(None);
+    w.land(false);
     assert_eq!(w.ceiling(&l), Some(32));
 }
 
@@ -132,10 +137,12 @@ fn the_lowest_ceiling_holds() {
 fn the_check_reads_the_state_on_its_interval() {
     let l = limits();
     let mut state = boat_at(0.0, Some(3500.0));
+    let boat = state.player().unwrap();
+    state.bodies[boat.index()].heading = std::f64::consts::FRAC_PI_2;
     let mut w = CompressionWatch::default();
     assert_eq!(w.check(&state, &l), None, "clear");
-    // Land moves in (a new floor), the next land check is 10 s later.
-    state.set_seabed(Some(Arc::new(Coast(1500.0))));
+    // Land moves in (a new floor), the next land check is 1 s later.
+    state.set_seabed(Some(Arc::new(Coast(150.0))));
     let mut events = Vec::new();
     let mut held = None;
     for _ in 0..LAND_CHECK_SECONDS * u64::from(TICKS_PER_SECOND) {

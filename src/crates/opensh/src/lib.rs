@@ -49,7 +49,7 @@
 //! | [`debug_weather`] | The debug panel for weather and time (Ctrl+F9 with `--debug`) |
 //! | [`map`] | `opensh_map` re-exported: navigation map (F5) and attack map (F6); [`map::course`] the navigator, [`map::tools`] the plotting tools, [`map::view`] map geometry, [`map::terrain`] the chart, [`map::grid`] the naval grid and graticule, [`map::contacts`] the crew's contacts, [`map::style`] `Maps.cfg` and the map art, [`map::font`] the bitmap fonts, [`map::draw`] the 2D raster |
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
-//! | [`saves`] | Patrol saves of the running game: save, load, quick save |
+//! | [`saves`] | Patrol saves of the running game: save, load |
 //! | [`replay`] | Replays: recording the start and the orders, playback, the in-step check |
 //! | [`net_game`] | Multiplayer: the session, the battle's start, lockstep on the simulation thread, results |
 //! | [`loss`] | The boat lost: the results page's cause line, the camera circling the wreck |

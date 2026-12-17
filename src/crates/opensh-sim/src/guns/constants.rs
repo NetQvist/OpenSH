@@ -8,10 +8,18 @@ use super::*;
 /// 2026-12-13: "about 10 shots").
 pub const VOLLEY_MAX: u32 = 10;
 
-/// A mount at or below this health is badly damaged: it fires what is in its ready-use
-/// load and falls silent, reloading no more (the observer, 2026-12-13; the threshold is the
-/// equipment's "not working" level, `damage`'s 30 %).
-pub const MOUNT_DISABLED: f64 = 0.3;
+/// A mount at or below this health is out of action: it fires what is in its ready-use
+/// load and falls silent, reloading no more (the observer, 2026-12-13). The threshold, about
+/// 60 % damage, is twoteam/behaviour_spec_two_team.md 6.10 (A) (no data key holds it).
+pub const MOUNT_DISABLED: f64 = 0.4;
+
+/// Whether a ship's gun mounts are under water, so out of action
+/// (twoteam/behaviour_spec_two_team.md 6.10 (A)): she has settled until a mount's height
+/// above her waterline ([`MUZZLE_HEIGHT`]; ships carry no mount positions) is below the sea,
+/// or she has rolled past her beam ends.
+pub fn mounts_awash(body: &crate::state::Body) -> bool {
+    body.position.y + MUZZLE_HEIGHT <= 0.0 || body.roll.abs() >= std::f64::consts::FRAC_PI_2
+}
 
 /// Chance that a shell striking a ship's hull hits one of its gun mounts (*guess*: the
 /// mounts are a small share of the hull's side).

@@ -129,11 +129,13 @@ pub(super) fn run_events(
                         },
                     );
                 }
-                if command & CMD_FAIL != 0 {
-                    settle(s, i, ObjectiveStatus::Failed, state.tick, events);
-                }
+                // One event doing both: complete wins (twoteam/behaviour_spec_two_team.md
+                // 9.2d (A)); a settled objective ignores the second.
                 if command & CMD_COMPLETE != 0 {
                     settle(s, i, ObjectiveStatus::Complete, state.tick, events);
+                }
+                if command & CMD_FAIL != 0 {
+                    settle(s, i, ObjectiveStatus::Failed, state.tick, events);
                 }
             }
             Action::Objective(None, _) | Action::Nothing => {}
@@ -182,8 +184,14 @@ pub(super) fn deliver(s: &mut MissionScript, state: &SimState, events: &mut Vec<
         else {
             continue;
         };
-        if *repeated && !listen {
-            waiting.push(e);
+        if !listen {
+            // Repeated messages wait until received; a non-repeating one that cannot be
+            // received at that moment is lost (twoteam/behaviour_spec_two_team.md 9.5 (A)).
+            if *repeated {
+                waiting.push(e);
+            } else {
+                tracing::info!(text = %text, "mission: message lost (cannot receive)");
+            }
             continue;
         }
         tracing::info!(text = %text, "mission: message");
@@ -211,11 +219,7 @@ pub(super) fn settle_status(s: &mut MissionScript, state: &SimState, events: &mu
     let lost = s.player.is_some()
         && s.players()
             .all(|p| !state.units[p.index()].alive && !state.units[p.index()].removed);
-    let primaries = || {
-        s.objectives
-            .iter()
-            .filter(|o| o.importance == Importance::Primary)
-    };
+    let primaries = || s.objectives.iter().filter(|o| o.counts_as_primary());
     let status = if lost {
         MissionStatus::BoatLost
     } else if primaries().any(|o| o.status == ObjectiveStatus::Failed) {

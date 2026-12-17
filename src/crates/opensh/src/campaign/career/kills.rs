@@ -30,12 +30,23 @@ impl CareerRun {
             if u.alive
                 || u.removed
                 || u.player
-                || !matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
+                || !matches!(
+                    u.kind,
+                    UnitKind::Ship | UnitKind::Submarine | UnitKind::Aircraft
+                )
                 || self.counted.contains(&id)
             {
                 continue;
             }
             self.counted.insert(id);
+            // An aircraft the player shot down counts for `CompletedPatrol` only
+            // (twoteam/behaviour_spec_two_team.md 4.3 (D/A)).
+            if u.kind == UnitKind::Aircraft {
+                if self.credit.hit(id) {
+                    self.tracker.aircraft_kills += 1;
+                }
+                continue;
+            }
             if !self.credit.hit(id) {
                 tracing::debug!("career: {} lost, not the player's", u.name);
                 continue;
@@ -92,6 +103,20 @@ impl CareerRun {
         }
     }
 
+    /// Headquarters' delayed answer to a status report, when due: "Keep up the good work!"
+    /// for a patrol with tonnage sunk, "Be more aggressive!" without.
+    fn status_reply_due(&mut self, t: CampaignTime) {
+        let tonnage = self
+            .tracker
+            .kills
+            .iter()
+            .any(|k| k.side == KillSide::Allied && k.tonnage > 0.0);
+        if let Some(line) = self.status_replies.due(t, tonnage, &self.texts) {
+            self.radio(t, line);
+            self.post();
+        }
+    }
+
     /// One check at simulation time `now` (patrol start = 0 s); returns what happened.
     pub fn after_tick(
         &mut self,
@@ -110,6 +135,7 @@ impl CareerRun {
         self.next_check = now + CHECK_INTERVAL;
         let t = start.plus_minutes(now / 60.0);
         self.count_kills(state, vfs, catalog, t);
+        self.status_reply_due(t);
         let player = state.player().filter(|p| state.units[p.index()].alive);
         let Some(player) = player else {
             if self.had_player {

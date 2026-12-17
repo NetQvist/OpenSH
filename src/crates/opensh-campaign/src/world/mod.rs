@@ -19,6 +19,7 @@
 pub mod attacks;
 pub mod land;
 pub mod orders;
+pub mod pack_gate;
 pub mod reports;
 pub mod resupply;
 mod save;
@@ -38,6 +39,7 @@ pub(crate) use orders::line as roll_line;
 pub use orders::{
     AtBoat, InterceptOrder, OpenSea, OrderEvent, Pack, PackRules, RadioLine, WorldOrders,
 };
+pub use pack_gate::PackConditions;
 pub use reports::{
     ContactKind, ContactReport, ContactReports, ContactSize, ContactSizes, FriendlyBoat,
     RadioContacts, ReportScan, Reporter, nearest_contact_line, nearest_radio_contact,

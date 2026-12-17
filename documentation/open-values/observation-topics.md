@@ -57,7 +57,7 @@ a neighbouring part of the topic only.
 - Fog: [rendering-world.md](rendering-world.md) lines 9 and 10, [sensors.md](sensors.md) line 22.
 - The night sky: [rendering-world.md](rendering-world.md) lines 6 and 11.
 - The moon: [guesses-audit.md](guesses-audit.md) line 33 (moon weight and cloud thresholds), [sensors.md](sensors.md) line 24.
-- Snow: partly, [rendering-world.md](rendering-world.md) line 9 (snow rule); no falling-snow effect is listed.
+- Snow: none in any set (twoteam/behaviour_spec_two_team.md 5.6 (A)); the game never draws it.
 - Lightning: [rendering-world.md](rendering-world.md) line 23.
 - Rain: [rendering-world.md](rendering-world.md) line 16.
 - Whitecaps: [motion.md](motion.md) line 20.

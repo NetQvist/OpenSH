@@ -488,6 +488,9 @@ impl Renderer {
         if ocean {
             self.ocean
                 .record_blend(device, queue, encoder, motion, main);
+            if main {
+                self.ocean.record_foam(queue, encoder, self.effects.time);
+            }
         }
         let terrain = !indoor && self.terrain.prepare(device, queue, camera, aspect);
         (ocean, terrain)

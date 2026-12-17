@@ -43,6 +43,15 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         if r.mode == AirMode::Attack && r.phase == AttackPhase::Run {
             release(state, id, events);
         }
+        // Flown into the sea (twoteam/behaviour_spec_two_team.md 11.4 (A)).
+        let body = &state.bodies[i];
+        if body.position.y < parts::CRASH_HEIGHT
+            && body.vertical_speed < 0.0
+            && state.air.rows[i].mode != AirMode::Landed
+        {
+            bring_down(state, id, None, events);
+            continue;
+        }
         if state.air.rows[i].fuel <= 0.0 {
             land(state, id, events, true);
         }

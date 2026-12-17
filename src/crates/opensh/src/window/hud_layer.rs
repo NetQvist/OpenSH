@@ -165,6 +165,34 @@ impl Game {
                         None => tracing::debug!("crew page: no compartment {to:?}"),
                     }
                 }
+                P::FreeSlot { member, to } => {
+                    if let Some(to) =
+                        opensh_hud::game_hud::compartment_named(self.log.messages(), &to)
+                    {
+                        self.order(Action::Crew(opensh_sim::crew::CrewCommand::MoveMember {
+                            member,
+                            to,
+                        }));
+                    }
+                }
+                P::CrewToQuarters(name) => {
+                    if let Some(c) =
+                        opensh_hud::game_hud::compartment_named(self.log.messages(), &name)
+                    {
+                        self.order(Action::Crew(opensh_sim::crew::CrewCommand::ToQuarters(c)));
+                    }
+                }
+                P::CrewMoveRoom { from, to } => {
+                    let m = self.log.messages();
+                    if let (Some(from), Some(to)) = (
+                        opensh_hud::game_hud::compartment_named(m, &from),
+                        opensh_hud::game_hud::compartment_named(m, &to),
+                    ) {
+                        self.order(Action::Crew(
+                            opensh_sim::crew::CrewCommand::MoveCompartment { from, to },
+                        ));
+                    }
+                }
                 P::HydrophoneNextType => self.hydrophone_next_type(),
                 P::HydrophoneAccept => self.hydrophone_accept(),
                 P::BuryDead => {
@@ -463,6 +491,14 @@ impl Game {
                         was || (used && !self.input.dragging)
                     }
                 }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } => {
+                let (x, y) = at(self.input.last_cursor);
+                self.hud_input(Input::SecondaryDown { x, y })
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let (x, y) = at(self.input.last_cursor);

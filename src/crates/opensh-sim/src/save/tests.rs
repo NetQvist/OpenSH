@@ -125,14 +125,6 @@ fn missing_fields_name_section_and_key() {
 }
 
 #[test]
-fn saving_waits_for_the_opening_and_needs_a_boat() {
-    let mut a = scenario();
-    assert_eq!(save_block(&a), Some(SaveBlock::Opening));
-    run(&mut a, (OPENING_SECONDS as u64 + 1) * 20);
-    assert_eq!(save_block(&a), Some(SaveBlock::NoBoat));
-}
-
-#[test]
 fn a_released_unit_saves_smaller_and_loads_back() {
     let mut a = scenario();
     run(&mut a, 600);

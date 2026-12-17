@@ -49,6 +49,8 @@ pub(crate) enum Purpose {
     /// Whether a headquarters pack message or the player's report is lost, and how late a
     /// pack message comes.
     PackRadio = 20,
+    /// Whether a pack forms on a report inside the window's tapering ends.
+    PackWindow = 21,
 }
 
 /// A stream of draws keyed by a seed and identity words.

@@ -245,8 +245,7 @@ pub(super) fn start_weather(
     origin: WorldPos,
 ) {
     state.sensors.sky = sky_clock(start_utc, origin, &weather);
-    state.sensors.environment.visibility =
-        weather_visibility(&weather, Some(h.sea_type), Some(h.month));
+    state.sensors.environment.visibility = weather_visibility(&weather);
     // The weather changes from here by the header's rules (`weather`).
     state.weather = Some(
         crate::weather::DynamicWeather::new(weather, crate::weather::WeatherRules::from_header(h))

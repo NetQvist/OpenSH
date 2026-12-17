@@ -2,9 +2,10 @@
 //!
 //! Saved, per unit: every mount's rounds left per magazine slot, rounds in the clip and
 //! volley, health, cooldown, target, land-site target, laying time, training,
-//! range-estimate bias, rounds fired, volleys at the target and the kind loaded; the stations' fire modes, ordered
+//! elevation, range-estimate bias, rounds fired, volleys at the target and the kind loaded; the stations' fire modes, ordered
 //! targets and sites, chosen ammunition and manned flags; a dive waiting for the gun crews
-//! to get below; the player flag; and the shells in flight.
+//! to get below; the player flag; and the shells in flight (a round at aircraft with its
+//! flight: position, velocity, drag, fuse and range).
 //!
 //! Left out: the gun parameters (`Mount::gun`, `Arc` data from the library), the library,
 //! the AI gunnery constants and the storm limit (read from the data by `equip`).
@@ -16,7 +17,7 @@ use opensh_save::persist::{join, load_option_with, load_slice, save_option, save
 use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct, persist_variants};
 
 use super::data::{AmmoDamage, AmmoKind};
-use super::{FireMode, GunState, GunStation, Mount, Row, Shell, ShellOutcome};
+use super::{FireMode, Flight, GunState, GunStation, Mount, Row, Shell, ShellOutcome};
 use crate::state::UnitId;
 use crate::time::Tick;
 
@@ -49,6 +50,8 @@ persist_struct!(Mount {
     site,
     laid_at,
     train,
+    // Saves before the crew's elevation was kept have none.
+    elevation [if_saved],
     bias,
     fired,
     volleys,
@@ -62,6 +65,15 @@ persist_variants!(ShellOutcome {
     Water as "water",
     Site { site, hit } as "site",
     Air as "air",
+    Flak as "flak",
+});
+
+persist_struct!(Flight {
+    at,
+    velocity,
+    drag,
+    fuse,
+    reach,
 });
 
 impl Default for Shell {
@@ -78,6 +90,7 @@ impl Default for Shell {
             outcome: ShellOutcome::Water,
             damage: AmmoDamage::SMALL,
             effect: 0.0,
+            flight: None,
         }
     }
 }
@@ -94,6 +107,8 @@ persist_struct!(Shell {
     outcome,
     damage,
     effect,
+    // Saves before rounds at aircraft flew as shells have none.
+    flight [if_saved],
 });
 
 impl Persist for Row {
@@ -171,6 +186,17 @@ mod tests {
             },
             Shell {
                 outcome: ShellOutcome::Site { site: 4, hit: true },
+                ..Shell::default()
+            },
+            Shell {
+                outcome: ShellOutcome::Flak,
+                flight: Some(Flight {
+                    at: DVec3::new(1.0, 250.5, -3.0),
+                    velocity: DVec3::new(10.0, 400.25, -600.0),
+                    drag: 1.5e-4,
+                    fuse: 3.75,
+                    reach: 3000.0,
+                }),
                 ..Shell::default()
             },
             Shell::default(),

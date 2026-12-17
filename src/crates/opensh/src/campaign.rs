@@ -671,6 +671,7 @@ fn group_report(
         ships: alive.len(),
         size,
         reporter,
+        warship: !alive.is_empty() && count(ShipCategory::Warship) >= alive.len(),
     })
 }
 

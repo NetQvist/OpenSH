@@ -9,6 +9,11 @@ impl World {
         })
     }
 
+    /// The key `unit`'s model is stored under ([`PreparedModel::with_key`] builds one for it).
+    pub fn model_key(&self, unit: &UnitView) -> String {
+        self.unit_key(unit)
+    }
+
     /// The slot of `key`, made (unloaded) when new.
     pub(super) fn slot_of(&mut self, key: &str, kind: SlotKind) -> ModelHandle {
         if let Some(&h) = self.by_key.get(key) {

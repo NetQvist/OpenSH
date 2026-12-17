@@ -140,6 +140,14 @@ impl OceanPass {
             levels: level_offsets(&state.patches[..state.count], camera_world, n),
             whitecap: self.whitecap.uniform(),
         };
+        // The whitecaps' foam history round the camera ([1] yz its corner, w 1 / its side;
+        // 0: none).
+        if self.whitecap.lingers() {
+            let [x, z, inv] = self.foam_history.place(camera_world);
+            u.whitecap[1][1..].copy_from_slice(&[x, z, inv]);
+        } else {
+            self.foam_history.reset();
+        }
         for i in 0..state.count {
             let patch = state.patches[i];
             let [ox, oz] = cascade_offset(camera_world, patch, n);

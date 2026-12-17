@@ -533,7 +533,7 @@ fn heavy_fog_limits_sighting_to_the_fog_range() {
     let f = mis::parse(text.as_bytes()).unwrap();
     let base = build_scenario(&f, 1, hand_class, |_| None).state;
     let v = base.sensors.environment.visibility;
-    let want = opensh_core::visibility::mission_visibility_m(3, 0, 7.0, Some(0), Some(6));
+    let want = opensh_core::visibility::mission_visibility_m(3, 0, 7.0);
     assert_eq!(v, want);
     assert!((v - 2_100.0).abs() < 20.0, "{v}");
     let player = base.player().unwrap();

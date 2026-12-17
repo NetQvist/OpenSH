@@ -128,8 +128,7 @@ pub(crate) fn slice_units(vfs: &Vfs, seed: u64) -> Result<Scenario, MissionError
     report.spawned = 2;
     state.sea = sea::Sea::from_weather(&SLICE_WEATHER, seed, sea::WaveConfig::load(vfs));
     state.sensors.sky = sky_clock(SLICE_START_UTC, origin, &SLICE_WEATHER);
-    state.sensors.environment.visibility =
-        weather_visibility(&SLICE_WEATHER, None, Some(SLICE_START_UTC.1));
+    state.sensors.environment.visibility = weather_visibility(&SLICE_WEATHER);
     // The slice's weather stays as it is (no variation).
     state.weather = Some(
         crate::weather::DynamicWeather::new(SLICE_WEATHER, crate::weather::WeatherRules::default())

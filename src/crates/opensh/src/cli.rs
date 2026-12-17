@@ -92,11 +92,6 @@ pub struct Args {
     /// careers folder next to the settings file, print what was not carried over, and exit.
     #[arg(long, conflicts_with_all = ["mission", "scenario", "campaign", "menu", "menu_script", "replay", "record"])]
     pub import_career: Option<PathBuf>,
-    /// Allow saving (the in-game Save and the quick save, Shift+F5) in danger too: near
-    /// hunting or alerted enemies, with a torpedo running, in a mission's opening
-    /// (`documentation/saves.md`, "When saving is allowed").
-    #[arg(long)]
-    pub save_anywhere: bool,
     /// Wind speed in m/s (0–15), overriding the mission's (sea state; a testing aid).
     #[arg(long)]
     pub wind: Option<f64>,

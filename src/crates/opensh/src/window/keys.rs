@@ -219,19 +219,11 @@ impl Game {
             .then_some(GameSignal::None)
     }
 
-    /// Debug markers (Shift+F12), quick save and quick load.
+    /// Debug markers (Shift+F12). There is no quick-save key.
     fn shell_key(&mut self, code: KeyCode, _: &mut Option<&mut GameAudio>) -> Option<GameSignal> {
         if code == KeyCode::F12 && self.input.shift {
             self.scene.markers = !self.scene.markers;
             return Some(GameSignal::None);
-        }
-        // Quick save and load (ours; Shift+F5 and Shift+F9 are free in the command tables
-        // of all three data sets).
-        if self.input.shift && !self.input.ctrl && code == KeyCode::F5 {
-            return Some(GameSignal::QuickSave);
-        }
-        if self.input.shift && !self.input.ctrl && code == KeyCode::F9 {
-            return Some(GameSignal::QuickLoad);
         }
         None
     }

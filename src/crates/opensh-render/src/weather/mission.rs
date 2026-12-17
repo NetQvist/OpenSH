@@ -61,8 +61,8 @@ impl Weather {
     /// The weather a mission starts with (`notes/formats/mis/README.md`; mapping and confidence in
     /// `documentation/rendering/weather.md`, "Weather and night"). Out-of-range levels are clamped.
     /// Precipitation always comes from a deck: with `Precip` > 0 the cover is at least 0.85,
-    /// overcast for medium and a storm deck for heavy. Snow instead of rain in the Arctic
-    /// sea type from October to May (*guess*: the data has no temperature).
+    /// overcast for medium and a storm deck for heavy. Rain in every sea and month, the Arctic
+    /// included (no snow in any set: twoteam/behaviour_spec_two_team.md 5.6 (A)).
     pub fn from_mission(m: &MissionWeather) -> Self {
         let level = |v: i64, n: usize| v.clamp(0, n as i64 - 1) as usize;
         let fog = level(m.fog, FOG_LEVEL_VISIBILITY_M.len());
@@ -83,11 +83,8 @@ impl Weather {
             } else {
                 CloudKind::Overcast
             };
-            precipitation =
-                match visibility::Precipitation::of_mission(m.precip, m.sea_type, m.month) {
-                    visibility::Precipitation::Snow => PrecipitationKind::Snow,
-                    _ => PrecipitationKind::Rain,
-                };
+            // Rain in every sea and month (no snow in any set).
+            precipitation = PrecipitationKind::Rain;
         }
         let speed = if m.wind_speed.is_finite() {
             m.wind_speed.max(0.0) as f32

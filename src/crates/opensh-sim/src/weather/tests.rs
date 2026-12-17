@@ -270,10 +270,10 @@ fn saved_weather_resumes() {
 }
 
 #[test]
-fn snow_in_the_arctic_winter() {
+fn rain_not_snow_in_the_arctic_winter() {
     let w = DynamicWeather::new(levels(0, 2, 2, 5.0), WeatherRules::default())
         .with_region(Some(visibility::ARCTIC_SEA_TYPE), Some(1));
-    assert_eq!(w.precipitation(), Precipitation::Snow);
+    assert_eq!(w.precipitation(), Precipitation::Rain);
     let w = w.with_region(Some(0), Some(1));
     assert_eq!(w.precipitation(), Precipitation::Rain);
 }

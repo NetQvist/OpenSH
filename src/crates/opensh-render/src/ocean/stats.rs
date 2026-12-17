@@ -107,6 +107,24 @@ pub fn whitecap_coverage(u: f32) -> f32 {
     prev.1
 }
 
+/// [`whitecap_coverage`] with the set's own onset: none up to `onset` (m/s; 0 or below the
+/// table's own: the table alone), the table's coverage ramped in linearly over
+/// [`WHITECAP_ONSET_RAMP`] above it. The sets' onsets: stock 9, OAE 7, GWX 5 m/s
+/// (twoteam/behaviour_spec_two_team.md 5.10 (A); no data key holds them,
+/// `opensh_app::foam::WHITECAP_ONSET_M_S`).
+pub fn whitecap_coverage_above(u: f32, onset: f32) -> f32 {
+    let c = whitecap_coverage(u);
+    if onset.is_nan() || onset <= WHITECAP_ONSET {
+        return c;
+    }
+    c * ((u - onset) / WHITECAP_ONSET_RAMP).clamp(0.0, 1.0)
+}
+
+/// Wind (m/s) over which whitecaps ramp in above a set's onset
+/// ([`whitecap_coverage_above`]): *our choice*, so the stock sea keeps the observed few per
+/// cent at 10 m/s (`notes/observed/presentation/sea-state.md`) one m/s above its 9 m/s onset.
+pub const WHITECAP_ONSET_RAMP: f32 = 1.0;
+
 /// Wind speed (m/s at 10 m) below which there are no whitecaps (history: open-ocean
 /// observations put the onset of breaking at 3 to 4 m/s; the original shows none at 3 m/s).
 pub const WHITECAP_ONSET: f32 = 3.5;

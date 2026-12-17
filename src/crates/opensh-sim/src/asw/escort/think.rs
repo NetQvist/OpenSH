@@ -176,7 +176,13 @@ pub(super) fn think_one(
         && horizontal_hypot(row.datum - body.position) <= star_range
     {
         row.stars_fired += 1;
-        row.next_star = Tick(tick.0 + (STAR_INTERVAL / DT) as u64);
+        let engaged = matches!(row.mode, EscortMode::Attack | EscortMode::Direct);
+        let every = if engaged {
+            STAR_INTERVAL_ENGAGED
+        } else {
+            STAR_INTERVAL
+        };
+        row.next_star = Tick(tick.0 + (every / DT) as u64);
         pending.flares.push((id, row.datum));
     }
 

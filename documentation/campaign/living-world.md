@@ -66,10 +66,13 @@ from the small, medium and large sizes. The reporter: a friendly
 submarine in the same group (the packs place German boats, `VIIC/41` and `Resupply Uboat`,
 inside Allied convoy templates as shadowers: *data*), else the nearest friendly boat
 within the long contact range (`[ContactRange] Long`, *data*), else headquarters. Ranges
-(*data*): a boat's own report is heard within `Display Range To Opportunity Radio
-Contacts`; headquarters' reports, and a boat's sighting farther off, which headquarters
-relays, within `Display Range To Important Radio Contacts`. That "important" means
-headquarters-relayed is our reading of the key names. Values per set: `open-values.md`.
+(*data* keys, the rule by target kind twoteam/behaviour_spec_two_team.md 4.6 (D/A)):
+ordinary ships and convoys are reported within `Display Range To Opportunity Radio
+Contacts`, warships (a single warship, a task force) within `Display Range To Important
+Radio Contacts` (`RadioContacts::range_m`, `ContactReport::warship`); a boat's own report is
+heard within the opportunity range, a sighting farther off comes relayed by headquarters.
+How long a report stands still goes by the reporter (the important decay for headquarters,
+the opportunity decay for a boat). Values per set: `open-values.md`.
 Text: headquarters' convoy and task-force reports in the data's "Convoy sighted.|Estimated
 speed %d knots.|Estimated course %d degrees." (4202) / "Task Force sighted. ..." (4203)
 with "%s. Position %s" (4201, the size word with the ship count and the grid); single
@@ -133,6 +136,16 @@ numbers are ours, `open-values.md`; deterministic from the seed, `Purpose::PackL
   the 48 h wait (4885–4887). The triggers are ours (the data gives only the lines).
 - The data's lines speak of no meeting grid, so the pack gathers at the contact, not at a
   grid.
+- *When a pack forms* (`world::pack_gate`; numbers from the two-team specification
+  4.14 (A), not observed, `open-values/audio-ui-campaign.md`; the packs' documents and the
+  data carry none): none before 20 August 1940 or from 1 October 1943, with the chance
+  rising linearly over 30 days (*guess*) from each end; none while the boat's own report is
+  made above 13 kt, within 3 days of the last pack that formed, or in wind of
+  `PackRules::storm_wind`; at most 5 boats (the nearest by arrival), which come into the
+  bubble 25 km from the convoy, spread evenly round it (`PACK_SPAWN_M`). A refused pack is
+  the "attack alone" case. The wind and speed are set by the game each update
+  (`WorldOrders::conditions`, not saved). Not applied: the spec's "mainly North Atlantic
+  lanes" (the open-sea rule stays).
 
 **The player's contact report** (`PatrolRequest::ContactReport`, the radio room's "Send
 contact report", 2906): the group in play nearest the boat within the long contact range is

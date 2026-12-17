@@ -44,17 +44,18 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 );
                 hit_mount(state, s.shooter, t, charge, k as u64);
             }
+            // A round that met an aircraft in flight (`flak`): it bursts on it, its burst
+            // reaching any other aircraft close by.
             (ShellOutcome::Aircraft, Some(t)) if state.units[t.index()].alive => {
-                let position = state.bodies[t.index()].position;
                 events.push(SimEvent {
                     tick,
                     kind: SimEventKind::ShellHit {
                         shooter: s.shooter,
                         target: t,
-                        position,
+                        position: s.end,
                     },
                 });
-                crate::air::hit(state, t, s.effect, Some(s.shooter), events);
+                flak::burst_on_aircraft(state, &s, Some(t), events);
             }
             (ShellOutcome::Site { site, hit: true }, _) => crate::land::shell_on_site(
                 state,
@@ -77,13 +78,22 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 });
                 crate::land::near_miss(state, s.end, s.effect, &s.damage, events);
             }
-            (ShellOutcome::Air, _) => events.push(SimEvent {
-                tick,
-                kind: SimEventKind::ShellBurst {
-                    position: s.end,
-                    air: true,
-                },
-            }),
+            // An air burst (its fuse or the end of its range): the burst reaches the
+            // aircraft within its radius.
+            (ShellOutcome::Air | ShellOutcome::Flak, _) => {
+                let mut s = s;
+                if let Some(f) = s.flight.filter(|_| s.outcome == ShellOutcome::Flak) {
+                    s.end = f.at;
+                }
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::ShellBurst {
+                        position: s.end,
+                        air: true,
+                    },
+                });
+                flak::burst_on_aircraft(state, &s, None, events);
+            }
             _ => events.push(SimEvent {
                 tick,
                 kind: SimEventKind::ShellBurst {

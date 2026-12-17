@@ -63,9 +63,11 @@ pub(super) fn load_model(
     morph_rigs.add_tower_crews(&model, towers, &importer);
     let pennant_points = opensh_assets::pennants::pennant_points(&model);
     let mut roles = Vec::new();
+    let sinking_entry = opensh_fxdata::sinking::has_sinking_effects(vfs, path);
     let mut sink = SinkModel {
         break_z: shape.centre.z,
         has_halves: false,
+        sinking_entry,
     };
     if let Some((whole, halves)) = load_halves(vfs, cache, path, &model) {
         let world = node_transforms(&model);
@@ -96,6 +98,7 @@ pub(super) fn load_model(
         sink = SinkModel {
             break_z: break_z(&halves).unwrap_or(shape.centre.z),
             has_halves: true,
+            sinking_entry,
         };
     }
     let scene = importer.finish();
@@ -151,6 +154,7 @@ pub(super) fn build_weapon(model: &Model, label: &str, start: Instant) -> BuiltM
         sink: SinkModel {
             break_z: shape.centre.z,
             has_halves: false,
+            sinking_entry: false,
         },
         shape,
         propellers: props,
@@ -254,6 +258,12 @@ impl std::fmt::Debug for PreparedModel {
 }
 
 impl PreparedModel {
+    /// The model stored under `key` ([`World::model_key`]) instead of its path.
+    pub fn with_key(mut self, key: String) -> Self {
+        self.path = key;
+        self
+    }
+
     /// Builds the unit model at `path` with the equipment of `date` (`YYYYMMDD`) without
     /// the GPU: the CPU half of [`World::prepare`], for a worker thread.
     pub fn build(vfs: &Vfs, cache: &mut AssetCache, path: &str, date: u32) -> Self {

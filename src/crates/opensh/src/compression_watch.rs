@@ -2,7 +2,8 @@
 //! situation lasts (`documentation/simulation/attention.md`, "Game-side triggers"): land
 //! close to the player's boat (`Main.cfg [TIME COMPRESSION] LandProximity`), an enemy
 //! hunting her (`HunterState`), a contact held on an enemy ship or submarine
-//! (`EnemyDetected`) or aircraft (`AirEnemyDetected`), damage still going on
+//! (`EnemyDetected`) or aircraft (`AirEnemyDetected`), an escort hunting her or depth
+//! charges falling (`PrayState`), damage still going on
 //! (`CriticalDamage`) and a station worn out (`CrewEfficiency`). While a situation lasts the
 //! compression cannot be raised past its value; when it ends the player may raise it again
 //! (nothing raises it by itself). ADR 0010: the simulation never reads the compression; this
@@ -10,16 +11,16 @@
 //! through `opensh_sim::attention::player_detected`, the player's sensor tracks, damage and
 //! crew) and never changes it, so a run's results are the same with or without it.
 //!
-//! Each situation is checked on its own interval (the land every [`LAND_CHECK_SECONDS`], the
-//! hunt, contacts and damage every [`FAST_CHECK_SECONDS`], the crew every
-//! [`CREW_CHECK_SECONDS`]); the ceiling in between is the last one found. Land and the hunt
-//! hold with a hysteresis: land until none is within [`LAND_CLEAR_RANGE`], the hunt until no
-//! enemy held the boat for [`HUNTED_CLEAR_SECONDS`]. The ceilings hold from the first check
-//! after a start or a load: a patrol that starts in port is near land.
+//! Each situation is checked on its own interval (the land and the hunt, contacts and damage
+//! every second, the crew every [`CREW_CHECK_SECONDS`]); the ceiling in between is the last
+//! one found. Each ceiling lasts only while its cause lasts (no hold time; land is looked
+//! for ahead on the course, [`land_ahead`], so turning away clears it). The ceilings hold
+//! from the first check after a start or a load: a patrol that starts in port is near land.
 
 use glam::DVec2;
 use opensh_sim::crew::{Compartment, EfficiencyLevel};
-use opensh_sim::{Side, SimState, TICKS_PER_SECOND, Tick, UnitKind};
+use opensh_sim::state::ClassParams;
+use opensh_sim::{Side, SimState, TICKS_PER_SECOND, UnitId, UnitKind};
 
 use crate::profile::CompressionLimits;
 
@@ -30,57 +31,87 @@ pub const LAND_PROXIMITY: u32 = 4;
 pub const HUNTER_STATE: u32 = 32;
 /// `CrewEfficiency` when neither the data nor the profile gives it (1 in all three sets).
 pub const CREW_EFFICIENCY: u32 = 1;
-/// `PrayState` when neither the data nor the profile gives it (8 in all three sets). Read,
-/// not applied (`documentation/open-values.md`).
+/// `PrayState` when neither the data nor the profile gives it (8 in all three sets). Held
+/// while the boat is hunted by an escort or depth-charged ([`prayed_on`]).
 pub const PRAY_STATE: u32 = 8;
 
-/// Land within this of the player's boat holds compression at `LandProximity`
-/// (metres; *our choice*: the manual says "close proximity to ... land", no set's data
-/// gives a distance; `documentation/open-values.md`).
-pub const LAND_RANGE: f64 = 2000.0;
-/// Land counts as cleared, ending the land ceiling, when none is within this (metres;
-/// *our choice*, the hysteresis).
-pub const LAND_CLEAR_RANGE: f64 = 3000.0;
-/// Water shallower than this counts as land (metres; *our choice*: shoals and sandbanks
-/// the boat cannot cross surfaced).
-pub const SHALLOWS: f64 = 5.0;
-/// Bearings sampled on each ring around the boat (every 30°).
-const BEARINGS: usize = 12;
-/// Rings sampled out to [`LAND_CLEAR_RANGE`] (metres).
-const RINGS: [f64; 4] = [500.0, 1000.0, LAND_RANGE, LAND_CLEAR_RANGE];
-/// Simulation seconds between land checks (at ×1024 a boat at 8 kn moves about 40 m).
-pub const LAND_CHECK_SECONDS: u64 = 10;
+/// The look-ahead along the course, metres (twoteam/behaviour_spec_two_team.md 1.6 (A):
+/// "about 200 m"; no data key carries it; `documentation/open-values/sensors.md`).
+pub const LOOK_AHEAD_METRES: f64 = 200.0;
+/// The look-ahead in seconds of travel at the present speed (twoteam/behaviour_spec_two_team.md
+/// 1.6 (A): "about 200 s").
+pub const LOOK_AHEAD_SECONDS: f64 = 200.0;
+/// The sea floor ahead within this of the keel counts as land, metres
+/// (twoteam/behaviour_spec_two_team.md 1.6 (A): "about 5 m of keel depth").
+pub const KEEL_CLEARANCE: f64 = 5.0;
+/// Spacing of the floor samples along the look-ahead (metres; *our choice*).
+const SAMPLE_STEP: f64 = 100.0;
+/// Simulation seconds between land checks (turning away clears it at once, so every second).
+pub const LAND_CHECK_SECONDS: u64 = 1;
 /// Simulation seconds between checks of the hunt, the contacts and the damage.
 pub const FAST_CHECK_SECONDS: u64 = 1;
 /// Simulation seconds between checks of the crew (fatigue changes over minutes).
 pub const CREW_CHECK_SECONDS: u64 = 10;
-/// Seconds without an enemy holding the boat before the hunted ceiling ends (*our choice*).
-pub const HUNTED_CLEAR_SECONDS: f64 = 120.0;
+/// Depth charges within this of the player's boat count as falling on her (metres; *our
+/// choice*, the attention range of explosions, `opensh_sim::attention::EXPLOSION_RANGE`).
+pub const CHARGE_RANGE: f64 = opensh_sim::attention::EXPLOSION_RANGE;
 
-/// The nearest land or shallows within [`LAND_CLEAR_RANGE`] of the player's boat, by the
-/// rings sampled (metres; `None`: none found, no boat or no floor known).
-pub fn land_distance(state: &SimState) -> Option<f64> {
-    let player = state.player()?;
+/// Whether the sea floor along the player's course ahead comes within [`KEEL_CLEARANCE`] of
+/// her keel: the floor sampled from the boat out to [`LOOK_AHEAD_METRES`] plus
+/// [`LOOK_AHEAD_SECONDS`] of travel at her speed, in the direction she moves (land is a
+/// floor above the sea). False with no boat or no floor known.
+pub fn land_ahead(state: &SimState) -> bool {
+    let Some(player) = state.player() else {
+        return false;
+    };
     if !state.seabed.has_source() {
-        return None;
+        return false;
     }
-    let p = state.bodies[player.index()].position;
-    let here = DVec2::new(p.x, p.z);
-    let shallow = |q: DVec2| {
+    let body = &state.bodies[player.index()];
+    let keel = match &state.class_of(player).params {
+        ClassParams::Submarine(p) => p.keel_depth(body),
+        _ => body.depth(),
+    };
+    let here = DVec2::new(body.position.x, body.position.z);
+    let f = body.forward();
+    let dir = DVec2::new(f.x, f.z) * body.speed.signum();
+    let reach = LOOK_AHEAD_METRES + LOOK_AHEAD_SECONDS * body.speed.abs();
+    let steps = (reach / SAMPLE_STEP).ceil() as usize;
+    (0..=steps).any(|i| {
+        let d = (i as f64 * SAMPLE_STEP).min(reach);
+        let q = here + dir * d;
         state
             .seabed
             .depth_at(q.x, q.y)
-            .is_some_and(|d| d < SHALLOWS)
-    };
-    if shallow(here) {
-        return Some(0.0);
-    }
-    RINGS.into_iter().find(|&r| {
-        (0..BEARINGS).any(|i| {
-            let a = i as f64 * std::f64::consts::TAU / BEARINGS as f64;
-            shallow(here + DVec2::new(a.sin(), a.cos()) * r)
-        })
+            .is_some_and(|floor| floor - keel < KEEL_CLEARANCE)
     })
+}
+
+/// An enemy escort hunts the player's boat or depth charges are in the water near her
+/// (`PrayState`; twoteam/behaviour_spec_two_team.md 1.6 (A): "hunted or depth-charged").
+pub fn prayed_on(state: &SimState) -> bool {
+    let Some(player) = state.player() else {
+        return false;
+    };
+    let side = state.units[player.index()].side;
+    let p = state.bodies[player.index()].position;
+    let hunting = state.units.iter().enumerate().any(|(i, u)| {
+        u.alive
+            && !u.removed
+            && u.side != side
+            && u.side != Side::Neutral
+            && state.asw.escort(UnitId(i as u32)).is_some_and(|e| {
+                e.target == Some(player) && e.mode != opensh_sim::asw::EscortMode::Patrol
+            })
+    });
+    hunting
+        || state.asw.charges().iter().any(|c| {
+            state
+                .units
+                .get(c.escort.index())
+                .is_some_and(|u| u.side != side)
+                && (c.position.x - p.x).hypot(c.position.z - p.z) <= CHARGE_RANGE
+        })
 }
 
 /// The enemy contacts the player's boat holds on its sensor tracks: (a ship or submarine,
@@ -158,12 +189,12 @@ pub fn crew_exhausted(state: &SimState) -> bool {
 /// thread keeps one; the soak's pilot too).
 #[derive(Debug, Clone, Default)]
 pub struct CompressionWatch {
-    /// Land within [`LAND_RANGE`], until none within [`LAND_CLEAR_RANGE`].
+    /// Land ahead on the course ([`land_ahead`]).
     land: bool,
-    /// An enemy holds the boat, or did within [`HUNTED_CLEAR_SECONDS`].
+    /// An enemy holds the boat.
     hunted: bool,
-    /// When an enemy last held the boat (simulation seconds).
-    last_hunted: Option<f64>,
+    /// An escort hunts the boat or depth charges fall ([`prayed_on`]).
+    pray: bool,
     /// A contact held on an enemy ship or submarine.
     ship_contact: bool,
     /// A contact held on an enemy aircraft.
@@ -190,11 +221,12 @@ impl CompressionWatch {
         let every = |s: u64| tick + s * u64::from(TICKS_PER_SECOND);
         if tick >= self.next_land {
             self.next_land = every(LAND_CHECK_SECONDS);
-            self.land(land_distance(state));
+            self.land(land_ahead(state));
         }
         if tick >= self.next_fast {
             self.next_fast = every(FAST_CHECK_SECONDS);
-            self.hunted(state.tick, opensh_sim::attention::player_detected(state));
+            self.hunted(opensh_sim::attention::player_detected(state));
+            self.prayed(prayed_on(state));
             let (ship, air) = player_contacts(state);
             self.contacts(ship, air);
             self.damaged = critical_damage(state);
@@ -215,6 +247,7 @@ impl CompressionWatch {
         [
             self.land.then_some(limits.land_proximity),
             self.hunted.then_some(limits.hunter_state),
+            self.pray.then_some(limits.pray_state),
             self.ship_contact.then(|| contact(limits.enemy_detected)),
             self.air_contact.then(|| contact(limits.air_enemy_detected)),
             self.damaged.then_some(limits.critical_damage),
@@ -226,25 +259,19 @@ impl CompressionWatch {
         .map(|c| c.max(1))
     }
 
-    /// One land check: `distance` to the nearest land or shallows found (`None`: none
-    /// within [`LAND_CLEAR_RANGE`]).
-    pub fn land(&mut self, distance: Option<f64>) {
-        if distance.is_some_and(|d| d <= LAND_RANGE) {
-            self.land = true;
-        } else if distance.is_none_or(|d| d > LAND_CLEAR_RANGE) {
-            self.land = false;
-        }
+    /// One land check: land `ahead` on the course (no hold: turning away clears it).
+    pub fn land(&mut self, ahead: bool) {
+        self.land = ahead;
     }
 
-    /// One hunted check at `tick`: `hunted` while an enemy holds the boat.
-    pub fn hunted(&mut self, tick: Tick, hunted: bool) {
-        let now = tick.seconds();
-        if hunted {
-            self.last_hunted = Some(now);
-        }
-        self.hunted = self
-            .last_hunted
-            .is_some_and(|t| now - t < HUNTED_CLEAR_SECONDS);
+    /// One hunted check: an enemy holds the boat (no hold time).
+    pub fn hunted(&mut self, hunted: bool) {
+        self.hunted = hunted;
+    }
+
+    /// One pray check: an escort hunts the boat or depth charges fall.
+    pub fn prayed(&mut self, pray: bool) {
+        self.pray = pray;
     }
 
     /// One contact check: an enemy ship or submarine held, an enemy aircraft held.

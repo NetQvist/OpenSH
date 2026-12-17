@@ -188,3 +188,69 @@ fn gpu_hidden_world_draws_only_the_interface() {
     r.set_world_hidden(false);
     assert_eq!(shown, r.render_image(&scene.frame(cam), 96, 54).unwrap());
 }
+
+#[test]
+fn gpu_whitecap_foam_lingers_after_the_folds() {
+    // The foam history (`documentation/rendering/ocean.md`, "Foam rise and fade"): its step
+    // runs between frames on the effects clock; the first frame starts from the folds, so
+    // it shows what the folds alone show, and later steps keep a picture.
+    let Some(mut r) = renderer() else { return };
+    let sea = opensh_ocean::SeaState::wind(WIND, DVec2::new(0.8, -0.6));
+    let field =
+        opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1).expect("field");
+    let (ga, gb) = (field.evaluate(60.0, 4), field.evaluate(61.0, 4));
+    let scene = r
+        .upload_scene(&SceneDesc {
+            lighting: Lighting::daylight(sun_direction(160.0, 35.0), SkyDesc::default()),
+            ..Default::default()
+        })
+        .unwrap();
+    let cam = Camera::look_at(
+        Vec3::new(0.0, 12.0, 0.0),
+        Vec3::new(30.0, -30.0, -100.0),
+        DEFAULT_FOV_Y,
+        0.5,
+        100_000.0,
+    );
+    let shot = |r: &mut Renderer, grids: &opensh_ocean::FieldGrids, time: f64| {
+        r.set_ocean(Some(&frame(grids))).unwrap();
+        r.set_effects(Some(&opensh_render::EffectsFrame {
+            time,
+            ..Default::default()
+        }));
+        r.render_image(&scene.frame(cam), 160, 90).unwrap()
+    };
+    let instant = shot(&mut r, &ga, 0.0);
+    r.set_whitecap_foam(opensh_render::WhitecapFoam {
+        rise: 1.2,
+        fall: 0.4,
+        ..Default::default()
+    });
+    assert_eq!(
+        instant,
+        shot(&mut r, &ga, 1.0),
+        "a fresh history adds nothing"
+    );
+    // A second on (stock's rates): the foam of the folds passed still shows (lighter).
+    let later = shot(&mut r, &gb, 2.0);
+    r.set_whitecap_foam(opensh_render::WhitecapFoam::default());
+    let folds_alone = shot(&mut r, &gb, 2.0);
+    // The sum of the sea's pixel values: whitecap foam is lighter than the water under it.
+    let bright = |img: &RgbaImage| {
+        img.pixels
+            .chunks_exact(4)
+            .map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2]))
+            .sum::<u64>()
+    };
+    eprintln!(
+        "brightness: lingering {}, folds alone {}",
+        bright(&later),
+        bright(&folds_alone)
+    );
+    assert!(
+        bright(&later) > bright(&folds_alone),
+        "{} <= {}",
+        bright(&later),
+        bright(&folds_alone)
+    );
+}

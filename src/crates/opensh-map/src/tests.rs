@@ -239,6 +239,42 @@ fn keys_open_switch_and_close() {
 }
 
 #[test]
+fn arrow_keys_and_the_screen_edge_scroll_the_view() {
+    let mut m = MapState::new(&info(), None, Messages::showing_ids());
+    m.open(MapScreen::Attack);
+    let before = m.attack_offset;
+    m.key(KeyCode::ArrowRight, false, false);
+    assert!(m.attack_offset.x > before.x, "the view moves right");
+    m.key(KeyCode::ArrowUp, false, false);
+    assert!(m.attack_offset.y > before.y, "the view moves up (north)");
+    // The pointer rests at the left edge: the view goes left.
+    let at = m.attack_offset;
+    m.cursor = Some(DVec2::new(0.0, 300.0));
+    m.edge_scroll();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert!(m.edge_scroll());
+    assert!(m.attack_offset.x < at.x);
+}
+
+#[test]
+fn radio_contacts_fade_evenly_over_their_decay_time_within_the_display_range() {
+    use crate::contacts::RadioContact;
+    let s = opensh_campaign::world::RadioContacts::default();
+    let r = RadioContact {
+        pos: DVec2::new(10_000.0, 0.0),
+        heard_at: 100.0,
+        important: false,
+        ships: 3,
+    };
+    let decay = s.opportunity_decay_min * 60.0;
+    assert_eq!(r.alpha(100.0, &s), 1.0);
+    assert!((r.alpha(100.0 + decay / 2.0, &s) - 0.5).abs() < 1e-9);
+    assert_eq!(r.alpha(100.0 + decay, &s), 0.0);
+    assert!(r.in_range(DVec2::ZERO, &s));
+    assert!(!r.in_range(DVec2::new(s.opportunity_range_m * 2.0, 0.0), &s));
+}
+
+#[test]
 fn measurements_go_to_the_tdc() {
     let mut m = MapState::new(&info(), None, Messages::showing_ids());
     m.update(&snapshot(0));

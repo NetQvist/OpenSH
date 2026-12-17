@@ -8,7 +8,7 @@ const SAVE_ANSWER: Duration = Duration::from_secs(5);
 impl Shell {
     /// Saves the running game as `name` in the saves folder (`crate::saves`); the result
     /// goes to the game's message log (the data's saved / save-failed
-    /// failed!") and the log file. Refused in danger unless `--save-anywhere`.
+    /// failed!") and the log file. Never refused for danger.
     pub(in crate::window) fn save_game(
         &mut self,
         name: &str,
@@ -54,10 +54,7 @@ impl Shell {
         let (tx, rx) = mpsc::channel();
         // The thread carries out the orders it holds, publishes up to the captured tick
         // and holds still until `captured` is released (`crate::sim_thread::Captured`).
-        game.link.sim.send(SimControl::Capture {
-            anywhere: self.args.save_anywhere,
-            reply: tx,
-        });
+        game.link.sim.send(SimControl::Capture { reply: tx });
         let captured = rx
             .recv_timeout(SAVE_ANSWER)
             .map_err(|_| "the simulation did not answer".to_string())?
@@ -155,14 +152,6 @@ impl Shell {
         }
         // Taken by the game made at the load's end (`replay_mode`).
         self.replay = Some(Box::new(playback));
-    }
-
-    /// Loads the quick save, if there is one (the running game ends).
-    pub(in crate::window) fn quick_load(&mut self) {
-        let Some(dir) = crate::saves::saves_dir(self.config.as_deref()) else {
-            return;
-        };
-        self.load_saved(&crate::saves::save_path(&dir, crate::saves::QUICK_SAVE));
     }
 
     /// Loads a patrol save: its header is read here (a broken file is reported in the

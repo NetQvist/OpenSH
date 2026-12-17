@@ -73,7 +73,7 @@ def steps(scenario: str, a: argparse.Namespace) -> tuple[str, list[str]]:
         launch = FIRST_MISSION if scenario == "mission" else NEW_CAREER
         return (
             f"launch:{launch} | {play} | save:bench | menu | load:bench | {play} | menu | exit",
-            ["--save-anywhere"],
+            [],
         )
     if scenario == "cycles":
         one = f"launch:{FIRST_MISSION} | play:60 | menu"

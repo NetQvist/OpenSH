@@ -1,6 +1,8 @@
 //! Keys, mouse and the tool buttons of the maps.
 
 use crate::text_ids as tx;
+use std::time::Instant;
+
 use glam::DVec2;
 use opensh_player::messages::Messages;
 use opensh_sim::Command;
@@ -19,6 +21,13 @@ use super::{
 };
 use opensh_core::angle::{compass_degrees, wrap_pi};
 use opensh_core::units::MS_TO_KNOTS;
+
+/// A key press scrolls the view by this share of the screen's shorter side (*ours*).
+const KEY_SCROLL_SHARE: f64 = 0.1;
+/// The width of the screen edge that scrolls the map, in screen pixels (*ours*).
+const EDGE_PX: f64 = 3.0;
+/// Edge scrolling speed, screen pixels per second (*ours*).
+const EDGE_SCROLL_PX_S: f64 = 500.0;
 
 /// A button of the tool strip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,9 +119,71 @@ impl MapState {
                 self.zoom_step(shift);
                 Some(MapOutput::default())
             }
+            // The map scrolls with the arrow keys (twoteam/behaviour_spec_two_team.md 8.10).
+            KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::ArrowUp | KeyCode::ArrowDown => {
+                let step = KEY_SCROLL_SHARE * self.size.x.min(self.size.y);
+                let (dx, dy) = match code {
+                    KeyCode::ArrowLeft => (-step, 0.0),
+                    KeyCode::ArrowRight => (step, 0.0),
+                    KeyCode::ArrowUp => (0.0, -step),
+                    _ => (0.0, step),
+                };
+                self.scroll_view(DVec2::new(dx, dy));
+                Some(MapOutput::default())
+            }
             KeyCode::Escape => Some(self.back()),
             _ => None,
         }
+    }
+
+    /// Moves the open map's view by `px` screen pixels (right and down positive).
+    pub(super) fn scroll_view(&mut self, px: DVec2) {
+        if self.screen.is_none() {
+            return;
+        }
+        self.fresh_open = false;
+        let delta = -px;
+        match self.screen {
+            Some(MapScreen::Attack) => {
+                self.attack_offset += DVec2::new(-delta.x, delta.y) * self.attack_mpp();
+            }
+            _ => self.nav.drag(delta),
+        }
+    }
+
+    /// Scrolls the open map while the pointer rests at the screen's edge ([`EDGE_PX`] wide;
+    /// twoteam/behaviour_spec_two_team.md 8.10): the view moves that way at
+    /// [`EDGE_SCROLL_PX_S`]. Called for every redraw; true when the view moved.
+    pub(super) fn edge_scroll(&mut self) -> bool {
+        let now = Instant::now();
+        let dt = self
+            .last_scroll
+            .replace(now)
+            .map_or(0.0, |t| now.duration_since(t).as_secs_f64().min(0.1));
+        let (Some(at), true) = (self.cursor, self.press.is_none()) else {
+            return false;
+        };
+        let size = self.size;
+        let axis = |v: f64, len: f64| {
+            if v < EDGE_PX {
+                -1.0
+            } else if v > len - EDGE_PX {
+                1.0
+            } else {
+                0.0
+            }
+        };
+        let dir = DVec2::new(axis(at.x, size.x), axis(at.y, size.y));
+        if dir == DVec2::ZERO || dt <= 0.0 {
+            return false;
+        }
+        self.scroll_view(dir * EDGE_SCROLL_PX_S * dt);
+        true
+    }
+
+    /// The pointer left the window: edge scrolling stops.
+    pub fn cursor_left(&mut self) {
+        self.cursor = None;
     }
 
     /// Del removes the selected waypoint; Shift+Del clears the route (the boat's own start
@@ -372,7 +443,15 @@ impl MapState {
             }
         }
         let p = cam.to_plane(pos, self.size);
-        // No tool in hand: a click on a land site designates it for the deck gun.
+        // No tool in hand: a click on a contact picks it (its info shows, spec 8.9), a click
+        // on a land site designates it for the deck gun, a click elsewhere puts the pick
+        // down.
+        if self.tools.tool == Tool::Pan && screen == MapScreen::Navigation {
+            self.selected = self.contact_at(p, PICK_PX * cam.mpp);
+            if self.selected.is_some() {
+                return MapOutput::default();
+            }
+        }
         if self.tools.tool == Tool::Pan
             && let Some(out) = self.pick_site(p, cam.mpp)
         {
@@ -524,6 +603,12 @@ impl MapState {
                     && pos.y < f64::from(y + h)
             })
             .map(|(b, _)| b)
+    }
+
+    /// Sets the radio contacts the navigation map shows (the window feeds the reports
+    /// heard, with their game times).
+    pub fn set_radio_contacts(&mut self, contacts: Vec<crate::contacts::RadioContact>) {
+        self.radio = contacts;
     }
 
     /// The attack plot to draw on the attack map (`crate::combat::CombatView::attack`).

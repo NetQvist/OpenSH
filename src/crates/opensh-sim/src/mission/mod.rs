@@ -168,17 +168,11 @@ pub fn sky_clock(
     clock
 }
 
-/// The visibility at sea level (m) under a mission's `weather` in sea type `sea_type`
-/// (snow in the Arctic outside summer) and `month`: `opensh_core::visibility`, the mapping
-/// the renderer draws with. The visual sensors cap every observer's range by it.
-pub fn weather_visibility(weather: &Weather, sea_type: Option<i64>, month: Option<u32>) -> f64 {
-    opensh_core::visibility::mission_visibility_m(
-        weather.fog,
-        weather.precip,
-        weather.wind_speed,
-        sea_type,
-        month,
-    )
+/// The visibility at sea level (m) under a mission's `weather` (rain in every sea and
+/// month): `opensh_core::visibility`, the mapping the renderer draws with. The visual
+/// sensors cap every observer's range by it.
+pub fn weather_visibility(weather: &Weather) -> f64 {
+    opensh_core::visibility::mission_visibility_m(weather.fog, weather.precip, weather.wind_speed)
 }
 
 /// The player's boat chosen for a mission (the single-mission menu's boat list;

@@ -80,7 +80,8 @@ impl MisHeader {
 /// One waypoint (`[... .Waypoint K]`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MisWaypoint {
-    /// Speed from this waypoint on, knots.
+    /// Speed from this waypoint on, knots; 0 stops the unit there (twoteam/
+    /// behaviour_spec_two_team.md 9.4a (A)), NaN (no `Speed` key) keeps the speed.
     pub speed_kn: f64,
     /// `Radius`: random placement radius of the waypoint, kilometres (*Likely*; applied at
     /// load by [`super::placement`]).

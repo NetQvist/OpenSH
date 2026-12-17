@@ -16,8 +16,11 @@
 //!
 //! A round's fate is decided when it is fired (errors drawn then, from the seed), applied
 //! when it arrives (`impact` tick): hits at a point fixed in the target's frame, misses at a
-//! point on the water (or an air burst). Renderers draw the shells from
-//! [`GunState::shells`].
+//! point on the water (or an air burst). Rounds at aircraft fly as real shells instead
+//! (`flak`): drag and gravity tick by tick, bursting on a contact, their fuse, the end of
+//! their range or the water. A gun fires only within its data firing tolerance of the
+//! solution, trained and elevated at its data speeds; a mount is out of action at about
+//! 60 % damage or (ships) under water. Renderers draw the shells from [`GunState::shells`].
 
 pub mod ballistics;
 mod constants;
@@ -25,6 +28,7 @@ pub mod crew_ai;
 pub mod data;
 mod firing;
 pub mod fitted;
+mod flak;
 mod hand;
 pub mod manning;
 mod orders;
@@ -50,6 +54,7 @@ pub use manning::{StormLimit, deck_too_rough, guns_too_rough, storm_limit};
 pub use constants::*;
 pub use crew_ai::CrewGunnery;
 pub use firing::*;
+pub use flak::{FUSE_ERROR, Flight, MAX_FLIGHT, NO_FUSE};
 pub use hand::{GunLay, MountPose, TRIGGER_HOLD, train_towards};
 pub(crate) use shells::ShellScratch;
 use shells::*;
@@ -259,6 +264,8 @@ pub struct Mount {
     laid_at: Tick,
     /// Current training (rad, relative to the bow).
     train: f64,
+    /// Current elevation of the crew's laying (rad; the hand's is in `Row::hand`).
+    elevation: f64,
     /// Range-estimate error still in the fall of shot (m; halved per round).
     bias: f64,
     /// Rounds fired in total.
@@ -285,6 +292,7 @@ impl Mount {
             site: None,
             laid_at: Tick(0),
             train: 0.0,
+            elevation: 0.0,
             bias: 0.0,
             fired: 0,
             volleys: 0,
@@ -356,6 +364,11 @@ pub enum ShellOutcome {
     },
     /// Bursts in the air (time fuse) or flies on (m).
     Air,
+    /// A round at an aircraft still in flight ([`Shell::flight`]): it bursts on a contact
+    /// with an aircraft ([`ShellOutcome::Aircraft`]), on its fuse or at the end of its
+    /// range ([`ShellOutcome::Air`]) or on the water ([`ShellOutcome::Water`]); `end` and
+    /// `impact` say where and when it will burst if it meets nothing (`flak`).
+    Flak,
 }
 
 /// A round in flight.
@@ -383,6 +396,9 @@ pub struct Shell {
     pub damage: AmmoDamage,
     /// Effect if it hits (drawn between `MinEF` and `MaxEF`).
     pub effect: f64,
+    /// A round flown as a real shell (fire at aircraft, `flak`): its state in flight;
+    /// `None` for the others (their fate is decided when fired).
+    pub flight: Option<Flight>,
 }
 
 #[derive(Debug, Clone, Default)]

@@ -28,11 +28,14 @@ pub struct WaterLook {
     /// The clouds' colour (sRGB `0..1`; the tables' `CloudsColor`): the cloud deck takes
     /// its hue (`weather::cloud_hue`). Black: no tint.
     pub clouds: glam::Vec3,
-    /// Reflectance looking straight down (water: 0.02).
+    /// Reflectance added at every angle, the whole of it looking straight down (the data's
+    /// `ReflBias`, scaled; water: 0.02).
     pub reflect_min: f32,
-    /// Reflectance at grazing angles (1 = a perfect mirror).
+    /// Scale of the reflection's rise towards grazing angles (the data's `ReflIntensity`;
+    /// the reflectance at grazing is `reflect_min + reflect_max`, at most 1).
     pub reflect_max: f32,
-    /// Exponent of `(1 − cos θ)` between the two (Schlick: 5).
+    /// Exponent of `(1 − cos θ)` of the rise (Schlick: 5; the data's `FresnelCoef`); the
+    /// low angles' ramp (`ocean.wgsl` `fresnel_look`) lifts it near the horizon.
     pub fresnel_power: f32,
     /// The wake foam's colour (sRGB `0..1`; the tables' `ShipWakeAboveWaterColor`): the
     /// foam takes its hue, its brightness stays the frame's light on it
@@ -214,8 +217,8 @@ impl Default for WaterLook {
 }
 
 impl WaterLook {
-    /// Clamped to sensible values (colours `0..1`, `reflect_min ≤ reflect_max ≤ 1`,
-    /// power 1 … 16); non-finite values fall back to the default's.
+    /// Clamped to sensible values (colours `0..1`, reflectances `0..1`, power 1 … 16);
+    /// non-finite values fall back to the default's.
     pub fn sanitized(self) -> Self {
         let d = Self::default();
         let col = |v: glam::Vec3, f: glam::Vec3| {
@@ -236,7 +239,7 @@ impl WaterLook {
             ambient: col(self.ambient, d.ambient),
             sun: col(self.sun, d.sun),
             clouds: col(self.clouds, d.clouds),
-            reflect_min: num(self.reflect_min, d.reflect_min, 0.0, reflect_max),
+            reflect_min: num(self.reflect_min, d.reflect_min, 0.0, 1.0),
             reflect_max,
             fresnel_power: num(self.fresnel_power, d.fresnel_power, 1.0, 16.0),
             wake: col(self.wake, d.wake),

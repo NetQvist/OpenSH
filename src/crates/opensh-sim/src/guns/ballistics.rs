@@ -201,32 +201,11 @@ pub fn dispersion(
 /// *Guess* (aircraft change course and speed; the gunner estimates by eye).
 pub const AIR_LEAD_ERROR: f64 = 0.25;
 /// Angular dispersion of a flak gun against an aircraft (rad, one σ): tracking a fast
-/// target by hand from a rolling boat. *Guess*, set so that a few per cent of the rounds hit
-/// an aircraft at 1 km (*historical* order of magnitude for light flak: hundreds of rounds
-/// per aircraft brought down).
+/// target by hand from a rolling boat; the error a round at aircraft leaves the muzzle with
+/// (`flak`). *Guess*, set so that a few per cent of the rounds strike an aircraft at 1 km
+/// (*historical* order of magnitude for light flak: hundreds of rounds per aircraft brought
+/// down).
 pub const AIR_ANGULAR_SIGMA: f64 = 0.05;
-
-/// Probability that one round hits an aircraft: miss distances are a circular normal of
-/// σ = distance × angular σ (sea state adds [`SEA_ANGULAR_SIGMA`] per step) + the lead
-/// error, and the aircraft is a disc of radius `radius` (its presented area, plus the
-/// burst radius of a time-fused round): `1 − exp(−a²/(2σ²))`.
-pub fn air_hit_probability(
-    distance: f64,
-    crossing_speed: f64,
-    time: f64,
-    radius: f64,
-    sea_state: f64,
-    crew: f64,
-) -> f64 {
-    let crew = crew.clamp(0.5, 2.0);
-    let sigma = (distance * (AIR_ANGULAR_SIGMA + SEA_ANGULAR_SIGMA * sea_state.max(0.0))
-        + AIR_LEAD_ERROR * crossing_speed.abs() * time)
-        / crew;
-    if sigma <= 1e-9 {
-        return 1.0;
-    }
-    1.0 - (-(radius * radius) / (2.0 * sigma * sigma)).exp()
-}
 
 /// A standard normal number from two uniform numbers in [0, 1) (Box–Muller).
 pub fn normal(u1: f64, u2: f64) -> f64 {
@@ -257,15 +236,6 @@ mod tests {
         assert_eq!(t.drag, 0.0);
         let r = t.max_range();
         assert!((r - 100.0 * 100.0 / G).abs() < 15.0, "{r}");
-    }
-
-    #[test]
-    fn air_probability_falls_with_range_and_crossing_speed() {
-        let near = air_hit_probability(500.0, 0.0, 0.7, 4.0, 1.0, 1.0);
-        let far = air_hit_probability(2000.0, 0.0, 3.0, 4.0, 1.0, 1.0);
-        let crossing = air_hit_probability(500.0, 80.0, 0.7, 4.0, 1.0, 1.0);
-        assert!(near > far && near > crossing, "{near} {far} {crossing}");
-        assert!(near < 0.5);
     }
 
     #[test]

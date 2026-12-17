@@ -88,7 +88,7 @@ impl MapState {
             if at.x < -half || at.y < -half || at.x > p.size.x + half || at.y > p.size.y + half {
                 continue;
             }
-            let color = fade(side_color(s.side), !s.destroyed);
+            let color = fade(side_color(s.side, true), !s.destroyed);
             let (x, y, w) = (
                 (at.x - half) as i32,
                 (at.y - half) as i32,

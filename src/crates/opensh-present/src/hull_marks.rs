@@ -4,17 +4,17 @@
 //! the renderer's marks, sized and darkened by the damage where they are (the hits within a
 //! mark's reach add to it, so it grows as hits land beside it) after the unit's data
 //! (`opensh_fxdata::visual_damage`): scorches on the sides and under the keel, blast marks
-//! on the deck where shells and bombs burst on it, and a hole through the plating at each
-//! hit. Every fire leaves a soot stain above it that darkens the longer it burns. The hits
-//! and stains are the record: they are saved (`[game marks]`, [`MarkTracker::save`]) and
-//! the marks follow from them again on load.
+//! on the deck where shells and bombs burst on it. A hit that took less than the data's
+//! `MinDamage` leaves no mark; there are no holes and no soot stains (no set's data has
+//! one). The hits are the record: they are saved (`[game marks]`, [`MarkTracker::save`])
+//! and the marks follow from them again on load.
 //!
 //! The hit points come from the simulation's events (`ShellHit`, `TorpedoHit`,
 //! `HomingTorpedoHit`, `AirTorpedoHit`, `LandShellHit`, `StoreHit`, all with their
 //! mission-frame point) and the unit's pose in the snapshot that follows them, set back
 //! along its course to the event's tick; the damage from the `Damaged` event of the same
 //! tick (the integrity it fell by since the last snapshot, shared among that tick's hits on
-//! the unit). The fires are the snapshots' (`UnitView::fires`).
+//! the unit).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -40,31 +40,6 @@ pub const CENTRE_LINE: f32 = 0.1;
 /// How far (m) a part's box reaches beyond the model's bounds (a mark on the hull's
 /// outermost plating is inside it).
 const BOX_MARGIN: f32 = 1.0;
-/// Most holes drawn per hull (the first hits'; a hit inside a hole's opening widens it
-/// instead; the renderer's marks are shared by all hulls in view).
-pub const MAX_HOLES: usize = 24;
-/// A shell's hole with its rim and soot, as a share of the least scorch's radius at its
-/// damage (*our choice*: the stock merchant's 3 m least mark gives a 0.75 m square, an open
-/// hole about 0.6 m across).
-pub const HOLE_SHELL: f32 = 0.25;
-/// A torpedo's or bomb's hole, as a share of its scorch's radius at its damage (*our
-/// choice*: a torpedo taking half a stock merchant's hull tears one about 3 m across).
-pub const HOLE_BLAST: f32 = 0.6;
-/// The open middle of a hole as a share of its mark's radius (the shader's torn outline,
-/// `forward.wgsl` `mark_hole`, lies about here).
-pub const HOLE_OPEN: f32 = 0.42;
-/// Most fire stains per hull (one per burn zone).
-pub const MAX_STAINS: usize = 8;
-/// Seconds of a fire at full intensity after which its stain is 63 % of its darkest (*our
-/// choice*: a stain builds over minutes, `1 − e^(−dose / STAIN_BUILD)`).
-pub const STAIN_BUILD: f32 = 240.0;
-/// The darkest a stain gets (*our choice*).
-pub const STAIN_DARKEST: f32 = 0.9;
-/// A stain's half-width as a share of its fire's half size, and the least (m) (*our
-/// choice*).
-pub const STAIN_WIDTH: f32 = 2.0;
-const STAIN_MIN_WIDTH: f32 = 4.0;
-
 /// What struck a hull.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HitKind {
@@ -110,19 +85,6 @@ pub struct HullHit {
     pub kind: HitKind,
 }
 
-/// The soot a fire left above it (model frame of the unit).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FireStain {
-    /// The fire's burn zone (`FireSpot::zone`).
-    pub zone: u16,
-    /// Where it burns (the fire's centre).
-    pub at: Vec3,
-    /// The fire's largest half size (m).
-    pub size: f32,
-    /// Seconds burnt at full intensity (intensity × time).
-    pub dose: f32,
-}
-
 /// A mark made of the hits within its reach (model frame).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MarkSpot {
@@ -141,11 +103,6 @@ pub struct MarkSpot {
 pub struct MarkTracker {
     /// Hits by unit (in the order they landed).
     hits: BTreeMap<u32, Vec<HullHit>>,
-    /// Fire stains by unit (in the order the fires started).
-    stains: BTreeMap<u32, Vec<FireStain>>,
-    /// Simulation time of the last snapshot observed (s; the stains grow by the time
-    /// between snapshots).
-    clock: Option<f64>,
     /// Each unit's integrity in the last snapshot (the `Damaged` events are measured
     /// against it).
     integrity: HashMap<UnitId, f64>,
@@ -271,41 +228,15 @@ impl MarkTracker {
         }
     }
 
-    /// Notes the units' integrity (the base for the next `Damaged` events), lets the
-    /// fires' stains grow by the time since the last snapshot and forgets the units gone
-    /// from the mission.
+    /// Notes the units' integrity (the base for the next `Damaged` events) and forgets the
+    /// units gone from the mission.
     pub fn observe(&mut self, snap: &Snapshot) {
-        let now = snap.tick.seconds();
-        let dt = self.clock.map_or(0.0, |t| (now - t).max(0.0)) as f32;
-        self.clock = Some(now);
         for u in &snap.units {
-            if !marked(u.kind) {
-                continue;
-            }
-            self.integrity.insert(u.id, u.integrity);
-            if u.fires.is_empty() {
-                continue;
-            }
-            let list = self.stains.entry(u.id.0).or_default();
-            for f in &u.fires {
-                let at = f.position.as_vec3();
-                let dose = f.intensity.max(0.0) as f32 * dt;
-                if let Some(s) = list.iter_mut().find(|s| s.zone == f.zone) {
-                    s.at = at;
-                    s.size = s.size.max(f.size as f32);
-                    s.dose += dose;
-                } else if list.len() < MAX_STAINS {
-                    list.push(FireStain {
-                        zone: f.zone,
-                        at,
-                        size: f.size as f32,
-                        dose,
-                    });
-                }
+            if marked(u.kind) {
+                self.integrity.insert(u.id, u.integrity);
             }
         }
         self.hits.retain(|&id, _| snap.unit(UnitId(id)).is_some());
-        self.stains.retain(|&id, _| snap.unit(UnitId(id)).is_some());
     }
 
     /// The hits on a unit.
@@ -313,15 +244,10 @@ impl MarkTracker {
         self.hits.get(&id.0).map_or(&[], Vec::as_slice)
     }
 
-    /// The fire stains on a unit.
-    pub fn stains(&self, id: UnitId) -> &[FireStain] {
-        self.stains.get(&id.0).map_or(&[], Vec::as_slice)
-    }
-
     /// Reads the looks of the hit units' classes not read yet and hands the renderer the
     /// textures they name when new ones appeared.
     pub fn prepare(&mut self, renderer: &mut Renderer, vfs: &Vfs, units: &[UnitView]) {
-        for &id in self.hits.keys().chain(self.stains.keys()) {
+        for &id in self.hits.keys() {
             let Some(u) = unit_in(units, UnitId(id)) else {
                 continue;
             };
@@ -379,8 +305,8 @@ impl MarkTracker {
     pub fn build(&self, input: &MarksInput<'_>) -> MarksBuffers {
         let mut out = MarksBuffers::default();
         for pose in input.poses {
-            let (hits, stains) = (self.hits(pose.id), self.stains(pose.id));
-            if hits.is_empty() && stains.is_empty() {
+            let hits = self.hits(pose.id);
+            if hits.is_empty() {
                 continue;
             }
             let Some(u) = unit_in(input.units, pose.id) else {
@@ -390,7 +316,7 @@ impl MarkTracker {
                 continue;
             };
             let deck = crate::sinking::hull_box(u, &shape).freeboard;
-            let marks = marks_of(u.id, hits, stains, look, deck);
+            let marks = marks_of(u.id, hits, look, deck);
             if marks.is_empty() {
                 continue;
             }
@@ -434,9 +360,8 @@ impl MarkTracker {
         out
     }
 
-    /// Writes the hits and stains (`[game marks]`): per unit `unit.<id>=x y z side damage
-    /// kind;…` (kind 0 shell, 1 torpedo, 2 from above) and `stain.<id>=zone x y z size
-    /// dose;…`.
+    /// Writes the hits (`[game marks]`): per unit `unit.<id>=x y z side damage kind;…` (kind
+    /// 0 shell, 1 torpedo, 2 from above).
     pub fn save(&self, s: &mut DocSection) {
         for (id, hits) in &self.hits {
             let line: Vec<String> = hits
@@ -455,42 +380,27 @@ impl MarkTracker {
                 .collect();
             s.set(&format!("unit.{id}"), line.join(";"));
         }
-        for (id, stains) in &self.stains {
-            let line: Vec<String> = stains
-                .iter()
-                .map(|f| {
-                    format!(
-                        "{} {} {} {} {} {}",
-                        f.zone, f.at.x, f.at.y, f.at.z, f.size, f.dose
-                    )
-                })
-                .collect();
-            s.set(&format!("stain.{id}"), line.join(";"));
-        }
     }
 
-    /// Reads what [`Self::save`] wrote (replacing the hits and stains; the looks are read
-    /// again). A hit without its kind (an older save) is a shell's.
+    /// Reads what [`Self::save`] wrote (replacing the hits; the looks are read again). A hit
+    /// without its kind (an older save) is a shell's; an older save's `stain.` lines are
+    /// ignored (no stains are drawn).
     pub fn load(&mut self, s: &DocSection) -> Result<(), SaveError> {
         let mut hits = BTreeMap::new();
-        let mut stains = BTreeMap::new();
         for (key, value) in s.entries() {
-            let (id, stain) = match (key.strip_prefix("unit."), key.strip_prefix("stain.")) {
-                (Some(id), _) => (id, false),
-                (_, Some(id)) => (id, true),
-                _ => continue,
+            let Some(id) = key.strip_prefix("unit.") else {
+                continue;
             };
             let id: u32 = id.parse().map_err(|_| s.bad(key, id))?;
             let mut hit_list = Vec::new();
-            let mut stain_list = Vec::new();
             for item in value.split(';').filter(|i| !i.trim().is_empty()) {
                 let v: Vec<f32> = item
                     .split_whitespace()
                     .map(str::parse)
                     .collect::<Result<_, _>>()
                     .map_err(|_| s.bad(key, item))?;
-                match (stain, &v[..]) {
-                    (false, &[x, y, z, side, damage, ref kind @ ..]) if kind.len() <= 1 => {
+                match &v[..] {
+                    &[x, y, z, side, damage, ref kind @ ..] if kind.len() <= 1 => {
                         let kind = match kind.first() {
                             Some(&k) => HitKind::from_code(k).ok_or_else(|| s.bad(key, item))?,
                             None => HitKind::Shell,
@@ -502,27 +412,13 @@ impl MarkTracker {
                             kind,
                         });
                     }
-                    (true, &[zone, x, y, z, size, dose]) if zone >= 0.0 => {
-                        stain_list.push(FireStain {
-                            zone: zone as u16,
-                            at: Vec3::new(x, y, z),
-                            size,
-                            dose,
-                        });
-                    }
                     _ => return Err(s.bad(key, item)),
                 }
             }
-            if stain {
-                stains.insert(id, stain_list);
-            } else {
-                hits.insert(id, hit_list);
-            }
+            hits.insert(id, hit_list);
         }
         self.hits = hits;
-        self.stains = stains;
         self.integrity.clear();
-        self.clock = None;
         Ok(())
     }
 }
@@ -598,20 +494,16 @@ fn gather(
             }),
         }
     }
+    // No mark below the data's `MinDamage` (damage at which a mark is at its least).
+    out.retain(|m| m.damage >= look.min_damage);
     out
 }
 
 /// The renderer's marks of a unit (in drawing order, the later over the earlier): its
-/// scorches, its deck's blast marks, its fires' stains, then a hole at each of its first
-/// [`MAX_HOLES`] hits that struck a side or came down on the deck (a torpedo under the
-/// keel leaves none in sight). `deck` is the deck's height (model y).
-pub fn marks_of(
-    id: UnitId,
-    hits: &[HullHit],
-    stains: &[FireStain],
-    look: &VisualDamage,
-    deck: f32,
-) -> Vec<HullMark> {
+/// scorches, then its deck's blast marks. A mark whose hits took less than the data's
+/// `MinDamage` between them is not drawn; there are no holes and no stains. `deck` is the
+/// deck's height (model y).
+pub fn marks_of(id: UnitId, hits: &[HullHit], look: &VisualDamage, deck: f32) -> Vec<HullMark> {
     let scorch = |s: &MarkSpot, kind: MarkKind| {
         let l = look.look(s.damage);
         HullMark {
@@ -632,64 +524,6 @@ pub fn marks_of(
             .iter()
             .map(|s| scorch(s, MarkKind::Deck)),
     );
-    for f in stains {
-        let strength = 1.0 - (-f.dose.max(0.0) / STAIN_BUILD).exp();
-        if strength < 0.02 {
-            continue;
-        }
-        let width = (STAIN_WIDTH * f.size).max(STAIN_MIN_WIDTH);
-        marks.push(HullMark {
-            // On the deck above a fire in a space below it, as the fire itself is drawn.
-            centre: Vec3::new(f.at.x, f.at.y.max(deck), f.at.z),
-            side: 0.0,
-            radius: width,
-            alpha: STAIN_DARKEST * strength,
-            // Its height grows with it.
-            turn: width * (1.0 + 2.0 * strength),
-            kind: MarkKind::Stain,
-        });
-    }
-    let first_hole = marks.len();
-    for (k, h) in hits.iter().enumerate() {
-        let (centre, side, share) = match (h.kind, h.side) {
-            (HitKind::FromAbove, _) => (Vec3::new(h.at.x, deck, h.at.z), 0, HOLE_BLAST),
-            (_, 0) => continue,
-            (HitKind::Torpedo, side) => (h.at, side, HOLE_BLAST),
-            (HitKind::Shell, side) => (h.at, side, HOLE_SHELL),
-        };
-        let radius = share * look.look(h.damage).radius;
-        let side = f32::from(side);
-        // A hit inside an earlier hole's opening tears it wider (the areas add) instead
-        // of drawing a hole over it.
-        let plane = |p: Vec3| {
-            if side == 0.0 {
-                glam::Vec2::new(p.x, p.z)
-            } else {
-                glam::Vec2::new(p.z, p.y)
-            }
-        };
-        if let Some(m) = marks[first_hole..].iter_mut().find(|m| {
-            m.side.total_cmp(&side).is_eq()
-                && plane(m.centre).distance(plane(centre)) < HOLE_OPEN * m.radius
-        }) {
-            m.radius = m
-                .radius
-                .hypot(radius)
-                .min(HOLE_BLAST * look.look(100.0).radius);
-            continue;
-        }
-        if marks.len() - first_hole == MAX_HOLES {
-            continue;
-        }
-        marks.push(HullMark {
-            centre,
-            side,
-            radius,
-            alpha: 1.0,
-            turn: turn(id, k + MAX_HITS),
-            kind: MarkKind::Hole,
-        });
-    }
     marks.retain(|m| m.radius > 0.0);
     marks
 }

@@ -7,7 +7,7 @@ use opensh_formats::menu::StringTable;
 /// and a German U-boat group about 11 km off it (within stock's 20 km long contact range).
 pub(crate) const LAYER: &str = "\r\n[Mission]\r\nMissionType=0\r\nMissionDataType=1\r\n\r\n\
     [RndGroup 1]\r\nGroupName=HX\r\nCategory=0\r\nCommandEntry=0\r\nLong=0.000000\r\nLat=6000000.000000\r\n\
-    Height=0.000000\r\nDelayMin=60\r\nDelayMinInterv=100000\r\nSpawnProbability=100\r\nRandStartRadius=0.000000\r\n\
+    Height=0.000000\r\nDelayMin=60\r\nDelayMinInterv=0\r\nSpawnProbability=100\r\nRandStartRadius=0.000000\r\n\
     ReportPosMin=360\r\nReportPosProbability=100\r\nHeading=90.000000\r\nSpeed=8.000000\r\nColumnsNo=2\r\nSpacing=600\r\n\
     DeleteOnLastWaypoint=true\r\nCurrentInstanceID=0\r\nGameEntryDate=19410101\r\nGameEntryTime=0\r\n\
     GameExitDate=19411231\r\nGameExitTime=0\r\nNextWP=0\r\n\r\n\
@@ -18,7 +18,7 @@ pub(crate) const LAYER: &str = "\r\n[Mission]\r\nMissionType=0\r\nMissionDataTyp
     [RndGroup 1.Waypoint 1]\r\nSpeed=8.000000\r\nRadius=0.000000\r\nLoop=-1\r\nLoopProbability=100\r\n\
     Long=2000000.000000\r\nLat=6000000.000000\r\nHeight=0.000000\r\n\r\n\
     [RndGroup 2]\r\nGroupName=GE Subs\r\nCategory=0\r\nCommandEntry=0\r\nLong=10000.000000\r\nLat=6005000.000000\r\n\
-    Height=0.000000\r\nDelayMin=60\r\nDelayMinInterv=100000\r\nSpawnProbability=100\r\nRandStartRadius=0.000000\r\n\
+    Height=0.000000\r\nDelayMin=60\r\nDelayMinInterv=0\r\nSpawnProbability=100\r\nRandStartRadius=0.000000\r\n\
     ReportPosMin=0\r\nReportPosProbability=0\r\nHeading=90.000000\r\nSpeed=8.000000\r\nColumnsNo=1\r\nSpacing=600\r\n\
     DeleteOnLastWaypoint=true\r\nCurrentInstanceID=0\r\nGameEntryDate=19410101\r\nGameEntryTime=0\r\n\
     GameExitDate=19411231\r\nGameExitTime=0\r\nNextWP=0\r\n\r\n\
@@ -183,4 +183,24 @@ fn contacts_cfg_text_gives_decay_times_ranges_and_sizes_with_stock_fallbacks() {
     assert_eq!(rc.important_decay_min, stock.important_decay_min);
     assert_eq!(rc.sizes.medium, stock.sizes.medium);
     assert_eq!(RadioContacts::parse(b""), stock);
+}
+
+#[test]
+fn a_report_is_heard_in_the_range_of_what_was_sighted() {
+    let rc = RadioContacts::default();
+    // Ordinary ships and convoys: the opportunity range; warships: the important range.
+    assert_eq!(rc.range_m(false), rc.opportunity_range_m);
+    assert_eq!(rc.range_m(true), rc.important_range_m);
+    // The convoy of the test layer, 400 km off, is beyond stock's 300 km.
+    let c = campaign();
+    let mut r = ContactReports::new(1);
+    let t = CampaignTime::from_codes(19410101, 600).unwrap();
+    let far = GeoPos::new(-5.0, 50.0, 0.0);
+    let mut all = Vec::new();
+    let mut t = t;
+    for _ in 0..48 {
+        all.extend(r.update(&c, t, far, 2).reports);
+        t = t.plus_minutes(30.0);
+    }
+    assert!(all.is_empty(), "{}", all.len());
 }

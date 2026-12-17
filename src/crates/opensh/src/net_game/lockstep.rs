@@ -465,7 +465,7 @@ impl Lockstep {
         let Role::Lead(l) = &mut self.role else {
             return;
         };
-        let body = match crate::saves::capture(state, None, true) {
+        let body = match crate::saves::capture(state, None) {
             Ok(b) => b,
             Err(e) => {
                 tracing::warn!("multiplayer: no resync for player {}: {e}", player.0);

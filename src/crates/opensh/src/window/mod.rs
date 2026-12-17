@@ -119,10 +119,6 @@ enum GameSignal {
     None,
     /// Open the menu (Escape with nothing else to close).
     Menu,
-    /// Quick save (Shift+F5; `crate::saves`).
-    QuickSave,
-    /// Quick load (Shift+F9).
-    QuickLoad,
     /// The mission's debriefing page over the paused game (the key table's `Final_page`).
     Debrief,
     /// A multiplayer battle's final page (`Net_Final_page`, `shell/net.rs`).

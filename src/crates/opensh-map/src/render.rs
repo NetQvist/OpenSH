@@ -76,6 +76,7 @@ impl MapState {
                 self.centre_on_chart();
             }
         }
+        self.edge_scroll();
         let cam = self.camera(screen);
         let mut c = self
             .out
@@ -100,6 +101,7 @@ impl MapState {
             self.draw_sound_bearings(&mut c, &p, snap);
             self.draw_radar(&mut c, &p, snap);
             self.draw_nav_contacts(&mut c, &p, snap);
+            self.draw_selected_info(&mut c, &p);
         } else {
             self.draw_contacts(&mut c, &p, snap, screen);
             if self.attack_aids {

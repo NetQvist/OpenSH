@@ -21,13 +21,15 @@ pub(super) const PLACE: Rgba = [52, 55, 240, 255];
 pub(super) const PLACE_ENEMY: Rgba = [160, 30, 30, 255];
 /// The scale bar (black, as observed).
 pub(super) const SCALE_INK: Rgba = [8, 8, 8, 255];
-/// The patrol area (*ours*: how the original marks it was not observed).
-pub(super) const GOAL_LINE: Rgba = [175, 40, 30, 220];
-pub(super) const GOAL_FILL: Rgba = [200, 60, 40, 32];
+/// A radio contact's symbol (*ours*).
+pub(super) const RADIO: Rgba = [90, 60, 150, 255];
 /// Contact symbols by side (*ours*): enemy, own side, neutral.
 pub(super) const SIDE_ENEMY: Rgba = [190, 25, 25, 255];
 pub(super) const SIDE_OWN: Rgba = [30, 60, 190, 255];
 pub(super) const SIDE_NEUTRAL: Rgba = [40, 120, 50, 255];
+/// A contact whose side the crew does not know (grey; twoteam/behaviour_spec_two_team.md
+/// 8.8 (D): "unknown" colour; the shade is *ours*).
+pub(super) const SIDE_UNKNOWN: Rgba = [120, 120, 120, 255];
 /// Sound bearings (*ours*).
 pub(super) const SOUND_LINE: Rgba = [120, 40, 140, 170];
 /// The radar beam and blips on the map (*ours*).

@@ -286,7 +286,7 @@ pub fn build(vfs: &Vfs, rules: &crate::profile::SetRules, spec: &BattleSpec) -> 
     }
     scenario.state.weapons.unlimited_torpedoes = spec.unlimited_torpedoes;
     start_weather(vfs, &mut scenario)?;
-    let body = crate::saves::capture(&scenario.state, None, true)
+    let body = crate::saves::capture(&scenario.state, None)
         .map_err(|e| anyhow!("capturing the battle's start: {e}"))?;
     let profile = crate::campaign::career::save_profile(vfs, rules.profile);
     let save = crate::saves::compose(&Source::Multiplayer(String::new()), &title, &body, &profile);

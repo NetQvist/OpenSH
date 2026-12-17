@@ -1,5 +1,5 @@
 //! Patrol saves of the running game: save and load at any moment of a mission or a
-//! campaign patrol, the quick save (`documentation/saves.md`, "Patrol saves";
+//! campaign patrol (`documentation/saves.md`, "Patrol saves";
 //! `documentation/game/saving.md`, "Saving and loading").
 //!
 //! A save is the `[save]` header (kind `patrol`), `[patrol]` (what the game rebuilds the
@@ -11,8 +11,7 @@
 //! seed, then restores the simulation and the game parts into it, so the patrol runs on
 //! exactly from the saved moment.
 //!
-//! Files live in the `saves` folder next to the settings file (`<name>.patrol`); the quick
-//! save is `quicksave.patrol` there.
+//! Files live in the `saves` folder next to the settings file (`<name>.patrol`).
 
 use std::path::{Path, PathBuf};
 
@@ -21,7 +20,7 @@ use opensh_campaign::CampaignTime;
 use opensh_save::{Kind, SaveDoc, SaveError, SaveProfile, Schema};
 use opensh_sim::SimState;
 use opensh_sim::data::UnitCatalog;
-use opensh_sim::save::{RestoreData, SaveBlock};
+use opensh_sim::save::RestoreData;
 use opensh_ui::missions::BoatChoice;
 use opensh_vfs::Vfs;
 
@@ -43,7 +42,7 @@ pub const SCHEMA: Schema = Schema {
 
 /// File extension of patrol saves.
 pub const EXTENSION: &str = "patrol";
-/// File stem of the quick save.
+/// File stem of a save given an empty name.
 pub const QUICK_SAVE: &str = "quicksave";
 /// Folder of patrol saves, next to the settings file.
 pub const SAVES_FOLDER: &str = "saves";
@@ -235,8 +234,6 @@ pub fn save_path(dir: &Path, name: &str) -> PathBuf {
 /// Why the game cannot be saved now.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Refused {
-    /// Danger (`opensh_sim::save::save_block`).
-    Danger(SaveBlock),
     /// Something this build cannot save yet.
     NotYet(&'static str),
 }
@@ -244,28 +241,20 @@ pub enum Refused {
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Refused::Danger(b) => write!(f, "cannot save now: {b}"),
             Refused::NotYet(what) => write!(f, "cannot save: {what}"),
         }
     }
 }
 
 /// The body of a save of the running game (simulation and campaign streaming; no header,
-/// no `[patrol]`), refused in danger unless `anywhere` ([`opensh_sim::save::save_block`]).
+/// no `[patrol]`). Saving is never refused for danger.
 /// Runs on the simulation thread, which owns both.
-pub fn capture(
-    state: &SimState,
-    patrol: Option<&PatrolStreamer>,
-    anywhere: bool,
-) -> Result<SaveDoc, Refused> {
+pub fn capture(state: &SimState, patrol: Option<&PatrolStreamer>) -> Result<SaveDoc, Refused> {
     if patrol
         .and_then(PatrolStreamer::career)
         .is_some_and(|r| r.tracker.phase == opensh_campaign::career::PatrolPhase::InBase)
     {
         return Err(Refused::NotYet("the patrol is over"));
-    }
-    if !anywhere && let Some(b) = opensh_sim::save::save_block(state) {
-        return Err(Refused::Danger(b));
     }
     let mut doc = SaveDoc::new();
     opensh_sim::save::save(state, &mut doc);

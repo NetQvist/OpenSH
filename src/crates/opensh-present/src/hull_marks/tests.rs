@@ -131,8 +131,9 @@ fn marks_grow_as_hits_land_beside_them() {
         damage,
         kind: HitKind::Shell,
     };
-    // One shell: the least mark (3 m, half opaque).
-    let one = spots(&[hit(0.0, 4.0)], &look);
+    // One shell below `MinDamage`: no mark; at it: the least mark (3 m, half opaque).
+    assert!(spots(&[hit(0.0, 4.0)], &look).is_empty());
+    let one = spots(&[hit(0.0, 10.0)], &look);
     assert_eq!(one.len(), 1);
     assert_eq!(look.look(one[0].damage).radius, 3.0);
     // Shells beside it add to it: it grows and darkens; one 20 m away is a mark of
@@ -141,11 +142,11 @@ fn marks_grow_as_hits_land_beside_them() {
         hit(0.0, 4.0),
         hit(2.0, 10.0),
         hit(1.0, 16.0),
-        hit(20.0, 4.0),
+        hit(20.0, 12.0),
     ];
     hits.push(HullHit {
         side: -1,
-        ..hit(0.0, 4.0)
+        ..hit(0.0, 12.0)
     });
     let marks = spots(&hits, &look);
     assert_eq!(marks.len(), 3);
@@ -192,21 +193,11 @@ fn hits_survive_a_save_round_trip() {
             kind: HitKind::Shell,
         },
     );
-    t.stains.insert(
-        3,
-        vec![FireStain {
-            zone: 4,
-            at: Vec3::new(1.5, 6.0, -12.0),
-            size: 5.5,
-            dose: 312.25,
-        }],
-    );
     let mut s = DocSection::new("game marks");
     t.save(&mut s);
     let mut back = MarkTracker::default();
     back.load(&s).unwrap();
     assert_eq!(back.hits, t.hits);
-    assert_eq!(back.stains, t.stains);
     let look = stock();
     assert_eq!(
         spots(back.hits(UnitId(3)), &look),
@@ -221,6 +212,13 @@ fn hits_survive_a_save_round_trip() {
     let mut back = MarkTracker::default();
     back.load(&old).unwrap();
     assert_eq!(back.hits(UnitId(3))[0].kind, HitKind::Shell);
+    // An older save's stain lines are ignored.
+    let mut old = DocSection::new("game marks");
+    old.set("unit.3", "1 2 3 1 4 0");
+    old.set("stain.3", "4 1.5 6 -12 5.5 312.25");
+    let mut back = MarkTracker::default();
+    back.load(&old).unwrap();
+    assert_eq!(back.hits(UnitId(3)).len(), 1);
 }
 
 fn shell(at: Vec3, side: i8, damage: f32) -> HullHit {
@@ -233,132 +231,45 @@ fn shell(at: Vec3, side: i8, damage: f32) -> HullHit {
 }
 
 #[test]
-fn bursts_on_the_deck_leave_deck_marks_and_holes() {
+fn bursts_on_the_deck_leave_deck_marks_but_no_holes() {
     let look = stock();
     let deck = 7.0;
     let hits = [
-        // A shell low on the starboard side: a side scorch and a side hole.
-        shell(Vec3::new(8.0, 2.0, 0.0), 1, 2.0),
-        // A shell above the deck line: its side scorch, a blast mark on the deck where it
-        // struck, a hole in the superstructure's side.
-        shell(Vec3::new(3.0, 9.0, 30.0), -1, 2.0),
-        // A bomb: a deck mark and a hole in the deck, both at the deck's height.
+        // A shell low on the starboard side: a side scorch.
+        shell(Vec3::new(8.0, 2.0, 0.0), 1, 12.0),
+        // A shell above the deck line: its side scorch and a blast mark on the deck.
+        shell(Vec3::new(3.0, 9.0, 30.0), -1, 12.0),
+        // A bomb: a deck mark at the deck's height.
         HullHit {
             at: Vec3::new(1.0, 0.4, -20.0),
             side: 0,
             damage: 20.0,
             kind: HitKind::FromAbove,
         },
-        // A torpedo under the keel: a scorch from below, no hole in sight.
+        // A torpedo under the keel: a scorch from below.
         HullHit {
             at: Vec3::new(0.0, -8.0, 10.0),
             side: 0,
             damage: 40.0,
             kind: HitKind::Torpedo,
         },
+        // A shell that took less than `MinDamage`: no mark at all.
+        shell(Vec3::new(-8.0, 2.0, -60.0), -1, 2.0),
     ];
     assert_eq!(spots(&hits, &look).len(), 3, "the bomb is not a side mark");
     let decks = deck_spots(&hits, &look, deck);
     assert_eq!(decks.len(), 2);
     assert_eq!(decks[0].at, Vec3::new(3.0, 9.0, 30.0));
     assert_eq!(decks[1].at, Vec3::new(1.0, deck, -20.0));
-    let marks = marks_of(UnitId(1), &hits, &[], &look, deck);
+    let marks = marks_of(UnitId(1), &hits, &look, deck);
     let of = |k: MarkKind| marks.iter().filter(|m| m.kind == k).count();
     assert_eq!(
-        (of(MarkKind::Scorch), of(MarkKind::Deck), of(MarkKind::Hole)),
-        (3, 2, 3)
+        (
+            of(MarkKind::Scorch),
+            of(MarkKind::Deck),
+            of(MarkKind::Hole),
+            of(MarkKind::Stain)
+        ),
+        (3, 2, 0, 0)
     );
-    // Holes are drawn last (over the scorches), a shell's smaller than the bomb's.
-    let holes: Vec<&HullMark> = marks.iter().filter(|m| m.kind == MarkKind::Hole).collect();
-    assert!(
-        marks[marks.len() - 3..]
-            .iter()
-            .all(|m| m.kind == MarkKind::Hole)
-    );
-    assert_eq!(
-        (holes[0].side, holes[1].side, holes[2].side),
-        (1.0, -1.0, 0.0)
-    );
-    assert!(
-        (holes[0].radius - HOLE_SHELL * 3.0).abs() < 1e-4,
-        "{:?}",
-        holes[0]
-    );
-    assert!(holes[2].radius > 2.0 * holes[0].radius);
-    assert_eq!(holes[2].centre.y, deck);
-    // A hull hit over and over shows at most MAX_HOLES holes.
-    let many: Vec<HullHit> = (0..MAX_HITS)
-        .map(|k| shell(Vec3::new(8.0, 2.0, k as f32), 1, 1.0))
-        .collect();
-    let marks = marks_of(UnitId(1), &many, &[], &look, deck);
-    assert_eq!(
-        marks.iter().filter(|m| m.kind == MarkKind::Hole).count(),
-        MAX_HOLES
-    );
-    // Shells into the same opening tear it wider instead of drawing holes over it.
-    let same: Vec<HullHit> = (0..4)
-        .map(|k| shell(Vec3::new(8.0, 2.0, 0.05 * k as f32), 1, 1.0))
-        .collect();
-    let marks = marks_of(UnitId(1), &same, &[], &look, deck);
-    let holes: Vec<&HullMark> = marks.iter().filter(|m| m.kind == MarkKind::Hole).collect();
-    assert_eq!(holes.len(), 1);
-    assert!(
-        (holes[0].radius - 2.0 * HOLE_SHELL * 3.0).abs() < 1e-4,
-        "{:?}",
-        holes[0]
-    );
-}
-
-#[test]
-fn stains_build_up_above_long_fires() {
-    use opensh_sim::fire::{FireKind, FireSpot};
-    let fire = |intensity: f64| FireSpot {
-        zone: 2,
-        position: DVec3::new(0.0, 3.0, 10.0),
-        size: 4.0,
-        intensity,
-        kind: FireKind::Small,
-    };
-    let burning = |tick: u64, intensity: f64| {
-        let mut ship = merchant(0.0, 0.0);
-        if intensity > 0.0 {
-            ship.fires = vec![fire(intensity)];
-        }
-        snapshot(tick, vec![ship])
-    };
-    let ticks = |s: f64| (s / opensh_sim::Tick(1).seconds()).round() as u64;
-    let mut t = MarkTracker::default();
-    t.observe(&burning(0, 1.0));
-    assert_eq!(t.stains(UnitId(0))[0].dose, 0.0, "nothing burnt yet");
-    // A minute at full fire, a minute at half.
-    t.observe(&burning(ticks(60.0), 1.0));
-    t.observe(&burning(ticks(120.0), 0.5));
-    let dose = t.stains(UnitId(0))[0].dose;
-    assert!((dose - 90.0).abs() < 0.5, "{dose}");
-    // Out: the stain stays as it was.
-    t.observe(&burning(ticks(600.0), 0.0));
-    assert_eq!(t.stains(UnitId(0))[0].dose, dose);
-    let look = stock();
-    let stain = |dose: f32| {
-        let s = FireStain {
-            zone: 2,
-            at: Vec3::new(0.0, 3.0, 10.0),
-            size: 4.0,
-            dose,
-        };
-        marks_of(UnitId(0), &[], &[s], &look, 7.0)
-    };
-    assert!(stain(0.0).is_empty(), "no stain before the fire burnt");
-    let early = stain(60.0)[0];
-    let late = stain(3600.0)[0];
-    assert_eq!(early.kind, MarkKind::Stain);
-    // On the deck above a fire below it, as wide as its flames' reach.
-    assert_eq!(early.centre, Vec3::new(0.0, 7.0, 10.0));
-    assert_eq!(early.radius, STAIN_WIDTH * 4.0);
-    // It darkens and climbs the longer the fire burnt.
-    assert!(late.alpha > 3.0 * early.alpha && late.alpha <= STAIN_DARKEST);
-    assert!(late.turn > early.turn);
-    // A unit gone from the mission takes its stains with it.
-    t.observe(&snapshot(ticks(700.0), Vec::new()));
-    assert!(t.stains(UnitId(0)).is_empty());
 }

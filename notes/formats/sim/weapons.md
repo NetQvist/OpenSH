@@ -29,7 +29,13 @@ check only: about 15 rounds a minute and a 280 rounds/min cyclic rate are consis
 the historical rates); `Range.range` at `Range.angle` degrees = the
 maximum range (Likely from the names: 14 175 m at 43° for the 8.8 cm); `ammo_storage` `amount` = rounds
 carried per kind (stock 8.8 cm: AP 120, HE 0, AA 40, SS 5); `obj_Turret.Traverse` `min`,
-`max`, `speed` = the training arc and rate (degrees, degrees per second, Likely).
+`max`, `speed` = the training arc and rate (degrees, degrees per second, Likely);
+`obj_Turret.Elevation.speed` = the elevating rate (degrees per second, Likely: stock 6–90,
+heavy turrets slower than light flak) and `Fire.trav_tolerance` / `Fire.elev_tolerance` =
+how far off the solution the gun still fires (degrees, Likely by the names; read
+2026-12-17 over the library mounts that fire: stock deck guns 5, boat flak 15 (the quad
+5 / 3), ships' guns 1; OAE as stock with some light flak 0.2–0.75; GWX deck guns 0.75 and
+the boats' flak 0.5), read by `guns::data` (twoteam/behaviour_spec_two_team.md 6.10 (A)).
 `Fire.effect` links a node of the particle library (`data/Library/particles.dat`) named after
 the muzzle flash: in all three sets the light flak links `$MGun_muzzle_flash` (stock 20 mm
 quadruple `$AA_Gun_muzzle_flash`), 3- to 8-inch guns `$Gun_muzzle_flash`, 14- and 15-inch

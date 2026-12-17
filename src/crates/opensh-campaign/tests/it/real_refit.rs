@@ -203,18 +203,14 @@ fn real_refit_renown_account_and_the_way_home() {
             renown_awarded: 100.0,
             ..Kill::default()
         };
-        let a = RenownAccount::of(r, std::slice::from_ref(&wrong), (true, true), false);
-        assert_eq!(
-            a.wrong,
-            (1, 100.0 * r.side_multiplier[2] + r.wrong_ship),
-            "{label}"
-        );
+        let a = RenownAccount::of(r, std::slice::from_ref(&wrong), 0, (true, true), false);
+        assert_eq!(a.wrong, (1, 100.0 * r.side_multiplier[2]), "{label}");
         assert_eq!(
             a.total,
             a.wrong.1 + r.reach_grid + r.patrol_grid + r.completed_patrol,
             "{label}"
         );
-        let lost = RenownAccount::of(r, &[], (false, false), true);
+        let lost = RenownAccount::of(r, &[], 0, (false, false), true);
         assert_eq!(lost.total, 0.0, "{label}");
         let mut moves = 0;
         for f in &data.flotillas.flotillas {

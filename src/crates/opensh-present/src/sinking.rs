@@ -14,7 +14,8 @@ use std::collections::HashMap;
 use glam::{DVec3, Mat4, Vec3};
 use opensh_core::angle::heading_vector;
 use opensh_render::sinking::{
-    DebrisPiece, DebrisSetup, FireSpot, HullBox, ShipLoss, ShipVisual, ShipsFrame,
+    DEBRIS_MAX_PER_SHIP, DEBRIS_SPACING, DebrisPiece, DebrisRelease, DebrisSetup, FireSpot,
+    HullBox, ShipLoss, ShipVisual, ShipsFrame,
 };
 use opensh_sim::damage::LossMode;
 use opensh_sim::fire::FireKind;
@@ -39,9 +40,18 @@ pub const BURNING_OIL: f32 = 1.0;
 /// Freeboard as a share of the hull length when the class gives none (*guess*: a C2
 /// freighter's 8 m at 140 m, a small coaster's 3 m at 60 m).
 pub const FREEBOARD_SHARE: f32 = 0.06;
-/// Debris pieces per damaged or sinking ship (*our fit*: the observer's burning merchant
-/// in the original trails many small pieces; was 24 larger ones).
-pub const DEBRIS_PIECES: usize = 48;
+/// Deck line of a ship as seen by the debris: its height above the waterline (m), as the
+/// hull box has it.
+fn deck_height(length: f32) -> f32 {
+    (FREEBOARD_SHARE * length).clamp(1.0, 12.0)
+}
+
+/// The deck points a ship of `length` lets debris go from, as shares of its length from
+/// the centre (one per [`DEBRIS_SPACING`] of deck, at most [`DEBRIS_MAX_PER_SHIP`]).
+fn deck_points(length: f32) -> impl Iterator<Item = f32> {
+    let n = ((length / DEBRIS_SPACING).floor() as usize).clamp(0, DEBRIS_MAX_PER_SHIP);
+    (0..n).map(move |j| (j as f32 + 0.5) / n as f32 - 0.5)
+}
 
 /// The renderer's loss mode of the simulation's.
 pub fn ship_loss(mode: LossMode) -> ShipLoss {
@@ -61,6 +71,9 @@ pub struct SinkModel {
     pub break_z: f32,
     /// The model has hull halves.
     pub has_halves: bool,
+    /// The class has a sinking-effects entry in its data (`.zon`
+    /// `SinkingEffects`): only such ships shed debris as they go down.
+    pub sinking_entry: bool,
 }
 
 /// The hull box of a unit's model (model space): waterplane centre, length and beam from
@@ -82,7 +95,7 @@ pub fn hull_box(unit: &UnitView, shape: &HullShape) -> HullBox {
         length,
         beam,
         draught: (-shape.bottom).max(0.5),
-        freeboard: (FREEBOARD_SHARE * length).clamp(1.0, 12.0),
+        freeboard: deck_height(length),
     }
 }
 
@@ -113,10 +126,9 @@ pub struct ShipEntry {
     pub oil: f32,
     /// Random variation.
     pub seed: u32,
-    /// Model → render at the first damage (where the thrown debris left it).
-    pub hit_pose: Option<Mat4>,
-    /// Model → render when the loss began (where the rest of the debris surfaces).
-    pub loss_pose: Option<Mat4>,
+    /// The debris let go where the waterline crossed the deck line (empty for a class
+    /// without a sinking entry).
+    pub releases: Vec<DebrisRelease>,
 }
 
 impl ShipEntry {
@@ -182,9 +194,14 @@ impl ShipsBuffers {
             .iter()
             .flat_map(|s| {
                 s.visual().debris(&DebrisSetup {
-                    hit_pose: s.hit_pose,
-                    loss_pose: s.loss_pose,
-                    ..DebrisSetup::new(kinds, DEBRIS_PIECES, self.wind, self.time, self.sea_level)
+                    releases: &s.releases,
+                    ..DebrisSetup::new(
+                        kinds,
+                        DEBRIS_MAX_PER_SHIP,
+                        self.wind,
+                        self.time,
+                        self.sea_level,
+                    )
                 })
             })
             .collect()
@@ -196,9 +213,28 @@ impl ShipsBuffers {
 pub struct SinkTracker {
     damaged: HashMap<UnitId, f64>,
     lost: HashMap<UnitId, f64>,
-    /// The ship's pose at its first damage, then when its loss began (noted from the
-    /// first snapshot after: the debris is released there).
-    anchors: HashMap<UnitId, (Option<UnitPose>, Option<UnitPose>)>,
+    /// Where the waterline has crossed each damaged ship's deck line.
+    decks: HashMap<UnitId, Vec<DeckPoint>>,
+}
+
+/// One point of a ship's deck line and what the waterline did to it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum DeckPoint {
+    /// Above the water.
+    Dry,
+    /// Went under with the whole deck line (a level ship) or was under when first seen:
+    /// lets no debris go.
+    Silent,
+    /// The waterline crossed it at this time (s), the ship in this pose.
+    Crossed(f64, UnitPose),
+}
+
+/// Model y of the deck line's points relative to the sea (render and mission frames agree
+/// on the waterline): the deck point at model `z` in `pose` is awash when this is `<= 0`.
+fn deck_level(pose: &UnitPose, deck: f32, z: f32) -> f32 {
+    pose_transform(pose, DVec3::ZERO)
+        .transform_point3(Vec3::new(0.0, deck, z))
+        .y
 }
 
 fn hurt(u: &UnitView) -> bool {
@@ -265,14 +301,74 @@ impl SinkTracker {
             if u.loss.is_some() || !u.alive {
                 self.lost.entry(u.id).or_insert(now);
             }
-            let (hit, loss) = self.anchors.entry(u.id).or_default();
-            if hit.is_none() && self.damaged.contains_key(&u.id) {
-                *hit = Some(UnitPose::of(u));
-            }
-            if loss.is_none() && self.lost.contains_key(&u.id) {
-                *loss = Some(UnitPose::of(u));
+            if self.damaged.contains_key(&u.id) {
+                self.track_deck(u, now);
             }
         }
+        self.decks.retain(|id, _| snap.unit(*id).is_some());
+    }
+
+    /// Notes where the waterline crosses a damaged ship's deck line: a point that goes
+    /// under while another is still dry is where debris is let go; a ship whose whole deck
+    /// line goes under at once (sinking level) lets none go, nor does a point that was
+    /// under already when the ship was first seen.
+    fn track_deck(&mut self, u: &UnitView, now: f64) {
+        let length = u.length as f32;
+        if length <= 0.0 {
+            return;
+        }
+        let pose = UnitPose::of(u);
+        let deck = deck_height(length);
+        let points: Vec<f32> = deck_points(length).collect();
+        let track = self.decks.entry(u.id).or_insert_with(|| {
+            points
+                .iter()
+                .map(|f| {
+                    if deck_level(&pose, deck, f * length) <= 0.0 {
+                        DeckPoint::Silent
+                    } else {
+                        DeckPoint::Dry
+                    }
+                })
+                .collect()
+        });
+        if track.len() != points.len() {
+            return;
+        }
+        let under: Vec<bool> = points
+            .iter()
+            .map(|f| deck_level(&pose, deck, f * length) <= 0.0)
+            .collect();
+        let any_dry = under.iter().any(|u| !u);
+        for (point, under) in track.iter_mut().zip(under) {
+            if *point == DeckPoint::Dry && under {
+                *point = if any_dry {
+                    DeckPoint::Crossed(now, pose)
+                } else {
+                    DeckPoint::Silent
+                };
+            }
+        }
+    }
+
+    /// The debris of a ship let go so far (render frame).
+    fn releases(&self, id: UnitId, hull: &HullBox, time: f64, origin: DVec3) -> Vec<DebrisRelease> {
+        let Some(track) = self.decks.get(&id) else {
+            return Vec::new();
+        };
+        deck_points(hull.length)
+            .zip(track)
+            .enumerate()
+            .filter_map(|(slot, (f, point))| match *point {
+                DeckPoint::Crossed(t, pose) => Some(DebrisRelease {
+                    slot: slot as u32,
+                    z: hull.centre.z + f * hull.length,
+                    age: (time - t).max(0.0) as f32,
+                    pose: pose_transform(&pose, origin),
+                }),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The renderer's ships of a frame.
@@ -303,7 +399,6 @@ impl SinkTracker {
             let Some((shape, sink)) = (input.model)(u) else {
                 continue;
             };
-            let anchor = self.anchors.get(&u.id).copied().unwrap_or_default();
             let loss = u
                 .loss
                 .map(ship_loss)
@@ -346,8 +441,11 @@ impl SinkTracker {
                 fires,
                 oil,
                 seed: u.id.0.wrapping_mul(0x9E37_79B9),
-                hit_pose: anchor.0.map(|p| pose_transform(&p, input.origin)),
-                loss_pose: anchor.1.map(|p| pose_transform(&p, input.origin)),
+                releases: if sink.sinking_entry {
+                    self.releases(u.id, &hull, input.time, input.origin)
+                } else {
+                    Vec::new()
+                },
             });
         }
         out

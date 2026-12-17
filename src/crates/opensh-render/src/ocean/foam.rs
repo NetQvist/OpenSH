@@ -1,8 +1,9 @@
 use super::*;
 
 /// The data's whitecap foam constants (`EnvSim.SeaFoam`; `notes/formats/env.md`,
-/// "`SeaFoam`") as the ocean shader reads them. The default leaves the whitecaps as the
-/// wave folds alone make them (no slope gate, no foam texture).
+/// "`SeaFoam`") as the ocean shader reads them, with the set's wind for whitecaps. The
+/// default leaves the whitecaps as the wave folds alone make them (no slope gate, no foam
+/// texture, no wind gate, foam that comes and goes with the folds at once).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WhitecapFoam {
     /// Foam builds with the wave face's slope angle between `angle_min` and `angle_max`.
@@ -15,6 +16,15 @@ pub struct WhitecapFoam {
     pub texture_scale: f32,
     /// Foam frames a second (0: the first frame stays).
     pub frame_rate: f32,
+    /// Wind (m/s) up to which there are no whitecaps (0: the coverage table's own onset,
+    /// [`super::WHITECAP_ONSET`]); above it they ramp in over
+    /// [`super::WHITECAP_ONSET_RAMP`] ([`super::whitecap_coverage_above`]).
+    pub onset: f32,
+    /// Foam level gained a second where the waves fold (`SeaFoam.IncreaseSpeed`; 0 with
+    /// `fall` 0: the foam follows the folds at once).
+    pub rise: f32,
+    /// Foam level lost a second after the fold has passed (`SeaFoam.DecreaseSpeed`).
+    pub fall: f32,
 }
 
 impl Default for WhitecapFoam {
@@ -25,6 +35,9 @@ impl Default for WhitecapFoam {
             angle_max: 0.0,
             texture_scale: 0.0,
             frame_rate: 0.0,
+            onset: 0.0,
+            rise: 0.0,
+            fall: 0.0,
         }
     }
 }
@@ -40,7 +53,17 @@ impl WhitecapFoam {
             angle_max: f(self.angle_max, 1.5).max(angle_min),
             texture_scale: f(self.texture_scale, 10_000.0),
             frame_rate: f(self.frame_rate, 120.0),
+            onset: f(self.onset, 50.0),
+            rise: f(self.rise, 1000.0),
+            fall: f(self.fall, 1000.0),
         }
+    }
+
+    /// Whether the foam builds and fades over time ([`Self::rise`] or [`Self::fall`] set):
+    /// the ocean pass keeps a foam history round the camera (`pass::ocean::foam_history`).
+    pub fn lingers(self) -> bool {
+        let s = self.sanitized();
+        s.rise > 0.0 || s.fall > 0.0
     }
 
     /// The uniform rows: [0] x = slope gate on (1) or off, y = angle min, z = angle max,

@@ -171,10 +171,56 @@ fn neutral_and_own_kills_cost_renown_and_end_careers() {
         ..Kill::default()
     });
     let rec = d.finish_patrol(&mut c, &t, o.start.plus_minutes(600.0), 1.0, false);
-    // AXIS × 600, the WrongShipSunk deduction (stock -5000), CompletedPatrol.
-    assert_eq!(rec.renown, -6000.0 - 5000.0 + 100.0);
+    // AXIS × 600 (`WrongShipSunk` has no effect), CompletedPatrol: the one patrol is below
+    // `EndCampaign` (stock -5000).
+    assert_eq!(rec.renown, -6000.0 + 100.0);
     assert_eq!(c.ended, Some(CareerEnd::Dismissed));
     assert!(c.orders.is_none());
+    // Only the positive items count for the decorations.
+    assert_eq!(c.renown_earned, 100.0);
+}
+
+/// The career ends on a single patrol below `EndCampaign`, not on the balance; the rank
+/// goes by the current balance and never falls.
+#[test]
+fn a_patrol_ends_the_career_and_the_rank_never_falls() {
+    let d = data();
+    let mut c = d.new_career("K", 0, 0, vec![true; 17], 1).unwrap();
+    c.renown = -4000.0;
+    c.rank = 1;
+    let o = c.orders.clone().unwrap();
+    let mut t = PatrolTracker::new(o.clone(), RadioSchedule::default());
+    t.add_kill(Kill {
+        side: KillSide::Axis,
+        renown_awarded: 300.0,
+        ..Kill::default()
+    });
+    // -3000 + 100: the balance is below `EndCampaign` after it, the patrol is not.
+    let rec = d.finish_patrol(&mut c, &t, o.start.plus_minutes(600.0), 1.0, false);
+    assert_eq!(rec.renown, -2900.0);
+    assert_eq!(c.renown, -6900.0);
+    assert_eq!(c.ended, None);
+    assert_eq!(c.rank, 1);
+    assert_eq!(c.rank_level(&d.rules), 1);
+}
+
+/// `CompletedPatrol` needs a kill (a ship or an aircraft) and a boat docked at the end.
+#[test]
+fn completed_patrol_needs_a_kill_and_docking() {
+    let r = CareerRules::parse(&Ini::parse(BASIC.as_bytes(), Comments::Inline));
+    let none = RenownAccount::of(&r, &[], 0, (false, false), false);
+    assert_eq!(none.completed, 0.0);
+    let flak = RenownAccount::of(&r, &[], 1, (false, false), false);
+    assert_eq!(flak.completed, 100.0);
+    let k = [kill(KillKind::Merchant, KillSide::Allied, 5000.0, 300.0)];
+    assert_eq!(
+        RenownAccount::of(&r, &k, 0, (false, false), true).completed,
+        0.0
+    );
+    assert_eq!(
+        RenownAccount::of(&r, &k, 0, (false, false), false).completed,
+        100.0
+    );
 }
 
 fn kill(kind: KillKind, side: KillSide, tonnage: f64, renown: f64) -> Kill {
@@ -192,28 +238,28 @@ fn kill(kind: KillKind, side: KillSide, tonnage: f64, renown: f64) -> Kill {
 /// completed patrol; a lost boat gets no `CompletedPatrol`.
 #[test]
 fn the_renown_account() {
-    let basic = BASIC.replace("EndCampaign", "WrongShipSunk=-100\r\nEndCampaign");
-    let r = CareerRules::parse(&Ini::parse(basic.as_bytes(), Comments::Inline));
-    assert_eq!(r.wrong_ship, -100.0);
+    let r = CareerRules::parse(&Ini::parse(BASIC.as_bytes(), Comments::Inline));
     let kills = [
         kill(KillKind::Merchant, KillSide::Allied, 5000.0, 300.0),
         kill(KillKind::Merchant, KillSide::Neutral, 2000.0, 150.0),
         kill(KillKind::Warship, KillSide::Allied, 1300.0, 600.0),
         kill(KillKind::Submarine, KillSide::Axis, 700.0, 50.0),
     ];
-    let a = RenownAccount::of(&r, &kills, (true, false), false);
+    let a = RenownAccount::of(&r, &kills, 0, (true, false), false);
     assert_eq!(a.merchants, (2, 7000.0, 300.0 - 150.0));
-    assert_eq!(a.warships, (2, 2000.0, 600.0 - 500.0 - 100.0));
-    assert_eq!(a.wrong, (1, -600.0));
+    assert_eq!(a.warships, (2, 2000.0, 600.0 - 500.0));
+    assert_eq!(a.wrong, (1, -500.0));
     assert_eq!((a.orders, a.completed), (500.0, 100.0));
-    assert_eq!(a.total, 150.0 + 0.0 + 500.0 + 100.0);
-    let lost = RenownAccount::of(&r, &kills, (true, true), true);
+    assert_eq!(a.total, 150.0 + 100.0 + 500.0 + 100.0);
+    // The decorations' sum has the positive items only.
+    assert_eq!(a.positive, 300.0 + 600.0 + 500.0 + 100.0);
+    let lost = RenownAccount::of(&r, &kills, 0, (true, true), true);
     assert_eq!((lost.orders, lost.completed), (700.0, 0.0));
-    assert_eq!(lost.total, 150.0 + 700.0);
+    assert_eq!(lost.total, 150.0 + 100.0 + 700.0);
     // A patrol that never reached its grid earns only the completed patrol.
     assert_eq!(
-        RenownAccount::of(&r, &[], (false, false), false).total,
-        100.0
+        RenownAccount::of(&r, &[], 0, (false, false), false).total,
+        0.0
     );
 }
 
@@ -230,7 +276,7 @@ fn renown_is_scaled_by_realism() {
     }
     assert!((r.realism_scale(&normal) - (0.25 + 0.75 * 0.42)).abs() < 1e-12);
     let kills = [kill(KillKind::Merchant, KillSide::Allied, 5000.0, 300.0)];
-    let a = RenownAccount::of(&r, &kills, (true, false), false).scaled(0.5);
+    let a = RenownAccount::of(&r, &kills, 0, (true, false), false).scaled(0.5);
     assert_eq!((a.merchants.2, a.orders, a.completed), (150.0, 250.0, 50.0));
     assert_eq!(a.total, 450.0);
 }
@@ -276,7 +322,7 @@ fn a_moved_flotilla_sends_the_boat_to_its_new_base() {
     let rec = d.finish_patrol(&mut c, &t, now.plus_minutes(120.0), 1.0, false);
     assert_eq!(rec.base, "Away");
     assert_eq!(rec.objectives, (false, false));
-    assert_eq!(rec.renown, 100.0);
+    assert_eq!(rec.renown, 0.0);
 }
 
 #[test]

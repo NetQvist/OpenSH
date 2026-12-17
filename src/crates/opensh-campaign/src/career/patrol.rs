@@ -114,16 +114,16 @@ pub struct Kill {
 }
 
 impl Kill {
-    /// Renown for the kill: `RenownAwarded` × the side multiplier, and for a ship of the
-    /// own side (`Axis`) also the `WrongShipSunk` deduction (*ours*).
+    /// Renown for the kill: `RenownAwarded` × the side multiplier (the own side's is
+    /// negative). `WrongShipSunk` has no effect (twoteam/behaviour_spec_two_team.md 4.2
+    /// (D/A)).
     pub fn renown(&self, rules: &CareerRules) -> f64 {
         let i = match self.side {
             KillSide::Neutral => 0,
             KillSide::Allied => 1,
             KillSide::Axis => 2,
         };
-        let wrong = if self.wrong() { rules.wrong_ship } else { 0.0 };
-        self.renown_awarded * rules.side_multiplier[i] + wrong
+        self.renown_awarded * rules.side_multiplier[i]
     }
 
     /// A ship the captain should not have sunk: one of his own side.
@@ -182,6 +182,8 @@ pub struct PatrolTracker {
     pub left_base: bool,
     /// Ships sunk.
     pub kills: Vec<Kill>,
+    /// Aircraft shot down (they count for `CompletedPatrol`, not for renown).
+    pub aircraft_kills: u32,
     /// Radio messages received (time, sender, text), including headquarters' orders.
     pub radio_log: Vec<(CampaignTime, String)>,
     /// When the patrol ended.
@@ -210,6 +212,7 @@ impl PatrolTracker {
             station_done: None,
             left_base: false,
             kills: Vec::new(),
+            aircraft_kills: 0,
             radio_log: Vec::new(),
             ended: None,
             bases: Vec::new(),
@@ -370,15 +373,19 @@ pub struct RenownAccount {
     pub warships: (usize, f64, f64),
     /// Anything else sunk: count, tonnage, renown.
     pub other: (usize, f64, f64),
-    /// Own-side ships sunk: count and the deduction (`AXIS` multiplier and
-    /// `WrongShipSunk`), already in the two lines above.
+    /// Own-side ships sunk: count and the deduction (the `AXIS` multiplier), already in the
+    /// lines above.
     pub wrong: (usize, f64),
     /// Orders carried out: `RenownReachGridObjCompleted` + `RenownPatrolGridObjCompleted`.
     pub orders: f64,
-    /// `CompletedPatrol` (not for a boat lost).
+    /// `CompletedPatrol`: only for a boat docked at the end with at least one ship or
+    /// aircraft sunk (twoteam/behaviour_spec_two_team.md 4.3 (D/A)).
     pub completed: f64,
     /// The sum.
     pub total: f64,
+    /// The sum of the positive items only (a kill of an own-side ship, a negative item,
+    /// does not lower it): the captain's decorations count it (4.10 (A)).
+    pub positive: f64,
 }
 
 impl RenownAccount {
@@ -392,12 +399,19 @@ impl RenownAccount {
         self.orders *= scale;
         self.completed *= scale;
         self.total *= scale;
+        self.positive *= scale;
         self
     }
 
-    /// The account of a patrol with these kills and objectives (`lost`: the boat did not
-    /// come home).
-    pub fn of(rules: &CareerRules, kills: &[Kill], objectives: (bool, bool), lost: bool) -> Self {
+    /// The account of a patrol with these kills (and `aircraft` aircraft shot down) and
+    /// objectives (`lost`: the boat did not come home, so was not docked at the end).
+    pub fn of(
+        rules: &CareerRules,
+        kills: &[Kill],
+        aircraft: u32,
+        objectives: (bool, bool),
+        lost: bool,
+    ) -> Self {
         let mut a = RenownAccount::default();
         for k in kills {
             let r = k.renown(rules);
@@ -409,6 +423,7 @@ impl RenownAccount {
             line.0 += 1;
             line.1 += k.tonnage;
             line.2 += r;
+            a.positive += r.max(0.0);
             if k.wrong() {
                 a.wrong.0 += 1;
                 a.wrong.1 += r;
@@ -420,9 +435,10 @@ impl RenownAccount {
         if objectives.1 {
             a.orders += rules.patrol_grid;
         }
-        if !lost {
+        if !lost && (!kills.is_empty() || aircraft > 0) {
             a.completed = rules.completed_patrol;
         }
+        a.positive += (a.orders + a.completed).max(0.0);
         a.total = a.merchants.2 + a.warships.2 + a.other.2 + a.orders + a.completed;
         a
     }
@@ -518,6 +534,7 @@ impl opensh_save::Persist for PatrolTracker {
         self.station_done.save(s, &k("station_done"));
         self.left_base.save(s, &k("left_base"));
         self.kills.save(s, &k("kills"));
+        self.aircraft_kills.save(s, &k("aircraft_kills"));
         self.radio_log.save(s, &k("radio_log"));
         self.ended.save(s, &k("ended"));
         self.last.save(s, &k("last"));
@@ -544,6 +561,8 @@ impl opensh_save::Persist for PatrolTracker {
         self.station_done.load(s, &k("station_done"))?;
         self.left_base.load(s, &k("left_base"))?;
         self.kills.load(s, &k("kills"))?;
+        // Older saves have none.
+        let _ = self.aircraft_kills.load(s, &k("aircraft_kills"));
         self.radio_log.load(s, &k("radio_log"))?;
         self.ended.load(s, &k("ended"))?;
         self.last.load(s, &k("last"))?;

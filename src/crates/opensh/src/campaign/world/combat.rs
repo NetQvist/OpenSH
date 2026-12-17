@@ -146,7 +146,8 @@ impl WorldRun {
             };
             self.pack_spawned.push(p.name.clone());
             let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
-            let a = std::f64::consts::FRAC_PI_4 + n as f64 * std::f64::consts::FRAC_PI_2;
+            let a = std::f64::consts::FRAC_PI_4
+                + n as f64 * std::f64::consts::TAU / world::pack_gate::MAX_BOATS as f64;
             let start = origin.offset(at + heading_vector(a) * PACK_SPAWN_M);
             let goal = origin.offset(at);
             let [long, lat, _] = start.to_mission();

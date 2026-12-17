@@ -239,6 +239,18 @@ mod tests {
     }
 
     #[test]
+    fn hidden_objective_counts_as_primary_once_shown() {
+        let mut o = script().objectives.remove(0);
+        o.importance = super::super::Importance::Hidden;
+        o.shown = false;
+        assert!(!o.counts_as_primary());
+        o.shown = true;
+        assert!(o.counts_as_primary());
+        o.importance = super::super::Importance::Bonus;
+        assert!(!o.counts_as_primary());
+    }
+
+    #[test]
     fn mission_script_round_trips() {
         let mut a = script();
         a.objectives[0].status = ObjectiveStatus::Complete;

@@ -4,16 +4,13 @@
 //! was launched at and gives active sonar an echo of its `surface` for its `life_time`.
 //! Its `noise` is 0 in every set: hydrophones do not hear it.
 //!
-//! The doctrine rule (the observer, 2026-12-13: escorts on active sonar are drawn to the
-//! cloud for a short while, hydrophone listeners are not fooled for long, and it does
-//! nothing against a ship already right overhead; the numbers are *guesses*): an escort
-//! whose sonar covers a live decoy of the boat it pings takes the decoy for the boat with
-//! the chance decoy echo / (decoy echo + the boat's echo), drawn once per escort and
-//! decoy; a fooled escort's sonar track follows the decoy for at most
-//! [`SONAR_LURE_TIME`], its hydrophone only in the first [`HYDROPHONE_LURE_TIME`] after the
-//! launch (the bubbling can), and an escort within [`OVERHEAD_RANGE`] of the boat is not
-//! fooled at all. The hook is in `sensors::acoustic` (the sonar and hydrophone steps), so
-//! the escorts' own code (`asw`) needs no change.
+//! The doctrine rule (twoteam/behaviour_spec_two_team.md 2.14 (A): a decoy works for its data
+//! `life_time` and is never seen through; to sonar it looks a little larger than a boat, so
+//! it is often preferred): an escort whose sonar covers a live decoy of the boat it pings
+//! takes the decoy for the boat with the chance decoy echo / (decoy echo + the boat's echo),
+//! drawn once per escort and decoy, for as long as the decoy lives. The hook is in
+//! `sensors::acoustic` (the sonar and hydrophone steps), so the escorts' own code (`asw`)
+//! needs no change.
 
 use glam::DVec3;
 
@@ -30,23 +27,6 @@ pub const RELOAD_TIME: f64 = 10.0;
 pub const STOP_TIME: f64 = 4.0;
 /// Equipment slot of the decoy launcher (`Basic.cfg`; stern room).
 pub const LAUNCHER_SLOT: u16 = 42;
-/// A fooled escort's sonar follows a decoy at most this long after it first took it (s).
-/// *Guess* (the observer: "a short while").
-pub const SONAR_LURE_TIME: f64 = 120.0;
-/// Hydrophones take a decoy for the boat only this long after its launch (s), while the
-/// can bubbles hardest. *Guess* (the observer: listeners are not fooled for long; the data's
-/// `noise` is 0).
-pub const HYDROPHONE_LURE_TIME: f64 = 20.0;
-/// An escort this close to the boat (horizontal m) is not fooled. *Guess* (the observer:
-/// nothing against a ship already right overhead).
-pub const OVERHEAD_RANGE: f64 = 250.0;
-/// A fooled escort's sonar plots the decoy apart from the boat once it has followed the
-/// decoy this long (s) ... *Our choice* (a stopped echo against a moving one).
-pub const PLOT_APART_TIME: f64 = 45.0;
-/// ... and the boat lies at least this far (horizontal m) from the decoy, inside the
-/// escort's sonar coverage. *Our choice.*
-pub const PLOT_APART_DISTANCE: f64 = 200.0;
-
 /// Why a launch was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecoyRefusal {
@@ -120,19 +100,15 @@ struct Row {
     last: Option<Tick>,
 }
 
-/// What [`DecoyState::lure`] is asked about: the seed and tick, the listening unit and
-/// where it is, the boat it listens for and where she is, her echo area (the chance a
-/// decoy fools the escort), and whether the sensor is a sonar (else a hydrophone).
+/// What [`DecoyState::lure`] is asked about: the seed, the listening unit and where it is,
+/// the boat it listens for, and her echo area (the chance a decoy fools the escort).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LureQuery {
     pub seed: u64,
-    pub tick: Tick,
     pub observer: UnitId,
     pub observer_position: DVec3,
     pub target: UnitId,
-    pub target_position: DVec3,
     pub boat_echo: f64,
-    pub sonar: bool,
 }
 
 /// Launchers (one row per unit) and the decoys in the water (part of `SensorState`).
@@ -223,41 +199,14 @@ impl DecoyState {
     ) -> Option<Lure> {
         let LureQuery {
             seed,
-            tick,
             observer,
             observer_position,
             target,
-            target_position,
             boat_echo,
-            sonar,
+            ..
         } = *q;
-        let d = target_position - observer_position;
-        if d.x.hypot(d.z) <= OVERHEAD_RANGE {
-            return None;
-        }
         let mut best: Option<(f64, Lure)> = None;
         for decoy in self.of(target) {
-            let age = (tick.0.saturating_sub(decoy.launched.0)) as f64 * DT;
-            if !sonar && age > HYDROPHONE_LURE_TIME {
-                continue;
-            }
-            // The lure is over, or the escort has plotted the decoy apart from the boat:
-            // the boat (which the sensor covers, or `lure` would not be asked) has moved
-            // off the still decoy.
-            let apart = {
-                let d = target_position - decoy.position;
-                d.x.hypot(d.z) >= PLOT_APART_DISTANCE
-            };
-            if sonar
-                && self.taken.iter().any(|t| {
-                    let held = (tick.0.saturating_sub(t.at.0)) as f64 * DT;
-                    t.observer == observer.0
-                        && t.decoy == decoy.id
-                        && (held > SONAR_LURE_TIME || (held >= PLOT_APART_TIME && apart))
-                })
-            {
-                continue;
-            }
             if !fooled(seed, observer, decoy, boat_echo) {
                 continue;
             }
@@ -497,5 +446,31 @@ mod tests {
             .filter(|&o| fooled(7, UnitId(o), &d, 400.0))
             .count();
         assert!((50..110).contains(&n), "{n} of 200");
+    }
+
+    #[test]
+    fn a_decoy_lures_for_its_whole_life_and_overhead() {
+        let mut st = DecoyState::default();
+        st.decoys.push(Decoy {
+            id: 1,
+            owner: UnitId(0),
+            position: DVec3::new(100.0, -30.0, 0.0),
+            velocity: DVec3::ZERO,
+            launched: Tick(0),
+            expires: Tick(100_000),
+            surface: 250.0,
+        });
+        let q = LureQuery {
+            seed: 1,
+            observer: UnitId(1),
+            observer_position: DVec3::ZERO,
+            target: UnitId(0),
+            boat_echo: 0.0,
+        };
+        // The echo is the boat's own, so the escort always takes the decoy: no time limit,
+        // no plotting apart, no overhead exception (twoteam 2.14 (A)).
+        assert!(st.lure(&q, |_| Some(1.0)).is_some());
+        st.note_taken(UnitId(1), 1, Tick(0));
+        assert!(st.lure(&q, |_| Some(1.0)).is_some());
     }
 }

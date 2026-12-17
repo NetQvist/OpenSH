@@ -7,7 +7,7 @@
 //! Built from a state with a mission script ([`Debriefing::of`]); the game passes the end
 //! reason when the player leaves.
 
-use super::script::{CrewCount, EndReason, Importance, KillRecord, MissionStatus, ObjectiveStatus};
+use super::script::{CrewCount, EndReason, KillRecord, MissionStatus, ObjectiveStatus};
 use crate::state::{Side, SimState, UnitId, UnitKind};
 
 /// One objective as the debriefing lists it.
@@ -100,13 +100,13 @@ impl Debriefing {
             .objectives
             .iter()
             .filter(|o| o.shown)
-            .partition(|o| o.importance == Importance::Primary);
+            .partition(|o| o.counts_as_primary());
         let objectives = primary
             .into_iter()
             .chain(other)
             .map(|o| DebriefObjective {
                 name: o.name.clone(),
-                primary: o.importance == Importance::Primary,
+                primary: o.counts_as_primary(),
                 status: o.status,
                 renown: o.renown,
             })

@@ -9,7 +9,7 @@
 //!
 //! Weather: at the start the mission's `Fog`, `Clouds`, `Precip` and wind
 //! (`opensh_sim::mission::Weather`) through `Weather::from_mission`, with the sea region at
-//! the mission origin as the sea type (snow in the Arctic outside summer) and the mission
+//! the mission origin as the sea type and the mission
 //! month; then every frame the simulation's changing weather ([`view_weather`] of the
 //! snapshot's `WeatherView`: continuous fog, cover, deck, rain and wind, so the picture
 //! follows without pops). Each frame gets the shown simulation time (rain fall, cloud
@@ -252,7 +252,7 @@ pub fn weather_index(w: &Weather) -> f32 {
 
 /// Starts the simulation's weather at `weather` (the scenario's own after `--wind`): the
 /// scenario's rules (a mission's header, a patrol's) are kept, the region is the sea type at
-/// the origin and the month the mission's (snow, the patrol's climate). Sets the sea, the
+/// the origin and the month the mission's (the patrol's climate). Sets the sea, the
 /// sky's cover and the sensors' visibility (`SimState::set_weather`). Nothing for a state
 /// restored from a save ([`is_restored`]): it keeps its saved weather.
 pub fn start_weather(
@@ -457,6 +457,19 @@ pub struct Thunder {
 }
 
 impl MissionSky {
+    /// The lightning's strength in the weather drawn ([`opensh_app::storm::storm_strength`]):
+    /// only in the season at the mission's date and latitude
+    /// ([`opensh_app::storm::lightning_season`]).
+    fn lightning_strength(&self) -> f32 {
+        let info = &self.sun.info;
+        let season = opensh_app::storm::lightning_season(
+            info.start.month,
+            info.start.day,
+            info.origin_lat_lon.0,
+        );
+        opensh_app::storm::storm_strength(&self.weather, season)
+    }
+
     /// The sky of a mission with weather `weather` (see [`mission_weather`]).
     pub fn new(info: MissionInfo, weather: Weather) -> Self {
         Self {
@@ -517,7 +530,7 @@ impl MissionSky {
             self.storm_applied = true;
         }
         let flash = storm
-            .strike_at(self.storm_seed, seconds, &self.weather)
+            .strike_at(self.storm_seed, seconds, self.lightning_strength())
             .map(|(s, age)| storm.flash(&s, age, anchor, eye, self.weather.cloud_base_m));
         match &flash {
             Some(f) => renderer.set_lightning(Some(&opensh_render::LightningFrame {
@@ -541,7 +554,7 @@ impl MissionSky {
         let Some(from) = last.filter(|&t| t <= seconds) else {
             return Vec::new();
         };
-        let strength = opensh_app::storm::storm_strength(&self.weather);
+        let strength = self.lightning_strength();
         let ears_rel = (ears - anchor).as_vec3();
         storm
             .lightning
@@ -571,7 +584,7 @@ impl MissionSky {
     ) -> Option<f64> {
         let storm = self.storm.as_ref()?;
         let l = &storm.lightning;
-        let strength = opensh_app::storm::storm_strength(&self.weather);
+        let strength = self.lightning_strength();
         let cell = (seconds / l.cell_s()).floor() as i64;
         let flat = glam::Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero();
         (cell..cell + 400)

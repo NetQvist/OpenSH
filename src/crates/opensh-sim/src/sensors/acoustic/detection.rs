@@ -540,13 +540,10 @@ pub(super) fn hydrophone_pass(
             // The bubbling can, heard as the boat for a few seconds.
             let query = crate::sensors::decoy::LureQuery {
                 seed,
-                tick,
                 observer,
                 observer_position: ob.position,
                 target: UnitId(t as u32),
-                target_position: tb.position,
                 boat_echo: echo_area(&h.targets[t]?.1, tb.heading, g.bearing),
-                sonar: false,
             };
             let lure = decoys.lure(&query, |d| {
                 let dg = geometry(&ob, okeel, &decoy_body(d), -d.position.y);
@@ -666,13 +663,10 @@ pub(super) fn sonar_pass(
             // A decoy's echo taken for the boat (`decoy`).
             let query = crate::sensors::decoy::LureQuery {
                 seed,
-                tick,
                 observer,
                 observer_position: ob.position,
                 target: UnitId(t as u32),
-                target_position: tb.position,
                 boat_echo: echo_area(&td, tb.heading, g.bearing),
-                sonar: true,
             };
             let lure = decoys.lure(&query, |d| {
                 let dg = geometry(&ob, okeel, &decoy_body(d), -d.position.y);

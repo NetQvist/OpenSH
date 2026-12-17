@@ -109,9 +109,13 @@ impl Clutter {
     }
 }
 
-/// The clutter at a set on unit `id` at `at`: the sea state where the unit is
+/// The clutter at a set on unit `id` at `at` (none unless `Tuning::radar_clutter`, which
+/// stays off: twoteam/behaviour_spec_two_team.md 2.15 (A)): the sea state where the unit is
 /// (`weather::local_sea`, else the environment's) and the precipitation there.
 pub fn at_unit(state: &SimState, id: UnitId, at: DVec3) -> Clutter {
+    if !state.tuning.radar_clutter {
+        return Clutter::NONE;
+    }
     let sea = crate::weather::local_sea::unit_sea_state(state, id)
         .unwrap_or(state.sensors.environment.sea_state);
     let rain = crate::weather::conditions_at(state, at).map_or(0.0, |c| c.precip_intensity);

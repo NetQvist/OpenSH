@@ -37,6 +37,7 @@ fn report(at: CampaignTime, east_km: f64, kind: ContactKind) -> ContactReport {
         ships: 12,
         size: super::super::ContactSize::Medium,
         reporter: super::super::Reporter::Headquarters,
+        warship: false,
     }
 }
 

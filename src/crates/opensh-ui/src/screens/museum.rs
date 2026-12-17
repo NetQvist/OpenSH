@@ -197,10 +197,14 @@ pub fn years_of(appearance: u32, disappearance: u32) -> Vec<i32> {
     (first.max(YEARS.0)..=last.min(YEARS.1)).collect()
 }
 
-/// The equipment date of a version: the middle of `year` (1 July), kept inside the
-/// class's dates (*ours*).
+/// Month and day of a version's equipment date (1 June, twoteam/behaviour_spec_two_team.md
+/// 10.4 (A); no data key holds it).
+const VERSION_MONTH_DAY: u32 = 601;
+
+/// The equipment date of a version: 1 June of `year`, kept inside the
+/// class's dates (twoteam/behaviour_spec_two_team.md 10.4 (A)).
 pub fn version_date(year: i32, dates: (u32, u32)) -> u32 {
-    let mid = u32::try_from(year).unwrap_or(1939) * 10_000 + 701;
+    let mid = u32::try_from(year).unwrap_or(1939) * 10_000 + VERSION_MONTH_DAY;
     let hi = if dates.1 == 0 { u32::MAX } else { dates.1 };
     mid.clamp(dates.0.min(hi), hi)
 }
@@ -467,6 +471,10 @@ pub struct MuseumView {
     pub date: u32,
     /// The category (U-boats are shown under water).
     pub category: Category,
+    /// The class (`ClassName`), the unit the museum scene sails under way.
+    pub class: String,
+    /// The roster folder of the country (the unit's `Origin`).
+    pub nation: String,
 }
 
 /// The museum screen.
@@ -580,6 +588,8 @@ impl Museum {
             model: k.model.clone(),
             date: version_date(k.years.get(self.year).copied().unwrap_or(YEARS.0), k.dates),
             category: c.category,
+            class: k.class.clone(),
+            nation: self.nation().map(|n| n.name.clone()).unwrap_or_default(),
         });
     }
 }
@@ -729,9 +739,9 @@ mod tests {
         assert_eq!(years_of(19_400_101, 19_410_301), vec![1940, 1941]);
         let d = (19_420_915, 19_600_101);
         assert_eq!(version_date(1942, d), 19_420_915);
-        assert_eq!(version_date(1944, d), 19_440_701);
+        assert_eq!(version_date(1944, d), 19_440_601);
         assert_eq!(version_date(1941, (19_390_101, 19_410_301)), 19_410_301);
-        assert_eq!(version_date(1945, (19_390_101, 0)), 19_450_701);
+        assert_eq!(version_date(1945, (19_390_101, 0)), 19_450_601);
     }
 
     #[test]

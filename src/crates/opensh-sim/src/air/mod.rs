@@ -18,6 +18,7 @@ pub mod data;
 pub mod flight;
 pub mod homing;
 mod loadout;
+pub mod parts;
 mod save;
 mod targets;
 mod think;
@@ -60,6 +61,9 @@ pub const RUN_IN: f64 = 3000.0;
 pub const STICK: usize = 4;
 /// Spacing of the stick on the water (m; *historical*: about 60 ft, 18 m).
 pub const STICK_SPACING: f64 = 18.0;
+/// Spacing of a level bomber's stick on the water (m): one store about every 40 m of travel
+/// (twoteam/behaviour_spec_two_team.md 2.10 (A); no data key holds it).
+pub const LEVEL_STICK_SPACING: f64 = 40.0;
 /// Largest cross-track miss at which the stick is still dropped (m); otherwise the run is
 /// broken off and flown again. *Guess.*
 pub const CROSS_LIMIT: f64 = 60.0;
@@ -202,8 +206,11 @@ struct Row {
     height: f64,
     speed: f64,
     fuel: f64,
+    /// Damage taken by a class without crash parts (its one pool of `hit_points`).
     damage: f64,
     hit_points: f64,
+    /// Damage taken per part (`AircraftParams::parts`, the same order; `parts`).
+    parts: Vec<f64>,
     stores: Vec<StoreParams>,
     radar: Option<RadarSet>,
     radar_tracks: Vec<RadarTrack>,
@@ -221,6 +228,25 @@ struct Row {
     run: Run,
     attacks: u32,
     params: Option<Arc<AircraftParams>>,
+}
+
+impl Row {
+    /// Health 0..1: how far its parts' damage is from bringing it down
+    /// ([`parts::crash_progress`]), or for a class without crash parts its pool of hit
+    /// points left; 0 once down.
+    fn health(&self) -> f64 {
+        if self.mode == AirMode::Down {
+            return 0.0;
+        }
+        match self
+            .params
+            .as_ref()
+            .and_then(|p| parts::crash_progress(&p.parts, &self.parts))
+        {
+            Some(c) => 1.0 - c,
+            None => (1.0 - self.damage / self.hit_points.max(1e-9)).clamp(0.0, 1.0),
+        }
+    }
 }
 
 /// A store falling through the air.
@@ -287,6 +313,7 @@ impl AirState {
         if let ClassParams::Aircraft(p) = &class.params {
             row.aircraft = true;
             row.hit_points = p.hit_points.max(1.0);
+            row.parts = vec![0.0; p.parts.len()];
             row.height = if body.position.y > 20.0 {
                 body.position.y
             } else {
@@ -326,7 +353,7 @@ impl AirState {
             target: r.target,
             stores: r.stores.len(),
             fuel: (r.fuel / full).clamp(0.0, 1.0),
-            health: (1.0 - r.damage / r.hit_points).clamp(0.0, 1.0),
+            health: r.health(),
             radar: r.radar.as_ref().map(|s| s.name.clone()),
         })
     }
@@ -343,7 +370,7 @@ impl AirState {
         self.rows
             .get(id.index())
             .filter(|r| r.aircraft)
-            .map_or(1.0, |r| (1.0 - r.damage / r.hit_points).clamp(0.0, 1.0))
+            .map_or(1.0, Row::health)
     }
 
     /// The homing torpedoes in the water (`homing`).

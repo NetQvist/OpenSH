@@ -464,7 +464,8 @@ pub(crate) struct OceanUniforms {
     /// `p / length` (two per `vec4`), then the turned copy's offset, 1 / length, unused.
     pub levels: [[f32; 4]; crate::pass::ocean::LEVEL_VEC4S],
     /// The data's whitecap foam (`ocean::WhitecapFoam::uniform`): [0] slope gate on, angle
-    /// min, angle max, 1 / texture tile (1/m); [1] x frame rate.
+    /// min, angle max, 1 / texture tile (1/m); [1] x frame rate, yz the foam history's
+    /// corner relative to the camera (m), w 1 / its side (1/m; 0: no history).
     pub whitecap: [[f32; 4]; 2],
 }
 

@@ -86,7 +86,8 @@ pub(super) fn scripted_entry(group: ScriptedGroup) -> ScriptedEntry {
 
 /// Instances of a random group alive at `t`.
 ///
-/// Spawn attempt `k` happens at `entry + DelayMin + k * DelayMinInterv` while inside the
+/// Spawn attempt `k` (from 1: the first roll is one interval after the start) happens at
+/// `entry + DelayMin + k * DelayMinInterv` while inside the
 /// group's window and succeeds with `SpawnProbability` percent (Likely). An instance
 /// starts at the group's position (within `RandStartRadius`), runs its route at the
 /// group's speed and is removed at its last waypoint. Groups whose route never ends (a
@@ -107,10 +108,13 @@ pub(super) fn random_instances(
     let g = &e.group;
     let first = g.window.entry.0.saturating_add(g.delay_min);
     let last_time = t.0.min(g.window.exit.0.saturating_sub(1));
-    if last_time < first {
+    let interval = g.interval_min;
+    // The first roll is one interval after the start (twoteam/behaviour_spec_two_team.md
+    // 9.1a (A)); without an interval there is the one attempt at the start.
+    let k_first = i64::from(interval > 0);
+    if last_time < first + k_first * interval {
         return Vec::new();
     }
-    let interval = g.interval_min;
     let k_max = if interval > 0 {
         (last_time - first) / interval
     } else {
@@ -130,7 +134,7 @@ pub(super) fn random_instances(
             if t >= g.window.exit {
                 return out;
             }
-            if let Some(k) = (0..=k_max.min(MAX_ATTEMPTS)).find(|&k| spawn_ok(k))
+            if let Some(k) = (k_first..=k_max.min(MAX_ATTEMPTS)).find(|&k| spawn_ok(k))
                 && let Some(p) = place_random(g, index, k, first + k * interval, t, seed)
             {
                 out.push(p);
@@ -144,7 +148,7 @@ pub(super) fn random_instances(
             } else {
                 0
             };
-            for k in k_min.max(k_max - MAX_ATTEMPTS)..=k_max {
+            for k in k_min.max(k_first).max(k_max - MAX_ATTEMPTS)..=k_max {
                 let spawned = first + k * interval;
                 if (t.0 - spawned) as f64 > life {
                     continue;

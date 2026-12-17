@@ -293,116 +293,81 @@ fn derived_effects_follow_the_state() {
     assert!(deep(-10.0) > deep(-30.0) && deep(-30.0) > 0.0 && deep(-200.0) == 0.0);
 }
 
-#[test]
-fn debris_appears_and_drifts() {
-    let s = ship(Some(ShipLoss::Founder), 300.0, Mat4::IDENTITY);
-    let wind = Vec3::new(10.0, 0.0, 0.0);
-    let a = s.debris(&DebrisSetup::new(12, 40, wind, 5.0, 0.0));
-    assert!(a.len() > 30, "{}", a.len());
-    assert!(a.iter().all(|p| p.kind < 12 && p.transform.is_finite()));
-    assert_eq!(a, s.debris(&DebrisSetup::new(12, 40, wind, 5.0, 0.0)));
-    let mean_x = a.iter().map(|p| p.transform.w_axis.x).sum::<f32>() / a.len() as f32;
-    assert!(mean_x > 20.0, "{mean_x}");
-    // Afloat and undamaged: none.
-    let intact = ShipVisual {
-        damaged_for: 0.0,
-        ..ship(None, 0.0, Mat4::IDENTITY)
-    };
-    assert!(
-        intact
-            .debris(&DebrisSetup::new(12, 40, wind, 5.0, 0.0))
-            .is_empty()
-    );
-    assert!(
-        s.debris(&DebrisSetup::new(0, 40, wind, 5.0, 0.0))
-            .is_empty()
-    );
+fn releases(count: u32, age: f32, pose: Mat4) -> Vec<DebrisRelease> {
+    (0..count)
+        .map(|slot| DebrisRelease {
+            slot,
+            z: -50.0 + 4.0 * slot as f32,
+            age,
+            pose,
+        })
+        .collect()
+}
+
+fn pieces(
+    s: &ShipVisual<'_>,
+    kinds: usize,
+    wind: Vec3,
+    level: f32,
+    rel: &[DebrisRelease],
+) -> Vec<DebrisPiece> {
+    s.debris(&DebrisSetup {
+        releases: rel,
+        ..DebrisSetup::new(kinds, 80, wind, 5.0, level)
+    })
 }
 
 #[test]
-fn debris_flies_lands_and_floats_at_sea_level() {
+fn debris_comes_only_from_releases_and_drifts() {
+    let s = ship(Some(ShipLoss::PlungeBow), 300.0, Mat4::IDENTITY);
+    let wind = Vec3::new(10.0, 0.0, 0.0);
+    // No release (a ship that sank level, a stock torpedo hit): no debris at all.
+    assert!(pieces(&s, 12, wind, 0.0, &[]).is_empty());
+    let rel = releases(30, 300.0, Mat4::IDENTITY);
+    let a = pieces(&s, 12, wind, 0.0, &rel);
+    assert_eq!(a.len(), 30);
+    assert!(a.iter().all(|p| p.kind < 12 && p.transform.is_finite()));
+    assert_eq!(a, pieces(&s, 12, wind, 0.0, &rel));
+    let mean_x = a.iter().map(|p| p.transform.w_axis.x).sum::<f32>() / a.len() as f32;
+    assert!(mean_x > 20.0, "{mean_x}");
+    assert!(pieces(&s, 0, wind, 0.0, &rel).is_empty());
+    // Not released yet (age 0): nothing.
+    assert!(pieces(&s, 12, wind, 0.0, &releases(5, 0.0, Mat4::IDENTITY)).is_empty());
+}
+
+#[test]
+fn debris_floats_at_sea_level_and_sinks_when_waterlogged() {
     // The render origin is a camera 60 m up: the sea is at y = −60.
     let level = -60.0;
     let pose = Mat4::from_translation(Vec3::new(0.0, level, 0.0));
-    let wind = Vec3::new(5.0, 0.0, 0.0);
-    let at = |since_hit: f32, since_loss: f32| {
-        let s = ShipVisual {
-            damaged_for: since_hit,
-            since_loss,
-            ..ship(Some(ShipLoss::BreakInTwo), since_loss, pose)
-        };
-        s.debris(&DebrisSetup::new(12, 48, wind, 3.0, level))
+    let s = ship(Some(ShipLoss::PlungeBow), 60.0, pose);
+    let at = |age: f32| {
+        pieces(
+            &s,
+            12,
+            Vec3::new(5.0, 0.0, 0.0),
+            level,
+            &releases(30, age, pose),
+        )
     };
-    // Right after the hit, pieces are in the air above the deck, none below the sea.
-    let early = at(1.2, 0.0);
-    assert!(!early.is_empty());
-    assert!(early.iter().all(|p| p.transform.w_axis.y >= level - 1e-3));
-    assert!(early.iter().any(|p| p.transform.w_axis.y > level + 10.0));
     // A minute on, every piece floats low at the sea's mean level (waves are added by
-    // the caller), spread out around the ship, not in a row.
-    let late = at(120.0, 60.0);
-    assert!(late.len() > 20, "{}", late.len());
+    // the caller), spread out around the release points.
+    let late = at(60.0);
+    assert_eq!(late.len(), 30);
     for p in &late {
         let y = p.transform.w_axis.y;
         assert!((y - (level - DEBRIS_FLOAT)).abs() < 0.01, "{y}");
     }
-    let xs: Vec<f32> = late.iter().map(|p| p.transform.w_axis.x).collect();
-    let zs: Vec<f32> = late.iter().map(|p| p.transform.w_axis.z).collect();
-    let spread = |v: &[f32]| {
-        let m = v.iter().sum::<f32>() / v.len() as f32;
-        (v.iter().map(|x| (x - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt()
-    };
-    assert!(
-        spread(&xs) > 5.0 && spread(&zs) > 5.0,
-        "{} {}",
-        spread(&xs),
-        spread(&zs)
-    );
     // Long after, waterlogged pieces have sunk out of sight.
-    assert!(at(3600.0, 3600.0).is_empty());
+    assert!(at(3600.0).is_empty());
 }
 
 #[test]
-fn debris_does_not_follow_the_render_origin_height() {
-    // The same ship seen from two camera heights: the pieces move with the frame
-    // exactly (their world height is the same), whatever the eye's height.
-    let s = |dy: f32| {
-        let pose = Mat4::from_translation(Vec3::new(0.0, -dy, 0.0));
-        ship(Some(ShipLoss::Founder), 30.0, pose).debris(&DebrisSetup::new(
-            12,
-            40,
-            Vec3::X,
-            2.0,
-            -dy,
-        ))
-    };
-    let (low, high) = (s(5.0), s(400.0));
-    assert_eq!(low.len(), high.len());
-    for (a, b) in low.iter().zip(&high) {
-        let d = a.transform.w_axis - b.transform.w_axis;
-        assert!(
-            (d.y - 395.0).abs() < 1e-2 && d.x.abs() < 1e-3 && d.z.abs() < 1e-3,
-            "{d}"
-        );
-    }
-}
-
-#[test]
-fn landed_debris_stays_where_it_was_released() {
-    // A damaged ship steaming on and turning: the pieces thrown at the hit stay where
-    // the hit was, not following (or circling with) the ship. (Seconds after the hit,
-    // before pieces wash out along her waterline: those are left on her track.)
-    let hit = Mat4::IDENTITY;
+fn debris_stays_where_it_was_released() {
+    // The ship has moved on: the pieces stay at the pose they were released in.
     let at = |pose: Mat4| {
-        let s = ShipVisual {
-            velocity: Vec3::new(0.0, 0.0, -4.0),
-            damaged_for: 1.0,
-            ..ship(None, 0.0, pose)
-        };
-        s.debris(&DebrisSetup {
-            hit_pose: Some(hit),
-            ..DebrisSetup::new(12, 40, Vec3::ZERO, 1.0, 0.0)
-        })
+        let s = ship(Some(ShipLoss::PlungeBow), 10.0, pose);
+        pieces(&s, 12, Vec3::ZERO, 0.0, &releases(10, 1.0, Mat4::IDENTITY))
     };
     let a = at(Mat4::from_translation(Vec3::new(0.0, 0.0, -240.0)));
     let b = at(Mat4::from_rotation_translation(

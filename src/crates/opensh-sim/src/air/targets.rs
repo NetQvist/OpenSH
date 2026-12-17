@@ -2,38 +2,115 @@
 
 use super::*;
 
-/// Damage to an aircraft from a shell (`guns`; `effect` on the `AmmoDamageInfo` scale).
-pub(crate) fn hit(
-    state: &mut SimState,
-    id: UnitId,
-    effect: f64,
-    by: Option<UnitId>,
-    events: &mut Vec<SimEvent>,
-) {
+/// A round bursting on or near an aircraft (`guns`, `flak`): where, its effect on the
+/// `AmmoDamageInfo` scale, its damage record (radii), whether it struck the aircraft and
+/// who fired it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Burst {
+    /// Burst point (mission frame).
+    pub point: DVec3,
+    /// The round's effect (drawn between `MinEF` and `MaxEF`).
+    pub effect: f64,
+    /// The round's damage record.
+    pub damage: crate::guns::data::AmmoDamage,
+    /// It struck this aircraft (a contact): the nearest part takes all of it.
+    pub contact: bool,
+    /// The unit that fired it.
+    pub by: Option<UnitId>,
+}
+
+/// Damage to aircraft `id` from a round's burst ([`Burst`]; twoteam/behaviour_spec_two_team.md
+/// 11.4 (A)): a class with crash parts takes it part by part ([`parts::burst_damage`]) and
+/// comes down by the crash rules ([`parts::crashes`]); one without takes it in its pool of
+/// hit points by the burst's fall-off at its presented radius (all of it on a contact) and
+/// comes down when the pool is spent.
+pub(crate) fn shell_burst(state: &mut SimState, id: UnitId, b: Burst, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
-    let alive = state.units[id.index()].alive;
-    let Some(r) = state.air.rows.get_mut(id.index()).filter(|r| r.aircraft) else {
-        return;
-    };
-    if !alive || effect <= 0.0 {
+    let i = id.index();
+    if !state.units[i].alive || b.effect <= 0.0 {
         return;
     }
-    r.damage += effect;
-    let health = (1.0 - r.damage / r.hit_points).clamp(0.0, 1.0);
+    let Some(p) = state
+        .air
+        .rows
+        .get(i)
+        .filter(|r| r.aircraft && r.mode != AirMode::Down)
+        .and_then(|r| r.params.clone())
+    else {
+        return;
+    };
+    let body = state.bodies[i];
+    let r = &mut state.air.rows[i];
+    let crash_parts = p.parts.iter().any(|q| {
+        matches!(
+            q.kind,
+            parts::PartKind::Wing
+                | parts::PartKind::Tail
+                | parts::PartKind::Engine
+                | parts::PartKind::Propeller
+        )
+    });
+    let down = if crash_parts {
+        // The burst in the aircraft's own frame (+X starboard, +Y up, −Z forward).
+        let rel = b.point - body.position;
+        let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
+        let local = DVec3::new(rel.dot(right), rel.y, -rel.dot(body.forward()));
+        let taken = parts::burst_damage(
+            &p.parts,
+            &p.penetration,
+            local,
+            b.effect,
+            &b.damage,
+            b.contact,
+        );
+        if taken.iter().all(|d| *d <= 0.0) {
+            return;
+        }
+        r.parts.resize(p.parts.len(), 0.0);
+        for (k, d) in taken.into_iter().enumerate() {
+            r.parts[k] += d;
+        }
+        parts::crashes(&p.parts, &r.parts)
+    } else {
+        let radius = (p.presented_area() / std::f64::consts::PI).sqrt();
+        let d = if b.contact {
+            0.0
+        } else {
+            ((b.point - body.position).length() - radius).max(0.0)
+        };
+        let taken = b.effect * parts::falloff(d, &b.damage);
+        if taken <= 0.0 {
+            return;
+        }
+        r.damage += taken;
+        r.damage >= r.hit_points
+    };
+    let health = if down { 0.0 } else { r.health() };
     events.push(SimEvent {
         tick,
         kind: SimEventKind::AircraftDamaged { unit: id, health },
     });
-    if health <= 0.0 {
-        r.mode = AirMode::Down;
-        state.units[id.index()].alive = false;
-        events.push(SimEvent {
-            tick,
-            kind: SimEventKind::AircraftDestroyed { unit: id, by },
-        });
-    } else if health <= 1.0 - ABORT_DAMAGE && r.mode == AirMode::Attack {
-        r.mode = AirMode::Return;
+    if down {
+        bring_down(state, id, b.by, events);
+    } else if health <= 1.0 - ABORT_DAMAGE && state.air.rows[i].mode == AirMode::Attack {
+        state.air.rows[i].mode = AirMode::Return;
     }
+}
+
+/// The aircraft is brought down (by `by`'s fire, or striking the sea): it glides down with
+/// its engines off ([`fall`]) and is out of the fight (`AircraftDestroyed`).
+pub(crate) fn bring_down(
+    state: &mut SimState,
+    id: UnitId,
+    by: Option<UnitId>,
+    events: &mut Vec<SimEvent>,
+) {
+    state.air.rows[id.index()].mode = AirMode::Down;
+    state.units[id.index()].alive = false;
+    events.push(SimEvent {
+        tick: state.tick,
+        kind: SimEventKind::AircraftDestroyed { unit: id, by },
+    });
 }
 
 /// Keel depth of a submarine unit (m), its periscope keel depth and whether it snorkels.

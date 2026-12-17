@@ -26,7 +26,7 @@ such file; the keys read as the highest compression per situation, Likely;
 | `Sunk { unit }` | the player's boat or one of its contacts sinks | 1 *(guess)* |
 | `Collision { other }` | the player's boat touches another hull (`SimEventKind::Collision`) | 1 *(guess, as `Damaged`)* |
 | `DepthReached { depth }` | a depth order (or crash dive) that moved the boat more than 1 m is reached (0 = surfaced) | 8 *(guess, at the data's report level `RadioReport=8`)* |
-| `MissionMessage { critical }` | a mission message reaches the player (`SimEventKind::MissionMessage`) | 8 *(data: `RadioReport=8`, a radio message)*; 1 when marked critical *(guess)* |
+| `MissionMessage { critical }` | a mission message reaches the player (`SimEventKind::MissionMessage`) | 1, critical or not (twoteam/behaviour_spec_two_team.md 1.6 (A)) |
 | `MissionStatus { status }` | the mission is accomplished or failed (`MissionStatusChanged`; the boat's loss is `Sunk`) | 8 *(data: `RadioReport=8`)* |
 | `FogChanged { fog }` | fog sets in or lifts at a weather change (`SimEventKind::FogChanged`, `weather`); only with a data set's `AttentionCaps::fog_change`, and with `fog_change_near_surface` only at periscope depth or shallower | none in stock; OAE and GWX 16 (profile `[COMPRESSION RULES] FogChange`, `FogChangeNearSurface` OAE) |
 
@@ -38,7 +38,7 @@ compression once (the player may raise it again); the situations that last hold 
 on the game side (below).
 The caps come from `SimState::tuning.attention` (`tuning::AttentionCaps`; default the
 constants above), which the game fills from the data set (`EnemyDetected`, `CriticalDamage`,
-`RadioReport` for a reached depth and for mission messages and status changes,
+`RadioReport` for a reached depth and for status changes,
 `AttentionCaps::radio_report`; "Tuning").
 
 The game adds rules of its own on top (`opensh::profile::CompressionLimits`, applied by the
@@ -72,19 +72,23 @@ one-off drops (above) stay as they are on top.
 
 | Situation | When (checked) | Ceiling |
 |-----------|----------------|--------:|
-| Land | land or water shallower than 5 m within 2000 m of the player's boat (the floor of `SeabedSource`, the world relief: the boat's point and 12 bearings on rings of 500, 1000, 2000 and 3000 m; every 10 s of game time); held until none is within 3000 m. A harbour is land close by. | `LandProximity` *(data: packs 128; stock 4 from its user-folder settings file)* |
-| Hunted | an enemy holds the boat (`attention::player_detected`: on its sensors or radar, an escort hunting her, an aircraft attacking her; every second); held until 120 s without | `HunterState` *(data: 32 in all sets)* |
+| Land | the sea floor ahead comes within 5 m of the keel (`KEEL_CLEARANCE`): the floor of `SeabedSource` (the world relief) sampled every 100 m along the course, in the direction the boat moves, out to 200 m plus 200 s of travel at her speed (`land_ahead`; twoteam/behaviour_spec_two_team.md 1.6 (A); every second of game time). No hold: turning away clears it at once. A harbour is land close by. | `LandProximity` *(data: packs 128; stock 4 from its user-folder settings file)* |
+| Hunted | an enemy holds the boat (`attention::player_detected`: on its sensors or radar, an escort hunting her, an aircraft attacking her; every second); no hold time (twoteam/behaviour_spec_two_team.md 1.6 (A)) | `HunterState` *(data: 32 in all sets)* |
+| Pray | an enemy escort hunts the boat (target her, not on patrol) or an enemy's depth charge is in the water within 2000 m (`prayed_on`; every second; the range *ours*) | `PrayState` *(data: 8 in all sets)* |
 | Ship contact | the player's boat holds a sensor track on a live enemy ship or submarine (`SensorState::contacts_of`; neutrals do not count; every second) | `EnemyDetected` *(data: 8)*, not below the player's minimum while it is on |
 | Aircraft contact | the same on an enemy aircraft | `AirEnemyDetected` *(data: 1)*, not below the player's minimum while it is on |
 | Damage | damage still going on: a fire aboard (`FireState::burning`) or flooding not under control (`DamageState::flooding_unchecked`: a leak or hole the crew is still working on, or water the pumps cannot keep up with; a breach the pumps hold does not count, as breaches are only sealed in port; every second; *our reading*) | `CriticalDamage` *(data: 1)* |
 | Worn-out crew | a compartment other than the quarters, with living men, at no efficiency (`EfficiencyLevel::None`) while the same men rested (fatigue at their rank's minimum) would work it (every 10 s; *our reading*) | `CrewEfficiency` *(data: 1)* |
 
 No message line: no set's strings have one for a drop (GWX's only compression lines are the
-minimum key's). Without land data (`--no-land`) the land ceiling never holds. `PrayState`
-(8 in all sets) is read but not applied: the situation it names is not known, and with
-`EnemyDetected` at the same level a contact already holds 8 (`documentation/open-values.md`).
+minimum key's). Without land data (`--no-land`) the land ceiling never holds. Every
+mission message, critical or not, drops the compression to ×1 (`AttentionReason::MissionMessage`);
+a mission accomplished or failed drops it to `RadioReport`. A headquarters radio message of a
+career patrol drops it to the profile's `RadioMessage` rule where there is one, else to
+`RadioReport` (data 8; the report's distance of about 100 km is not tested: the message carries no
+position).
 OAE's damping of fast units at high compression (its global tuning file: units above 50 kt slowed by 0.5 per doubling past a ceiling near the boat) is switched off by its own data (`Switch TC fix on or off` 0) and is not applied when a mod layer switches it on: it keeps fast units from stepping past the detection checks, and OpenSH's sensors check every tick at any compression (the profile logs the switch, `opensh::profile`). Ranges, shallows depth,
-the hunt's quiet spell and the readings of damage and crew are our choices
+the look-ahead's sample spacing, the depth charges' range and the readings of damage and crew are our choices
 (`documentation/open-values.md`). Tests: `compression_watch` and `sim_thread` unit tests.
 
 The data's switches above set levels (`CompressionLimits::sound_effects`, `character_anim`,

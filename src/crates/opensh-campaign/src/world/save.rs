@@ -40,7 +40,7 @@ persist_struct!(WorldOrders {
     orders,
     pending [if_saved "n"],
     sent [if_saved],
-} [skip: contacts, intercept, packs, rules, sea]);
+} [skip: contacts, intercept, packs, rules, sea, conditions]);
 persist_struct!(SunkShip {
     boat,
     group,

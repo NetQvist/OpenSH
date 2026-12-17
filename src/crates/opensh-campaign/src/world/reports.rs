@@ -14,10 +14,11 @@
 //! every set; the observer, 2026-12-14: single ships are reported), named by the data's size
 //! words (`Ship`, `Small Convoy`, `Convoy`, `Large Convoy`, `Task Force`; [`kind_of`],
 //! [`ContactSizes`]), within the data's display range of radio contacts from the boat
-//! ([`RadioContacts`], `Contacts.cfg` `[ContactSettings]`): headquarters' reports within the
-//! important contacts' range, a boat's own within the opportunity contacts' range; a boat's
-//! sighting beyond that comes relayed by headquarters. That headquarters' reports are the
-//! "important" ones is our reading of the key names.
+//! ([`RadioContacts`], `Contacts.cfg` `[ContactSettings]`): a report of warships (a single
+//! warship, a task force) within the important contacts' range, any other (ordinary ships,
+//! convoys) within the opportunity contacts' range (twoteam/behaviour_spec_two_team.md 4.6
+//! (D/A)); a boat's own report is heard within the opportunity range, a sighting beyond
+//! that comes relayed by headquarters.
 //!
 //! **Who reports** (ours, the observer's "other U-boats sail the same ocean"): a U-boat of
 //! the player's side sailing in the reported group itself (the packs put German Type VIIC/41
@@ -119,9 +120,10 @@ impl ContactSizes {
 /// defaults: stock's values).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RadioContacts {
-    /// `Display Range To Important Radio Contacts` (map metres): headquarters' reports.
+    /// `Display Range To Important Radio Contacts` (map metres): reports of warships.
     pub important_range_m: f64,
-    /// `Display Range To Opportunity Radio Contacts` (map metres): a boat's reports.
+    /// `Display Range To Opportunity Radio Contacts` (map metres): reports of ordinary ships
+    /// and convoys.
     pub opportunity_range_m: f64,
     /// `Decay Time For Important Radio Contacts` (minutes): how long a reported contact
     /// (and an order on it) stands.
@@ -214,6 +216,17 @@ impl RadioContacts {
         out
     }
 
+    /// The range a report is heard in (map metres): warships and task forces use the
+    /// important contacts' range, ordinary ships and convoys the opportunity contacts'
+    /// (twoteam/behaviour_spec_two_team.md 4.6 (D/A)).
+    pub fn range_m(&self, warship: bool) -> f64 {
+        if warship {
+            self.important_range_m
+        } else {
+            self.opportunity_range_m
+        }
+    }
+
     /// The farthest report heard (map metres).
     pub fn reach_m(&self) -> f64 {
         self.important_range_m.max(self.opportunity_range_m)
@@ -265,6 +278,10 @@ pub struct ContactReport {
     pub size: ContactSize,
     /// Who reported it.
     pub reporter: Reporter,
+    /// Warships only (a single warship or a task force): such a report is heard within the
+    /// important contacts' range, any other within the opportunity contacts' range
+    /// ([`RadioContacts::range_m`]).
+    pub warship: bool,
 }
 
 impl ContactReport {
@@ -443,6 +460,22 @@ pub fn kind_of(group: &SpawnGroup, sizes: &ContactSizes) -> (ContactKind, Contac
     sizes.classify(ships, warships)
 }
 
+/// Whether a group is warships only (so a warship or task force report): at least one surface
+/// ship, all of them warships (the type codes of [`kind_of`]).
+pub fn warships_only(group: &SpawnGroup) -> bool {
+    let ships = group
+        .units
+        .iter()
+        .filter(|u| u.kind == UnitKind::Ship)
+        .count();
+    let warships = group
+        .units
+        .iter()
+        .filter(|u| u.kind == UnitKind::Ship && (0..=16).contains(&u.type_code))
+        .count();
+    ships > 0 && warships >= ships
+}
+
 /// The side of a group (its command unit's).
 fn side_of(group: &SpawnGroup) -> i64 {
     group.units.get(group.command).map_or(0, |u| u.side)
@@ -565,7 +598,9 @@ impl ContactReports {
                     Reporter::Boat(f.name.clone())
                 });
             // A boat's own report is heard within the opportunity range; beyond it,
-            // headquarters relays it within the important range.
+            // headquarters relays it. The range of the report itself goes by what was
+            // sighted: warships the important range, anything else the opportunity range.
+            let warship = warships_only(g);
             let d = g.position.horizontal_distance(boat);
             let reporter = match reporter {
                 Reporter::Boat(_) if d > self.contacts.opportunity_range_m => {
@@ -573,7 +608,7 @@ impl ContactReports {
                 }
                 r => r,
             };
-            if d > self.contacts.important_range_m {
+            if d > self.contacts.range_m(warship) {
                 continue;
             }
             reports.push(ContactReport {
@@ -587,6 +622,7 @@ impl ContactReports {
                 ships,
                 size,
                 reporter,
+                warship,
             });
         }
         self.made += reports.len() as u32;

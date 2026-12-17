@@ -97,7 +97,7 @@ development build and cannot be loaded". They were development files only.
 runs (`SetRules::profile`, chosen when the data is opened) plus the layer names; `write_save` and `read_save` take it. A career started on one data set
 and continued on another is refused with the message above.
 
-## Patrol saves (mid-patrol and quick saves)
+## Patrol saves (mid-patrol)
 
 Kind `patrol`, format 1. A patrol save holds the whole running game at one moment, so that
 loading it resumes exactly that moment: the restored simulation runs on bit for bit as the
@@ -277,8 +277,8 @@ damage, torpedo and shock, the boat's torpedoes still running, the mounts' last 
 the contact the bridge watch looks at; a frame's events and the harbour, set again each
 frame, are not; the men's fatigue, morale and places are the simulation's and saved) and
 `[game marks]` (the hits on the hulls, `unit.<id>=x y z side damage kind;…` in the unit's model
-frame, kind 0 shell, 1 torpedo, 2 from above, an older save's five numbers read as a shell; the
-fires' soot stains, `stain.<id>=zone x y z size dose;…`; from which the damage marks follow, `rendering/hull-marks.md`). A
+frame, kind 0 shell, 1 torpedo, 2 from above, an older save's five numbers read as a shell; an older save's
+`stain.<id>` lines are ignored; from which the damage marks follow, `rendering/hull-marks.md`). A
 part that does not read is logged and left as at a mission start. Older saves load: one
 without `notepad.clock` has the clock stopped, one without `fire` keeps the panel's
 selection, one without `[game crew]` starts the crew calm, one without `[game marks]` has clean hulls.
@@ -333,18 +333,9 @@ batches.
 
 ### When saving is allowed
 
-The original lets the player save only on patrol and away from danger, never in the middle
-of an engagement or during a mission's opening. OpenSH's definition
-of danger (`opensh_sim::save::save_block`; the thresholds are *guesses*):
-
-- the first `OPENING_SECONDS` (120 s) of a scenario;
-- no boat, or the boat lost;
-- an enemy escort within `DANGER_RANGE` (15 km) investigating, searching or attacking;
-- an enemy ship within 15 km alerted (it has seen the boat, a torpedo or gunfire);
-- an enemy aircraft within 15 km;
-- any torpedo running.
-
-The in-game Save and the quick-save key follow the same rule (the quick keys are OpenSH's
-addition; the original has none); a refused save says why in the message log. Loading is
-always allowed.
+Saving is never refused: at any moment of a mission or patrol the player can save, in the
+middle of an engagement or in a mission's opening too (twoteam/behaviour_spec_two_team.md
+8.15 (A)). Only a game with no boat to save, or a patrol that is over, has nothing to save
+(`saves::capture`). There is no quick-save key; the in-game menu's Save is the way to save.
+Loading is always allowed.
 

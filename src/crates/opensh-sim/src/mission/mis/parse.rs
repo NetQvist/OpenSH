@@ -200,7 +200,8 @@ pub(super) fn config_date(code: i64) -> Option<u32> {
 pub(super) fn parse_waypoint(s: &Section) -> MisWaypoint {
     let loop_to = s.int_or("Loop", -1);
     MisWaypoint {
-        speed_kn: s.float_or("Speed", 0.0),
+        // No `Speed` key: NaN, the unit keeps its speed; 0 stops it.
+        speed_kn: s.float_or("Speed", f64::NAN),
         radius: s.float_or("Radius", 0.0),
         loop_to: (loop_to >= 0).then_some(loop_to),
         loop_probability: s.int_or("LoopProbability", 100),

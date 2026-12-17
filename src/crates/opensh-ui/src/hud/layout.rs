@@ -718,7 +718,7 @@ mod tests {
                 want[level],
                 "mission fog {level}"
             );
-            let v = opensh_core::visibility::mission_visibility_m(level as i64, 0, 5.0, None, None);
+            let v = opensh_core::visibility::mission_visibility_m(level as i64, 0, 5.0);
             assert_eq!(
                 fog_level(Some(v as f32)),
                 want[level],
