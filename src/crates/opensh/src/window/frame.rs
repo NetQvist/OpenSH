@@ -327,7 +327,14 @@ impl Game {
             !screen && self.hud.page.is_none() && in_radio_room(self.scene.interiors.place()),
         );
         let in_room = !screen && self.hud.page.is_none() && self.scene.interiors.place().is_some();
-        sound.set_room_clock(in_room);
+        let interiors = &self.scene.interiors;
+        let clock = in_room
+            .then(|| {
+                let at = interiors.room_sound(opensh_gamesound::interface::ROOM_CLOCK)?;
+                Some(interiors.eye_position()?.distance(at))
+            })
+            .flatten();
+        sound.set_room_clock(clock);
         let stopwatch = self
             .hud
             .chronometer_start

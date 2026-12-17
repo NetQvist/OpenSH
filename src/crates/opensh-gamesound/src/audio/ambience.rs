@@ -94,11 +94,11 @@ impl GameAudio {
             want.push((amb::RADIO_ROOM_BED, 1.0, 1.0));
         }
         // The clock ticks in the boat's rooms (not under the headphones).
-        if self.interface.room_clock
-            && listening == Listening::Interior
+        if listening == Listening::Interior
             && self.headphones.worn.is_none()
+            && let Some(volume) = self.room_clock_volume()
         {
-            want.push((crate::interface::ROOM_CLOCK, 1.0, 1.0));
+            want.push((crate::interface::ROOM_CLOCK, volume, 1.0));
         }
         // Below a thermal layer the interior's ambience is quieter (OAE's sensor factors).
         let quiet = self.ambience.layer_quiet.clamp(0.0, 1.0) as f32;

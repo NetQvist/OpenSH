@@ -43,10 +43,48 @@ pub(super) fn eye_of(view: &InteriorView, camera: Option<i32>) -> Option<usize> 
     }
 }
 
+/// The sound sources of a room (its `.dsd`, through the data layers; none when it has no
+/// such file or it is broken) placed at their nodes of the room's `.dat`, by sound-table
+/// name, in the frame of the interior camera (the room model is shifted by `origin`). A
+/// source whose node the `.dat` lacks has no place and is left out.
+pub(super) fn room_sources(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    boat: &str,
+    room: Room,
+    origin: glam::Vec3,
+) -> Vec<(String, glam::Vec3)> {
+    let dsd = interior::room_path(boat, room, "dsd");
+    let Ok(bytes) = vfs.read(&dsd) else {
+        return Vec::new();
+    };
+    let mut sounds = match opensh_assets::dsd::parse_dsd(&bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::debug!("{dsd}: sound sources not read: {e}");
+            return Vec::new();
+        }
+    };
+    let Ok(scene) = cache.scene(vfs, &interior::room_path(boat, room, "dat")) else {
+        return Vec::new();
+    };
+    opensh_assets::dsd::resolve_offsets(&mut sounds, &scene);
+    sounds
+        .sources
+        .into_iter()
+        .filter_map(|s| Some((s.name, s.offset? - origin)))
+        .collect()
+}
+
+/// A room read, with its crew and sound sources.
+type Manned = (Room, Interior, CrewSet, Vec<(String, glam::Vec3)>);
+
 /// A room read and built on the CPU, not on the GPU yet.
 pub(super) struct Built {
     pub(super) boat: String,
     pub(super) room: Room,
+    /// Its sound sources ([`room_sources`]).
+    pub(super) sounds: Vec<(String, glam::Vec3)>,
     pub(super) view: InteriorView,
     pub(super) scene: SceneDesc,
 }
@@ -66,6 +104,7 @@ pub(super) fn build_room(
     let read = t.elapsed();
     let crew = crew_of(vfs, cache, kit, boat, &data);
     let manned = t.elapsed();
+    let sounds = room_sources(vfs, cache, boat, room, data.origin);
     let (view, scene) = InteriorView::with_crew(data, crew);
     tracing::info!(
         "interior: type {boat} {room:?} built in {:.2?} (room {read:.2?}, crew {:.2?}, view {:.2?})",
@@ -76,6 +115,7 @@ pub(super) fn build_room(
     Ok(Built {
         boat: boat.to_string(),
         room,
+        sounds,
         view,
         scene,
     })
@@ -210,12 +250,13 @@ pub(super) fn build_station_rooms(
     }
     // The crews in turn with the one kit.
     let t_crew = std::time::Instant::now();
-    let manned: Vec<(Room, Interior, CrewSet)> = order
+    let manned: Vec<Manned> = order
         .iter()
         .filter_map(|&i| {
             let data = loaded[i].take()?.ok()?;
             let crew = crew_of(vfs, cache, kit, boat, &data);
-            Some((rooms[i], data, crew))
+            let sounds = room_sources(vfs, cache, boat, rooms[i], data.origin);
+            Some((rooms[i], data, crew, sounds))
         })
         .collect();
     let crews = t_crew.elapsed();
@@ -223,13 +264,14 @@ pub(super) fn build_station_rooms(
     let built: Vec<Built> = std::thread::scope(|s| {
         let jobs: Vec<_> = manned
             .into_iter()
-            .map(|(room, data, crew)| {
+            .map(|(room, data, crew, sounds)| {
                 s.spawn(move || {
                     let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
                     let (view, scene) = InteriorView::with_crew(data, crew);
                     Built {
                         boat: boat.to_string(),
                         room,
+                        sounds,
                         view,
                         scene,
                     }

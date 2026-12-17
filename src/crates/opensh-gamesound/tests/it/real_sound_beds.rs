@@ -123,6 +123,32 @@ fn real_sound_beds_cross_fade_and_follow_the_place() {
     assert_eq!(gain(end, RADIO_ROOM_BED), 0.0, "{end:?}");
 }
 
+/// The room clock's bed follows the listener's distance by the table's radii: full inside
+/// the minimum radius, fading beyond it, silent past the maximum and with no clock.
+#[test]
+#[ignore]
+fn real_sound_room_clock_follows_the_distance() {
+    let Some(root) = opensh_testkit::stock_root() else {
+        return;
+    };
+    let mut r = Run::new(&root);
+    let clock = opensh_gamesound::interface::ROOM_CLOCK;
+    let heard = |r: &mut Run, d: Option<f32>| {
+        r.audio.set_room_clock(d);
+        let beds = r.run(Listening::Interior, BED_FADE + 0.5);
+        gain(beds.last().unwrap(), clock)
+    };
+    // The record's radii are small (inside a metre and a half): full at the clock, rolling
+    // off with distance, silent well beyond the maximum.
+    let near = heard(&mut r, Some(0.01));
+    assert!(near > 0.0, "at the clock: {near}");
+    assert_eq!(heard(&mut r, Some(0.0)), near, "inside the minimum radius");
+    let mid = heard(&mut r, Some(0.8));
+    assert!(mid > 0.0 && mid < near, "between the radii: {mid} < {near}");
+    assert_eq!(heard(&mut r, Some(30.0)), 0.0, "past the maximum radius");
+    assert_eq!(heard(&mut r, None), 0.0, "no clock in the room");
+}
+
 #[test]
 #[ignore]
 fn real_sound_wind_gusts_in_steps_above_five_metres() {

@@ -65,6 +65,51 @@ fn real_loading_station_rooms_match_building_in_turn() {
     });
 }
 
+/// The control room's clock source lands in the room, a few metres from the first eye (the
+/// frame's origin); GWX's type VII control room has no clock node, so no position.
+#[test]
+#[ignore = "needs OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)"]
+fn real_room_clock_source_is_in_the_room() {
+    use crate::interior::build::room_sources;
+    let name = opensh_gamesound::interface::ROOM_CLOCK;
+    opensh_testkit::par_sets(|set, vfs| {
+        let mut cache = AssetCache::new();
+        let data = Interior::load(vfs, &mut cache, "7", Room::Command).expect("type 7 CR");
+        let sounds = room_sources(vfs, &mut cache, "7", Room::Command, data.origin);
+        let clock = sounds
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, p)| *p);
+        println!(
+            "{set}: type 7 CR clock {clock:?} ({} sources)",
+            sounds.len()
+        );
+        if set.eq_ignore_ascii_case("gwx") {
+            assert!(clock.is_none(), "{set}: no clock node in the room");
+        } else {
+            let p = clock.unwrap_or_else(|| panic!("{set}: clock source"));
+            let d = p.length();
+            assert!(d > 0.2 && d < 12.0, "{set}: clock {d} m from the first eye");
+            let (min, max) = data.model.bounds().map(|b| (b.min, b.max)).unwrap();
+            assert!(
+                p.cmpge(min - glam::Vec3::splat(1.0)).all()
+                    && p.cmple(max + glam::Vec3::splat(1.0)).all(),
+                "{set}: clock {p} outside the room {min}..{max}"
+            );
+        }
+        // The radio room and the conning tower have none.
+        for room in [Room::ConningTower, Room::Radio] {
+            if let Ok(d) = Interior::load(vfs, &mut cache, "7", room) {
+                let s = room_sources(vfs, &mut cache, "7", room, d.origin);
+                assert!(
+                    s.iter().all(|(n, _)| !n.eq_ignore_ascii_case(name)),
+                    "{set} {room:?}"
+                );
+            }
+        }
+    });
+}
+
 #[test]
 fn places_pick_their_rooms() {
     let all = [Room::Command, Room::ConningTower, Room::Radio];

@@ -126,6 +126,8 @@ struct Loaded {
     collider: Option<RoomCollider>,
     /// The clickable objects that lead somewhere or have a tooltip (`crate::room_pick`).
     clicks: Vec<crate::room_pick::RoomClick>,
+    /// The room's sound sources by sound-table name, in the camera's frame.
+    sounds: Vec<(String, glam::Vec3)>,
 }
 
 /// The interior shown. The boat's rooms load behind the loading screen
@@ -398,6 +400,7 @@ impl Interiors {
         let Built {
             boat,
             room,
+            sounds,
             mut view,
             ..
         } = b;
@@ -413,6 +416,7 @@ impl Interiors {
             camera: InteriorCamera::new(0),
             collider: None,
             clicks,
+            sounds,
         });
         self.rooms.len() - 1
     }
@@ -425,7 +429,26 @@ impl Interiors {
             .collect()
     }
 
-    /// The room shown, if a place is.
+    /// Where the shown room's sound source of sound-table record `name` is, in the frame of
+    /// [`InteriorFrame::camera`]; `None` when no room is shown or its model has no such
+    /// source (or its node).
+    pub fn room_sound(&self, name: &str) -> Option<glam::Vec3> {
+        self.place?;
+        let l = self.rooms.get(self.shown?)?;
+        l.sounds
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, p)| *p)
+    }
+
+    /// The eye's position in the shown room, in the frame of [`Self::room_sound`] (the
+    /// camera as last drawn); `None` when no room is shown.
+    pub fn eye_position(&self) -> Option<glam::Vec3> {
+        self.place?;
+        let l = self.rooms.get(self.shown?)?;
+        Some(l.view.camera(&l.camera, self.hull).position)
+    }
+
     /// A room is shown (its frame replaces the world's, [`Self::frame`]).
     pub fn is_shown(&self) -> bool {
         self.place.is_some() && self.shown.is_some_and(|i| self.rooms.get(i).is_some())

@@ -10,8 +10,8 @@ use crate::interface::{self, InterfaceFrame};
 pub(super) struct InterfaceVoices {
     moving: Option<VoiceId>,
     stopwatch: Option<VoiceId>,
-    /// The listener is in one of the boat's rooms: the clock ticks.
-    pub(super) room_clock: bool,
+    /// The listener's distance (metres) to the room's clock; `None`: none is heard.
+    pub(super) room_clock: Option<f32>,
 }
 
 impl InterfaceVoices {
@@ -39,9 +39,20 @@ impl GameAudio {
         self.play(name, params);
     }
 
-    /// The listener is in one of the boat's rooms (the clock's loop plays) or not.
-    pub fn set_room_clock(&mut self, inside: bool) {
-        self.interface.room_clock = inside;
+    /// The listener's distance in metres to the clock of the room (the clock's loop plays,
+    /// by the table's radii), or `None` when none is heard (not in a room, or the room has
+    /// no clock).
+    pub fn set_room_clock(&mut self, distance: Option<f32>) {
+        self.interface.room_clock = distance.filter(|d| d.is_finite());
+    }
+
+    /// The volume of the clock's bed at `distance` metres, by the table's radii (`None`:
+    /// the record is missing or the clock is out of earshot).
+    pub(super) fn room_clock_volume(&self) -> Option<f32> {
+        let d = self.interface.room_clock?;
+        let def = self.audio.bank().get(interface::ROOM_CLOCK)?;
+        let g = opensh_audio::spatial::distance_gain(d, def.min_radius, def.max_radius);
+        (g > 0.0).then_some(g)
     }
 
     /// Starts and stops the instruments' loops: the periscope's travel, the stopwatch.
