@@ -240,9 +240,40 @@ lost unchanged (1289/96).
     Checked and left: the lifeboats and men in the water go at the end of their drift (2 h,
     20 min; `hazards::survivors`), whoever's ship it was; what stays is a sunk ship's
     entry in the launched list and its tally (some 20 bytes a sinking, not a unit). A
-    removed land site keeps its row (guns, names; a land group that enters again adds new
-    sites). A spent torpedo's run stays (the snapshot's `launcher`), and the inline values
-    of every row (about 6 KB a unit ever) stay by design.
+    spent torpedo's run stays (the snapshot's `launcher`), and the inline values of every
+    row (about 6 KB a unit ever) stay by design.
+  - *Removed land sites*: a land group that left kept its sites' rows whole (guns, names,
+    model), and a group that enters again adds new sites. `land::remove_group` now frees
+    a removed site's guns, name, class, model and loadout (`land::release_site`); a site
+    never comes back into play, nothing reads them again (its guns fire and its light
+    burns only in action, the snapshot draws only the sites in play, its rounds in flight
+    carry what they need), and the row and its index stay. Reusing the site when its group
+    enters again was left: the new site's index picks the batteries' random draws, so
+    replays would change. A restored state frees the sites out of play too (old saves kept
+    them whole). Test: `a_removed_group_gives_back_its_site_rows_and_changes_nothing`
+    (beside a state that keeps the row: the same events, sites, rounds in flight and
+    snapshot views; the freed row saves and loads back). The save text of a site out of
+    play changes (no guns, empty name, class and model, no loadout); the format is the
+    same and old saves load. The table still grows by a row's inline values (a few
+    hundred bytes) for every site a patrol ever streams in, and the land tick and the
+    guns' choice of a site walk every row.
+  - *The snapshot of released units*: `Snapshot::capture_with` built a view for every
+    unit ever streamed in (readers index `units` by id, and the effects read the burning
+    oil of removed units too), so a publish grew with the patrol. `SnapshotCache` now
+    keeps the view of each released unit, which nothing changes again but for the burning
+    oil it spilled (filled anew each capture), and copies it while the unit's texts,
+    flags and body still match (another state captured with the same cache builds it
+    again; debug builds check every copy against a view built anew). Test:
+    `released_units_keep_their_views_and_match_a_fresh_capture`. Measured with
+    `stress_sim_snapshot_long_patrol` (stock convoy mission, 41 units in play, and 1000
+    more streamed in for a minute and out for good; best of ten windows of 200 captures,
+    three alternating rounds under the bench lock): 41 rows 26.4–34.4 µs a capture either
+    way; 1041 rows 80.1–101.5 → 68.5–70.5 µs, the released units' share 54–75 → 42–44 ns
+    a unit. What remains is the copy itself: a 336-byte view, its shared texts' counts and
+    the old snapshot's drop, for every unit ever. Making the publish follow the units in
+    play needs the readers to change (the snapshot's list without the units removed for
+    good, a lookup by id instead of `units[id.index()]`, the burning oil as its own list).
+    Readers and the snapshot's contents are unchanged.
 
   Before → after, the two builds run side by side under the bench lock on a machine
   shared with other agents' work (four soaks at once), two rounds; tick = the step and the

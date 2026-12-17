@@ -8,7 +8,10 @@ near the boat, kept in their own table (`state.land`, not units: they do not mov
 take damage from the guns of the player's side, "Shooting at sites" below). The game adds a land group's sites when it streams in
 (`land::add_sites(state, vfs, &LandCatalog, date, &specs)`, specs from
 `opensh_campaign::world::land::site_specs`) and drops them when it leaves
-(`land::remove_group`). Saved as `land`.
+(`land::remove_group`): a site out of play never comes back (the group entering again adds
+new sites), so its row keeps only its inline values (guns, name, class, model and loadout
+freed, `land::release_site`; the index stays for its rounds in flight and the batteries'
+random draws). Saved as `land`.
 
 | Item | Rule |
 |------|------|

@@ -2,7 +2,9 @@
 //!
 //! What a unit keeps from spawn on (name, class, model) is shared text (`Arc<str>`): a
 //! publish clones reference counts, not strings. [`SnapshotCache`] keeps the units'
-//! texts between captures.
+//! texts between captures, and the views of released units (`UnitInfo::released`: removed
+//! for good, a spent torpedo, a wreck at rest), which no longer change but for their
+//! burning oil: a long patrol's publish copies those instead of building them again.
 
 use std::sync::Arc;
 
@@ -256,27 +258,52 @@ struct UnitMeta {
 /// ([`Snapshot::capture_with`]). An entry is rebuilt only when its unit's texts differ
 /// (a new unit, or another state captured with the same cache), so a cache never gives
 /// stale names.
+///
+/// It also keeps the view of each released unit ([`crate::state::UnitInfo::released`]):
+/// nothing moves, steers, damages or turns anything of a released unit again (every
+/// system acts on live units only and has freed its rows), so its view stays as it was
+/// but for the burning oil it spilled (the sea's list, which burns on), filled anew each
+/// capture. A long patrol keeps a view for every unit it ever streamed in (readers index
+/// `units` by id); copying a released unit's view costs a fraction of building it. A kept
+/// view is used only while its unit's texts, flags and body still match it (another
+/// state captured with the same cache builds it again); debug builds check it against a
+/// view built anew.
 #[derive(Debug, Clone, Default)]
 pub struct SnapshotCache {
     meta: Vec<UnitMeta>,
+    /// The view of each released unit as last built, its burning oil left out.
+    released: Vec<Option<UnitView>>,
+    /// The units with burning oil on the sea this capture (a scratch list).
+    oil: Vec<UnitId>,
 }
 
 impl SnapshotCache {
     /// The shared texts of unit `index`: the cached ones when they still match.
     fn meta(&mut self, index: usize, name: &str, class: &str, model: &str) -> &UnitMeta {
-        if index >= self.meta.len() {
-            self.meta.resize_with(index + 1, UnitMeta::default);
-        }
-        let slot = &mut self.meta[index];
-        if *slot.name != *name || *slot.class != *class || *slot.model != *model {
-            *slot = UnitMeta {
-                name: name.into(),
-                class: class.into(),
-                model: model.into(),
-            };
-        }
-        slot
+        meta_slot(&mut self.meta, index, name, class, model)
     }
+}
+
+/// The shared texts of unit `index` in `meta`: the cached ones when they still match.
+fn meta_slot<'a>(
+    meta: &'a mut Vec<UnitMeta>,
+    index: usize,
+    name: &str,
+    class: &str,
+    model: &str,
+) -> &'a UnitMeta {
+    if index >= meta.len() {
+        meta.resize_with(index + 1, UnitMeta::default);
+    }
+    let slot = &mut meta[index];
+    if *slot.name != *name || *slot.class != *class || *slot.model != *model {
+        *slot = UnitMeta {
+            name: name.into(),
+            class: class.into(),
+            model: model.into(),
+        };
+    }
+    slot
 }
 
 /// What the player's instruments show, with the class figures the UI needs (so the game
@@ -507,7 +534,10 @@ impl Snapshot {
         viewer: Option<UnitId>,
     ) -> Self {
         cache.meta.truncate(state.units.len());
-        let units = state.ids().map(|id| unit_view(state, cache, id)).collect();
+        cache.released.truncate(state.units.len());
+        cache.oil.clear();
+        cache.oil.extend(state.fire.oil().iter().map(|o| o.source));
+        let units = state.ids().map(|id| view_of(state, cache, id)).collect();
         let viewer = viewer.filter(|v| v.index() < state.units.len());
         let player = viewer.map(|id| player_view(state, id));
         let contacts = match viewer {
@@ -532,6 +562,56 @@ impl Snapshot {
             clock_shift_s: crate::debug::clock_shift_s(state),
         }
     }
+}
+
+/// One unit as the snapshot shows it, a released unit's from `cache` when its kept view
+/// still matches ([`SnapshotCache`]).
+fn view_of(state: &SimState, cache: &mut SnapshotCache, id: UnitId) -> UnitView {
+    let i = id.index();
+    let info = &state.units[i];
+    if !info.released {
+        return unit_view(state, cache, id);
+    }
+    if cache.released.len() <= i {
+        cache.released.resize(i + 1, None);
+    }
+    let class = state.class_of(id);
+    let meta = meta_slot(&mut cache.meta, i, &info.name, &class.name, &class.model);
+    let body = &state.bodies[i];
+    // The body as the view was built from it, to the bit.
+    let same = |a: f64, b: f64| a.to_bits() == b.to_bits();
+    let kept = cache.released[i].as_ref().filter(|v| {
+        v.id == id
+            && Arc::ptr_eq(&v.name, &meta.name)
+            && Arc::ptr_eq(&v.class, &meta.class)
+            && Arc::ptr_eq(&v.model, &meta.model)
+            && v.kind == info.kind
+            && v.side == info.side
+            && v.alive == info.alive
+            && v.removed == info.removed
+            && same(v.heading, body.heading)
+            && same(v.speed, body.speed)
+            && same(v.position.x, body.position.x)
+            && same(v.position.z, body.position.z)
+    });
+    let mut view = match kept {
+        Some(v) => v.clone(),
+        None => {
+            let mut v = unit_view(state, cache, id);
+            v.burning_oil = Vec::new();
+            cache.released[i] = Some(v.clone());
+            v
+        }
+    };
+    if cache.oil.contains(&id) {
+        view.burning_oil = state.fire.oil_of(id);
+    }
+    debug_assert_eq!(
+        view,
+        unit_view(state, cache, id),
+        "kept view of released {id:?}"
+    );
+    view
 }
 
 /// One unit as the snapshot shows it (a step of [`Snapshot::capture_with`]).
@@ -717,6 +797,53 @@ mod tests {
         assert_eq!(second, Snapshot::capture(&st));
         st.units[0].name = "b".into();
         assert_eq!(&*Snapshot::capture_with(&st, &mut cache).units[0].name, "b");
+    }
+
+    #[test]
+    fn released_units_keep_their_views_and_match_a_fresh_capture() {
+        let (mut st, _) = steamer(100.0);
+        let class = st.units[0].class;
+        for name in ["b", "c", "d"] {
+            let body = Body {
+                speed: 4.0,
+                ..Body::default()
+            };
+            st.spawn(name, UnitKind::Ship, Side::Axis, class, false, body);
+        }
+        let mut cache = SnapshotCache::default();
+        let mut events = Vec::new();
+        let mut last = None;
+        for t in 0..200 {
+            if t == 20 {
+                // Streamed out for good, its burning oil left on the sea.
+                crate::mission::remove_units(&mut st, &[UnitId(1)]);
+                let at = st.bodies[1].position;
+                st.fire.add_burning_oil(UnitId(1), at, 50.0, st.tick);
+            }
+            if t == 40 {
+                // Spent but in play (as a wreck at rest).
+                st.units[2].alive = false;
+                st.release_units(&[UnitId(2)]);
+            }
+            crate::step::step(&mut st, &[], &mut events);
+            let snap = Snapshot::capture_with(&st, &mut cache);
+            assert_eq!(snap, Snapshot::capture(&st), "tick {t}");
+            last = Some(snap);
+        }
+        assert!(cache.released[1].is_some() && cache.released[2].is_some());
+        assert!(cache.released[0].is_none() && cache.released.get(3).is_none_or(Option::is_none));
+        assert!(!last.unwrap().units[1].burning_oil.is_empty());
+        // Another state with the same cache: its released unit lies elsewhere.
+        let mut other = st.clone();
+        other.bodies[1].position.x += 100.0;
+        assert_eq!(
+            Snapshot::capture_with(&other, &mut cache),
+            Snapshot::capture(&other)
+        );
+        assert_eq!(
+            Snapshot::capture_with(&st, &mut cache),
+            Snapshot::capture(&st)
+        );
     }
 
     /// A cargo ship of 10 kn with `rpm` rated revolutions, crew delays off.

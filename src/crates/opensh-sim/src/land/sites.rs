@@ -181,7 +181,9 @@ pub fn add_sites(
     out
 }
 
-/// Takes the sites tagged `group` out of play (their rounds in flight still land).
+/// Takes the sites tagged `group` out of play (their rounds in flight still land) and
+/// frees their rows ([`release_site`]): a site never comes back into play, and a group that
+/// enters again adds new sites.
 pub fn remove_group(state: &mut SimState, group: u64) -> usize {
     let mut n = 0;
     for s in state
@@ -192,6 +194,7 @@ pub fn remove_group(state: &mut SimState, group: u64) -> usize {
     {
         s.active = false;
         s.target = None;
+        release_site(s);
         n += 1;
     }
     // Their lights burn no more (a site never comes back into play): only the list grew.
@@ -202,4 +205,26 @@ pub fn remove_group(state: &mut SimState, group: u64) -> usize {
             .release_sites(|s| sites.get(s).is_some_and(|s| s.group == group && !s.active));
     }
     n
+}
+
+/// Frees what a site taken out of play keeps beyond its inline values: its guns, name,
+/// class, model and loadout. Nothing reads them again (its guns fire and its light burns
+/// only in action, the snapshot draws only the sites in play, its rounds in flight carry
+/// what they need); the row stays so that site indices (the rounds', the lights', the
+/// batteries' random draws) stay as they are. A long patrol along a coast streams the same
+/// land groups in and out, each entry adding new sites.
+pub(crate) fn release_site(site: &mut LandSite) {
+    site.guns = Vec::new();
+    site.name = String::new();
+    site.class = String::new();
+    site.model = String::new();
+    site.loadout = None;
+}
+
+/// Frees the rows of every site out of play ([`release_site`]): a restored state's, whose
+/// save may be from before the release and kept them whole.
+pub(crate) fn release_removed(state: &mut SimState) {
+    for s in state.land.sites.iter_mut().filter(|s| !s.active) {
+        release_site(s);
+    }
 }

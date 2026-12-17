@@ -270,7 +270,7 @@ pub fn restore(
 /// again and the save left empty or did not hold (the sets and fits from the data); the
 /// same rows as in the state that was saved. A save from before the release
 /// ([`crate::state::UnitInfo::released`] absent) kept every removed unit whole: the units removed then
-/// that no script can bring back are released now.
+/// that no script can bring back are released now; so are the land sites out of play.
 fn release_loaded(state: &mut SimState) {
     let script = state.mission.as_deref();
     let (flagged, removed): (Vec<UnitId>, Vec<UnitId>) = state
@@ -288,6 +288,8 @@ fn release_loaded(state: &mut SimState) {
         state.release_rows(id);
     }
     state.release_units(&old);
+    // The land sites out of play (a save from before their release kept them whole).
+    crate::land::release_removed(state);
 }
 
 fn restore_classes(

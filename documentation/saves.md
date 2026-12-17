@@ -232,7 +232,7 @@ fields it leaves to the rebuild):
 | `weather` | the weather now, the change under way, its timer and the forced changes still to come (the weather does not jump on reload) |
 | `ai`, `convoy`, `air`, `fire`, `mission` | helmsmen's routes and alerts, convoys and their stations, aircraft and falling stores, the air bases and the date of the latest fit (a patrol adds them as groups stream in), fires and burning oil, the mission script's triggers, objectives and dormant groups |
 | `damage`, `guns`, `asw` | hull and equipment damage, repairs part-way, flooding; guns, reloads and shells; escorts' hunts, depth charges in the water |
-| `land` | the land defence sites near the boat (batteries, flak, searchlights; their guns' next round, target, rounds and hits) and their shells in flight |
+| `land` | the land defence sites near the boat (batteries, flak, searchlights; their guns' next round, target, rounds and hits) and their shells in flight; a site out of play keeps only its inline values (no guns, empty name, class and model; a save that kept them whole is freed on load) |
 | `searchlights` | every ship's and shore searchlight (observer, mount node) and the contact it lights since when |
 | `hazards` | minefields and nets, the mines set off, the boats held in a net, survivors in the water and the ships that put them out (the measured models are rebuilt) |
 

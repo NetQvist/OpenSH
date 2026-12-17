@@ -274,3 +274,79 @@ fn stress_sim_quiet_sea() {
         }
     }
 }
+
+/// Rows of units streamed in and out that [`stress_sim_snapshot_long_patrol`] leaves
+/// behind: a long career patrol's worth (some 230 after four days of a GWX patrol; this is
+/// several such patrols).
+const SNAPSHOT_REMOVED_ROWS: usize = 1000;
+
+/// The cost of a snapshot (`Snapshot::capture_with`, the simulation thread's publish, with
+/// its cache kept) on the convoy mission with its units in play, and again with
+/// [`SNAPSHOT_REMOVED_ROWS`] rows of units streamed in, run a minute and streamed out for
+/// good (as `stress_sim_quiet_sea`): µs per capture (dropping the snapshot included), the
+/// best of ten windows of 200. The released units' views are copied, not built again
+/// (`SnapshotCache`; `documentation/simulation/performance.md`, "Long patrols").
+#[test]
+#[ignore]
+fn stress_sim_snapshot_long_patrol() {
+    use opensh_sim::snapshot::{Snapshot, SnapshotCache};
+    for (label, vfs) in data_sets() {
+        let catalog = UnitCatalog::build(&vfs);
+        let Ok(file) = vfs
+            .read(CONVOY)
+            .map_err(|_| ())
+            .and_then(|b| opensh_sim::mission::mis::parse(&b).map_err(|_| ()))
+        else {
+            println!("{label}: no convoy mission");
+            continue;
+        };
+        let date = u32::try_from(file.header.date_code()).unwrap_or(0);
+        for removed in [0, SNAPSHOT_REMOVED_ROWS] {
+            let Ok(mut s) = opensh_sim::mission::load_mission_with(&vfs, &catalog, CONVOY, 1)
+            else {
+                break;
+            };
+            let state = &mut s.state;
+            state.sea.prepare();
+            let mut events = Vec::new();
+            let start = state.units.len();
+            while state.units.len() < start + removed {
+                let before = state.units.len();
+                for g in &file.groups {
+                    opensh_sim::mission::spawn_group(state, &vfs, &catalog, g, date);
+                }
+                for _ in 0..20 * 60 {
+                    opensh_sim::step(state, &[], &mut events);
+                    events.clear();
+                }
+                let gone: Vec<_> = (before..state.units.len())
+                    .map(|i| opensh_sim::UnitId(i as u32))
+                    .collect();
+                opensh_sim::mission::remove_units(state, &gone);
+            }
+            let rows = state.units.len();
+            let live = state.units.iter().filter(|u| !u.removed).count();
+            let mut cache = SnapshotCache::default();
+            let mut best = f64::INFINITY;
+            let (windows, window) = (10u32, 200u32);
+            for _ in 0..windows {
+                // A tick between windows (the views of units in play change), then the
+                // publishes back to back (a shared machine only ever makes a window slower).
+                opensh_sim::step(state, &[], &mut events);
+                events.clear();
+                let t = Instant::now();
+                for _ in 0..window {
+                    let snap = Snapshot::capture_with(state, &mut cache);
+                    std::hint::black_box(&snap);
+                }
+                best = best.min(t.elapsed().as_secs_f64());
+            }
+            println!(
+                "{label}: snapshot, {rows} rows ({live} in play): {:.1} µs per capture, best window \
+                 (a unit view {} bytes)",
+                best / f64::from(window) * 1e6,
+                std::mem::size_of::<opensh_sim::snapshot::UnitView>()
+            );
+        }
+    }
+}

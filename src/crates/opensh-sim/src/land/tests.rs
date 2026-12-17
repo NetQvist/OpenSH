@@ -187,3 +187,47 @@ fn a_removed_group_takes_its_lights_along() {
     assert_eq!(remove_group(&mut state, 8), 1);
     assert_eq!(crate::searchlight::count(&state), 0);
 }
+
+#[test]
+fn a_removed_group_gives_back_its_site_rows_and_changes_nothing() {
+    let mut state = scene(3000.0, 1.0, Side::Allies);
+    let mut other = state.land.sites[0].clone();
+    other.group = 8;
+    other.position.x = 3500.0;
+    state.land.sites.push(other);
+    // Both fire; rounds are in flight when group 7 goes.
+    let fired = run(&mut state, 20);
+    assert!(
+        fired
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::LandGunFired { site: 0, .. }))
+    );
+    assert!(state.land.shells.iter().any(|s| s.site == 0));
+    // The reference: the site taken out of play with its rows kept.
+    let mut kept = state.clone();
+    kept.land.sites[0].active = false;
+    kept.land.sites[0].target = None;
+    assert_eq!(remove_group(&mut state, 7), 1);
+    let gone = &state.land.sites[0];
+    assert!(!gone.active && gone.guns.is_empty() && gone.name.is_empty());
+    assert!(gone.class.is_empty() && gone.model.is_empty() && gone.loadout.is_none());
+    assert_eq!(gone.position, kept.land.sites[0].position, "the row stays");
+    assert_eq!(
+        state.land.sites[1], kept.land.sites[1],
+        "the other group's site"
+    );
+    // Its rounds in flight still land, and everything goes on as with the rows kept.
+    assert_eq!(run(&mut state, 60), run(&mut kept, 60));
+    assert_eq!(state.land.sites[1], kept.land.sites[1]);
+    assert_eq!(state.land.shells, kept.land.shells);
+    assert!(LandSiteView::capture(&state) == LandSiteView::capture(&kept));
+    // The freed row saves and loads back; a save that kept it whole is freed on load.
+    let mut back = LandState::default();
+    assert_eq!(
+        crate::save::round_trip(&state.land, &mut back).unwrap(),
+        None
+    );
+    assert_eq!(back.sites, state.land.sites);
+    crate::land::release_removed(&mut kept);
+    assert_eq!(kept.land.sites, state.land.sites);
+}

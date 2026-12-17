@@ -8,7 +8,9 @@
   publishes an `Arc<Snapshot>` plus the events since the last publish taken, the combat
   tables, the compression and the achieved rate. A unit's name, class and model are shared
   text (`Arc<str>`) that a `SnapshotCache` keeps between publishes, so a publish copies only
-  the per-tick data. If it falls behind by more than one batch the backlog is dropped and
+  the per-tick data; the cache also keeps the views of released units (removed for good,
+  spent in play), which no longer change but for their burning oil, and copies them
+  instead of building them again (`simulation/performance.md`, "Long patrols"). If it falls behind by more than one batch the backlog is dropped and
   the HUD shows the lower achieved rate ("running x…") instead of stalling (ADR 0010,
   "budget, not breakage"). Between batches it sleeps on the order channel until the next
   tick is due (at least 4 ms, which keeps batches and publishes few at high compression), so
