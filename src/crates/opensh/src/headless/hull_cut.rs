@@ -77,6 +77,52 @@ pub(super) fn draw(image: &mut RgbaImage, camera: &Camera, cut: &HullCut) {
         cut.slices[cut.slices.len() - 1].margin(),
         cut.tower_out
     );
+    if let Some(h) = &cut.water {
+        stations(h);
+    }
+}
+
+/// Prints the looks of `h`'s stations (`documentation/rendering/hulls-in-water.md`, "From
+/// the motion"): those with any.
+fn stations(h: &opensh_render::HullWater) {
+    use opensh_render::hullwater::{Local, STATIONS, looks, spray_count, throws, trail};
+    let Some(c) = &h.cut else {
+        return;
+    };
+    let t = trail(h);
+    let mut thrown = Vec::new();
+    throws(h, true, &mut thrown);
+    let spray = spray_count(&thrown, h.length / (STATIONS - 1) as f32);
+    println!(
+        "hull looks: {:.1} kn, pitch {:+.1} deg, wet {:.1}..{:.1} m, entry draught {:.2} m, trail {:.1}..{:.1} m strength {:.2}, spray {spray:.0} drops (uncapped, own particles)",
+        h.speed / 0.514_444,
+        h.pitch.to_degrees(),
+        c.wet[0],
+        c.wet[1],
+        c.entry_draught,
+        t.front,
+        t.back,
+        t.strength
+    );
+    for (k, s) in c.stations.iter().enumerate() {
+        let l = looks(Local::station(s), h.speed.max(0.0), h.pitch, h.beam);
+        if l == Default::default() && s.crossing_age.is_infinite() {
+            continue;
+        }
+        println!(
+            "  st {k:2}: deck {:+.2} rise {:+.2} age {:6.1} | crossed {:+.2} m/s at {:.1} kn {:+.1} deg | welling {:.2} film {:.2} shed {:.2} white {:.2}",
+            s.deck,
+            s.rise_rate,
+            s.crossing_age,
+            s.crossing_rate,
+            s.crossing_speed / 0.514_444,
+            s.crossing_pitch.to_degrees(),
+            l.welling,
+            l.film,
+            l.shed,
+            l.white
+        );
+    }
 }
 
 /// The side elevation in the lower right: a quarter of the image high, two fifths wide.

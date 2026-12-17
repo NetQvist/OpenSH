@@ -41,12 +41,16 @@ mod cut;
 pub use cut::*;
 mod field;
 pub(crate) use field::*;
+mod laws;
+pub use laws::*;
 mod layout;
 pub(crate) use layout::*;
 mod profile;
 pub use profile::*;
 mod sample;
 pub use sample::*;
+mod spray;
+pub use spray::*;
 
 #[cfg(test)]
 mod tests;
@@ -106,11 +110,18 @@ fn draught_estimate(beam: f32) -> f32 {
 /// merchant at 10 kn about 0.7 m
 /// (it was ten times that when the height was a share of `U²/2g` alone).
 pub(crate) fn bow_wave_height(speed: f32, length: f32, beam: f32) -> f32 {
+    bow_wave_height_at(speed, length, beam, draught_estimate(beam))
+}
+
+/// [`bow_wave_height`] with the immersed `draught` (m) of the entry known (a cut hull's,
+/// [`HullCutStations::entry_draught`]): a bow going under at speed drives a deeper entry
+/// and heaps more water, one coming out a shallower one, less.
+pub(crate) fn bow_wave_height_at(speed: f32, length: f32, beam: f32, draught: f32) -> f32 {
     let u = speed.max(0.0);
     if u <= 0.0 || length <= 0.0 || beam <= 0.0 {
         return 0.0;
     }
-    let draught = draught_estimate(beam);
+    let draught = draught.clamp(0.8, 9.0);
     let froude_draught = u / (G * draught).sqrt();
     // The waterline's half entrance angle (the fine entry over the first 15 % of the
     // length reaches the full half beam; its mean slope over twice that).
@@ -171,6 +182,12 @@ pub struct HullStation {
     pub rise_rate: f32,
     /// Seconds since the deck here last crossed the sea level ([`f32::INFINITY`]: long ago).
     pub crossing_age: f32,
+    /// How it crossed: the deck's vertical speed through the sea level then (m/s, up
+    /// positive), the hull's speed ahead and its pitch then (`documentation/rendering/
+    /// hulls-in-water.md`, "From the motion"; 0 when it never crossed).
+    pub crossing_rate: f32,
+    pub crossing_speed: f32,
+    pub crossing_pitch: f32,
 }
 
 /// What a hull's cut against the sea gives its map (`documentation/rendering/
@@ -182,6 +199,9 @@ pub struct HullCutStations {
     /// Hull-frame x (m behind the stem) of the front and back of the part piercing the sea
     /// (the whole hull: `[0, length]`).
     pub wet: [f32; 2],
+    /// The hull's immersed depth behind the wet entry (m, the sea over the keel; 0: not
+    /// known): the bow wave's draught.
+    pub entry_draught: f32,
     pub stations: [HullStation; STATIONS],
 }
 
@@ -190,11 +210,19 @@ impl HullCutStations {
     fn is_valid(&self) -> bool {
         self.wet.iter().all(|v| v.is_finite())
             && self.wet[1] > self.wet[0]
+            && self.entry_draught.is_finite()
             && self.stations.iter().all(|s| {
                 s.half_breadth.is_finite()
                     && s.half_breadth >= 0.0
-                    && s.deck.is_finite()
-                    && s.rise_rate.is_finite()
+                    && [
+                        s.deck,
+                        s.rise_rate,
+                        s.crossing_rate,
+                        s.crossing_speed,
+                        s.crossing_pitch,
+                    ]
+                    .iter()
+                    .all(|v| v.is_finite())
                     && !s.crossing_age.is_nan()
             })
     }
@@ -205,6 +233,18 @@ impl HullWater {
     pub fn wet_length(&self) -> f32 {
         self.cut
             .map_or(self.length, |c| (c.wet[1] - c.wet[0]).max(0.5))
+    }
+
+    /// Height (m) of its bow wave ([`bow_wave_height`] of the part piercing the sea, from
+    /// its entry's draught when the cut gives one).
+    pub(crate) fn bow_wave(&self) -> f32 {
+        let (u, l) = (self.speed.max(0.0), self.wet_length());
+        match self.cut {
+            Some(c) if c.entry_draught > 0.0 => {
+                bow_wave_height_at(u, l, self.beam, c.entry_draught)
+            }
+            _ => bow_wave_height(u, l, self.beam),
+        }
     }
 
     /// The hull as it was `tau` seconds earlier, as far as its vertical motion tells: each

@@ -150,13 +150,22 @@ impl Renderer {
         let sea_surface = move |x: f32, z: f32| {
             ocean.surface_height(x, z).unwrap_or(level) + map.map_or(0.0, |m| m.height(x, z))
         };
-        // Water pouring off the decks of hulls that have just surfaced.
+        // Water pouring off the decks of hulls that have just surfaced, and the spray
+        // thrown where decks break the surface or the sea closes over them at speed.
         if v.ocean && fx.wakes && fx.particles && !self.hull_water.is_empty() {
             hullwater::drain(
                 &self.hull_water,
                 fx.particle_density,
                 camera.position,
                 &sea_surface,
+                groups,
+            );
+            hullwater::crossing_spray(
+                &self.hull_water,
+                fx.particle_density,
+                camera.position,
+                &sea_surface,
+                &mut scratch.throws,
                 groups,
             );
         }

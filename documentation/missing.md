@@ -39,10 +39,10 @@ Constants that observation could confirm, by priority: `open-values.md`.
     (`rendering/weather.md`);
     hull marks fading or washing off, stains leaning downwind (`rendering/hull-marks.md`); steam where
     fire meets water, lasting wetness, the camera following a sinking ship under water, debris
-    by ship type (`rendering/sinking.md`); surfacing and diving looks driven by the hull's cut (each slice's
-    welling, spray, shed water and drain from its own rise and the speed, the bow wave from the
-    immersed part's entry, the waves' own rise and the hull's own water in the cut, ships' decks
-    from the profile; `rendering/hulls-in-water.md`, "The cut"); foam lingering after crests (`rendering/effects/particles.md`);
+    by ship type (`rendering/sinking.md`); hulls in the water: a crest climbing the casing of a bow driven under
+    at speed, the waves' own rise and the hull's own water in the cut, ships' decks from the
+    profile; the simulation's flank surfacing levels the boat before the deck breaks, so no
+    bow-high break sheet (`rendering/hulls-in-water.md`, "Not yet"); foam lingering after crests (`rendering/effects/particles.md`);
     light tracks, other boats' crews (`rendering/animation.md`); the glass sheet's middle discs
     (`rendering/state-materials.md`); physical light units, local exposure
     (`rendering/lighting.md`). S–M each; `opensh-render`, `opensh-app`.

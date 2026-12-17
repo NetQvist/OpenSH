@@ -12,6 +12,16 @@ const MAX_HULLS: u32 = 16u;
 const SETTLE_TIME: f32 = 40.0;
 const MIN_FEATURE: f32 = 4.0;
 const STATIONS: u32 = 32u;
+// `hullwater::sample`'s constants.
+const WELL_REACH: f32 = 14.0;
+const WELL_PALE: f32 = 0.3;
+const FILM_SHOWN: f32 = 0.03;
+const FILM_WHITE: f32 = 0.2;
+const RING_SPEED: f32 = 2.2;
+const RING_HEIGHT: f32 = 0.45;
+const RING_MAX: f32 = 1.5;
+const TRAIL_WIDTH: f32 = 2.0;
+const TRAIL_SPREAD: f32 = 0.08;
 
 struct Hull {
     // bow (relative to the map's centre, m), forward unit vector
@@ -28,8 +38,16 @@ struct Hull {
     cut: vec4<f32>,
     // texel box, inclusive: i0 (even), i1, j0 (even), j1
     texels: vec4<u32>,
+    // the whole hull's looks (`hullwater::Looks`: welling, film, shed, white)
+    looks: vec4<f32>,
+    // the shed water's trail (`hullwater::Trail`: front, back, strength)
+    trail: vec4<f32>,
+    // the steady waves' weights of the bow and the stern (`hullwater::steady_weights`)
+    steady: vec4<f32>,
     // the cut's stations from stem to stern: half breadth, deck, rise rate, crossing age
     stations: array<vec4<f32>, STATIONS>,
+    // and their looks
+    station_looks: array<vec4<f32>, STATIONS>,
 };
 
 struct Params {
@@ -102,12 +120,13 @@ fn outline_distance(k: u32, x: f32, y: f32) -> f32 {
     return abs(y) - plan_half_breadth(k, x);
 }
 
-// The deck, vertical speed and crossing age a crossing look is drawn from
-// (`hullwater::Local`).
+// The deck, vertical speed and crossing age a crossing look is drawn from, and its looks
+// (`hullwater::Local`, `hullwater::looks`: welling, film, shed, white).
 struct Local {
     deck: f32,
     rise: f32,
     age: f32,
+    looks: vec4<f32>,
 };
 
 fn is_rising(c: Local) -> bool {
@@ -126,38 +145,44 @@ fn local_terms(k: u32, c: Local, base: vec2<f32>, x: f32, ay: f32, outside: f32,
     var film = 0.0;
     var has_film = false;
     let t = max(c.age, 0.0);
-    if is_rising(c) {
-        let footprint = gauss((x - 0.5 * l) / (0.45 * l)) * gauss(ay / (0.8 * b + 2.0));
-        let lift = 0.6 * min(c.rise, 1.5) * exp(min(deck, 0.0) / 3.0);
-        height += lift * footprint;
-        aerated = max(aerated, min(3.0 * lift, 1.0) * footprint);
-        foam = max(foam, step3(-1.5, 0.3, deck) * 0.7 * footprint);
+    let looks = c.looks;
+    if looks.x > 0.0 {
+        let spread = 0.5 * b + max(-deck, 0.0) + 1.0;
+        let footprint = gauss(outside / spread);
+        height += looks.x * footprint;
+        let strength = min(looks.x / WELL_PALE, 1.0);
+        aerated = max(aerated, strength * footprint);
+        foam = max(foam, step3(-1.5, 0.3, deck) * 0.7 * strength * footprint);
     }
     if t < SETTLE_TIME {
         let fade = 1.0 - step3(0.6 * SETTLE_TIME, SETTLE_TIME, t);
         if deck >= 0.0 {
-            let off = exp(-t / 4.0) * exp(-outside / 2.5);
+            let shed = looks.z;
+            let off = min(shed, 1.0) * exp(-t / 4.0) * exp(-outside / 2.5);
             foam = max(foam, off * fade);
-            let depth = 0.45 * exp(-t / 1.5);
-            if depth > 0.03 {
-                film = deck + depth;
+            if looks.y > FILM_SHOWN {
+                film = deck + looks.y;
                 has_film = true;
-                foam = max(foam, inside * exp(-t / 2.5));
+                foam = max(foam, inside * min(looks.y / FILM_WHITE, 1.0));
             }
-            aerated = max(aerated, exp(-t / 8.0) * exp(-outside / 6.0) * fade);
-            let r = 1.0 + 2.2 * t;
+            aerated = max(aerated, min(shed, 1.0) * exp(-t / 8.0) * exp(-outside / 6.0) * fade);
+            let stopped = max(1.0 - u / RING_SPEED, 0.0);
+            let r = 1.0 + RING_SPEED * t;
             let w = 1.5 + 0.35 * t;
-            let ring_amp = 0.45 * clamp(b / 6.0, 0.5, 1.5) * exp(-t / 6.0) * fade;
+            let ring_amp = RING_HEIGHT * min(shed, RING_MAX) * stopped * clamp(b / 6.0, 0.5, 1.5)
+                * exp(-t / 6.0) * fade;
             let ring = gauss((outside - r) / w) - 0.6 * gauss((outside - r + 1.8 * w) / w);
             height += ring_amp * ring * (1.0 - inside);
-            foam = max(foam, 0.6 * exp(-t / 3.0) * gauss((outside - r) / w) * fade);
+            foam = max(foam, 0.6 * min(shed, 1.0) * stopped * exp(-t / 3.0) * gauss((outside - r) / w) * fade);
         } else {
+            let white = looks.w;
             let shallow = 1.0 - step3(0.0, 4.0, -deck);
             let over = gauss(ay / (0.5 * b + 1.0))
                 * step3(-0.05 * l, 0.05 * l, x)
                 * (1.0 - step3(0.95 * l, 1.1 * l, x));
-            foam = max(foam, 0.8 * shallow * over * exp(-t / 10.0) * fade);
-            aerated = max(aerated, max(shallow, 0.4 * exp(-t / 15.0)) * over * fade);
+            foam = max(foam, 0.8 * white * shallow * over * exp(-t / 10.0) * fade);
+            let pale = 0.25 + 0.75 * white;
+            aerated = max(aerated, pale * max(shallow, 0.4 * exp(-t / 15.0)) * over * fade);
             let sink = clamp(-c.rise, 0.0, 1.5);
             height -= 0.25 * sink * shallow * over;
             let tower_height = params.hulls[k].motion.w;
@@ -166,11 +191,11 @@ fn local_terms(k: u32, c: Local, base: vec2<f32>, x: f32, ay: f32, outside: f32,
                 let closing = (1.0 - step3(0.0, 2.5, -top)) * step3(-1.0, 0.0, -top);
                 let tx = 0.5 * l - params.hulls[k].motion.z;
                 let s = gauss((x - tx - 3.0) / 6.0) * gauss(ay / 2.5);
-                foam = max(foam, 0.9 * closing * s);
-                height += 0.3 * closing * s;
+                foam = max(foam, 0.9 * pale * closing * s);
+                height += 0.3 * white * closing * s;
             }
             let r = max(12.0 - 2.0 * t, 0.0);
-            height -= 0.15 * exp(-t / 5.0) * gauss((outside - r) / 2.0) * shallow * fade;
+            height -= 0.15 * white * exp(-t / 5.0) * gauss((outside - r) / 2.0) * shallow * fade;
         }
     }
     // Waves washing along the waterline, at rest or under way: broken white water against
@@ -195,7 +220,19 @@ fn local_terms(k: u32, c: Local, base: vec2<f32>, x: f32, ay: f32, outside: f32,
 
 fn station_local(k: u32, i: u32) -> Local {
     let s = params.hulls[k].stations[i];
-    return Local(s.y, s.z, s.w);
+    return Local(s.y, s.z, s.w, params.hulls[k].station_looks[i]);
+}
+
+// `hullwater::trail_terms`: the shed water falling behind a hull under way.
+fn trail_terms(k: u32, x: f32, outside: f32, inside: f32, v: vec4<f32>) -> vec4<f32> {
+    let t = params.hulls[k].trail;
+    if t.z <= 1e-3 || x < t.x - 3.0 || x > t.y + 6.0 {
+        return v;
+    }
+    let along = step3(t.x - 3.0, t.x + 4.0, x) * (1.0 - step3(t.y - 0.3 * (t.y - t.x), t.y + 6.0, x));
+    let width = TRAIL_WIDTH + TRAIL_SPREAD * max(x - t.x, 0.0);
+    let band = t.z * along * exp(-outside / width) * (1.0 - 0.6 * inside);
+    return vec4<f32>(v.x, max(v.y, min(band, 1.0)), max(v.z, min(band, 1.0)), v.w);
 }
 
 // `hullwater::hull_sample_amp` of hull `k` at hull-frame (x m behind the stem, y m to the
@@ -231,7 +268,7 @@ fn hull_sample(k: u32, x: f32, y: f32) -> vec4<f32> {
     }
     let o = outline_distance(k, x, y);
     let outside = max(o, 0.0);
-    let whole = Local(deck, motion.x, motion.y);
+    let whole = Local(deck, motion.x, motion.y, params.hulls[k].looks);
     var age = max(motion.y, 0.0);
     var any_rising = is_rising(whole);
     if has_cut(k) {
@@ -239,7 +276,7 @@ fn hull_sample(k: u32, x: f32, y: f32) -> vec4<f32> {
         any_rising = cut.w > 0.5;
     }
     let transient_out = (age >= SETTLE_TIME || outside > 25.0 + 3.3 * age)
-        && (!any_rising || outside > 2.5 * b + 0.3 * l);
+        && (!any_rising || outside > 2.5 * b + 0.3 * l + WELL_REACH);
     if steady_out && transient_out {
         return vec4<f32>(0.0);
     }
@@ -249,8 +286,9 @@ fn hull_sample(k: u32, x: f32, y: f32) -> vec4<f32> {
 
     let u = max(speed, 0.0);
     let amp = params.hulls[k].extra.x;
-    let steady = step3(-2.0, 0.3, deck);
-    if amp > 1e-4 && steady > 0.0 && !steady_out {
+    let fore = params.hulls[k].steady.x;
+    let aft = params.hulls[k].steady.y;
+    if amp > 1e-4 && max(fore, aft) > 0.0 && !steady_out {
         let along = max(0.07 * wl, MIN_FEATURE);
         let bow_scale = 0.35 * b + 0.02 * wl;
         var bow = 0.0;
@@ -286,30 +324,34 @@ fn hull_sample(k: u32, x: f32, y: f32) -> vec4<f32> {
             let w = 0.5 * MIN_FEATURE + 0.01 * wl + 0.03 * d;
             if d > 0.0 && ay > crest - 4.5 * w && ay < crest + 2.5 * w {
                 let decay = sqrt(wl / (wl + d)) * exp(-d / (2.5 * wl)) * step3(0.0, 0.1 * wl, d);
-                diverging += s.z * amp * decay
+                var weight = aft;
+                if j == 0 {
+                    weight = fore;
+                }
+                diverging += s.z * weight * amp * decay
                     * (gauss((ay - crest) / w) - 0.5 * gauss((ay - crest + 1.6 * w) / w));
             }
         }
-        let wave = bow + trough + stern + diverging;
+        let wave = fore * bow + aft * (trough + stern) + diverging;
         let ahead = step3(-0.12 * wl, -0.02 * wl, wx);
-        height += steady * wave * ahead;
-        let white = 0.8 * step3(0.55, 0.85, bow / (amp + 1e-4)) * ahead
-            + 0.4 * clamp(stern / (0.45 * amp + 1e-4) - 0.7, 0.0, 1.0);
-        foam = max(foam, steady * min(white, 1.0) * step3(1.0, 4.0, u));
+        height += wave * ahead;
+        let white = fore * 0.8 * step3(0.55, 0.85, bow / (amp + 1e-4)) * ahead
+            + aft * 0.4 * clamp(stern / (0.45 * amp + 1e-4) - 0.7, 0.0, 1.0);
+        foam = max(foam, min(white, 1.0) * step3(1.0, 4.0, u));
     }
     let base = vec2<f32>(height, foam);
     if !has_cut(k) {
-        return local_terms(k, whole, base, x, ay, outside, inside, u);
+        return trail_terms(k, x, outside, inside, local_terms(k, whole, base, x, ay, outside, inside, u));
     }
     // Each station's crossing looks, blended between the two round `x`.
     let sf = station_at(l, x);
     let i = u32(sf.x);
-    let a = local_terms(k, station_local(k, i), base, x, ay, outside, inside, u);
+    var v = local_terms(k, station_local(k, i), base, x, ay, outside, inside, u);
     if sf.y > 0.0 {
         let next = local_terms(k, station_local(k, i + 1u), base, x, ay, outside, inside, u);
-        return a + (next - a) * sf.y;
+        v = v + (next - v) * sf.y;
     }
-    return a;
+    return trail_terms(k, x, outside, inside, v);
 }
 
 // Hull `k`'s value at the even texel `(i, j)` of the coarse lattice.

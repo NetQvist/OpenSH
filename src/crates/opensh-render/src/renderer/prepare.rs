@@ -37,6 +37,8 @@ pub(super) struct FrameScratch {
     instances: Vec<InstanceRaw>,
     /// The hull map's layout and the CPU's queries of it.
     hull_field: HullField,
+    /// The stations throwing spray as they cross the surface ([`crate::hullwater::throws`]).
+    throws: Vec<crate::hullwater::Throw>,
     /// The wake curves' working buffers.
     wakes: wake::TrailScratch,
 }

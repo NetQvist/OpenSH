@@ -1,5 +1,25 @@
 use super::*;
 
+/// How far beyond the outline the welling reaches at most (m): its spread at 6 m down
+/// (`crossing_terms`).
+const WELL_REACH: f32 = 14.0;
+/// The welling's height (m) at which the water over the hull is fully pale.
+const WELL_PALE: f32 = 0.3;
+/// The film's depth (m) drawn at all, and fully white.
+const FILM_SHOWN: f32 = 0.03;
+const FILM_WHITE: f32 = 0.2;
+/// The rings round a surfacing hull: their speed (m/s; a hull faster than this leaves
+/// them behind, none drawn round it), height (m) for the observed surfacing's shed water
+/// and the most of that share.
+const RING_SPEED: f32 = 2.2;
+const RING_HEIGHT: f32 = 0.45;
+const RING_MAX: f32 = 1.5;
+/// The shed water's band beside the hull: its width (m) where it starts and its widening
+/// per metre aft (*our choice*: a band about as wide as the casing, spreading like the
+/// wake's foam).
+const TRAIL_WIDTH: f32 = 2.0;
+const TRAIL_SPREAD: f32 = 0.08;
+
 /// Waterline half breadth `x` metres behind the stem (as the wakes': a fine entry over the
 /// first 15 %, narrower at the stern).
 pub(crate) fn half_breadth(length: f32, beam: f32, x: f32) -> f32 {
@@ -59,25 +79,6 @@ fn gauss(t: f32) -> f32 {
     (-t * t).exp()
 }
 
-/// The deck, vertical speed and crossing a crossing look is drawn from: the whole hull's
-/// (no cut) or one station's.
-#[derive(Debug, Clone, Copy)]
-struct Local {
-    deck: f32,
-    rise_rate: f32,
-    crossing_age: f32,
-}
-
-impl From<HullStation> for Local {
-    fn from(s: HullStation) -> Self {
-        Self {
-            deck: s.deck,
-            rise_rate: s.rise_rate,
-            crossing_age: s.crossing_age,
-        }
-    }
-}
-
 /// Rising towards the surface with the deck still under (the water welling up).
 fn rising(l: Local) -> bool {
     l.rise_rate > 0.05 && l.deck < 0.5 && l.deck > -6.0
@@ -87,27 +88,27 @@ fn rising(l: Local) -> bool {
 /// towards the surface (the bounds of its transient terms; `hull_map.wgsl` takes them from
 /// the uniforms, `MapLayout::uniforms`).
 pub(super) fn transients(h: &HullWater) -> (f32, bool) {
-    let whole = Local {
-        deck: h.deck,
-        rise_rate: h.rise_rate,
-        crossing_age: h.crossing_age,
-    };
+    let whole = Local::whole(h);
     match &h.cut {
         None => (whole.crossing_age.max(0.0), rising(whole)),
         Some(c) => c.stations.iter().fold((f32::INFINITY, false), |(a, r), s| {
-            (a.min(s.crossing_age.max(0.0)), r || rising((*s).into()))
+            (
+                a.min(s.crossing_age.max(0.0)),
+                r || rising(Local::station(s)),
+            )
         }),
     }
 }
 
 /// Height, foam and aerated water one hull adds at hull-frame (x m behind the stem, y m to
 /// the side). Zero far ahead of the stem; zero everywhere when stopped and long settled.
-/// `amp` is the hull's bow wave height ([`bow_wave_height`] of its wet length). With a cut
+/// `amp` is the hull's bow wave height ([`HullWater::bow_wave`]), `trail` its shed water
+/// ([`trail`]). With a cut
 /// ([`HullWater::cut`]) the plan is its stations', the steady wave system stands on the
 /// part piercing the sea and the crossing looks are each station's, blended between the two
 /// stations round `x`. `shaders/hull_map.wgsl` (`hull_sample`) computes the same: keep both
 /// in step.
-pub(super) fn hull_sample_amp(h: &HullWater, amp: f32, x: f32, y: f32) -> [f32; 4] {
+pub(super) fn hull_sample_amp(h: &HullWater, amp: f32, trail: &Trail, x: f32, y: f32) -> [f32; 4] {
     let (l, b) = (h.length, h.beam);
     // Most of the map lies outside every term below; this is most of its cost.
     let ay = y.abs();
@@ -133,7 +134,7 @@ pub(super) fn hull_sample_amp(h: &HullWater, amp: f32, x: f32, y: f32) -> [f32; 
     // A crossing: nothing beyond its rings and the foam and aerated water round the hull.
     let (age, any_rising) = transients(h);
     let transient_out = (age >= SETTLE_TIME || outside > 25.0 + 3.3 * age)
-        && (!any_rising || outside > 2.5 * b + 0.3 * l);
+        && (!any_rising || outside > 2.5 * b + 0.3 * l + WELL_REACH);
     if steady_out && transient_out {
         return [0.0; 4];
     }
@@ -141,13 +142,14 @@ pub(super) fn hull_sample_amp(h: &HullWater, amp: f32, x: f32, y: f32) -> [f32; 
     let (mut height, mut foam) = (0.0f32, 0.0f32);
 
     // Under way: the steady wave system, full with the deck above the water, fading as
-    // the hull goes under (its submerged wake is the shader's).
+    // the hull goes under (its submerged wake is the shader's): the bow's waves with the
+    // deck at the wet entry, the stern's with the deck at the wet part's back.
     let u = h.speed.max(0.0);
-    let steady = smoothstep(-2.0, 0.3, h.deck);
-    if amp > 1e-4 && steady > 0.0 && !steady_out {
-        let (wave, ahead, white) = steady_terms(wl, b, amp, (wx, ay, outside));
-        height += steady * wave * ahead;
-        foam = foam.max(steady * white.min(1.0) * smoothstep(1.0, 4.0, u));
+    let weights = steady_weights(h);
+    if amp > 1e-4 && weights[0].max(weights[1]) > 0.0 && !steady_out {
+        let (wave, white) = steady_terms(wl, b, amp, (wx, ay, outside), weights);
+        height += wave;
+        foam = foam.max(white.min(1.0) * smoothstep(1.0, 4.0, u));
     }
     let at = Point {
         x,
@@ -156,28 +158,36 @@ pub(super) fn hull_sample_amp(h: &HullWater, amp: f32, x: f32, y: f32) -> [f32; 
         inside,
         u,
     };
-    match &h.cut {
-        None => local_terms(
-            h,
-            Local {
-                deck: h.deck,
-                rise_rate: h.rise_rate,
-                crossing_age: h.crossing_age,
-            },
-            [height, foam],
-            at,
-        ),
+    let mut v = match &h.cut {
+        None => local_terms(h, Local::whole(h), [height, foam], at),
         Some(c) => {
             let (i, f) = station_at(l, x);
-            let a = local_terms(h, c.stations[i].into(), [height, foam], at);
+            let a = local_terms(h, Local::station(&c.stations[i]), [height, foam], at);
             if f > 0.0 {
-                let next = local_terms(h, c.stations[i + 1].into(), [height, foam], at);
+                let next = local_terms(h, Local::station(&c.stations[i + 1]), [height, foam], at);
                 std::array::from_fn(|k| a[k] + (next[k] - a[k]) * f)
             } else {
                 a
             }
         }
+    };
+    trail_terms(trail, (x, outside, inside), &mut v);
+    v
+}
+
+/// The water shed off the decks falling behind a hull under way ([`Trail`]): aerated
+/// water and broken foam in a band along its sides from where it broke the surface aft,
+/// widening as it falls behind, and over the deck it runs along.
+fn trail_terms(t: &Trail, (x, outside, inside): (f32, f32, f32), v: &mut [f32; 4]) {
+    if t.strength <= 1e-3 || x < t.front - 3.0 || x > t.back + 6.0 {
+        return;
     }
+    let along = smoothstep(t.front - 3.0, t.front + 4.0, x)
+        * (1.0 - smoothstep(t.back - 0.3 * (t.back - t.front), t.back + 6.0, x));
+    let width = TRAIL_WIDTH + TRAIL_SPREAD * (x - t.front).max(0.0);
+    let band = t.strength * along * (-outside / width).exp() * (1.0 - 0.6 * inside);
+    v[1] = v[1].max(band.min(1.0));
+    v[2] = v[2].max(band.min(1.0));
 }
 
 /// A point of a hull's footprint: hull-frame `x`, `ay` = |y|, the distance `outside` its
@@ -241,11 +251,35 @@ fn local_terms(h: &HullWater, local: Local, base: [f32; 2], p: Point) -> [f32; 4
     ]
 }
 
+/// How much of the steady wave system stands, fading as the deck goes under: of the bow's
+/// waves (the bow crest and the bow shoulder's diverging crests) with the deck at the wet
+/// entry, of the stern's (the trough, the stern wave and the stern shoulder's crests) with
+/// the deck at the wet part's back (no cut: the whole hull's deck). A bow breaking the
+/// surface under way raises its bow wave while the rest is still under; a bow going under
+/// drives it on up the fore deck. `hull_map.wgsl` takes them from the uniforms.
+pub(super) fn steady_weights(h: &HullWater) -> [f32; 2] {
+    let weight = |deck: f32| smoothstep(-2.0, 0.3, deck);
+    match &h.cut {
+        None => [weight(h.deck); 2],
+        Some(c) => c.wet.map(|x| {
+            let (i, f) = station_at(h.length, x);
+            let (a, b) = (c.stations[i].deck, c.stations[i + 1].deck);
+            weight(a + (b - a) * f)
+        }),
+    }
+}
+
 /// The steady wave system's terms of a hull of length `l` and beam `b` at hull-frame (x, y)
-/// with `ay` = |y| and `outside` the distance outside the outline: the wave height before
-/// the fade ahead of the stem, that fade, and the share of white water (before the speed
-/// and steady shares).
-fn steady_terms(l: f32, b: f32, amp: f32, (x, ay, outside): (f32, f32, f32)) -> (f32, f32, f32) {
+/// with `ay` = |y| and `outside` the distance outside the outline, the bow's and the
+/// stern's waves weighted by `[fore, aft]` ([`steady_weights`]): the wave height and the
+/// share of white water (before the speed share).
+fn steady_terms(
+    l: f32,
+    b: f32,
+    amp: f32,
+    (x, ay, outside): (f32, f32, f32),
+    [fore, aft]: [f32; 2],
+) -> (f32, f32) {
     // Each term only where it is not negligible (most of the map lies outside all of
     // them; this is most of the map's cost). Lengths along the hull no shorter than
     // MIN_FEATURE: a short hull's crests stay as wide as the map can hold.
@@ -289,7 +323,7 @@ fn steady_terms(l: f32, b: f32, amp: f32, (x, ay, outside): (f32, f32, f32)) -> 
     // Diverging crests from the bow and stern shoulders, about 20° off the track, low
     // and decaying with distance (the slopes of the full pattern are the shader's).
     let mut diverging = 0.0;
-    for (start, side, share) in [(0.05 * l, 0.5 * b, 0.44), (l, 0.35 * b, 0.32)] {
+    for (start, side, share) in [(0.05 * l, 0.5 * b, 0.44 * fore), (l, 0.35 * b, 0.32 * aft)] {
         let d = x - start;
         let crest = side + 0.36 * d;
         let w = 0.5 * MIN_FEATURE + 0.01 * l + 0.03 * d;
@@ -302,7 +336,7 @@ fn steady_terms(l: f32, b: f32, amp: f32, (x, ay, outside): (f32, f32, f32)) -> 
                 * (gauss((ay - crest) / w) - 0.5 * gauss((ay - crest + 1.6 * w) / w));
         }
     }
-    let wave = bow + trough + stern + diverging;
+    let wave = fore * bow + aft * (trough + stern) + diverging;
     // Nothing far ahead of the stem: the bow wave's own reach is a few metres.
     let ahead = smoothstep(-0.12 * l, -0.02 * l, x);
     // White water on the water heaped along the fore body (its face towards a camera
@@ -311,9 +345,9 @@ fn steady_terms(l: f32, b: f32, amp: f32, (x, ay, outside): (f32, f32, f32)) -> 
     // (Only on the crest close against the side: spread out to where the heaped water
     // is a tenth of its height it drew a rounded white blob round the bow, the shader's
     // hull foam does the rest: `documentation/rendering/effects/wakes.md`, "Hull foam".)
-    let white = 0.8 * smoothstep(0.55, 0.85, bow / (amp + 1e-4)) * ahead
-        + 0.4 * (stern / (0.45 * amp + 1e-4) - 0.7).clamp(0.0, 1.0);
-    (wave, ahead, white)
+    let white = fore * 0.8 * smoothstep(0.55, 0.85, bow / (amp + 1e-4)) * ahead
+        + aft * 0.4 * (stern / (0.45 * amp + 1e-4) - 0.7).clamp(0.0, 1.0);
+    (wave * ahead, white)
 }
 
 /// The terms a hull adds at one point, before its clamps.
@@ -344,45 +378,60 @@ fn crossing_terms(
     } = *acc;
     let deck = local.deck;
     let t = local.crossing_age.max(0.0);
-    // Surfacing, before the deck breaks the surface: water welling up over the hull.
-    if rising(local) {
-        let footprint = gauss((x - 0.5 * l) / (0.45 * l)) * gauss(ay / (0.8 * b + 2.0));
-        let lift = 0.6 * local.rise_rate.min(1.5) * (deck.min(0.0) / 3.0).exp();
-        height += lift * footprint;
+    let looks = looks_of(h, local);
+    // Surfacing, before the deck breaks the surface: water welling up over the hull, as
+    // wide as the hull and the water over it.
+    if looks.welling > 0.0 {
+        let spread = 0.5 * b + (-deck).max(0.0) + 1.0;
+        let footprint = gauss(outside / spread);
+        height += looks.welling * footprint;
         // Pale, churned water over the hull, the first foam as the casing nears the top.
-        aerated = aerated.max((3.0 * lift).min(1.0) * footprint);
-        foam = foam.max(smoothstep(-1.5, 0.3, deck) * 0.7 * footprint);
+        let strength = (looks.welling / WELL_PALE).min(1.0);
+        aerated = aerated.max(strength * footprint);
+        foam = foam.max(smoothstep(-1.5, 0.3, deck) * 0.7 * strength * footprint);
     }
     if t < SETTLE_TIME {
         let fade = 1.0 - smoothstep(0.6 * SETTLE_TIME, SETTLE_TIME, t);
         if deck >= 0.0 {
-            // Surfaced: water streaming off deck and casing into a ring of foam hugging
-            // the hull, rings spreading out and settling.
-            let off = (-t / 4.0).exp() * (-outside / 2.5).exp();
+            // Surfaced: the water it carried out runs off the deck and casing into foam
+            // hugging the hull; stopped, rings spread from it all round (under way the
+            // shed water falls behind instead: the trail).
+            let shed = looks.shed;
+            let off = shed.min(1.0) * (-t / 4.0).exp() * (-outside / 2.5).exp();
             foam = foam.max(off * fade);
-            // A sheet of water on the casing, draining over its edges within a few seconds
-            // (drawn as the sea's surface over the deck, white).
-            let depth = 0.45 * (-t / 1.5).exp();
-            if depth > 0.03 {
-                film = Some(deck + depth);
-                foam = foam.max(inside * (-t / 2.5).exp());
+            // The water still on the casing, draining over its edges (drawn as the sea's
+            // surface over the deck, white).
+            if looks.film > FILM_SHOWN {
+                film = Some(deck + looks.film);
+                foam = foam.max(inside * (looks.film / FILM_WHITE).min(1.0));
             }
-            aerated = aerated.max((-t / 8.0).exp() * (-outside / 6.0).exp() * fade);
-            let r = 1.0 + 2.2 * t;
+            aerated = aerated.max(shed.min(1.0) * (-t / 8.0).exp() * (-outside / 6.0).exp() * fade);
+            let stopped = (1.0 - h.speed.max(0.0) / RING_SPEED).max(0.0);
+            let r = 1.0 + RING_SPEED * t;
             let w = 1.5 + 0.35 * t;
-            let amp = 0.45 * (b / 6.0).clamp(0.5, 1.5) * (-t / 6.0).exp() * fade;
+            let amp = RING_HEIGHT
+                * shed.min(RING_MAX)
+                * stopped
+                * (b / 6.0).clamp(0.5, 1.5)
+                * (-t / 6.0).exp()
+                * fade;
             let ring = gauss((outside - r) / w) - 0.6 * gauss((outside - r + 1.8 * w) / w);
             height += amp * ring * (1.0 - inside);
-            foam = foam.max(0.6 * (-t / 3.0).exp() * gauss((outside - r) / w) * fade);
+            foam = foam.max(
+                0.6 * shed.min(1.0) * stopped * (-t / 3.0).exp() * gauss((outside - r) / w) * fade,
+            );
         } else {
             // Diving: white water washing over the deck as it goes under, the sea closing
-            // over the hull (a pale patch of churned water, `notes/observed/handling/diving.md`).
+            // over the hull (a pale patch of churned water, `notes/observed/handling/diving.md`),
+            // as violent as the sea closed over it.
+            let white = looks.white;
             let shallow = 1.0 - smoothstep(0.0, 4.0, -deck);
             let over = gauss(ay / (0.5 * b + 1.0))
                 * smoothstep(-0.05 * l, 0.05 * l, x)
                 * (1.0 - smoothstep(0.95 * l, 1.1 * l, x));
-            foam = foam.max(0.8 * shallow * over * (-t / 10.0).exp() * fade);
-            aerated = aerated.max(shallow.max(0.4 * (-t / 15.0).exp()) * over * fade);
+            foam = foam.max(0.8 * white * shallow * over * (-t / 10.0).exp() * fade);
+            let pale = 0.25 + 0.75 * white;
+            aerated = aerated.max(pale * shallow.max(0.4 * (-t / 15.0).exp()) * over * fade);
             let sink = (-local.rise_rate).clamp(0.0, 1.5);
             height -= 0.25 * sink * shallow * over;
             // The sea closing behind the tower as its top goes under.
@@ -391,12 +440,12 @@ fn crossing_terms(
                 let closing = (1.0 - smoothstep(0.0, 2.5, -top)) * smoothstep(-1.0, 0.0, -top);
                 let tx = 0.5 * l - h.tower;
                 let s = gauss((x - tx - 3.0) / 6.0) * gauss(ay / 2.5);
-                foam = foam.max(0.9 * closing * s);
-                height += 0.3 * closing * s;
+                foam = foam.max(0.9 * pale * closing * s);
+                height += 0.3 * white * closing * s;
             }
             // A low ring drawn in towards the hull.
             let r = (12.0 - 2.0 * t).max(0.0);
-            height -= 0.15 * (-t / 5.0).exp() * gauss((outside - r) / 2.0) * shallow * fade;
+            height -= 0.15 * white * (-t / 5.0).exp() * gauss((outside - r) / 2.0) * shallow * fade;
         }
     }
     *acc = Terms {
@@ -415,8 +464,7 @@ pub fn hull_water_height(h: &HullWater, x: f32, z: f32) -> f32 {
     let side = Vec2::new(-fwd.y, fwd.x);
     let bow = Vec2::new(h.position.x, h.position.z) + fwd * (0.5 * h.length);
     let q = Vec2::new(x, z) - bow;
-    let amp = bow_wave_height(h.speed.max(0.0), h.wet_length(), h.beam);
-    hull_sample_amp(h, amp, -q.dot(fwd), q.dot(side))[0]
+    hull_sample_amp(h, h.bow_wave(), &trail(h), -q.dot(fwd), q.dot(side))[0]
 }
 
 /// Reach of a hull's map entries ahead of, behind and beside it (m).

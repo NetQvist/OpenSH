@@ -638,8 +638,10 @@ fn the_cut_reads_the_sea_once_per_station() {
 
 /// The stations of `h`'s generic plan with its whole-hull deck, vertical speed and crossing.
 fn uniform_cut(h: &HullWater) -> HullCutStations {
+    let whole = Local::whole(h);
     HullCutStations {
         wet: [0.0, h.length],
+        entry_draught: 0.0,
         stations: std::array::from_fn(|k| HullStation {
             half_breadth: half_breadth(
                 h.length,
@@ -649,6 +651,9 @@ fn uniform_cut(h: &HullWater) -> HullCutStations {
             deck: h.deck,
             rise_rate: h.rise_rate,
             crossing_age: h.crossing_age,
+            crossing_rate: whole.crossing_rate,
+            crossing_speed: whole.crossing_speed,
+            crossing_pitch: whole.crossing_pitch,
         }),
     }
 }
@@ -714,6 +719,7 @@ fn each_station_draws_its_own_crossing() {
             *s = HullStation {
                 deck: 0.4,
                 crossing_age: 1.0,
+                crossing_rate: REFERENCE_RATE,
                 ..*s
             };
         } else {
@@ -754,4 +760,262 @@ fn an_earlier_hull_moves_its_stations_back() {
     let e = h.earlier(1.0);
     let s = e.cut.unwrap().stations[3];
     assert!((s.deck + 0.5).abs() < 1e-6 && s.crossing_age == f32::INFINITY);
+}
+
+/// A cut hull whose every station crossed the sea level `age` s ago at `rate` m/s (up
+/// positive), at the hull's speed and pitch; its deck `deck` now.
+fn crossed(h: HullWater, deck: f32, rate: f32, age: f32) -> HullWater {
+    let mut cut = uniform_cut(&HullWater {
+        deck,
+        crossing_age: age,
+        ..h
+    });
+    for s in &mut cut.stations {
+        s.crossing_rate = rate;
+        s.crossing_speed = h.speed;
+        s.crossing_pitch = h.pitch;
+    }
+    HullWater {
+        deck,
+        crossing_age: age,
+        cut: Some(cut),
+        ..h
+    }
+}
+
+#[test]
+fn the_strengths_grow_with_the_speed_through_the_surface() {
+    let rising = [0.1, 0.3, 0.6, 1.0, 1.5, 2.5];
+    // The dome over a rising hull: higher the faster it rises, and with the forward speed
+    // of a bow-up hull; lower the deeper it lies; never above its cap.
+    for w in rising.windows(2) {
+        assert!(welling(-1.0, w[1], 0.0, 0.0, 6.2) > welling(-1.0, w[0], 0.0, 0.0, 6.2));
+        assert!(film_depth(w[1], 6.2) > film_depth(w[0], 6.2));
+        assert!(white(w[1]) > white(w[0]));
+    }
+    for u in [[0.0, 2.0], [2.0, 4.0], [4.0, 8.0]] {
+        assert!(welling(-1.0, 0.5, u[1], 0.15, 6.2) > welling(-1.0, 0.5, u[0], 0.15, 6.2));
+        assert!(closing_speed(-0.5, u[1], -0.05) > closing_speed(-0.5, u[0], -0.05));
+        assert!(drain_time(0.3, u[1], 6.2) < drain_time(0.3, u[0], 6.2));
+    }
+    assert!(welling(-4.0, 1.0, 0.0, 0.0, 6.2) < welling(-1.0, 1.0, 0.0, 0.0, 6.2));
+    assert!(welling(-0.5, 50.0, 50.0, 1.0, 6.2) <= WELL_MAX);
+    assert!(film_depth(50.0, 6.2) <= FILM_MAX);
+    // None once sinking, or out of the water's reach.
+    assert_eq!(welling(-1.0, -0.5, 4.0, 0.1, 6.2), 0.0);
+    assert_eq!(welling(-8.0, 1.0, 0.0, 0.0, 6.2), 0.0);
+    // The observed 1.2 m/s rise leaves about the old fixed sheet (0.45 m).
+    assert!((film_depth(REFERENCE_RATE, 6.2) - 0.45).abs() < 0.05);
+}
+
+#[test]
+fn a_crash_dive_closes_harder_than_a_slow_dive() {
+    // Sinking at 0.7 m/s at 15 kn against 0.25 m/s at 2 kn (as the game's crash and slow
+    // dives cross): whiter water over the hull and round the tower.
+    let crash = looks(
+        Local {
+            deck: -0.6,
+            rise_rate: -0.6,
+            crossing_age: 2.0,
+            crossing_rate: -0.7,
+            crossing_speed: 7.7,
+            crossing_pitch: -0.03,
+        },
+        7.5,
+        -0.05,
+        6.2,
+    );
+    let slow = looks(
+        Local {
+            deck: -0.6,
+            rise_rate: -0.2,
+            crossing_age: 2.0,
+            crossing_rate: -0.25,
+            crossing_speed: 1.0,
+            crossing_pitch: -0.04,
+        },
+        1.0,
+        -0.04,
+        6.2,
+    );
+    assert!(crash.white > 0.9 && slow.white < 0.2, "{crash:?} {slow:?}");
+    let foam = |h: HullWater| {
+        let m = map_of(&[h]);
+        let p = world(&h, 0.5 * h.length, 0.0);
+        m.sample(p.x, p.y)[1]
+    };
+    let dive = |speed: f32, rate: f32| {
+        crossed(
+            HullWater {
+                speed,
+                rise_rate: rate,
+                ..boat()
+            },
+            -0.6,
+            rate,
+            2.0,
+        )
+    };
+    let (hard, gentle) = (foam(dive(7.7, -0.7)), foam(dive(1.0, -0.25)));
+    assert!(
+        hard > 0.45 && gentle < 0.2 && hard > 3.0 * gentle,
+        "{hard} {gentle}"
+    );
+}
+
+#[test]
+fn a_vertical_rise_at_rest_sheds_all_round_and_leaves_no_trail() {
+    // Stopped, out 3 s after a rise at 1 m/s: rings round the hull, no trail behind it.
+    let still = crossed(
+        HullWater {
+            speed: 0.0,
+            ..boat()
+        },
+        0.8,
+        1.0,
+        3.0,
+    );
+    assert_eq!(trail(&still), Trail::default());
+    // At 4 m/s the shed water falls behind the hull into a trail, and no rings are drawn
+    // round it (it outruns them).
+    let moving = crossed(
+        HullWater {
+            speed: 4.0,
+            ..boat()
+        },
+        0.8,
+        1.0,
+        3.0,
+    );
+    let t = trail(&moving);
+    assert!(t.strength > 0.3 && t.back > moving.length, "{t:?}");
+    let ring_at = |h: &HullWater| {
+        // Beside the hull where the ring has spread to (1 + 2.2 t m out).
+        let m = map_of(&[*h]);
+        let p = world(h, 0.5 * h.length, 0.5 * h.beam + 1.0 + 2.2 * 3.0);
+        m.sample(p.x, p.y)[0]
+    };
+    assert!(ring_at(&still) > 0.05, "{}", ring_at(&still));
+    assert!(ring_at(&moving).abs() < 0.03, "{}", ring_at(&moving));
+    // Behind the stern of the moving one: the shed water's aerated band.
+    let m = map_of(&[moving]);
+    let p = world(&moving, moving.length + 4.0, 0.5 * moving.beam);
+    assert!(m.sample(p.x, p.y)[2] > 0.2, "{:?}", m.sample(p.x, p.y));
+}
+
+#[test]
+fn a_station_that_came_out_faster_carries_more_water() {
+    // The water left on the deck 0.5 s after the break: deeper for the faster crossing.
+    let on_deck = |rate: f32| {
+        let h = crossed(
+            HullWater {
+                speed: 0.0,
+                ..boat()
+            },
+            0.5,
+            rate,
+            0.5,
+        );
+        let m = map_of(&[h]);
+        let p = world(&h, 0.5 * h.length, 0.0);
+        m.sample(p.x, p.y)[0]
+    };
+    let (slow, fast) = (on_deck(0.2), on_deck(1.5));
+    assert!(fast > slow + 0.1 && slow > 0.5, "{slow} {fast}");
+}
+
+#[test]
+fn the_bow_wave_stands_on_the_wet_entry() {
+    // The steady bow waves follow the deck where the hull enters the water: a bow up and
+    // out raises them while the after body is still under; a bow gone under drowns them.
+    let mut h = crossed(boat(), 0.5, 1.0, 1.0);
+    let c = h.cut.as_mut().unwrap();
+    for (k, s) in c.stations.iter_mut().enumerate() {
+        s.deck = 0.5 - 0.15 * k as f32;
+    }
+    c.wet = [0.0, 20.0];
+    let [fore, aft] = steady_weights(&h);
+    assert!(fore > 0.9 && aft < 0.6, "{fore} {aft}");
+    let c = h.cut.as_mut().unwrap();
+    c.wet = [30.0, 67.0];
+    assert!(steady_weights(&h)[0] < 0.1);
+    // A deeper entry heaps more water (the draught Froude number).
+    let (a, b) = (
+        bow_wave_height_at(4.0, 67.0, 6.2, 2.0),
+        bow_wave_height_at(4.0, 67.0, 6.2, 6.0),
+    );
+    assert!(b > a, "{a} {b}");
+}
+
+#[test]
+fn spray_is_thrown_as_hard_as_the_hull_meets_the_water_and_capped() {
+    let mut list = Vec::new();
+    // Coming out at 0.2 m/s at rest: the water only runs off.
+    throws(
+        &crossed(
+            HullWater {
+                speed: 0.0,
+                ..boat()
+            },
+            0.3,
+            0.2,
+            0.3,
+        ),
+        true,
+        &mut list,
+    );
+    assert!(list.is_empty());
+    // At 1.5 m/s: every station throws, the drops leave at that speed.
+    let fast = crossed(
+        HullWater {
+            speed: 0.0,
+            ..boat()
+        },
+        0.3,
+        1.5,
+        0.3,
+    );
+    throws(&fast, true, &mut list);
+    assert_eq!(list.len(), STATIONS);
+    assert!(
+        list.iter()
+            .all(|w| (w.speed - 1.5).abs() < 1e-4 && w.breaking)
+    );
+    let step = fast.length / (STATIONS - 1) as f32;
+    let n = spray_count(&list, step);
+    assert!(n > 50.0, "{n}");
+    // The sea closing over a deck at speed throws, unless the data's own splashes do.
+    let dive = crossed(
+        HullWater {
+            speed: 7.0,
+            ..boat()
+        },
+        -0.5,
+        -0.7,
+        1.0,
+    );
+    throws(&dive, true, &mut list);
+    assert!(!list.is_empty() && list.iter().all(|w| !w.breaking));
+    throws(&dive, false, &mut list);
+    assert!(list.is_empty());
+    // Never more than the cap of particles a hull.
+    let state = HullWaterState::from_frame(&HullWaterFrame { hulls: &[fast] });
+    let mut g = ParticleGroups::default();
+    let flat = |_: f32, _: f32| 0.0;
+    crossing_spray(&state, 1.0, fast.position, &flat, &mut list, &mut g);
+    let total: usize = g.as_slice().iter().map(|g| g.len()).sum();
+    assert!(total > 20 && total as f32 <= 1.2 * SPRAY_MAX, "{total}");
+}
+
+#[test]
+fn the_streams_pour_as_much_as_their_station_carried_out() {
+    let s = |rate: f32| stream_strength(&crossed(boat(), 0.5, rate, 1.0), 30.0);
+    assert!((s(REFERENCE_RATE) - 1.0).abs() < 1e-4);
+    assert!(
+        s(0.2) < 0.5 && s(0.2) >= 0.2 && s(0.6) > s(0.2),
+        "{} {}",
+        s(0.2),
+        s(0.6)
+    );
+    assert_eq!(stream_strength(&boat(), 30.0), 1.0);
 }

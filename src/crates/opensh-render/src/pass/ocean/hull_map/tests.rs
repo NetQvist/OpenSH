@@ -152,6 +152,7 @@ fn gpu_hull_map_matches_the_cpu_reference() {
     let cut = |b: &HullWater, wet: [f32; 2], fore: HullStation, aft: HullStation| HullWater {
         cut: Some(HullCutStations {
             wet,
+            entry_draught: 3.5,
             stations: std::array::from_fn(|k| {
                 let x = k as f32 / (STATIONS - 1) as f32;
                 let s = if x < 0.45 { fore } else { aft };
@@ -163,11 +164,15 @@ fn gpu_hull_map_matches_the_cpu_reference() {
         }),
         ..*b
     };
+    // (Crossed at its vertical speed now, at `speed` and 6° bow up or down.)
     let station = |deck: f32, rise_rate: f32, crossing_age: f32| HullStation {
         half_breadth: 0.0,
         deck,
         rise_rate,
         crossing_age,
+        crossing_rate: rise_rate,
+        crossing_speed: 4.0,
+        crossing_pitch: 0.1_f32.copysign(rise_rate),
     };
     let scenes = scenes.into_iter().chain([
         vec![cut(
@@ -189,6 +194,44 @@ fn gpu_hull_map_matches_the_cpu_reference() {
             ),
             boat(60.0, 80.0, 0.3),
         ],
+        // At speed: the bow broke the surface at flank 4 s ago (its shed water falling
+        // behind, the after body still welling up); stopped, rising straight up; a crash
+        // dive at 8 m/s, the fore body under.
+        vec![cut(
+            &HullWater {
+                speed: 4.0,
+                pitch: 0.15,
+                ..b
+            },
+            [0.0, 40.0],
+            station(0.8, 1.6, 4.0),
+            station(-0.6, 1.4, f32::INFINITY),
+        )],
+        vec![cut(
+            &HullWater { speed: 0.0, ..b },
+            [0.0, 67.0],
+            HullStation {
+                crossing_speed: 0.0,
+                ..station(0.3, 0.4, 2.0)
+            },
+            HullStation {
+                crossing_speed: 0.0,
+                ..station(0.2, 0.4, 1.0)
+            },
+        )],
+        vec![cut(
+            &HullWater {
+                speed: 8.0,
+                pitch: -0.08,
+                ..b
+            },
+            [20.0, 67.0],
+            HullStation {
+                crossing_speed: 8.0,
+                ..station(-1.5, -0.9, 3.0)
+            },
+            station(0.5, -0.9, f32::INFINITY),
+        )],
     ]);
     let scenes: Vec<Vec<HullWater>> = scenes.collect();
     assert!(scenes.iter().all(|s| s.len() <= MAX_HULLS));

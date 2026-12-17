@@ -76,6 +76,9 @@ pub struct HullCut {
     pub tower_out: Option<f32>,
     /// Speed ahead through the water (m/s).
     pub speed: f32,
+    /// The hull the caller drew from this cut, its stations included (diagnostics:
+    /// `--hull-cut`; [`cut_hull`] leaves it).
+    pub water: Option<HullWater>,
 }
 
 impl HullCut {

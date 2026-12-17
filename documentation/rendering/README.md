@@ -21,7 +21,7 @@ bloom, histogram auto-exposure, ACES tonemap (a neutral curve indoors), a compos
 | `terrain.md` | Terrain rendering. | changing land drawing. |
 | `under-water.md` | Under water: the water volume and its optics, the sun shafts (`pass/sun_shafts.rs`). | touching the submerged view. |
 | `effects/` | Effects: input and determinism (`README.md`), `wakes.md`, `wake-foam-trail.md`, `wake-wash-and-cost.md` (wakes, Kelvin waves, foam, trails, the hull wash), `particles.md` (explosions, columns, smoke, fire, storm spray), `quality-cost.md` (quality, cost, game mapping). | changing wakes or explosions, smoke, water columns, fire. |
-| `hulls-in-water.md` | Hulls in the water: the sea deforms round the hulls. | changing how hulls meet the sea. |
+| `hulls-in-water.md` | Hulls in the water: the sea deforms round the hulls; surfacing and diving looks from each station's motion. | changing how hulls meet the sea. |
 | `propeller-wash.md` | Propeller wash. | changing screw wash. |
 | `interiors.md` | Interiors: rooms, dials, interior camera and frame. | changing interior rendering. |
 | `animation.md` | Keyframe clips from controller tracks, poses, binding to model nodes, viewer playback, vertex morphs. | touching model animation. |

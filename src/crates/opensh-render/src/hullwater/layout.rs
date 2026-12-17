@@ -7,8 +7,9 @@ pub(crate) struct PlacedHull {
     /// The stem relative to the map's centre (m) and the hull's forward unit vector.
     pub bow: Vec2,
     pub fwd: Vec2,
-    /// [`bow_wave_height`] of the hull.
+    /// The hull's bow wave height ([`HullWater::bow_wave`]) and shed water ([`trail`]).
     pub amp: f32,
+    pub trail: Trail,
     /// The texels it reaches, inclusive (`i0`, `j0` even: the lattice it is evaluated on,
     /// every `STEP`-th texel of the map, does not shift when a box edge rounds one texel
     /// either way).
@@ -116,7 +117,8 @@ impl MapLayout {
                 hull: h,
                 bow,
                 fwd,
-                amp: bow_wave_height(h.speed.max(0.0), h.wet_length(), h.beam),
+                amp: h.bow_wave(),
+                trail: trail(&h),
                 i0: i0 / STEP * STEP,
                 i1,
                 j0: j0 / STEP * STEP,
@@ -131,7 +133,7 @@ impl MapLayout {
         let p = &self.hulls[k];
         let side = Vec2::new(-p.fwd.y, p.fwd.x);
         let q = Vec2::new(i as f32, j as f32) * self.texel - Vec2::splat(0.5 * self.extent) - p.bow;
-        hull_sample_amp(&p.hull, p.amp, -q.dot(p.fwd), q.dot(side))
+        hull_sample_amp(&p.hull, p.amp, &p.trail, -q.dot(p.fwd), q.dot(side))
     }
 
     /// Texel `(i, j)` of level 0 (height, foam, aerated water), with `lattice(k, i, j)` hull
@@ -193,9 +195,11 @@ impl MapLayout {
             let finite = |age: f32| age.min(1.0e6);
             let (age, rising) = transients(h);
             let mut stations = [[0.0f32; 4]; STATIONS];
+            let mut looks = [[0.0f32; 4]; STATIONS];
             if let Some(c) = &h.cut {
-                for (s, c) in stations.iter_mut().zip(&c.stations) {
+                for ((s, k), c) in stations.iter_mut().zip(&mut looks).zip(&c.stations) {
                     *s = [c.half_breadth, c.deck, c.rise_rate, finite(c.crossing_age)];
+                    *k = looks_of(h, Local::station(c)).to_array();
                 }
             }
             *g = HullUniforms {
@@ -215,7 +219,14 @@ impl MapLayout {
                     if rising { 1.0 } else { 0.0 },
                 ],
                 texels: [p.i0, p.i1, p.j0, p.j1].map(|v| v as u32),
+                looks: looks_of(h, Local::whole(h)).to_array(),
+                steady: {
+                    let [fore, aft] = steady_weights(h);
+                    [fore, aft, 0.0, 0.0]
+                },
+                trail: p.trail.to_array(),
                 stations,
+                station_looks: looks,
             };
         }
         u

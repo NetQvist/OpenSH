@@ -438,6 +438,7 @@ impl EffectsTracker {
                     (t.top - profile.deck_at(0.5 * (t.front + t.back))).clamp(0.0, 8.0);
             }
         }
+        drawn.water = Some(*hull);
     }
 
     /// The water its stream set pours out of the hull after its nodes crossed the sea.

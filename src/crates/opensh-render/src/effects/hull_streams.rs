@@ -48,6 +48,9 @@ pub struct HullStream {
     pub attached: bool,
     /// Picks the random variation (fixed per node).
     pub seed: u32,
+    /// Share of the data's rate it pours at (0 … 1; 1: as the data has it): the water its
+    /// part of the hull carried out (`crate::hullwater::stream_strength`).
+    pub strength: f32,
 }
 
 impl HullStream {
@@ -57,6 +60,7 @@ impl HullStream {
             && self.velocity.is_finite()
             && self.speed.is_finite()
             && self.height.is_finite()
+            && self.strength.is_finite()
             && !self.runs.iter().any(|r| r.is_nan())
     }
 
@@ -325,7 +329,9 @@ fn particle(
     // The run it was born in: the newest started by then; an earlier one ends where
     // the next began.
     let since = born_in(s.runs, a, run)?;
-    let keep = scales.density * b.rate * curve_at(&b.rate_curve, since / run) / lat.max_rate;
+    let keep =
+        scales.density * b.rate * s.strength.clamp(0.0, 1.0) * curve_at(&b.rate_curve, since / run)
+            / lat.max_rate;
     if r(0) >= keep {
         return None;
     }
@@ -492,6 +498,7 @@ mod tests {
             runs,
             attached: true,
             seed: 5,
+            strength: 1.0,
         }
     }
 

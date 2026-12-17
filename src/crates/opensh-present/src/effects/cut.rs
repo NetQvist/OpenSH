@@ -24,6 +24,8 @@ pub(super) struct CalmSample {
     pub y: f64,
     pub pitch: f64,
     pub roll: f64,
+    /// Speed ahead through the water (m/s): a crossing's looks take the speed it had then.
+    pub speed: f64,
 }
 
 impl CalmSample {
@@ -33,6 +35,7 @@ impl CalmSample {
             y: u.position.y - u.heave,
             pitch: u.pitch - u.wave_pitch,
             roll: u.roll - u.wave_roll,
+            speed: u.speed,
         }
     }
 
@@ -44,6 +47,7 @@ impl CalmSample {
             y: pose.position.y - u.heave,
             pitch: pose.pitch - u.wave_pitch,
             roll: pose.roll - u.wave_roll,
+            speed: u.speed,
         }
     }
 
@@ -60,6 +64,16 @@ impl CalmSample {
         let (sr, cr) = self.roll.sin_cos();
         -(-x * sr + y * cr) * sp - z * cp
     }
+}
+
+/// A point's last crossing of the calm sea level: when, how fast it went through (m/s, up
+/// positive: the slope between the two poses round it), and the boat's speed and pitch then.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Crossing {
+    t: f64,
+    rate: f64,
+    speed: f64,
+    pitch: f64,
 }
 
 /// A boat's calm-water poses of the last [`HISTORY`] seconds (newest last) and its pitch
@@ -97,15 +111,21 @@ impl CalmHistory {
 
     /// When model point `p` last crossed the calm sea level, with `now` the newest pose;
     /// linear between the poses. `None`: not within the history.
-    fn crossed(&self, now: &CalmSample, p: (f64, f64, f64)) -> Option<f64> {
-        let mut after = (now.t, now.height(p));
+    fn crossed(&self, now: &CalmSample, p: (f64, f64, f64)) -> Option<Crossing> {
+        let mut after = (now, now.height(p));
         for s in self.samples.iter().rev().filter(|s| s.t < now.t) {
             let h = s.height(p);
             if (h > 0.0) != (after.1 > 0.0) {
                 let f = h / (h - after.1);
-                return Some(s.t + (after.0 - s.t) * f);
+                let dt = (after.0.t - s.t).max(1e-3);
+                return Some(Crossing {
+                    t: s.t + (after.0.t - s.t) * f,
+                    rate: (after.1 - h) / dt,
+                    speed: s.speed + (after.0.speed - s.speed) * f,
+                    pitch: s.pitch + (after.0.pitch - s.pitch) * f,
+                });
             }
-            after = (s.t, h);
+            after = (s, h);
         }
         None
     }
@@ -142,23 +162,46 @@ pub(super) fn stations(
         let half_breadth = cut.station(k).half_breadth;
         let p = deck_point(profile, k);
         match calm {
-            Some((history, heave_rate)) => HullStation {
-                half_breadth,
-                deck: now.height(p) as f32,
-                rise_rate: (heave_rate + history.pitch_rate * now.lever(p)) as f32,
-                crossing_age: history
-                    .crossed(now, p)
-                    .map_or(f32::INFINITY, |c| (now.t - c).max(0.0) as f32),
-            },
+            Some((history, heave_rate)) => {
+                let crossing = history.crossed(now, p);
+                HullStation {
+                    half_breadth,
+                    deck: now.height(p) as f32,
+                    rise_rate: (heave_rate + history.pitch_rate * now.lever(p)) as f32,
+                    crossing_age: crossing.map_or(f32::INFINITY, |c| (now.t - c.t).max(0.0) as f32),
+                    crossing_rate: crossing.map_or(0.0, |c| c.rate as f32),
+                    crossing_speed: crossing.map_or(0.0, |c| c.speed.max(0.0) as f32),
+                    crossing_pitch: crossing.map_or(0.0, |c| c.pitch as f32),
+                }
+            }
             None => HullStation {
                 half_breadth,
                 deck: SHIP_DECK,
-                rise_rate: 0.0,
                 crossing_age: f32::INFINITY,
+                ..Default::default()
             },
         }
     });
-    HullCutStations { wet, stations }
+    HullCutStations {
+        wet,
+        entry_draught: entry_draught(cut, wet, length),
+        stations,
+    }
+}
+
+/// The drawn cut's immersed depth (m, the sea over the keel) behind the wet entry: the
+/// deepest over the first tenth of the wet part (the forefoot's run, not the stem's tip).
+fn entry_draught(cut: &HullCut, wet: [f32; 2], length: f32) -> f32 {
+    let n = cut.slices.len();
+    if n < 2 || length <= 0.0 {
+        return 0.0;
+    }
+    let index = |x: f32| ((x / length * (n - 1) as f32).round().max(0.0) as usize).min(n - 1);
+    let (a, b) = (index(wet[0]), index(wet[0] + 0.1 * (wet[1] - wet[0])));
+    cut.slices[a..=b.max(a)]
+        .iter()
+        .map(|s| s.sea - s.keel.y)
+        .fold(0.0, f32::max)
 }
 
 /// Cuts `profile` posed at `pose` against the drawn sea (`sea`, `origin` the render

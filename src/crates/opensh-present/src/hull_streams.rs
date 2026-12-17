@@ -502,6 +502,19 @@ impl StreamMemory {
                     .map(|t| if t.is_finite() { age(t) } else { f32::INFINITY }),
                 attached: n.attached,
                 seed: u.id.0.wrapping_mul(0x9e37_79b1) ^ (k as u32).wrapping_mul(0x85eb_ca77),
+                strength: match hull {
+                    Some(h) if !n.diving => {
+                        // The node's place along the hull, behind its stem.
+                        let f = heading.as_vec3();
+                        let fwd = glam::Vec2::new(f.x, f.z);
+                        let rel = (at - origin).as_vec3();
+                        let bow =
+                            glam::Vec2::new(h.position.x, h.position.z) + fwd * (0.5 * h.length);
+                        let x = -(glam::Vec2::new(rel.x, rel.z) - bow).dot(fwd);
+                        opensh_render::hullwater::stream_strength(h, x)
+                    }
+                    _ => 1.0,
+                },
             });
         }
     }
