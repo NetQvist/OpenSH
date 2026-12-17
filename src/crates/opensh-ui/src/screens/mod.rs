@@ -362,6 +362,12 @@ pub trait Screen: std::fmt::Debug {
         Nav::Stay
     }
 
+    /// Escape in a focused edit box goes back at once instead of first leaving the box
+    /// (a page whose only box is its point, such as the in-battle chat).
+    fn escape_goes_back(&self) -> bool {
+        false
+    }
+
     /// Back (back button or Escape).
     fn back(&mut self, _cx: &mut ScreenCtx<'_>) -> Nav {
         Nav::Pop

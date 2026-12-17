@@ -27,8 +27,10 @@ start and a resync's save.
 
 The player names themselves, then joins by address (`host[:port]`, IPv6 in brackets; the
 port defaults to 47624, *our choice*, `opensh_net::DEFAULT_PORT`) or creates a game. Create
-game listens on all interfaces on `--port` (default the same). Joining waits up to 5 s for
-the host's answer (*our choice*).
+game listens on all interfaces on `--port` (default the same). Joining runs on a worker
+thread (the connection and the wait of up to 5 s for the host's answer, *our choice*): the
+window keeps drawing, the join page says "Connecting to ..." and the answer arrives at a
+later frame as the controller's news (the room, the password question, or the refusal).
 
 The hello carries the protocol version, the build (the package version, the target, and
 `no-land` when the world's sea floor is left out: `--no-land` changes the simulation), the
@@ -59,7 +61,10 @@ confirms them); a new room starts without the last one's status line.
 ## The start
 
 Start locks the session and counts down 3 s (*our choice*: `LOCK_SECONDS`; the clients see
-"Synchronizing"). The host then builds the battle:
+"Synchronizing"). The host then builds the battle on a worker thread (the room shows the data's "Synchronizing",
+or "Generating" for a generated battle, and the window keeps drawing; the controller takes
+the built battle at a later frame, sends the start and loads it; a client's rebuild of the
+host's start runs on a worker too, the room showing "Changing Files"):
 
 1. The mission text: the chosen mission, or the generated battle for the number of players
    (its first player's class, else the first class of the boat list the generator takes).
@@ -116,7 +121,10 @@ leaves, the session closes for all ("The server has quit. Game over!").
 - Chat: `\` (*our choice*: the data binds no key; `\` is free in every set's key table)
   opens the chat page over the running battle; incoming lines go to the message log.
   Restricted chat (*our reading*): chat in the lobby and after the battle only; Free: in
-  battle too. While the own boat is submerged the page says "Cannot send messages while
+  battle too. No string, tooltip or help line of the stock, OAE or GWX data says what
+  Restricted limits (the only texts are the selector's Free / Restricted, 3063 / 3064, and
+  its label In Game Chat, 3066, in every language), so the reading stays ours. Escape closes
+  the page at once from the focused box (Enter sends). While the own boat is submerged the page says "Cannot send messages while
   underwater!".
 - The own boat lost: the final page instead of the debriefing: continue as an observer, or
   return to base.
@@ -126,7 +134,8 @@ leaves, the session closes for all ("The server has quit. Game over!").
 
 When a machine leaves the battle (Exit, return to base, the session gone) it builds WOLFPACK
 RESULTS from its own state: per player, each kill (ship, type, tonnage, renown, allegiance
-from the data's lines, time since the start) or "No sinking"; then RANKING (merchant and
+from the data's lines, the mission clock's time of the kill, `HH:MM`, the form of the
+message log: the battle's start date and time plus the elapsed time) or "No sinking"; then RANKING (merchant and
 warship tonnage and renown per captain, renown first). Back closes them to the join page.
 Every machine builds the same tables (the states are equal).
 
@@ -141,7 +150,8 @@ step, N resyncs`) is the same on every machine of a battle in step.
 
 ## Tests
 
-- Unit tests of the lobby values, the seats, order checking, the lead window, the results.
+- Unit tests of the lobby values, the seats, order checking, the lead window, the results
+  (the kill time on the mission clock, past midnight too).
 - `tests/it/real_multiplayer.rs` (ignored; stock data): a host and a client over loopback
   play a mission with two seats for 120 s at ×8, orders from both sides (a torpedo from the
   client); the hashes and the whole state are equal at the end and the client's turn shows
@@ -156,7 +166,8 @@ step, N resyncs`) is the same on every machine of a battle in step.
   `window/shell/net.rs` wires them (the pages' clicks give their `NetAction`s to the
   controller, its `Out`s open, refresh and close the pages): a wrong password refused on
   the join page, the room filling on both sides, the ready flag, lobby chat both ways, a
-  client leaving, the host cancelling ("Server closed" on the client's join page), a new
+  client leaving, a host that never answers (joining returns at once and the page keeps
+  saying it connects), the host cancelling ("Server closed" on the client's join page), a new
   session without the last one's notices, a kick; then a battle: Start before ready refused,
   the countdown, both sides loading with their seat boats ("Changing Files" on the client),
   the lockstep running, in-battle chat (Free), nothing sent while submerged, the client

@@ -345,6 +345,10 @@ impl ScreenStack {
             }
         }
         let placed = std::mem::take(&mut self.placed);
+        let escape_back = self
+            .stack
+            .last()
+            .is_some_and(|e| e.screen.escape_goes_back());
         let event = {
             let Some(e) = self.stack.last_mut() else {
                 return actions;
@@ -357,7 +361,8 @@ impl ScreenStack {
                 Input::PointerUp { x, y } => st.pointer_released(tree, &placed, *x, *y),
                 Input::Wheel { x, y, lines } => st.wheel(tree, &placed, *x, *y, *lines),
                 Input::Text(t) => st.text_input(tree, t),
-                Input::Key(Key::Escape) if st.focus.is_none() => {
+                Input::Key(Key::Escape) if st.focus.is_none() || escape_back => {
+                    st.focus = None;
                     self.placed = placed;
                     let nav = self
                         .with_top(ui, &mut actions, |s, cx| s.back(cx))

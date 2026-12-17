@@ -267,7 +267,7 @@ impl Shell {
             });
         tracing::info!("multiplayer: left the battle, {} seats", seats.len());
         if let Some(n) = self.net.as_mut() {
-            n.hold_results(results);
+            n.hold_results(results, game.info);
         }
     }
 

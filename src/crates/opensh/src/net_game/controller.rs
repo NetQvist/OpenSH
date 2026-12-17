@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use opensh_net::client::{Client, ClientEvent, JoinError};
@@ -24,7 +24,7 @@ use super::lobby::{self, BoatClass};
 use super::lockstep::{Lockstep, SharedHost, lock};
 use super::pump::{self, Ended, Inbox, News, Pump};
 use super::results::{self, SeatResult, Words};
-use crate::session::Loaded;
+use crate::session::{Loaded, MissionInfo};
 use crate::sim_thread::SimControl;
 
 mod in_battle;
@@ -84,6 +84,47 @@ enum Session {
     Client(Box<Client>),
 }
 
+/// What a worker thread does for the session while the pages keep drawing: the result
+/// comes back as a message the next [`NetGame::poll`] takes.
+enum Pending {
+    /// Connecting to a host and waiting for its answer.
+    Join(JoinJob),
+    /// The host building the battle (mission, generated compose, start save, rebuild).
+    Host(HostJob),
+    /// A client rebuilding the battle from the host's start.
+    Client(ClientJob),
+}
+
+/// A join in progress.
+struct JoinJob {
+    rx: Receiver<Result<Client, JoinError>>,
+    address: String,
+    full: String,
+    /// The join came with a password (a second refusal for it is a wrong password).
+    password_given: bool,
+}
+
+/// The host's battle being built.
+struct HostJob {
+    rx: Receiver<anyhow::Result<(Start, Loaded)>>,
+    players: Vec<PlayerInfo>,
+}
+
+/// A client's battle being rebuilt.
+struct ClientJob {
+    rx: Receiver<anyhow::Result<Loaded>>,
+    start: Start,
+}
+
+/// A worker's answer: `None` while it works, `Some(None)` when it ended without one.
+fn answer<T>(rx: &Receiver<T>) -> Option<Option<T>> {
+    match rx.try_recv() {
+        Ok(v) => Some(Some(v)),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => Some(None),
+    }
+}
+
 /// A battle running.
 struct Battle {
     session: Session,
@@ -91,8 +132,6 @@ struct Battle {
     names: BTreeMap<PlayerId, String>,
     free_chat: bool,
     mission: String,
-    /// The start's tick.
-    start: u64,
     inbox: Inbox,
     /// The lockstep until the simulation thread takes it.
     lockstep: Option<Box<Lockstep>>,
@@ -122,6 +161,10 @@ pub struct NetGame {
     shown: Vec<PlayerInfo>,
     /// The results of the battle this machine left, until the pages show them.
     results: Option<Vec<SeatResult>>,
+    /// The mission clock of the battle this machine left (the results' times).
+    clock: Option<MissionInfo>,
+    /// Work a worker thread does for the session.
+    pending: Option<Pending>,
 }
 
 impl std::fmt::Debug for NetGame {
@@ -153,6 +196,8 @@ impl NetGame {
             chat: Vec::new(),
             shown: Vec::new(),
             results: None,
+            clock: None,
+            pending: None,
         }
     }
 
@@ -295,7 +340,9 @@ impl NetGame {
         }
     }
 
-    /// Joins the host at `address` (`host[:port]`, the default port without one).
+    /// Joins the host at `address` (`host[:port]`, the default port without one): the
+    /// connection and the host's answer come on a worker thread, the join page shows
+    /// "Connecting to ..." meanwhile; the answer is taken by [`NetGame::poll`].
     fn join(&mut self, address: &str, password: Option<String>, data: &mut NetData) -> Vec<Out> {
         self.close_session();
         let address = address.trim();
@@ -304,19 +351,50 @@ impl NetGame {
             return vec![Out::Refresh];
         }
         let full = with_port(address);
-        let hello = lobby::hello(
-            &self.prep.vfs,
-            &self.prep.rules,
-            self.prep.floor.is_none(),
-            &self.name,
-            password.as_deref().unwrap_or(""),
-        );
         data.join.address = address.to_string();
-        match Client::connect(&full, hello, JOIN_TIMEOUT) {
+        data.join.notice = Some(NetNotice::Connecting(address.to_string()));
+        let (tx, rx) = mpsc::channel();
+        let (prep, name, target) = (self.prep.clone(), self.name.clone(), full.clone());
+        let word = password.clone().unwrap_or_default();
+        let spawned = std::thread::Builder::new()
+            .name("net-join".into())
+            .spawn(move || {
+                let hello =
+                    lobby::hello(&prep.vfs, &prep.rules, prep.floor.is_none(), &name, &word);
+                let _ = tx.send(Client::connect(&target, hello, JOIN_TIMEOUT));
+            });
+        if let Err(e) = spawned {
+            tracing::error!("multiplayer: the join thread: {e}");
+            data.join.notice = Some(NetNotice::CannotJoin);
+            return vec![Out::Refresh];
+        }
+        self.pending = Some(Pending::Join(JoinJob {
+            rx,
+            address: address.to_string(),
+            full,
+            password_given: password.is_some(),
+        }));
+        vec![Out::Refresh]
+    }
+
+    /// The host's answer to a join.
+    fn joined(
+        &mut self,
+        job: JoinJob,
+        result: Result<Client, JoinError>,
+        data: &mut NetData,
+    ) -> Vec<Out> {
+        let JoinJob {
+            address,
+            full,
+            password_given,
+            ..
+        } = job;
+        match result {
             Ok(c) => {
                 tracing::info!("multiplayer: joined {full} as player {}", c.you().0);
-                data.join.recent.retain(|a| a != address);
-                data.join.recent.insert(0, address.to_string());
+                data.join.recent.retain(|a| *a != address);
+                data.join.recent.insert(0, address);
                 data.join.notice = None;
                 data.room.notice = None;
                 data.status = None;
@@ -330,7 +408,7 @@ impl NetGame {
                 self.room(data);
                 vec![Out::Open(NetPage::Room)]
             }
-            Err(JoinError::Refused(Refusal::Password)) if password.is_none() => {
+            Err(JoinError::Refused(Refusal::Password)) if !password_given => {
                 vec![Out::Open(NetPage::Password)]
             }
             Err(e) => {
@@ -338,6 +416,42 @@ impl NetGame {
                 data.join.notice = Some(refusal_notice(&e));
                 vec![Out::Open(NetPage::Join)]
             }
+        }
+    }
+
+    /// The answer of the worker thread the session waits for, if it came.
+    fn poll_pending(&mut self, data: &mut NetData) -> Option<Vec<Out>> {
+        match self.pending.take()? {
+            Pending::Join(job) => match answer(&job.rx) {
+                None => {
+                    self.pending = Some(Pending::Join(job));
+                    None
+                }
+                Some(r) => {
+                    let r = r.unwrap_or(Err(JoinError::Timeout));
+                    Some(self.joined(job, r, data))
+                }
+            },
+            Pending::Host(job) => match answer(&job.rx) {
+                None => {
+                    self.pending = Some(Pending::Host(job));
+                    None
+                }
+                Some(r) => {
+                    let r = r.unwrap_or_else(|| Err(anyhow::anyhow!("the build stopped")));
+                    Some(self.host_built(job.players, r, data))
+                }
+            },
+            Pending::Client(job) => match answer(&job.rx) {
+                None => {
+                    self.pending = Some(Pending::Client(job));
+                    None
+                }
+                Some(r) => {
+                    let r = r.unwrap_or_else(|| Err(anyhow::anyhow!("the rebuild stopped")));
+                    Some(self.client_built(&job.start, r, data))
+                }
+            },
         }
     }
 
@@ -415,6 +529,9 @@ impl NetGame {
 
     /// The host's Start: every client ready, then the countdown.
     fn start(&mut self, data: &mut NetData) -> Vec<Out> {
+        if self.pending.is_some() {
+            return Vec::new();
+        }
         let Phase::Hosting { host, starting } = &mut self.phase else {
             return Vec::new();
         };
@@ -432,6 +549,8 @@ impl NetGame {
 
     /// Ends the session this machine is in (a client leaves; the host closes it for all).
     pub fn close_session(&mut self) {
+        // A worker still running ends on its own; its answer has no one to take it.
+        self.pending = None;
         match std::mem::replace(&mut self.phase, Phase::Idle) {
             Phase::Idle => {}
             Phase::Hosting { host, .. } => close_host(host),
@@ -450,6 +569,9 @@ impl NetGame {
 
     /// The session's news: once a frame.
     pub fn poll(&mut self, data: &mut NetData) -> Vec<Out> {
+        if let Some(out) = self.poll_pending(data) {
+            return out;
+        }
         match &mut self.phase {
             Phase::Idle => Vec::new(),
             Phase::Hosting { .. } => self.poll_host(data),
@@ -481,7 +603,8 @@ impl NetGame {
                 _ => {}
             }
         }
-        if starting.is_some_and(|t| Instant::now() >= t) {
+        let due = starting.is_some_and(|t| Instant::now() >= t);
+        if due && self.pending.is_none() {
             return self.host_battle(players, data);
         }
         if !changed {
@@ -523,7 +646,7 @@ impl NetGame {
                     data.status = Some(NetNotice::Synchronizing);
                     changed = true;
                 }
-                ClientEvent::Message(ToClient::Start(start)) => {
+                ClientEvent::Message(ToClient::Start(start)) if self.pending.is_none() => {
                     return self.client_battle(&start, data);
                 }
                 ClientEvent::Message(ToClient::Kicked) => {

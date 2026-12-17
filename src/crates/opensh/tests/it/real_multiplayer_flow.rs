@@ -15,7 +15,7 @@ use opensh::menu::{FrontEnd, MenuStep, MenuTarget, realism_model};
 use opensh::net_game::NetControl;
 use opensh::net_game::battle::Prep;
 use opensh::net_game::controller::{NetGame, Out};
-use opensh::session::{Loaded, open_vfs};
+use opensh::session::{Loaded, MissionInfo, open_vfs};
 use opensh::sim_thread::{ReplayMode, SimControl, SimThread};
 use opensh_formats::menu::ItemKind;
 use opensh_ui::screens::Action;
@@ -46,6 +46,8 @@ struct Side {
     ended: usize,
     /// The battle's simulation.
     sim: Option<SimThread>,
+    /// The battle's mission clock (the window's `Game::info`).
+    clock: Option<MissionInfo>,
 }
 
 impl Side {
@@ -74,6 +76,7 @@ impl Side {
             resumed: 0,
             ended: 0,
             sim: None,
+            clock: None,
         }
     }
 
@@ -229,17 +232,45 @@ impl Side {
         self.net.hosting_port().expect("hosting")
     }
 
-    /// Joins `port` on loopback: the password question, the password, the room.
-    fn join(&mut self, port: u16, password: &str) {
+    /// Types `address` into the join page's box and clicks Join: the controller returns
+    /// at once (the connection runs on a worker), the page says it connects.
+    fn click_join(&mut self, address: &str) {
         self.step(MenuStep::Click(MenuTarget::Id(netui::join_ids::ADDRESS)));
         for _ in 0..netui::ADDRESS_MAX {
             self.key(Key::Backspace);
         }
-        self.type_text(&format!("127.0.0.1:{port}"));
+        self.type_text(address);
+        let at = Instant::now();
         self.click(strings::JOIN);
-        assert_eq!(self.screen(), "net password", "{:?}", self.data().join);
+        assert!(at.elapsed() < Duration::from_secs(2), "the join blocked");
+        assert_eq!(self.screen(), "net join", "no answer before the poll");
+        assert_eq!(
+            self.data().join.notice,
+            Some(NetNotice::Connecting(address.to_string()))
+        );
+    }
+
+    /// Polls this side alone until `done` (at most 30 s).
+    fn settle(&mut self, what: &str, done: impl Fn(&Side) -> bool) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !done(self) {
+            assert!(Instant::now() < end, "waiting for {what}");
+            self.poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Joins `port` on loopback: the password question, the password, the answer (the
+    /// room, or a refusal on the join page).
+    fn join(&mut self, port: u16, password: &str) {
+        self.click_join(&format!("127.0.0.1:{port}"));
+        self.settle("the password question", |s| s.screen() == "net password");
         self.type_text(password);
         self.click(strings::OK);
+        self.settle("the host's answer", |s| {
+            s.screen() == "net session"
+                || s.data().join.notice != Some(NetNotice::Connecting(format!("127.0.0.1:{port}")))
+        });
     }
 
     /// A chat line typed into the room's box.
@@ -288,6 +319,23 @@ fn real_multiplayer_flow_lobby() {
     host.open_join_page("Hostcap");
     guest.open_join_page("Guestcap");
     let port = host.create(ChatRule::Restricted);
+
+    // A host that never answers: joining does not block the window; the page keeps
+    // saying it connects, and leaving cancels it.
+    let silent = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    guest.click_join(&format!(
+        "127.0.0.1:{}",
+        silent.local_addr().unwrap().port()
+    ));
+    for _ in 0..20 {
+        guest.poll();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(guest.screen(), "net join");
+    assert!(matches!(
+        guest.data().join.notice,
+        Some(NetNotice::Connecting(_))
+    ));
 
     // A wrong password: the join page says so.
     guest.join(port, "wrong");
@@ -419,8 +467,12 @@ fn real_multiplayer_flow_battle() {
 
     // The window's load: the simulation thread with the controller's lockstep; the pump
     // attaches at the next poll.
+    let mut clock: Option<MissionInfo> = None;
     for side in [&mut host, &mut guest] {
         let loaded = side.loads.pop().unwrap();
+        if clock.is_none() {
+            clock = Some(MissionInfo::of(&loaded.scenario).unwrap());
+        }
         let lockstep = side.net.take_lockstep().expect("the lockstep");
         side.sim = Some(
             SimThread::spawn_with(
@@ -433,6 +485,9 @@ fn real_multiplayer_flow_battle() {
             .unwrap(),
         );
         side.sim.as_ref().unwrap().send(SimControl::Compression(8));
+    }
+    for side in [&mut host, &mut guest] {
+        side.clock = clock;
     }
     // Each sees from its own seat's boat, and both run on.
     let mut views = [None, None];
@@ -493,6 +548,10 @@ fn real_multiplayer_flow_battle() {
         assert!(rows.iter().any(|r| r.captain == "Hostcap"), "{rows:?}");
         assert!(rows.iter().any(|r| r.captain == "Guestcap"), "{rows:?}");
         assert_eq!(side.data().ranking.rows.len(), 2);
+        // A kill's time is the mission clock's (`HH:MM`), not the elapsed time.
+        for r in rows.iter().filter(|r| r.ship.is_some()) {
+            assert_eq!(r.time.len(), 5, "{r:?}");
+        }
         assert!(!side.net.in_battle());
     }
     // Back: the join page.
@@ -524,7 +583,8 @@ fn leave_battle(side: &mut Side) {
     sim.send(SimControl::Net(NetControl::Results(tx)));
     let results = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     drop(sim);
-    side.net.hold_results(results);
+    side.net
+        .hold_results(results, side.clock.expect("the battle's clock"));
     side.front.main_menu(false, None);
     let table = opensh_formats::lines::LineTable::new(
         side.front.ui.strings.clone(),

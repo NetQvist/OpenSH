@@ -190,6 +190,7 @@ pub struct UiState {
     hidden: HashSet<ItemId>,
     values: HashMap<ItemId, usize>,
     texts: HashMap<ItemId, String>,
+    masked: HashSet<ItemId>,
     lists: HashMap<ItemId, ListState>,
     sliders: HashMap<ItemId, f32>,
     angles: HashMap<ItemId, f32>,
@@ -303,6 +304,21 @@ impl UiState {
     /// mission briefing, a player name). `|` breaks lines as in the string tables.
     pub fn set_text(&mut self, id: ItemId, text: impl Into<String>) {
         self.texts.insert(id, text.into());
+    }
+
+    /// Masks an edit box: it draws one `*` per character while the text stays plain in
+    /// the state (a password box; the data's items carry no such flag, *our choice*).
+    pub fn set_masked(&mut self, id: ItemId, on: bool) {
+        if on {
+            self.masked.insert(id);
+        } else {
+            self.masked.remove(&id);
+        }
+    }
+
+    /// True for a masked edit box ([`UiState::set_masked`]).
+    pub fn is_masked(&self, id: ItemId) -> bool {
+        self.masked.contains(&id)
     }
 
     /// Goes back to the item's own `Text` string.

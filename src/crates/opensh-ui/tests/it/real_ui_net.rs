@@ -241,8 +241,13 @@ fn real_ui_net_pages() {
         run.open(NetPage::Chat);
         run.expect("net chat");
         run.shot("chat");
+        // One Escape closes the chat from its focused box.
         run.input(Input::Key(Key::Escape));
-        run.input(Input::Key(Key::Escape));
+        assert_eq!(
+            run.actions.last(),
+            Some(&NetAction::ChatClosed),
+            "[{label}]"
+        );
         run.open(NetPage::Final);
         run.expect("net final");
         run.shot("final");

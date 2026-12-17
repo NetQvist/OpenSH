@@ -4,6 +4,7 @@
 //! simulation credits to it (`opensh_sim::credit`, `Debriefing::of_boat`). The pages are
 //! the data's "WOLFPACK RESULTS" and RANKING (`opensh_ui::screens::frontend::net`).
 
+use crate::session::MissionInfo;
 use opensh_net::{PlayerId, Seat};
 use opensh_sim::mission::debrief::Debriefing;
 use opensh_sim::state::ShipCategory;
@@ -122,6 +123,13 @@ pub fn of_state(state: &SimState, seats: &[Seat]) -> Vec<SeatResult> {
         .collect()
 }
 
+/// The mission clock at `tick` as the message log words it (`HH:MM`: the battle's start
+/// date and time plus the elapsed time, [`MissionInfo::time_at`]).
+pub fn clock_text(clock: &MissionInfo, tick: Tick) -> String {
+    let t = clock.time_at(tick.seconds());
+    format!("{:02}:{:02}", t.hour, t.minute)
+}
+
 /// What the pages' words come from: the data's menu strings, the captains' names, the
 /// game's time of a tick.
 pub struct Words<'a> {
@@ -129,7 +137,7 @@ pub struct Words<'a> {
     pub string: &'a dyn Fn(u32) -> String,
     /// A player's name.
     pub captain: &'a dyn Fn(PlayerId) -> String,
-    /// The time of day of a tick, as the game words it.
+    /// The mission clock's time of a tick, as the game words it ([`clock_text`]).
     pub time: &'a dyn Fn(Tick) -> String,
 }
 
@@ -212,6 +220,20 @@ mod tests {
     }
 
     #[test]
+    fn the_kill_time_is_the_mission_clock_not_the_elapsed_time() {
+        use opensh_core::astro::UtcDateTime;
+        let clock = MissionInfo {
+            start: UtcDateTime::new(1941, 6, 2, 23, 30, 0.0).unwrap(),
+            origin_lat_lon: (0.0, 0.0),
+            clock_offset_h: 0,
+        };
+        // 20 ticks a second: the start, then an hour later (past midnight).
+        assert_eq!(clock_text(&clock, Tick(0)), "23:30");
+        assert_eq!(clock_text(&clock, Tick(20 * 3600)), "00:30");
+        assert_eq!(clock_text(&clock, Tick(20 * 60 * 5)), "23:35");
+    }
+
+    #[test]
     fn rows_per_sinking_and_totals_per_captain() {
         let results = vec![
             SeatResult {
@@ -248,6 +270,7 @@ mod tests {
         assert_eq!(page.rows[1].ship_type, "s821");
         assert_eq!(page.rows[2].ship, None);
         assert_eq!(page.rows[2].captain, "captain 1");
+        assert_eq!(page.rows[0].time, "1200");
         let rank = ranking_model(&results, &words);
         assert_eq!(rank.rows[0].captain, "captain 0");
         assert_eq!(rank.rows[0].merchant_tons, 5000);

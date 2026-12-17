@@ -134,6 +134,10 @@ impl Screen for NetPassword {
         // The lobby page only as the backdrop.
         backdrop_only(cx);
         let edit = Self::edit(cx);
+        // The password box draws stars (the data's box has no such flag: *ours*).
+        if let Some(id) = edit {
+            cx.state.set_masked(id, true);
+        }
         focus(cx, edit);
     }
 

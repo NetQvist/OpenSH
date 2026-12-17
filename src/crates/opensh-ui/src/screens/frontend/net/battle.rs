@@ -16,7 +16,7 @@ fn first_of(cx: &ScreenCtx<'_>, kind: ItemKind) -> Option<ItemId> {
 }
 
 /// The full-screen chat in battle (`Page Net Chat`: the lines over the screen, the box
-/// under them): Enter sends the box ([`NetAction::Chat`]); while
+/// under them): Enter sends the box ([`NetAction::Chat`]), Escape closes the page at once; while
 /// [`NetChatModel::blocked`] (submerged) nothing is sent and the page says "Cannot send
 /// messages while underwater!". Back closes it ([`NetAction::ChatClosed`]).
 #[derive(Debug, Default)]
@@ -69,6 +69,11 @@ impl Screen for NetChat {
             cx.state.focus = Some(id);
         }
         Nav::Stay
+    }
+
+    /// One Escape closes the page from the focused box (Enter sends, Escape leaves).
+    fn escape_goes_back(&self) -> bool {
+        true
     }
 
     fn back(&mut self, cx: &mut ScreenCtx<'_>) -> Nav {

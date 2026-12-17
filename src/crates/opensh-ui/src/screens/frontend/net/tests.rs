@@ -924,6 +924,11 @@ fn name_then_join_by_address() {
     open(&mut s, &mut ui, NetPage::Password);
     assert_eq!(s.current(), "net password");
     type_text(&mut s, &mut ui, "wolf");
+    // The box shows stars; the text stays plain.
+    let st = s.state().unwrap();
+    let edit = st.focus.unwrap();
+    assert!(st.is_masked(edit));
+    assert_eq!(st.text(edit), Some("wolf"));
     let out = click(&mut s, &mut ui, 0x5600_0023);
     assert_eq!(
         nets(&out),
@@ -973,6 +978,8 @@ fn host_settings_mission_and_generated() {
     let st = s.state().unwrap();
     assert_eq!(st.text(ItemId(0x5700_0002)), Some("Wolfpack"));
     assert_eq!(st.selected_row(ItemId(0x5700_000C)), Some(1), "NORMAL");
+    assert!(st.is_masked(ItemId(0x5700_0001)), "the password box");
+    assert!(!st.is_masked(ItemId(0x5700_0002)), "the name box");
     // HARD, Free chat, U-boat choice; 12 players are 8.
     next(&mut s, &mut ui, 0x5700_000C);
     next(&mut s, &mut ui, 0x5700_000E);
@@ -1215,8 +1222,8 @@ fn battle_chat_and_final() {
     type_text(&mut s, &mut ui, "hello");
     let out = s.handle(&mut ui, Input::Key(Key::Enter));
     assert_eq!(nets(&out), vec![NetAction::Chat("hello".into())]);
-    // Escape leaves the box, then closes the chat.
-    s.handle(&mut ui, Input::Key(Key::Escape));
+    // One Escape closes the chat from the focused box.
+    assert!(s.state().unwrap().focus.is_some());
     let out = s.handle(&mut ui, Input::Key(Key::Escape));
     assert_eq!(nets(&out), vec![NetAction::ChatClosed]);
 

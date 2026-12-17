@@ -5,9 +5,11 @@
 use super::*;
 
 impl NetGame {
-    /// Keeps the results of the battle being left (the game's state goes with it).
-    pub fn hold_results(&mut self, results: Vec<SeatResult>) {
+    /// Keeps the results of the battle being left (the game's state goes with it) and the
+    /// battle's mission clock, which words the kills' times.
+    pub fn hold_results(&mut self, results: Vec<SeatResult>, clock: MissionInfo) {
         self.results = Some(results);
+        self.clock = Some(clock);
     }
 
     /// Results wait to be shown.
@@ -72,13 +74,16 @@ impl NetGame {
         };
     }
 
-    /// The countdown is over: the battle is built, sent and loaded here.
+    /// The countdown is over: the battle is built on a worker thread (the mission, the
+    /// generated compose, the start save, the rebuild); the room shows the data's
+    /// "Generating" or "Synchronizing" line meanwhile and [`NetGame::poll`] takes the
+    /// result ([`NetGame::host_built`]).
     pub(super) fn host_battle(&mut self, players: Vec<PlayerInfo>, data: &mut NetData) -> Vec<Out> {
-        let Phase::Hosting { host, .. } = &self.phase else {
+        let Phase::Hosting { host, starting } = &mut self.phase else {
             return Vec::new();
         };
-        let host = Arc::clone(host);
-        let settings = lock(&host).settings();
+        *starting = None;
+        let settings = lock(host).settings();
         let spec = BattleSpec {
             mode: settings.mode.clone(),
             difficulty: settings.difficulty,
@@ -97,15 +102,45 @@ impl NetGame {
                 .collect(),
             unlimited_torpedoes: settings.unlimited_torpedoes,
         };
-        let built = battle::build(&self.prep.vfs, &self.prep.rules, &spec).and_then(|start| {
-            let loaded = battle::rebuild(
-                &self.prep.vfs,
-                &self.prep.rules,
-                &start.mission,
-                &start.save,
-            )?;
-            Ok((start, loaded))
-        });
+        let notice = if matches!(settings.mode, opensh_net::GameMode::Generated(_)) {
+            NetNotice::Generating
+        } else {
+            NetNotice::Synchronizing
+        };
+        let (tx, rx) = mpsc::channel();
+        let prep = self.prep.clone();
+        let spawned = std::thread::Builder::new()
+            .name("net-build".into())
+            .spawn(move || {
+                let built = battle::build(&prep.vfs, &prep.rules, &spec).and_then(|start| {
+                    let loaded =
+                        battle::rebuild(&prep.vfs, &prep.rules, &start.mission, &start.save)?;
+                    Ok((start, loaded))
+                });
+                let _ = tx.send(built);
+            });
+        if let Err(e) = spawned {
+            return self.host_built(players, Err(anyhow::anyhow!("the build thread: {e}")), data);
+        }
+        data.room.notice = Some(notice.clone());
+        data.status = Some(notice);
+        self.pending = Some(Pending::Host(HostJob { rx, players }));
+        vec![Out::Refresh]
+    }
+
+    /// The worker built the battle: sent to the clients, the lockstep led and the battle
+    /// loaded here.
+    pub(super) fn host_built(
+        &mut self,
+        players: Vec<PlayerInfo>,
+        built: anyhow::Result<(Start, Loaded)>,
+        data: &mut NetData,
+    ) -> Vec<Out> {
+        let Phase::Hosting { host, .. } = &self.phase else {
+            return Vec::new();
+        };
+        let host = Arc::clone(host);
+        let settings = lock(&host).settings();
         let (start, loaded) = match built {
             Ok(b) => b,
             Err(e) => {
@@ -144,8 +179,35 @@ impl NetGame {
         out
     }
 
-    /// The host's start arrived: the battle is rebuilt and loaded here.
+    /// The host's start arrived: the battle is rebuilt on a worker thread (the room shows
+    /// "Changing Files" meanwhile) and loaded here ([`NetGame::client_built`]).
     pub(super) fn client_battle(&mut self, start: &Start, data: &mut NetData) -> Vec<Out> {
+        let (tx, rx) = mpsc::channel();
+        let (prep, mission, save) = (self.prep.clone(), start.mission.clone(), start.save.clone());
+        let spawned = std::thread::Builder::new()
+            .name("net-rebuild".into())
+            .spawn(move || {
+                let _ = tx.send(battle::rebuild(&prep.vfs, &prep.rules, &mission, &save));
+            });
+        if let Err(e) = spawned {
+            return self.client_built(start, Err(anyhow::anyhow!("the rebuild thread: {e}")), data);
+        }
+        data.room.notice = Some(NetNotice::ChangingFiles);
+        data.status = Some(NetNotice::ChangingFiles);
+        self.pending = Some(Pending::Client(ClientJob {
+            rx,
+            start: start.clone(),
+        }));
+        vec![Out::Refresh]
+    }
+
+    /// The worker rebuilt the battle: the lockstep follows the host and the battle loads.
+    pub(super) fn client_built(
+        &mut self,
+        start: &Start,
+        rebuilt: anyhow::Result<Loaded>,
+        data: &mut NetData,
+    ) -> Vec<Out> {
         let Phase::Joined {
             players, settings, ..
         } = &self.phase
@@ -154,12 +216,7 @@ impl NetGame {
         };
         let (players, free_chat) = (players.clone(), settings.free_chat);
         data.status = None;
-        let loaded = match battle::rebuild(
-            &self.prep.vfs,
-            &self.prep.rules,
-            &start.mission,
-            &start.save,
-        ) {
+        let loaded = match rebuilt {
             Ok(l) => l,
             Err(e) => {
                 tracing::error!("multiplayer: the battle's start: {e:#}");
@@ -212,7 +269,6 @@ impl NetGame {
             names: players.iter().map(|p| (p.id, p.name.clone())).collect(),
             free_chat,
             mission: start.mission.clone(),
-            start: start.tick,
             inbox: Inbox::default(),
             lockstep: Some(Box::new(lockstep)),
             events,
@@ -270,11 +326,13 @@ impl NetGame {
         let Phase::Battle(b) = &self.phase else {
             return Vec::new();
         };
-        let (names, start) = (b.names.clone(), b.start);
+        let names = b.names.clone();
         let captain_of = |p: PlayerId| captain(&names, p);
+        let clock = self.clock.take();
         let time = |t: Tick| {
-            let s = (t.0.saturating_sub(start)) / 20;
-            format!("{:02}:{:02}", s / 3600, s / 60 % 60)
+            clock
+                .as_ref()
+                .map_or_else(String::new, |c| results::clock_text(c, t))
         };
         let words = Words {
             string,

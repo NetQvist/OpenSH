@@ -207,10 +207,7 @@ impl Ui {
             }
             ItemKind::EditBox => {
                 self.draw_bitmap(node, interaction as usize, rect, scale, 0.0, out);
-                let mut shown = state.text(id).unwrap_or("").to_string();
-                if state.focus == Some(id) {
-                    shown.push('_');
-                }
+                let shown = edit_text(state, id);
                 if let Some(f) = font
                     && !shown.is_empty()
                 {
@@ -486,5 +483,40 @@ impl Ui {
             style.clip = Some(layout.body);
             self.draw_text(f, text, layout.body, &style, out);
         }
+    }
+}
+
+/// What an edit box draws: its text (one `*` per character when masked) and the caret
+/// while it has the focus.
+pub(super) fn edit_text(state: &UiState, id: ItemId) -> String {
+    let text = state.text(id).unwrap_or("");
+    let mut shown = if state.is_masked(id) {
+        "*".repeat(text.chars().count())
+    } else {
+        text.to_string()
+    };
+    if state.focus == Some(id) {
+        shown.push('_');
+    }
+    shown
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_masked_edit_box_draws_stars_and_keeps_the_text() {
+        let mut state = UiState::default();
+        let id = ItemId(7);
+        state.set_text(id, "wolf\u{e4}");
+        assert_eq!(edit_text(&state, id), "wolf\u{e4}");
+        state.set_masked(id, true);
+        assert_eq!(edit_text(&state, id), "*****");
+        assert_eq!(state.text(id), Some("wolf\u{e4}"));
+        state.focus = Some(id);
+        assert_eq!(edit_text(&state, id), "*****_");
+        state.set_masked(id, false);
+        assert_eq!(edit_text(&state, id), "wolf\u{e4}_");
     }
 }

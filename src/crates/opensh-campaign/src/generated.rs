@@ -10,6 +10,7 @@ mod write;
 
 use opensh_vfs::Vfs;
 
+use crate::air::AirCover;
 use crate::campaign::{Campaign, CampaignError};
 
 use compose::{Draw, Kind, TargetWish};
@@ -130,6 +131,9 @@ pub struct GeneratedBattle {
     pub escort_units: usize,
     /// Aircraft of the air cover.
     pub air_units: usize,
+    /// Name of the air base the air cover flies from and returns to (`None`: no air cover,
+    /// or no Allied base of the data in reach).
+    pub air_base: Option<String>,
     /// Player seats written (`[Unit 1]`..).
     pub seats: usize,
 }
@@ -206,6 +210,18 @@ pub fn generate(
 pub fn generate_with(
     vfs: &Vfs,
     campaign: &Campaign,
+    choices: &BattleChoices,
+    seats: usize,
+    boat_class: &str,
+) -> Result<GeneratedBattle, GeneratedError> {
+    generate_core(vfs, campaign, None, choices, seats, boat_class)
+}
+
+/// [`generate_with`] with the air cover's data (`AirCover::load` when `None`).
+fn generate_core(
+    vfs: &Vfs,
+    campaign: &Campaign,
+    cover: Option<&AirCover>,
     choices: &BattleChoices,
     seats: usize,
     boat_class: &str,
@@ -306,24 +322,39 @@ pub fn generate_with(
     let mut groups = vec![GroupOut {
         name: group_name,
         category: 0,
+        leaves: true,
         units: target.units,
     }];
     let mut air_units = 0;
+    let mut air_base = None;
+    let mut base_units = Vec::new();
     if air > 0 {
+        let loaded;
+        let cover = match cover {
+            Some(c) => c,
+            None => {
+                loaded = AirCover::load(vfs, campaign);
+                &loaded
+            }
+        };
         let flight = compose::build_air(
             campaign,
+            cover,
             &place,
             compose::AIR_COUNTS[size],
             &wish,
             &mut used,
             &mut d,
         );
-        air_units = flight.len();
-        if !flight.is_empty() {
+        air_units = flight.units.len();
+        if !flight.units.is_empty() {
+            air_base = flight.base.as_ref().map(|b| b.name.clone());
+            base_units.extend(flight.base);
             groups.push(GroupOut {
                 name: "Air cover".to_string(),
                 category: opensh_sim::mission::mis::AIR_CATEGORY,
-                units: flight,
+                leaves: false,
+                units: flight.units,
             });
         }
     }
@@ -350,7 +381,7 @@ pub fn generate_with(
         wind_speed: WIND_SPEEDS[sea],
     };
     Ok(GeneratedBattle {
-        mis_text: write::render(&header, &groups, &seat_units),
+        mis_text: write::render(&header, &groups, &seat_units, &base_units),
         title,
         date,
         time: (hour, minute),
@@ -358,6 +389,7 @@ pub fn generate_with(
         target_units,
         escort_units,
         air_units,
+        air_base,
         seats: seat_units.len(),
     })
 }
@@ -474,6 +506,144 @@ mod tests {
         let other = BattleChoices { seed: 9, ..c };
         let o = generate_with(&vfs, &campaign, &other, 3, "SSTest").unwrap();
         assert_ne!(a.mis_text, o.mis_text);
+    }
+
+    /// A cover with one Allied base (`x`, `y` in mission metres) holding `count` Plane1
+    /// aircraft of radius `radius_m`.
+    fn cover_with_base(x: f64, y: f64, count: u32, radius_m: f64) -> AirCover {
+        use crate::air::{AirBase, AirGroupList, AirType, Squadron};
+        use crate::layers::Window;
+        use crate::time::CampaignTime;
+        let mut cover = AirCover::default();
+        cover.bases.push(AirBase {
+            name: "Test field".into(),
+            class: "TestAirBase".into(),
+            origin: "British".into(),
+            file_side: 1,
+            position: opensh_core::coords::WorldPos::from_mission(x, y, 0.0),
+            rating: 2,
+            window: Window {
+                entry: CampaignTime(i64::MIN),
+                exit: CampaignTime(i64::MAX),
+            },
+            groups: vec![AirGroupList {
+                start: 0,
+                end: u32::MAX,
+                squadrons: vec![Squadron {
+                    class: "Plane1".into(),
+                    count,
+                }],
+            }],
+        });
+        cover.types.insert(
+            "plane1".into(),
+            AirType {
+                class: "Plane1".into(),
+                unit_type: 304,
+                radius_m,
+                anti_submarine: true,
+                anti_ship_loadout: None,
+            },
+        );
+        cover
+    }
+
+    fn air_choices() -> BattleChoices {
+        BattleChoices {
+            escort_size: 1,
+            air_cover: 1,
+            target_size: 3,
+            ..BattleChoices::default()
+        }
+    }
+
+    #[test]
+    fn air_cover_flies_from_an_air_base_in_reach() {
+        let campaign = tiny();
+        let vfs = Vfs::new([std::env::temp_dir()]).unwrap();
+        // The synthetic convoy's leg runs along y = 0; a base 100 km off the sea.
+        let cover = cover_with_base(0.0, 100_000.0, 5, 400_000.0);
+        let c = air_choices();
+        let a = generate_core(&vfs, &campaign, Some(&cover), &c, 2, "SSTest").unwrap();
+        let b = generate_core(&vfs, &campaign, Some(&cover), &c, 2, "SSTest").unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.air_base.as_deref(), Some("Test field"));
+        // Three aircraft wanted by the size, the squadron holds five.
+        assert_eq!(a.air_units, 3);
+        let file = opensh_sim::mission::mis::parse(a.mis_text.as_bytes()).unwrap();
+        let base: Vec<_> = file.units.iter().filter(|u| u.type_code == 406).collect();
+        assert_eq!(base.len(), 1);
+        assert!(!base[0].commander);
+        assert_eq!((base[0].long, base[0].lat), (0.0, 100_000.0));
+        assert_eq!(file.units.iter().filter(|u| u.commander).count(), 2);
+        // The aircraft start towards the base, 30 km from the target, and fly to it.
+        let air = &file.groups[1];
+        let target = &file.groups[0].units[0];
+        assert!(air.units.iter().all(|u| (300..=305).contains(&u.type_code)));
+        // The aircraft are not removed at their last waypoint: they search, then go home.
+        assert!(air.units.iter().all(|u| !u.delete_on_last_waypoint));
+        assert!(
+            file.groups[0]
+                .units
+                .iter()
+                .all(|u| u.delete_on_last_waypoint)
+        );
+        let lead = &air.units[0];
+        assert_eq!(lead.waypoints.len(), 1);
+        let d_start = (lead.long - lead.waypoints[0].long).hypot(lead.lat - lead.waypoints[0].lat);
+        assert!((d_start - 30_000.0).abs() < 100.0, "{d_start}");
+        let d_base = |u: &opensh_sim::mission::mis::MisUnit| {
+            (u.long - base[0].long).hypot(u.lat - base[0].lat)
+        };
+        let _ = target;
+        assert!(d_base(lead) < 100_000.0 + 40_000.0);
+    }
+
+    #[test]
+    fn a_squadron_smaller_than_the_flight_limits_it() {
+        let campaign = tiny();
+        let vfs = Vfs::new([std::env::temp_dir()]).unwrap();
+        let cover = cover_with_base(0.0, 100_000.0, 1, 400_000.0);
+        let b = generate_core(&vfs, &campaign, Some(&cover), &air_choices(), 1, "SSTest").unwrap();
+        assert_eq!(b.air_units, 1);
+    }
+
+    #[test]
+    fn a_base_out_of_the_aircrafts_reach_is_not_used() {
+        let campaign = tiny();
+        let vfs = Vfs::new([std::env::temp_dir()]).unwrap();
+        let cover = cover_with_base(0.0, 900_000.0, 5, 400_000.0);
+        // 150 km away with a 400 km radius is in reach; the same base at 250 km is not.
+        assert!(
+            generate_core(
+                &vfs,
+                &campaign,
+                Some(&cover_with_base(0.0, 150_000.0, 5, 400_000.0)),
+                &air_choices(),
+                1,
+                "SSTest"
+            )
+            .unwrap()
+            .air_base
+            .is_some()
+        );
+        let cover_far = cover_with_base(0.0, 250_000.0, 5, 400_000.0);
+        let far = generate_core(
+            &vfs,
+            &campaign,
+            Some(&cover_far),
+            &air_choices(),
+            1,
+            "SSTest",
+        )
+        .unwrap();
+        assert_eq!(far.air_base, None);
+        let b = generate_core(&vfs, &campaign, Some(&cover), &air_choices(), 1, "SSTest").unwrap();
+        assert_eq!(b.air_base, None);
+        // The flight is the roster's, with no base unit in the file.
+        assert_eq!(b.air_units, 3);
+        let file = opensh_sim::mission::mis::parse(b.mis_text.as_bytes()).unwrap();
+        assert!(file.all_units().all(|u| u.type_code != 406));
     }
 
     #[test]

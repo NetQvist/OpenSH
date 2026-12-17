@@ -40,6 +40,10 @@ impl NetSessionSettings {
         for (name, text) in texts {
             let id = Self::edit(cx, name);
             cx.set_text(id, text);
+            // The password box draws stars (the data's box has no such flag: *ours*).
+            if let (Some(id), "Password") = (id, name) {
+                cx.state.set_masked(id, true);
+            }
         }
         let picks = [
             ("Game Difficulty", difficulty_string(d.difficulty)),

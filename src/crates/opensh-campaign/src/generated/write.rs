@@ -55,6 +55,9 @@ pub(super) struct UnitOut {
 pub(super) struct GroupOut {
     pub name: String,
     pub category: i64,
+    /// `DeleteOnLastWaypoint`: ships leave the battle at the end of their route; aircraft
+    /// keep searching and fly home on fuel (`documentation/simulation/aircraft.md`).
+    pub leaves: bool,
     pub units: Vec<UnitOut>,
 }
 
@@ -108,8 +111,13 @@ fn unit(out: &mut String, section: &str, u: &UnitOut, leaves: bool) {
 }
 
 /// The whole mission file: the header, the AI groups, then the player seats as
-/// `[Unit 1]`..`[Unit n]` in order.
-pub(super) fn render(h: &Header, groups: &[GroupOut], seats: &[UnitOut]) -> String {
+/// `[Unit 1]`..`[Unit n]` in order, then `extra` (the air base) as the units after them.
+pub(super) fn render(
+    h: &Header,
+    groups: &[GroupOut],
+    seats: &[UnitOut],
+    extra: &[UnitOut],
+) -> String {
     let mut out = String::new();
     let _ = write!(
         out,
@@ -138,21 +146,22 @@ pub(super) fn render(h: &Header, groups: &[GroupOut], seats: &[UnitOut]) -> Stri
         let _ = write!(
             out,
             "[Group {}]\nGroupName={}\nCommandUnitName={command}\nCategory={}\n\
-             RandStartRadius=0.000000\nDeleteOnLastWaypoint=true\nEvolveFromEntryDate=false\n\n",
+             RandStartRadius=0.000000\nDeleteOnLastWaypoint={}\nEvolveFromEntryDate=false\n\n",
             g + 1,
             clean(&group.name),
             group.category,
+            group.leaves,
         );
         for (u, un) in group.units.iter().enumerate() {
             unit(
                 &mut out,
                 &format!("Group {}.Unit {}", g + 1, u + 1),
                 un,
-                true,
+                group.leaves,
             );
         }
     }
-    for (n, s) in seats.iter().enumerate() {
+    for (n, s) in seats.iter().chain(extra).enumerate() {
         unit(&mut out, &format!("Unit {}", n + 1), s, false);
     }
     out

@@ -13,7 +13,7 @@ loader reads, with one player seat per player.
 | `generate_with(vfs, &Campaign, ...)` | The same with the campaign loaded by the caller. |
 | `option_counts() -> OptionCounts` | How many values each choice has, for the menu. |
 | `BattleChoices` | `year_month` (`YYYYMM`), `time_of_day`, `sea_state`, `precipitation`, `target_type`, `target_size`, `escort_size`, `escort_experience`, `air_cover`, `range` (list indexes from 0) and `seed`. |
-| `GeneratedBattle` | `mis_text`, `title`, `date`, `time`, `convoy`, `target_units`, `escort_units`, `air_units`, `seats`. |
+| `GeneratedBattle` | `mis_text`, `title`, `date`, `time`, `convoy`, `target_units`, `escort_units`, `air_units`, `air_base` (name of the base the air cover comes from, if any), `seats`. |
 
 The result is a pure function of the choices (seed included), the seat count, the boat
 class and the data: every draw comes from one SplitMix64 stream (`opensh_core::rng`) in a
@@ -60,10 +60,26 @@ below").
   template's columns and spacing, the screen of escorts outside. The command unit carries
   the route, the others keep station. Escorts come from the template's escort entries,
   else the types corvette to destroyer (*our choice*).
-* **Air cover.** Aircraft of the first of patrol, bomber and torpedo-bomber types the roster
-  has at the date for an Allied country, 30 km from the target on a seeded bearing at
-  `PATROL_HEIGHT`, one waypoint at the target (the campaign's air patrols fly the same
-  way), wingmen 300 m abreast.
+* **Air cover.** A flight of aircraft that leave the sea battle's air base and fly to the target.
+  The base is the nearest Allied air base of the campaign layers alive on the date
+  (`AirCover::load`, the units of `Type` 406 that the campaign's air patrols use, side from
+  `DefSide.cfg`) whose squadron lists on the date (the base class's `[AirGroup N]`) hold an
+  anti-submarine aircraft of a patrol, bomber or torpedo-bomber type (in that order) with a
+  `MaxRadius` of at least twice the base's distance from the target (`BASE_REACH_SHARE`,
+  *our choice*: the sim counts the way out against the fuel and sends the aircraft home with a
+  reserve, so a base at the full radius would turn it back on arrival). The aircraft class is
+  drawn among that type's squadrons; the flight is at most the squadron's size. The base is
+  written as a `Type=406` unit after the seats (`[Unit n+1]`, no commander: the data's one
+  multiplayer mission with an air base does the same) and the sim registers it as the
+  aircraft's home (they fly home on fuel, stores or damage and land there). The aircraft start
+  30 km from the target on the line to the base (`AIR_START_M`, *our choice*; at the base if
+  it is nearer) at `PATROL_HEIGHT`, one waypoint at the target, then the sim's expanding-square
+  search; wingmen 300 m abreast. The air group's `DeleteOnLastWaypoint` is false (ships'
+  true): the aircraft stay on after the target. With no base in reach (a convoy far out in the
+  Atlantic: the data's own stock missions have aircraft with no base, and only one mission of
+  the data, a GWX multiplayer one, has an air base) the flight is of the first of those types
+  the roster has for an Allied country, on a seeded bearing, and the sim gives it a home half
+  its radius of action behind its start.
 * **Seats.** `[Unit 1]`..`[Unit n]`, `Commander=1`, the given class, `Side` from the roster
   (stock: 2), 2.5 km apart in a line abreast across the target's course, ahead of the
   target at the range, heading for it at 5 knots (the data's seats), depth `Height=-12`,
@@ -76,4 +92,10 @@ determinism, seats' layout, a synthetic campaign that parses and shows the seats
 target group and the air group. Real-data test `real_generated_battles_load_with_seats_and_target`
 (`tests/it/real_generated.rs`, `#[ignore]`): twelve choice combinations over 1, 4 and 8
 seats on every configured set, parsed and built with the sim's loader (no missing class,
-every unit spawned).
+every unit spawned; a battle with an air base has exactly one, Allied, registered in
+`air.bases`, its aircraft on its side and starting on the line to it). Of the 18 battles with
+air cover per set (1, 4 and 8 seats), 12 (stock), 3 (OAE) and 3 (GWX) have a base in reach.
+`real_generated_air_cover_attacks_and_returns_to_its_base` runs one battle per set in the sim:
+the aircraft search at the target, attack a surfaced seat (first attack after 2 to 7 minutes;
+none against a seat at periscope depth) and fly home on fuel (1 to 11 hours later) and land at
+the base, none lost.

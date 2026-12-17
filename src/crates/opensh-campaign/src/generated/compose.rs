@@ -2,6 +2,7 @@
 
 use opensh_core::rng::splitmix64;
 
+use crate::air::{AirBase, AirCover};
 use crate::campaign::Campaign;
 use crate::layers::{GroupCategory, RandomGroup};
 use crate::roster::{Roster, RosterClass};
@@ -59,6 +60,11 @@ const DEFAULT_SPEED_KN: f64 = 9.0;
 const MIN_SPACING_M: f64 = 400.0;
 /// Largest number of formation columns.
 const MAX_COLUMNS: u32 = 6;
+/// Largest distance of the air base from the target as a share of the aircraft's radius of
+/// action (*our choice*): the sim counts the flight to the target against the fuel (`2 x`
+/// the radius at take-off) and sends the aircraft home with a reserve, so a base at the
+/// full radius sends it home on arrival; at half it has fuel left to search and attack.
+const BASE_REACH_SHARE: f64 = 0.5;
 /// Distance of the air cover's start from the target, metres (*our choice*).
 const AIR_START_M: f64 = 30_000.0;
 /// Offset between the aircraft of a flight, metres.
@@ -476,32 +482,134 @@ pub(super) fn build_target(
     })
 }
 
-/// The air cover: a flight of `count` aircraft of the first of `AIR_TYPES` the data has at
-/// `date`, starting `AIR_START_M` from the target on a drawn bearing and searching there.
+/// The air cover: the flight and, when the data has one in reach, its air base.
+pub(super) struct Air {
+    /// The aircraft, the first the flight leader.
+    pub(super) units: Vec<UnitOut>,
+    /// The air base the flight comes from and returns to (`Type` 406, written as a
+    /// `[Unit n]` after the seats as the data's multiplayer mission does).
+    pub(super) base: Option<UnitOut>,
+}
+
+/// An air base and the aircraft it sends.
+struct Home<'a> {
+    base: &'a AirBase,
+    class: &'a RosterClass,
+    unit_type: i64,
+    squadron: u32,
+}
+
+/// Noon of `date`: the time the bases' service windows are read at (*our choice*).
+fn noon(date: u32) -> CampaignTime {
+    CampaignTime::from_codes(i64::from(date), 1200).unwrap_or(CampaignTime(0))
+}
+
+/// The nearest Allied air base of the campaign layers alive on `wish.date` whose squadrons
+/// on that date hold an anti-submarine aircraft of `AIR_TYPES` whose radius of action (the
+/// data's `MaxRadius`) is at least twice the distance to the target ([`BASE_REACH_SHARE`]),
+/// with the aircraft class:
+/// the first of `AIR_TYPES` the base has, a class drawn among that type's squadrons.
+fn pick_home<'a>(
+    cover: &'a AirCover,
+    roster: &'a Roster,
+    place: &Place,
+    wish: &TargetWish,
+    d: &mut Draw,
+) -> Option<Home<'a>> {
+    let t = noon(wish.date);
+    let mut bases: Vec<(f64, &AirBase)> = cover
+        .bases
+        .iter()
+        .filter(|b| b.window.contains(t) && cover.side_of(b, wish.sides) == ALLIED)
+        .map(|b| {
+            let [x, y, _] = b.position.to_mission();
+            ((x - place.centre.0).hypot(y - place.centre.1), b)
+        })
+        .collect();
+    bases.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (dist, base) in bases {
+        let fit = |s: &&crate::air::Squadron| {
+            cover
+                .types
+                .get(&s.class.to_ascii_lowercase())
+                .filter(|ty| ty.anti_submarine && ty.radius_m * BASE_REACH_SHARE >= dist)
+                .map(|ty| i64::from(ty.unit_type))
+        };
+        let squadrons = base.squadrons_on(wish.date);
+        for &want in &AIR_TYPES {
+            let of_type: Vec<(&crate::air::Squadron, &RosterClass)> = squadrons
+                .iter()
+                .filter(|s| s.count > 0 && fit(s) == Some(want))
+                .filter_map(|s| {
+                    roster
+                        .class(&base.origin, &s.class)
+                        .filter(|c| c.available(wish.date))
+                        .map(|c| (s, c))
+                })
+                .collect();
+            if !of_type.is_empty() {
+                let (s, c) = of_type[d.below(of_type.len())];
+                return Some(Home {
+                    base,
+                    class: c,
+                    unit_type: want,
+                    squadron: s.count,
+                });
+            }
+        }
+    }
+    None
+}
+
+/// The air cover: a flight of up to `count` aircraft starting `AIR_START_M` from the target
+/// and flying to it, then searching there. The aircraft come from the nearest Allied air
+/// base of the campaign layers in reach ([`pick_home`]): the base is part of the battle, so
+/// they have a home to return to (a base the sim registers as the aircraft's home), and the
+/// flight starts on the line from the target to it. With no base in reach the flight is of
+/// the first of `AIR_TYPES` the roster has at `date` and the sim gives it a home half its
+/// radius of action behind its start. Fewer aircraft than `count` when the squadron holds
+/// fewer.
 pub(super) fn build_air(
     campaign: &Campaign,
+    cover: &AirCover,
     place: &Place,
     count: usize,
     wish: &TargetWish,
     used: &mut Vec<String>,
     d: &mut Draw,
-) -> Vec<UnitOut> {
+) -> Air {
     let (rating, date, sides) = (wish.escort_rating, wish.date, wish.sides);
     let roster = campaign.roster();
-    let allied = allied_origins(campaign, sides);
-    let origins: Vec<&str> = allied.iter().map(String::as_str).collect();
-    let Some(class) = AIR_TYPES
-        .iter()
-        .find_map(|&t| pick_class(roster, &origins, t, date, d).map(|c| (t, c)))
-    else {
-        return Vec::new();
+    let home = pick_home(cover, roster, place, wish, d);
+    let (type_code, class, count) = if let Some(h) = &home {
+        (h.unit_type, h.class, count.min(h.squadron as usize))
+    } else {
+        let allied = allied_origins(campaign, sides);
+        let origins: Vec<&str> = allied.iter().map(String::as_str).collect();
+        let Some((t, c)) = AIR_TYPES
+            .iter()
+            .find_map(|&t| pick_class(roster, &origins, t, date, d).map(|c| (t, c)))
+        else {
+            return Air {
+                units: Vec::new(),
+                base: None,
+            };
+        };
+        (t, c, count)
     };
-    let (type_code, class) = class;
     let height = crate::air::PATROL_HEIGHT;
-    let bearing_to_start = d.unit() * std::f64::consts::TAU;
+    let drawn = d.unit() * std::f64::consts::TAU;
+    let (bearing_to_start, start_m) = match &home {
+        Some(h) => {
+            let [x, y, _] = h.base.position.to_mission();
+            let off = (x - place.centre.0, y - place.centre.1);
+            (off.0.atan2(off.1), off.0.hypot(off.1).min(AIR_START_M))
+        }
+        None => (drawn, AIR_START_M),
+    };
     let start = (
-        place.centre.0 + AIR_START_M * bearing_to_start.sin(),
-        place.centre.1 + AIR_START_M * bearing_to_start.cos(),
+        place.centre.0 + start_m * bearing_to_start.sin(),
+        place.centre.1 + start_m * bearing_to_start.cos(),
     );
     let heading = bearing(start, place.centre);
     let mut out = Vec::new();
@@ -536,7 +644,28 @@ pub(super) fn build_air(
         }
         out.push(u);
     }
-    out
+    let base = home.map(|h| {
+        let [long, lat, _] = h.base.position.to_mission();
+        UnitOut {
+            name: h.base.name.clone(),
+            class: h.base.class.clone(),
+            type_code: crate::air::AIR_BASE_TYPE,
+            origin: h.base.origin.clone(),
+            side: cover.side_of(h.base, sides),
+            commander: false,
+            cargo_ext: -1,
+            cargo_int: -1,
+            cfg_date: date,
+            long,
+            lat,
+            height: 0.0,
+            heading_deg: 0.0,
+            speed_kn: 0.0,
+            crew_rating: h.base.rating,
+            waypoints: Vec::new(),
+        }
+    });
+    Air { units: out, base }
 }
 
 /// The seats: a line abreast `range_m` ahead of the target on its course, facing it, each
