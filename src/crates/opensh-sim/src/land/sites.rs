@@ -161,6 +161,14 @@ pub fn add_sites(
         };
         let guns = lib.unit_guns(vfs, model, date, spec.loadout.as_deref());
         if let Some(mut site) = site_of(spec, &guns) {
+            apply_turrets(
+                vfs,
+                &lib,
+                model,
+                date,
+                spec.loadout.as_deref(),
+                &mut site.guns,
+            );
             site.sight = catalog.sight();
             site.model = model.to_string();
             site.size = catalog.size(&spec.class);
@@ -227,4 +235,79 @@ pub(crate) fn release_removed(state: &mut SimState) {
     for s in state.land.sites.iter_mut().filter(|s| !s.active) {
         release_site(s);
     }
+}
+
+/// Gives the site's `.eqp` guns the limits of the standalone `obj_Turret` controllers of its
+/// `.sim` (the sea forts' flak and gun platforms): a gun fitted at equipment node `N` takes
+/// the turret whose node is named `cfg#N_<model>`; its `Traverse` and `Elevation` blocks
+/// become the mount's limits and its `Fire[]` windows the bearings and elevations it may
+/// fire in ([`SiteGun::can_engage`]). `guns` are in `.eqp` order, as
+/// [`GunLibrary::unit_guns`] returns them.
+fn apply_turrets(
+    vfs: &Vfs,
+    lib: &GunLibrary,
+    model: &str,
+    date: u32,
+    loadout: Option<&str>,
+    guns: &mut [SiteGun],
+) {
+    let Ok(eqp) = vfs.read(&opensh_vfs::sibling(model, "eqp")) else {
+        return;
+    };
+    let Ok(scene) = opensh_assets::shared::unit_scene(vfs, &opensh_vfs::sibling(model, "sim"))
+    else {
+        return;
+    };
+    let Ok(dat) = opensh_assets::shared::unit_scene(vfs, model) else {
+        return;
+    };
+    let options = opensh_assets::unit::UnitOptions {
+        date: Some(date),
+        loadout: loadout.map(str::to_string),
+        ..Default::default()
+    };
+    let nodes = opensh_assets::unit::select_equipment(&eqp, &options)
+        .into_iter()
+        .filter(|e| lib.is_gun(&e.link))
+        .map(|e| e.node);
+    for (gun, node) in guns.iter_mut().zip(nodes) {
+        let turret = scene
+            .controllers
+            .iter()
+            .filter(|c| c.class == "obj_Turret")
+            .find(|c| dat.name(c.target).is_some_and(|n| turret_node_is(n, &node)));
+        let Some(tree) =
+            turret.and_then(|c| opensh_formats::controllers::decode(c).ok()?.tree().cloned())
+        else {
+            continue;
+        };
+        let pair =
+            |a: &str, b: &str| [tree.number(a).unwrap_or(0.0), tree.number(b).unwrap_or(0.0)];
+        let windows = tree
+            .get("Fire")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .flat_map(|w| {
+                        ["trav_min", "trav_max", "elev_min", "elev_max"]
+                            .map(|k| w.get(k).and_then(|v| v.as_number()).unwrap_or(0.0))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        gun.set_turret(
+            pair("Traverse.min", "Traverse.max"),
+            pair("Elevation.min", "Elevation.max"),
+            windows,
+        );
+    }
+}
+
+/// Whether the model node `name` is the standalone turret of equipment node `node`
+/// (`cfg#<node>_<model>`, or the bare node name).
+pub(super) fn turret_node_is(name: &str, node: &str) -> bool {
+    let n = name.strip_prefix("cfg#").unwrap_or(name);
+    n.eq_ignore_ascii_case(node)
+        || n.get(..node.len() + 1)
+            .is_some_and(|h| h[..node.len()].eq_ignore_ascii_case(node) && h.ends_with('_'))
 }

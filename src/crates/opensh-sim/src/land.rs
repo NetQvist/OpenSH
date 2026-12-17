@@ -133,6 +133,35 @@ pub struct SiteGun {
     pub next: Tick,
     /// Rounds fired (its volleys: this ÷ `volley`, each with its own aim point).
     pub fired: u32,
+    /// The mount's traverse limits (degrees clockwise from the site's heading: min, max);
+    /// `[0, 0]` (unset, an old save) means no limit.
+    pub traverse: [f64; 2],
+    /// The mount's elevation limits (degrees: min, max); `[0, 0]` means no limit.
+    pub elevation: [f64; 2],
+    /// The standalone turret's `Fire[]` windows, four numbers each (`trav_min`, `trav_max`,
+    /// `elev_min`, `elev_max`, degrees): the mount fires only where a window holds the
+    /// bearing and the elevation. Empty: no windows.
+    pub windows: Vec<f64>,
+    /// The range table sampled as (range m, elevation degrees) pairs, rising: the elevation
+    /// a shot needs at a range.
+    pub aim: Vec<f64>,
+}
+
+/// Most samples kept of a gun's range table ([`SiteGun::aim`]).
+const AIM_SAMPLES: usize = 16;
+
+/// A gun's range table thinned to at most [`AIM_SAMPLES`] (range, elevation degrees) pairs.
+fn aim_samples(gun: &GunParams) -> Vec<f64> {
+    let t = &gun.table;
+    let n = t.points.len();
+    let step = n.div_ceil(AIM_SAMPLES).max(1);
+    let mut idx: Vec<usize> = (0..n).step_by(step).collect();
+    if n > 0 && idx.last() != Some(&(n - 1)) {
+        idx.push(n - 1);
+    }
+    idx.into_iter()
+        .flat_map(|i| [t.points[i].range, t.points[i].elevation.to_degrees()])
+        .collect()
 }
 
 impl SiteGun {
@@ -157,7 +186,56 @@ impl SiteGun {
             volley: clip.clamp(1, crate::guns::VOLLEY_MAX),
             next: Tick(0),
             fired: 0,
+            traverse: [gun.traverse.0, gun.traverse.1],
+            elevation: [gun.elevation.0, gun.elevation.1],
+            windows: Vec::new(),
+            aim: aim_samples(gun),
         }
+    }
+
+    /// Takes the limits and `Fire[]` windows of the site's standalone `obj_Turret` for this
+    /// mount (`traverse` and `elevation` as min/max degrees; `windows` four numbers each).
+    pub fn set_turret(&mut self, traverse: [f64; 2], elevation: [f64; 2], windows: Vec<f64>) {
+        self.traverse = traverse;
+        self.elevation = elevation;
+        self.windows = windows;
+    }
+
+    /// The elevation (degrees) a shot needs to reach `range`; `None` without a table or
+    /// beyond it.
+    pub fn elevation_at(&self, range: f64) -> Option<f64> {
+        let p: Vec<[f64; 2]> = self.aim.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+        let first = p.first()?;
+        if range <= first[0] {
+            return Some(first[1] * (range / first[0].max(1e-9)).clamp(0.0, 1.0));
+        }
+        let i = p.iter().position(|q| q[0] >= range)?;
+        let (a, b) = (p[i - 1], p[i]);
+        let f = (range - a[0]) / (b[0] - a[0]).max(1e-9);
+        Some(a[1] + (b[1] - a[1]) * f)
+    }
+
+    /// Whether the mount can engage a boat at `relative` degrees clockwise from the site's
+    /// heading, `range` m away: inside its traverse and elevation limits and, if it has
+    /// `Fire[]` windows, inside one of them (bearing and the elevation the shot needs).
+    pub fn can_engage(&self, relative: f64, range: f64) -> bool {
+        let elev = self.elevation_at(range);
+        let [tl, th] = self.traverse;
+        if (tl != 0.0 || th != 0.0) && !crate::guns::in_sector(tl, th, relative) {
+            return false;
+        }
+        let [el, eh] = self.elevation;
+        if let Some(e) = elev
+            && (el != 0.0 || eh != 0.0)
+            && (e < el || e > eh)
+        {
+            return false;
+        }
+        self.windows.is_empty()
+            || self.windows.chunks_exact(4).any(|w| {
+                crate::guns::in_sector(w[0], w[1], relative)
+                    && elev.is_none_or(|e| e >= w[2] && e <= w[3])
+            })
     }
 
     /// The damage record.

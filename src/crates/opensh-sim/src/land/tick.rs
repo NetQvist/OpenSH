@@ -64,10 +64,19 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             continue;
         };
         let range = horizontal(tpos - state.land.sites[si].position);
+        // The boat's bearing from the site's heading (degrees clockwise): what each mount's
+        // traverse limits and `Fire[]` windows are tested against.
+        let relative = (crate::air::flight::bearing(state.land.sites[si].position, tpos)
+            - state.land.sites[si].heading)
+            .rem_euclid(std::f64::consts::TAU)
+            .to_degrees();
         for gi in 0..state.land.sites[si].guns.len() {
             let gun = &state.land.sites[si].guns[gi];
             let ai = *state.guns.ai.class(gun.role());
-            if tick.0 < gun.next.0 || range > gun.max_range.min(ai.max_fire_range) {
+            if tick.0 < gun.next.0
+                || range > gun.max_range.min(ai.max_fire_range)
+                || !gun.can_engage(relative, range)
+            {
                 continue;
             }
             fire(state, si, gi, tid, range, &ai, events);

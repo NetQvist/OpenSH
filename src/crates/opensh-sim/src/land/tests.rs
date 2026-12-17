@@ -231,3 +231,29 @@ fn a_removed_group_gives_back_its_site_rows_and_changes_nothing() {
     crate::land::release_removed(&mut kept);
     assert_eq!(kept.land.sites, state.land.sites);
 }
+
+#[test]
+fn site_guns_keep_to_their_fire_windows() {
+    // A turret with two windows: all-angle low fire over the arc 350..190 (wrapping north),
+    // and only high angles over 190..350 (the platform's own structure masks the rest).
+    let g = SiteGun {
+        aim: vec![1000.0, 1.0, 5000.0, 6.0],
+        windows: vec![350.0, 190.0, -10.0, 90.0, 190.0, 350.0, 60.0, 90.0],
+        ..SiteGun::default()
+    };
+    assert!(g.can_engage(0.0, 3000.0), "inside the first window");
+    assert!(g.can_engage(180.0, 3000.0));
+    assert!(!g.can_engage(270.0, 3000.0), "low fire is masked there");
+    // The limits of the mount itself: traverse 90..270 only.
+    let h = SiteGun {
+        traverse: [90.0, 270.0],
+        ..SiteGun::default()
+    };
+    assert!(h.can_engage(180.0, 1000.0) && !h.can_engage(10.0, 1000.0));
+    assert!(
+        SiteGun::default().can_engage(123.0, 1000.0),
+        "unset: no limit"
+    );
+    assert!(sites::turret_node_is("cfg#S02_Maunsell1", "S02"));
+    assert!(!sites::turret_node_is("cfg#S02_Maunsell1", "S0"));
+}

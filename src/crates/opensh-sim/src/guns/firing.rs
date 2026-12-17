@@ -184,6 +184,14 @@ pub(super) fn first_struck(
 /// Whether a relative bearing (degrees) is inside the mount's traverse arc.
 pub(super) fn in_arc(gun: &GunParams, relative: f64) -> bool {
     let (lo, hi) = gun.traverse;
+    in_sector(lo, hi, relative)
+}
+
+/// Whether a bearing (degrees) lies in the sector from `lo` clockwise to `hi` (degrees,
+/// wrapping through north when `lo > hi`; a span of 359 degrees or more is all round).
+/// Shared by the boat's mounts (traverse arcs) and the land sites' (traverse arcs and
+/// `Fire[]` windows).
+pub fn in_sector(lo: f64, hi: f64, relative: f64) -> bool {
     if hi - lo >= 359.0 {
         return true;
     }

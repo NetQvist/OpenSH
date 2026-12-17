@@ -24,6 +24,10 @@ persist_struct!(SiteGun {
     volley,
     next,
     fired,
+    traverse[if_saved "0"],
+    elevation[if_saved "0"],
+    windows[if_saved "n"],
+    aim[if_saved "n"],
 });
 persist_struct!(LandSite {
     name,
@@ -98,6 +102,10 @@ mod tests {
                     volley: 2,
                     next: Tick(77),
                     fired: 13,
+                    traverse: [350.0, 190.0],
+                    elevation: [-10.0, 90.0],
+                    windows: vec![350.0, 190.0, -10.0, 90.0],
+                    aim: vec![1000.0, 2.0, 4000.0, 9.5],
                 }],
                 group: 9,
                 active: false,
