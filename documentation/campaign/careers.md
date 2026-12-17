@@ -46,7 +46,10 @@
   periscope depth) with her radio aerial up (`simulation/fittings.md`).
 - `career::CareerRules` reads `Basic.cfg`: `[RENOWN]`, `[PLAYER_RENOWN]`, `[TIME]
   NbDaysInBase` (the stay in base, `base_days`), `[SUBMARINE<n>]` (with `DaysSpentInBase`,
-  `new_boat_days`) and `[SUBMARINE_AMMO<n>]` (the torpedo load by year).
+  `new_boat_days`) and `[SUBMARINE_AMMO<n>]` (the torpedo load by year),
+  and `[SUBMARINE_AMMOLIMITS1..4]` (`MaxAmmoPerSlot` for 105, 88, 37, 20 mm, layered over the base
+  set's file; `max_ammo_per_slot(calibre)`, `shell_slots_for`). Read, not yet applied: default
+  loads are not clamped (`notes/content/rules/boats.md`).
 - `career::PatrolTracker` runs the objectives: "Reach grid X", then "Patrol grid X for 24
   hours" (time inside the square), then the return to base. It also records the kills.
 - **Kills** (`CareerRun::count_kills`, every check): a ship or boat that died is the
@@ -86,8 +89,11 @@
   deduction applied per own-side ship; the data names no trigger), the orders carried out
   (`RenownReachGridObjCompleted`, `RenownPatrolGridObjCompleted`) and `CompletedPatrol`
   (not for a lost boat). The data has no deduction for crew lost or damage.
-  `FirstRankRenown`/`SecondRankRenown` and `MedalSettings` stay unused (meaning unknown,
-  `notes/content/rules/career.md`).
+  `FirstRankRenown`/`SecondRankRenown` and `TransferFlotilla` are read into `CareerRules`
+  (zeros kept) but unused, `MedalSettings` stays unused (meaning unknown,
+  `notes/content/rules/career.md`). Every rules key is read from the set's `Basic.cfg`, a key
+  it lacks from the base layer's copy (`Vfs::read_hidden_base`), only then from the stock
+  constants; a value of 0 (OAE's `FirstRankRenown`, `NbMonthsInFlotilla`) is a value.
 - `CareerData::finish_patrol` runs at the end of a patrol. Renown is the account's total
   (above); the captain's rank follows the renown earned, the crew's promotions and medals
   the patrol's renown and tonnage ("Between patrols"). It sets the rank by `RankLevel`. The

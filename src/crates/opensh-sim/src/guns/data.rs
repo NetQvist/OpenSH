@@ -223,6 +223,20 @@ pub fn calibre_in_name(name: &str) -> Option<f64> {
     None
 }
 
+/// The `[SUBMARINE_AMMOLIMITS<n>]` section number (1..=4: 105 mm, 88 mm, 37 mm, 20 mm
+/// per the section comments in `Basic.cfg`) of a gun of bore `calibre` (m): the nearest
+/// of the four calibres, so a 2 cm quad and a 3.7 cm twin map to 4 and 3.
+pub fn ammo_limit_section(calibre: f64) -> usize {
+    const BORES: [f64; 4] = [0.105, 0.088, 0.037, 0.020];
+    (0..4)
+        .min_by(|&a, &b| {
+            (BORES[a] - calibre)
+                .abs()
+                .total_cmp(&(BORES[b] - calibre).abs())
+        })
+        .map_or(4, |i| i + 1)
+}
+
 impl GunParams {
     /// The gun's bore (m) from its library name, else from its shells' names
     /// ([`calibre_in_name`]; *data*: the names carry it).
@@ -718,6 +732,14 @@ pub(crate) fn tree(c: &opensh_formats::scene::Controller) -> Option<PropertyTree
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ammo_limit_sections_by_bore() {
+        assert_eq!(ammo_limit_section(0.105), 1);
+        assert_eq!(ammo_limit_section(0.088), 2);
+        assert_eq!(ammo_limit_section(0.037), 3);
+        assert_eq!(ammo_limit_section(0.02), 4);
+    }
 
     #[test]
     fn calibres_from_names() {

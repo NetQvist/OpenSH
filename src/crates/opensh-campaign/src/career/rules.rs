@@ -71,6 +71,12 @@ pub struct DefaultLoad {
     pub years: Vec<(i32, Vec<usize>)>,
 }
 
+/// The base layer's copy of `Basic.cfg` when a mod replaces it.
+pub fn base_basic(vfs: &Vfs) -> Option<Ini> {
+    vfs.read_hidden_base(BASIC_CFG)
+        .map(|b| Ini::parse(&b, Comments::Inline))
+}
+
 /// The career rules of `Basic.cfg`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CareerRules {
@@ -87,6 +93,13 @@ pub struct CareerRules {
     pub wrong_ship: f64,
     /// `[RENOWN] EndCampaign`: the career ends at or below this renown.
     pub end_campaign: f64,
+    /// `[RENOWN] FirstRankRenown` (read from the data, what it grants is unknown, so the
+    /// career does not use it; 0 in OAE is kept as 0).
+    pub first_rank_renown: f64,
+    /// `[RENOWN] SecondRankRenown` (likewise).
+    pub second_rank_renown: f64,
+    /// `[TIME] TransferFlotilla` (read from the data, meaning unknown, so not used).
+    pub transfer_flotilla: f64,
     /// `[TIME] NbDaysInBase`: the stay in base between patrols before repairs and refits
     /// (the stock patch readme: at least 28 days, stock's value; the packs changed this
     /// key to change the time in base: OAE 21, GWX 20).
@@ -103,6 +116,9 @@ pub struct CareerRules {
     pub boats: Vec<BoatType>,
     /// Default torpedo loads.
     pub loads: Vec<DefaultLoad>,
+    /// `[SUBMARINE_AMMOLIMITS1..4] MaxAmmoPerSlot`: rounds per shell slot for the 105 mm,
+    /// 88 mm, 37 mm and 20 mm guns (`None`: the set has no such section).
+    pub ammo_limits: [Option<u32>; 4],
 }
 
 impl Default for CareerRules {
@@ -115,21 +131,30 @@ impl Default for CareerRules {
             side_multiplier: [-1.0, 1.0, -10.0],
             wrong_ship: -5000.0,
             end_campaign: -5000.0,
+            first_rank_renown: 1000.0,
+            second_rank_renown: 3500.0,
+            transfer_flotilla: 1.0,
             days_in_base: 28,
             patrols_in_flotilla: 3,
             months_in_flotilla: 6,
             rank_levels: vec![0.0, 5000.0, 15000.0, 25000.0],
             boats: Vec::new(),
             loads: Vec::new(),
+            ammo_limits: [None; 4],
         }
     }
 }
 
 impl CareerRules {
-    /// Reads `Basic.cfg` (stock defaults for what is missing).
+    /// Reads `Basic.cfg` of the data set: a key the set's file lacks comes from the base
+    /// layer's copy of the file ([`Vfs::read_hidden_base`]), and only without one from the
+    /// stock constants of [`CareerRules::default`].
     pub fn load(vfs: &Vfs) -> CareerRules {
         match vfs.read(BASIC_CFG) {
-            Ok(b) => CareerRules::parse(&Ini::parse(&b, Comments::Inline)),
+            Ok(b) => CareerRules::parse_layered(
+                &Ini::parse(&b, Comments::Inline),
+                base_basic(vfs).as_ref(),
+            ),
             Err(e) => {
                 tracing::warn!(path = BASIC_CFG, %e, "career rules not read; stock values");
                 CareerRules::default()
@@ -137,43 +162,47 @@ impl CareerRules {
         }
     }
 
-    /// From the parsed `Basic.cfg`.
+    /// From the parsed `Basic.cfg` (the stock constants for what is missing).
     pub fn parse(basic: &Ini) -> CareerRules {
+        CareerRules::parse_layered(basic, None)
+    }
+
+    /// From the parsed `Basic.cfg` of a mod and the base layer's copy: every key is read from
+    /// the mod's file, else the base's, else the stock constants. A value of 0 is a value.
+    pub fn parse_layered(basic: &Ini, base: Option<&Ini>) -> CareerRules {
         let mut r = CareerRules::default();
-        if let Some(s) = basic.section("RENOWN") {
-            r.reach_grid = s.num("RenownReachGridObjCompleted").unwrap_or(r.reach_grid);
-            r.patrol_grid = s
-                .num("RenownPatrolGridObjCompleted")
-                .unwrap_or(r.patrol_grid);
-            r.completed_patrol = s.num("CompletedPatrol").unwrap_or(r.completed_patrol);
-            r.end_campaign = s.num("EndCampaign").unwrap_or(r.end_campaign);
-            r.wrong_ship = s.num("WrongShipSunk").unwrap_or(r.wrong_ship);
-            for (i, k) in ["NEUTRAL", "ALLIED", "AXIS"].iter().enumerate() {
-                r.side_multiplier[i] = s.num(k).unwrap_or(r.side_multiplier[i]);
-            }
+        let num = |sec: &str, key: &str| {
+            basic
+                .section(sec)
+                .and_then(|s| s.num(key))
+                .or_else(|| base.and_then(|b| b.section(sec)).and_then(|s| s.num(key)))
+        };
+        let set = |v: &mut f64, sec: &str, key: &str| *v = num(sec, key).unwrap_or(*v);
+        set(&mut r.reach_grid, "RENOWN", "RenownReachGridObjCompleted");
+        set(&mut r.patrol_grid, "RENOWN", "RenownPatrolGridObjCompleted");
+        set(&mut r.completed_patrol, "RENOWN", "CompletedPatrol");
+        set(&mut r.end_campaign, "RENOWN", "EndCampaign");
+        set(&mut r.wrong_ship, "RENOWN", "WrongShipSunk");
+        set(&mut r.first_rank_renown, "RENOWN", "FirstRankRenown");
+        set(&mut r.second_rank_renown, "RENOWN", "SecondRankRenown");
+        set(&mut r.transfer_flotilla, "TIME", "TransferFlotilla");
+        for (i, k) in ["NEUTRAL", "ALLIED", "AXIS"].iter().enumerate() {
+            set(&mut r.side_multiplier[i], "RENOWN", k);
         }
-        if let Some(s) = basic.section("PLAYER_RENOWN") {
-            let levels: Vec<f64> = (0..16)
-                .map_while(|k| s.num(&format!("RankLevel{k}")))
-                .collect();
-            if !levels.is_empty() {
-                r.rank_levels = levels;
-            }
+        let levels: Vec<f64> = (0..16)
+            .map_while(|k| num("PLAYER_RENOWN", &format!("RankLevel{k}")))
+            .collect();
+        if !levels.is_empty() {
+            r.rank_levels = levels;
         }
-        if let Some(s) = basic.section("TIME") {
-            if let Some(n) = s.num("NbPatrolsInFlotilla") {
-                r.patrols_in_flotilla = n.max(0.0) as u32;
-            }
-            if let Some(n) = s.num("NbMonthsInFlotilla") {
-                r.months_in_flotilla = n.max(0.0) as u32;
-            }
+        if let Some(n) = num("TIME", "NbPatrolsInFlotilla") {
+            r.patrols_in_flotilla = n.max(0.0) as u32;
         }
-        if let Some(d) = basic
-            .section("TIME")
-            .and_then(|s| s.num("NbDaysInBase"))
-            .filter(|d| *d > 0.0)
-        {
-            r.days_in_base = d as u32;
+        if let Some(n) = num("TIME", "NbMonthsInFlotilla") {
+            r.months_in_flotilla = n.max(0.0) as u32;
+        }
+        if let Some(d) = num("TIME", "NbDaysInBase") {
+            r.days_in_base = d.max(0.0) as u32;
         }
         r.boats = (0..16)
             .map_while(|t| basic.section(&format!("SUBMARINE{t}")))
@@ -192,11 +221,30 @@ impl CareerRules {
                     .map(|d| d as u32),
             })
             .collect();
+        for (i, l) in r.ammo_limits.iter_mut().enumerate() {
+            *l = num(&format!("SUBMARINE_AMMOLIMITS{}", i + 1), "MaxAmmoPerSlot")
+                .map(|n| n.max(0.0) as u32);
+        }
         r.loads = (0..32)
             .map_while(|n| basic.section(&format!("SUBMARINE_AMMO{n}")))
             .map(default_load)
             .collect();
         r
+    }
+
+    /// Rounds one shell slot holds for a gun of bore `calibre` (m): `MaxAmmoPerSlot` of the
+    /// calibre's `[SUBMARINE_AMMOLIMITS<n>]`; `None` without the section.
+    pub fn max_ammo_per_slot(&self, calibre: f64) -> Option<u32> {
+        self.ammo_limits[opensh_sim::guns::data::ammo_limit_section(calibre) - 1]
+    }
+
+    /// Shell slots `rounds` rounds of a gun of bore `calibre` (m) fill (whole slots, rounded
+    /// up; 0 without a limit).
+    pub fn shell_slots_for(&self, rounds: u32, calibre: f64) -> u32 {
+        match self.max_ammo_per_slot(calibre) {
+            Some(m) if m > 0 => rounds.div_ceil(m),
+            _ => 0,
+        }
     }
 
     /// The version name of a boat (`VIIC`), `?` when unknown.

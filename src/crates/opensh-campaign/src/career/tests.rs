@@ -290,3 +290,56 @@ fn a_rescued_captain_starts_a_new_career_from_the_loss_date() {
     assert!(c.patrols.is_empty() && c.ended.is_none());
     assert_eq!(c.orders.as_ref().map(|o| o.number), Some(1));
 }
+
+/// The pack-like values (zeros included) are used as the data says, and a key a file
+/// lacks comes from the base layer's copy, not from a constant.
+#[test]
+fn rules_read_every_key_zeros_and_the_base_layer() {
+    let pack = "[RENOWN]\r\nCompletedPatrol=0\r\nWrongShipSunk=-100\r\nFirstRankRenown=0\r\n\
+        SecondRankRenown=0\r\nEndCampaign=-50000\r\n[PLAYER_RENOWN]\r\nRankLevel0=0\r\n\
+        RankLevel1=3999\r\nRankLevel2=9999\r\nRankLevel3=17999\r\n[TIME]\r\nTransferFlotilla=5\r\n\
+        NbDaysInBase=0\r\nNbPatrolsInFlotilla=1\r\nNbMonthsInFlotilla=0\r\n";
+    let r = CareerRules::parse(&Ini::parse(pack.as_bytes(), Comments::Inline));
+    assert_eq!(r.completed_patrol, 0.0);
+    assert_eq!((r.wrong_ship, r.end_campaign), (-100.0, -50000.0));
+    assert_eq!((r.first_rank_renown, r.second_rank_renown), (0.0, 0.0));
+    assert_eq!(r.transfer_flotilla, 5.0);
+    assert_eq!(r.rank_levels, vec![0.0, 3999.0, 9999.0, 17999.0]);
+    assert_eq!(r.rank_level(9998.0), 1);
+    assert_eq!(r.rank_level(17999.0), 3);
+    assert_eq!(r.days_in_base, 0, "a zero stay is the data's value");
+    assert_eq!((r.patrols_in_flotilla, r.months_in_flotilla), (1, 0));
+
+    // A file without the keys: the base layer's copy answers before any constant.
+    let base = "[RENOWN]\r\nCompletedPatrol=77\r\nFirstRankRenown=11\r\n[TIME]\r\n\
+        NbDaysInBase=9\r\nNbMonthsInFlotilla=4\r\n";
+    let base = Ini::parse(base.as_bytes(), Comments::Inline);
+    let top = Ini::parse(b"[TIME]\r\nNbDaysInBase=0\r\n", Comments::Inline);
+    let l = CareerRules::parse_layered(&top, Some(&base));
+    assert_eq!(l.completed_patrol, 77.0);
+    assert_eq!(l.first_rank_renown, 11.0);
+    assert_eq!(l.days_in_base, 0);
+    assert_eq!(l.months_in_flotilla, 4);
+    assert_eq!(
+        l.second_rank_renown,
+        CareerRules::default().second_rank_renown
+    );
+}
+
+#[test]
+fn ammo_limits_layered() {
+    let own = Ini::parse(
+        b"[SUBMARINE_AMMOLIMITS2]\r\nMaxAmmoPerSlot=220\r\n",
+        Comments::Inline,
+    );
+    let base = Ini::parse(
+        b"[SUBMARINE_AMMOLIMITS1]\r\nMaxAmmoPerSlot=20\r\n[SUBMARINE_AMMOLIMITS2]\r\nMaxAmmoPerSlot=40\r\n",
+        Comments::Inline,
+    );
+    let r = CareerRules::parse_layered(&own, Some(&base));
+    assert_eq!(r.ammo_limits, [Some(20), Some(220), None, None]);
+    assert_eq!(r.max_ammo_per_slot(0.088), Some(220));
+    assert_eq!(r.shell_slots_for(160, 0.088), 1);
+    assert_eq!(r.shell_slots_for(40, 0.105), 2);
+    assert_eq!(r.shell_slots_for(5, 0.037), 0);
+}

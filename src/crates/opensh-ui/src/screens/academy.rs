@@ -195,14 +195,24 @@ impl Default for AcademyRules {
 }
 
 impl AcademyRules {
-    /// From `Basic.cfg` text; missing keys keep the stock values.
+    /// From `Basic.cfg` text; missing keys keep the stock constants.
     pub fn parse(bytes: &[u8]) -> AcademyRules {
+        AcademyRules::parse_layered(bytes, None)
+    }
+
+    /// From a mod's `Basic.cfg` text and the base layer's copy: a key the mod's file lacks
+    /// comes from the base's, else the stock constants. A value of 0 is a value.
+    pub fn parse_layered(bytes: &[u8], base: Option<&[u8]>) -> AcademyRules {
         let ini = Ini::parse(bytes, Comments::Inline);
+        let base = base.map(|b| Ini::parse(b, Comments::Inline));
         let mut r = AcademyRules::default();
         let num = |sec: &str, key: &str| {
-            ini.section(sec)
-                .and_then(|s| s.get_f64(key))
-                .filter(|v| v.is_finite())
+            let get = |i: &Ini| {
+                i.section(sec)
+                    .and_then(|s| s.get_f64(key))
+                    .filter(|v| v.is_finite())
+            };
+            get(&ini).or_else(|| base.as_ref().and_then(get))
         };
         let n = num("NAVAL_ACADEMY", "Nb").map_or(COURSES.len(), |n| n.max(0.0) as usize);
         r.levels.resize(n.max(r.levels.len()), [0.0; 4]);
@@ -228,7 +238,10 @@ impl AcademyRules {
     /// The data set's rules (stock values when `Basic.cfg` is missing).
     pub fn load(vfs: &Vfs) -> AcademyRules {
         match vfs.read("data/Cfg/Basic.cfg") {
-            Ok(b) => AcademyRules::parse(&b),
+            Ok(b) => AcademyRules::parse_layered(
+                &b,
+                vfs.read_hidden_base("data/Cfg/Basic.cfg").as_deref(),
+            ),
             Err(e) => {
                 tracing::warn!(%e, "academy: Basic.cfg not read; stock rules");
                 AcademyRules::default()
@@ -762,6 +775,18 @@ mod tests {
         assert_eq!(r.bonus, 750.0);
         assert_eq!(r.side_multiplier, [-2.0, 1.0, -10.0]);
         assert_eq!(AcademyRules::parse(b""), AcademyRules::default());
+    }
+
+    #[test]
+    fn keys_a_mod_lacks_come_from_the_base_and_zero_is_a_value() {
+        let base = b"[PLAYER_RENOWN]\nAcademyBonus=1234\n[NAVAL_ACADEMY]\n\
+            Nivel0_0=11\nNivel0_1=22\nNivel0_2=33\nNivel0_3=44\n";
+        let top = b"[PLAYER_RENOWN]\nAcademyBonus=0\n[NAVAL_ACADEMY]\nNivel0_1=0\n";
+        let r = AcademyRules::parse_layered(top, Some(base));
+        assert_eq!(r.bonus, 0.0, "the mod's zero stays");
+        assert_eq!(r.levels[0], [11.0, 0.0, 33.0, 44.0]);
+        let only_base = AcademyRules::parse_layered(b"", Some(base));
+        assert_eq!(only_base.bonus, 1234.0);
     }
 
     #[test]

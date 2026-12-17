@@ -141,8 +141,17 @@ in the mission year is the one first chosen (observed for a 1941 VIIC mission wh
 1940). Mission files carry no alternative boats (`notes/formats/mis/sections.md`).
 
 ## `[SUBMARINE_AMMOLIMITS1..4]` (rounds per shell slot, by gun calibre)
-1 = 105 mm: 20, 2 = 88 mm: 40, 3 = 37 mm: 400, 4 = 20 mm: 1000 (stock; OAE/GWX: 140 / 220 / 400 /
-2000). With `ShellSlots` this caps the shells carried (Likely).
+1 = 105 mm, 2 = 88 mm, 3 = 37 mm, 4 = 20 mm (the section comments; stock 20 / 40 / 400 / 1000,
+OAE and GWX 140 / 220 / 400 / 2000). A "slot" is a unit of shell storage of `ShellSlots` (boat
+row: 4, 10, 12, 16) holding at most that many rounds of one gun calibre (*Guess*, Possible).
+Evidence from the data: stock's `[AMMO_TYPEn]` rounds are whole multiples of the limit of their
+calibre (88 mm AP 40, HE 160, SS 40 = 1, 4, 1 slots; 105 mm AP 40, HE 60, SS 20 = 2, 3, 1; 37 mm
+SK C/30 AP 400, AA 800; 20 mm 1000 per barrel, the quad 4000), so a type's load is a number of
+slots. OAE and GWX loads are not multiples (OAE 37 mm AP 495 over 400; GWX 105 mm HE 218 over
+140), so the limit is not a clamp on a default load. Nothing in our data lets the player
+re-allocate slots; the unobserved base loadout screen is the likely user. We read the four
+limits layered (`CareerRules::ammo_limits`, `max_ammo_per_slot`, `shell_slots_for`) and apply
+no clamp to the default loads.
 
 ## `[TORPEDO_TYPE0..9]`
 

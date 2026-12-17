@@ -294,6 +294,22 @@ impl Vfs {
         self.entry(path).is_some()
     }
 
+    /// Reads the copy of a file in the lowest layer it hides (the base data set when a
+    /// mod replaces the file); `None` when no layer is hidden or the copy cannot be read.
+    /// For rules files a mod may leave keys out of: the key then comes from here.
+    pub fn read_hidden_base(&self, path: &str) -> Option<Vec<u8>> {
+        let key = normalise(path);
+        let entry = self.index.entries.get(&key)?;
+        let root = self.roots.get(*self.index.shadowed.get(&key)?.first()?)?;
+        let direct = root.join(&entry.path);
+        if let Ok(b) = fs::read(&direct) {
+            return Some(b);
+        }
+        // The hidden copy's case differs from the winner's: walk that layer alone.
+        let alone = Vfs::new([root.clone()]).ok()?;
+        alone.read(path).ok()
+    }
+
     /// Reads a whole file.
     pub fn read(&self, path: &str) -> Result<Vec<u8>, VfsError> {
         if let Some(bytes) = self.preread.as_ref().and_then(|p| p.get(path)) {
@@ -622,6 +638,20 @@ mod tests {
         let p = root.join(rel);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, content).unwrap();
+    }
+
+    #[test]
+    fn a_hidden_base_copy_can_be_read() {
+        let (base, top) = (temp_root("hb-base"), temp_root("hb-top"));
+        put(&base, "data/Cfg/A.cfg", "base");
+        put(&base, "data/Cfg/B.cfg", "only base");
+        put(&top, "data/cfg/a.cfg", "top");
+        let vfs = Vfs::new([base.clone(), top.clone()]).unwrap();
+        assert_eq!(vfs.read("data/Cfg/A.cfg").unwrap(), b"top");
+        assert_eq!(vfs.read_hidden_base("data/Cfg/A.cfg").unwrap(), b"base");
+        assert_eq!(vfs.read_hidden_base("data/Cfg/B.cfg"), None);
+        assert_eq!(vfs.read_hidden_base("data/none"), None);
+        let _ = (fs::remove_dir_all(base), fs::remove_dir_all(top));
     }
 
     #[test]

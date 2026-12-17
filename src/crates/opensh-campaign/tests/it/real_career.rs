@@ -696,3 +696,80 @@ fn real_career_time_in_base() {
         assert_eq!(days, i64::from(expected) + 25, "{label}");
     }
 }
+
+/// The career rules of every set (`[RENOWN]`, `[PLAYER_RENOWN]`, `[TIME]` of its `Basic.cfg`;
+/// `notes/content/rules/career.md`): each pack's own values, zeros included.
+#[test]
+#[ignore]
+fn real_career_rules_per_set() {
+    for (label, vfs) in data_sets() {
+        let r = CareerData::load(&vfs).rules;
+        println!(
+            "{label}: patrol {} wrong {} end {} ranks {:?} first/second {}/{} transfer {} days {} patrols {} months {}",
+            r.completed_patrol,
+            r.wrong_ship,
+            r.end_campaign,
+            r.rank_levels,
+            r.first_rank_renown,
+            r.second_rank_renown,
+            r.transfer_flotilla,
+            r.days_in_base,
+            r.patrols_in_flotilla,
+            r.months_in_flotilla
+        );
+        type Want = (f64, f64, f64, [f64; 4], (f64, f64), f64, u32, u32, u32);
+        let want: Want = match label {
+            "stock" => (
+                100.0,
+                -5000.0,
+                -5000.0,
+                [0.0, 5000.0, 15000.0, 25000.0],
+                (1000.0, 3500.0),
+                1.0,
+                28,
+                3,
+                6,
+            ),
+            "oae" => (
+                100.0,
+                -100.0,
+                -50000.0,
+                [0.0, 3999.0, 9999.0, 17999.0],
+                (0.0, 0.0),
+                5.0,
+                21,
+                1,
+                0,
+            ),
+            "gwx" => (
+                0.0,
+                -5000.0,
+                -5000.0,
+                [0.0, 1499.0, 7999.0, 14999.0],
+                (100.0, 350.0),
+                1.0,
+                20,
+                1,
+                0,
+            ),
+            _ => continue,
+        };
+        assert_eq!(
+            (r.completed_patrol, r.wrong_ship, r.end_campaign),
+            (want.0, want.1, want.2),
+            "{label}"
+        );
+        assert_eq!(r.rank_levels, want.3.to_vec(), "{label}");
+        assert_eq!(
+            (r.first_rank_renown, r.second_rank_renown),
+            want.4,
+            "{label}"
+        );
+        assert_eq!(r.transfer_flotilla, want.5, "{label}");
+        assert_eq!(
+            (r.days_in_base, r.patrols_in_flotilla, r.months_in_flotilla),
+            (want.6, want.7, want.8),
+            "{label}"
+        );
+    }
+}

@@ -48,7 +48,7 @@ impl CareerData {
         let crew = BarracksRules::parse(&basic);
         CareerData {
             flotillas: FlotillaTable::load(vfs),
-            rules: CareerRules::parse(&basic),
+            rules: CareerRules::parse_layered(&basic, base_basic(vfs).as_ref()),
             berths: load_berths(vfs),
             catalogue: Catalogue {
                 emblems: crate::emblems::load(vfs),
