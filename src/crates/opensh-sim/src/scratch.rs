@@ -55,6 +55,13 @@ pub(crate) struct Scratch {
     /// ([`SimState::set_brute_force_pairs`](crate::state::SimState::set_brute_force_pairs)).
     /// A setting, not a buffer; a cloned state starts without it.
     pub(crate) brute_force: bool,
+    /// The spent units released this second (`SimState::release_spent`).
+    pub(crate) spent: Vec<crate::state::UnitId>,
+    /// Spent units keep their rows
+    /// ([`SimState::set_keep_spent`](crate::state::SimState::set_keep_spent)): the
+    /// reference the release is compared with in tests. A setting, not a buffer; a cloned
+    /// state starts without it.
+    pub(crate) keep_spent: bool,
 }
 
 impl Clone for Scratch {

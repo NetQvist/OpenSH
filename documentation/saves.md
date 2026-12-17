@@ -113,7 +113,8 @@ from named fields, one section per subsystem, never from memory (ADR 0021 point 
 [sim classes]     <i>.name / .kind / .model: the unit classes by their data names, in order
 [sim units]       <i>.name / .kind / .side / .class / .player / .alive / .spawned /
                   .removed / .loadout / .cargo / .cargo_ext / .body.*: every unit ever
-                  spawned; `.released=1` only on a unit removed for good
+                  spawned; `.released=1` only on a unit released (removed for good,
+                  or spent in play: a torpedo run out, a wreck at rest)
 [sim realism]     the realism switches
 [sim <name>]      one section per simulation subsystem (physics, weapons, sensors, crew, ...)
 [sim detail]      the detail levels (`simulation/detail-levels.md`, "Detail levels"): each unit's
@@ -144,7 +145,7 @@ name (ships, boats and aircraft through the unit catalogue; torpedoes from the b
 or the torpedo library), units that joined later are spawned and fitted again, and every
 subsystem then overwrites its table with the saved values. Fields that only the data sets
 (class parameters, shared tables) need not be saved: the rebuild sets them. A unit removed
-for good (`UnitInfo::released`, `simulation/performance.md`, "Long patrols") is saved with its
+for good or spent in play (`UnitInfo::released`, `simulation/performance.md`, "Long patrols") is saved with its
 rows down to their inline values (no mounts, compartments, launchers, tracks; the lists
 `n=0`); the rebuild fills them again, the lists load empty, and the restore then frees
 the rest as the saved state had (`SimState::release_rows`). A save without the `released`

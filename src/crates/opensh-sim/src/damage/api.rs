@@ -62,6 +62,15 @@ impl DamageState {
         self.keel.release(id);
     }
 
+    /// Whether a lost unit's wreck has come to rest (its sinking motion is over: nothing
+    /// moves it again, `SimState::release_spent`).
+    pub(crate) fn at_rest(&self, id: UnitId) -> bool {
+        self.rows
+            .get(id.index())
+            .and_then(|r| r.sinking)
+            .is_some_and(|s| s.phase == Phase::Rest)
+    }
+
     /// Repairs a share (0..1) of a unit's hull damage, flooding, leaks and equipment damage
     /// (a supply boat's quick repair, a port's full one; `opensh_campaign::world`). A share of
     /// 1 also restores destroyed equipment and compartments.

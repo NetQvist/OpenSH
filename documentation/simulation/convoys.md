@@ -31,6 +31,11 @@ API: `convoy.steers(id)`, `convoy_of(id)`, `member_state(id)` (`OnStation`, `Str
 `ConvoyView { position, course, heading, speed, reaction (Steady / EmergencyTurn /
 Scattered), zigzag, on_station (merchants, escorts), stragglers, hits }`.
 
+A formation whose members are all released (streamed out, sunk and at rest) is freed once
+a simulated second (`SimState::release_spent`): its members, route, zig-zag and hits go and
+`convoy_of` gives `None` for its former members; the id stays, its view shows nobody on
+station (`simulation/performance.md`, "Long patrols").
+
 Tests `tests/it/convoy.rs`: a 9-ship convoy in 3 columns (900 m, rows 450 m) at 8 kt with 4
 escorts wheels 90° to the east over 2.5 h without a collision, worst merchant station
 error 184 m (escorts within their weave, < 500 m); a 13 kt convoy zig-zags ±25°; a hit on

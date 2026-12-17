@@ -194,5 +194,12 @@ pub fn remove_group(state: &mut SimState, group: u64) -> usize {
         s.target = None;
         n += 1;
     }
+    // Their lights burn no more (a site never comes back into play): only the list grew.
+    if n > 0 {
+        let sites = &state.land.sites;
+        state
+            .searchlights
+            .release_sites(|s| sites.get(s).is_some_and(|s| s.group == group && !s.active));
+    }
     n
 }

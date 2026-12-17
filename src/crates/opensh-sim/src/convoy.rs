@@ -309,6 +309,31 @@ impl ConvoyState {
         })
     }
 
+    /// Frees the formations whose every member `released` names (released for good,
+    /// `SimState::release_spent`): their members, route, zig-zag and hit times go, and so
+    /// does the members' index entry (no unit is a member of it any more). The convoy's id
+    /// and its guide stay; nothing steers or reacts with it again (only live members keep
+    /// station, are hit or count). A campaign patrol forms a convoy for every group that
+    /// enters, so the table kept every route it ever had.
+    pub(crate) fn release_done(&mut self, released: impl Fn(UnitId) -> bool) {
+        for c in &mut self.convoys {
+            if c.members.is_empty() || !c.members.iter().all(|m| released(m.unit)) {
+                continue;
+            }
+            for m in &c.members {
+                if let Some(slot) = self.member_of.get_mut(m.unit.index())
+                    && slot.is_some_and(|(ci, _)| ci == c.id.0)
+                {
+                    *slot = None;
+                }
+            }
+            c.members = Vec::new();
+            c.route = Vec::new();
+            c.zigzag = None;
+            c.hits = Vec::new();
+        }
+    }
+
     /// Every convoy.
     pub fn views(&self) -> Vec<ConvoyView> {
         self.convoys.iter().map(Convoy::view).collect()

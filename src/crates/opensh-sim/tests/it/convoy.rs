@@ -227,6 +227,29 @@ fn stress_convoy_keeps_station_at_its_slowest_ship_in_a_gale() {
 }
 
 #[test]
+fn a_convoy_streamed_out_whole_gives_back_its_rows() {
+    let mut c = convoy(2, 2, 2, 8.0, 19_410_601, 4);
+    c.run(30.0, |_| {});
+    let all: Vec<UnitId> = c.merchants.iter().chain(&c.escorts).copied().collect();
+    // Part of it goes: the formation stays.
+    opensh_sim::mission::remove_units(&mut c.state, &all[..2]);
+    c.run(2.0, |_| {});
+    assert_eq!(c.state.convoy.convoy_of(all[0]), Some(c.id));
+    assert_eq!(c.state.convoy.view(c.id).unwrap().on_station.0, 2);
+    // The rest goes: the formation's rows (members, route) and the members' index go.
+    opensh_sim::mission::remove_units(&mut c.state, &all[2..]);
+    c.run(2.0, |_| {});
+    for &u in &all {
+        assert!(c.state.units[u.index()].released);
+        assert_eq!(c.state.convoy.convoy_of(u), None, "{u:?}");
+    }
+    let v = c.state.convoy.view(c.id).expect("the id stays");
+    assert_eq!((v.on_station, v.stragglers, v.hits), ((0, 0), 0, 0));
+    assert!(!v.zigzag);
+    assert_eq!(c.state.convoy.count(), 1);
+}
+
+#[test]
 fn fast_convoy_zigzags() {
     let mut c = convoy(2, 2, 0, 13.0, 19_420_601, 3);
     // Make the merchants fast enough for a 13 kt convoy.

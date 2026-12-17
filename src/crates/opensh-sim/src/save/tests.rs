@@ -176,3 +176,51 @@ fn an_old_save_with_whole_rows_loads_and_releases_them() {
     let diff = differences(&a, &b);
     assert!(diff.is_empty(), "{diff:#?}");
 }
+
+#[test]
+fn a_wreck_released_at_rest_saves_and_loads_back() {
+    use crate::event::{SimEvent, SimEventKind};
+    let mut a = scenario();
+    run(&mut a, 600);
+    // A torpedo-sized hit amidships sinks ship 1; her wreck stays in play.
+    let position = a.bodies[1].position + DVec3::new(0.0, -4.0, 0.0);
+    let mut events = vec![
+        SimEvent {
+            tick: a.tick,
+            kind: SimEventKind::TorpedoHit {
+                torpedo: UnitId(1),
+                target: UnitId(1),
+                position,
+            },
+        },
+        SimEvent {
+            tick: a.tick,
+            kind: SimEventKind::Explosion {
+                position,
+                strength: 4000.0,
+            },
+        },
+    ];
+    for _ in 0..20 * 1200 {
+        step(&mut a, &[], &mut events);
+    }
+    let u = &a.units[1];
+    assert!(
+        !u.alive && !u.removed && u.released,
+        "released at rest in play"
+    );
+    let text = save_text(&a);
+    let doc = SaveDoc::parse(&text);
+    assert_eq!(
+        doc.section(UNITS_SECTION).unwrap().get("1.released"),
+        Some("1")
+    );
+    let mut b = scenario();
+    restore(&mut b, &doc, None).unwrap();
+    assert!(b.units[1].released && !b.units[1].removed);
+    let diff = differences(&a, &b);
+    assert!(diff.is_empty(), "{diff:#?}");
+    run(&mut a, 600);
+    run(&mut b, 600);
+    assert_eq!(save_text(&a), save_text(&b));
+}

@@ -208,6 +208,41 @@ lost unchanged (1289/96).
     end are identical (the same patrol, lost to the same destroyer at 93.2 h); 4 of 4 save
     round trips. `stress_sim_tick_41_units` (two rounds under the bench lock): 98.0–98.2 →
     97.3–98.2 µs a tick, contacts gained and lost unchanged (1284/91).
+  - *Spent units in play, formations, lights*: what was released went only with a removal,
+    and four kinds of rows never were. A torpedo that ran out or went off belongs to no
+    group and was never removed; a lost ship's wreck stays in play until her group leaves
+    (a group of wrecks leaves by where they lie, so where the patrol fought it stays for
+    days); a convoy formed for every campaign group that entered kept its members, route,
+    zig-zag and hit times for the rest of the patrol; and a ship's searchlights (and a
+    land group's site lights) stayed in the light list, walked every tick, after the ship
+    or site had gone. Now, once a simulated second at the end of the tick
+    (`SimState::release_spent`, after the mission script): a spent torpedo, and a lost ship
+    or boat whose wreck is at rest (`DamageState::at_rest`) with nothing burning or about
+    to (`FireState::idle`), is released as a removed unit is (`UnitInfo::released`; not
+    removed: it stays in the snapshot as it was, and the other observers drop their idle
+    tracks of it, which no pass visits: a pass skips targets not alive); never a player's
+    boat or a unit the mission script may bring back; a formation whose members are all
+    released frees its members, route, zig-zag and hits and the members' index entries
+    (`ConvoyState::release_done`, the id and guide stay); a released ship's lights and a
+    removed land group's site lights leave the list (`SearchlightState::release`,
+    `land::remove_group`). Every system acts on live units only, so nothing that runs
+    changes: the tests run each case beside a state that keeps the rows
+    (`SimState::set_keep_spent`, test only) and compare the snapshot every 5–10 s and all
+    events (`spent_torpedoes_give_back_their_rows_and_change_nothing`,
+    `a_wreck_at_rest_gives_back_its_rows_and_changes_nothing`; a wreck is released some
+    minutes after her loss, at rest); `a_convoy_streamed_out_whole_gives_back_its_rows`,
+    `a_ship_removed_for_good_takes_her_lights_along`,
+    `a_removed_group_takes_its_lights_along`, `a_wreck_released_at_rest_saves_and_loads_back`.
+    The bodies, and so the replays' state hash, do not change; the save text does, as for
+    the first release: `released=1` on the spent units and their freed lists, the freed
+    formations' empty lists and members' index, the lights gone (the save format is the
+    same, old saves load as before, and the final hash of a replay recorded before differs).
+    Checked and left: the lifeboats and men in the water go at the end of their drift (2 h,
+    20 min; `hazards::survivors`), whoever's ship it was; what stays is a sunk ship's
+    entry in the launched list and its tally (some 20 bytes a sinking, not a unit). A
+    removed land site keeps its row (guns, names; a land group that enters again adds new
+    sites). A spent torpedo's run stays (the snapshot's `launcher`), and the inline values
+    of every row (about 6 KB a unit ever) stay by design.
 
   Before → after, the two builds run side by side under the bench lock on a machine
   shared with other agents' work (four soaks at once), two rounds; tick = the step and the

@@ -522,6 +522,64 @@ impl SimState {
         self.air.release(id);
         self.guns.release(id);
         self.fire.release(id);
+        self.searchlights.release(id);
+    }
+
+    /// Releases the units that are spent but stay in play (end of every tick, `step`): a
+    /// torpedo that ran out or went off, and a lost ship or boat whose wreck has come to
+    /// rest with nothing burning on it. Nothing moves, steers, sees, hears, hits or fires
+    /// for them again, yet a patrol kept their rows until their group left (a wreck where
+    /// the patrol fought stays for days) or for ever (torpedoes belong to no group). Their
+    /// rows are freed as for a unit removed for good ([`SimState::release_units`]); they
+    /// stay in the snapshot as they were (a torpedo's run, a wreck's pose and hull damage).
+    /// Then the formations whose members are all released are freed
+    /// (`convoy::ConvoyState::release_done`). Not the players' boats, nor a unit the
+    /// mission script may bring back. Once a simulated second.
+    pub(crate) fn release_spent(&mut self) {
+        // Once a second is soon enough (nothing reads the rows meanwhile).
+        if self.scratch.keep_spent
+            || !self
+                .tick
+                .0
+                .is_multiple_of(u64::from(crate::time::TICKS_PER_SECOND))
+        {
+            return;
+        }
+        let mut spent = std::mem::take(&mut self.scratch.spent);
+        spent.clear();
+        let script = self.mission.as_deref();
+        spent.extend(self.live_ids().filter(|&id| {
+            let u = &self.units[id.index()];
+            let done = match u.kind {
+                UnitKind::Torpedo => true,
+                UnitKind::Ship | UnitKind::Submarine => {
+                    self.damage.at_rest(id) && self.fire.idle(id)
+                }
+                UnitKind::Aircraft => false,
+            };
+            !u.alive
+                && !u.removed
+                && !u.released
+                && !u.player
+                && done
+                && !script.is_some_and(|s| s.may_return(id))
+        }));
+        if !spent.is_empty() {
+            self.release_units(&spent);
+        }
+        self.scratch.spent = spent;
+        // Formations streamed out whole (`mission::remove_units`) are freed here too, a
+        // tick or more after: their members have been marked lost by then.
+        let units = &self.units;
+        self.convoy
+            .release_done(|u| units.get(u.index()).is_some_and(|u| u.released));
+    }
+
+    /// Keeps the spent units' rows ([`SimState::release_spent`] does nothing): the
+    /// reference the release is compared with in tests. Not saved; off in a clone.
+    #[doc(hidden)]
+    pub fn set_keep_spent(&mut self, on: bool) {
+        self.scratch.keep_spent = on;
     }
 
     /// Takes the units not removed again ([`SimState::live_ids`]): after a removed unit

@@ -191,6 +191,52 @@ fn sinking_motion_ends_below_surface() {
 }
 
 #[test]
+fn a_wreck_at_rest_gives_back_its_rows_and_changes_nothing() {
+    let (mut state, target) = scenario(2, small_merchant());
+    let mut kept = state.clone();
+    kept.set_keep_spent(true);
+    let mut ea = torpedo_hit(&state, target, 20.0, 2000.0);
+    let mut eb = ea.clone();
+    let mut rest = None;
+    for k in 0..(20 * 1200) {
+        step(&mut state, &[], &mut ea);
+        step(&mut kept, &[], &mut eb);
+        if k % 200 == 0 {
+            assert_eq!(
+                Snapshot::capture(&state),
+                Snapshot::capture(&kept),
+                "tick {k}"
+            );
+        }
+        let u = &state.units[target.index()];
+        if rest.is_none() && u.released {
+            rest = Some(state.tick.seconds());
+            // Released only once her wreck lies still.
+            let b = state.bodies[target.index()];
+            assert_eq!(b.position.y, -opensh_sim::damage::WRECK_REST_DEPTH);
+        }
+    }
+    assert_eq!(ea, eb);
+    let sunk = sunk_at(&ea, target).expect("sunk");
+    let rest = rest.expect("released at rest");
+    eprintln!("lost {sunk:.1} s, released {rest:.1} s");
+    assert!(rest > sunk);
+    let u = &state.units[target.index()];
+    // Still in play (her group has not left): drawn where she lies, with her loss.
+    assert!(!u.alive && !u.removed);
+    assert_eq!(state.bodies[target.index()], kept.bodies[target.index()]);
+    assert_eq!(
+        state.damage.loss_mode(target),
+        kept.damage.loss_mode(target)
+    );
+    // Her compartments and fire zones are gone; kept without the release.
+    assert!(state.damage.compartments(target).is_empty());
+    assert!(state.fire.zones(target).is_empty());
+    assert!(!kept.damage.compartments(target).is_empty());
+    assert!(!kept.fire.zones(target).is_empty());
+}
+
+#[test]
 fn small_far_explosion_does_nothing() {
     let (mut state, target) = scenario(3, small_merchant());
     let boom = vec![SimEvent {

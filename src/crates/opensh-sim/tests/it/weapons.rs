@@ -407,6 +407,55 @@ fn deterministic() {
     assert_eq!(play(), play());
 }
 
+#[test]
+fn spent_torpedoes_give_back_their_rows_and_change_nothing() {
+    // One torpedo hits the merchant, the other misses ahead of her and runs out.
+    let (mut state, boat, ship) =
+        scenario(Some((DVec3::new(0.0, 0.0, -1000.0), PI / 2.0, MERCHANT)));
+    let mut kept = state.clone();
+    kept.set_keep_spent(true);
+    let shots = [fire(boat, 0, 0.0, 4.0, 2), fire(boat, 1, -0.6, 4.0, 2)];
+    let (mut ea, mut eb) = (Vec::new(), Vec::new());
+    step(&mut state, &shots, &mut ea);
+    step(&mut kept, &shots, &mut eb);
+    // 5 km at 44 kn: the miss runs out after some 221 s.
+    for k in 0..5000 {
+        step(&mut state, &[], &mut ea);
+        step(&mut kept, &[], &mut eb);
+        if k % 100 == 0 {
+            assert_eq!(
+                Snapshot::capture(&state),
+                Snapshot::capture(&kept),
+                "tick {k}"
+            );
+        }
+    }
+    assert_eq!(ea, eb);
+    let torpedoes: Vec<UnitId> = ea
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::TorpedoFired { torpedo, .. } => Some(torpedo),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(torpedoes.len(), 2);
+    assert!(
+        ea.iter()
+            .any(|e| matches!(e.kind, SimEventKind::TorpedoRanOut { .. }))
+    );
+    assert!(ea.iter().any(
+        |e| matches!(e.kind, SimEventKind::TorpedoHit { target, .. } if Some(target) == ship)
+    ));
+    for t in torpedoes {
+        let u = &state.units[t.index()];
+        // Spent and released, still listed (not removed: the snapshot shows its run).
+        assert!(!u.alive && u.released && !u.removed, "{t:?}");
+        assert!(!kept.units[t.index()].released);
+    }
+    // The boat's rows stay; the merchant's until her wreck is at rest.
+    assert!(!state.units[boat.index()].released);
+}
+
 // --- Run programmes: FaT ladder, LuT zig-zag, acoustic homing -------------------------
 
 fn class_with(name: &str, guidance: Guidance, speeds: &[(f64, f64)]) -> UnitClass {

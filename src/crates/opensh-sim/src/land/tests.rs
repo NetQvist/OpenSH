@@ -172,3 +172,18 @@ fn removed_groups_stop_firing() {
     assert!(run(&mut state, 30).is_empty());
     assert_eq!(state.land.active().count(), 0);
 }
+
+#[test]
+fn a_removed_group_takes_its_lights_along() {
+    let mut state = scene(3000.0, 1.0, Side::Allies);
+    let mut light = site_of(&spec("CDSearchLight", Side::Allies, 1500.0), &[]).unwrap();
+    light.group = 8;
+    state.land.sites.push(light);
+    crate::searchlight::add_site(&mut state, 1);
+    // The battery's group (7) goes: the other group's light stays.
+    assert_eq!(remove_group(&mut state, 7), 1);
+    assert_eq!(crate::searchlight::count(&state), 1);
+    // Its own group goes: the light's row with it.
+    assert_eq!(remove_group(&mut state, 8), 1);
+    assert_eq!(crate::searchlight::count(&state), 0);
+}

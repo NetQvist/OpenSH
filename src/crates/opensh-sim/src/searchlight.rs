@@ -123,6 +123,23 @@ pub fn add_site(state: &mut SimState, site: usize) {
     });
 }
 
+impl SearchlightState {
+    /// A ship taken out of the scenario for good or a wreck at rest
+    /// (`SimState::release_unit`): her lights go. A light whose ship is not alive and in play
+    /// burns no more ([`update`]), so only the list was growing (a patrol kept every escort's
+    /// lights it ever streamed in, and walked them every tick).
+    pub(crate) fn release(&mut self, id: UnitId) {
+        self.lights.retain(|l| l.unit != Some(id.0));
+    }
+
+    /// The lights of land sites `gone` names (taken out of play for good,
+    /// [`crate::land::remove_group`]) go: such a site's light burns no more.
+    pub(crate) fn release_sites(&mut self, gone: impl Fn(usize) -> bool) {
+        self.lights
+            .retain(|l| l.site.is_none_or(|s| !gone(s as usize)));
+    }
+}
+
 /// The lights of the ships in `state` (for tests and tools).
 pub fn count(state: &SimState) -> usize {
     state.searchlights.lights.len()
@@ -322,6 +339,20 @@ mod tests {
         far.sensors.force_hold(UnitId(1), UnitId(0));
         update(&mut far);
         assert_eq!(far.searchlights.lights[0].target, None);
+    }
+
+    #[test]
+    fn a_ship_removed_for_good_takes_her_lights_along() {
+        let mut s = scene(0.0, 1500.0);
+        // Another ship's light stays.
+        s.searchlights.lights.push(Searchlight {
+            unit: Some(0),
+            node: "L01".into(),
+            ..Searchlight::default()
+        });
+        crate::mission::remove_units(&mut s, &[UnitId(1)]);
+        assert_eq!(count(&s), 1);
+        assert_eq!(s.searchlights.lights[0].unit, Some(0));
     }
 
     #[test]

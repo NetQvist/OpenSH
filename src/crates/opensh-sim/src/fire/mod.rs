@@ -282,6 +282,13 @@ impl FireState {
         }
     }
 
+    /// Nothing burns on a unit and no ignition waits for it (`SimState::release_spent`).
+    pub(crate) fn idle(&self, id: UnitId) -> bool {
+        self.rows
+            .get(id.index())
+            .is_none_or(|r| r.fires.iter().all(Option::is_none) && r.pending.is_empty())
+    }
+
     /// The fires burning on a unit.
     pub fn spots(&self, id: UnitId) -> Vec<FireSpot> {
         let Some(r) = self.rows.get(id.index()) else {

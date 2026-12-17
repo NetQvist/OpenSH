@@ -2,7 +2,8 @@
 //! weather → daylight → detail levels → orders → AI (helmsmen, convoys, then escorts) → physics → sea floor → collisions → hazards (mines, nets, survivors) → aircraft → weapons → guns → land → searchlights → ASW (depth
 //! charges, aircraft stores in the water) → convoys' reactions → damage → AI alarm → fire → sensors → TDC → supplies (fuel,
 //! air) → crew → mission
-//! script (objectives, triggers, events), then attention (reads the tick's events, changes no state).
+//! script (objectives, triggers, events) → the spent units' release (`SimState::release_spent`),
+//! then attention (reads the tick's events, changes no state).
 
 use crate::command::{Command, Order};
 use crate::event::SimEvent;
@@ -126,6 +127,9 @@ pub fn step_probed<P: StepProbe>(
     probe.after("crew");
     crate::mission::script::update(state, events);
     probe.after("mission");
+    // The spent torpedoes and the wrecks at rest give back their rows (changes nothing
+    // that runs).
+    state.release_spent();
     attention::update(state, first, events);
     probe.after("attention");
     state.tick = state.tick.next();
