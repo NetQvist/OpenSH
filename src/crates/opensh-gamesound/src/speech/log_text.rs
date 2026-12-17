@@ -312,7 +312,7 @@ fn hydrophone_text(m: &Messages, r: HydrophoneReport) -> String {
                 &[
                     m.contact_class(c.class),
                     m.contact_speed(c.speed),
-                    m.contact_aspect(c.closing),
+                    m.contact_aspect(c.aspect),
                     &bearing_digits(c.bearing),
                     m.sonar_range(c.range),
                 ],
@@ -331,7 +331,7 @@ fn hydrophone_text(m: &Messages, r: HydrophoneReport) -> String {
                 m.contact_class(c.class),
                 &bearing_digits(c.bearing),
                 m.contact_speed(c.speed),
-                m.contact_aspect(c.closing),
+                m.contact_aspect(c.aspect),
             ],
         ),
         HydrophoneReport::NowOn(c) => m.line(
@@ -340,7 +340,7 @@ fn hydrophone_text(m: &Messages, r: HydrophoneReport) -> String {
                 m.contact_class(c.class),
                 &bearing_digits(c.bearing),
                 m.contact_speed(c.speed),
-                m.contact_aspect(c.closing),
+                m.contact_aspect(c.aspect),
             ],
         ),
         HydrophoneReport::Lost { class, bearing } => m.line(

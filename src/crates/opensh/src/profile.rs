@@ -156,9 +156,10 @@ impl SetRules {
 
 /// The officers' report rules of a data set (`opensh_gamesound::events::ReportRules`): profile
 /// `[REPORTS]` `RangeSteps` ("bound:step" pairs in metres, ascending, then the step beyond
-/// the last bound), `SmokeRange` (m), `SmokeGroup` (ships) and the visibility report's
-/// depths `VisibilityHiddenBelow` / `VisibilityClearBelow` (m). The data has no answer;
-/// stock: none.
+/// the last bound), `SmokeInterval` (hours between smoke reports; empty: none),
+/// `SmokeGroup` (ships), `IncomingTorpedo` (the aircraft homing-torpedo warning) and the
+/// visibility report's depths `VisibilityHiddenBelow` / `VisibilityClearBelow` (m). The
+/// data has no answer; stock: none.
 pub fn report_rules(settings: &ProfileSettings) -> opensh_gamesound::events::ReportRules {
     let mut rules = opensh_gamesound::events::ReportRules::default();
     if let Some(r) = settings.get_list("REPORTS", "RangeSteps") {
@@ -183,18 +184,22 @@ pub fn report_rules(settings: &ProfileSettings) -> opensh_gamesound::events::Rep
             *slot = Some(r.value);
         }
     }
-    let range = settings
-        .get_f64("REPORTS", "SmokeRange")
+    let interval = settings
+        .get_f64("REPORTS", "SmokeInterval")
         .filter(|r| r.value > 0.0);
-    if let Some(r) = range {
-        log_value("SmokeRange", &r);
+    if let Some(r) = interval {
+        log_value("SmokeInterval", &r);
         let group = settings
             .get_i64("REPORTS", "SmokeGroup")
             .map_or(2, |g| g.value.max(1) as usize);
         rules.smoke = Some(opensh_gamesound::events::SmokeRule {
-            range: r.value,
             group,
+            interval: r.value * 3600.0,
         });
+    }
+    if let Some(r) = settings.get_bool("REPORTS", "IncomingTorpedo") {
+        log_value("IncomingTorpedo", &r);
+        rules.incoming_torpedo = r.value;
     }
     rules
 }

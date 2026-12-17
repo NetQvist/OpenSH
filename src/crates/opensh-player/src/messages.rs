@@ -10,7 +10,9 @@ use opensh_formats::menu::StringTable;
 use opensh_formats::text::decode_cp1252;
 use opensh_sim::crew::{Compartment, CrewRefusal};
 use opensh_sim::damage::BoatSystem;
-use opensh_sim::sensors::acoustic::{ContactClass, RangeClass, SoundContactView, SpeedClass};
+use opensh_sim::sensors::acoustic::{
+    Aspect, ContactClass, RangeClass, SoundContactView, SpeedClass,
+};
 use opensh_vfs::Vfs;
 
 /// Range class limits when `Contacts.cfg` is missing (metres: short, medium, long).
@@ -92,6 +94,8 @@ pub mod id {
     pub const WARSHIP: u32 = 821;
     /// Contact class word: merchant.
     pub const MERCHANT: u32 = 822;
+    /// Aspect word: constant distance.
+    pub const CONSTANT_DISTANCE: u32 = 840;
     /// Aspect word: closing.
     pub const CLOSING: u32 = 841;
     /// Aspect word: opening.
@@ -481,7 +485,7 @@ impl Messages {
             &[
                 self.contact_class(c.class),
                 self.contact_speed(c.speed),
-                self.contact_aspect(c.closing),
+                self.contact_aspect(c.aspect),
                 &bearing_digits(c.bearing),
                 self.range_class_word(c.range),
             ],
@@ -508,12 +512,12 @@ impl Messages {
         self.text(id::SPEED_WORDS + slot)
     }
 
-    /// The aspect word (closing or opening).
-    pub fn contact_aspect(&self, closing: bool) -> &str {
-        self.text(if closing {
-            id::CLOSING
-        } else {
-            id::MOVING_AWAY
+    /// The aspect word (840–842).
+    pub fn contact_aspect(&self, aspect: Aspect) -> &str {
+        self.text(match aspect {
+            Aspect::Closing => id::CLOSING,
+            Aspect::MovingAway => id::MOVING_AWAY,
+            Aspect::Constant => id::CONSTANT_DISTANCE,
         })
     }
 

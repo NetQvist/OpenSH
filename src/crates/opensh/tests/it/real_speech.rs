@@ -291,6 +291,7 @@ fn attack_script() -> Vec<(f64, Report, Mood, Channel)> {
         class: ContactClass::Merchant,
         speed: SpeedClass::Slow,
         closing: true,
+        aspect: opensh_sim::sensors::acoustic::Aspect::Closing,
         range: RangeClass::Medium,
     };
     let calm = Mood::Calm;

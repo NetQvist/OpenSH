@@ -145,7 +145,7 @@ impl Report {
                     ContactClass::Warship => "Warship",
                     ContactClass::Merchant => "Merchant",
                 }),
-                P(if c.closing { "Closing" } else { "Moving_away" }),
+                P(aspect_phrase(c.aspect)),
                 number(Some("Bearing"), whole_degrees(c.bearing), 3, None),
                 P(range_phrase(c.range)),
             ],
@@ -154,14 +154,14 @@ impl Report {
             Self::Hydrophone(HydrophoneReport::Nearest { contact: c, .. }) => vec![
                 P("Contact"),
                 P(contact_class_phrase(c.class)),
-                P(if c.closing { "Closing" } else { "Moving_away" }),
+                P(aspect_phrase(c.aspect)),
                 number(Some("Bearing"), whole_degrees(c.bearing), 3, None),
                 P(range_phrase(c.range)),
             ],
             Self::Hydrophone(HydrophoneReport::Following(c) | HydrophoneReport::NowOn(c)) => {
                 vec![
                     P(contact_class_phrase(c.class)),
-                    P(if c.closing { "Closing" } else { "Moving_away" }),
+                    P(aspect_phrase(c.aspect)),
                     number(Some("Bearing"), whole_degrees(c.bearing), 3, None),
                 ]
             }

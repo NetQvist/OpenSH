@@ -215,6 +215,7 @@ pub(super) fn describe(
         class,
         speed: cfg.speed_class(class, t.last_velocity.length()),
         closing,
+        aspect: super::aspect_of(t.last_velocity, -d),
         range: cfg.range_class(range),
     }
 }

@@ -134,72 +134,157 @@ fn mission_events_become_log_lines() {
 #[test]
 fn mod_added_lines_have_their_situations() {
     let mut log = test_log();
-    let mut s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
-    // An enemy torpedo 3 km north running south, at the boat; another running away.
-    let torpedo = |id: u32, heading: f64| UnitView {
-        id: UnitId(id),
-        kind: UnitKind::Torpedo,
-        side: opensh_sim::Side::Allies,
-        position: glam::DVec3::new(0.0, 0.0, -3000.0),
-        heading,
-        alive: true,
-        ..UnitView::default()
-    };
-    s.units.push(torpedo(2, std::f64::consts::PI));
-    s.units.push(torpedo(3, 0.0));
-    let fired = |t: u32| {
+    let s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
+    // A ship's torpedo gives no warning; an aircraft's homing torpedo is "incoming" in
+    // the packs, its own line in stock.
+    let fired = event(
+        1,
+        SimEventKind::TorpedoFired {
+            shooter: UnitId(1),
+            torpedo: UnitId(2),
+            tube: 0,
+        },
+    );
+    assert!(log.reports_of(&fired, &s).is_empty());
+    let dropped = event(
+        1,
+        SimEventKind::HomingTorpedoDropped {
+            aircraft: UnitId(1),
+            target: UnitId(0),
+        },
+    );
+    assert_eq!(
+        log.reports_of(&dropped, &s),
+        vec![Report::HomingTorpedoDropped]
+    );
+    log.set_rules(ReportRules {
+        incoming_torpedo: true,
+        ..ReportRules::default()
+    });
+    assert_eq!(log.reports_of(&dropped, &s), vec![Report::IncomingTorpedo]);
+    // Smoke (the packs' rule): the first sighting of a ship in a group is smoke, then
+    // not again within the interval; a lone ship, a hazy day, the night and stock: none.
+    let seen = |tick: u64| {
         event(
-            1,
-            SimEventKind::TorpedoFired {
-                shooter: UnitId(1),
-                torpedo: UnitId(t),
-                tube: 0,
+            tick,
+            SimEventKind::ContactGained {
+                observer: UnitId(0),
+                target: UnitId(1),
             },
         )
     };
-    assert_eq!(log.reports_of(&fired(2), &s), vec![Report::IncomingTorpedo]);
-    assert!(log.reports_of(&fired(3), &s).is_empty());
-    // Smoke (the packs' rule): a group of ships beyond sight is reported once; a lone
-    // ship or a hazy day gives none; stock reports none.
-    let mut far = snap(2, player(EngineOrder::Stop, None, 0.0), 0.0, Vec::new());
+    let mut far = snap(
+        2,
+        player(EngineOrder::Stop, None, 0.0),
+        0.0,
+        vec![ContactView {
+            target: UnitId(1),
+            bearing: 0.0,
+            range: 9_000.0,
+        }],
+    );
     if let Some(p) = far.player.as_mut() {
         p.surfaced = true;
     }
-    far.units[1].position = glam::DVec3::new(0.0, 0.0, -20_000.0);
+    far.units[1].position = glam::DVec3::new(0.0, 0.0, -9_000.0);
     let rules = ReportRules {
         smoke: Some(SmokeRule {
-            range: 25_000.0,
             group: 2,
+            interval: 12.0 * 3600.0,
         }),
         ..ReportRules::default()
     };
-    let smoke = |log: &mut EventLog, s: &Snapshot| {
-        log.smoke_next = 0.0;
-        log.observe(s);
+    let smoke = |log: &mut EventLog, s: &Snapshot, tick: u64| {
+        let mut log = log.clone();
+        log.extend(&[seen(tick)], Some(s));
         log.take_spoken()
             .iter()
             .filter(|(_, r)| *r == Report::SmokeOnHorizon)
             .count()
     };
-    let mut packs = log.clone();
+    let mut packs = test_log();
     packs.set_rules(rules);
-    assert_eq!(smoke(&mut packs, &far), 0);
+    assert_eq!(smoke(&mut packs, &far, 2), 0, "a lone ship");
     far.units.push(UnitView {
         id: UnitId(5),
-        position: glam::DVec3::new(1_000.0, 0.0, -20_000.0),
+        position: glam::DVec3::new(1_000.0, 0.0, -9_000.0),
         ..far.units[1].clone()
     });
     let mut hazy = packs.clone();
     hazy.set_visibility(3_000.0);
-    far.weather = None;
-    assert_eq!(smoke(&mut hazy, &far), 0);
-    assert_eq!(smoke(&mut log, &far), 0);
+    assert_eq!(smoke(&mut hazy, &far, 2), 0);
+    assert_eq!(smoke(&mut test_log(), &far, 2), 0, "stock");
     let mut dark = packs.clone();
     dark.set_night(true);
-    assert_eq!(smoke(&mut dark, &far), 0, "by day only");
-    assert_eq!(smoke(&mut packs, &far), 1);
-    assert_eq!(smoke(&mut packs, &far), 0);
+    assert_eq!(smoke(&mut dark, &far, 2), 0, "by day only");
+    assert_eq!(smoke(&mut packs, &far, 2), 1);
+    packs.extend(&[seen(2)], Some(&far));
+    let later = Snapshot {
+        tick: Tick(3 * u64::from(TICKS_PER_SECOND) * 3600),
+        ..far.clone()
+    };
+    packs.take_spoken();
+    assert_eq!(smoke(&mut packs, &later, 3), 0, "within the interval");
     assert_eq!(rules_rounding().round_range(1_234.0), 1_200);
+}
+
+#[test]
+fn a_contact_is_reported_once_by_its_first_sense() {
+    use opensh_sim::sensors::acoustic::{ContactClass, RangeClass, SoundContactView, SpeedClass};
+    let mut log = test_log();
+    let mut s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
+    let heard = SoundContactView {
+        target: UnitId(1),
+        bearing: 0.0,
+        class: ContactClass::Merchant,
+        speed: SpeedClass::Slow,
+        closing: true,
+        aspect: opensh_sim::sensors::acoustic::Aspect::Closing,
+        range: RangeClass::Long,
+    };
+    let sound = |tick: u64| {
+        event(
+            tick,
+            SimEventKind::SoundContact {
+                observer: UnitId(0),
+                contact: heard,
+            },
+        )
+    };
+    let gained = |tick: u64| {
+        event(
+            tick,
+            SimEventKind::ContactGained {
+                observer: UnitId(0),
+                target: UnitId(1),
+            },
+        )
+    };
+    // Heard and seen in the same moment: the lookouts' report only.
+    log.observe(&s);
+    s.contacts.push(ContactView {
+        target: UnitId(1),
+        bearing: 0.0,
+        range: 2_000.0,
+    });
+    log.observe(&s);
+    log.extend(&[sound(1), gained(1)], Some(&s));
+    let spoken = log.take_spoken();
+    assert_eq!(spoken.len(), 1, "{spoken:?}");
+    assert!(matches!(spoken[0].1, Report::Spotted { .. }));
+    // Held: heard again with new words, or seen by another sense, nothing is said.
+    log.observe(&s);
+    log.extend(&[sound(2)], Some(&s));
+    assert!(log.take_spoken().is_empty());
+    // Dropped by every sense, then heard: a new contact.
+    s.contacts.clear();
+    log.observe(&s);
+    if let Some(p) = s.player.as_mut() {
+        p.sound_contacts.push(heard);
+    }
+    log.observe(&s);
+    log.extend(&[sound(900)], Some(&s));
+    assert_eq!(log.take_spoken().len(), 1);
 }
 
 fn rules_rounding() -> ReportRules {
@@ -479,6 +564,7 @@ fn the_sound_man_pauses_while_the_player_listens() {
             class: ContactClass::Warship,
             speed: SpeedClass::Fast,
             closing: true,
+            aspect: opensh_sim::sensors::acoustic::Aspect::Closing,
             range: RangeClass::Medium,
         },
     };

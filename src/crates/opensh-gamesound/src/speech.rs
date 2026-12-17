@@ -26,7 +26,7 @@ use opensh_core::angle::compass_degrees;
 use opensh_sim::EngineOrder;
 use opensh_sim::crew::{CrewRefusal, CrewView, Post};
 use opensh_sim::damage::BoatSystem;
-use opensh_sim::sensors::acoustic::{ContactClass, RangeClass, SoundContactView};
+use opensh_sim::sensors::acoustic::{Aspect, ContactClass, RangeClass, SoundContactView};
 use opensh_sim::sensors::periscope::{Scope, StopReason};
 use opensh_sim::snapshot::PlayerView;
 

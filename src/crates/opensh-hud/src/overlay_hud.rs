@@ -261,11 +261,7 @@ fn contact_lines(snap: &Snapshot, m: &Messages, lines: &mut Vec<String>) {
                         "{class} {:03.0} {} {}",
                         compass_degrees(c.bearing),
                         m.range_class_word(c.range),
-                        m.text(if c.closing {
-                            id::CLOSING
-                        } else {
-                            id::MOVING_AWAY
-                        })
+                        m.contact_aspect(c.aspect)
                     )
                 })
                 .collect();

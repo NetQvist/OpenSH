@@ -56,9 +56,14 @@ fn tuning_from_the_built_in_profiles() {
     // The living world: stock has no orders, packs, kill reports, fog grounding or
     // pack U-tanker rules (the observer, 2026-12-14); the packs as their documents say.
     let world = |id| world_rules(&ProfileSettings::built_in(id));
+    // Stock: 12 hours between the player's contact reports
+    // (twoteam/crew_reports_spec_two_team.md 9.2 (A)).
     assert_eq!(
         world(ProfileId::Stock),
-        opensh_campaign::world::WorldRules::default()
+        opensh_campaign::world::WorldRules {
+            contact_report_interval_min: Some(720.0),
+            ..Default::default()
+        }
     );
     let (o, g) = (world(ProfileId::Oae), world(ProfileId::Gwx));
     assert_eq!(o.contact_report_interval_min, Some(55.0));

@@ -46,8 +46,6 @@ const BATTERY_STEPS: [u32; 3] = [30, 20, 10];
 /// thresholds; mod-pack documentation, clean-room rewrite, `oae/oae-edition-manual`: the
 /// engineer reports half fuel and critical fuel).
 const SUPPLY_STEPS: [u32; 3] = [50, 25, 10];
-/// Seconds of game time between two looks for smoke on the horizon (*our choice*).
-const SMOKE_CHECK_SECONDS: f64 = 30.0;
 
 /// The officers' report rules a data set brings (the profile's `[REPORTS]`,
 /// given to [`EventLog::new`]); `Default` is stock: ranges as measured, no smoke report.
@@ -59,9 +57,13 @@ pub struct ReportRules {
     pub range_steps: Vec<(f64, f64)>,
     /// The step beyond the last bound.
     pub range_step_beyond: f64,
-    /// The watch officer reports a group's smoke before its ships are in sight (`None`:
-    /// never, stock).
+    /// The watch officer reports smoke on the horizon in place of a first sighting
+    /// (`None`: never, stock).
     pub smoke: Option<SmokeRule>,
+    /// The packs' incoming-torpedo warning: an aircraft's homing torpedo dropped at the
+    /// boat is "Incoming torpedo" (twoteam/crew_reports_spec_two_team.md 10.2 (A));
+    /// `false` (stock): the drop's own line. Ship-launched torpedoes give no warning.
+    pub incoming_torpedo: bool,
     /// The packs' visibility report in the noise meter's place: hidden while the keel is
     /// deeper than this (m; GWX about periscope depth). `None`: never hidden.
     pub visibility_hidden_below: Option<f64>,
@@ -70,16 +72,18 @@ pub struct ReportRules {
     pub visibility_clear_below: Option<f64>,
 }
 
-/// The "smoke on the horizon" report: a group of at least [`SmokeRule::group`] non-Axis
-/// ships within `CONVOY_RADIUS` of each other, one of them within
-/// [`SmokeRule::range`] of the surfaced boat but none of them a contact yet, in good
-/// visibility (`SMOKE_VISIBILITY`); once per group.
+/// The packs' "smoke on the horizon" report (twoteam/crew_reports_spec_two_team.md 10.1
+/// (A)): a new contact that would be "Ship spotted" is reported as smoke instead, by day,
+/// with the boat surfaced, in clear weather or light fog, when the ship sails in a group of
+/// at least [`SmokeRule::group`] enemy ships within `CONVOY_RADIUS` of her, and not within
+/// [`SmokeRule::interval`] of the last smoke report. No range limit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SmokeRule {
-    /// How far the smoke is seen (m; *our choice*, the packs give no distance).
-    pub range: f64,
-    /// Ships that make a group (the packs: two).
+    /// Ships that make a group (the packs' documents: two or more).
     pub group: usize,
+    /// Least game seconds between two smoke reports (the profile's `SmokeInterval` hours;
+    /// twoteam/crew_reports_spec_two_team.md 10.1 (A): 12 h).
+    pub interval: f64,
 }
 
 impl ReportRules {
@@ -160,10 +164,13 @@ pub struct EventLog {
     spoken: VecDeque<(Tick, Report)>,
     /// The data set's report rules.
     rules: ReportRules,
-    /// Ships whose group's smoke was reported.
-    smoke_seen: std::collections::HashSet<UnitId>,
-    /// Game time (s) of the next look for smoke.
-    smoke_next: f64,
+    /// Game time (s) of the last smoke report.
+    smoke_last: Option<f64>,
+    /// The units the boat's senses (lookouts, radar, hydrophone) held at the last
+    /// [`observe`](EventLog::observe) and at the one before: a contact is reported only
+    /// when it is new to all of them (twoteam/crew_reports_spec_two_team.md 2.1 (A)).
+    held: std::collections::HashSet<UnitId>,
+    held_before: std::collections::HashSet<UnitId>,
     /// Night (the sun below the game's night elevation): no smoke is seen.
     night: bool,
     /// The player mans the hydrophone: the sound man's automatic contact reports pause
@@ -186,7 +193,24 @@ fn unit(snapshot: &Snapshot, id: UnitId) -> Option<&UnitView> {
     snapshot.unit(id)
 }
 
-/// True if `id` is a unit on another side than the player's (not neutral).
+/// A player's sense gaining a contact: the target and the sense's rank in the order the
+/// first report is taken (lookouts 0, radar 1, hydrophone 3;
+/// twoteam/crew_reports_spec_two_team.md 2.3 (A)).
+fn contact_gain(event: &SimEvent, snapshot: &Snapshot) -> Option<(UnitId, u8)> {
+    match &event.kind {
+        SimEventKind::ContactGained { observer, target } if is_player(snapshot, *observer) => {
+            Some((*target, 0))
+        }
+        SimEventKind::RadarContact { observer, contact } if is_player(snapshot, *observer) => {
+            Some((contact.target, 1))
+        }
+        SimEventKind::SoundContact { observer, contact } if is_player(snapshot, *observer) => {
+            Some((contact.target, 3))
+        }
+        _ => None,
+    }
+}
+
 /// Whose a unit is, seen from the player's side (a friend without a player).
 fn allegiance(snapshot: &Snapshot, id: UnitId) -> Allegiance {
     let player = snapshot.player.as_ref().and_then(|p| unit(snapshot, p.id));
@@ -215,35 +239,14 @@ const STAR_SHELL_SEEN: f64 = 12_000.0;
 /// Range within which a hedgehog salvo's splashes are heard or seen (m). *Guess.*
 const HEDGEHOG_HEARD: f64 = 3_000.0;
 
-/// An enemy torpedo is reported as incoming if it runs within this angle of the bearing to
-/// the boat (radians; *our choice*, 15 degrees) ...
-const INCOMING_ANGLE: f64 = 0.262;
-/// ... and starts within this range (m; *guess*: what the hydrophone hears of a torpedo).
-const INCOMING_HEARD: f64 = 6_000.0;
-/// Visibility (m) from which a far convoy shows as smoke on the horizon (*our choice*).
+/// The highest mission fog level (0 none, 1 light) in which smoke on the horizon is seen
+/// (twoteam/crew_reports_spec_two_team.md 10.1 (A): "the two lowest steps").
+const SMOKE_FOG_LEVEL: i64 = 1;
+/// Without a weather model: the visibility (m) from which smoke is seen (*our choice*).
 const SMOKE_VISIBILITY: f64 = 10_000.0;
 /// Ships within this range of each other make a group for the smoke report (m; *our
 /// choice*).
 const CONVOY_RADIUS: f64 = 4_000.0;
-
-/// True if `torpedo` starts within [`INCOMING_HEARD`] of the player's boat, heading for it.
-fn torpedo_incoming(snapshot: &Snapshot, torpedo: UnitId) -> bool {
-    let (Some(t), Some(p)) = (
-        unit(snapshot, torpedo),
-        snapshot.player.as_ref().and_then(|p| unit(snapshot, p.id)),
-    ) else {
-        return false;
-    };
-    let (dx, dz) = (p.position.x - t.position.x, p.position.z - t.position.z);
-    if dx.hypot(dz) > INCOMING_HEARD {
-        return false;
-    }
-    // Engine frame: north = -Z, east = +X.
-    let bearing = dx.atan2(-dz);
-    let off = (bearing - t.heading + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
-        - std::f64::consts::PI;
-    off.abs() <= INCOMING_ANGLE
-}
 
 /// True if `torpedo` was launched by the player's boat.
 fn own_torpedo(snapshot: &Snapshot, torpedo: UnitId) -> bool {
@@ -417,7 +420,18 @@ impl EventLog {
         let Some(snapshot) = snapshot else {
             return;
         };
-        for e in events {
+        // Per target newly held in this batch: the first sense in the order lookouts,
+        // radar, hydrophone (and the earliest event of it).
+        let mut first: std::collections::HashMap<UnitId, (u8, usize)> = Default::default();
+        for (k, e) in events.iter().enumerate() {
+            if let Some((target, rank)) = contact_gain(e, snapshot) {
+                let best = first.entry(target).or_insert((rank, k));
+                if rank < best.0 {
+                    *best = (rank, k);
+                }
+            }
+        }
+        for (k, e) in events.iter().enumerate() {
             match e.kind {
                 SimEventKind::EquipmentDamaged {
                     unit, slot, status, ..
@@ -438,7 +452,30 @@ impl EventLog {
                 }
                 _ => {}
             }
+            // One report per new contact, by the first sense that holds it
+            // (twoteam/crew_reports_spec_two_team.md 2.1, 2.3 (A)).
+            if let Some((target, rank)) = contact_gain(e, snapshot)
+                && (self.held_before.contains(&target)
+                    || first
+                        .get(&target)
+                        .is_some_and(|&(r, i)| (r, i) != (rank, k)))
+            {
+                continue;
+            }
             for r in self.reports_of(e, snapshot) {
+                let r = match (r, contact_gain(e, snapshot)) {
+                    (
+                        Report::Spotted {
+                            kind: Sighting::Ship,
+                            ..
+                        },
+                        Some((target, 0)),
+                    ) if self.smoke_due(snapshot, target) => {
+                        self.smoke_last = Some(snapshot.tick.seconds());
+                        Report::SmokeOnHorizon
+                    }
+                    (r, _) => r,
+                };
                 self.report(e.tick, r);
             }
             for line in self.mission_lines(e) {

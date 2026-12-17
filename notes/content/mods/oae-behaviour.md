@@ -121,7 +121,7 @@ unknown.
 
 | Behaviour | Data | OpenSH | Conf. |
 |---|---|---|---|
-| "Smoke on the horizon": a spoken and console report when a group of two or more non-Axis ships is first in sight of the surfaced boat in clear or lightly misty weather by day | no such line in the OAE menu text (D) | done: **profile** `[REPORTS] SmokeRange=25000` (our choice), `SmokeGroup=2`; the pack's voice file at the speech folder's root (`WaO_K_` line), our English text; "by day": not at night (the game's sun clock, `EventLog::set_night`) (`documentation/game/event-log.md`) | S, D |
+| "Smoke on the horizon": a spoken and console report when a group of two or more non-Axis ships is first in sight of the surfaced boat in clear or lightly misty weather by day | no such line in the OAE menu text (D) | done: **profile** `[REPORTS] SmokeInterval=12` (in place of a first "Ship spotted", at most every 12 h; twoteam/crew_reports_spec_two_team.md 10.1 (A)), `SmokeGroup=2`; the pack's voice file at the speech folder's root (`WaO_K_` line), our English text; "by day": not at night (the game's sun clock, `EventLog::set_night`) (`documentation/game/event-log.md`) | S, D |
 | CAM ships: the catapult fighter is spent after up to five searches (up to 10 game hours) and stays spent until a reload | no catapult merchants or their fighter in the OAE data (D): inert | nothing to do | S, D |
 | Shallow-water asdic: the hull area an echo needs grows as the sea gets shallower (over 150 m: 100 m²; over 100 m: 150; over 50 m: 200; shallower: 300); needs the ship-speed rule | the asdic minimum surfaces of the AI sensor library (not checked: OpenSH's sonar reader does not keep them) | no (follow-up) | S |
 | Ship speeds (not the player's) fall with the wind speed in storms | – | no (follow-up) | S |

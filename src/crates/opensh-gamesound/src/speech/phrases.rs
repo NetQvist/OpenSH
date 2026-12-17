@@ -11,6 +11,15 @@ pub(super) fn range_phrase(r: RangeClass) -> &'static str {
     }
 }
 
+/// The sound man's aspect word (the voice lines of 840–842).
+pub(super) fn aspect_phrase(a: Aspect) -> &'static str {
+    match a {
+        Aspect::Closing => "Closing",
+        Aspect::MovingAway => "Moving_away",
+        Aspect::Constant => "Constant_distance",
+    }
+}
+
 /// The sound man's class word (`Message_SO.cfg` message 1).
 pub(super) fn contact_class_phrase(c: ContactClass) -> &'static str {
     match c {

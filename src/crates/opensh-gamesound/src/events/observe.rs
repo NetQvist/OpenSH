@@ -1,5 +1,5 @@
 //! Reports from the boat's state rather than from events: ordered depth reached, tubes
-//! reloaded, silent running, flooding, depth, supplies, smoke on the horizon, and the
+//! reloaded, silent running, flooding, depth, supplies, the contacts held, and the
 //! chief engineer's answers.
 
 use super::*;
@@ -45,7 +45,7 @@ impl EventLog {
         if let Some(w) = &snapshot.weather {
             self.visibility = Some(w.visibility_m);
         }
-        self.observe_smoke(snapshot);
+        self.observe_held(snapshot);
         let Some(p) = snapshot.player.as_ref() else {
             return;
         };
@@ -88,50 +88,57 @@ impl EventLog {
         self.observe_status(snapshot);
     }
 
-    /// The smoke of a group of ships beyond sight ([`SmokeRule`]): reported once per
-    /// group, looked for every [`SMOKE_CHECK_SECONDS`].
-    fn observe_smoke(&mut self, snapshot: &Snapshot) {
+    /// Whether a new "Ship spotted" of `target` is reported as smoke on the horizon
+    /// ([`SmokeRule`]; twoteam/crew_reports_spec_two_team.md 10.1 (A)): the packs' rule,
+    /// by day (the packs' documents), the boat surfaced, clear weather or light fog, the
+    /// ship in a group of enemy ships, the last smoke report long enough ago.
+    pub(super) fn smoke_due(&self, snapshot: &Snapshot, target: UnitId) -> bool {
         let Some(rule) = self.rules.smoke else {
-            return;
+            return false;
         };
-        let now = snapshot.tick.seconds();
-        if now < self.smoke_next {
-            return;
+        if self
+            .smoke_last
+            .is_some_and(|t| snapshot.tick.seconds() - t < rule.interval)
+        {
+            return false;
         }
-        self.smoke_next = now + SMOKE_CHECK_SECONDS;
         let Some(p) = snapshot.player.as_ref() else {
-            return;
+            return false;
         };
-        // By day only (the register's description of the add-on).
-        if self.night || !p.surfaced || self.visibility.is_some_and(|v| v < SMOKE_VISIBILITY) {
-            return;
+        let clear = match &snapshot.weather {
+            Some(w) => opensh_sim::weather::levels_of(&w.conditions).fog <= SMOKE_FOG_LEVEL,
+            None => self.visibility.is_none_or(|v| v >= SMOKE_VISIBILITY),
+        };
+        if self.night || !p.surfaced || !clear || !is_enemy(snapshot, target) {
+            return false;
         }
-        let ships: Vec<&UnitView> = snapshot
+        let Some(ship) = unit(snapshot, target) else {
+            return false;
+        };
+        let group = snapshot
             .units
             .iter()
-            .filter(|u| u.alive && u.kind == UnitKind::Ship && u.side != Side::Axis)
-            .collect();
-        let seen = |u: &UnitView| snapshot.contacts.iter().any(|c| c.target == u.id);
-        for t in &ships {
-            if self.smoke_seen.contains(&t.id)
-                || player_distance(snapshot, t.position).is_none_or(|d| d > rule.range)
-            {
-                continue;
+            .filter(|u| u.alive && u.kind == UnitKind::Ship && is_enemy(snapshot, u.id))
+            .filter(|u| {
+                (u.position.x - ship.position.x).hypot(u.position.z - ship.position.z)
+                    <= CONVOY_RADIUS
+            })
+            .count();
+        group >= rule.group.max(1)
+    }
+
+    /// Notes which units the boat's senses hold now (lookouts, radar, hydrophone); the
+    /// set of the look before is what [`EventLog::extend`] compares new contacts with.
+    fn observe_held(&mut self, snapshot: &Snapshot) {
+        let mut now: std::collections::HashSet<UnitId> =
+            snapshot.contacts.iter().map(|c| c.target).collect();
+        if let Some(p) = snapshot.player.as_ref() {
+            now.extend(p.sound_contacts.iter().map(|c| c.target));
+            if let Some(r) = &p.radar {
+                now.extend(r.contacts.iter().map(|c| c.target));
             }
-            let group: Vec<&&UnitView> = ships
-                .iter()
-                .filter(|u| {
-                    (u.position.x - t.position.x).hypot(u.position.z - t.position.z)
-                        <= CONVOY_RADIUS
-                })
-                .collect();
-            if group.len() < rule.group.max(1) || group.iter().any(|u| seen(u)) {
-                continue;
-            }
-            self.smoke_seen.extend(group.iter().map(|u| u.id));
-            self.report(snapshot.tick, Report::SmokeOnHorizon);
-            return;
         }
+        self.held_before = std::mem::replace(&mut self.held, now);
     }
 
     /// Reports from the boat's state rather than from events: tubes reloaded, silent

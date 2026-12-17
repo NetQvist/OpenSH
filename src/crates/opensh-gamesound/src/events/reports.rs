@@ -34,14 +34,6 @@ impl EventLog {
             SimEventKind::TorpedoCircling { torpedo } if own_torpedo(snapshot, *torpedo) => {
                 one(Report::TorpedoCircling)
             }
-            SimEventKind::TorpedoFired {
-                shooter, torpedo, ..
-            } if !player(*shooter)
-                && is_enemy(snapshot, *shooter)
-                && torpedo_incoming(snapshot, *torpedo) =>
-            {
-                one(Report::IncomingTorpedo)
-            }
             SimEventKind::DecoyLaunched { unit, .. } if player(*unit) => {
                 one(Report::DeployingDecoys)
             }
@@ -125,11 +117,16 @@ impl EventLog {
                 }
             }
             SimEventKind::Pinged { target, .. } if player(*target) => one(Report::Pinging),
+            // Ships and aircraft only (twoteam/crew_reports_spec_two_team.md 4.1 (A)).
             SimEventKind::RadarContact { observer, contact } if player(*observer) => {
-                one(Report::RadarContact {
-                    bearing: whole_degrees(contact.bearing),
-                    range: self.messages.range_class(contact.range),
-                })
+                if matches!(contact.kind, UnitKind::Ship | UnitKind::Aircraft) {
+                    one(Report::RadarContact {
+                        bearing: whole_degrees(contact.bearing),
+                        range: self.messages.range_class(contact.range),
+                    })
+                } else {
+                    Vec::new()
+                }
             }
             SimEventKind::RadarIntercepted { boat, .. } if player(*boat) => {
                 one(Report::RadarDetected)
@@ -190,8 +187,14 @@ impl EventLog {
             SimEventKind::AircraftAttacking { target, .. } if player(*target) => {
                 one(Report::AircraftAttacking)
             }
+            // The packs warn of an aircraft's homing torpedo only; a ship's torpedo gives no
+            // warning (twoteam/crew_reports_spec_two_team.md 10.2 (A)).
             SimEventKind::HomingTorpedoDropped { target, .. } if player(*target) => {
-                one(Report::HomingTorpedoDropped)
+                one(if self.rules.incoming_torpedo {
+                    Report::IncomingTorpedo
+                } else {
+                    Report::HomingTorpedoDropped
+                })
             }
             SimEventKind::AircraftDestroyed { by, .. } if by.is_some_and(player) => {
                 one(Report::AircraftShotDown)

@@ -25,6 +25,7 @@ fn utterances_follow_the_message_slots() {
         class: ContactClass::Warship,
         speed: opensh_sim::sensors::acoustic::SpeedClass::Fast,
         closing: true,
+        aspect: opensh_sim::sensors::acoustic::Aspect::Closing,
         range: RangeClass::Long,
     };
     let u = Report::SoundContact(c).utterance().unwrap();

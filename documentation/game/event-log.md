@@ -7,8 +7,11 @@ white; `src/crates/opensh/src/{events,speech,messages}.rs`; `events/reports.rs` 
 simulation events into reports, `events/observe.rs` watches the boat's state). Every line is a `speech::Report`:
 its text (data string or fallback) and its voice line come from the same report. Roles: CE
 chief engineer, WO watch officer, WE weapons officer, SO sonar man. Sensor and damage reports (string ids of
-`Menu/en_menu.txt`): SO sound contact with type, speed word, closing/moving away, bearing and
-range class (815, 821/822, 4240+, 841/842), "Enemy is pinging us" (598), "Depth charges in
+`Menu/en_menu.txt`): SO sound contact with type, speed word, aspect word, bearing and
+range class (815, 821/822, 4240+, 840–842; the aspect by where the contact points: "Closing!"
+when the boat lies within 60° of its bow, "Moving away!" within 60° of its stern, else
+"Constant distance!", a stopped contact included; `opensh_sim::sensors::acoustic::aspect_of`,
+twoteam/crew_reports_spec_two_team.md 5.4 (D/A)), "Enemy is pinging us" (598), "Depth charges in
 the water" (603), sonar echo (fallback text); CE flooding in a compartment (635 with the
 compartment names 636+ of the hull compartment's location, for a leak and for a
 compartment's flooding rising, `FloodingChanged`; the same line is said once), compartment
@@ -32,7 +35,16 @@ attack" when shells hit it (602), "Enemy ship is ramming us" on a collision with
 (606), "Meediiiiiic!!!" then "Men down on the deck!" when a man of the crew is newly
 wounded or killed (590/591, `game/sound.md` "Casualty calls"); SO "Enemy ship engaging us" when a warship fires at the boat (599). Reports: WO sightings of ships, submarines and aircraft
 ("Ship spotted, sir! Bearing 045! Medium range!", 810–812; the range class comes from the contact
-range limits in `Contacts.cfg` `[ContactRange]`, defaults 1000/3000/20000 m), "Enemy aircraft
+range limits in `Contacts.cfg` `[ContactRange]`, defaults 1000/3000/20000 m), radar contacts of
+ships and aircraft (814; a radar-only submarine is not reported,
+twoteam/crew_reports_spec_two_team.md 4.1 (A)). **One report per new contact**
+(twoteam/crew_reports_spec_two_team.md 2.1–2.3 (A)): a contact is reported only when no sense
+of the boat (lookouts, radar, hydrophone) held it at the look before
+(`EventLog::observe` notes what they hold, `EventLog::extend` compares), by the first sense
+in the order lookouts, radar, hydrophone when several gain it at once; a ship first heard and
+then seen gets the sound report only, and a held sound contact is not reported again when its
+words change. Dropped by every sense (their decay times, `Contacts.cfg`), the next detection
+is a new contact. "Enemy aircraft
 engaging us" (600), "Firing at will" / "Holding fire" for gun orders (1054+, with the
 watch officer's voice lines), "Star shell, sir!" when an escort's star shell burns within
 12 km and the boat can look (surfaced or at periscope depth; *our text and range*); WE
@@ -46,16 +58,19 @@ no data string has one): "Cannot raise the attack periscope, we are too fast, si
 ... periscope" when a raised one comes down), "..., we are diving, sir!", "..., it is out
 of action, sir!"; text only.
 Mod-pack lines (the two files at the root of OAE's and GWX's speech folder; no data file
-names them, so the situations are *our reading*): SO "Incoming torpedo, sir!" when an
-enemy's torpedo is fired from within 6 km running within 15 degrees of the bearing to the
-boat (`IncomingTorpedo`); WO "Smoke on the horizon, sir!" (`SmokeOnHorizon`; the packs
-only, `ReportRules::smoke`, profile `[REPORTS] SmokeRange=25000`, `SmokeGroup=2`): looked
-for every 30 s of game time (`EventLog::observe`), by day (not while the game's sun clock
-says night, `EventLog::set_night`; the register's description), the surfaced boat in
-visibility of at least 10 km, a group of two or more non-Axis ships within 4 km of each other, one of them
-within 25 km and none of them a contact yet, reported once per group *(range, interval and
-group radius our choice)*; neither line has a data string, and stock has no voice file for
-the torpedo line (text only there). Ranges the officers report in metres (the sound man's
+names them): SO "Incoming torpedo, sir!" when an aircraft drops a homing torpedo at the boat
+(`IncomingTorpedo`; the packs only, `ReportRules::incoming_torpedo`, profile `[REPORTS]
+IncomingTorpedo=1`; stock says its own drop line; a ship's torpedo gives no warning in any
+set; twoteam/crew_reports_spec_two_team.md 10.2 (A)); WO "Smoke on the horizon, sir!"
+(`SmokeOnHorizon`; the packs only, `ReportRules::smoke`, profile `[REPORTS]
+SmokeInterval=12`, `SmokeGroup=2`) in place of a new contact's "Ship spotted"
+(twoteam/crew_reports_spec_two_team.md 10.1 (A); no range limit), when it is day (not while
+the game's sun clock says night, `EventLog::set_night`; the packs' documents), the boat is
+surfaced, the weather at the boat is clear or light fog (fog level 0 or 1; without a weather,
+a visibility of at least 10 km), the ship sails with at least one more enemy ship within 4 km
+(the packs' documents: two or more; the radius *ours*), and the last smoke report is 12 game
+hours back; neither line has a data string, and stock has no voice file for the torpedo line
+(text only there). Ranges the officers report in metres (the sound man's
 sonar echo) are rounded by the data set's `ReportRules::range_steps` (profile `[REPORTS]
 RangeSteps`; both packs 50 m to 500 m, 100 m to 2 km, 200 m to 4 km, 500 m to 9 km,
 1000 m to 12 km, 2000 m beyond; stock to the metre; given to `EventLog::new` from `SetRules::reports`). The docking line
@@ -69,7 +84,7 @@ the crew's acknowledgements (`SimEventKind::OrderAcknowledged`, after the crew's
 boat", "Periscope depth", "Snorkel depth" (1033), "New depth 25 meters!" (4427), "Crash
 dive", "Rising/Lowering snorkel!" (4415/4416); only from the acknowledgements (the snapshot
 shows an order at once, the crew answers seconds later: echoing both said the first order
-twice). "Current depth 11 meters" when an ordered depth is reached, "Current depth 20 meters" each time the keel passes a multiple of 10 m on the way down or up, and the depth at once when a depth order is for where she already is (maintain depth; as recorded in the original, `notes/observed/handling/diving.md`). Identical lines are not repeated within 10 s (60 s for pinging,
+twice). "Current depth 11 meters" when an ordered depth is reached, "Current depth 20 meters" each time the keel passes a multiple of 10 m on the way down or up, and the depth at once when a depth order is for where she already is (maintain depth; as recorded in the original, `notes/observed/handling/diving.md`). Identical lines are not repeated within 10 s (*ours*; 60 s for pinging,
 engaging, under attack, spotted and the casualty calls; 30 s for star shells, hedgehogs and uncontrolled
 flooding).
 

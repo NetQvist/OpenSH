@@ -143,6 +143,11 @@ impl Report {
                 class,
                 speed: opensh_sim::sensors::acoustic::SpeedClass::Fast,
                 closing,
+                aspect: if closing {
+                    opensh_sim::sensors::acoustic::Aspect::Closing
+                } else {
+                    opensh_sim::sensors::acoustic::Aspect::MovingAway
+                },
                 range: RangeClass::Long,
             }));
         }
@@ -152,6 +157,7 @@ impl Report {
             class: ContactClass::Warship,
             speed: opensh_sim::sensors::acoustic::SpeedClass::Fast,
             closing: true,
+            aspect: opensh_sim::sensors::acoustic::Aspect::Closing,
             range: RangeClass::Medium,
         };
         for warship in [false, true] {

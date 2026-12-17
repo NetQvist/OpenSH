@@ -72,10 +72,13 @@ base on a career patrol it raises or lowers the victory pennants,
 `Report_nearest_warship_sound_contact` and `Repeat_last_report` have no key in any set, the
 sonar operator's menu gives all six): `opensh::sonar_watch`, the sound man answers with the
 data's lines (4900 "Sweeping!", 4912 / 4922 the nearest (warship) contact, 4913 / 4923 none,
-4919 "Following contact …", then 4920 "… now on Bearing …" when the followed contact's bearing
-has moved 5° or its speed or aspect word changed, at most once a game minute, and 4921 "… lost
-on Bearing …" once it is no longer held: *our choice*, `open-values.md`); the nearest is the
-one with the nearest range word, then the shortest distance. The order is not saved.
+4919 "Following contact …"). Following, he looks every 10 s of game time: with no contact
+followed he takes the nearest one within 25 km heard in the last 30 s (4919) or says 4913 /
+4923 and stops following; then 4920 "… now on Bearing …" only when the bearing in whole
+degrees changed or the speed changed by more than 1 kn since the look before, and 4921 "…
+lost on Bearing …" once it was not heard for 30 s, after which the next look takes a new
+one (twoteam/crew_reports_spec_two_team.md 6.1–6.4 (A); `open-values.md`). The nearest for
+a report order is the nearest held contact. The order is not saved.
 **The packs' officer keys** (`[KEYS] Aliases` of the profiles, onto OpenSH's own command names
 `Raise_radio_aerial` / `Lower_radio_aerial`, `Open_hatches` / `Close_hatches`, `Raise_flag` /
 `Lower_flag`, `Crew_on_deck` / `Crew_off_deck`): OAE's file comments its officer commands'

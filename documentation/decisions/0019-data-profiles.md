@@ -86,8 +86,8 @@ documentation, ADR 0020). A key a profile lacks keeps OpenSH's default, which is
 | `[AIR] OxygenModel`, `RenewableFactor`, `BottledFactor` | the air aboard: stock CO2 build-up, or the packs' oxygen with bottles and its duration factors (`simulation/supplies.md`, "Supplies") | false (CO2, 40 h) | true, 3.5, 1 | true, 2, 2.5 |
 | `[COMPRESSION RULES] RadioMessage`, `FogChange`, `FogChangeNearSurface`, `MinimumKey`, `DialogLaterCap`, `DialogResetHours`, `FatigueUpTo3DRender` | compression on a headquarters message, on fog changes, the Shift+N minimum, the contact dialog after the first, fatigue only up to `3DRender` (`simulation/attention.md`) | none | 16, 16, true, 128, 128, 6, false | –, 16, false, 128, –, –, true |
 | `[CREW] IdleEnginesRest`, `FatigueImmune` | idle engine room as rest space; who the German Cross makes immune to fatigue | false, – | false, officers | true, all |
-| `[REPORTS] RangeSteps`, `SmokeRange`, `SmokeGroup` | officers' ranges rounded; the smoke report's range and group size (`game/event-log.md`) | –, –, 2 | 50 m to 500 m … 2000 m beyond, 25 km, 2 | as OAE |
-| `[REPORTS] ContactReportInterval` | least minutes between the player's contact reports | – | 55 | 25 |
+| `[REPORTS] RangeSteps`, `SmokeInterval`, `SmokeGroup`, `IncomingTorpedo` | officers' ranges rounded; the smoke report's least interval (hours) and group size; the aircraft homing-torpedo warning (`game/event-log.md`) | –, –, 2, – | 50 m to 500 m … 2000 m beyond, 12, 2, on | as OAE |
+| `[REPORTS] ContactReportInterval` | least minutes between the player's contact reports | 720 | 55 | 25 |
 | `[CAMPAIGN WORLD] InterceptOrders`, `Wolfpacks`, `BoatKillReports`, `GroundingFogLevel` | headquarters' intercept orders, the wolfpack and its lines, the other boats' sinkings radioed, fog level grounding the air bases (`campaign/living-world.md`) | false, false, false, – | true, true, false, – | true, true, false, 2 |
 | `[RESUPPLY] PackTanker` | the packs' U-tanker rules instead of stock's | false | true | true |
 | `[LANGUAGES] DefaultVoice` | speech language when the settings file names none | en | de (German speech only) | de |

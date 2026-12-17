@@ -164,6 +164,45 @@ pub enum RangeClass {
     Long,
 }
 
+/// The aspect word of a sound report: where the contact points, not whether the range
+/// falls (twoteam/crew_reports_spec_two_team.md 5.4 (D/A)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Aspect {
+    /// The boat lies within [`ASPECT_CONE_DEG`] of the contact's bow ("Closing!", 841).
+    Closing,
+    /// The boat lies within [`ASPECT_CONE_DEG`] of the contact's stern ("Moving away!", 842).
+    MovingAway,
+    /// Anything else, a contact not moving included ("Constant distance!", 840).
+    #[default]
+    Constant,
+}
+
+/// Half-width of the bow and stern cones of [`Aspect`] (degrees;
+/// twoteam/crew_reports_spec_two_team.md 5.4 (A)).
+pub const ASPECT_CONE_DEG: f64 = 60.0;
+
+/// The aspect of a contact moving with `velocity` (m/s, horizontal) seen from the boat at
+/// `to_boat` from it (m): by the angle between its course and the line to the boat.
+pub fn aspect_of(velocity: glam::DVec3, to_boat: glam::DVec3) -> Aspect {
+    let (v, d) = (
+        glam::DVec2::new(velocity.x, velocity.z),
+        glam::DVec2::new(to_boat.x, to_boat.z),
+    );
+    // Below a hundredth of a knot it points nowhere.
+    if v.length() < 0.005 || d.length() < 1e-6 {
+        return Aspect::Constant;
+    }
+    let cos = v.normalize().dot(d.normalize());
+    let cone = ASPECT_CONE_DEG.to_radians().cos();
+    if cos >= cone {
+        Aspect::Closing
+    } else if cos <= -cone {
+        Aspect::MovingAway
+    } else {
+        Aspect::Constant
+    }
+}
+
 /// A sound contact as the HUD reports it: "Sound contact! `<class>` `<speed>` `<closing>`!
 /// Bearing NNN! `<range>` range!".
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -178,6 +217,8 @@ pub struct SoundContactView {
     pub speed: SpeedClass,
     /// The range is falling.
     pub closing: bool,
+    /// The aspect word ([`aspect_of`]).
+    pub aspect: Aspect,
     /// Range band.
     pub range: RangeClass,
 }
