@@ -181,15 +181,17 @@ pub const ENDURANCE_EXPONENT: f64 = 3.1;
 /// Share of the rated submerged top speed by battery charge (charge, share): the usable
 /// motor power falls as the charge runs down. twoteam/behaviour_spec_two_team.md 1.1 (A):
 /// 50 % about 4/5, 30 % about 2/3, 20 % about 1/2, 10 % under 1/3, 5 % about 1/6; the
-/// 10 % point (0.30) and the full-charge end (1.0 at 100 %, linear from 50 %) are *guess*.
-/// Interpolated linearly between the points.
-pub const BATTERY_SPEED_CURVE: [(f64, f64); 7] = [
+/// 10 % point (0.30) and the top end (the full rated speed from 75 % up, linear from 50 %)
+/// are *guess*: a nearly full battery gives the data's flank speed (a flank run from full
+/// charge reads the data speed for its first hours). Interpolated linearly between the points.
+pub const BATTERY_SPEED_CURVE: [(f64, f64); 8] = [
     (0.0, 0.0),
     (0.05, 1.0 / 6.0),
     (0.10, 0.30),
     (0.20, 0.5),
     (0.30, 2.0 / 3.0),
     (0.50, 0.8),
+    (0.75, 1.0),
     (1.0, 1.0),
 ];
 /// Smallest battery health the drain divides by (a wrecked battery still gives some

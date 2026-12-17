@@ -46,7 +46,7 @@ never writes their height, and leaves pitch/roll to damage while they flood or s
 
 **Battery and top speed.** With limited batteries the submerged (motor) top speed is the
 rated one times a charge factor (`model::BATTERY_SPEED_CURVE`, linear between points;
-twoteam/behaviour_spec_two_team.md 1.1 (A)): 100 % 1, 50 % 4/5, 30 % 2/3, 20 % 1/2, 10 %
+twoteam/behaviour_spec_two_team.md 1.1 (A)): 75 % up 1 (the data's rated speed), 50 % 4/5, 30 % 2/3, 20 % 1/2, 10 %
 0.30, 5 % 1/6, 0 % none. Battery damage (`BoatSystem::Batteries` health) cuts the usable
 capacity: the charge drains that much faster (health floor 0.1). The snorkel and diesels
 are unaffected.

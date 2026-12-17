@@ -661,7 +661,13 @@ pub(crate) fn run_patterns(
         };
         let id = UnitId(i as u32);
         let body = state.bodies[i];
-        if !state.units[i].alive || horizontal_hypot(run.aim - body.position) > OVER_RADIUS {
+        // An escort that is ramming a surfaced boat drops nothing: a charge set to the
+        // shallowest depth would burst under its own stern.
+        let ramming = state.ram.target(id).is_some();
+        if !state.units[i].alive
+            || ramming
+            || horizontal_hypot(run.aim - body.position) > OVER_RADIUS
+        {
             state.asw.rows[i].run = None;
             continue;
         }

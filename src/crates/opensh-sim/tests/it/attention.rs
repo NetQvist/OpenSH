@@ -329,7 +329,8 @@ fn mission_messages_and_status_changes_slow_down() {
     assert_eq!(
         reasons(&events),
         vec![
-            (AttentionReason::MissionMessage { critical: false }, 8),
+            // Every mission message drops to 1x (twoteam/behaviour_spec_two_team.md 1.6 (A)).
+            (AttentionReason::MissionMessage { critical: false }, 1),
             (AttentionReason::MissionMessage { critical: true }, 1),
             (
                 AttentionReason::MissionStatus {

@@ -273,7 +273,8 @@ fn builds_scenario_with_player_origin_and_skips() {
     assert!((body.speed - 8.0 * KNOT).abs() < 1e-12);
     let h = st.ai.helmsman(opensh_sim::UnitId(lead as u32)).unwrap();
     assert_eq!(h.route.waypoints.len(), 2);
-    assert_eq!(h.route.waypoints[1].speed, None, "speed 0 keeps the speed");
+    // A waypoint speed of 0 stops the ship (twoteam/behaviour_spec_two_team.md 9.4a (A)).
+    assert_eq!(h.route.waypoints[1].speed, Some(0.0), "speed 0 stops");
     assert_eq!(
         h.route.waypoints[1].jump.map(|j| (j.to, j.probability)),
         Some((0, 50))

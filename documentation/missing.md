@@ -140,7 +140,7 @@ Gathered from the blocked items above; answers go to `notes/observed/` and then 
 - Career: the barracks at the other starts, the dockyard's other tabs, the awards mode, the
   personnel files; how a later patrol's grid is picked; how emblem rights are earned and shown.
 - Campaign world: any observation of air traffic, contact reports, resupply and other boats.
-- Navigation map: patrol area; warship and stale contacts; whether finishing a plot with a
+- Navigation map: (the patrol area is intentionally not drawn, twoteam/behaviour_spec_two_team.md 8.11 (A)); warship and stale contacts; whether finishing a plot with a
   point other than the boat selected starts following.
 - Damage: hits and time to sink per class; a ship's slow sinking; a depth-charge leak timed;
   the same hit on the boat with "Realistic vulnerability" on and off (OpenSH: × 1.5, a

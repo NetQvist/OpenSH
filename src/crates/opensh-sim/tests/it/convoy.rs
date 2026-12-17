@@ -667,21 +667,27 @@ fn star_shells_light_the_datum_at_night() {
     };
     events.push(hit);
     asw::update(&mut state, &mut events);
-    // 80 s: the second shell (60 s) still burns (`asw::FLARE_TIME`, 32 s).
+    // 80 s while it hunts: the first shell goes up at once, the next only about ten minutes
+    // later (`asw::escort::STAR_INTERVAL`; twoteam/behaviour_spec_two_team.md 2.3 (A)).
+    // The shell burns for `asw::FLARE_TIME` (32 s): it lights the datum while it burns.
+    let mut lit = 0.0;
     for _ in 0..(80 * 20) {
         step(&mut state, &[], &mut events);
+        if lit == 0.0
+            && let Some(position) = events.iter().find_map(|e| match e.kind {
+                SimEventKind::StarShell { position, .. } => Some(position),
+                _ => None,
+            })
+        {
+            lit = state.asw.illumination(position, state.tick);
+        }
     }
-    let shells: Vec<DVec3> = events
+    let shells = events
         .iter()
-        .filter_map(|e| match e.kind {
-            SimEventKind::StarShell { position, .. } => Some(position),
-            _ => None,
-        })
-        .collect();
-    eprintln!("{} star shells", shells.len());
-    // One a minute while it investigates, from the first tick on.
-    assert!((2..=3).contains(&shells.len()), "{}", shells.len());
-    let lit = state.asw.illumination(shells[shells.len() - 1], state.tick);
+        .filter(|e| matches!(e.kind, SimEventKind::StarShell { .. }))
+        .count();
+    eprintln!("{shells} star shells");
+    assert_eq!(shells, 1, "{shells}");
     assert!(lit > 0.5, "{lit}");
 }
 
