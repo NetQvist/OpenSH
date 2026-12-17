@@ -12,7 +12,6 @@
 //! | [`calendar`] | Gregorian dates as day counts from 1970-01-01 |
 //! | [`astro`] | Sun and moon positions from date, time and place |
 //! | [`visibility`] | Visibility at sea level from the mission's fog, precipitation and wind |
-//! | [`fog_patches`] | Fog patches: the fog's visibility by position, shared by sensors and picture |
 //! | [`parallel`] | Work spread over the cores, results in a fixed order |
 //! | [`sea_scale`] | The sea's height scale by position (weather fronts), on a world lattice |
 //! | [`quiet`] | Quiet mode for automated runs (`OPENSH_QUIET`): no visible window, no sound |
@@ -25,7 +24,6 @@ pub mod calendar;
 pub mod color;
 pub mod coords;
 pub mod env;
-pub mod fog_patches;
 pub mod math;
 pub mod parallel;
 pub mod quiet;

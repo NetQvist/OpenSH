@@ -64,6 +64,14 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
   passed over), mapped as the dome's fisheye (its ring table: elevation → distance from
   the tile's middle) and turned so the tiles' sun-side lobe faces the sun's azimuth. Its
   alpha lets the stars and moon through (the night tile is 0.21 opaque).
+- **The moon**: the sky scene's `Moon` quad (half edge over `SkyObjRadius.MoonRadius` gives its
+  angular size, 1.4° half-size in stock) with its 4 × 4 phase atlas (new moon first, full at
+  tile 8; `SkyImages::moon`, an atlas layer like the sun's). The tile follows the moon's
+  place in its cycle (`data_sky::moon_tile`, `NightSky::moon_cycle`); the picture fades in
+  once the sun is more than 10° below the horizon, fully 3° deeper (`moon_opacity`; the
+  10° is twoteam/behaviour_spec_two_team.md 5.5 (A), the 3° ramp ours), "up" towards the zenith,
+  its radiance the old disc's. It lights nothing (`weather.md`, "Night"). Without the data's
+  sky the model's shaded disc is drawn.
 - **Haze band**: the sky scene's `fog` mesh and texture give the band's opacity by
   elevation (stock opaque at the horizon, 0.43 at 0.6°, gone at 2.6°), drawn in the colour
   tables' `FogColor` by sun height and weather type.

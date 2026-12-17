@@ -107,8 +107,8 @@ pub fn patrol_scenario_with(
     let campaign = crate::memory::with_tag(crate::memory::Tag::CAMPAIGN, || Campaign::load(vfs))
         .context("loading the campaign layers")?;
     let _tag = crate::memory::scope(crate::memory::Tag::SIM);
-    // The patrol's weather: the campaign layer's starting weather, changing every weather
-    // interval of the layer, freely (`opensh_sim::weather::Drift::Patrol`).
+    // The patrol's weather: the campaign layer's starting weather, changing at the seasonal
+    // intervals (`opensh_sim::weather::interval_hours`), freely (`opensh_sim::weather::Drift::Patrol`).
     let layer = layer_header(vfs);
     let mut patrol_header = header(start.time);
     if let Some(l) = &layer {
@@ -119,9 +119,6 @@ pub fn patrol_scenario_with(
         patrol_header.wind_speed = l.wind_speed;
         patrol_header.weather_interval_h = l.weather_interval_h;
     }
-    let interval_h = layer.map_or(opensh_sim::weather::PATROL_INTERVAL_H, |l| {
-        l.weather_interval_h
-    });
     let file = MisFile {
         header: patrol_header,
         units: vec![{
@@ -171,7 +168,7 @@ pub fn patrol_scenario_with(
     scenario.state.weather = Some(
         opensh_sim::weather::DynamicWeather::new(
             scenario.weather,
-            opensh_sim::weather::WeatherRules::patrol(interval_h),
+            opensh_sim::weather::WeatherRules::patrol(),
         )
         .with_region(None, Some(file.header.month)),
     );

@@ -168,26 +168,22 @@ impl PlaceLights {
     }
 }
 
-/// The cloud cover over `p`: the weather's there where it varies by position, else the
-/// clock's (the weather here).
-fn cover_at(state: &SimState, clock: &SkyClock, p: glam::DVec3) -> f64 {
-    state
-        .weather
-        .as_ref()
-        .filter(|w| w.varies_by_position())
-        .map_or(clock.cloud_cover, |w| w.conditions_at(p.x, p.z).cloud_cover)
-}
-
 /// The sky of `cell` at the clock's update `bucket`, worked out afresh.
 fn compute(state: &SimState, clock: &SkyClock, bucket: u64, cell: [i64; 2]) -> PlaceSky {
     let centre = cell_centre(cell);
     let geo = clock.origin.offset(centre).to_geo();
-    place_sky(
+    let mut sky = place_sky(
         clock.time_at(bucket * UPDATE_SECONDS),
         geo.lat,
         geo.lon,
-        cover_at(state, clock, centre),
-    )
+        clock.cloud_cover,
+    );
+    // No glitter path without the set's own moonlight (stock, GWX:
+    // twoteam/behaviour_spec_two_team.md 5.5 (A)).
+    if state.tuning.sensor_factors.moonlight.is_none() {
+        sky.moon_zenith_lux = 0.0;
+    }
+    sky
 }
 
 /// Works out the light of every cell that holds a live unit (in [`super::update`], at

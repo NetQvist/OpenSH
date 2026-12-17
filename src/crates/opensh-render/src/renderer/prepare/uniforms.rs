@@ -24,19 +24,6 @@ impl Renderer {
         );
         frame_uniforms.weather = weather;
         self.apply_data_sky(&mut frame_uniforms, &weather, v.indoor);
-        // The fog patches (`fog_patch_grid`): outdoors, under a weather with patches.
-        if let Some(w) = self.weather.weather.filter(|_| !v.indoor) {
-            let camera_world = w.origin
-                + glam::DVec2::new(f64::from(camera.position.x), f64::from(camera.position.z));
-            let on = self.weather.settings.fog_patches;
-            frame_uniforms.fog_patches = self.weather.fog_patch_grid.uniforms(
-                &w.fog_patches,
-                w.fog_reference,
-                w.origin,
-                camera_world,
-                on,
-            );
-        }
         self.glare.prepare(
             &self.ctx.queue,
             frame_uniforms.data_sky.tiles[3] > 0.5 && frame_uniforms.data_sky.sun[1] > 0.0,
@@ -140,6 +127,13 @@ impl Renderer {
         } else {
             weather.cloud_map2[2]
         };
+        // The moon's picture: its phase tile and its fade with the sun's depression.
+        let cycle = self.weather.night.map_or(0.5, |n| n.moon_cycle);
+        let sun_elevation = frame_uniforms.sun_dir[1]
+            .clamp(-1.0, 1.0)
+            .asin()
+            .to_degrees();
+        self.data_sky.set_moon(cycle, sun_elevation);
         frame_uniforms.data_sky = if indoor {
             bytemuck::Zeroable::zeroed()
         } else {

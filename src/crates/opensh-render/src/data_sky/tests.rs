@@ -17,6 +17,8 @@ fn images() -> SkyImages {
         band: vec![(0.06, 1.0), (0.64, 0.43), (2.6, 0.0)],
         sun: None,
         halo: None,
+        moon: None,
+        moon_half_angle: 0.0,
         reflection: None,
         cloud_rings: vec![(-6.0, 0.98), (0.0, 0.9), (90.0, 0.0)],
         cloud_axes: [1.0, 0.0, 0.0, -1.0],
@@ -178,4 +180,18 @@ fn atlas_stacks_picture_reflection_and_sun() {
 fn night_band_colour_does_not_blow_up_the_scale() {
     let k = horizon_scale(1e-3, Vec3::new(0.0, 2.0 / 255.0, 9.0 / 255.0));
     assert!(k <= 1e-3 / BAND_LUMA_FLOOR + 1e-6);
+}
+
+#[test]
+fn the_moon_picture_follows_the_phase_and_fades_in_below_ten_degrees() {
+    // New, first quarter, full, last quarter, and the cycle's end.
+    assert_eq!(moon_tile(0.0), 0);
+    assert_eq!(moon_tile(0.25), 4);
+    assert_eq!(moon_tile(0.5), 8);
+    assert_eq!(moon_tile(0.75), 12);
+    assert_eq!(moon_tile(0.99), 0);
+    assert_eq!(moon_opacity(20.0), 0.0);
+    assert_eq!(moon_opacity(MOON_FADE_START_DEG), 0.0);
+    assert_eq!(moon_opacity(MOON_FADE_START_DEG - MOON_FADE_RANGE_DEG), 1.0);
+    assert_eq!(moon_opacity(-40.0), 1.0);
 }

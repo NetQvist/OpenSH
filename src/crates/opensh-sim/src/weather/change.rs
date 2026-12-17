@@ -41,74 +41,49 @@ pub(super) fn approach_angle(from: f64, to: f64, step: f64) -> f64 {
     }
 }
 
-/// One level item's step in a mission: with the variation's chance one level up or down,
-/// kept within its reach of the start and the item's range.
-pub(super) fn step_level(
-    cur: i64,
-    start: i64,
-    max: i64,
-    v: Variation,
-    change: f64,
-    dir: f64,
-) -> i64 {
-    if change >= v.change_chance() {
-        return cur;
-    }
-    let lo = (start - v.reach()).max(0);
-    let hi = (start + v.reach()).min(max);
-    let up = if cur <= lo {
-        true
-    } else if cur >= hi {
-        false
-    } else {
-        dir < 0.5
-    };
-    (cur + if up { 1 } else { -1 }).clamp(lo, hi)
-}
-
-/// A patrol interval's change: the wind a random step pulled to the climate's mean, the
-/// heading veering, clouds and rain following the wind's trend, fog only in light winds.
-/// *Guesses* (`documentation/open-values.md`).
-pub(super) fn patrol_step(cur: &Levels, c: Climate, r: &impl Fn(u64) -> f64) -> Levels {
-    let wind = cur.wind_speed + (2.0 * r(7) - 1.0) * 3.0 + 0.3 * (c.mean_wind - cur.wind_speed);
-    let wind = wind.clamp(0.0, MAX_WIND);
-    let heading = (cur.wind_heading_deg + (2.0 * r(8) - 1.0) * 30.0).rem_euclid(360.0);
-    // Worse weather comes with the wind above its mean.
-    let up_bias = (0.5 + 0.25 * ((wind - c.mean_wind) / 5.0).clamp(-1.0, 1.0)).clamp(0.1, 0.9);
-    let walk = |v: i64, max: i64, chance: f64, change: f64, dir: f64| {
-        if change >= chance {
-            v
-        } else if dir < up_bias {
-            (v + 1).min(max)
-        } else {
-            (v - 1).max(0)
-        }
-    };
-    let clouds = walk(cur.clouds, 2, 0.5, r(3), r(4));
+/// A weather change (twoteam/behaviour_spec_two_team.md 5.1, 5.2 (A)): the wind anywhere
+/// from its floor to [`MAX_WIND`] and any heading, the cloud level any of the three, rain
+/// only under cloud, and the fog from the sky: clear or partly cloudy 0-1, overcast 1-3,
+/// rain always 3 (never heavy fog under a clear sky). The draws' weights are *our choice*.
+/// `wind_floor` is the lowest wind (m/s) of the place ([`wind_floor`]).
+pub(super) fn free_step(wind_floor: f64, r: &impl Fn(u64) -> f64) -> Levels {
+    let floor = wind_floor.clamp(0.0, MAX_WIND);
+    let wind = floor + r(7) * (MAX_WIND - floor);
+    let clouds = ((r(3) * 3.0) as i64).min(2);
     let precip = if clouds == 0 {
         0
     } else {
-        walk(cur.precip, 2, 0.4, r(5), r(6)).min(clouds)
-    };
-    let fog = if wind >= 8.0 {
-        (cur.fog - 1).max(0)
-    } else if cur.fog == 0 {
-        i64::from(r(1) < c.fog_onset)
-    } else if r(1) < 0.5 {
-        if r(2) < 0.6 {
-            cur.fog - 1
-        } else {
-            (cur.fog + 1).min(3)
-        }
-    } else {
-        cur.fog
+        ((r(5) * 3.0) as i64).min(clouds)
     };
     Levels {
-        fog,
+        fog: fog_for_sky(clouds, precip, r(1)),
         clouds,
         precip,
         wind_speed: wind,
-        wind_heading_deg: heading,
+        wind_heading_deg: r(8) * 360.0,
+    }
+}
+
+/// The fog level under a sky (`unit` in `[0, 1)` picks within the range): rain 3, overcast
+/// 1-3, clear or partly cloudy 0-1 (5.2 (A)).
+pub fn fog_for_sky(clouds: i64, precip: i64, unit: f64) -> i64 {
+    if precip > 0 {
+        3
+    } else if clouds >= 2 {
+        1 + ((unit * 3.0) as i64).min(2)
+    } else {
+        ((unit * 2.0) as i64).min(1)
+    }
+}
+
+/// The lowest wind (m/s) of a weather change in `sea_type`: [`WIND_FLOOR`], in far northern
+/// waters (the Arctic sea type) `polar` (5.1 (A); only that region is known to be far north,
+/// and no region is far south).
+pub fn wind_floor(sea_type: Option<i64>, polar: f64) -> f64 {
+    if sea_type == Some(visibility::ARCTIC_SEA_TYPE) {
+        polar.max(WIND_FLOOR)
+    } else {
+        WIND_FLOOR
     }
 }
 

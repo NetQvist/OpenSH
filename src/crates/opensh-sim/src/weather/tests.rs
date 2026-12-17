@@ -11,17 +11,6 @@ fn levels(fog: i64, clouds: i64, precip: i64, wind: f64) -> Levels {
     }
 }
 
-fn mission_rules(v: Variation, hours: f64) -> WeatherRules {
-    WeatherRules {
-        interval_s: interval_seconds(hours),
-        fog: v,
-        clouds: v,
-        precip: v,
-        wind: v,
-        drift: Drift::Mission,
-    }
-}
-
 /// A state with only weather (and a modelled sea).
 fn state(seed: u64, w: DynamicWeather) -> SimState {
     let mut s = SimState::new(seed);
@@ -52,33 +41,18 @@ fn run(s: &mut SimState, hours: f64, step_s: u64, mut each: impl FnMut(&SimState
 }
 
 #[test]
-fn intervals_follow_the_editor_range() {
-    let h = |v: f64| MisHeader {
-        weather_interval_h: v,
-        ..MisHeader::default()
-    };
-    assert_eq!(WeatherRules::from_header(&h(0.0)).interval_s, 2.0 * 3600.0);
-    assert_eq!(WeatherRules::from_header(&h(5.0)).interval_s, 5.0 * 3600.0);
-    assert_eq!(
-        WeatherRules::from_header(&h(200.0)).interval_s,
-        96.0 * 3600.0
-    );
-    let r = WeatherRules::from_header(&MisHeader {
-        weather_rand: [0, 1, 2, 7],
-        ..MisHeader::default()
-    });
-    assert_eq!(
-        (r.fog, r.clouds, r.precip, r.wind),
-        (
-            Variation::None,
-            Variation::Small,
-            Variation::Large,
-            Variation::Large
-        )
-    );
-    assert!(r.changes());
+fn every_mission_changes_at_seasonal_intervals() {
+    // Whatever the header says (all `*Rand` keys 0, no interval).
+    let r = WeatherRules::from_header(&MisHeader::default());
+    assert!(r.changes() && r.drift == Drift::Mission);
     assert!(!WeatherRules::default().changes());
-    assert!(WeatherRules::patrol(PATROL_INTERVAL_H).changes());
+    assert!(WeatherRules::patrol().changes());
+    // About four days in mid-winter, about nine hours in mid-summer, never under five.
+    assert!((interval_hours(Some(1)) - 96.0).abs() < 1e-9);
+    assert!((interval_hours(Some(7)) - 9.0).abs() < 1e-9);
+    assert!((1..=12).all(|m| interval_hours(Some(m)) >= MIN_INTERVAL_H));
+    assert!(interval_hours(Some(1)) > interval_hours(Some(4)));
+    assert!(interval_hours(Some(4)) > interval_hours(Some(7)));
 }
 
 #[test]
@@ -104,10 +78,10 @@ fn conditions_move_at_bounded_rates() {
     assert_eq!(c.cloud_cover, storm.cloud_cover);
     assert!((c.fog_visibility_m - visibility::fog_level_visibility(3)).abs() < 1e-6);
     assert!(c.sea_wind_speed > 12.0 && c.sea_wind_speed < 15.0, "{c:?}");
-    // The wind needs (15 − 2) / 2 = 6.5 hours, the sea about three more time constants.
+    // The wind arrives within minutes (13 m/s in 260 s), the sea hours later.
     let mut c = calm;
-    c.advance(&storm, 3600.0);
-    assert!((c.wind_speed - 4.0).abs() < 1e-9);
+    c.advance(&storm, 300.0);
+    assert_eq!(c.wind_speed, 15.0);
     assert!(c.sea_wind_speed < 3.0);
     // Headings turn the short way round.
     let mut c = Conditions::settled(&Levels {
@@ -118,36 +92,61 @@ fn conditions_move_at_bounded_rates() {
         wind_heading_deg: 10.0,
         ..levels(0, 0, 0, 5.0)
     });
-    c.advance(&target, 3600.0);
+    c.advance(&target, 10.0);
     assert!(
-        (c.wind_heading_deg - 5.0).abs() < 1e-9,
+        (c.wind_heading_deg - 356.0).abs() < 1e-9,
         "{}",
         c.wind_heading_deg
     );
 }
 
 #[test]
-fn mission_weather_stays_within_its_variation() {
-    let start = levels(1, 1, 0, 6.0);
-    for (v, seed) in [(Variation::Small, 3), (Variation::Large, 4)] {
-        let w = DynamicWeather::new(start, mission_rules(v, 2.0));
-        let mut s = state_no_sea(seed, w);
-        let mut changes = std::collections::BTreeSet::new();
-        run(&mut s, 400.0, 60, |s, _| {
-            let l = *s.weather.as_ref().unwrap().levels();
-            let r = v.reach();
-            assert!((l.fog - start.fog).abs() <= r && (0..=3).contains(&l.fog));
-            assert!((l.clouds - start.clouds).abs() <= r && (0..=2).contains(&l.clouds));
-            assert!((l.precip - start.precip).abs() <= r && (0..=2).contains(&l.precip));
-            assert!((l.wind_speed - start.wind_speed).abs() <= v.wind_reach() + 1e-9);
-            assert!((0.0..=MAX_WIND).contains(&l.wind_speed));
-            assert_eq!(l.wind_heading_deg, start.wind_heading_deg);
-            changes.insert((l.fog, l.clouds, l.precip, (l.wind_speed * 10.0) as i64));
-        });
-        let w = s.weather.as_ref().unwrap();
-        assert_eq!(w.changes(), 199, "{v:?}");
-        assert!(changes.len() > 5, "{v:?}: {changes:?}");
+fn changes_are_large_and_the_fog_follows_the_sky() {
+    let (mut winds, mut clouds, mut heads) = (Vec::new(), [false; 3], Vec::new());
+    for n in 1..400 {
+        let r = |salt: u64| roll(3, n, salt);
+        let l = change::free_step(WIND_FLOOR, &r);
+        assert!((WIND_FLOOR..=MAX_WIND).contains(&l.wind_speed));
+        clouds[l.clouds as usize] = true;
+        winds.push(l.wind_speed);
+        heads.push(l.wind_heading_deg as i64 / 30);
+        // Fog by the sky: rain 3, overcast 1-3, otherwise 0-1.
+        match (l.precip, l.clouds) {
+            (p, _) if p > 0 => assert_eq!(l.fog, 3),
+            (_, 2) => assert!((1..=3).contains(&l.fog)),
+            _ => assert!((0..=1).contains(&l.fog)),
+        }
+        assert!(l.precip <= l.clouds);
     }
+    assert!(clouds.iter().all(|&c| c));
+    assert!(winds.iter().any(|&w| w < 2.0) && winds.iter().any(|&w| w > 13.0));
+    assert!(
+        heads
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            >= 10
+    );
+    // The far north's floor.
+    let r = |salt: u64| roll(9, 1, salt);
+    let floor = wind_floor(Some(visibility::ARCTIC_SEA_TYPE), 7.5);
+    assert_eq!(floor, 7.5);
+    assert!(change::free_step(floor, &r).wind_speed >= 7.5);
+    assert_eq!(wind_floor(Some(0), 7.5), WIND_FLOOR);
+}
+
+#[test]
+fn a_mission_with_fixed_looking_weather_still_changes() {
+    let w = DynamicWeather::new(
+        levels(0, 0, 0, 5.0),
+        WeatherRules::from_header(&MisHeader::default()),
+    )
+    .with_region(Some(0), Some(7));
+    let mut s = state_no_sea(2, w);
+    run(&mut s, 24.0 * 5.0, 300, |_, _| {});
+    // Summer: a change every 9 hours.
+    let n = s.weather.as_ref().unwrap().changes();
+    assert!((11..=14).contains(&n), "{n}");
 }
 
 #[test]
@@ -200,13 +199,13 @@ fn the_packs_cut_fog_and_storms_short() {
         storm_intervals: 3,
     };
     for seed in 0..12 {
-        let w = DynamicWeather::new(levels(1, 1, 0, 13.0), WeatherRules::patrol(5.0))
+        let w = DynamicWeather::new(levels(1, 1, 0, 13.0), WeatherRules::patrol())
             .with_region(Some(150), Some(1));
         let mut s = state_no_sea(seed, w);
         s.tuning.bad_weather = Some(limit);
         let (mut fog, mut storm, mut changes) = (1u32, 1u32, 0u64);
         let mut first = None;
-        run(&mut s, 24.0 * 20.0, 60, |s, _| {
+        run(&mut s, 24.0 * 60.0, 600, |s, _| {
             let w = s.weather.as_ref().unwrap();
             first = first.or(w.next_change());
             if w.changes() == changes {
@@ -221,18 +220,18 @@ fn the_packs_cut_fog_and_storms_short() {
             assert!((0.0..=MAX_WIND).contains(&l.wind_speed));
         });
         // The timer starts within the first interval.
-        assert!(first.unwrap().seconds() <= 5.0 * 3600.0);
+        assert!(first.unwrap().seconds() <= interval_hours(Some(1)) * 3600.0);
     }
 }
 
 #[test]
 fn patrols_wander_and_are_deterministic() {
     let history = |seed: u64| {
-        let w = DynamicWeather::new(levels(0, 0, 0, 5.0), WeatherRules::patrol(5.0))
+        let w = DynamicWeather::new(levels(0, 0, 0, 5.0), WeatherRules::patrol())
             .with_region(Some(0), Some(12));
         let mut s = state_no_sea(seed, w);
         let mut out = Vec::new();
-        run(&mut s, 24.0 * 30.0, 300, |s, _| {
+        run(&mut s, 24.0 * 365.0, 3600, |s, _| {
             let w = s.weather.as_ref().unwrap();
             if out.len() as u64 != w.changes() {
                 out.push(*w.levels());
@@ -243,10 +242,11 @@ fn patrols_wander_and_are_deterministic() {
     let a = history(9);
     assert_eq!(a, history(9));
     assert_ne!(a, history(10));
-    assert_eq!(a.len(), 143);
+    // A year of December weather: an interval of about 3.5 days.
+    assert!((80..=130).contains(&a.len()), "{}", a.len());
     let mean = a.iter().map(|l| l.wind_speed).sum::<f64>() / a.len() as f64;
-    // A month of winter patrol: pulled towards the Atlantic winter's 10 m/s.
-    assert!((7.0..13.0).contains(&mean), "{mean}");
+    // Winds drawn over the whole range.
+    assert!((5.5..9.5).contains(&mean), "{mean}");
     let headings: std::collections::BTreeSet<i64> =
         a.iter().map(|l| l.wind_heading_deg as i64).collect();
     assert!(headings.len() > 20);
@@ -255,9 +255,9 @@ fn patrols_wander_and_are_deterministic() {
 
 #[test]
 fn saved_weather_resumes() {
-    let w = DynamicWeather::new(levels(0, 1, 0, 6.0), WeatherRules::patrol(2.0));
+    let w = DynamicWeather::new(levels(0, 1, 0, 6.0), WeatherRules::patrol());
     let mut s = state(11, w);
-    run(&mut s, 7.0, 60, |_, _| {});
+    run(&mut s, 40.0, 60, |_, _| {});
     let w = s.weather.clone().unwrap();
     let back = DynamicWeather::restore(*w.rules(), &w.saved());
     assert_eq!(back.saved(), w.saved());
@@ -279,53 +279,25 @@ fn snow_in_the_arctic_winter() {
 }
 
 #[test]
-fn fog_lies_in_patches_that_start_at_the_mission_fog_and_drift() {
-    // A fixed foggy mission: one weather everywhere but for the fog patches.
+fn fog_is_uniform() {
+    // A foggy mission: the same fog at every place and time of the day; no patches.
     let mut s = state(
         5,
-        DynamicWeather::new(levels(1, 0, 0, 6.0), WeatherRules::default()),
+        DynamicWeather::new(
+            levels(1, 0, 0, 6.0),
+            WeatherRules::from_header(&MisHeader::default()),
+        ),
     );
     let mut events = Vec::new();
     update(&mut s, &mut events);
     let w = s.weather.as_ref().expect("weather");
     let fog = visibility::fog_level_visibility(1);
-    // Exactly the mission's fog at the player's start.
-    assert!((w.conditions_at(0.0, 0.0).fog_visibility_m - fog).abs() < 1e-6);
-    let around: Vec<f64> = (0..40)
-        .map(|k| {
-            w.conditions_at(k as f64 * 1700.0, -(k as f64) * 900.0)
-                .fog_visibility_m
-        })
-        .collect();
-    let (lo, hi) = around
-        .iter()
-        .fold((f64::MAX, 0.0f64), |(lo, hi), &v| (lo.min(v), hi.max(v)));
-    assert!(lo < 0.8 * fog && hi > 1.2 * fog, "{lo} {hi}");
-    assert!(
-        hi <= visibility::fog_level_visibility(0) + 1e-6,
-        "never clearer than clear air"
-    );
-    assert!(w.varies_by_position());
-    assert!(w.fog_patches().strength > 0.99);
-    // Clear air has no patches.
-    let mut clear = state(
-        5,
-        DynamicWeather::new(levels(0, 0, 0, 6.0), WeatherRules::default()),
-    );
-    update(&mut clear, &mut events);
-    let c = clear.weather.as_ref().expect("weather");
-    assert_eq!(c.fog_patches().strength, 0.0);
-    assert_eq!(
-        c.conditions_at(30_000.0, 5_000.0).fog_visibility_m,
-        c.conditions().fog_visibility_m
-    );
-    // The patches drift over a boat lying still: the fog here changes with time.
-    let before = s.weather.as_ref().unwrap().visibility_m();
+    for k in 0..40 {
+        let c = w.conditions_at(k as f64 * 1700.0, -(k as f64) * 900.0);
+        assert!((c.fog_visibility_m - fog).abs() < 1e-6);
+    }
+    let before = w.visibility_m();
     run(&mut s, 2.0, 60, |_, _| {});
     let after = s.weather.as_ref().unwrap().visibility_m();
-    assert!((after / before - 1.0).abs() > 0.01, "{before} {after}");
-    // Held weather: no patches.
-    let mut held = s.weather.clone().unwrap();
-    held.hold(Some(HeldWeather::default()));
-    assert!(!held.varies_by_position());
+    assert!((after / before - 1.0).abs() < 1e-9, "{before} {after}");
 }

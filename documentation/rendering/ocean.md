@@ -179,7 +179,8 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     fog (level 1 and up, × the fog share `thin.y`) the sun's glint is dimmed by the fog
     layer's transmittance along the sun's direction from the eye (*our fit*: the original
     shows no glitter in GWX heavy fog with the sun 6.8° up). Fires' glints are not capped;
-  - moon glint (the moon's glitter path): the same GGX lobe for the moon's light (dimmed by
+  - moon glint (the moon's glitter path; only with a moonlit scene, i.e. where the set has its
+    own moonlight, OAE: stock and GWX draw none, `weather.md` "Night"): the same GGX lobe for the moon's light (dimmed by
     the deck), softly capped on its own at 0.5 × the moonlight's illuminance (luminance of
     `frame.weather.moon_light`, `MOON_GLINT_OVER_LIGHT`, no fall towards steeper views) and
     made half grey: a silver column with the swell in it from the horizon to below the
@@ -222,7 +223,18 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     patches on the crests) and is mottled by value noise in cells of about 4.2, 1.6 and
     0.8 m (weights 0.3, 0.3, 0.4). The turned middle octave offsets the finest by up
     to half a metre along the wave axis. Thin gaps retain 12% of the cover even in
-    a dense fold. Above 10 m/s, foam streaks along
+    a dense fold. The data's `EnvSim.SeaFoam` (`opensh_world::SeaFoam`, handed over by
+    `opensh_app::foam::whitecap` as `WhitecapFoam`, `Renderer::set_whitecap_foam`) shapes
+    them: with `UseSlope` the cover is multiplied by a smoothstep of the face's slope angle
+    (arc cosine of the normal's y, before the grazing correction) from `IncreaseAngleMin`
+    to `IncreaseAngleMax` (radians, Likely), so gentle faces keep none; the data's foam
+    frames (the wake foam's) are mixed into the pattern at 0.4 (`WHITECAP_TEXTURE_WEIGHT`,
+    *our choice*), one tile per `TextureScale` metres, advancing `AnimationSpeed` frames
+    a second (0 in the mod sets: the first frame stays). Without `SeaFoam` (default
+    `WhitecapFoam`) the whitecaps are the folds alone. Not done: `IncreaseSpeed` and
+    `DecreaseSpeed` (foam level rise and fall per second, fade 1 / `DecreaseSpeed` s) need
+    a foam level per point over time, which the stateless shader has none of
+    (`documentation/missing.md`). Above 10 m/s, foam streaks along
     the wind over the wave faces round the whitecaps. High, steep faces also
     shed foam as compression builds. Steepness uses the displaced normal before
     the grazing correction so looking away cannot trigger a breaker. Rough
@@ -274,8 +286,9 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     sun elevation, wind); the viewer once from the Atlantic table at the `--sun-*` or
     `--clock` sun.
 - <a id="sea-by-position"></a>**Sea by position** (`Renderer::set_sea_scale`,
-  `opensh_core::sea_scale`; `simulation/sea.md` "Sea by position"): where the weather's
-  fronts give another sea than the field's, the sea there is the field scaled by `s` in
+  `opensh_core::sea_scale`; `simulation/sea.md` "Sea by position"): the weather has no
+  fronts, so the scale is 1 everywhere and the block is uniform; where a sea differed from the
+  field's, the sea there is the field scaled by `s` in
   height *and* in length. The uniform carries the 12 × 12 corner values of a world lattice
   of 5 km cells round the player's boat (the snapshot's `sea_scale`) and the camera's
   position in it (`f64` on the CPU, so the scale is anchored to the world, never to the

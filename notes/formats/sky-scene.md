@@ -19,7 +19,7 @@ The colour tables keyed by sun height: `env.md`.
 |---|---|---|---|
 | `fog` | 184 vertices: a ring of radius 920 from the horizon up to 2.5–3° and an apron at height 0 from radius 233 to 921 (stock) | `fog`, embedded `fog.tga` 64×128, white, alpha a vertical ramp | the haze band over the horizon; controllers `FogDistance` (`ZMin` 0, `ZMax` 10), `RangeFog`, `DisableTransparentSorting` |
 | `Clouds` | 1013 vertices: a dome, radius 900 at the zenith to 947 at its rim (stock), down to −6.9° | `Nori`, embedded `N00.tga` 16×16 (fully transparent: a placeholder) | the cloud layer; UVs planar near the top, 5.25·10⁻⁴ UV per unit (stock), steeply growing towards the rim ("Cloud dome mapping"); controllers `Clouds`, `WaterReflection`, `Environment` |
-| `Moon` | a quad, half edge 23.39, UVs one quarter of the texture each way | `Moon`, embedded `Moon.tga` 256² | the moon (a 4 × 4 atlas, Likely phases) |
+| `Moon` | a quad, half edge 23.39, UVs one quarter of the texture each way | `Moon`, embedded `Moon.tga` 256² | the moon (a 4 × 4 atlas of 16 phases: viewed, the tiles run in cycle order, new moon first (a dark disc), the first quarter at tile 4, full around 8, last quarter at 12, a thin waning crescent last; Confirmed by viewing, stock; our reading that the original picks the tile by phase; drawn from it, `documentation/rendering/sky.md`) |
 | `Sun` | a quad, half edge 40.39 (stock, OAE), 121.16 (GWX) | `Sun`, embedded `sun_b.tga` 32² (stock, OAE) | the sun disc: white, alpha a round disc filling 0.84 of the texture with a soft 3-texel rim |
 
 The haze band (`fog` mesh × `fog.tga`; UV `v` = 0 at the top): opaque from the horizon to

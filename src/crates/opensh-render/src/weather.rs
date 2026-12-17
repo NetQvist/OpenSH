@@ -18,7 +18,6 @@ use std::str::FromStr;
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec2, Mat3, Vec2, Vec3};
 use opensh_core::color::{luminance, luminance_rgb, srgb_to_linear_rgb_clamped};
-use opensh_core::fog_patches::FogPatches;
 use opensh_core::math::smoothstep;
 use opensh_core::visibility;
 
@@ -142,15 +141,6 @@ pub struct Weather {
     /// World position (x, z, metres) of the render frame's origin, so the clouds stay put
     /// in the world when the origin is moved (ADR 0014). Zero for a fixed frame.
     pub origin: DVec2,
-    /// The fog patches (`opensh_core::fog_patches`, the simulation's): the fog layer is
-    /// thickened and thinned by position by them, relative to [`Self::fog_reference`]
-    /// (`documentation/rendering/weather.md`, "Fog patches"). [`FogPatches::NONE`]: one fog
-    /// everywhere.
-    pub fog_patches: FogPatches,
-    /// World position (x, z, metres) where [`Self::visibility_m`] is the fog's (the
-    /// player's boat, whose fog the weather gives): the drawn fog there is that
-    /// visibility, elsewhere that times `fog_patches.factor(p) / fog_patches.factor(this)`.
-    pub fog_reference: DVec2,
 }
 
 impl Default for Weather {

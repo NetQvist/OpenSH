@@ -26,7 +26,6 @@ impl DynamicWeather {
             sea_built: (now.sea_wind_speed, now.sea_wind_heading_deg),
             applied: (f64::NAN, f64::NAN),
             last_update: None,
-            field: field::FieldState::default(),
             held: None,
         };
         w.applied = (w.visibility_m(), now.cloud_cover);
@@ -69,78 +68,25 @@ impl DynamicWeather {
         &self.target
     }
 
-    /// The region's conditions now (without the fronts of [`field`]).
+    /// The region's conditions now.
     pub fn conditions(&self) -> &Conditions {
         &self.now
     }
 
-    /// How strongly the fronts vary the weather: [`field::PATROL_AMPLITUDE`] in a patrol,
-    /// [`field::MISSION_AMPLITUDE`] in a mission whose weather may change, 0 (one weather
-    /// everywhere) when it is fixed.
-    pub fn field_amplitude(&self) -> f64 {
-        if self.held.is_some() {
-            return 0.0;
-        }
-        match self.rules.drift {
-            Drift::Patrol => field::PATROL_AMPLITUDE,
-            Drift::Mission if self.rules.changes() => field::MISSION_AMPLITUDE,
-            Drift::Mission => 0.0,
-        }
+    /// The conditions at world position `x`/`z` (m): the region's everywhere (no fronts or
+    /// patches, twoteam/behaviour_spec_two_team.md 5.3 (A)).
+    pub fn conditions_at(&self, _x: f64, _z: f64) -> Conditions {
+        self.now
     }
 
-    /// The conditions at world position `x`/`z` (m): the fronts' ([`field`]), then the fog
-    /// patches (`opensh_core::fog_patches`; none under held weather).
-    pub fn conditions_at(&self, x: f64, z: f64) -> Conditions {
-        if self.held.is_some() {
-            return self.now;
-        }
-        let p = DVec2::new(x, z);
-        let fronts = self.fronts_at(p);
-        match self.field.patch_anchor {
-            Some(_) => field::with_patches(&fronts, &self.field.patches(1.0), p),
-            None => fronts,
-        }
-    }
-
-    /// The conditions at `p` from the fronts alone (no fog patches).
-    pub(super) fn fronts_at(&self, p: DVec2) -> Conditions {
-        let k = self.field_amplitude();
-        if k == 0.0 {
-            return self.now;
-        }
-        field::apply(&self.now, k * self.field.anomaly(p))
-    }
-
-    /// Whether the conditions differ by position: fronts, or fog patches once anchored (not
-    /// under held weather).
-    pub fn varies_by_position(&self) -> bool {
-        self.held.is_none() && (self.field_amplitude() > 0.0 || self.field.patch_anchor.is_some())
-    }
-
-    /// The fog patches now, as patchy as the fog of the fronts here (at the player): what
-    /// the renderer draws (`WeatherView::fog_patches`). None under held weather.
-    pub fn fog_patches(&self) -> opensh_core::fog_patches::FogPatches {
-        if self.held.is_some() {
-            return opensh_core::fog_patches::FogPatches::NONE;
-        }
-        let fog = self.fronts_at(self.field.at).fog_visibility_m;
-        self.field
-            .patches(opensh_core::fog_patches::patchiness(fog))
-    }
-
-    /// The conditions "here": at the player's position at the last update.
+    /// The conditions "here": the region's.
     pub fn here(&self) -> Conditions {
-        self.conditions_at(self.field.at.x, self.field.at.y)
+        self.now
     }
 
-    /// Sea-level visibility (m) at world position `x`/`z`.
-    pub fn visibility_at(&self, x: f64, z: f64) -> f64 {
-        self.visibility_of(&self.conditions_at(x, z))
-    }
-
-    /// The field's running state.
-    pub fn field(&self) -> &field::FieldState {
-        &self.field
+    /// Sea-level visibility (m) at world position `x`/`z`: the region's.
+    pub fn visibility_at(&self, _x: f64, _z: f64) -> f64 {
+        self.visibility_of(&self.now)
     }
 
     /// Weather changes so far.
@@ -230,7 +176,6 @@ impl DynamicWeather {
             runs: (self.fog_run, self.storm_run),
             region: (self.sea_type, self.month),
             last_update: self.last_update.map(|t| t.0),
-            field: self.field,
         }
     }
 
@@ -243,7 +188,6 @@ impl DynamicWeather {
         w.changes = s.changes;
         (w.fog_run, w.storm_run) = s.runs;
         w.last_update = s.last_update.map(Tick);
-        w.field = s.field;
         w.sea_built = (f64::NAN, f64::NAN);
         w.applied = (f64::NAN, f64::NAN);
         w
@@ -261,7 +205,6 @@ impl DynamicWeather {
             month: self.month,
             changing: self.rules.changes() || !self.forced.is_empty() || self.held.is_some(),
             held: self.held,
-            fog_patches: self.fog_patches(),
             night: crate::sensors::factors::NightLook::NONE,
         }
     }
@@ -277,33 +220,10 @@ impl DynamicWeather {
         seed: u64,
         n: u64,
         limit: Option<BadWeatherLimit>,
+        polar_wind_floor: f64,
     ) -> (Levels, u32, u32) {
         let r = |salt: u64| roll(seed, n, salt);
-        let cur = self.target;
-        let mut next = match self.rules.drift {
-            Drift::Mission => {
-                let s = self.start;
-                let rules = self.rules;
-                let wind = if rules.wind == Variation::None {
-                    cur.wind_speed
-                } else {
-                    let step = (2.0 * r(7) - 1.0) * rules.wind.wind_step();
-                    let reach = rules.wind.wind_reach();
-                    (cur.wind_speed + step).clamp(
-                        (s.wind_speed - reach).max(0.0),
-                        (s.wind_speed + reach).min(MAX_WIND),
-                    )
-                };
-                Levels {
-                    fog: step_level(cur.fog, s.fog, 3, rules.fog, r(1), r(2)),
-                    clouds: step_level(cur.clouds, s.clouds, 2, rules.clouds, r(3), r(4)),
-                    precip: step_level(cur.precip, s.precip, 2, rules.precip, r(5), r(6)),
-                    wind_speed: wind,
-                    wind_heading_deg: cur.wind_heading_deg,
-                }
-            }
-            Drift::Patrol => patrol_step(&cur, climate(self.sea_type, self.month), &r),
-        };
+        let mut next = free_step(wind_floor(self.sea_type, polar_wind_floor), &r);
         next.wind_speed = (clean_wind(next.wind_speed) * 10.0).round() / 10.0;
         let mut fog_run = if next.fog > 0 { self.fog_run + 1 } else { 0 };
         let mut storm_run = if is_storm(&next) {

@@ -3,25 +3,23 @@
 //! The weather is two layers:
 //!
 //! - **Levels** ([`Levels`], the mission file's own items: `Fog` 0..3, `Clouds` 0..2,
-//!   `Precip` 0..2, wind speed and heading). Every weather interval (`WeatherRndInterval`
-//!   hours, the data) a new target is drawn from the rules ([`WeatherRules`]): in a mission
-//!   each item drifts at most as far from its start as its variation key allows (`FogRand`
-//!   and friends; the manual: "how far clouds may drift from the start"), in a campaign
-//!   patrol the items wander freely, pulled towards a regional, seasonal mean
-//!   ([`Climate`], *guesses* from history). The packs' limits on fog and storms
-//!   (`Tuning::bad_weather`, the packs' patch settings file (data) `Val22`/`Val23`) cut a run of fog or
-//!   storm intervals short, and their weather timer starts at a random point of the first
-//!   interval.
+//!   `Precip` 0..2, wind speed and heading). The weather changes in every mission and patrol
+//!   whatever the mission file says (twoteam/behaviour_spec_two_team.md 5.1 (A)), at
+//!   seasonal intervals ([`interval_hours`]): each change draws the wind over its whole
+//!   range (above a floor), any heading, the cloud level, and the fog from the sky
+//!   (5.2 (A)). The packs' limits on fog and storms (`Tuning::bad_weather`, the packs' patch
+//!   settings file (data) `Val22`/`Val23`) cut a run of fog or storm intervals short, and
+//!   their weather timer starts at a random point of the first interval.
 //! - **Conditions** ([`Conditions`]: fog visibility, cloud cover, deck, rain, wind, and the
 //!   sea's own wind) follow the target at bounded rates, so nothing jumps: the sensors'
 //!   visibility, the sky's cloud cover, the sea (rebuilt in small steps of its lagging wind;
 //!   the wave field keeps its random numbers, so the surface changes gradually) and,
 //!   through the snapshot ([`WeatherView`]), the picture and the sound.
 //!
-//! - **Position** ([`field`]): drifting fronts over the region's weather, so the
-//!   conditions differ from place to place; "here" is the player's position, and every
-//!   consumer above reads the weather there ([`DynamicWeather::here`]); the sensors also
-//!   read it at each observer and target ([`visibility_at`]).
+//! - **Position**: none. The weather is uniform everywhere, with no fronts or patches
+//!   (twoteam/behaviour_spec_two_team.md 5.3 (A)); [`DynamicWeather::here`] and
+//!   [`DynamicWeather::conditions_at`] are the region's conditions at any place. Saves from
+//!   before this keep loading: their old front keys are ignored.
 //!
 //! All randomness is a hash of the scenario seed and the interval's number, so the weather
 //! does not depend on call order, and the whole state is the one struct [`DynamicWeather`]
@@ -45,12 +43,18 @@ pub use held::HeldWeather;
 /// data's largest `WindSpeed` (15 in all three sets); OAE's documentation also caps the
 /// wind at 15 m/s.
 pub const MAX_WIND: f64 = 15.0;
-/// Shortest and longest weather interval (hours): the mission editor's range (stock
-/// manual, "min: 2h, max: 96h"). The data has 0 and 1 in a few files; they are read as 2.
-pub const INTERVAL_HOURS: (f64, f64) = (2.0, 96.0);
-/// The weather interval of a campaign patrol (hours): `WeatherRndInterval` of the campaign
-/// layers, 5 in every layer of all three sets (data).
-pub const PATROL_INTERVAL_H: f64 = 5.0;
+/// The weather interval in mid-winter (hours): about four days
+/// (twoteam/behaviour_spec_two_team.md 5.1 (A)).
+pub const WINTER_INTERVAL_H: f64 = 96.0;
+/// The weather interval in mid-summer (hours): about nine hours (5.1 (A)).
+pub const SUMMER_INTERVAL_H: f64 = 9.0;
+/// The shortest weather interval (hours): never under five (5.1 (A)).
+pub const MIN_INTERVAL_H: f64 = 5.0;
+/// Lowest wind of a weather change (m/s): about 0.5 (5.1 (A)).
+pub const WIND_FLOOR: f64 = 0.5;
+/// Lowest wind of a change in far northern and southern waters (m/s): about 7.5 in stock and
+/// GWX (5.1 (A)); `Tuning::polar_wind_floor` carries the set's value (OAE about 5).
+pub const POLAR_WIND_FLOOR: f64 = 7.5;
 /// Wind (m/s) from which an interval counts as a storm for the packs' storm limit.
 /// *Guess*: the top of a strong breeze (Beaufort 6 ends at 13.8 m/s), where deck work stops
 /// on most boats of the packs (`StormConditions` 7–13 m/s).
@@ -58,10 +62,12 @@ pub const STORM_WIND: f64 = 12.0;
 /// Wind a storm cut short by the packs' limit falls to (m/s). *Guess.*
 pub const STORM_BREAK_WIND: f64 = STORM_WIND - 2.0;
 
-/// How fast the wind follows its target (m/s per second; 2 m/s per hour). *Guess.*
-pub const WIND_RATE: f64 = 2.0 / 3600.0;
-/// How fast the wind veers or backs (degrees per second; 15° per hour). *Guess.*
-pub const HEADING_RATE: f64 = 15.0 / 3600.0;
+/// How fast the wind follows its target (m/s per second): the whole 0–15 m/s range in five
+/// minutes ("within minutes", twoteam/behaviour_spec_two_team.md 5.1 (A); the rate is ours).
+pub const WIND_RATE: f64 = MAX_WIND / 300.0;
+/// How fast the wind veers or backs (degrees per second): a half turn in five minutes (5.1
+/// (A), "any direction ... within minutes"; the rate is ours).
+pub const HEADING_RATE: f64 = 180.0 / 300.0;
 /// How fast fog forms or lifts: ln of the visibility per second (a factor of 40 in 30
 /// minutes; the levels' whole range, 20 km to 2.1 km, in about 18). *Guess.*
 pub const FOG_RATE: f64 = 3.689 / 1800.0;
@@ -87,150 +93,57 @@ pub const SEA_HEADING_STEP: f64 = 2.0;
 /// *Our choice.*
 pub const REPORT_SEVERITY: f64 = 0.5;
 
-/// How far a weather item may drift from its start: the mission's `FogRand`,
-/// `CloudsRand`, `PrecipRand`, `WindRand` (0..2; the manual's dialog shows "Small Changes";
-/// the other names are not known: 0 = none and 2 = large are *Likely* from the order).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Variation {
-    /// Stays at the start.
-    #[default]
-    None,
-    /// At most one level (wind: 3 m/s) from the start.
-    Small,
-    /// At most two levels (wind: 6 m/s) from the start.
-    Large,
-}
-
-impl Variation {
-    /// The variation of a `*Rand` value (out of range clamped).
-    pub fn from_level(v: i64) -> Self {
-        match v {
-            ..=0 => Self::None,
-            1 => Self::Small,
-            _ => Self::Large,
-        }
-    }
-
-    /// Levels the item may move from its start.
-    pub fn reach(self) -> i64 {
-        match self {
-            Self::None => 0,
-            Self::Small => 1,
-            Self::Large => 2,
-        }
-    }
-
-    /// Metres per second the wind may move from its start. *Guess.*
-    pub fn wind_reach(self) -> f64 {
-        match self {
-            Self::None => 0.0,
-            Self::Small => 3.0,
-            Self::Large => 6.0,
-        }
-    }
-
-    /// Largest wind change at one interval (m/s). *Guess.*
-    pub fn wind_step(self) -> f64 {
-        match self {
-            Self::None => 0.0,
-            Self::Small => 2.0,
-            Self::Large => 3.0,
-        }
-    }
-
-    /// Chance that a level item changes (one level) at an interval. *Guess.*
-    pub fn change_chance(self) -> f64 {
-        match self {
-            Self::None => 0.0,
-            Self::Small => 0.5,
-            Self::Large => 0.7,
-        }
-    }
-}
-
 /// How the targets are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Drift {
-    /// A mission: each item within its variation of the start.
+    /// No natural change (tools, tests and the museum; forced changes still work).
     #[default]
+    Fixed,
+    /// A mission: free changes at the seasonal intervals, whatever the mission file says.
     Mission,
-    /// A campaign patrol: every item free, pulled towards the [`Climate`] (the manual calls
-    /// the mission weather unimportant for campaign data; the campaign layers' variation
-    /// keys are all 0, yet the packs limit fog and storms there).
+    /// A campaign patrol: the same free changes (the patrol's region and month set the
+    /// season and the polar wind floor).
     Patrol,
 }
 
 /// The weather rules of a scenario.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct WeatherRules {
-    /// Seconds between weather changes.
-    pub interval_s: f64,
-    /// Fog variation.
-    pub fog: Variation,
-    /// Cloud variation.
-    pub clouds: Variation,
-    /// Precipitation variation.
-    pub precip: Variation,
-    /// Wind speed variation (the heading has no variation key; it stays in a mission).
-    pub wind: Variation,
-    /// Mission or patrol.
+    /// Fixed, mission or patrol.
     pub drift: Drift,
 }
 
-impl Default for WeatherRules {
-    /// Fixed weather (no item varies).
-    fn default() -> Self {
-        Self {
-            interval_s: INTERVAL_HOURS.0 * 3600.0,
-            fog: Variation::None,
-            clouds: Variation::None,
-            precip: Variation::None,
-            wind: Variation::None,
-            drift: Drift::Mission,
-        }
-    }
-}
-
 impl WeatherRules {
-    /// The rules of a mission header (`WeatherRndInterval` clamped to the editor's 2..96 h;
-    /// the variation keys).
-    pub fn from_header(h: &MisHeader) -> Self {
-        let [fog, clouds, precip, wind] = h.weather_rand.map(Variation::from_level);
+    /// The rules of a mission: it changes whatever its header says (`WeatherRndInterval` and
+    /// the `*Rand` keys are not used; twoteam/behaviour_spec_two_team.md 5.1 (A)).
+    pub fn from_header(_h: &MisHeader) -> Self {
         Self {
-            interval_s: interval_seconds(h.weather_interval_h),
-            fog,
-            clouds,
-            precip,
-            wind,
             drift: Drift::Mission,
         }
     }
 
-    /// The rules of a campaign patrol with weather intervals of `interval_h` hours.
-    pub fn patrol(interval_h: f64) -> Self {
+    /// The rules of a campaign patrol.
+    pub fn patrol() -> Self {
         Self {
-            interval_s: interval_seconds(interval_h),
-            fog: Variation::Large,
-            clouds: Variation::Large,
-            precip: Variation::Large,
-            wind: Variation::Large,
             drift: Drift::Patrol,
         }
     }
 
     /// True if the weather can change at all.
     pub fn changes(&self) -> bool {
-        self.drift == Drift::Patrol
-            || [self.fog, self.clouds, self.precip, self.wind]
-                .iter()
-                .any(|v| *v != Variation::None)
+        self.drift != Drift::Fixed
     }
 }
 
-/// Seconds of a `WeatherRndInterval` in hours, clamped to [`INTERVAL_HOURS`].
-pub fn interval_seconds(hours: f64) -> f64 {
-    let h = if hours.is_finite() { hours } else { 0.0 };
-    h.clamp(INTERVAL_HOURS.0, INTERVAL_HOURS.1) * 3600.0
+/// Hours between weather changes in `month` (1..12; unknown: April): from [`WINTER_INTERVAL_H`] in
+/// mid-winter (January) to [`SUMMER_INTERVAL_H`] in mid-summer (July) on a cosine of the
+/// month, geometric between them, never under [`MIN_INTERVAL_H`] (5.1 (A); the curve and the
+/// northern seasons are ours).
+pub fn interval_hours(month: Option<u32>) -> f64 {
+    let m = f64::from(month.unwrap_or(4).clamp(1, 12));
+    let winter = 0.5 * (1.0 + (std::f64::consts::TAU * (m - 1.0) / 12.0).cos());
+    let h = SUMMER_INTERVAL_H * (WINTER_INTERVAL_H / SUMMER_INTERVAL_H).powf(winter);
+    h.max(MIN_INTERVAL_H)
 }
 
 /// A sea region's weather in a month, for patrols. *Guesses* shaped by history
@@ -404,9 +317,6 @@ pub struct WeatherView {
     pub changing: bool,
     /// Values held by the debug panel ([`held`]), if any.
     pub held: Option<HeldWeather>,
-    /// The fog patches (`opensh_core::fog_patches`), as patchy as the fog here: the
-    /// renderer thickens and thins its fog by them where the sensors do.
-    pub fog_patches: opensh_core::fog_patches::FogPatches,
     /// The night's look (the data set's moonlight and night fog distances,
     /// `sensors::factors::night_look`; the snapshot fills it): the drawn moonlight's
     /// multiple and the factor on the drawn fog's visibility, as the watch's.
@@ -432,8 +342,6 @@ pub struct SavedWeather {
     pub region: (Option<i64>, Option<u32>),
     /// Tick of the last update of the conditions.
     pub last_update: Option<u64>,
-    /// The fronts' drift, anchor and "here".
-    pub field: field::FieldState,
 }
 
 /// The scenario's weather (`SimState::weather`).
@@ -456,8 +364,6 @@ pub struct DynamicWeather {
     /// What was last written into the sensors and the sky (visibility, cover).
     applied: (f64, f64),
     last_update: Option<Tick>,
-    /// Weather by position ([`field`]).
-    field: field::FieldState,
     /// Values held by the debug panel until released ([`held`]).
     held: Option<HeldWeather>,
 }
@@ -471,7 +377,6 @@ impl Default for DynamicWeather {
 
 mod change;
 mod dynamic;
-pub mod field;
 pub mod held;
 pub mod local_sea;
 mod save;

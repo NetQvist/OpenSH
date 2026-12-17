@@ -12,9 +12,6 @@ pub struct WeatherSettings {
     pub rain_ripples: bool,
     /// Draw the stars.
     pub stars: bool,
-    /// Thicken and thin the fog by position (the fog patches, [`super::Weather::fog_patches`]);
-    /// off: the weather's fog everywhere.
-    pub fog_patches: bool,
 }
 
 impl Default for WeatherSettings {
@@ -24,20 +21,18 @@ impl Default for WeatherSettings {
             precipitation_density: 1.0,
             rain_ripples: true,
             stars: true,
-            fog_patches: true,
         }
     }
 }
 
 impl WeatherSettings {
-    /// The cheap path: the flat cloud deck, no particles, ripples, stars or fog patches
-    /// (an even fog and the light stay).
+    /// The cheap path: the flat cloud deck, no particles, ripples or stars
+    /// (the fog and the light stay).
     pub const LOW: Self = Self {
         clouds: CloudQuality::Flat,
         precipitation_density: 0.0,
         rain_ripples: false,
         stars: false,
-        fog_patches: false,
     };
 
     pub(super) fn sanitized(self) -> Self {

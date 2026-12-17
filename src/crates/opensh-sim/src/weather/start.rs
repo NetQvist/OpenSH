@@ -43,11 +43,10 @@ impl DynamicWeather {
     /// and the sea take it at the next update.
     pub fn restart(&mut self, start: Levels) {
         let rules = self.rules;
-        let (sea_type, month, field) = (self.sea_type, self.month, self.field);
+        let (sea_type, month) = (self.sea_type, self.month);
         *self = Self::new(start, rules);
         self.sea_type = sea_type;
         self.month = month;
-        self.field = field;
         self.applied = (f64::NAN, f64::NAN);
         self.sea_built = (f64::NAN, f64::NAN);
     }

@@ -147,8 +147,6 @@ pub(crate) struct FrameUniforms {
     pub data_sky: crate::data_sky::DataSkyUniforms,
     /// Hull damage marks (`hull_marks`; all zero: none).
     pub marks: crate::hull_marks::HullMarkUniforms,
-    /// The fog patches' grid (`fog_patch_grid`; all zero: one fog everywhere).
-    pub fog_patches: crate::fog_patch_grid::FogPatchUniforms,
 }
 
 /// Period (m) of the rain rings on the sea (`weather.wgsl`, `wx_rain_ripples`): 1850 cells
@@ -236,7 +234,6 @@ impl FrameUniforms {
             anchor: [0.0; 4],
             data_sky: bytemuck::Zeroable::zeroed(),
             marks: bytemuck::Zeroable::zeroed(),
-            fog_patches: bytemuck::Zeroable::zeroed(),
         }
     }
 
@@ -466,6 +463,9 @@ pub(crate) struct OceanUniforms {
     /// level from the lowest: the camera's texture offsets in each cascade sampled at
     /// `p / length` (two per `vec4`), then the turned copy's offset, 1 / length, unused.
     pub levels: [[f32; 4]; crate::pass::ocean::LEVEL_VEC4S],
+    /// The data's whitecap foam (`ocean::WhitecapFoam::uniform`): [0] slope gate on, angle
+    /// min, angle max, 1 / texture tile (1/m); [1] x frame rate.
+    pub whitecap: [[f32; 4]; 2],
 }
 
 /// `Effects` uniform in `effects.wgsl` (group 1 of the effects pass).
@@ -505,13 +505,8 @@ mod tests {
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
         assert_eq!(
             std::mem::size_of::<FrameUniforms>(),
-            2256 + std::mem::size_of::<LightUniforms>()
+            2272 + std::mem::size_of::<LightUniforms>()
                 + std::mem::size_of::<crate::hull_marks::HullMarkUniforms>()
-                + std::mem::size_of::<crate::fog_patch_grid::FogPatchUniforms>()
-        );
-        assert_eq!(
-            std::mem::size_of::<crate::fog_patch_grid::FogPatchUniforms>(),
-            32 + 16 * crate::fog_patch_grid::GRID_VEC4S
         );
         assert_eq!(
             std::mem::size_of::<CascadeUniforms>() as u64,
@@ -520,7 +515,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<MaterialUniforms>(), 128);
         assert_eq!(std::mem::size_of::<TonemapUniforms>(), 96);
         assert_eq!(std::mem::size_of::<ExposureUniforms>(), 48);
-        assert_eq!(std::mem::size_of::<OceanUniforms>(), 1856);
+        assert_eq!(std::mem::size_of::<OceanUniforms>(), 1888);
         assert_eq!(std::mem::size_of::<EffectsUniforms>(), 112);
         assert_eq!(
             std::mem::size_of::<crate::effects::particles::ParticleRaw>(),

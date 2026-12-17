@@ -9,7 +9,6 @@ mod gpu_combat;
 mod gpu_cull;
 mod gpu_data_sky;
 mod gpu_effects;
-mod gpu_fog_patches;
 mod gpu_graphics;
 mod gpu_hull_marks;
 mod gpu_hull_water;

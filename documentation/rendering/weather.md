@@ -52,14 +52,12 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
   spectrum is rebuilt in the simulation's small wind steps (`simulation/sensors-light-weather.md` "Weather").
 - `NightSky::new(moon_direction, latitude_deg, local_sidereal_time_deg)`: moon direction
   (engine frame) and the star field's rotation (`weather::celestial_rotation`: celestial
-  north pole at the latitude's elevation over north, rotated by the LST). The moon's phase
-  is not passed: the disc is shaded from the true sun and moon directions.
+  north pole at the latitude's elevation over north, rotated by the LST). The moon's place
+  in its cycle is `NightSky::moon_cycle` (0.5 full by default; the game sets it from
+  `astro::MoonPhase::cycle`): it picks the data's phase tile.
 - `WeatherSettings` (`set_weather_settings`): clouds, precipitation density 0..1, rain
-  ripples, stars, fog patches; `WeatherSettings::LOW` turns the costly parts off (an even
-  fog and the light stay).
-- `Weather::fog_patches` (`opensh_core::fog_patches::FogPatches`, default `NONE`) and
-  `Weather::fog_reference` (world x/z where `visibility_m` is the fog): the fog thickens and
-  thins by position ("Fog patches" below).
+  ripples, stars; `WeatherSettings::LOW` turns the costly parts off (the fog and the light
+  stay). The fog is one everywhere (no patches; twoteam/behaviour_spec_two_team.md 5.3 (A)).
 - `weather_lighting(&Lighting, Option<&Weather>, Option<&NightSky>) -> Lighting`: the
   lighting the renderer uses under the weather (dimmer, greyer sky and ground light under
   a deck, moonlight); for callers that need the same values on the CPU.
@@ -164,28 +162,6 @@ during the mission) belong to the simulation; the renderer only draws the curren
   at 6.2 km; ours 0.05 and 0.69, a little more in between). The horizon stays a line in
   fog 1 and 2 and the sea keeps its teal near the boat, as observed
   (`notes/observed/presentation/daylight.md`).
-- <a id="fog-patches"></a>**Fog patches** (`fog_patch_grid`, `weather.wgsl`
-  `wx_patch_*`; `simulation/sensors-light-weather.md`, "Weather"): the fog layer's extinction is
-  multiplied by `factor(reference) / factor(p)` of `opensh_core::fog_patches` (the same
-  field the lookouts' sighting ranges read), so the fog drawn at `Weather::fog_reference`
-  is `visibility_m` and elsewhere `visibility_m × factor(p) / factor(reference)`. The game
-  passes the simulation's weather at the player's boat (its fog patch included) as
-  `visibility_m`, the snapshot's `WeatherView::fog_patches` and the boat's position as the
-  reference (`opensh::sky::view_weather`, `sky::player_xz`); the fronts' own variation of
-  the fog between there and elsewhere is not drawn (one fog for the frame, as before). The
-  CPU fills a 48 × 48 grid of the patch value on a lattice of 1250 m in the pattern's own
-  coordinates (world less its drift) round the camera, in `f64`; it is refilled only when
-  the camera is 6 cells from its middle or the scenario's pattern changes (a refill never
-  changes a value; a drifting pattern needs none), and the frame uniform carries it with the
-  render origin's place in it, the patchiness × ln 3 and the reference's factor (so the
-  patches follow the weather every frame). The shader averages the multiplier at four
-  points along the view ray (out to 29 km, and on an upward ray to three of the layer's
-  scale heights), weighted by the layer's density there, and scales the fog layer's optical
-  depth by it: for geometry, terrain, the sea and its reflections, particles and the sky.
-  Precipitation and spray stay even. Off (`WeatherSettings::fog_patches` false, `LOW`, or
-  flat patches): one fog. Test `gpu_fog_patches_thicken_and_thin_the_fog_by_place` (two
-  blocks at 3 km behind thicker and thinner patches fade differently, alike without them;
-  the same picture through another render origin), `fog_patch_grid::tests`.
 - **Haze colour from the data** (`weather::haze_light`): with a water look set
   (`Renderer::set_water_look`, the game's colour tables by sun height and weather type) the
   isotropic in-scattered light takes 60 % of the hue of the look's `haze` (the tables'
@@ -258,14 +234,19 @@ during the mission) belong to the simulation; the renderer only draws the curren
   wind. Decks retain water even in strong winds and sheltered surfaces keep
   a quarter of the film. On models the film reflects the haze band where
   the reflection faces skyward, strongest at grazing angles.
-- **Night**: the moon's light (art-directed: 4·10⁻⁴ of the sun's top-of-atmosphere value ×
-  the phase law 10^(−0.4 (0.026|α| + 4·10⁻⁹ α⁴)) × `NightSky::moon_light_scale`, warm tint;
-  the scale is 1 except where the data set has a moon light multiplier, OAE's 3.2 × the
-  sky's share by cloud cover, from the simulation's `WeatherView::night`,
-  `simulation/sensor-factors.md`; the disc keeps its radiance) lights objects, terrain and
-  the sea (moon glint) and scatters in the same atmosphere model (8 steps); the disc has
-  the real radiance (2.1·10⁻⁶ of the sun), Lommel–Seeliger shading from the true sun
-  direction (so the phase is right), a few maria and earthshine. The moonless sky has an
+- **Night**: the moon is a picture and lights nothing in stock and GWX (twoteam/behaviour_spec_two_team.md
+  5.5 (A); observed: no moonlit scene at 22:00 on 15 January 1941). The moon's light
+  (art-directed: 4·10⁻⁴ of the sun's top-of-atmosphere value × the phase law
+  10^(−0.4 (0.026|α| + 4·10⁻⁹ α⁴)) × `NightSky::moon_light_scale`, warm tint) is on only
+  where the data set has a moon light multiplier (OAE's 3.2 × the sky's share by cloud cover,
+  from the simulation's `WeatherView::night`; the scale is 0 otherwise, so no light on
+  objects, terrain or sea, no moon glint, no moonlit sky); with it it lights objects, terrain
+  and the sea (moon glint) and scatters in the same atmosphere model (8 steps). The moon
+  drawn under the data's sky is its picture (`sky.md`, "The moon"): the data's 4 × 4 phase
+  atlas, the tile by the moon's place in its cycle (`NightSky::moon_cycle`), faded in as the
+  sun sinks more than 10° below the horizon; without the data's sky the model's shaded disc
+  (the real radiance 2.1·10⁻⁶ of the sun, Lommel–Seeliger shading from the true sun
+  direction, a few maria and earthshine). The moonless sky has an
   art-directed glow tuned to the night sky observed in screenshots of the original (`notes/observed/presentation/environment.md`; sRGB ≈ 4, 5, 7 at the exposure
   limit). Stars: a procedural catalogue in a celestial cube map (192 cells per face edge,
   3.2 % filled, about 7 000 stars, magnitudes from N(<m) ∝ 10^(m/2)), splatted as one-pixel
@@ -306,7 +287,7 @@ during the mission) belong to the simulation; the renderer only draws the curren
 | `OVERCAST_DECK_RADIANCE`, `OVERCAST_EXPOSURE` | 1.2, 0.75 | art direction (daylight comparison) |
 | `OVERCAST_SKY_SEEN`, `OVERCAST_SUN` | 0.45 (model sky only); sun 15° → 35° | our fit (daylight comparison, overcast noon) |
 | `MOON_SUN_RATIO` | 2.1·10⁻⁶ | physics |
-| `fog_patch_grid::SIDE`, `SPACING_M`, `RECENTRE_TEXELS`; `WX_PATCH_SAMPLES`, `WX_PATCH_REACH` | 48, 1250 m, 6 cells; 4, 29 km | our choice (the grid follows the patches' finer octave within a few per cent) |
+| `MOON_FADE_START_DEG`, `MOON_FADE_RANGE_DEG` | −10°, 3° (`data_sky.rs`) | 10°: twoteam/behaviour_spec_two_team.md 5.5 (A); the 3° ramp is our choice |
 
 ### Cost
 

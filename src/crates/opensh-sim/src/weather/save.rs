@@ -2,7 +2,7 @@
 //! field of [`DynamicWeather`] that changes while it runs, the rules included (a patrol's
 //! rules are set by the game, not by the rebuilt scenario).
 
-use super::{Conditions, Drift, DynamicWeather, Variation, WeatherRules};
+use super::{Conditions, Drift, DynamicWeather, WeatherRules};
 
 opensh_save::persist_struct!(crate::mission::Weather {
     fog,
@@ -21,23 +21,12 @@ opensh_save::persist_struct!(Conditions {
     sea_wind_speed,
     sea_wind_heading_deg,
 });
-opensh_save::persist_enum!(Variation {
-    None as "none",
-    Small as "small",
-    Large as "large",
-});
 opensh_save::persist_enum!(Drift {
+    Fixed as "fixed",
     Mission as "mission",
     Patrol as "patrol",
 });
-opensh_save::persist_struct!(WeatherRules {
-    interval_s,
-    fog,
-    clouds,
-    precip,
-    wind,
-    drift,
-});
+opensh_save::persist_struct!(WeatherRules { drift });
 opensh_save::persist_struct!(DynamicWeather {
     rules,
     start,
@@ -53,45 +42,8 @@ opensh_save::persist_struct!(DynamicWeather {
     sea_built,
     applied,
     last_update,
-    field,
     held [if_saved],
 });
-
-/// The field's state. Saves from before weather by position lack it: loading keeps the
-/// default, and the field anchors afresh at the next update.
-impl opensh_save::Persist for super::field::FieldState {
-    fn save(&self, s: &mut opensh_save::DocSection, key: &str) {
-        use opensh_save::persist::join;
-        self.offset.x.save(s, &join(key, "offset_x"));
-        self.offset.y.save(s, &join(key, "offset_z"));
-        self.anchor.save(s, &join(key, "anchor"));
-        self.at.x.save(s, &join(key, "at_x"));
-        self.at.y.save(s, &join(key, "at_z"));
-        self.seed.save(s, &join(key, "seed"));
-        self.patch_anchor.save(s, &join(key, "patch_anchor"));
-    }
-    fn load(
-        &mut self,
-        s: &opensh_save::DocSection,
-        key: &str,
-    ) -> Result<(), opensh_save::SaveError> {
-        use opensh_save::persist::join;
-        if s.get(&join(key, "offset_x")).is_none() {
-            return Ok(());
-        }
-        self.offset.x.load(s, &join(key, "offset_x"))?;
-        self.offset.y.load(s, &join(key, "offset_z"))?;
-        self.anchor.load(s, &join(key, "anchor"))?;
-        self.at.x.load(s, &join(key, "at_x"))?;
-        self.at.y.load(s, &join(key, "at_z"))?;
-        self.seed.load(s, &join(key, "seed"))?;
-        // Saves from before the fog patches lack it: anchored afresh at the next update.
-        if s.get(&join(key, "patch_anchor")).is_some() {
-            self.patch_anchor.load(s, &join(key, "patch_anchor"))?;
-        }
-        Ok(())
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -111,7 +63,7 @@ mod tests {
             wind_speed: 9.5,
         };
         let mut w =
-            DynamicWeather::new(start, WeatherRules::patrol(5.0)).with_region(Some(150), Some(11));
+            DynamicWeather::new(start, WeatherRules::patrol()).with_region(Some(150), Some(11));
         w.force(Tick(400), crate::mission::Weather::default());
         let mut s = SimState::new(4);
         s.set_weather(Some(w));

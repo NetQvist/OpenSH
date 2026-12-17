@@ -62,9 +62,6 @@ struct Frame {
     data_sky: DataSky,
     // Hull damage marks (src/hull_marks.rs `HullMarkUniforms`; forward.wgsl `hull_marks`).
     marks: HullMarks,
-    // The fog patches (src/fog_patch_grid.rs `FogPatchUniforms`; weather.wgsl
-    // `wx_patch_depth_scale`).
-    fog_patches: FogPatchGrid,
 };
 
 // The frame's point lights (src/sinking/light_grid.rs `LightUniforms`;
@@ -81,19 +78,6 @@ struct PointLights {
     lights: array<vec4<f32>, 128>,
     // Per cell (rows along z): the lights reaching it as bits, xy surfaces, zw glints.
     cells: array<vec4<u32>, 256>,
-};
-
-// The fog patches' grid (src/fog_patch_grid.rs): the patch value -1 (thin) .. 1 (thick)
-// on a world-anchored lattice round the camera.
-struct FogPatchGrid {
-    // xy: the render origin's position in the grid (cells), z: 1 / spacing (1/m), w: 1 =
-    // drawn.
-    params: vec4<f32>,
-    // x: the exponent per unit patch value (patchiness x ln of the spread), y: ln of the
-    // factor at the reference point (the player's boat).
-    scale: vec4<f32>,
-    // 48 x 48 values, row-major (rows along z), four per vec4.
-    grid: array<vec4<f32>, 576>,
 };
 
 // Hull damage marks: up to 8 marked hull parts and 64 marks.
@@ -144,6 +128,9 @@ struct DataSky {
     // The cloud layer's fog share (towards the band's colour) at 32 elevations from -10 to
     // 90 degrees (src/data_sky.rs `cloud_fog_share`).
     cloud_fog: array<vec4<f32>, 8>,
+    // The moon's picture: x tan of the quad's half-angle (0 = none), y the phase tile (of
+    // the 4 x 4 atlas), z the opacity, w the atlas layer.
+    moon: vec4<f32>,
 };
 
 // Weather block of the frame (src/weather.rs `WeatherUniforms`, field by field).
@@ -438,6 +425,18 @@ fn water_sun_dir() -> vec3<f32> {
     return normalize(t);
 }
 
+// Unpolarised Fresnel transmission for a ray crossing the interface, in either
+// direction. The two cosines are measured against the same local wave normal.
+fn water_transmission(air: f32, water: f32) -> f32 {
+    let s = (air - WATER_IOR * water) / max(air + WATER_IOR * water, 1e-6);
+    let p = (WATER_IOR * air - water) / max(WATER_IOR * air + water, 1e-6);
+    return 1.0 - 0.5 * (s * s + p * p);
+}
+
+fn water_sun_transmission() -> f32 {
+    return water_transmission(max(frame.sun_dir.y, 0.0), -water_sun_dir().y);
+}
+
 // Light scattered into the view ray `dir` over `dist` metres, starting at `depth` metres
 // below the surface (single scattering of the downwelling light; analytic along the ray).
 fn water_inscatter(dir: vec3<f32>, dist: f32, depth: f32) -> vec3<f32> {
@@ -446,7 +445,7 @@ fn water_inscatter(dir: vec3<f32>, dist: f32, depth: f32) -> vec3<f32> {
     // surface reflects (a few per cent).
     let sun_up = max(frame.sun_dir.y, 0.0);
     // (Under a cloud deck: its mean transmittance.)
-    let e_sun = frame.sun_color.rgb * sun_up * 0.97 * frame.weather.cloud_map2.z;
+    let e_sun = frame.sun_color.rgb * sun_up * water_sun_transmission() * frame.weather.cloud_map2.z;
     // The sky's light, with the night sky's glow and the moonlit sky, and the moon (the
     // only light at night; without them the water was black after dusk).
     let w = frame.weather;

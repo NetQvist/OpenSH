@@ -11,17 +11,14 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let seed = state.seed;
     let limit = state.tuning.bad_weather;
     let random_start = state.tuning.random_start_weather;
-    let here = state.player().map_or(DVec2::ZERO, |p| {
-        let b = &state.bodies[p.index()];
-        DVec2::new(b.position.x, b.position.z)
-    });
+    let polar_wind_floor = state.tuning.polar_wind_floor;
     let Some(w) = state.weather.as_mut() else {
         return;
     };
-    w.field.seed = seed;
-    w.field.at = here;
-    w.field.anchor_at(here);
-    let interval = Tick::from_seconds(w.rules.interval_s.max(1.0)).0.max(1);
+    // Seasonal intervals (`interval_hours`), at the region's month.
+    let interval = Tick::from_seconds(interval_hours(w.month) * 3600.0)
+        .0
+        .max(1);
     if w.next_change.is_none() && w.rules.drift == Drift::Patrol && random_start && w.changes == 0 {
         // OAE: a patrol starts in a random weather of its region (`start`).
         let c = climate(w.sea_type, w.month);
@@ -56,7 +53,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         && tick >= next
     {
         w.changes += 1;
-        let (levels, fog_run, storm_run) = w.draw(seed, w.changes, limit);
+        let (levels, fog_run, storm_run) = w.draw(seed, w.changes, limit, polar_wind_floor);
         w.fog_run = fog_run;
         w.storm_run = storm_run;
         w.retarget(levels, tick, events);
@@ -76,8 +73,6 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             w.now.advance(&target, dt);
         }
     }
-    let now = w.now;
-    w.field.drift(&now, dt);
     let here = w.here();
     let visibility = w.visibility_of(&here);
     let cover = here.cloud_cover;
@@ -125,16 +120,8 @@ pub fn visibility_at(state: &SimState, p: glam::DVec3) -> f64 {
 /// [`visibility_at`] for many positions: the weather "here" worked out once.
 pub fn visibility_field(state: &SimState) -> impl Fn(glam::DVec3) -> f64 + '_ {
     let env = state.sensors.environment.visibility;
-    let field = state
-        .weather
-        .as_ref()
-        .filter(|w| w.varies_by_position())
-        .map(|w| (w, w.visibility_m()))
-        .filter(|&(_, here)| here > 0.0);
-    move |p: glam::DVec3| match field {
-        Some((w, here)) => env * w.visibility_at(p.x, p.z) / here,
-        None => env,
-    }
+    // One weather everywhere: the environment's visibility at every place.
+    move |_: glam::DVec3| env
 }
 
 /// The wind (m/s) at `p`: the weather's there, else the modelled sea's, else `None`.

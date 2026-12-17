@@ -64,74 +64,13 @@ fn wx_layer_depth(sigma0: f32, h: f32, y0: f32, dy: f32, dist: f32) -> f32 {
 // Optical depth of fog, precipitation and spray from the camera along `dir` over `dist`.
 // The fog's own depth is drawn thinner near the camera (times d / (d + fog2.w), src/weather.rs
 // FOG_NEAR_SHARE): the near view keeps its contrast, far away it thickens to the shared
-// visibility; and thicker or thinner by the fog patches along the ray.
+// visibility.
 fn wx_fog_depth(dir: vec3<f32>, dist: f32) -> f32 {
     let w = frame.weather;
     let y0 = frame.camera_pos.y;
     return wx_layer_depth(w.fog.x, w.fog.y, y0, dir.y, dist) * (dist / (dist + w.fog2.w))
-            * wx_patch_depth_scale(dir, dist)
         + wx_layer_depth(w.fog.z, w.fog.w, y0, dir.y, dist)
         + wx_layer_depth(w.fog2.x, w.fog2.y, y0, dir.y, dist);
-}
-
-// ---- Fog patches -----------------------------------------------------------------------
-
-// Lattice points per side of the fog patches' grid (src/fog_patch_grid.rs SIDE).
-const WX_PATCH_SIDE: i32 = 48;
-// Farthest along a ray the patches are sampled (m): the grid's half width; beyond it the
-// fog is the mean of the part sampled.
-const WX_PATCH_REACH: f32 = 29000.0;
-// Samples along a ray.
-const WX_PATCH_SAMPLES: i32 = 4;
-
-// The patch value at render-frame position `xz` (bilinear on the world-anchored grid, the
-// edge's value beyond it).
-fn wx_patch_value(xz: vec2<f32>) -> f32 {
-    // (Fields read one by one: the grid is never copied.)
-    let params = frame.fog_patches.params;
-    let top = f32(WX_PATCH_SIDE - 1);
-    let q = clamp(params.xy + xz * params.z, vec2<f32>(0.0), vec2<f32>(top));
-    let ij = vec2<i32>(min(floor(q), vec2<f32>(top - 1.0)));
-    let t = q - vec2<f32>(ij);
-    let k = ij.y * WX_PATCH_SIDE + ij.x;
-    let a = mix(wx_patch_at(k), wx_patch_at(k + 1), t.x);
-    let b = mix(wx_patch_at(k + WX_PATCH_SIDE), wx_patch_at(k + WX_PATCH_SIDE + 1), t.x);
-    return mix(a, b, t.y);
-}
-
-fn wx_patch_at(k: i32) -> f32 {
-    return frame.fog_patches.grid[k / 4][k % 4];
-}
-
-// The fog layer's extinction multiplier at render-frame position `xz`: factor(reference)
-// / factor(p) (opensh_core::fog_patches; 1 at the player's boat).
-fn wx_patch_multiplier(xz: vec2<f32>) -> f32 {
-    let s = frame.fog_patches.scale;
-    return exp(s.y + s.x * wx_patch_value(xz));
-}
-
-// Mean of the patches' multiplier on the fog layer's optical depth along the ray from the
-// camera along `dir` over `dist` (up to WX_PATCH_REACH, and on an upward ray up to three
-// scale heights of the layer): WX_PATCH_SAMPLES points weighted by the layer's density
-// there. 1 without patches.
-fn wx_patch_depth_scale(dir: vec3<f32>, dist: f32) -> f32 {
-    if frame.fog_patches.params.w < 0.5 {
-        return 1.0;
-    }
-    let h = max(frame.weather.fog.y, 1.0);
-    var span = min(dist, WX_PATCH_REACH);
-    if dir.y > 1e-4 {
-        span = min(span, 3.0 * h / dir.y);
-    }
-    var sum = 0.0;
-    var weights = 0.0;
-    for (var i = 0; i < WX_PATCH_SAMPLES; i++) {
-        let p = frame.camera_pos.xyz + dir * ((f32(i) + 0.5) / f32(WX_PATCH_SAMPLES) * span);
-        let w = exp(-max(p.y, 0.0) / h);
-        sum += w * wx_patch_multiplier(p.xz);
-        weights += w;
-    }
-    return sum / max(weights, 1e-12);
 }
 
 // Henyey-Greenstein phase function.

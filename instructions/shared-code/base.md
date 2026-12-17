@@ -46,7 +46,6 @@ Building blocks of the lowest layers: `opensh-formats`, `opensh-vfs`, `opensh-co
 | Gregorian dates ↔ day counts from 1970-01-01, days in a month | `calendar::{days_from_civil, civil_from_days, days_in_month, is_leap_year}` | `opensh-core` |
 | Sun/moon position, moon phase, twilight from UTC and place | `astro::{UtcDateTime, sky_state, sun_events}`; `Horizontal::direction()` gives the engine-frame vector | `opensh-core` |
 | The sea's height scale by position (weather fronts) on a world-anchored lattice, the same in the simulation and the renderer (never a camera- or origin-relative blend) | `opensh_core::sea_scale::{SeaScale, interpolate}`; the simulation's `weather::local_sea` | `opensh-core` |
-| Fog patches: the fog's visibility by position, the same for the lookouts and the drawn fog | `opensh_core::fog_patches::{FogPatches, patchiness}`; the simulation's `weather::DynamicWeather::{conditions_at, fog_patches}` | `opensh-core`, `opensh-sim` |
 | Work over the cores with results in index order (any thread count gives the same result), on the shared worker pool (threads started once; never start threads per tick or frame) | `opensh_core::parallel::{map, for_each, for_each_mut, run, all_cores}` | `opensh-core` |
 
 ### opensh-memtrack

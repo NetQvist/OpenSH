@@ -49,7 +49,7 @@ fn scenario() -> SimState {
     // Weather changing before and after the save (the weather must not jump on reload).
     let mut weather = crate::weather::DynamicWeather::new(
         Default::default(),
-        crate::weather::WeatherRules::patrol(6.0),
+        crate::weather::WeatherRules::patrol(),
     );
     let level = |wind_speed, clouds, precip| crate::mission::Weather {
         wind_speed,

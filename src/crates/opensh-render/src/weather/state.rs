@@ -132,8 +132,6 @@ pub(crate) struct WeatherState {
     pub flash: Vec3,
     /// The light and layer of the volumetric clouds this frame (set by [`Self::prepare`]).
     pub volume: CloudVolume,
-    /// The fog patches' grid (`fog_patch_grid`), refilled as the camera moves far.
-    pub fog_patch_grid: crate::fog_patch_grid::FogPatchGrid,
 }
 
 /// The volumetric clouds' layer and light (`pass::clouds`), from the same inputs as the

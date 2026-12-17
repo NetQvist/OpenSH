@@ -433,7 +433,7 @@ impl Game {
                 if let Some(sea) = w.sea {
                     self.scene.sea_state = sea;
                 }
-                self.scene.sky.follow(w, crate::sky::player_xz(&p.snapshot));
+                self.scene.sky.follow(w);
                 if let Some(sound) = sound {
                     let (wind, precip) = crate::sky::sound_weather(w);
                     sound.set_weather(wind, precip);

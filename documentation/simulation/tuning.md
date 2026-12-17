@@ -32,6 +32,7 @@ without tuning are unchanged.
 | `air` (`supplies::AirModel`) | the air aboard ("Supplies") | CO2, 40 h | `[AIR] OxygenModel`, `RenewableFactor`, `BottledFactor` (OAE oxygen, 3.5, 1; GWX oxygen, 2, 2.5; mod-pack documentation) |
 | `sensor_factors` (`sensors::factors::SensorFactors`) | enemy sensors by year, near the surface, shallow water, thermal layers, moonlight (`sensor-factors.md`) | none | none: OAE's global tuning file in `data/Cfg/` (data), read in `opensh::profile::sensor_factors`; the random options `[SENSORS] RandomSonar`, `RandomThermocline` (OAE 0.15, 0.25; *our choice*) |
 | `random_start_weather` | a patrol's starting weather (`sensors-light-weather.md`, Weather: Random start) | off (the campaign layer's) | `[WEATHER] RandomStart` (OAE true; mod-pack documentation) |
+| `polar_wind_floor` | the lowest wind of a weather change in far northern waters (`sensors-light-weather.md`, Weather: Changes) | 7.5 m/s (stock, GWX; twoteam/behaviour_spec_two_team.md 5.1 (A)) | `[WEATHER] PolarWindFloor` (OAE 5) |
 | `radar_resumes_after_waves` | the boat's radar after high waves (`sensors-radar.md`, Radar: High waves) | off (stays off) | `[SENSORS] RadarResumesAfterWaves` (OAE, GWX true; mod-pack documentation) |
 | `night_visibility` | every visual range × (1 − (1 − value) × (1 − daylight)), for every observer: the player's lookouts and the enemy's (the observed choice) | 1 | `[SENSORS] NightVisibility` (OAE and GWX 0.5; the patch settings file `Val2`) |
 

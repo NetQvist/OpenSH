@@ -61,6 +61,12 @@ pub struct SkyImages {
     pub sun: Option<TextureData>,
     /// The sun halo texture (additive brightness).
     pub halo: Option<TextureData>,
+    /// The moon's picture: a 4 × 4 atlas of the moon's phases, new moon first
+    /// ([`MOON_ATLAS_TILES`], [`moon_tile`]); its alpha is the disc.
+    pub moon: Option<TextureData>,
+    /// The moon quad's angular half-size (radians; from the data's quad and moon distance);
+    /// 0 = no moon picture.
+    pub moon_half_angle: f32,
     /// The sea's reflection of the sky (the dome's `reflex_*` map): the same tile grid and
     /// mapping as [`Self::picture`] and the same size; `None`: the sea reflects the
     /// atmosphere model's sky.
@@ -151,6 +157,9 @@ pub(crate) struct DataSkyUniforms {
     /// The cloud layer's fog share (0 … 1, towards the band's colour) at [`RING_SAMPLES`]
     /// elevations evenly over [`RING_RANGE_DEG`] ([`cloud_fog_share`]).
     pub cloud_fog: [[f32; 4]; RING_SAMPLES / 4],
+    /// The moon's picture: x tan of the quad's half-angle (0 = none, the model's disc is
+    /// drawn), y the phase tile, z the opacity, w the atlas layer of the moon atlas.
+    pub moon: [f32; 4],
 }
 
 /// The pictures' CPU side the uniforms need.
@@ -172,6 +181,11 @@ pub(crate) struct DataSkyState {
     /// Where the pictures sit in the uploaded atlas ([`atlas`]).
     pub layers: AtlasLayers,
     pub look: Option<SkyLook>,
+    /// The moon quad's angular half-size (radians; 0 = no moon picture).
+    pub moon_half_angle: f32,
+    /// The moon's phase tile and its opacity this frame ([`Self::set_moon`]).
+    pub moon_tile: f32,
+    pub moon_opacity: f32,
 }
 
 impl DataSkyState {
@@ -207,8 +221,20 @@ impl DataSkyState {
             })
         });
         self.layers = AtlasLayers::of(i);
+        self.moon_half_angle = if self.layers.moon > 0 {
+            i.moon_half_angle.clamp(0.0, 0.5)
+        } else {
+            0.0
+        };
         self.has_sun = self.layers.sun > 0;
         self.has_halo = i.halo.is_some();
+    }
+
+    /// The moon's picture for this frame: the tile of its phase (`cycle` 0 = new, 0.5 =
+    /// full) and its opacity by the sun's elevation (degrees).
+    pub fn set_moon(&mut self, cycle: f32, sun_elevation_deg: f32) {
+        self.moon_tile = moon_tile(cycle) as f32;
+        self.moon_opacity = moon_opacity(sun_elevation_deg);
     }
 
     /// The uniform block for a horizon luminance `horizon` (linear radiance) and the
@@ -272,6 +298,14 @@ impl DataSkyState {
         for (i, c) in self.cloud_rings.chunks(4).enumerate() {
             u.cloud_rings[i] = [c[0], c[1], c[2], c[3]];
         }
+        if layers.moon > 0 && self.moon_half_angle > 0.0 {
+            u.moon = [
+                self.moon_half_angle.tan(),
+                self.moon_tile,
+                self.moon_opacity,
+                layers.moon as f32,
+            ];
+        }
         u
     }
 }
@@ -311,6 +345,8 @@ pub(crate) struct AtlasLayers {
     pub reflection: u32,
     /// The sun texture's layer (0 = none); it fills the layer's first tile.
     pub sun: u32,
+    /// The moon atlas's layer (0 = none); it fills the whole layer.
+    pub moon: u32,
 }
 
 impl Default for AtlasLayers {
@@ -319,6 +355,7 @@ impl Default for AtlasLayers {
             count: 1,
             reflection: 0,
             sun: 0,
+            moon: 0,
         }
     }
 }
@@ -338,6 +375,10 @@ impl AtlasLayers {
         }
         if images.sun.as_ref().is_some_and(|s| s.validate().is_ok()) {
             l.sun = l.count;
+            l.count += 1;
+        }
+        if images.moon.as_ref().is_some_and(|s| s.validate().is_ok()) {
+            l.moon = l.count;
             l.count += 1;
         }
         l
@@ -364,25 +405,24 @@ pub(crate) fn atlas(images: &SkyImages) -> TextureData {
     {
         let tw = (w / images.columns.max(1) as usize).max(1);
         let th = (h / images.rows.max(1) as usize).max(1);
-        let at = layers.sun as usize * w * h * 4;
-        let (src_w, src_h) = (sun.width as usize, sun.height as usize);
-        let texel = |x: usize, y: usize, c: usize| f32::from(sun.pixels[(y * src_w + x) * 4 + c]);
-        for y in 0..th {
-            for x in 0..tw {
-                let fx = ((x as f32 + 0.5) / tw as f32 * src_w as f32 - 0.5)
-                    .clamp(0.0, (src_w - 1) as f32);
-                let fy = ((y as f32 + 0.5) / th as f32 * src_h as f32 - 0.5)
-                    .clamp(0.0, (src_h - 1) as f32);
-                let (x0, y0) = (fx as usize, fy as usize);
-                let (x1, y1) = ((x0 + 1).min(src_w - 1), (y0 + 1).min(src_h - 1));
-                let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
-                for c in 0..4 {
-                    let top = texel(x0, y0, c) + (texel(x1, y0, c) - texel(x0, y0, c)) * tx;
-                    let bottom = texel(x0, y1, c) + (texel(x1, y1, c) - texel(x0, y1, c)) * tx;
-                    pixels[at + (y * w + x) * 4 + c] = (top + (bottom - top) * ty).round() as u8;
-                }
-            }
-        }
+        resample(
+            &mut pixels,
+            layers.sun as usize * w * h * 4,
+            w,
+            (tw, th),
+            sun,
+        );
+    }
+    if layers.moon > 0
+        && let Some(moon) = &images.moon
+    {
+        resample(
+            &mut pixels,
+            layers.moon as usize * w * h * 4,
+            w,
+            (w, h),
+            moon,
+        );
     }
     TextureData {
         label: "data sky atlas".into(),
@@ -391,6 +431,57 @@ pub(crate) fn atlas(images: &SkyImages) -> TextureData {
         pixels,
         color_space: p.color_space,
     }
+}
+
+/// Resamples (bilinear) `src` into the top left `tw` × `th` pixels of the layer that starts
+/// at byte `at` of `pixels` (rows `w` pixels wide).
+fn resample(pixels: &mut [u8], at: usize, w: usize, (tw, th): (usize, usize), src: &TextureData) {
+    let (src_w, src_h) = (src.width as usize, src.height as usize);
+    let texel = |x: usize, y: usize, c: usize| f32::from(src.pixels[(y * src_w + x) * 4 + c]);
+    for y in 0..th {
+        for x in 0..tw {
+            let fx =
+                ((x as f32 + 0.5) / tw as f32 * src_w as f32 - 0.5).clamp(0.0, (src_w - 1) as f32);
+            let fy =
+                ((y as f32 + 0.5) / th as f32 * src_h as f32 - 0.5).clamp(0.0, (src_h - 1) as f32);
+            let (x0, y0) = (fx as usize, fy as usize);
+            let (x1, y1) = ((x0 + 1).min(src_w - 1), (y0 + 1).min(src_h - 1));
+            let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+            for c in 0..4 {
+                let top = texel(x0, y0, c) + (texel(x1, y0, c) - texel(x0, y0, c)) * tx;
+                let bottom = texel(x0, y1, c) + (texel(x1, y1, c) - texel(x0, y1, c)) * tx;
+                pixels[at + (y * w + x) * 4 + c] = (top + (bottom - top) * ty).round() as u8;
+            }
+        }
+    }
+}
+
+/// Tiles per side of the moon atlas: 16 phases, new moon first, the full moon at the middle
+/// (tile 8), the waning crescent last (as the data's picture is drawn).
+pub const MOON_ATLAS_TILES: u32 = 4;
+/// The sun's elevation (degrees) below which the moon picture starts to show
+/// (twoteam/behaviour_spec_two_team.md 5.5 (A): "more than about 10 degrees below").
+pub const MOON_FADE_START_DEG: f32 = -10.0;
+/// Degrees of further sun depression over which the moon picture fades in fully. *Our
+/// choice* (the specification gives no ramp).
+pub const MOON_FADE_RANGE_DEG: f32 = 3.0;
+
+/// The moon atlas tile for the moon's place `cycle` in its synodic cycle (0 and 1 = new,
+/// 0.5 = full): the tiles run in the cycle's order, 16 to a cycle.
+pub fn moon_tile(cycle: f32) -> u32 {
+    let tiles = (MOON_ATLAS_TILES * MOON_ATLAS_TILES) as f32;
+    let c = if cycle.is_finite() {
+        cycle.rem_euclid(1.0)
+    } else {
+        0.5
+    };
+    ((c * tiles + 0.5).floor() as u32) % (MOON_ATLAS_TILES * MOON_ATLAS_TILES)
+}
+
+/// The moon picture's opacity 0..1 with the sun at `sun_elevation_deg`: none until the sun
+/// is [`MOON_FADE_START_DEG`] below the horizon, full [`MOON_FADE_RANGE_DEG`] deeper.
+pub fn moon_opacity(sun_elevation_deg: f32) -> f32 {
+    ((MOON_FADE_START_DEG - sun_elevation_deg) / MOON_FADE_RANGE_DEG).clamp(0.0, 1.0)
 }
 
 /// The cloud layer's fog share at a point of the cloud dome `depth` (its distance over the

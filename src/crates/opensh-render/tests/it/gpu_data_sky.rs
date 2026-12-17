@@ -32,6 +32,8 @@ fn images(reflection: Option<[u8; 4]>) -> SkyImages {
         band: vec![(0.0, 1.0), (1.0, 0.0)],
         sun: Some(flat(8, 8, [255, 255, 255, 255])),
         halo: None,
+        moon: None,
+        moon_half_angle: 0.0,
         reflection: reflection.map(|c| flat(64, 32, c)),
         cloud_rings: Vec::new(),
         cloud_axes: [1.0, 0.0, 0.0, 1.0],

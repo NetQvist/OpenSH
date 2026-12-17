@@ -300,8 +300,9 @@ pub struct NightLook {
     pub moon: f64,
     /// The fog level here (0..3, [`fog_level_of`]).
     pub fog_level: usize,
-    /// The drawn moonlight's multiple of the set's own ([`Moonlight::drawn_light`]; 1
-    /// without).
+    /// The drawn moonlight's multiple of the set's own ([`Moonlight::drawn_light`]; 0
+    /// without: the moon lights nothing in stock and GWX,
+    /// twoteam/behaviour_spec_two_team.md 5.5 (A)).
     pub moon_light: f64,
     /// The factor on the visibility, the watch's and the drawn fog's
     /// ([`NightFogDistance::visibility_scale`]; 1 without).
@@ -309,11 +310,11 @@ pub struct NightLook {
 }
 
 impl NightLook {
-    /// Nothing changed (stock).
+    /// Nothing changed (stock): the moon is a picture and gives no light.
     pub const NONE: NightLook = NightLook {
         moon: 0.0,
         fog_level: 0,
-        moon_light: 1.0,
+        moon_light: 0.0,
         visibility_scale: 1.0,
     };
 }

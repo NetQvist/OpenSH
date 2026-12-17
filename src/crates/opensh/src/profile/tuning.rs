@@ -435,13 +435,18 @@ pub(super) fn load_combat_rules(
 }
 
 /// The pack launcher's random options (OAE, mod-pack documentation; the forms are *our
-/// choice*): a patrol's random starting weather (`[WEATHER] RandomStart`), the enemy's
+/// choice*): a patrol's random starting weather (`[WEATHER] RandomStart`), the wind floor in far northern
+/// waters (`[WEATHER] PolarWindFloor`, twoteam/behaviour_spec_two_team.md 5.1 (A)), the enemy's
 /// sonar and hydrophone ranges × 1 ± `[SENSORS] RandomSonar` and the thermal layer's depth
 /// × 1 ± `RandomThermocline` per patrol. Stock and GWX: none.
 pub(super) fn load_random_options(t: &mut Tuning, settings: &ProfileSettings) {
     if let Some(r) = settings.get_bool("WEATHER", "RandomStart") {
         log_value("RandomStart", &r);
         t.random_start_weather = r.value;
+    }
+    if let Some(r) = settings.get_f64("WEATHER", "PolarWindFloor") {
+        log_value("PolarWindFloor", &r);
+        t.polar_wind_floor = r.value.clamp(0.0, opensh_sim::weather::MAX_WIND);
     }
     if let Some(r) = settings.get_f64("SENSORS", "RandomSonar") {
         log_value("RandomSonar", &r);

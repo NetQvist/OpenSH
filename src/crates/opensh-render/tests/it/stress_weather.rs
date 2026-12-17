@@ -274,6 +274,8 @@ fn stress_weather_data_layers_cost() {
         band: vec![(0.0, 1.0), (2.0, 0.0)],
         sun: None,
         halo: None,
+        moon: None,
+        moon_half_angle: 0.0,
         reflection: reflection.then(|| picture(90)),
         cloud_rings: Vec::new(),
         cloud_axes: [1.0, 0.0, 0.0, 1.0],

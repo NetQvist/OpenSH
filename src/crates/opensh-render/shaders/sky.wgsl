@@ -103,6 +103,46 @@ fn ds_sun(view: vec3<f32>) -> vec3<f32> {
     return ds.sun_color.rgb * a;
 }
 
+// The moon from the data's phase picture: the quad at the moon's direction at the data's
+// size, "up" towards the zenith, the tile of its phase from the 4 x 4 atlas; radiance as the
+// moon's disc at full light (`w.moon_light.w`) times the picture, faded in by the sun's
+// depression (src/data_sky.rs `moon_opacity`). Zero where there is no moon picture.
+fn ds_moon(view: vec3<f32>) -> vec3<f32> {
+    let ds = frame.data_sky;
+    let w = frame.weather;
+    let moon = w.moon_dir.xyz;
+    let d = dot(view, moon);
+    if ds.moon.x <= 0.0 || ds.moon.z <= 0.0 || w.moon_dir.w <= 0.0 || d <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    var side = cross(moon, vec3<f32>(0.0, 1.0, 0.0));
+    if dot(side, side) < 1e-6 {
+        side = vec3<f32>(1.0, 0.0, 0.0);
+    }
+    let e1 = normalize(side);
+    let e2 = cross(e1, moon);
+    let p = vec2<f32>(dot(view, e1), dot(view, e2)) / (d * ds.moon.x);
+    if abs(p.x) >= 1.0 || abs(p.y) >= 1.0 {
+        return vec3<f32>(0.0);
+    }
+    // Tile `y` of the 4 x 4 atlas (new moon first, row by row), clamped inside the tile.
+    let tile = ds.moon.y;
+    let cell = vec2<f32>(tile % 4.0, floor(tile / 4.0));
+    let uv = clamp(vec2<f32>(p.x, -p.y) * 0.5 + 0.5, vec2<f32>(0.004), vec2<f32>(0.996));
+    let at = (cell + uv) / 4.0;
+    let layers = max(ds.sun_color.w, 1.0);
+    let c = textureSampleLevel(sky_picture, sky_samp, vec2<f32>(at.x, (at.y + ds.moon.w) / layers), 0.0);
+    return WX_MOON_TINT * c.rgb * c.a * w.moon_light.w * ds.moon.z;
+}
+
+// The moon over the data's sky: its picture, or the model's shaded disc without one.
+fn ds_moon_or_disc(view: vec3<f32>, pixel: f32) -> vec3<f32> {
+    if frame.data_sky.moon.x > 0.0 {
+        return ds_moon(view);
+    }
+    return wx_moon_disc(view, pixel);
+}
+
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) ndc: vec2<f32>,
@@ -190,7 +230,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let pic = ds_sky(view);
         let air = transmittance(r, mu);
         let ray = vec3<f32>(view.x, mu, view.z);
-        var sky = pic.rgb * pic.a + (wx_stars(view, pixel) + wx_moon_disc(view, pixel)) * air * (1.0 - pic.a);
+        var sky = pic.rgb * pic.a + (wx_stars(view, pixel) + ds_moon_or_disc(view, pixel)) * air * (1.0 - pic.a);
         sky = mix(sky, frame.data_sky.band_color.rgb, ds_band(el));
         sky += ds_low_sun(ray);
         if wx_layer_on() {

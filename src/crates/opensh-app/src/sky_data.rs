@@ -66,6 +66,8 @@ impl DataSky {
             band: scene.horizon_band.clone(),
             sun: scene.sun_texture.as_ref().map(|t| texture("sun", t)),
             halo: load_tga(vfs, SUN_HALO, ColorSpace::Srgb, "sun halo"),
+            moon: scene.moon_texture.as_ref().map(|t| texture("moon", t)),
+            moon_half_angle: scene.moon_half_angle().unwrap_or(0.0),
             reflection: dome
                 .reflection
                 .as_ref()

@@ -146,6 +146,11 @@ pub struct SkyScene {
     pub sun_quad_half: f32,
     /// The `Sun` material's texture (its alpha is the disc).
     pub sun_texture: Option<RgbaImage>,
+    /// Half the edge of the `Moon` node's quad (model units).
+    pub moon_quad_half: f32,
+    /// The `Moon` material's texture: a 4 × 4 atlas of the moon's phases (its alpha is the
+    /// disc).
+    pub moon_texture: Option<RgbaImage>,
     /// The `fog` node's haze band over the horizon: (elevation in degrees, opacity of its
     /// texture there), ascending elevation.
     pub horizon_band: Vec<(f32, f32)>,
@@ -216,6 +221,14 @@ impl SkyScene {
                 .fold(0.0, f32::max);
             (half, t)
         });
+        let (moon_quad_half, moon_texture) = mesh_of("Moon").map_or((0.0, None), |(m, t)| {
+            let half = m
+                .positions
+                .iter()
+                .map(|p| p[0].abs().max(p[1].abs()))
+                .fold(0.0, f32::max);
+            (half, t)
+        });
         let horizon_band = mesh_of("fog")
             .and_then(|(m, t)| horizon_band(m, t.as_ref()?))
             .unwrap_or_default();
@@ -249,6 +262,8 @@ impl SkyScene {
             camera,
             sun_quad_half,
             sun_texture,
+            moon_quad_half,
+            moon_texture,
             horizon_band,
             clouds: layers,
             cloud_fog,
@@ -273,6 +288,13 @@ impl SkyScene {
         (self.sun_quad_half > 0.0 && self.sun_radius > 0.0).then(|| {
             (self.sun_quad_half * self.sun_relative_size(sun_altitude_deg) / self.sun_radius).atan()
         })
+    }
+
+    /// The moon quad's angular half-size (radians), seen from the centre at
+    /// [`Self::moon_radius`]; `None` without a quad or radius.
+    pub fn moon_half_angle(&self) -> Option<f32> {
+        (self.moon_quad_half > 0.0 && self.moon_radius > 0.0)
+            .then(|| (self.moon_quad_half / self.moon_radius).atan())
     }
 
     /// The two sky picture tiles around a sun altitude and the blend between them
@@ -774,6 +796,8 @@ mod tests {
             camera: [0.08, 1000.0, 0.8],
             sun_quad_half: 40.0,
             sun_texture: None,
+            moon_quad_half: 23.4,
+            moon_texture: None,
             horizon_band: vec![(0.06, 1.0), (0.61, 0.43), (2.7, 0.0)],
             clouds: CloudLayers::default(),
             cloud_fog: Vec::new(),

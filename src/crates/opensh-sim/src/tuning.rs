@@ -351,6 +351,9 @@ pub struct Tuning {
     /// A campaign patrol starts in a random weather of its region instead of the campaign
     /// layer's (OAE; `weather::start`; stock false).
     pub random_start_weather: bool,
+    /// Lowest wind (m/s) of a weather change in far northern waters (twoteam/behaviour_spec_two_team.md
+    /// 5.1 (A): about 7.5 stock and GWX, about 5 OAE; `weather::wind_floor`).
+    pub polar_wind_floor: f64,
     /// A radar switched off by high waves comes back on when they pass (the packs; stock:
     /// it stays off until ordered on again, `sensors::radar`).
     pub radar_resumes_after_waves: bool,
@@ -388,6 +391,7 @@ impl Default for Tuning {
             sensor_factors: crate::sensors::factors::SensorFactors::default(),
             radar_resumes_after_waves: false,
             random_start_weather: false,
+            polar_wind_floor: crate::weather::POLAR_WIND_FLOOR,
             crew: CrewTuning::default(),
         }
     }

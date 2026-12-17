@@ -166,9 +166,12 @@ no point queries): the engines' maximum speed × `1 − 0.9·f·H_s²/L` (at mos
 wave height squared and falls with the length)*. Stock C2 at flank in 15 m/s: 0.84 of flank
 head to sea, 0.91 abeam, 0.98 before the sea; the VIIC loses about a third head to sea.
 
-**Sea by position** (`weather::local_sea`, `opensh_core::sea_scale`): the scene has one wave
-field, the sea of the wind at the player's boat; where the weather's fronts give another sea
-wind (`simulation/sensors-light-weather.md`, "Weather", Position), the sea there is that field scaled in
+**Sea by position** (`weather::local_sea`, `opensh_core::sea_scale`): the weather has no
+fronts (`simulation/sensors-light-weather.md`, "Weather", Position), so the scene's one wave
+field, the sea of the wind at the player's boat, is the sea everywhere: the height scale is 1,
+`Row::sea_scale` stays 1, the snapshot carries a uniform lattice block, and the sensors read the
+field's sea state. The machinery below (scaled field, wave-length levels, lattice) stays for a
+sea that varies by place; where it did, the sea there was that field scaled in
 height by the ratio of the two winds' significant heights on the observed sea's curve
 (`opensh_ocean::observed_hs`, at most 3, `MAX_SCALE` *guess*). The waves grow longer with
 it too (a developed sea's height and length both go with the wind squared): the field is

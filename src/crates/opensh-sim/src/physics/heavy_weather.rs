@@ -13,11 +13,8 @@
 //! loss comes on top. Convoys keep station at their slowest merchant's speed in the sea
 //! (`convoy::drive::storm_limit`).
 
-use glam::DVec2;
-
 use super::{ClassParams, Row, SimState};
 use crate::time::TICKS_PER_SECOND;
-use crate::weather::local_sea::LocalSea;
 
 /// Significant wave height (m) up to which nobody slows (the top of sea state 4, "moderate").
 pub const FREE_HS: f64 = 2.5;
@@ -66,7 +63,6 @@ pub(super) fn update(state: &mut SimState) {
         return;
     }
     let field_hs = state.sea.significant_height();
-    let local = LocalSea::of(state);
     for i in 0..state.units.len().min(state.physics.rows.len()) {
         let u = &state.units[i];
         let row = &mut state.physics.rows[i];
@@ -76,8 +72,7 @@ pub(super) fn update(state: &mut SimState) {
             continue;
         }
         // Aircraft too: the sea under them, for their lookouts' waves term (`sensors`).
-        let at = state.bodies[i].position;
-        row.sea_scale = local.map_or(1.0, |l| l.scale_at(DVec2::new(at.x, at.z)));
+        row.sea_scale = 1.0;
         row.storm_cap = match params {
             ClassParams::Ship(p) if !u.player => {
                 let hs = field_hs * row.sea_scale;

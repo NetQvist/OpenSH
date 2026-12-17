@@ -17,6 +17,10 @@ pub struct NightSky {
     /// moon light multiplier under the sky's cover (`opensh_sim::sensors::factors::
     /// NightLook::moon_light`, OAE).
     pub moon_light_scale: f32,
+    /// The moon's place in its synodic cycle (0 and 1 new, 0.5 full): which tile of the data's
+    /// phase picture is drawn. The caller sets it from `astro::MoonPhase::cycle`; 0.5
+    /// (full) by default.
+    pub moon_cycle: f32,
 }
 
 /// Default apparent moon radius in degrees (twice the real moon, like the sun's disc).
@@ -31,6 +35,7 @@ impl NightSky {
             celestial_to_world: celestial_rotation(latitude_deg, lst_deg),
             moon_angular_radius: DEFAULT_MOON_RADIUS_DEG.to_radians(),
             moon_light_scale: 1.0,
+            moon_cycle: 0.5,
         }
     }
 }
