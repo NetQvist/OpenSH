@@ -139,13 +139,13 @@ fn real_hud_slice_telegraph_and_depth() {
     let speed0 = before
         .player
         .as_ref()
-        .and_then(|p| before.units.get(p.id.index()))
+        .and_then(|p| before.unit(p.id))
         .unwrap()
         .speed;
     run.give_and_run(&got, 30);
     let snap = Snapshot::capture(&run.session.state);
     let p = snap.player.as_ref().unwrap();
-    let speed = snap.units[p.id.index()].speed;
+    let speed = snap.unit(p.id).unwrap().speed;
     println!(
         "telegraph {:?}, speed {speed0:.2} -> {speed:.2} m/s",
         p.telegraph

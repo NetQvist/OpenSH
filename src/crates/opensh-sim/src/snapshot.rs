@@ -1,10 +1,16 @@
 //! Immutable views of the state for render, UI and audio (ADR 0010, 0016).
 //!
+//! A snapshot holds the units in play only ([`Snapshot::units`], id order; a unit taken
+//! out of the scenario leaves it), found by id through [`Snapshot::unit`]; the burning oil
+//! that removed units left on the sea is its own list ([`Snapshot::removed_oil`]). So a
+//! publish follows the units in play, not every unit a long patrol ever streamed in.
+//!
 //! What a unit keeps from spawn on (name, class, model) is shared text (`Arc<str>`): a
 //! publish clones reference counts, not strings. [`SnapshotCache`] keeps the units'
-//! texts between captures, and the views of released units (`UnitInfo::released`: removed
-//! for good, a spent torpedo, a wreck at rest), which no longer change but for their
-//! burning oil: a long patrol's publish copies those instead of building them again.
+//! texts between captures, the id index while the units in play stay the same, and the
+//! views of released units still in play (`UnitInfo::released`: a spent torpedo, a wreck
+//! at rest), which no longer change but for their burning oil: a publish copies those
+//! instead of building them again.
 
 use std::sync::Arc;
 
@@ -22,8 +28,18 @@ use crate::{asw, crew, damage, sensors, tdc, weapons};
 pub struct Snapshot {
     /// When.
     pub tick: Tick,
-    /// Every unit, in id order (dead ones included, flagged).
+    /// The units in play, in id order: sunk ships, wrecks and spent torpedoes included
+    /// (flagged), units taken out of the scenario left out. Not indexed by id: find a unit
+    /// with [`Self::unit`].
     pub units: Vec<UnitView>,
+    /// Where each unit of [`Self::units`] sits, by id (built by the capture; a snapshot
+    /// put together by hand, or whose list was changed, finds its units by a search).
+    pub index: UnitIndex,
+    /// The burning oil on the sea that units taken out of the scenario spilled (a unit in
+    /// play has its own in [`UnitView::burning_oil`]): in id order, each unit's patches in
+    /// the order [`UnitView::burning_oil`] would give them. [`Self::burning_oil`] gives
+    /// both.
+    pub removed_oil: Vec<crate::fire::BurningOil>,
     /// The player's boat, if any.
     pub player: Option<PlayerView>,
     /// The player's contacts.
@@ -87,10 +103,6 @@ pub struct UnitView {
     pub length: f64,
     /// Hull beam in metres (class data; 0 for torpedoes).
     pub beam: f64,
-    /// Taken out of the scenario (`mission::remove_units`, campaign traffic streaming
-    /// out): not alive, not sunk; the game should neither draw nor list it. The entry
-    /// stays so `units[id.index()]` keeps working.
-    pub removed: bool,
     /// How a lost surface ship goes down (founder, plunge by bow or stern, capsize, break);
     /// `None` while afloat and for submarines. `pitch` and `roll` already show the
     /// flooding ship's trim and list and the wreck's motion.
@@ -227,7 +239,6 @@ impl Default for UnitView {
             category: ShipCategory::Other,
             length: 0.0,
             beam: 0.0,
-            removed: false,
             loss: None,
             ramming: false,
             fires: Vec::new(),
@@ -259,15 +270,15 @@ struct UnitMeta {
 /// (a new unit, or another state captured with the same cache), so a cache never gives
 /// stale names.
 ///
-/// It also keeps the view of each released unit ([`crate::state::UnitInfo::released`]):
-/// nothing moves, steers, damages or turns anything of a released unit again (every
-/// system acts on live units only and has freed its rows), so its view stays as it was
-/// but for the burning oil it spilled (the sea's list, which burns on), filled anew each
-/// capture. A long patrol keeps a view for every unit it ever streamed in (readers index
-/// `units` by id); copying a released unit's view costs a fraction of building it. A kept
-/// view is used only while its unit's texts, flags and body still match it (another
-/// state captured with the same cache builds it again); debug builds check it against a
-/// view built anew.
+/// It also keeps the id index of the last capture, shared while the units in play are the
+/// same, and the view of each released unit still in play
+/// ([`crate::state::UnitInfo::released`]: a spent torpedo, a wreck at rest): nothing
+/// moves, steers, damages or turns anything of a released unit again (every system acts on
+/// live units only and has freed its rows), so its view stays as it was but for the
+/// burning oil it spilled (the sea's list, which burns on), filled anew each capture.
+/// Copying a released unit's view costs a fraction of building it. A kept view is used
+/// only while its unit's texts, flags and body still match it (another state captured
+/// with the same cache builds it again); debug builds check it against a view built anew.
 #[derive(Debug, Clone, Default)]
 pub struct SnapshotCache {
     meta: Vec<UnitMeta>,
@@ -275,12 +286,70 @@ pub struct SnapshotCache {
     released: Vec<Option<UnitView>>,
     /// The units with burning oil on the sea this capture (a scratch list).
     oil: Vec<UnitId>,
+    /// The removed units' burning oil this capture: (source, place in the sea's list) (a
+    /// scratch list).
+    removed_oil: Vec<(UnitId, usize)>,
+    /// The index of the last capture.
+    index: UnitIndex,
 }
 
 impl SnapshotCache {
     /// The shared texts of unit `index`: the cached ones when they still match.
     fn meta(&mut self, index: usize, name: &str, class: &str, model: &str) -> &UnitMeta {
         meta_slot(&mut self.meta, index, name, class, model)
+    }
+}
+
+/// Where each unit sits in [`Snapshot::units`], by id: a slot per id up to the highest in
+/// play (`u32::MAX`: not in play). Shared between snapshots while the units in play stay
+/// the same (a rebuild costs a slot per id up to the highest in play, only when units
+/// enter or leave). Derived from the units, so two indexes always compare equal (the
+/// snapshots compare by their units).
+#[derive(Debug, Clone, Default)]
+pub struct UnitIndex {
+    /// The ids of the units the index was built for, in list order.
+    ids: Arc<[UnitId]>,
+    /// The place in the list by id.
+    slots: Arc<[u32]>,
+}
+
+impl PartialEq for UnitIndex {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl UnitIndex {
+    /// The index of `units` (in id order or not), reusing `last` when it was built for
+    /// the same ids.
+    fn of(units: &[UnitView], last: &UnitIndex) -> UnitIndex {
+        if last.ids.len() == units.len() && last.ids.iter().zip(units).all(|(a, u)| *a == u.id) {
+            return last.clone();
+        }
+        let top = units.iter().map(|u| u.id.index() + 1).max().unwrap_or(0);
+        let mut slots = vec![u32::MAX; top];
+        for (k, u) in units.iter().enumerate() {
+            slots[u.id.index()] = k as u32;
+        }
+        UnitIndex {
+            ids: units.iter().map(|u| u.id).collect(),
+            slots: slots.into(),
+        }
+    }
+
+    /// Unit `id`'s place in `units`: `Some(None)` when the index says it is not there,
+    /// `None` when the index was not built for `units` (search instead).
+    fn find(&self, units: &[UnitView], id: UnitId) -> Option<Option<usize>> {
+        if self.ids.len() != units.len() {
+            return None;
+        }
+        match self.slots.get(id.index()) {
+            Some(&k) if k != u32::MAX => {
+                let k = k as usize;
+                (units.get(k).map(|u| u.id) == Some(id)).then_some(Some(k))
+            }
+            _ => Some(None),
+        }
     }
 }
 
@@ -537,7 +606,16 @@ impl Snapshot {
         cache.released.truncate(state.units.len());
         cache.oil.clear();
         cache.oil.extend(state.fire.oil().iter().map(|o| o.source));
-        let units = state.ids().map(|id| view_of(state, cache, id)).collect();
+        // The units in play: those not removed (`live_ids` also gives the ones removed
+        // during the last tick, which the flag leaves out).
+        let units: Vec<UnitView> = state
+            .live_ids()
+            .filter(|id| !state.units[id.index()].removed)
+            .map(|id| view_of(state, cache, id))
+            .collect();
+        let index = UnitIndex::of(&units, &cache.index);
+        cache.index = index.clone();
+        let removed_oil = removed_oil(state, cache);
         let viewer = viewer.filter(|v| v.index() < state.units.len());
         let player = viewer.map(|id| player_view(state, id));
         let contacts = match viewer {
@@ -547,6 +625,8 @@ impl Snapshot {
         Self {
             tick: state.tick,
             units,
+            index,
+            removed_oil,
             player,
             contacts,
             depth_charges: state.asw.views(),
@@ -562,6 +642,125 @@ impl Snapshot {
             clock_shift_s: crate::debug::clock_shift_s(state),
         }
     }
+
+    /// Unit `id` if it is in play (O(1) through [`Self::index`]; a search when the list
+    /// was put together or changed by hand).
+    pub fn unit(&self, id: UnitId) -> Option<&UnitView> {
+        match self.index.find(&self.units, id) {
+            Some(k) => k.map(|k| &self.units[k]),
+            None => self.units.iter().find(|u| u.id == id),
+        }
+    }
+
+    /// [`Self::unit`], to change (tests, views put together by hand).
+    pub fn unit_mut(&mut self, id: UnitId) -> Option<&mut UnitView> {
+        match self.index.find(&self.units, id) {
+            Some(k) => k.map(|k| &mut self.units[k]),
+            None => self.units.iter_mut().find(|u| u.id == id),
+        }
+    }
+
+    /// Every patch of burning oil on the sea in unit id order (the units in play's and
+    /// [`Self::removed_oil`]), each with its place among its unit's patches (the order
+    /// the snapshots kept when every unit was listed).
+    pub fn burning_oil(&self) -> impl Iterator<Item = (u32, &crate::fire::BurningOil)> {
+        burning_oil(&self.units, &self.removed_oil)
+    }
+}
+
+/// Every patch of burning oil of `units` (in id order) and `removed` (in id order, a
+/// unit's patches together) in unit id order, each with its place among its unit's
+/// patches ([`Snapshot::burning_oil`]; for lists of interpolated views with the
+/// snapshot's removed oil).
+pub fn burning_oil<'a>(
+    units: &'a [UnitView],
+    removed: &'a [crate::fire::BurningOil],
+) -> impl Iterator<Item = (u32, &'a crate::fire::BurningOil)> {
+    let mut units = units
+        .iter()
+        .filter(|u| !u.burning_oil.is_empty())
+        .peekable();
+    let mut removed = removed.iter().peekable();
+    // The unit's patches being given, and the place of the next.
+    let mut run: std::slice::Iter<'a, crate::fire::BurningOil> = [].iter();
+    let mut k = 0u32;
+    let mut last: Option<UnitId> = None;
+    std::iter::from_fn(move || {
+        if let Some(o) = run.next() {
+            k += 1;
+            return Some((k - 1, o));
+        }
+        let next_unit = units.peek().map(|u| u.id);
+        let next_removed = removed.peek().map(|o| o.source);
+        let from_unit = match (next_unit, next_removed) {
+            (None, None) => return None,
+            (Some(a), Some(b)) => a < b,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+        };
+        if from_unit {
+            let u = units.next()?;
+            run = u.burning_oil.iter();
+            k = 1;
+            return run.next().map(|o| (0, o));
+        }
+        let o = removed.next()?;
+        if last != Some(o.source) {
+            k = 0;
+        }
+        last = Some(o.source);
+        k += 1;
+        Some((k - 1, o))
+    })
+}
+
+/// Unit `id` in `units`, a list in id order (a snapshot's [`Snapshot::units`], or views
+/// made from them in their order): a binary search. With the snapshot at hand,
+/// [`Snapshot::unit`] is quicker.
+pub fn unit_in(units: &[UnitView], id: UnitId) -> Option<&UnitView> {
+    if let Some(u) = units.get(id.index()).filter(|u| u.id == id) {
+        return Some(u);
+    }
+    units
+        .binary_search_by_key(&id, |u| u.id)
+        .ok()
+        .map(|k| &units[k])
+}
+
+impl Default for Snapshot {
+    /// No units, no player, no weather, tick 0 (for tests and placeholders).
+    fn default() -> Self {
+        Self {
+            tick: Tick(0),
+            units: Vec::new(),
+            index: UnitIndex::default(),
+            removed_oil: Vec::new(),
+            player: None,
+            contacts: Vec::new(),
+            depth_charges: Vec::new(),
+            weather: None,
+            sea_scale: Arc::default(),
+            hazards: crate::hazards::HazardView::default(),
+            land: Vec::new(),
+            clock_shift_s: 0,
+        }
+    }
+}
+
+/// The burning oil of the units taken out of the scenario, in id order, each unit's
+/// patches in the sea's order (a step of [`Snapshot::capture_with`]).
+fn removed_oil(state: &SimState, cache: &mut SnapshotCache) -> Vec<crate::fire::BurningOil> {
+    let oil = state.fire.oil();
+    cache.removed_oil.clear();
+    cache.removed_oil.extend(
+        oil.iter()
+            .enumerate()
+            .filter(|(_, o)| state.units.get(o.source.index()).is_some_and(|u| u.removed))
+            .map(|(k, o)| (o.source, k)),
+    );
+    // By source, then by place in the sea's list (the pairs are unique).
+    cache.removed_oil.sort_unstable();
+    cache.removed_oil.iter().map(|&(_, k)| oil[k]).collect()
 }
 
 /// One unit as the snapshot shows it, a released unit's from `cache` when its kept view
@@ -588,7 +787,6 @@ fn view_of(state: &SimState, cache: &mut SnapshotCache, id: UnitId) -> UnitView 
             && v.kind == info.kind
             && v.side == info.side
             && v.alive == info.alive
-            && v.removed == info.removed
             && same(v.heading, body.heading)
             && same(v.speed, body.speed)
             && same(v.position.x, body.position.x)
@@ -642,7 +840,6 @@ fn unit_view(state: &SimState, cache: &mut SnapshotCache, id: UnitId) -> UnitVie
         category: class.category(),
         length,
         beam,
-        removed: info.removed,
         loss: state.damage.loss_mode(id),
         ramming: state.ram.target(id).is_some(),
         fires: state.fire.spots(id),
@@ -830,12 +1027,18 @@ mod tests {
             assert_eq!(snap, Snapshot::capture(&st), "tick {t}");
             last = Some(snap);
         }
-        assert!(cache.released[1].is_some() && cache.released[2].is_some());
+        // The removed unit left the list, its oil did not; the wreck stays, from the cache.
+        let last = last.unwrap();
+        assert!(last.unit(UnitId(1)).is_none());
+        assert_eq!(last.units.len(), 3);
+        assert!(!last.removed_oil.is_empty());
+        assert!(last.removed_oil.iter().all(|o| o.source == UnitId(1)));
+        assert_eq!(last.burning_oil().count(), last.removed_oil.len());
+        assert!(cache.released[2].is_some());
         assert!(cache.released[0].is_none() && cache.released.get(3).is_none_or(Option::is_none));
-        assert!(!last.unwrap().units[1].burning_oil.is_empty());
         // Another state with the same cache: its released unit lies elsewhere.
         let mut other = st.clone();
-        other.bodies[1].position.x += 100.0;
+        other.bodies[2].position.x += 100.0;
         assert_eq!(
             Snapshot::capture_with(&other, &mut cache),
             Snapshot::capture(&other)
@@ -843,6 +1046,91 @@ mod tests {
         assert_eq!(
             Snapshot::capture_with(&st, &mut cache),
             Snapshot::capture(&st)
+        );
+    }
+
+    #[test]
+    fn units_are_found_by_id_and_the_index_follows_the_units_in_play() {
+        let (mut st, _) = steamer(100.0);
+        let class = st.units[0].class;
+        for name in ["b", "c", "d", "e"] {
+            st.spawn(
+                name,
+                UnitKind::Ship,
+                Side::Axis,
+                class,
+                false,
+                Body::default(),
+            );
+        }
+        let mut cache = SnapshotCache::default();
+        let first = Snapshot::capture_with(&st, &mut cache);
+        let again = Snapshot::capture_with(&st, &mut cache);
+        assert!(
+            Arc::ptr_eq(&first.index.slots, &again.index.slots),
+            "shared while the same"
+        );
+        crate::mission::remove_units(&mut st, &[UnitId(1), UnitId(3)]);
+        let snap = Snapshot::capture_with(&st, &mut cache);
+        let ids: Vec<u32> = snap.units.iter().map(|u| u.id.0).collect();
+        assert_eq!(ids, [0, 2, 4]);
+        for id in [0, 2, 4] {
+            assert_eq!(snap.unit(UnitId(id)).map(|u| u.id), Some(UnitId(id)));
+        }
+        for id in [1, 3, 5, 99] {
+            assert!(snap.unit(UnitId(id)).is_none(), "{id}");
+        }
+        // A list changed by hand is searched.
+        let mut hand = snap;
+        hand.units.push(UnitView {
+            id: UnitId(7),
+            ..UnitView::default()
+        });
+        assert!(hand.unit(UnitId(7)).is_some() && hand.unit(UnitId(2)).is_some());
+        hand.unit_mut(UnitId(2)).unwrap().speed = 3.0;
+        assert_eq!(hand.unit(UnitId(2)).unwrap().speed, 3.0);
+        let bare = Snapshot {
+            units: hand.units.clone(),
+            ..Snapshot::default()
+        };
+        assert!(bare.unit(UnitId(7)).is_some() && bare.unit(UnitId(1)).is_none());
+    }
+
+    #[test]
+    fn burning_oil_comes_in_unit_order_with_each_units_places() {
+        let oil = |source: u32, x: f64| {
+            let mut st = SimState::new(1);
+            st.fire
+                .add_burning_oil(UnitId(source), DVec3::new(x, 0.0, 0.0), 10.0, Tick(0));
+            st.fire.oil()[0]
+        };
+        let unit = |id: u32, xs: &[f64]| UnitView {
+            id: UnitId(id),
+            burning_oil: xs.iter().map(|&x| oil(id, x)).collect(),
+            ..UnitView::default()
+        };
+        let units = [
+            unit(0, &[1.0]),
+            unit(2, &[]),
+            unit(3, &[2.0, 3.0]),
+            unit(6, &[4.0]),
+        ];
+        let removed = [oil(1, 5.0), oil(1, 6.0), oil(4, 7.0), oil(9, 8.0)];
+        let got: Vec<(u32, u32, f64)> = burning_oil(&units, &removed)
+            .map(|(k, o)| (o.source.0, k, o.position.x))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (0, 0, 1.0),
+                (1, 0, 5.0),
+                (1, 1, 6.0),
+                (3, 0, 2.0),
+                (3, 1, 3.0),
+                (4, 0, 7.0),
+                (6, 0, 4.0),
+                (9, 0, 8.0)
+            ]
         );
     }
 
@@ -885,13 +1173,17 @@ mod tests {
         for _ in 1..(seconds * crate::time::TICKS_PER_SECOND as f64) as usize {
             crate::step::step(st, &[], &mut events);
         }
-        Snapshot::capture(st).units[id.index()].shaft_rpm
+        Snapshot::capture(st).unit(id).unwrap().shaft_rpm
     }
 
     #[test]
     fn shaft_rpm_follows_the_engine_order() {
         let (mut st, id) = steamer(100.0);
-        assert_eq!(Snapshot::capture(&st).units[0].shaft_rpm, 0.0, "all stop");
+        assert_eq!(
+            Snapshot::capture(&st).unit(id).unwrap().shaft_rpm,
+            0.0,
+            "all stop"
+        );
         // Spinning up with the engines, not at once.
         let early = rpm_after(&mut st, id, EngineOrder::Slow, 0.5);
         let slow = rpm_after(&mut st, id, EngineOrder::Slow, 60.0);
@@ -906,7 +1198,7 @@ mod tests {
         let astern = rpm_after(&mut st, id, EngineOrder::FullAstern, 60.0);
         assert!(astern < 0.0, "astern turns the other way: {astern}");
         // The throttle's share of the rated revolutions, ahead and astern alike.
-        let share = Snapshot::capture(&st).units[0].shaft_share;
+        let share = Snapshot::capture(&st).unit(id).unwrap().shaft_share;
         assert!(
             (share - astern.abs() / 100.0).abs() < 1e-9,
             "{share} {astern}"

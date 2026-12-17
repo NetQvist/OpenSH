@@ -42,10 +42,9 @@ impl EffectsTracker {
     /// The patches of burning oil ([`oil_fires`]).
     fn observe_spills(&mut self, snap: &Snapshot, now: f64) {
         // Burning oil: remembered until its column has drifted off ([`oil_out_for`]).
-        for u in &snap.units {
-            for (k, o) in u.burning_oil.iter().enumerate() {
-                self.spills.insert((o.source, o.since.0), (*o, k as u32));
-            }
+        // The units in play's and the removed units' (`Snapshot::removed_oil`).
+        for (k, o) in snap.burning_oil() {
+            self.spills.insert((o.source, o.since.0), (*o, k));
         }
         self.spills
             .retain(|_, (o, _)| oil_out_for(o, now) <= FIRE_SMOKE_LIFE);
@@ -53,23 +52,16 @@ impl EffectsTracker {
 
     /// The boats' stream nodes and vertical motion, their decks' crossings of the sea level.
     fn observe_hulls(&mut self, snap: &Snapshot, now: f64) {
-        self.hulls.retain(|id, _| {
-            snap.units
-                .iter()
-                .any(|u| u.id == *id && u.alive && !u.removed)
-        });
+        self.hulls
+            .retain(|id, _| snap.unit(*id).is_some_and(|u| u.alive));
         // The stream sets' nodes crossing the calm sea as the boats dive and surface.
         {
             let streams = self.streams.0.get_mut().unwrap_or_else(|e| e.into_inner());
-            streams.retain(|id| {
-                snap.units
-                    .iter()
-                    .any(|u| u.id == id && u.alive && !u.removed)
-            });
+            streams.retain(|id| snap.unit(id).is_some_and(|u| u.alive));
             for u in snap
                 .units
                 .iter()
-                .filter(|u| u.kind == UnitKind::Submarine && u.alive && !u.removed)
+                .filter(|u| u.kind == UnitKind::Submarine && u.alive)
             {
                 if let Some(set) = self.hull_strips.stream_set(&u.class) {
                     streams.observe(now, u, set);
@@ -79,7 +71,7 @@ impl EffectsTracker {
         for u in snap
             .units
             .iter()
-            .filter(|u| u.kind == UnitKind::Submarine && u.alive && !u.removed)
+            .filter(|u| u.kind == UnitKind::Submarine && u.alive)
         {
             // The calm-water height: a surfaced boat riding the waves neither dives nor
             // surfaces with every crest (the wave heave is not a crossing).
@@ -121,8 +113,7 @@ impl EffectsTracker {
 
     /// The ships' headings.
     fn observe_headings(&mut self, snap: &Snapshot) {
-        self.headings
-            .retain(|id, _| snap.units.iter().any(|u| u.id == *id && !u.removed));
+        self.headings.retain(|id, _| snap.unit(*id).is_some());
         for u in snap
             .units
             .iter()
@@ -137,7 +128,7 @@ impl EffectsTracker {
         // A torpedo that is gone leaves its trail to fade; units no longer reported, or
         // stopped, free theirs.
         for u in &snap.units {
-            let spent = u.kind == UnitKind::Torpedo && (!u.alive || u.removed);
+            let spent = u.kind == UnitKind::Torpedo && !u.alive;
             if spent && let Some(samples) = self.trails.remove(&u.id).filter(|t| !t.is_empty()) {
                 let kind = self.torpedo_wake(&u.class, u.position.y.min(0.0).abs() as f32);
                 self.spent.entry(u.id).or_insert(SpentTrail {
@@ -155,17 +146,12 @@ impl EffectsTracker {
 
     /// The moving units' trails, sampled on the lattice of simulation time.
     fn observe_trails(&mut self, snap: &Snapshot, now: f64) {
-        let present: std::collections::HashSet<UnitId> = snap
-            .units
-            .iter()
-            .filter(|u| !u.removed)
-            .map(|u| u.id)
-            .collect();
-        self.trails.retain(|id, _| present.contains(id));
-        self.seen.retain(|id, _| present.contains(id));
-        self.runs.retain(|id, _| present.contains(id));
+        let present = |id: &UnitId| snap.unit(*id).is_some();
+        self.trails.retain(|id, _| present(id));
+        self.seen.retain(|id, _| present(id));
+        self.runs.retain(|id, _| present(id));
         for u in &snap.units {
-            let moving = u.alive && !u.removed && u.speed.abs() > 0.1;
+            let moving = u.alive && u.speed.abs() > 0.1;
             if !moving {
                 self.trails.remove(&u.id);
                 self.seen.remove(&u.id);

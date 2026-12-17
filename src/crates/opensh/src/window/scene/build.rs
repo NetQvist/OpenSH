@@ -396,6 +396,7 @@ impl Scene3d {
         let effects_input = EffectsInput {
             time,
             units: &snap.units,
+            removed_oil: &snap.removed_oil,
             poses,
             origin: frame.origin,
             sea: self.sea.latest(),

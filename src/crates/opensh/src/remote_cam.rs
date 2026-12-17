@@ -121,9 +121,8 @@ impl RemoteCam {
         // Torpedoes gone from the snapshot without an event.
         self.torpedoes.retain(|&(id, _)| {
             snapshot
-                .units
-                .get(id.index())
-                .is_some_and(|u| u.id == id && u.alive && !u.removed && u.kind == UnitKind::Torpedo)
+                .unit(id)
+                .is_some_and(|u| u.alive && u.kind == UnitKind::Torpedo)
         });
     }
 
@@ -300,10 +299,7 @@ impl RemoteCam {
 
 /// The unit's pose in `poses`.
 fn pose_of(poses: &[UnitPose], id: UnitId) -> Option<&UnitPose> {
-    poses
-        .get(id.index())
-        .filter(|p| p.id == id)
-        .or_else(|| poses.iter().find(|p| p.id == id))
+    opensh_sim::pose::pose_in(poses, id)
 }
 
 /// The chase shot of a torpedo at `position` running along `dir`.

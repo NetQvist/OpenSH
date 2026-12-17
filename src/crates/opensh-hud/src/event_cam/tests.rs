@@ -63,6 +63,8 @@ fn snapshot(t: u64, torpedoes: &[(u32, bool)]) -> Snapshot {
         });
     }
     Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
         tick: Tick(t),
         units,
         player: Some(PlayerView {

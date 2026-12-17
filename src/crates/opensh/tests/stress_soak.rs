@@ -574,7 +574,7 @@ impl Pilot {
         // Hostile aircraft near: down.
         let air_near = snap.contacts.iter().any(|c| {
             c.range < AIR_DIVE_M
-                && snap.units.get(c.target.index()).is_some_and(|u| {
+                && snap.unit(c.target).is_some_and(|u| {
                     u.kind == UnitKind::Aircraft && u.side == Side::Allies && u.alive
                 })
         });
@@ -609,7 +609,7 @@ impl Pilot {
             .iter()
             .filter(|c| {
                 c.range < escort_range
-                    && snap.units.get(c.target.index()).is_some_and(|u| {
+                    && snap.unit(c.target).is_some_and(|u| {
                         u.side == Side::Allies
                             && u.alive
                             && class_of(c.target) == opensh_sim::state::ShipCategory::Warship
@@ -736,7 +736,7 @@ impl Pilot {
                 .iter()
                 .filter(|c| c.range < ENGAGE_M)
                 .filter(|c| {
-                    snap.units.get(c.target.index()).is_some_and(|u| {
+                    snap.unit(c.target).is_some_and(|u| {
                         u.kind == UnitKind::Ship && u.side == Side::Allies && u.alive
                     }) && class_of(c.target) == opensh_sim::state::ShipCategory::Merchant
                 })

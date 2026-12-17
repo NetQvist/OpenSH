@@ -74,7 +74,7 @@ pub const SITE_PICK_RANGE: f64 = 20_000.0;
 /// `view_bearing` (compass radians), the one nearest that bearing.
 pub fn pick_site(snap: &Snapshot, view_bearing: f64) -> Option<u32> {
     let p = snap.player.as_ref()?;
-    let own = snap.units.iter().find(|u| u.id == p.id)?.position;
+    let own = snap.unit(p.id)?.position;
     let off = |b: f64| {
         let d = (b - view_bearing).rem_euclid(std::f64::consts::TAU);
         d.min(std::f64::consts::TAU - d)

@@ -84,7 +84,7 @@ pub(super) fn screenshot(
     let player = snap.player.as_ref().map(|p| p.id);
     // The cameras, as the window's frame places them.
     scene.place_periscope_eye(&mut view, &snap);
-    if let Some(boat) = player.and_then(|p| snap.units.get(p.index())) {
+    if let Some(boat) = player.and_then(|p| snap.unit(p)) {
         view.set_eyes(scene.world.shape(boat));
     }
     let optic = shot.as_ref().and_then(|s| s.optic(&view));

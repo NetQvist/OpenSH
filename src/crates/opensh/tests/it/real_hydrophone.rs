@@ -214,7 +214,7 @@ fn real_hydrophone_turning_raises_the_sound() {
         let mut observe = |snap: &Snapshot, events: &[SimEvent], log: &mut EventLog| {
             let t = snap.tick.seconds();
             let p = snap.player.as_ref().unwrap();
-            let heading = snap.units[p.id.index()].heading;
+            let heading = snap.unit(p.id).unwrap().heading;
             if target.is_none()
                 && t >= 40.0
                 && let Some(s) = p

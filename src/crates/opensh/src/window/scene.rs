@@ -265,10 +265,7 @@ impl Scene3d {
             snap,
             sound.as_deref().map(GameAudio::speech_player),
         );
-        let boat = snap
-            .player
-            .as_ref()
-            .and_then(|p| snap.units.get(p.id.index()).filter(|u| u.id == p.id));
+        let boat = snap.player.as_ref().and_then(|p| snap.unit(p.id));
         self.interiors
             .record(&crew_cues, crate::interior::hull_of(boat), at);
         // The crowd lines the crew's graphs said last frame (`PlayPhrase`: the cheer).
@@ -318,7 +315,7 @@ impl Scene3d {
                 site_mounts: &self.combat_view.site_mounts,
             },
         );
-        if let Some(boat) = player.and_then(|p| snap.units.get(p.index())) {
+        if let Some(boat) = player.and_then(|p| snap.unit(p)) {
             view.stations = self.world.posed_station_eyes(boat, &self.gun_aims);
         }
     }
@@ -331,8 +328,7 @@ impl Scene3d {
             view.periscope_height = crate::session::periscope_camera_height(p, view.mode);
             let scope = crate::session::periscope_scope(view.mode);
             view.periscope_eye = snap
-                .units
-                .get(p.id.index())
+                .unit(p.id)
                 .and_then(|u| self.world.mast_head(u, scope))
                 .map(|h| h.as_dvec3());
         }
@@ -375,7 +371,7 @@ fn indoor_state(
         ..
     } = *input;
     let p = snap.player.as_ref()?;
-    let boat = snap.units.get(p.id.index()).filter(|u| u.id == p.id);
+    let boat = snap.unit(p.id);
     let t = info.time_at(time);
     let hours = f64::from(t.hour) + f64::from(t.minute) / 60.0 + t.second / 3600.0;
     let mut gauges = crate::interior::gauges(p, boat, hours);

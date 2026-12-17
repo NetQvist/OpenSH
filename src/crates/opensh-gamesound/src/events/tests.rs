@@ -43,6 +43,8 @@ fn snap(tick: u64, mut p: PlayerView, depth: f64, contacts: Vec<ContactView>) ->
         ..units[0].clone()
     });
     Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
         tick: Tick(tick),
         units,
         player: Some(p),

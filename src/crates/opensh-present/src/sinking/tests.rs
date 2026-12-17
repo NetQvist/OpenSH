@@ -57,6 +57,8 @@ fn damaged_ships_and_losses_are_timed() {
     assert!((b.ships[0].damaged_for - 20.0).abs() < 1e-3);
     assert_eq!(b.ships[0].loss, None);
     let snap = Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
         tick: Tick(1000),
         units: vec![ship(false, 0.0, Some(LossMode::Break))],
         player: None,
@@ -81,6 +83,8 @@ fn deep_wrecks_stay_for_their_aftermath_then_are_dropped() {
     let mut wreck = ship(false, 0.0, Some(LossMode::Founder));
     wreck.position.y = -150.0;
     t.observe(&Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
         tick: Tick(0),
         units: vec![wreck.clone()],
         player: None,
@@ -116,6 +120,8 @@ fn debris_stays_on_the_sea_whatever_the_camera_height() {
         kind: SimEventKind::Sunk { unit: UnitId(0) },
     }]);
     t.observe(&Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
         tick: Tick(100),
         units: vec![hit.clone()],
         player: None,

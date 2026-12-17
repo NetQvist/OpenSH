@@ -352,7 +352,7 @@ fn surface(sea: Option<&SeaGrids>, p: DVec3) -> f64 {
 }
 
 fn unit_of(snap: &Snapshot, id: UnitId) -> Option<&UnitView> {
-    snap.units.get(id.index()).filter(|u| u.id == id)
+    snap.unit(id)
 }
 
 /// Forward unit vector of a pose (mission frame, with pitch).

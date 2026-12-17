@@ -53,9 +53,7 @@ fn real_remote_cam_rides_a_torpedo_to_its_hit() {
             let shot = cam.shot(now, &poses, &none, player, &|_, _| 0.0);
             let followed = cam.followed();
             let torpedo = match followed {
-                Some(Remote::Torpedo(id)) => {
-                    snap.units.get(id.index()).map(|u| (u.position, u.heading))
-                }
+                Some(Remote::Torpedo(id)) => snap.unit(id).map(|u| (u.position, u.heading)),
                 _ => None,
             };
             seen.push(Seen {

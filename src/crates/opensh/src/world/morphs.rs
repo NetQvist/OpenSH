@@ -422,10 +422,10 @@ impl World {
             .filter(|p| Some(p.id) != player)
             .chain(poses.iter().filter(|p| Some(p.id) == player));
         for pose in order {
-            let Some(unit) = units.get(pose.id.index()).filter(|u| u.id == pose.id) else {
+            let Some(unit) = opensh_sim::snapshot::unit_in(units, pose.id) else {
                 continue;
             };
-            if unit.removed || frame.hidden == Some(unit.id) {
+            if frame.hidden == Some(unit.id) {
                 continue;
             }
             let Some(SlotState::Ready(m)) = self.state(unit) else {

@@ -252,7 +252,7 @@ impl MapState {
         let player = snap
             .player
             .as_ref()
-            .and_then(|p| Some((p, snap.units.get(p.id.index())?)));
+            .and_then(|p| Some((p, snap.unit(p.id)?)));
         self.tdc_bearing = player
             .and_then(|(p, _)| p.tdc.as_ref())
             .map(|t| t.tdc.bearing);

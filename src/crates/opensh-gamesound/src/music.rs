@@ -74,7 +74,7 @@ impl MusicDirector {
         let Some(player) = snap.player.as_ref().map(|p| p.id) else {
             return;
         };
-        let unit = |id: UnitId| snap.units.get(id.index()).filter(|u| u.id == id);
+        let unit = |id: UnitId| snap.unit(id);
         for e in events {
             let t = e.tick.seconds();
             match &e.kind {
@@ -101,7 +101,7 @@ impl MusicDirector {
     /// The situation at simulation time `time` with the newest snapshot.
     pub fn situation(&mut self, snap: &Snapshot, time: f64) -> Situation {
         let view = snap.player.as_ref();
-        let player = view.and_then(|p| snap.units.get(p.id.index()));
+        let player = view.and_then(|p| snap.unit(p.id));
         if view.is_some_and(|p| !p.fittings.in_harbour) {
             self.been_at_sea = true;
         }
@@ -131,7 +131,7 @@ impl MusicDirector {
             .any(|c| (c.position - boat.position).length() < CHARGE_RANGE);
         let detected = view.detection_time.is_some_and(|t| t <= 0.0);
         let warship = snap.contacts.iter().any(|c| {
-            snap.units.get(c.target.index()).is_some_and(|u| {
+            snap.unit(c.target).is_some_and(|u| {
                 u.alive && u.category == ShipCategory::Warship && hostile(u.side, boat.side)
             })
         });

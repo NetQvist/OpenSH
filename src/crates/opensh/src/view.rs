@@ -318,10 +318,7 @@ pub fn bearing_of(dir: Vec3) -> f64 {
 }
 
 fn pose_of(poses: &[UnitPose], id: UnitId) -> Option<&UnitPose> {
-    poses
-        .get(id.index())
-        .filter(|p| p.id == id)
-        .or_else(|| poses.iter().find(|p| p.id == id))
+    opensh_sim::pose::pose_in(poses, id)
 }
 
 /// A mouse drag of `dx`, `dy` pixels (screen: right and down positive) as a turn of a

@@ -72,6 +72,8 @@ fn only_torpedo_classes_with_a_strip_in_the_data_lay_one() {
 
 fn snap(t: u64, units: Vec<UnitView>) -> Snapshot {
     Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
         tick: Tick(t),
         units,
         player: None,
@@ -86,10 +88,21 @@ fn snap(t: u64, units: Vec<UnitView>) -> Snapshot {
 }
 
 fn build(tracker: &EffectsTracker, units: &[UnitView], time: f64) -> EffectsBuffers {
+    build_with_oil(tracker, units, &[], time)
+}
+
+/// [`build`] with the burning oil of removed units.
+fn build_with_oil(
+    tracker: &EffectsTracker,
+    units: &[UnitView],
+    removed_oil: &[opensh_sim::fire::BurningOil],
+    time: f64,
+) -> EffectsBuffers {
     let poses: Vec<UnitPose> = units.iter().map(UnitPose::of).collect();
     let hull = HullShape::from_half_extents(Vec3::new(4.0, 10.0, 30.0));
     let shape = |_: &UnitView| &hull;
     tracker.build(&EffectsInput {
+        removed_oil,
         time,
         units,
         poses: &poses,
@@ -141,6 +154,7 @@ fn masts_frame(y: f64, pitch: f64, masts: Vec<WaterlineMast>, shares: [f64; 2]) 
     };
     let shape = |_: &UnitView| &hull;
     EffectsTracker::default().build(&EffectsInput {
+        removed_oil: &[],
         time: 10.0,
         units: &units,
         poses: &poses,
@@ -311,6 +325,7 @@ fn a_trough_baring_the_tower_gives_a_brief_tower_sized_wash() {
         let units = vec![u];
         let poses: Vec<UnitPose> = units.iter().map(UnitPose::of).collect();
         let b = tracker.build(&EffectsInput {
+            removed_oil: &[],
             time: t,
             units: &units,
             poses: &poses,
@@ -625,6 +640,7 @@ fn trails_run_through_the_wake_point_and_behind_it() {
     hull.centre = Vec3::new(0.0, 0.0, 30.0);
     let shape = |_: &UnitView| &hull;
     let b = t.build(&EffectsInput {
+        removed_oil: &[],
         time: 11.0,
         units: &units,
         poses: &poses,
@@ -903,14 +919,13 @@ fn a_spent_torpedo_trail_fades_and_is_freed() {
 #[test]
 fn trails_of_stopped_or_vanished_units_are_freed() {
     let mut t = EffectsTracker::default();
-    let mut ship = unit(0, UnitKind::Ship, 5.0, 0.0);
+    let ship = unit(0, UnitKind::Ship, 5.0, 0.0);
     let still = unit(1, UnitKind::Ship, 0.0, 0.0);
     t.observe(&snap(0, vec![ship.clone(), still.clone()]));
     assert_eq!(t.trail_count(), (1, 0), "a ship at rest keeps no trail");
-    ship.removed = true;
-    t.observe(&snap(20, vec![ship.clone(), still.clone()]));
+    // Taken out of the scenario: gone from the snapshot.
+    t.observe(&snap(20, vec![still.clone()]));
     assert_eq!(t.trail_count(), (0, 0));
-    ship.removed = false;
     t.observe(&snap(40, vec![ship]));
     t.observe(&snap(60, vec![still]));
     assert_eq!(t.trail_count(), (0, 0), "no longer reported");
@@ -929,6 +944,9 @@ fn burning_oil_shows_fires_on_the_sea() {
     assert_eq!(b.smoke.len(), 1, "a fresh 5 m patch: one fire");
     assert_eq!(b.smoke[0].kind, SmokeKind::Fire);
     assert_eq!(b.smoke[0].position, Vec3::new(100.0, 0.0, 50.0));
+    // Spilled by a unit taken out of the scenario: the same fire, from the removed oil.
+    let removed = build_with_oil(&EffectsTracker::default(), &[], &u.burning_oil, 0.0);
+    assert_eq!(removed.smoke, b.smoke);
     let mut wide = u.burning_oil[0];
     wide.radius = 50.0;
     let fires = oil_fires(&wide, 0, 0, 0.0, |p| p.as_vec3());

@@ -312,11 +312,7 @@ mod tests {
         // units' order.
         let mut keys = Vec::new();
         let mut jobs = Vec::new();
-        for u in snap
-            .units
-            .iter()
-            .filter(|u| !u.model.is_empty() && !u.removed)
-        {
+        for u in snap.units.iter().filter(|u| !u.model.is_empty()) {
             let (key, job) = if u.kind == opensh_sim::UnitKind::Torpedo {
                 (
                     super::super::torpedo_key(u),

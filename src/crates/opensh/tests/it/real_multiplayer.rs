@@ -167,7 +167,7 @@ fn first_snapshot(m: &mut Machine) -> std::sync::Arc<Snapshot> {
 }
 
 fn unit(s: &Snapshot, id: UnitId) -> &opensh_sim::snapshot::UnitView {
-    &s.units[id.index()]
+    s.unit(id).unwrap()
 }
 
 /// Two minutes at ×8: a speed and course change from each side and a torpedo from the

@@ -11,9 +11,9 @@ impl World {
     ) -> Vec<PropDisc> {
         let mut out = Vec::new();
         for pose in poses {
-            let Some(u) = units.get(pose.id.index()).filter(|u| {
-                u.id == pose.id && u.kind == UnitKind::Aircraft && u.alive && !u.removed
-            }) else {
+            let Some(u) =
+                unit_in(units, pose.id).filter(|u| u.kind == UnitKind::Aircraft && u.alive)
+            else {
                 continue;
             };
             let Some(m) = self.loaded(u) else {
@@ -47,12 +47,9 @@ impl World {
     ) -> Vec<opensh_render::ScrewVisual> {
         let mut out = Vec::new();
         for pose in poses {
-            let Some(u) = units.get(pose.id.index()).filter(|u| {
-                u.id == pose.id
-                    && u.alive
-                    && !u.removed
-                    && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
-            }) else {
+            let Some(u) = unit_in(units, pose.id)
+                .filter(|u| u.alive && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine))
+            else {
                 continue;
             };
             if (pose.position - origin).length() > SCREW_WASH_RANGE
@@ -108,11 +105,10 @@ impl World {
     ) {
         out.clear();
         for pose in poses {
-            let Some(unit) = units.get(pose.id.index()).filter(|u| u.id == pose.id) else {
+            let Some(unit) = unit_in(units, pose.id) else {
                 continue;
             };
-            // Removed units (campaign traffic streamed out) are gone.
-            if frame.hidden == Some(unit.id) || unit.removed {
+            if frame.hidden == Some(unit.id) {
                 continue;
             }
             let transform = pose_transform(pose, frame.origin);

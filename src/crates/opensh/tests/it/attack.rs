@@ -297,8 +297,8 @@ fn attack_card_tick_sends_the_estimate_or_the_notepad() {
     keep_crossing(&mut session);
     session.run(&[], 5 * 20, |_| 0.0);
     let mut snap = Snapshot::capture(&session.state);
-    let own = snap.units[0].position;
-    let t = snap.units[1].position;
+    let own = snap.unit(opensh_sim::UnitId(0)).unwrap().position;
+    let t = snap.unit(opensh_sim::UnitId(1)).unwrap().position;
     let bearing = (t.x - own.x).atan2(own.z - t.z).rem_euclid(2.0 * PI);
     let ctx = AttackContext {
         snap: &snap,

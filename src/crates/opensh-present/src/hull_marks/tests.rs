@@ -33,6 +33,8 @@ fn merchant(heading: f64, speed: f64) -> UnitView {
 
 fn snapshot(tick: u64, units: Vec<UnitView>) -> Snapshot {
     Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
         tick: Tick(tick),
         units,
         player: None,

@@ -456,7 +456,7 @@ fn delayed_group_is_dormant_until_its_spawn_event() {
         assert!(s.state.units[u.index()].removed && !s.state.units[u.index()].alive);
     }
     let snap = opensh_sim::Snapshot::capture(&s.state);
-    assert!(snap.units[c1.index()].removed);
+    assert!(snap.unit(c1).is_none(), "removed units leave the snapshot");
     assert!(
         s.state.convoy.convoy_of(c2).is_none(),
         "formed when it enters"

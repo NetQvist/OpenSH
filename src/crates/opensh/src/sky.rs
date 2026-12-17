@@ -246,9 +246,7 @@ pub fn view_weather(v: &opensh_sim::weather::WeatherView, player: Option<DVec2>)
 /// [`view_weather`]); `None` without a player.
 pub fn player_xz(snap: &opensh_sim::snapshot::Snapshot) -> Option<DVec2> {
     let id = snap.player.as_ref()?.id;
-    snap.units
-        .iter()
-        .find(|u| u.id == id)
+    snap.unit(id)
         .map(|u| DVec2::new(u.position.x, u.position.z))
 }
 

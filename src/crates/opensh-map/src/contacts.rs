@@ -94,15 +94,12 @@ impl ContactBook {
             k.held = false;
         }
         for c in &snap.contacts {
-            let Some(u) = snap.units.get(c.target.index()) else {
+            let Some(u) = snap.unit(c.target) else {
                 continue;
             };
             let Some(kind) = symbol_kind(u.kind, u.category) else {
                 continue;
             };
-            if u.removed {
-                continue;
-            }
             let pos = own + crate::tools::direction(c.bearing) * c.range;
             let fresh = (plane(u.position) - pos).length() <= FRESH_TOLERANCE + 0.002 * c.range;
             let entry = self.known.entry(c.target).or_insert_with(|| KnownContact {

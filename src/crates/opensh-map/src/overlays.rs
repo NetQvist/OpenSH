@@ -70,11 +70,7 @@ impl MapState {
             return;
         }
         let s = p.cam.to_screen(own.pos, p.size);
-        let heading = snap
-            .units
-            .iter()
-            .find(|u| u.id == player.id)
-            .map_or(0.0, |u| u.heading);
+        let heading = snap.unit(player.id).map_or(0.0, |u| u.heading);
         let end = p.cam.to_screen(
             own.pos + direction(heading + radar.beam) * radar.max_range,
             p.size,
@@ -538,7 +534,7 @@ impl MapState {
             MapScreen::Navigation => VECTOR_SECONDS.1,
         };
         for contact in &snap.contacts {
-            let Some(u) = snap.units.get(contact.target.index()) else {
+            let Some(u) = snap.unit(contact.target) else {
                 continue;
             };
             if u.kind == UnitKind::Torpedo {

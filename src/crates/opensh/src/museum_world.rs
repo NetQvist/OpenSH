@@ -281,11 +281,7 @@ impl MuseumWorld {
         self.propellers.advance(&snap.units, time);
         let poses: Vec<_> = crate::headless::snapshot_poses(&snap)
             .into_iter()
-            .filter(|p| {
-                snap.units
-                    .get(p.id.index())
-                    .is_some_and(|u| self.world.is_prepared(u))
-            })
+            .filter(|p| snap.unit(p.id).is_some_and(|u| self.world.is_prepared(u)))
             .collect();
         self.sea.present(self.sea_state, time, 1.0);
         let grids = self.sea.latest();
@@ -317,6 +313,7 @@ impl MuseumWorld {
         let effects = self.effects.build(&EffectsInput {
             time,
             units: &snap.units,
+            removed_oil: &snap.removed_oil,
             poses: &poses,
             origin: frame.origin,
             sea: grids,
@@ -360,7 +357,6 @@ impl MuseumWorld {
         let boat = snap.units.iter().find(|u| {
             u.kind == UnitKind::Submarine
                 && u.alive
-                && !u.removed
                 && self.world.is_prepared(u)
                 && !u.model.is_empty()
         });

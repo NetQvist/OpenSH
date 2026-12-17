@@ -40,7 +40,7 @@ pub fn lerp_angle(a: f64, b: f64, t: f64) -> f64 {
 
 /// The unit `u` (by id) of a snapshot.
 fn unit<'a>(s: &'a Snapshot, u: &UnitView) -> Option<&'a UnitView> {
-    s.units.get(u.id.index()).filter(|p| p.id == u.id)
+    s.unit(u.id)
 }
 
 /// Poses of every unit of `curr`, interpolated from `prev` by `t` (0 = `prev`, 1 = `curr`).

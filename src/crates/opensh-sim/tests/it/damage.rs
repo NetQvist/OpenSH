@@ -412,7 +412,7 @@ fn flooding_ship_lists_to_the_hit_side_and_trims_by_the_holed_end() {
     let p = state.damage.posture(target).unwrap();
     let b = state.bodies[target.index()];
     let snap = Snapshot::capture(&state);
-    let view = &snap.units[target.index()];
+    let view = snap.unit(target).unwrap();
     // The list follows the holed side, the bow goes down, and the body and the snapshot
     // carry the posture.
     assert!(p.list.abs() > 1f64.to_radians(), "{p:?}");

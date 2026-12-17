@@ -284,8 +284,9 @@ const SNAPSHOT_REMOVED_ROWS: usize = 1000;
 /// its cache kept) on the convoy mission with its units in play, and again with
 /// [`SNAPSHOT_REMOVED_ROWS`] rows of units streamed in, run a minute and streamed out for
 /// good (as `stress_sim_quiet_sea`): µs per capture (dropping the snapshot included), the
-/// best of ten windows of 200. The released units' views are copied, not built again
-/// (`SnapshotCache`; `documentation/simulation/performance.md`, "Long patrols").
+/// best of ten windows of 200. The units removed for good are left out of the snapshot,
+/// which holds the units in play (`documentation/simulation/performance.md`, "Long
+/// patrols").
 #[test]
 #[ignore]
 fn stress_sim_snapshot_long_patrol() {

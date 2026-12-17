@@ -109,7 +109,7 @@ impl EventLog {
         let ships: Vec<&UnitView> = snapshot
             .units
             .iter()
-            .filter(|u| u.alive && !u.removed && u.kind == UnitKind::Ship && u.side != Side::Axis)
+            .filter(|u| u.alive && u.kind == UnitKind::Ship && u.side != Side::Axis)
             .collect();
         let seen = |u: &UnitView| snapshot.contacts.iter().any(|c| c.target == u.id);
         for t in &ships {

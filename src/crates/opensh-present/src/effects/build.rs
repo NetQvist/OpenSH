@@ -153,11 +153,7 @@ impl EffectsTracker {
             memory.retain(|id, _| posed.contains(id));
         }
         for pose in input.poses {
-            let Some(u) = input
-                .units
-                .get(pose.id.index())
-                .filter(|u| u.id == pose.id && !u.removed)
-            else {
+            let Some(u) = opensh_sim::snapshot::unit_in(input.units, pose.id) else {
                 continue;
             };
             self.build_unit(input, pose, u, &mut memory, &mut streams, &mut out);
@@ -520,12 +516,10 @@ impl EffectsTracker {
         // of patches the simulation has put out, still drifting off.
         let on_sea = |p: DVec3| rel(DVec3::new(p.x, surface(input.sea, p), p.z));
         let mut shown = HashSet::new();
-        for u in input.units {
-            for (k, o) in u.burning_oil.iter().enumerate() {
-                shown.insert((o.source, o.since.0));
-                out.smoke
-                    .extend(oil_fires(o, u.id.0, k as u32, input.time, on_sea));
-            }
+        for (k, o) in opensh_sim::snapshot::burning_oil(input.units, input.removed_oil) {
+            shown.insert((o.source, o.since.0));
+            out.smoke
+                .extend(oil_fires(o, o.source.0, k, input.time, on_sea));
         }
         let mut gone: Vec<_> = self
             .spills

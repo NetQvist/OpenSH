@@ -96,7 +96,7 @@ fn a_torpedoed_tanker_often_burns_and_spills_burning_oil() {
         burned += usize::from(oil > 0);
         spilled += usize::from(spill);
         let snap = Snapshot::capture(&state);
-        let v = &snap.units[t.index()];
+        let v = snap.unit(t).unwrap();
         assert_eq!(v.fires, state.fire.spots(t), "the snapshot shows the fires");
         assert!(v.fires.iter().all(|f| f.intensity > 0.0 && f.size >= 1.0));
         still += usize::from(!v.fires.is_empty());
@@ -286,7 +286,7 @@ fn a_sunk_ships_fires_and_burning_oil_end() {
     }
     let on_surface = |state: &SimState| {
         let snap = Snapshot::capture(state);
-        let u = &snap.units[t.index()];
+        let u = snap.unit(t).unwrap();
         (u.fires.len(), u.burning_oil.len())
     };
     let (mut sunk, mut hull_out, mut clear) = (None, None, None);

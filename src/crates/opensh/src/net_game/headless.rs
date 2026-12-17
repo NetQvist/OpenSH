@@ -445,7 +445,7 @@ pub fn script_commands(
     let Some(player) = snap.player.as_ref() else {
         return Vec::new();
     };
-    let Some(boat) = snap.units.get(player.id.index()) else {
+    let Some(boat) = snap.unit(player.id) else {
         return Vec::new();
     };
     let at = Instruments {

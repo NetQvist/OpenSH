@@ -70,7 +70,7 @@ fn tdc_line(t: &opensh_sim::tdc::TdcView, snap: &Snapshot, m: &Messages) -> Stri
     let lock = t
         .tdc
         .lock
-        .and_then(|id| snap.units.get(id.index()))
+        .and_then(|id| snap.unit(id))
         .map_or(m.text(tx::NO_LOCK).to_string(), |u| {
             m.line(tx::LOCKED_ON, &[&u.name])
         });
@@ -151,7 +151,7 @@ fn boat_lines(h: &HudInput<'_>, snap: &Snapshot, m: &Messages, lines: &mut Vec<S
     match snap
         .player
         .as_ref()
-        .and_then(|p| Some((p, snap.units.get(p.id.index())?)))
+        .and_then(|p| Some((p, snap.unit(p.id)?)))
     {
         Some((p, boat)) => {
             let course = p
@@ -231,8 +231,7 @@ fn contact_lines(snap: &Snapshot, m: &Messages, lines: &mut Vec<String>) {
         .take(MAX_CONTACTS)
         .map(|c| {
             let name = snap
-                .units
-                .get(c.target.index())
+                .unit(c.target)
                 .filter(|u| u.kind != UnitKind::Torpedo)
                 .map_or("?", |u| &*u.name);
             format!(
@@ -381,7 +380,7 @@ pub fn draw_with(
     if let Some((screen, snap)) = crew_open
         && let Some(p) = snap.player.as_ref()
     {
-        let integrity = snap.units.get(p.id.index()).map_or(1.0, |u| u.integrity);
+        let integrity = snap.unit(p.id).map_or(1.0, |u| u.integrity);
         let page = crew_ui::CrewPage {
             player: p,
             integrity,

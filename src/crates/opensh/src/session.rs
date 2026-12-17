@@ -595,7 +595,7 @@ pub fn dump(snap: &Snapshot, info: &MissionInfo, log: &EventLog) -> String {
         format_utc(&info.time_at(seconds)),
         info.clock_label()
     );
-    for u in snap.units.iter().filter(|u| !u.removed) {
+    for u in &snap.units {
         let kind = match u.kind {
             UnitKind::Submarine => "submarine",
             UnitKind::Ship => "ship",

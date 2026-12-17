@@ -255,14 +255,8 @@ impl SinkTracker {
         let now = snap.tick.seconds();
         // Units gone from the mission (removed, no longer reported) are forgotten.
         if !self.damaged.is_empty() || !self.lost.is_empty() {
-            let present: std::collections::HashSet<UnitId> = snap
-                .units
-                .iter()
-                .filter(|u| !u.removed)
-                .map(|u| u.id)
-                .collect();
-            self.damaged.retain(|id, _| present.contains(id));
-            self.lost.retain(|id, _| present.contains(id));
+            self.damaged.retain(|id, _| snap.unit(*id).is_some());
+            self.lost.retain(|id, _| snap.unit(*id).is_some());
         }
         for u in snap.units.iter().filter(|u| u.kind == UnitKind::Ship) {
             if hurt(u) {
@@ -290,10 +284,8 @@ impl SinkTracker {
             ships: Vec::new(),
         };
         for pose in input.poses {
-            let Some(u) = input
-                .units
-                .get(pose.id.index())
-                .filter(|u| u.id == pose.id && u.kind == UnitKind::Ship && !u.removed)
+            let Some(u) = opensh_sim::snapshot::unit_in(input.units, pose.id)
+                .filter(|u| u.kind == UnitKind::Ship)
             else {
                 continue;
             };

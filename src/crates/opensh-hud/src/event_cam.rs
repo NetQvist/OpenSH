@@ -306,20 +306,13 @@ impl EventCam {
                     let at = e.tick.seconds();
                     self.running.push((*torpedo, at));
                     if snapshot
-                        .units
-                        .get(torpedo.index())
+                        .unit(*torpedo)
                         .is_some_and(|u| opensh_present::effects::steam_torpedo(&u.class))
                     {
                         self.steam.push(*torpedo);
                     }
                     if self.enabled {
-                        let unit = |id: UnitId| {
-                            snapshot
-                                .units
-                                .get(id.index())
-                                .filter(|u| u.id == id)
-                                .or_else(|| snapshot.units.iter().find(|u| u.id == id))
-                        };
+                        let unit = |id: UnitId| snapshot.unit(id);
                         let mouth = unit(*shooter).zip(unit(*torpedo)).map(|(b, t)| {
                             let (ahead, right) = axes(b.heading);
                             let d = t.position - b.position;
@@ -369,9 +362,8 @@ impl EventCam {
     fn observe_at(&mut self, snapshot: &Snapshot, now: f64) {
         let alive = |id: UnitId| {
             snapshot
-                .units
-                .get(id.index())
-                .is_some_and(|u| u.id == id && u.alive && !u.removed && u.kind == UnitKind::Torpedo)
+                .unit(id)
+                .is_some_and(|u| u.alive && u.kind == UnitKind::Torpedo)
         };
         let gone: Vec<UnitId> = self
             .running
@@ -388,7 +380,7 @@ impl EventCam {
             {
                 self.next();
             } else if f.hit.is_none()
-                && let Some(u) = snapshot.units.get(f.torpedo.index())
+                && let Some(u) = snapshot.unit(f.torpedo)
                 && u.id == f.torpedo
             {
                 self.last = Some((u.position, u.heading));
@@ -499,12 +491,7 @@ impl EventCam {
                 20_000.0,
             ));
         }
-        let pose_of = |id: UnitId| {
-            poses
-                .get(id.index())
-                .filter(|p| p.id == id)
-                .or_else(|| poses.iter().find(|p| p.id == id))
-        };
+        let pose_of = |id: UnitId| opensh_sim::pose::pose_in(poses, id);
         let elapsed = time - f.launched;
         if elapsed < SHOTS[0].start_s
             && let Some(m) = f.mouth

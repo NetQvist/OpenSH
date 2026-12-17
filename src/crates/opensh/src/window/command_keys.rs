@@ -41,11 +41,7 @@ impl Game {
             return;
         };
         let player = self.link.player_id();
-        let alive = |id: opensh_sim::UnitId| {
-            snap.units
-                .get(id.index())
-                .is_some_and(|u| u.alive && !u.removed)
-        };
+        let alive = |id: opensh_sim::UnitId| snap.unit(id).is_some_and(|u| u.alive);
         let lock = snap
             .player
             .as_ref()
@@ -80,16 +76,14 @@ impl Game {
         let afloat: Vec<opensh_sim::UnitId> = snap
             .units
             .iter()
-            .enumerate()
-            .filter(|(_, u)| {
+            .filter(|u| {
                 u.alive
-                    && !u.removed
                     && matches!(
                         u.kind,
                         opensh_sim::UnitKind::Ship | opensh_sim::UnitKind::Submarine
                     )
             })
-            .map(|(i, _)| opensh_sim::UnitId(i as u32))
+            .map(|u| u.id)
             .collect();
         let Some(next) = crate::replay::next_watched(&afloat, player, shown.flatten()) else {
             return;
@@ -113,9 +107,7 @@ impl Game {
             return;
         };
         let unit = self.view.ship_focus.or(self.link.player_id());
-        let heading = unit
-            .and_then(|id| snap.units.get(id.index()))
-            .map_or(0.0, |u| u.heading);
+        let heading = unit.and_then(|id| snap.unit(id)).map_or(0.0, |u| u.heading);
         self.view.toggle_ship_tight(heading);
     }
 

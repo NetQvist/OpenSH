@@ -132,7 +132,7 @@ pub(super) fn crew_model(
     use opensh_ui::hud::{LOOK_SAILOR, crew_look};
     let crew = p.crew.as_ref()?;
     let m = c.log.messages();
-    let boat = c.snapshot.units.get(p.id.index());
+    let boat = c.snapshot.unit(p.id);
     let d = c.info.time_at(c.snapshot.tick.seconds());
     Some(CrewModel {
         date: format!(
@@ -271,7 +271,7 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
         return m;
     };
     m.crew = crew_model(c, p);
-    let boat = snap.units.get(p.id.index()).filter(|u| u.id == p.id);
+    let boat = snap.unit(p.id);
     let heading = boat.map_or(0.0, |b| b.heading);
     model_dials(&mut m, c, p, boat, heading);
     model_visibility(&mut m, c, p);
@@ -308,13 +308,8 @@ fn model_gun(m: &mut HudModel, c: &HudContext<'_>) {
         let station = c.guns.iter().find(|v| v.station == gs);
         let mut gun = crate::guns_ui::panel(station, c.view);
         // The laid range: the horizontal distance to the station's target.
-        let pos = |id: opensh_sim::UnitId| {
-            c.snapshot
-                .units
-                .get(id.index())
-                .filter(|u| u.id == id && u.alive && !u.removed)
-                .map(|u| u.position)
-        };
+        let pos =
+            |id: opensh_sim::UnitId| c.snapshot.unit(id).filter(|u| u.alive).map(|u| u.position);
         gun.range = c.snapshot.player.as_ref().and_then(|p| {
             let t = pos(station?.target?)?;
             let own = pos(p.id)?;
@@ -426,9 +421,7 @@ fn model_tubes(m: &mut HudModel, c: &HudContext<'_>, p: &opensh_sim::snapshot::P
     m.torpedoes_running = snap
         .units
         .iter()
-        .filter(|u| {
-            u.kind == UnitKind::Torpedo && u.alive && !u.removed && u.launcher == Some(p.id)
-        })
+        .filter(|u| u.kind == UnitKind::Torpedo && u.alive && u.launcher == Some(p.id))
         .count();
 }
 

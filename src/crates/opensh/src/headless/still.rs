@@ -108,11 +108,7 @@ pub(super) fn enter_room(
     else {
         return;
     };
-    let Some(boat) = snap
-        .player
-        .as_ref()
-        .and_then(|p| snap.units.get(p.id.index()).filter(|u| u.id == p.id))
-    else {
+    let Some(boat) = snap.player.as_ref().and_then(|p| snap.unit(p.id)) else {
         return;
     };
     match scene.interiors.enter(renderer, vfs, &boat.class, place) {

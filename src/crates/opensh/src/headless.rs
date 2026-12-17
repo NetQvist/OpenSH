@@ -392,7 +392,7 @@ fn final_screenshot(
     if view.mode.first_person()
         && let Some(p) = snap.player.as_ref()
         && let Some(t) = p.tdc.filter(|t| t.tdc.lock.is_some())
-        && let Some(boat) = snap.units.get(p.id.index())
+        && let Some(boat) = snap.unit(p.id)
     {
         view.look_towards(t.tdc.bearing, boat.heading);
     }

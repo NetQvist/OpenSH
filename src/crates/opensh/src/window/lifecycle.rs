@@ -20,10 +20,7 @@ macro_rules! preload_parts {
             interiors: &mut $game.scene.interiors,
             world: &$game.scene.world,
             crews: &mut $game.scene.crews,
-            boat: $snap
-                .player
-                .as_ref()
-                .and_then(|p| $snap.units.get(p.id.index()).filter(|u| u.id == p.id)),
+            boat: $snap.player.as_ref().and_then(|p| $snap.unit(p.id)),
             guns: &$game.scene.combat_view.stations,
         }
     };
@@ -694,11 +691,7 @@ impl Game {
     /// Everything loaded: eyes from the boat's model, the first sea, time runs.
     pub(super) fn begin(&mut self) {
         if let Some(snap) = self.link.latest() {
-            if let Some(boat) = snap
-                .player
-                .as_ref()
-                .and_then(|p| snap.units.get(p.id.index()))
-            {
+            if let Some(boat) = snap.player.as_ref().and_then(|p| snap.unit(p.id)) {
                 self.view.set_eyes(self.scene.world.shape(boat));
             }
             // The first frame shows the sea, not an empty horizon.

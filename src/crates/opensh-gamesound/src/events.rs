@@ -183,7 +183,7 @@ fn is_player(snapshot: &Snapshot, id: UnitId) -> bool {
 }
 
 fn unit(snapshot: &Snapshot, id: UnitId) -> Option<&UnitView> {
-    snapshot.units.get(id.index()).filter(|u| u.id == id)
+    snapshot.unit(id)
 }
 
 /// True if `id` is a unit on another side than the player's (not neutral).

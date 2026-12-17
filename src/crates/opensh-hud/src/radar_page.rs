@@ -47,11 +47,7 @@ pub fn draw(
     height: u32,
 ) -> Option<RgbaImage> {
     let player = snap.player.as_ref()?;
-    let heading = snap
-        .units
-        .iter()
-        .find(|u| u.id == player.id)
-        .map_or(0.0, |u| u.heading);
+    let heading = snap.unit(player.id).map_or(0.0, |u| u.heading);
     let mut c = Canvas::new(width, height, [0, 0, 0, 0]);
     let centre = DVec2::new(f64::from(width) * 0.5, f64::from(height) * 0.5);
     let radius = f64::from(width.min(height)) * 0.42;

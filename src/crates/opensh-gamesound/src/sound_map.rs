@@ -113,10 +113,7 @@ impl CueContext {
 }
 
 fn unit_position(snap: &Snapshot, id: UnitId) -> Option<DVec3> {
-    snap.units
-        .get(id.index())
-        .filter(|u| u.id == id)
-        .map(|u| u.position)
+    snap.unit(id).map(|u| u.position)
 }
 
 /// The one-shot sounds of an event.
@@ -299,10 +296,7 @@ fn gunnery_cues(kind: &SimEventKind, snap: &Snapshot, ctx: &CueContext) -> Vec<C
 }
 
 fn unit_kind(snap: &Snapshot, id: UnitId) -> Option<UnitKind> {
-    snap.units
-        .get(id.index())
-        .filter(|u| u.id == id)
-        .map(|u| u.kind)
+    snap.unit(id).map(|u| u.kind)
 }
 
 /// The one-shot source key of a unit's gun mount.

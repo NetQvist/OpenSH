@@ -3,6 +3,8 @@ use opensh_sim::Tick;
 
 fn snap() -> Snapshot {
     Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
         tick: Tick(0),
         units: vec![opensh_sim::snapshot::UnitView::default()],
         player: None,

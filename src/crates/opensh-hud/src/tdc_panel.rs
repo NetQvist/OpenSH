@@ -120,11 +120,7 @@ pub struct Card {
 
 /// A lockable (held or in plain sight), live unit.
 fn live_contact(snap: &Snapshot, id: UnitId) -> bool {
-    periscope::lockable_view(snap, id).is_some()
-        && snap
-            .units
-            .get(id.index())
-            .is_some_and(|u| u.alive && !u.removed)
+    periscope::lockable_view(snap, id).is_some() && snap.unit(id).is_some_and(|u| u.alive)
 }
 
 /// The contact the lock would pick in this context.
@@ -141,8 +137,8 @@ fn pick<'a>(ctx: &AttackContext<'a>) -> Option<&'a opensh_sim::sensors::ContactV
 /// snapshot's true values, as `TdcCommand::Estimate` takes them in the simulation.
 pub fn estimate(snap: &Snapshot, target: UnitId) -> Option<(f64, f64, f64)> {
     let p = snap.player.as_ref()?;
-    let own = snap.units.get(p.id.index())?;
-    let t = snap.units.get(target.index())?;
+    let own = snap.unit(p.id)?;
+    let t = snap.unit(target)?;
     let rel =
         opensh_sim::tdc::solve::plane(t.position) - opensh_sim::tdc::solve::plane(own.position);
     let bearing = opensh_sim::tdc::solve::compass(rel);
@@ -302,7 +298,7 @@ impl AttackUi {
         };
         Card {
             target: Some(target),
-            class: snap.units.get(target.index()).map(|u| u.class.to_string()),
+            class: snap.unit(target).map(|u| u.class.to_string()),
             range: Some(range),
             aob: Some(aob),
             speed: Some(speed),
@@ -336,18 +332,14 @@ impl AttackUi {
             periscope::target_under_crosshair(snap, view_bearing, None).map(|c| c.target)
         })?;
         let contact = periscope::lockable_view(snap, id)?;
-        let unit = snap.units.get(id.index())?;
+        let unit = snap.unit(id)?;
         let page = self.book.get(self.book.find(&unit.class)?)?;
         Some(periscope::masthead_angle(page.mast, contact.range))
     }
 
     /// One press of the speed clock.
     fn clock(&mut self, snap: &Snapshot, view_bearing: f64) -> String {
-        let Some(boat) = snap
-            .player
-            .as_ref()
-            .and_then(|p| snap.units.get(p.id.index()))
-        else {
+        let Some(boat) = snap.player.as_ref().and_then(|p| snap.unit(p.id)) else {
             return self.messages.text(tx::NO_BOAT).into();
         };
         let Some(range) = self.notepad.range else {

@@ -307,6 +307,8 @@ fn no_gun_prompt_while_dived() {
     };
     let depths = Depths::default();
     let at = |keel: f64| Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
         tick: Tick(0),
         units: Vec::new(),
         player: Some(PlayerView {

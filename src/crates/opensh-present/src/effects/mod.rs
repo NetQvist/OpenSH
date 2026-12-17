@@ -152,7 +152,7 @@ pub const BREAK_SECONDARIES: [(f64, f64, f32); 3] =
 /// the binocular view turned white 5 to 10 s after the impact (the break about 2 s after
 /// it), not at the impact or the break; its cause is not known.
 pub const BREAK_FLASH: (f64, f64) = (-4.0, 3.2);
-/// Burning oil on the sea (`UnitView::burning_oil`) shows as fires at the sea surface,
+/// Burning oil on the sea (`UnitView::burning_oil`, `Snapshot::removed_oil`) shows as fires at the sea surface,
 /// one per this many metres of the patch's radius (at most [`OIL_FIRES`]; *our choice*).
 pub const OIL_FIRE_SPACING: f64 = 15.0;
 /// Most fires drawn for one patch of burning oil.
@@ -353,8 +353,11 @@ struct SpentTrail {
 pub struct EffectsInput<'a> {
     /// Simulation time of the frame (seconds).
     pub time: f64,
-    /// Units of the newest snapshot.
+    /// Units of the newest snapshot (in play, id order).
     pub units: &'a [UnitView],
+    /// The burning oil of units taken out of the scenario, of the same snapshot
+    /// (`Snapshot::removed_oil`).
+    pub removed_oil: &'a [opensh_sim::fire::BurningOil],
     /// Their poses at `time`.
     pub poses: &'a [UnitPose],
     /// Render origin (mission frame).

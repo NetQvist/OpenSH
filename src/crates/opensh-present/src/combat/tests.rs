@@ -33,6 +33,8 @@ fn calibres_from_names() {
 #[test]
 fn events_become_bursts_and_end() {
     let snap = Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
         tick: Tick(0),
         units: vec![UnitView::default()],
         player: None,
@@ -101,6 +103,8 @@ fn flak_and_aircraft_show_the_data_effects() {
         ..UnitView::default()
     };
     let snap = Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
         tick: Tick(0),
         units: vec![plane],
         player: None,
@@ -191,6 +195,8 @@ fn flak_and_aircraft_show_the_data_effects() {
 #[test]
 fn flashes_and_rounds_start_at_the_placed_muzzle() {
     let snap = Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
         tick: Tick(0),
         units: vec![UnitView::default()],
         player: None,

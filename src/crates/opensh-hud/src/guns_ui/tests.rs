@@ -56,6 +56,8 @@ fn gun_page_shells_and_counts() {
 
 fn snap() -> Snapshot {
     Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
         tick: Tick(0),
         units: Vec::new(),
         player: None,

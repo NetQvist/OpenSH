@@ -4,6 +4,8 @@ use opensh_sim::{Side, Tick, UnitId, UnitKind};
 
 fn snap(tick: u64, x: f64, heading: f64) -> Snapshot {
     Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
         tick: Tick(tick),
         units: vec![UnitView {
             id: UnitId(0),

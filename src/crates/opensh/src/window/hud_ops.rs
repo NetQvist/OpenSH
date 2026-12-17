@@ -412,12 +412,8 @@ pub(super) fn nearest_visual(
         .contacts
         .iter()
         .filter(|c| {
-            snap.units.get(c.target.index()).is_some_and(|u| {
-                u.id == c.target
-                    && u.alive
-                    && !u.removed
-                    && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
-            })
+            snap.unit(c.target)
+                .is_some_and(|u| u.alive && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine))
         })
         .min_by(|a, b| a.range.total_cmp(&b.range))
         .filter(|_| surfaced);

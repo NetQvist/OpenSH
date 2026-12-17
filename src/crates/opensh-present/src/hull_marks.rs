@@ -179,15 +179,11 @@ impl MarkTracker {
     /// units gone from the mission.
     pub fn observe(&mut self, snap: &Snapshot) {
         for u in &snap.units {
-            if marked(u.kind) && !u.removed {
+            if marked(u.kind) {
                 self.integrity.insert(u.id, u.integrity);
             }
         }
-        self.hits.retain(|&id, _| {
-            snap.units
-                .get(id as usize)
-                .is_some_and(|u| u.id.0 == id && !u.removed)
-        });
+        self.hits.retain(|&id, _| snap.unit(UnitId(id)).is_some());
     }
 
     /// The hits on a unit.
@@ -199,7 +195,7 @@ impl MarkTracker {
     /// textures they name when new ones appeared.
     pub fn prepare(&mut self, renderer: &mut Renderer, vfs: &Vfs, units: &[UnitView]) {
         for &id in self.hits.keys() {
-            let Some(u) = units.get(id as usize).filter(|u| u.id.0 == id) else {
+            let Some(u) = unit_in(units, UnitId(id)) else {
                 continue;
             };
             if self.looks.contains_key(&*u.model) {
@@ -259,7 +255,7 @@ impl MarkTracker {
             let Some(hits) = self.hits.get(&pose.id.0) else {
                 continue;
             };
-            let Some(u) = unit_in(input.units, pose.id).filter(|u| !u.removed) else {
+            let Some(u) = unit_in(input.units, pose.id) else {
                 continue;
             };
             let (Some(look), Some(shape)) = (self.look(u), (input.shape)(u)) else {
@@ -367,11 +363,11 @@ impl MarkTracker {
 
 /// A unit by id in a snapshot.
 fn unit(snap: &Snapshot, id: UnitId) -> Option<&UnitView> {
-    unit_in(&snap.units, id)
+    snap.unit(id)
 }
 
 fn unit_in(units: &[UnitView], id: UnitId) -> Option<&UnitView> {
-    units.get(id.index()).filter(|u| u.id == id)
+    opensh_sim::snapshot::unit_in(units, id)
 }
 
 /// Mission frame → the unit's model frame `dt` seconds before the snapshot (its pose set

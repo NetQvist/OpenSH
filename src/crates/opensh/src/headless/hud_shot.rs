@@ -202,7 +202,7 @@ impl HudShot {
             && let Some(p) = snap.player.as_ref()
             && p.crew.is_none()
         {
-            let integrity = snap.units.get(p.id.index()).map_or(1.0, |u| u.integrity);
+            let integrity = snap.unit(p.id).map_or(1.0, |u| u.integrity);
             let screen = CrewScreen {
                 open: true,
                 selected: None,

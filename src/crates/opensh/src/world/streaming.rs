@@ -12,8 +12,7 @@ impl World {
         keep.clear();
         keep.resize(self.slots.len(), false);
         for u in units {
-            if !u.removed
-                && u.kind != UnitKind::Torpedo
+            if u.kind != UnitKind::Torpedo
                 && self.near(u, MODEL_KEEP_RANGE)
                 && let Some(h) = self.handle(u)
             {

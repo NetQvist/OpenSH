@@ -387,20 +387,12 @@ impl GunAims {
 
     /// Lays every mount of the units in `input` with a rigged model in `world`.
     pub fn update(&mut self, world: &World, input: &AimInput<'_>) {
-        let pose_of = |id: UnitId| {
-            input
-                .poses
-                .get(id.index())
-                .filter(|p| p.id == id)
-                .or_else(|| input.poses.iter().find(|p| p.id == id))
-        };
+        let pose_of = |id: UnitId| opensh_sim::pose::pose_in(input.poses, id);
         let target_of = |t: Option<UnitId>| {
             let t = t?;
             let pose = *pose_of(t)?;
-            let air = input
-                .units
-                .get(t.index())
-                .is_some_and(|u| u.id == t && u.kind == UnitKind::Aircraft);
+            let air = opensh_sim::snapshot::unit_in(input.units, t)
+                .is_some_and(|u| u.kind == UnitKind::Aircraft);
             Some((pose, air))
         };
         self.lays.retain(|id, _| pose_of(*id).is_some());
@@ -503,12 +495,8 @@ pub fn flash_muzzles<'a>(
 ) -> impl Fn(Shooter, u8, u32) -> Option<(DVec3, DVec3)> + 'a {
     move |shooter, mount, shot| match shooter {
         Shooter::Unit(id) => {
-            let unit = input.units.get(id.index()).filter(|u| u.id == id)?;
-            let pose = input
-                .poses
-                .get(id.index())
-                .filter(|p| p.id == id)
-                .or_else(|| input.poses.iter().find(|p| p.id == id))?;
+            let unit = opensh_sim::snapshot::unit_in(input.units, id)?;
+            let pose = opensh_sim::pose::pose_in(input.poses, id)?;
             world.muzzle(unit, pose, aims, input.targets, mount, shot)
         }
         Shooter::Site(s) => {

@@ -36,6 +36,18 @@ impl UnitPose {
     }
 }
 
+/// The pose of unit `id` in `poses`, a list in id order (the interpolated poses of a
+/// snapshot's units, [`crate::Snapshot::units`]' order): a binary search.
+pub fn pose_in(poses: &[UnitPose], id: UnitId) -> Option<&UnitPose> {
+    if let Some(p) = poses.get(id.index()).filter(|p| p.id == id) {
+        return Some(p);
+    }
+    poses
+        .binary_search_by_key(&id, |p| p.id)
+        .ok()
+        .map(|k| &poses[k])
+}
+
 /// Rotation of a unit pose: heading about +Y (compass sense), then pitch (bow up) and roll
 /// (starboard down) about the unit's own axes.
 pub fn pose_rotation(heading: f64, pitch: f64, roll: f64) -> Quat {

@@ -133,10 +133,10 @@ impl GameAudio {
             }
             return;
         };
-        let heading = snap.units.get(player.id.index()).map_or(0.0, |u| u.heading);
+        let heading = snap.unit(player.id).map_or(0.0, |u| u.heading);
         let mut want: Vec<(UnitId, sound_map::HydrophoneMix)> = Vec::new();
         for s in &player.hydrophone {
-            let Some(u) = snap.units.get(s.target.index()).filter(|u| u.alive) else {
+            let Some(u) = snap.unit(s.target).filter(|u| u.alive) else {
                 continue;
             };
             let offset = opensh_core::angle::angle_diff(s.bearing - heading, worn.bearing);
@@ -173,7 +173,7 @@ impl GameAudio {
                 v.mix = mix;
                 continue;
             }
-            let Some(u) = snap.units.get(id.index()).cloned() else {
+            let Some(u) = snap.unit(id).cloned() else {
                 continue;
             };
             let Some(name) = self.hydrophone_sound(&u) else {

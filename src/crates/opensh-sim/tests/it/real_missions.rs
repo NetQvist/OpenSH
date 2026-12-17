@@ -252,8 +252,7 @@ fn real_missions_spawn_and_remove_groups() {
                 opensh_sim::step(&mut sc.state, &[], &mut events);
             }
             let snap = opensh_sim::Snapshot::capture(&sc.state);
-            assert!(added.iter().all(|id| snap.units[id.index()].removed));
-            assert!(added.iter().all(|id| snap.units[id.index()].id == *id));
+            assert!(added.iter().all(|id| snap.unit(*id).is_none()));
             assert!(!events.iter().any(|e| matches!(e.kind,
                 opensh_sim::SimEventKind::Sunk { unit } if added.contains(&unit))));
             (before, added.len(), format!("{:?}", sc.state.bodies))

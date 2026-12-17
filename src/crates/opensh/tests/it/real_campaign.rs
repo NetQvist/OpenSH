@@ -21,7 +21,7 @@ fn patrol(root: &std::path::Path, seed: u64) -> (String, opensh::campaign::Strea
     session.run(&script, 600 * 20, |_| 0.0);
     println!("600 s simulated in {:.2?}", t.elapsed());
     let snap = Snapshot::capture(&session.state);
-    let present = snap.units.iter().filter(|u| !u.removed).count();
+    let present = snap.units.len();
     let patrol = session.patrol.as_ref().unwrap();
     for (name, ids) in patrol.active_groups() {
         println!("  active: {name} {ids:?}");
@@ -73,9 +73,10 @@ fn real_campaign_groups_leave() {
         "{stats:?}"
     );
     let snap = Snapshot::capture(&session.state);
-    let present = snap.units.iter().filter(|u| !u.removed).count();
+    // Units removed for good leave the snapshot.
+    let present = snap.units.len();
     assert_eq!(present, 1 + stats.units_spawned - stats.units_removed);
-    assert!(snap.units.iter().any(|u| u.removed));
+    assert!(present < session.state.units.len());
 }
 
 /// Hours of patrol among the traffic read no data on the ticking thread: the classes the

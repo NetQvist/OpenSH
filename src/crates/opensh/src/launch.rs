@@ -26,12 +26,12 @@ use opensh_render::launch::{
     travel,
 };
 use opensh_sim::UnitKind;
-use opensh_sim::snapshot::UnitView;
+use opensh_sim::snapshot::{UnitView, unit_in};
 
 use crate::effects::EffectsTracker;
 
 use crate::world::{TORPEDO_HALF, World};
-use opensh_sim::pose::UnitPose;
+use opensh_sim::pose::{UnitPose, pose_in};
 use opensh_sim::pose::{pose_point, pose_rotation};
 
 /// Seconds after the shot when the drawn torpedo starts to blend from the launch path onto
@@ -52,8 +52,8 @@ struct Tube {
 
 /// The shooter's tube of `l` at its pose now, if its model has the tube's door.
 fn tube_of(l: &Launch, units: &[UnitView], poses: &[UnitPose], world: &World) -> Option<Tube> {
-    let boat = units.get(l.shooter.index()).filter(|u| u.id == l.shooter)?;
-    let pose = poses.iter().find(|p| p.id == l.shooter)?;
+    let boat = unit_in(units, l.shooter)?;
+    let pose = pose_in(poses, l.shooter)?;
     let (mouth, axis) = world.tube_mouth(boat, usize::from(l.tube))?;
     let rot = pose_rotation(pose.heading, pose.pitch, pose.roll);
     let (s, c) = pose.heading.sin_cos();
@@ -66,9 +66,8 @@ fn tube_of(l: &Launch, units: &[UnitView], poses: &[UnitPose], world: &World) ->
 
 /// The torpedo's running speed (m/s; its unit's, else a 30-knot torpedo).
 fn torpedo_speed(l: &Launch, units: &[UnitView]) -> f32 {
-    units
-        .get(l.torpedo.index())
-        .filter(|u| u.id == l.torpedo && u.speed > 0.0)
+    unit_in(units, l.torpedo)
+        .filter(|u| u.speed > 0.0)
         .map_or(15.4, |u| u.speed as f32)
 }
 
@@ -123,10 +122,7 @@ pub fn visuals(
         let Some(tube) = tube_of(l, units, poses, world) else {
             continue;
         };
-        let eject = units
-            .get(l.shooter.index())
-            .filter(|u| u.id == l.shooter)
-            .and_then(|u| bubbles.eject_of(&u.model));
+        let eject = unit_in(units, l.shooter).and_then(|u| bubbles.eject_of(&u.model));
         out.launches.push(LaunchVisual {
             mouth: (tube.mouth - origin).as_vec3(),
             direction: tube.direction,
@@ -143,9 +139,7 @@ pub fn visuals(
     let mut running: Vec<(f64, &UnitView, &UnitPose, DataEffectId)> = poses
         .iter()
         .filter_map(|pose| {
-            let u = units.get(pose.id.index()).filter(|u| {
-                u.id == pose.id && u.kind == UnitKind::Torpedo && u.alive && !u.removed
-            })?;
+            let u = unit_in(units, pose.id).filter(|u| u.kind == UnitKind::Torpedo && u.alive)?;
             let d = (pose.position - origin).length();
             let effect = bubbles.trail_of(&u.class)?;
             (d <= TRAIL_RANGE).then_some((d, u, pose, effect))

@@ -116,10 +116,8 @@ impl CombatTracker {
     fn aircraft_trails(&self, input: &CombatInput<'_>, out: &mut CombatBuffers) {
         let rel = |p: DVec3| (p - input.origin).as_vec3();
         for pose in input.poses {
-            let Some(u) = input
-                .units
-                .get(pose.id.index())
-                .filter(|u| u.id == pose.id && u.kind == UnitKind::Aircraft && !u.removed)
+            let Some(u) = opensh_sim::snapshot::unit_in(input.units, pose.id)
+                .filter(|u| u.kind == UnitKind::Aircraft)
             else {
                 continue;
             };

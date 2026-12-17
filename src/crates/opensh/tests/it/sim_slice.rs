@@ -162,7 +162,7 @@ fn real_game_slice_60s() {
         // Fire along the boat's heading.
         s.player
             .as_ref()
-            .and_then(|p| s.units.get(p.id.index()))
+            .and_then(|p| s.unit(p.id))
             .map_or(0.0, |u| u.heading)
     });
     let dump = session.dump();

@@ -54,10 +54,12 @@ fuel zones and never does. None sank within 30 min.
 History: many torpedoed tankers burned (petrol cargoes almost always), many with crude or
 fuel oil did not; no fire rate is in our notes, so all rates are guesses.
 
-**API for the game.** `Snapshot.units[i].fires: Vec<FireSpot>` (`zone`, `position` in model
+**API for the game.** `Snapshot::unit(id).fires: Vec<FireSpot>` (`zone`, `position` in model
 space: engine frame +X starboard, +Y up, −Z bow, the render model's frame; `size` = half size of
 the burning area in metres; `intensity` 0..1; `kind` Small/Big/Oil) and `burning_oil:
-Vec<BurningOil>` (`position` mission frame at sea level, `radius`, `intensity`, `since`).
+Vec<BurningOil>` (`position` mission frame at sea level, `radius`, `intensity`, `since`); the
+oil of units taken out of the scenario is `Snapshot::removed_oil`, and
+`Snapshot::burning_oil()` gives every patch in unit order with its place among its unit's.
 `fire::world_position(body, model)` / `model_position` convert. Events `FireStarted { unit,
 zone, position (mission frame), kind }`, `FireOut { unit, zone }`, `CargoExploded { unit,
 position, strength }` (an `Explosion` follows). State: `state.fire.spots(id)`, `burning(id)`,

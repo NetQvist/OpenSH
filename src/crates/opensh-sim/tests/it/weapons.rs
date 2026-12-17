@@ -1599,7 +1599,10 @@ fn tube_doors_open_on_order_and_shut_for_good_after_a_shot() {
     run_seconds(&mut state, DOOR_SECONDS as u32);
     assert_eq!(door(&state, 1), 1.0);
     assert_eq!(
-        opensh_sim::Snapshot::capture(&state).units[boat.index()].tube_doors[1],
+        opensh_sim::Snapshot::capture(&state)
+            .unit(boat)
+            .unwrap()
+            .tube_doors[1],
         1.0
     );
     // `W`: shut again.
@@ -1688,7 +1691,7 @@ fn a_shot_from_a_shut_tube_opens_it_fires_then_shuts_it_and_the_reload_waits() {
     let t = tube(&state);
     assert!(t.door_open && t.shot_waiting && t.loaded.is_some(), "{t:?}");
     let snap = Snapshot::capture(&state);
-    assert_eq!(snap.units[boat.index()].tube_doors[0], t.door as f32);
+    assert_eq!(snap.unit(boat).unwrap().tube_doors[0], t.door as f32);
     // It leaves when the door is fully open: the data's door time from shut.
     let k = ticks_until_fired(&mut state, 0, 200).expect("fired");
     let waited = f64::from(k + 1) / 20.0;
@@ -1706,7 +1709,7 @@ fn a_shot_from_a_shut_tube_opens_it_fires_then_shuts_it_and_the_reload_waits() {
     assert!(t.door > 0.0 && t.door < 1.0, "shutting: {}", t.door);
     assert_eq!(t.reload_seconds, full, "no work with the door open");
     assert_eq!(
-        Snapshot::capture(&state).units[boat.index()].tube_doors[0],
+        Snapshot::capture(&state).unit(boat).unwrap().tube_doors[0],
         t.door as f32
     );
     run_seconds(&mut state, (EJECT_SECONDS + DOOR_SECONDS) as u32);

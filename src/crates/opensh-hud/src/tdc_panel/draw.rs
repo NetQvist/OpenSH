@@ -338,7 +338,7 @@ fn draw_dials(wr: &mut Writer<'_>, input: &PanelInput<'_>, t: &TdcView) {
     let lock = t
         .tdc
         .lock
-        .and_then(|id| snap.units.get(id.index()))
+        .and_then(|id| snap.unit(id))
         .map_or(m.text(tx::NO_LOCK).to_string(), |u| {
             m.line(tx::LOCKED_ON, &[&u.name])
         });

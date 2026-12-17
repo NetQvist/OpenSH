@@ -412,7 +412,7 @@ fn player_unit(snap: &Snapshot) -> Option<&UnitView> {
 
 /// Unit `id` in the snapshot.
 fn unit(snap: &Snapshot, id: UnitId) -> Option<&UnitView> {
-    snap.units.get(id.index()).filter(|u| u.id == id)
+    snap.unit(id)
 }
 
 /// Bearing of `target` from `me`, relative to `me`'s bow (radians, clockwise, `0..2π`).

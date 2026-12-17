@@ -506,7 +506,7 @@ impl Game {
                 && !crew_bound
                 && let Some(p) = snap.player.as_ref()
             {
-                let integrity = snap.units.get(p.id.index()).map_or(1.0, |u| u.integrity);
+                let integrity = snap.unit(p.id).map_or(1.0, |u| u.integrity);
                 let (img, buttons) = opensh_hud::game_hud::crew_image(
                     p,
                     integrity,

@@ -261,7 +261,7 @@ impl AttackUi {
         let tdc = st.tdc;
         match action {
             AttackAction::Fire => {
-                if let Some(boat) = snap.units.get(player.id.index()) {
+                if let Some(boat) = snap.unit(player.id) {
                     let at = Instruments {
                         player,
                         heading: boat.heading,
@@ -492,7 +492,7 @@ impl AttackUi {
             AttackAction::IdentifyTarget => {
                 let class = self
                     .card_target(ctx)
-                    .and_then(|t| snap.units.get(t.index()))
+                    .and_then(|t| snap.unit(t))
                     .map(|u| u.class.clone());
                 out.message = Some(match class {
                     None => self.messages.text(tx::NO_TARGET_TO_IDENTIFY).into(),

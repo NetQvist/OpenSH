@@ -269,11 +269,31 @@ lost unchanged (1289/96).
     more streamed in for a minute and out for good; best of ten windows of 200 captures,
     three alternating rounds under the bench lock): 41 rows 26.4–34.4 µs a capture either
     way; 1041 rows 80.1–101.5 → 68.5–70.5 µs, the released units' share 54–75 → 42–44 ns
-    a unit. What remains is the copy itself: a 336-byte view, its shared texts' counts and
-    the old snapshot's drop, for every unit ever. Making the publish follow the units in
-    play needs the readers to change (the snapshot's list without the units removed for
-    good, a lookup by id instead of `units[id.index()]`, the burning oil as its own list).
-    Readers and the snapshot's contents are unchanged.
+    a unit. What remained was the copy itself: a 336-byte view, its shared texts' counts and
+    the old snapshot's drop, for every unit ever.
+  - *The snapshot of the units in play*: `Snapshot::units` now holds only the units in play
+    (walking `SimState::live_ids`; sunk ships, wrecks and spent torpedoes stay, flagged), a
+    unit taken out of the scenario leaves it (`UnitView::removed` is gone), and the
+    burning oil such units spilled is its own list (`Snapshot::removed_oil`, id order;
+    `Snapshot::burning_oil` gives every patch in the old order with its place among its
+    unit's, so the effects' fires and their seeds are the same). Readers find a unit with
+    `Snapshot::unit(id)` (O(1): a slot per id up to the highest in play, kept in the
+    `SnapshotCache` and shared between publishes while the units in play stay the same,
+    rebuilt only when one enters or leaves) or, in a slice of views or interpolated poses
+    in the list's order, `snapshot::unit_in` / `pose::pose_in` (a binary search); nothing
+    indexes the list by id any more. Tests:
+    `units_are_found_by_id_and_the_index_follows_the_units_in_play`,
+    `burning_oil_comes_in_unit_order_with_each_units_places`,
+    `released_units_keep_their_views_and_match_a_fresh_capture`, and in the effects a
+    removed unit's oil burns as before. The snapshot is a read-side copy: the replay and
+    multiplayer state hashes (`replay::state_hash`, `full_hash`) read the state and the
+    save, never the snapshot, so they and the saves are unchanged.
+    `stress_sim_snapshot_long_patrol` (as above, three alternating rounds under the bench
+    lock on a machine shared with other builds): 41 rows 42.7–44.8 → 45.6–48.8 µs a
+    capture; 1041 rows (41 in play) 105.0–115.8 → 19.7–34.5 µs, below the 41-row case
+    (the convoy's state after the streaming has less to show). A publish now follows the
+    units in play; what stays per unit ever is the cache's texts and the index's slot (4
+    bytes), touched only when units enter or leave.
 
   Before → after, the two builds run side by side under the bench lock on a machine
   shared with other agents' work (four soaks at once), two rounds; tick = the step and the

@@ -170,7 +170,7 @@ impl Game {
         let class = snap
             .player
             .as_ref()
-            .and_then(|p| snap.units.get(p.id.index()))
+            .and_then(|p| snap.unit(p.id))
             .map(|u| u.class.clone())
             .unwrap_or_default();
         if let Err(e) = self.scene.interiors.enter(renderer, vfs, &class, place) {

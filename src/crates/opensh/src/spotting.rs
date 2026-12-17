@@ -214,12 +214,11 @@ impl Spotting {
         let Some(player) = snap.player.as_ref().map(|p| p.id) else {
             return Vec::new();
         };
-        let Some(side) = snap.units.get(player.index()).map(|u| u.side) else {
+        let Some(side) = snap.unit(player).map(|u| u.side) else {
             return Vec::new();
         };
         self.react(player, side, events, gate, |id| {
-            snap.units
-                .get(id.index())
+            snap.unit(id)
                 .filter(|u| u.alive)
                 .and_then(|u| Some((u.side, kind_of(u)?)))
         })

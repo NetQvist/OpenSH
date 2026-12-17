@@ -55,11 +55,7 @@ fn build_near_models(
     snap: &Snapshot,
     date: u32,
 ) -> usize {
-    let Some(boat) = snap
-        .player
-        .as_ref()
-        .and_then(|p| snap.units.get(p.id.index()))
-    else {
+    let Some(boat) = snap.player.as_ref().and_then(|p| snap.unit(p.id)) else {
         return 0;
     };
     let options = UnitOptions {
@@ -69,7 +65,7 @@ fn build_near_models(
     let mut models: Vec<&str> = snap
         .units
         .iter()
-        .filter(|u| !u.removed && u.kind != UnitKind::Torpedo && !u.model.is_empty())
+        .filter(|u| u.kind != UnitKind::Torpedo && !u.model.is_empty())
         .filter(|u| {
             let d = u.position - boat.position;
             (d.x * d.x + d.z * d.z).sqrt() <= MODEL_LOAD_RANGE

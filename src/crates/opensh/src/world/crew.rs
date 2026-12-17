@@ -254,7 +254,7 @@ impl Crews {
     /// Takes in a batch of simulation events (orders, shocks, hits, shots).
     pub fn on_events(&mut self, events: &[SimEvent], snap: &Snapshot) {
         let player = snap.player.as_ref().and_then(|p| {
-            let u = snap.units.get(p.id.index()).filter(|u| u.id == p.id)?;
+            let u = snap.unit(p.id)?;
             Some((p.id, u.position))
         });
         self.tracker.on_events(events, player);
@@ -495,10 +495,8 @@ impl Crews {
             self.release(renderer);
             return;
         };
-        let (Some(boat), Some(pose)) = (
-            snap.units.get(p.id.index()).filter(|u| u.id == p.id),
-            poses.iter().find(|q| q.id == p.id),
-        ) else {
+        let (Some(boat), Some(pose)) = (snap.unit(p.id), poses.iter().find(|q| q.id == p.id))
+        else {
             return;
         };
         self.prepare(renderer, vfs, world, Some(boat));
@@ -524,10 +522,8 @@ impl Crews {
         time: f64,
     ) {
         let Some(p) = &snap.player else { return };
-        let (Some(boat), Some(pose)) = (
-            snap.units.get(p.id.index()).filter(|u| u.id == p.id),
-            poses.iter().find(|q| q.id == p.id),
-        ) else {
+        let (Some(boat), Some(pose)) = (snap.unit(p.id), poses.iter().find(|q| q.id == p.id))
+        else {
             return;
         };
         self.record(&CrewInput {

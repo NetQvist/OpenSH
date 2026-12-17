@@ -287,7 +287,7 @@ impl View {
         }
         let id = self.ship_focus.or(snap.player.as_ref().map(|p| p.id));
         let length = id
-            .and_then(|id| snap.units.get(id.index()))
+            .and_then(|id| snap.unit(id))
             .map_or(0.0, |u| u.length as f32);
         if length > 0.0 {
             self.ship_distance =

@@ -319,9 +319,8 @@ pub fn nearest_contact(snap: &Snapshot) -> Option<&ContactView> {
 }
 
 fn target_kind(snap: &Snapshot, c: &ContactView) -> bool {
-    snap.units
-        .get(c.target.index())
-        .is_some_and(|u| u.alive && !u.removed && u.kind != UnitKind::Torpedo)
+    snap.unit(c.target)
+        .is_some_and(|u| u.alive && u.kind != UnitKind::Torpedo)
 }
 
 /// Why the optic shows nothing, if it does.
@@ -352,7 +351,7 @@ pub fn blind_reason(view: &dyn CameraView, snap: &Snapshot) -> Option<u32> {
 /// observed (`documentation/open-values.md`).
 pub fn awash_note(view: &dyn CameraView, snap: &Snapshot) -> Option<u32> {
     let p = snap.player.as_ref()?;
-    let boat = snap.units.get(p.id.index())?;
+    let boat = snap.unit(p.id)?;
     let washed = match view.mode() {
         ViewMode::Periscope => p.periscopes[0].washed,
         ViewMode::ObsPeriscope => p.periscopes[1].washed,

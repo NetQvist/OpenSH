@@ -143,7 +143,7 @@ impl Game {
             self.log.push(snap.tick, line.into());
             return;
         };
-        let Some(boat) = snap.units.get(player.id.index()) else {
+        let Some(boat) = snap.unit(player.id) else {
             return;
         };
         if !boat.alive {

@@ -22,7 +22,7 @@ impl GameAudio {
         let Some(p) = snap.player.as_ref() else {
             return;
         };
-        let Some(boat) = snap.units.get(p.id.index()).filter(|u| u.alive) else {
+        let Some(boat) = snap.unit(p.id).filter(|u| u.alive) else {
             return;
         };
         let inside = frame.ears.listening == Listening::Interior;

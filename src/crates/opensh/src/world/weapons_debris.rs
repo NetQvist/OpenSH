@@ -141,8 +141,7 @@ impl World {
     /// True when `unit` needs no model loading (loaded or failed before, or drawn without
     /// a model); the loading screen prepares the others one by one.
     pub fn is_prepared(&self, unit: &UnitView) -> bool {
-        unit.removed
-            || unit.model.is_empty()
+        unit.model.is_empty()
             || !self.near(unit, MODEL_LOAD_RANGE)
             || (unit.kind == UnitKind::Torpedo && !unit.alive)
             || matches!(

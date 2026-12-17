@@ -459,9 +459,7 @@ impl Game {
                         .units
                         .iter()
                         .filter(|u| {
-                            !u.removed
-                                && u.alive
-                                && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
+                            u.alive && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
                         })
                         .map(|u| u.id)
                         .collect();
@@ -478,7 +476,7 @@ impl Game {
                     let ids: Vec<_> = snap
                         .units
                         .iter()
-                        .filter(|u| !u.removed && u.kind != UnitKind::Torpedo)
+                        .filter(|u| u.kind != UnitKind::Torpedo)
                         .map(|u| u.id)
                         .collect();
                     let current = self.view.focus.or(self.link.player_id());

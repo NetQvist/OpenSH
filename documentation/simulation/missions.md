@@ -52,9 +52,10 @@ spawns a group into a running state with the same loop as the mission loader (fi
 class cache seeded from the classes already in the state, routes and station keeping),
 positions in the scenario's frame (`SimState::mission_origin`, set by the loader), escort
 fits for the date (`asw::equip_units`); never a player unit; new ids follow the existing
-ones. `mission::remove_units(state, &ids)` takes units out: not alive, `UnitInfo::removed` /
-`UnitView::removed` set, no `Sunk` event; the snapshot keeps their entries so
-`units[id.index()]` stays valid (the game skips removed units). Ids are never reused. A
+ones. `mission::remove_units(state, &ids)` takes units out: not alive, `UnitInfo::removed`
+set, no `Sunk` event; the snapshot leaves them out (`Snapshot::units` holds the units in
+play, found by id with `Snapshot::unit`; the burning oil they spilled stays, as
+`Snapshot::removed_oil`). Ids are never reused. A
 removed unit is released for good (`SimState::release_units`, `UnitInfo::released`: the
 systems free its rows, `performance.md`, "Long patrols") unless the mission script can still bring
 it back: a held-back (dormant) unit whose group has not entered yet

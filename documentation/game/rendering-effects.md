@@ -93,7 +93,8 @@ Part of [rendering.md](rendering.md) (how the game feeds the renderer).
   - smoke: funnel smoke for ships under way (density from speed, full at 7.7 m/s; from the
     model's funnel outlets, else 0.7 of the height at the centre). Ship fires are the
     sinking pass's (below);
-  - burning oil on the sea (`UnitView::burning_oil`, `simulation/fires.md` "Fires"): fire
+  - burning oil on the sea (`UnitView::burning_oil` and the removed units'
+    `Snapshot::removed_oil`, `simulation/fires.md` "Fires"): fire
     emitters (`SmokeKind::Fire`) at the sea surface, one per 15 m of the patch's radius, at
     most three (the centre and seeded points at 0.55 of the radius), each `0.6 × radius / n`
     wide (3–8 m; *our fit* to the observed fire on the water: one tall column) × √intensity

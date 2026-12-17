@@ -228,7 +228,7 @@ impl Game {
         }
         let snap = self.link.latest()?;
         let player = snap.player.as_ref()?;
-        let boat = snap.units.get(player.id.index())?;
+        let boat = snap.unit(player.id)?;
         let shape = self.scene.world.shape(boat);
         if shape.clicks.is_empty() {
             return None;
@@ -560,7 +560,7 @@ impl Game {
             KeyOp::ViewToHeading => {
                 let heading = self.link.latest().and_then(|s| {
                     let id = s.player.as_ref()?.id;
-                    s.units.get(id.index()).map(|u| u.heading)
+                    s.unit(id).map(|u| u.heading)
                 });
                 if let Some(h) = heading {
                     self.view.look_ahead(h);

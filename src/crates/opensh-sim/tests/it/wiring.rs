@@ -598,10 +598,10 @@ fn snapshot_shows_tubes_salvo_realism_and_units() {
     assert_eq!(w.view().salvo_pending, 0);
 
     let snap = Snapshot::capture(&w.state);
-    let boat = &snap.units[w.boat.index()];
+    let boat = snap.unit(w.boat).unwrap();
     assert_eq!(boat.category, ShipCategory::Submarine);
     assert_eq!((boat.length, boat.beam), (67.0, 6.2));
-    let ship = &snap.units[w.ship.index()];
+    let ship = snap.unit(w.ship).unwrap();
     assert_eq!(ship.category, ShipCategory::Merchant);
     assert_eq!((ship.length, ship.beam), (78.3, 10.6));
     let torpedoes: Vec<_> = snap

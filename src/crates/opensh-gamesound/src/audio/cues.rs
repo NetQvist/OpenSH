@@ -156,7 +156,7 @@ impl GameAudio {
         let player = snap
             .player
             .as_ref()
-            .and_then(|p| snap.units.get(p.id.index()))
+            .and_then(|p| snap.unit(p.id))
             .map(|u| (u.id, u.position));
         CueContext {
             player,
@@ -197,10 +197,9 @@ impl GameAudio {
                 }
                 // The dive sequence and the bell with the crew's answer to a dive order.
                 SimEventKind::OrderAcknowledged { unit, command } if Some(*unit) == player => {
-                    if let (Some(state), Some(at)) = (
-                        self.boat.dive,
-                        snap.units.get(unit.index()).map(|u| u.position),
-                    ) {
+                    if let (Some(state), Some(at)) =
+                        (self.boat.dive, snap.unit(*unit).map(|u| u.position))
+                    {
                         let aboard =
                             matches!(self.listening, Some(Listening::Interior | Listening::Deck));
                         for cue in sound_map::order_cues(command, &state, at, aboard) {

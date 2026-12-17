@@ -74,7 +74,7 @@ impl<'a> PanelContext<'a> {
         let at = snap
             .player
             .as_ref()
-            .and_then(|p| snap.units.get(p.id.index()))
+            .and_then(|p| snap.unit(p.id))
             .map_or(glam::DVec3::ZERO, |u| u.position);
         let geo = origin.offset(at).to_geo();
         Self {

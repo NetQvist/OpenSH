@@ -36,7 +36,7 @@ use opensh_render::sinking::{DebrisPiece, HullHalf};
 use opensh_render::{
     DrawInstance, MaterialDesc, PropDisc, Renderer, SceneDesc, SceneUpload, UploadedScene,
 };
-use opensh_sim::snapshot::UnitView;
+use opensh_sim::snapshot::{UnitView, unit_in};
 use opensh_sim::{UnitId, UnitKind};
 use opensh_vfs::Vfs;
 

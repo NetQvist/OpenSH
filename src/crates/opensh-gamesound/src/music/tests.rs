@@ -16,6 +16,8 @@ fn unit(id: u32, kind: UnitKind, side: Side, category: ShipCategory) -> UnitView
 
 fn snap() -> Snapshot {
     Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
         units: vec![
             unit(0, UnitKind::Submarine, Side::Axis, ShipCategory::Submarine),
             unit(1, UnitKind::Ship, Side::Allies, ShipCategory::Warship),

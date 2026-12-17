@@ -177,19 +177,28 @@ impl GameAudio {
         let ears = frame.ears;
         let player = snap.player.as_ref();
         let inside = ears.listening == Listening::Interior;
-        for u in &snap.units {
-            // A removed unit (streamed out) stops its loops; never start new ones.
-            if u.removed && !self.loops.units.contains_key(&u.id) {
-                continue;
+        // A unit taken out of the scenario (streamed out) leaves the snapshot: its loops
+        // stop.
+        let gone: Vec<UnitId> = self
+            .loops
+            .units
+            .keys()
+            .filter(|id| snap.unit(**id).is_none())
+            .copied()
+            .collect();
+        for id in gone {
+            if let Some(entry) = self.loops.units.remove(&id) {
+                for v in entry.loops.iter().filter_map(|l| l.voice) {
+                    self.audio.stop(v, 1.5);
+                }
             }
+        }
+        for u in &snap.units {
             if !self.loops.units.contains_key(&u.id) {
                 let loops = self.unit_loops(u);
                 self.loops.units.insert(u.id, loops);
             }
-            let pose = frame
-                .poses
-                .get(u.id.index())
-                .filter(|p| p.id == u.id)
+            let pose = opensh_sim::pose::pose_in(frame.poses, u.id)
                 .copied()
                 .unwrap_or_else(|| UnitPose::of(u));
             let distance = (pose.position - ears.position).length() as f32;
@@ -418,12 +427,7 @@ impl GameAudio {
         let now = frame.time;
         let mut sinking = std::mem::take(&mut self.loops.sinking);
         sinking.retain_mut(|s| {
-            let pos = frame
-                .snapshot
-                .units
-                .get(s.unit.index())
-                .filter(|u| u.id == s.unit)
-                .map(|u| to_f32(u.position));
+            let pos = frame.snapshot.unit(s.unit).map(|u| to_f32(u.position));
             if now > s.until || pos.is_none() {
                 if let Some(v) = s.voice.take() {
                     self.audio.stop(v, 3.0);

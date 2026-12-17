@@ -113,8 +113,8 @@ impl SonarWatch {
 fn nearest(snap: &Snapshot, warship: bool) -> Option<SoundContactView> {
     use opensh_sim::sensors::acoustic::ContactClass;
     let p = snap.player.as_ref()?;
-    let me = snap.units.get(p.id.index()).map(|u| u.position);
-    let dist = |c: &SoundContactView| match (me, snap.units.get(c.target.index())) {
+    let me = snap.unit(p.id).map(|u| u.position);
+    let dist = |c: &SoundContactView| match (me, snap.unit(c.target)) {
         (Some(me), Some(u)) => (u.position - me).length(),
         _ => f64::MAX,
     };

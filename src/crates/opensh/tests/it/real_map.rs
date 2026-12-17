@@ -300,7 +300,7 @@ fn real_map_attack_tdc() {
     let own = map.own_position().unwrap();
     let c = snap.contacts.first().unwrap();
     let target = own + DVec2::new(c.bearing.sin(), c.bearing.cos()) * c.range;
-    let heading = snap.units[merchant.index()].heading;
+    let heading = snap.unit(merchant).unwrap().heading;
     let ahead = target + DVec2::new(heading.sin(), heading.cos()) * 600.0;
     let earlier = target - DVec2::new(heading.sin(), heading.cos()) * 247.0;
     map.drawings.push(Drawing::Speed(
@@ -435,7 +435,7 @@ fn real_map_observed_bight() {
     // The boat moved to the Bight, lying stopped.
     let mut snap = Snapshot::capture(&session.state);
     let id = snap.player.as_ref().unwrap().id;
-    let u = &mut snap.units[id.index()];
+    let u = snap.unit_mut(id).unwrap();
     u.position = glam::DVec3::new(boat.x, u.position.y, -boat.y);
     u.speed = 0.0;
     u.heading = std::f64::consts::FRAC_PI_2;
