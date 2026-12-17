@@ -130,6 +130,8 @@ fn cover() -> AirCover {
         types,
         settings: AirStrikeSettings::default(),
         contact_sizes: ContactSizes::default(),
+        naval_bases: Vec::new(),
+        cruise: BTreeMap::new(),
         sides: None,
     }
 }
@@ -170,9 +172,9 @@ fn sessions_launch_deterministically_and_raise_on_detection() {
     assert!(!a.is_empty() && a.len() < 96, "{}", a.len());
     assert!(run(true).len() >= a.len());
     let g = a[0].to_mis_group();
-    assert_eq!(g.units.len(), 2);
+    assert_eq!(g.units.len(), a[0].count as usize + 1);
     assert_eq!(g.units[0].type_code, 304);
-    assert_eq!(g.units[1].type_code, AIR_BASE_TYPE);
+    assert_eq!(g.units.last().unwrap().type_code, AIR_BASE_TYPE);
     let search = a[0].search_at;
     assert!(search.horizontal_distance(target) <= DETECTION_RADIUS + 1.0);
 }
@@ -217,7 +219,12 @@ fn a_carrier_at_sea_launches_and_is_the_aircraft_home() {
             .all(|l| l.carrier == Some(12) && l.key.1 == CARRIER_KEY + 12)
     );
     let g = all[0].to_mis_group();
-    assert_eq!(g.units.len(), 1, "no land base for a carrier's aircraft");
+    assert_eq!(
+        g.units.len(),
+        all[0].count as usize,
+        "no land base for a carrier's aircraft"
+    );
+    assert!(g.units.iter().all(|u| u.type_code != AIR_BASE_TYPE));
     // A friendly carrier never launches at the player; without carriers nothing.
     let mut q = AirPatrols::new(5);
     q.update_with_carriers(&c, t0, target, 1, std::slice::from_ref(&carrier));
@@ -413,19 +420,31 @@ fn a_large_reported_convoy_draws_flights_of_several_aircraft() {
     let boat = WorldPos::from_geo(GeoPos::new(-5.0, 47.2, 0.0));
     let t0 = CampaignTime::from_ymd_hm(1943, 6, 1, 10, 0).unwrap();
     let run = |count: usize| {
-        let mut p = AirPatrols::new(7);
-        p.update(&c, t0, boat, 2);
-        p.contact_report_sent(&c, 2, ships, count);
-        (1..=48)
-            .flat_map(|q| p.update(&c, t0.plus_minutes(15.0 * f64::from(q)), boat, 2))
+        (1..=40)
+            .flat_map(|seed| {
+                let mut p = AirPatrols::new(seed);
+                p.update(&c, t0, boat, 2);
+                p.contact_report_sent(&c, 2, ships, count);
+                (1..=48)
+                    .flat_map(|q| p.update(&c, t0.plus_minutes(15.0 * f64::from(q)), boat, 2))
+                    .collect::<Vec<_>>()
+            })
             .collect::<Vec<_>>()
     };
-    assert!(
-        run(1).iter().all(|l| l.count == 1),
-        "a single ship: one aircraft"
-    );
+    let single = run(1);
+    assert!(single.iter().all(|l| (1..=10).contains(&l.count)));
     let large = run(c.contact_sizes.large + 10);
-    assert!(large.iter().all(|l| (1..=4).contains(&l.count)));
+    assert!(large.iter().all(|l| (1..=10).contains(&l.count)));
+    let mean =
+        |v: &[AirLaunch]| v.iter().map(|l| f64::from(l.count)).sum::<f64>() / v.len().max(1) as f64;
+    assert!(
+        mean(&large) > mean(&single),
+        "a larger target draws more aircraft: {} {} ({} {})",
+        mean(&large),
+        mean(&single),
+        large.len(),
+        single.len()
+    );
     let flight = large.iter().find(|l| l.count > 1).expect("a flight");
     let group = flight.to_mis_group();
     // The flight's aircraft, then the base.
@@ -448,4 +467,32 @@ fn aircraft_sent_at_the_boat_carry_the_anti_submarine_loadout() {
         .collect();
     assert!(!all.is_empty());
     assert!(all.iter().all(|l| l.loadout.is_none()));
+}
+
+#[test]
+fn raids_appear_41_km_out_towards_their_base_and_fly_in_at_80_percent() {
+    // twoteam/behaviour_spec_two_team.md 4.7 (A).
+    let launch = AirLaunch {
+        search_at: WorldPos::from_geo(GeoPos::new(-7.0, 47.0, 0.0)),
+        base: AirBase {
+            position: WorldPos::from_geo(GeoPos::new(-5.0, 50.0, 0.0)),
+            ..AirLaunch::default().base
+        },
+        class: "Patrol".into(),
+        unit_type: 304,
+        cruise_ms: 100.0,
+        ..AirLaunch::default()
+    };
+    let g = launch.to_mis_group();
+    let start = WorldPos::from_mission(g.units[0].long, g.units[0].lat, 0.0);
+    let d = start.horizontal_distance(launch.search_at);
+    assert!((d - ARRIVAL_DISTANCE_M).abs() < 500.0, "{d}");
+    assert!(
+        start.horizontal_distance(launch.base.position)
+            < launch.base.position.horizontal_distance(launch.search_at)
+    );
+    let want = 100.0 * ARRIVAL_SPEED_SHARE / opensh_core::units::KNOT;
+    assert!((g.units[0].waypoints[0].speed_kn - want).abs() < 1e-9);
+    // The base (the aircraft's home) is where it appeared.
+    assert_eq!(g.units[1].long, g.units[0].long);
 }

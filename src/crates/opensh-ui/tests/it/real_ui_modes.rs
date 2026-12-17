@@ -120,16 +120,13 @@ fn real_ui_modes_museum_catalogue() {
 
 /// The academy rules of every set (`notes/content/rules/career.md`, "[NAVAL_ACADEMY]"):
 /// five courses of four rising levels, the bonus 1000; the navigation course passes with
-/// its first leg (100) and is Excellent with all four (500).
+/// its first leg (100) and is Excellent from the third boundary (350).
 #[test]
 #[ignore]
 fn real_ui_modes_academy_rules() {
     for (label, vfs) in data_sets() {
         let r = AcademyRules::load(&vfs);
-        println!(
-            "{label}: levels {:?}, bonus {}, sides {:?}",
-            r.levels, r.bonus, r.side_multiplier
-        );
+        println!("{label}: levels {:?}, bonus {}", r.levels, r.bonus);
         assert_eq!(r.levels.len(), 5, "{label}");
         for l in &r.levels {
             assert!(l.windows(2).all(|w| w[0] < w[1]), "{label}: rising {l:?}");
@@ -142,8 +139,8 @@ fn real_ui_modes_academy_rules() {
             grades,
             vec![
                 Grade::Satisfactory,
-                Grade::Average,
-                Grade::Average,
+                Grade::Excellent,
+                Grade::Excellent,
                 Grade::Excellent,
                 Grade::NotSatisfactory
             ],
@@ -151,7 +148,6 @@ fn real_ui_modes_academy_rules() {
         );
         if label == "stock" {
             assert_eq!(r.levels[4], [200.0, 550.0, 700.0, 1645.0]);
-            assert_eq!(r.side_multiplier, [-1.0, 1.0, -10.0]);
         }
     }
 }

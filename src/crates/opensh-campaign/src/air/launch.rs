@@ -34,8 +34,11 @@ pub struct AirLaunch {
     /// The loadout it carries (the mission's `Loadout`): the anti-ship one for friendly
     /// aircraft sent at reported ships; `None`, the class's anti-submarine loadout.
     pub loadout: Option<String>,
-    /// Aircraft in the flight (at least 1): more for a large target ([`large_target`]).
+    /// Aircraft in the flight (at least 1): the raid's size ([`large_target::raid_size`]).
     pub count: u32,
+    /// The class's cruise speed (m/s; 0 = unknown): the raid flies in at
+    /// [`ARRIVAL_SPEED_SHARE`] of it.
+    pub cruise_ms: f64,
 }
 
 impl AirLaunch {
@@ -46,9 +49,31 @@ impl AirLaunch {
     /// carrier's aircraft comes without the base: its home is the carrier, set after the
     /// spawn.
     pub fn to_mis_group(&self) -> MisGroup {
-        let [blong, blat, _] = self.base.position.to_mission();
+        // The aircraft appear about 41 km out from the target on the line towards their base,
+        // fly in at about 80 % speed, attack, and fly back out to that point: no take-off,
+        // no landing (twoteam/behaviour_spec_two_team.md 4.7 (A)). The point is the aircraft's
+        // home (a carrier's: the carrier), so the sim's own return ends there.
+        let to_base = self.base.position.horizontal_distance(self.search_at);
+        let out = ARRIVAL_DISTANCE_M.min(to_base);
+        let [tlong, tlat, _] = self.search_at.to_mission();
+        let [base_long, base_lat, _] = self.base.position.to_mission();
+        let (blong, blat) = if to_base > 1.0 {
+            let k = out / to_base;
+            (
+                tlong + (base_long - tlong) * k,
+                tlat + (base_lat - tlat) * k,
+            )
+        } else {
+            (base_long, base_lat)
+        };
         let [slong, slat, _] = self.search_at.to_mission();
-        let heading = self.base.position.bearing_to(self.search_at).to_degrees();
+        let start = WorldPos::from_mission(blong, blat, 0.0);
+        let heading = start.bearing_to(self.search_at).to_degrees();
+        let speed_kn = if self.cruise_ms > 0.0 {
+            self.cruise_ms * ARRIVAL_SPEED_SHARE / opensh_core::units::KNOT
+        } else {
+            0.0
+        };
         let name = format!("{} patrol {}.{}", self.base.name, self.key.0, self.key.1);
         let aircraft = MisUnit {
             section: format!("Campaign air {}.{}", self.key.0, self.key.1),
@@ -63,7 +88,9 @@ impl AirLaunch {
             heading_deg: heading.rem_euclid(360.0),
             crew_rating: self.base.rating,
             loadout: self.loadout.clone(),
+            speed_kn,
             waypoints: vec![MisWaypoint {
+                speed_kn,
                 long: slong,
                 lat: slat,
                 height: PATROL_HEIGHT,
@@ -121,6 +148,7 @@ impl opensh_save::Persist for AirLaunch {
         self.carrier.save(s, &join(key, "carrier"));
         self.loadout.save(s, &join(key, "loadout"));
         self.count.save(s, &join(key, "count"));
+        self.cruise_ms.save(s, &join(key, "cruise_ms"));
     }
 
     fn load(
@@ -148,6 +176,10 @@ impl opensh_save::Persist for AirLaunch {
         self.count = 1;
         if s.get(&join(key, "count")).is_some() {
             self.count.load(s, &join(key, "count"))?;
+        }
+        self.cruise_ms = 0.0;
+        if s.get(&join(key, "cruise_ms")).is_some() {
+            self.cruise_ms.load(s, &join(key, "cruise_ms"))?;
         }
         Ok(())
     }
@@ -179,6 +211,7 @@ impl Default for AirLaunch {
             carrier: None,
             loadout: None,
             count: 1,
+            cruise_ms: 0.0,
         }
     }
 }

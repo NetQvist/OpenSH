@@ -46,9 +46,14 @@ impl CareerData {
             }
         };
         let crew = BarracksRules::parse(&basic);
+        let mut rules = CareerRules::parse_layered(&basic, base_basic(vfs).as_ref());
+        match opensh_sim::realism::RealismSettings::load(vfs) {
+            Ok(s) => rules.realism_weights = s.weights,
+            Err(e) => tracing::warn!(%e, "realism weights not read; stock values"),
+        }
         CareerData {
             flotillas: FlotillaTable::load(vfs),
-            rules: CareerRules::parse_layered(&basic, base_basic(vfs).as_ref()),
+            rules,
             berths: load_berths(vfs),
             catalogue: Catalogue {
                 emblems: crate::emblems::load(vfs),
@@ -252,7 +257,9 @@ impl CareerData {
     ) -> PatrolRecord {
         let r = &self.rules;
         let done = (tracker.reached.is_some(), tracker.station_done.is_some());
-        let renown = RenownAccount::of(r, &tracker.kills, done, lost).total;
+        let renown = RenownAccount::of(r, &tracker.kills, done, lost)
+            .scaled(r.realism_scale(&career.realism))
+            .total;
         let record = PatrolRecord {
             number: tracker.orders.number,
             start: tracker.orders.start,

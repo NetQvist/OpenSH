@@ -94,8 +94,15 @@
   `notes/content/rules/career.md`). Every rules key is read from the set's `Basic.cfg`, a key
   it lacks from the base layer's copy (`Vfs::read_hidden_base`), only then from the stock
   constants; a value of 0 (OAE's `FirstRankRenown`, `NbMonthsInFlotilla`) is a value.
+- **Realism scales renown** (twoteam/behaviour_spec_two_team.md 4.1 (A)): every line of the
+  account (kills, orders, `CompletedPatrol`, deductions) is paid at
+  `0.25 + 0.75 × realism %` of its value (`CareerRules::realism_scale`, `RenownAccount::scaled`):
+  a quarter at 0 %, all at 100 %, about 0.47 at "normal" (29 %). The percentage is the sum of
+  the `GameplaySettings.cfg` `[RealismPercentage]` weights (`CareerRules::realism_weights`,
+  read by `CareerData::load` through the layers) of the career's realism switches; the straight
+  line between the spec's three points is *ours*.
 - `CareerData::finish_patrol` runs at the end of a patrol. Renown is the account's total
-  (above); the captain's rank follows the renown earned, the crew's promotions and medals
+  (above, scaled by the realism); the captain's rank follows the renown earned, the crew's promotions and medals
   the patrol's renown and tonnage ("Between patrols"). It sets the rank by `RankLevel`. The
   next date is the return day plus the stay (below, "Time in base"), at a random hour and
   minute (below). The boat follows the

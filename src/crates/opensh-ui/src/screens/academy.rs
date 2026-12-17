@@ -35,6 +35,9 @@ pub const COURSES: [&str; 5] = [
     "Convoy Attack",
 ];
 
+/// The flak course's index (it counts aircraft, the others ships).
+pub const FLAK_COURSE: usize = 2;
+
 /// Menu string of the first course button (Navigation; the others follow).
 pub const COURSE_STRING: u32 = 1350;
 
@@ -142,15 +145,15 @@ pub struct ExamResult {
     pub score: f64,
 }
 
-/// The side of a unit the player destroyed (the career's kill multipliers).
+/// What a destroyed unit was, for the exam's score.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KillSide {
-    /// Neutral.
-    Neutral,
-    /// Allied (the enemy).
-    Allied,
-    /// Axis (own side).
-    Axis,
+pub enum KillKind {
+    /// A surface ship or a submarine.
+    Ship,
+    /// An aircraft.
+    Aircraft,
+    /// Anything else (a torpedo, a land target): never counted.
+    Other,
 }
 
 /// What an exam's mission ended with (the game fills it from the debriefing).
@@ -158,8 +161,8 @@ pub enum KillSide {
 pub struct ExamOutcome {
     /// `RenownAwarded` summed over the objectives completed.
     pub objective_renown: f64,
-    /// Each unit the player destroyed: its class's `RenownAwarded` and its side.
-    pub kills: Vec<(f64, KillSide)>,
+    /// Each unit the player destroyed: its class's `RenownAwarded` and what it was.
+    pub kills: Vec<(f64, KillKind)>,
     /// The boat was lost.
     pub boat_lost: bool,
 }
@@ -173,8 +176,6 @@ pub struct AcademyRules {
     /// `[PLAYER_RENOWN] AcademyBonus`: renown added to a new career when every course
     /// is passed.
     pub bonus: f64,
-    /// `[RENOWN] NEUTRAL`, `ALLIED`, `AXIS`: kill multipliers.
-    pub side_multiplier: [f64; 3],
 }
 
 impl Default for AcademyRules {
@@ -189,7 +190,6 @@ impl Default for AcademyRules {
                 [200.0, 550.0, 700.0, 1645.0],
             ],
             bonus: 1000.0,
-            side_multiplier: [-1.0, 1.0, -10.0],
         }
     }
 }
@@ -227,11 +227,6 @@ impl AcademyRules {
         if let Some(b) = num("PLAYER_RENOWN", "AcademyBonus") {
             r.bonus = b;
         }
-        for (i, k) in ["NEUTRAL", "ALLIED", "AXIS"].into_iter().enumerate() {
-            if let Some(m) = num("RENOWN", k) {
-                r.side_multiplier[i] = m;
-            }
-        }
         r
     }
 
@@ -249,46 +244,41 @@ impl AcademyRules {
         }
     }
 
-    /// An exam's score: the completed objectives' renown plus each destroyed unit's
-    /// `RenownAwarded` times its side's multiplier (Likely: the stock convoy course's
-    /// objectives, 1000, and every unit it holds, 645, add up to its top level 1645; the
-    /// navigation course's objectives, 100 + 100 + 150 + 150, step through its four levels).
-    pub fn score(&self, outcome: &ExamOutcome) -> f64 {
+    /// An exam's score: the completed objectives' renown plus the `RenownAwarded` of each
+    /// destroyed unit the course counts: the flak course counts aircraft, the other courses
+    /// ships and submarines (twoteam/behaviour_spec_two_team.md 10.2 (A)); no side factor.
+    pub fn score(&self, course: usize, outcome: &ExamOutcome) -> f64 {
+        let counted = if course == FLAK_COURSE {
+            KillKind::Aircraft
+        } else {
+            KillKind::Ship
+        };
         outcome
             .kills
             .iter()
-            .fold(outcome.objective_renown, |sum, &(award, side)| {
-                let m = match side {
-                    KillSide::Neutral => self.side_multiplier[0],
-                    KillSide::Allied => self.side_multiplier[1],
-                    KillSide::Axis => self.side_multiplier[2],
-                };
-                sum + award * m
-            })
+            .filter(|k| k.1 == counted)
+            .fold(outcome.objective_renown, |sum, k| sum + k.0)
     }
 
-    /// The grade of `score` in course `course`. Level 0 is the pass mark and level 3
-    /// Excellent: OAE's torpedo course awards 300 (`Nivel3_0`) for the objective whose
-    /// message reads "the minimum required to pass this exam" and 1000 (`Nivel3_3`) for
-    /// both, "Excellent job"; stock's navigation legs sum to `Nivel0_3` (500) for "you have
-    /// successfully completed the mission". Below level 0: Not satisfactory; level 0:
-    /// Satisfactory; levels 1 and 2: Average (*ours*: no record says which of the two
-    /// starts it); level 3: Excellent.
+    /// The grade of `score` in course `course`: only the first three `Nivel` values are
+    /// boundaries; below the first is Not satisfactory, then Satisfactory, Average, and from
+    /// the third Excellent (twoteam/behaviour_spec_two_team.md 10.1 (D, A); the fourth value
+    /// is unused: stock Navigation 100/200/350/500, so 350 is Excellent).
     pub fn grade(&self, course: usize, score: f64) -> Grade {
         let Some(levels) = self.levels.get(course) else {
             return Grade::NotSatisfactory;
         };
-        match levels.iter().rposition(|&l| score >= l) {
+        match levels[..3].iter().rposition(|&l| score >= l) {
             None => Grade::NotSatisfactory,
             Some(0) => Grade::Satisfactory,
-            Some(1 | 2) => Grade::Average,
+            Some(1) => Grade::Average,
             Some(_) => Grade::Excellent,
         }
     }
 
     /// An exam's result; a lost boat fails it (*ours*).
     pub fn result(&self, course: usize, outcome: &ExamOutcome) -> ExamResult {
-        let score = self.score(outcome);
+        let score = self.score(course, outcome);
         let grade = if outcome.boat_lost {
             Grade::NotSatisfactory
         } else {
@@ -763,8 +753,7 @@ mod tests {
 
     #[test]
     fn rules_from_basic_cfg() {
-        let cfg = b"[RENOWN]\r\nNEUTRAL=-2\r\nALLIED=1\r\nAXIS=-10\r\n\
-            [PLAYER_RENOWN]\r\nAcademyBonus=750\r\n\
+        let cfg = b"[PLAYER_RENOWN]\r\nAcademyBonus=750\r\n\
             [NAVAL_ACADEMY]\r\nNb=2\r\nNivel0_0=10;First\r\nNivel0_1=20\r\n\
             Nivel0_2=30\r\nNivel0_3=40\r\nNivel1_0=1\r\n";
         let r = AcademyRules::parse(cfg);
@@ -773,7 +762,6 @@ mod tests {
         // Missing keys keep the stock values.
         assert_eq!(r.levels[1], [1.0, 500.0, 600.0, 1000.0]);
         assert_eq!(r.bonus, 750.0);
-        assert_eq!(r.side_multiplier, [-2.0, 1.0, -10.0]);
         assert_eq!(AcademyRules::parse(b""), AcademyRules::default());
     }
 
@@ -794,17 +782,24 @@ mod tests {
         let r = AcademyRules::default();
         let o = ExamOutcome {
             objective_renown: 1000.0,
-            kills: vec![(645.0, KillSide::Allied)],
+            kills: vec![(645.0, KillKind::Ship)],
             boat_lost: false,
         };
-        assert_eq!(r.score(&o), 1645.0);
+        assert_eq!(r.score(4, &o), 1645.0);
         assert_eq!(r.result(4, &o).grade, Grade::Excellent);
-        let own = ExamOutcome {
-            kills: vec![(20.0, KillSide::Axis), (10.0, KillSide::Neutral)],
+        // The flak course counts aircraft only, the others ships only; no side factor.
+        let mixed = ExamOutcome {
+            kills: vec![(20.0, KillKind::Ship), (10.0, KillKind::Aircraft)],
             ..o
         };
-        assert_eq!(r.score(&own), 1000.0 - 200.0 - 10.0);
-        assert_eq!(r.grade(4, 700.0), Grade::Average);
+        assert_eq!(r.score(FLAK_COURSE, &mixed), 1010.0);
+        assert_eq!(r.score(0, &mixed), 1020.0);
+        // Only the first three levels are boundaries: stock Navigation 350 is Excellent.
+        assert_eq!(r.grade(0, 350.0), Grade::Excellent);
+        assert_eq!(r.grade(0, 200.0), Grade::Average);
+        assert_eq!(r.grade(0, 100.0), Grade::Satisfactory);
+        assert_eq!(r.grade(0, 99.0), Grade::NotSatisfactory);
+        assert_eq!(r.grade(4, 700.0), Grade::Excellent);
         assert_eq!(r.grade(4, 550.0), Grade::Average);
         assert_eq!(r.grade(4, 549.0), Grade::Satisfactory);
         assert_eq!(r.grade(4, 199.0), Grade::NotSatisfactory);

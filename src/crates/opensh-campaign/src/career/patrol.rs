@@ -382,6 +382,19 @@ pub struct RenownAccount {
 }
 
 impl RenownAccount {
+    /// The account with every line paid at `scale` of its value (the realism share,
+    /// [`CareerRules::realism_scale`]).
+    pub fn scaled(mut self, scale: f64) -> Self {
+        for line in [&mut self.merchants, &mut self.warships, &mut self.other] {
+            line.2 *= scale;
+        }
+        self.wrong.1 *= scale;
+        self.orders *= scale;
+        self.completed *= scale;
+        self.total *= scale;
+        self
+    }
+
     /// The account of a patrol with these kills and objectives (`lost`: the boat did not
     /// come home).
     pub fn of(rules: &CareerRules, kills: &[Kill], objectives: (bool, bool), lost: bool) -> Self {

@@ -19,8 +19,8 @@ use opensh_render::{
 };
 use opensh_sim::mission::debrief::Debriefing;
 use opensh_sim::mission::script::{EndReason, MissionStatus};
-use opensh_sim::state::Side;
-use opensh_ui::screens::academy::{AcademyRules, ExamOutcome, ExamResult, KillSide};
+use opensh_sim::state::UnitKind;
+use opensh_ui::screens::academy::{AcademyRules, ExamOutcome, ExamResult, KillKind};
 use opensh_ui::screens::museum::{self, Category};
 use opensh_ui::settings::Settings;
 use opensh_ui::tree::Rect;
@@ -111,12 +111,12 @@ impl Drop for ScenePreload {
 }
 
 /// An exam's outcome from the mission's debriefing: the completed objectives' renown, the
-/// player's kills with their class renown and side, and whether the boat was lost.
+/// player's kills with their class renown and kind, and whether the boat was lost.
 pub fn exam_outcome(d: &Debriefing) -> ExamOutcome {
-    let side = |s: Side| match s {
-        Side::Neutral => KillSide::Neutral,
-        Side::Allies => KillSide::Allied,
-        Side::Axis => KillSide::Axis,
+    let kind = |k: UnitKind| match k {
+        UnitKind::Ship | UnitKind::Submarine => KillKind::Ship,
+        UnitKind::Aircraft => KillKind::Aircraft,
+        UnitKind::Torpedo => KillKind::Other,
     };
     ExamOutcome {
         objective_renown: d.renown,
@@ -124,7 +124,7 @@ pub fn exam_outcome(d: &Debriefing) -> ExamOutcome {
             .kills
             .iter()
             .zip(d.kill_awards.iter().chain(std::iter::repeat(&0.0)))
-            .map(|(k, &award)| (award, side(k.side)))
+            .map(|(k, &award)| (award, kind(k.kind)))
             .collect(),
         boat_lost: d.status == MissionStatus::BoatLost || d.end == Some(EndReason::BoatLost),
     }
@@ -624,7 +624,7 @@ mod tests {
     use super::*;
     use opensh_sim::mission::debrief::SideTotals;
     use opensh_sim::mission::script::{CrewCount, KillRecord};
-    use opensh_sim::state::{ShipCategory, UnitId, UnitKind};
+    use opensh_sim::state::{ShipCategory, Side, UnitId, UnitKind};
     use opensh_sim::time::Tick;
     use opensh_ui::screens::academy::Grade;
 
@@ -707,12 +707,13 @@ mod tests {
         assert_eq!(o.objective_renown, 300.0);
         assert_eq!(
             o.kills,
-            vec![(190.0, KillSide::Allied), (20.0, KillSide::Axis)]
+            vec![(190.0, KillKind::Ship), (20.0, KillKind::Ship)]
         );
         assert!(!o.boat_lost);
-        // Stock rules: 300 + 190 - 10 × 20 = 290: convoy course level 0 (200), a pass.
+        // Stock rules, no side factor: 300 + 190 + 20 = 510: convoy course level 0 (200),
+        // below level 1 (550), a pass.
         let r = AcademyRules::default().result(4, &o);
-        assert_eq!(r.score, 290.0);
+        assert_eq!(r.score, 510.0);
         assert_eq!(r.grade, Grade::Satisfactory);
         let lost = exam_outcome(&debriefing(500.0, &[], MissionStatus::BoatLost));
         assert!(lost.boat_lost);
@@ -729,7 +730,7 @@ mod tests {
             0,
             &debriefing(350.0, &[], MissionStatus::InProgress),
         );
-        assert_eq!(first.grade, Grade::Average);
+        assert_eq!(first.grade, Grade::Excellent);
         let worse = record_exam(
             &vfs,
             &mut s,

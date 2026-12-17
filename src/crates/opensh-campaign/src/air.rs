@@ -70,6 +70,17 @@ pub const COVERAGE_POWER: i32 = 2;
 /// aircraft arrive about 20–60 minutes after a trigger plus their flight time.
 pub const TAKEOFF_DELAY_MIN: (f64, f64) = (15.0, 45.0);
 
+/// How far from the target the aircraft of a raid appear, on the line towards their base (m;
+/// twoteam/behaviour_spec_two_team.md 4.7 (A): about 41 km), and where they leave again.
+pub const ARRIVAL_DISTANCE_M: f64 = 41_000.0;
+/// Their speed on the way in, as a share of the class's cruise speed
+/// (twoteam/behaviour_spec_two_team.md 4.7 (A): about 80 %).
+pub const ARRIVAL_SPEED_SHARE: f64 = 0.8;
+/// A target this near an enemy naval base draws a big raid (m; twoteam/behaviour_spec_two_team.md 4.7 (A): about 50 km).
+pub const NAVAL_RAID_RADIUS_M: f64 = 50_000.0;
+/// The aircraft of a raid near an enemy naval base, fewest and most (twoteam/behaviour_spec_two_team.md 4.7 (A)).
+pub const NAVAL_RAID_SIZE: (u32, u32) = (8, 12);
+
 /// Wind (m/s) up to which the weather keeps no aircraft down, and the wind that keeps them
 /// all down. *Guesses* (`documentation/open-values.md`): a fresh breeze is no bar to
 /// flying; a gale grounds flying boats and makes take-off and the search impossible. The
@@ -414,13 +425,18 @@ impl AirPatrols {
                 chance,
                 carrier,
                 loadout: None,
-                count: large_target::flight_size(
+                cruise_ms: cover.cruise_ms(&ty.class),
+                count: large_target::raid_size(
                     self.seed,
                     session,
                     i,
                     &cover.contact_sizes,
                     ships,
-                    chance,
+                    large_target::Reach {
+                        distance_m: d,
+                        radius_m: ty.radius_m,
+                        near_enemy_naval_base: cover.near_enemy_naval_base(target, side, date, t),
+                    },
                     *available,
                 ),
             });

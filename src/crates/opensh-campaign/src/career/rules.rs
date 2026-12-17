@@ -119,7 +119,14 @@ pub struct CareerRules {
     /// `[SUBMARINE_AMMOLIMITS1..4] MaxAmmoPerSlot`: rounds per shell slot for the 105 mm,
     /// 88 mm, 37 mm and 20 mm guns (`None`: the set has no such section).
     pub ammo_limits: [Option<u32>; 4],
+    /// `GameplaySettings.cfg` `[RealismPercentage]` weights of the 17 realism switches (what
+    /// [`CareerRules::realism_scale`] sums; `CareerData::load` reads them from the set).
+    pub realism_weights: [u32; 17],
 }
+
+/// Renown paid at 0 % realism, as a share of the full value (twoteam/behaviour_spec_two_team.md
+/// 4.1 (A): a quarter at 0 %; the full value at 100 %; the straight line between is *ours*).
+pub const RENOWN_SCALE_AT_ZERO_REALISM: f64 = 0.25;
 
 impl Default for CareerRules {
     /// The stock values (`notes/content/rules/career.md`) for data without `Basic.cfg`.
@@ -141,11 +148,28 @@ impl Default for CareerRules {
             boats: Vec::new(),
             loads: Vec::new(),
             ammo_limits: [None; 4],
+            realism_weights: opensh_sim::realism::STOCK_WEIGHTS,
         }
     }
 }
 
 impl CareerRules {
+    /// The share of its value a patrol's renown is paid at, from the career's realism
+    /// switches (twoteam/behaviour_spec_two_team.md 4.1 (A)): the realism percentage is the
+    /// sum of the weights of the switches on; 0 % pays [`RENOWN_SCALE_AT_ZERO_REALISM`], 100 %
+    /// pays all, a straight line between (the preset "normal", 29 %, pays about 0.47).
+    pub fn realism_scale(&self, realism: &[bool]) -> f64 {
+        let pct: u32 = self
+            .realism_weights
+            .iter()
+            .zip(realism)
+            .filter(|(_, on)| **on)
+            .map(|(w, _)| w)
+            .sum();
+        let f = (f64::from(pct) / 100.0).clamp(0.0, 1.0);
+        RENOWN_SCALE_AT_ZERO_REALISM + (1.0 - RENOWN_SCALE_AT_ZERO_REALISM) * f
+    }
+
     /// Reads `Basic.cfg` of the data set: a key the set's file lacks comes from the base
     /// layer's copy of the file ([`Vfs::read_hidden_base`]), and only without one from the
     /// stock constants of [`CareerRules::default`].

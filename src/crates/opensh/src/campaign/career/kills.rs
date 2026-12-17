@@ -71,7 +71,7 @@ impl CareerRun {
                 kill.name,
                 kill.class,
                 kill.tonnage,
-                kill.renown(&self.data.rules)
+                kill.renown(&self.data.rules) * self.data.rules.realism_scale(&self.career.realism)
             );
             if self.switches.hq_replies {
                 let before: f64 = self.tracker.kills.iter().map(|k| k.tonnage).sum();

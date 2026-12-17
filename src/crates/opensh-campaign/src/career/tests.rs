@@ -73,7 +73,7 @@ fn rules_parse() {
 #[test]
 fn a_patrol_cycle() {
     let d = data();
-    let mut c = d.new_career("Kapitan", 0, 0, vec![true; 3], 5).unwrap();
+    let mut c = d.new_career("Kapitan", 0, 0, vec![true; 17], 5).unwrap();
     let o = c.orders.clone().unwrap();
     assert_eq!((o.number, o.base_name.as_str()), (1, "Home"));
     assert!(["AN47", "AN56"].contains(&o.grid.as_str()), "{}", o.grid);
@@ -162,7 +162,7 @@ fn berths_by_base_name() {
 #[test]
 fn neutral_and_own_kills_cost_renown_and_end_careers() {
     let d = data();
-    let mut c = d.new_career("K", 0, 0, Vec::new(), 1).unwrap();
+    let mut c = d.new_career("K", 0, 0, vec![true; 17], 1).unwrap();
     let o = c.orders.clone().unwrap();
     let mut t = PatrolTracker::new(o.clone(), RadioSchedule::default());
     t.add_kill(Kill {
@@ -217,6 +217,24 @@ fn the_renown_account() {
     );
 }
 
+/// Renown is paid in proportion to the realism (twoteam/behaviour_spec_two_team.md 4.1 (A)):
+/// a quarter at 0 %, all at 100 %, the stock weights of "normal" (29 %) about half.
+#[test]
+fn renown_is_scaled_by_realism() {
+    let r = CareerRules::default();
+    assert_eq!(r.realism_scale(&[]), 0.25);
+    assert_eq!(r.realism_scale(&[true; 17]), 1.0);
+    let mut normal = [false; 17];
+    for i in [0, 2, 3, 4, 5, 6, 10, 11] {
+        normal[i] = true; // weights 5+6+6+5+8+2+4+6 = 42: only the sum matters
+    }
+    assert!((r.realism_scale(&normal) - (0.25 + 0.75 * 0.42)).abs() < 1e-12);
+    let kills = [kill(KillKind::Merchant, KillSide::Allied, 5000.0, 300.0)];
+    let a = RenownAccount::of(&r, &kills, (true, false), false).scaled(0.5);
+    assert_eq!((a.merchants.2, a.orders, a.completed), (150.0, 250.0, 50.0));
+    assert_eq!(a.total, 450.0);
+}
+
 /// Getting home (the observer, 2026-12-13): the orders' grid reached or not feeds the
 /// renown, and a flotilla that moves while the boat is at sea gives it the new base, while
 /// the old one still ends the patrol (the observer, 2026-12-14), with no message of ours.
@@ -254,7 +272,7 @@ fn a_moved_flotilla_sends_the_boat_to_its_new_base() {
     assert!(ev.contains(&PatrolEvent::EnteredBase), "{ev:?}");
     let ev = t.update(now.plus_minutes(120.0), away_at(&t), true, true);
     assert!(ev.contains(&PatrolEvent::EnteredBase), "{ev:?}");
-    let mut c = d.new_career("K", 0, 0, Vec::new(), 3).unwrap();
+    let mut c = d.new_career("K", 0, 0, vec![true; 17], 3).unwrap();
     let rec = d.finish_patrol(&mut c, &t, now.plus_minutes(120.0), 1.0, false);
     assert_eq!(rec.base, "Away");
     assert_eq!(rec.objectives, (false, false));
@@ -264,7 +282,7 @@ fn a_moved_flotilla_sends_the_boat_to_its_new_base() {
 #[test]
 fn the_flotilla_re_equips_by_date() {
     let d = data();
-    let mut c = d.new_career("K", 0, 0, Vec::new(), 1).unwrap();
+    let mut c = d.new_career("K", 0, 0, vec![true; 17], 1).unwrap();
     let o = c.orders.clone().unwrap();
     let t = PatrolTracker::new(o, RadioSchedule::default());
     // A return in early 1941: the 1941-03 entry (VIIC) applies after 28 days.

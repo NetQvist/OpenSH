@@ -43,6 +43,10 @@ pub struct AirCover {
     pub settings: AirStrikeSettings,
     /// The data's contact sizes (`Contacts.cfg`): how large a target is ([`large_target`]).
     pub contact_sizes: ContactSizes,
+    /// The naval bases (`Type` 407) of the layers: a raid near an enemy's is big.
+    pub naval_bases: Vec<AirBase>,
+    /// Cruise speed (m/s) of each aircraft class by lower-case name.
+    pub cruise: BTreeMap<String, f64>,
     pub(super) sides: Option<crate::roster::Roster>,
 }
 
@@ -112,6 +116,23 @@ impl AirCover {
                 });
             }
         }
+        let naval_bases: Vec<AirBase> = campaign
+            .land_groups()
+            .chain(campaign.scripted_groups())
+            .flat_map(|g| g.units.iter())
+            .filter(|su| su.unit.type_code == crate::career::NAVAL_BASE_TYPE)
+            .map(|su| AirBase {
+                name: su.unit.name.clone(),
+                class: su.unit.class.clone(),
+                origin: su.unit.origin.clone(),
+                file_side: su.unit.side,
+                position: WorldPos::from_mission(su.unit.long, su.unit.lat, 0.0),
+                rating: su.unit.crew_rating,
+                window: su.extras.window,
+                groups: Vec::new(),
+            })
+            .collect();
+        let mut cruise = BTreeMap::new();
         let catalog = UnitCatalog::build(vfs);
         let mut types = BTreeMap::new();
         let all_groups = bases
@@ -130,6 +151,7 @@ impl AirCover {
                         continue;
                     };
                     if let ClassParams::Aircraft(p) = &c.params {
+                        cruise.insert(key.clone(), p.cruise_speed);
                         types.insert(
                             key,
                             AirType {
@@ -158,6 +180,8 @@ impl AirCover {
             types,
             settings: AirStrikeSettings::load(vfs),
             contact_sizes: RadioContacts::load(vfs).sizes,
+            naval_bases,
+            cruise,
             sides: Some(campaign.roster().clone()),
         }
     }
@@ -184,6 +208,33 @@ impl AirCover {
                 exit: CampaignTime(i64::MAX),
             },
             groups: groups.clone(),
+        })
+    }
+
+    /// Cruise speed (m/s) of aircraft class `class`; 0 if unknown.
+    pub fn cruise_ms(&self, class: &str) -> f64 {
+        self.cruise
+            .get(&class.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    /// True if `target` lies within [`NAVAL_RAID_RADIUS_M`] of a naval base in place at
+    /// `t` whose side on `date` is a side other than the aircraft's `side` (and not
+    /// neutral): a raid there is big (twoteam/behaviour_spec_two_team.md 4.7 (A)).
+    pub fn near_enemy_naval_base(
+        &self,
+        target: WorldPos,
+        side: i64,
+        date: u32,
+        t: CampaignTime,
+    ) -> bool {
+        self.naval_bases.iter().any(|b| {
+            let s = self.side_of(b, date);
+            s != 0
+                && s != side
+                && b.window.contains(t)
+                && b.position.horizontal_distance(target) <= NAVAL_RAID_RADIUS_M
         })
     }
 

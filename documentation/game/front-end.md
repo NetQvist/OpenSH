@@ -113,12 +113,14 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   mission (the player's realism, the mission's boat), as Training or Exam
   (`MissionLaunch::exam` = the course). When an exam ends (Exit To Menu on the
   debriefing, after the boat's loss too) `modes::record_exam` scores it from the
-  `Debriefing`: the completed objectives' `RenownAwarded` plus each of the player's kills'
-  class `RenownAwarded` (`Debriefing::kill_awards`) times the `[RENOWN]` side multiplier;
-  the grade comes from the course's four `Basic.cfg` `[NAVAL_ACADEMY]` levels (strings
-  1411..1414): below level 0 Not satisfactory, level 0 the pass mark (Satisfactory, from
-  OAE's torpedo course message "the minimum required to pass"), levels 1–2 Average
-  (*ours*), level 3 Excellent (`notes/content/rules/career.md`); a lost boat fails (*ours*);
+  `Debriefing`: the completed objectives' `RenownAwarded` plus the class `RenownAwarded`
+  (`Debriefing::kill_awards`) of each kill the course counts, aircraft for the flak course and
+  ships and submarines for the others (`ExamOutcome`, `KillKind`), with no side factor; the
+  grade comes from the first three of the course's four `Basic.cfg` `[NAVAL_ACADEMY]` levels
+  (strings 1411..1414): below level 0 Not satisfactory, from level 0 Satisfactory, from
+  level 1 Average, from level 2 Excellent (stock Navigation 100/200/350/500: 350 is
+  Excellent; the fourth value is unused; twoteam/behaviour_spec_two_team.md 10.1 (D, A) and
+  10.2 (A)); a lost boat fails (*ours*);
   the profile's best result per course is kept in the settings file (`[Academy]`
   `<profile>=<grade:score per course>`) and shown on the certificate and the course page.
   Every course passed (Satisfactory or better): a new career starts with `[PLAYER_RENOWN]
