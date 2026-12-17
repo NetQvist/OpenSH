@@ -187,7 +187,9 @@ text) and carries out BUY, the barracks orders and TRANSFER, writing the save. S
   position `M01`, `A01`, `A02`, `S01..S03` the items `M1`, `A01`, `A01_1`, `37`, `37_1`,
   `37_2` take the entry of the tower file's section whose `GunIdx` is the fitted gun, its
   first material, crop and place; none for an empty position or a gun the tower picture
-  carries, the XXI's; the silhouette items `<name>s` stay hidden; `notes/content/presentation/menu-assets.md`)
+  carries, the XXI's; the files' positions are y-up and flip with the height of the dockyard
+  page's canvas, `Tree::canvas` (stock 768; OAE and GWX 1080: the same files, the pictures keep
+  their y-up place on the taller canvas), the emblem the same; the silhouette items `<name>s` stay hidden; `notes/content/presentation/menu-assets.md`)
   and the emblem (`EMblema`: the chosen emblem row's picture while it is chosen, else the
   boat's, at the tower file's `[CT] PozEmblem` read as its top-left, the item's 20×20 size;
   hidden without one or without the tower file; `career_desk::emblem_place`).

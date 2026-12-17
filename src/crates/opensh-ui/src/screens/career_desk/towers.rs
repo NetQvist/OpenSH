@@ -1,7 +1,9 @@
 use super::*;
+use crate::tree::Canvas;
 
 /// A picture of the tower's file `data/Menu/cfg/game/conning_barracks_<tower>.cfg`: the
-/// material, its crop and the place (positions y-up on the 768 canvas).
+/// material, its crop and the place (the files' positions are y-up on the page's canvas;
+/// the place is top-down, flipped with that canvas's height).
 pub type TowerPicture = (String, [f32; 4], Rect);
 
 pub(super) fn tower_file(vfs: &opensh_vfs::Vfs, tower: u32) -> Option<opensh_formats::ini::Ini> {
@@ -13,8 +15,13 @@ pub(super) fn tower_file(vfs: &opensh_vfs::Vfs, tower: u32) -> Option<opensh_for
 }
 
 /// The picture of section `s` keyed `Pos<k>`, `Mat<k> 0`, `Crop<k> 0` (`k` empty for the
-/// tower's `[CT]`, the entry's number in a gun position's section).
-pub(super) fn section_picture(s: &opensh_formats::ini::Section, k: &str) -> Option<TowerPicture> {
+/// tower's `[CT]`, the entry's number in a gun position's section). `canvas_height` is the
+/// height of the canvas of the page the picture belongs to (`Tree::canvas`).
+pub(super) fn section_picture(
+    s: &opensh_formats::ini::Section,
+    k: &str,
+    canvas_height: f32,
+) -> Option<TowerPicture> {
     let nums = |key: &str| -> Option<Vec<f32>> {
         s.get(key)?
             .split(',')
@@ -30,23 +37,28 @@ pub(super) fn section_picture(s: &opensh_formats::ini::Section, k: &str) -> Opti
     Some((
         path,
         [crop[0], crop[1], crop[2], crop[3]],
-        Rect::new(pos[0], 768.0 - pos[1], pos[2], pos[3]),
+        Rect::new(pos[0], canvas_height - pos[1], pos[2], pos[3]),
     ))
-}
-
-/// The conning tower picture over the boat (`[CT]` of the tower's file).
-pub(super) fn tower_picture(cx: &ScreenCtx<'_>, tower: u32) -> Option<TowerPicture> {
-    tower_picture_in(&cx.ui.vfs, tower)
 }
 
 /// The conning tower picture of tower `tower` (`[CT]` of its file; the dockyard and the
 /// crew screen draw it over the boat).
+/// Placed on the stock canvas; [`tower_picture_on`] takes the page's canvas height.
 pub fn tower_picture_in(vfs: &opensh_vfs::Vfs, tower: u32) -> Option<TowerPicture> {
-    section_picture(tower_file(vfs, tower)?.section("CT")?, "")
+    tower_picture_on(vfs, tower, Canvas::STOCK.height)
+}
+
+/// [`tower_picture_in`] placed on a page whose canvas is `canvas_height` high.
+pub fn tower_picture_on(
+    vfs: &opensh_vfs::Vfs,
+    tower: u32,
+    canvas_height: f32,
+) -> Option<TowerPicture> {
+    section_picture(tower_file(vfs, tower)?.section("CT")?, "", canvas_height)
 }
 
 /// Where tower `tower`'s picture carries the emblem: `PozEmblem` of its file's `[CT]`
-/// (x, y-up on the 768 canvas; read as the emblem's top-left corner like the files'
+/// (x, y-up on the page's canvas; read as the emblem's top-left corner like the files'
 /// `Pos`, Likely: it centres the emblem on the towers' pictures).
 pub fn emblem_place(vfs: &opensh_vfs::Vfs, tower: u32) -> Option<(f32, f32)> {
     let file = tower_file(vfs, tower)?;
@@ -80,10 +92,21 @@ pub fn tower_picture_paths(vfs: &opensh_vfs::Vfs) -> Vec<String> {
 /// `GUN_ITEMS` (by name) the picture of the gun fitted on its position (`guns`: position
 /// key, `[AMMO_TYPE]` index) in tower `tower`'s file, `None` for an empty position or a
 /// gun the file does not draw.
+/// Placed on the stock canvas; [`gun_pictures_on`] takes the page's canvas height.
 pub fn gun_pictures(
     vfs: &opensh_vfs::Vfs,
     tower: Option<u32>,
     guns: &[(String, u32)],
+) -> Vec<(&'static str, Option<TowerPicture>)> {
+    gun_pictures_on(vfs, tower, guns, Canvas::STOCK.height)
+}
+
+/// [`gun_pictures`] placed on a page whose canvas is `canvas_height` high.
+pub fn gun_pictures_on(
+    vfs: &opensh_vfs::Vfs,
+    tower: Option<u32>,
+    guns: &[(String, u32)],
+    canvas_height: f32,
 ) -> Vec<(&'static str, Option<TowerPicture>)> {
     let file = tower.and_then(|t| tower_file(vfs, t));
     GUN_ITEMS
@@ -91,7 +114,7 @@ pub fn gun_pictures(
         .map(|&(pos, name)| {
             let pic = file.as_ref().and_then(|f| {
                 let gun = guns.iter().find(|(p, _)| p == pos)?.1;
-                gun_picture(f, pos, gun)
+                gun_picture(f, pos, gun, canvas_height)
             });
             (name, pic)
         })
@@ -104,6 +127,7 @@ pub(super) fn gun_picture(
     ini: &opensh_formats::ini::Ini,
     pos: &str,
     gun: u32,
+    canvas_height: f32,
 ) -> Option<TowerPicture> {
     let s = ini.section(pos)?;
     let n = s
@@ -113,7 +137,35 @@ pub(super) fn gun_picture(
     (0..n).find_map(|k| {
         let idx = s.get(&format!("GunIdx{k}"))?.trim().parse::<u32>().ok()?;
         (idx == gun)
-            .then(|| section_picture(s, &k.to_string()))
+            .then(|| section_picture(s, &k.to_string(), canvas_height))
             .flatten()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_formats::ini::{Comments, Ini};
+
+    const FILE: &[u8] = b"[CT]\r\nPos=10,700,50,60\r\nCrop 0=0,0,1,1\r\nMat 0=t.tga\r\n\
+        [M01]\r\nNb=1\r\nGunIdx0=3\r\nPos0=20,500,30,40\r\nCrop0 0=0,0,1,1\r\nMat0 0=g.tga\r\n";
+
+    /// The y-up positions flip with the page's canvas height: stock 768 as before, a taller
+    /// canvas (the packs' 1080) moves the picture down by the difference.
+    #[test]
+    fn flip_uses_the_canvas_height() {
+        let ini = Ini::parse(FILE, Comments::Inline);
+        let ct = ini.section("CT").unwrap();
+        let stock = section_picture(ct, "", 768.0).unwrap().2;
+        let tall = section_picture(ct, "", 1080.0).unwrap().2;
+        assert_eq!(
+            (stock.x, stock.y, stock.w, stock.h),
+            (10.0, 68.0, 50.0, 60.0)
+        );
+        assert_eq!(tall.y, 380.0);
+        assert_eq!(tall.x, stock.x);
+        let gun = gun_picture(&ini, "M01", 3, 1080.0).unwrap().2;
+        assert_eq!(gun.y, 580.0);
+        assert!(gun_picture(&ini, "M01", 4, 1080.0).is_none());
+    }
 }

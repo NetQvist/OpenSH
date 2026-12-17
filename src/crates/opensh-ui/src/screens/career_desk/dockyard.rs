@@ -1,4 +1,5 @@
 use super::*;
+use crate::tree::Canvas;
 
 // ---------------------------------------------------------------------------------------
 // Dockyard.
@@ -130,7 +131,13 @@ impl Dockyard {
         let v = &self.view;
         // The fitted conning tower over the boat.
         let tower = cx.item_named("ConningT");
-        let pic = v.tower.and_then(|t| tower_picture(cx, t));
+        // The files' positions are y-up on the page's canvas (stock 768, the packs' own).
+        let canvas_h = tower
+            .and_then(|id| cx.ui.tree.node(id))
+            .map_or(Canvas::STOCK.height, |n| cx.ui.tree.canvas(n).height);
+        let pic = v
+            .tower
+            .and_then(|t| tower_picture_on(&cx.ui.vfs, t, canvas_h));
         cx.show(tower, pic.is_some());
         if let (Some(id), Some((path, crop, rect))) = (tower, pic) {
             cx.state.set_image(id, Some(path));
@@ -138,7 +145,7 @@ impl Dockyard {
             cx.state.set_canvas_rect(id, Some(rect));
         }
         // The fitted guns over the boat (observed: the 1939 IIA's flak on its tower).
-        for (name, pic) in gun_pictures(&cx.ui.vfs, v.tower, &v.guns) {
+        for (name, pic) in gun_pictures_on(&cx.ui.vfs, v.tower, &v.guns, canvas_h) {
             let item = cx.item_named(name);
             let shadow = cx.item_named(&format!("{name}s"));
             cx.show(shadow, false);
@@ -165,7 +172,7 @@ impl Dockyard {
                 cx.state.set_image(id, Some(path));
                 cx.state.set_image_crop(id, None);
                 cx.state
-                    .set_canvas_rect(id, Some(Rect::new(x, 768.0 - y, r.w, r.h)));
+                    .set_canvas_rect(id, Some(Rect::new(x, canvas_h - y, r.w, r.h)));
                 // The layout lists it before the tower picture: on top of it.
                 cx.state.raise(node);
                 true

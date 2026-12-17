@@ -87,3 +87,28 @@ fn real_ui_dockyard_gun_pictures() {
         assert!(n > 50, "[{label}] {n}");
     });
 }
+
+/// The canvas of the dockyard page's tower picture items in each set (the height the
+/// pictures' y-up positions flip with); prints it.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_ui_dockyard_canvas() {
+    use opensh_ui::Ui;
+    use opensh_ui::tree::CanvasPolicy;
+    for (label, vfs) in crate::common::data::data_sets() {
+        let ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let page = ui.tree.find_page("Page Uboat").expect("dockyard page");
+        let c = ui.tree.canvas(page);
+        println!("[{label}] dockyard canvas {}x{}", c.width, c.height);
+        let tower = ui
+            .tree
+            .layout
+            .items
+            .iter()
+            .position(|i| i.name.as_deref() == Some("ConningT"));
+        if let Some(i) = tower {
+            let c = ui.tree.canvas(i);
+            println!("[{label}] ConningT canvas {}x{}", c.width, c.height);
+        }
+    }
+}
