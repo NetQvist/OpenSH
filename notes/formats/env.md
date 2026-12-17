@@ -202,6 +202,24 @@ Stock Atlantic, weather 0, `WaterLightColor`/`WaterDarkColor`/`FogColor`: 90° a
 38,57,68 / 16,35,35 / 208,226,239 and 166,176,187; 2° 33,46,52 / 16,27,27 / 98,81,90;
 −15° 11,20,21 / 0,2,6 / 0,2,9.
 
+### `SeaFoam` (`EnvSim.SeaFoam`, one block per set)
+Values as loaded (`SeaFoam::load`, `real_world_environment_colours`, 2026-12-17), stock / OAE
+/ GWX: `UseSlope` true in all; `IncreaseSpeed` 1.2 / 2.0 / 0.9; `DecreaseSpeed` 0.4 / 0.6 /
+0.6; `IncreaseAngleMin` 0.1 / 0.4 / 0.3; `IncreaseAngleMax` 0.2 / 0.6 / 0.6; `TextureScale`
+30 in all; `MaskTextureScale` 1.2 / 1.5 / 1.5; `WindSpeed` 0.03 / 0.01 / 0.01;
+`AnimationSpeed` 16 / 0 / 0.
+
+Reading (Likely from the key names, units not confirmable from the data): the speeds are a
+foam level's rise and fall per second (fade 1 / `DecreaseSpeed`: 2.5 s stock, 1.7 s OAE and
+GWX; rise 0.8 s stock, 0.5 s OAE, 1.1 s GWX); the angles bound the slope angle (radians,
+or the slope itself, near-equal here) over which foam builds when `UseSlope` is on;
+`TextureScale` the metres of a foam tile (30 in all sets); `AnimationSpeed` the foam
+frames a second (0: no animation in the mod sets). `MaskTextureScale` and `WindSpeed`: names
+only (Unknown, not used). The two-team specification 5.10 (A) says the foam fades about
+4 s after the crest passes and animates at about 9 frames a second; the data's numbers
+(2.5 s / 1.7 s, 16 / 0 frames a second) differ and win. Used by `opensh-render` (slope
+gate, texture scale, frame rate; the speeds are not used yet).
+
 ### Under water (`EnvData.Underwater`, `EnvSim.FogDistances`)
 Values as loaded (`real_world_environment_colours`, 2026-12-12): `Underwater.FresnelCoef`
 3 (GWX 3.6); `Underwater.Fog` = −4, 18, 0.012104 (GWX −4, 15, 0.012104);

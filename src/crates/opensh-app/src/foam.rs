@@ -47,7 +47,22 @@ impl WakeFoam {
 /// Loads the data's foam and hands it to `renderer` (once per data set). Returns whether
 /// any frames were set.
 pub fn apply(vfs: &Vfs, renderer: &mut Renderer) -> Result<bool> {
+    renderer.set_whitecap_foam(whitecap(vfs));
     load(vfs).apply(renderer)
+}
+
+/// The sea's whitecap foam constants of the data (`EnvSim.SeaFoam` of the sky scene;
+/// `notes/formats/env.md`, "`SeaFoam`"); the renderer's default (folds alone) without them.
+pub fn whitecap(vfs: &Vfs) -> opensh_render::WhitecapFoam {
+    opensh_world::SeaFoam::load(vfs)
+        .map(|f| opensh_render::WhitecapFoam {
+            use_slope: f.use_slope,
+            angle_min: f.increase_angle_min,
+            angle_max: f.increase_angle_max,
+            texture_scale: f.texture_scale,
+            frame_rate: f.animation_speed,
+        })
+        .unwrap_or_default()
 }
 
 /// The data's wake foam ([`strip`]'s frames and layers), without the renderer.

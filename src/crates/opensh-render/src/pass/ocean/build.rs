@@ -79,6 +79,7 @@ impl OceanPass {
             set_pool: Default::default(),
             staging: Default::default(),
             settings: OceanSettings::default(),
+            whitecap: Default::default(),
             mesh: None,
             textures: None,
             blend_pipeline: BlendPipeline::new(device, texels),

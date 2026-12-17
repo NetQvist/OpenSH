@@ -53,6 +53,10 @@ struct Ocean {
     // from the lowest (LEVEL_MIN): the camera's texture offsets in each cascade sampled at
     // p / length (two per vec4), then the turned copy's offset, 1 / length, unused.
     levels: array<vec4<f32>, 51>,
+    // The data's whitecap foam (EnvSim.SeaFoam, ocean::WhitecapFoam): [0] x = slope gate on,
+    // y = slope angle (rad) foam starts to build, z = angle it builds fully, w = 1 / metres
+    // of a foam tile (0: no foam texture); [1] x = foam frames a second.
+    whitecap: array<vec4<f32>, 2>,
 };
 @group(1) @binding(0) var<uniform> ocean: Ocean;
 
@@ -283,6 +287,8 @@ const WHITECAP_HALO_WEIGHT: f32 = 0.35;
 const WHITECAP_EDGE_NOISE: f32 = 0.8;
 // Finest texel (m) the whitecaps' folds are read at (ocean::WHITECAP_TEXEL).
 const WHITECAP_TEXEL: f32 = 4.0;
+// Share of the data's foam frames in the whitecap pattern (our choice).
+const WHITECAP_TEXTURE_WEIGHT: f32 = 0.4;
 // Most a whitecap hides of the water under it (thin foam: the water shows through).
 const WHITECAP_OPACITY: f32 = 0.5;
 // Foam streaks along the wind (high winds): length (m) over which the streak noise is
@@ -1325,9 +1331,9 @@ const UNDERSIDE_FOAM_OVER_WATER: f32 = 1.6;
 fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresolved: f32, foam: f32) -> vec3<f32> {
     let t_x = vec3<f32>(1.0 + der.z, der.x, disp.w);
     let t_z = vec3<f32>(disp.w, der.y, 1.0 + der.w);
-    // The waves seen from below read broad and smooth (the original's long soft streaks):
-    // half their slope.
-    let n_up = normalize(mix(normalize(cross(t_z, t_x)), vec3<f32>(0.0, 1.0, 0.0), UNDERSIDE_FLATTEN));
+    // Resolve more of the slopes close up. At depth, smooth the window's rim.
+    let flatten = mix(0.18, UNDERSIDE_FLATTEN, smoothstep(3.0, 32.0, dist));
+    let n_up = normalize(mix(normalize(cross(t_z, t_x)), vec3<f32>(0.0, 1.0, 0.0), flatten));
     // Water-side normal, facing the incoming ray.
     var n = -n_up;
     let facing = dot(ray, n);
@@ -1337,14 +1343,15 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
     var r = reflect(ray, n);
     r = normalize(vec3<f32>(r.x, min(r.y, -0.02), r.z));
     let below = water_glow(r);
+    let l = frame.sun_dir.xyz;
+    let open_sun = wx_cloud_shadow(frame.camera_pos.xyz + ray * dist, l);
     let t = refract(ray, n, WATER_IOR);
     var color = below;
     if dot(t, t) > 1e-6 {
         let tt = normalize(t);
-        let f = fresnel_water(max(dot(tt, n_up), 0.0));
+        let through = water_transmission(max(dot(tt, -n), 0.0), max(dot(ray, -n), 0.0));
         let a2 = clamp(unresolved + ocean.micro.x + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
         let sky = sky_from_below(normalize(vec3<f32>(tt.x, max(tt.y, 0.0), tt.z)), REFLECTION_CONE * sqrt(a2));
-        let l = frame.sun_dir.xyz;
         let a2s = a2 + UNDERSIDE_SUN_SPREAD;
         let lobe = exp(-max(1.0 - dot(tt, l), 0.0) / a2s) / (TAU * a2s);
         let sun_raw = frame.sun_color.rgb * lobe;
@@ -1352,11 +1359,11 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
         // The window's light has come down through the water like all daylight (it fades
         // into the water's colour with the distance, blue-green first), and its rim is soft.
         let rim = smoothstep(0.0, UNDERSIDE_RIM_SOFT, tt.y);
-        let window = (1.0 - f) * rim * UNDERSIDE_WINDOW_GAIN * (sky + sun) * water_light(dist);
-        color = window + (1.0 - (1.0 - f) * rim) * below;
+        let window = UNDERSIDE_WINDOW_GAIN * (sky + sun * open_sun) * water_light(dist);
+        color = mix(below, window, through * rim);
     }
     if foam > 0.0 {
-        let e = frame.sun_color.rgb * max(frame.sun_dir.y, 0.0) + PI * frame.sky_color.rgb;
+        let e = frame.sun_color.rgb * max(l.y, 0.0) * open_sun + PI * frame.sky_color.rgb;
         let lit = wakes.foam[5].rgb * UNDERSIDE_FOAM_GAIN * e / PI * water_light(dist);
         // Foam only lightens the water behind it, in that water's hue: the lit foam's colour
         // through tens of metres of water lost its red and read as saturated blue blotches
@@ -1372,9 +1379,10 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
 
 // The whitecaps' cover at reference point `p` (x) and their foam pattern there (y): `crest`
 // the height over the waves' (0 … 1), `steep` how steep the face is (0 … 1), `filtered` the
-// share of the slopes the pixel no longer resolves. Drawn over the surface from above
-// (`fs_main`) and from below (`underside`).
-fn whitecaps(p: vec2<f32>, footprint: f32, crest: f32, steep: f32, filtered: f32) -> vec2<f32> {
+// share of the slopes the pixel no longer resolves, `n_y` the surface normal's y (the
+// slope angle is its arc cosine). Drawn over the surface from above (`fs_main`) and from
+// below (`underside`).
+fn whitecaps(p: vec2<f32>, footprint: f32, crest: f32, steep: f32, filtered: f32, n_y: f32) -> vec2<f32> {
     let count = u32(ocean.params.x);
     // Dense where the fold is strong, lacy towards its edges.
     // Foam ramps in over ocean.micro.w around the threshold ocean.micro.y (both set on the
@@ -1389,7 +1397,16 @@ fn whitecaps(p: vec2<f32>, footprint: f32, crest: f32, steep: f32, filtered: f32
     // Dense in the core, broken up towards the soft edges (solid patches read as floating
     // sheets from above). The pattern fades to its mean 0.5 far away: there the cover is
     // about half, soft.
-    let wpat = whitecap_pattern(p, footprint);
+    var wpat = whitecap_pattern(p, footprint);
+    // The data's foam frames (SeaFoam.TextureScale metres a tile, AnimationSpeed frames a
+    // second) mixed into the pattern, stretched by the frames' own mean and spread.
+    let tile = ocean.whitecap[0].w;
+    if tile > 0.0 {
+        let g = footprint * tile;
+        let tex = foam_layer(p * tile, vec2<f32>(g, 0.0), vec2<f32>(0.0, g), ocean.whitecap[1].x);
+        let z = (tex - wakes.foam[5].w) / max(wakes.foam[0].x, 0.02);
+        wpat = mix(wpat, clamp(0.5 + 0.25 * z, 0.0, 1.0), WHITECAP_TEXTURE_WEIGHT);
+    }
     // The edge moved by the pattern (no straight texel edges), so small soft patches.
     let local = clamp(max(fold, WHITECAP_HALO_WEIGHT * halo_fold) + WHITECAP_EDGE_NOISE * (wpat - 0.5), 0.0, 1.0);
     // No foam at all where the surface is not folding: the brightest bits of the pattern
@@ -1403,6 +1420,14 @@ fn whitecaps(p: vec2<f32>, footprint: f32, crest: f32, steep: f32, filtered: f32
     let cover = smoothstep(0.25, 0.95, local + lip);
     let grain = smoothstep(0.3, 0.7, wpat + 0.16 * (local - 0.5));
     var lacy = cover * mix(0.12, 1.0, grain);
+    // Foam builds on the wave faces steeper than SeaFoam.IncreaseAngleMin, fully from
+    // IncreaseAngleMax (the data's `UseSlope`).
+    if ocean.whitecap[0].x > 0.5 {
+        let tilt = acos(clamp(n_y, 0.0, 1.0));
+        let span = max(ocean.whitecap[0].z - ocean.whitecap[0].y, 1e-4);
+        let build = clamp((tilt - ocean.whitecap[0].y) / span, 0.0, 1.0);
+        lacy *= build * build * (3.0 - 2.0 * build);
+    }
     // High winds: foam streaks along the wind over the wave faces round the whitecaps.
     if ocean.wind.z > 0.0 {
         let reach = clamp(fold / STREAK_REACH + 1.0, 0.0, 1.0);
@@ -1743,6 +1768,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
             clamp(disp.y / max(2.0 * ocean.surface.w, 0.05), 0.0, 1.0),
             smoothstep(0.025, 0.16, 1.0 - n_up.y),
             filtered,
+            n_up.y,
         );
         let foam_below = max(below_foam, WHITECAP_OPACITY * caps.x);
         return vec4<f32>(underside(ray, ray_len, disp, der, unresolved, foam_below), 1.0);
@@ -1760,6 +1786,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     var n = normalize(cross(t_z, t_x));
     // Measure the wave before the view-dependent grazing correction.
     let steep = smoothstep(0.025, 0.16, 1.0 - n.y);
+    let slope_y = n.y;
     // Normals facing away from the eye (grazing views over filtered slopes): bend back.
     let n_dot_v_raw = dot(n, v);
     if n_dot_v_raw < 0.01 {
@@ -1899,7 +1926,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 
     // Whitecaps where the surface is most compressed; where the waves are filtered away,
     // their average coverage instead (`whitecaps`).
-    let caps = whitecaps(in.ref_xz, footprint, crest, steep, filtered);
+    let caps = whitecaps(in.ref_xz, footprint, crest, steep, filtered, slope_y);
     let foam = caps.x;
     let wpat = caps.y;
     // Foam lit as a diffuse surface, thinner (darker, more transparent) in the pattern's gaps.

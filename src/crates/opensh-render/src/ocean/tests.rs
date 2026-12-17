@@ -301,3 +301,20 @@ fn cox_munk_and_micro_variance() {
     assert_eq!(micro_slope_variance(5.0, 1.0), MIN_MICRO_SLOPE_VARIANCE);
     assert!((micro_slope_variance(10.0, 0.02) - 0.0342).abs() < 1e-6);
 }
+
+#[test]
+fn whitecap_foam_uniform_is_clamped() {
+    let u = WhitecapFoam {
+        use_slope: true,
+        angle_min: 0.4,
+        angle_max: 0.1,
+        texture_scale: 30.0,
+        frame_rate: 16.0,
+    }
+    .uniform();
+    assert_eq!(u[0][0], 1.0);
+    assert!(u[0][2] >= u[0][1]);
+    assert!((u[0][3] - 1.0 / 30.0).abs() < 1e-7);
+    assert_eq!(u[1][0], 16.0);
+    assert_eq!(WhitecapFoam::default().uniform(), [[0.0; 4]; 2]);
+}

@@ -191,6 +191,7 @@ pub(crate) use set::texel_offset;
 pub use set::{OceanBlend, OceanSet, OceanTexels, OceanUploader};
 
 mod foam;
+pub use foam::WhitecapFoam;
 pub(crate) use foam::*;
 mod grid;
 pub(crate) use grid::*;

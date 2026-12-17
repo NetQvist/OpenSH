@@ -1,5 +1,69 @@
 use super::*;
 
+/// The data's whitecap foam constants (`EnvSim.SeaFoam`; `notes/formats/env.md`,
+/// "`SeaFoam`") as the ocean shader reads them. The default leaves the whitecaps as the
+/// wave folds alone make them (no slope gate, no foam texture).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WhitecapFoam {
+    /// Foam builds with the wave face's slope angle between `angle_min` and `angle_max`.
+    pub use_slope: bool,
+    /// Slope angle (rad) below which no foam builds.
+    pub angle_min: f32,
+    /// Slope angle (rad) from which foam builds fully.
+    pub angle_max: f32,
+    /// Metres one tile of the foam frames covers on the sea (0: no foam texture).
+    pub texture_scale: f32,
+    /// Foam frames a second (0: the first frame stays).
+    pub frame_rate: f32,
+}
+
+impl Default for WhitecapFoam {
+    fn default() -> Self {
+        Self {
+            use_slope: false,
+            angle_min: 0.0,
+            angle_max: 0.0,
+            texture_scale: 0.0,
+            frame_rate: 0.0,
+        }
+    }
+}
+
+impl WhitecapFoam {
+    /// Clamped to usable values (non-finite numbers become 0; `angle_max >= angle_min`).
+    pub fn sanitized(self) -> Self {
+        let f = |v: f32, hi: f32| if v.is_finite() { v.clamp(0.0, hi) } else { 0.0 };
+        let angle_min = f(self.angle_min, 1.5);
+        Self {
+            use_slope: self.use_slope,
+            angle_min,
+            angle_max: f(self.angle_max, 1.5).max(angle_min),
+            texture_scale: f(self.texture_scale, 10_000.0),
+            frame_rate: f(self.frame_rate, 120.0),
+        }
+    }
+
+    /// The uniform rows: [0] x = slope gate on (1) or off, y = angle min, z = angle max,
+    /// w = 1 / tile size (1/m, 0: no texture); [1] x = frame rate.
+    pub(crate) fn uniform(self) -> [[f32; 4]; 2] {
+        let s = self.sanitized();
+        let inv = if s.texture_scale > 0.0 {
+            1.0 / s.texture_scale
+        } else {
+            0.0
+        };
+        [
+            [
+                f32::from(u8::from(s.use_slope)),
+                s.angle_min,
+                s.angle_max,
+                inv,
+            ],
+            [s.frame_rate, 0.0, 0.0, 0.0],
+        ]
+    }
+}
+
 /// Sample points per side for [`foam_threshold`].
 const FOAM_SAMPLES: usize = 64;
 

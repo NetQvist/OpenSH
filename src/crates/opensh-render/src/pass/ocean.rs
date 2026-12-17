@@ -117,6 +117,8 @@ pub(crate) struct OceanPass {
     /// The sets' upload buffers (`ocean::set::Staging`).
     staging: crate::ocean::set::StagingRing,
     settings: OceanSettings,
+    /// The data's whitecap foam constants (`EnvSim.SeaFoam`).
+    whitecap: crate::ocean::WhitecapFoam,
     mesh: Option<GridMesh>,
     textures: Option<OceanTextures>,
     blend_pipeline: BlendPipeline,
@@ -277,6 +279,15 @@ impl OceanPass {
 
     pub fn set_settings(&mut self, settings: OceanSettings) {
         self.settings = settings.sanitized();
+    }
+
+    /// The data's whitecap foam constants in use.
+    pub fn whitecap(&self) -> crate::ocean::WhitecapFoam {
+        self.whitecap
+    }
+
+    pub fn set_whitecap(&mut self, whitecap: crate::ocean::WhitecapFoam) {
+        self.whitecap = whitecap.sanitized();
     }
 
     /// Texel format of the wave grids on the GPU.

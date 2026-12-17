@@ -393,6 +393,64 @@ impl SeaConstants {
     }
 }
 
+/// `EnvSim.SeaFoam`: the sea's whitecap foam constants of the sky scene, one block per set
+/// (stock 1.2 / 0.4, OAE 2.0 / 0.6, GWX 0.9 / 0.6 for the two speeds; `notes/formats/env.md`,
+/// "`SeaFoam`"). Meanings come from the key names; units are our reading (Likely).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SeaFoam {
+    /// `UseSlope`: foam builds by the wave face's slope angle.
+    pub use_slope: bool,
+    /// `IncreaseSpeed`: foam level rise per second (1 / speed seconds to full).
+    pub increase_speed: f32,
+    /// `DecreaseSpeed`: foam level fall per second (1 / speed seconds to none).
+    pub decrease_speed: f32,
+    /// `IncreaseAngleMin`: slope angle (rad) from which foam starts to build.
+    pub increase_angle_min: f32,
+    /// `IncreaseAngleMax`: slope angle (rad) at which foam builds fully.
+    pub increase_angle_max: f32,
+    /// `TextureScale`: size (m) of one foam texture tile on the sea.
+    pub texture_scale: f32,
+    /// `MaskTextureScale` (meaning Unknown beyond the name).
+    pub mask_texture_scale: f32,
+    /// `WindSpeed` (meaning Unknown beyond the name).
+    pub wind_speed: f32,
+    /// `AnimationSpeed`: foam frames a second (Likely; 0 in the mod sets).
+    pub animation_speed: f32,
+}
+
+impl SeaFoam {
+    /// Loads `EnvSim.SeaFoam` from the sky scene; `None` when absent.
+    pub fn load(vfs: &Vfs) -> Option<Self> {
+        let sim = find_tree(vfs, SKY_SCENE_PATH, "EnvSim").ok()?;
+        Self::from_tree(&sim)
+    }
+
+    /// From a decoded `EnvSim` tree. The five main keys must be present; the others
+    /// default to 0.
+    pub fn from_tree(sim: &PropertyTree) -> Option<Self> {
+        let f = |k: &str| sim.get(&format!("SeaFoam.{k}")).and_then(Value::as_f32);
+        Some(SeaFoam {
+            use_slope: sim
+                .get("SeaFoam.UseSlope")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            increase_speed: f("IncreaseSpeed")?,
+            decrease_speed: f("DecreaseSpeed")?,
+            increase_angle_min: f("IncreaseAngleMin")?,
+            increase_angle_max: f("IncreaseAngleMax")?,
+            texture_scale: f("TextureScale")?,
+            mask_texture_scale: f("MaskTextureScale").unwrap_or(0.0),
+            wind_speed: f("WindSpeed").unwrap_or(0.0),
+            animation_speed: f("AnimationSpeed").unwrap_or(0.0),
+        })
+    }
+
+    /// Seconds a full foam level takes to fade (`1 / DecreaseSpeed`; `None` when it never does).
+    pub fn fade_seconds(&self) -> Option<f32> {
+        (self.decrease_speed > 0.0).then(|| 1.0 / self.decrease_speed)
+    }
+}
+
 /// The first controller of class `class` in a scene file, decoded as a property tree.
 pub(crate) fn find_tree(vfs: &Vfs, path: &str, class: &str) -> Result<PropertyTree, WorldError> {
     let bytes = vfs.read(path)?;
@@ -455,6 +513,27 @@ mod tests {
         let v = Value::Rgba(opensh_formats::controllers::Rgba(0x3950_5e00));
         let c = srgb(&v).unwrap() * 255.0;
         assert!((c - Vec3::new(57.0, 80.0, 94.0)).abs().max_element() < 1e-3);
+    }
+
+    #[test]
+    fn sea_foam_fade_time() {
+        let f = SeaFoam {
+            use_slope: true,
+            increase_speed: 1.2,
+            decrease_speed: 0.4,
+            increase_angle_min: 0.1,
+            increase_angle_max: 0.2,
+            texture_scale: 30.0,
+            mask_texture_scale: 0.0,
+            wind_speed: 0.0,
+            animation_speed: 0.0,
+        };
+        assert!((f.fade_seconds().unwrap() - 2.5).abs() < 1e-6);
+        let none = SeaFoam {
+            decrease_speed: 0.0,
+            ..f
+        };
+        assert_eq!(none.fade_seconds(), None);
     }
 
     #[test]

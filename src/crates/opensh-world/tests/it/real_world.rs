@@ -393,6 +393,12 @@ fn real_world_environment_colours() {
                 }
             }
         }
+        let foam = opensh_world::SeaFoam::load(&vfs).expect("sea foam");
+        println!("[{label}] EnvSim.SeaFoam {foam:?}");
+        assert!(
+            foam.increase_angle_min <= foam.increase_angle_max,
+            "[{label}]"
+        );
         let sea = SeaConstants::load(&vfs).expect("sea constants");
         println!(
             "[{label}] EnvData light {} dark {} opacity {} fresnel {} refl {} bias {} fog {:?}",

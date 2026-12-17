@@ -138,6 +138,7 @@ impl OceanPass {
             scale: sea_scale_params(&self.sea_scale, camera_world),
             scale_grid: sea_scale_grid(&self.sea_scale),
             levels: level_offsets(&state.patches[..state.count], camera_world, n),
+            whitecap: self.whitecap.uniform(),
         };
         for i in 0..state.count {
             let patch = state.patches[i];

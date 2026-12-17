@@ -207,6 +207,17 @@ impl Renderer {
         self.ocean.set_settings(settings);
     }
 
+    /// The data's whitecap foam constants in use.
+    pub fn whitecap_foam(&self) -> crate::WhitecapFoam {
+        self.ocean.whitecap()
+    }
+
+    /// Sets how the sea's whitecaps build and look from the data's `EnvSim.SeaFoam`
+    /// (clamped; `documentation/rendering/ocean.md`, "Whitecaps"); kept until changed.
+    pub fn set_whitecap_foam(&mut self, foam: crate::WhitecapFoam) {
+        self.ocean.set_whitecap(foam);
+    }
+
     /// Water colours and reflectance in use.
     pub fn water_look(&self) -> WaterLook {
         self.ocean.look()
