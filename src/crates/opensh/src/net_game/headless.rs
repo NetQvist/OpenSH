@@ -101,10 +101,8 @@ impl HostLobby {
                     crew: settings.crew_choice.then_some(p.crew),
                 })
                 .collect(),
+            unlimited_torpedoes: settings.unlimited_torpedoes,
         };
-        if settings.unlimited_torpedoes {
-            tracing::warn!("multiplayer: unlimited torpedoes are not built yet");
-        }
         let start = battle::build(&self.prep.vfs, &self.prep.rules, &spec)?;
         lock(&self.host).broadcast(&ToClient::Start(start.clone()));
         Ok(start)
@@ -144,6 +142,7 @@ impl HostLobby {
             start: Tick(start.tick),
             inbox,
             latest: None,
+            compression: 0,
         })
     }
 }
@@ -222,6 +221,7 @@ impl ClientLobby {
             start: Tick(start.tick),
             inbox,
             latest: None,
+            compression: 0,
         })
     }
 }
@@ -246,6 +246,8 @@ pub struct Machine {
     /// The battle's news.
     pub inbox: Inbox,
     latest: Option<Arc<Snapshot>>,
+    /// The compression of the last publish taken (0: paused).
+    compression: u32,
 }
 
 impl Machine {
@@ -287,8 +289,15 @@ impl Machine {
     pub fn latest(&mut self) -> Option<Arc<Snapshot>> {
         if let Some(p) = self.sim().drain() {
             self.latest = Some(p.snapshot);
+            self.compression = if p.paused { 0 } else { p.compression };
         }
         self.latest.clone()
+    }
+
+    /// The compression this machine ran at its last publish taken by [`Machine::latest`]
+    /// (a client: the host's; 0: paused).
+    pub fn compression(&self) -> u32 {
+        self.compression
     }
 
     /// Runs until the simulation reaches `end` (it holds there), calling `each` with every

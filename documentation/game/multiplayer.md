@@ -53,6 +53,8 @@ readiness and round trip. With "Allow U-Boat Selection" a player picks a class f
 data's boat list (`Basic.cfg`, each unit class once); with "Allow Crew Selection" a crew
 grade. The host enforces both: a choice the settings do not allow is ignored at the start.
 Start works only when every client is ready ("Please wait for all players ready!").
+A client's own Ready, boat and crew show in its room at once (the host's lobby message
+confirms them); a new room starts without the last one's status line.
 
 ## The start
 
@@ -77,8 +79,11 @@ The start message carries the seated mission text, the save, its tick and the se
 state. Each machine's own boat is its seat's unit: the snapshots are taken for it
 (`Snapshot::capture_for`), and its orders are its own boat's only.
 
-Unlimited torpedoes is a session setting but has no simulation rule yet (no realism option
-carries it); the host logs that it is not built.
+Unlimited torpedoes is a session setting with no realism option behind it: the host sets
+`WeaponsState::unlimited_torpedoes` before the start save is captured (`BattleSpec`), so every
+machine restores it from the save. A player boat's fired torpedo goes back into its room's
+store, so the reloads never run out (reload times unchanged); see
+`documentation/simulation/weapons.md`.
 
 ## Lockstep
 
@@ -93,7 +98,9 @@ The simulation thread runs with `ReplayMode::Net` (`threads.md`):
   the compression.
 - **Follow** (a client): runs exactly the ticks the host allowed, with the host's orders for
   each, as fast as it can; its own orders go to the host and come back at their tick. It
-  acknowledges its tick every 250 ms (*our choice*: `ACK_EVERY`). Its pause and compression
+  acknowledges its tick every 250 ms (*our choice*: `ACK_EVERY`). On loopback the lead
+  window never holds the host back at any compression up to ×256 (the tests); what slows a battle
+  is the host's attention rules, as in single play. Its pause and compression
   keys ask the host; the host's pause pauses all. The menus do not pause a battle.
 - **Check**: a client compares its state hash with the host's at every hashed tick. At the
   first difference it asks for a resync and holds; the host captures its state at its
@@ -137,13 +144,43 @@ step, N resyncs`) is the same on every machine of a battle in step.
 - `tests/it/real_multiplayer.rs` (ignored; stock data): a host and a client over loopback
   play a mission with two seats for 120 s at ×8, orders from both sides (a torpedo from the
   client); the hashes and the whole state are equal at the end and the client's turn shows
-  on both machines. A disturbed client resyncs and ends in step.
+  on both machines. The client's torpedo launch drops the host to ×1 (the data's attention
+  limit for a launch, as in single play) until both players ask for ×8 again; the battle's
+  wall time stays within a quarter of what the compressions the host ran ask for. A
+  disturbed client resyncs and ends in step. A generated battle at long range (no escorts,
+  no air cover: nothing asks for attention) runs at ×64 and ×256 at 80 % of the asked
+  compression or more (measured on loopback: ×63.9 and ×255.6).
+- `tests/it/real_multiplayer_flow.rs` (ignored; stock data): the window's flow without a
+  window. Two front ends on the data's pages, each with its `NetGame`, wired as
+  `window/shell/net.rs` wires them (the pages' clicks give their `NetAction`s to the
+  controller, its `Out`s open, refresh and close the pages): a wrong password refused on
+  the join page, the room filling on both sides, the ready flag, lobby chat both ways, a
+  client leaving, the host cancelling ("Server closed" on the client's join page), a new
+  session without the last one's notices, a kick; then a battle: Start before ready refused,
+  the countdown, both sides loading with their seat boats ("Changing Files" on the client),
+  the lockstep running, in-battle chat (Free), nothing sent while submerged, the client
+  returning to base (the host told), the results and ranking pages on both sides.
+
+## Keys and the loading screen
+
+The data's keyboard command files have two multiplayer commands, `Net_Final_page` (page
+`0x54000000`) and `Net_Spectator_page` (`0x55000000`); no set binds a key to either and the
+data has no chat command. Both are handled commands of the keymap (`KeyOp::NetFinalPage`,
+`KeyOp::NetSpectatorPage`; the remapping page binds a key to them). In a battle
+`Net_Final_page` opens the final page (Continue as an observer / Return to base) over the
+running game; `Net_Spectator_page` does nothing, its page has no items and the observer
+uses the ordinary views. Outside a battle both do nothing. Chat keeps OpenSH's own
+Backslash (`net_game::controller::CHAT_KEY`).
+
+The loading screen of a battle shows a line under the bar from the data's menu strings:
+3247 "Synchronizing" (the default: the machines wait for each other's start), 3248
+"Changing Files" (a client rebuilding the start save) or 3249 "Generating" (the host
+building a generated battle). The controller gives Generating before the host's load of a
+generated battle and Changing Files before a client's load; the shell takes the last `Out::Notice(Generating |
+ChangingFiles)` of the batch that carries the `Out::Load`.
 
 ## Not built yet
 
-- Unlimited torpedoes (needs a simulation rule).
-- The data's `net_*` key commands (`keymap::UNHANDLED`); chat uses OpenSH's own key.
-- The loading screen's "Synchronizing" / "Changing Files" lines (the room shows
-  Synchronizing during the countdown).
-- The window's flow is wired but checked only by building; the lockstep itself is tested
-  headless.
+- The window itself (its key, its loading and the game's end around the controller) is
+  checked by building; the controller and the pages are tested without a window
+  (`real_multiplayer_flow.rs`).

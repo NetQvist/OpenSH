@@ -200,6 +200,8 @@ impl Shell {
                     tracing::error!("opening the debriefing: {e:#}");
                 }
             }
+            GameSignal::NetFinal => self.net_final_key(),
+            GameSignal::NetSpectator => self.net_spectator_key(),
             GameSignal::None => {}
         }
     }

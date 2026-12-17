@@ -95,10 +95,8 @@ impl NetGame {
                     crew: settings.crew_choice.then_some(p.crew),
                 })
                 .collect(),
+            unlimited_torpedoes: settings.unlimited_torpedoes,
         };
-        if settings.unlimited_torpedoes {
-            tracing::warn!("multiplayer: unlimited torpedoes are not built yet");
-        }
         let built = battle::build(&self.prep.vfs, &self.prep.rules, &spec).and_then(|start| {
             let loaded = battle::rebuild(
                 &self.prep.vfs,
@@ -137,7 +135,13 @@ impl NetGame {
             None,
         );
         data.status = None;
-        vec![Out::Load(Box::new(loaded))]
+        // The loading screen's line: the generated battle was built here.
+        let mut out = Vec::new();
+        if matches!(settings.mode, opensh_net::GameMode::Generated(_)) {
+            out.push(Out::Notice(NetNotice::Generating));
+        }
+        out.push(Out::Load(Box::new(loaded)));
+        out
     }
 
     /// The host's start arrived: the battle is rebuilt and loaded here.
@@ -181,7 +185,11 @@ impl NetGame {
             lockstep,
             Some(events),
         );
-        vec![Out::Load(Box::new(loaded))]
+        // The loading screen's line: the host's mission and save taken in.
+        vec![
+            Out::Notice(NetNotice::ChangingFiles),
+            Out::Load(Box::new(loaded)),
+        ]
     }
 
     fn begin(

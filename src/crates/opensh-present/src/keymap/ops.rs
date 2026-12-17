@@ -123,6 +123,14 @@ pub enum KeyOp {
     /// The mission's debriefing page over the paused game (the data's `Final_page`, the
     /// layout's `Page final`; no key in any set).
     FinalPage,
+    /// A multiplayer battle's final page: Continue as an observer or Return to base (the
+    /// data's `Net_Final_page`, the layout's `Page Net Final`; no key in any set; outside
+    /// a battle nothing).
+    NetFinalPage,
+    /// A multiplayer battle's spectator page (the data's `Net_Spectator_page`; no key in
+    /// any set). The layout's page has no items: the observer uses the ordinary views, so
+    /// the command has nothing to open and does nothing.
+    NetSpectatorPage,
     /// A room's free camera (the data's `Radio_room_free_camera`,
     /// `Conning_tower_free_camera`; no key in any set; Shift+F2's for the command room).
     RoomFreeCamera(opensh_assets::interior::Room),

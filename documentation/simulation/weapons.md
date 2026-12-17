@@ -36,7 +36,11 @@ With the weapons page's "Auto Loading" switch on (the start: the original reload
 itself at the default settings, observed) a fired tube reloads from its own room's store,
 taking the torpedo in the **last filled place** whatever its type (so the bow room's extra
 places empty first; observed in the original stock game; see
-"Stores and moves"); with it off the tube stays empty until the player drags a torpedo in. A
+"Stores and moves"); with it off the tube stays empty until the player drags a torpedo in. With
+`WeaponsState::unlimited_torpedoes` set (multiplayer's "unlimited torpedoes"; saved as
+`unlimited_torpedoes` in the weapons section only when set) a player boat's fired
+torpedo is put back into its room's store, so reloads never run out and keep their times
+(tests: `tests/it/weapons.rs` `unlimited_torpedoes_*`, `weapons/save.rs`). A
 reload takes
 `load_time` *(data)* × 60 s *(fitted: stock 1.32 → 79 s with a fresh crew, the large late boat's 0.35
 → 21 s)* at the torpedo room's crew level, and 6 times as long with `RealisticReload` on

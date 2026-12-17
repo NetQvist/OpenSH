@@ -63,7 +63,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
     soft in the data (shadows, fading tails, faint strokes) keep their bitmaps; fields on the
     CPU raster. S–M; `opensh-ui`.
 23. **Keys** (`game/controls.md`, "The rest of the key table"): every command of the data's
-    keyboard files has a function except `keymap::UNHANDLED`: the multiplayer pages, the
+    keyboard files has a function except `keymap::UNHANDLED`: the
     museum's camera, `Watch_view` (blocked: the data names it only),
     the observation periscope's Insert / Delete (OpenSH's own there),
     `Fire_gun` and `Cam_wheel_zoom` (OpenSH's Space and wheel). The console's commands are
@@ -128,10 +128,10 @@ Constants that observation could confirm, by priority: `open-values.md`.
 ## Multiplayer (`game/multiplayer.md`)
 - **Unlimited torpedoes**: the session setting has no simulation rule (no realism option
   carries it). S; `opensh-sim`, then `net_game::battle`.
-- **The data's `net_*` key commands** (`keymap::UNHANDLED`; the data binds them no key):
-  chat uses OpenSH's `\`. S; `opensh-present`, `opensh`.
-- **Synchronizing / Changing Files on the loading screen**: the room shows Synchronizing
-  during the countdown only. S; `opensh`.
+- **Generating / Changing Files notices before the battle's load**: the loading screen
+  shows them (default Synchronizing), but the session builds the battle on the window's
+  thread and does not yet emit `Out::Notice(Generating | ChangingFiles)` before
+  `Out::Load` (`net_game::controller`). S; `opensh`.
 - **The window's flow** is built and wired but not yet driven by a test (the lockstep is
   tested headless). S; `opensh`.
 

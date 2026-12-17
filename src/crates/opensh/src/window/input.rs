@@ -447,6 +447,8 @@ impl Game {
             }
             Resolved::Drop => GameSignal::None,
             Resolved::Op(crate::keymap::KeyOp::FinalPage) => GameSignal::Debrief,
+            Resolved::Op(crate::keymap::KeyOp::NetFinalPage) => GameSignal::NetFinal,
+            Resolved::Op(crate::keymap::KeyOp::NetSpectatorPage) => GameSignal::NetSpectator,
             Resolved::Op(op) => {
                 self.key_op(op);
                 GameSignal::None
@@ -594,7 +596,7 @@ impl Game {
             KeyOp::CameraOnUnit => self.camera_on_unit(),
             KeyOp::TightCamera => self.toggle_tight_camera(),
             KeyOp::Console => self.toggle_console(),
-            KeyOp::FinalPage => {}
+            KeyOp::FinalPage | KeyOp::NetFinalPage | KeyOp::NetSpectatorPage => {}
             KeyOp::RoomFreeCamera(room) => self.room_free_camera(room),
             KeyOp::Officer(officer, order) => {
                 self.apply_hud(vec![opensh_ui::hud::HudCommand::OfficerOrder {

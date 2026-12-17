@@ -368,6 +368,9 @@ pub struct LoadingView {
     pub picture: Option<String>,
     /// 0..1.
     pub progress: f32,
+    /// A line under the bar (a multiplayer battle's Synchronizing, Changing Files or
+    /// Generating, the data's strings), if any.
+    pub caption: Option<String>,
     /// The picture's texture once loaded (`Some(None)`: it did not load).
     texture: Option<Option<crate::loading::Picture>>,
 }
@@ -378,6 +381,7 @@ impl LoadingView {
         LoadingView {
             picture,
             progress: 0.0,
+            caption: None,
             texture: None,
         }
     }
@@ -566,7 +570,11 @@ impl FrontEnd {
                         .as_deref()
                         .and_then(|p| crate::loading::load_picture(ui, p))
                 });
-                crate::loading::draw(ui, texture, l.progress, (w, h))
+                let mut list = crate::loading::draw(ui, texture, l.progress, (w, h));
+                if let Some(c) = l.caption.as_deref() {
+                    crate::loading::draw_caption(ui, &mut list, texture, c, (w, h));
+                }
+                list
             }
             None => self.stack.draw(&mut self.ui, Viewport::new(w, h)),
         }

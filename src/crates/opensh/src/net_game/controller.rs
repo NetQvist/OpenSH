@@ -108,6 +108,8 @@ pub struct NetGame {
     prep: Prep,
     lang: String,
     port: u16,
+    /// The address Create game listens on (all interfaces; the tests: loopback).
+    bind: std::net::IpAddr,
     seed: u64,
     name: String,
     missions: Vec<MultiMission>,
@@ -141,6 +143,7 @@ impl NetGame {
             prep,
             lang: lang.to_string(),
             port,
+            bind: std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
             seed,
             name: String::new(),
             missions,
@@ -150,6 +153,23 @@ impl NetGame {
             chat: Vec::new(),
             shown: Vec::new(),
             results: None,
+        }
+    }
+
+    /// Create game listens on `ip` instead of every interface (the tests: loopback).
+    pub fn listen_on(&mut self, ip: std::net::IpAddr) {
+        self.bind = ip;
+    }
+
+    /// The port this machine's session listens on while it hosts.
+    pub fn hosting_port(&self) -> Option<u16> {
+        match &self.phase {
+            Phase::Hosting { host, .. } => Some(lock(host).local_addr().port()),
+            Phase::Battle(b) => match &b.session {
+                Session::Host(h) => Some(lock(h).local_addr().port()),
+                Session::Client(_) => None,
+            },
+            _ => None,
         }
     }
 
@@ -246,7 +266,7 @@ impl NetGame {
             "",
             "",
         );
-        let bind = std::net::SocketAddr::from(([0, 0, 0, 0], self.port));
+        let bind = std::net::SocketAddr::new(self.bind, self.port);
         match Host::open(HostConfig {
             bind,
             settings,
@@ -257,6 +277,9 @@ impl NetGame {
                 tracing::info!("multiplayer: hosting on {}", h.local_addr());
                 self.own = (String::new(), 1);
                 self.chat.clear();
+                // A new room: nothing of the last one's status stays.
+                data.room.notice = None;
+                data.status = None;
                 self.phase = Phase::Hosting {
                     host: Arc::new(std::sync::Mutex::new(h)),
                     starting: None,
@@ -295,6 +318,8 @@ impl NetGame {
                 data.join.recent.retain(|a| a != address);
                 data.join.recent.insert(0, address.to_string());
                 data.join.notice = None;
+                data.room.notice = None;
+                data.status = None;
                 self.chat.clear();
                 let settings = c.settings();
                 self.phase = Phase::Joined {
@@ -318,7 +343,7 @@ impl NetGame {
 
     /// This player's ready, boat or crew changed.
     fn send_own(&mut self, ready: Option<bool>, boat: Option<String>, crew: Option<u8>) {
-        match &self.phase {
+        match &mut self.phase {
             Phase::Hosting { host, .. } => {
                 if let Some(b) = boat {
                     self.own.0 = b;
@@ -328,7 +353,18 @@ impl NetGame {
                 }
                 lock(host).set_own(true, self.own.0.clone(), self.own.1);
             }
-            Phase::Joined { client, .. } => {
+            Phase::Joined {
+                client, players, ..
+            } => {
+                // The own row shows the choice at once (the host's lobby confirms it).
+                let me = client.you();
+                if let Some(own) = players.iter_mut().find(|p| p.id == me) {
+                    own.ready = ready.unwrap_or(own.ready);
+                    if let Some(b) = &boat {
+                        own.boat.clone_from(b);
+                    }
+                    own.crew = crew.unwrap_or(own.crew);
+                }
                 if let Some(r) = ready {
                     client.send(&ToHost::Ready(r));
                 }

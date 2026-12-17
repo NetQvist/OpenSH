@@ -271,6 +271,42 @@ pub fn draw(ui: &Ui, picture: Option<Picture>, progress: f32, (w, h): (u32, u32)
     list
 }
 
+/// The caption under the loading bar (a multiplayer battle's "Synchronizing", "Changing
+/// Files" or "Generating" line, `LoadingView::caption`): `text` centred on the picture's
+/// page just below the bar, in the first font the layout has, as tall as the bar's frame
+/// allows (at least one text line of the page's canvas).
+pub fn draw_caption(
+    ui: &mut Ui,
+    list: &mut DrawList,
+    picture: Option<Picture>,
+    text: &str,
+    (w, h): (u32, u32),
+) {
+    let page = picture_rect(w as f32, h as f32);
+    let s = page.w / CANVAS.0;
+    let bar = picture.map_or(BAR, |p| p.bar);
+    let ids: Vec<u32> = ui.tree.layout.items.iter().filter_map(|i| i.font).collect();
+    let font = ids.into_iter().find_map(|id| {
+        ui.fonts
+            .load(&ui.vfs, &ui.tree.layout, &mut ui.textures, id)
+            .cloned()
+    });
+    let Some(font) = font else {
+        return;
+    };
+    let line = font.line_height.max(1.0);
+    let rect = Rect::new(
+        page.x,
+        page.y + (bar.1 + bar.3) * s + 6.0 * s,
+        page.w,
+        line * s * 1.5,
+    );
+    // Centred both ways (`TextFlags` bits 0 and 2); light grey is *our choice* (the data's
+    // loading page has no caption item to take a colour from).
+    let style = opensh_ui::draw::TextStyle::new(1 | 4, s, [220, 220, 220, 255]);
+    opensh_ui::draw::layout_text(&font, text, rect, &style, &mut list.cmds);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

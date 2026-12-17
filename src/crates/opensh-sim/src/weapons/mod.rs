@@ -497,6 +497,10 @@ fn common_kind(l: &Launcher) -> Option<usize> {
 pub struct WeaponsState {
     /// Difficulty-dependent rules.
     pub config: WeaponsConfig,
+    /// Multiplayer's "unlimited torpedoes": a player boat's fired torpedo goes back into
+    /// its room's store, so the reloads never run out (the reload times stay). Saved only
+    /// when set, so other saves are unchanged.
+    pub unlimited_torpedoes: bool,
     launchers: Vec<Option<Launcher>>,
     /// Reload rate of the bow and stern room this tick (crew × tube health; 1 = the data's
     /// time), set by [`update`].

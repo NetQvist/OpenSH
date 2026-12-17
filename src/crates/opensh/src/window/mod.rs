@@ -124,6 +124,10 @@ enum GameSignal {
     QuickLoad,
     /// The mission's debriefing page over the paused game (the key table's `Final_page`).
     Debrief,
+    /// A multiplayer battle's final page (`Net_Final_page`, `shell/net.rs`).
+    NetFinal,
+    /// A multiplayer battle's spectator page (`Net_Spectator_page`, `shell/net.rs`).
+    NetSpectator,
 }
 
 /// One mission being played: the simulation thread, its view and the 3D world.

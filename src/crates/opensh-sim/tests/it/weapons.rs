@@ -1765,3 +1765,35 @@ fn a_refit_gives_a_boat_the_tubes_of_another_fit() {
     state.weapons.refit(boat, &later);
     assert_eq!(state.weapons.tubes(boat).len(), 4);
 }
+
+/// Fires the stern tube `shots` times, waiting for each reload; returns the stern reserve
+/// after every shot and whether the tube was loaded again before the next one.
+fn stern_shots(unlimited: bool, shots: usize) -> Vec<(usize, bool)> {
+    let (mut state, boat, _) = scenario(None);
+    state.realism.realistic_reload = false;
+    state.weapons.unlimited_torpedoes = unlimited;
+    let mut out = Vec::new();
+    for _ in 0..shots {
+        let mut events = Vec::new();
+        step(&mut state, &[fire(boat, 4, PI, 4.0, 0)], &mut events);
+        let mut wait = Vec::new();
+        // The door opens first on later shots: time for it, the shot and the reload.
+        for _ in 0..(600.0 + 3.0 * DOOR_SHUT_AFTER_SHOT) as u32 * 20 + 20 {
+            step(&mut state, &[], &mut wait);
+        }
+        let reload = state.weapons.tubes(boat)[4].loaded.is_some();
+        out.push((state.weapons.reserves(boat).1, reload));
+    }
+    out
+}
+
+#[test]
+fn unlimited_torpedoes_never_run_out_of_reloads() {
+    // The stern room holds one spare: with the limit it reloads once, then stays empty.
+    assert_eq!(
+        stern_shots(false, 3),
+        vec![(0, true), (0, false), (0, false)]
+    );
+    // Endless: every shot is reloaded in the usual time and the stock stays.
+    assert_eq!(stern_shots(true, 3), vec![(1, true); 3]);
+}

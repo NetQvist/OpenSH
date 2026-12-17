@@ -5,7 +5,7 @@
 use super::*;
 use crate::net_game::controller::{CHAT_KEY, Out};
 use crate::net_game::{NetControl, NetGame};
-use opensh_ui::screens::frontend::net::{self as netui, NetAction, NetPage};
+use opensh_ui::screens::frontend::net::{self as netui, NetAction, NetNotice, NetPage};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 impl Shell {
@@ -77,6 +77,10 @@ impl Shell {
 
     /// Carries out what the session asks for.
     fn net_out(&mut self, out: Vec<Out>) -> Result<()> {
+        // The loading screen's line: the last Generating / Changing Files notice before
+        // the load (the session gives them as it builds the battle), else Synchronizing
+        // (the machines wait for each other's start).
+        let mut caption: Option<NetNotice> = None;
         for o in out {
             match o {
                 Out::Refresh => {
@@ -98,10 +102,20 @@ impl Shell {
                 }
                 Out::Load(loaded) => {
                     self.start_loading(None, Some(*loaded))?;
+                    let notice = caption.take().unwrap_or(NetNotice::Synchronizing);
+                    if let Some(f) = self.front.as_mut() {
+                        let line = notice.text(&f.ui);
+                        if let Some(l) = f.loading.as_mut() {
+                            l.caption = Some(line);
+                        }
+                    }
                     // A battle is no game to save: its start is the session's.
                     self.source = None;
                 }
                 Out::Log(line) => self.net_log(line),
+                Out::Notice(n @ (NetNotice::Generating | NetNotice::ChangingFiles)) => {
+                    caption = Some(n);
+                }
                 Out::Notice(n) => {
                     let line = self
                         .front
@@ -175,6 +189,22 @@ impl Shell {
         }
         true
     }
+
+    /// The data's `Net_Final_page` (no key in any set; the remapping page binds one): the
+    /// final page over a running multiplayer battle, Continue as an observer or Return to
+    /// base. Outside a battle nothing.
+    pub(in crate::window) fn net_final_key(&mut self) {
+        if !self.net.as_ref().is_some_and(|n| n.in_battle()) {
+            return;
+        }
+        if let Err(e) = self.net_page_over_game(NetPage::Final, false) {
+            tracing::error!("multiplayer: the final page: {e:#}");
+        }
+    }
+
+    /// The data's `Net_Spectator_page`: its page has no items (the observer uses the
+    /// ordinary views), so the battle's views are already the page; nothing to open.
+    pub(in crate::window) fn net_spectator_key(&mut self) {}
 
     /// A multiplayer page over the running battle (it runs on behind it).
     fn net_page_over_game(&mut self, page: NetPage, submerged: bool) -> Result<()> {

@@ -33,8 +33,9 @@
   requests at their ticks instead of the channel's (dropped), checks the state hashes and
   holds still (paused) at the recording's end.
 - **Multiplayer** (`ReplayMode::Net`, `net_game::lockstep`, `multiplayer.md`): the host's
-  thread *leads*: it runs the lowest compression the players ask for, at most 2 s of game
-  time ahead of the slowest client, records each tick's orders and sends them with the state
+  thread *leads*: it runs the lowest compression the players ask for (its attention rules
+  lower it as in single play), at most 2 s × the compression of game time (2 s of wall
+  time) ahead of the slowest client's acknowledged tick, records each tick's orders and sends them with the state
   hashes after every batch. A client's thread *follows*: it runs exactly the ticks the host
   allowed with the host's orders, sends its own orders to the host instead of applying them,
   ignores its pause, acknowledges its tick every 250 ms and compares the hashes (a

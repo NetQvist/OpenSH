@@ -402,6 +402,8 @@ fn real_keys_every_command_handled() {
             ("Camera_on_unit", Resolved::Op(KeyOp::CameraOnUnit)),
             ("Cam_tight_toggle", Resolved::Op(KeyOp::TightCamera)),
             ("Final_page", Resolved::Op(KeyOp::FinalPage)),
+            ("Net_Final_page", Resolved::Op(KeyOp::NetFinalPage)),
+            ("Net_Spectator_page", Resolved::Op(KeyOp::NetSpectatorPage)),
         ] {
             assert_eq!(
                 opensh::keymap::command_resolved(name),

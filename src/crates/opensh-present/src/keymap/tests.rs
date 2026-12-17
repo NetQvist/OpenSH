@@ -242,6 +242,22 @@ fn the_event_and_remote_camera_commands_resolve() {
 }
 
 #[test]
+fn the_net_page_commands_are_handled() {
+    assert_eq!(
+        command_resolved("Net_Final_page"),
+        Some(Resolved::Op(KeyOp::NetFinalPage))
+    );
+    assert_eq!(
+        command_resolved("Net_Spectator_page"),
+        Some(Resolved::Op(KeyOp::NetSpectatorPage))
+    );
+    for n in ["net_final_page", "net_spectator_page"] {
+        assert!(implemented(n), "{n}");
+        assert!(!UNHANDLED.iter().any(|(u, _)| *u == n), "{n}");
+    }
+}
+
+#[test]
 fn the_room_objects_commands_resolve() {
     assert_eq!(
         command_resolved("Radar_toggle_range"),

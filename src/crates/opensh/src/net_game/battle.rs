@@ -149,6 +149,8 @@ pub struct BattleSpec {
     pub seed: u64,
     /// The players in seat order.
     pub players: Vec<Player>,
+    /// The session's "unlimited torpedoes": the player boats' reloads never run out.
+    pub unlimited_torpedoes: bool,
 }
 
 /// The crew rating of a grade (recruit, regular, veteran: the rosters' tiers 1 to 3).
@@ -282,6 +284,7 @@ pub fn build(vfs: &Vfs, rules: &crate::profile::SetRules, spec: &BattleSpec) -> 
                 .with_context(|| format!("the crew of player {}", p.id.0))?;
         }
     }
+    scenario.state.weapons.unlimited_torpedoes = spec.unlimited_torpedoes;
     start_weather(vfs, &mut scenario)?;
     let body = crate::saves::capture(&scenario.state, None, true)
         .map_err(|e| anyhow!("capturing the battle's start: {e}"))?;

@@ -197,6 +197,9 @@ impl Persist for WeaponsState {
     fn save(&self, s: &mut DocSection, key: &str) {
         let k = |f: &str| join(key, f);
         self.config.save(s, &k("config"));
+        if self.unlimited_torpedoes {
+            s.set(&k("unlimited_torpedoes"), true);
+        }
         let l = k("launchers");
         s.set(&join(&l, "n"), self.launchers.len());
         for (i, row) in self.launchers.iter().enumerate() {
@@ -213,6 +216,7 @@ impl Persist for WeaponsState {
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
         let k = |f: &str| join(key, f);
         self.config.load(s, &k("config"))?;
+        self.unlimited_torpedoes = s.get(&k("unlimited_torpedoes")).is_some();
         let l = k("launchers");
         let n: usize = parse_key(s, &join(&l, "n"))?;
         if n != self.launchers.len() {
@@ -306,6 +310,24 @@ mod tests {
             ..WeaponsState::default()
         };
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);
+    }
+
+    #[test]
+    fn the_unlimited_flag_round_trips_and_is_saved_only_when_set() {
+        let mut a = WeaponsState {
+            unlimited_torpedoes: true,
+            ..WeaponsState::default()
+        };
+        let mut b = WeaponsState::default();
+        assert_eq!(round_trip(&a, &mut b).unwrap(), None);
+        assert!(b.unlimited_torpedoes);
+        a.unlimited_torpedoes = false;
+        let mut sec = DocSection::new("w");
+        a.save(&mut sec, "weapons");
+        assert!(sec.get("weapons.unlimited_torpedoes").is_none());
+        b.unlimited_torpedoes = true;
+        assert_eq!(round_trip(&a, &mut b).unwrap(), None);
+        assert!(!b.unlimited_torpedoes);
     }
 
     #[test]

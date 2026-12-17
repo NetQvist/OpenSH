@@ -246,6 +246,7 @@ pub fn fire(
     }
     let body = state.bodies[shooter.index()];
     let realistic_reload = state.realism.realistic_reload;
+    let unlimited = state.weapons.unlimited_torpedoes && state.units[shooter.index()].player;
     let Some(Some(launcher)) = state.weapons.launchers.get_mut(shooter.index()) else {
         return None;
     };
@@ -276,6 +277,11 @@ pub fn fire(
     launcher.tubes[tube as usize].loaded = None;
     if launcher.auto_loading {
         launcher.start_reload(tube as usize, realistic_reload);
+    }
+    if unlimited {
+        // An endless stock: the fired torpedo's place is filled again (after the reload
+        // took its own from the store, so the count never drops).
+        stores::put_first_free(launcher.room(stern), kind);
     }
 
     let launch_heading = if stern {

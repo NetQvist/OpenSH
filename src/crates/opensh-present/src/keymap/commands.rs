@@ -13,9 +13,7 @@ use opensh_player::reports::SupplyReport;
 /// (`documentation/game/controls.md`, "The rest of the key table"; every other command of
 /// every set's keyboard files is [`implemented`] or reaches an implemented one through the
 /// profile's aliases).
-pub const UNHANDLED: [(&str, &str); 8] = [
-    ("net_final_page", "a multiplayer page (out of scope)"),
-    ("net_spectator_page", "a multiplayer page (out of scope)"),
+pub const UNHANDLED: [(&str, &str); 6] = [
     (
         "museum_camera",
         "the museum's own camera (context 5, Museum): the museum screen has it",
@@ -196,6 +194,9 @@ fn menu_op(name: &str) -> Option<KeyOp> {
         "cam_tight_toggle" => KeyOp::TightCamera,
         "console" => KeyOp::Console,
         "final_page" => KeyOp::FinalPage,
+        // The multiplayer pages (no key in any set; outside a battle they do nothing).
+        "net_final_page" => KeyOp::NetFinalPage,
+        "net_spectator_page" => KeyOp::NetSpectatorPage,
         "radio_room_free_camera" => KeyOp::RoomFreeCamera(opensh_assets::interior::Room::Radio),
         "conning_tower_free_camera" => {
             KeyOp::RoomFreeCamera(opensh_assets::interior::Room::ConningTower)
