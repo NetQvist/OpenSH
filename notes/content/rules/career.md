@@ -15,7 +15,10 @@ All numbers are stock unless a column says otherwise. `;` comments in the file a
   dark grey, others light grey).
 - `[DAMAGE]`: `OpenComp=1`, `PartiallyOpenComp=0.5`, `EnclosedComp=0.1`. Factor by compartment
   openness (Likely: how much of an explosion/shell damage reaches the crew standing there: open deck
-  positions 1.0, partly open 0.5, pressure-hull compartments 0.1). See `crew.md`.
+  positions 1.0, partly open 0.5, pressure-hull compartments 0.1). See `crew.md`. OpenSH reads none
+  of the three: its damage model has no per-compartment openness factor (shell hits on exposed
+  items use their own share, `damage::SHELL_EXPOSED_ITEM`, a guess), and no data key says which
+  compartment is open, partly open or enclosed, so the keys stay unused until one does.
 
 ## [RENOWN] (rewards and penalties)
 

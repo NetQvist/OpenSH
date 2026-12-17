@@ -211,6 +211,8 @@ struct Row {
     damage: Vec<f64>,
     fires: Vec<Option<Fire>>,
     cooked: Vec<bool>,
+    /// Per zone, a bit per named effect ([`BurnZone::effects`]) already played.
+    effects_done: Vec<u32>,
     /// Whether heat lights this fuel zone (rolled the first time heat brings it past
     /// [`FUEL_START`]).
     heat_catch: Vec<Option<bool>>,
@@ -225,6 +227,7 @@ impl Row {
             damage: vec![0.0; n],
             fires: vec![None; n],
             cooked: vec![false; n],
+            effects_done: vec![0; n],
             heat_catch: vec![None; n],
             pending: Vec::new(),
         }
@@ -459,6 +462,43 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, ids: &[UnitId]) {
             *r = Row::new(zones);
         }
     }
+}
+
+/// The critical zones of a unit (`Zones.cfg` `Critical=Yes` with a `Critical Chance`: keels,
+/// engine rooms, fuel and ammunition bunkers): `None` if the unit's data has none, else the
+/// largest chance among those within `reach` metres of the mission-frame `position`
+/// (0 when none is that close).
+pub fn critical_chance_near(
+    state: &SimState,
+    id: UnitId,
+    position: DVec3,
+    reach: f64,
+) -> Option<f64> {
+    let (body, row) = (
+        state.bodies.get(id.index())?,
+        state.fire.rows.get(id.index())?,
+    );
+    let local = model_position(body, position);
+    let mut known = false;
+    let mut best = 0.0f64;
+    for z in row.zones.iter().filter(|z| z.critical_chance > 0.0) {
+        known = true;
+        if z.distance(local) <= reach {
+            best = best.max(z.critical_chance);
+        }
+    }
+    if let Some(keel) = state.damage.keel.of(id) {
+        for b in &keel.boxes {
+            let Some(z) = keel.zones.get(&b.zone).filter(|z| z.critical_chance > 0.0) else {
+                continue;
+            };
+            known = true;
+            if b.distance(local) <= reach {
+                best = best.max(z.critical_chance);
+            }
+        }
+    }
+    known.then_some(best)
 }
 
 /// Rotation of a unit's model into the mission frame (heading, pitch bow-up, roll

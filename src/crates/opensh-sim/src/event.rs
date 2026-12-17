@@ -531,6 +531,20 @@ pub enum SimEventKind {
         /// What burns.
         kind: crate::fire::FireKind,
     },
+    /// A damage zone's named effect started (`Zones.cfg` `Effect<n>=#<name>, <percent>`:
+    /// the zone's damage passed the percent), once per zone and effect. Fire links
+    /// (`#Fire_*`) are `FireStarted`; the presentation resolves the name in the particle
+    /// library (a name it does not know is logged once and skipped).
+    ZoneEffect {
+        /// The unit.
+        unit: UnitId,
+        /// Burn zone index on the unit.
+        zone: u16,
+        /// Where (mission frame).
+        position: DVec3,
+        /// The effect name as written in the zone (`#Small_splinter_explosion`).
+        name: String,
+    },
     /// A fire went out (burnt out, put out or under water).
     FireOut {
         /// The unit.

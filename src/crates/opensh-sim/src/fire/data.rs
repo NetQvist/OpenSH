@@ -53,6 +53,25 @@ pub enum FireSize {
     Big,
 }
 
+/// One `Effect<n>=#<name>, <percent>` line of a zone: the named particle effect the zone
+/// plays from `start` of its damage on (`Zones.cfg` header: "the amount of the damage (in
+/// percents) the effect starts from").
+#[derive(Debug, Clone, PartialEq)]
+pub struct ZoneEffect {
+    /// The effect name as written (`#Small_splinter_explosion`, `#dc_bubbles`, ...).
+    pub name: String,
+    /// The damage share (0..1) at which it starts.
+    pub start: f64,
+}
+
+impl ZoneEffect {
+    /// Whether this is one of the fire links (`#Fire_small`, `#Fire_big`), which the fire
+    /// model plays itself ([`ZoneDef::fire`]).
+    pub fn is_fire(&self) -> bool {
+        fire_size(&self.name).is_some()
+    }
+}
+
 /// One zone of `Zones.cfg`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ZoneDef {
@@ -68,12 +87,24 @@ pub struct ZoneDef {
     pub fire: Option<(FireSize, f64)>,
     /// `Armor Level` (`None`: -1 or absent, no armour).
     pub armour: Option<f64>,
+    /// Every `Effect<n>` line in file order, fire links included.
+    pub effects: Vec<ZoneEffect>,
+    /// `Critical Chance` when `Critical=Yes` (0 when the zone is not critical or the file
+    /// gives no chance): the chance that a contact hit on the zone breaks the hull
+    /// (`damage::critical_chance`).
+    pub critical_chance: f64,
 }
 
 impl ZoneDef {
     /// Whether the zone can burn or explode.
     pub fn burnable(&self) -> bool {
         self.fire.is_some() || self.cargo != ZoneCargo::None
+    }
+
+    /// Whether the unit tracks the zone at all: it can burn or explode, plays a named
+    /// effect other than a fire, or can break the hull (`Critical`).
+    pub fn tracked(&self) -> bool {
+        self.burnable() || self.critical_chance > 0.0 || self.effects.iter().any(|e| !e.is_fire())
     }
 }
 
@@ -136,11 +167,26 @@ impl ZoneTable {
                 Some(c) if c.eq_ignore_ascii_case("Custom") => ZoneCargo::Custom,
                 _ => ZoneCargo::None,
             };
-            let fire = s
+            let effects: Vec<ZoneEffect> = s
                 .entries
                 .iter()
                 .filter(|e| e.key.trim().to_ascii_lowercase().starts_with("effect"))
-                .find_map(|e| fire_effect(&e.value));
+                .filter_map(|e| zone_effect(&s.name, &e.value))
+                .collect();
+            let fire = effects
+                .iter()
+                .find_map(|e| Some((fire_size(&e.name)?, e.start)));
+            let critical = s
+                .get("Critical")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("Yes"));
+            let critical_chance = if critical {
+                s.get_f64("Critical Chance")
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             table.zones.insert(
                 id,
                 ZoneDef {
@@ -152,6 +198,8 @@ impl ZoneTable {
                     armour: s
                         .get_f64("Armor Level")
                         .filter(|a| a.is_finite() && *a > 0.0),
+                    effects,
+                    critical_chance,
                 },
             );
         }
@@ -170,24 +218,50 @@ impl ZoneTable {
     }
 }
 
-/// `#Fire_small, 40` → (small, 0.40). Tolerates a repeated `Effect1=` inside the value
-/// (an OAE line) and blanks.
-fn fire_effect(value: &str) -> Option<(FireSize, f64)> {
-    let v = value.rsplit('=').next()?.to_ascii_lowercase();
-    let size = if v.contains("#fire_big") {
-        FireSize::Big
-    } else if v.contains("#fire_small") {
-        FireSize::Small
+/// The fire size a `#Fire_small` / `#Fire_big` effect name stands for.
+fn fire_size(name: &str) -> Option<FireSize> {
+    if name.eq_ignore_ascii_case("#Fire_big") {
+        Some(FireSize::Big)
+    } else if name.eq_ignore_ascii_case("#Fire_small") {
+        Some(FireSize::Small)
     } else {
-        return None;
+        None
+    }
+}
+
+/// `#Fire_small, 40` → (`#Fire_small`, 0.40). Tolerates a repeated `Effect1=` inside the
+/// value (an OAE line) and blanks; a line without a `#name` is logged once (per zone and
+/// text) and skipped; a missing or unreadable percent is 100.
+fn zone_effect(zone: &str, value: &str) -> Option<ZoneEffect> {
+    let v = value.rsplit('=').next()?;
+    let (name, percent) = match v.split_once(',') {
+        Some((n, p)) => (n.trim(), p.trim().parse::<f64>().ok()),
+        None => (v.trim(), None),
     };
-    let percent = v
-        .rsplit(',')
-        .next()
-        .and_then(|p| p.trim().parse::<f64>().ok())
-        .filter(|p| p.is_finite())
-        .unwrap_or(100.0);
-    Some((size, (percent / 100.0).clamp(0.0, 1.0)))
+    if !name.starts_with('#') || name.len() < 2 {
+        warn_once(&format!(
+            "zone {zone}: effect line {value:?} has no #name; skipped"
+        ));
+        return None;
+    }
+    let percent = percent.filter(|p| p.is_finite()).unwrap_or(100.0);
+    Some(ZoneEffect {
+        name: name.to_string(),
+        start: (percent / 100.0).clamp(0.0, 1.0),
+    })
+}
+
+/// Logs `message` as a warning the first time only.
+pub(crate) fn warn_once(message: &str) {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(|| Mutex::new(HashSet::new()));
+    if let Ok(mut seen) = seen.lock()
+        && seen.insert(message.to_string())
+    {
+        tracing::warn!("{message}");
+    }
 }
 
 /// A part of a unit that can burn or explode (model space, engine frame, metres).
@@ -209,9 +283,19 @@ pub struct BurnZone {
     pub fire: Option<(FireSize, f64)>,
     /// Index of the boat compartment (`damage::BOAT_COMPARTMENTS`) for submarines.
     pub compartment: Option<usize>,
+    /// The zone's named effects other than fires ([`ZoneDef::effects`]).
+    pub effects: Vec<ZoneEffect>,
+    /// `Critical Chance` of a `Critical` zone ([`ZoneDef::critical_chance`]).
+    pub critical_chance: f64,
 }
 
 impl BurnZone {
+    /// Whether the zone can burn or explode ([`ZoneDef::burnable`]); a tracked zone that
+    /// does not only plays its effects or counts for the critical roll.
+    pub fn burns(&self) -> bool {
+        self.fire.is_some() || self.cargo != ZoneCargo::None
+    }
+
     /// Distance from a model-space point to the box (0 inside).
     pub fn distance(&self, p: DVec3) -> f64 {
         let d = ((p - self.centre).abs() - self.half).max(DVec3::ZERO);
@@ -231,7 +315,7 @@ pub const MERGE_GAP: f64 = 2.0;
 
 /// The burn zones of a class from its `.zon` boxes; empty if it has none.
 pub fn zones_of(vfs: &Vfs, table: &ZoneTable, model: &str) -> Vec<BurnZone> {
-    boxes_of(vfs, table, model, ZoneDef::burnable)
+    boxes_of(vfs, table, model, ZoneDef::tracked)
 }
 
 /// Every damage zone of a class's `.zon` boxes whose type is in the table, burnable or not
@@ -264,6 +348,13 @@ fn boxes_of(
             cargo: def.cargo,
             fire: def.fire,
             compartment: None,
+            effects: def
+                .effects
+                .iter()
+                .filter(|e| !e.is_fire())
+                .cloned()
+                .collect(),
+            critical_chance: def.critical_chance,
         });
     }
     merge(raw)
@@ -404,6 +495,8 @@ pub fn boat_zones(class: &UnitClass, spans: &[Option<[f64; 2]>]) -> Vec<BurnZone
                 cargo: ZoneCargo::None,
                 fire: Some((FireSize::Small, 1.0)),
                 compartment: Some(i),
+                effects: Vec::new(),
+                critical_chance: 0.0,
             })
         })
         .collect()
@@ -435,6 +528,8 @@ pub fn fallback_zones(class: &UnitClass) -> Vec<BurnZone> {
         cargo,
         fire,
         compartment: None,
+        effects: Vec::new(),
+        critical_chance: 0.0,
     };
     if submarine {
         let spans = crate::damage::equal_spans(l, &[true; 8]);
@@ -541,6 +636,39 @@ mod tests {
     }
 
     #[test]
+    fn reads_every_effect_line_and_the_critical_keys() {
+        let cfg = "[Zones List]\n0=Load\n1=Fuel\n2=F_PlaneEngine\n3=Odd\n4=Plain\n\n\
+            [Load]\nHitPoints=20\nEffect1=#Fire_small, 40\nEffect2=#Small_splinter_explosion, 100\n\n\
+            [Fuel]\nHitPoints=90\nCargoType=Fuel\nCritical=Yes\nCritical Chance=0.05\n\n\
+            [F_PlaneEngine]\nHitPoints=10\nEffect1=#plane_damaged, 20\nEffect2=#plane_on_fire, 60\nCritical=NO\nCritical Chance=0.5\n\n\
+            [Odd]\nEffect1=no name here, 5\nEffect2=#dc_bubbles\nCritical=Yes\nCritical Chance=\n\n\
+            [Plain]\nHitPoints=5\n";
+        let t = ZoneTable::parse(cfg.as_bytes());
+        let load = &t.zones[&0];
+        assert_eq!(load.effects.len(), 2);
+        assert_eq!(load.effects[1].name, "#Small_splinter_explosion");
+        assert_eq!(load.effects[1].start, 1.0);
+        assert_eq!(load.fire, Some((FireSize::Small, 0.4)));
+        assert!(load.tracked() && load.critical_chance == 0.0);
+        // Critical zones are tracked and carry their chance.
+        assert_eq!(t.zones[&1].critical_chance, 0.05);
+        assert!(t.zones[&1].tracked());
+        // Aircraft zones parse; their `#plane_*` links are kept by name.
+        let plane = &t.zones[&2];
+        assert_eq!(plane.effects[0].name, "#plane_damaged");
+        assert_eq!(plane.effects[1].start, 0.6);
+        assert!(!plane.burnable() && plane.tracked());
+        // Not `Critical=Yes`: the chance is ignored. A line without a name is skipped, a
+        // missing percent is 100, a blank chance is 0.
+        assert_eq!(plane.critical_chance, 0.0);
+        let odd = &t.zones[&3];
+        assert_eq!(odd.effects.len(), 1);
+        assert_eq!(odd.effects[0].start, 1.0);
+        assert_eq!(odd.critical_chance, 0.0);
+        assert!(!t.zones[&4].tracked());
+    }
+
+    #[test]
     fn merges_touching_boxes_of_one_type() {
         let z = |zone, x: f64| BurnZone {
             zone: Some(zone),
@@ -551,6 +679,8 @@ mod tests {
             cargo: ZoneCargo::None,
             fire: None,
             compartment: None,
+            effects: Vec::new(),
+            critical_chance: 0.0,
         };
         let m = merge(vec![z(1, 0.0), z(1, 3.0), z(2, 3.0), z(1, 20.0)]);
         assert_eq!(m.len(), 3);

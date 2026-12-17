@@ -9,7 +9,7 @@ explosions and depth-charge shocks, `flooding.rs` upkeep and flooding, `sinking.
 wreck's motion; surface-ship flooding in `ship.rs`). Data used: hull length, beam, draught, mass, cfg `Mast` and `UnitType`
 and the metacentric height of `physics::HullResponse` (from `gc_height`, clamped to the
 type's band, see "Sea"); the stock torpedo charge (`.sim` `amun_Torpedo.Detonating.impulse`
-= 2000) as the reference for every damage constant; `Zones.cfg` `Critical Chance` (0.05).
+= 2000) as the reference for every damage constant; `Zones.cfg` `Critical=Yes` / `Critical Chance` (a contact hit within `CONTACT_RADIUS` of a critical zone breaks the hull with that zone's chance, `damage::critical_chance`; `CRITICAL_CHANCE` 0.05 only for a unit whose data has no critical zone).
 Everything else is history or a **guess** (marked), to be measured black-box
 (`instructions/original-install.md`). The model follows `simulation/physics-review-ships.md`,
 "Flooding and loss"; the structural constants are calibrated to historical aggregates

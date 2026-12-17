@@ -39,7 +39,9 @@ persist_struct!(Row {
     fires,
     cooked,
     heat_catch,
-    pending
+    pending,
+    // Saves before the zones' named effects: none played yet.
+    effects_done [if_saved]
 } [skip: zones]);
 
 impl Default for Fire {

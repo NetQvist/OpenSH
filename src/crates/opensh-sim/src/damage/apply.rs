@@ -30,10 +30,11 @@ pub(crate) fn explode(
         // A ship with keel data breaks where the blast loads her keel past its hit points
         // (`keel`), not by the hull's hit points.
         let keel = keel_load(state, source, &body, position, strength);
+        let critical = roll < critical_chance(state, source, position);
         let row = &mut state.damage.rows[source.index()];
         row.damage += strength;
         let hull_gone = keel.is_none() && row.damage >= hull.hit_points;
-        if (roll < CRITICAL_CHANCE || hull_gone || keel == Some(true)) && !row.broken {
+        if (critical || hull_gone || keel == Some(true)) && !row.broken {
             row.broken = true;
             row.damage = row.damage.max(hull.hit_points);
             if let (Some(m), Some(flood)) = (hull.ship, row.flood.as_mut()) {
@@ -119,11 +120,11 @@ pub(super) fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
         state.damage.keel.of(hit.unit).map(|_| false)
     };
     let keel_break = keel == Some(true);
+    let critical = hit.contact && roll < critical_chance(state, hit.unit, hit.position);
     let row = &mut state.damage.rows[i];
     row.damage += charge;
     let (_, along, across) = hull_relation(&body, &hull.dims, hit.position);
     let half = BREACH_LENGTH_PER_CBRT * charge.cbrt() / 2.0;
-    let critical = hit.contact && roll < CRITICAL_CHANCE;
     if let (Some(m), Some(flood)) = (hull.ship, row.flood.as_mut()) {
         if hit.position.y <= BREACH_MAX_HEIGHT {
             let area = ship::REFERENCE_HOLE * (charge / REFERENCE_CHARGE).powf(2.0 / 3.0);

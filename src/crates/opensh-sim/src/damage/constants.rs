@@ -94,9 +94,20 @@ pub(super) const PERMEABILITY: f64 = 0.85;
 pub(super) const LOST_COMPARTMENTS: f64 = 2.0;
 /// Reserve buoyancy of a surfaced submarine as a share of its displacement.
 pub(super) const RESERVE_SUBMARINE: f64 = 0.12;
-/// Chance that a contact hit sets off a magazine, boiler or cargo and breaks the hull
-/// (`Zones.cfg` `Critical Chance` of keels, engine rooms, fuel and ammunition bunkers).
+/// Chance that a contact hit sets off a magazine, boiler or cargo and breaks the hull for a
+/// unit whose data has no critical zone (`Zones.cfg` `Critical Chance`: 0.05 on the keels,
+/// engine rooms, fuel and ammunition bunkers of the stock set); a unit with such zones
+/// takes the chance of the one the hit struck ([`critical_chance`]).
 pub const CRITICAL_CHANCE: f64 = 0.05;
+
+/// The chance that a hit at the mission-frame `position` on `unit` breaks her hull
+/// (a critical hit: magazine, boiler, keel): the `Critical Chance` of the `Critical=Yes`
+/// zones (*data*, `Zones.cfg`) within [`CONTACT_RADIUS`] of it, 0 if it struck none; a
+/// unit whose data has no critical zone keeps [`CRITICAL_CHANCE`].
+pub fn critical_chance(state: &SimState, unit: UnitId, position: DVec3) -> f64 {
+    crate::fire::critical_chance_near(state, unit, position, CONTACT_RADIUS)
+        .unwrap_or(CRITICAL_CHANCE)
+}
 /// A broken boat hull fills each compartment in this time (s; guess).
 pub(super) const BROKEN_FILL_TIME: f64 = 180.0;
 /// Sea water density (t/m³).

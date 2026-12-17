@@ -74,7 +74,7 @@ them.
 (`Boxes[].Type` = `Zones.cfg` zone id, `notes/formats/zon.md`) become the compartments: each
 with its own position range, `HitPoints`, `Armor Level` (penetration), `Flotability` (its
 share of R instead of equal shares), `FloodingTime` (instead of the charge-scaled inflow),
-`Critical`/`Critical Chance`, `Crash Depth` and effects; hits pick zones by box test instead
+`Critical`/`Critical Chance` (ships: `damage::critical_chance`), `Crash Depth` (read by no consumer: the sinking model has no per-zone collapse) and effects (`fire`, `ZoneEffect` events); hits pick zones by box test instead
 of the length overlap. The boat's compartments add crew, systems and repair
 (`notes/content/rules/damage-zones.md`). The events and the public queries
 (`integrity`, `flooding`, `compartments`) stay.
