@@ -74,12 +74,12 @@ pub(crate) fn bubbles(
     }));
     near.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
     let group = out.start();
-    for &(i, d) in near.iter() {
+    for &(i, _) in near.iter() {
         if group.len() >= BUDGET {
             break;
         }
         let before = group.len();
-        node(&list[i], d, data, frame, group);
+        node(&list[i], data, frame, group);
         count.nodes += u32::from(group.len() > before);
     }
     count.particles = group.len() as u32;
@@ -87,14 +87,8 @@ pub(crate) fn bubbles(
     count
 }
 
-/// The bubbles of node `b` (`dist` m from the camera).
-fn node(
-    b: &HullBubble,
-    dist: f32,
-    data: &HullSprays,
-    frame: SprayFrame<'_>,
-    out: &mut Vec<Particle>,
-) {
+/// The bubbles of node `b`.
+fn node(b: &HullBubble, data: &HullSprays, frame: SprayFrame<'_>, out: &mut Vec<Particle>) {
     let Some(e) = data
         .sprays
         .get(usize::from(b.spray.0))
@@ -117,7 +111,8 @@ fn node(
         ceiling: Some(surface),
         under_water: true,
         split: 1,
-        spread: 0.0,
+        // Small-scale mixing beside the casing, metres per square root second.
+        spread: 0.19,
     };
     let layer = |d: &DataBitmap| {
         d.sprite
@@ -135,8 +130,12 @@ fn node(
         &along,
         out,
     );
-    let floor = PIXELS_MIN * frame.per_px.max(1e-5) * dist.max(1.0);
     for p in &mut out[start..] {
+        // Single gas bubble. The shader resolves the reflecting rim over the
+        // generator's bitmap, including when a pack supplies opaque corners.
+        p.forward = -1.0;
+        let dist = p.pos.distance(frame.camera);
+        let floor = PIXELS_MIN * frame.per_px.max(1e-5) * dist.max(1.0);
         if p.size < floor {
             p.opacity *= (p.size / floor).powi(2);
             p.size = floor;
@@ -210,6 +209,21 @@ mod tests {
         let mut out = ParticleGroups::default();
         bubbles(&[node], &data(), frame, &mut out, &mut Vec::new());
         out.as_slice().iter().flatten().copied().collect()
+    }
+
+    #[test]
+    fn rising_bubbles_expand_more_in_shallow_water() {
+        let shallow = at(-12.0, Vec3::ZERO, 50.0);
+        let deep = at(-60.0, Vec3::ZERO, 50.0);
+        assert_eq!(shallow.len(), deep.len());
+        let mut risen = 0;
+        for (a, b) in shallow.iter().zip(&deep) {
+            if a.pos.y > -10.0 {
+                assert!(a.size > b.size && b.size > 0.1);
+                risen += 1;
+            }
+        }
+        assert!(risen > 0);
     }
 
     #[test]

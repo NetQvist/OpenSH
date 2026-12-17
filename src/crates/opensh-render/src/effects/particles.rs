@@ -66,7 +66,7 @@ pub(crate) struct ParticleRaw {
     /// distance is 0.35 × the size (`effects.wgsl`).
     pub inscatter_soft: [f32; 4],
     /// x: sun transmittance through the group, y: sky visibility, z: forward scattering
-    /// (0 … 1), w: occlusion (1 = "over", 0 = additive).
+    /// (0 … 1, −1 for a single hull bubble), w: occlusion (1 = "over", 0 = additive).
     pub light: [f32; 4],
     /// xyz: half-length vector of a stretched billboard (tracers, falling bombs, propeller
     /// wedges, hull wash: the quad runs along it and `size` is its width); zero = a round
@@ -144,6 +144,7 @@ pub(crate) struct Particle {
     pub rotation: f32,
     pub layer: SpriteLayer,
     /// Strength of forward (silver-lining) scattering: spray and thin mist.
+    /// −1 selects a single gas bubble in the effects shader.
     pub forward: f32,
     pub occlusion: f32,
     /// How strongly it shadows the rest of its group (optical depth per unit coverage):

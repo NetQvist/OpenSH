@@ -168,6 +168,19 @@ fn shade(in: VsOut) -> Shaded {
     let tex = textureSample(sprites, sprite_samp, in.uv, i32(in.through_layer.w + 0.5));
     let size = in.emissive_size.w;
     var a = tex.a * in.albedo_opacity.a;
+    // A single hull bubble transmits the background through the middle.
+    // Beyond sin(theta) = 1/n the gas interface reflects the water instead.
+    // Filter the rim across a pixel and fall back to its area for tiny bubbles.
+    let bubble = in.light.z < 0.0;
+    let pixel = length(dpdx(in.corner));
+    if bubble {
+        let radius = length(in.corner);
+        let half_px = clamp(0.5 * pixel, 0.01, 0.45);
+        let critical = 1.0 / WATER_IOR;
+        let rim = smoothstep(critical - half_px, critical + half_px, radius);
+        let coverage = mix(0.045 + 0.955 * rim, 1.0 - critical * critical, smoothstep(0.22, 0.8, pixel));
+        a *= coverage * (1.0 - smoothstep(1.0 - half_px, 1.0, radius));
+    }
 
     // Soft against the scene behind (depth 0 = nothing drawn: the sky).
     let d_part = distance(in.world, frame.camera_pos.xyz);
@@ -200,7 +213,7 @@ fn shade(in: VsOut) -> Shaded {
     let view_dir = (in.world - frame.camera_pos.xyz) / max(d_part, 1e-3);
     let cos_vl = dot(view_dir, l);
     let hg = (1.0 - HG_G * HG_G) / pow(1.0 + HG_G * HG_G - 2.0 * HG_G * cos_vl, 1.5);
-    let fwd = in.light.z * (1.0 - 0.5 * tex.a);
+    let fwd = max(in.light.z, 0.0) * (1.0 - 0.5 * tex.a);
     let sun_term = mix(wrap, min(hg, 8.0) * 0.5, fwd);
     let e_sun = frame.sun_color.rgb * in.light.x * sun_term * wx_cloud_shadow(in.world, l);
     // Spray (sprite layer 1: white water, droplets scattering light many times over) takes
@@ -228,7 +241,16 @@ fn shade(in: VsOut) -> Shaded {
         // the surface, as on the hulls and the sea bed (frame.wgsl, "Water"): with the fog
         // alone close bubbles kept their full daylight and stood out white against the
         // veiled hull behind them.
-        rgb = lit * water_light(water_depth(in.world.y)) + glow;
+        var daylight = lit;
+        if bubble {
+            // Reflect the bright overhead window on the upper arc. The
+            // lower rim looks into darker water. Average unresolved arcs.
+            let reflected = reflect(view_dir, n);
+            let window = smoothstep(0.48, 0.84, reflected.y);
+            let gain = mix(0.055, 0.65, window);
+            daylight *= mix(gain, 0.18, smoothstep(0.22, 0.8, pixel));
+        }
+        rgb = daylight * water_light(water_depth(in.world.y)) + glow;
         if eye_underwater(view_dir) {
             rgb = water_veil(rgb, view_dir, d_part);
         }

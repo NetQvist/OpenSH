@@ -35,7 +35,7 @@ const SHAFT_DRIFT_A: vec2<f32> = vec2<f32>(0.011, 0.004);
 const SHAFT_DRIFT_B: vec2<f32> = vec2<f32>(-0.006, 0.013);
 // Share of the sun's in-scattered light the pattern moves about at the surface, and the
 // depth over which the columns blur into the even glow (e-folding, m). Ours.
-const SHAFT_CONTRAST: f32 = 0.6;
+const SHAFT_CONTRAST: f32 = 0.72;
 const SHAFT_BLUR_DEPTH: f32 = 18.0;
 // How far along the view ray the shafts are marched (m); faded out over the last third.
 const SHAFT_RANGE: f32 = 60.0;
@@ -73,7 +73,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // The sun's light just under the surface, as the water's glow counts it (frame.wgsl
     // `water_inscatter`): none at night, little under a cloud deck.
     let sun_up = max(frame.sun_dir.y, 0.0);
-    let e_sun = luminance(frame.sun_color.rgb) * sun_up * 0.97 * frame.weather.cloud_map2.z;
+    let e_sun = luminance(frame.sun_color.rgb) * sun_up * water_sun_transmission() * frame.weather.cloud_map2.z;
     if e_sun <= 1e-5 {
         return vec4<f32>(0.0);
     }
@@ -106,9 +106,15 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let ds = dist / steps;
     // (Run up the refracted sun direction from depth h to the surface: h / −s.y.)
     let up = s.xz / min(s.y, -0.05);
+    // Concentrate the same samples at the brighter end of the ray. The
+    // change of variables stays monotonic even for very turbid water.
+    let falloff = kd + 1.0 / SHAFT_BLUR_DEPTH;
+    let bias = clamp((falloff * dir.y - c) * dist / 6.0, -0.8, 0.8);
     var sum = 0.0;
     for (var i = 0.0; i < steps; i += 1.0) {
-        let along = (i + jitter) * ds;
+        let u = (i + jitter) / steps;
+        let along = dist * (u - bias * u * (1.0 - u));
+        let spacing = 1.0 + bias * (2.0 * u - 1.0);
         let p = cam + dir * along;
         let h = level - p.y;
         if h <= 0.0 {
@@ -116,7 +122,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         }
         let q = p.xz + up * h;
         let fade = 1.0 - smoothstep(SHAFT_RANGE * 0.66, SHAFT_RANGE, along);
-        let weight = exp(-kd * h - c * along) * exp(-h / SHAFT_BLUR_DEPTH) * fade;
+        let weight = exp(-falloff * h - c * along) * fade * spacing;
         sum += shaft_signal(q) * weight;
     }
     // Single scattering of the sun's share, as `water_inscatter` (its hue the albedo's).

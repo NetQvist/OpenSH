@@ -144,10 +144,16 @@ fn window_share(n_y: f32) -> f32 {
 // the window's edge). A side facing sideways gets a fifth of the window's light, one
 // facing down none of it (before 2026-12-12 a linear blend gave a side half the sky's
 // light and lit light-painted hull sides pale under water).
-fn water_hemisphere(n_y: f32) -> vec3<f32> {
+fn water_hemisphere(n_y: f32, depth: f32, focus: f32) -> vec3<f32> {
     let glow = water_glow(vec3<f32>(0.0, -1.0, 0.0));
     let share = window_share(n_y);
-    return glow * (1.0 - share) + frame.sky_color.rgb * (share / (1.0 - SNELL_COS * SNELL_COS));
+    // As the field diffuses, spread a fraction of the window light over all
+    // orientations. The mean projected share of a cone is its solid angle / 4π.
+    // Only the directional part retains the moving caustic pattern.
+    let scattered = 0.45 * (1.0 - exp(-luminance(water_kd()) * depth));
+    let diffuse_share = 0.5 * (1.0 - SNELL_COS);
+    let window = mix(share * focus, diffuse_share, scattered);
+    return glow * (1.0 - share) + 0.93 * frame.sky_color.rgb * (window / (1.0 - SNELL_COS * SNELL_COS));
 }
 
 // ---- Sunlight under water: Fresnel and caustics ------------------------------------------
@@ -196,13 +202,14 @@ fn caustics(p: vec3<f32>, local: vec3<f32>) -> vec2<f32> {
 // documentation/rendering/under-water.md, "Sun under water").
 const WATER_SUN_DIRECT: f32 = 0.3;
 
-// The share of the direct sun reaching under-water point `p`: what the surface lets
-// through (Fresnel, Schlick on the air side: about a third at sunrise) times the caustics.
-// `c` is `caustics(p)`.
-fn water_sun(c: vec2<f32>) -> f32 {
+// Preserve flux through a horizontal patch as refraction bends the beam
+// downwards. The final water_light already accounts for the vertical path.
+fn water_sun(c: vec2<f32>, depth: f32) -> f32 {
     let mu = max(frame.sun_dir.y, 0.0);
-    let through = 1.0 - (0.02 + 0.98 * pow(1.0 - mu, 5.0));
-    return through * WATER_SUN_DIRECT * mix(1.0, c.x, c.y);
+    let down = max(-water_sun_dir().y, 0.05);
+    let extra_path = depth * max(1.0 / down - 1.0, 0.0);
+    let beam = water_sun_transmission() * (mu / down) * exp(-luminance(water_kd()) * extra_path);
+    return beam * WATER_SUN_DIRECT * mix(1.0, c.x, c.y);
 }
 
 // Damaged ships (src/sinking.rs, documentation/rendering/sinking.md "Sinking ships"): inside a
@@ -641,10 +648,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let under = underwater_weight(in.world_pos.y);
     let l = normalize(mix(frame.sun_dir.xyz, -water_sun_dir(), under));
     var caustic = vec2<f32>(1.0, 0.0);
+    var sun_in_water = 1.0;
     if under > 0.0 {
         caustic = caustics(in.world_pos, in.local_pos);
+        sun_in_water = mix(1.0, water_sun(caustic, water_depth(in.world_pos.y)), under);
     }
-    let sun_in_water = mix(1.0, water_sun(caustic), under);
     let h = normalize(l + v);
     let n_dot_l = max(dot(n, l), 0.0);
     let n_dot_v = max(dot(n, v), 1e-4);
@@ -717,7 +725,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         env = mix(env, water_environment(env_y, r), under);
         // The window's light is focused by the waves too: half the caustics' contrast.
         let fill_caustic = mix(1.0, caustic.x, CAUSTIC_AMBIENT * caustic.y);
-        sky_fill = mix(sky_fill, water_hemisphere(n.y) * fill_caustic, under);
+        sky_fill = mix(sky_fill, water_hemisphere(n.y, water_depth(in.world_pos.y), fill_caustic), under);
     }
     if frame.interior[0].w < 0.5 {
         // Outdoors: the art-directed fill light (src/weather.rs `object_fill`), greyer

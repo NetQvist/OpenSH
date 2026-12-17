@@ -110,8 +110,16 @@ strings of single small bubbles rising off a dived boat's casing, tower and fore
   bubble starting where its node was at its birth (`InertiaCoef` 0: left in the water as
   the boat moves on, the string leaning aft under way), rising by the data's speed and
   weight, gone within a metre below the surface. The data's speed is read in m/s (as the
-  torpedo trails'); sizes in the data's 10 m unit (0.1 m bubbles). A pixel floor (1.5 px,
-  fainter as it widens) keeps far bubbles from flickering; nodes beyond 250 m and more
+  torpedo trails'), sizes in the data's 10 m unit (0.1 m bubbles). A seeded drift
+  spreads the string by up to `0.19 √age` metres. For hull and torpedo trail bubbles
+  with a known surface height, diameter scales with the cube root of the pressure
+  ratio from release to current depth (constant temperature, 10.1 m of sea water
+  per atmosphere). For single hull bubbles (`light.z = −1`), `effects.wgsl` masks the
+  bitmap to a disc, lets the background show through the centre and reflects more
+  light where the rim faces the overhead window. The transition at radius `1/1.34`
+  follows the critical angle for water to air. Small sprites blend towards the
+  average rim area `1 − 1/1.34²`. A pixel floor (1.5 px, evaluated at
+  each bubble, fainter as it widens) keeps far bubbles from flickering. Nodes beyond 250 m and more
   than 6 000 bubbles a frame are not drawn (ours, `documentation/open-values.md`).
 - **Game call**: `opensh_present` pushes each dived boat's nodes (place, turn, velocity)
   into `EffectsBuffers::bubbles`; the game hands them to `Renderer::set_hull_bubbles`

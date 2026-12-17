@@ -69,12 +69,15 @@ from the data ("From the data").
 - **Surfaces under water** (`forward.wgsl`, `underwater_weight`, `water_environment`,
   `water_hemisphere`): below the mean sea level (blended in over the first 0.6 m) a
   surface's surroundings are the water, not the above-water sky and sea. Ambient light by
-  the normal (`water_hemisphere`): Snell's window carries the whole sky's light, so a
-  surface facing up gets the sky's ambient; the window's share of other orientations is
+  the normal (`water_hemisphere`). Snell's window transmits 93% of the sky ambient
+  on an upward-facing surface just below the water. Its directional share is
   the irradiance of a uniform cone (half-angle 48.2°) on a tilted surface
   (`window_share`, the horizon-clipped sphere-light form, Snyder 1996, history): about a
-  fifth of the upward value facing sideways, none facing more than 138° from the zenith;
-  the rest of the sphere is the water's glow (`water_glow`: the glow looking down mixed
+  fifth of the upward value facing sideways, none facing more than 138° from the zenith.
+  At depth, a fitted fraction `0.45 (1 − exp(−K̄·depth))` spreads over all orientations
+  with the same average projected share `(1 − cos α)/2`. This softens the transition
+  from deck to keel. Only the directional sky component carries caustics.
+  The rest of the sphere is the water's glow (`water_glow`: the glow looking down mixed
   with up to `WATER_GLOW_FLOOR` 0.6 of the glow looking level, from 20° below level, in full from 49°, so the reflection seen along the water keeps its fitted brightness; the single-scattering glow
   straight down is a tenth of the level one, and a hull's underside seen from below and
   the surface outside Snell's window came out black). Before a linear blend by the normal gave a vertical side half the sky's light,
@@ -97,7 +100,7 @@ from the data ("From the data").
   surface). The fitted rise `1 − e^{−d/12 m}` (`WATER_NEAR_VEIL_RANGE`) keeps
   more of the close hull's paint and plating visible.
 - **Fog along the view ray**: `color·exp(−c·d) + L_in`, with `L_in` the single scattering of
-  the downwelling light (sun and sky just below the surface, ≈ 3 % reflected) along the
+  the downwelling light (angle-dependent sun transmission and 93% of skylight) along the
   ray, integrated analytically because the light at depth `z − s·dir.y` is
   `exp(−K̄·depth)`: `L_in = b/4π · lum(E₀ · phase) · exp(−K̄·z_cam) · (1 − e^{−k·d}) / k`,
   `k = c − K̄·dir.y`, with `K̄` the luminance of `K_d` and the light counted by its
@@ -109,14 +112,15 @@ from the data ("From the data").
   retaining the growth of light towards the surface without overflow. Near
   zero optical depth it uses the first-order limit of the exponential integral.
 - **The surface from below** (`ocean.wgsl`, `underside`): the wave normal (from the same
-  filtered grids, half its slope, `UNDERSIDE_FLATTEN` 0.5: the original's underside shows
-  broad soft streaks, ours at full slope a fine dark ripple) turned to the water side; inside Snell's window (refraction from
+  filtered grids, blended towards vertical by 18% at 3 m to 50% at 32 m to retain
+  nearby wave detail) turned to the water side. Inside Snell's window (refraction from
   IOR 1.34) the sky along the refracted ray (with the data's sky its sky picture,
   `sky_from_below`, not the sea's reflection picture, whose painted sun-glint streak every
   wave facet showed again as a flat white blob) and the sun as a lobe of the pixel's slope
-  variance, times `(1 − F)·n²` (radiance gains n² entering the denser medium); outside it
-  total internal reflection of the water below (its glow, `water_glow` as for surfaces);
-  Fresnel by Schlick on the air-side angle. The window's light is `UNDERSIDE_WINDOW_GAIN`
+  variance. Cloud shadow at the surface attenuates the bounded sun spot and the sun
+  lighting the foam. Outside the window the surface reflects the water below
+  (`water_glow`). Inside it the unpolarised Fresnel equations blend the reflection
+  and transmission using both ray angles. The window's light is `UNDERSIDE_WINDOW_GAIN`
   0.4 of the sky and sun (not the radiance gain n² = 1.8), fades in over `UNDERSIDE_RIM_SOFT`
   0.35 of the refracted ray's height above the horizon (a soft, wave-broken rim) and has
   come down through the water like all daylight (`exp(−K_d·d)` over the distance to the
@@ -143,9 +147,10 @@ from the data ("From the data").
 - Particles below the surface are dimmed by the water above them and, seen from below,
   fogged by the water between them and the eye (no weather fog there).
 - **Sun under water** (`forward.wgsl`, `water_sun`): below the surface the direct sun
-  shines along its refracted direction, times the surface's transmission (`1 − F`, Schlick
-  on the air side: about a third at sunrise; before, the sunrise and dusk sun lit the hull
-  side gold at full strength) and `WATER_SUN_DIRECT` 0.3, the share left as a beam (the
+  shines along its refracted direction. The hull, water glow and shafts use the
+  same Fresnel transmission at the mean surface. The hull beam also scales by
+  `cos θ_air / cos θ_water` to preserve flux through a horizontal patch, loses light
+  over its extra slant distance and takes `WATER_SUN_DIRECT` 0.3, the share left as a beam (the
   waves spread the rest; at full strength the dived boat's deck and upper hull close up
   showed white, the original's a soft grey).
 - **Caustics** (`forward.wgsl`, `caustics`): the data's caustics on the nodes that carry
@@ -193,9 +198,10 @@ from the data ("From the data").
   across each other, multiplied and divided by the mean squared, minus 1. Only that
   difference is added, the single scattering of the sun's share of the water's glow
   (`water_inscatter`: the same light, phase towards the refracted sun and albedo hue) times
-  `SHAFT_CONTRAST` 0.6, so the water's fitted mean brightness stays (the 1080p frames
-  looking up towards a 50° sun: mean within ±3 % per third of the picture) and the gaps are
-  never darker than the glow they sit in. Along the ray the light falls off with depth and
+  `SHAFT_CONTRAST` 0.72. A quadratic remapping concentrates samples at the brighter
+  end of the ray according to attenuation and viewing direction. Each sample is
+  weighted by the local spacing to preserve the integral at the same sample count.
+  Along the ray the light falls off with depth and
   the extinction as the glow does, and the columns blur into the even glow with depth
   (`SHAFT_BLUR_DEPTH` 18 m, e-folding). None at night (no sun above the horizon: no pass),
   little under a cloud deck (its mean sun transmittance), none above the water or for

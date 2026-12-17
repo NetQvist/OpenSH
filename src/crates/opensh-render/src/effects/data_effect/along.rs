@@ -112,12 +112,16 @@ pub(crate) fn emit_along(
                 Vec3::ZERO
             };
             let mut pos = base + travel - Vec3::Y * fall + drift + e.wind * (b.wind * a);
-            let size = (b.size + b.size_variation * (2.0 * r(6) - 1.0)).max(0.0)
+            let mut size = (b.size + b.size_variation * (2.0 * r(6) - 1.0)).max(0.0)
                 * curve_at(&b.size_curve, s).max(0.0);
             let mut fade = 1.0;
             if e.under_water
                 && let Some(top) = e.ceiling
             {
+                // Rising gas expands as pressure falls. The bitmap's size curve
+                // gives the diameter at release pressure (about 10 m per atm).
+                let head = |y: f32| 10.1 + (top - y).max(0.0);
+                size *= (head(base.y) / head(pos.y)).cbrt();
                 let top = top - 0.5 * size;
                 fade = 1.0 - smoothstep(top - 1.0, top, pos.y);
                 pos.y = pos.y.min(top);
