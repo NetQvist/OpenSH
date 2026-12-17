@@ -571,6 +571,7 @@ fn check_mapping(m: &Model, guns: &[Arc<GunParams>], what: &str, t: &mut Tally) 
             unit: UnitId(0),
             gun: g.clone(),
             target: None,
+            wrecked: false,
         })
         .collect();
     for (k, g) in guns.iter().enumerate() {
@@ -729,6 +730,7 @@ fn check_set(set: &str, vfs: &Vfs) -> Tally {
                         unit: UnitId(0),
                         gun: g.clone(),
                         target: None,
+                        wrecked: false,
                     })
                     .collect();
                 t.fitted_mounts += present.len();

@@ -12,6 +12,10 @@ pub struct MountTarget {
     pub gun: Arc<GunParams>,
     /// The unit it is laid on, if any.
     pub target: Option<UnitId>,
+    /// The mount is wrecked (its health is nil: a ship's mount shot to pieces, a boat's
+    /// station whose equipment is destroyed or not working): the world draws the gun's
+    /// wreck model in its place.
+    pub wrecked: bool,
 }
 
 /// Every unit's mounts with their targets.
@@ -19,11 +23,17 @@ pub fn mount_targets(state: &SimState) -> Vec<MountTarget> {
     state
         .ids()
         .flat_map(|id| {
-            state.guns.mounts(id).iter().map(move |m| MountTarget {
-                unit: id,
-                gun: m.gun.clone(),
-                target: m.target(),
-            })
+            state
+                .guns
+                .mounts(id)
+                .iter()
+                .enumerate()
+                .map(move |(mi, m)| MountTarget {
+                    unit: id,
+                    gun: m.gun.clone(),
+                    target: m.target(),
+                    wrecked: opensh_sim::guns::mount_health(state, id, mi) <= 0.0,
+                })
         })
         .collect()
 }

@@ -49,6 +49,7 @@ impl World {
             cache: AssetCache::new(),
             options: UnitOptions {
                 date: Some(date),
+                wrecks: true,
                 ..UnitOptions::default()
             },
             player_fit: None,

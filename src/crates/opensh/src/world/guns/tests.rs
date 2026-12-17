@@ -45,6 +45,7 @@ fn aft_gun() -> Model {
             muzzles: Vec::new(),
             fire: 2,
             muzzle_offsets: Vec::new(),
+            wreck: None,
         }],
         ..Model::default()
     }
@@ -125,6 +126,7 @@ fn deck_gun_and_flak() -> Model {
                 muzzles: vec![slot + Vec3::new(0.0, 0.85, -2.75)],
                 fire: 2,
                 muzzle_offsets: Vec::new(),
+                wreck: None,
             },
             Turret {
                 name: "20mm_Flak".into(),
@@ -138,6 +140,7 @@ fn deck_gun_and_flak() -> Model {
                 muzzles: vec![Vec3::new(-0.1, 3.8, 0.3), Vec3::new(0.1, 3.8, 0.3)],
                 fire: 4,
                 muzzle_offsets: Vec::new(),
+                wreck: None,
             },
         ],
         ..Model::default()
@@ -155,6 +158,7 @@ fn the_deck_gun_fires_from_its_barrel_tip_forward_of_the_tower() {
             ..GunParams::stand_in_deck_gun()
         }),
         target: None,
+        wrecked: false,
     };
     let targets = [gun("20mm_flak"), gun("88mm_Deck")];
     assert_eq!(mount_rig(&rigs, &targets, UnitId(3), 1), Some(0));
@@ -238,8 +242,9 @@ fn a_land_site_lays_its_gun_on_the_boat_and_fires_from_the_tip() {
     lay_rigs(
         &rigs,
         &mut lays,
+        &mut Vec::new(),
         &pose,
-        &[(&*gun, Some((boat, false)))],
+        &[(&*gun, Some((boat, false)), false)],
         None,
         &input,
     );
@@ -300,4 +305,19 @@ fn limited_arcs_clamp_to_the_nearer_edge() {
     assert!((lay.train - 30f64.to_radians()).abs() < 1e-6);
     let lay = rig.lay_for(-10f64.to_radians(), 0.0);
     assert!((wrap(lay.train) - wrap(330f64.to_radians())).abs() < 1e-6);
+}
+
+#[test]
+fn a_wrecked_guns_intact_model_sinks_over_the_sink_time() {
+    assert_eq!(sunk_share(0.0, false, Some(1.0)), 0.0);
+    assert_eq!(
+        sunk_share(0.5, false, Some(1.0)),
+        0.0,
+        "repaired: whole again"
+    );
+    let half = sunk_share(0.0, true, Some(0.5 * WRECK_SINK_TIME));
+    assert!((half - 0.5).abs() < 1e-6);
+    assert_eq!(sunk_share(half, true, Some(WRECK_SINK_TIME)), 1.0);
+    assert_eq!(sunk_share(0.0, true, None), 1.0, "a still: at once");
+    assert_eq!(sunk_share(0.0, true, Some(0.0)), 0.0, "paused: not yet");
 }

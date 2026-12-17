@@ -186,6 +186,10 @@ impl World {
         if let Some(lays) = lays.filter(|_| whole) {
             guns::pose_instances(out, first, rest, &m.guns, lays, transform);
         }
+        if m.guns.iter().any(guns::GunRig::has_wreck) {
+            let sunk = options.guns.and_then(|g| g.sunk_of(unit.id));
+            guns::pose_wrecks(out, first, rest, &m.guns, sunk, whole, transform);
+        }
         let turns = masts::ScopeTurns::for_unit(options.scope_turns, unit.id);
         if whole && !m.masts.is_empty() {
             let ext = unit.periscopes;

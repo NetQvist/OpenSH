@@ -217,6 +217,11 @@ pub struct Turret {
     pub fire: usize,
     /// The `Fire.Muzzles` offsets (engine frame, metres in `fire`'s frame).
     pub muzzle_offsets: Vec<Vec3>,
+    /// The gun's wreck model, mounted beside the gun (root node; its subtree is drawn only
+    /// once the mount is destroyed): the library model the data's `ObjectRemains` names, else
+    /// the `Damage_` library file of the gun's name ([`UnitOptions::wrecks`]). `None`: the
+    /// gun has none.
+    pub wreck: Option<usize>,
 }
 
 /// A part that extends and retracts along its up axis: the `obj_Extensible` controller on
@@ -673,6 +678,7 @@ mod mesh;
 mod subtree;
 #[cfg(test)]
 mod tests;
+mod wreck;
 
 pub use cache::*;
 pub use materials::*;

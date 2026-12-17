@@ -259,6 +259,7 @@ impl PreparedModel {
     pub fn build(vfs: &Vfs, cache: &mut AssetCache, path: &str, date: u32) -> Self {
         let options = UnitOptions {
             date: Some(date),
+            wrecks: true,
             ..UnitOptions::default()
         };
         PreparedModel {

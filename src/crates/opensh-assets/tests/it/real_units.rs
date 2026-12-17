@@ -401,3 +401,49 @@ fn cut_fraction(t: &opensh_assets::TextureAsset) -> f32 {
     let cut = t.rgba.chunks_exact(4).filter(|p| p[3] < 128).count();
     cut as f32 / texels.max(1) as f32
 }
+
+/// With `UnitOptions::wrecks` each playable boat's library guns that have a wreck carry it
+/// as a mesh subtree of its own (stock: the 2 cm twin, 3.7 cm and 8.8 cm), without camera
+/// dummies, and without the option no wreck is mounted.
+#[test]
+#[ignore]
+fn real_units_boat_guns_carry_their_wrecks() {
+    par_sets(|set, vfs| {
+        let mut cache = AssetCache::new();
+        let (mut guns, mut wrecked) = (0, 0);
+        let mut named = std::collections::BTreeSet::new();
+        for path in playable_boats(vfs) {
+            let options = UnitOptions {
+                date: Some(19_420_101),
+                geometry_only: true,
+                wrecks: true,
+                ..UnitOptions::default()
+            };
+            let m = load_unit(vfs, &mut cache, &path, &options).unwrap();
+            let bare = UnitOptions {
+                wrecks: false,
+                ..options
+            };
+            let plain = load_unit(vfs, &mut cache, &path, &bare).unwrap();
+            assert!(plain.turrets.iter().all(|t| t.wreck.is_none()), "{set}");
+            for t in &m.turrets {
+                guns += 1;
+                let Some(w) = t.wreck else { continue };
+                wrecked += 1;
+                named.insert(t.name.clone());
+                assert!(
+                    m.parts.iter().any(|p| m.is_descendant(p.node, w)),
+                    "{set} {}: wreck without a mesh",
+                    t.name
+                );
+                assert!(
+                    !m.mount_points.iter().any(|mp| m.is_descendant(mp.node, w)),
+                    "{set} {}: wreck dummies kept",
+                    t.name
+                );
+            }
+        }
+        println!("{set}: {wrecked} of {guns} boat guns have a wreck: {named:?}");
+        assert!(wrecked > 0, "{set}: no wrecks");
+    });
+}

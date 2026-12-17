@@ -60,6 +60,21 @@ No properties.
 |---|---|---|
 | `Object` | string | e.g. `<20mmTwin_UFlak_High_Fork> 01`, `<20mmTwin_UFlak_High_Body> 01`, `Damage_37mmSA_UFlak_High_Body` |
 
+What it links (checked in the three sets): the controller sits on a gun's library root (stock
+`GUNS_SUB`: the 2 cm twin, 3.7 cm, 8.8 cm and the other boat guns), and its `Object` is the
+name of a root node of the same library file that is a damaged copy of the gun (stock
+`20mmTwin_UFlak_High01`, `88mm_UDeck_Gun_High01_DM`, `37mmM_UFlak_High01_DM`, …: the same
+hierarchy under a `…01` / `_DM` name, the 2 cm twin's without barrels; Likely the model left
+where the gun is destroyed, *confidence*: the link resolves, what the copy is for is our
+reading of the controller's name). GWX's ship guns (`WW_USN`) name roots such as
+`5in51_mk13_destroyed` and `…_inactive` the same way. The `Object` values on the child nodes
+(`<…_Fork> 01`, `<…_Body>…`) name child nodes of such a copy; the one `Damage_37mmSA_UFlak_High_Body`
+resolves to no node in any set. The separate `Damage_*` library files (stock: 2 cm twin,
+3.7 cm M, 8.8 cm; the mods carry no file of their own) are named by no `Object`: OpenSH
+pairs them with their gun by file name (`Damage_<gun>` without underscores, Likely; the spec's
+7.4 wreck). OpenSH uses the `Damage_` file first and the link where there is none
+(`documentation/rendering/moving-parts.md`, "Wrecked guns").
+
 #### `ScalableParticleEffect`
 
 `EmissionArea`, `GlobalScale`, `MoveTo`, `Scale`.

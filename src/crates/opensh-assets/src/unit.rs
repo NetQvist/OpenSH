@@ -42,6 +42,8 @@ use crate::model::{
 
 /// The controller class of a gun mount (`notes/formats/sim/weapons.md`, `wpn_Cannon`).
 const CANNON_CLASS: &str = "wpn_Cannon";
+/// The controller that names the model left where a gun is destroyed.
+const REMAINS_CLASS: &str = "ObjectRemains";
 
 /// Which equipment variant to assemble.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -74,6 +76,9 @@ pub struct UnitOptions {
     /// The tower emblem's picture (virtual path) on the towers' emblem slots
     /// ([`crate::model::is_emblem_slot`]); `None`: those faces are not drawn.
     pub emblem: Option<String>,
+    /// Mount the wreck model of each library gun beside it ([`Turret::wreck`]; drawn only
+    /// once the mount is destroyed). Off for a model drawn on its own (the viewer).
+    pub wrecks: bool,
 }
 
 /// One usable `[Equipment N]` entry.
@@ -238,6 +243,22 @@ impl LibraryIndex {
         self.names.get(&id).map(String::as_str)
     }
 
+    /// The wreck model of the library gun `gun` when no data link names one: the root of
+    /// the `Damage_<gun>` library file, names compared without underscores and case
+    /// (`88mm_UDeck_Gun_High` has `Damage_88mmUDeck_Gun_High`). Our reading of the file
+    /// names (Likely).
+    pub fn wreck_of(&self, gun: &str) -> Option<&(String, ObjectId)> {
+        let squash = |s: &str| s.replace('_', "").to_ascii_lowercase();
+        let want = squash(gun);
+        let file = self.files.iter().find(|f| {
+            let stem = f.rsplit('/').next().unwrap_or(f).trim_end_matches(".dat");
+            stem.get(..7)
+                .is_some_and(|p| p.eq_ignore_ascii_case("damage_"))
+                && squash(&stem[7..]) == want
+        })?;
+        self.roots.values().find(|(p, _)| p.as_str() == &**file)
+    }
+
     /// The library file and root node named `name` (case-insensitive).
     pub fn find(&self, name: &str) -> Option<&(String, ObjectId)> {
         self.roots.get(&name.to_lowercase())
@@ -286,7 +307,7 @@ pub fn load_unit(
                 continue;
             };
             used_mounts.push(index);
-            if let Err(e) = mount_link(&mut b, &entry.link, index) {
+            if let Err(e) = mount_link(&mut b, &entry.link, index, options.wrecks) {
                 tracing::warn!("{eqp_path}: {}: {e}", entry.node);
             }
         }
@@ -524,7 +545,12 @@ fn model_space_origin(model: &Model, node: usize) -> Vec3 {
 }
 
 /// Mounts one link on mount point `mount`.
-fn mount_link(b: &mut ModelBuilder<'_>, link: &str, mount: usize) -> Result<(), String> {
+fn mount_link(
+    b: &mut ModelBuilder<'_>,
+    link: &str,
+    mount: usize,
+    wrecks: bool,
+) -> Result<(), String> {
     let lower = link.to_lowercase().replace('\\', "/");
     if lower.starts_with("data/") {
         let path = if lower.ends_with(".dat") {
@@ -547,6 +573,9 @@ fn mount_link(b: &mut ModelBuilder<'_>, link: &str, mount: usize) -> Result<(), 
                 .map_err(|e| e.to_string())?;
             add_camera_positions(b, &path, first);
             add_library_turret(b, &path, node);
+            if wrecks {
+                add_library_wreck(b, &path, node, mount);
+            }
             add_extensibles(b, &path);
             Ok(())
         }

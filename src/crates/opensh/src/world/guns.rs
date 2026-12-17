@@ -68,6 +68,32 @@ pub struct GunRig {
     muzzles: Vec<Vec3>,
     /// The bore's direction at rest (model space): the elevating node's forward (−z).
     bore: Vec3,
+    /// Scene instances of the whole intact gun (its root's subtree) and of its wreck model
+    /// ([`opensh_assets::Turret::wreck`]; empty without one).
+    intact_instances: Vec<usize>,
+    wreck_instances: Vec<usize>,
+    /// How far (m) the intact gun sinks into the deck: its height.
+    sink_depth: f32,
+}
+
+/// Seconds the intact gun takes to sink into the deck once its mount is wrecked
+/// (*guess*, `documentation/open-values/`).
+pub const WRECK_SINK_TIME: f64 = 4.0;
+
+/// A rig's sunk share (0..1) after `seconds`: growing while its mount is `wrecked` (at once
+/// without a time step), back to whole when it is not (repaired).
+fn sunk_share(share: f32, wrecked: bool, seconds: Option<f64>) -> f32 {
+    if !wrecked {
+        return 0.0;
+    }
+    let step = seconds.map_or(1.0, |s| s.max(0.0) / WRECK_SINK_TIME);
+    (f64::from(share) + step).min(1.0) as f32
+}
+
+/// A transform that shrinks an instance to a point: how a wreck stays out of sight while
+/// its gun is whole, and the sunk gun afterwards (instance indices stay valid).
+fn hidden() -> Mat4 {
+    Mat4::from_scale(Vec3::splat(1e-4))
 }
 
 /// The nodes `node` and below: pre-order puts a subtree in one run of indices.
@@ -111,6 +137,21 @@ impl GunRig {
                         train_instances.extend(range.clone());
                     }
                 }
+                let (mut intact_instances, mut wreck_instances) = (Vec::new(), Vec::new());
+                let mut sink_depth = 0.0;
+                if let Some(w) = t.wreck {
+                    let (whole, wreck) = (subtree(model, t.root), subtree(model, w));
+                    for (p, range) in model.parts.iter().zip(parts) {
+                        if wreck.contains(&p.node) {
+                            wreck_instances.extend(range.clone());
+                        } else if whole.contains(&p.node) {
+                            intact_instances.extend(range.clone());
+                        }
+                    }
+                    sink_depth = model
+                        .subtree_bounds(t.root)
+                        .map_or(0.0, |b| b.max.y - b.min.y);
+                }
                 let aim = barrel_pivot.unwrap_or(train_pivot);
                 let bore = aim.transform_vector3(Vec3::NEG_Z).normalize_or_zero();
                 let to_train = train_pivot.inverse();
@@ -137,6 +178,9 @@ impl GunRig {
                     elevation_speed: f64::from(t.elevation_speed).to_radians(),
                     muzzles: t.muzzles.clone(),
                     bore,
+                    intact_instances,
+                    wreck_instances,
+                    sink_depth,
                 })
             })
             .collect()
@@ -199,6 +243,11 @@ impl GunRig {
         } else {
             None
         }
+    }
+
+    /// Whether the gun has a wreck model to show once its mount is destroyed.
+    pub fn has_wreck(&self) -> bool {
+        !self.wreck_instances.is_empty()
     }
 
     /// The number of muzzles (barrels; 0: none found, the flash stays at the simulation's
@@ -334,37 +383,49 @@ pub struct AimInput<'a> {
 #[derive(Debug, Clone, Default)]
 pub struct GunAims {
     lays: HashMap<UnitId, Vec<Lay>>,
+    /// How far each rig's intact gun has sunk (0..1) once its mount is wrecked, per unit.
+    sunk: HashMap<UnitId, Vec<f32>>,
     /// The land sites' (by site index).
     sites: HashMap<u32, Vec<Lay>>,
 }
 
 /// A simulation mount as a rig lays it: its gun and its target's pose, if it has one
 /// (with whether the target flies).
-type MountAim<'a> = (&'a GunParams, Option<(UnitPose, bool)>);
+type MountAim<'a> = (&'a GunParams, Option<(UnitPose, bool)>, bool);
 
 /// Lays `rigs` (their lays in `lays`) of a mount standing at `pose` on the targets of the
 /// simulation's `mounts` (in mount order: the n-th rig of a gun name is the n-th mount of
-/// that name); the rig carrying `player`'s eye follows the view instead.
+/// that name); the rig carrying `player`'s eye follows the view instead. A wrecked mount
+/// (the third of its tuple) stays at rest and its rig's `sunk` share (0..1) grows over
+/// [`WRECK_SINK_TIME`] (at once without a time step).
 fn lay_rigs(
     rigs: &[GunRig],
     lays: &mut Vec<Lay>,
+    sunk: &mut Vec<f32>,
     pose: &UnitPose,
     mounts: &[MountAim<'_>],
     player: Option<PlayerAim>,
     input: &AimInput<'_>,
 ) {
     lays.resize(rigs.len(), Lay::default());
+    sunk.resize(rigs.len(), 0.0);
     let mut seen: HashMap<&str, usize> = HashMap::new();
-    for (rig, lay) in rigs.iter().zip(lays.iter_mut()) {
+    for ((rig, lay), sunk) in rigs.iter().zip(lays.iter_mut()).zip(sunk.iter_mut()) {
         let nth = seen.entry(rig.name.as_str()).or_insert(0);
         let mount = mounts
             .iter()
             .filter(|m| m.0.name.eq_ignore_ascii_case(&rig.name))
             .nth(*nth);
         *nth += 1;
+        let wrecked = !rig.wreck_instances.is_empty() && mount.is_some_and(|m| m.2);
+        *sunk = sunk_share(*sunk, wrecked, input.sim_seconds);
+        if *sunk > 0.0 {
+            *lay = Lay::default();
+            continue;
+        }
         let (want, seconds) = if let Some(p) = player.filter(|p| rig.carries(p.eye_node)) {
             (rig.lay_for(p.bearing, p.elevation), input.wall_seconds)
-        } else if let Some((gun, Some((t, air)))) = mount {
+        } else if let Some((gun, Some((t, air)), _)) = mount {
             let (bearing, elevation) = lay_on(pose, t, gun, *air);
             (rig.lay_for(bearing, elevation), input.sim_seconds)
         } else {
@@ -378,6 +439,11 @@ impl GunAims {
     /// The lays of a unit's rigs (rig order), if laid.
     pub fn of(&self, id: UnitId) -> Option<&[Lay]> {
         self.lays.get(&id).map(Vec::as_slice)
+    }
+
+    /// The sunk share (0 whole .. 1 gone) of each rig's intact gun, if laid.
+    pub fn sunk_of(&self, id: UnitId) -> Option<&[f32]> {
+        self.sunk.get(&id).map(Vec::as_slice)
     }
 
     /// The lays of a land site's rigs (rig order), if laid.
@@ -396,6 +462,7 @@ impl GunAims {
             Some((pose, air))
         };
         self.lays.retain(|id, _| pose_of(*id).is_some());
+        self.sunk.retain(|id, _| pose_of(*id).is_some());
         for unit in input.units {
             let rigs = world.gun_rigs(unit);
             if rigs.is_empty() || !unit.alive {
@@ -408,11 +475,12 @@ impl GunAims {
                 .targets
                 .iter()
                 .filter(|m| m.unit == unit.id)
-                .map(|m| (&*m.gun, target_of(m.target)))
+                .map(|m| (&*m.gun, target_of(m.target), m.wrecked))
                 .collect();
             let lays = self.lays.entry(unit.id).or_default();
+            let sunk = self.sunk.entry(unit.id).or_default();
             let player = input.player.filter(|p| p.unit == unit.id);
-            lay_rigs(rigs, lays, pose, &mounts, player, input);
+            lay_rigs(rigs, lays, sunk, pose, &mounts, player, input);
         }
         self.sites
             .retain(|s, _| input.sites.iter().any(|v| v.site == *s));
@@ -425,10 +493,11 @@ impl GunAims {
                 .site_mounts
                 .iter()
                 .filter(|m| m.site == site.site)
-                .map(|m| (&*m.gun, target_of(m.target)))
+                .map(|m| (&*m.gun, target_of(m.target), false))
                 .collect();
             let lays = self.sites.entry(site.site).or_default();
-            lay_rigs(rigs, lays, &site_pose(site), &mounts, None, input);
+            let sunk = &mut Vec::new();
+            lay_rigs(rigs, lays, sunk, &site_pose(site), &mounts, None, input);
         }
     }
 }
@@ -553,6 +622,47 @@ pub(crate) fn pose_instances(
                 if let (Some(d), Some(r)) = (out.get_mut(first + i), rest.get(i)) {
                     d.transform = transform * turn * r.transform;
                 }
+            }
+        }
+    }
+}
+
+/// Swaps wrecked guns for their wreck models in a unit's drawn instances (from `first`; `rest`
+/// are the model's instances at rest): a wreck is shrunk out of sight while its mount is
+/// whole; once wrecked the wreck shows and the intact gun sinks into the deck by its
+/// `sunk` share (`None`: whole), and is gone at 1. `sink` false (a ship broken in two)
+/// keeps the intact guns up.
+pub(crate) fn pose_wrecks(
+    out: &mut [DrawInstance],
+    first: usize,
+    rest: &[DrawInstance],
+    rigs: &[GunRig],
+    sunk: Option<&[f32]>,
+    sink: bool,
+    transform: Mat4,
+) {
+    for (k, rig) in rigs.iter().enumerate() {
+        if rig.wreck_instances.is_empty() {
+            continue;
+        }
+        let share = sunk.and_then(|s| s.get(k)).copied().filter(|_| sink);
+        let share = share.unwrap_or(0.0);
+        if share <= 0.0 {
+            for &i in &rig.wreck_instances {
+                if let Some(d) = out.get_mut(first + i) {
+                    d.transform = transform * hidden();
+                }
+            }
+            continue;
+        }
+        let down = Mat4::from_translation(Vec3::NEG_Y * rig.sink_depth * share);
+        for &i in &rig.intact_instances {
+            if let (Some(d), Some(r)) = (out.get_mut(first + i), rest.get(i)) {
+                d.transform = if share >= 1.0 {
+                    transform * hidden()
+                } else {
+                    transform * down * r.transform
+                };
             }
         }
     }

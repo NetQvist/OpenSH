@@ -32,6 +32,50 @@ pub(super) fn add_library_turret(b: &mut ModelBuilder<'_>, path: &str, node: Obj
     }
 }
 
+/// Adds the wreck model of the library gun `node` of `path` just mounted on `mount`, if it
+/// has a gun mount and a wreck: the gun's `Damage_` library file ([`LibraryIndex::wreck_of`]),
+/// else the library root the file's `ObjectRemains` controller names (the stock boat guns'
+/// `…01_DM` copies, GWX's ships' `…_destroyed`).
+pub(super) fn add_library_wreck(
+    b: &mut ModelBuilder<'_>,
+    path: &str,
+    node: ObjectId,
+    mount: usize,
+) {
+    let Some(root) = b.node_from(path, node) else {
+        return;
+    };
+    if b.model().turrets.last().is_none_or(|t| t.root != root) {
+        return;
+    }
+    let gun = b.model().nodes[root].name.clone();
+    let named = b.scene(path).ok().and_then(|scene| {
+        scene
+            .controllers_of(node)
+            .filter(|c| c.class == REMAINS_CLASS)
+            .find_map(|c| {
+                let body = controllers::decode(c).ok()?;
+                let name = body.tree()?.get("Object").and_then(Value::as_str)?;
+                Some(name.to_string())
+            })
+    });
+    let index = library(b);
+    let found = index
+        .wreck_of(&gun)
+        .or_else(|| {
+            let linked = named.as_deref().and_then(|n| index.find(n))?;
+            (linked.1 != node).then_some(linked)
+        })
+        .cloned();
+    let Some((wreck_path, wreck_node)) = found else {
+        tracing::debug!("{gun}: no wreck model ({named:?})");
+        return;
+    };
+    if let Some(w) = b.mount_wreck(&wreck_path, wreck_node, mount) {
+        b.set_last_wreck(w);
+    }
+}
+
 /// Adds the extensible parts of the `obj_Extensible` / `obj_Snorkel` controllers in the
 /// same-stem `.sim` of `path` (else in `path` itself) whose targets are nodes of the model.
 pub(super) fn add_extensibles(b: &mut ModelBuilder<'_>, path: &str) {
@@ -256,6 +300,7 @@ pub(super) fn turret_of(
         elevation_speed: f("obj_Turret.Elevation.speed")
             .filter(|v| *v > 0.0)
             .unwrap_or(10.0),
+        wreck: None,
     })
 }
 

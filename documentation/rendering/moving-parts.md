@@ -66,7 +66,34 @@ model loads.
   lists four 4.7-inch mounts on four mount points while its model has two of them: the
   third and fourth fire from the site's point (listed, as a ship's mount without a gun).
 
-## Fitted conning tower
+### Wrecked guns
+
+A mount whose health is nil is shown as a wreck (`twoteam/behaviour_spec_two_team.md` 7.4
+(A): wrecked guns are swapped for their `Damage_` library model, the intact gun sinks into
+the deck).
+
+- **Which mount**: `MountTarget::wrecked` (`mount_targets`) is `mount_health <= 0`: a ship's
+  or aircraft's mount shot to pieces, a boat's station whose equipment is destroyed or not
+  working (the deck gun's item is destructible, the flak items are not, so a flak gun shows
+  its wreck once it is not working and whole again when repaired). Land sites' guns are not
+  swapped (a destroyed site stops drawing its guns' motion only).
+- **Which model** (assembly, `UnitOptions::wrecks`, on in the game's world and off for a
+  model drawn on its own): when a library gun is mounted, `add_library_wreck` mounts a wreck
+  beside it on the same mount point and records its root in `Turret::wreck`: the root of the
+  gun's `Damage_` library file (`LibraryIndex::wreck_of`: file name `Damage_<gun>` compared
+  without underscores and case, so `88mm_UDeck_Gun_High` finds `Damage_88mmUDeck_Gun_High`;
+  stock: the 2 cm twin, the 3.7 cm and the 8.8 cm), else the library root the gun's
+  `ObjectRemains` controller names (`notes/formats/controllers/dat-effects.md`; the other
+  boat guns' `…01_DM` copies, GWX ships' `…_destroyed`). A gun with neither keeps its intact
+  model. The wreck's camera dummies, crew graphs and clips are dropped (they would stand in
+  for the intact gun's).
+- **Drawing** (`world::guns::pose_wrecks`, after the gun lays): the wreck's instances are
+  shrunk to a point while the mount is whole; once wrecked the intact gun (its root's whole
+  subtree, base included) sinks along the model's down axis by its own height over
+  `WRECK_SINK_TIME` (4 s, *guess*, `open-values/rendering-world.md`) and is gone at the end;
+  the wreck stands from the start in its place. The wrecked mount stays at rest, `GunAims`
+  keeps the share per rig (`sunk_of`). A ship broken in two keeps its intact guns and hides
+  the wrecks.
 
 In a career the player's boat carries the conning tower and guns of its fit
 (`campaign/careers.md`, "Boat fit"); a single mission's boat keeps the class's dated
