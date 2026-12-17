@@ -42,7 +42,9 @@ tick, checked by state hashes. A battle has hundreds of units with large per-uni
 7. **Orders from clients** go to the host, which checks that they command the sender's own
    boat and gives them to its thread like its own; they apply at the host's next tick.
 8. **Time compression** is shared: each player asks for one; the host runs the lowest asked
-   and the simulation's attention limits as in single play. The host's pause pauses all.
+   and the simulation's attention limits as in single play. Attention events on any seated
+   boat (a launch, a contact, an attack) limit the shared rate for everyone, not only the
+   host's boat. The host's pause pauses all.
    The host runs at most two wall seconds of game time ahead of the slowest client's
    acknowledged tick, so a slow machine slows the battle instead of falling behind.
 9. **Desync:** the host sends its state hash every 600 ticks; a client that differs asks for

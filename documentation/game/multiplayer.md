@@ -100,7 +100,8 @@ The simulation thread runs with `ReplayMode::Net` (`threads.md`):
   each, as fast as it can; its own orders go to the host and come back at their tick. It
   acknowledges its tick every 250 ms (*our choice*: `ACK_EVERY`). On loopback the lead
   window never holds the host back at any compression up to ×256 (the tests); what slows a battle
-  is the host's attention rules, as in single play. Its pause and compression
+  is the host's attention rules, as in single play, applied to every seated boat: an event on
+  any player's boat limits the shared rate for all. Its pause and compression
   keys ask the host; the host's pause pauses all. The menus do not pause a battle.
 - **Check**: a client compares its state hash with the host's at every hashed tick. At the
   first difference it asks for a resync and holds; the host captures its state at its
