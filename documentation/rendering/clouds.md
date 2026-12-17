@@ -67,9 +67,26 @@ layer's (`wx_layer_raw`). The scattered light takes the texture's own hue (its c
 over its luminance, each channel at most 2; the light already has the tables'
 `CloudsColor`). Beyond the deck's far distance the deck's shade with the layer's coverage
 is used. In the sky pass the volume replaces the flat layer in the main view (the sun
-disc behind it) and is faded into the weather's fog by its own opacity, as the flat layer
-fogs only its clouds; the data's clouds fog (`ds_cloud_fog`) is not applied to the volume
-(it would turn stock's lit clouds into the flat `FogColor`).
+disc behind it).
+
+The volume fades as the flat layer does (`cl_layer_fog`, `wx_layer_data_fog`): with the
+data's clouds fog ends known (`SkyLook::cloud_fog` and the dome's distances), each march
+sample's light (sun, ambient, the texture's hue) is mixed into the tables' `FogColor` (the
+band's colour, `DataSkyUniforms::band_color`) by `ds_cloud_fog` at the elevation of the
+column's base from the eye, the direction in which the flat layer draws that column's
+clouds; the far deck beyond the march by `ds_cloud_fog` along the view. The data's fog then
+replaces the volume's own air fade and the weather's fog on it (the flat layer takes no
+weather fog either), and where a sample is all fog its light march is skipped. Stock's dome
+lies beyond every fog level's end, so its volume clouds are the flat `FogColor` (grey, no
+lit sides; their shapes and edges are still the volume's); GWX's lies before every start,
+so its volume keeps its full lighting; OAE's fogs only in heavy fog. No values of our own:
+the ends, the dome's distances and the colour are the data's, as the flat layer reads
+them. Without the data's ends the volume fades by the air and, in the sky pass, into the
+weather's fog by its own opacity, as the flat layer fogs only its clouds.
+
+With the clouds `Off` no clouds are drawn from the data's layer either
+(`Renderer::cloud_layer_uniform` returns none): no layer in the sky, its reflection or the
+shadows.
 
 ## Lighting
 

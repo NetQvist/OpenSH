@@ -9,7 +9,8 @@
 // blend and transition, the clear-weather layer).
 //
 // fs_march writes the clouds along each view ray: rgb the light they send to the eye
-// (premultiplied, through the air), a their transmittance; and (second target) r the share
+// (premultiplied, through the air, or under the data's sky faded by the data's clouds fog as
+// the flat layer is, `cl_layer_fog`), a their transmittance; and (second target) r the share
 // of the sky they hide weighted by the air in front of them, g their mean distance (km).
 // fs_resolve blends that with the reprojected history (or filters it when there is none);
 // the sky pass composites the result over the sky (sky.wgsl `sky_clouded`).
@@ -232,6 +233,15 @@ fn cl_layer_tint(p: vec3<f32>, fp: f32) -> vec3<f32> {
     return min(col / l, vec3<f32>(2.0));
 }
 
+// The data's clouds fog share over the column at camera-relative `p`: `ds_cloud_fog` at
+// the elevation the flat layer draws the column's clouds (the direction of its base from
+// the eye, `cl_layer_dir`), so a nearer column fogs as the flat layer does higher up the
+// dome and a far one as it does towards the horizon.
+fn cl_layer_fog(p: vec3<f32>) -> f32 {
+    let d = cl_layer_dir(p.xz);
+    return ds_cloud_fog(degrees(asin(clamp(d.y, -1.0, 1.0))));
+}
+
 // Coverage of the layer's column at camera-relative `p` from the cloud map (x: the deck's
 // density 0 … 1, as `wx_cloud_level`; y: its detail; z: the clear-weather layer's optical
 // depth; w: how far inside a cloud the column is, 0 … 1, which sets its height).
@@ -419,7 +429,13 @@ fn cl_far_deck(dir: vec3<f32>, pixel: f32) -> Out {
     } else {
         c = wx_cloud_shade(dir, wx_cloud_level_filtered(deck.xy, cl_map_lod(WX_DECK_FAR * pixel / max(dir.y, 0.05))));
     }
-    let air = exp(-deck.z / WX_AIR_SCALE);
+    var air = exp(-deck.z / WX_AIR_SCALE);
+    if wx_layer_data_fog() {
+        // The data's clouds fog along `dir`, as the flat layer there (no air fade).
+        let f = ds_cloud_fog(degrees(asin(clamp(dir.y, -1.0, 1.0))));
+        c = vec4<f32>(mix(c.rgb, frame.data_sky.band_color.rgb * c.a, f), c.a);
+        air = 1.0;
+    }
     out.color = vec4<f32>(c.rgb * air, 1.0 - c.a);
     out.aux = vec4<f32>(c.a * air, deck.z * 0.001, 0.0, 0.0);
     return out;
@@ -459,6 +475,9 @@ fn fs_march(in: VsOut) -> Out {
     var transmit = 1.0;
     var light = vec3<f32>(0.0);
     var hidden_air = 0.0;
+    // The data's clouds fog replaces the air's fade (as the flat layer's, `wx_layer_over`).
+    let data_fog = wx_layer_data_fog();
+    let fog_color = frame.data_sky.band_color.rgb;
     var dist_sum = 0.0;
     var weight_sum = 0.0;
     for (var i = 0u; i < steps; i++) {
@@ -487,8 +506,13 @@ fn fs_march(in: VsOut) -> Out {
         // (The sky light reaches a base from a narrower piece of sky than a top: bases
         // darker than the tops.)
         let ambient = top_light * diffuse * mix(CL_BASE_SKY, 1.0, hf) + ground * (1.0 - hf);
+        // The data's clouds fog over the column (all fog: no light march).
+        var fog = 0.0;
+        if data_fog {
+            fog = cl_layer_fog(p);
+        }
         var sun = vec3<f32>(0.0);
-        if clouds.light.r + clouds.light.g + clouds.light.b > 0.0 {
+        if fog < 1.0 && clouds.light.r + clouds.light.g + clouds.light.b > 0.0 {
             let tau_l = cl_light_depth(p, fp, t);
             sun = clouds.light.rgb * cl_direct(tau_l, cos_t, sigma);
         }
@@ -498,8 +522,13 @@ fn fs_march(in: VsOut) -> Out {
             tint = cl_layer_tint(p, fp);
         }
         let step_t = exp(-sigma * dt);
-        let scattered = (sun + ambient) * tint * (1.0 - step_t);
-        let air = exp(-t / WX_AIR_SCALE);
+        // The volume's light, faded into the tables' `FogColor` by the data's clouds fog
+        // (the flat layer's colour there); else through the air.
+        let scattered = mix((sun + ambient) * tint, fog_color, fog) * (1.0 - step_t);
+        var air = exp(-t / WX_AIR_SCALE);
+        if data_fog {
+            air = 1.0;
+        }
         let share = transmit * (1.0 - step_t);
         light += transmit * scattered * air;
         hidden_air += share * air;

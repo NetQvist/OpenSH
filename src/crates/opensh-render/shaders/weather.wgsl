@@ -400,10 +400,17 @@ fn wx_sky_with_clouds(behind: vec3<f32>, dir: vec3<f32>, cone: f32) -> vec3<f32>
 // streaks towards the horizon), over the layer's place in the world (the deck's tile and
 // drift: it drifts with the wind and stays put as the eye moves). The sea's reflection and
 // the shadows read the same layer; the volumetric clouds take their coverage and hue from
-// it (clouds.wgsl `cl_layer_cover`).
+// it (clouds.wgsl `cl_layer_cover`), and its fog (`cl_layer_fog`).
 
 fn wx_layer_on() -> bool {
     return frame.weather.layer.w > 0.5;
+}
+
+// Whether the layer's clouds fade by the data's clouds fog over the cloud dome
+// (`ds_cloud_fog`: the data's fog ends are known), not through the weather's fog along the
+// view.
+fn wx_layer_data_fog() -> bool {
+    return wx_layer_on() && frame.data_sky.sun_reflect.w > 0.5;
 }
 
 // The cloud texture's UV seen from local (x, z) `origin` along unit `dir`.
@@ -489,7 +496,7 @@ fn wx_layer_over(behind: vec3<f32>, c: vec4<f32>, dir: vec3<f32>) -> vec3<f32> {
         return behind;
     }
     var col = ds_display(c.rgb / c.a);
-    if frame.data_sky.sun_reflect.w > 0.5 {
+    if wx_layer_data_fog() {
         let el = degrees(asin(clamp(dir.y, -1.0, 1.0)));
         col = mix(col, frame.data_sky.band_color.rgb, ds_cloud_fog(el));
     } else if wx_on() {

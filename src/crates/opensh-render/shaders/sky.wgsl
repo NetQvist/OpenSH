@@ -238,12 +238,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             // The clouds fade into the fog towards the horizon (the data's clouds fog
             // ends lie inside the cloud dome), the sky behind them does not: the deck's
             // mean cover, or the volume's own opacity where it is drawn from the data's
-            // layer (as the flat layer fogs only its clouds).
-            var cover = 1.0 - w.cloud_map2.z;
-            if wx_layer_on() {
-                cover = sky_cloud_opacity(in.clip.xy);
+            // layer (as the flat layer fogs only its clouds); none where the volume has
+            // the data's clouds fog already (clouds.wgsl `cl_layer_fog`, as `wx_layer_over`).
+            if !wx_layer_data_fog() {
+                var cover = 1.0 - w.cloud_map2.z;
+                if wx_layer_on() {
+                    cover = sky_cloud_opacity(in.clip.xy);
+                }
+                sky = mix(clouded, wx_fog_ray(clouded, ray, WX_FAR), cover);
+            } else {
+                sky = clouded;
             }
-            sky = mix(clouded, wx_fog_ray(clouded, ray, WX_FAR), cover);
         }
         if wx_on() && w.precip.y > 0.0 {
             // The precipitation's own mist (as thick as it falls), not the fog's.

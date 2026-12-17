@@ -414,6 +414,7 @@ impl Renderer {
                 weather: weather_uniforms,
                 volume: &volume,
                 layer: self.cloud_layer_uniform(indoor),
+                data_sky: self.data_sky.uniforms(self.weather.sky_horizon, 1.0),
             }),
         );
         // The data's cloud banks (`documentation/rendering/sky-banks.md`): with any clouds.

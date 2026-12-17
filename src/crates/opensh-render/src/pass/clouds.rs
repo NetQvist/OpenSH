@@ -71,6 +71,10 @@ pub(crate) struct CloudsInput<'a> {
     /// The data's cloud layer (`WeatherUniforms::layer`, set after the weather's uniforms):
     /// the volume's coverage under the data's sky.
     pub layer: [f32; 4],
+    /// The data's sky block of the frame (`data_sky::DataSkyUniforms`): the volume's fog
+    /// under the data's sky (the clouds fog, the tables' `FogColor`) and hue; only part of
+    /// the picture's key (the march reads the frame's own block).
+    pub data_sky: crate::data_sky::DataSkyUniforms,
 }
 
 /// What the pass does this frame.
@@ -587,7 +591,10 @@ fn noise_work(
 /// The inputs that decide the clouds' picture, as bytes (equal bytes: the same picture).
 fn frame_key(input: &CloudsInput<'_>, world_eye: DVec3) -> Vec<u8> {
     let c = input.camera;
-    let mut key = Vec::with_capacity(256 + std::mem::size_of::<WeatherUniforms>());
+    let mut key = Vec::with_capacity(
+        256 + std::mem::size_of::<WeatherUniforms>()
+            + std::mem::size_of::<crate::data_sky::DataSkyUniforms>(),
+    );
     key.extend_from_slice(bytemuck::bytes_of(&world_eye.to_array()));
     key.extend_from_slice(bytemuck::bytes_of(&c.rotation.to_array()));
     key.extend_from_slice(bytemuck::bytes_of(&[
@@ -610,6 +617,7 @@ fn frame_key(input: &CloudsInput<'_>, world_eye: DVec3) -> Vec<u8> {
         v.extinction,
     ]));
     key.extend_from_slice(bytemuck::bytes_of(&input.layer));
+    key.extend_from_slice(bytemuck::bytes_of(&input.data_sky));
     key
 }
 

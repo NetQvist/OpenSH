@@ -299,8 +299,12 @@ impl Renderer {
     /// The data's cloud layer on the cloud dome (`WeatherUniforms::layer`): drawn under the
     /// data's sky once the cloud textures are set (flat, or as the volumetric clouds'
     /// coverage and hue, `clouds.wgsl` `cl_layer_cover`); the weather type from the data
-    /// sky's look.
+    /// sky's look. None with the clouds off (`CloudQuality::Off`: no clouds in the sky, its
+    /// reflection or the shadows).
     pub(super) fn cloud_layer_uniform(&self, indoor: bool) -> [f32; 4] {
+        if !self.weather.settings.clouds.on() {
+            return [0.0; 4];
+        }
         let Some(means) = self.weather.layer_means else {
             return [0.0; 4];
         };

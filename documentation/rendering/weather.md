@@ -106,7 +106,9 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
     `FogColor`; GWX's dome lies before every level's start, so its streaks keep their
     contrast even in heavy fog, as in the original; OAE's fogs only in heavy fog. Without
     the data's ends (no dome or no table) the layer is seen through the weather's fog along
-    the view instead. The sky picture behind it is not fogged;
+    the view instead. The sky picture behind it is not fogged. The volumetric clouds take
+    the same fog (`clouds.md`, "The data's cloud layer": by the elevation of each column's
+    base, so stock's volume is its `FogColor` too);
   - in front of the sun disc; the cloud banks in front of it.
   The sea reflects it × `CloudsReflection` (`SceneParameters[type][0]`, lerped by weather
   type); the sun's light and the cloud shadows take its opacity towards the sun at
@@ -114,7 +116,9 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
   volumetric clouds take their coverage and hue from it (`clouds.md`, "The data's cloud
   layer"): a ray meets the volume's clouds where the flat layer draws its clouds; the
   secondary view, the reflection and the shadows read the flat layer under either setting.
-  The model sky (no data) keeps the deck.
+  The model sky (no data) keeps the deck. With the clouds off (`CloudQuality::Off`) the
+  layer is not drawn at all (`WeatherUniforms::layer` zero): no clouds in the sky, the
+  reflection or the shadows.
 - **Cloud colour** (`WaterLook::clouds`, the tables' `CloudsColor` by sun height and weather
   type): the light on the deck takes that colour's hue at its own luminance
   (`weather::cloud_hue`, all of the hue, each channel at most 2 × the luminance): white by

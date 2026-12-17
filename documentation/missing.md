@@ -12,17 +12,9 @@ Constants that observation could confirm, by priority: `open-values.md`.
 
 ## Actionable (not blocked), most value first
 
-1. **Data presentation not read** (main rule): the data's clouds fog on the volumetric
-   clouds (they take the data's cloud layer's coverage and hue, `rendering/clouds.md`, but
-   fade only by the weather's fog: stock's flat layer is all `FogColor`, the volume stays lit).
-   The boats' hull bubbles, the flak bursts, the
-   aircraft's damage trails, splinter bursts and crash, the charges', shells' and guns'
-   effect links, the shells' traces, the oil spots on a slick, the rooms'
-   lamp glow, the data's cloud layer (each weather type's texture, its colour, the dome's
-   mapping, `CloudsReflection`, the clouds' fog ends) and the `CloudsColor` tint, the sky scene's cloud banks
-   (GWX, `rendering/sky-banks.md`; their reflection and `SphereRadius` not yet), the sky's
-   `reflex_*` picture on the sea, the generator reader, the impact shake and blur and the storm's droplet keys
-   are read. M; `opensh-app`, `opensh-render`.
+1. **Data presentation not read** (main rule): the GWX sky banks' reflection and
+   `SphereRadius` (`rendering/sky-banks.md`). Everything else the data carries for the look is
+   read, the volumetric clouds included (`rendering/clouds.md`). S; `opensh-render`.
 6. **Daylight look against the observed series** (`notes/observed/presentation/daylight.md`,
    "Open"): the sky is the data's picture as stored at every hour; the sea is not yet: at
    twilight brighter and bluer than the original's, by day darker near the horizon away
@@ -43,7 +35,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
 20. **Rendering not yet drawn** (each file's "Not yet"): reflections of blended geometry,
     particles and crests, refraction (`rendering/reflections.md`, `rendering/ocean.md`); under
     water sun shafts, wakes fogged, the waterline meniscus and dark specks, the underside of
-    foam (`rendering/under-water.md`); volumetric clouds in the reflection and secondary view
+    foam (`rendering/under-water.md`); volumetric clouds in the reflection and secondary view; with clouds Off the halo is still dimmed by the deck's mean sun transmittance; stock's volumetric clouds, all in the data's clouds fog, read as flat grey cut-outs (the flat layer shows soft wisps)
     (`rendering/clouds.md`), snow cover
     (`rendering/weather.md`);
     holes through plating, deck marks, smoke staining (`rendering/hull-marks.md`); steam where

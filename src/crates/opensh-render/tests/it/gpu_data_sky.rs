@@ -215,3 +215,104 @@ fn gpu_data_sky_volumetric_clouds_follow_the_data_layer() {
         "opaque layer: {vol_opaque:?} clear {vol_clear:?}"
     );
 }
+
+/// The renderer under the data's sky with a cloud dome (`cloud_depth` all at the far
+/// distance), the weather's partly cloudy deck and `look` (weather type 1), and the camera
+/// looking up 35° (the sky in the upper half).
+fn cloud_dome_sky(look: SkyLook) -> Option<(Renderer, Camera)> {
+    use opensh_render::{Weather, WeatherPreset};
+    let mut r = renderer()?;
+    let mut sky = images(None);
+    sky.cloud_rings = vec![(-10.0, 1.0), (0.0, 0.9), (10.0, 0.4), (90.0, 0.01)];
+    sky.cloud_depth = vec![(-10.0, 1.0), (90.0, 1.0)];
+    r.set_sky_images(Some(&sky)).unwrap();
+    r.set_sky_look(Some(SkyLook {
+        weather_type: 1.0,
+        ..look
+    }));
+    r.set_weather(Some(&Weather::preset(WeatherPreset::Partly)));
+    let up = Camera::look_at(
+        Vec3::new(0.0, 10.0, 0.0),
+        Vec3::new(0.0, 10.0 + 700.0, -1000.0),
+        DEFAULT_FOV_Y,
+        0.5,
+        100_000.0,
+    );
+    Some((r, up))
+}
+
+/// The upper half's mean with the cloud layer of opacity `alpha` and clouds `q`.
+fn layer_shot(
+    r: &mut Renderer,
+    cam: Camera,
+    alpha: u8,
+    q: opensh_render::weather::CloudQuality,
+) -> [f32; 3] {
+    use opensh_render::weather::WeatherSettings;
+    let layer = flat(16, 16, [235, 235, 235, alpha]);
+    r.set_cloud_layers(&[Some(&layer), Some(&layer), Some(&layer)])
+        .unwrap();
+    r.set_weather_settings(WeatherSettings {
+        clouds: q,
+        ..WeatherSettings::default()
+    });
+    mean(&render(r, cam), 0..45)
+}
+
+#[test]
+fn gpu_data_sky_volumetric_clouds_take_the_data_clouds_fog() {
+    // The data's clouds fog (`ds_cloud_fog`) fades the volume as it fades the flat layer
+    // (`clouds.wgsl` `cl_layer_fog`): with the fog ends before the dome (all fog, as
+    // stock's) the volume's clouds take the tables' `FogColor` (here a red band colour) as
+    // the flat layer does; without the data's ends they stay lit (white).
+    use opensh_render::weather::CloudQuality;
+    let red = SkyLook {
+        band_color: Vec3::new(0.8, 0.25, 0.15),
+        cloud_fog: Some((0.0, 0.0)),
+        ..look()
+    };
+    let Some((mut r, up)) = cloud_dome_sky(red) else {
+        return;
+    };
+    let flat_fog = layer_shot(&mut r, up, 255, CloudQuality::Flat);
+    let vol_fog = layer_shot(&mut r, up, 255, CloudQuality::Volumetric);
+    r.set_sky_look(Some(SkyLook {
+        weather_type: 1.0,
+        cloud_fog: None,
+        ..red
+    }));
+    let vol_lit = layer_shot(&mut r, up, 255, CloudQuality::Volumetric);
+    let redness = |m: [f32; 3]| m[0] - m[2];
+    assert!(
+        redness(flat_fog) > 40.0,
+        "flat layer in the data's fog: {flat_fog:?}"
+    );
+    assert!(
+        redness(vol_fog) > 0.6 * redness(flat_fog) && redness(vol_fog) > redness(vol_lit) + 30.0,
+        "volume in the data's fog {vol_fog:?}, flat {flat_fog:?}, unfogged volume {vol_lit:?}"
+    );
+}
+
+#[test]
+fn gpu_data_sky_clouds_off_draw_no_data_layer() {
+    // Clouds off (`CloudQuality::Off`) draw no clouds from the data's layer either
+    // (`Renderer::cloud_layer_uniform`): an opaque layer leaves the sky as a clear one does
+    // under the flat clouds.
+    use opensh_render::weather::CloudQuality;
+    let Some((mut r, up)) = cloud_dome_sky(look()) else {
+        return;
+    };
+    let clear = layer_shot(&mut r, up, 0, CloudQuality::Flat);
+    let opaque = layer_shot(&mut r, up, 255, CloudQuality::Flat);
+    let off = layer_shot(&mut r, up, 255, CloudQuality::Off);
+    let differs =
+        |a: [f32; 3], b: [f32; 3]| (0..3).map(|c| (a[c] - b[c]).abs()).fold(0.0, f32::max);
+    assert!(
+        differs(clear, opaque) > 10.0,
+        "the opaque layer shows: clear {clear:?} opaque {opaque:?}"
+    );
+    assert!(
+        differs(clear, off) < 3.0,
+        "clouds off: {off:?} against the clear layer {clear:?}"
+    );
+}
