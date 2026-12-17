@@ -123,7 +123,7 @@ pub(crate) fn pack(
             w.length * 1.5 + w.beam * 3.0
         };
         let run = run_coordinate(w.run);
-        let flow = [run + 0.5 * w.length, 0.0];
+        let flow = [run + 0.5 * w.length, bow_sweep(w)];
         let stern_run = run - 0.5 * w.length;
         let bounds = (bow - Vec2::splat(hull_half), bow + Vec2::splat(hull_half));
         let (lo, hi) = write_trail(&mut u, (w, trail), (cam, used, stern_run), bounds);

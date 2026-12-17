@@ -312,6 +312,12 @@ for every surface hull, not only the nearest (`opensh_render::effects::hull_spra
   colour; lit by the blue sky the spray stood blue-white over cream foam), the
   exhaust at 0.3 of the data's opacity (`EXHAUST_OPACITY`, both *our fit*); random
   rotation.
+- **Bow fringe**. The rising edge of the spray starts with speed estimated from
+  the bow wave height (`√(2gh)`) and the slope of the sea ahead times headway.
+  A turn shifts lift towards the advancing bow using the same `bow_sweep` as
+  the wash. Faster drops are finer. A ballistic arc above the local surface
+  supplies height and streak direction where it rises above the generator's
+  path. The original bitmap, speed and height gates and rate curves still apply.
 - **Distance LOD**: the lattice keeps a fixed count per part near (bow 1,000, stern 300,
   exhaust 70 sprites a bitmap within 50 m) and halves by octaves with the distance, the odd slots of
   each octave fading out over it (no popping); a merged sprite grows (up to 6 × wider) and

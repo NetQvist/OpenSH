@@ -29,6 +29,27 @@ fn foam_keeps_its_coordinate_along_the_track() {
 /// Curvature of a hard turn's path (rad/m: a 200 m radius).
 const TURN: f32 = 0.005;
 
+#[test]
+fn bow_sweep_tracks_the_turn_and_changes_sign_with_it() {
+    let mut w = hull(8.0);
+    assert_eq!(bow_sweep(&w), 0.0);
+    for direction in [-1.0, 0.0, 1.0] {
+        w.trail = (1..=8)
+            .map(|i| {
+                let age = i as f32 * 0.4;
+                let angle = age * w.speed * TURN;
+                TrailPoint {
+                    position: Vec2::new(w.position.x, w.position.z)
+                        + Vec2::new(direction * (1.0 - angle.cos()), angle.sin()) / TURN,
+                    age,
+                }
+            })
+            .collect();
+        let expected = 0.5 * w.length * TURN * direction;
+        assert!((bow_sweep(&w) - expected).abs() < 0.003);
+    }
+}
+
 fn hull(speed: f32) -> OwnedWake {
     OwnedWake {
         position: Vec3::new(100.0, 0.0, -50.0),

@@ -86,8 +86,8 @@ pub(crate) struct WakeUniforms {
     pub drift: [[f32; 4]; MAX_WAKE_POINTS / 4],
     /// Sea-surface patches of sinking ships (see [`pack_patches`]).
     pub patches: [[f32; 4]; 2 * MAX_PATCHES],
-    /// Per wake, two per vec4: the bow's coordinate along the track ([`run_coordinate`]) and 0
-    /// modulo [`FLOW_PERIOD`] ([`flow_offset`]).
+    /// Per wake, two per vec4: the bow's coordinate along the track ([`run_coordinate`])
+    /// and signed sideways speed relative to headway ([`bow_sweep`]).
     pub flow: [[f32; 4]; MAX_WAKES / 2],
     /// Per wake, four per vec4: a surface hull's strip of foam, its half width (m) from the
     /// centre line ([`strip_half_width`]).

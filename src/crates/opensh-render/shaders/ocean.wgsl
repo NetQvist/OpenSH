@@ -170,7 +170,7 @@ struct Wakes {
     // kind (0 waterline, 1 boil, 2 oil), strength.
     patches: array<vec4<f32>, 48>,
     // Per wake (two per vec4): the bow's coordinate along the track (m, the way the hull has
-    // run: wake::run_coordinate) and 0 across: the hull's foam breakup stays with the water.
+    // run: wake::run_coordinate) and signed bow sweep as a fraction of headway.
     flow: array<vec4<f32>, 16>,
     // Per wake (four per vec4): a surface hull's strip of foam, its half width (m) from the
     // centre line at full width (wake::strip_half_width: from the data's wake strip).
@@ -998,7 +998,8 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         // bow's world position along the heading it raced across the hull in a turn.)
         if at_hull && c.z > 0.0 && xh > -0.02 * hull_len && xh < 1.3 * hull_len {
             let fo = wakes.flow[w / 2u];
-            let flow = vec2<f32>(-x, y) + select(fo.xy, fo.zw, (w & 1u) == 1u);
+            let motion = select(fo.xy, fo.zw, (w & 1u) == 1u);
+            let flow = vec2<f32>(motion.x - x, y);
             let streak = wake_flow_streaks(flow);
             let large = wake_tiled_noise(flow * vec2<f32>(1.0 / 26.0, 1.0 / 7.0) + vec2<f32>(3.7, 11.2), vec2<i32>(35, 24));
             let ay = abs(yh);
@@ -1034,11 +1035,27 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             let surge = wake_tiled_noise(flow * vec2<f32>(1.0 / 13.0, 1.0 / 6.0) + vec2<f32>(9.4, 1.7), vec2<i32>(70, 28));
             let shoulder = smoothstep(0.02 * hull_len, 0.1 * hull_len, xp) * (1.0 - smoothstep(0.2 * hull_len, 0.5 * hull_len, xp));
             let open = smoothstep(0.0, 0.45 * hull_len, xp);
-            let wide = beam * (0.3 + 0.8 * open + 0.3 * shoulder) * (0.55 + 0.9 * surge) * (0.75 + 0.5 * streak);
+            // Sideways motion reverses towards the stern. Water piles up
+            // on the advancing side and draws away on the lee side.
+            let sweep = motion.y * (1.0 - 2.0 * smoothstep(0.08, 0.97, xp / hull_len));
+            let load_side = clamp(2.0 * sweep * sign(yh), -0.55, 0.55);
+            let wide = beam * (0.26 + 0.68 * open + 0.27 * shoulder) * (0.55 + 0.9 * surge)
+                * (0.75 + 0.5 * streak) * (1.0 + load_side);
             let reach = mix(wide, max(strip - hb, 0.3 * beam), smoothstep(0.85 * hull_len, 1.15 * hull_len, xp));
             let off = max(ay - hb, 0.0) * (1.0 + 0.3 * (pattern - 0.5) + 0.3 * (patches - 0.5));
             let rim = 1.0 - smoothstep(0.2 * reach, reach, off);
-            dens = max(dens, churn * rim * (0.55 + 0.5 * large + 0.45 * streak));
+            // The crest peels away from the shoulder along the diverging
+            // wave in hullwater::steady_terms. Leave a darker trough inboard.
+            let behind = max(xp - 0.05 * hull_len, 0.0);
+            let crest_y = 0.5 * beam + 0.36 * behind;
+            let width = max(0.12 * beam + 0.045 * behind, 0.45);
+            let cross_wave = (ay - crest_y + (surge - 0.5) * width) / width;
+            let breaking = exp(-cross_wave * cross_wave) * shoulder * churn;
+            let streams = smoothstep(0.22, 0.78, streak + 0.35 * (large - 0.5));
+            let sheet = rim * (0.32 + 0.63 * streams + 0.22 * surge);
+            dens = max(dens * mix(1.0, 0.55, churn), churn * sheet);
+            dens = max(dens, breaking * (0.35 + 0.65 * streams));
+            dens *= 1.0 + load_side * churn * 0.62;
             // Fade in behind the stem's waterline point (the wake's bow is the hull's
             // foremost point; the stem meets the water a little aft of it) and out past
             // the stern, under the trail of the same width.
@@ -1097,6 +1114,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         // (A chunk whose circle is no nearer than the nearest segment so far cannot hold a
         // nearer one.)
         var near = 1e9;
+        var near_width = 1.0;
         var uv = vec2<f32>(0.0);
         var near_drift = 0.0;
         for (var k = 0u; k < chn; k++) {
@@ -1115,6 +1133,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
                 let dist = length(off);
                 if dist < near {
                     near = dist;
+                    near_width = max(mix(p0.z, p1.z, t), 0.1);
                     uv = vec2<f32>(
                         mix(wake_along(i), wake_along(i + 1u), t),
                         sign(ab.x * off.y - ab.y * off.x) * dist,
@@ -1223,10 +1242,19 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             let churn = smoothstep(0.65, 1.15, best);
             let strand = smoothstep(0.2, 0.8, trail_streak) - 0.5;
             let eddy = (trail_large - 0.5) * (1.0 - smoothstep(2.0, 7.0, footprint));
-            let breakup = mix(1.0, 0.7, churn) * (0.54 * strand + 0.46 * eddy + 0.65 * (patches - 0.5));
-            trail_foam = WAKE_TRAIL_GAIN * min(best * (1.0 + breakup), 1.6);
+            // The screw wash mixes out into longer streaks. Keep both
+            // shearing edges in the trail frame even on a tight curve.
+            let astern = max(wake_along(first) - uv.x, 0.0);
+            let young = exp(-astern / max(hull_len, 1.0));
+            let across = abs(uv.y + eddy * 0.24 * near_width) / near_width;
+            let shear = (across - 0.59) / 0.19;
+            let edges = exp(-shear * shear);
+            let screws = exp(-12.0 * across * across) * young;
+            let breakup = mix(1.0, 0.76, churn) * (0.84 * strand + 0.64 * eddy + 0.52 * (patches - 0.5));
+            let density = 0.46 + 0.22 * young + 0.36 * edges + 0.42 * screws;
+            trail_foam = WAKE_TRAIL_GAIN * min(best * density * max(0.04, 1.0 + breakup), 1.6);
             out.foam = max(out.foam, trail_foam);
-            out.aerated = max(out.aerated, 0.3 * min(best, 1.0));
+            out.aerated = max(out.aerated, (0.19 + 0.17 * screws) * min(best, 1.0));
             out.slick = max(out.slick, min(best * 4.0, 1.0));
         } else {
             // Submerged hull: pale aerated water and a smoother band, white only when strong.
@@ -1846,8 +1874,12 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // The wake's foam from below: its lace in the still pattern, thinner than seen from
         // above (the original's wake overhead: a subtle grey mottle a little brighter than
         // the surface round it, UNDERSIDE_FOAM_COVER).
-        let below_foam = UNDERSIDE_FOAM_COVER
+        let surface_foam = UNDERSIDE_FOAM_COVER
             * wake_lace(wake.foam * (0.85 + 0.3 * wake_patches), wake_pattern, wake_far);
+        // Looking up through the entrained bubbles, the gaps between
+        // surface streaks still scatter some of the downwelling light.
+        let bubbles = 1.0 - exp(-0.9 * wake.aerated);
+        let below_foam = surface_foam + (1.0 - surface_foam) * bubbles;
         // The whitecaps from below: the same patches as seen from above (`whitecaps`), at
         // their opacity there, pale where they hide the dark surface, a shadow in the
         // window (one foam layer with the wake's: the larger cover).
@@ -2084,6 +2116,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         let body_lum = BODY_GAIN / PI * luminance(ocean.look[0].rgb)
             * luminance(body_light);
         wake_light = max(wake_light, body_lum * wakes.foam[4].w * pattern * wakes.foam[4].xyz);
+        // Even fresh white water loses part of the sky at the hull.
+        wake_light *= 1.0 - 0.26 * contact * (1.0 - filtered);
         color = mix(color, wake_light, cover * 0.95);
     }
 

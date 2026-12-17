@@ -121,6 +121,9 @@ fn the_bow_throws_spray_in_a_calm_sea_within_its_speed_window() {
     // Thrown to both sides, a few metres out, lying on or above the sea.
     assert!(bow.iter().any(|p| p.pos.x > 1.0) && bow.iter().any(|p| p.pos.x < -1.0));
     assert!(bow.iter().all(|p| p.pos.x.abs() < 8.0 && p.pos.y >= 0.0));
+    // The sheet has a thin airborne edge as well as a low trailing wash.
+    assert!(bow.iter().any(|p| p.pos.y > 0.35));
+    assert!(bow.iter().any(|p| p.pos.y < 0.05));
     // The same input, the same particles.
     let (h, _) = run(&[hull(8.7, 0.0, WakeKind::Hull)], 50.0, cam);
     assert_eq!(

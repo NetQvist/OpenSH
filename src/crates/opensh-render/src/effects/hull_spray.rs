@@ -365,6 +365,9 @@ struct EmitterCtx<'a, 'f> {
     node: Vec3,
     /// The stem (the waterline's fore end) the bow's spray is kept outside of.
     stem: Vec2,
+    /// Upward speed available at the bow and signed cross-flow / headway.
+    lift: f32,
+    sweep: f32,
     velocity: Vec3,
     drift: Vec3,
     /// Distance from the camera to the node.
@@ -400,6 +403,7 @@ struct Lattice {
 /// One particle's birth: its seeds, age, place and throw, before its look.
 struct Launch {
     id: u32,
+    age: f32,
     weight: f32,
     gate: f32,
     t: f32,
@@ -463,6 +467,18 @@ fn hull_emitter(
     let node = Vec3::new(node2.x, mean + e.position.y - sunk, node2.y);
     // The stem (the waterline's fore end) the bow's spray is kept outside of.
     let stem = centre + fwd * bow.forward.clamp(0.0, 0.5 * l);
+    // Sample ahead of the crest the hull itself raises. Entering the
+    // rising face of a swell adds to the water thrown by the fine entry.
+    let (lift, sweep) = if e.part == HullPart::Bow {
+        let span = (w.beam * 0.6).clamp(2.0, 6.0);
+        let ahead = stem + fwd * span;
+        let face = (surface(ahead.x, ahead.y) - surface(stem.x, stem.y)) / span;
+        let rise = (face * v).clamp(-1.5, 2.5);
+        let head = crate::hullwater::bow_wave_height(v, l, w.beam);
+        ((2.0 * G * head).sqrt() + rise, super::wake::bow_sweep(w))
+    } else {
+        (0.0, 0.0)
+    };
     let lag = if e.local { LOCAL_LAG } else { 1.0 };
     let velocity = Vec3::new(fwd.x, 0.0, fwd.y) * v * lag;
     let drift = turn(fwd, side, e.drift_low.lerp(e.drift, f));
@@ -480,6 +496,8 @@ fn hull_emitter(
         l,
         node,
         stem,
+        lift,
+        sweep,
         velocity,
         drift,
         dist,
@@ -627,6 +645,7 @@ fn launch(
     start += throw * along + carry * a + Vec3::Y * fall;
     Some(Launch {
         id,
+        age: a,
         weight,
         gate,
         t,
@@ -688,6 +707,22 @@ fn sprite(
     // bright mound at the waterline). The sea hides the sprite's lower half.
     let sea = surface(start.x, start.z);
     start.y = start.y.max(sea);
+    let mut launch_vy = 0.0;
+    if e.part == HullPart::Bow {
+        // The faster fringe of the sheet leaves the crest. Separate the
+        // airborne drops from the water sliding aft along the hull.
+        let side_of_stem = (Vec2::new(start.x, start.z) - ctx.stem).dot(side).signum();
+        let load = (1.0 + side_of_stem * ctx.sweep).clamp(0.65, 1.35);
+        let fringe = r(12);
+        let up = ctx.lift.max(0.0) * load * (0.25 + 0.9 * fringe * fringe);
+        let age = launch.age;
+        let height = (up - 0.5 * G * age) * age;
+        if height > start.y - sea {
+            start.y = sea + height;
+            launch_vy = up - G * age;
+        }
+        size *= 1.0 - 0.56 * fringe * fringe;
+    }
     let alpha = ((b.opacity + b.opacity_variation * (2.0 * r(8) - 1.0))
         * curve_at(&b.opacity_curve, t)
         * s.opacity)
@@ -721,6 +756,9 @@ fn sprite(
         let mut velocity =
             throw * curve_at(&b.speed_curve, t) + carry - Vec3::new(fwd.x, 0.0, fwd.y) * w.speed;
         velocity.y += vy;
+        if launch_vy != 0.0 {
+            velocity.y = launch_vy;
+        }
         if start.y <= sea {
             velocity.y = velocity.y.max(0.0);
         }

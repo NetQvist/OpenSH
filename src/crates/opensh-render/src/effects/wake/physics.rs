@@ -1,5 +1,33 @@
 use super::*;
 
+/// Signed sideways speed at the bow as a fraction of headway. A circular
+/// track gives curvature 2 × lateral offset / chord². Sample over a quarter
+/// length so the latest short or interpolated history step cannot steer the wash.
+pub(crate) fn bow_sweep(w: &OwnedWake) -> f32 {
+    if w.kind != WakeKind::Hull || w.speed < 0.5 {
+        return 0.0;
+    }
+    let fwd = heading_forward(w.heading);
+    let centre = Vec2::new(w.position.x, w.position.z);
+    let span = (w.length * 0.25).max(1.0);
+    let mut last = Vec2::ZERO;
+    for point in &w.trail {
+        let delta = point.position - centre;
+        let aft = -delta.dot(fwd);
+        if aft <= -last.dot(fwd) {
+            continue;
+        }
+        if aft >= span {
+            let t = (span + last.dot(fwd)) / (aft + last.dot(fwd));
+            let chord = last.lerp(delta, t);
+            let sweep = w.length * chord.dot(fwd.perp()) / chord.length_squared();
+            return sweep.clamp(-0.4, 0.4);
+        }
+        last = delta;
+    }
+    0.0
+}
+
 /// Seconds the white foam strip of a surface hull lasts. The data gives one time per class
 /// in its wake strips (`notes/formats/val.md`, `ShipWake.TotalWakeTime`: 30 s for a 67 m
 /// boat, 60 s for a 115 m destroyer, 120 s for a 190 m battleship); this power law runs

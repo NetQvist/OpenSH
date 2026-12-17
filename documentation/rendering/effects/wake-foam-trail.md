@@ -89,8 +89,9 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
 - *Foam from below* (`underside` in `ocean.wgsl`): with the eye under water the wake's foam
   (its lace in the still pattern, at 0.6 of the cover seen from above, `UNDERSIDE_FOAM_COVER`,
   *our fit* to observed views of the original from under a boat and a ship at speed:
-  a subtle grey mottle a little brighter than the surface round it, not a sheet) lies over
-  the surface in the
+  a subtle grey mottle a little brighter than the surface round it) also picks up
+  light from bubbles below the gaps. The additional cover is the uncovered
+  fraction times `1 − exp(−0.9 · aerated)`. The shader uses the
   environment's `ShipWakeUnderWaterColor` for the sun's height and weather
   (`WaterLook::wake_under`, linear in `WakeUniforms::foam[5]`; stock by day a pale
   grey-blue), lit by the diffuse light on the surface (`sun · max(sun height, 0) + π sky`,
@@ -134,7 +135,7 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
   pixel inside them runs the trail loops); `w_sweep` below);
   history samples not astern of the hull's centre now (a frame between two simulation steps
   given the newer position) are skipped, so the strip never starts beside the hull or ahead
-  of the bow (`trail_never_starts_ahead_of_the_stern`); evenly dense across with soft
+  of the bow (`trail_never_starts_ahead_of_the_stern`). The strip has soft
   edges as the band along the hull (`1 − smoothstep(0.45, 1, r)` of the relative distance
   `r`, which is scaled by `1 + 0.25 (s − ½) + 0.05 (texture − ½) + 0.1 (patches − ½) + 0.2
   (n_L − ½)`: the streaks, the foam pattern and large patches along the trail, cells ≈ 32 m
@@ -146,14 +147,15 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
   parcel of water keeps its streaks whatever the hull does next. (As the time the water
   was laid times the speed there, the whole trail's pattern jumped whenever the track's
   speed estimate changed.)
-  Cover is `0.7 · min(intensity · (1 + breakup), 1.6)` (`WAKE_TRAIL_GAIN`: new foam
-  stays under the lace's closing density, a lace the water shows through like the band
-  along the hull; closed, it lay as a flat pale slab with a round end at the stern). From
-  0.65 to 1.15 deposited intensity, breakup falls to 70%
+  The fresh screw wash decays over one hull length measured along the track.
+  Streaks persist near the shearing edges at about 59% of the local half width
+  on each side. The nearest segment supplies width and cross-track distance
+  so the pattern follows a turn. These terms modulate the strip before the
+  `WAKE_TRAIL_GAIN` of 0.7. From 0.65 to 1.15 deposited intensity, breakup falls to 76%
   of its strength. This leaves fresh wash bright while the thinner edges and
   fading arcs separate into strands. Breakup combines centred streak contrast
-  (weight 0.54) and large patches (0.46), fading to zero over pixel footprints
-  of 0.5–2 m and 2–7 m respectively, with filtered world-anchored noise (0.65).
+  (weight 0.84) and large patches (0.64), fading to zero over pixel footprints
+  of 0.5–2 m and 2–7 m respectively, with filtered world-anchored noise (0.52).
   The underlying foam layers still come
   from the active data. The deposited strength is
   intensity `opacity·(0.7 + 0.3 smoothstep(1, 8 m/s, U))·max(white(a/T), 0.25·share(κ)·(1

@@ -84,17 +84,21 @@ has none:
   at age 0), drawn at 0.85. From 3 to 5.7 m/s, a churned wash builds round the hull,
   opening out from the stem like the bow wave that lays it to about a beam of white each
   side by mid-length, and never the same along the hull: its reach from the waterline is
-  `beam · (0.3 + 0.8 open + 0.3 shoulder)(0.55 + 0.9 surge)(0.75 + 0.5 streak)` (full to a
+  `beam · (0.26 + 0.68 open + 0.27 shoulder)(0.55 + 0.9 surge)(0.75 + 0.5 streak)` (full to a
   fifth of the reach, then fading out; the distance bent ±15 % each by the foam pattern and
   the patches), going over to the trail's width between 0.85 and 1.15 L; its density
-  `0.55 + 0.5 n_L + 0.45 streak` (lace in the thin stretches, closing to white in the thick
-  ones). `open` is `smoothstep(0, 0.45 L, x)`. `surge` is noise in the flow frame (cells
+  `0.32 + 0.63 streams + 0.22 surge`, with streams picked by the streaks and large patches.
+  At speed the underlying band thins to 55% and a broken crest follows the hull map's
+  diverging wave from 0.05 L aft of the stem. The hull also shades the foam beside it.
+  `open` is `smoothstep(0, 0.45 L, x)`. `surge` is noise in the flow frame (cells
   13 m along, 6 m across, so the two sides differ), which stays with the water: the surges
   run aft along the hull at the boat's speed. `shoulder` widens it at the bow shoulders
-  (0.02–0.1 L in, out by 0.2–0.5 L). The width is *our fit* to observed photographs
-  of surfaced submarines at speed (a hull in white water some three beams wide; half a beam
-  each side read as too narrow, and a band of one width and one density as a painted
-  stripe. The wash stays continuous through hard turns (*our fit* to observed views of
+  (0.02–0.1 L in, out by 0.2–0.5 L). In a turn `bow_sweep` estimates sideways
+  speed relative to headway from the track a quarter length back. For a circular
+  track the ratio is half the length times curvature, limited here to ±0.4. The
+  second flow component carries this signed ratio. It widens and thickens the wash
+  on the advancing side, reversing from bow to stern. The wash stays continuous
+  through hard turns (*our fit* to observed views of
   the original from straight above, from ahead and close at the bow,
   `notes/observed/presentation/wake.md`). A little white at the stem's waterline
   (`e^(−x/0.04 L)`; the bright splash there is the bow's spray particles). Nothing ahead of
