@@ -83,14 +83,21 @@ fn real_campaign_groups_leave() {
 /// campaign streams in, the aircraft, the other boats, the coast batteries' land sites were
 /// read before the ticks or on a worker (`documentation/game/threads.md`, "Data on the
 /// simulation thread"). Every configured set: off the Western Approaches (convoys, escorts,
-/// aircraft) and along the Brittany coast (batteries and flak).
+/// aircraft) and along the Brittany coast (batteries and flak). Stock has no land group on
+/// the Brittany coast, so its coast run is the Strait of Dover, off the Allied batteries of
+/// the Kent coast (the packs' Dover run adds their sites there too).
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_campaign_ticks_read_no_files() {
-    let runs = [("49.0N,8.0W", 3, true), ("48.3N,4.8W", 5, false)];
+    // Position, seed, hours, busy (traffic) or coast (land sites).
+    let runs = [
+        ("49.0N,8.0W", 3, 6, true),
+        ("48.3N,4.8W", 5, 6, false),
+        ("51.0N,1.8E", 7, 2, false),
+    ];
     let results = opensh_testkit::par_sets(|label, vfs| {
         let mut out = Vec::new();
-        for (pos, seed, busy) in runs {
+        for (pos, seed, hours, busy) in runs {
             // Each run on a thread of its own: the watch counts per thread.
             let r = std::thread::scope(|s| {
                 s.spawn(|| {
@@ -102,14 +109,14 @@ fn real_campaign_ticks_read_no_files() {
                     session.patrol = Some(streamer);
                     let script = opensh::script::parse("t=0:telegraph full").unwrap();
                     let t = std::time::Instant::now();
-                    session.run(&script, 6 * 3600 * 20, |_| 0.0);
+                    session.run(&script, hours * 3600 * 20, |_| 0.0);
                     let patrol = session.patrol.as_ref().unwrap();
                     let stats = patrol.stats();
                     let (reads, files) = opensh_vfs::stats::thread_watched_reads();
                     let (classes, bytes) = patrol.read_ahead_held();
                     let sites = session.state.land.sites.len();
                     println!(
-                        "{label} {pos}: 6 h in {:.2?}: {stats:?}; {sites} land sites; {reads} \
+                        "{label} {pos}: {hours} h in {:.2?}: {stats:?}; {sites} land sites; {reads} \
                          reads on the ticking thread; {classes} classes read ahead ({:.1} MB)",
                         t.elapsed(),
                         bytes as f64 / 1e6
@@ -122,17 +129,20 @@ fn real_campaign_ticks_read_no_files() {
                 .join()
                 .unwrap()
             });
-            out.push((pos, busy, r));
+            out.push((label, pos, busy, r));
         }
         out
     });
     let mut coast_sites = 0;
     for set in results {
-        for (pos, busy, (stats, reads, files, sites)) in set {
+        for (label, pos, busy, (stats, reads, files, sites)) in set {
             if busy {
                 assert!(stats.groups_entered >= 3, "{pos}: {stats:?}");
             } else {
                 coast_sites += sites;
+            }
+            if label == "stock" && pos.ends_with('E') {
+                assert!(sites > 0, "stock {pos}: no land sites met off Dover");
             }
             assert_eq!(
                 reads, 0,

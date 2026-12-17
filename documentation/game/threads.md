@@ -123,9 +123,11 @@ a placement is a pure function of the entry, the time and the seed (`campaign/la
 ahead is placed on the thread as before. The update keeps what needs the state (the groups
 leaving and entering, spawning their units, the air cover, the scan's reports).
 
-`real_campaign_ticks_read_no_files` runs two patrols of six hours on every configured set
-(stock, OAE, GWX), one off the Western Approaches and one along the Brittany coast (land
-sites met on the packs' sets), and checks that nothing is read on the ticking thread.
+`real_campaign_ticks_read_no_files` runs three patrols on every configured set (stock, OAE,
+GWX): six hours off the Western Approaches, six along the Brittany coast (land sites met on
+the packs' sets; stock has no land group there) and two in the Strait of Dover off the Kent
+coast batteries (land sites met on all three sets: 8 on stock, 55 on each pack), and checks
+that nothing is read on the ticking thread and that stock meets sites off Dover.
 
 Time compression levels: ×1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 (the original's range,
 `notes/manual/player-interface.md`). As in the original, values above ×32 can be set only
