@@ -40,8 +40,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
     (`rendering/weather.md`);
     holes through plating, deck marks, smoke staining (`rendering/hull-marks.md`); steam where
     fire meets water, lasting wetness, the camera following a sinking ship under water, debris
-    by ship type (`rendering/sinking.md`); more than
-    8 lights (`rendering/gunfire.md`); hull shapes from the model's waterline
+    by ship type (`rendering/sinking.md`); hull shapes from the model's waterline
     (`rendering/hulls-in-water.md`); foam lingering after crests (`rendering/effects/particles.md`);
     light tracks, other boats' crews (`rendering/animation.md`); the glass sheet's middle discs
     (`rendering/state-materials.md`); physical light units, local exposure

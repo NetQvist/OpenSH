@@ -4,8 +4,10 @@
 
 // Caps of the frame's light and wet-box arrays (src/sinking.rs `MAX_SHIP_LIGHTS`,
 // `MAX_WET_BOXES`; a test keeps them equal): loops take at most these, whatever the count.
-const MAX_SHIP_LIGHTS: u32 = 8u;
+const MAX_SHIP_LIGHTS: u32 = 64u;
 const MAX_WET_BOXES: u32 = 8u;
+// Cells per side of the point lights' grids (src/sinking/light_grid.rs `LIGHT_GRID`).
+const LIGHT_GRID: u32 = 16u;
 
 struct Frame {
     view_proj: mat4x4<f32>,
@@ -40,10 +42,8 @@ struct Frame {
     water: vec4<f32>,
     // Weather and the night sky (weather.wgsl; src/weather.rs `WeatherUniforms`).
     weather: Weather,
-    // Ship fires (src/sinking.rs): x: light count (at most MAX_SHIP_LIGHTS).
-    lights_params: vec4<f32>,
-    // Per light: (position, soot radius), (radiant intensity, 0); irradiance = I / d².
-    lights: array<vec4<f32>, 16>,
+    // The point lights: fires, flashes, a room's lamps (src/sinking/light_grid.rs).
+    point_lights: PointLights,
     // x: wet hull box count (at most MAX_WET_BOXES).
     wet_params: vec4<f32>,
     // Per box: three rows of world -> model, (min, wetness), (max, 0).
@@ -65,6 +65,22 @@ struct Frame {
     // The fog patches (src/fog_patch_grid.rs `FogPatchUniforms`; weather.wgsl
     // `wx_patch_depth_scale`).
     fog_patches: FogPatchGrid,
+};
+
+// The frame's point lights (src/sinking/light_grid.rs `LightUniforms`;
+// documentation/rendering/lighting.md, "Point lights"): irradiance I / max(d², 1), windowed
+// to nothing at each light's reach; two grids over the sea plane list the lights reaching
+// each cell, one for surfaces and one with the wider reach of the sea's glints.
+struct PointLights {
+    // x: light count (at most MAX_SHIP_LIGHTS); y: 1 = the grids select (0: every light
+    // everywhere, unwindowed); z: (surface reach / glint reach)².
+    params: vec4<f32>,
+    // Per grid (0 surfaces, 1 glints): xy its corner (x, z), zw cells per metre.
+    grids: array<vec4<f32>, 2>,
+    // Per light: (position, soot radius), (radiant intensity, 1 / reach² on surfaces).
+    lights: array<vec4<f32>, 128>,
+    // Per cell (rows along z): the lights reaching it as bits, xy surfaces, zw glints.
+    cells: array<vec4<u32>, 256>,
 };
 
 // The fog patches' grid (src/fog_patch_grid.rs): the patch value -1 (thin) .. 1 (thick)
@@ -506,6 +522,56 @@ fn water_glow(dir: vec3<f32>) -> vec3<f32> {
     // reflection seen along the water keeps its fitted brightness.
     let steep = smoothstep(0.35, 0.75, -dir.y);
     return mix(water_inscatter(dir, 1e4, 0.0), water_inscatter(flat_dir, 1e4, 0.0), WATER_GLOW_FLOOR * steep);
+}
+
+// ---- Point lights ------------------------------------------------------------------------
+// The lights reaching world point `p` (render frame) in grid `g` (0 surfaces, 1 the sea's
+// glints) as bits over two words: walk them with `pl_next`.
+fn pl_mask(p: vec3<f32>, g: u32) -> vec2<u32> {
+    let pl = frame.point_lights.params;
+    let count = min(u32(pl.x), MAX_SHIP_LIGHTS);
+    if count == 0u {
+        return vec2<u32>(0u);
+    }
+    if pl.y < 0.5 {
+        // Every light (rooms): the first `count` bits.
+        let lo = select((1u << min(count, 31u)) - 1u, 0xffffffffu, count >= 32u);
+        let hi = select((1u << min(max(count, 32u) - 32u, 31u)) - 1u, 0xffffffffu, count >= 64u);
+        return vec2<u32>(lo, hi);
+    }
+    let grid = frame.point_lights.grids[g];
+    let c = (p.xz - grid.xy) * grid.zw;
+    let size = f32(LIGHT_GRID);
+    if any(c < vec2<f32>(0.0)) || any(c >= vec2<f32>(size)) {
+        return vec2<u32>(0u);
+    }
+    let cell = frame.point_lights.cells[u32(c.y) * LIGHT_GRID + u32(c.x)];
+    return select(cell.xy, cell.zw, g == 1u);
+}
+
+// The next light of `mask` (its index; its bit cleared), or MAX_SHIP_LIGHTS when none is left.
+fn pl_next(mask: ptr<function, vec2<u32>>) -> u32 {
+    let m = *mask;
+    if m.x != 0u {
+        (*mask).x = m.x & (m.x - 1u);
+        return firstTrailingBit(m.x);
+    }
+    if m.y != 0u {
+        (*mask).y = m.y & (m.y - 1u);
+        return 32u + firstTrailingBit(m.y);
+    }
+    return MAX_SHIP_LIGHTS;
+}
+
+// Light `i`'s window at squared distance `d2` (`glint`: the sea's wider reach): 1 near it,
+// falling smoothly to 0 at its reach, where its irradiance has become too faint to show.
+fn pl_window(i: u32, d2: f32, glint: bool) -> f32 {
+    var inv = frame.point_lights.lights[2u * i + 1u].w;
+    if glint {
+        inv *= frame.point_lights.params.z;
+    }
+    let f = clamp(1.0 - (d2 * inv) * (d2 * inv), 0.0, 1.0);
+    return f * f;
 }
 
 // The ambient light for a direction's height: the ground colour up to the sky colour.

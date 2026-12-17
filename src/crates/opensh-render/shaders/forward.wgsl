@@ -234,9 +234,14 @@ fn ship_wetness(p: vec3<f32>) -> f32 {
 
 fn fire_soot(p: vec3<f32>) -> f32 {
     var soot = 0.0;
-    let count = min(u32(frame.lights_params.x), MAX_SHIP_LIGHTS);
-    for (var i = 0u; i < count; i++) {
-        let l = frame.lights[2u * i];
+    // (Only the lights reaching `p`: a light's reach is at least its soot radius.)
+    var mask = pl_mask(p, 0u);
+    loop {
+        let i = pl_next(&mask);
+        if i >= MAX_SHIP_LIGHTS {
+            break;
+        }
+        let l = frame.point_lights.lights[2u * i];
         if l.w > 0.0 {
             soot = max(soot, 1.0 - smoothstep(0.3 * l.w, l.w, distance(p, l.xyz)));
         }
@@ -324,18 +329,24 @@ fn hull_marks(p: vec3<f32>, n: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> vec
     return vec4<f32>(rgb, 1.0 - keep);
 }
 
+// The point lights reaching `p` (fires, flashes, a room's lamps; frame.wgsl `pl_mask`).
 fn fire_light(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, diffuse_color: vec3<f32>, f0: vec3<f32>, a2: f32) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
-    let count = min(u32(frame.lights_params.x), MAX_SHIP_LIGHTS);
-    for (var i = 0u; i < count; i++) {
-        let to = frame.lights[2u * i].xyz - p;
-        let d2 = max(dot(to, to), 1.0);
+    var mask = pl_mask(p, 0u);
+    loop {
+        let i = pl_next(&mask);
+        if i >= MAX_SHIP_LIGHTS {
+            break;
+        }
+        let to = frame.point_lights.lights[2u * i].xyz - p;
+        let raw_d2 = dot(to, to);
+        let d2 = max(raw_d2, 1.0);
         let l = to * inverseSqrt(d2);
         let n_dot_l = dot(n, l);
         if n_dot_l <= 0.0 {
             continue;
         }
-        let e = frame.lights[2u * i + 1u].rgb / d2 * n_dot_l;
+        let e = frame.point_lights.lights[2u * i + 1u].rgb / d2 * n_dot_l * pl_window(i, raw_d2, false);
         let h = normalize(l + v);
         let spec = d_ggx(max(dot(n, h), 0.0), a2)
             * v_smith_ggx_correlated(max(dot(n, v), 1e-4), n_dot_l, a2)

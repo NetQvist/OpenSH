@@ -40,8 +40,8 @@ frame without it (`gpu_combat_empty_and_off_leave_frames_unchanged`). Caps (near
 camera kept): 64 flashes, 128 shells, 128 bursts, 64 stores, 32 props, 16 trails, 8 crashes;
 `particle_density` scales counts. Particles share the effects pass (16,384 in all). Light
 list: flashes, flak, hits, burning aircraft and crash fires join the ship fires' point
-lights, which stay limited to the 8 nearest the camera (`MAX_SHIP_LIGHTS`), so a flash only
-lights the scene while it is among them.
+lights, up to the 64 nearest the camera (`MAX_SHIP_LIGHTS`), each lighting only what it
+reaches (`lighting.md`, "Point lights"); a flash beyond them lights nothing.
 
 Renderer changes behind it: a stretched billboard (`ParticleRaw::streak`, a half-length
 vector; the quad runs along it, `size` is the width, end-on it stays a dot), a smooth
@@ -150,7 +150,7 @@ hull explodes there and is no charge, so no store gets two rings.
 
 **Not yet**: the flak and aircraft effects of the
 library, bullet splashes as short streaks, shadows of the smoke, sinking aircraft wreckage, a muzzle flash lighting the gun's own model (only the point
-light), and more than 8 simultaneous lights.
+light).
 
 **Tracer colours by nation**: no set's data has them. The only tracer-like data is the shells'
 `trace` link, two effects per set (`Shell_trace_Fast` for the shell records, `Bulet_trace_Fast`

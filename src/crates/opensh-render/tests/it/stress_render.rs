@@ -646,3 +646,180 @@ fn stress_render_combat_cost() {
         r.last_frame_stats().effect_particles
     );
 }
+
+/// Cost of many point lights (`documentation/rendering/lighting.md`, "Point lights"): the
+/// convoy of `stress_cull` (48 ships) on a sea at 6 m/s at night, seen from a bridge in its
+/// middle at 1920×1080, its ships burning with 0, 8, 24 and 64 fires (particles off, so only
+/// the lights differ); prints the forward pass's GPU time (hulls and sea) and the whole
+/// frame's, the least of alternating rounds. At dusk and by day too, where the lights reach
+/// less far.
+#[test]
+#[ignore]
+fn stress_render_many_lights_cost() {
+    use glam::{DVec2, Mat4, Vec3};
+    use opensh_render::{
+        Background, Camera, EffectsSettings, FireSpot, HullBox, Lighting, OceanCascade, OceanFrame,
+        ShipVisual, ShipsFrame,
+    };
+    let mut r = match Renderer::new(RendererOptions::default()) {
+        Ok(r) => r,
+        Err(RenderError::NoAdapter(why)) => {
+            eprintln!("skipping: {why}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    if !r.set_gpu_timing(true) {
+        eprintln!("skipping: no GPU timestamps");
+        return;
+    }
+    r.set_effects_settings(EffectsSettings {
+        particles: false,
+        ..EffectsSettings::default()
+    });
+    let sea = opensh_ocean::SeaState::wind(6.0, DVec2::new(0.8, -0.6));
+    let grids = opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1)
+        .unwrap()
+        .evaluate(60.0, 8);
+    r.set_ocean(Some(&OceanFrame {
+        cascades: grids
+            .cascades
+            .iter()
+            .map(|c| OceanCascade {
+                patch_size: c.patch_size,
+                resolution: c.resolution as u32,
+                displacement: &c.displacement,
+                derivatives: &c.derivatives,
+            })
+            .collect(),
+        origin: DVec2::new(1.0e6, 2.0e5),
+        sea_level: 0.0,
+        wind_speed: 6.0,
+    }))
+    .unwrap();
+    let eye = Camera::look_at(
+        Vec3::new(260.0, 9.0, 40.0),
+        Vec3::new(260.0, 6.0, -1000.0),
+        0.75,
+        0.3,
+        20_000.0,
+    );
+    let one = [FireSpot {
+        position: Vec3::new(0.0, 6.0, -20.0),
+        size: 5.0,
+        intensity: 1.0,
+        big: true,
+    }];
+    let two = [
+        one[0],
+        FireSpot {
+            position: Vec3::new(0.0, 6.0, 25.0),
+            ..one[0]
+        },
+    ];
+    // The convoy's ships, nearest the eye first.
+    let mut poses: Vec<Mat4> = (0..48)
+        .map(|i| {
+            let (row, col) = (i / 8, i % 8);
+            Mat4::from_translation(Vec3::new(
+                (col as f32 - 3.5) * 500.0,
+                0.0,
+                (row as f32 - 2.5) * 500.0,
+            ))
+        })
+        .collect();
+    poses.sort_by(|a, b| {
+        let d = |m: &Mat4| m.w_axis.truncate().distance(eye.position);
+        d(a).total_cmp(&d(b))
+    });
+    let hull = HullBox {
+        centre: Vec3::ZERO,
+        length: 120.0,
+        beam: 16.0,
+        draught: 7.0,
+        freeboard: 6.0,
+    };
+    // `lights` fires over the convoy: one per ship from the nearest, then a second.
+    let ships_with = |lights: usize| -> Vec<ShipVisual<'_>> {
+        poses
+            .iter()
+            .enumerate()
+            .map(|(i, &pose)| {
+                let n = lights / 48 + usize::from(i < lights % 48);
+                ShipVisual {
+                    pose,
+                    hull,
+                    velocity: Vec3::ZERO,
+                    loss: None,
+                    since_loss: 0.0,
+                    damaged_for: 300.0,
+                    break_z: 0.0,
+                    fires: if n >= 2 {
+                        &two
+                    } else if n == 1 {
+                        &one
+                    } else {
+                        &[]
+                    },
+                    oil: 0.0,
+                    seed: i as u32,
+                }
+            })
+            .collect()
+    };
+    let counts = [0usize, 8, 24, 64];
+    let sets: Vec<Vec<ShipVisual<'_>>> = counts.iter().map(|&n| ships_with(n)).collect();
+    let night = Lighting {
+        direction_to_sun: Vec3::new(0.3, -0.5, -0.8).normalize(),
+        sun_color: Vec3::ZERO,
+        sky_color: Vec3::splat(0.002),
+        ground_color: Vec3::splat(0.001),
+        background: Background::Color(Vec3::splat(0.002)),
+        ..Lighting::default()
+    };
+    let dusk = Lighting {
+        direction_to_sun: Vec3::new(0.3, 0.05, -0.95).normalize(),
+        sun_color: Vec3::new(0.6, 0.35, 0.2),
+        sky_color: Vec3::new(0.05, 0.05, 0.07),
+        ground_color: Vec3::splat(0.02),
+        background: Background::Color(Vec3::new(0.1, 0.08, 0.1)),
+        ..Lighting::default()
+    };
+    let day = Lighting {
+        background: Background::Color(Vec3::new(0.35, 0.45, 0.6)),
+        ..Lighting::default()
+    };
+    for (lighting, name) in [(night, "night"), (dusk, "dusk"), (day, "day")] {
+        let mut scene_desc = super::stress_cull::convoy();
+        scene_desc.lighting = lighting;
+        let scene = r.upload_scene(&scene_desc).unwrap();
+        let frame = scene.frame(eye);
+        let mut best = vec![(f32::MAX, f32::MAX); counts.len()];
+        for _ in 0..8 {
+            for (k, ships) in sets.iter().enumerate() {
+                r.set_ships(Some(&ShipsFrame {
+                    time: 900.0,
+                    wind: Vec3::new(6.0, 0.0, -2.0),
+                    ships,
+                }));
+                for i in 0..12 {
+                    r.render_image(&frame, 1920, 1080).unwrap();
+                    if i > 3
+                        && let Some(t) = r.gpu_times()
+                    {
+                        best[k].0 = best[k].0.min(t.passes[2]);
+                        best[k].1 = best[k].1.min(t.total);
+                    }
+                }
+            }
+        }
+        r.release_scene(scene);
+        for (k, n) in counts.iter().enumerate() {
+            eprintln!(
+                "{name}, {n:>2} fires: forward {:.3} ms, frame {:.3} ms",
+                best[k].0, best[k].1
+            );
+        }
+    }
+    r.set_ships(None);
+}

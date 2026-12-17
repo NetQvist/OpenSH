@@ -1249,15 +1249,21 @@ fn sample_patches(p: vec2<f32>, pattern: f32, patches: f32) -> PatchSample {
 
 // Light from the frame's point lights (fires) reflected by the sea at `pos` with normal
 // `n`, seen along `v`: a GGX glint of roughness `a2` per light (no shadows).
+// Only the lights reaching `pos` with their glints (frame.wgsl `pl_mask`, grid 1).
 fn fire_glint(pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, a2: f32, n_dot_v: f32) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
-    let count = min(u32(frame.lights_params.x), MAX_SHIP_LIGHTS);
-    for (var i = 0u; i < count; i++) {
-        let lp = frame.lights[2u * i];
+    var mask = pl_mask(pos, 1u);
+    loop {
+        let i = pl_next(&mask);
+        if i >= MAX_SHIP_LIGHTS {
+            break;
+        }
+        let lp = frame.point_lights.lights[2u * i];
         let to = lp.xyz - pos;
-        let d2 = max(dot(to, to), 1.0);
+        let raw_d2 = dot(to, to);
+        let d2 = max(raw_d2, 1.0);
         let l = to * inverseSqrt(d2);
-        let e = frame.lights[2u * i + 1u].rgb / d2;
+        let e = frame.point_lights.lights[2u * i + 1u].rgb / d2 * pl_window(i, raw_d2, true);
         sum += glint_of(n, v, l, a2, n_dot_v, e) + ocean.look[0].rgb / PI * e * max(l.y, 0.0);
     }
     return sum;
@@ -1756,7 +1762,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     glint += soft_glint_cap(moon_glint, MOON_GLINT_OVER_LIGHT * moon_l);
 
     // Fires reflected in the water.
-    if frame.lights_params.x > 0.5 {
+    if frame.point_lights.params.x > 0.5 {
         glint += fire_glint(surface_pos, n, v, a2, n_dot_v);
     }
     // Oil: a dark film without glint (*guess*: the look of slicks from a ship's deck).

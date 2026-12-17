@@ -40,6 +40,8 @@ use crate::refill;
 
 mod derived;
 pub(crate) use derived::*;
+mod light_grid;
+pub use light_grid::*;
 mod lights;
 pub use lights::*;
 mod state;
@@ -48,8 +50,9 @@ pub(crate) use state::*;
 mod tests;
 mod visual;
 
-/// Most fire point lights per frame (nearest kept).
-pub const MAX_SHIP_LIGHTS: usize = 8;
+/// Most point lights per frame (fires, flashes, flares, a room's lamps; the nearest to the
+/// camera kept). Each fragment loops over only those that reach it ([`LightUniforms`]).
+pub const MAX_SHIP_LIGHTS: usize = 64;
 /// Most hull boxes (wetness, soot) per frame (nearest kept; a broken ship takes two).
 pub const MAX_WET_BOXES: usize = 8;
 /// Most sea-surface patches (waterline foam, boils, slicks) per frame.

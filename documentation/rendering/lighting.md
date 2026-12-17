@@ -1,4 +1,4 @@
-# Rendering: shadows, bloom, exposure
+# Rendering: shadows, bloom, exposure, point lights
 
 ## Shadows
 
@@ -224,3 +224,36 @@ too bright in sRGB (twice in linear light) and its shaded side at about a third 
 - Not indoors (the room's light maps) and not under water (fades with the under-water weight).
 - Cost: one multiply-add per pixel and a few CPU operations per frame.
 
+## Point lights
+
+Fires, gun flashes, flak, burning aircraft, star shells, searchlight spots and a room's lamps
+are point lights without shadows (irradiance `I / max(d², 1 m²)`): diffuse and GGX on
+surfaces (`forward.wgsl` `fire_light`, soot round fires `fire_soot`) and a GGX glint plus
+the water's body light on the sea (`ocean.wgsl` `fire_glint`).
+
+- **Cap**: the 64 nearest the camera (`sinking::MAX_SHIP_LIGHTS`, shared by the ships'
+  fires, the burning oil on the sea, the combat lights and the rooms' lamps,
+  `interior::MAX_INTERIOR_LAMPS`), in the frame block (`sinking::LightUniforms`, `frame.wgsl`
+  `PointLights`): a uniform, so every adapter runs it (no storage buffer needed).
+- **Reach**: outdoors each light reaches where its irradiance (brightest channel) falls to
+  `LIGHT_CUT` (a thousandth) of the frame's light on a level surface, the sun through the
+  clouds' mean transmittance plus π × the sky's ambient (`FrameUniforms::light_level`), at
+  least `LIGHT_FLOOR` 0.009 (the dark-adapted night): by day a 5 m fire reaches about 200
+  m, at night some 4 km. On the sea its glints reach `GLINT_REACH` 10 times as far (the
+  sea's specular peak gains up to about a hundred times the irradiance). The light is
+  windowed to nothing at its reach, `(1 − (d/r)⁴)²`, so no edge shows (at half the reach
+  it keeps 88 % of a light already below a quarter percent of the frame's). *Our choice*.
+- **Selection**: two grids of 16 × 16 cells over the sea plane (world x, z), one per reach,
+  each spanning the bounding box of its reach discs, list per cell the lights whose disc
+  touches it (two 32-bit masks); a fragment walks only the set bits of its cell
+  (`frame.wgsl` `pl_mask`, `pl_next`, `pl_window`). Points outside a grid get no light. The
+  grids are world-space, so the mirrored reflection view and the secondary views use them
+  as they are. Rooms take every lamp everywhere, unwindowed (no grid; rooms are small).
+- **Cost** (`stress_render_many_lights_cost`: the 48-ship convoy on the sea at 1920 × 1080,
+  forward pass, least of interleaved rounds on the reference GPU): no fires 0.68 ms, 8
+  fires 0.70 ms (what 8 lights cost with a plain loop over them), 24 fires 0.76 ms, 64
+  fires 0.95 ms at night, where every light reaches the whole convoy; by day 0.90 ms with
+  the grids against 0.98 ms looping over all 64. Building the grids on the CPU: at most
+  64 × 256 cell tests per grid.
+- Tests: `gpu_effects_twenty_lights_all_light_the_scene`,
+  `gpu_effects_forty_lamps_all_light_a_room`; unit tests in `sinking/light_grid.rs`.

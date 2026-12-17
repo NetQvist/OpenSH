@@ -236,7 +236,10 @@ impl Renderer {
             &weather_uniforms,
         );
         // The sky just above the horizon (all azimuths) and how much the sun can glitter
-        // (its height, the clouds' mean transmittance): the meter's ceiling.
+        // (its height, the clouds' mean transmittance): the meter's ceiling. Unlike the halo
+        // (`apply_data_sky`), the transmittance stays with the clouds off: the sea's sun light
+        // keeps the weather's level then (`weather.wgsl` `wx_cloud_shadow`), so the glitter
+        // drawn is dimmed by it too.
         let metering = (
             weather_uniforms.night_sky[3],
             crate::exposure::glitter_weight(

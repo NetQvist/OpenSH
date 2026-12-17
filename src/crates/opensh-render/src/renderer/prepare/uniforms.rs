@@ -1,7 +1,7 @@
 use super::*;
 
 impl Renderer {
-    /// The frame uniform block (camera, light, shadows, weather, ship or lamp lights, the
+    /// The frame uniform block (camera, light, shadows, weather, the point lights or lamps, the
     /// water at the camera), the precipitation and the shadow cascades; with `reflection`
     /// also the reflection pass's block for the mirrored view.
     #[allow(clippy::too_many_arguments)]
@@ -61,7 +61,7 @@ impl Renderer {
                             soot_radius: 0.0,
                         }),
                 );
-            frame_uniforms.set_ships(&scratch.lamps, &[]);
+            frame_uniforms.set_lamps(&scratch.lamps);
             frame_uniforms.set_interior(room.glow, room.fog.as_ref(), room.fill);
         } else {
             frame_uniforms.set_ships(&ships.lights, &ships.wet);

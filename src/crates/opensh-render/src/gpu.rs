@@ -8,7 +8,7 @@ use crate::camera::Camera;
 use crate::exposure::{ExposureSettings, KEY};
 use crate::scene::{Background, Lighting, MeshData};
 use crate::shadow::{Cascade, MAX_CASCADES};
-use crate::sinking::{FireLight, MAX_SHIP_LIGHTS, MAX_WET_BOXES, WetBox};
+use crate::sinking::{FireLight, LightUniforms, MAX_WET_BOXES, WetBox};
 use crate::weather::WeatherUniforms;
 
 /// Interleaved vertex (40 bytes): position, normal, uv0, uv1.
@@ -125,10 +125,9 @@ pub(crate) struct FrameUniforms {
     pub water: [f32; 4],
     /// Weather and night sky (`weather.wgsl`); all off unless set.
     pub weather: WeatherUniforms,
-    /// Ship fires (`sinking`): x: light count.
-    pub lights_params: [f32; 4],
-    /// Per light: (position, soot radius), (radiant intensity rgb, 0).
-    pub lights: [[f32; 4]; 2 * MAX_SHIP_LIGHTS],
+    /// The point lights (fires, flashes, a room's lamps) and the grids selecting them
+    /// (`sinking::LightUniforms`).
+    pub point_lights: LightUniforms,
     /// x: wet hull box count.
     pub wet_params: [f32; 4],
     /// Per box: three rows of world → model, (min, wetness), (max, 0).
@@ -229,8 +228,7 @@ impl FrameUniforms {
             ],
             water: [0.0, 0.0, 0.0, camera.near],
             weather: WeatherUniforms::off(),
-            lights_params: [0.0; 4],
-            lights: [[0.0; 4]; 2 * MAX_SHIP_LIGHTS],
+            point_lights: LightUniforms::none(),
             wet_params: [0.0; 4],
             wet: [[0.0; 4]; 5 * MAX_WET_BOXES],
             interior: [[1.0, 1.0, 1.0, 0.0], [0.0; 4], [0.0; 4]],
@@ -263,14 +261,11 @@ impl FrameUniforms {
         self.interior[2][2] = fill.max(0.0);
     }
 
-    /// Writes the ships' fire lights and wet hull boxes (`sinking::derive`).
+    /// Writes the point lights outdoors (fires, flashes: `sinking::derive`), each reaching
+    /// as far as it shows in this frame's light ([`Self::light_level`]; set the sun, sky and
+    /// weather first), and the wet hull boxes.
     pub fn set_ships(&mut self, lights: &[FireLight], wet: &[WetBox]) {
-        let n = lights.len().min(MAX_SHIP_LIGHTS);
-        self.lights_params[0] = n as f32;
-        for (i, l) in lights.iter().take(n).enumerate() {
-            self.lights[2 * i] = l.position.extend(l.soot_radius).to_array();
-            self.lights[2 * i + 1] = l.color.extend(0.0).to_array();
-        }
+        self.point_lights = LightUniforms::reaching(lights, self.light_level());
         let n = wet.len().min(MAX_WET_BOXES);
         self.wet_params[0] = n as f32;
         for (i, b) in wet.iter().take(n).enumerate() {
@@ -280,6 +275,20 @@ impl FrameUniforms {
             self.wet[5 * i + 3] = b.min.extend(b.wet).to_array();
             self.wet[5 * i + 4] = b.max.extend(0.0).to_array();
         }
+    }
+
+    /// Writes a room's lamps: each reaches every point (no grid; rooms are small).
+    pub fn set_lamps(&mut self, lamps: &[FireLight]) {
+        self.point_lights = LightUniforms::everywhere(lamps);
+    }
+
+    /// The frame's light on a level surface outdoors (irradiance): the sun through the
+    /// clouds' mean transmittance and the sky's ambient. The moon and the night sky are
+    /// left out (the lights' reach then errs long; `sinking::LIGHT_FLOOR` bounds it).
+    pub fn light_level(&self) -> f32 {
+        let rgb = |c: [f32; 4]| opensh_core::color::luminance_rgb([c[0], c[1], c[2]]);
+        let sun = rgb(self.sun_color) * self.sun_dir[1].max(0.0) * self.weather.cloud_map2[2];
+        sun.max(0.0) + std::f32::consts::PI * rgb(self.sky_color).max(0.0)
     }
 }
 
@@ -496,7 +505,8 @@ mod tests {
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
         assert_eq!(
             std::mem::size_of::<FrameUniforms>(),
-            2528 + std::mem::size_of::<crate::hull_marks::HullMarkUniforms>()
+            2256 + std::mem::size_of::<LightUniforms>()
+                + std::mem::size_of::<crate::hull_marks::HullMarkUniforms>()
                 + std::mem::size_of::<crate::fog_patch_grid::FogPatchUniforms>()
         );
         assert_eq!(

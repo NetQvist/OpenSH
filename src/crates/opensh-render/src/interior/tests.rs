@@ -483,11 +483,17 @@ fn nearest_lamps_kept() {
         intensity: Vec3::ONE,
     };
     let mode = InteriorMode {
-        lamps: (0..12).rev().map(|i| lamp(i as f32)).collect(),
+        lamps: (0..MAX_INTERIOR_LAMPS + 4)
+            .rev()
+            .map(|i| lamp(i as f32))
+            .collect(),
         ..Default::default()
     };
     let kept = mode.nearest_lamps(Vec3::ZERO);
     assert_eq!(kept.len(), MAX_INTERIOR_LAMPS);
     assert_eq!(kept[0].position.x, 0.0);
-    assert!(kept.iter().all(|l| l.position.x < 8.0));
+    assert!(
+        kept.iter()
+            .all(|l| l.position.x < MAX_INTERIOR_LAMPS as f32)
+    );
 }

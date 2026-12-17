@@ -34,7 +34,7 @@ bloom, histogram auto-exposure, ACES tonemap (a neutral curve indoors), a compos
 | `moving-parts.md` | Gun mounts, the fitted conning tower, radar aerials, control surfaces, torpedo-tube doors, torpedo launches, the fittings (aerial, flag, deck crew, hatches), OAE's victory pennants. | animating a model part or a torpedo launch; the career tower on the boat; turning radars; fittings and pennants. |
 | `periscope.md` | Periscope masts and the eyepiece. | changing periscope raise/lower or the optic overlay. |
 | `gunfire.md` | Gunfire and air combat visuals. | changing muzzle flashes, tracers, shells, aircraft fire. |
-| `lighting.md` | Shadows, bloom, exposure, the fill light on outdoor models. | changing lighting or tonemapping. |
+| `lighting.md` | Shadows, bloom, exposure, the fill light on outdoor models, point lights (fires, flashes, lamps: cap, reach, grids). | changing lighting or tonemapping. |
 | `graphics.md` | Display quality: MSAA, FXAA and TAA, render scale, gamma, anisotropy, vertical sync, HDR output; the compose pass; their cost. | changing anti-aliasing, the render scale, HDR output or the frame's last pass. |
 | `temporal.md` | Motion vectors, temporal anti-aliasing, the temporal upscaler, motion blur; quality, cost, credits. | changing anything that uses the previous frame. |
 | `sky.md` | Sky: physically based clear-sky atmosphere; the data's sky picture, haze band, sun and occludable halo. | changing the sky. |

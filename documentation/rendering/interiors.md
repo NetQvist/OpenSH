@@ -61,7 +61,7 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
     (`fog_max`), in the data's colour as stored on screen (`fog_level` = 1 / exposure),
     tinted and dimmed with the room light. It gives the original's grey-blue haze and its
     lifted shadows.
-  - Lamps: point lights at the lamps (nearest 8, `InteriorLook::lamp`) add only their
+  - Lamps: point lights at the lamps (nearest 64, `InteriorLook::lamp`; every lamp reaches the whole room, `lighting.md`, "Point lights") add only their
     highlights indoors (the maps hold their diffuse light). Each lamp draws the glow its
     `Halo_*` node's particle generator gives (`Lamp::glow`, `GlowSprite::of_generator`): one
     sprite per bitmap, largest first, in the bitmap's size (× the generator's `SizeScale`;

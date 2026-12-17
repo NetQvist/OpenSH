@@ -471,3 +471,183 @@ fn gpu_effects_sinking_foam_stays_near_the_hull() {
     }
     assert_eq!(bright, 0, "foam far from the hull");
 }
+
+/// Twenty fires at night all light the ground under them (`documentation/rendering/
+/// lighting.md`, "Point lights": up to 64 lights, each fragment looping over those that
+/// reach it); each spot under a fire is brighter than with the same ships unlit.
+#[test]
+fn gpu_effects_twenty_lights_all_light_the_scene() {
+    use glam::Mat4;
+    use opensh_render::primitives::quad;
+    use opensh_render::{
+        Background, EffectsSettings, FireSpot, HullBox, MaterialDesc, ShipVisual, ShipsFrame,
+    };
+    let Some(mut r) = crate::common::renderer_manual_no_bloom() else {
+        return;
+    };
+    r.set_effects_settings(EffectsSettings {
+        particles: false,
+        ..EffectsSettings::default()
+    });
+    let mut scene = SceneDesc {
+        lighting: Lighting {
+            direction_to_sun: Vec3::new(0.3, -0.8, 0.2).normalize(),
+            sun_color: Vec3::ZERO,
+            sky_color: Vec3::splat(0.001),
+            ground_color: Vec3::ZERO,
+            background: Background::Color(Vec3::ZERO),
+            ..Lighting::default()
+        },
+        ..Default::default()
+    };
+    let ground = scene.add_mesh(quad(
+        Vec3::new(80.0, 0.0, -60.0),
+        Vec3::Z * 200.0,
+        Vec3::X * 200.0,
+        1.0,
+    ));
+    let paint = scene.add_material(MaterialDesc::default());
+    scene.add_instance(ground, paint, Mat4::IDENTITY);
+    let up = r.upload_scene(&scene).unwrap();
+    let camera = Camera::look_at(
+        Vec3::new(80.0, 220.0, 60.0),
+        Vec3::new(80.0, 0.0, -60.0),
+        DEFAULT_FOV_Y,
+        1.0,
+        5_000.0,
+    );
+    let (w, h) = (320, 240);
+    let fire = [FireSpot {
+        position: Vec3::new(0.0, 6.0, 0.0),
+        size: 2.0,
+        intensity: 1.0,
+        big: false,
+    }];
+    let spots: Vec<Vec3> = (0..20)
+        .map(|i| Vec3::new(40.0 * (i % 5) as f32, 0.0, -40.0 * (i / 5) as f32))
+        .collect();
+    let ships_with = |fires: &'static [FireSpot]| -> Vec<ShipVisual<'static>> {
+        spots
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| ShipVisual {
+                pose: Mat4::from_translation(p),
+                hull: HullBox {
+                    centre: Vec3::ZERO,
+                    length: 6.0,
+                    beam: 3.0,
+                    draught: 1.0,
+                    freeboard: 1.0,
+                },
+                velocity: Vec3::ZERO,
+                loss: None,
+                since_loss: 0.0,
+                damaged_for: 100.0,
+                break_z: 0.0,
+                fires,
+                oil: 0.0,
+                seed: i as u32,
+            })
+            .collect()
+    };
+    let fire: &'static [FireSpot] = Box::leak(Box::new(fire));
+    let mut shot = |fires: &'static [FireSpot]| {
+        let ships = ships_with(fires);
+        r.set_ships(Some(&ShipsFrame {
+            time: 300.0,
+            wind: Vec3::ZERO,
+            ships: &ships,
+        }));
+        r.render_image(&up.frame(camera), w, h).unwrap()
+    };
+    let dark = shot(&[]);
+    let lit = shot(fire);
+    let vp = camera.view_projection(w as f32 / h as f32);
+    for (i, p) in spots.iter().enumerate() {
+        let ndc = vp.project_point3(*p);
+        let x = ((ndc.x * 0.5 + 0.5) * w as f32) as u32;
+        let y = ((0.5 - ndc.y * 0.5) * h as f32) as u32;
+        assert!(
+            x > 2 && x < w - 3 && y > 2 && y < h - 3,
+            "spot {i} at ({x}, {y})"
+        );
+        let (a, b) = (
+            mean_luminance(&dark, x - 2, y - 2, x + 3, y + 3),
+            mean_luminance(&lit, x - 2, y - 2, x + 3, y + 3),
+        );
+        eprintln!("fire {i}: ground {a:.1} -> {b:.1}");
+        assert!(
+            b > a + 15.0,
+            "fire {i} lights the ground under it: {a} -> {b}"
+        );
+    }
+}
+
+/// A room's forty lamps all put their highlight on a glossy floor (rooms take every lamp,
+/// no grid: both words of the shader's light mask).
+#[test]
+fn gpu_effects_forty_lamps_all_light_a_room() {
+    use glam::Mat4;
+    use opensh_render::primitives::quad;
+    use opensh_render::{Background, InteriorFrame, InteriorLamp, MaterialDesc};
+    let Some(mut r) = crate::common::renderer_manual_no_bloom() else {
+        return;
+    };
+    let mut scene = SceneDesc {
+        lighting: Lighting {
+            sun_color: Vec3::ZERO,
+            sky_color: Vec3::ZERO,
+            ground_color: Vec3::ZERO,
+            background: Background::Color(Vec3::ZERO),
+            ..Lighting::default()
+        },
+        ..Default::default()
+    };
+    let floor = scene.add_mesh(quad(Vec3::ZERO, Vec3::Z * 40.0, Vec3::X * 40.0, 1.0));
+    let gloss = scene.add_material(MaterialDesc {
+        roughness: 0.25,
+        metallic: 1.0,
+        ..Default::default()
+    });
+    scene.add_instance(floor, gloss, Mat4::IDENTITY);
+    let up = r.upload_scene(&scene).unwrap();
+    let eye = Vec3::new(7.0, 12.0, 10.0);
+    let camera = Camera::look_at(eye, Vec3::new(7.0, 0.0, -4.0), DEFAULT_FOV_Y, 0.5, 200.0);
+    let lamps: Vec<InteriorLamp> = (0..40)
+        .map(|i| InteriorLamp {
+            position: Vec3::new(2.0 * (i % 8) as f32, 2.0, -2.0 * (i / 8) as f32),
+            intensity: Vec3::splat(2.0),
+        })
+        .collect();
+    let (w, h) = (320, 240);
+    let mut shot = |lamps: &[InteriorLamp]| {
+        r.set_interior(Some(&InteriorFrame {
+            lamps,
+            glow: Vec3::ONE,
+            fog: None,
+            fill: 0.0,
+            exposure: Some(1.0),
+        }));
+        r.render_image(&up.frame(camera), w, h).unwrap()
+    };
+    let dark = shot(&[]);
+    let lit = shot(&lamps);
+    let vp = camera.view_projection(w as f32 / h as f32);
+    for (i, l) in lamps.iter().enumerate() {
+        // The lamp's mirror image seen in the floor.
+        let image = Vec3::new(l.position.x, -l.position.y, l.position.z);
+        let p = eye + (image - eye) * (eye.y / (eye.y - image.y));
+        let ndc = vp.project_point3(p);
+        let x = ((ndc.x * 0.5 + 0.5) * w as f32) as u32;
+        let y = ((0.5 - ndc.y * 0.5) * h as f32) as u32;
+        assert!(
+            x > 1 && x < w - 2 && y > 1 && y < h - 2,
+            "lamp {i} at ({x}, {y})"
+        );
+        let (a, b) = (
+            mean_luminance(&dark, x - 1, y - 1, x + 2, y + 2),
+            mean_luminance(&lit, x - 1, y - 1, x + 2, y + 2),
+        );
+        assert!(b > a + 15.0, "lamp {i} shines in the floor: {a} -> {b}");
+    }
+}
