@@ -156,6 +156,21 @@ fn water_hemisphere(n_y: f32, depth: f32, focus: f32) -> vec3<f32> {
     return glow * (1.0 - share) + 0.93 * frame.sky_color.rgb * (window / (1.0 - SNELL_COS * SNELL_COS));
 }
 
+// Full underwater metering can expose pale paint like a light source in
+// dark water. Roll off reflected daylight relative to the diffuse water
+// field. Measure across the sun, independently of camera angle and framing.
+fn submerged_reflection(light: vec3<f32>, depth: f32) -> vec3<f32> {
+    let axis = water_side(frame.sun_dir.xyz);
+    let across = vec3<f32>(axis.z, 0.0, -axis.x);
+    let background = luminance(water_inscatter(across, 1e4, 0.0));
+    let optical = luminance(water_kd()) * depth;
+    let ratio = luminance(light) / max(1.35 * background, 1e-5);
+    // Both terms are still at surface brightness. The spectral falloff
+    // applies once, below. Keep a positive slope even for very bright paint.
+    let strength = 1.0 - exp(-optical);
+    return light * pow(1.0 + ratio * ratio, -0.37 * strength);
+}
+
 // ---- Sunlight under water: Fresnel and caustics ------------------------------------------
 // (documentation/rendering/under-water.md, "Caustics"). The data's caustics picture
 // (frame binding 15, data/Misc/caustics.tga: four frames stacked as bands, each a pattern
@@ -707,8 +722,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let direct = (diffuse * diffuse_cos + specular * n_dot_l) * frame.sun_color.rgb * object_sun * shadow
         * sun_in_water
         + diffuse_color / PI * wx_moon_irradiance(in.world_pos, n)
-            * mix(vec3<f32>(1.0), NIGHT_FILL_TINT, night_share())
-        + fire_light(in.world_pos, n, v, lamp_diffuse, f0, a2);
+            * mix(vec3<f32>(1.0), NIGHT_FILL_TINT, night_share());
+    let local_light = fire_light(in.world_pos, n, v, lamp_diffuse, f0, a2);
 
     // Hemispheric ambient: diffuse from the normal, specular from the (roughness-blurred)
     // reflection direction.
@@ -777,7 +792,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     }
 
     let glow_tint = mix(frame.interior[0].rgb, vec3<f32>(1.0), material.emissive.w);
-    var color = direct + ambient + material.emissive.rgb * base.rgb * glow_tint
+    var reflected = direct + ambient;
+    if under > 0.0 && frame.interior[0].w < 0.5 {
+        reflected = submerged_reflection(reflected, water_depth(in.world_pos.y));
+    }
+    var color = reflected + local_light + material.emissive.rgb * base.rgb * glow_tint
         + city_glow * CITY_GLOW;
     if frame.interior[0].w > 0.5 {
         // Interior room fog (src/interior.rs), linear in the distance from the eye.

@@ -50,6 +50,13 @@ from the data ("From the data").
   in every weather, as the original's does, and only night, at the limit, stays darker.
   With the above-water metering the water was half as bright as the original's by day,
   dark grey at dusk and black at night.
+- **Reflected highlights** (`forward.wgsl`, `submerged_reflection`). Full metering
+  can leave pale paint almost white at depth in dark water. For exterior models the
+  renderer compares reflected light with the horizontal water glow across the sun,
+  both before spectral attenuation. The reference is independent of camera direction.
+  A fitted soft roll-off grows with optical depth, retaining differences between
+  bright panels. Local lights and emission bypass it. The usual spectral attenuation
+  and view path through the water still apply to the result.
 - **Night**: the downwelling light counts the night sky's glow, the moonlit sky and the moon
   (`frame.wgsl`, `water_inscatter`), and at least `WATER_NIGHT_LIGHT` 0.009 (the renderer's
   units, the noon sun about 3; a fitted floor): a moonless night's water is a dim blue, as
