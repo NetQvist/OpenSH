@@ -165,7 +165,9 @@ impl MapState {
             MapTool::Centre => Button::Centre,
             MapTool::Pointer => Button::Tool(Tool::Pan),
             MapTool::Mark => Button::Tool(Tool::Mark),
-            MapTool::Ruler => Button::Tool(Tool::Ruler),
+            // The attack map's bearing tool: a line with its range and bearing (*ours*:
+            // the original's behaviour is not observed).
+            MapTool::Ruler | MapTool::Bearing => Button::Tool(Tool::Ruler),
             MapTool::Compass => Button::Tool(Tool::Compass),
             MapTool::Protractor => Button::Tool(Tool::Protractor),
             MapTool::Erase => Button::Tool(Tool::Delete),

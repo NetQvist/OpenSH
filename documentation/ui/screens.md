@@ -154,7 +154,7 @@ with the office of the unsaved new career (`SavedCareer::new_career`, captain = 
 profile's name). `CareerOffice` (`career menu`: calendar date and weekday, the captain's
 panel with the data's labels (strings 200, 14, 49, 51, 15), rank (strings 170+), renown,
 boat, flotilla; Mission → the next orders' `PatrolStartPage`, Logs → `LogsDesk` (`Page
-logs`: Patrol → `PatrolHistory` (`Page_patrolHist`: patrols list and the report from
+logs`: Patrol → `PatrolHistory` (`Page_patrolHist`: View Captain's Log opens the career history page; patrols list and the report from
 strings 140/141/143; every set's page has only these, its backdrop and the back
 button: no chart, markers or routes); Career, Transfer, PersonalFiles, UboatAcces, Awards → the career
 pages below), Options → `SettingsMenu` (`Page settings menu`: Video, Sound), Return →

@@ -179,6 +179,7 @@ impl Shell {
                 f.stack.data.mod_options = self.mod_options.clone();
                 f.stack.data.careers_dir = self.careers_dir.clone();
                 f.stack.data.saves_dir = crate::saves::saves_dir(self.config.as_deref());
+                f.stack.data.save_run = Some(crate::saves::run_of);
                 f.stack.data.replays_dir = crate::replay::replays_dir(self.config.as_deref());
                 f
             }

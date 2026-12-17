@@ -448,6 +448,7 @@ impl FrontEnd {
             mod_options: Default::default(),
             careers_dir,
             saves_dir: None,
+            save_run: None,
             replays_dir,
             replay_recorded: false,
             career_desk,

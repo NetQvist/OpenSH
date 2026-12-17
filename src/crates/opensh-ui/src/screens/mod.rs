@@ -178,6 +178,10 @@ pub struct FrontEndData {
     pub careers_dir: Option<std::path::PathBuf>,
     /// The folder of patrol saves (`None`: nothing to load or save).
     pub saves_dir: Option<std::path::PathBuf>,
+    /// Names the run a patrol save belongs to (the host reads the file): saves of one run
+    /// are the ones the load and delete questions (menu strings 94 and 1778) take along
+    /// when they are later than the chosen one. `None`: no relation known.
+    pub save_run: Option<fn(&std::path::Path) -> Option<String>>,
     /// The folder of replays (`None`: none listed, none saved; [`replays`]).
     pub replays_dir: Option<std::path::PathBuf>,
     /// The running game has a recording to keep (it is recorded, `[Replays] Record`, or is

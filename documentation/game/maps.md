@@ -126,12 +126,11 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   range!", string 814, spoken as "Single contact", the bearing and the range, and the receiver "Detecting radar signals!", 817). Type and side as the lookouts see them; course and speed only
   while in sight. A fix is current while the reported position is the unit's this tick;
   otherwise the symbol fades and shows its age (`12 min`); contacts the sensors dropped
-  stay remembered for an hour (*ours*). Symbols: the data's `Gui/Units` art by
+  stay remembered for the set's `Contacts.cfg` decay time (*data*: `Decay Time For Precise Sensor Contacts` 60 s after a current fix, `... Imprecise ...` 600 s for one only ever estimated; the same in all sets; which is which is *ours*). Symbols: the data's `Gui/Units` art by
   `Maps.cfg` `MatSymb<type><size>` (warship diamond, merchant square, submarine circle,
   aircraft triangle) tinted by side (enemy red, own blue, neutral green: *ours*), wrecks
   the destroyed marks; below `SymbolZoom` (10) each contact as its hull; from `GroupsZoom`
-  (100) contacts of one type and side within 16 layout pixels share one symbol sized by
-  their number (1, 2-4, 5+; *ours*) with the count, so a convoy shows as the group the crew
+  (100) contacts of one type and side within 16 layout pixels (`GROUP_RADIUS_PX`, *guess*: no data value) share one symbol sized by their number against the data's `Single` / `Small` / `Medium` / `Large Contact Min Size` (stock 1/3/7/13, OAE and GWX 1/4/8/16; single and small share the small art, medium and large take `MatSymb` slots 2 and 3: *ours*) with the count, so a convoy shows as the group the crew
   sees. A current single contact gets a 10-minute course vector when
   `MapRealism::contact_vectors` allows. The TDC's target carries the selection ring. With
   the realism option **No map contact update** (`PlayerView.realism.no_map_update`; its
@@ -225,8 +224,8 @@ the TDC's target, turned to its course (`ui/hud/map-and-sheets.md`).
 2242-2256) are resolved once when the page binds (`opensh_ui::hud::MapTool::from_layout_name`)
 and come as `HudCommand::MapTool` to `MapState::press_tool`: Zoom in, Zoom out, Waypoints (plot course),
 Ruler, Range (compass), Marks, Angle (protractor), Eraser, Clear map (removes the drawings
-and finished torpedo tracks; the plotted course stays, as observed), Help (the tool helper: the
-tool's next step beside the cursor). Without the page: OpenSH's strip at the top right
+and finished torpedo tracks; the plotted course stays, as observed), the navigation map's Help (tooltip 2256, the tool helper: the
+tool's next step beside the cursor); the attack map page's one button (named `Help`, tooltip 2244 "Bearing tool", resolved by the tooltip, `MapTool::Bearing`) draws a line with its range and bearing as the ruler does (*ours*: its behaviour is not observed). Every tooltip is the layout's `ToolTipText` shown from the menu strings. Without the page: OpenSH's strip at the top right
 (`+`, `-`, Boat, the tools, To TDC); also Ctrl+key. Marks, lines, circles and the course
 are kept in `MapState` for the whole patrol (the game session). A chosen tool stays in
 hand until another is chosen; its picture from `Menu/MouseCurs` (`Mouse.cfg` names and hot

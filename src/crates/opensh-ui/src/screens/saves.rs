@@ -44,6 +44,12 @@ pub mod strings {
     pub const OVERWRITE: u32 = 1958;
     /// Delete game save?
     pub const DELETE_QUESTION: u32 = 1959;
+    /// Loading this game save will delete all saves related with it, after this entry.
+    /// Are you sure?
+    pub const LOAD_DELETES_LATER: u32 = 94;
+    /// Deleting this game save will delete all saves related with it, after this entry.
+    /// Are you sure?
+    pub const DELETE_DELETES_LATER: u32 = 1778;
     /// Nothing to load.
     pub const NOTHING: u32 = 157;
 }
@@ -85,6 +91,33 @@ pub fn list_files(dir: &Path, extension: &str) -> Vec<SavedPatrol> {
         .collect();
     found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.name.cmp(&b.1.name)));
     found.into_iter().map(|(_, s)| s).collect()
+}
+
+/// The saves related with `saves[selected]` and made after it: those of the same run (the
+/// host names a save's run, [`super::FrontEndData::save_run`]) that are newer in the list
+/// (newest first). A save the host cannot name a run for has no related saves.
+pub fn later_in_run(
+    saves: &[SavedPatrol],
+    selected: usize,
+    run_of: &dyn Fn(&Path) -> Option<String>,
+) -> Vec<PathBuf> {
+    let Some(run) = saves.get(selected).and_then(|s| run_of(&s.path)) else {
+        return Vec::new();
+    };
+    saves[..selected]
+        .iter()
+        .filter(|s| run_of(&s.path).as_deref() == Some(run.as_str()))
+        .map(|s| s.path.clone())
+        .collect()
+}
+
+/// Removes the files of `paths` (a failure is logged).
+fn remove_all<'a>(paths: impl IntoIterator<Item = &'a Path>) {
+    for p in paths {
+        if let Err(e) = std::fs::remove_file(p) {
+            tracing::warn!("deleting {}: {e}", p.display());
+        }
+    }
 }
 
 /// A free name `Patrol <n>` (the name box takes ten characters).
@@ -298,9 +331,19 @@ impl Screen for PauseMenu {
 pub struct LoadSaves {
     saves: Vec<SavedPatrol>,
     selected: usize,
+    /// The later saves of the selected one's run, found when a question is asked.
+    later: Vec<PathBuf>,
 }
 
 impl LoadSaves {
+    /// The later saves of the selected one's run (none without a host that names runs).
+    fn find_later(&self, cx: &ScreenCtx<'_>) -> Vec<PathBuf> {
+        match cx.data.save_run {
+            Some(run_of) => later_in_run(&self.saves, self.selected, &run_of),
+            None => Vec::new(),
+        }
+    }
+
     fn list(&mut self, cx: &mut ScreenCtx<'_>) {
         self.saves = cx
             .data
@@ -349,17 +392,35 @@ impl Screen for LoadSaves {
             }
             UiEvent::Clicked(id) => match text_of(cx, id) {
                 Some(strings::LOAD_SAVE) => {
-                    if let Some(s) = self.saves.get(self.selected) {
+                    let Some(s) = self.saves.get(self.selected) else {
+                        return Nav::Stay;
+                    };
+                    self.later = self.find_later(cx);
+                    if self.later.is_empty() {
                         cx.emit(Action::LoadGame(s.path.clone()));
+                        return Nav::Stay;
                     }
-                    Nav::Stay
+                    Nav::Ask(Dialog {
+                        tag: "load",
+                        title: String::new(),
+                        text: cx.string(strings::LOAD_DELETES_LATER),
+                        buttons: vec![cx.string(front::YES), cx.string(front::NO)],
+                    })
                 }
-                Some(strings::DELETE) if !self.saves.is_empty() => Nav::Ask(Dialog {
-                    tag: "delete",
-                    title: String::new(),
-                    text: cx.string(strings::DELETE_QUESTION),
-                    buttons: vec![cx.string(front::YES), cx.string(front::NO)],
-                }),
+                Some(strings::DELETE) if !self.saves.is_empty() => {
+                    self.later = self.find_later(cx);
+                    let text = if self.later.is_empty() {
+                        strings::DELETE_QUESTION
+                    } else {
+                        strings::DELETE_DELETES_LATER
+                    };
+                    Nav::Ask(Dialog {
+                        tag: "delete",
+                        title: String::new(),
+                        text: cx.string(text),
+                        buttons: vec![cx.string(front::YES), cx.string(front::NO)],
+                    })
+                }
                 _ if cx.is_named(id, "BackB") => Nav::Pop,
                 _ => Nav::Stay,
             },
@@ -368,14 +429,24 @@ impl Screen for LoadSaves {
     }
 
     fn dialog(&mut self, cx: &mut ScreenCtx<'_>, tag: &'static str, button: usize) -> Nav {
-        if tag == "delete"
-            && button == 0
-            && let Some(s) = self.saves.get(self.selected)
-        {
-            if let Err(e) = std::fs::remove_file(&s.path) {
-                tracing::warn!("deleting {}: {e}", s.path.display());
+        let later = std::mem::take(&mut self.later);
+        let Some(s) = self.saves.get(self.selected).cloned() else {
+            return Nav::Stay;
+        };
+        if button != 0 {
+            return Nav::Stay;
+        }
+        match tag {
+            "delete" => {
+                remove_all(later.iter().map(PathBuf::as_path).chain([s.path.as_path()]));
+                self.list(cx);
             }
-            self.list(cx);
+            // The later saves of the run go, then the save loads.
+            "load" => {
+                remove_all(later.iter().map(PathBuf::as_path));
+                cx.emit(Action::LoadGame(s.path));
+            }
+            _ => {}
         }
         Nav::Stay
     }
@@ -384,6 +455,119 @@ impl Screen for LoadSaves {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn later_saves_of_the_same_run_follow_the_selected_one() {
+        let s = |n: &str| SavedPatrol {
+            path: PathBuf::from(n),
+            name: n.into(),
+        };
+        // Newest first: d, c, b, a. Runs: a and b and d are one run, c another.
+        let saves = [s("d"), s("c"), s("b"), s("a")];
+        let run_of = |p: &Path| Some(if p.ends_with("c") { "other" } else { "one" }.to_string());
+        assert_eq!(
+            later_in_run(&saves, 3, &run_of),
+            vec![PathBuf::from("d"), PathBuf::from("b")]
+        );
+        assert_eq!(later_in_run(&saves, 2, &run_of), vec![PathBuf::from("d")]);
+        assert!(later_in_run(&saves, 0, &run_of).is_empty(), "the newest");
+        assert!(
+            later_in_run(&saves, 1, &run_of).is_empty(),
+            "alone in its run"
+        );
+        assert!(
+            later_in_run(&saves, 3, &|_| None).is_empty(),
+            "no run named"
+        );
+    }
+
+    #[test]
+    fn deleting_and_loading_remove_the_later_saves_after_the_question() {
+        use crate::Ui;
+        use crate::assets::{FontStore, TextureStore};
+        use crate::placement::Viewport;
+        use crate::screens::{FrontEndData, ScreenStack};
+        use crate::tree::{CanvasPolicy, UiTree};
+        use opensh_formats::menu::{MenuLayout, StringTable};
+
+        const L: &str = "[Main groups and pages]\r\nGroupsNo=2\r\n1=3E;Page LoadInMission\r\n\
+            2=10;Page message\r\n\r\n\
+            [G3E I1]\r\nType=1027\r\nItemID=0x3E000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+            [G3E I2]\r\nType=1032\r\nItemID=0x3E000001\r\nParentID=0x3E000000\r\nPos=0,700,200,40\r\nText=1715\r\n\
+            [G3E I3]\r\nType=1032\r\nItemID=0x3E000002\r\nParentID=0x3E000000\r\nPos=0,600,200,40\r\nText=1716\r\n\
+            [G10 I1]\r\nType=1026\r\nItemID=0x10000000\r\nParentID=0x0\r\nPos=320,468,0,0\r\n\
+            [G10 I2]\r\nType=1029\r\nItemID=0x64\r\nParentID=0x10000000\r\nPos=0,0,300,100\r\n\
+            [G10 I3]\r\nType=1032\r\nItemID=0x7\r\nParentID=0x10000000\r\nPos=0,-110,64,32\r\n\
+            [G10 I4]\r\nType=1032\r\nItemID=0x8\r\nParentID=0x10000000\r\nPos=70,-110,64,32\r\n";
+        const S: &[u8] =
+            b"10=Yes\r\n11=No\r\n94=Load asks\r\n1715=Delete Save\r\n1716=Load Save\r\n\
+            1778=Delete asks\r\n1959=Delete one?\r\n";
+        let dir = std::env::temp_dir().join(format!("opensh_saves_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ui = Ui {
+            vfs: opensh_vfs::Vfs::default(),
+            tree: UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto),
+            strings: StringTable::parse(S),
+            own: StringTable::default(),
+            textures: TextureStore::default(),
+            fonts: FontStore::default(),
+            help: Default::default(),
+        };
+        let vp = Viewport::new(1024, 768);
+        // Three saves a (oldest), b, c in one run, written one after the other.
+        let make = || {
+            for n in ["a", "b", "c"] {
+                std::fs::write(dir.join(format!("{n}.patrol")), n).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+        };
+        let data = || FrontEndData {
+            saves_dir: Some(dir.clone()),
+            save_run: Some(|_| Some("run".to_string())),
+            ..Default::default()
+        };
+        // Delete asks 1778 and takes the later saves along; the oldest is the last row.
+        make();
+        let page = |selected| {
+            Box::new(LoadSaves {
+                selected,
+                ..Default::default()
+            })
+        };
+        let mut s = ScreenStack::new(&mut ui, data(), page(2));
+        s.draw(&mut ui, vp);
+        let del = s.item_by_text(&ui, strings::DELETE).expect("Delete Save");
+        s.click_item(&mut ui, del);
+        assert_eq!(s.dialog().expect("question").text, "Delete asks");
+        s.draw(&mut ui, vp);
+        let yes = s.dialog_button(&ui, 0).expect("Yes");
+        s.click_item(&mut ui, yes);
+        assert_eq!(list_files(&dir, EXTENSION).len(), 0, "all three went");
+        // Loading asks 94, and No leaves everything.
+        make();
+        let mut s = ScreenStack::new(&mut ui, data(), page(1));
+        s.draw(&mut ui, vp);
+        let load = s.item_by_text(&ui, strings::LOAD_SAVE).expect("Load Save");
+        let out = s.click_item(&mut ui, load).expect("on screen");
+        assert!(out.is_empty());
+        assert_eq!(s.dialog().expect("question").text, "Load asks");
+        s.draw(&mut ui, vp);
+        let no = s.dialog_button(&ui, 1).expect("No");
+        s.click_item(&mut ui, no);
+        assert_eq!(list_files(&dir, EXTENSION).len(), 3);
+        // Yes removes the later saves and loads the chosen one.
+        let mut s = ScreenStack::new(&mut ui, data(), page(1));
+        s.draw(&mut ui, vp);
+        let load = s.item_by_text(&ui, strings::LOAD_SAVE).expect("Load Save");
+        s.click_item(&mut ui, load);
+        s.draw(&mut ui, vp);
+        let yes = s.dialog_button(&ui, 0).expect("Yes");
+        let out = s.click_item(&mut ui, yes).expect("on screen");
+        assert_eq!(list_files(&dir, EXTENSION).len(), 2, "the newest went");
+        assert!(matches!(out.as_slice(), [Action::LoadGame(p)] if p.ends_with("b.patrol")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn new_names_skip_taken_ones() {

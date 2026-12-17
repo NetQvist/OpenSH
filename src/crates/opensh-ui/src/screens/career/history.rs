@@ -1,5 +1,8 @@
 use super::*;
 
+/// The patrol history page's "View Captain's Log" button (menu string 34).
+const VIEW_LOG: u32 = 34;
+
 /// Patrol history (`Page_patrolHist`): the patrols and the selected one's report. Opened
 /// by the game after a patrol (`office_after`: Back then opens the office).
 #[derive(Debug)]
@@ -112,13 +115,23 @@ impl Screen for PatrolHistory {
             cx.state
                 .select_row(list, (n > 0).then_some(self.selected), 1);
         }
-        // "View Captain's Log" is not implemented.
-        let log = cx.item_by_text(34, Some(ItemKind::Button));
-        cx.show(log, false);
+        // "View Captain's Log" opens the career's history page when the game has a career
+        // desk to read it from.
+        let log = cx.item_by_text(VIEW_LOG, Some(ItemKind::Button));
+        cx.show(log, career_desk(cx.data).is_some());
         self.show(cx);
     }
 
     fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
+        if let UiEvent::Clicked(id) = *event
+            && text_of(cx, id) == Some(VIEW_LOG)
+            && career_desk(cx.data).is_some()
+        {
+            return Nav::Push(Box::new(super::super::career_desk::LogPageScreen::new(
+                self.career.path.clone(),
+                super::super::career_desk::LogPage::History,
+            )));
+        }
         if let UiEvent::Selected { item, row } = *event
             && cx.is_named(item, "Patrols")
         {

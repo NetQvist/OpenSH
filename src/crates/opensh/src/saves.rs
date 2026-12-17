@@ -187,6 +187,30 @@ pub fn saves_dir(config: Option<&Path>) -> Option<PathBuf> {
     Some(dir.join(SAVES_FOLDER))
 }
 
+/// The run a save belongs to, for the load and delete questions that take the later saves
+/// of the same run along (menu strings 94 and 1778): the scenario it is rebuilt from (the
+/// `[patrol]` source and seed, not its title) and a career patrol's career file. Saves
+/// of one game, made one after another, share it; `None` for a file that is not a save.
+pub fn run_of(path: &Path) -> Option<String> {
+    let text = opensh_save::read_text(path).ok()?;
+    run_of_text(&text)
+}
+
+/// [`run_of`] on the text of a save.
+pub fn run_of_text(text: &str) -> Option<String> {
+    let doc = SaveDoc::parse(text);
+    let p = doc.section(PATROL_SECTION)?;
+    let mut key: Vec<String> = p
+        .entries()
+        .filter(|(k, _)| *k != "Title")
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+    if let Some(file) = doc.section(CAREER_SECTION).and_then(|s| s.get("File")) {
+        key.push(format!("career={file}"));
+    }
+    Some(key.join(";"))
+}
+
 /// The file of save `name` in `dir` (the name made safe for a file name).
 pub fn save_path(dir: &Path, name: &str) -> PathBuf {
     let stem: String = name

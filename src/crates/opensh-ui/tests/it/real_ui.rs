@@ -361,3 +361,37 @@ fn real_ui_main_menu_entries_and_version() {
         }
     }
 }
+
+/// A page's background (`Back`, the page-sized picture) fills the page's canvas in every
+/// set: 1024x768 in stock, 1920x1080 on the mods' pages, which lay out on the wide canvas.
+#[test]
+#[ignore]
+fn real_ui_page_backgrounds_fill_their_canvas() {
+    for (label, vfs) in data_sets() {
+        let ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let pages: Vec<usize> = ui.tree.page_list().map(|(n, _)| n).collect();
+        let mut backs = 0;
+        for p in pages {
+            let canvas = ui.tree.canvas(p);
+            for n in ui.tree.subtree(p) {
+                let item = &ui.tree.layout.items[n];
+                if item.name.as_deref() != Some("Back") {
+                    continue;
+                }
+                let Some(r) = ui.tree.nodes[n].rect else {
+                    continue;
+                };
+                backs += 1;
+                let (w, h) = (r.w, r.h);
+                let expected = if label == "stock" {
+                    Canvas::STOCK
+                } else {
+                    Canvas::WIDE
+                };
+                assert_eq!((w, h), (expected.width, expected.height), "[{label}] {n}");
+                assert_eq!(canvas, expected, "[{label}] page of item {n}");
+            }
+        }
+        assert!(backs >= 7, "[{label}] {backs} backgrounds");
+    }
+}

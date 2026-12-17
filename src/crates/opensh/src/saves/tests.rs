@@ -170,3 +170,32 @@ fn notepad_and_selection_round_trip() {
     assert_eq!(pad3.range, pad.range);
     assert_eq!(fire3, fire);
 }
+
+#[test]
+fn a_run_ignores_the_title_and_tells_scenarios_and_careers_apart() {
+    let save = |seed: u32, title: &str, career: Option<&str>| {
+        let mut t =
+            format!("[patrol]\nSource=builtin\nScenario=slice\nSeed={seed}\nTitle={title}\n");
+        if let Some(f) = career {
+            t.push_str(&format!("[game career]\nFile={f}\n"));
+        }
+        t
+    };
+    let a = run_of_text(&save(7, "first", None));
+    assert!(a.is_some());
+    assert_eq!(
+        a,
+        run_of_text(&save(7, "later", None)),
+        "the title is not part of it"
+    );
+    assert_ne!(
+        a,
+        run_of_text(&save(8, "first", None)),
+        "another seed, another run"
+    );
+    assert_ne!(
+        run_of_text(&save(7, "x", Some("one.career"))),
+        run_of_text(&save(7, "x", Some("two.career")))
+    );
+    assert_eq!(run_of_text("[sim]\nTick=1\n"), None, "no [patrol]");
+}

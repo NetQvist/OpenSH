@@ -226,7 +226,8 @@ pub(super) fn map_buttons(tree: &UiTree, page: NodeIndex, hot: &mut HashMap<Item
                 opensh_formats::menu::ItemKind::Button | opensh_formats::menu::ItemKind::CheckBox
             ) {
                 let name = find::name(tree, n);
-                let cmd = match super::super::MapTool::from_layout_name(name) {
+                let tip = tree.layout.items[n].tooltip_text;
+                let cmd = match super::super::MapTool::from_button(name, tip) {
                     Some(tool) => HudCommand::MapTool(tool),
                     None => HudCommand::UnknownMapButton(name.to_string()),
                 };
