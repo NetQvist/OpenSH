@@ -234,6 +234,12 @@ fn shade(in: VsOut) -> Shaded {
         }
     }
     if eye_underwater(view_dir) {
+        // Particles above the sea's mean level (spray off the crests) are air-side: from
+        // below, their part under a crest stood in front of the surface in full daylight, a
+        // sharp white half-disc cut by the wave; the surface hides the rest.
+        if frame.water.y > 0.5 && in.world.y >= frame.water.z {
+            return Shaded(vec4<f32>(0.0), 0.0);
+        }
         return Shaded(vec4<f32>(rgb * a, a * in.light.w), a);
     }
     // Weather fog between the particle and the eye (weather.wgsl).

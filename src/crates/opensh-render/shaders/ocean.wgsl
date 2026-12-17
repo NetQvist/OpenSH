@@ -648,9 +648,25 @@ fn sky_radiance(dir: vec3<f32>, cone: f32) -> vec3<f32> {
 // its `CloudsReflection`) or the cloud deck and the fog as the sky pass draws them over the
 // picture (sky.wgsl).
 fn data_sky_reflected(dir: vec3<f32>, cone: f32) -> vec3<f32> {
+    return data_sky_over(ds_reflection(dir), dir, cone);
+}
+
+// The data's sky seen up through the surface from under water: the sky picture itself, not
+// the reflection picture, whose painted sun-glint streak every wave facet in Snell's window
+// showed again as a flat white blob (the sun's own spot is `underside`'s lobe).
+fn sky_from_below(dir: vec3<f32>, cone: f32) -> vec3<f32> {
+    if frame.sun_illuminance.w >= 0.5 && frame.data_sky.tiles.w > 0.5
+        && frame.data_sky.halo_color.w > 0.5 {
+        return data_sky_over(ds_sky(dir), dir, cone);
+    }
+    return sky_radiance(dir, cone);
+}
+
+// The data's dome picture `pic` along `dir` over the night sky's glow, with the haze band,
+// the cloud layer or deck and the fog as the sky pass draws them.
+fn data_sky_over(pic: vec4<f32>, dir: vec3<f32>, cone: f32) -> vec3<f32> {
     let w = frame.weather;
     let el = degrees(asin(clamp(dir.y, -1.0, 1.0)));
-    let pic = ds_reflection(dir);
     var sky = pic.rgb * pic.a + wx_night_sky_mean() * (1.0 - pic.a);
     sky = mix(sky, frame.data_sky.band_color.rgb, ds_band(el));
     if wx_layer_on() {
@@ -1326,7 +1342,7 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
         let tt = normalize(t);
         let f = fresnel_water(max(dot(tt, n_up), 0.0));
         let a2 = clamp(unresolved + ocean.micro.x + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
-        let sky = sky_radiance(normalize(vec3<f32>(tt.x, max(tt.y, 0.0), tt.z)), REFLECTION_CONE * sqrt(a2));
+        let sky = sky_from_below(normalize(vec3<f32>(tt.x, max(tt.y, 0.0), tt.z)), REFLECTION_CONE * sqrt(a2));
         let l = frame.sun_dir.xyz;
         let a2s = a2 + UNDERSIDE_SUN_SPREAD;
         let lobe = exp(-max(1.0 - dot(tt, l), 0.0) / a2s) / (TAU * a2s);
@@ -1340,12 +1356,15 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
     }
     if foam > 0.0 {
         let e = frame.sun_color.rgb * max(frame.sun_dir.y, 0.0) + PI * frame.sky_color.rgb;
-        var lit = wakes.foam[5].rgb * UNDERSIDE_FOAM_GAIN * e / PI * water_light(dist);
-        // At most UNDERSIDE_FOAM_OVER_WATER times as bright as the water beside it (a set
-        // whose under-water wake colour is near white drew white blotches overhead).
-        let cap = UNDERSIDE_FOAM_OVER_WATER * luminance(color);
-        lit *= min(1.0, cap / max(luminance(lit), 1e-6));
-        color = mix(color, lit, foam);
+        let lit = wakes.foam[5].rgb * UNDERSIDE_FOAM_GAIN * e / PI * water_light(dist);
+        // Foam only lightens the water behind it, in that water's hue: the lit foam's colour
+        // through tens of metres of water lost its red and read as saturated blue blotches
+        // over rough seas. Its brightness against the water's, from 1 (as bright) to at
+        // most UNDERSIDE_FOAM_OVER_WATER (a set whose under-water wake colour is near white
+        // drew white blotches overhead).
+        let water_l = max(luminance(color), 1e-6);
+        let gain = clamp(luminance(lit) / water_l, 1.0, UNDERSIDE_FOAM_OVER_WATER);
+        color = mix(color, color * gain, foam);
     }
     return water_fog(color, ray, dist);
 }

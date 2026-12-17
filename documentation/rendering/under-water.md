@@ -110,7 +110,9 @@ from the data ("From the data").
 - **The surface from below** (`ocean.wgsl`, `underside`): the wave normal (from the same
   filtered grids, half its slope, `UNDERSIDE_FLATTEN` 0.5: the original's underside shows
   broad soft streaks, ours at full slope a fine dark ripple) turned to the water side; inside Snell's window (refraction from
-  IOR 1.34) the sky along the refracted ray and the sun as a lobe of the pixel's slope
+  IOR 1.34) the sky along the refracted ray (with the data's sky its sky picture,
+  `sky_from_below`, not the sea's reflection picture, whose painted sun-glint streak every
+  wave facet showed again as a flat white blob) and the sun as a lobe of the pixel's slope
   variance, times `(1 − F)·n²` (radiance gains n² entering the denser medium); outside it
   total internal reflection of the water below (its glow, `water_glow` as for surfaces);
   Fresnel by Schlick on the air-side angle. The window's light is `UNDERSIDE_WINDOW_GAIN`
@@ -123,16 +125,20 @@ from the data ("From the data").
   `ShipWakeUnderWaterColor` (`effects/wake-foam-trail.md`, "Foam from below"); the
   whitecaps are the same patches as seen from above (`whitecaps`, `ocean.md` "whitecaps",
   at their opacity there, `WHITECAP_OPACITY` 0.5) in the same colour and light, one foam
-  layer with the wake's (the larger cover): pale over the dark surface outside the window
-  (at most `UNDERSIDE_FOAM_OVER_WATER` 1.6 times the water beside it), a shadow where they
-  hide the window. The foam's rows of the wake uniforms are written whenever they change,
+  layer with the wake's (the larger cover). Foam only lightens the water behind it, in that
+  water's hue: its brightness against the water's from 1 to at most
+  `UNDERSIDE_FOAM_OVER_WATER` 1.6 (the lit foam's own colour, through tens of metres of
+  water, lost its red and drew saturated blue blotches over a 14 m/s sea). The foam's rows of the wake uniforms are written whenever they change,
   with or without wakes (`pass/ocean/foam.rs`, `write_wakes`). Then the water between
   camera and surface (`water_fog`), the foam with the rest: the wake fades into the
   water's colour with the distance like the hulls and the surface beside it. Waves
   break the window's edge into soft patches. Before, looking straight up from the boat's
   depth showed the window as a blown-out white disc with a hard ragged rim over a black
   surround, the same size at any depth; along the water the
-  surface's streaks are as before (`tools/local/uwhull/`).
+  surface's streaks are as before (`tools/local/uwhull/`). Particles above the sea's mean
+  level (spray off the crests) are not drawn with the eye under water (`effects.wgsl`):
+  their part under a crest stood in front of the surface in full daylight, a sharp white
+  half-disc cut by the wave.
 - Particles below the surface are dimmed by the water above them and, seen from below,
   fogged by the water between them and the eye (no weather fog there).
 - **Sun under water** (`forward.wgsl`, `water_sun`): below the surface the direct sun
