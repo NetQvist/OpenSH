@@ -289,6 +289,37 @@ pub struct EffectsTracker {
     /// Each hull's last cut against the drawn sea ([`EffectsTracker::last_cut`]; behind a
     /// lock: [`EffectsTracker::build`] takes `&self`).
     cuts: CutLock,
+    /// The damage zones' named effects of the data ([`EffectsTracker::set_zone_effects`]).
+    zone_names: Vec<(String, opensh_render::DataEffectId)>,
+    /// Zone effects playing on ships ([`ZoneFx`]).
+    zone_fx: Vec<ZoneFx>,
+    /// Zone effect names already reported as unknown.
+    zone_unknown: HashSet<String>,
+}
+
+/// A damage zone's named effect playing on a ship (`SimEventKind::ZoneEffect`): placed at
+/// the zone and carried with the hull. A later line of the same zone takes over from it
+/// (`twoteam/behaviour_spec_two_team.md` 6.6 (A)): `end` is when that happened.
+#[derive(Debug, Clone, PartialEq)]
+struct ZoneFx {
+    unit: UnitId,
+    zone: u16,
+    effect: opensh_render::DataEffectId,
+    /// Where it began (mission frame) until [`ZoneFx::offset`] is worked out.
+    position: DVec3,
+    /// The place in the ship's own frame, taken from the first snapshot that has the unit.
+    offset: Option<Vec3>,
+    start: f64,
+    /// When a higher line of the zone took over (`INFINITY`: not yet).
+    end: f64,
+    seed: u32,
+}
+
+impl ZoneFx {
+    fn over(&self, now: f64) -> bool {
+        now >= self.end
+            || now - self.start > f64::from(PointEffectKind::Data(self.effect).duration())
+    }
 }
 
 /// The hulls' last cuts behind a lock (cloned by value).
@@ -569,6 +600,16 @@ impl EffectsTracker {
         self.streams.lock().set_seed(seed);
     }
 
+    /// Takes the damage zones' named effects of the data (`DataEffectSet::zone_effects`).
+    pub fn set_zone_effects(&mut self, names: Vec<(String, opensh_render::DataEffectId)>) {
+        self.zone_names = names;
+    }
+
+    /// Zone effects still playing (for tests and the HUD).
+    pub fn zone_effect_count(&self) -> usize {
+        self.zone_fx.len()
+    }
+
     /// The simulation's sea (cheap: shared), whose samplers the look-back uses while its
     /// sea state is the drawn one's (else it builds its own from the seed).
     pub fn set_sea(&mut self, sea: &opensh_sim::sea::Sea) {
@@ -653,6 +694,7 @@ pub fn use_data_effects(
     combat: &mut crate::combat::CombatTracker,
 ) {
     effects.set_charge_effects(set.roles.charges);
+    effects.set_zone_effects(set.zone_effects.clone());
     effects.set_torpedo_bubbles(set.roles.torpedoes.clone());
     combat.set_data_effects(set.roles.clone(), set.durations());
 }

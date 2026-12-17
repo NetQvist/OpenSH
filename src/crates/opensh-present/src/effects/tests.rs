@@ -1128,3 +1128,91 @@ fn a_bow_up_boat_s_bow_crosses_first() {
     // The drawn plan, the steady waves on the part that pierces the sea.
     assert!(c.wet[1] > c.wet[0]);
 }
+
+fn zone_event(t: u64, unit: u32, zone: u16, name: &str, at: DVec3) -> SimEvent {
+    SimEvent {
+        tick: Tick(t),
+        kind: SimEventKind::ZoneEffect {
+            unit: UnitId(unit),
+            zone,
+            position: at,
+            name: name.into(),
+        },
+    }
+}
+
+#[test]
+fn a_zone_effect_rides_the_ship_and_a_higher_line_takes_over() {
+    let mut tracker = EffectsTracker::default();
+    tracker.set_zone_effects(vec![
+        ("#dc_bubbles".into(), opensh_render::DataEffectId(0)),
+        (
+            "#Small_splinter_explosion".into(),
+            opensh_render::DataEffectId(1),
+        ),
+    ]);
+    let mut ship = unit(5, UnitKind::Ship, 5.0, 0.0);
+    ship.heading = 0.0;
+    let snap0 = snap(100, vec![ship.clone()]);
+    tracker.on_events(&[
+        zone_event(100, 5, 2, "#dc_bubbles", DVec3::new(0.0, 0.0, -10.0)),
+        // An unknown name is skipped.
+        zone_event(100, 5, 2, "#nothing_like_it", DVec3::ZERO),
+    ]);
+    tracker.observe(&snap0);
+    assert_eq!(tracker.zone_effect_count(), 1);
+    // The ship has moved 20 m on: the effect is still 10 m ahead of its centre.
+    ship.position = DVec3::new(0.0, 0.0, -20.0);
+    let t0 = Tick(100).seconds();
+    let b = build(&tracker, &[ship.clone()], t0 + 1.0);
+    assert_eq!(b.points.len(), 1);
+    assert!((b.points[0].position.z + 30.0).abs() < 1e-3);
+    // The same zone's higher line replaces it.
+    tracker.on_events(&[zone_event(
+        102,
+        5,
+        2,
+        "#Small_splinter_explosion",
+        DVec3::ZERO,
+    )]);
+    let b = build(&tracker, &[ship], Tick(102).seconds() + 1.0);
+    assert_eq!(b.points.len(), 1);
+    assert_eq!(
+        b.points[0].kind,
+        PointEffectKind::Data(opensh_render::DataEffectId(1))
+    );
+}
+
+#[test]
+fn a_cargo_explosion_plays_its_effect_scaled_by_the_zone_size() {
+    let mut tracker = EffectsTracker::default();
+    tracker.set_zone_effects(vec![(
+        "#Splinter_explosion".into(),
+        opensh_render::DataEffectId(3),
+    )]);
+    let kind = |name: &str| SimEventKind::CargoExplosionEffect {
+        unit: UnitId(5),
+        position: DVec3::new(1.0, 2.0, 3.0),
+        effect: name.into(),
+        size: 8.0,
+        reach: 100.0,
+    };
+    tracker.on_events(&[
+        SimEvent {
+            tick: Tick(10),
+            kind: kind("#splinter_explosion"),
+        },
+        // An unknown name plays nothing.
+        SimEvent {
+            tick: Tick(10),
+            kind: kind("#nothing_like_it"),
+        },
+    ]);
+    assert_eq!(tracker.bursts.len(), 1);
+    let b = &tracker.bursts[0];
+    assert_eq!(
+        b.kind,
+        PointEffectKind::Data(opensh_render::DataEffectId(3))
+    );
+    assert!((b.strength - 2.0).abs() < 1e-6);
+}

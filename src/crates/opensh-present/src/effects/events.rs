@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Edge of a zone box (m) at which a cargo explosion's effect plays at its authored size
+/// (*our choice*: the specification names no scale).
+const CARGO_EFFECT_SIZE: f64 = 4.0;
+
 impl EffectsTracker {
     fn burst(
         &mut self,
@@ -27,6 +31,24 @@ impl EffectsTracker {
         crate::launch::record(&mut self.launches, events);
         for e in events {
             let t = e.tick.seconds();
+            if let SimEventKind::ZoneEffect {
+                unit,
+                zone,
+                position,
+                name,
+            } = &e.kind
+            {
+                self.start_zone_effect(*unit, *zone, *position, name, t);
+            }
+            if let SimEventKind::CargoExplosionEffect {
+                position,
+                effect,
+                size,
+                ..
+            } = &e.kind
+            {
+                self.start_cargo_explosion(*position, effect, *size, t);
+            }
             match e.kind {
                 SimEventKind::TorpedoHit {
                     position,
@@ -134,5 +156,59 @@ impl EffectsTracker {
                 _ => {}
             }
         }
+    }
+
+    /// A ship's cargo explosion plays the cargo's own effect (`Zones.cfg` `AmmoExplosion` /
+    /// `FuelExplosion`, `twoteam/behaviour_spec_two_team.md` 6.8 (D/A)) at the zone, scaled by
+    /// the zone box's size ([`CARGO_EFFECT_SIZE`] metres = the effect as authored: *our
+    /// choice*, the spec gives no scale). A name the library lacks is logged once.
+    fn start_cargo_explosion(&mut self, position: DVec3, name: &str, size: f64, t: f64) {
+        let Some(effect) = self
+            .zone_names
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, id)| *id)
+        else {
+            if self.zone_unknown.insert(name.to_ascii_lowercase()) {
+                tracing::warn!("cargo effect {name}: not in the particle library; not shown");
+            }
+            return;
+        };
+        let scale = (size / CARGO_EFFECT_SIZE).clamp(0.5, 3.0) as f32;
+        self.burst(PointEffectKind::Data(effect), position, false, t, scale);
+    }
+
+    /// A damage zone's named effect starts: the data's effect of that name, at the zone on
+    /// the ship. The zone's earlier effect ends (a higher line takes over, no dice;
+    /// `twoteam/behaviour_spec_two_team.md` 6.6 (A)); a name the particle library lacks is
+    /// logged once.
+    fn start_zone_effect(&mut self, unit: UnitId, zone: u16, position: DVec3, name: &str, t: f64) {
+        let Some(effect) = self
+            .zone_names
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, id)| *id)
+        else {
+            if self.zone_unknown.insert(name.to_ascii_lowercase()) {
+                tracing::warn!("zone effect {name}: not in the particle library; not shown");
+            }
+            return;
+        };
+        for old in &mut self.zone_fx {
+            if old.unit == unit && old.zone == zone && old.end > t {
+                old.end = t;
+            }
+        }
+        self.count = self.count.wrapping_add(1);
+        self.zone_fx.push(ZoneFx {
+            unit,
+            zone,
+            effect,
+            position,
+            offset: None,
+            start: t,
+            end: f64::INFINITY,
+            seed: self.count.wrapping_mul(0x9E37_79B9),
+        });
     }
 }

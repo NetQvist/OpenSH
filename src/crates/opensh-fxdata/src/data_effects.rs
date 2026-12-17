@@ -123,6 +123,53 @@ pub struct DataEffectSet {
     pub slick: Option<DataEffectId>,
     /// The burning ships' fires ([`FIRE_SMALL`], [`FIRE_BIG`]).
     pub ship_fire: ShipFireEffects,
+    /// The damage zones' named effects (the `#name` of every non-fire `Effect<n>` line of
+    /// `Zones.cfg` the particle library has), by library name.
+    pub zone_effects: Vec<(String, DataEffectId)>,
+}
+
+/// The damage zones' effect file (`Effect<n>=#<name>, <percent>` lines).
+const ZONES_CFG: &str = "data/Zones.cfg";
+
+/// The distinct `#name`s of the effect lines of a `Zones.cfg` other than the fire links
+/// (the fire model plays those), in file order.
+pub fn zone_effect_names(zones: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for line in zones.lines() {
+        let line = line.split(';').next().unwrap_or("").trim();
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        // The cargo explosions' effects (`[Global Params]` `AmmoExplosion=#..`,
+        // `FuelExplosion=#..`) are registered with the zones'.
+        let key = key.trim().to_ascii_lowercase();
+        if !(key.starts_with("effect") || key == "ammoexplosion" || key == "fuelexplosion") {
+            continue;
+        }
+        // An OAE line may repeat `Effect1=` inside its value.
+        let value = value.rsplit('=').next().unwrap_or("");
+        let name = value.split(',').next().unwrap_or("").trim();
+        if name.len() < 2
+            || !name.starts_with('#')
+            || name.eq_ignore_ascii_case(FIRE_SMALL)
+            || name.eq_ignore_ascii_case(FIRE_BIG)
+            || names.iter().any(|n| n.eq_ignore_ascii_case(name))
+        {
+            continue;
+        }
+        names.push(name.to_string());
+    }
+    names
+}
+
+impl DataEffectSet {
+    /// The registered zone effect called `name` (any letter case).
+    pub fn zone_effect(&self, name: &str) -> Option<DataEffectId> {
+        self.zone_effects
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, id)| *id)
+    }
 }
 
 /// The particle library's small fire, the damage zones' fire link (`Zones.cfg`
@@ -363,6 +410,18 @@ impl DataEffectSet {
             small: fire(FIRE_SMALL),
             big: fire(FIRE_BIG),
         };
+        // The damage zones' other named effects (splinter blasts, oil traces, bubbles, smoke,
+        // flares), the names the set's `Zones.cfg` uses.
+        if let Ok(bytes) = vfs.read(ZONES_CFG) {
+            for name in zone_effect_names(&String::from_utf8_lossy(&bytes)) {
+                let Some(node) = library.node_by_name(&name).map(|n| n.id) else {
+                    continue;
+                };
+                if let Some(id) = b.effect(cache, &library, node) {
+                    b.set.zone_effects.push((name, id));
+                }
+            }
+        }
         // The torpedoes' bubbles (`crate::torpedo_bubbles`).
         let torpedoes = crate::torpedo_bubbles::read(vfs, cache, &mut |cache, scene, node| {
             b.effect(cache, scene, node)
@@ -741,5 +800,15 @@ mod tests {
         // A star shell listed first at its bore still gives way to the flak burst.
         let links = [(0.088, star), (0.088, aa), (0.02, aa)];
         assert_eq!(flak_links(&links), vec![(0.02, aa), (0.088, aa)]);
+    }
+
+    #[test]
+    fn zone_effect_names_skip_fires_and_repeats() {
+        let cfg = "[Load]\nEffect1=#Fire_small, 40\nEffect2=#Small_splinter_explosion, 100\n\
+                   [Hold]\nEffect1=#small_splinter_explosion, 50\nEffect2=#dc_bubbles, 10\nEffect3=nothing\n";
+        assert_eq!(
+            zone_effect_names(cfg),
+            vec!["#Small_splinter_explosion", "#dc_bubbles"]
+        );
     }
 }

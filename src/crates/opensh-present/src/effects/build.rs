@@ -171,6 +171,7 @@ impl EffectsTracker {
         self.build_spent(input, &mut out);
         self.build_fires(input, &mut out);
         self.build_bursts(input, &mut out);
+        self.build_zone_fx(input, &mut out);
         out
     }
 
@@ -624,6 +625,29 @@ impl EffectsTracker {
                 age: age as f32,
                 strength: b.strength,
                 seed: b.seed,
+            });
+        }
+    }
+
+    /// The damage zones' named effects, carried with their ships.
+    fn build_zone_fx(&self, input: &EffectsInput<'_>, out: &mut EffectsBuffers) {
+        for z in &self.zone_fx {
+            let age = input.time - z.start;
+            if age < 0.0 || z.over(input.time) {
+                continue;
+            }
+            let mut p = z.position;
+            if let (Some(offset), Some(pose)) =
+                (z.offset, opensh_sim::pose::pose_in(input.poses, z.unit))
+            {
+                p = pose_point(pose, offset);
+            }
+            out.points.push(PointEffect {
+                kind: PointEffectKind::Data(z.effect),
+                position: (p - input.origin).as_vec3(),
+                age: age as f32,
+                strength: 1.0,
+                seed: z.seed,
             });
         }
     }

@@ -14,6 +14,7 @@ impl EffectsTracker {
         self.observe_spent(snap, now);
         self.observe_trails(snap, now);
         self.bursts.retain(|b| !b.over(now));
+        self.observe_zone_fx(snap, now);
         // A hit no loss followed within the window no longer matters.
         self.hits
             .retain(|_, (t, _)| now >= *t && now - *t <= BREAK_BURST_WINDOW);
@@ -208,6 +209,22 @@ impl EffectsTracker {
                 || trail.len() > MAX_TRAIL_POINTS
             {
                 trail.pop_back();
+            }
+        }
+    }
+}
+
+impl EffectsTracker {
+    /// Ties each new zone effect to its ship (its place in the ship's own frame from the
+    /// first snapshot that has the ship) and drops the finished ones and those of ships
+    /// that are gone.
+    fn observe_zone_fx(&mut self, snap: &Snapshot, now: f64) {
+        self.zone_fx
+            .retain(|z| !z.over(now) && snap.unit(z.unit).is_some());
+        for z in self.zone_fx.iter_mut().filter(|z| z.offset.is_none()) {
+            if let Some(u) = snap.unit(z.unit) {
+                let rot = opensh_sim::pose::pose_rotation(u.heading, u.pitch, u.roll);
+                z.offset = Some(rot.inverse() * (z.position - u.position).as_vec3());
             }
         }
     }

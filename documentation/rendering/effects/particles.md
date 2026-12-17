@@ -320,3 +320,25 @@ for every surface hull, not only the nearest (`opensh_render::effects::hull_spra
   keeps a bright spot at its stem and stern at convoy distances.
 - **Cost**: the boat at flank about 2,060 sprites (bow, stern, exhaust), a convoy of 40
   ships at 1–8 km 320 more; 0.33 ms of CPU for the 41 hulls (release build).
+
+## Damage zone effects
+
+The non-fire `Effect<n>=#name, percent` lines of `Zones.cfg` (splinter blasts, oil traces,
+bubbles; smoke and flares in OAE) are registered with the weapons' effects
+(`DataEffectSet::zone_effects`, `opensh_fxdata::data_effects::zone_effect_names`). On a
+`ZoneEffect` event the effects tracker plays the effect as a point effect (`PointEffectKind::Data`)
+at the zone, placed each frame from the ship's pose, for the effect's duration; a later line
+of the same zone ends the earlier one. See `simulation/fires.md`, "Named effects".
+
+
+### Cargo explosions
+
+`zone_effect_names` also registers the set's `[Global Params]` `AmmoExplosion` and
+`FuelExplosion` names (stock and OAE both; GWX has no fuel line). On a
+`CargoExplosionEffect` event the tracker plays that effect as a point effect
+(`PointEffectKind::Data`) at the zone's centre in the mission frame (it does not ride the hull:
+the blast is short), scaled by `size / 4 m` clamped to 0.5 to 3 (*our choice*: the
+specification gives no scale; `twoteam/behaviour_spec_two_team.md` 6.8 (D/A)). An unknown name
+is logged once and skipped. Ship fires are drawn from the snapshot's fire spots, one per
+zone, so a repeated `FireStarted` with a new kind replaces the zone's fire without a second
+one.
