@@ -165,8 +165,12 @@
     (`Renderer::step_scene_upload`, 1.5 ms budget while playing, unlimited when loading;
     one area at a time); the finished scene is drawn as instances relative to the frame's
     origin; squares beyond 45 km are released (an upload under way is cancelled).
+  - Forests (`land/forests.rs`, `rendering/forests.md`): the patches of the mission day's
+    terrain types stamped in 2 km blocks within the trees' 10 km range on a "forests"
+    worker thread; the tree kit uploaded once a slice per frame; the trees drawn as
+    instances with the harbours.
   - Loading: the loading screen waits (at most 30 s) until the terrain around the start is
-    built and uploaded and the harbour squares near it are uploaded; headless stills wait
+    built and uploaded and the harbour squares and forest blocks near it are uploaded; headless stills wait
     for all of it (at most 120 s). `--no-land` turns it off.
 - **Unit models stream by range** (`World::set_focus`, `MODEL_LOAD_RANGE` 30 km,
   `MODEL_KEEP_RANGE` 40 km): the window loads a unit's model (and the loading screen waits)

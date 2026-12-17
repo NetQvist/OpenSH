@@ -45,7 +45,9 @@ Constants that observation could confirm, by priority: `open-values.md`.
     bow-high break sheet (`rendering/hulls-in-water.md`, "Not yet"); foam lingering after crests (`rendering/effects/particles.md`);
     light tracks, other boats' crews (`rendering/animation.md`); the glass sheet's middle discs
     (`rendering/state-materials.md`); physical light units, local exposure
-    (`rendering/lighting.md`). S–M each; `opensh-render`, `opensh-app`.
+    (`rendering/lighting.md`); forests: a graphics-menu setting, a cross-fade or impostors
+    far away, the cost not measured, the harbours' trees still without leaves (the leaf colour key
+    only in the forest kit) (`rendering/forests.md`, "Not yet"). S–M each; `opensh-render`, `opensh-app`.
 21. **Settings:** particles other than the bursts (smoke and fire emitters, the
     data's effects, hull spray, the combat's and the sinkings' particles) carry no velocity yet
     and count only by the reactive mask (`rendering/temporal.md`, "Motion vectors", 6); HDR
@@ -154,12 +156,15 @@ Gathered from the blocked items above; answers go to `notes/observed/` and then 
   of TABs in a help line is spaced; whether keys work behind it (expected, not tested).
 - Credits: what the list holds (the data's `credits.crd` cannot be read).
 - Sound: music situation choice and order; the voice variants.
-- The moon at night: one observation of 15 January 1941, 22:00 shows a moon from the bridge,
-  another at the same time shows none (OpenSH follows the no-moon reading,
-  `rendering/weather.md`).
+- The moon at night: the moon is a picture that lights nothing in stock and GWX and fades in
+  once the sun is more than about 10° below the horizon (twoteam/behaviour_spec_two_team.md
+  5.5 (A); the picture is drawn from the data's phase atlas, `rendering/sky.md`); the
+  observation of 15 January 1941, 22:00 shows no moonlit scene, which agrees; whether the
+  moon picture itself shows at that hour from the bridge is not observed (to observe).
+  OAE's own moonlight: how it looks in the original is not observed.
 - The WATCH view (3725): what it shows, if the original has it at all.
-- Weather (`open-values.md`, all ours): whether the original's fog lies in banks or is even;
-  whether a ship is sighted farther against the afterglow after sunset or in the moon's path
+- Weather (`open-values.md`, all ours): the fog is uniform and follows the sky, and there are no fronts or patches
+  (twoteam/behaviour_spec_two_team.md 5.2, 5.3 (A); to observe); whether a ship is sighted farther against the afterglow after sunset or in the moon's path
   on the sea than on the dark side; whether air patrols still come in a storm, in heavy rain
   or under a low deck; when the radar screen fills with sea or rain clutter and whether a
   periscope or snorkel is lost in it.

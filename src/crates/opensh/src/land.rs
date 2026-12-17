@@ -35,8 +35,10 @@ use opensh_world::{LandCover, Locations, TerrainDatabase};
 use crate::session::MissionInfo;
 use crate::view::ViewFrame;
 
+mod forests;
 mod sites;
 
+pub use forests::Forests;
 pub use sites::{SiteModels, site_model};
 
 /// Side of a harbour area (map metres): half a degree.
@@ -322,6 +324,8 @@ pub struct Land {
     terrain: TerrainStream,
     harbours: HashMap<AreaKey, Slot>,
     worker: HarbourWorker,
+    /// Trees on the land near the eye; `None` if the worker did not start.
+    forests: Option<Forests>,
     last: StreamFrame,
     /// Updates so far.
     frames: u64,
@@ -388,6 +392,9 @@ impl Land {
             TerrainStream::default_workers(),
         );
         let worker = HarbourWorker::spawn(data.clone())?;
+        let forests = Forests::spawn(data.clone(), mmdd)
+            .inspect_err(|e| tracing::warn!("land: no forests: {e:#}"))
+            .ok();
         tracing::info!("land: ground textures for {mmdd:04} in {look:.2?}");
         Ok(Land {
             data,
@@ -395,6 +402,7 @@ impl Land {
             terrain,
             harbours: HashMap::new(),
             worker,
+            forests,
             last: StreamFrame::default(),
             frames: 0,
         })
@@ -428,6 +436,9 @@ impl Land {
         };
         self.step_harbour_upload(renderer, budget);
         self.release_far_harbours(renderer, eye);
+        if let Some(f) = &mut self.forests {
+            f.update(renderer, eye, budget, None);
+        }
         Ok(())
     }
 
@@ -452,6 +463,9 @@ impl Land {
                 .terrain
                 .wait(renderer, eye, step, UploadCap::UNLIMITED)?;
             self.receive_harbours(Some(step));
+            if let Some(f) = &mut self.forests {
+                f.update(renderer, eye, Duration::MAX, Some(step));
+            }
         }
         if !self.ready() {
             tracing::warn!("land: still loading after {timeout:.0?}");
@@ -464,6 +478,7 @@ impl Land {
     pub fn ready(&self) -> bool {
         self.frames > 0
             && self.terrain.settled()
+            && self.forests.as_ref().is_none_or(Forests::ready)
             && !self
                 .harbours
                 .values()
@@ -482,6 +497,9 @@ impl Land {
                     ..*i
                 }));
             }
+        }
+        if let Some(f) = &self.forests {
+            f.draw(at, out);
         }
     }
 
@@ -540,6 +558,9 @@ impl Land {
     /// Frees the land's GPU resources (tiles, harbour scenes) and hides the terrain.
     pub fn release(self, renderer: &mut Renderer) {
         self.terrain.release(renderer);
+        if let Some(f) = self.forests {
+            f.release(renderer);
+        }
         for slot in self.harbours.into_values() {
             match slot {
                 Slot::Ready(a) => renderer.release_scene(a.scene),

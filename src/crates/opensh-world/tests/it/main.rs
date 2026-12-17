@@ -4,5 +4,6 @@
 //! nextest filters and `tools/test.py area` rely on.
 #![allow(clippy::float_cmp, clippy::unwrap_used)]
 
+mod real_forests;
 mod real_storm;
 mod real_world;

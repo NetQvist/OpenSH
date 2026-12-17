@@ -14,6 +14,7 @@
 //! | [`tiles`] | terrain tiles for rendering: LOD quadtree selection, tile meshes with the waterline |
 //! | [`streamer`] | [`TerrainStreamer`]: tiles built on worker threads, draw list with fallbacks |
 //! | [`landcover`] | terrain types (`TerrainTypes.raw`) and their seasonal ground textures (`Terrain.cfg`) |
+//! | [`forests`] | vegetation patches (`Terrain/Forests`) and their stamping onto the land |
 //! | [`locations`] | ports and settlements (`Locations.cfg`) |
 //!
 //! Everything here is `Send + Sync` or single-owner and free of global state, so terrain
@@ -22,6 +23,7 @@
 
 pub mod coast;
 pub mod environment;
+pub mod forests;
 pub mod landcover;
 pub mod locations;
 pub mod overview;
@@ -40,8 +42,9 @@ use opensh_vfs::VfsError;
 
 pub use coast::Coastline;
 pub use environment::{
-    EnvColorSet, EnvColors, FogDistance, SeaConstants, UnderwaterConstants, WaveBand,
+    EnvColorSet, EnvColors, FogDistance, SeaConstants, SeaFoam, UnderwaterConstants, WaveBand,
 };
+pub use forests::{ForestPatch, ForestRules, ForestSet, PlacedTree};
 pub use landcover::{LandCover, TerrainTexturing};
 pub use locations::{Location, Locations};
 pub use opensh_formats::bfd::CellId;

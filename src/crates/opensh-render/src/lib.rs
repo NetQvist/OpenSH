@@ -14,6 +14,7 @@
 //! | [`ocean`] | Sea surface input ([`OceanFrame`]) and quality settings |
 //! | [`terrain`] | Terrain height tiles ([`TerrainTileDesc`]), ground textures ([`TerrainLook`]), draw list ([`TerrainFrame`]) |
 //! | [`effects`] | Wakes, explosions, water columns, smoke and fire ([`EffectsFrame`]) |
+//! | [`forest`] | Forests: tree models drawn as instances with distance thinning ([`ForestBatch`]) |
 //! | [`combat`] | Gunfire and air combat: muzzle flashes, tracers, splashes, flak, falling bombs, propeller discs, crashes ([`CombatFrame`]) |
 //! | [`interior`] | Submarine interiors: interior frames ([`InteriorFrame`]), the room adapter ([`InteriorView`]) and look-around ([`InteriorCamera`]) |
 //! | [`sinking`] | Damaged, burning and sinking ships: hull halves, fire light, foam, bubbles, oil, debris ([`ShipsFrame`]) |
@@ -46,7 +47,6 @@
 mod batch;
 mod context;
 mod error;
-mod fog_patch_grid;
 mod frame_queue;
 mod gpu;
 mod gpu_timer;
@@ -71,6 +71,7 @@ pub mod data_sky;
 pub mod demo;
 pub mod effects;
 pub mod exposure;
+pub mod forest;
 pub mod graphics;
 pub mod hull_marks;
 pub mod hullwater;
@@ -118,6 +119,7 @@ pub use effects::{
 pub use effects::{HULL_SPRITES, HullEmitter, HullPart, HullSpray, HullSprayId, SprayScales};
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};
+pub use forest::{ForestBatch, ForestSettings, ForestTree};
 pub use gpu_timer::{GpuTimes, PASSES as GPU_PASSES};
 pub use graphics::{
     DEFAULT_PAPER_WHITE, GraphicsSettings, PAPER_WHITE_RANGE, PostAa, Reflections, UiFilter,
@@ -134,7 +136,7 @@ pub use interior::{
 pub use launch::{LaunchFrame, LaunchVisual};
 pub use ocean::{
     OceanBlend, OceanCascade, OceanFrame, OceanInputError, OceanSet, OceanSettings, OceanTexels,
-    OceanUploader, UnderwaterLook, WaterLook,
+    OceanUploader, UnderwaterLook, WaterLook, WhitecapFoam,
 };
 pub use pass::sun_shafts::SunShaftSettings;
 pub use renderer::{

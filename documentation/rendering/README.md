@@ -19,6 +19,7 @@ bloom, histogram auto-exposure, ACES tonemap (a neutral curve indoors), a compos
 | `ocean.md` | Rendering the ocean surface (the wave model itself is `documentation/ocean.md`). | changing how the sea is drawn. |
 | `reflections.md` | Reflections of hulls, buildings and the coast in the sea: the planar reflection pass, its lookup, settings, cost. | changing what the sea mirrors. |
 | `terrain.md` | Terrain rendering. | changing land drawing. |
+| `forests.md` | Forests: the data's vegetation patches stamped onto the land by terrain type and season, trees drawn as instances with distance thinning. | changing trees on the land. |
 | `under-water.md` | Under water: the water volume and its optics, the sun shafts (`pass/sun_shafts.rs`). | touching the submerged view. |
 | `effects/` | Effects: input and determinism (`README.md`), `wakes.md`, `wake-foam-trail.md`, `wake-wash-and-cost.md` (wakes, Kelvin waves, foam, trails, the hull wash), `particles.md` (explosions, columns, smoke, fire, storm spray), `quality-cost.md` (quality, cost, game mapping). | changing wakes or explosions, smoke, water columns, fire. |
 | `hulls-in-water.md` | Hulls in the water: the sea deforms round the hulls; surfacing and diving looks from each station's motion. | changing how hulls meet the sea. |
