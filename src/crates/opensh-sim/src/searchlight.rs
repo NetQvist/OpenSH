@@ -7,8 +7,11 @@
 //! - off by day; at night a light comes on when a contact its owner has **spotted** is
 //!   within [`REACH_M`], aims at the nearest such contact and sweeps back and forth around
 //!   it: ±[`SWEEP_VAGUE_DEG`] while the contact is only a vague sighting, ±[`SWEEP_FIRM_DEG`]
-//!   once it is firmly identified; it goes dark when nothing is left within reach;
-//!   a submarine gets a steady beam (twoteam/behaviour_spec_two_team.md 11.1 (A));
+//!   once it is firmly identified; it goes dark when nothing is left within reach; every
+//!   sea contact, a surfaced boat too, gets the sweep (the observation; it ranks above
+//!   twoteam/behaviour_spec_two_team.md 11.1 (A)'s steady beam on a submarine, and
+//!   twoteam/ai_escorts_spec_two_team.md 11.1 (A) agrees); an aircraft held by the
+//!   owner's sensors gets a steady beam (twoteam/ai_escorts_spec_two_team.md 11.1 (A));
 //! - the beam aims at the contact's last known position (the owner's held fix) and
 //!   the lamp trains and elevates at [`TRAIN_RATE_DEG_S`] within [`ELEVATION_MIN_DEG`]..
 //!   [`ELEVATION_MAX_DEG`]; a sweep runs at a rate drawn afresh at each re-aim;
@@ -239,7 +242,8 @@ pub fn update(state: &mut SimState) {
     }
     let dark = crate::land::dark(state);
     let tick = state.tick;
-    // The units a light can turn on (live ships and surfaced boats), gathered once.
+    // The units a light can turn on (live ships, surfaced boats and aircraft), gathered
+    // once.
     let candidates: Vec<UnitId> = if dark {
         state
             .live_ids()
@@ -250,6 +254,7 @@ pub fn update(state: &mut SimState) {
                     && match u.kind {
                         UnitKind::Ship => true,
                         UnitKind::Submarine => SubmarineParams::surfaced(&state.bodies[id.index()]),
+                        UnitKind::Aircraft => true,
                         _ => false,
                     }
             })
@@ -267,7 +272,7 @@ pub fn update(state: &mut SimState) {
         };
         let aim = target.and_then(|t| aim_point(state, &state.searchlights.lights[i], t));
         let from = origin(state, &state.searchlights.lights[i]).map(|o| o.0);
-        let steady = target.is_some_and(|t| state.units[t as usize].kind == UnitKind::Submarine);
+        let steady = target.is_some_and(|t| state.units[t as usize].kind == UnitKind::Aircraft);
         let seed = state.seed;
         let owner = UnitId(state.searchlights.lights[i].unit.unwrap_or(0));
         let l = &mut state.searchlights.lights[i];
@@ -557,11 +562,26 @@ mod tests {
     }
 
     #[test]
-    fn a_submarine_gets_a_steady_beam_trained_at_30_degrees_a_second() {
+    fn a_surfaced_boat_is_swept_an_aircraft_held_steady() {
         let mut s = scene(0.0, 1000.0);
         s.sensors.force_hold(UnitId(1), UnitId(0));
+        let offs = run(&mut s, 0, 200.0);
+        let widest = offs.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
+        assert!((widest - SWEEP_VAGUE_DEG).abs() < 2.0, "{widest}");
+        let mut s = scene(0.0, 1000.0);
+        s.units[0].kind = UnitKind::Aircraft;
+        s.bodies[0].position.y = 300.0;
+        s.sensors.force_hold(UnitId(1), UnitId(0));
         let offs = run(&mut s, 0, 20.0);
-        assert!(offs.iter().all(|a| a.abs() < 0.5));
+        assert!(offs.iter().all(|a| a.abs() < 0.5), "{offs:?}");
+    }
+
+    #[test]
+    fn a_beam_trains_at_30_degrees_a_second() {
+        let mut s = scene(0.0, 1000.0);
+        s.units[0].kind = UnitKind::Aircraft;
+        s.sensors.force_hold(UnitId(1), UnitId(0));
+        let _ = run(&mut s, 0, 20.0);
         // The target jumps to the other side: the beam follows no faster than 30 deg/s.
         s.bodies[0].position = DVec3::new(-1000.0, 0.0, 0.0);
         let mut last = beams(&s)[0].direction;

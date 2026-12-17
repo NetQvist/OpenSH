@@ -1,174 +1,162 @@
-//! Attack approaches: standing off, the depth-charge and hedgehog approaches and ramming
-//! (part of [`super`]).
+//! The attack run (twoteam/ai_escorts_spec_two_team.md 4 (A)) and ramming (part of
+//! [`super`]).
 
 use super::*;
 
-/// Keeps [`DIRECT_RANGE`] from the datum, bow on, slowly.
-pub(super) fn standoff(row: &mut Escort, body: &crate::state::Body, speed: f64) -> (f64, f64) {
-    let to = row.datum - body.position;
-    let d = horizontal_hypot(to);
-    if d > DIRECT_RANGE + 300.0 {
-        (bearing_of(to), speed)
-    } else if d < DIRECT_RANGE - 300.0 {
-        (bearing_of(to) + std::f64::consts::PI, speed)
-    } else {
-        (bearing_of(to), 0.6 * speed)
-    }
-}
-
-/// A depth-charge approach's inputs ([`charge_approach`]): the escort's body, the ASW
-/// configuration, the fix's age (s), the crew's aim rolls, the attack speed,
-/// the tick and the escort.
-#[derive(Clone, Copy)]
-pub(super) struct Approach<'a> {
-    pub(super) body: &'a crate::state::Body,
-    pub(super) cfg: &'a crate::asw::AswConfig,
-    pub(super) fix_age: f64,
-    pub(super) aim_roll: (f64, f64, f64),
-    pub(super) speed: f64,
-    pub(super) tick: Tick,
-    pub(super) id: UnitId,
-}
-
-/// The approach of a depth-charge attack: aim at the boat's position one run ahead (plus
-/// the crew's aim error: skill moves where the charges drop, not their depth), and start a
-/// run over it ([`Run`], rolled in [`run_patterns`]) once the escort is within
-/// [`OVER_RADIUS`] of it, holding the course across; then open out.
-pub(super) fn charge_approach(
-    row: &mut Escort,
-    a: &Approach,
-    events: &mut Vec<SimEvent>,
-) -> (f64, f64) {
-    let Approach {
-        body,
-        cfg,
-        fix_age,
-        aim_roll,
+/// The lead point of an attack: the contact's dead-reckoned position plus its remembered
+/// course times depth × skill × speed / [`LEAD_DIVISOR`] (4.1 (A); an elite crew leads a
+/// deep, moving boat by tens of metres, a green one aims almost at the boat, a boat on the
+/// surface gets no lead). Returns the point and the contact's remembered speed (m/s).
+pub(super) fn lead_point(row: &Escort, tick: Tick) -> (DVec3, f64) {
+    let (at, speed) = row.reckoned(tick);
+    let depth = row.depth.unwrap_or(0.0).max(0.0);
+    let dir = flat(row.velocity).normalize_or_zero();
+    (
+        at + dir * (depth * row.skill.0 * speed / LEAD_DIVISOR),
         speed,
-        tick,
-        id,
-    } = *a;
-    // The charge's default depth and sink rate (the stock charge's without one).
-    let (default_depth, fall_speed) = row
-        .launchers
-        .iter()
-        .find(|l| l.ammo > 0 && l.kind != LauncherKind::Hedgehog)
-        .map_or_else(
-            || {
-                let d = crate::asw::DepthChargeParams::default();
-                (d.default_depth, d.fall_speed)
-            },
-            |l| (l.charge.default_depth, l.charge.fall_speed),
-        );
-    let depth = row.depth.unwrap_or(default_depth);
-    let to_datum = horizontal_hypot(row.datum - body.position);
-    let lead = fix_age + to_datum / speed + depth / fall_speed.max(0.1);
-    let miss = {
-        let a = aim_roll.0 * std::f64::consts::TAU;
-        heading_vector(a) * row.skill.aim_error() * aim_roll.1
-    };
-    let aim = flat(row.datum + row.velocity * lead + miss);
-    let dist = horizontal_hypot(aim - body.position);
-    if dist <= OVER_RADIUS && row.run.is_none() {
-        // Every few seconds against a fresh contact, half as often against an old one; a
-        // creeping attack spaces its charges along the track.
-        let base = if row.creeping {
-            CREEP_SPACING / speed.max(0.5)
-        } else {
-            cfg.drop_interval
-        };
-        let interval = if fix_age > FRESH_CONTACT {
-            base * OLD_CONTACT_SLOWER
-        } else {
-            base
-        };
-        let throwers = row
-            .launchers
-            .iter()
-            .filter(|l| l.kind == LauncherKind::Thrower && l.ammo > 0)
-            .count() as u32;
-        let racks: u32 = row
-            .launchers
-            .iter()
-            .filter(|l| l.kind == LauncherKind::Rack)
-            .map(|l| l.ammo)
-            .sum();
-        // The charges a run straight across would roll.
-        let across = (2.0 * OVER_RADIUS / (speed.max(0.5) * interval)).floor() as u32 + 1;
-        row.run = Some(Run {
-            aim,
-            dropped: 0,
-            thrown: throwers == 0,
-            next_drop: tick,
-            interval,
-        });
-        row.attacks += 1;
-        row.phase = Phase::Opening(aim, cfg.open_distance);
-        events.push(SimEvent {
-            tick,
-            kind: SimEventKind::DepthChargesInWater {
-                escort: id,
-                count: across.min(racks) + throwers,
-            },
-        });
-        (row.last_course.unwrap_or(body.heading), speed)
-    } else {
-        if age(tick, row.approach_since) > APPROACH_LIMIT && row.run.is_none() {
-            // Could not get there: run out and come in again.
-            row.phase = Phase::Opening(flat(body.position), cfg.open_distance);
-        }
-        (bearing_of(aim - body.position), speed)
-    }
+    )
 }
 
-/// The approach of a hedgehog attack: aim at the boat's position when the bombs reach
-/// it; fire when the aim point is at the throw range ahead (the salvo leaves in
-/// [`run_patterns`]).
-pub(super) fn hedgehog_approach(
+/// Helm and speed of an attacking escort (4.1–4.5 (A)): steer for the lead point, on an
+/// offset while 500 m to 3 km off when the leader's skill gives one; full speed when the
+/// contact is in sight or on radar, when the point is beyond [`FULL_SPEED_BEYOND`] and
+/// over the boat, else the boat's speed plus [`LISTEN_MARGIN`] (at least [`LISTEN_MIN`]);
+/// the first escort to have the point [`LEAD_AHEAD`] ahead within [`LEAD_RANGE`] takes the
+/// lead, the others so placed stop while it holds it; over the boat ([`OVER_BOX`]) the run
+/// starts ([`run_patterns`] rolls the charges) and the helm is held; a passed point is
+/// opened out from before the next run (*ours*). Fires the hedgehog in its window.
+pub(super) fn attack_steer(
     row: &mut Escort,
-    body: &crate::state::Body,
-    h: &Launcher,
-    fix_age: f64,
-    aim_roll: (f64, f64, f64),
-    speed: f64,
-    tick: Tick,
-) -> (f64, f64) {
-    let speed = speed.min(HEDGEHOG_SPEED);
-    let range = h.throw_range().max(50.0);
-    let depth = row.depth.unwrap_or(50.0);
-    let to_datum = horizontal_hypot(row.datum - body.position);
-    let run = (to_datum - range).max(0.0) / speed.max(0.5);
-    let lead = fix_age + run + depth / h.charge.fall_speed.max(0.1);
-    let miss = {
-        let a = aim_roll.0 * std::f64::consts::TAU;
-        heading_vector(a) * 0.5 * row.skill.aim_error() * aim_roll.1
-    };
-    let aim = flat(row.datum + row.velocity * lead + miss);
-    let to = aim - body.position;
-    let dist = horizontal_hypot(to);
-    let off = angle_diff(bearing_of(to), body.heading).abs();
-    if dist <= range + 15.0 && dist >= range - 60.0 && off < 20f64.to_radians() {
-        if let Some(l) = row
-            .launchers
-            .iter_mut()
-            .find(|l| l.kind == LauncherKind::Hedgehog && l.ammo > 0)
-        {
-            l.ammo -= 1;
+    s: &Situation,
+    ctx: &ThinkCtx,
+    (fresh_quality, _fix_age): (Option<u8>, f64),
+) -> (Helm, f64) {
+    let tick = ctx.tick;
+    let cfg = &ctx.cfg;
+    let body = s.body;
+    let full = s.full_speed.max(LISTEN_MIN.min(s.max_speed));
+    let (aim, boat_speed) = lead_point(row, tick);
+    if let Phase::Opening(from, distance) = row.phase {
+        if horizontal_hypot(from - body.position) >= distance {
+            row.phase = Phase::Approach;
+            row.approach_since = tick;
+        } else {
+            return (Helm::Course(bearing_of(body.position - from)), full);
         }
-        row.hedgehog_ready = Tick(tick.0 + (h.reload / DT) as u64);
-        row.hedgehog_salvos += 1;
-        row.pending_salvo = Some((aim, h.clone()));
-        row.phase = Phase::Opening(aim, 400.0);
-        (row.last_course.unwrap_or(body.heading), speed)
-    } else if dist < range - 60.0 {
-        row.phase = Phase::Opening(aim, 600.0);
-        (row.last_course.unwrap_or(body.heading), speed)
-    } else {
-        if age(tick, row.approach_since) > APPROACH_LIMIT {
-            row.phase = Phase::Opening(flat(body.position), 600.0);
-        }
-        (bearing_of(to), speed)
     }
+    let fwd = body.forward();
+    let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
+    let to = flat(aim - body.position);
+    let d = to.length();
+    let (ahead, side) = (to.dot(fwd), to.dot(right));
+
+    // 4.4 (A): one escort runs in, the others wait.
+    let window = d <= LEAD_RANGE && (LEAD_AHEAD.0..=LEAD_AHEAD.1).contains(&ahead);
+    if row.lead && (ahead <= -LEAD_PASSED || d > LEAD_RANGE) {
+        row.lead = false;
+    } else if !row.lead && window && !s.other_lead {
+        row.lead = true;
+    }
+    let wait = window && !row.lead && s.other_lead;
+
+    // Over the boat (4.5 (A)).
+    let over = ahead.abs() <= OVER_BOX && side.abs() <= OVER_BOX && !wait;
+    // A boat in sight near the surface is not depth-charged: the escort comes on.
+    let spare = s.in_sight && s.boat_depth.is_some_and(|d| d < NO_CHARGE_DEPTH);
+    let deep_water = s.water.is_none_or(|w| w > SHALLOW_WATER);
+    if over && !spare && deep_water {
+        if row.run.is_none() {
+            row.attacks += 1;
+            row.run = Some(Run {
+                aim,
+                dropped: 0,
+                next_drop: tick,
+                next_throw: tick,
+                hedgehog: false,
+            });
+        }
+    } else if row.run.is_some() {
+        row.run = None;
+    }
+    if let Some(run) = &mut row.run {
+        run.aim = aim;
+    }
+
+    // The hedgehog (4.5 (A)): the point within its window ahead.
+    let mut slowed = false;
+    if let Some(h) = row.hedgehog().cloned() {
+        let throw = h.throw_range();
+        let fired = row.run.is_some_and(|r| r.hedgehog);
+        if tick >= row.hedgehog_ready
+            && !fired
+            && !spare
+            && side.abs() <= HEDGEHOG_WINDOW
+            && (ahead - throw).abs() <= HEDGEHOG_WINDOW
+        {
+            if let Some(l) = row
+                .launchers
+                .iter_mut()
+                .find(|l| l.kind == LauncherKind::Hedgehog && l.ammo > 0)
+            {
+                l.ammo -= 1;
+            }
+            row.hedgehog_ready = Tick(tick.0 + (h.reload / DT) as u64);
+            row.hedgehog_salvos += 1;
+            row.pending_salvo = Some((aim, h.clone()));
+            if let Some(r) = &mut row.run {
+                r.hedgehog = true;
+            }
+        }
+        let since_salvo = h.reload - (row.hedgehog_ready.0.saturating_sub(tick.0) as f64 * DT);
+        slowed = row.hedgehog_salvos > 0 && since_salvo < HEDGEHOG_SLOW_TIME;
+    }
+
+    // Speed (4.3 (A)).
+    let seen = fresh_quality == Some(1);
+    let speed = if wait {
+        0.0
+    } else if slowed {
+        HEDGEHOG_SLOW_SPEED.min(s.max_speed)
+    } else if over || seen || d > FULL_SPEED_BEYOND {
+        full
+    } else {
+        (boat_speed + LISTEN_MARGIN)
+            .max(LISTEN_MIN)
+            .min(s.max_speed)
+    };
+
+    // The point passed: open out before the next run (*ours*).
+    if ahead <= -LEAD_PASSED && d <= LEAD_RANGE && !over {
+        row.phase = Phase::Opening(aim, cfg.open_distance);
+        row.run = None;
+        return (Helm::Course(body.heading), full);
+    }
+    if row.run.is_none() && age(tick, row.approach_since) > APPROACH_LIMIT && d > OVER_BOX {
+        // Could not get there: run out and come in again.
+        row.phase = Phase::Opening(flat(body.position), cfg.open_distance);
+        row.approach_since = tick;
+    }
+
+    // Helm: held amidships over the boat (4.5 (A)), an offset approach (4.2 (A)), or
+    // straight at the point.
+    if over || slowed {
+        return (Helm::Hold, speed);
+    }
+    let bearing = bearing_of(to);
+    let offset = s.rolls.0 < s.leader_skill - OFFSET_CHANCE_LESS;
+    if offset && (OFFSET_BAND.0..=OFFSET_BAND.1).contains(&d) {
+        let a = (OFFSET_DEG.0 + (OFFSET_DEG.1 - OFFSET_DEG.0) * s.rolls.1).to_radians();
+        // The target stays on the side it is on; it swings across when the point passes
+        // through the bow (the drawn side while it is dead ahead).
+        let rel = angle_diff(bearing, body.heading);
+        let side = if rel.abs() < 1e-3 {
+            if s.rolls.2 < 0.5 { 1.0 } else { -1.0 }
+        } else {
+            rel.signum()
+        };
+        return (Helm::Course(bearing - side * a), speed);
+    }
+    (Helm::Course(bearing), speed)
 }
 
 /// The course and flank speed to ram the escort's target if it is a surfaced submarine

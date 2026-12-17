@@ -241,6 +241,9 @@ pub struct Helmsman {
     depth_ordered: bool,
     /// The escort AI steers the unit for now (`asw`); orders resume afterwards.
     suspended: bool,
+    /// The rudder side held hard over while dodging a torpedo (not saved: a resumed game
+    /// orders it again).
+    dodging: Option<f64>,
 }
 
 impl Helmsman {
@@ -257,6 +260,7 @@ impl Helmsman {
             last_speed: None,
             depth_ordered: false,
             suspended: false,
+            dodging: None,
         }
     }
 }
@@ -382,28 +386,49 @@ fn roll_percent(seed: u64, tick: Tick, unit: UnitId, waypoint: usize) -> u8 {
     (z % 100) as u8
 }
 
-/// The course a unit's lookouts turn it to: combing the nearest torpedo wake they see
-/// heading for the hull (`weapons::wake`), if any.
-fn evasion(state: &SimState, id: UnitId) -> Option<f64> {
-    let heading = state.bodies.get(id.index())?.heading;
-    crate::weapons::wake::nearest_threat(state, id)
-        .map(|w| crate::weapons::wake::comb_course(heading, w.heading))
+/// How a unit's lookouts dodge the nearest torpedo they see heading for the hull
+/// (`weapons::wake`), if any: the rudder hard over away from it (the side, ±1) and full
+/// speed, ahead or astern as the ship was going (twoteam/ai_escorts_spec_two_team.md 6.3
+/// (A)). Full is the class telegraph's Ahead Full (*data*); a ship without one keeps its
+/// speed.
+fn evasion(state: &SimState, id: UnitId) -> Option<(f64, Option<f64>)> {
+    let body = state.bodies.get(id.index())?;
+    let w = crate::weapons::wake::nearest_threat(state, id)?;
+    let side =
+        crate::weapons::wake::dodge_side(body.heading, bearing_of(w.position - body.position));
+    let full = match &state.class_of(id).params {
+        ClassParams::Ship(p) => {
+            let f = p.telegraph.fraction(crate::command::EngineOrder::Full) * p.max_speed();
+            Some(if body.speed < 0.0 { -f } else { f })
+        }
+        _ => None,
+    };
+    Some((side, full))
 }
 
 /// Appends the orders AI-controlled units give this tick.
 pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<SimEvent>) {
     // The AI U-boats' tactics take their boats from the helmsmen first.
     boats::update(state, orders);
-    // Torpedo wakes seen heading for a hull: that ship combs the track (only while a
-    // torpedo runs at all, so the check costs nothing otherwise).
+    // Torpedo wakes seen heading for a hull: that ship turns hard away at full speed (only
+    // while a torpedo runs at all, so the check costs nothing otherwise).
     let torpedoes = state
         .units
         .iter()
         .any(|u| u.alive && u.kind == crate::state::UnitKind::Torpedo);
     let mut scratch = std::mem::take(&mut state.scratch.ai);
     let AiScratch {
-        evasions, runners, ..
+        evasions,
+        runners,
+        dropped,
+        ..
     } = &mut scratch;
+    // Ships out of the fight (twoteam/ai_escorts_spec_two_team.md 8.2 (A)) stop and steer
+    // no more.
+    refill(
+        dropped,
+        (0..state.ai.rows.len()).map(|i| crate::asw::dropped_out(state, UnitId(i as u32))),
+    );
     evasions.clear();
     if torpedoes {
         evasions.extend((0..state.ai.rows.len()).map(|i| {
@@ -470,6 +495,16 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         }
         if asw.controls(id) || convoy.steers(id) || ai.boats.controls(id) {
             h.suspended = true;
+            continue;
+        }
+        if dropped.get(index).copied().unwrap_or(false) {
+            if h.last_speed != Some(0.0) {
+                h.last_speed = Some(0.0);
+                orders.push(Order {
+                    unit: id,
+                    command: Command::Speed(0.0),
+                });
+            }
             continue;
         }
         // Out of play (`detail`) a ship moves once a second (`physics::kinematic`): its
@@ -635,10 +670,12 @@ fn alarm_with(state: &mut SimState, first: usize, events: &[SimEvent], scratch: 
 /// The helmsmen's and the alarm's per-tick buffers (`scratch`).
 #[derive(Default)]
 pub(crate) struct AiScratch {
-    /// Each unit's evasive course while a torpedo runs ([`update`]).
-    evasions: Vec<Option<f64>>,
+    /// Each unit's dodge while a torpedo runs: rudder side and full speed ([`update`]).
+    evasions: Vec<Option<(f64, Option<f64>)>>,
     /// Which units run from their threat ([`update`]).
     runners: Vec<bool>,
+    /// Which units are out of the fight ([`update`], `asw::dropped_out`).
+    dropped: Vec<bool>,
     /// The ships the alarm may alert, in id order, and the same as a mask ([`alarm`]).
     ships: Vec<UnitId>,
     is_ship: Vec<bool>,
@@ -647,12 +684,12 @@ pub(crate) struct AiScratch {
     threats: Vec<(UnitId, DVec3)>,
 }
 
-/// What the alarms change in a helmsman's steering ([`steer`]): an evasive course, a
-/// flank speed for an alerted merchant, and for an unarmed runner the course away from
-/// its threat (if near) with the zig-zag's offset.
+/// What the alarms change in a helmsman's steering ([`steer`]): a dodge (the rudder side
+/// and full speed), a flank speed for an alerted merchant, and for an unarmed runner the
+/// course away from its threat (if near) with the zig-zag's offset.
 #[derive(Debug, Clone, Copy)]
 struct Alarm {
-    evade: Option<f64>,
+    evade: Option<(f64, Option<f64>)>,
     flank: Option<f64>,
     run: Option<(Option<f64>, f64)>,
 }
@@ -733,14 +770,22 @@ fn steer(
         Some((flee, zig)) => (flee.unwrap_or(course) + zig).rem_euclid(std::f64::consts::TAU),
         None => course,
     };
-    // Combing a torpedo track overrides the route until the wake has passed; the route's
-    // course is ordered again afterwards (it differs from the last one ordered).
-    let course = evade.unwrap_or(course);
-    if h.last_course
-        .is_none_or(|c| angle_diff(course, c).abs() > COURSE_EPSILON)
-    {
-        h.last_course = Some(course);
-        emit(Command::Course(course));
+    // Dodging a torpedo (hard over away) overrides the route until the wake has passed;
+    // the route's course is ordered again afterwards.
+    if let Some((side, _)) = evade {
+        if h.dodging != Some(side) {
+            h.dodging = Some(side);
+            h.last_course = None;
+            emit(Command::Rudder(side * crate::physics::model::MAX_RUDDER));
+        }
+    } else {
+        h.dodging = None;
+        if h.last_course
+            .is_none_or(|c| angle_diff(course, c).abs() > COURSE_EPSILON)
+        {
+            h.last_course = Some(course);
+            emit(Command::Course(course));
+        }
     }
 
     // Exact leg speed (physics shows the nearest telegraph step); below the stop
@@ -751,6 +796,11 @@ fn steer(
         h.leg_speed
     };
     let speed = flank.map_or(speed, |f| f.max(speed));
+    let speed = match evade {
+        Some((_, Some(full))) if full < 0.0 => full,
+        Some((_, Some(full))) => full.max(speed),
+        _ => speed,
+    };
     if h.last_speed != Some(speed) {
         h.last_speed = Some(speed);
         emit(Command::Speed(speed));

@@ -542,8 +542,11 @@ fn stress_convoy_escort_regains_its_station_from_the_rejoin_boundary() {
 }
 
 #[test]
-fn a_1943_escort_calls_a_partner() {
-    let mut c = convoy(2, 2, 4, 7.0, 19_430_901, 22);
+fn a_convoy_escort_calls_a_partner() {
+    // twoteam/ai_escorts_spec_two_team.md 3.3, 3.4 (A): an escort that starts an attack
+    // brings free escorts of its group: four free escorts, the finder included, so 3
+    // attack (any year); the helpers call nobody.
+    let mut c = convoy(2, 2, 4, 7.0, 19_400_901, 22);
     let lead = c.escorts[0];
     let lp = c.state.bodies[lead.index()].position;
     let _boat = add_boat(
@@ -552,18 +555,29 @@ fn a_1943_escort_calls_a_partner() {
         90.0,
         2.0,
     );
-    c.run(1200.0, |_| {});
-    let called = c
-        .events
-        .iter()
-        .find_map(|e| match e.kind {
-            SimEventKind::EscortCalled { escort, by } => Some((escort, by)),
-            _ => None,
-        })
-        .expect("a partner was called");
-    eprintln!("{:?} called {:?}", called.1, called.0);
-    let p = c.state.asw.escort(called.0).unwrap();
-    assert_eq!(p.partner, Some(called.1));
+    let mut called = Vec::new();
+    for _ in 0..1200 {
+        c.run(1.0, |_| {});
+        called = c
+            .events
+            .iter()
+            .filter_map(|e| match e.kind {
+                SimEventKind::EscortCalled { escort, by } => Some((escort, by)),
+                _ => None,
+            })
+            .collect();
+        if !called.is_empty() {
+            break;
+        }
+    }
+    eprintln!("{called:?}");
+    let &(helper, by) = called.first().expect("a partner was called");
+    let p = c.state.asw.escort(helper).unwrap();
+    assert_eq!(p.partner, Some(by));
+    assert!(
+        called.iter().all(|&(_, b)| b == by) && called.len() <= 2,
+        "{called:?}"
+    );
 }
 
 fn single_escort(fit: AswFit, boat_at: DVec3, rating: i64) -> (SimState, UnitId, UnitId) {
@@ -667,8 +681,9 @@ fn star_shells_light_the_datum_at_night() {
     };
     events.push(hit);
     asw::update(&mut state, &mut events);
-    // 80 s while it hunts: the first shell goes up at once, the next only about ten minutes
-    // later (`asw::escort::STAR_INTERVAL`; twoteam/behaviour_spec_two_team.md 2.3 (A)).
+    // 80 s while it hunts: the first shell goes up at once (over the datum it runs to), the
+    // next at a random time, on average ten minutes later (`asw::escort::STAR_INTERVAL`;
+    // twoteam/ai_escorts_spec_two_team.md 3.5, 3.7 (A); this seed draws 76 s).
     // The shell burns for `asw::FLARE_TIME` (32 s): it lights the datum while it burns.
     let mut lit = 0.0;
     for _ in 0..(80 * 20) {
@@ -682,12 +697,15 @@ fn star_shells_light_the_datum_at_night() {
             lit = state.asw.illumination(position, state.tick);
         }
     }
-    let shells = events
+    let shells: Vec<(f64, UnitId)> = events
         .iter()
-        .filter(|e| matches!(e.kind, SimEventKind::StarShell { .. }))
-        .count();
-    eprintln!("{shells} star shells");
-    assert_eq!(shells, 1, "{shells}");
+        .filter_map(|e| match e.kind {
+            SimEventKind::StarShell { escort, .. } => Some((e.tick.seconds(), escort)),
+            _ => None,
+        })
+        .collect();
+    eprintln!("star shells {shells:?}");
+    assert!(shells[0].0 < 1.0 && shells.len() <= 2, "{shells:?}");
     assert!(lit > 0.5, "{lit}");
 }
 

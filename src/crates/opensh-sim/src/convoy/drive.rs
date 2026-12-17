@@ -260,6 +260,7 @@ pub(super) fn steer_members(
         let body = state.bodies[unit.index()];
         let escort = !merchant && is_escort(state, unit);
         let hunting = state.asw.controls(unit);
+        let dropped = crate::asw::dropped_out(state, unit);
         let flank = max_speed(state, unit);
         let share = speed_share(state, unit);
         // Courses and speeds are planned with the speed the ship can make now ...
@@ -269,6 +270,12 @@ pub(super) fn steer_members(
         let m = &mut c.members[k];
         if hunting {
             m.hunted = true;
+            continue;
+        }
+        // Out of the fight (twoteam/ai_escorts_spec_two_team.md 8.2 (A)): it leaves its
+        // station and stops (`ai::update` stops a ship that dropped out).
+        if dropped {
+            straggle.push(k);
             continue;
         }
         if m.hunted {

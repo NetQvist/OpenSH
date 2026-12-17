@@ -290,6 +290,11 @@ impl ConvoyState {
         })
     }
 
+    /// The ship a convoy forms on (its guide; the escort AI's group leader).
+    pub fn leader(&self, id: ConvoyId) -> Option<UnitId> {
+        self.convoys.get(id.0 as usize).map(|c| c.leader)
+    }
+
     /// How many convoys there are (formed so far; ids `0..count`).
     pub fn count(&self) -> usize {
         self.convoys.len()

@@ -913,69 +913,84 @@ fn electric_torpedoes_ran_deep_until_1942() {
 #[test]
 fn torpedoes_are_seen_only_close_steam_and_electric_alike() {
     use opensh_sim::weapons::{Propulsion, wake};
-    // twoteam/behaviour_spec_two_team.md 2.9 (A): a few hundred metres, never beyond about
-    // 600 m; the drive makes no difference. By day in a calm sea every lookout sees it
-    // from at least 180 m (`wake::SIGHT_MIN_SHARE`).
+    // twoteam/ai_escorts_spec_two_team.md 6.2 (A): never beyond about 600 m nor closer
+    // than 10 m; the drive makes no difference (twoteam/behaviour_spec_two_team.md 2.9 (A)).
     for propulsion in [Propulsion::Steam, Propulsion::Electric] {
-        for (range, seen) in [(170.0, true), (1200.0, false)] {
+        for range in [170.0, 1200.0] {
             let mut class = torpedo_class();
             if let ClassParams::Torpedo(p) = &mut class.params {
                 p.propulsion = propulsion;
             }
-            let (mut state, boat, ship) = scenario_with(
-                fit_of(class),
-                Some((DVec3::new(0.0, 0.0, -range), PI / 2.0, MERCHANT)),
-            );
-            launch(&mut state, boat, vec![], 0.0);
-            let mut events = Vec::new();
-            for _ in 0..20 {
-                step(&mut state, &[], &mut events);
-            }
-            let s = wake::sighted_torpedoes(&state, ship.unwrap());
-            assert_eq!(!s.is_empty(), seen, "{propulsion:?} {range}: {s:?}");
-            if seen {
-                assert!(s[0].threat && s[0].time_to_closest > 0.0, "{s:?}");
-                let comb = wake::comb_course(PI / 2.0, s[0].heading);
-                assert!(
-                    (comb - PI / 2.0).abs() > 1.0,
-                    "turns onto the track: {comb}"
+            let mut seen_any = false;
+            for seed in 0..40 {
+                let (mut state, boat, ship) = scenario_with(
+                    fit_of(class.clone()),
+                    Some((DVec3::new(0.0, 0.0, -range), PI / 2.0, MERCHANT)),
                 );
+                state.seed = seed;
+                launch(&mut state, boat, vec![], 0.0);
+                let mut events = Vec::new();
+                for _ in 0..20 {
+                    step(&mut state, &[], &mut events);
+                }
+                let s = wake::sighted_torpedoes(&state, ship.unwrap());
+                if let Some(w) = s.first() {
+                    seen_any = true;
+                    assert!(w.distance <= wake::SIGHT_MAX && w.distance >= wake::SIGHT_MIN);
+                    assert!(w.threat && w.time_to_closest > 0.0, "{s:?}");
+                }
             }
+            assert_eq!(seen_any, range < 600.0, "{propulsion:?} {range}");
         }
     }
 }
 
 #[test]
-fn ships_comb_a_torpedo_wake_they_see() {
+fn ships_turn_hard_away_from_a_torpedo_they_see() {
     use opensh_sim::weapons::{Propulsion, wake};
     let mut class = torpedo_class();
     if let ClassParams::Torpedo(p) = &mut class.params {
         p.propulsion = Propulsion::Steam;
     }
-    let (mut state, boat, ship) = scenario_with(
-        fit_of(class),
-        Some((DVec3::new(0.0, 0.0, -170.0), PI / 2.0, MERCHANT)),
-    );
-    let ship = ship.unwrap();
-    launch(&mut state, boat, vec![], 0.0);
-    let mut events = Vec::new();
-    for _ in 0..20 {
-        step(&mut state, &[], &mut events);
+    // The first seed whose lookouts see the torpedo (6.2 (A): one draw per ship and
+    // torpedo).
+    for seed in 0..40 {
+        let (mut state, boat, ship) = scenario_with(
+            fit_of(class.clone()),
+            Some((DVec3::new(0.0, 0.0, -170.0), PI / 2.0, MERCHANT)),
+        );
+        state.seed = seed;
+        let ship = ship.unwrap();
+        launch(&mut state, boat, vec![], 0.0);
+        let mut events = Vec::new();
+        for _ in 0..20 {
+            step(&mut state, &[], &mut events);
+        }
+        let seen = wake::sighted_torpedoes(&state, ship);
+        let Some(w) = seen.first().filter(|w| w.threat) else {
+            continue;
+        };
+        let body = state.bodies[ship.index()];
+        let side = wake::dodge_side(
+            body.heading,
+            opensh_core::angle::bearing_of(w.position - body.position),
+        );
+        // A helmsman holding its course puts the rudder hard over away from it
+        // (twoteam/ai_escorts_spec_two_team.md 6.3 (A)).
+        state
+            .ai
+            .set_route(ship, opensh_sim::ai::Route::new(Vec::new(), 0.0));
+        let mut orders = Vec::new();
+        opensh_sim::ai::update(&mut state, &mut orders, &mut events);
+        assert!(
+            orders.iter().any(
+                |o| o.unit == ship && matches!(o.command, Command::Rudder(r) if r * side > 0.0)
+            ),
+            "{orders:?}"
+        );
+        return;
     }
-    let seen = wake::sighted_torpedoes(&state, ship);
-    assert!(seen.first().is_some_and(|w| w.threat), "{seen:?}");
-    let comb = wake::comb_course(state.bodies[ship.index()].heading, seen[0].heading);
-    // A helmsman holding its course turns to comb the track.
-    state
-        .ai
-        .set_route(ship, opensh_sim::ai::Route::new(Vec::new(), 0.0));
-    let mut orders = Vec::new();
-    opensh_sim::ai::update(&mut state, &mut orders, &mut events);
-    assert!(
-        orders.iter().any(|o| o.unit == ship
-            && matches!(o.command, Command::Course(c) if (c - comb).abs() < 1e-9)),
-        "{orders:?}"
-    );
+    panic!("no seed saw the torpedo");
 }
 
 /// Seconds until `tube` reports ready after both bow tubes 0 and 1 were fired together.

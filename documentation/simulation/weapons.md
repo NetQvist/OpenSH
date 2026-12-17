@@ -282,17 +282,21 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   linearly to 0 at 0.4 × wind (the period rates act through the pistols), and then runs at
   25 m (`wave_depth_fault`; `tuning::TorpedoTuning::wave_failure_chance`).
 - *Torpedoes seen by lookouts* (`weapons::wake`): a ship turns away from a torpedo only
-  when a lookout sees it, within a few hundred metres, never beyond about 600 m, much less
-  often at night or in a sea; steam and electric alike (twoteam/behaviour_spec_two_team.md
-  2.9 (A)). Per ship and torpedo one fixed draw decides whether its lookouts see it at all,
-  with the chance `sight_chance` = (0.2 + 0.8 daylight) × (1 − H_s / 4 m) (`NIGHT_SHARE`,
-  `LOST_IN_WAVES`, *guesses*), and a second the distance from which they do,
-  `sight_distance` = 0.3–1 × `SIGHT_MAX` 600 m (180–600 m; `SIGHT_MIN_SHARE` *guess*),
-  capped by the visibility. `wake::sighted_torpedoes(state, ship)` lists the running
-  torpedoes of any drive a live ship (or surfaced boat) sees, with the closest approach, its
-  time and a `threat` flag (passes within half the hull length + 30 m);
-  `wake::comb_course` is the turn that combs the track. The AI helmsmen comb the nearest
-  threatening torpedo they see ("AI"). The drive (`TorpedoParams::propulsion` from the
+  when a lookout sees it, never beyond about 600 m nor closer than 10 m, much less often at
+  night or in a sea, and × 0.4 on a ship busy with contacts (hunting, or holding a hostile
+  ship, boat or aircraft); steam and electric alike (twoteam/ai_escorts_spec_two_team.md
+  6.2 (A); twoteam/behaviour_spec_two_team.md 2.9 (A)). Per ship and torpedo one fixed draw
+  decides whether its lookouts see it at all, with the chance `sight_chance` = (0.2 + 0.8
+  daylight) × (1 − H_s / 4 m) (`NIGHT_SHARE`, `LOST_IN_WAVES`, *guesses*) × `BUSY_SHARE`,
+  and a second the distance from which they do, `sight_distance` = `SIGHT_MIN` 10 m to
+  `SIGHT_MAX` 600 m, drawn evenly (*ours*), capped by the visibility; one draw per pair
+  stands for the specification's single reaction to a torpedo already dodged.
+  `wake::sighted_torpedoes(state, ship)` lists the running torpedoes of any drive a live
+  ship (or surfaced boat) sees, with the closest approach, its time, a `threat` flag
+  (passes within half the hull length + 30 m) and a `first` flag (seen for the first time
+  this tick; a first sighting gives the escorts a contact, "Escorts", Torpedo alarm);
+  `wake::dodge_side` is the rudder side away from it. The AI helmsmen put the rudder hard
+  over away from the nearest threatening torpedo they see, at full speed (6.3 (A), "AI"). The drive (`TorpedoParams::propulsion` from the
   designation: `G7a` steam, `G7e`/`G7es` electric, `G7ut` turbine) still decides the
   visible surface wake (rendering).
 

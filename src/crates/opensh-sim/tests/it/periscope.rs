@@ -394,8 +394,11 @@ fn blur_speed_flags_the_view_and_night_visibility_shortens_sighting() {
     state.tuning.periscope_blur_speed = Some(5.0 * KNOT);
     assert!(!blurred(&state));
     // At night (daylight 0.1) an escort 400 m off spots a raised scope; halving night
-    // visibility hides it.
+    // visibility hides it. The escort's anti-submarine fit is taken off so it keeps its
+    // place: with it, its hydrophone hears the boat and it attacks at once, running over
+    // the scope.
     let (mut state, boat, escort) = scenario(400.0, 2.0);
+    opensh_sim::asw::set_fit(&mut state, escort, opensh_sim::asw::AswFit::default());
     state.sensors.environment.daylight = 0.1;
     state.tuning.night_visibility = 0.5;
     assert_eq!(sighted(state, boat, escort, 300.0), None, "night, halved");

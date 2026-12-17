@@ -282,8 +282,10 @@ fn escort_attack_run_drops_a_pattern_over_the_boat() {
 
 #[test]
 fn a_torpedo_hit_sends_the_escorts_to_a_rough_fix_one_at_a_time() {
-    // twoteam/behaviour_spec_two_team.md 2.3 (A): the fix lies 1.5–2.5 km from the victim,
-    // escorts go there (not to the wreck), the alarm spreads one escort at a time.
+    // twoteam/behaviour_spec_two_team.md 2.3 (A), twoteam/ai_escorts_spec_two_team.md 6.1,
+    // 2.11 (A): the fix lies 1.5–2.5 km from the victim, escorts go there (not to the
+    // wreck), the alarm spreads one escort per detection round (about a second), nearest
+    // first.
     let mut w = World::new(at(180.0, 15_000.0, 80.0), 0.0, 0.0, 0.0, Side::Allies);
     w.state.detail.set_force_full(true);
     let m = w.state.add_class(merchant_class());
@@ -322,7 +324,7 @@ fn a_torpedo_hit_sends_the_escorts_to_a_rough_fix_one_at_a_time() {
             w.state.asw.escort(second).unwrap().mode != EscortMode::Patrol
         })
         .expect("the second escort hears of it");
-    assert!((19.0..=22.0).contains(&t), "{t:.1} s");
+    assert!((0.9..=1.2).contains(&t), "{t:.1} s");
     let wreck = w.state.bodies[victim.index()].position;
     let a = w.state.asw.escort(first).unwrap();
     let b = w.state.asw.escort(second).unwrap();
@@ -926,10 +928,13 @@ fn hunt_after_loss(lost_contact_min: f64, date: u32, rating: i64) -> Option<f64>
             .is_some_and(|v| v.mode != EscortMode::Patrol)
     };
     w.run_until(300.0, hunting).expect("the escort hunts");
-    // It dives and slips away: far off, deep, stopped and silent.
-    w.state.bodies[w.boat.index()].position = DVec3::new(0.0, -150.0, 60_000.0);
-    w.state.bodies[w.boat.index()].speed = 0.0;
+    // It dives and slips away: deep, stopped and silent where it was, then far off once
+    // the lookouts have lost it (moved while still in sight, the lookouts would follow it
+    // there and the escort would run 60 km to the datum).
     let boat = w.boat;
+    let there = w.state.bodies[boat.index()].position;
+    w.state.bodies[boat.index()].position = DVec3::new(there.x, -150.0, there.z);
+    w.state.bodies[boat.index()].speed = 0.0;
     step(
         &mut w.state,
         &[
@@ -950,6 +955,8 @@ fn hunt_after_loss(lost_contact_min: f64, date: u32, rating: i64) -> Option<f64>
     );
     let from = w.events.len();
     let start = w.state.tick.seconds();
+    w.run(10.0);
+    w.state.bodies[boat.index()].position = DVec3::new(0.0, -150.0, 60_000.0);
     for _ in 0..20 * 4 * 3600 {
         step(&mut w.state, &[], &mut w.events);
         if w.events[from..]
@@ -1152,7 +1159,7 @@ fn depth_alone_does_not_hide_the_boat_slow_and_silent_does() {
 }
 
 /// A contact the hydrophone holds only for a moment (the boat heard as she slips past) is
-/// still investigated once the crew's reaction delay has run: it used to be forgotten the
+/// attacked at once and then searched at its last datum: it used to be forgotten the
 /// moment it faded.
 #[test]
 fn a_brief_hydrophone_contact_is_investigated() {
@@ -1164,10 +1171,14 @@ fn a_brief_hydrophone_contact_is_investigated() {
     w.state.bodies[boat.index()].position = at(180.0, 30_000.0, 60.0);
     w.state.bodies[boat.index()].speed = 0.0;
     let mode = |w: &World| w.state.asw.escort(escort).map(|v| v.mode);
-    assert_eq!(mode(&w), Some(asw::EscortMode::Patrol));
+    // Any sensor's contact brings an attack at once (twoteam/ai_escorts_spec_two_team.md
+    // 1.2, 3.4 (A): no reaction delay) ...
+    w.run_until(2.0, |w| mode(w) == Some(asw::EscortMode::Attack))
+        .expect("attacks the contact");
+    // ... and once the contact is only remembered, the plan becomes a search of it.
     let t = w
-        .run_until(120.0, |w| mode(w) == Some(asw::EscortMode::Investigate))
-        .expect("investigates the datum");
+        .run_until(300.0, |w| mode(w) == Some(asw::EscortMode::Investigate))
+        .expect("searches the datum");
     let datum = w.state.asw.escort(escort).unwrap().datum;
     println!("investigating after {t:.1} s, datum {datum:?}");
     assert!(

@@ -41,71 +41,34 @@ use crate::scratch::refill;
 use crate::state::{Body, ClassParams, Side, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
-/// Constants of the escort AI and the patterns. Defaults: data where it exists, else
-/// history or guesses (marked).
+/// Constants of the escort AI read from the data or ours (marked); the specification's
+/// numbers are constants in `escort` (twoteam/ai_escorts_spec_two_team.md).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AswConfig {
-    /// How long an escort hunts a lost contact before it resumes its route (s). *Data*:
-    /// `Sim.cfg [AI detection] Lost contact time` (15 min stock).
+    /// How long a lost contact is remembered (s). *Data*: `Sim.cfg [AI detection] Lost
+    /// contact time` (15 min stock, 30 OAE and GWX; twoteam/ai_escorts_spec_two_team.md
+    /// 2.9 (D)); with the crew's persistence also how long a search lasts (`escorts.md`,
+    /// Give up).
     pub lost_contact_time: f64,
-    /// Speed of the attack run (m/s). *Historical*: about 15 kt; capped at 80 % of the
-    /// escort's flank speed *(guess)*.
-    pub attack_speed: f64,
-    /// A hunting escort runs at its sprint speed (the ship's telegraph Ahead Full, *data*:
-    /// stock 0.94 of flank) while its datum is farther than this, in `Investigate` beyond
-    /// the hold-off and in an `Attack` approach (m). *Guess* (the hull needs about this
-    /// much to come down to the listening speed). Observed: a hunting warship is heard
-    /// "Moving Fast" (`Contacts.cfg [ContactSpeeds] Warship`: 19–35 kt).
-    pub run_distance: f64,
-    /// The listening speed (sweeping near a datum, searching, holding off) is the fastest
-    /// at which both the hydrophone and the sonar keep this share of their reach under
-    /// the data's own-speed terms (`Sim.cfg [Hydrophone]`/`[Sonar] Speed factor`;
-    /// [`listening_speed`]). *Guess*: 0.9 (stock 5.1 kn, OAE and GWX 6.8 kn; at 0.8, 8.1 kn
-    /// stock, a boat could trail a searching escort in its stern baffles, test
-    /// `real_academy_pinging_escort_finds_a_closing_boat`).
-    pub listening_reach: f64,
-    /// Interval between two charges rolled over the expected position against a fresh
-    /// contact (s; twice it against an old one). twoteam/behaviour_spec_two_team.md 2.4
-    /// (A): "every few seconds"; 3 s *guess*.
-    pub drop_interval: f64,
-    /// Distance past the aim point before turning for the next run (m). *Guess.*
+    /// Distance past the lead point before turning for the next run (m). *Guess* (a pure
+    /// pursuit circles a point inside its turning circle).
     pub open_distance: f64,
-    /// Escorts within this distance of a ship attacked by torpedo (hit or missed) hear of
-    /// it, one at a time (m). *Guess.*
-    pub alarm_range: f64,
-    /// A fix older than this does not start a new attack run (s). *Guess.*
+    /// A fix older than this does not start a new attack run: the contact counts as
+    /// remembered and the escort searches its datum (s). *Guess.*
     pub attack_fix_age: f64,
-    /// Investigating ends this close to the datum (m); also the search's turn radius.
-    /// *Guess.*
-    pub datum_radius: f64,
-    /// Inside this distance of the datum the escort slows to the sweep speed, bow on, to
-    /// keep the contact in the sonar's forward arc (m). *Guess.*
-    pub standoff: f64,
-    /// Speed of the partner's creeping attack, sonar off (m/s). *Historical*: about 5 kt
-    /// (\[SON\]).
-    pub creep_speed: f64,
-    /// Search circle radius at the start (m) and its growth (m/s). *Guess.*
-    pub search_radius: f64,
-    /// See `search_radius`.
-    pub search_growth: f64,
+    /// The listening speed of the hydrophone and sonar share kept (`listening_speed`);
+    /// not used by the escorts' steering any more (twoteam/ai_escorts_spec_two_team.md
+    /// 4.3 (A) gives their speeds), kept for the acoustic checks. *Guess*: 0.9.
+    pub listening_reach: f64,
 }
 
 impl Default for AswConfig {
     fn default() -> Self {
         Self {
             lost_contact_time: 15.0 * 60.0,
-            attack_speed: 15.0 * KNOT,
-            run_distance: 2000.0,
-            listening_reach: 0.9,
-            drop_interval: 3.0,
             open_distance: 800.0,
-            alarm_range: 5000.0,
             attack_fix_age: 120.0,
-            datum_radius: 200.0,
-            standoff: 800.0,
-            creep_speed: 5.0 * KNOT,
-            search_radius: 800.0,
-            search_growth: 1.0,
+            listening_reach: 0.9,
         }
     }
 }
@@ -126,6 +89,52 @@ impl AswConfig {
         }
         c
     }
+}
+
+/// Combined damage at which a ship drops out of the fight: it stops its engines and takes
+/// no further part, no hunting, no steering (twoteam/ai_escorts_spec_two_team.md 8.2 (A):
+/// "about 80 %"). Read against the hull's integrity (`damage`: the lower of strength and
+/// reserve buoyancy left).
+pub const DROP_OUT_DAMAGE: f64 = 0.8;
+/// Flooded share of the reserve buoyancy at which a ship drops out (8.2 (A): "buoyancy
+/// falls below half").
+pub const DROP_OUT_FLOODING: f64 = 0.5;
+
+/// True for a live AI ship out of the fight ([`DROP_OUT_DAMAGE`], [`DROP_OUT_FLOODING`]).
+pub fn dropped_out(state: &SimState, id: UnitId) -> bool {
+    state
+        .units
+        .get(id.index())
+        .is_some_and(|u| u.alive && !u.player && u.kind == UnitKind::Ship)
+        && state.damage.hull(id).is_some()
+        && (state.damage.integrity(id) <= 1.0 - DROP_OUT_DAMAGE
+            || state.damage.flooding(id) >= DROP_OUT_FLOODING)
+}
+
+/// True while a ship is busy with contacts (twoteam/ai_escorts_spec_two_team.md 6.2 (A)):
+/// it hunts (escort AI), or its sensors hold a hostile ship, submarine or aircraft.
+pub fn busy_with_contacts(state: &SimState, id: UnitId) -> bool {
+    if state
+        .asw
+        .rows
+        .get(id.index())
+        .is_some_and(|r| r.mode != EscortMode::Patrol)
+    {
+        return true;
+    }
+    let Some(me) = state.units.get(id.index()) else {
+        return false;
+    };
+    state.sensors.held_by(id).any(|t| {
+        state.units.get(t.index()).is_some_and(|u| {
+            u.alive
+                && crate::sensors::acoustic::hostile(me.side, u.side)
+                && matches!(
+                    u.kind,
+                    UnitKind::Ship | UnitKind::Submarine | UnitKind::Aircraft
+                )
+        })
+    })
 }
 
 /// The fastest own speed (m/s) at which both acoustic sets keep `reach` (0..1) of their
@@ -355,7 +364,7 @@ impl AswState {
             .fold(0.0, f64::max)
     }
 
-    /// The doctrine in force (from [`AswState::date`]).
+    /// The doctrine in force (the same in every year).
     pub fn doctrine(&self) -> Doctrine {
         Doctrine::for_date(self.date)
     }

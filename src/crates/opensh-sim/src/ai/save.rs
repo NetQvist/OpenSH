@@ -52,7 +52,7 @@ persist_struct!(Helmsman {
     last_speed,
     depth_ordered,
     suspended
-});
+} [skip: dodging]);
 
 impl Persist for AiState {
     fn save(&self, s: &mut DocSection, key: &str) {
