@@ -78,14 +78,46 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     view.bind(&uploaded);
     let upload = t1.elapsed();
 
+    let camera = place_camera(args, &view, eye);
+    let rendered = render_room(args, &mut renderer, &mut view, &uploaded, &camera, &cue)?;
+    save_image(out, &rendered.image)?;
+    report(args, &view, eye, &camera, &rendered, [built, upload]);
+    println!("wrote {}", out.display());
+    Ok(())
+}
+
+/// The camera at the eye point, looking and zooming as `--look-yaw`, `--look-pitch` and
+/// `--zoom` say.
+fn place_camera(args: &Args, view: &InteriorView, eye: usize) -> InteriorCamera {
     let mut camera = InteriorCamera::new(eye);
-    let eye_data = &view.interior().eyes[eye];
     camera.set_look(
         args.look_yaw.to_radians(),
         args.look_pitch.unwrap_or(0.0).to_radians(),
-        eye_data,
+        &view.interior().eyes[eye],
     );
     camera.zoom_by(args.zoom);
+    camera
+}
+
+/// What [`render_room`] made and how long its steps took.
+struct Rendered {
+    image: opensh_render::RgbaImage,
+    prepare: std::time::Duration,
+    first: std::time::Duration,
+    second: std::time::Duration,
+    stats: opensh_render::FrameStats,
+}
+
+/// Runs the crew's cue, prepares the room's frame and renders it twice (the first frame
+/// pays the one-off costs; the second is the steady state).
+fn render_room(
+    args: &Args,
+    renderer: &mut Renderer,
+    view: &mut InteriorView,
+    uploaded: &opensh_render::UploadedScene,
+    camera: &InteriorCamera,
+    cue: &crate::crew::CueRun,
+) -> Result<Rendered> {
     let hull = HullAttitude {
         roll: args.roll.to_radians(),
         pitch: args.hull_pitch.to_radians(),
@@ -93,11 +125,11 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let state = demo_state(args);
     let mut instances = uploaded.instances.clone();
     let dt = 1.0 / 60.0;
-    let steps = record_frames(args, &mut view, &cue, hull, dt);
+    let steps = record_frames(args, view, cue, hull, dt);
     let input = InteriorInput {
         state: &state,
         hull,
-        camera: &camera,
+        camera,
         night: args.night,
         time: steps as f64 * dt,
         light_level: 1.0,
@@ -105,10 +137,10 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let t2 = Instant::now();
     let prepared = view.prepare(&input, &mut instances);
     let prepare = t2.elapsed();
-    let written = view.flush_crew(&mut renderer);
+    let written = view.flush_crew(renderer);
     if written > 0 {
         println!("crew: {written} body and face meshes written");
-        print_crew(&view);
+        print_crew(view);
     }
     renderer.set_interior(Some(&prepared.frame()));
     if args.exposure_comp.is_none() {
@@ -130,8 +162,32 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let t4 = Instant::now();
     let _ = renderer.render_image(&frame, args.width, args.height)?;
     let second = t4.elapsed();
-    let stats = renderer.last_frame_stats();
-    save_image(out, &image)?;
+    Ok(Rendered {
+        image,
+        prepare,
+        first,
+        second,
+        stats: renderer.last_frame_stats(),
+    })
+}
+
+/// Prints the eye, the timings and the frame's counts; `load_upload` is the time to
+/// build the room and to upload it.
+fn report(
+    args: &Args,
+    view: &InteriorView,
+    eye: usize,
+    camera: &InteriorCamera,
+    rendered: &Rendered,
+    load_upload: [std::time::Duration; 2],
+) {
+    let Rendered {
+        image,
+        prepare,
+        first,
+        second,
+        stats,
+    } = rendered;
     println!(
         "eye {} (camera {}), look {:.0}/{:.0} deg, zoom {:.2}, hull roll {:.0} pitch {:.0} deg, {}",
         view.interior().eyes[eye].name,
@@ -146,8 +202,8 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     println!(
         "timing: load {:.1} ms, upload {:.1} ms, prepare {:.3} ms, first frame+readback {:.1} ms, \
          second frame+readback {:.1} ms (record {:.2} ms)",
-        built.as_secs_f64() * 1e3,
-        upload.as_secs_f64() * 1e3,
+        load_upload[0].as_secs_f64() * 1e3,
+        load_upload[1].as_secs_f64() * 1e3,
         prepare.as_secs_f64() * 1e3,
         first.as_secs_f64() * 1e3,
         second.as_secs_f64() * 1e3,
@@ -157,8 +213,6 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
         "frame: {} draw calls, {} instances, {} triangles, {}x{}",
         stats.draw_calls, stats.instances, stats.triangles, image.width, image.height
     );
-    println!("wrote {}", out.display());
-    Ok(())
 }
 
 /// The room asked for by `--room` (default the command room), checked against the boat.

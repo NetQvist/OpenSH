@@ -172,6 +172,43 @@ struct Conditions {
     visibility: f64,
 }
 
+/// What [`Game::start_simulation`] starts from.
+struct SimStart<'a> {
+    scenario: opensh_sim::mission::Scenario,
+    land: Option<&'a Arc<LandData>>,
+    strips: std::thread::JoinHandle<crate::effects::HullStrips>,
+    patrol: Option<crate::campaign::PatrolStreamer>,
+    orders: Option<OrdersModel>,
+    compression: u32,
+    replay: crate::sim_thread::ReplayMode,
+}
+
+/// What [`Game::start_simulation`] makes.
+struct SimParts {
+    sim: SimThread,
+    board: Option<crate::campaign::career::BoardReader>,
+    orders: Option<OrdersModel>,
+    player_course: Vec<glam::DVec3>,
+    effects: EffectsTracker,
+    player_fit: Option<crate::world::fitted::PlayerFit>,
+    sea: SeaWorker,
+}
+
+/// What [`Game::assemble`] puts together.
+struct Assembly {
+    info: MissionInfo,
+    size: PhysicalSize<u32>,
+    link: SimLink,
+    scene: Scene3d,
+    ghud: Option<GameHud>,
+    orders: Option<OrdersModel>,
+    log: EventLog,
+    view: View,
+    map: MapState,
+    book: RecognitionBook,
+    board: Option<crate::campaign::career::BoardReader>,
+}
+
 /// What the scene of a mission is built from ([`Game::build_scene`]).
 struct SceneParts<'a> {
     info: MissionInfo,
@@ -214,19 +251,7 @@ impl Game {
         } = start;
         // The start hour is set already (`Prelude::start`).
         let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
-        let Prelude {
-            texts,
-            ground,
-            rooms,
-            strips,
-        } = prelude;
-        let Conditions {
-            info,
-            weather,
-            sea_type,
-            sea_state,
-            visibility,
-        } = Self::start_conditions(
+        let cond = Self::start_conditions(
             vfs,
             args,
             &mut scenario,
@@ -234,39 +259,39 @@ impl Game {
             sound,
             replay.keeps_start(),
         )?;
+        let info = cond.info;
         let (view, compression, script) = start_options(args, rules, &scenario)?;
         probe.at("weather and view");
-        let mut sea = SeaWorker::spawn(scenario.state.seed)?;
-        sea.set_uploader(Some(renderer.ocean_uploader()));
-        let board = loaded
-            .patrol
-            .as_ref()
-            .and_then(|p| p.board())
-            .map(crate::campaign::career::BoardReader::new);
-        let orders = orders.or_else(|| board.as_ref().map(|b| b.orders()));
-        probe.at("sea worker");
-        crate::seabed::install(&mut scenario.state, land.as_ref());
-        probe.at("sea floor");
-        let effects = make_effects(&scenario.state, strips)?;
-        // The career's fitted tower and guns on the player's model (before the state goes).
-        probe.at("effects");
-        let player_fit = crate::world::fitted::PlayerFit::of(vfs, &scenario.state);
-        probe.at("player fit");
-        let player_course = std::mem::take(&mut scenario.state.player_course);
-        let sim = SimThread::spawn_with(scenario.state, compression, true, loaded.patrol, replay)?;
-        let board = board.map(|mut b| {
-            b.send_requests_to(sim.sender());
-            b
-        });
-        probe.at("simulation thread");
-        let (messages, book, mut map) = texts
-            .join()
-            .map_err(|_| anyhow::anyhow!("the game's texts failed"))?;
+        let SimParts {
+            sim,
+            board,
+            orders,
+            player_course,
+            effects,
+            player_fit,
+            sea,
+        } = Self::start_simulation(
+            renderer,
+            vfs,
+            &mut probe,
+            SimStart {
+                scenario,
+                land: land.as_ref(),
+                strips: prelude.strips,
+                patrol: loaded.patrol,
+                orders,
+                compression,
+                replay,
+            },
+        )?;
+        let (log, map, book) = Self::texts_ready(
+            prelude.texts,
+            rules,
+            cond.visibility,
+            &player_course,
+            &board,
+        )?;
         probe.at("messages, recognition manual and map");
-        map.seed_course(&player_course);
-        map.goal = board.as_ref().and_then(|b| b.goal());
-        let mut log = EventLog::new(messages, rules.reports.clone());
-        log.set_visibility(visibility);
         let scene = Self::build_scene(
             renderer,
             vfs,
@@ -274,23 +299,127 @@ impl Game {
             &mut probe,
             SceneParts {
                 info,
-                weather: &weather,
-                sea_type,
-                sea_state,
+                weather: &cond.weather,
+                sea_type: cond.sea_type,
+                sea_state: cond.sea_state,
                 land,
-                ground,
+                ground: prelude.ground,
                 player_fit,
                 effects,
                 sea,
             },
         )?;
+        let mut game = Self::assemble(
+            args,
+            Assembly {
+                info,
+                size,
+                link: SimLink::new(sim, compression, script),
+                scene,
+                ghud,
+                orders,
+                log,
+                view,
+                map,
+                book,
+                board,
+            },
+        );
+        game.enter_station(args, prelude.rooms, &mut probe)?;
+        Ok(game)
+    }
+
+    /// The sea worker, the career's board, the sea floor, the effects, the fitted player
+    /// and the simulation thread (paused until [`Game::begin`]).
+    fn start_simulation(
+        renderer: &mut Renderer,
+        vfs: &Vfs,
+        probe: &mut crate::bench::Probe,
+        start: SimStart<'_>,
+    ) -> Result<SimParts> {
+        let SimStart {
+            mut scenario,
+            land,
+            strips,
+            patrol,
+            orders,
+            compression,
+            replay,
+        } = start;
+        let mut sea = SeaWorker::spawn(scenario.state.seed)?;
+        sea.set_uploader(Some(renderer.ocean_uploader()));
+        let board = patrol
+            .as_ref()
+            .and_then(|p| p.board())
+            .map(crate::campaign::career::BoardReader::new);
+        let orders = orders.or_else(|| board.as_ref().map(|b| b.orders()));
+        probe.at("sea worker");
+        crate::seabed::install(&mut scenario.state, land);
+        probe.at("sea floor");
+        let effects = make_effects(&scenario.state, strips)?;
+        // The career's fitted tower and guns on the player's model (before the state goes).
+        probe.at("effects");
+        let player_fit = crate::world::fitted::PlayerFit::of(vfs, &scenario.state);
+        probe.at("player fit");
+        let player_course = std::mem::take(&mut scenario.state.player_course);
+        let sim = SimThread::spawn_with(scenario.state, compression, true, patrol, replay)?;
+        let board = board.map(|mut b| {
+            b.send_requests_to(sim.sender());
+            b
+        });
+        probe.at("simulation thread");
+        Ok(SimParts {
+            sim,
+            board,
+            orders,
+            player_course,
+            effects,
+            player_fit,
+            sea,
+        })
+    }
+
+    /// Waits for the prelude's texts and makes the event log and the map (course and
+    /// goal set); the recognition manual comes along.
+    fn texts_ready(
+        texts: std::thread::JoinHandle<(Messages, RecognitionBook, MapState)>,
+        rules: &crate::profile::SetRules,
+        visibility: f64,
+        player_course: &[glam::DVec3],
+        board: &Option<crate::campaign::career::BoardReader>,
+    ) -> Result<(EventLog, MapState, RecognitionBook)> {
+        let (messages, book, mut map) = texts
+            .join()
+            .map_err(|_| anyhow::anyhow!("the game's texts failed"))?;
+        map.seed_course(player_course);
+        map.goal = board.as_ref().and_then(|b| b.goal());
+        let mut log = EventLog::new(messages, rules.reports.clone());
+        log.set_visibility(visibility);
+        Ok((log, map, book))
+    }
+
+    /// The game from its made parts and the starting state of everything else.
+    fn assemble(args: &Args, parts: Assembly) -> Game {
+        let Assembly {
+            info,
+            size,
+            link,
+            scene,
+            ghud,
+            orders,
+            log,
+            view,
+            map,
+            book,
+            board,
+        } = parts;
         // The shell sets the settings' table right after (`Shell::key_map`).
         let keymap = crate::keymap::KeyMap::default();
         let attack_messages = log.messages().clone();
-        let mut game = Game {
+        Game {
             info,
             size,
-            link: SimLink::new(sim, compression, script),
+            link,
             scene,
             hud: HudLayer::new(ghud, orders, args.show_controls),
             input: Input::new(keymap, !args.quiet()),
@@ -321,9 +450,7 @@ impl Game {
             memory: crate::memory::Periodic::new(MEMORY_REPORT_INTERVAL),
             debug: crate::debug_weather::DebugPanel::new(args.debug, &info),
             gramophone: (0, None),
-        };
-        game.enter_station(args, rooms, &mut probe)?;
-        Ok(game)
+        }
     }
 
     /// The 3D scene of a mission: the world's models, the land, the sky and the effects.

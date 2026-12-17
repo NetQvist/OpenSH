@@ -99,33 +99,10 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
         ground.height(eye.x, eye.z)
     );
 
-    let (streamer, events, workers, stream_time) = stream_tiles(args, db, cover.clone(), eye);
-    let st = streamer.stats();
-
-    let mut renderer = Renderer::new(crate::renderer_options(args))?;
-    renderer.set_exposure_settings(args.exposure_settings());
-    // Weather and the sky at `--clock` (crate::environment).
-    let clock_sky = crate::environment::sky_at_clock(args)?;
-    crate::environment::apply(args, &mut renderer, clock_sky)?;
-    let lod = *streamer.settings();
-    let uploaded_start = Instant::now();
-    let uploaded = apply_events(&mut renderer, &events, &lod, eye.y > 0.0)?;
-    let upload_time = uploaded_start.elapsed();
-    let mmdd = args.date.map_or(701, |d| (d % 10_000) as u16);
-    if let Some(cover) = &cover {
-        renderer.set_terrain_look(&terrain_look(&vfs, cover, mmdd))?;
-    }
-    let ids: Vec<u64> = streamer.draw_list().iter().map(|k| k.id()).collect();
-    renderer.set_terrain(Some(&TerrainFrame {
-        origin,
-        tiles: &ids,
-    }));
-    let vertex_bytes: usize = events
-        .loaded
-        .iter()
-        .filter(|t| !(eye.y > 0.0 && t.below(HIDDEN_BELOW)))
-        .map(|t| (t.side as usize).pow(2) * 36)
-        .sum();
+    let terrain = load_terrain(args, &vfs, db, cover, eye, origin)?;
+    let mut renderer = terrain.renderer;
+    let lod = terrain.lod;
+    let clock_sky = terrain.clock_sky;
 
     // Harbours.
     let (harbours, scene) = build_harbours(
@@ -148,7 +125,7 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     let eye_local = (eye - origin).as_vec3();
     let camera = coast_camera(args, eye_local, look_at, lod.range);
     let frame = FrameDesc {
-        lighting: args.sun_at(clock_sky.map(|c| c.0)).lighting(),
+        lighting: args.sun_at(clock_sky).lighting(),
         ..scene.frame(camera)
     };
     let t3 = Instant::now();
@@ -158,16 +135,118 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     // Steady state with and without the terrain (frame + readback).
     let (with_terrain, without) = time_frames(&mut renderer, &frame, args)?;
     save_image(out, &image)?;
+    report(
+        args,
+        &terrain.up,
+        &stats,
+        first,
+        (with_terrain, without),
+        setup,
+    );
+    if let Some(map) = &args.map {
+        let img = overview_map(&mut ground, target, eye, &harbours, args.map_radius);
+        save_image(map, &img)?;
+        println!("wrote {}", map.display());
+    }
+    println!("wrote {}", out.display());
+    Ok(())
+}
+
+/// The streamed terrain's counts for the report ([`report`]).
+struct TerrainUp {
+    wanted: usize,
+    mean_build_ms: f64,
+    loaded: usize,
+    uploaded: usize,
+    workers: usize,
+    stream_time: Duration,
+    upload_time: Duration,
+    vertex_bytes: usize,
+}
+
+/// The renderer with the terrain streamed and uploaded.
+struct TerrainLoaded {
+    renderer: Renderer,
+    lod: LodSettings,
+    /// The sky's (sun) position at `--clock`.
+    clock_sky: Option<(f32, f32)>,
+    up: TerrainUp,
+}
+
+/// Streams the tiles at the eye, makes the renderer (weather and sky at `--clock`),
+/// uploads the tiles and the terrain look and sets the terrain frame.
+fn load_terrain(
+    args: &Args,
+    vfs: &Vfs,
+    db: Arc<TerrainDatabase>,
+    cover: Option<Arc<LandCover>>,
+    eye: DVec3,
+    origin: DVec3,
+) -> Result<TerrainLoaded> {
+    let (streamer, events, workers, stream_time) = stream_tiles(args, db, cover.clone(), eye);
+    let st = streamer.stats();
+
+    let mut renderer = Renderer::new(crate::renderer_options(args))?;
+    renderer.set_exposure_settings(args.exposure_settings());
+    // Weather and the sky at `--clock` (crate::environment).
+    let clock_sky = crate::environment::sky_at_clock(args)?;
+    crate::environment::apply(args, &mut renderer, clock_sky)?;
+    let lod = *streamer.settings();
+    let uploaded_start = Instant::now();
+    let uploaded = apply_events(&mut renderer, &events, &lod, eye.y > 0.0)?;
+    let upload_time = uploaded_start.elapsed();
+    let mmdd = args.date.map_or(701, |d| (d % 10_000) as u16);
+    if let Some(cover) = &cover {
+        renderer.set_terrain_look(&terrain_look(vfs, cover, mmdd))?;
+    }
+    let ids: Vec<u64> = streamer.draw_list().iter().map(|k| k.id()).collect();
+    renderer.set_terrain(Some(&TerrainFrame {
+        origin,
+        tiles: &ids,
+    }));
+    let vertex_bytes: usize = events
+        .loaded
+        .iter()
+        .filter(|t| !(eye.y > 0.0 && t.below(HIDDEN_BELOW)))
+        .map(|t| (t.side as usize).pow(2) * 36)
+        .sum();
+    Ok(TerrainLoaded {
+        renderer,
+        lod,
+        clock_sky: clock_sky.map(|c| c.0),
+        up: TerrainUp {
+            wanted: st.wanted,
+            mean_build_ms: st.mean_build_ms,
+            loaded: events.loaded.len(),
+            uploaded,
+            workers,
+            stream_time,
+            upload_time,
+            vertex_bytes,
+        },
+    })
+}
+
+/// Prints the terrain's and the frame's counts and timings.
+fn report(
+    args: &Args,
+    up: &TerrainUp,
+    stats: &opensh_render::FrameStats,
+    first: Duration,
+    (with_terrain, without): (f64, f64),
+    setup: Duration,
+) {
     println!(
-        "terrain: {} tiles wanted, {} drawn ({} uploaded, {} hidden under the sea), {:.2} ms per tile on {workers} workers, streaming {:.0} ms, upload {:.0} ms, vertex data {:.1} MB",
-        st.wanted,
+        "terrain: {} tiles wanted, {} drawn ({} uploaded, {} hidden under the sea), {:.2} ms per tile on {} workers, streaming {:.0} ms, upload {:.0} ms, vertex data {:.1} MB",
+        up.wanted,
         stats.terrain_tiles,
-        uploaded,
-        events.loaded.len() - uploaded,
-        st.mean_build_ms,
-        stream_time.as_secs_f64() * 1e3,
-        upload_time.as_secs_f64() * 1e3,
-        vertex_bytes as f64 / 1e6
+        up.uploaded,
+        up.loaded - up.uploaded,
+        up.mean_build_ms,
+        up.workers,
+        up.stream_time.as_secs_f64() * 1e3,
+        up.upload_time.as_secs_f64() * 1e3,
+        up.vertex_bytes as f64 / 1e6
     );
     println!(
         "frame: {} draw calls, {} triangles ({} terrain, {} ocean), {} instances; first frame {:.1} ms; {}x{}: {:.2} ms per frame with terrain, {:.2} ms without (incl. readback); setup {:.0} ms",
@@ -183,13 +262,6 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
         without,
         setup.as_secs_f64() * 1e3
     );
-    if let Some(map) = &args.map {
-        let img = overview_map(&mut ground, target, eye, &harbours, args.map_radius);
-        save_image(map, &img)?;
-        println!("wrote {}", map.display());
-    }
-    println!("wrote {}", out.display());
-    Ok(())
 }
 
 /// The target place and its label from `--at` or `--place`.

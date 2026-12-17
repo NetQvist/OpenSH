@@ -79,7 +79,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
 - **Dockyard picture placement on the packs:** the tower, gun and emblem pictures flip with the dockyard page's canvas (stock 768, OAE and GWX 1080); not yet compared with an observed pack dockyard (whether the packs' tower files are y-up on the 1080 canvas).
 - **Interface round, open:** does double-clicking a gun's name send the bridge watch below; the crew's flooding work rate (0.03 m3/s, ours) needs one observed Flooding Recovery time for a room of known size.
 - **Replays** are opt-in (`[Replays] Record=1`, a Graphics options row; `--record`/`--replay` always work).
-- Functions still over about 120 lines (single flows sharing many locals), to split when next touched: the game crate's `Game::new` (`opensh/src/window/lifecycle.rs`, 131 lines; its steps share about nine inputs and the bench marks); in `opensh-gamesound` `role` (`speech/classify.rs`, 123 lines; one exhaustive match kept whole so the compiler checks that every report is covered); in `opensh-viewer` the `screenshot` builders of `interior.rs` (121) and `coast.rs` (116).
+- The one function over about 120 lines is `role` in `opensh-gamesound` (`speech/classify.rs`, 123 lines), kept whole on purpose: one exhaustive match, so the compiler checks that every report is covered.
 
 ## Partial, waiting on observation (Blocked)
 
