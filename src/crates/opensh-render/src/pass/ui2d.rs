@@ -167,7 +167,9 @@ impl Ui2dPass {
             // Normalised (mirrored quads compare by their window).
             let (x, y) = (src.x.min(src.x + src.w), src.y.min(src.y + src.h));
             table.push([x, y, src.w.abs(), src.h.abs()]);
-            table.push([r.at[0] as f32, r.at[1] as f32, 0.0, 0.0]);
+            // The layers block of soft art, -1 for none.
+            let [lx, ly] = r.layers.map_or([-1.0; 2], |l| l.map(|v| v as f32));
+            table.push([r.at[0] as f32, r.at[1] as f32, lx, ly]);
         }
         let binding = FieldBinding::new(device, queue, (w, h), field.pixels, &table);
         t.group = texture_group(

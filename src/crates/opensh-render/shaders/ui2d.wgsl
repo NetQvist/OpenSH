@@ -16,7 +16,10 @@
 // fields of its outlines (glyphs, needles; opensh_ui::field) in an atlas with a table of
 // source rectangles; a magnified quad whose source is one of them takes its coverage from
 // the field's median with a one-pixel ramp, its colour still from the texture (flag 16 on
-// the mode, the field's atlas position in `field`).
+// the mode, the field's atlas position in `field_at`). Art drawn soft (shadows, fading
+// tails, faint rims) also has a layers block in the atlas (`layers_at`): the alpha inside
+// and outside the outline, each side coloured from the texels on its side. Mirrored by
+// opensh_ui::field::FieldView::shade (CPU).
 
 struct Screen {
     // x, y: layer size in pixels; z: magnifying filter (0 Catmull-Rom, 1 edge-directed,
@@ -32,7 +35,8 @@ struct FieldTable {
     // outline (0.5) to either end of a channel.
     head: vec4<f32>,
     // Per rectangle: its source window (x, y, w, h in level-0 texels), then its field's
-    // top-left texel in the atlas (x, y). 256 rectangles (MAX_UI_FIELD_RECTS).
+    // top-left texel in the atlas (x, y) and its layers block's (z, w; -1 for none). 256
+    // rectangles (MAX_UI_FIELD_RECTS).
     rows: array<vec4<f32>, 512>,
 };
 @group(1) @binding(2) var<uniform> field_table: FieldTable;
@@ -57,6 +61,8 @@ struct QuadOut {
     @location(5) @interpolate(flat) mode: u32,
     // With flag 16: the field's top-left texel in the atlas.
     @location(6) @interpolate(flat) field_at: vec2<f32>,
+    // With flag 16: the layers block's top-left texel (x < 0: none).
+    @location(7) @interpolate(flat) layers_at: vec2<f32>,
 };
 
 @vertex
@@ -73,6 +79,7 @@ fn vs_quad(@builtin(vertex_index) vi: u32, q: Quad) -> QuadOut {
     out.rot = q.rot;
     out.mode = q.mode;
     out.field_at = vec2<f32>(0.0);
+    out.layers_at = vec2<f32>(-1.0);
     if q.mode != 1u {
         let window = vec4<f32>(min(q.src.xy, q.src.xy + q.src.zw), abs(q.src.zw));
         let n = min(u32(field_table.head.x), 256u);
@@ -81,6 +88,7 @@ fn vs_quad(@builtin(vertex_index) vi: u32, q: Quad) -> QuadOut {
             if all(abs(r - window) < vec4<f32>(0.02)) {
                 out.mode = q.mode | 16u;
                 out.field_at = field_table.rows[2u * k + 1u].xy;
+                out.layers_at = field_table.rows[2u * k + 1u].zw;
                 break;
             }
         }
@@ -119,21 +127,65 @@ fn straight_bilinear(w: vec4<i32>, uv: vec2<f32>) -> vec3<f32> {
     return mix(mix(a, c, t.x), mix(d, e, t.x), t.y);
 }
 
+// Straight colour of level 0 over the 2x2 texels round `uv` on one side of the outline
+// (`inner`: alpha above one half), bilinear-weighted (outside also by alpha); `filtered`
+// if all four are on that side, `fallback` if none weighs anything.
+fn side_colour(w: vec4<i32>, uv: vec2<f32>, inner: bool, filtered: vec3<f32>, have: bool, fallback: vec3<f32>) -> vec3<f32> {
+    let f = uv - 0.5;
+    let b = floor(f);
+    let t = f - b;
+    let x = i32(b.x);
+    let y = i32(b.y);
+    var acc = vec3<f32>(0.0);
+    var ws = 0.0;
+    var all_on = true;
+    for (var j = 0; j < 2; j++) {
+        for (var i = 0; i < 2; i++) {
+            let c = textureLoad(tex, vec2<i32>(clamp(x + i, w.x, w.z), clamp(y + j, w.y, w.w)), 0);
+            let bw = select(1.0 - t.x, t.x, i == 1) * select(1.0 - t.y, t.y, j == 1);
+            let on = (c.a > 0.5) == inner;
+            all_on = all_on && on;
+            let k = select(0.0, bw * select(c.a, 1.0, inner), on);
+            acc += c.rgb * k;
+            ws += k;
+        }
+    }
+    if all_on && have {
+        return filtered;
+    }
+    if ws <= 1e-5 {
+        return fallback;
+    }
+    return acc / ws;
+}
+
 // A magnified sample `s` (premultiplied, linear) with its coverage from the shape field:
-// the median distance in screen pixels through a one-pixel ramp; the colour from `s` where
-// it has coverage, else from the straight texels.
-fn shaped(s: vec4<f32>, window: vec4<f32>, uv: vec2<f32>, footprint: f32, at: vec2<f32>) -> vec4<f32> {
+// the median distance in screen pixels through a one-pixel ramp. Crisp art: the colour
+// from `s` where it has coverage, else from the straight texels. Soft art (`lat.x >= 0`):
+// the inner layer inside the outline, the outer layer outside, each coloured from its side.
+fn shaped(s: vec4<f32>, window: vec4<f32>, uv: vec2<f32>, footprint: f32, at: vec2<f32>, lat: vec2<f32>) -> vec4<f32> {
     let k = field_table.head.y;
-    let size = vec2<i32>(round(window.zw * k));
-    let w = vec4<i32>(vec2<i32>(at), vec2<i32>(at) + max(size, vec2<i32>(1)) - 1);
+    let size = max(vec2<i32>(round(window.zw * k)), vec2<i32>(1));
+    let w = vec4<i32>(vec2<i32>(at), vec2<i32>(at) + size - 1);
     let c = field_bilinear(w, at + (uv - window.xy) * k);
     let m = max(min(c.r, c.g), min(max(c.r, c.g), c.b));
     let d = (m - 0.5) * 2.0 * field_table.head.z / footprint;
     let a = clamp(d + 0.5, 0.0, 1.0);
-    let straight = straight_bilinear(window_at(0, window, 1.0), uv);
+    let tw = window_at(0, window, 1.0);
+    let straight = straight_bilinear(tw, uv);
     let filtered = s.rgb / max(s.a, 1e-4);
-    let col = mix(straight, filtered, clamp(s.a * 4.0, 0.0, 1.0));
-    return vec4<f32>(col * a, a);
+    if lat.x < 0.0 {
+        let col = mix(straight, filtered, clamp(s.a * 4.0, 0.0, 1.0));
+        return vec4<f32>(col * a, a);
+    }
+    let lw = vec4<i32>(vec2<i32>(lat), vec2<i32>(lat) + size - 1);
+    let lay = field_bilinear(lw, lat + (uv - window.xy) * k).rg;
+    let have = s.a > 1e-4;
+    let ci = side_colour(tw, uv, true, filtered, have, straight);
+    let co = side_colour(tw, uv, false, filtered, have, ci);
+    let pin = lay.x * a;
+    let pout = lay.y * (1.0 - a);
+    return vec4<f32>(ci * pin + co * pout, pin + pout);
 }
 
 // Texel window (x0, y0, x1, y1, inclusive) of a level-0 source window at mip `level`.
@@ -413,7 +465,7 @@ fn fs_quad(v: QuadOut) -> @location(0) vec4<f32> {
         }
     }
     if (v.mode & 16u) != 0u && screen.size.w > 0.5 && footprint < 0.999 {
-        s = shaped(s, window, uv, footprint, v.field_at);
+        s = shaped(s, window, uv, footprint, v.field_at, v.layers_at);
     } else if mode == 3u && screen.size.w > 0.5 {
         s = crisp_coverage(s, 1.0 / footprint);
     }

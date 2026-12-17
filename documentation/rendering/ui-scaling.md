@@ -139,11 +139,18 @@ distance in screen pixels through a one-pixel ramp. Its colour is the magnifying
 as before, blended toward the texels' straight bilinear colour where the filtered sample
 has little coverage (at a restored corner just past the covered texels). Drawn 1:1 or
 smaller, or with crisp text off, nothing changes; quads without a field keep crisp
-coverage (glyphs) or the plain filter.
+coverage (glyphs) or the plain filter. Art drawn soft (shadows, fading tails, faint rims)
+also has a layers block in the atlas, the field's size (red the alpha inside the outline,
+green outside; the table row's `zw`, -1 for none, `UiFieldRect::layers`): such a quad is
+the inner layer inside the outline and the outer outside, each coloured from the 2×2
+texels on its own side (the filter's colour where all four are). The CPU raster draws the
+same (`opensh_ui::field::FieldView::shade`).
 
 Checks: `gpu_ui_fields` (synthetic art: identical at 1:1 with both filters; magnified 6×
 the square's rim pixels down to a third and its corner sharp, the turned needle's rim
-halved, both in the same place and with the same light); comparison images by the `page`
+halved, both in the same place and with the same light; a soft needle with a drop shadow
+and a fading tail, turned and magnified 4×, as the CPU raster draws it to within 1/255,
+with fewer rim pixels than its bitmap and the same light); comparison images by the `page`
 example with `--crisp-text` and `--no-fields` (`documentation/ui/pipeline.md`).
 
 Cost: GPU time of the interface pass redrawn every frame at 2880×2160 with crisp text

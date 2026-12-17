@@ -147,9 +147,15 @@ impl GpuUi {
                     let rects: Vec<UiFieldRect> = atlas
                         .rects
                         .iter()
-                        .map(|(r, at)| UiFieldRect {
-                            src: UiRect::new(r.x as f32, r.y as f32, r.w as f32, r.h as f32),
-                            at: *at,
+                        .map(|a| UiFieldRect {
+                            src: UiRect::new(
+                                a.rect.x as f32,
+                                a.rect.y as f32,
+                                a.rect.w as f32,
+                                a.rect.h as f32,
+                            ),
+                            at: a.at,
+                            layers: a.layers,
                         })
                         .collect();
                     let ok = renderer.set_ui_texture_field(

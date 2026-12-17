@@ -10,6 +10,11 @@
 //!
 //! Quad edges are anti-aliased by pixel coverage. Side areas of centred full-screen pages
 //! are filled by [`extend_edges`] (`DrawCmd::ExtendEdges`).
+//!
+//! With [`RasterOptions::crisp`] (the GPU's crisp text, `opensh_render::GraphicsSettings`)
+//! magnified quads whose source rectangle has a shape field take their coverage from it
+//! ([`crate::field::FieldView::shade`], the GPU's `shaped`), and magnified font atlases
+//! without one are re-cut at one half with a one-pixel ramp, as on the GPU.
 
 use opensh_core::color::{linear_to_srgb, srgb_to_linear};
 use opensh_gfx::mipmap::MipLevel;
@@ -17,6 +22,7 @@ use opensh_gfx::{RgbaImage, ui2d::UiRect};
 
 use crate::assets::{Texture, TextureStore};
 use crate::draw::{DrawCmd, DrawList};
+use crate::field::FieldView;
 use crate::tree::Rect;
 
 type Px = [f32; 4];
@@ -131,6 +137,20 @@ struct Sampler<'a> {
 }
 
 impl Sampler<'_> {
+    /// Straight linear colour and alpha of a texel.
+    fn straight(&self, x: i64, y: i64) -> Px {
+        let x = x.clamp(self.x0, self.x1) as usize;
+        let y = y.clamp(self.y0, self.y1) as usize;
+        let i = (y * self.level.width as usize + x) * 4;
+        let p = &self.level.pixels[i..i + 4];
+        [
+            self.lut.0[p[0] as usize],
+            self.lut.0[p[1] as usize],
+            self.lut.0[p[2] as usize],
+            f32::from(p[3]) / 255.0,
+        ]
+    }
+
     fn texel(&self, x: i64, y: i64) -> Px {
         let x = x.clamp(self.x0, self.x1) as usize;
         let y = y.clamp(self.y0, self.y1) as usize;
@@ -210,7 +230,14 @@ fn sampler<'a>(level: &'a MipLevel, lut: &'a Lut, src: &Rect, div: f32) -> Sampl
     }
 }
 
-/// Renders a draw list over `background` (sRGB straight alpha).
+/// How the CPU raster draws (the GPU layer's graphics options it mirrors).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RasterOptions {
+    /// Crisp text and shape fields (`opensh_render::GraphicsSettings::crisp_text`).
+    pub crisp: bool,
+}
+
+/// Renders a draw list over `background` (sRGB straight alpha), bitmaps only.
 pub fn rasterize(
     list: &DrawList,
     textures: &TextureStore,
@@ -218,14 +245,62 @@ pub fn rasterize(
     height: u32,
     background: [u8; 4],
 ) -> RgbaImage {
+    rasterize_with(
+        list,
+        textures,
+        width,
+        height,
+        background,
+        RasterOptions::default(),
+    )
+}
+
+/// Renders a draw list over `background` (sRGB straight alpha) with `options`.
+pub fn rasterize_with(
+    list: &DrawList,
+    textures: &TextureStore,
+    width: u32,
+    height: u32,
+    background: [u8; 4],
+    options: RasterOptions,
+) -> RgbaImage {
     let mut img = LayerImage::new(width, height, background);
-    draw_into(&mut img, list, textures);
+    draw_into_with(&mut img, list, textures, options);
     img.to_rgba8()
 }
 
-/// Draws a list into a layer image.
+/// Draws a list into a layer image, bitmaps only.
 pub fn draw_into(img: &mut LayerImage, list: &DrawList, textures: &TextureStore) {
+    draw_into_with(img, list, textures, RasterOptions::default());
+}
+
+/// Draws a list into a layer image with `options`.
+pub fn draw_into_with(
+    img: &mut LayerImage,
+    list: &DrawList,
+    textures: &TextureStore,
+    options: RasterOptions,
+) {
     let lut = Lut::new();
+    // A quad's shape field and whether its texture is a font atlas, with crisp on.
+    let shaping = |texture: crate::assets::TextureId, src: &Rect| -> Shaping<'_> {
+        if !options.crisp {
+            return Shaping::None;
+        }
+        let window = [
+            src.x.min(src.x + src.w),
+            src.y.min(src.y + src.h),
+            src.w.abs(),
+            src.h.abs(),
+        ];
+        if let Some(f) = textures.field(texture).and_then(|f| f.find(window)) {
+            Shaping::Field(f)
+        } else if textures.is_text(texture) {
+            Shaping::Text
+        } else {
+            Shaping::None
+        }
+    };
     for cmd in &list.cmds {
         match cmd {
             DrawCmd::ExtendEdges { content } => extend_edges(img, content),
@@ -248,7 +323,7 @@ pub fn draw_into(img: &mut LayerImage, list: &DrawList, textures: &TextureStore)
                 if dst.w <= 0.0 || dst.h <= 0.0 || src.w == 0.0 || src.h == 0.0 {
                     continue;
                 }
-                let quad = Quad::new(tex, &lut, *src, *dst, *tint);
+                let quad = Quad::new(tex, &lut, *src, *dst, *tint, shaping(*texture, src));
                 let draw = |img: &mut LayerImage, x: u32, y: u32, cov: f32, px: f32, py: f32| {
                     img.blend(x, y, quad.sample(px, py), cov);
                 };
@@ -269,7 +344,7 @@ pub fn draw_into(img: &mut LayerImage, list: &DrawList, textures: &TextureStore)
                 if dst.w <= 0.0 || dst.h <= 0.0 || src.w == 0.0 || src.h == 0.0 {
                     continue;
                 }
-                let quad = Quad::new(tex, &lut, *src, *dst, *tint);
+                let quad = Quad::new(tex, &lut, *src, *dst, *tint, shaping(*texture, src));
                 let (sin, cos) = degrees.to_radians().sin_cos();
                 let b = opensh_gfx::ui2d::rotated_bounds(
                     UiRect::new(dst.x, dst.y, dst.w, dst.h),
@@ -294,6 +369,17 @@ pub fn draw_into(img: &mut LayerImage, list: &DrawList, textures: &TextureStore)
     }
 }
 
+/// How a quad's magnified coverage is re-cut ([`RasterOptions::crisp`]).
+#[derive(Debug, Clone, Copy)]
+enum Shaping<'a> {
+    /// The bitmap as sampled.
+    None,
+    /// From the source rectangle's shape field.
+    Field(FieldView<'a>),
+    /// A font atlas: re-cut at one half with a one-pixel ramp.
+    Text,
+}
+
 /// One textured quad's sampling: `src` mapped onto `dst`, tinted.
 struct Quad<'a> {
     tex: &'a Texture,
@@ -306,10 +392,18 @@ struct Quad<'a> {
     /// The sampling window (mirrored sources have negative sizes).
     window: Rect,
     tint: Px,
+    shaping: Shaping<'a>,
 }
 
 impl<'a> Quad<'a> {
-    fn new(tex: &'a Texture, lut: &'a Lut, src: Rect, dst: Rect, tint: [u8; 4]) -> Quad<'a> {
+    fn new(
+        tex: &'a Texture,
+        lut: &'a Lut,
+        src: Rect,
+        dst: Rect,
+        tint: [u8; 4],
+        shaping: Shaping<'a>,
+    ) -> Quad<'a> {
         let scale = (src.w / dst.w, src.h / dst.h);
         Quad {
             tex,
@@ -326,6 +420,7 @@ impl<'a> Quad<'a> {
             ),
             // Tints multiply the encoded sample (gamma space).
             tint: tint.map(|c| f32::from(c) / 255.0),
+            shaping,
         }
     }
 
@@ -353,6 +448,14 @@ impl<'a> Quad<'a> {
                 a
             }
         };
+        let s = match self.shaping {
+            Shaping::Field(f) if self.footprint < 0.999 => {
+                let level = sampler(&tex.levels[0], lut, window, 1.0);
+                f.shade(s, u, v, self.footprint, |x, y| level.straight(x, y))
+            }
+            Shaping::Text => crisp_coverage(s, 1.0 / self.footprint),
+            _ => s,
+        };
         let s = encode(s);
         let t = self.tint;
         [
@@ -362,6 +465,18 @@ impl<'a> Quad<'a> {
             s[3] * t[3],
         ]
     }
+}
+
+/// Crisp text (the GPU's `crisp_coverage`): the sampled coverage re-cut at one half with a
+/// ramp one screen pixel wide (`scale`: pixels per texel); colour kept. Minified text is
+/// left as sampled.
+fn crisp_coverage(s: Px, scale: f32) -> Px {
+    let k = scale.max(1.0);
+    let a = ((s[3] - 0.5) * k + 0.5).clamp(0.0, 1.0);
+    if s[3] <= 1e-4 {
+        return [0.0; 4];
+    }
+    s.map(|c| c * (a / s[3]))
 }
 
 /// Calls `f(img, x, y, coverage, centre_x, centre_y)` for every pixel touched by `dst`

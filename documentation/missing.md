@@ -50,9 +50,11 @@ Constants that observation could confirm, by priority: `open-values.md`.
     reactive mask, motion blur does not streak them); the sea's motion vectors follow the
     water, not its crests and glints (`rendering/temporal.md`); HDR output is not yet checked on
     an HDR display. S–M; `opensh-render`.
-22. **2D interface quality** (`ui/pipeline.md`, "Shape fields"; ADR 0008): glyphs and needles drawn
-    soft in the data (shadows, fading tails, faint strokes) keep their bitmaps; fields on the
-    CPU raster. S–M; `opensh-ui`.
+22. **2D interface quality** (`ui/pipeline.md`, "Shape fields"; ADR 0008): soft art gets an
+    outline and soft layers on the GPU and the CPU raster. Left, small gain: a fading tail's
+    part below one half keeps soft sides; soft art over 256² texels (the mods' dial discs, the
+    map's target mark) and the glyphs the check turns down keep their bitmaps; the CPU raster
+    magnifies with Catmull-Rom only. S; `opensh-ui`.
 23. **Keys** (`game/controls.md`, "The rest of the key table"): every command of the data's
     keyboard files has a function except `keymap::UNHANDLED`: the
     museum's camera, `Watch_view` (blocked: the data names it only),

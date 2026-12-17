@@ -181,15 +181,32 @@ fn a_needle_keeps_its_shape_pivot_and_tip() {
 }
 
 #[test]
-fn a_hair_thin_tip_keeps_its_bitmap() {
-    // A point narrowing to nothing: its last texels are faint, not edges; a field would cut
-    // them off at half coverage.
+fn a_hair_thin_tip_keeps_its_faint_texels() {
+    // A point narrowing to nothing: its last texels are faint, not edges; a field alone
+    // would cut them off at half coverage, its outer layer keeps them.
     let (w, h) = (9, 20);
     let a = coverage(w, h, |x, y| {
         let t = (y - 1.0) / 18.0;
         (0.0..=1.0).contains(&t) && (x - 4.5).abs() < 2.0 * t
     });
-    assert_eq!(rect_field(&a, w, h).err(), Some(Verdict::Soft));
+    let f = rect_field(&a, w, h).expect("layers");
+    assert!(
+        f.stats.layered && f.stats.max_layer <= MAX_LAYER_DIFF,
+        "{:?}",
+        f.stats
+    );
+    // The faint tip (alpha under one half on the axis) is outside the outline and drawn
+    // from the outer layer at the art's alpha.
+    let tip = (0..h).find(|&j| a[j * w + 4] > 0.05).expect("tip");
+    assert!(a[tip * w + 4] < 0.5);
+    let (x, y) = (4.5, tip as f32 + 0.5);
+    assert!(field_at(&f, w, h, x, y) < 0.0);
+    let [_, outer] = layers_at(&f, w, h, x, y);
+    assert!(
+        (outer - a[tip * w + 4]).abs() < 0.1,
+        "{outer} vs {}",
+        a[tip * w + 4]
+    );
 }
 
 #[test]
@@ -255,7 +272,14 @@ fn a_texture_field_packs_its_rectangles_and_fills_empty_colours() {
         (atlas.width, atlas.height),
         (8 * FIELD_SCALE, 8 * FIELD_SCALE)
     );
-    assert_eq!(atlas.rects, vec![(a, [0, 0])]);
+    assert_eq!(
+        atlas.rects,
+        vec![AtlasRect {
+            rect: a,
+            at: [0, 0],
+            layers: None
+        }]
+    );
     // The empty texel in the corner took the square's colour; its alpha stayed 0.
     assert_eq!(&rgba[0..4], &[200, 10, 10, 0]);
     // The fade's texels are untouched.
@@ -271,8 +295,8 @@ fn a_texture_field_packs_its_rectangles_and_fills_empty_colours() {
     assert!(field.verdict(&a2).is_some_and(|v| v.is_field()));
     let atlas = field.atlas().expect("two fields");
     assert_eq!(atlas.rects.len(), 2);
-    let (r0, p0) = atlas.rects[0];
-    let (r1, p1) = atlas.rects[1];
+    let (r0, p0) = (atlas.rects[0].rect, atlas.rects[0].at);
+    let (r1, p1) = (atlas.rects[1].rect, atlas.rects[1].at);
     let s = FIELD_SCALE;
     let apart = p0[0] + r0.w * s <= p1[0]
         || p1[0] + r1.w * s <= p0[0]
@@ -280,4 +304,256 @@ fn a_texture_field_packs_its_rectangles_and_fills_empty_colours() {
         || p1[1] + r1.h * s <= p0[1];
     assert!(apart, "{:?}", atlas.rects);
     assert!(atlas.width * atlas.height >= 15 * 8 * s * s);
+}
+
+fn layers_at(f: &RectField, w: usize, h: usize, x: f32, y: f32) -> [f32; 2] {
+    let s = FIELD_SCALE as f32;
+    sample_layers(
+        &f.layers,
+        w * FIELD_SCALE as usize,
+        h * FIELD_SCALE as usize,
+        x * s,
+        y * s,
+    )
+}
+
+/// A dial needle (the `needle` above) with a drop shadow: the needle's coverage moved by
+/// (1.5, 1.5) texels and spread over 3×3 texels at 40 %, under the needle.
+fn shadowed_needle(w: usize, h: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    let core = coverage(w, h, needle);
+    let moved = coverage(w, h, |x, y| needle(x - 1.5, y - 1.5));
+    let at = |i: i64, j: i64| {
+        if i < 0 || j < 0 || i >= w as i64 || j >= h as i64 {
+            0.0
+        } else {
+            moved[j as usize * w + i as usize]
+        }
+    };
+    let shadow: Vec<f32> = (0..w * h)
+        .map(|k| {
+            let (i, j) = ((k % w) as i64, (k / w) as i64);
+            let sum: f32 = (-1..=1)
+                .flat_map(|dj| (-1..=1).map(move |di| (di, dj)))
+                .map(|(di, dj)| at(i + di, j + dj))
+                .sum();
+            0.4 * sum / 9.0
+        })
+        .collect();
+    let alpha = core
+        .iter()
+        .zip(&shadow)
+        .map(|(c, s)| ((c + (1.0 - c) * s) * 255.0).round() / 255.0)
+        .collect();
+    (alpha, core, shadow)
+}
+
+#[test]
+fn a_shadowed_needle_gets_a_sharp_outline_and_keeps_its_shadow() {
+    let (w, h) = (14, 32);
+    let (a, core, shadow) = shadowed_needle(w, h);
+    let f = rect_field(&a, w, h).expect("the shadowed needle gets a field");
+    assert!(f.stats.layered, "{:?}", f.stats);
+    assert!(f.stats.max_layer <= MAX_LAYER_DIFF, "{:?}", f.stats);
+    // The outline is the needle's, not the shadow's: on the needle's sides at its middle
+    // (half width 0.6 + t at row y, t = (y - 1) / 21).
+    let y = 12.0;
+    let half = 0.6 + (y - 1.0) / 21.0;
+    for x in [6.0 - half, 6.0 + half] {
+        assert!(
+            field_at(&f, w, h, x, y).abs() < 0.2,
+            "edge at {x}: {}",
+            field_at(&f, w, h, x, y)
+        );
+    }
+    // Inside the needle the inner layer is opaque; in the shadow beside it (right and
+    // below, a texel or more from the needle) the outer layer is the shadow's alpha.
+    let [inner, _] = layers_at(&f, w, h, 6.0, 24.0);
+    assert!(inner > 0.95, "{inner}");
+    let clear = |i: usize, j: usize| {
+        (j.saturating_sub(1)..(j + 2).min(h))
+            .all(|jj| (i.saturating_sub(1)..(i + 2).min(w)).all(|ii| core[jj * w + ii] == 0.0))
+    };
+    let mut checked = 0;
+    for j in 0..h {
+        for i in 0..w {
+            let k = j * w + i;
+            if clear(i, j) && shadow[k] > 0.15 {
+                let [_, outer] = layers_at(&f, w, h, i as f32 + 0.5, j as f32 + 0.5);
+                assert!(
+                    (outer - shadow[k]).abs() < 0.08,
+                    "{i},{j}: {outer} vs {}",
+                    shadow[k]
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 5, "{checked}");
+}
+
+#[test]
+fn a_fading_tail_stays_faded_and_sharp_along_its_sides() {
+    // A bar 4 texels wide whose top 12 texels fade from opaque to nothing (a hand's tail).
+    let (w, h) = (10, 30);
+    let bar = coverage(w, h, |x, y| {
+        (3.2..6.8).contains(&x) && (1.0..29.0).contains(&y)
+    });
+    let fade = |j: usize| ((j as f32 + 0.5 - 1.0) / 12.0).clamp(0.0, 1.0);
+    let a: Vec<f32> = (0..w * h)
+        .map(|k| (bar[k] * fade(k / w) * 255.0).round() / 255.0)
+        .collect();
+    let f = rect_field(&a, w, h).expect("the faded bar gets a field");
+    assert!(
+        f.stats.layered && f.stats.max_layer <= MAX_LAYER_DIFF,
+        "{:?}",
+        f.stats
+    );
+    // Along the tail the drawn alpha (inner inside the outline, outer outside) follows the
+    // fade on the axis: no step where it crosses one half.
+    let mut last = 0.0;
+    for k in 0..60 {
+        let y = 1.0 + k as f32 * 0.25;
+        let [inner, outer] = layers_at(&f, w, h, 5.0, y);
+        let drawn = if field_at(&f, w, h, 5.0, y) > 0.0 {
+            inner
+        } else {
+            outer
+        };
+        assert!(drawn + 0.1 >= last, "at {y}: {drawn} after {last}");
+        assert!(drawn - last < 0.15, "a step at {y}: {drawn} after {last}");
+        last = drawn;
+    }
+    // Where the bar is opaque its sides are a sharp outline of it.
+    for x in [3.2, 6.8] {
+        assert!(field_at(&f, w, h, x, 20.0).abs() < 0.2, "side at {x}");
+    }
+}
+
+#[test]
+fn a_soft_texture_packs_its_layers_beside_its_field() {
+    let (w, h) = (14u32, 32u32);
+    let (a, _, _) = shadowed_needle(w as usize, h as usize);
+    let mut rgba: Vec<u8> = a
+        .iter()
+        .flat_map(|&v| [30, 30, 30, (v * 255.0).round() as u8])
+        .collect();
+    let r = TexelRect { x: 0, y: 0, w, h };
+    let mut field = ShapeField::default();
+    field.add(&mut rgba, w, &[r]);
+    let atlas = field.atlas().expect("a field");
+    assert_eq!(atlas.rects.len(), 1);
+    let ar = atlas.rects[0];
+    let lat = ar.layers.expect("a layers block");
+    let s = FIELD_SCALE;
+    let apart = ar.at[0] + w * s <= lat[0]
+        || lat[0] + w * s <= ar.at[0]
+        || ar.at[1] + h * s <= lat[1]
+        || lat[1] + h * s <= ar.at[1];
+    assert!(apart, "{ar:?}");
+    // The block's red is the inner layer at the hub (opaque).
+    let (hx, hy) = (6 * s + 1, 24 * s + 1);
+    let k = (((lat[1] + hy) * atlas.width + lat[0] + hx) * 4) as usize;
+    assert!(atlas.pixels[k] > 240, "{}", atlas.pixels[k]);
+    assert_eq!(field.bytes(), (w * h * s * s * 5) as usize);
+    // Found by its source window as the GPU finds it.
+    let view = field.find([0.0, 0.0, w as f32, h as f32]).expect("found");
+    assert!(view.layers(6.0, 24.0).is_some());
+    assert!(field.find([0.0, 0.0, w as f32 - 1.0, h as f32]).is_none());
+}
+
+/// The shadowed needle as a texture (`shadowed_needle`: light needle, black shadow) with
+/// its field, drawn by the CPU raster.
+fn shadowed_store() -> (crate::assets::TextureStore, crate::assets::TextureId) {
+    let (w, h) = (14u32, 32u32);
+    let (a, core, _) = shadowed_needle(w as usize, h as usize);
+    let px: Vec<u8> = a
+        .iter()
+        .zip(&core)
+        .flat_map(|(&v, &c)| {
+            // The needle's colour where it covers, the shadow's black elsewhere (straight).
+            let l = if c > 0.0 {
+                (230.0 * c / v.max(1e-3)).min(230.0) as u8
+            } else {
+                0
+            };
+            [l, l, l, (v * 255.0).round() as u8]
+        })
+        .collect();
+    let mut store = crate::assets::TextureStore::default();
+    let id = store.insert(crate::assets::Texture::from_rgba("needle", w, h, px));
+    store.add_fields(id, &[TexelRect { x: 0, y: 0, w, h }]);
+    let r = TexelRect { x: 0, y: 0, w, h };
+    assert!(
+        store
+            .field(id)
+            .and_then(|f| f.verdict(&r))
+            .is_some_and(|v| v.is_field())
+    );
+    (store, id)
+}
+
+fn raster(
+    store: &crate::assets::TextureStore,
+    id: crate::assets::TextureId,
+    k: f32,
+    crisp: bool,
+) -> opensh_gfx::RgbaImage {
+    use crate::draw::{DrawCmd, DrawList};
+    use crate::tree::Rect;
+    let list = DrawList {
+        cmds: vec![DrawCmd::Image {
+            texture: id,
+            src: Rect::new(0.0, 0.0, 14.0, 32.0),
+            dst: Rect::new(0.0, 0.0, 14.0 * k, 32.0 * k),
+            tint: [255; 4],
+            clip: None,
+        }],
+        ..DrawList::default()
+    };
+    let (w, h) = ((14.0 * k) as u32, (32.0 * k) as u32);
+    crate::raster::rasterize_with(
+        &list,
+        store,
+        w,
+        h,
+        [255, 255, 255, 255],
+        crate::raster::RasterOptions { crisp },
+    )
+}
+
+#[test]
+fn the_cpu_raster_draws_soft_art_sharp_and_keeps_its_shadow() {
+    let (store, id) = shadowed_store();
+    // 1:1 the bitmap.
+    assert_eq!(
+        raster(&store, id, 1.0, true).pixels,
+        raster(&store, id, 1.0, false).pixels
+    );
+    let k = 6.0;
+    let with = raster(&store, id, k, true);
+    let without = raster(&store, id, k, false);
+    let luma = |img: &opensh_gfx::RgbaImage, x: u32, y: u32| img.pixel(x, y)[0];
+    // Across the needle's left side at row 12 (no shadow there; the side at x = 6 - 0.6
+    // - 11/21): the field's edge rises within two pixels, the bitmap's over several.
+    let y = (12.5 * k) as u32;
+    let ramp = |img: &opensh_gfx::RgbaImage| {
+        (0..(14.0 * k) as u32)
+            .filter(|&x| {
+                let l = luma(img, x, y);
+                (40..215).contains(&l)
+            })
+            .count()
+    };
+    // Over white, the needle (230) on its black shadow: the left side runs white to
+    // needle with no shadow between, so partial pixels are the edge's ramp.
+    let (rw, rb) = (ramp(&with), ramp(&without));
+    assert!(rw < rb, "ramp {rw} vs {rb}");
+    // Deep in the shadow (right of the hub, below the needle's point) both draw the same
+    // grey: the shadow keeps the data's softness and darkness.
+    let (sx, sy) = ((10.5 * k) as u32, (27.5 * k) as u32);
+    let (gw, gb) = (luma(&with, sx, sy), luma(&without, sx, sy));
+    assert!(
+        gw < 250 && (i32::from(gw) - i32::from(gb)).abs() <= 12,
+        "shadow {gw} vs {gb}"
+    );
 }

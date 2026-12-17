@@ -43,8 +43,8 @@ pub(super) fn make_texture(
 
 /// A texture's shape field as bound with it (`ui2d.wgsl`, group 1 bindings 1 and 2): the
 /// field atlas and its table (`FieldTable`: count, scale, range; per rectangle its source
-/// window and atlas position); a 1×1 empty atlas with no rectangles for textures without
-/// one.
+/// window, its field's atlas position and its layers block's, -1 for none); a 1×1 empty
+/// atlas with no rectangles for textures without one.
 #[derive(Debug, Clone)]
 pub(super) struct FieldBinding {
     view: wgpu::TextureView,

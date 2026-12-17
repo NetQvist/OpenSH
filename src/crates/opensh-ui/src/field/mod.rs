@@ -1,23 +1,30 @@
 //! Shape fields (ADR 0008 preferences 1 and 2, `documentation/ui/pipeline.md`, "Shape
 //! fields"): multi-channel signed distance fields of the outlines in the data's 2D art (font
 //! glyphs, dial needles and other turning pieces), made at load from the pictures' alpha,
-//! so the GPU draws those outlines sharp at any magnification while the colours inside
+//! so magnified quads draw those outlines sharp at any size while the colours inside
 //! still come from the data's texels.
 //!
 //! The data's fonts and needles are bitmaps with anti-aliased edges, not vector outlines;
 //! the outline is the half-coverage line of the alpha (`contour`), with the corners the
 //! anti-aliasing cut off restored where two straight runs meet; the field is built from
-//! it (`msdf`). A rectangle gets a field only if the field gives back the bitmap: every
-//! partly covered texel must be an edge texel (no fades, glows or see-through strokes), and
-//! the field's outline must cover each texel as the bitmap's own half-cut does to within
-//! [`MAX_AREA_DIFF`]; otherwise it keeps its bitmap ([`Verdict`]). Drawn 1:1 the GPU always
-//! uses the bitmap; the field only replaces the alpha of magnified quads
-//! (`opensh_gfx::ui2d::UiBackend::set_ui_texture_field`, the renderer's).
+//! it (`msdf`). A rectangle gets a field only if the field gives back the bitmap: the
+//! field's outline must cover each texel as the bitmap's own half-cut does to within
+//! [`MAX_AREA_DIFF`]. Art drawn soft (shadows, fading tails, faint rims, see-through
+//! parts: partly covered texels away from any edge) is the outline between two smooth
+//! layers of alpha measured from the bitmap (`layers`), kept beside the field; it gets
+//! them if the layers and the outline give back each texel's alpha to within
+//! [`MAX_LAYER_DIFF`] and the art has a hard edge at all ([`MIN_HARD_STEP`]). The rest
+//! keep their bitmap ([`Verdict`]). Drawn 1:1 the bitmap is always used; the field only
+//! replaces the alpha of magnified quads, on the GPU
+//! (`opensh_gfx::ui2d::UiBackend::set_ui_texture_field`, the renderer's) and the CPU
+//! raster (`crate::raster::RasterOptions::crisp`, [`FieldView`]).
 
 mod contour;
+mod layers;
 mod msdf;
 #[cfg(test)]
 mod tests;
+mod view;
 
 use std::collections::HashMap;
 
@@ -25,6 +32,8 @@ use contour::Grid;
 use opensh_formats::menu::MenuLayout;
 
 use crate::widgets::Display;
+
+pub use view::FieldView;
 
 /// Field texels per source texel. *Our choice*: two keep the art's one-texel strokes and
 /// corners apart in the field at 16 bytes per source texel.
@@ -38,6 +47,25 @@ pub const FIELD_RANGE: f32 = 2.0;
 /// half-cut (bilinear alpha above one half) may differ. *Our choice*: a restored square
 /// corner differs by an eighth of a texel; a lost or added stroke by half or more.
 pub const MAX_AREA_DIFF: f32 = 0.25;
+
+/// The largest difference (0–1) between a soft rectangle's texel alpha and the share of it
+/// its outline and layers cover (each point inside taking the inner layer, outside the
+/// outer; 4×4 samples). *Our choice*: a quarter, as [`MAX_AREA_DIFF`] (where the outline
+/// cuts a sharp tip shorter than the art's anti-aliasing, the inner layer cannot make up
+/// for it; a lost or added stroke is half or more).
+pub const MAX_LAYER_DIFF: f32 = 0.25;
+
+/// The least step from the outer to the inner layer somewhere on a soft rectangle's
+/// outline: below it the art has no hard edge to sharpen (a fade or glow) and keeps its
+/// bitmap. *Our choice*: half of full.
+pub const MIN_HARD_STEP: f32 = 0.5;
+
+/// The most texels of a soft rectangle given a field and layers. *Our choice*: 256×256
+/// (about 1.3 MB of field and layers, at most a few tenths of a second to build). The
+/// stock set's soft needles and pointers are all smaller (the largest, a TDC dial, is
+/// 129²); larger soft art is the mods' dial discs and compass cards (up to 2772² texels),
+/// which cost 0.3–2 s each to try and are drawn at about their size on today's screens.
+pub const MAX_SOFT_TEXELS: usize = 256 * 256;
 
 /// Coverage between these (0–1) makes a texel partly covered: it must lie on an edge.
 /// *Our choice*: 0.1 and 0.9 of full.
@@ -119,6 +147,11 @@ pub struct FieldStats {
     pub corners: u32,
     /// Field texels that fell back to the plain distance.
     pub plain: u32,
+    /// Drawn with soft layers (the art is soft: `layers`).
+    pub layered: bool,
+    /// With layers: the largest difference between a texel's alpha and the share of it
+    /// the outline and layers cover (4×4 samples), 0–1.
+    pub max_layer: f32,
 }
 
 /// Whether a rectangle is drawn with a field, and why not.
@@ -128,7 +161,8 @@ pub enum Verdict {
     Field(FieldStats),
     /// No outline inside (all covered or all empty): nothing to sharpen.
     NoEdge,
-    /// Partly covered texels away from any edge (fades, glows, see-through strokes).
+    /// Partly covered texels away from any edge (fades, glows, see-through strokes) whose
+    /// outline and layers do not give back the bitmap, or with no hard edge at all.
     Soft,
     /// The field does not give back the bitmap ([`MAX_AREA_DIFF`]).
     Mismatch(FieldStats),
@@ -146,6 +180,9 @@ impl Verdict {
 pub struct RectField {
     /// The channels, row-major.
     pub rgb: Vec<[u8; 3]>,
+    /// Soft art: per field texel its inner and outer layer (0–255 alpha); empty for crisp
+    /// art (inner opaque, outer empty).
+    pub layers: Vec<[u8; 2]>,
     /// The comparison with the bitmap.
     pub stats: FieldStats,
 }
@@ -224,27 +261,69 @@ pub fn rect_field(alpha: &[f32], w: usize, h: usize) -> Result<RectField, Verdic
     if w == 0 || h == 0 || alpha.len() != w * h {
         return Err(Verdict::NoEdge);
     }
-    if is_soft(alpha, w, h) {
-        return Err(Verdict::Soft);
-    }
+    let soft = is_soft(alpha, w, h);
     let any_in = alpha.iter().any(|&a| a > 0.5);
     let any_out = alpha.iter().any(|&a| a <= 0.5);
     if !(any_in && any_out) {
-        return Err(Verdict::NoEdge);
+        return Err(if soft { Verdict::Soft } else { Verdict::NoEdge });
     }
-    let first = build(alpha, w, h, true);
-    if first.stats.max_area <= MAX_AREA_DIFF {
+    if soft && w * h > MAX_SOFT_TEXELS {
+        return Err(Verdict::Soft);
+    }
+    // Soft art with no hard edge, judged on the bitmap's own half-cut before any field is
+    // built (the field's outline lies within a quarter texel of it).
+    if soft {
+        let cut = half_cut_share(alpha, w, h);
+        let l = layers::solve(alpha, &cut, w, h);
+        if layers::hardest_step(alpha, &l, w, h) < MIN_HARD_STEP {
+            return Err(Verdict::Soft);
+        }
+    }
+    let fits = |s: &FieldStats| s.max_area <= MAX_AREA_DIFF && s.max_layer <= MAX_LAYER_DIFF;
+    let first = build(alpha, w, h, true, soft)?;
+    if fits(&first.stats) {
         return Ok(first);
     }
     // Restored corners may not suit this art: try the outline as traced.
-    let second = build(alpha, w, h, false);
-    if second.stats.max_area <= MAX_AREA_DIFF {
+    let second = build(alpha, w, h, false, soft)?;
+    if fits(&second.stats) {
         return Ok(second);
+    }
+    if soft {
+        return Err(Verdict::Soft);
     }
     Err(Verdict::Mismatch(first.stats))
 }
 
-fn build(alpha: &[f32], w: usize, h: usize, restore: bool) -> RectField {
+/// Each texel's share inside the bitmap's half-cut (bilinear alpha above one half, 4×4
+/// samples).
+fn half_cut_share(alpha: &[f32], w: usize, h: usize) -> Vec<f32> {
+    let mut share = vec![0.0f32; w * h];
+    for j in 0..h {
+        for i in 0..w {
+            let mut n = 0;
+            for sj in 0..4 {
+                for si in 0..4 {
+                    let x = i as f32 + (si as f32 + 0.5) / 4.0;
+                    let y = j as f32 + (sj as f32 + 0.5) / 4.0;
+                    n += usize::from(bilinear(alpha, w, h, x, y) > 0.5);
+                }
+            }
+            share[j * w + i] = n as f32 / 16.0;
+        }
+    }
+    share
+}
+
+/// The field of a rectangle (with its layers if `soft`); `Err(Soft)` if soft art has no
+/// hard edge.
+fn build(
+    alpha: &[f32],
+    w: usize,
+    h: usize,
+    restore: bool,
+    soft: bool,
+) -> Result<RectField, Verdict> {
     // The grid: the rectangle padded by its edge texels, then an empty ring.
     let pad = FIELD_RANGE.ceil() as usize + 2;
     let (gw, gh) = (w + 2 * pad, h + 2 * pad);
@@ -280,7 +359,42 @@ fn build(alpha: &[f32], w: usize, h: usize, restore: bool) -> RectField {
     let mut stats = FieldStats {
         corners,
         plain: plain as u32,
+        layered: soft,
         ..FieldStats::default()
+    };
+    // Each texel's share inside the field's outline (4×4 samples).
+    let inside_at = |x: f32, y: f32| sample(&rgb, fw, fh, x * s as f32, y * s as f32) > 0.0;
+    let mut share = vec![0.0f32; w * h];
+    for j in 0..h {
+        for i in 0..w {
+            let mut n = 0;
+            for sj in 0..4 {
+                for si in 0..4 {
+                    let x = i as f32 + (si as f32 + 0.5) / 4.0;
+                    let y = j as f32 + (sj as f32 + 0.5) / 4.0;
+                    n += usize::from(inside_at(x, y));
+                }
+            }
+            share[j * w + i] = n as f32 / 16.0;
+        }
+    }
+    let layers = if soft {
+        let l = layers::solve(alpha, &share, w, h);
+        if layers::hardest_step(alpha, &l, w, h) < MIN_HARD_STEP {
+            return Err(Verdict::Soft);
+        }
+        let mut out = Vec::with_capacity(fw * fh);
+        for j in 0..fh {
+            for i in 0..fw {
+                let (x, y) = ((i as f32 + 0.5) * step, (j as f32 + 0.5) * step);
+                let at =
+                    |v: &[f32]| (bilinear(v, w, h, x, y).clamp(0.0, 1.0) * 255.0).round() as u8;
+                out.push([at(&l.inner), at(&l.outer)]);
+            }
+        }
+        out
+    } else {
+        Vec::new()
     };
     // Compare with the bitmap.
     let (mut sum, mut max, mut area, mut cover) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
@@ -298,28 +412,59 @@ fn build(alpha: &[f32], w: usize, h: usize, restore: bool) -> RectField {
             sum += diff;
             max = max.max(diff);
             let mut differ = 0;
-            let mut covered = 0;
+            let mut layered = 0.0;
             for sj in 0..4 {
                 for si in 0..4 {
                     let x = i as f32 + (si as f32 + 0.5) / 4.0;
                     let y = j as f32 + (sj as f32 + 0.5) / 4.0;
-                    let field_in = sample(&rgb, fw, fh, x * s as f32, y * s as f32) > 0.0;
-                    covered += usize::from(field_in);
+                    let field_in = inside_at(x, y);
                     let bitmap_in = bilinear(alpha, w, h, x, y) > 0.5;
                     if field_in != bitmap_in {
                         differ += 1;
                     }
+                    if soft {
+                        let [inner, outer] =
+                            sample_layers(&layers, fw, fh, x * s as f32, y * s as f32);
+                        layered += if field_in { inner } else { outer };
+                    }
                 }
             }
             area = area.max(differ as f32 / 16.0);
-            cover = cover.max((covered as f32 / 16.0 - a).abs());
+            cover = cover.max((share[j * w + i] - a).abs());
+            if soft {
+                stats.max_layer = stats.max_layer.max((layered / 16.0 - a).abs());
+            }
         }
     }
     stats.mean_1x = sum / (w * h) as f32;
     stats.max_1x = max;
     stats.max_area = area;
     stats.max_cover = cover;
-    RectField { rgb, stats }
+    Ok(RectField { rgb, layers, stats })
+}
+
+/// Bilinear sample of a rectangle's layers at field coordinates (as [`sample`]), clamped
+/// to the field: inner and outer alpha, 0–1.
+pub fn sample_layers(layers: &[[u8; 2]], fw: usize, fh: usize, x: f32, y: f32) -> [f32; 2] {
+    let (fx, fy) = (x - 0.5, y - 0.5);
+    let (bx, by) = (fx.floor(), fy.floor());
+    let (tx, ty) = (fx - bx, fy - by);
+    let at = |i: f32, j: f32| {
+        let i = (i as i64).clamp(0, fw as i64 - 1) as usize;
+        let j = (j as i64).clamp(0, fh as i64 - 1) as usize;
+        layers[j * fw + i].map(|c| f32::from(c) / 255.0)
+    };
+    let (a, b, c, d) = (
+        at(bx, by),
+        at(bx + 1.0, by),
+        at(bx, by + 1.0),
+        at(bx + 1.0, by + 1.0),
+    );
+    std::array::from_fn(|k| {
+        let top = a[k] + (b[k] - a[k]) * tx;
+        let bottom = c[k] + (d[k] - c[k]) * tx;
+        top + (bottom - top) * ty
+    })
 }
 
 /// The fields of one texture: its rectangles' verdicts and the fields of those drawn with
@@ -334,6 +479,7 @@ struct Entry {
     rect: TexelRect,
     verdict: Verdict,
     rgb: Vec<[u8; 3]>,
+    layers: Vec<[u8; 2]>,
 }
 
 /// A texture's fields packed for the GPU (`opensh_gfx::ui2d::UiField`).
@@ -343,11 +489,23 @@ pub struct FieldAtlas {
     pub width: u32,
     /// Height in field texels.
     pub height: u32,
-    /// RGBA8: the three channels (alpha 255).
+    /// RGBA8: a field's three channels (alpha 255); a layers block's inner and outer
+    /// alpha in red and green (blue 0, alpha 255).
     pub pixels: Vec<u8>,
-    /// Each source rectangle with a field and the atlas texel of its field's top-left
-    /// corner (the field is `FIELD_SCALE` times the rectangle's size).
-    pub rects: Vec<(TexelRect, [u32; 2])>,
+    /// The source rectangles with a field.
+    pub rects: Vec<AtlasRect>,
+}
+
+/// Where a source rectangle's field lies in its texture's [`FieldAtlas`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AtlasRect {
+    /// The source rectangle.
+    pub rect: TexelRect,
+    /// The atlas texel of its field's top-left corner (the field is `FIELD_SCALE` times
+    /// the rectangle's size).
+    pub at: [u32; 2],
+    /// Soft art: the top-left texel of its layers block, the field's size.
+    pub layers: Option<[u32; 2]>,
 }
 
 impl ShapeField {
@@ -387,14 +545,19 @@ impl ShapeField {
                 rect_field(&alpha_of(r), r.w as usize, r.h as usize)
             });
         for (rect, result) in new.into_iter().zip(built) {
-            let (verdict, rgb) = match result {
-                Ok(f) => (Verdict::Field(f.stats), f.rgb),
-                Err(v) => (v, Vec::new()),
+            let (verdict, rgb, layers) = match result {
+                Ok(f) => (Verdict::Field(f.stats), f.rgb, f.layers),
+                Err(v) => (v, Vec::new(), Vec::new()),
             };
             if verdict.is_field() {
                 bleed(rgba, width, &rect);
             }
-            self.entries.push(Entry { rect, verdict, rgb });
+            self.entries.push(Entry {
+                rect,
+                verdict,
+                rgb,
+                layers,
+            });
         }
     }
 
@@ -411,28 +574,33 @@ impl ShapeField {
             .map(|e| e.verdict)
     }
 
-    /// The fields of the rectangles drawn with one, packed in rows (tallest first) into an
-    /// atlas about as wide as tall; `None` if there are none.
+    /// The fields of the rectangles drawn with one and their layers blocks, packed in rows
+    /// (tallest first) into an atlas about as wide as tall; `None` if there are none.
     pub fn atlas(&self) -> Option<FieldAtlas> {
         let s = FIELD_SCALE;
-        let mut order: Vec<&Entry> = self
+        // Blocks: (entry, true for its layers).
+        let mut order: Vec<(&Entry, bool)> = self
             .entries
             .iter()
             .filter(|e| e.verdict.is_field())
+            .flat_map(|e| {
+                let soft = !e.layers.is_empty();
+                std::iter::once((e, false)).chain(soft.then_some((e, true)))
+            })
             .collect();
         if order.is_empty() {
             return None;
         }
-        order.sort_by_key(|e| std::cmp::Reverse(e.rect.h));
+        order.sort_by_key(|(e, _)| std::cmp::Reverse(e.rect.h));
         let area: u64 = order
             .iter()
-            .map(|e| u64::from(e.rect.w * s) * u64::from(e.rect.h * s))
+            .map(|(e, _)| u64::from(e.rect.w * s) * u64::from(e.rect.h * s))
             .sum();
-        let widest = order.iter().map(|e| e.rect.w * s).max().unwrap_or(1);
+        let widest = order.iter().map(|(e, _)| e.rect.w * s).max().unwrap_or(1);
         let width = widest.max((area as f64).sqrt().ceil() as u32);
         let (mut x, mut y, mut row) = (0u32, 0u32, 0u32);
         let mut placed = Vec::with_capacity(order.len());
-        for e in &order {
+        for (e, _) in &order {
             let (w, h) = (e.rect.w * s, e.rect.h * s);
             if x + w > width {
                 x = 0;
@@ -445,27 +613,70 @@ impl ShapeField {
         }
         let height = y + row;
         let mut pixels = vec![0u8; (width * height * 4) as usize];
-        for (e, at) in order.iter().zip(&placed) {
+        let mut rects: Vec<AtlasRect> = Vec::new();
+        for ((e, layers), at) in order.iter().zip(&placed) {
             let (fw, fh) = (e.rect.w * s, e.rect.h * s);
             for j in 0..fh {
                 for i in 0..fw {
-                    let c = e.rgb[(j * fw + i) as usize];
+                    let t = (j * fw + i) as usize;
+                    let c = if *layers {
+                        let [inner, outer] = e.layers[t];
+                        [inner, outer, 0]
+                    } else {
+                        e.rgb[t]
+                    };
                     let k = (((at[1] + j) * width + at[0] + i) * 4) as usize;
                     pixels[k..k + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
                 }
+            }
+            let slot = match rects.iter().position(|r| r.rect == e.rect) {
+                Some(k) => k,
+                None => {
+                    rects.push(AtlasRect {
+                        rect: e.rect,
+                        at: [0, 0],
+                        layers: None,
+                    });
+                    rects.len() - 1
+                }
+            };
+            if *layers {
+                rects[slot].layers = Some(*at);
+            } else {
+                rects[slot].at = *at;
             }
         }
         Some(FieldAtlas {
             width,
             height,
             pixels,
-            rects: order.iter().map(|e| e.rect).zip(placed).collect(),
+            rects,
         })
+    }
+
+    /// The field of a rectangle drawn with one, by its source window in level-0 texels
+    /// (`[x, y, w, h]`, mirrored ones normalised) to 0.02 texel, as the GPU looks it up.
+    pub fn find(&self, window: [f32; 4]) -> Option<FieldView<'_>> {
+        self.entries
+            .iter()
+            .filter(|e| e.verdict.is_field())
+            .find(|e| {
+                let r = [e.rect.x, e.rect.y, e.rect.w, e.rect.h].map(|v| v as f32);
+                r.iter().zip(&window).all(|(a, b)| (a - b).abs() < 0.02)
+            })
+            .map(|e| FieldView {
+                rect: e.rect,
+                rgb: &e.rgb,
+                layers: &e.layers,
+            })
     }
 
     /// Bytes of the fields held.
     pub fn bytes(&self) -> usize {
-        self.entries.iter().map(|e| e.rgb.len() * 3).sum()
+        self.entries
+            .iter()
+            .map(|e| e.rgb.len() * 3 + e.layers.len() * 2)
+            .sum()
     }
 }
 

@@ -124,6 +124,9 @@ pub struct UiFieldRect {
     /// Field texel of the atlas at the rectangle's top-left corner; the field covers
     /// `src` scaled by [`UiField::scale`].
     pub at: [u32; 2],
+    /// Art drawn soft: the atlas texel at the top-left corner of its layers block (the
+    /// field's size; red the alpha inside the outline, green outside it).
+    pub layers: Option<[u32; 2]>,
 }
 
 /// Shape fields of a 2D interface texture ([`UiBackend::set_ui_texture_field`];
@@ -138,7 +141,8 @@ pub struct UiField<'a> {
     pub scale: f32,
     /// Distance in texture texels from the outline (0.5) to either end of a channel (0, 1).
     pub range: f32,
-    /// RGBA8, linear: three distance channels (their median is the distance).
+    /// RGBA8, linear: three distance channels (their median is the distance); in a
+    /// layers block ([`UiFieldRect::layers`]) the inner and outer alpha.
     pub pixels: &'a [u8],
     /// The rectangles with a field (at most [`MAX_UI_FIELD_RECTS`]; more are ignored).
     pub rects: &'a [UiFieldRect],

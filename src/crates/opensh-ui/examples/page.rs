@@ -8,7 +8,9 @@
 //! `--list` prints the pages with their canvas and mode. `--gpu` draws with the renderer
 //! instead of the CPU raster; `--bench N` then times N frames (layer redrawn each frame,
 //! layer reused, no layer); `--ui-filter` and `--crisp-text` set the GPU's interface
-//! scaling options (`--no-fields` leaves the shape fields out) (`documentation/rendering/ui-scaling.md`).
+//! scaling options (`--no-fields` leaves the shape fields out) (`documentation/rendering/ui-scaling.md`);
+//! `--crisp-text` also draws the CPU raster's magnified glyphs and needles from their
+//! shape fields (`opensh_ui::raster::RasterOptions`).
 
 use std::path::PathBuf;
 
@@ -77,7 +79,7 @@ struct Args {
     /// With `--gpu`: the interface filter (`smooth`, `edges`, `pixels`).
     #[arg(long, default_value = "smooth")]
     ui_filter: String,
-    /// With `--gpu`: crisp text (with the glyphs' and needles' shape fields).
+    /// Crisp text (with the glyphs' and needles' shape fields), on the GPU or the CPU.
     #[arg(long)]
     crisp_text: bool,
     /// With `--gpu`: upload no shape fields (`opensh_ui::field`; crisp text then re-cuts the
@@ -266,7 +268,10 @@ fn main() -> Result<()> {
             graphics,
         )?
     } else {
-        raster::rasterize(&list, &ui.textures, width, height, [r, g, b, 255])
+        let options = raster::RasterOptions {
+            crisp: args.crisp_text,
+        };
+        raster::rasterize_with(&list, &ui.textures, width, height, [r, g, b, 255], options)
     };
     eprintln!(
         "{} commands, {} placed items, {width}x{height}, {:?}",

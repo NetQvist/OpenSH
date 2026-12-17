@@ -116,31 +116,62 @@ advances, line heights, TABs, `TextStyle` all unchanged) and only redraws their 
   past a corner along the edge's line; texels whose channels disagree with the outline
   fall back to the plain distance). Built on all cores when the texture loads (the
   turning pieces' crops, `field::requests`) or the font loads (its glyph rectangles, for
-  the atlases crisp text takes, `assets::crisp_text_atlas`): 0.05–0.25 s for a set's fonts,
-  0.03–1.4 s for its turning pieces; 2–8 MB per set.
+  the atlases crisp text takes, `assets::crisp_text_atlas`): 0.09–0.2 s for a set's fonts,
+  0.14 s (stock) to 1.6 s (OAE) for its turning pieces; 4.5 MB (stock), 8.8 MB (GWX),
+  13.9 MB (OAE).
+- **Soft art** (`field::layers`): art drawn soft in the data (drop shadows, fading tails,
+  faint rims and glows, see-through glass: partly covered texels, alpha 0.1–0.9, with no
+  neighbour across one half) is the outline between two smooth layers of alpha, one
+  inside it and one outside, both measured from the bitmap. A texel away from the outline
+  is its side's layer; a texel on it is the two layers mixed by the share of the texel
+  inside the field's outline (4×4 samples), so it gives the layer of the side holding
+  most of it, solved from its alpha with the other side's layer spread in from the texels
+  beside it (twice over, each side from the other's latest). The layers are kept beside
+  the field at its resolution (bilinear from the texels). Drawn magnified, the outline is
+  sharp and each side keeps the data's alpha (the shadow's darkness and blur, the tail's
+  fade) and its own colour (the texels on its side only). The tail of a fade has no step
+  where it crosses one half: both layers are its alpha there; past that crossing it lies
+  wholly outside the outline and its sides stay as soft as the bitmap's (the outline
+  narrows toward the crossing, as the half-cut of a fading stroke does). A soft rectangle over
+  256×256 texels (`MAX_SOFT_TEXELS`: the mods' dial discs and compass cards, 0.3–2 s each)
+  or with no hard edge anywhere (no step of at least one half from the outer to the inner
+  layer, `MIN_HARD_STEP`: a plain fade or glow) keeps its bitmap.
 - **Check, per rectangle** (`field::Verdict`): a rectangle gets a field only if the field
-  gives back the bitmap: every partly covered texel (alpha 0.1–0.9) lies on an edge (a
-  neighbour across one half), else the art is a fade, glow, shadow or see-through stroke
-  (`Soft`); and the field's outline covers each texel as the bitmap's own half-cut
+  gives back the bitmap: its outline covers each texel as the bitmap's own half-cut
   (bilinear alpha above one half) does to within a quarter of the texel
-  (`MAX_AREA_DIFF`, else `Mismatch`; tried with and without restored corners). All
-  others keep their bitmap. `real_ui_fields_census` prints every verdict.
-- **Drawing** (GPU only; `documentation/rendering/ui-scaling.md`, "Shape fields"): with
+  (`MAX_AREA_DIFF`, else `Mismatch`; tried with and without restored corners), and for
+  soft art the outline and layers cover each texel to within a quarter of its alpha
+  (`MAX_LAYER_DIFF`; where the outline cuts a tip shorter than its anti-aliasing the inner
+  layer cannot make up for it), else `Soft`. All others keep their bitmap.
+  `real_ui_fields_census` prints every verdict.
+- **Drawing** (GPU: `documentation/rendering/ui-scaling.md`, "Shape fields"; CPU raster:
+  `raster::RasterOptions::crisp`, `field::FieldView::shade`, the same arithmetic): with
   crisp text on, a quad whose source is a rectangle with a field and that is magnified
-  takes its coverage from the field (one-pixel ramp at any size) and its colour from the
-  texture as before (empty texels inside the rectangle carry their neighbours' colour for
-  the restored corners; premultiplied sampling never sees them otherwise). Drawn 1:1 or
-  smaller the bitmap is drawn unchanged. The CPU raster draws bitmaps only. Crisp text
-  off draws every bitmap as before.
+  takes its coverage from the field (one-pixel ramp at any size). Crisp art takes its
+  colour from the texture as before (empty texels inside the rectangle carry their
+  neighbours' colour for the restored corners; premultiplied sampling never sees them
+  otherwise). Soft art is its inner layer inside the outline and its outer layer outside,
+  each coloured from the 2×2 texels on its side (the magnifying filter's colour where all
+  four are). Drawn 1:1 or smaller the bitmap is drawn unchanged; crisp text off draws
+  every bitmap as before. The CPU raster mirrors the GPU (also crisp text's re-cut of the
+  font atlases without a field) to within 1/255 (`gpu_soft_art_matches_the_cpu_raster`);
+  `rasterize` keeps crisp text off, `rasterize_with` takes the option, the `page` example
+  with `--crisp-text`.
 
 What the stock set gets (`real_ui_fields_census` lists every rectangle of all three sets):
 
 | Art | Field | Bitmap kept |
 |-----|-------|-------------|
-| Glyphs of the 13 faces crisp text takes | 690 of 1 009 glyph rectangles | glyphs with faint strokes or see-through parts (`Soft`, 186), small faces' one-texel diagonals whose outline differs (`Mismatch`, 133); faces crisp text does not take |
+| Glyphs of the 13 faces crisp text takes | 818 of 1 009 glyph rectangles (with layers where drawn soft) | glyphs whose outline and layers do not give back a faint or see-through stroke (`Soft`, 58), small faces' one-texel diagonals whose outline differs (`Mismatch`, 133); faces crisp text does not take |
 | HUD gauge needles (`Indicators.tga`: battery, compressed air, CO2 and the like), the compass's ordered-course needle, the depth gauge's needle face, the hammer pointer, one TDC pointer (`tdc1.tga`, the 24-texel crop) | all of these | – |
-| The other TDC needles and pointers (`tdc.tga`, `tdc1.tga`), the chronometer hands, the large indicator pointer, the periscope's glass and needle, the volume knob, the map's target mark, the logo | – | drawn with soft shadows, fading tails or see-through glass (`Soft`) |
+| The other TDC needles and pointers (`tdc.tga`, `tdc1.tga`), the chronometer hands, the large indicator pointer, the periscope's glass and needle, the volume knob, the logo | all of these, with layers (rims, shadows, fading tails, glass) | – |
+| The map's target mark (479² texels) | – | soft art over `MAX_SOFT_TEXELS` |
 | Dial faces, scales, tick marks, rims, bars and frames | – | painted into opaque pictures with the rest of the art: no outline to redraw |
+
+The mods keep the bitmaps of their soft dial discs, compass cards and wide pointers over
+256² texels (OAE 11, GWX 10 rectangles, the map's target mark among them) and of a few
+smaller soft pieces the check turns down (OAE 3: the hands of the larger chronometer and a
+depth pointer; GWX 5).
 
 ## Headless tool
 ```
