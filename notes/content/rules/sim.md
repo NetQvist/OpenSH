@@ -21,10 +21,10 @@ Syntax: `notes/formats/cfg.md`. Sensor coefficients: `sensors.md`. Index: `overv
 | `[AI detection]` | `Lost contact time` | 15 | min | how long an AI unit keeps hunting a lost contact (Likely) |
 | `[Visual]` | `Detection time` | 0.5 | s, "min detection time" | shortest time to detect by eye |
 | `[Visual]` | `Sensitivity` | 0.01 | (0..1) | comment: at (sensitivity x max range) the detection time doubles |
-| `[Visual]` | `Fog factor` / `Light factor` / `Waves factor` | 1.0 each | >= 0 | global multipliers on fog, light and sea-state effects on visual detection |
+| `[Visual]` | `Fog factor` / `Light factor` / `Waves factor` | 1.0 each | >= 0 | global multipliers on fog, light and sea-state effects on visual detection; the file's range is `>= 0`, not 0..1 (stock 1.0 each; fog OAE 0.8, GWX 1.25; light OAE 1.3, GWX 2.0), so a set can be below or above 1 |
 | `[Visual]` | `Enemy surface factor` | 400 | m2 | reference silhouette area; a larger target is seen earlier (Likely) |
 | `[Visual]` | `Enemy speed factor` | 15 | kt | reference speed for the speed bonus |
-| `[Radar]` | `Detection time` / `Sensitivity` / `Waves factor` / `Enemy surface factor` | 1 / 0.01 / 1.0 / 5.0 | s / (0..1) / >= 0 / m2 | radar equivalent |
+| `[Radar]` | `Detection time` / `Sensitivity` / `Waves factor` / `Enemy surface factor` | 1 / 0.01 / 1.0 / 5.0 | s / (0..1) / >= 0 / m2 | radar equivalent (OAE and GWX waves factor 0.9; OpenSH reads waves into the radar's sea term, times `Sensors.cfg` `Radar waves factor` (0 in every set); detection time and sensitivity are read but not applied, the echo is a per-sweep chance) |
 | `[Hydrophone]` | `Detection time` / `Sensitivity` / `Height factor` / `Waves factor` / `Speed factor` / `Noise factor` | 1 / 0.03 / 0 / 0.5 / 15 / 1.0 | s / (0..1) / m / >= 0 / kt / >= 0 | hydrophone equivalent |
 | `[Sonar]` | `Detection time` / `Sensitivity` / `Waves factor` / `Speed factor` / `Enemy surface factor` / `Lose time` | 20 / 0.03 / 0.5 / 20 / 200 / 30 | s / (0..1) / >= 0 / kt / m2 / s | active sonar (ping interval or integration time, and how long before an echo is dropped; Likely) |
 
@@ -41,7 +41,7 @@ coefficients in `Sensors.cfg` multiply into this (see `sensors.md`).
 | | `Decay Time For Important Radio Contacts` | 172800 | s (2 days) | lifetime of an important contact marker |
 | | `Decay Time For Opportunity Radio Contacts` | 32400 | s (9 h) | |
 | | `Decay Time For Imprecise Sensor Contacts` | 600 | s | e.g. hydrophone bearing-only contacts (Likely) |
-| | `Decay Time For Precise Sensor Contacts` | 60 | s | |
+| | `Decay Time For Precise Sensor Contacts` | 60 | s | \1(the navigation map drops a lost contact after this when it ever had a current fix, after the imprecise time otherwise: our reading; OAE and GWX the same values) |
 | | `Single/Small/Medium/Large Contact Min Size` | 1 / 3 / 7 / 13 | units | group-size classes used for the contact report text ("single contact", "multiple contacts" in `Message_RA`); the menu strings name the classes in all three sets: 4255 `Ship`, 4256 `Small Convoy`, 4257 `Convoy`, 4258 `Large Convoy`, 4260 `Warship`, 4261 `Task Force` (the three `en_menu.txt`, read 2026-12-14; pairing the words with the size keys is our reading, Likely) |
 | `[ContactRange]` | `Short` / `Medium` / `Long` | 1000 / 3000 / 20000 | m | a contact is "short range" below 1000 m, "medium" below 3000 m, "long" below 20000 m; these are the three range words of the voice reports (`misc.md`) |
 | `[ContactSpeeds]` | `Merchant`, `Warship` (incl. U-boats), `Air`, `Convoy` | `0.1,8,12,35` / `0.1,8,19,35` / `0.1,8,19,35` / `0.1,8,12,35` | kt | thresholds: below value 1 stationary, below 2 slow, below 3 medium, below 4 fast, above the last very fast |

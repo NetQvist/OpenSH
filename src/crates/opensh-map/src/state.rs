@@ -62,7 +62,10 @@ impl MapState {
             art: vfs.map(MapArt::load).unwrap_or_default(),
             settings,
             places,
-            contacts: ContactBook::default(),
+            contacts: ContactBook::with_settings(
+                vfs.map(opensh_campaign::world::RadioContacts::load)
+                    .unwrap_or_default(),
+            ),
             no_map_update: false,
             paper: None,
             attack_chart: None,

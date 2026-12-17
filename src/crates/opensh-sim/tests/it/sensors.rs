@@ -229,6 +229,46 @@ fn real_sensors_visual_config() {
             _ => 8000.0,
         };
         assert_eq!(c.aircraft_range, aircraft, "{label}");
+        // `Sim.cfg` (`SIM.CFG` in the packs): `[Visual]` fog, light and enemy surface factors
+        // (OAE's fog factor is below 1, GWX's above), `[AI detection]` lost contact time
+        // (minutes) and `[Mech]` wave keys, as the file has them.
+        let (fog, light, surface, lost, waves) = match label {
+            "oae" => (0.8, 1.3, 100.0, 30.0, (0.7, 0.06)),
+            "gwx" => (1.25, 2.0, 350.0, 30.0, (0.5, 0.03)),
+            _ => (1.0, 1.0, 400.0, 15.0, (0.5, 0.03)),
+        };
+        assert_eq!(
+            (c.fog_factor, c.light_factor, c.enemy_surface),
+            (fog, light, surface),
+            "{label}"
+        );
+        let asw = opensh_sim::asw::AswConfig::load(&vfs);
+        assert_eq!(asw.lost_contact_time, lost * 60.0, "{label}");
+        // The other `Sim.cfg` keys of the review's second list: `[Visual]` detection time,
+        // sensitivity, waves and enemy speed; `[Radar]` waves, detection time, sensitivity.
+        let waves_visual = match label {
+            "oae" => 0.8,
+            _ => 1.0,
+        };
+        assert_eq!(
+            (
+                c.detection_time,
+                c.sensitivity,
+                c.waves_factor,
+                c.enemy_speed
+            ),
+            (0.5, 0.01, waves_visual, 15.0 * opensh_sim::physics::KNOT),
+            "{label}"
+        );
+        let radar = opensh_sim::sensors::radar::RadarFamily::load(&vfs);
+        let waves_radar = if label == "stock" { 1.0 } else { 0.9 };
+        assert_eq!(
+            (radar.sim_waves, radar.detection_time, radar.sensitivity),
+            (waves_radar, 1.0, 0.01),
+            "{label}"
+        );
+        let w = opensh_sim::sea::WaveConfig::load(&vfs);
+        assert_eq!((w.amplitude, w.attenuation), waves, "{label}");
     }
 }
 
@@ -418,4 +458,105 @@ fn a_ship_against_the_twilight_glow_is_seen_farther() {
         sky.light.sun_elevation_deg, sky.sun_azimuth_deg, sky.light.daylight
     );
     assert!(west.is_some() && east.is_none());
+}
+
+/// A data root with only `data/Cfg/SIM.CFG` (upper case, as the packs name it) under the
+/// system temp folder; removed on drop.
+struct CfgRoot(std::path::PathBuf);
+
+impl CfgRoot {
+    fn new(tag: &str, cfg: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("opensh_simcfg_{tag}_{}", std::process::id()));
+        let dir = root.join("data").join("Cfg");
+        std::fs::create_dir_all(&dir).expect("temp folder");
+        std::fs::write(dir.join("SIM.CFG"), cfg).expect("temp file");
+        Self(root)
+    }
+
+    fn vfs(&self) -> opensh_vfs::Vfs {
+        opensh_vfs::Vfs::new([self.0.clone()]).expect("temp root readable")
+    }
+}
+
+impl Drop for CfgRoot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `Sim.cfg` text with the keys of the review's section, with `fog` as the `[Visual]` fog factor.
+fn sim_cfg_text(fog: &str) -> String {
+    format!(
+        "[Mech]\nWaves amplitude=0.7\t;[0,1]\nWaves attenuation=0.06\t;>=0\n\
+         [AI Cannons]\nMax error angle=4\nMax fire range=20000\nMax fire wait=6\n\
+         [AI AA guns]\nMax error angle=5\nMax fire range=2500\nMax fire wait=4\n\
+         [AI detection]\nLost contact time=30\t;[min]\n\
+         [Visual]\nFog factor={fog}\t;[>=0]\nLight factor=1.3\nEnemy surface factor=100\n"
+    )
+}
+
+/// Every key of `Sim.cfg`'s first sections is read from a file named in the packs' case
+/// (`SIM.CFG`), with the file's own values (here OAE's), and the fog factor is kept as
+/// written, below 1 (OAE 0.8) or above (GWX 1.25), not clamped on load.
+#[test]
+fn sim_cfg_keys_are_read_through_the_packs_file_name() {
+    use opensh_sim::asw::AswConfig;
+    use opensh_sim::guns::AiGunnery;
+    use opensh_sim::sea::WaveConfig;
+    use opensh_sim::sensors::VisualConfig;
+
+    for (tag, fog, want) in [("oae", "0.8", 0.8), ("gwx", "1.25", 1.25)] {
+        let root = CfgRoot::new(tag, &sim_cfg_text(fog));
+        let vfs = root.vfs();
+        let waves = WaveConfig::load(&vfs);
+        assert_eq!((waves.amplitude, waves.attenuation), (0.7, 0.06));
+        let ai = AiGunnery::load(&vfs);
+        assert_eq!(
+            (
+                ai.cannons.max_error_deg,
+                ai.cannons.max_fire_range,
+                ai.cannons.max_fire_wait
+            ),
+            (4.0, 20_000.0, 6.0)
+        );
+        assert_eq!(
+            (
+                ai.aa.max_error_deg,
+                ai.aa.max_fire_range,
+                ai.aa.max_fire_wait
+            ),
+            (5.0, 2500.0, 4.0)
+        );
+        assert_eq!(AswConfig::load(&vfs).lost_contact_time, 30.0 * 60.0);
+        let v = VisualConfig::load(&vfs);
+        assert_eq!(v.fog_factor, want);
+        assert_eq!((v.light_factor, v.enemy_surface), (1.3, 100.0));
+    }
+}
+
+/// A fog weight below 1 lets a ship be seen farther in fog than a full weight does, and a
+/// weight above 1 acts as a full one (the blend's weight cannot pass 1); clear air is
+/// the same for all.
+#[test]
+fn the_fog_factor_scales_how_much_fog_shortens_the_sight() {
+    use opensh_sim::sensors::{VisualConfig, visual_range};
+
+    let range = |fog: f64, visibility: f64| {
+        let cfg = VisualConfig {
+            fog_factor: fog,
+            ..VisualConfig::default()
+        };
+        let env = SensorEnvironment {
+            visibility,
+            ..SensorEnvironment::default()
+        };
+        visual_range(&cfg, &env, 10.0, 1000.0, 20.0, 0.0)
+    };
+    let clear = range(1.0, 1.0e9);
+    assert_eq!(range(0.8, 1.0e9), clear);
+    assert_eq!(range(1.25, 1.0e9), clear);
+    let (oae, stock, gwx) = (range(0.8, 800.0), range(1.0, 800.0), range(1.25, 800.0));
+    assert!(oae > stock, "{oae} {stock}");
+    assert_eq!(gwx, stock);
+    assert!(stock < clear);
 }

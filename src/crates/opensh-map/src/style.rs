@@ -19,6 +19,7 @@
 
 use std::collections::HashMap;
 
+use opensh_campaign::world::ContactSize;
 use opensh_formats::ini::{Comments, Ini, parse_f64, split_list};
 use opensh_render::RgbaImage;
 use opensh_vfs::Vfs;
@@ -341,13 +342,15 @@ impl MapArt {
         }
     }
 
-    /// The symbol for `kind` and a group of `count` units (`MatSymb<X><Y>`: one unit the
-    /// small slot, 2–4 the medium, 5 or more the large; the counts are *ours*).
-    pub fn symbol(&self, kind: SymbolKind, count: usize) -> Option<&Art> {
-        let slot = match count {
-            0 | 1 => 1,
-            2..=4 => 2,
-            _ => 3,
+    /// The symbol for `kind` and a group of size class `size` (`MatSymb<X><Y>`: the single
+    /// and small classes share the small slot, the medium class the medium slot, the large
+    /// class the large slot; the class limits are the data's `Contacts.cfg` group sizes,
+    /// the slot of each class *our reading* of `Maps.cfg`'s "small, medium, large").
+    pub fn symbol(&self, kind: SymbolKind, size: ContactSize) -> Option<&Art> {
+        let slot = match size {
+            ContactSize::Single | ContactSize::Small => 1,
+            ContactSize::Medium => 2,
+            ContactSize::Large => 3,
         };
         self.symbols
             .get(&(kind, slot))

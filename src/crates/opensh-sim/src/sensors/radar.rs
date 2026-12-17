@@ -48,8 +48,17 @@ pub const AERIAL_SLOT: u16 = 3;
 pub struct RadarFamily {
     /// `Radar range factor`.
     pub range_factor: f64,
-    /// `Radar waves factor` (0 in every set).
+    /// `Radar waves factor` (`Sensors.cfg`; 0 in every set).
     pub waves: f64,
+    /// `Sim.cfg [Radar] Waves factor` (stock 1.0, OAE and GWX 0.9): the global multiplier
+    /// on the family's waves weight, as for the visual and acoustic sets.
+    pub sim_waves: f64,
+    /// `Sim.cfg [Radar] Detection time` (s; 1 in every set): loaded, not applied: the
+    /// radar's echo is a per-sweep chance (`prob_in_beam`), with no detection delay.
+    pub detection_time: f64,
+    /// `Sim.cfg [Radar] Sensitivity` (0.01 in every set): loaded, not applied (see
+    /// `detection_time`).
+    pub sensitivity: f64,
     /// `Radar aspect` (1: the echo follows the target's aspect fully).
     pub aspect: f64,
     /// `Radar uses crew efficiency` (stock false, the packs true).
@@ -64,6 +73,9 @@ impl Default for RadarFamily {
         Self {
             range_factor: 1.0,
             waves: 0.0,
+            sim_waves: 1.0,
+            detection_time: 1.0,
+            sensitivity: 0.01,
             aspect: 1.0,
             uses_crew: false,
             contact_decay: 60.0,
@@ -91,6 +103,12 @@ impl RadarFamily {
                 .section(p)
                 .and_then(|s| s.get_bool("Radar uses crew efficiency"))
                 .unwrap_or(f.uses_crew);
+        }
+        if let Some(s) = read("data/Cfg/Sim.cfg") {
+            let get = |k: &str| s.section("Radar").and_then(|s| s.get_f64(k));
+            f.sim_waves = get("Waves factor").unwrap_or(f.sim_waves);
+            f.detection_time = get("Detection time").unwrap_or(f.detection_time);
+            f.sensitivity = get("Sensitivity").unwrap_or(f.sensitivity);
         }
         if let Some(c) = read("data/Cfg/Contacts.cfg") {
             f.contact_decay = c
@@ -487,7 +505,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let at = state.bodies[i].position;
         let sea = crate::weather::local_sea::unit_sea_state(state, id)
             .unwrap_or(state.sensors.environment.sea_state);
-        let waves = (1.0 - 0.5 * family.waves * (sea / 9.0)).clamp(0.0, 1.0);
+        let waves = (1.0 - 0.5 * family.sim_waves * family.waves * (sea / 9.0)).clamp(0.0, 1.0);
         let clutter = super::clutter::at_unit(state, id, at);
         // High waves over a surfaced boat's aerial: the set goes off; it stays off until
         // ordered on again, unless the data set brings it back when the waves pass.

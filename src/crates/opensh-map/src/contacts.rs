@@ -9,22 +9,30 @@
 //! - A fix is current while the reported position is the unit's position this tick (the
 //!   sensors update it while the target is in sight). Otherwise the contact shows where it
 //!   was last seen, with the time since; contacts the sensors dropped stay remembered for
-//!   [`FORGET_AFTER`] (*ours*).
+//!   the data's decay time (`Contacts.cfg` `Decay Time For Precise Sensor Contacts` after a
+//!   current fix, `Decay Time For Imprecise Sensor Contacts` for a contact only ever
+//!   estimated; stock, OAE and GWX: 60 s and 600 s; which sensor is "precise" is our
+//!   reading).
 //! - Realism "No map contact update" (string 2348: it disables the navigation map's "god's
 //!   eye mode") hides them all: the player plots contacts with the tools (*Likely*).
 //! - From `Maps.cfg` `GroupsZoom` up, contacts of one type and side within a symbol's
 //!   width share one symbol, sized by their number (`MatSymb<X><Y>`), so a convoy shows as
-//!   the group the crew sees (*our clustering*).
+//!   the group the crew sees (*our clustering*: the distance, [`GROUP_RADIUS_PX`], is a
+//!   guess; the data's `Single` / `Small` / `Medium` / `Large Contact Min Size` give the
+//!   size class of a group, [`opensh_campaign::world::ContactSizes`]).
 
 use std::collections::HashMap;
 
 use glam::DVec2;
 use opensh_sim::{ShipCategory, Side, Snapshot, UnitId, UnitKind};
 
+use opensh_campaign::world::RadioContacts;
+
 use crate::style::SymbolKind;
 
-/// Remembered contacts the sensors dropped are forgotten after this long (seconds; *ours*).
-pub const FORGET_AFTER: f64 = 3600.0;
+/// Contacts within this many layout pixels of a group's first member share one symbol
+/// (*guess*: no data value; `Contacts.cfg` only gives the group sizes).
+pub const GROUP_RADIUS_PX: f64 = 16.0;
 /// A fix within this many metres (plus 0.2 % of the range) of the unit is current.
 const FRESH_TOLERANCE: f64 = 5.0;
 
@@ -51,9 +59,21 @@ pub struct KnownContact {
     pub fixed_at: f64,
     /// The sensors still hold it.
     pub held: bool,
+    /// A current (exact) fix was made at some time: the precise decay time applies once
+    /// the sensors drop it, else the imprecise one.
+    pub precise: bool,
 }
 
 impl KnownContact {
+    /// Seconds the map keeps this contact after the sensors dropped it (`Contacts.cfg`).
+    pub fn decay(&self, settings: &RadioContacts) -> f64 {
+        if self.precise {
+            settings.precise_decay_s
+        } else {
+            settings.imprecise_decay_s
+        }
+    }
+
     /// Seconds since the last current fix.
     pub fn age(&self, now: f64) -> f64 {
         (now - self.fixed_at).max(0.0)
@@ -78,9 +98,23 @@ pub fn symbol_kind(kind: UnitKind, category: ShipCategory) -> Option<SymbolKind>
 #[derive(Debug, Clone, Default)]
 pub struct ContactBook {
     known: HashMap<UnitId, KnownContact>,
+    settings: RadioContacts,
 }
 
 impl ContactBook {
+    /// A book with the decay times of a set's `Contacts.cfg`.
+    pub fn with_settings(settings: RadioContacts) -> Self {
+        ContactBook {
+            known: HashMap::new(),
+            settings,
+        }
+    }
+
+    /// The set's contact settings (decay times, group sizes).
+    pub fn settings(&self) -> &RadioContacts {
+        &self.settings
+    }
+
     /// Takes a snapshot: updates held contacts, marks dropped ones, forgets old ones.
     /// `own` is the player's boat's plane position, `time` the game time (seconds).
     pub fn update(
@@ -113,20 +147,23 @@ impl ContactBook {
                 size: DVec2::new(u.length, u.beam),
                 fixed_at: time,
                 held: true,
+                precise: false,
             });
             entry.held = true;
             entry.pos = pos;
             entry.kind = kind;
             if fresh {
                 entry.fixed_at = time;
+                entry.precise = true;
                 entry.alive = u.alive;
                 entry.heading = u.heading;
                 entry.speed = u.speed;
                 entry.size = DVec2::new(u.length, u.beam);
             }
         }
+        let settings = self.settings;
         self.known
-            .retain(|_, k| k.held || time - k.fixed_at <= FORGET_AFTER);
+            .retain(|_, k| k.held || time - k.fixed_at <= k.decay(&settings));
     }
 
     /// The remembered contacts, in unit order.
@@ -248,9 +285,38 @@ mod tests {
         // Dropped by the sensors: remembered, then forgotten.
         let mut none = snap(moved, DVec2::new(3000.0, 4000.0));
         none.contacts.clear();
-        book.update(&none, DVec2::ZERO, 100.0, plane);
+        // Precise (last current fix at 10 s): forgotten after the data's decay, not before.
+        let decay = book.settings().precise_decay_s;
+        book.update(&none, DVec2::ZERO, 10.0 + decay - 1.0, plane);
         assert!(!book.contacts()[0].held);
-        book.update(&none, DVec2::ZERO, 10.0 + FORGET_AFTER + 1.0, plane);
+        book.update(&none, DVec2::ZERO, 10.0 + decay + 1.0, plane);
+        assert!(book.contacts().is_empty());
+    }
+
+    #[test]
+    fn an_estimated_contact_decays_by_the_imprecise_time_of_the_set() {
+        let settings = RadioContacts {
+            precise_decay_s: 30.0,
+            imprecise_decay_s: 200.0,
+            ..RadioContacts::default()
+        };
+        let mut book = ContactBook::with_settings(settings);
+        // Reported 2 km off its true place: never a current fix.
+        let at = glam::DVec3::new(3000.0, 0.0, -4000.0);
+        let mut s = snap(at, DVec2::new(5000.0, 4000.0));
+        book.update(&s, DVec2::ZERO, 0.0, plane);
+        assert!(!book.contacts()[0].precise);
+        s.contacts.clear();
+        book.update(&s, DVec2::ZERO, 150.0, plane);
+        assert_eq!(book.contacts().len(), 1);
+        book.update(&s, DVec2::ZERO, 201.0, plane);
+        assert!(book.contacts().is_empty());
+        // A current fix uses the set's precise time.
+        let mut s = snap(at, DVec2::new(3000.0, 4000.0));
+        book.update(&s, DVec2::ZERO, 300.0, plane);
+        assert!(book.contacts()[0].precise);
+        s.contacts.clear();
+        book.update(&s, DVec2::ZERO, 331.0, plane);
         assert!(book.contacts().is_empty());
     }
 
@@ -267,6 +333,7 @@ mod tests {
             size: DVec2::ZERO,
             fixed_at: 0.0,
             held: true,
+            precise: true,
         };
         let list = [
             k(1, 0.0, SymbolKind::Merchant),

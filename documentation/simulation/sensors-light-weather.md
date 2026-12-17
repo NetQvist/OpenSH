@@ -56,8 +56,10 @@ far convoys as smoke below 10 km), which feeds the mods' HUD visibility report
 changes, the weather step rewrites it from the conditions (the region's snow rule kept) and
 the log takes the snapshot's `WeatherView::visibility_m` (`EventLog::observe`); deterministic
 either way. The fog term of
-the range ("Sensors", Range) caps every observer by it (the data's fog weights are 1 or
-more in all three sets, so the cap is full): lookouts, AI ships and aircraft, periscopes
+the range ("Sensors", Range) caps every observer by it, weighted by the data's fog
+weight (`Sim.cfg [Visual] Fog factor` × `Sensors.cfg` `Visual fog factor`, read as written and
+clamped to 0..1 only where it is a blend weight: stock 1.0 and GWX 1.25 × 1.1 give a full cap,
+OAE's 0.8 × 1.0 a partial one that lets some range through the fog): lookouts, AI ships and aircraft, periscopes
 both ways. Heavy fog (2.1 km) means a ship is sighted at 1 km and not at 3 km
 (`tests/mission.rs::heavy_fog_limits_sighting_to_the_fog_range`).
 

@@ -6,7 +6,7 @@ use opensh_core::angle::compass_degrees;
 use opensh_sim::weapons::GuidanceKind;
 use opensh_sim::{Snapshot, UnitKind};
 
-use super::contacts::{KnownContact, group};
+use super::contacts::{GROUP_RADIUS_PX, KnownContact, group};
 use super::draw::Canvas;
 use super::font::{chart_text, chart_text_height, chart_text_turned, chart_text_width};
 use super::palette::{
@@ -129,7 +129,7 @@ impl MapState {
             }
         } else {
             let radius = if zoom >= self.settings.nav.groups_zoom * 0.99 {
-                16.0 * ls * p.cam.mpp
+                GROUP_RADIUS_PX * ls * p.cam.mpp
             } else {
                 0.0
             };
@@ -152,7 +152,10 @@ impl MapState {
                     let astern = DVec2::new(-fwd.x, fwd.y);
                     fading_tail(c, s + astern * 6.0 * ls, astern, 10.0 * ls, color);
                 }
-                match self.art.symbol(g.kind, g.members.len()) {
+                match self
+                    .art
+                    .symbol(g.kind, self.contacts.settings().sizes.size(g.members.len()))
+                {
                     Some(img) => blit_tinted(c, img, s, ls, color),
                     None => {
                         let kind = match g.kind {

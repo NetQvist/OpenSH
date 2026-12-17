@@ -128,6 +128,12 @@ pub struct RadioContacts {
     pub important_decay_min: f64,
     /// `Decay Time For Opportunity Radio Contacts` (minutes).
     pub opportunity_decay_min: f64,
+    /// `Decay Time For Precise Sensor Contacts` (s): how long the map keeps a contact the
+    /// sensors lost after a precise fix (a position the sensors gave exactly).
+    pub precise_decay_s: f64,
+    /// `Decay Time For Imprecise Sensor Contacts` (s): the same after only an estimated
+    /// position (our reading of "imprecise": no current fix was ever made).
+    pub imprecise_decay_s: f64,
     /// `[ContactRange] Long` (m): the farthest a contact is held ("long range"): a friendly
     /// boat this near a group reports it, and the player's boat this near an ordered
     /// group has made contact (our use of the value).
@@ -143,6 +149,8 @@ impl Default for RadioContacts {
             opportunity_range_m: 300_000.0,
             important_decay_min: 2880.0,
             opportunity_decay_min: 540.0,
+            precise_decay_s: 60.0,
+            imprecise_decay_s: 600.0,
             long_range_m: 20_000.0,
             sizes: ContactSizes::default(),
         }
@@ -152,12 +160,17 @@ impl Default for RadioContacts {
 impl RadioContacts {
     /// Reads `data/Cfg/Contacts.cfg`; missing keys keep stock's values.
     pub fn load(vfs: &Vfs) -> Self {
-        let mut out = Self::default();
         let Ok(bytes) = vfs.read("data/Cfg/Contacts.cfg") else {
             tracing::warn!("data/Cfg/Contacts.cfg missing; stock radio contact settings used");
-            return out;
+            return Self::default();
         };
-        let ini = Ini::parse(&bytes, Comments::for_extension("cfg"));
+        Self::parse(&bytes)
+    }
+
+    /// Reads the text of a `Contacts.cfg`; missing keys keep stock's values.
+    pub fn parse(bytes: &[u8]) -> Self {
+        let mut out = Self::default();
+        let ini = Ini::parse(bytes, Comments::for_extension("cfg"));
         let get = |key: &str| {
             ini.section("ContactSettings")
                 .and_then(|s| s.num(key))
@@ -174,6 +187,12 @@ impl RadioContacts {
         }
         if let Some(s) = get("Decay Time For Opportunity Radio Contacts") {
             out.opportunity_decay_min = s / 60.0;
+        }
+        if let Some(s) = get("Decay Time For Precise Sensor Contacts") {
+            out.precise_decay_s = s;
+        }
+        if let Some(s) = get("Decay Time For Imprecise Sensor Contacts") {
+            out.imprecise_decay_s = s;
         }
         for (key, slot) in [
             ("Single Contact Min Size", &mut out.sizes.single),

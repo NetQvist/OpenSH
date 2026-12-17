@@ -395,6 +395,30 @@ fn real_world_reports_and_orders() {
             expected,
             "{label}: Contacts.cfg sizes"
         );
+        // Contacts.cfg decay times and display ranges, per set.
+        let (imp, opp, dec_imp, dec_opp) = match label {
+            "stock" => (1_500_000.0, 300_000.0, 2880.0, 540.0),
+            "oae" => (500_000.0, 200_000.0, 480.0, 360.0),
+            _ => (750_000.0, 250_000.0, 480.0, 360.0),
+        };
+        assert_eq!(contacts.important_range_m, imp, "{label}: important range");
+        assert_eq!(
+            contacts.opportunity_range_m, opp,
+            "{label}: opportunity range"
+        );
+        assert_eq!(
+            contacts.important_decay_min, dec_imp,
+            "{label}: important decay"
+        );
+        assert_eq!(
+            contacts.opportunity_decay_min, dec_opp,
+            "{label}: opportunity decay"
+        );
+        assert_eq!(contacts.precise_decay_s, 60.0, "{label}: precise decay");
+        assert_eq!(
+            contacts.imprecise_decay_s, 600.0,
+            "{label}: imprecise decay"
+        );
         // The profile's switches (`profiles/<set>.ini` `[CAMPAIGN WORLD]`).
         let orders_on = label != "stock";
         let (mut made, mut hq, mut boats, mut friends_max, mut packs, mut issued) =

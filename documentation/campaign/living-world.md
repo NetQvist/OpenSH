@@ -55,7 +55,7 @@ U-tanker rules, and in GWX the fog grounding of air bases (`GroundingFogLevel=2`
 radios the other boats' sinkings (`BoatKillReports=false`: no data line, no document).
 
 **Contact reports** (*data* + ours; `world::RadioContacts` reads `data/Cfg/Contacts.cfg`
-`[ContactSettings]` and `[ContactRange] Long`). A group's `ReportPosMin` / `ReportPosProbability` (the
+`[ContactSettings]` and `[ContactRange] Long`), and for the navigation map's remembered sensor contacts `Decay Time For Precise` / `Imprecise Sensor Contacts` (`RadioContacts::precise_decay_s`, `imprecise_decay_s`; `game/maps.md`). A group's `ReportPosMin` / `ReportPosProbability` (the
 layer's report settings) are its radio reports: every `ReportPosMin` minutes, at the start of
 each slot, a report with that probability; a group first seen waits for its next slot.
 Groups of a hostile side of at least the data's `Single Contact Min Size` (1 in every set)

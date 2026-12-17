@@ -165,3 +165,22 @@ fn groups_are_sized_and_named_by_the_data() {
     assert_eq!(named(ContactKind::Convoy, ContactSize::Medium), "#4257");
     assert_eq!(named(ContactKind::TaskForce, ContactSize::Small), "#4261");
 }
+
+#[test]
+fn contacts_cfg_text_gives_decay_times_ranges_and_sizes_with_stock_fallbacks() {
+    let text = b"[ContactSettings]\r\nDisplay Range To Important Radio Contacts=500\t;[>0] kilometers\r\n\
+        Decay Time For Precise Sensor Contacts=90\r\nDecay Time For Imprecise Sensor Contacts=300\r\n\
+        Decay Time For Opportunity Radio Contacts=21600\r\nLarge Contact Min Size=16\r\n";
+    let rc = RadioContacts::parse(text);
+    assert_eq!(rc.important_range_m, 500_000.0);
+    assert_eq!(rc.precise_decay_s, 90.0);
+    assert_eq!(rc.imprecise_decay_s, 300.0);
+    assert_eq!(rc.opportunity_decay_min, 360.0);
+    assert_eq!(rc.sizes.large, 16);
+    // Keys the file lacks keep stock's values.
+    let stock = RadioContacts::default();
+    assert_eq!(rc.opportunity_range_m, stock.opportunity_range_m);
+    assert_eq!(rc.important_decay_min, stock.important_decay_min);
+    assert_eq!(rc.sizes.medium, stock.sizes.medium);
+    assert_eq!(RadioContacts::parse(b""), stock);
+}
