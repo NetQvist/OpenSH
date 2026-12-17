@@ -82,8 +82,9 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
   `weather::cloud_layers`): the sky scene's `CloudTextures[0..3]` (`Senin`, `Nori00`,
   `Nori01`, one per weather type; `notes/formats/sky-scene.md`) as a texture array (binding 9
   of the frame group, `cloud_thin_tex`; resampled to the largest edge, at most 2048; a
-  missing or fully clear texture is a clear layer). Under the data's sky with the flat
-  clouds it replaces the deck (`weather.wgsl` `wx_layer_*`, `WeatherUniforms::layer`):
+  missing or fully clear texture is a clear layer). Under the data's sky it replaces the
+  deck (`weather.wgsl` `wx_layer_*`, `WeatherUniforms::layer`), with the flat and the
+  volumetric clouds alike:
   - the texture of the weather type in force (`SkyLook::weather_type`, the same continuous
     index as the colour tables: cover from 0.4 → type 1, the overcast deck → type 2), its
     own RGB × the tables' `CloudsColor` shown as the sky picture's colours are
@@ -110,8 +111,10 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
   The sea reflects it × `CloudsReflection` (`SceneParameters[type][0]`, lerped by weather
   type); the sun's light and the cloud shadows take its opacity towards the sun at
   `p` (`wx_layer_shadow`), scaled so the mean is the deck's mean sun transmittance. The
-  volumetric clouds keep the deck's map (`clouds.md`); the model sky (no data) keeps the
-  deck.
+  volumetric clouds take their coverage and hue from it (`clouds.md`, "The data's cloud
+  layer"): a ray meets the volume's clouds where the flat layer draws its clouds; the
+  secondary view, the reflection and the shadows read the flat layer under either setting.
+  The model sky (no data) keeps the deck.
 - **Cloud colour** (`WaterLook::clouds`, the tables' `CloudsColor` by sun height and weather
   type): the light on the deck takes that colour's hue at its own luminance
   (`weather::cloud_hue`, all of the hue, each channel at most 2 × the luminance): white by
@@ -340,7 +343,7 @@ than the sky.
 ### Not yet
 
 Cloud tops from above and god rays (the volumetric layer, `clouds.md`, is drawn in the main
-view only), snow cover on surfaces, the volumetric clouds drawing the data's cloud layer
-(they keep the deck's map), the contrast of the original's cloud layer (GWX's streaks and
+view only), snow cover on surfaces, the data's clouds fog on the volumetric clouds (they
+fade by the weather's fog, `clouds.md`), the contrast of the original's cloud layer (GWX's streaks and
 storm masses are about twice ours, "Clouds from the data"; `missing.md`), the sea's night
 colour (above).

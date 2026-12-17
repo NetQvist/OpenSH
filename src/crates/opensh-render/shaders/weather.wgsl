@@ -392,14 +392,15 @@ fn wx_sky_with_clouds(behind: vec3<f32>, dir: vec3<f32>, cone: f32) -> vec3<f32>
 
 // ---- The data's cloud layer ------------------------------------------------------------
 //
-// Under the data's sky with the flat clouds (`layer.w` = 1) the clouds are the weather
+// Under the data's sky (`layer.w` = 1) the clouds are the weather
 // type's cloud texture as the data stores it, on the data's cloud dome around the eye
 // (documentation/rendering/weather.md, "Clouds from the data"): its colour times the tables'
 // `CloudsColor` (a display colour, as the sky picture's), its alpha the opacity, mapped by
 // the view's direction as the dome's mesh maps it (the texture drawn out into long flat
 // streaks towards the horizon), over the layer's place in the world (the deck's tile and
 // drift: it drifts with the wind and stays put as the eye moves). The sea's reflection and
-// the shadows read the same layer.
+// the shadows read the same layer; the volumetric clouds take their coverage and hue from
+// it (clouds.wgsl `cl_layer_cover`).
 
 fn wx_layer_on() -> bool {
     return frame.weather.layer.w > 0.5;
@@ -426,14 +427,20 @@ fn wx_layer_xz(uv: vec2<f32>) -> vec2<f32> {
 
 // The type in force and the next one blended (premultiplied: rgb the colour times the
 // opacity, a the opacity), the next one's share wiped through the transition mask; the
-// colour times the clouds' colour.
-fn wx_layer_mix(uv: vec2<f32>, c0: vec4<f32>, c1: vec4<f32>) -> vec4<f32> {
+// texture's own colour.
+fn wx_layer_blend(uv: vec2<f32>, c0: vec4<f32>, c1: vec4<f32>) -> vec4<f32> {
     let w = frame.weather;
     var c = vec4<f32>(c0.rgb * c0.a, c0.a);
     if w.layer.y > 0.0 {
         let s = wx_wipe_share(w.layer.y, wx_layer_xz(uv));
         c = mix(c, vec4<f32>(c1.rgb * c1.a, c1.a), s);
     }
+    return c;
+}
+
+// `wx_layer_blend` with the colour times the clouds' colour.
+fn wx_layer_mix(uv: vec2<f32>, c0: vec4<f32>, c1: vec4<f32>) -> vec4<f32> {
+    let c = wx_layer_blend(uv, c0, c1);
     return vec4<f32>(c.rgb * frame.data_sky.clouds.rgb, c.a);
 }
 
@@ -445,12 +452,19 @@ fn wx_layer_grad(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     return wx_layer_mix(uv, c0, c1);
 }
 
-// The layer at `uv`, mip level `lod`.
-fn wx_layer_level(uv: vec2<f32>, lod: f32) -> vec4<f32> {
+// The layer at `uv`, mip level `lod`, in the texture's own colour (the volumetric clouds,
+// clouds.wgsl, whose light already has the clouds' colour).
+fn wx_layer_raw(uv: vec2<f32>, lod: f32) -> vec4<f32> {
     let a = i32(frame.weather.layer.x);
     let c0 = textureSampleLevel(cloud_thin_tex, cloud_samp, uv, a, lod);
     let c1 = textureSampleLevel(cloud_thin_tex, cloud_samp, uv, min(a + 1, 2), lod);
-    return wx_layer_mix(uv, c0, c1);
+    return wx_layer_blend(uv, c0, c1);
+}
+
+// The layer at `uv`, mip level `lod`.
+fn wx_layer_level(uv: vec2<f32>, lod: f32) -> vec4<f32> {
+    let c = wx_layer_raw(uv, lod);
+    return vec4<f32>(c.rgb * frame.data_sky.clouds.rgb, c.a);
 }
 
 // The mip level for the layer along `dir` averaged over a cone of `cone` radians (the

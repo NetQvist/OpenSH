@@ -1,9 +1,11 @@
 # Rendering: volumetric clouds
 
-Our own graphics option for the data's cloud layer (`weather.md`, "Clouds from the data"):
-the same cloud map (texture, tiling, drift, cover, the clear-weather layer, the transition
-wipe, the colour tables' hue) raised from a flat deck into a layer with depth and
-ray-marched in the main view. The data sets' own cloud banks (GWX's sprites) are drawn on
+Our own graphics option for the clouds the flat sky draws, raised from a flat layer into a
+layer with depth and ray-marched in the main view: under the data's sky the data's cloud
+layer (`weather.md`, "Clouds from the data": each weather type's texture, the transition
+wipe, the cloud dome's mapping, the texture's hue; below, "The data's cloud layer"), under
+the model sky the deck's cloud map (tiling, drift, cover, the clear-weather layer, the
+colour tables' hue). The data sets' own cloud banks (GWX's sprites) are drawn on
 top of either (`sky-banks.md`).
 
 ## Setting
@@ -29,6 +31,7 @@ applied live (`opensh::graphics::apply`).
   plus `CL_EDGE` 0.5 (so the eroded clouds cover about as much sky as the flat deck: 61 %
   against 57 % looking up 35° at cover 0.5). Overcast and storm use a steeper ramp of the
   same field: a continuous layer.
+- Under the data's sky the coverage comes from the data's cloud layer instead (below).
 - Height profile: a flat base rising over the lowest 10 % (25 % overcast), a rounded top
   at 30–100 % of the layer by coverage (thin coverage, low tops: tops narrower than bases).
 - Erosion (after Schneider 2015): the profile × coverage minus (1 − base noise) ×
@@ -42,6 +45,31 @@ applied live (`opensh::graphics::apply`).
 - Extinction: the deck kind's optical depth spread over the thickness ×
   `CLOUD_EXTINCTION_SCALE` 3 (the eroded clouds fill about a third of a column). The
   clear-weather layer is a 250 m sheet at the base.
+
+## The data's cloud layer (`cl_layer_cover`, `cl_layer_tint`)
+
+Under the data's sky (`wx_layer_on`) the flat sky draws the weather type's cloud texture
+on the cloud dome by the view's direction (`wx_dome_uv`). A column of the volume at
+horizontal offset `rel` from the eye reads the layer's texel in the direction of the
+column's base from the eye (its height the cloud base less the Earth's drop `r² / 2R`), so
+a view ray meets the volume's clouds exactly where the flat layer draws them at the base;
+the column stands upright above it. Mip level and blur use the dome's UV change per metre
+there (the larger of across, the dome's UV radius over the distance, and along, its
+change by elevation; near the horizon the dome stretches the texture into streaks): the
+layer's opacity read with the same smooth whole-level filter as the deck's map, blurred
+to `CL_INTERIOR_BLUR`. The opacity `a` becomes coverage `a / min(2 × mean, 1)` (the
+layer's mean opacity, `WeatherUniforms::layer.z`: half at twice the mean, full beyond;
+opaque overcast covers all; *our fit*: stock's broken texture has mean 0.19 and at most
+0.78), then the same interior and overcast ramps as the deck's (edge at 0.5); no
+clear-weather sheet (the clear weather's own texture is the layer; stock's is empty, so
+clear weather has no volume clouds). The transition wipe between types is the flat
+layer's (`wx_layer_raw`). The scattered light takes the texture's own hue (its colour
+over its luminance, each channel at most 2; the light already has the tables'
+`CloudsColor`). Beyond the deck's far distance the deck's shade with the layer's coverage
+is used. In the sky pass the volume replaces the flat layer in the main view (the sun
+disc behind it) and is faded into the weather's fog by its own opacity, as the flat layer
+fogs only its clouds; the data's clouds fog (`ds_cloud_fog`) is not applied to the volume
+(it would turn stock's lit clouds into the flat `FogColor`).
 
 ## Lighting
 
@@ -66,13 +94,15 @@ varies mostly along x and striped the sides); beyond the deck's far distance (15
 used; the air in front fades the clouds as the flat deck fades. `fs_resolve` reprojects the
 previous result at the mean cloud distance, clamps it to the 3×3 neighbourhood (±25 %) and
 blends 12 % of the new frame in (`HISTORY_BLEND`); a turn beyond `CUT_COS` 0.85 or a move
-beyond 1 km drops the history. A frame with the same inputs as the last keeps its picture
-(headless stills are deterministic). The sky pass (group 1) composites the picture in
+beyond 1 km drops the history. A frame with the same inputs as the last (camera,
+weather, volume light, the data's layer uniform) keeps its picture (headless stills are
+deterministic); new cloud textures or sky pictures drop it (`Clouds::invalidate`). The sky pass (group 1) composites the picture in
 front of the sky, stars, moon and sun (`sky.wgsl` `sky_clouded`), with the model sky and
 the data's sky picture, at any MSAA count.
 
 The ocean's reflection, the cloud shadows, `weather_lighting`, the mean sun transmittance
-and the secondary view keep the flat deck.
+and the secondary view keep the flat clouds: the data's layer under the data's sky (where
+the volume's clouds are), else the deck.
 
 ## Cost
 
@@ -95,4 +125,5 @@ without history (96 steps, and once the noise volumes) costs more.
 
 Volumetric clouds in the sea's reflection and the secondary view; shadows from the volume
 (the deck's shadow map is used); god rays; low-cloud sides
-still show faint vertical streaks in close upward views.
+still show faint vertical streaks in close upward views; the data's clouds fog on the
+volume (stock's flat layer is all `FogColor`, the volume stays lit).

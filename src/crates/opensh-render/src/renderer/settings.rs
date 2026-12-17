@@ -453,6 +453,7 @@ impl Renderer {
         self.weather.thin_clouds = means[0];
         self.weather.layer_means = Some(means.map(|m| m.unwrap_or(0.0)));
         self.cloud_thin = Self::upload_cloud_layers(&self.ctx, layers);
+        self.clouds.invalidate();
         self.rebuild_frame_bind_group();
         Ok(())
     }
@@ -540,6 +541,7 @@ impl Renderer {
             images.and_then(|i| i.halo.as_ref()),
         );
         self.data_sky.set_images(images);
+        self.clouds.invalidate();
         self.rebuild_frame_bind_group();
         Ok(())
     }

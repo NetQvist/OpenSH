@@ -12,8 +12,9 @@ Constants that observation could confirm, by priority: `open-values.md`.
 
 ## Actionable (not blocked), most value first
 
-1. **Data presentation not read** (main rule): the volumetric clouds drawing the data's
-   cloud layer (they keep the deck's map; `rendering/weather.md`, "Clouds from the data").
+1. **Data presentation not read** (main rule): the data's clouds fog on the volumetric
+   clouds (they take the data's cloud layer's coverage and hue, `rendering/clouds.md`, but
+   fade only by the weather's fog: stock's flat layer is all `FogColor`, the volume stays lit).
    The boats' hull bubbles, the flak bursts, the
    aircraft's damage trails, splinter bursts and crash, the charges', shells' and guns'
    effect links, the shells' traces, the oil spots on a slick, the rooms'

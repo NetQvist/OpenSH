@@ -51,6 +51,15 @@ fn sky_clouded(behind: vec3<f32>, view: vec3<f32>, deck: vec3<f32>, deck_dx: vec
     return wx_over_sky(behind, c, deck.z);
 }
 
+// The volumetric clouds' opacity at pixel `frag` (0 without the picture).
+fn sky_cloud_opacity(frag: vec2<f32>) -> f32 {
+    if sky_clouds.on.x < 0.5 {
+        return 0.0;
+    }
+    let c = textureSampleLevel(sky_cloud_color, sky_cloud_samp, frag * sky_clouds.on.yz, 0.0);
+    return 1.0 - clamp(c.a, 0.0, 1.0);
+}
+
 // The data's cloud banks' picture (src/pass/sky_banks.rs, sky_banks.wgsl; documentation/
 // rendering/sky-banks.md): x 1 = drawn, yz 1 / the frame's size in pixels; rgb the puffs'
 // opacity-weighted colour, a their summed opacity.
@@ -211,7 +220,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // haze or fog on the sky (the data's sky fog ends lie beyond the far distance), but
         // rain or snow veil it towards the band's colour as stored (the original's storm
         // sky is the tables' `FogColor`, notes/observed/presentation/clouds.md). The data's
-        // cloud layer over the sun (`wx_layer_*`); the flat deck under the sun disc.
+        // cloud layer over the sun (`wx_layer_*`; in the main view with volumetric clouds the
+        // volume drawn from it, clouds.wgsl); the flat deck under the sun disc.
         let el = degrees(asin(clamp(mu, -1.0, 1.0)));
         let pic = ds_sky(view);
         let air = transmittance(r, mu);
@@ -220,12 +230,19 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         sky = mix(sky, frame.data_sky.band_color.rgb, ds_band(el));
         if wx_layer_on() {
             sky += ds_sun(view);
+        }
+        if wx_layer_on() && sky_clouds.on.x < 0.5 {
             sky = wx_layer_over(sky, wx_layer_grad(layer_uv, layer_dx, layer_dy), ray);
         } else if sky_has_clouds(deck) {
             let clouded = sky_clouded(sky, view, deck, deck_dx, deck_dy, in.clip.xy);
             // The clouds fade into the fog towards the horizon (the data's clouds fog
-            // ends lie inside the cloud dome), the sky behind them does not.
-            let cover = 1.0 - w.cloud_map2.z;
+            // ends lie inside the cloud dome), the sky behind them does not: the deck's
+            // mean cover, or the volume's own opacity where it is drawn from the data's
+            // layer (as the flat layer fogs only its clouds).
+            var cover = 1.0 - w.cloud_map2.z;
+            if wx_layer_on() {
+                cover = sky_cloud_opacity(in.clip.xy);
+            }
             sky = mix(clouded, wx_fog_ray(clouded, ray, WX_FAR), cover);
         }
         if wx_on() && w.precip.y > 0.0 {

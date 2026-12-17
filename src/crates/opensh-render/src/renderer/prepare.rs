@@ -297,14 +297,14 @@ impl Renderer {
     }
 
     /// The data's cloud layer on the cloud dome (`WeatherUniforms::layer`): drawn under the
-    /// data's sky with the flat clouds (the volumetric clouds keep the deck's map) once the
-    /// cloud textures are set; the weather type from the data sky's look.
-    fn cloud_layer_uniform(&self, indoor: bool) -> [f32; 4] {
+    /// data's sky once the cloud textures are set (flat, or as the volumetric clouds'
+    /// coverage and hue, `clouds.wgsl` `cl_layer_cover`); the weather type from the data
+    /// sky's look.
+    pub(super) fn cloud_layer_uniform(&self, indoor: bool) -> [f32; 4] {
         let Some(means) = self.weather.layer_means else {
             return [0.0; 4];
         };
-        let volumetric = self.weather.settings.clouds == crate::weather::CloudQuality::Volumetric;
-        let Some(look) = self.data_sky.look.filter(|_| !indoor && !volumetric) else {
+        let Some(look) = self.data_sky.look.filter(|_| !indoor) else {
             return [0.0; 4];
         };
         if !self.data_sky.has_cloud_dome() {

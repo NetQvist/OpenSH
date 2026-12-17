@@ -166,3 +166,52 @@ fn gpu_data_sky_sun_disc_from_the_atlas() {
         without.pixel(80, 45)
     );
 }
+
+#[test]
+fn gpu_data_sky_volumetric_clouds_follow_the_data_layer() {
+    // Under the data's sky the volumetric clouds take their coverage from the data's cloud
+    // layer (`clouds.wgsl` `cl_layer_cover`), not from the deck's map: with the weather
+    // type's texture clear the volume draws no clouds (the sky as the flat layer leaves
+    // it, though the weather's broken deck would have clouds there); with it opaque the
+    // volume covers the sky.
+    use opensh_render::weather::{CloudQuality, WeatherSettings};
+    use opensh_render::{Weather, WeatherPreset};
+    let Some(mut r) = renderer() else { return };
+    let mut sky = images(None);
+    sky.cloud_rings = vec![(-10.0, 1.0), (0.0, 0.9), (10.0, 0.4), (90.0, 0.01)];
+    r.set_sky_images(Some(&sky)).unwrap();
+    r.set_sky_look(Some(SkyLook {
+        weather_type: 1.0,
+        ..look()
+    }));
+    r.set_weather(Some(&Weather::preset(WeatherPreset::Partly)));
+    let up = Camera::look_at(
+        Vec3::new(0.0, 10.0, 0.0),
+        Vec3::new(0.0, 10.0 + 700.0, -1000.0),
+        DEFAULT_FOV_Y,
+        0.5,
+        100_000.0,
+    );
+    let shot = |r: &mut Renderer, alpha: u8, q: CloudQuality| {
+        let layer = flat(16, 16, [235, 235, 235, alpha]);
+        r.set_cloud_layers(&[Some(&layer), Some(&layer), Some(&layer)])
+            .unwrap();
+        r.set_weather_settings(WeatherSettings {
+            clouds: q,
+            ..WeatherSettings::default()
+        });
+        mean(&render(r, up), 0..45)
+    };
+    let flat_clear = shot(&mut r, 0, CloudQuality::Flat);
+    let vol_clear = shot(&mut r, 0, CloudQuality::Volumetric);
+    let vol_opaque = shot(&mut r, 255, CloudQuality::Volumetric);
+    assert!(
+        (0..3).all(|c| (flat_clear[c] - vol_clear[c]).abs() < 3.0),
+        "clear layer: flat {flat_clear:?} volumetric {vol_clear:?}"
+    );
+    let blue = |m: [f32; 3]| m[2] - m[0];
+    assert!(
+        blue(vol_opaque) + 10.0 < blue(vol_clear),
+        "opaque layer: {vol_opaque:?} clear {vol_clear:?}"
+    );
+}

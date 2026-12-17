@@ -1,9 +1,12 @@
 // Volumetric clouds (documentation/rendering/clouds.md): a cloud layer between the cloud base
 // and a top, ray-marched at half resolution for the main view's sky, then accumulated over
 // frames. Prepended with frame.wgsl and weather.wgsl (src/pass/mod.rs): where the clouds are
-// comes from the deck's cloud map (`wx_cloud_level`: the data's textures, tiling, drift,
-// cover, blend and transition, the clear-weather layer), so everything keyed to that map
-// (reflections, shadows, the light under the deck) stays where the volume's clouds are.
+// comes from the clouds the flat sky draws, so everything keyed to them (reflections,
+// shadows, the light under the deck) stays where the volume's clouds are. Under the data's
+// sky that is the data's cloud layer on the cloud dome (`wx_layer_*`: each weather type's
+// texture, its transition, the dome's mapping, the texture's hue; `cl_layer_cover`);
+// otherwise the deck's cloud map (`wx_cloud_level`: the cloud map, tiling, drift, cover,
+// blend and transition, the clear-weather layer).
 //
 // fs_march writes the clouds along each view ray: rgb the light they send to the eye
 // (premultiplied, through the air), a their transmittance; and (second target) r the share
@@ -148,6 +151,87 @@ const CL_EDGE: f32 = 0.5;
 // are sharp, and tops set from them stood as walls. *Our fit*.
 const CL_INTERIOR_BLUR: f32 = 600.0;
 
+// ---- The data's cloud layer (`wx_layer_*`) ------------------------------------------------
+//
+// The flat sky draws the layer on the cloud dome by the view's direction (`wx_dome_uv`). A
+// column of the volume takes the layer's texel seen in the direction of the column's base
+// from the eye, so a view ray meets the volume's clouds where the flat sky draws the
+// layer's (exactly at the base; the column stands upright above it).
+
+// Unit direction from the eye to the base of the column at camera-relative (x, z) `rel`
+// (the Earth's curve lowers far bases towards the horizon).
+fn cl_layer_dir(rel: vec2<f32>) -> vec3<f32> {
+    let r2 = dot(rel, rel);
+    let h = max(clouds.layer.x - max(frame.camera_pos.y, 0.0) - r2 / (2.0 * WX_EARTH_RADIUS), 1.0);
+    return normalize(vec3<f32>(rel.x, h, rel.y));
+}
+
+// The layer's UV change per metre over the base at `r` metres from the eye (the larger of
+// across and along the direction: near the horizon the dome stretches the texture along).
+fn cl_layer_rate(r: f32) -> f32 {
+    let h = max(clouds.layer.x - max(frame.camera_pos.y, 0.0) - r * r / (2.0 * WX_EARTH_RADIUS), 1.0);
+    let el = degrees(atan2(h, r));
+    // (Across: the dome's UV radius over the distance, not below the base's height: the
+    // mapping keeps a small radius at the zenith.)
+    let across = ds_cloud_ring(el) / max(r, h);
+    let per_deg = abs(ds_cloud_ring(el + 1.0) - ds_cloud_ring(el - 1.0)) * 0.5;
+    let along = per_deg * degrees(h / (r * r + h * h));
+    return max(max(across, along), 1e-9);
+}
+
+// The layer's opacity at whole mip level `level` with smoothed texel weights (as
+// `cl_smooth_level`).
+fn cl_layer_smooth(uv: vec2<f32>, level: f32, texels: f32) -> f32 {
+    let n = max(texels / exp2(level), 1.0);
+    let x = uv * n - 0.5;
+    let i = floor(x);
+    let f = x - i;
+    return wx_layer_raw((i + f * f * (3.0 - 2.0 * f) + 0.5) / n, level).a;
+}
+
+// The layer's opacity as coverage: half at twice the layer's mean opacity (at most 1, for
+// opaque overcast), full beyond it, so the data's sparse cloud textures (stock's broken
+// texture: mean 0.19, at most 0.78) cover about as much as they draw. *Our fit*.
+fn cl_layer_density(a: f32) -> f32 {
+    return a / max(min(2.0 * frame.weather.layer.z, 1.0), 1e-3);
+}
+
+// `cl_cover` from the data's cloud layer: x the layer's coverage at the footprint, w the
+// smooth coverage (blurred as the deck's map is); no clear-weather sheet (the clear
+// weather's own texture is the layer).
+fn cl_layer_cover(p: vec3<f32>, fp: f32) -> vec4<f32> {
+    let r = length(p.xz);
+    let uv = wx_dome_uv(frame.camera_pos.xz, cl_layer_dir(p.xz));
+    let texels = f32(textureDimensions(cloud_thin_tex).x);
+    let rate = cl_layer_rate(r) * texels;
+    let blur = clamp(log2(max(fp, CL_INTERIOR_BLUR) * rate), 0.0, 12.0);
+    let lo = floor(blur);
+    let a = mix(cl_layer_smooth(uv, lo, texels), cl_layer_smooth(uv, lo + 1.0, texels), blur - lo);
+    let edge = cl_layer_density(a) - 0.5;
+    let inside = clamp(edge / CL_INTERIOR + CL_EDGE, 0.0, 1.0);
+    let deck = clamp(edge / 0.2 + 0.7, 0.0, 1.0);
+    return vec4<f32>(cl_layer_density(a), 0.0, 0.0, mix(inside, deck, clouds.shape.w));
+}
+
+// The hue of the layer's texture over the column at camera-relative `p` (luminance 1,
+// each channel at most 2): the volume's light already has the clouds' colour (`light`,
+// `cloud_light`), the texture adds its own tint as the flat layer shows it.
+fn cl_layer_tint(p: vec3<f32>, fp: f32) -> vec3<f32> {
+    let uv = wx_dome_uv(frame.camera_pos.xz, cl_layer_dir(p.xz));
+    let texels = f32(textureDimensions(cloud_thin_tex).x);
+    let lod = clamp(log2(fp * cl_layer_rate(length(p.xz)) * texels), 0.0, 12.0);
+    let c = wx_layer_raw(uv, lod);
+    if c.a <= 1e-4 {
+        return vec3<f32>(1.0);
+    }
+    let col = c.rgb / c.a;
+    let l = luminance(col);
+    if l <= 1e-4 {
+        return vec3<f32>(1.0);
+    }
+    return min(col / l, vec3<f32>(2.0));
+}
+
 // Coverage of the layer's column at camera-relative `p` from the cloud map (x: the deck's
 // density 0 … 1, as `wx_cloud_level`; y: its detail; z: the clear-weather layer's optical
 // depth; w: how far inside a cloud the column is, 0 … 1, which sets its height).
@@ -160,7 +244,18 @@ fn cl_smooth_level(xz: vec2<f32>, level: f32, texels: f32) -> f32 {
     return textureSampleLevel(cloud_tex, cloud_samp, smooth_uv, level).r;
 }
 
-fn cl_cover(p: vec3<f32>, lod: f32) -> vec4<f32> {
+// The deck map's mip level for a footprint of `fp` metres (1024-texel tiles).
+fn cl_map_lod(fp: f32) -> f32 {
+    return clamp(log2(fp * frame.weather.cloud_map.z * 1024.0), 0.0, 12.0);
+}
+
+// The column's coverage at camera-relative `p` seen with a footprint of `fp` metres: from
+// the data's cloud layer under the data's sky, else from the deck's map.
+fn cl_cover(p: vec3<f32>, fp: f32) -> vec4<f32> {
+    if wx_layer_on() {
+        return cl_layer_cover(p, fp);
+    }
+    let lod = cl_map_lod(fp);
     let xz = frame.camera_pos.xz + p.xz;
     let t = textureSampleLevel(cloud_tex, cloud_samp, wx_cloud_uv(xz), lod);
     let mn = textureSampleLevel(cloud_tex, cloud_samp, wx_macro_uv(xz), max(lod - 2.0, 0.0)).b;
@@ -237,7 +332,7 @@ fn cl_extinction(p: vec3<f32>, h: f32, cov: vec4<f32>, dist: f32, detail: bool) 
 
 // Optical depth from camera-relative `p` towards the light (a short march with growing
 // steps through the cheaper density: coarser map level, no detail).
-fn cl_light_depth(p: vec3<f32>, lod: f32, dist: f32) -> f32 {
+fn cl_light_depth(p: vec3<f32>, fp: f32, dist: f32) -> f32 {
     let l = clouds.light_dir.xyz;
     var tau = 0.0;
     var s = 0.0;
@@ -248,7 +343,7 @@ fn cl_light_depth(p: vec3<f32>, lod: f32, dist: f32) -> f32 {
         if h > clouds.layer.x + clouds.layer.y {
             break;
         }
-        let cov = cl_cover(q, lod + 1.0);
+        let cov = cl_cover(q, fp * 2.0);
         tau += cl_extinction(q, h, cov, dist, false) * stride;
         s += stride;
         stride *= 2.0;
@@ -306,8 +401,10 @@ struct Out {
     @location(1) aux: vec4<f32>,
 };
 
-// The flat deck seen along `dir` (beyond the march's reach, at the far deck's distance).
-fn cl_far_deck(dir: vec3<f32>, lod: f32) -> Out {
+// The flat deck seen along `dir` (beyond the march's reach, at the far deck's distance;
+// `pixel` the pixel's angle): the deck's map shaded as the flat deck, or the data's layer
+// as coverage of the deck's shade.
+fn cl_far_deck(dir: vec3<f32>, pixel: f32) -> Out {
     var out: Out;
     let deck = wx_deck_point(dir);
     if deck.z <= 0.0 {
@@ -315,7 +412,13 @@ fn cl_far_deck(dir: vec3<f32>, lod: f32) -> Out {
         out.aux = vec4<f32>(0.0, WX_DECK_FAR * 0.001, 0.0, 0.0);
         return out;
     }
-    let c = wx_cloud_shade(dir, wx_cloud_level_filtered(deck.xy, lod));
+    var c: vec4<f32>;
+    if wx_layer_on() {
+        let l = wx_layer_raw(wx_dome_uv(frame.camera_pos.xz, dir), wx_layer_lod(dir, pixel));
+        c = wx_cloud_shade(dir, vec3<f32>(clamp(cl_layer_density(l.a), 0.0, 1.0), 0.5, 0.0));
+    } else {
+        c = wx_cloud_shade(dir, wx_cloud_level_filtered(deck.xy, cl_map_lod(WX_DECK_FAR * pixel / max(dir.y, 0.05))));
+    }
     let air = exp(-deck.z / WX_AIR_SCALE);
     out.color = vec4<f32>(c.rgb * air, 1.0 - c.a);
     out.aux = vec4<f32>(c.a * air, deck.z * 0.001, 0.0, 0.0);
@@ -338,8 +441,7 @@ fn fs_march(in: VsOut) -> Out {
     }
     if t0 >= WX_DECK_FAR {
         // Far beyond the march: the deck as drawn flat (as the flat deck meets the horizon).
-        let lod = clamp(log2(WX_DECK_FAR * pixel / max(dir.y, 0.05) * frame.weather.cloud_map.z * 1024.0), 0.0, 12.0);
-        return cl_far_deck(dir, lod);
+        return cl_far_deck(dir, pixel);
     }
     let len = min(t1 - t0, CL_MAX_MARCH);
     let steps = u32(clouds.light_dir.w);
@@ -367,8 +469,8 @@ fn fs_march(in: VsOut) -> Out {
         let dt = len * 2.0 * max(s, 0.5 / n) / n;
         let p = dir * t;
         let h = cl_height(p);
-        let lod = clamp(log2(max(t * pixel, dt * 0.25) * w.cloud_map.z * 1024.0), 0.0, 12.0);
-        let cov = cl_cover(p, lod);
+        let fp = max(t * pixel, dt * 0.25);
+        let cov = cl_cover(p, fp);
         if cov.w <= 0.0 && cov.z <= 0.0 {
             continue;
         }
@@ -387,11 +489,16 @@ fn fs_march(in: VsOut) -> Out {
         let ambient = top_light * diffuse * mix(CL_BASE_SKY, 1.0, hf) + ground * (1.0 - hf);
         var sun = vec3<f32>(0.0);
         if clouds.light.r + clouds.light.g + clouds.light.b > 0.0 {
-            let tau_l = cl_light_depth(p, lod, t);
+            let tau_l = cl_light_depth(p, fp, t);
             sun = clouds.light.rgb * cl_direct(tau_l, cos_t, sigma);
         }
+        // The data's layer's own hue (none for the deck's map).
+        var tint = vec3<f32>(1.0);
+        if wx_layer_on() {
+            tint = cl_layer_tint(p, fp);
+        }
         let step_t = exp(-sigma * dt);
-        let scattered = (sun + ambient) * (1.0 - step_t);
+        let scattered = (sun + ambient) * tint * (1.0 - step_t);
         let air = exp(-t / WX_AIR_SCALE);
         let share = transmit * (1.0 - step_t);
         light += transmit * scattered * air;

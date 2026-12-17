@@ -68,6 +68,9 @@ pub(crate) struct CloudsInput<'a> {
     pub size: (u32, u32),
     pub weather: &'a WeatherUniforms,
     pub volume: &'a CloudVolume,
+    /// The data's cloud layer (`WeatherUniforms::layer`, set after the weather's uniforms):
+    /// the volume's coverage under the data's sky.
+    pub layer: [f32; 4],
 }
 
 /// What the pass does this frame.
@@ -232,6 +235,13 @@ impl CloudsPass {
             frame: 0,
             run: Run::Off,
         }
+    }
+
+    /// Drops the picture and its history: the next frame marches afresh (the data's cloud
+    /// textures or the cloud dome changed; they are not in the frame's inputs).
+    pub fn invalidate(&mut self) {
+        self.has_result = false;
+        self.prev = None;
     }
 
     /// Decides this frame's work and writes its uniforms; `None`: no volumetric clouds
@@ -599,6 +609,7 @@ fn frame_key(input: &CloudsInput<'_>, world_eye: DVec3) -> Vec<u8> {
         v.thickness_m,
         v.extinction,
     ]));
+    key.extend_from_slice(bytemuck::bytes_of(&input.layer));
     key
 }
 
