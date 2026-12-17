@@ -214,6 +214,8 @@ pub(super) struct Drag {
     pub value: f32,
     /// Value last sent (commands while dragging).
     pub sent: Option<f32>,
+    /// Value the dial last made a sound at.
+    pub sounded: f32,
 }
 
 /// The dials of `cfg/Dials.cfg` whose needles the layout has.
@@ -331,6 +333,14 @@ impl Hud {
 
     pub(super) fn drag_moved(&mut self) {
         let Some(mut drag) = self.drag else { return };
+        let d = &self.dials[drag.dial];
+        // The dial's own click sound each time it passes a step (`SndStep`, `SndList`).
+        if let Some(name) = d.def.sound.turned(drag.sounded, drag.value) {
+            self.sounds
+                .push(crate::sound::UiSound::Dial(name.to_string()));
+        }
+        drag.sounded = drag.value;
+        self.drag = Some(drag);
         let d = &self.dials[drag.dial];
         if let Some(new) = d.def.new_needle {
             let angle = if d.kind == DialKind::Compass {
@@ -604,6 +614,7 @@ mod tests {
             relative: true,
             circular: true,
             logarithmic: Some(30.0),
+            sound: Default::default(),
         };
         let d = BoundDial {
             def,

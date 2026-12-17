@@ -67,6 +67,9 @@ impl HudLayer {
         self.dirty || self.drawn.is_none_or(|t| now - t >= HUD_INTERVAL)
     }
 }
+/// The stopwatch stops counting at this many seconds (59:59).
+pub(super) const STOPWATCH_LIMIT: f32 = 3599.0;
+
 impl Game {
     /// The original HUD's instruments for `snap`, with the message log's `log_lines`.
     pub(super) fn hud_model(
@@ -75,10 +78,9 @@ impl Game {
         now: f64,
         log_lines: &opensh_ui::hud::SharedList<opensh_ui::hud::LogLine>,
     ) -> opensh_ui::hud::HudModel {
-        let chronometer = self
-            .hud
-            .chronometer_start
-            .map_or(0.0, |t| (now - t).clamp(0.0, 3599.0) as f32);
+        let chronometer = self.hud.chronometer_start.map_or(0.0, |t| {
+            (now - t).clamp(0.0, f64::from(STOPWATCH_LIMIT)) as f32
+        });
         let mut model = opensh_hud::game_hud::model(&HudContext {
             snapshot: snap,
             info: &self.info,

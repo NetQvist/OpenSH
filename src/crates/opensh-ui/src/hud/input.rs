@@ -149,6 +149,10 @@ impl Hud {
                 super::DialKind::SalvoMode | super::DialKind::Pistol | super::DialKind::InputSwitch
             ) {
                 let on = self.dial_current(dial) >= 0.5;
+                if let Some(name) = self.dials[dial].def.sound.at(if on { 0.0 } else { 1.0 }) {
+                    self.sounds
+                        .push(crate::sound::UiSound::Dial(name.to_string()));
+                }
                 self.dial_command(dial, if on { 0.0 } else { 1.0 });
                 return true;
             }
@@ -164,6 +168,7 @@ impl Hud {
                 start_angle,
                 value: start_value,
                 sent: None,
+                sounded: start_value,
             };
             drag.value = self.dial_value_at(ui, &drag, x, y);
             self.drag = Some(drag);
@@ -316,6 +321,10 @@ impl Hud {
             return;
         };
         let officer = self.officer;
+        // A button click sounds (the scope lever and the gun range dials have their own).
+        if !matches!(hot, Hot::ScopeLever | Hot::GunRange(_) | Hot::RadioList) {
+            self.sounds.push(crate::sound::UiSound::Click);
+        }
         let mut out = |c: HudCommand| self.commands.push(c);
         match hot {
             Hot::Station(s) => out(HudCommand::Station(s)),

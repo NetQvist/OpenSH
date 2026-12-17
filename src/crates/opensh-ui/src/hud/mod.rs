@@ -234,6 +234,8 @@ pub struct Hud {
     page_commands: Vec<PageCommand>,
     attack_commands: Vec<AttackCommand>,
     damage_commands: Vec<DamageCommand>,
+    /// Interface sounds asked for ([`Hud::take_sounds`]).
+    sounds: Vec<crate::sound::UiSound>,
     slides: Slides,
     viewport: Option<Viewport>,
     page_state: PageState,
@@ -370,6 +372,7 @@ impl Hud {
             page_commands: Vec::new(),
             attack_commands: Vec::new(),
             damage_commands: Vec::new(),
+            sounds: Vec::new(),
             slides,
             viewport: None,
             page_state: PageState::default(),
@@ -444,6 +447,12 @@ impl Hud {
     /// Takes the TDC page's pattern-dial orders since the last call ([`AttackCommand`]).
     pub fn take_attack_commands(&mut self) -> Vec<AttackCommand> {
         std::mem::take(&mut self.attack_commands)
+    }
+
+    /// Takes the interface sounds asked for since the last call (button clicks, dial
+    /// turns; [`crate::sound::UiSound`]).
+    pub fn take_sounds(&mut self) -> Vec<crate::sound::UiSound> {
+        std::mem::take(&mut self.sounds)
     }
 
     /// Takes the damage page's orders since the last call ([`DamageCommand`]).

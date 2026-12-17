@@ -303,6 +303,7 @@ mod tests {
             relative: true,
             circular: true,
             logarithmic: Some(30.0),
+            sound: Default::default(),
         }
     }
 

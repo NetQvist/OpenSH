@@ -28,6 +28,8 @@ pub struct ScreenStack {
     pub(super) pointer: Option<(f32, f32)>,
     /// Data the screens edit.
     pub data: FrontEndData,
+    /// Interface sounds asked for since the last [`ScreenStack::take_sounds`].
+    sounds: Vec<crate::sound::UiSound>,
 }
 
 impl ScreenStack {
@@ -41,10 +43,17 @@ impl ScreenStack {
             hovered: None,
             pointer: None,
             data,
+            sounds: Vec::new(),
         };
         let mut actions = Vec::new();
         s.push(ui, root, &mut actions);
         s
+    }
+
+    /// The interface sounds the inputs since the last call asked for (button clicks, check
+    /// boxes).
+    pub fn take_sounds(&mut self) -> Vec<crate::sound::UiSound> {
+        std::mem::take(&mut self.sounds)
     }
 
     /// The name of the screen on top.
@@ -381,6 +390,11 @@ impl ScreenStack {
             self.with_top(ui, &mut actions, |s, cx| s.hover(cx, hovered));
         }
         if let Some(ev) = event {
+            match &ev {
+                UiEvent::Clicked(_) => self.sounds.push(crate::sound::UiSound::Click),
+                UiEvent::Toggled(_, on) => self.sounds.push(crate::sound::UiSound::Check(*on)),
+                _ => {}
+            }
             let is_back = matches!(ev, UiEvent::Clicked(id) if is_back_button(ui, id));
             let nav = self
                 .with_top(ui, &mut actions, |s, cx| {
@@ -442,6 +456,7 @@ impl ScreenStack {
         let Some(answer) = answer else {
             return;
         };
+        self.sounds.push(crate::sound::UiSound::Click);
         let tag = d.tag;
         self.dialog = None;
         self.placed.clear();

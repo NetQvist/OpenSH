@@ -46,6 +46,7 @@ pub mod raster;
 pub mod recognition;
 pub mod screens;
 pub mod settings;
+pub mod sound;
 pub mod state;
 pub mod tree;
 pub mod widgets;

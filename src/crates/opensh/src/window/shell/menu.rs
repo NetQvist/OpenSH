@@ -130,6 +130,13 @@ impl Shell {
             return;
         }
         let actions = front.handle(input);
+        // Button clicks and check boxes of the menus sound.
+        let sounds = front.stack.take_sounds();
+        if let Some(audio) = self.sound.as_mut() {
+            for s in &sounds {
+                crate::window::frame::play_ui_sound(audio, s);
+            }
+        }
         self.menu_actions(event_loop, actions);
     }
 }

@@ -70,7 +70,16 @@ impl Game {
             opensh_hud::game_hud::aim_camera(&mut frame.camera, a.rect, w, h);
         }
         self.update_hover(&poses, &frame);
+        // The interface sounds asked for since the last frame (clicks, dial turns).
+        let ui_sounds = self
+            .hud
+            .ghud
+            .as_mut()
+            .map_or_else(Vec::new, |g| g.hud.take_sounds());
         if let Some(sound) = sound {
+            for s in &ui_sounds {
+                play_ui_sound(sound, s);
+            }
             self.update_sound(sound, &snap, &poses, &frame, time, dt);
         }
         self.fly_pennants(vfs, time);
@@ -317,6 +326,21 @@ impl Game {
         sound.set_radio_room(
             !screen && self.hud.page.is_none() && in_radio_room(self.scene.interiors.place()),
         );
+        let in_room = !screen && self.hud.page.is_none() && self.scene.interiors.place().is_some();
+        sound.set_room_clock(in_room);
+        let stopwatch = self
+            .hud
+            .chronometer_start
+            .is_some_and(|t| time - t < f64::from(super::hud_layer::STOPWATCH_LIMIT))
+            && self.station_is_optic();
+        sound.update_interface(&opensh_gamesound::interface::InterfaceFrame {
+            periscope_moving: snap
+                .player
+                .as_ref()
+                .is_some_and(|p| opensh_gamesound::interface::periscope_moving(&p.periscopes)),
+            stopwatch_running: stopwatch,
+            live: !self.link.paused,
+        });
         sound.set_headphones(
             self.hydrophone_manned()
                 .then(|| self.hydrophone.headphones()),
@@ -348,6 +372,18 @@ impl Game {
                 sound.thunder(&t.effect, t.at, t.delay);
             }
         }
+    }
+}
+
+/// Plays an interface sound the menus or the HUD asked for: a click, a check box, or the
+/// sound a dial's `SndList` names.
+pub(in crate::window) fn play_ui_sound(sound: &mut GameAudio, s: &opensh_ui::sound::UiSound) {
+    use opensh_gamesound::interface;
+    use opensh_ui::sound::UiSound;
+    match s {
+        UiSound::Click => sound.ui_sound(interface::CLICK),
+        UiSound::Check(on) => sound.ui_sound(interface::check(*on)),
+        UiSound::Dial(name) => sound.ui_sound(name),
     }
 }
 

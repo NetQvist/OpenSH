@@ -44,6 +44,66 @@ pub struct DialDef {
     pub circular: bool,
     /// `Logarithmic` parameter, if set (mapping still linear, see the module docs).
     pub logarithmic: Option<f32>,
+    /// `SndStep` and `SndList`: the sound the dial makes while it turns.
+    pub sound: DialSound,
+}
+
+/// The sound a dial makes while it turns (`SndStep`, `SndList` of `Dials.cfg`): one sound
+/// of the table each time the value passes a multiple of the step; which sound by the
+/// value the dial is turned to.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DialSound {
+    /// `SndStep`: a sound each time the value passes a multiple of this (none: silent).
+    pub step: Option<f32>,
+    /// `SndList`: sound-table names with the highest value each one is used up to (the
+    /// first entry whose limit reaches the value; the last one beyond them all).
+    pub list: Vec<(String, f32)>,
+}
+
+impl DialSound {
+    /// Reads `SndStep` and `SndList=<count>,<name>,<limit>,<name>,<limit>...`.
+    pub fn parse(step: Option<&str>, list: Option<&str>) -> DialSound {
+        let step = step
+            .and_then(parse_f64)
+            .map(|v| v as f32)
+            .filter(|v| *v > 0.0);
+        let list = list.map(split_list).unwrap_or_default();
+        let count = list
+            .first()
+            .and_then(|c| c.parse::<usize>().ok())
+            .unwrap_or(0);
+        let entries = (0..count)
+            .filter_map(|i| {
+                let name = list.get(1 + 2 * i)?.trim();
+                let limit = parse_f64(list.get(2 + 2 * i)?)? as f32;
+                (!name.is_empty()).then(|| (name.to_string(), limit))
+            })
+            .collect();
+        DialSound {
+            step,
+            list: entries,
+        }
+    }
+
+    /// The sound for a turn from `from` to `to` (values of the dial): one when the move
+    /// passes a multiple of the step, picked by the multiple passed.
+    pub fn turned(&self, from: f32, to: f32) -> Option<&str> {
+        let step = self.step?;
+        if (from / step).floor() as i64 == (to / step).floor() as i64 {
+            return None;
+        }
+        self.at((to / step).round() * step)
+    }
+
+    /// The sound the dial makes at `value`.
+    pub fn at(&self, value: f32) -> Option<&str> {
+        let hit = self
+            .list
+            .iter()
+            .find(|(_, limit)| value <= *limit + 1e-3)
+            .or(self.list.last())?;
+        Some(hit.0.as_str())
+    }
 }
 
 impl DialDef {
@@ -135,6 +195,7 @@ pub fn parse(bytes: &[u8]) -> Vec<DialDef> {
                 relative: s.get("RelativeDrag").and_then(parse_bool).unwrap_or(false),
                 circular: s.get("Circular").and_then(parse_bool).unwrap_or(true),
                 logarithmic: s.get_f64("Logarithmic").map(|v| v as f32),
+                sound: DialSound::parse(s.get("SndStep"), s.get("SndList")),
             })
         })
         .collect()
@@ -158,6 +219,21 @@ mod tests {
     const CFG: &str = "[DIALS]\r\nDialsNo=2\r\n\r\n[Dial0]\r\nName=Depth\r\nType=16; DEPTH\r\n\
         Cmd=Set_depth\r\nDial=0x3B0600FF\r\nCrtVal=0x3B060001\r\nNewVal=0x0\r\nDialVal=30,330\r\n\
         RealVal=0,25; meters\r\nCircular=Yes\r\nCmdOnDrag=Yes\r\n\r\n[Dial1]\r\nName=Broken\r\n";
+
+    #[test]
+    fn dial_sounds() {
+        let s = DialSound::parse(Some("1"), Some("3,Snd.S,0.1,Snd.M,1.1,Snd.F,2"));
+        assert_eq!(s.at(0.0), Some("Snd.S"));
+        assert_eq!(s.at(1.0), Some("Snd.M"));
+        assert_eq!(s.at(2.0), Some("Snd.F"));
+        assert_eq!(s.at(9.0), Some("Snd.F"));
+        assert_eq!(s.turned(0.4, 0.9), None, "no step passed");
+        assert_eq!(s.turned(0.4, 1.2), Some("Snd.M"));
+        assert_eq!(
+            DialSound::parse(None, Some("1,A,360")).turned(0.0, 100.0),
+            None
+        );
+    }
 
     #[test]
     fn parses_and_maps() {

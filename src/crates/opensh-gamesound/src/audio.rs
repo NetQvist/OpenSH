@@ -40,6 +40,7 @@ mod boat;
 mod crew;
 mod cues;
 mod headphones;
+mod interface;
 mod loops;
 mod music;
 
@@ -50,6 +51,7 @@ pub use crew::{speech_folder, speech_index, speech_index_of};
 use cues::CueRouter;
 use headphones::HeadphoneVoices;
 pub use headphones::Headphones;
+use interface::InterfaceVoices;
 use loops::LoopVoices;
 use music::{MusicState, load_music};
 
@@ -237,6 +239,8 @@ pub struct GameAudio {
     music: MusicState,
     /// The sound station's headphones.
     headphones: HeadphoneVoices,
+    /// The instruments' loops (periscope travel, stopwatch) and the room clock.
+    interface: InterfaceVoices,
     /// The radio room's gramophone (`crate::gramophone`).
     gramophone: crate::gramophone::Gramophone,
     /// One-shot sound effects start only at or below this time compression (the data's
@@ -392,6 +396,7 @@ impl GameAudio {
                 player: music,
             },
             headphones: HeadphoneVoices::default(),
+            interface: InterfaceVoices::default(),
             gramophone: crate::gramophone::Gramophone::default(),
             one_shot_max: None,
         };
@@ -713,6 +718,7 @@ impl GameAudio {
         }
         self.loops.lifeboats.clear();
         self.headphones.clear();
+        self.interface.clear();
         self.crew.speaker.stop_speaking(&mut self.audio, fade);
         self.cues.limiter.clear();
     }
