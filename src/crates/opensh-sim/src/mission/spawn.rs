@@ -51,6 +51,16 @@ impl Spawner {
                 report.spawned += 1;
             }
             spawned.push(id);
+            if leader.is_none()
+                && !player
+                && self.hold_delayed
+                && let Some(minutes) = self.exit_wait(unit)
+            {
+                self.exits.push(script::ExitAt {
+                    units: vec![id],
+                    at: minutes_to_tick(minutes),
+                });
+            }
             if !unit.name.is_empty() {
                 self.named.push((unit.name.clone(), id));
             }
@@ -78,8 +88,52 @@ impl Spawner {
                     .push(script::LeaveAtEnd { unit: id, last });
             }
         }
+        // A group leaves whole on its command unit's exit date and time
+        // (twoteam/behaviour_spec_two_team.md 9.4 (A)).
+        if self.hold_delayed
+            && let Some(minutes) = leader.and_then(|l| self.exit_wait(l))
+        {
+            let units: Vec<UnitId> = spawned
+                .iter()
+                .copied()
+                .filter(|id| !state.units[id.index()].player)
+                .collect();
+            if !units.is_empty() {
+                self.exits.push(script::ExitAt {
+                    units,
+                    at: minutes_to_tick(minutes),
+                });
+            }
+        }
         self.hold_back(state, leader, held, formation);
         spawned
+    }
+
+    /// Minutes after the start at which `unit` leaves the mission by its `GameExitDate`
+    /// and `GameExitTime`, when that falls during play: the exit time on the exit date, or
+    /// the end of the exit date without a time (the load keeps a unit in service all of
+    /// its exit date then, [`Self::admit`]). `None` without an exit date or when it lies
+    /// at or before the start (such a unit is not loaded).
+    pub(super) fn exit_wait(&self, unit: &MisUnit) -> Option<i64> {
+        if unit.exit_date <= 0 {
+            return None;
+        }
+        let day = |date: i64| {
+            opensh_core::calendar::days_from_civil(
+                date / 10_000,
+                u32::try_from(date / 100 % 100).unwrap_or(1),
+                u32::try_from(date % 100).unwrap_or(1),
+            )
+        };
+        let minutes = |hhmm: i64| (hhmm / 100) * 60 + hhmm % 100;
+        let exit = if unit.exit_time > 0 {
+            minutes(unit.exit_time)
+        } else {
+            24 * 60
+        };
+        let wait =
+            (day(unit.exit_date) - day(self.date)) * 24 * 60 + exit - minutes(self.start_hhmm);
+        (wait > 0).then_some(wait)
     }
 
     /// Minutes `unit` waits for its `GameEntryTime` on the start date: an entry later in the
@@ -375,6 +429,7 @@ pub fn spawn_group(
         dormant: Vec::new(),
         named: Vec::new(),
         leave_at_end: Vec::new(),
+        exits: Vec::new(),
     };
     let year = i32::try_from(date / 10_000).unwrap_or(0);
     let mut report = LoadReport::default();
@@ -534,4 +589,13 @@ pub(super) fn air_route_from(
             .collect(),
         remove_at_end: unit.delete_on_last_waypoint,
     }
+}
+
+/// The tick `minutes` of game time after the start.
+fn minutes_to_tick(minutes: i64) -> Tick {
+    Tick(
+        u64::try_from(minutes)
+            .unwrap_or(0)
+            .saturating_mul(60 * u64::from(TICKS_PER_SECOND)),
+    )
 }

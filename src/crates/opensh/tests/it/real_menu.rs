@@ -272,3 +272,46 @@ fn real_menu_museum_scene_preloads() {
         assert!(warm < Duration::from_millis(50), "{label}: {warm:?}");
     }
 }
+
+/// An academy course's crew is one fixed set-up, the boat type's roster of the course's
+/// year (1939), whatever year the course mission carries: OAE's Torpedoes course is dated
+/// 1942, a later roster than 1939's (twoteam/behaviour_spec_two_team.md 10.3 (A?)).
+#[test]
+#[ignore = "needs OPENSH_DATA_OAE"]
+fn real_academy_crew_follows_the_course_date() {
+    let Some(root) = opensh_testkit::data_root("OPENSH_DATA_OAE") else {
+        eprintln!("OPENSH_DATA_OAE not set; skipped");
+        return;
+    };
+    let vfs = open_vfs(std::slice::from_ref(&root)).unwrap();
+    let path = "data/NavalAcademy/Torpedoes/English/Torpedoes/Torpedoes.mis";
+    let bytes = vfs.read(path).expect("the OAE Torpedoes course");
+    let mission = opensh_ui::missions::read_entry("Torpedoes", path, &bytes).expect("entry");
+    assert_eq!(mission.date.0, 1942, "the course mission's own year");
+    let launch = opensh_ui::screens::MissionLaunch {
+        mission,
+        boat: None,
+        realism: [false; opensh_ui::settings::REALISM_OPTIONS],
+        exam: None,
+        course: Some(3),
+    };
+    let loaded = load_launch(&vfs, &launch, 1).unwrap();
+    let state = &loaded.scenario.state;
+    let id = state.player().expect("a player boat");
+    let class = state.class_of(id).name.clone();
+    let roster = |c: &opensh_sim::crew::Crew| {
+        c.members
+            .iter()
+            .map(|m| (m.crew_type, m.grade))
+            .collect::<Vec<_>>()
+    };
+    let of_1939 = opensh_sim::crew::load_crew_for_year(&vfs, &class, 1939).unwrap();
+    let of_1942 = opensh_sim::crew::load_crew_for_year(&vfs, &class, 1942).unwrap();
+    assert_ne!(
+        roster(&of_1939),
+        roster(&of_1942),
+        "{class}: the rosters differ"
+    );
+    let crew = state.crew.get(id).expect("a crew");
+    assert_eq!(roster(crew), roster(&of_1939), "{class}: the 1939 roster");
+}

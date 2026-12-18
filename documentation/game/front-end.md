@@ -128,7 +128,10 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   Flak Artillery the first flak mount of that fit only (`A01`; none when its 1939 fit has none), Convoy Attack the mission's own; training and exam
   alike (`MissionLaunch::course`), and the start clock is 1 September 1939 at a random hour and
   minute (`opensh_sim::mission::set_start_clock`; A?
-  which the course page's check box chooses)), as
+  which the course page's check box chooses); the crew is one fixed set-up for every course,
+  the boat type's roster of the course date's year (`menu::ACADEMY_DATE`, 1939: roster tier 1,
+  `crew::load_player_crew_for_date`), not of the course mission's own year (OAE dates two
+  courses 1942 and one 1941; 10.3 (A?), the fixed set-up's content not pinned down)), as
   Training or Exam
   (`MissionLaunch::exam` = the course). When an exam ends (Exit To Menu on the
   debriefing, after the boat's loss too) `modes::record_exam` scores it from the

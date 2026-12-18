@@ -46,6 +46,11 @@ pub fn realism_model(vfs: &Vfs) -> RealismModel {
     }
 }
 
+/// An academy course's date (year, month, day), every course, training or exam
+/// (twoteam/behaviour_spec_two_team.md 10.3 (A)): it sets the clock, the boat's dated fit
+/// and the crew's roster year.
+pub const ACADEMY_DATE: (i32, u32, u32) = (1939, 9, 1);
+
 /// The scenario a menu launch starts: the mission file with the chosen boat in place of
 /// the mission's (`session::load_scenario_as`) and the chosen realism switches.
 pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loaded> {
@@ -65,6 +70,17 @@ pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loade
     // An academy course, training or exam: the course's guns and the date, 1 September
     // 1939 at a random hour and minute (twoteam/behaviour_spec_two_team.md 10.3 (A)).
     if let Some(course) = launch.course {
+        // The crew is one fixed set-up for every course, whatever year the course's mission
+        // carries: the boat type's roster of the course date's year (twoteam/
+        // behaviour_spec_two_team.md 10.3 (A?); crew_spec_two_team.md 1.4 (A)). Loaded
+        // before the fit, which places the men at its guns.
+        if let Err(e) = opensh_sim::crew::load_player_crew_for_date(
+            vfs,
+            &mut scenario.state,
+            ACADEMY_DATE.0 as u32 * 10_000 + ACADEMY_DATE.1 * 100 + ACADEMY_DATE.2,
+        ) {
+            tracing::warn!(error = %e, "academy crew not loaded; the mission's stays");
+        }
         // The boat first gets its type's standard fit for 1939 (tower, the six gun slots and
         // the dated equipment), replacing the mission's; only then the course empties
         // slots, so "the first flak slot" is the A01 of that fit (twoteam/
@@ -72,7 +88,7 @@ pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loade
         if let Ok(bytes) = vfs.read(opensh_sim::weapons::load::BASIC_CFG) {
             let basic =
                 opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::Inline);
-            opensh_sim::mission::fit_class_boat(&mut scenario.state, &basic, 1939);
+            opensh_sim::mission::fit_class_boat(&mut scenario.state, &basic, ACADEMY_DATE.0);
         }
         let (deck, flak) = opensh_ui::screens::academy::AcademyFit::of_course(course).guns();
         opensh_sim::mission::retain_player_guns(&mut scenario.state, deck, flak);
@@ -81,9 +97,9 @@ pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loade
         opensh_sim::mission::set_start_clock(
             &mut scenario,
             (
-                1939,
-                9,
-                1,
+                ACADEMY_DATE.0,
+                ACADEMY_DATE.1,
+                ACADEMY_DATE.2,
                 (minute_of_day / 60) as u32,
                 (minute_of_day % 60) as u32,
             ),

@@ -120,6 +120,9 @@ pub struct LoadReport {
     pub scattered: usize,
     /// Units that leave the mission at the end of their route (`DeleteOnLastWaypoint`).
     pub leave_at_end: usize,
+    /// Units that leave on their exit date and time during play (`GameExitDate`,
+    /// `GameExitTime`; a group on its command unit's).
+    pub exit_in_play: usize,
     /// Keys of the file the parser did not take ([`mis::MisFile::unread_keys`]).
     pub unread_keys: BTreeMap<String, usize>,
 }
@@ -226,6 +229,8 @@ struct Spawner {
     named: Vec<(String, UnitId)>,
     /// Units that leave at the end of their route (`DeleteOnLastWaypoint`; missions).
     leave_at_end: Vec<script::LeaveAtEnd>,
+    /// Units that leave on their exit date and time during play (missions).
+    exits: Vec<script::ExitAt>,
 }
 
 /// What [`Spawner::spawn`] spawns: a group's units with its command unit's index (or one

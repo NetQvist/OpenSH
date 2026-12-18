@@ -733,6 +733,41 @@ fn an_entry_time_later_on_the_start_day_holds_the_unit_until_then() {
 }
 
 #[test]
+fn units_leave_on_their_exit_time_during_play() {
+    // A stopped group leaves whole on its command unit's exit time (the member's own later
+    // exit does not count); a single unit on its own (twoteam/behaviour_spec_two_team.md 9.4).
+    let mut s = load(
+        "[Group 2]\r\nGroupName=Stopped\r\nCommandUnitName=Lead\r\n\
+         [Group 2.Unit 1]\r\nName=Lead\r\nClass=Cargo\r\nType=102\r\nSide=1\r\nLong=0\r\nLat=12000\r\nSpeed=0\r\nGameExitDate=19410601\r\nGameExitTime=1202\r\n\
+         [Group 2.Unit 2]\r\nName=Member\r\nClass=Cargo\r\nType=102\r\nSide=1\r\nLong=500\r\nLat=12000\r\nSpeed=0\r\nGameExitDate=19410602\r\nGameExitTime=0\r\n\
+         [Unit 5]\r\nName=Single\r\nClass=Cargo\r\nType=102\r\nSide=1\r\nLong=0\r\nLat=15000\r\nGameExitDate=19410601\r\nGameExitTime=1203\r\n",
+    );
+    assert_eq!(s.report.exit_in_play, 3);
+    let (lead, member, single) = (
+        id(&s.state, "Lead"),
+        id(&s.state, "Member"),
+        id(&s.state, "Single"),
+    );
+    let alive = |st: &SimState, u: UnitId| st.units[u.index()].alive;
+    run(&mut s.state, 119.0);
+    assert!(alive(&s.state, lead) && alive(&s.state, member) && alive(&s.state, single));
+    let mut ev = Vec::new();
+    for _ in 0..40 {
+        step(&mut s.state, &[], &mut ev);
+    }
+    assert!(
+        ev.iter().any(|e| matches!(&e.kind,
+            SimEventKind::MissionUnitsLeft { units } if units == &vec![lead, member])),
+        "{ev:?}"
+    );
+    assert!(s.state.units[lead.index()].removed && s.state.units[member.index()].removed);
+    assert!(alive(&s.state, single));
+    run(&mut s.state, 60.0);
+    assert!(!alive(&s.state, single) && s.state.units[single.index()].removed);
+    assert!(script(&s.state).kills.is_empty(), "leaving is not a loss");
+}
+
+#[test]
 fn dangling_triggers_are_reported_and_harmless() {
     let mut s = load(
         "[Trigger 1]\r\nTrigName=Lonely\r\nType=1\r\nTime=0\r\n\

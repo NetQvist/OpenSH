@@ -45,6 +45,7 @@ pub(super) fn run(s: &mut MissionScript, state: &mut SimState, events: &mut Vec<
         }
     }
     leave(s, state, events);
+    exit_units(s, state, events);
 
     // Objectives, triggers and events until nothing changes (bounded: each pass either
     // runs an event, which runs once, or stops).
@@ -121,6 +122,8 @@ pub(super) fn wake(
     d: usize,
     events: &mut Vec<SimEvent>,
 ) {
+    // A unit whose exit time has come does not enter any more.
+    let exited = s.exited_by(state.tick);
     let entry = &mut s.dormant[d];
     if entry.woken {
         return;
@@ -131,6 +134,7 @@ pub(super) fn wake(
         if let Some(u) = state.units.get_mut(id.index())
             && u.removed
             && !u.player
+            && !exited.contains(&id)
         {
             u.alive = true;
             u.removed = false;
@@ -187,6 +191,34 @@ pub(super) fn leave(s: &MissionScript, state: &mut SimState, events: &mut Vec<Si
             units = gone.len(),
             "mission: units left at their last waypoint"
         );
+        emit(
+            events,
+            state.tick,
+            SimEventKind::MissionUnitsLeft { units: gone },
+        );
+    }
+}
+
+/// Takes out the units whose exit date and time have come ([`ExitAt`]; a group whole on
+/// its command unit's, stopped or under way; twoteam/behaviour_spec_two_team.md 9.4 (A)):
+/// removed, not sunk (`remove_units`); `MissionUnitsLeft`. The player's boat never leaves.
+pub(super) fn exit_units(s: &MissionScript, state: &mut SimState, events: &mut Vec<SimEvent>) {
+    if !s.exits.iter().any(|e| e.at <= state.tick) {
+        return;
+    }
+    let gone: Vec<UnitId> = s
+        .exited_by(state.tick)
+        .into_iter()
+        .filter(|id| {
+            state
+                .units
+                .get(id.index())
+                .is_some_and(|u| u.alive && !u.removed && !u.player)
+        })
+        .collect();
+    if !gone.is_empty() {
+        super::super::remove_units_unless(state, &gone, |id| s.may_return(id));
+        tracing::debug!(units = gone.len(), "mission: units left on their exit date");
         emit(
             events,
             state.tick,

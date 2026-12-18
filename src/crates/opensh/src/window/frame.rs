@@ -55,6 +55,10 @@ impl Game {
         // navigation map (`documentation/game/maps.md`, "Radio contacts").
         if let Some(plot) = self.board.as_mut().and_then(|b| b.take_radio_plot()) {
             self.map.set_radio_reports(&plot);
+            // A group known by radio counts for the smoke report as a sighted one
+            // (twoteam/crew_reports_spec_two_team.md 10.1 (A)).
+            self.log
+                .set_radio_groups(plot.iter().map(|r| r.ships).collect());
         }
         // The navigator follows the plotted course whether or not a map is shown.
         let out = self.map.update(&snap);

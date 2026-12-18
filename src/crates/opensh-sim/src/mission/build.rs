@@ -104,6 +104,7 @@ pub fn build_scenario_with(
         dormant: Vec::new(),
         named: Vec::new(),
         leave_at_end: Vec::new(),
+        exits: Vec::new(),
     };
 
     let mut names = spawn_units(
@@ -139,6 +140,8 @@ pub fn build_scenario_with(
     let mut script = script::MissionScript::new(file, origin, &names, dormant);
     report.leave_at_end = spawner.leave_at_end.len();
     script.leave_at_end = std::mem::take(&mut spawner.leave_at_end);
+    report.exit_in_play = spawner.exits.iter().map(|e| e.units.len()).sum();
+    script.exits = std::mem::take(&mut spawner.exits);
     // Logged once, at load: what the script cannot use (unknown kinds, names that resolve
     // to nothing, triggers no event waits for).
     if !script.report.unknown_kinds.is_empty() || !script.report.unresolved.is_empty() {

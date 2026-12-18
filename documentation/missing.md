@@ -46,8 +46,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
     light tracks, other boats' crews (`rendering/animation.md`); the glass sheet's middle discs
     (`rendering/state-materials.md`); exposure fusion, a debug histogram view
     (`rendering/lighting.md`, "Not yet"); forests: a graphics-menu setting, a cross-fade or impostors
-    far away, the cost not measured, the harbours' trees still without leaves (the leaf colour key
-    only in the forest kit) (`rendering/forests.md`, "Not yet"). S–M each; `opensh-render`, `opensh-app`.
+    far away, the cost not measured (`rendering/forests.md`, "Not yet"). S–M each; `opensh-render`, `opensh-app`.
 21. **Settings:** particles other than the bursts (smoke and fire emitters, the
     data's effects, hull spray, the combat's and the sinkings' particles) carry no velocity yet
     and count only by the reactive mask (`rendering/temporal.md`, "Motion vectors", 6); HDR

@@ -332,6 +332,17 @@ pub struct LeaveAtEnd {
     pub last: DVec3,
 }
 
+/// Units that leave the mission when their exit date and time come during play
+/// (`GameExitDate`, `GameExitTime`): a group on its command unit's, whatever it is doing,
+/// stopped or not (twoteam/behaviour_spec_two_team.md 9.4 (A)).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExitAt {
+    /// The units (a group's units or one unit).
+    pub units: Vec<UnitId>,
+    /// When they leave (the exit time after the mission's start).
+    pub at: Tick,
+}
+
 /// What the script could not understand, for load reports and the real-data tests.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ScriptReport {
@@ -376,6 +387,8 @@ pub struct MissionScript {
     pub dormant: Vec<Dormant>,
     /// Units that leave at the end of their route (set by the loader).
     pub leave_at_end: Vec<LeaveAtEnd>,
+    /// Units that leave on their exit date and time (set by the loader).
+    pub exits: Vec<ExitAt>,
     /// Tons per class id from the class cfg (`None`: the hull mass is used).
     pub class_tonnage: Vec<Option<f64>>,
     /// The class cfg's `RenownAwarded` per class id (missing: 0).
@@ -454,6 +467,15 @@ impl MissionScript {
         self.dormant
             .iter()
             .any(|d| !d.woken && d.units.contains(&id))
+    }
+
+    /// The units whose exit time has come by `tick` ([`ExitAt`]).
+    pub fn exited_by(&self, tick: Tick) -> Vec<UnitId> {
+        self.exits
+            .iter()
+            .filter(|e| e.at <= tick)
+            .flat_map(|e| e.units.iter().copied())
+            .collect()
     }
 
     /// Ends the mission (the player quits); the status stays as it is. A mission already

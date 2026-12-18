@@ -72,7 +72,7 @@ surfaced, the weather at the boat is clear or light fog (fog level 0 or 1; witho
 a visibility of at least 10 km), the ship sails with enough enemy ships within 4 km (the
 radius *ours*) to make a group of at least `Small Contact Min Size` ships (the data's
 `Contacts.cfg`: stock 3, the packs 4; twoteam/crew_reports_spec_two_team.md 10.1 (A)), and the last
-smoke report is 12 game hours back, and any group of at least `Small Contact Min Size` enemy warships or merchants in the contact plot counts (the new ship's or another, a radio-known one through `EventLog::set_radio_groups`; not yet fed by the game) (the packs fix the 12 hours); neither line has a data string, and stock has no voice file for the torpedo line
+smoke report is 12 game hours back, and any group of at least `Small Contact Min Size` enemy warships or merchants in the contact plot counts (the new ship's or another, a radio-known one: the career's radio contact plot, each standing report's ship count, given to `EventLog::set_radio_groups` whenever the plot changes) (the packs fix the 12 hours); neither line has a data string, and stock has no voice file for the torpedo line
 (text only there). Ranges the officers report in metres (the sound man's
 sonar echo) are rounded by the data set's `ReportRules::range_steps` (profile `[REPORTS]
 RangeSteps`; both packs 50 m to 500 m, 100 m to 2 km, 200 m to 4 km, 500 m to 9 km,
