@@ -602,7 +602,8 @@ mod tests {
             [G20 I1]\r\nType=1027\r\nItemID=0x20000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
             [G20 I2]\r\nType=1032\r\nItemID=0x20000003\r\nParentID=0x20000000\r\nPos=440,125,550,40\r\nText=575\r\n\
             [G20 I3]\r\nType=1032\r\nItemID=0x20000004\r\nParentID=0x20000000\r\nPos=440,77,550,40\r\nText=576\r\n\
-            [G20 I4]\r\nType=1029\r\nItemID=0x20000020\r\nParentID=0x20000000\r\nPos=275,235,295,32\r\n";
+            [G20 I4]\r\nType=1029\r\nItemID=0x20000020\r\nParentID=0x20000000\r\nPos=275,235,295,32\r\n\
+            [G20 I5]\r\nType=1029\r\nItemID=0x20000008\r\nParentID=0x20000000\r\nPos=50,635,800,20\r\n";
         const S: &[u8] = b"10=Yes\r\n11=No\r\n102=Leave?\r\n545=Leaving now.\r\n\
             546=Boat left the mission.\r\n566=Giving up the boat.\r\n\
             568=Boat given up.\r\n575=Carry on\r\n576=Head home\r\n1925=Exit Patrol\r\n";
@@ -636,7 +637,7 @@ mod tests {
             s.click_item(&mut ui, yes);
             assert_eq!(s.current(), "debriefing");
             let st = s.state().unwrap();
-            assert_eq!(st.text(ItemId(debrief::ids::OUTCOME)), Some(headline));
+            assert_eq!(st.text(ItemId(debrief::ids::TITLE)), Some(headline));
             assert!(!st.is_visible(ItemId(0x2000_0003)), "no Continue");
             s.draw(&mut ui, vp);
             let out = s.click_item(&mut ui, ItemId(0x2000_0004)).expect("Exit");

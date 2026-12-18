@@ -6,7 +6,9 @@
 //! The page's items, as the data defines them: the title line "MISSION RESULTS" (string
 //! 544), the summary text and its value column (labels string 582: "Mission ended",
 //! Allied / Axis / Neutral tonnage sunk, Allied / Axis / Neutral units lost, starting and
-//! ending crew; values string 583 and the crew counts formatted like the observed page),
+//! ending crew; the six numbers through string 583 in the value column, the two crew lines
+//! formatted like the observed page in the two-line box the layout places beside the crew
+//! labels),
 //! "Mission Summary" (584), "Primary Objectives" (577) and "Secondary Objectives" (578)
 //! over two scroll texts listing each objective with Incomplete / Complete / Failed
 //! (579..581), and the buttons "Continue mission" (575) and a second one written
@@ -15,13 +17,14 @@
 //!
 //! Continue (hidden once the mission has ended: the boat lost) resumes the game; Exit
 //! ends the mission ([`Action::EndMission`]) and returns to the main menu with no mission
-//! running. The game opens the page when the boat is lost, the line under the title then
-//! naming the loss ([`LostCause`]: "U-Boat destroyed." or "U-Boat destroyed by collision.",
+//! running. The line under the title names the mission, or the page's headline: the game
+//! opens the page when the boat is lost, the line then naming the loss ([`LostCause`]: "U-Boat destroyed." or "U-Boat destroyed by collision.",
 //! strings 560 / 561, as observed), and the main menu's EXIT GAME
 //! opens it over a running mission (`FrontEndData::mission_summary`). Leaving at sea through
 //! the pause menu's Exit Patrol ends on it too ([`Debrief::left`]), under the headline of
 //! the way out ([`Leaving`]: the abandoning headline 546, or the surrender headline 568
-//! while the enemy has the boat detected).
+//! while the enemy has the boat detected), and an accomplished mission's line reads
+//! "Mission completed" (33).
 //!
 //! The same page is the dock prompt of a career patrol ([`Debrief::dock_prompt`]): docked
 //! at a port where the patrol may end, the title line reads "Dock at: `<port>`" (string 151),
@@ -37,6 +40,11 @@ use crate::state::UiEvent;
 
 /// The page.
 pub const PAGE: &str = "Page final";
+
+/// How far the objective lines stand inside their framed boxes, canvas pixels right and
+/// down (ours: the layout gives the text the frame's own rectangle, and drawn there the
+/// first line touched the frame's top-left corner; the frames are 1 to 4 texels wide).
+pub const OBJECTIVE_INSET: (f32, f32) = (6.0, 4.0);
 
 /// Menu strings of the page.
 pub mod strings {
@@ -137,14 +145,17 @@ pub mod ids {
     pub const TITLE: u32 = 0x2000_0008;
     /// The summary labels.
     pub const SUMMARY: u32 = 0x2000_0001;
-    /// The summary values (right-aligned column).
+    /// The summary values (right-aligned column): the six numbers, from the row of
+    /// "Allied tonnage sunk".
     pub const VALUES: u32 = 0x2000_0002;
     /// The primary objectives (scroll text).
     pub const PRIMARY: u32 = 0x27D5_0001;
     /// The secondary objectives (scroll text).
     pub const SECONDARY: u32 = 0x27D5_0002;
-    /// A right-aligned line above the summary: the outcome (*ours*).
-    pub const OUTCOME: u32 = 0x2000_0020;
+    /// The crew at the start and the end: a right-aligned box two lines high whose right
+    /// edge is the value column's and whose top is the row of "Starting crew" (the layout's
+    /// geometry; filled with the crew lines, *ours*).
+    pub const CREW: u32 = 0x2000_0020;
 }
 
 /// An objective's state on the page (strings 579..581).
@@ -204,18 +215,22 @@ impl DebriefModel {
     }
 
     /// The value column: the six numbers through string 583 (`template`; joined with `|`
-    /// when missing), the crew lines as the observed page writes them ("23 healthy, 0
-    /// wounded, 0 dead"). The layout places the column one line below the labels, so its
+    /// when missing). The layout places the column one line below the labels, so its
     /// first line stands beside "Allied tonnage sunk" (nothing beside "Mission ended").
     pub fn value_lines(&self, template: &str) -> String {
-        let numbers = if template.is_empty() {
+        if template.is_empty() {
             self.numbers.map(|n| n.to_string()).join("|")
         } else {
             let args: Vec<Arg<'_>> = self.numbers.iter().map(|&n| Arg::from(n)).collect();
             format(template, &args)
-        };
+        }
+    }
+
+    /// The crew box's two lines as the observed page writes them ("23 healthy, 0 wounded,
+    /// 0 dead"), start and end ([`ids::CREW`]).
+    pub fn crew_lines(&self) -> String {
         let crew = |(h, w, d): (u32, u32, u32)| format!("{h} healthy, {w} wounded, {d} dead");
-        format!("{numbers}|{}|{}", crew(self.crew[0]), crew(self.crew[1]))
+        format!("{}|{}", crew(self.crew[0]), crew(self.crew[1]))
     }
 }
 
@@ -284,12 +299,23 @@ impl Screen for Debrief {
         if again {
             return;
         }
+        // The line under "MISSION RESULTS": the dock prompt, else the headline (the loss,
+        // the way out, the mission completed), else the mission's title.
         let title = cx.item(ids::TITLE);
-        let line = match (&self.dock, self.model.lost) {
-            (Some(dock), _) => dock.clone(),
-            (None, Some(cause)) => cx.string(cause.string()).trim().to_string(),
-            (None, None) => self.model.title.clone(),
+        let headline = if let Some(dock) = &self.dock {
+            Some(dock.clone())
+        } else if let Some(cause) = self.model.lost {
+            Some(cx.string(cause.string()))
+        } else if let Some(leaving) = self.model.left {
+            Some(cx.string(leaving.headline()))
+        } else if self.model.accomplished {
+            Some(cx.string(strings::COMPLETED))
+        } else {
+            None
         };
+        let line = headline
+            .map(|h| h.trim().to_string())
+            .unwrap_or_else(|| self.model.title.clone());
         cx.set_text(title, line);
         let summary = cx.item(ids::SUMMARY);
         let labels = if self.figures {
@@ -300,12 +326,14 @@ impl Screen for Debrief {
         cx.set_text(summary, labels);
         let values = cx.item(ids::VALUES);
         let template = cx.string(strings::VALUES);
-        let column = if self.figures {
-            self.model.value_lines(&template)
+        let (column, crew) = if self.figures {
+            (self.model.value_lines(&template), self.model.crew_lines())
         } else {
-            String::new()
+            (String::new(), String::new())
         };
         cx.set_text(values, column);
+        let crew_box = cx.item(ids::CREW);
+        cx.set_text(crew_box, crew);
         let names = [
             cx.string(strings::INCOMPLETE),
             cx.string(strings::INCOMPLETE + 1),
@@ -318,15 +346,10 @@ impl Screen for Debrief {
         cx.set_text(p, primary);
         let s = cx.item(ids::SECONDARY);
         cx.set_text(s, secondary);
-        let outcome = cx.item(ids::OUTCOME);
-        let text = if let Some(leaving) = self.model.left {
-            cx.string(leaving.headline()).trim().to_string()
-        } else if self.model.accomplished {
-            cx.string(strings::COMPLETED).trim().to_string()
-        } else {
-            String::new()
-        };
-        cx.set_text(outcome, text);
+        // The objective lines stand clear of their boxes' frames.
+        for id in [p, s].into_iter().flatten() {
+            cx.state.set_text_inset(id, Some(OBJECTIVE_INSET));
+        }
         if self.dock.is_none() {
             let exit = cx.item_by_text(strings::RETURN_TO_BASE, Some(ItemKind::Button));
             let label = cx.string(strings::EXIT_TO_MENU).trim().to_string();
@@ -441,17 +464,18 @@ mod tests {
         let mut s = ScreenStack::new(&mut ui, data, Box::new(Debrief::new(model(false))));
         assert_eq!(s.current(), "debriefing");
         let st = s.state().unwrap();
-        assert_eq!(st.text(ItemId(ids::TITLE)), Some("Test"));
+        // Accomplished: the headline under the title.
+        assert_eq!(st.text(ItemId(ids::TITLE)), Some("Mission completed"));
+        assert_eq!(st.text(ItemId(ids::VALUES)), Some("5000|0|0|1|0|0"));
         assert_eq!(
-            st.text(ItemId(ids::VALUES)),
-            Some("5000|0|0|1|0|0|23 healthy, 0 wounded, 0 dead|22 healthy, 1 wounded, 0 dead")
+            st.text(ItemId(ids::CREW)),
+            Some("23 healthy, 0 wounded, 0 dead|22 healthy, 1 wounded, 0 dead")
         );
         assert_eq!(st.text(ItemId(ids::PRIMARY)), Some("Sink it - Complete"));
         assert_eq!(
             st.text(ItemId(ids::SECONDARY)),
             Some("Spare time - Incomplete")
         );
-        assert_eq!(st.text(ItemId(ids::OUTCOME)), Some("Mission completed"));
         assert_eq!(st.text(ItemId(0x2000_0004)), Some("Exit To Menu"));
         assert!(st.is_visible(ItemId(0x2000_0003)));
         let vp = Viewport::new(1024, 768);

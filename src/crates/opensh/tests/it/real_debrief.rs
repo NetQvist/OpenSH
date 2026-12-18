@@ -165,7 +165,7 @@ fn real_debrief_battleship_win() {
         st.text(ItemId(ids::PRIMARY)),
         Some(format!("{objective} - Complete").as_str())
     );
-    assert_eq!(st.text(ItemId(ids::OUTCOME)), Some("Mission completed"));
+    assert_eq!(st.text(ItemId(ids::TITLE)), Some("Mission completed"));
     let values = st.text(ItemId(ids::VALUES)).unwrap_or_default();
     assert!(
         values.starts_with(&format!("{}|0|0|", m.numbers[0])),

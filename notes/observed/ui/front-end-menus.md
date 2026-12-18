@@ -196,6 +196,25 @@ By file order it appears after the interior/exterior views, i.e. on leaving a mi
 
 Comparison: **new**: the manual describes no end-of-mission screen.
 
+## OpenSH's leave question and results page in GWX (the observer, 2026-12-18)
+Two screenshots of OpenSH (not the original) on GWX, after the academy's "Torpedo Course":
+- The leave question (pause menu, Exit Patrol): the title "You will abandon" in the large
+  typewriter font ran past the left of the box's frame with its second line cut to the tops
+  of its glyphs; the frame showed only its top and right edges and sat right of the text;
+  "Abandon mission?" was centred on another axis than the frame; Yes and No sat at the far
+  left of the box. The observer's words: "gwx off center exit mission dialog".
+- The results page after it: the objective lines touched the top-left corners of their red
+  boxes; on the "Starting crew" row "U-Boat abandoning mission." was drawn over "42 healthy,
+  0 wounded, 0 dead"; a grey vertical bar ran down the left of the screen. The observer's
+  words: "the text in objectives is probably also offcenter here".
+- (our note, from the data) GWX's layout places the message box's group at the canvas origin
+  (stock and OAE near the centre of the 1024x768 canvas), its frame half off the canvas, its
+  two buttons at the box's left, and its frame is a 296 x 142 picture drawn unstretched.
+  The results page's item 0x20000020 is two lines high, right-aligned, with the value
+  column's right edge and its top on the "Starting crew" row in all three sets. GWX's grey
+  bar is the left edge of the page's own full-screen frame (`scrollt_b`, x 20 on the
+  1920-wide canvas), drawn as the data has it.
+
 ## Naval Academy, `19-26-15`
 - Different scene: a sepia photomontage of a crew on a boat deck with an officer portrait at the
   right edge; dark translucent vertical panels and a scan-line strip at the left.

@@ -567,12 +567,12 @@ impl Hud {
         self.viewport = Some(viewport);
         self.place_attack_target(ui, viewport);
         let mut list = ui.draw(&self.pages, viewport, &self.state, &Default::default());
-        // The burial question's message box on top, centred (as the front end's).
+        // The burial question's message box on top, centred (as the front end's,
+        // `crate::screens::place_dialog`).
         if self.bury_question
             && let Some(n) = ui.tree.node(ItemId(crate::screens::message::GROUP))
         {
             let mut d = ui.draw(&[n], viewport, &self.state, &Default::default());
-            crate::screens::centre_dialog(ui, &mut d, viewport);
             list.cmds.append(&mut d.cmds);
             list.placed.append(&mut d.placed);
         }

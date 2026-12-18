@@ -27,8 +27,15 @@ copies hold.
 A small retained state machine. A `Screen` names its pages (back to front), fills its
 state on `enter`, reacts to `UiEvent`s and returns a `Nav` (`Stay`, `Push`, `Pop`,
 `Replace`, `Ask(Dialog)`); actions for the game go out through `ScreenCtx::emit`.
-`ScreenStack` keeps the screens and one message box (`Page message`, centred on the
-viewport, Escape = last answer), routes `Input` (`PointerMoved/Down/Up`, `Wheel`, `Text`,
+`ScreenStack` keeps the screens and one message box (`Page message`, Escape = last answer;
+placed before it is drawn by `place_dialog`, *ours*: its frame `0x10000002` centred on
+its canvas, so on the screen, every part keeping its place in the box as the set's layout
+gives it, uncut by the page's edge (GWX places the box at the canvas origin, half off the
+canvas); where the layout places fewer than four buttons (the packs place two at the box's
+left) the shown answers centred under the frame as stock's middle two are; the title
+shrinks to fit its one-line box, `UiState::set_text_fit`, `draw::fit_share`, at least
+`TEXT_FIT_MIN` of its font: the warnings are longer than the title font's line in every
+set), routes `Input` (`PointerMoved/Down/Up`, `Wheel`, `Text`,
 `Key`, `Tick`), handles back buttons (`BackB`) and Escape, and draws. A screen that drags
 things gets each pointer event first (`Screen::pointer` with a `PointerEvent`: phase, the
 point and every item drawn under it with its scale; `Some(nav)` takes it from the items):
@@ -258,14 +265,18 @@ text) and carries out BUY, the barracks orders and TRANSFER, writing the save. S
 "Debriefing"): filled from a `DebriefModel` (title, accomplished, ended, the shown
 objectives with primary flag and state, the six summary numbers, crew at start and end; the
 game builds it from `opensh_sim::mission::debrief::Debriefing`, this crate does not depend on
-the simulation): the mission title
-(item 0x20000008; for a lost boat the loss instead, `DebriefModel::lost`, `LostCause`:
-"U-Boat destroyed." 560 or "... by collision." 561), the summary labels (string 582, item 0x20000001) and values (string 583
-and the crew counts, item 0x20000002), the primary and secondary objectives as
-`name - state` lines (strings 577..581, scroll texts 0x27D50001/2), "Mission completed"
-(33, item 0x20000020) when accomplished, or there the headline of a mission left at sea
+the simulation): the line under the title (item 0x20000008) carries the page's headline,
+else the mission title: for a lost boat the loss (`DebriefModel::lost`, `LostCause`:
+"U-Boat destroyed." 560 or "... by collision." 561), for a mission left at sea its way out
 (`DebriefModel::left`, `Leaving`: 546 or 568; `Debrief::left`, labels and values blank
-without a mission summary; `game/patrols.md`, "Leaving a mission"); Continue mission (575; hidden once the mission
+without a mission summary; `game/patrols.md`, "Leaving a mission"), for an accomplished one
+"Mission completed" (33); the summary labels (string 582, item 0x20000001), the six numbers
+(string 583, item 0x20000002, from the row of "Allied tonnage sunk"), the two crew lines
+(item 0x20000020: right-aligned, two lines high, its right edge the value column's and its
+top the row of "Starting crew" in the layout of every set, so the crew box; *ours*), the
+primary and secondary objectives as `name - state` lines (strings 577..581, scroll texts
+0x27D50001/2, the lines `OBJECTIVE_INSET` inside their frames, `UiState::set_text_inset`,
+*ours*); Continue mission (575; hidden once the mission
 ended) → `ResumeGame` and `Pop`; the button written "Return to base" (576) relabelled "Exit
 To Menu" (175) → `Action::EndMission`, `game_running = false`, `Nav::Root(MainMenu)`;
 Escape does Continue while the mission runs, else Exit. The main menu over a running

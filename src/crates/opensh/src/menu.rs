@@ -690,7 +690,7 @@ impl FrontEnd {
             MenuStep::Key(k) => stack.handle(ui, Input::Key(*k)),
             MenuStep::Text(t) => stack.handle(ui, Input::Text(t.clone())),
             MenuStep::Tick(s) => stack.handle(ui, Input::Tick(*s)),
-            MenuStep::Shot(_) | MenuStep::Progress(_) => Vec::new(),
+            MenuStep::Shot(_) | MenuStep::Progress(_) | MenuStep::Pause(_) => Vec::new(),
         })
     }
 }
@@ -725,6 +725,10 @@ pub enum MenuStep {
     Shot(PathBuf),
     /// `progress:<0..1>`: set the loading bar (after a launch; for screenshots).
     Progress(f32),
+    /// `pause` / `pause:detected`: the in-game pause menu as over a running mission (no
+    /// debriefing figures; `detected`: an enemy has the boat detected), for stills of the
+    /// pause page, its leave question and the debriefing after it.
+    Pause(bool),
 }
 
 fn target(s: &str) -> Result<MenuTarget> {
@@ -776,6 +780,11 @@ pub fn parse_script(s: &str) -> Result<Vec<MenuStep>> {
                 "tick" => MenuStep::Tick(rest.trim().parse().context("tick seconds")?),
                 "shot" if !rest.trim().is_empty() => MenuStep::Shot(PathBuf::from(rest.trim())),
                 "progress" => MenuStep::Progress(rest.trim().parse().context("progress")?),
+                "pause" => MenuStep::Pause(match rest.trim().to_ascii_lowercase().as_str() {
+                    "" => false,
+                    "detected" => true,
+                    r => bail!("unknown pause option `{r}` (detected)"),
+                }),
                 _ => bail!("unknown menu script step `{p}`"),
             };
             Ok(step)
@@ -830,6 +839,10 @@ pub fn run_script(
                     Some(l) => l.progress = p.clamp(0.0, 1.0),
                     None => bail!("menu script: `progress` before a launch"),
                 }
+                continue;
+            }
+            MenuStep::Pause(detected) => {
+                front.pause_menu(None, *detected);
                 continue;
             }
             _ => {}

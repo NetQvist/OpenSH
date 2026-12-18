@@ -28,7 +28,7 @@ pub use stack::*;
 use opensh_formats::menu::{ItemId, ItemKind};
 
 use crate::Ui;
-use crate::draw::{DrawCmd, DrawList};
+use crate::draw::DrawList;
 use crate::hud::find;
 use crate::missions::MissionEntry;
 use crate::placement::Viewport;
@@ -433,6 +433,8 @@ pub(crate) mod message {
     pub const GROUP: u32 = 0x1000_0000;
     /// Title line.
     pub const TITLE: u32 = 0x1000_0001;
+    /// The box's frame (stock's nine-sliced paper, GWX's red-edged panel).
+    pub const FRAME: u32 = 0x1000_0002;
     /// Message text.
     pub const TEXT: u32 = 0x64;
     /// The four buttons, left to right.

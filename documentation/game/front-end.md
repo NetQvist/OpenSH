@@ -125,8 +125,11 @@ game, all on one renderer and one sound output.
 id, e.g. `4` = SINGLE MISSION; `0x…` an item id; else an item name), `row:<target>:<n>`
 (visible row `n` of a list), `answer:<n>` / `yes` / `no` (the message box), `key:escape|
 enter|backspace`, `text:<characters>` (typed into the edit box clicked before), `tick:<seconds>`, `shot:<file>` (renders what the front end shows on
-the GPU, also the loading screen after a launch) and `progress:<0..1>` (sets the loading
-bar, for screenshots). `menu::START_FIRST_MISSION` = `click:4; click:1941;
+the GPU, also the loading screen after a launch), `progress:<0..1>` (sets the loading
+bar, for screenshots) and `pause` / `pause:detected` (the in-game pause menu as over a
+running mission without figures, the enemy unaware or aware of the boat: stills of the
+pause page, `click:1925; shot:<file>` its leave question, `yes; shot:<file>` the results
+page after it). `menu::START_FIRST_MISSION` = `click:4; click:1941;
 click:0x66000002` starts the first single mission (stock: Barham, 29 % realism);
 `menu::START_ACADEMY` = `click:2; click:1350; click:4010` the first academy course
 (Navigation, training); `menu::START_CAREER` = `click:3; click:212; click:0x3000001;

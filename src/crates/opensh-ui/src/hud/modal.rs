@@ -111,6 +111,7 @@ impl Hud {
                 None => self.state.set_visible(ItemId(b), false),
             }
         }
+        crate::screens::place_dialog(ui, &mut self.state);
         self.bury_question = true;
     }
 

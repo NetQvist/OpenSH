@@ -150,6 +150,29 @@ impl TextStyle {
     }
 }
 
+/// The smallest share of its font's size a fitted text is drawn at ([`fit_share`]; ours:
+/// below it a bitmap font is no longer legible).
+pub const TEXT_FIT_MIN: f32 = 0.35;
+
+/// The share (at most 1, at least [`TEXT_FIT_MIN`]) of its font's size at which `text`
+/// fits a box `w` × `h` font pixels: wrapped (with `wrap`) at the box's width in the
+/// smaller size, every line within the width and all lines within the height. The
+/// message box's title is one line of the title font in every set; a warning longer
+/// than that line shrinks instead of running past the box (ours).
+pub fn fit_share(font: &BitmapFont, text: &str, w: f32, h: f32, wrap: bool) -> f32 {
+    const STEP: f32 = 0.025;
+    let fits = |f: f32| {
+        let lines = wrap_lines(font, text, w / f, wrap);
+        lines.len() as f32 * font.line_height * f <= h + 0.5
+            && lines.iter().all(|l| font.line_width(l) * f <= w + 0.5)
+    };
+    let mut f = 1.0;
+    while f > TEXT_FIT_MIN && !fits(f) {
+        f -= STEP;
+    }
+    f.max(TEXT_FIT_MIN)
+}
+
 /// The front end's pointer tooltip ([`Ui::cursor_tooltip`]), measured on the observed
 /// office screens (`notes/observed/career/career-menus.md`): the box's top-left corner from
 /// the pointer's tip (canvas units of a 1024x768 page), the text's padding inside the box,

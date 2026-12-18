@@ -66,6 +66,12 @@ impl ScreenStack {
         self.dialog.as_ref().map(|(d, _)| d)
     }
 
+    /// The open message box's item state (texts, shown answers, its place; for tests and
+    /// debugging).
+    pub fn dialog_state(&self) -> Option<&UiState> {
+        self.dialog.as_ref().map(|(_, s)| s)
+    }
+
     /// The pages drawn (bottom to top), the message box group last.
     pub fn pages(&self, ui: &Ui) -> Vec<NodeIndex> {
         let mut pages = self.stack.last().map_or(Vec::new(), |e| e.pages.clone());
@@ -265,6 +271,7 @@ impl ScreenStack {
         if ui.tree.node(ItemId(message::GROUP)).is_none() {
             tracing::warn!("ui: no message box group in the layout");
         }
+        place_dialog(ui, &mut state);
         self.dialog = Some((d, state));
         self.placed.clear();
     }
@@ -492,7 +499,6 @@ impl ScreenStack {
         let mut next = top.pages.len();
         if let Some((_, st)) = &self.dialog {
             let mut d = ui.draw(&pages[next..=next], viewport, st, &Default::default());
-            centre_dialog(ui, &mut d, viewport);
             list.cmds.append(&mut d.cmds);
             list.placed.append(&mut d.placed);
             next += 1;
@@ -607,54 +613,62 @@ pub(super) fn is_back_button(ui: &Ui, id: ItemId) -> bool {
         .is_some_and(|n| find::is_named(&ui.tree, n, "backb"))
 }
 
-/// Moves a drawn message box to the centre of the viewport. The box's layout position is
-/// near the centre of the stock canvas; the mods' larger canvases leave it off centre or
-/// partly off screen, so OpenSH centres it (ours).
-pub(crate) fn centre_dialog(ui: &Ui, list: &mut DrawList, viewport: Viewport) {
-    let items = &ui.tree.layout.items;
-    let mut bounds: Option<(f32, f32, f32, f32)> = None;
-    for p in &list.placed {
-        if items[p.node].id.0 == message::GROUP || p.rect.w <= 0.0 || p.rect.h <= 0.0 {
-            continue;
-        }
-        let r = p.rect;
-        bounds = Some(match bounds {
-            None => (r.x, r.y, r.x + r.w, r.y + r.h),
-            Some((a, b, c, d)) => (a.min(r.x), b.min(r.y), c.max(r.x + r.w), d.max(r.y + r.h)),
-        });
-    }
-    let Some((x0, y0, x1, y1)) = bounds else {
+/// Places the message box on its page's canvas in `state` before it is drawn (ours): the
+/// box (its frame, `0x10000002`; without one, the union of its parts) centred on the
+/// canvas, so it sits in the middle of the screen; and, where the layout places fewer
+/// than four buttons (the packs place two at the box's left), the shown answers centred
+/// under the box as stock's middle buttons are. The layout puts stock's box near the
+/// centre of the 1024x768 canvas, but GWX's at the canvas origin, half off the canvas:
+/// moved after drawing, it kept the page's cut (the frame's left and bottom edges lost).
+/// Every part keeps its place in the box as the set's layout gives it.
+pub(crate) fn place_dialog(ui: &Ui, state: &mut UiState) {
+    let tree = &ui.tree;
+    let Some(group) = tree.node(ItemId(message::GROUP)) else {
         return;
     };
-    let dx = (viewport.width - (x1 - x0)) * 0.5 - x0;
-    let dy = (viewport.height - (y1 - y0)) * 0.5 - y0;
-    let shift = |r: &mut crate::tree::Rect| {
-        r.x += dx;
-        r.y += dy;
+    // Canvas rectangles before any shift.
+    let rect_of = |id: u32| tree.node(ItemId(id)).and_then(|n| tree.nodes[n].rect);
+    let parts = || {
+        tree.subtree(group)
+            .into_iter()
+            .filter(|&n| n != group)
+            .filter_map(|n| {
+                let r = tree.nodes[n].rect?;
+                (r.w > 0.0 && r.h > 0.0 && state.is_visible(tree.layout.items[n].id)).then_some(r)
+            })
     };
-    for cmd in &mut list.cmds {
-        match cmd {
-            DrawCmd::Image { dst, clip, .. } => {
-                shift(dst);
-                if let Some(c) = clip {
-                    shift(c);
-                }
-            }
-            DrawCmd::Rotated {
-                dst, pivot, clip, ..
-            } => {
-                shift(dst);
-                pivot[0] += dx;
-                pivot[1] += dy;
-                if let Some(c) = clip {
-                    shift(c);
-                }
-            }
-            DrawCmd::Fill { dst, .. } => shift(dst),
-            DrawCmd::ExtendEdges { content } => shift(content),
+    let Some(frame) = rect_of(message::FRAME).or_else(|| {
+        parts().reduce(|a, b| {
+            let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
+            let (x1, y1) = (a.right().max(b.right()), a.bottom().max(b.bottom()));
+            crate::tree::Rect::new(x0, y0, x1 - x0, y1 - y0)
+        })
+    }) else {
+        return;
+    };
+    let canvas = tree.canvas(group);
+    let dx = canvas.width * 0.5 - (frame.x + frame.w * 0.5);
+    let dy = canvas.height * 0.5 - (frame.y + frame.h * 0.5);
+    state.set_offset(ItemId(message::GROUP), Some((dx, dy)));
+    // The answers' row: centred under the box when the layout leaves the other buttons
+    // unplaced (stock's four placed buttons are already centred: the middle two).
+    let shown: Vec<(u32, crate::tree::Rect)> = message::BUTTONS
+        .iter()
+        .filter_map(|&b| Some((b, rect_of(b)?)))
+        .collect();
+    let answers: Vec<&(u32, crate::tree::Rect)> = shown
+        .iter()
+        .filter(|(b, _)| state.is_visible(ItemId(*b)))
+        .collect();
+    let row_dx = match (answers.first(), answers.last()) {
+        (Some(a), Some(b)) if shown.len() < message::BUTTONS.len() => {
+            frame.x + frame.w * 0.5 - (a.1.x + b.1.right()) * 0.5
         }
+        _ => 0.0,
+    };
+    for &b in &message::BUTTONS {
+        state.set_offset(ItemId(b), Some((row_dx, 0.0)));
     }
-    for p in &mut list.placed {
-        shift(&mut p.rect);
-    }
+    // The title is one line in stock's box; a longer warning shrinks to fit it.
+    state.set_text_fit(ItemId(message::TITLE), true);
 }

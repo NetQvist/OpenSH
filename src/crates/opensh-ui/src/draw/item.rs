@@ -306,6 +306,16 @@ impl Ui {
         let item = &self.tree.layout.items[node];
         let tint = self.text_tint(item, interaction as usize, interactive);
         let mut style = TextStyle::new(flags, scale, tint);
+        // The text's own box inside the item's (`UiState::set_text_inset`).
+        let rect = state.text_inset(id).map_or(rect, |(dx, dy)| {
+            let (dx, dy) = (dx * scale, dy * scale);
+            Rect::new(
+                rect.x + dx,
+                rect.y + dy,
+                (rect.w - 2.0 * dx).max(0.0),
+                (rect.h - 2.0 * dy).max(0.0),
+            )
+        });
         if flags & TEXT_TICKER != 0 && kind == ItemKind::StaticText && at.canvas.w < 1.0 {
             // Zero-width text at the page's right edge: scroll in from the right
             // and start again when it has left the page (observed main menu).
@@ -357,6 +367,17 @@ impl Ui {
         style.highlight = state.text_highlight(id);
         style.tab = state.text_tab(id);
         style.tab_second = state.text_tab_second(id);
+        if state.text_fit(id) {
+            let wrap = style.flags & TEXT_WRAP != 0;
+            let s = scale.max(1e-3);
+            let share = self
+                .fonts
+                .load(&self.vfs, &self.tree.layout, &mut self.textures, f)
+                .map_or(1.0, |font| {
+                    fit_share(font, &text, rect.w / s, rect.h / s, wrap)
+                });
+            style.scale *= share;
+        }
         self.draw_text(f, &text, rect, &style, out);
     }
 

@@ -449,6 +449,11 @@ pub fn debrief_page(
     let mut model = crate::menu::debrief_model(&d);
     if lost {
         model.lost = Some(loss.cause());
+    } else {
+        // The player leaving at sea, as the pause menu's Exit Patrol: the page under the
+        // way out's headline.
+        let detected = opensh_sim::attention::player_detected(&session.state);
+        model.left = Some(opensh_ui::screens::debrief::Leaving::of(detected));
     }
     front.debrief(model);
     let size = (args.width, args.height);
@@ -564,7 +569,16 @@ pub fn menu_launch(
     let outcome = crate::menu::run_script(&mut front, &steps, size, |front, path| {
         let (renderer, gpu) = match &mut gpu {
             Some(g) => g,
-            None => gpu.insert((Renderer::new(renderer_options(args))?, GpuUi::default())),
+            None => {
+                let mut renderer = Renderer::new(renderer_options(args))?;
+                // The settings' graphics (TAA, render scale, ...) as the window applies them.
+                crate::graphics::apply(
+                    &mut renderer,
+                    &front.stack.data.settings.video.graphics,
+                    !args.msaa_given,
+                );
+                gpu.insert((renderer, GpuUi::default()))
+            }
         };
         // The menus, with the museum's model on its page.
         let image = modes.front_image(renderer, gpu, front, size)?;

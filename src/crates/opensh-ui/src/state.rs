@@ -208,6 +208,8 @@ pub struct UiState {
     tints: HashMap<ItemId, [u8; 4]>,
     tabs: HashMap<ItemId, f32>,
     tabs_second: HashMap<ItemId, f32>,
+    fits: HashSet<ItemId>,
+    insets: HashMap<ItemId, (f32, f32)>,
     ticker: f32,
     dragging: Option<ItemId>,
 }
@@ -573,6 +575,35 @@ impl UiState {
     /// The second column of a text item, if set.
     pub fn text_tab_second(&self, id: ItemId) -> Option<f32> {
         self.tabs_second.get(&id).copied()
+    }
+
+    /// Makes a text item shrink its text to fit its box (`on`), or draw it at its font's
+    /// size (`off`, the default; [`crate::draw::fit_share`]).
+    pub fn set_text_fit(&mut self, id: ItemId, on: bool) {
+        if on {
+            self.fits.insert(id);
+        } else {
+            self.fits.remove(&id);
+        }
+    }
+
+    /// Draws a text item's text `(dx, dy)` canvas pixels inside its box on every side
+    /// (its bitmap keeps the whole box); `None` clears it.
+    pub fn set_text_inset(&mut self, id: ItemId, inset: Option<(f32, f32)>) {
+        match inset {
+            Some(i) => self.insets.insert(id, i),
+            None => self.insets.remove(&id),
+        };
+    }
+
+    /// The text inset of an item, if set ([`UiState::set_text_inset`]).
+    pub fn text_inset(&self, id: ItemId) -> Option<(f32, f32)> {
+        self.insets.get(&id).copied()
+    }
+
+    /// Whether a text item shrinks its text to fit its box.
+    pub fn text_fit(&self, id: ItemId) -> bool {
+        self.fits.contains(&id)
     }
 
     /// The tab stops of a text item, if set.

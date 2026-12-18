@@ -89,11 +89,13 @@ The page is the data's own: the menu layout's `Page final` (group 0x20), filled 
 `opensh_ui::screens::debrief::Debrief` from a `DebriefModel` the game fills from the
 `Debriefing` (`documentation/ui/screens.md`): the summary lines of string
 582 ("Mission ended", Allied / Axis / Neutral tonnage sunk, units lost, starting and ending
-crew) with the numbers in the right-hand column (string 583 and the crew counts as the
-observed page writes them, "23 healthy, 0 wounded, 0 dead"), "Primary Objectives" and
+crew) with the six numbers in the right-hand column (string 583) and the crew counts as the
+observed page writes them ("23 healthy, 0 wounded, 0 dead") in the layout's two-line box
+beside the crew labels (item 0x20000020) *(ours)*, "Primary Objectives" and
 "Secondary Objectives" (577, 578) over scroll texts listing each objective with its state
-(579..581), "Mission completed" (33) in the outcome line when accomplished *(placement ours)*,
-the mission title on the line under "MISSION RESULTS" *(ours)*, "Continue mission" (575;
+(579..581), on the line under "MISSION RESULTS" the headline (the loss, the way out of a
+mission left at sea, "Mission completed" (33) when accomplished) or else the mission title
+*(ours)*, "Continue mission" (575;
 hidden once the mission has ended) and the second button relabelled "Exit To Menu" (175), as
 in the observed single-mission summary (`notes/observed/ui/front-end-menus.md`). Continue sends
 `ResumeGame`; Exit goes to the main menu with no mission running.
@@ -135,7 +137,8 @@ crew as healthy/wounded/dead):
   to the data's `RadioReport` (8; 1 for a message marked critical, *guess*;
   `documentation/simulation/attention.md`, "Attention").
 - Headless: `--debrief <image>` ends the mission after the run (`Quit`, unless the boat was
-  lost), prints `to_text()` and renders the page at `--width`×`--height`, e.g.
+  lost; the page then as after the player left at sea, under the way out's headline,
+  "Leaving a mission"), prints `to_text()` and renders the page at `--width`×`--height`, e.g.
   `cargo run --release -p opensh -- --data ../assets/stock --mission
   "data/SingleMissions/English/Barham/Barham.mis" --seconds 60 --debrief out.jpg`.
 - Tests: `menu::tests::debriefing_to_page_model`, the page's screen test, and
@@ -150,7 +153,7 @@ The pause menu's Exit Patrol (`Page SaveInGame`, `opensh_ui::screens::saves::Pau
 "Abandon mission?" (102) with a warning line as the message box's title: "You will abandon
 mission." (545), or "You will surrender your U-Boat." (566) while an enemy has the boat
 detected. Yes ends the mission on the debriefing (`Debrief::left`, without Continue) under
-the headline in the outcome line: "U-Boat abandoning mission." (546) or "U-Boat surrenders."
+the headline on the line under the title: "U-Boat abandoning mission." (546) or "U-Boat surrenders."
 (568) (`debrief::Leaving`); its Exit To Menu ends the game (`Action::EndMission`). Nothing
 else follows: no scene, no capture. A game without a mission script (a campaign or career
 patrol) shows the page with the headline only. The packs reuse 566 for their scuttling line,
