@@ -93,10 +93,16 @@ the wreck copies the gun's turn once, at the destruction).
   share per rig, `sunk_of`, 0 or 1; the wreck is a still model afterwards and does not turn
   on). The elevation goes only to named parts of the wreck; no wreck model has a part named by
   an `ObjectRemains` entry on a moving part (in any set), so only the turn is copied.
-  Not built: the spec's loose-piece and drop-through-the-deck branches (the drop-through only
-  for a gun with neither collision spheres in its `.zon` nor an `ObjectRemains` entry; such a
-  gun keeps its intact model). A ship broken in two keeps its intact guns and hides
-  the wrecks.
+  A ship broken in two keeps its intact guns and hides the wrecks.
+- **Without a wreck model** (`GunRig::drop_depth`, `fallen`): the spec's third branch, the
+  intact gun drops through the deck by half its height (its subtree's bounds) falling from
+  rest with gravity (9.81 m/s^2) up to 6 m/s, then vanishes (7.4 (A)); its lay is frozen
+  from the destruction (`GunAims::fall` counts the seconds, simulation time; a still has it
+  fallen already) and a repaired mount is whole again. The spec's first branch (a gun with
+  collision spheres of its own in its `.zon`, thrown off as a loose piece) is not built:
+  `opensh_assets::unit::gun_zones::collision_spheres` reads them and no library gun file of
+  any set has one (`notes/formats/zon.md`, "Gun collision spheres"), so no gun takes it.
+  Land sites' guns are not wrecked.
 
 In a career the player's boat carries the conning tower and guns of its fit
 (`campaign/careers.md`, "Boat fit"); a single mission's boat keeps the class's dated

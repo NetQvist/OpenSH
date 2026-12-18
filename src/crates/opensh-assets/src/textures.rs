@@ -472,9 +472,72 @@ fn tidy_name(name: &str) -> Option<String> {
     (tidy != name).then_some(tidy)
 }
 
+/// Least share of a texture's pixels its key colour covers (the kit's leaf textures: 19–76 %).
+const KEY_MIN_SHARE: usize = 10;
+
+/// The cut-out of a texture whose alpha carries nothing (the same in every pixel): the
+/// pixels of its background colour (the colour at most of its corners, at least two, and
+/// at least [`KEY_MIN_SHARE`] % of the picture) become transparent, the rest opaque.
+/// `None` when the texture has a varying alpha or no such background.
+///
+/// The vegetation kit's leaf, palm and bush textures (16-bit with one alpha bit, the bit
+/// clear in every pixel; one 24-bit) are drawn on a flat background colour that fills
+/// their corners (`notes/formats/forests.md`, "Leaf textures"); read by their stored alpha
+/// they vanish, read as opaque they are coloured cards.
+pub fn colour_key(t: &TextureAsset) -> Option<TextureAsset> {
+    let (w, n) = (t.width as usize, t.rgba.len() / 4);
+    if w == 0 || n < w || n != w * t.height as usize {
+        return None;
+    }
+    let a0 = t.rgba[3];
+    if t.rgba.chunks_exact(4).any(|p| p[3] != a0) {
+        return None;
+    }
+    let rgb = |i: usize| [t.rgba[4 * i], t.rgba[4 * i + 1], t.rgba[4 * i + 2]];
+    let corners = [rgb(0), rgb(w - 1), rgb(n - w), rgb(n - 1)];
+    let (key, count) = corners
+        .iter()
+        .map(|c| (*c, corners.iter().filter(|d| *d == c).count()))
+        .max_by_key(|&(_, k)| k)?;
+    if count < 2 {
+        return None;
+    }
+    let share = t.rgba.chunks_exact(4).filter(|p| p[..3] == key).count();
+    if share * 100 < n * KEY_MIN_SHARE {
+        return None;
+    }
+    let mut rgba = t.rgba.clone();
+    for p in rgba.chunks_exact_mut(4) {
+        p[3] = if p[..3] == key { 0 } else { 255 };
+    }
+    Some(TextureAsset { rgba, ..t.clone() })
+}
+
+/// The colour-key cut-out of a cut-out material's texture ([`colour_key`]), made once per
+/// texture of the process; the texture itself when it has none.
+pub fn keyed_cut_out(tex: &Arc<TextureAsset>) -> Arc<TextureAsset> {
+    type Entry = (std::sync::Weak<TextureAsset>, Option<Arc<TextureAsset>>);
+    static KEYED: OnceLock<Mutex<HashMap<usize, Entry>>> = OnceLock::new();
+    let mut map = KEYED
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let at = Arc::as_ptr(tex) as usize;
+    // An entry whose texture was dropped may share its address with a new one.
+    if let Some((w, k)) = map.get(&at)
+        && w.upgrade().is_some_and(|t| Arc::ptr_eq(&t, tex))
+    {
+        return k.clone().unwrap_or_else(|| tex.clone());
+    }
+    map.retain(|_, (w, _)| w.strong_count() > 0);
+    let k = colour_key(tex).map(Arc::new);
+    map.insert(at, (Arc::downgrade(tex), k.clone()));
+    k.unwrap_or_else(|| tex.clone())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{TextureLibrary, TextureRequest, tidy_name};
+    use super::{TextureAsset, TextureLibrary, TextureRequest, colour_key, tidy_name};
     use std::sync::Arc;
 
     /// An uncompressed 32-bit 2×2 TGA.
@@ -574,5 +637,33 @@ mod tests {
         assert_eq!(tidy_name(" hull.tga ").as_deref(), Some("hull.tga"));
         assert_eq!(tidy_name("hull.tga"), None);
         assert_eq!(tidy_name("two words.tga"), None);
+    }
+
+    #[test]
+    fn a_flat_background_is_keyed_out() {
+        // 4 x 4: background (10, 20, 30) with alpha 0 everywhere, a 2 x 2 leaf in the middle.
+        let mut rgba = Vec::new();
+        for i in 0..16 {
+            let leaf = matches!(i, 5 | 6 | 9 | 10);
+            rgba.extend_from_slice(if leaf {
+                &[90, 120, 40, 0]
+            } else {
+                &[10, 20, 30, 0]
+            });
+        }
+        let t = TextureAsset {
+            name: "leaf.tga".into(),
+            width: 4,
+            height: 4,
+            rgba,
+        };
+        let k = colour_key(&t).unwrap();
+        let alpha: Vec<u8> = k.rgba.chunks(4).map(|p| p[3]).collect();
+        assert_eq!(alpha.iter().filter(|&&a| a == 255).count(), 4);
+        assert_eq!((alpha[0], alpha[5]), (0, 255));
+        // A texture with a varying alpha keeps it.
+        let mut own = t;
+        own.rgba[3] = 255;
+        assert!(colour_key(&own).is_none());
     }
 }

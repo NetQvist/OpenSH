@@ -52,10 +52,11 @@ transparent and the trees show bare trunks; read as opaque, they are coloured ca
 **OpenSH's rule (Likely):** for a cut-out material whose texture's alpha is the same in
 every pixel, the background colour (the colour of most corners, at least two, covering at
 least 10 % of the pixels) is transparent and every other pixel opaque
-(`opensh/src/land/forests.rs` `colour_key`). The original's own rule is not observed;
-the summer trees drawn this way look like full trees (headless still near the Brest
-narrows, forest agent, 2026-12-17). The same textures are used by the harbour
-placements' trees, which still read the stored bit.
+(`opensh-assets::textures::colour_key`, applied by the model material loading to every
+cut-out material). The original's own rule is not observed; the summer trees drawn this
+way look like full trees (headless still near the Brest narrows, forest agent,
+2026-12-17). The same textures are used by the harbour placements' trees, which get the
+same cut-out (headless still off Brest, bare trunks before and foliage after, 2026-12-18).
 
 Scale (Likely): at the shared container's 10 m per unit (the scale every other `.dat`,
 including the harbour placements of the same kit's trees, uses) the temperate patches

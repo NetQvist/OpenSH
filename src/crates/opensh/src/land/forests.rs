@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use glam::{DVec3, Mat4, Quat};
 use opensh_app::harbour::{Ground, TerrainGround};
-use opensh_assets::{AlphaMode, AssetCache, Model, ModelBuilder, ModelNode, TextureAsset, frame};
+use opensh_assets::{AssetCache, Model, ModelBuilder, ModelNode, frame};
 use opensh_core::coords::WorldPos;
 use opensh_formats::container::ObjectId;
 use opensh_render::import::SceneImporter;
@@ -134,64 +134,6 @@ fn node_world(model: &Model, mut node: usize) -> Mat4 {
     }
 }
 
-/// Least share of a texture's pixels its key colour covers (the kit's leaf textures: 19–76 %).
-const KEY_MIN_SHARE: usize = 10;
-
-/// The cut-out of a texture whose alpha carries nothing (the same in every pixel): the
-/// pixels of its background colour (the colour at most of its corners, at least two, and
-/// at least [`KEY_MIN_SHARE`] % of the picture) become transparent, the rest opaque.
-/// `None` when the texture has a varying alpha or no such background.
-///
-/// The vegetation kit's leaf, palm and bush textures (16-bit with one alpha bit, the bit
-/// clear in every pixel; one 24-bit) are drawn on a flat background colour that fills
-/// their corners (`notes/formats/forests.md`, "Leaf textures"); read by their stored alpha
-/// they vanish, read as opaque they are coloured cards.
-fn colour_key(t: &TextureAsset) -> Option<TextureAsset> {
-    let (w, n) = (t.width as usize, t.rgba.len() / 4);
-    if w == 0 || n < w || n != w * t.height as usize {
-        return None;
-    }
-    let a0 = t.rgba[3];
-    if t.rgba.chunks_exact(4).any(|p| p[3] != a0) {
-        return None;
-    }
-    let rgb = |i: usize| [t.rgba[4 * i], t.rgba[4 * i + 1], t.rgba[4 * i + 2]];
-    let corners = [rgb(0), rgb(w - 1), rgb(n - w), rgb(n - 1)];
-    let (key, count) = corners
-        .iter()
-        .map(|c| (*c, corners.iter().filter(|d| *d == c).count()))
-        .max_by_key(|&(_, k)| k)?;
-    if count < 2 {
-        return None;
-    }
-    let share = t.rgba.chunks_exact(4).filter(|p| p[..3] == key).count();
-    if share * 100 < n * KEY_MIN_SHARE {
-        return None;
-    }
-    let mut rgba = t.rgba.clone();
-    for p in rgba.chunks_exact_mut(4) {
-        p[3] = if p[..3] == key { 0 } else { 255 };
-    }
-    Some(TextureAsset { rgba, ..t.clone() })
-}
-
-/// Gives the cut-out materials of `model` whose texture's alpha carries nothing the
-/// texture's colour-key cut-out ([`colour_key`]).
-fn key_cut_outs(model: &mut Model) {
-    let mut keyed: HashMap<*const TextureAsset, Option<Arc<TextureAsset>>> = HashMap::new();
-    for m in &mut model.materials {
-        let (AlphaMode::Mask(_), Some(tex)) = (m.alpha, &m.base_texture) else {
-            continue;
-        };
-        let k = keyed
-            .entry(Arc::as_ptr(tex))
-            .or_insert_with(|| colour_key(tex).map(Arc::new));
-        if let Some(k) = k {
-            m.base_texture = Some(k.clone());
-        }
-    }
-}
-
 /// Builds the tree models the patches use (one model per distinct target, its parts
 /// relative to the target node) and the per-tree table.
 fn build_kit(
@@ -225,8 +167,7 @@ fn build_kit(
             .with_context(|| format!("forests: {path}"))?;
         let nodes: Vec<(ObjectId, Option<usize>)> =
             ids.iter().map(|&id| (id, b.node_from(&path, id))).collect();
-        let mut model = b.finish();
-        key_cut_outs(&mut model);
+        let model = b.finish();
         for (id, node) in nodes {
             let Some(node) = node else {
                 tracing::warn!("forests: tree {id:?} has no node in {path}");
@@ -592,34 +533,6 @@ impl Forests {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_flat_background_is_keyed_out() {
-        // 4 x 4: background (10, 20, 30) with alpha 0 everywhere, a 2 x 2 leaf in the middle.
-        let mut rgba = Vec::new();
-        for i in 0..16 {
-            let leaf = matches!(i, 5 | 6 | 9 | 10);
-            rgba.extend_from_slice(if leaf {
-                &[90, 120, 40, 0]
-            } else {
-                &[10, 20, 30, 0]
-            });
-        }
-        let t = TextureAsset {
-            name: "leaf.tga".into(),
-            width: 4,
-            height: 4,
-            rgba,
-        };
-        let k = colour_key(&t).unwrap();
-        let alpha: Vec<u8> = k.rgba.chunks(4).map(|p| p[3]).collect();
-        assert_eq!(alpha.iter().filter(|&&a| a == 255).count(), 4);
-        assert_eq!((alpha[0], alpha[5]), (0, 255));
-        // A texture with a varying alpha keeps it.
-        let mut own = t;
-        own.rgba[3] = 255;
-        assert!(colour_key(&own).is_none());
-    }
 
     #[test]
     fn block_distance_is_zero_inside_and_grows_outside() {

@@ -116,6 +116,18 @@ No properties in any of 514 bodies; marker on effect nodes (name only).
 |---|---|---|
 
 
+## Gun collision spheres
+
+`opensh-assets::unit::gun_zones::collision_spheres` reads the `Spheres` of every
+`ZonesCtrl` of a model's same-stem `.zon` whose `Collision` flag is set (centre and radius
+x 10 m, as the boxes; in the target node's space). Read 2026-12-18: the library gun files'
+`.zon` (stock `GUNS_SUB` and `guns`, OAE and GWX likewise, GWX also `GUNS_SUB_DG` and the
+other gun libraries) carry **no spheres at all** (their `Spheres` arrays are empty), so no
+library gun has collision spheres of its own in any set (twoteam/behaviour_spec_two_team.md 7.4,
+A?); the ship, aircraft and building files do (stock 89 unit files with 3,546 collision
+spheres, OAE 275 with 12,635, GWX 297 with 12,787; `real_gun_zones`). A few radii are
+negative (stock `NCUS`: -4.6); kept as stored.
+
 ## The boxes as hulls (collisions)
 
 Placed as above, every ship and boat class's `ZonesCtrl` boxes were compared with its cfg

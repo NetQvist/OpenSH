@@ -585,6 +585,7 @@ fn mount_link(
     }
 }
 
+pub mod gun_zones;
 mod parts;
 #[cfg(test)]
 mod tests;

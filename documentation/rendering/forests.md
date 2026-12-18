@@ -44,9 +44,11 @@ twoteam/behaviour_spec_two_team.md 5.16 (A); the data says only which patch a ty
 - Leaves: the kit's leaf textures keep no alpha (their one alpha bit is clear everywhere)
   but stand on a flat background colour. A cut-out material whose texture's alpha is the
   same in every pixel gets a copy cut out by that colour (the colour of most corners, at
-  least two, covering at least 10 % of the picture; `colour_key`), so the trees have their
-  foliage (`notes/formats/forests.md`, "Leaf textures"). Harbour trees, built by the
-  harbour kit, do not yet.
+  least two, covering at least 10 % of the picture; `opensh_assets::textures::colour_key`),
+  so the trees have their foliage (`notes/formats/forests.md`, "Leaf textures"). The rule
+  is in the shared material loading (`ModelBuilder`, `keyed_cut_out`: once per texture of
+  the process, decided by the texture, no name list), so every model with such a material
+  has it: the harbour placements' trees too, not only this kit.
 - The map is cut into 2 km blocks (`FOREST_BLOCK`). Blocks within the draw range plus one
   block of the eye are stamped on the worker; blocks beyond the range plus two blocks are
   dropped. A stamped tree is CPU data only (position, rotation, kind, rank).
@@ -73,8 +75,6 @@ twoteam/behaviour_spec_two_team.md 5.16 (A); the data says only which patch a ty
   Not measured yet.
 
 ## Not yet
-- The leaf colour key lives in the forest kit only; the harbour placements' trees (the same
-  textures) still lose their leaves (the rule belongs with the material loading).
 - A setting in the graphics menu (the settings are code defaults).
 - A cross-fade between the thinning steps (dithered alpha) and an impostor far level.
 - The season follows the mission's start day for the whole patrol, as the ground textures.

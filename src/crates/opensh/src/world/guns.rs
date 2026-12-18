@@ -72,6 +72,12 @@ pub struct GunRig {
     /// ([`opensh_assets::Turret::wreck`]; empty without one).
     intact_instances: Vec<usize>,
     wreck_instances: Vec<usize>,
+    /// Scene instances of the whole gun and its height (m), for a gun without a wreck
+    /// model: once its mount is destroyed it drops through the deck by half its height
+    /// ([`fallen`]; `twoteam/behaviour_spec_two_team.md` 7.4 (A)). Empty without a wreck
+    /// model (a gun with one keeps `intact_instances`).
+    drop_instances: Vec<usize>,
+    drop_depth: f32,
 }
 
 /// A rig's gone share (0 whole, 1 gone): the intact gun vanishes at once when its mount is
@@ -79,6 +85,24 @@ pub struct GunRig {
 /// not (repaired).
 fn sunk_share(wrecked: bool) -> f32 {
     if wrecked { 1.0 } else { 0.0 }
+}
+
+/// Gravity of the dropping gun (m/s²).
+const DROP_GRAVITY: f32 = 9.81;
+/// The fastest a gun falls through the deck (m/s; twoteam/behaviour_spec_two_team.md 7.4
+/// (A): "up to about 6 m/s").
+const DROP_SPEED: f32 = 6.0;
+
+/// How far (m) a gun without a wreck model has fallen `t` seconds after its mount was
+/// destroyed: falling from rest with gravity, at most [`DROP_SPEED`] (7.4 (A)).
+fn fallen(t: f32) -> f32 {
+    let t = t.max(0.0);
+    let t_max = DROP_SPEED / DROP_GRAVITY;
+    if t < t_max {
+        0.5 * DROP_GRAVITY * t * t
+    } else {
+        0.5 * DROP_SPEED * t_max + DROP_SPEED * (t - t_max)
+    }
 }
 
 /// A transform that shrinks an instance to a point: how a wreck stays out of sight while
@@ -139,6 +163,19 @@ impl GunRig {
                         }
                     }
                 }
+                let mut drop_instances = Vec::new();
+                let mut drop_depth = 0.0;
+                if t.wreck.is_none() {
+                    let whole = subtree(model, t.root);
+                    for (p, range) in model.parts.iter().zip(parts) {
+                        if whole.contains(&p.node) {
+                            drop_instances.extend(range.clone());
+                        }
+                    }
+                    if let Some(b) = model.subtree_bounds(t.root) {
+                        drop_depth = (b.max.y - b.min.y) / 2.0;
+                    }
+                }
                 let aim = barrel_pivot.unwrap_or(train_pivot);
                 let bore = aim.transform_vector3(Vec3::NEG_Z).normalize_or_zero();
                 let to_train = train_pivot.inverse();
@@ -167,6 +204,8 @@ impl GunRig {
                     bore,
                     intact_instances,
                     wreck_instances,
+                    drop_instances,
+                    drop_depth,
                 })
             })
             .collect()
@@ -234,6 +273,12 @@ impl GunRig {
     /// Whether the gun has a wreck model to show once its mount is destroyed.
     pub fn has_wreck(&self) -> bool {
         !self.wreck_instances.is_empty()
+    }
+
+    /// Whether the gun has a wreck model or drops through the deck once its mount is
+    /// destroyed (what [`pose_wrecks`] poses).
+    pub fn has_wreck_or_drop(&self) -> bool {
+        self.has_wreck() || self.drop_depth > 0.0
     }
 
     /// The number of muzzles (barrels; 0: none found, the flash stays at the simulation's
@@ -371,6 +416,9 @@ pub struct GunAims {
     lays: HashMap<UnitId, Vec<Lay>>,
     /// How far each rig's intact gun has sunk (0..1) once its mount is wrecked, per unit.
     sunk: HashMap<UnitId, Vec<f32>>,
+    /// Seconds since each rig's mount was destroyed, for the guns without a wreck model
+    /// (they drop through the deck; [`fallen`]), per unit.
+    fall: HashMap<UnitId, Vec<f32>>,
     /// The land sites' (by site index).
     sites: HashMap<u32, Vec<Lay>>,
 }
@@ -384,11 +432,11 @@ type MountAim<'a> = (&'a GunParams, Option<(UnitPose, bool)>, bool);
 /// that name); the rig carrying `player`'s eye follows the view instead. A wrecked mount
 /// (the third of its tuple) keeps the lay it had (the wreck copies it once, at the
 /// destruction; `twoteam/behaviour_spec_two_team.md` 7.4 (A)) and its rig's `sunk` share
-/// goes to 1 at once.
+/// goes to 1 at once (a gun without a wreck model drops by `fall` seconds instead).
 fn lay_rigs(
     rigs: &[GunRig],
     lays: &mut Vec<Lay>,
-    sunk: &mut Vec<f32>,
+    (sunk, fall): (&mut Vec<f32>, &mut Vec<f32>),
     pose: &UnitPose,
     mounts: &[MountAim<'_>],
     player: Option<PlayerAim>,
@@ -396,15 +444,31 @@ fn lay_rigs(
 ) {
     lays.resize(rigs.len(), Lay::default());
     sunk.resize(rigs.len(), 0.0);
+    fall.resize(rigs.len(), 0.0);
     let mut seen: HashMap<&str, usize> = HashMap::new();
-    for ((rig, lay), sunk) in rigs.iter().zip(lays.iter_mut()).zip(sunk.iter_mut()) {
+    for (((rig, lay), sunk), fall) in rigs
+        .iter()
+        .zip(lays.iter_mut())
+        .zip(sunk.iter_mut())
+        .zip(fall.iter_mut())
+    {
         let nth = seen.entry(rig.name.as_str()).or_insert(0);
         let mount = mounts
             .iter()
             .filter(|m| m.0.name.eq_ignore_ascii_case(&rig.name))
             .nth(*nth);
         *nth += 1;
-        let wrecked = !rig.wreck_instances.is_empty() && mount.is_some_and(|m| m.2);
+        let destroyed = mount.is_some_and(|m| m.2);
+        let wrecked = !rig.wreck_instances.is_empty() && destroyed;
+        if rig.drop_depth > 0.0 && destroyed {
+            // Falls through the deck, its lay frozen; a still (no time) has fallen already.
+            *fall = input
+                .sim_seconds
+                .map_or(f32::MAX, |s| *fall + s.max(0.0) as f32);
+            *sunk = (fallen(*fall) / rig.drop_depth).min(1.0);
+            continue;
+        }
+        *fall = 0.0;
         *sunk = sunk_share(wrecked);
         if *sunk > 0.0 {
             continue;
@@ -449,6 +513,7 @@ impl GunAims {
         };
         self.lays.retain(|id, _| pose_of(*id).is_some());
         self.sunk.retain(|id, _| pose_of(*id).is_some());
+        self.fall.retain(|id, _| pose_of(*id).is_some());
         for unit in input.units {
             let rigs = world.gun_rigs(unit);
             if rigs.is_empty() || !unit.alive {
@@ -465,8 +530,9 @@ impl GunAims {
                 .collect();
             let lays = self.lays.entry(unit.id).or_default();
             let sunk = self.sunk.entry(unit.id).or_default();
+            let fall = self.fall.entry(unit.id).or_default();
             let player = input.player.filter(|p| p.unit == unit.id);
-            lay_rigs(rigs, lays, sunk, pose, &mounts, player, input);
+            lay_rigs(rigs, lays, (sunk, fall), pose, &mounts, player, input);
         }
         self.sites
             .retain(|s, _| input.sites.iter().any(|v| v.site == *s));
@@ -482,8 +548,8 @@ impl GunAims {
                 .map(|m| (&*m.gun, target_of(m.target), false))
                 .collect();
             let lays = self.sites.entry(site.site).or_default();
-            let sunk = &mut Vec::new();
-            lay_rigs(rigs, lays, sunk, &site_pose(site), &mounts, None, input);
+            let drops = (&mut Vec::new(), &mut Vec::new());
+            lay_rigs(rigs, lays, drops, &site_pose(site), &mounts, None, input);
         }
     }
 }
@@ -632,6 +698,24 @@ pub(crate) fn pose_wrecks(
     let (lays, sunk) = laid;
     for (k, rig) in rigs.iter().enumerate() {
         if rig.wreck_instances.is_empty() {
+            // No wreck model: the gun drops through the deck (its lay is frozen, so the
+            // instances are already posed) and is gone at the bottom.
+            let share = sunk.and_then(|s| s.get(k)).copied().filter(|_| sink);
+            let Some(share) = share.filter(|s| *s > 0.0 && rig.drop_depth > 0.0) else {
+                continue;
+            };
+            let down = transform
+                * Mat4::from_translation(Vec3::new(0.0, -share * rig.drop_depth, 0.0))
+                * transform.inverse();
+            for &i in &rig.drop_instances {
+                if let Some(d) = out.get_mut(first + i) {
+                    d.transform = if share >= 1.0 {
+                        transform * hidden()
+                    } else {
+                        down * d.transform
+                    };
+                }
+            }
             continue;
         }
         let share = sunk.and_then(|s| s.get(k)).copied().filter(|_| sink);

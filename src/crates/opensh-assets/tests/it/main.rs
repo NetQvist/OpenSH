@@ -12,6 +12,7 @@ mod real_crew;
 mod real_doors;
 mod real_emblem;
 mod real_fittings;
+mod real_gun_zones;
 mod real_interior;
 mod real_language;
 mod real_morph;

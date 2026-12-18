@@ -213,16 +213,23 @@ impl ModelBuilder<'_> {
                         .find_map(crate::statetex::CityLights::from_controller)
                 })
         });
+        let alpha = if base_texture.is_some() && (m.alpha_cutout() || is_emblem_slot(name)) {
+            AlphaMode::Mask(0.5)
+        } else {
+            AlphaMode::Opaque
+        };
+        // A cut-out whose texture keeps no alpha (the vegetation leaf textures: one alpha
+        // bit, clear everywhere, on a flat background colour) is cut out by that colour.
+        let base_texture = match (&alpha, base_texture) {
+            (AlphaMode::Mask(_), Some(t)) => Some(crate::textures::keyed_cut_out(&t)),
+            (_, t) => t,
+        };
         let asset = MaterialAsset {
             name: name.to_string(),
             base_color,
             // An emblem picture (the packs' `cfg#E02` front emblems) is cut out by its
             // alpha too: GWX's shipped one is fully transparent.
-            alpha: if base_texture.is_some() && (m.alpha_cutout() || is_emblem_slot(name)) {
-                AlphaMode::Mask(0.5)
-            } else {
-                AlphaMode::Opaque
-            },
+            alpha,
             base_texture,
             light_map,
             clamp: m.uv_clamp(),

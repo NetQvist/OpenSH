@@ -242,7 +242,7 @@ fn a_land_site_lays_its_gun_on_the_boat_and_fires_from_the_tip() {
     lay_rigs(
         &rigs,
         &mut lays,
-        &mut Vec::new(),
+        (&mut Vec::new(), &mut Vec::new()),
         &pose,
         &[(&*gun, Some((boat, false)), false)],
         None,
@@ -311,4 +311,55 @@ fn limited_arcs_clamp_to_the_nearer_edge() {
 fn a_wrecked_guns_intact_model_vanishes_at_once() {
     assert_eq!(sunk_share(false), 0.0, "whole, or repaired: whole again");
     assert_eq!(sunk_share(true), 1.0);
+}
+
+#[test]
+fn a_gun_without_a_wreck_drops_through_the_deck_and_is_removed() {
+    // Falling from rest, at most 6 m/s (7.4 (A)).
+    assert_eq!(fallen(0.0), 0.0);
+    assert!((fallen(0.5) - 0.5 * 9.81 * 0.25).abs() < 1e-5);
+    let (t1, t2) = (fallen(2.0), fallen(3.0));
+    assert!((t2 - t1 - 6.0).abs() < 1e-4, "terminal speed {}", t2 - t1);
+    // A rig 1.2 m deep to fall: its mount destroyed, it sinks over the steps, lay frozen.
+    let mut rig = GunRig::of(&aft_gun(), &[]).remove(0);
+    rig.drop_depth = 1.2;
+    let gun = Arc::new(GunParams::stand_in_deck_gun());
+    let pose = UnitPose {
+        id: UnitId(0),
+        position: DVec3::ZERO,
+        heading: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+    };
+    let mut input = AimInput {
+        units: &[],
+        poses: &[],
+        targets: &[],
+        player: None,
+        sim_seconds: Some(0.2),
+        wall_seconds: None,
+        sites: &[],
+        site_mounts: &[],
+    };
+    let (mut lays, mut sunk, mut fall) = (Vec::new(), Vec::new(), Vec::new());
+    let mut step = |destroyed: bool, input: &AimInput<'_>| {
+        let mut rigs = [rig.clone()];
+        rigs[0].name = gun.name.to_ascii_lowercase();
+        let mounts = [(&*gun, None, destroyed)];
+        let drops = (&mut sunk, &mut fall);
+        lay_rigs(&rigs, &mut lays, drops, &pose, &mounts, None, input);
+        sunk[0]
+    };
+    assert_eq!(step(false, &input), 0.0);
+    let (a, b) = (step(true, &input), step(true, &input));
+    assert!(0.0 < a && a < b && b < 1.0, "{a} {b}");
+    for _ in 0..10 {
+        step(true, &input);
+    }
+    assert_eq!(step(true, &input), 1.0, "removed at the bottom");
+    // Repaired: whole again.
+    assert_eq!(step(false, &input), 0.0);
+    // A still has it fallen already.
+    input.sim_seconds = None;
+    assert_eq!(step(true, &input), 1.0);
 }

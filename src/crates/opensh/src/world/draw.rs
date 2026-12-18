@@ -186,7 +186,7 @@ impl World {
         if let Some(lays) = lays.filter(|_| whole) {
             guns::pose_instances(out, first, rest, &m.guns, lays, transform);
         }
-        if m.guns.iter().any(guns::GunRig::has_wreck) {
+        if m.guns.iter().any(guns::GunRig::has_wreck_or_drop) {
             let sunk = options.guns.and_then(|g| g.sunk_of(unit.id));
             guns::pose_wrecks(out, first, rest, &m.guns, (lays, sunk), whole, transform);
         }
