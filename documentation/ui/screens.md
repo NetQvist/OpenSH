@@ -76,7 +76,8 @@ texture filtering, shadows, sea reflections, bloom, motion blur, field of view, 
 interface scaling, crisp text, surface detail, HDR output and paper white, then OpenSH's own
 game option "Record replays" (`Row::RecordReplays`, `[Replays] Record`, off by default; kept
 in the page's own `ReplayOptions`, Next on, Previous off; its label and note are in the own
-lines' option block 90460–90479, past the graphics rows' full block). "Previous" and "Next" step the selected row
+lines' option block 90460–90479, past the graphics rows' full block; the clouds and
+"Lingering foam" rows, `[Video] LingeringFoam`, on by default, have theirs there too). "Previous" and "Next" step the selected row
 within what the display and GPU offer (`DisplayCaps` in `FrontEndData::display`, filled by
 the window: the monitor's resolutions, the MSAA counts, adaptive vsync, HDR output; the HDR
 row is shown only where the surface offers it), stopping at the ends; Defaults (OpenSH's);

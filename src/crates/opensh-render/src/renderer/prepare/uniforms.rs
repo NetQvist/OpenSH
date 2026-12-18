@@ -50,7 +50,15 @@ impl Renderer {
                 );
             frame_uniforms.set_lamps(&scratch.lamps);
             frame_uniforms.set_interior(room.glow, room.fog.as_ref(), room.fill);
+            self.room_water.prepare(
+                &self.ctx.queue,
+                room.water.as_ref(),
+                glam::Mat4::from_cols_array_2d(&frame_uniforms.view_proj),
+                (v.width, v.height),
+            );
         } else {
+            self.room_water
+                .prepare(&self.ctx.queue, None, glam::Mat4::IDENTITY, (1, 1));
             frame_uniforms.set_ships(&ships.lights, &ships.wet);
             frame_uniforms.marks = self.hull_marks.uniforms(camera.position);
         }

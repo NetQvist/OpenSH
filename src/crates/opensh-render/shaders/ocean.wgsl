@@ -56,8 +56,12 @@ struct Ocean {
     // The data's whitecap foam (EnvSim.SeaFoam, ocean::WhitecapFoam): [0] x = slope gate on,
     // y = slope angle (rad) foam starts to build, z = angle it builds fully, w = 1 / metres
     // of a foam tile (0: no foam texture); [1] x = foam frames a second, yz = the foam
-    // history's corner relative to the camera (m), w = 1 / its side (1/m; 0: no history).
-    whitecap: array<vec4<f32>, 2>,
+    // history's corner relative to the camera (m), w = 1 / its side (1/m; 0: no history, or
+    // the data's foam does not linger); the lingering foam (src/pass/ocean/linger.rs): [2]
+    // xy the same map's corner, z 1 / its side (0: off), w the share of a whitecap's level
+    // that lingers (linger::WHITECAP_CAPTURE); [3] xy its drift with the water (m, added
+    // to the corner).
+    whitecap: array<vec4<f32>, 4>,
 };
 @group(1) @binding(0) var<uniform> ocean: Ocean;
 
@@ -205,15 +209,28 @@ struct Wakes {
 // folds' own level when it was stepped. Placed by ocean.whitecap[1].
 @group(1) @binding(8) var foam_history_tex: texture_2d<f32>;
 
-// The history's step (compute entry `foam_history_step` only; its own bind group 1).
+// Most splashes feeding the lingering foam (src/pass/ocean/linger.rs `MAX_SOURCES`).
+const MAX_FOAM_SOURCES: u32 = 32u;
+
+// The history's step (compute entry `foam_history_step` only; its own bind group 1). The
+// map's z and w hold the lingering foam (documentation/rendering/ocean/lingering-foam.md):
+// z what whitecaps leave, w what hull wakes, splashes and sinkings leave.
 struct FoamHistory {
     // xy: corner of texel (0, 0) relative to the camera (m), z: texel size (m), w: texels
     // per side.
     corner: vec4<f32>,
     // xy: shift (texels) from the map before, z: most level gained this step, w: most lost.
     step: vec4<f32>,
-    // x: 1 = start afresh from the folds.
+    // x: 1 = start afresh from the folds, y: 1 = keep the lingering foam, zw: its drift
+    // offset (m) from the texels.
     flags: vec4<f32>,
+    // The lingering channels: xy their shift (texels) from the map before, z the share of
+    // a whitecap's lingering foam kept this step, w of the others'.
+    linger: vec4<f32>,
+    // x: splashes, y: share of a whitecap's foam level that lingers, z: of the others'.
+    counts: vec4<f32>,
+    // Per splash: x, z relative to the camera (m), radius (m), amount (0 … 1).
+    sources: array<vec4<f32>, MAX_FOAM_SOURCES>,
 };
 @group(1) @binding(9) var<uniform> foam_history: FoamHistory;
 @group(1) @binding(10) var foam_history_prev: texture_2d<f32>;
@@ -958,7 +975,9 @@ const WAKE_CHUNK_SEGMENTS: u32 = 8u;
 // the hull's waterline however far the waves move the water sideways (laid on `p`, the
 // band once slid metres off the hull in a sea with long waves, and ahead of the stem).
 // `pattern` is the foam texture value there (0 … 1).
-fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patches: f32) -> WakeSample {
+// `hull_only`: surface hulls' wakes alone, without their Kelvin waves (the lingering
+// foam's sources: no torpedo tracks, no submerged hulls).
+fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patches: f32, hull_only: bool) -> WakeSample {
     // `footprint`: the longer axis of the pixel on the surface (grazing views alias first).
     var out = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0, vec4<f32>(0.0), 0.0);
     let count = min(u32(wakes.params.x), MAX_WAKES);
@@ -968,6 +987,9 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         let c = wakes.wakes[4u * w + 2u];
         let d = wakes.wakes[4u * w + 3u];
         if min(distance(p, d.yz), distance(hp, d.yz)) > d.w {
+            continue;
+        }
+        if hull_only && u32(b.w + 0.5) != 0u {
             continue;
         }
         let e = wakes.reach[w];
@@ -988,7 +1010,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         // The hull's own terms only round the bow (the wake's bounds span its trail).
         let at_hull = min(distance(p, a.xy), distance(hp, a.xy)) <= e.x;
         // Kelvin waves behind the bow.
-        if at_hull && c.x > 0.0 && wakes.params.y > 0.5 {
+        if at_hull && !hull_only && c.x > 0.0 && wakes.params.y > 0.5 {
             let k0 = GRAVITY / max(speed * speed, 0.25);
             let s = kelvin_slope(x, y, k0, c.x, hull_len, c.y, footprint);
             out.slope += s.x * (-fwd) + s.y * side;
@@ -1521,9 +1543,68 @@ fn foam_lag(p: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(h.x, (h.x - h.y) * smoothstep(0.0, 0.1, edge));
 }
 
+// The lingering foam at reference point `p`: what crests, hull wakes, splashes and
+// sinkings left there and is no longer foam now, faded towards the map's edge (0 outside
+// it, or when off). The whitecaps' share counts only as far as it is more than the
+// lingering share of the level the history holds now (x: the folds' own where the data's
+// foam does not linger): none on a crest, growing as its foam fades.
+fn lingering_foam(p: vec2<f32>) -> f32 {
+    let inv = ocean.whitecap[2].z;
+    if inv <= 0.0 {
+        return 0.0;
+    }
+    let corner = ocean.whitecap[2].xy;
+    let uv = (p - corner - ocean.whitecap[3].xy) * inv;
+    let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
+    if edge <= 0.0 {
+        return 0.0;
+    }
+    let h = textureSampleLevel(foam_history_tex, ocean_samp, uv, 0.0).zw;
+    let kept = textureSampleLevel(foam_history_tex, ocean_samp, (p - corner) * inv, 0.0).x;
+    let caps = max(h.x - ocean.whitecap[2].w * whitecap_cover_of(kept), 0.0);
+    return max(caps, h.y) * smoothstep(0.0, 0.1, edge);
+}
+
+// The share of the sea a whitecap level covers (`whitecaps`' soft edge, before the pattern):
+// the folds' level ramps up through the threshold, only its upper part shows as foam.
+fn whitecap_cover_of(level: f32) -> f32 {
+    return smoothstep(0.25, 0.95, level);
+}
+
+// The foam of hull wakes, the hulls' map and the sinking ships' patches, and the splashes,
+// at reference point `p` (camera-relative): what feeds the lingering foam's w (0 … 1).
+fn lingering_sources(p: vec2<f32>, footprint: f32) -> f32 {
+    var f = 0.0;
+    if wakes.params.x > 0.5 {
+        f = sample_wakes(p, p, footprint, 0.5, 0.5, true).foam;
+    }
+    if hull_map.w > 0.5 {
+        f = max(f, WAKE_STRIP_ALONGSIDE * hull_map_at(p, 0.0).y);
+    }
+    if wakes.params.z > 0.5 {
+        f = max(f, sample_patches(p, 0.5, 0.5).foam);
+    }
+    let count = min(u32(foam_history.counts.x), MAX_FOAM_SOURCES);
+    for (var i = 0u; i < count; i++) {
+        let s = foam_history.sources[i];
+        let q = p - s.xy;
+        let r = max(s.z, 0.1);
+        if dot(q, q) > r * r {
+            continue;
+        }
+        // A ragged disc: denser in its middle, its edge torn by noise fixed to the splash.
+        let ragged = length(q) / r + 0.3 * (wake_value_noise(q / 4.0) - 0.5);
+        f = max(f, s.w * (1.0 - smoothstep(0.55, 1.0, ragged)));
+    }
+    return clamp(f, 0.0, 1.0);
+}
+
 // One step of the foam history (src/pass/ocean/foam_history.rs): each texel's level moves
 // towards the folds' foam there (`whitecap_folds`, read at the texel's size) by at most the
 // step's rise or fall; a texel new to the map (or a fresh start) takes the folds' level.
+// The lingering foam (z, w; src/pass/ocean/linger.rs) keeps its share of the step before,
+// shifted with the water's drift, at least the share of its sources now; a fresh start
+// starts it empty and feeds it from the next step on.
 @compute @workgroup_size(8, 8)
 fn foam_history_step(@builtin(global_invocation_id) id: vec3<u32>) {
     let n = u32(foam_history.corner.w);
@@ -1534,14 +1615,28 @@ fn foam_history_step(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = foam_history.corner.xy + (vec2<f32>(id.xy) + 0.5) * t;
     let target_level = clamp(whitecap_folds(p, t).y, 0.0, 1.0);
     var level = target_level;
-    if foam_history.flags.x < 0.5 {
+    let fresh = foam_history.flags.x > 0.5;
+    if !fresh {
         let q = vec2<i32>(id.xy) + vec2<i32>(foam_history.step.xy);
         if all(q >= vec2<i32>(0)) && all(q < vec2<i32>(i32(n))) {
             let old = textureLoad(foam_history_prev, q, 0).x;
             level = clamp(target_level, old - foam_history.step.w, old + foam_history.step.z);
         }
     }
-    textureStore(foam_history_out, vec2<i32>(id.xy), vec4<f32>(level, target_level, 0.0, 0.0));
+    var left_foam = vec2<f32>(0.0);
+    if foam_history.flags.y > 0.5 && !fresh {
+        let q = vec2<i32>(id.xy) + vec2<i32>(foam_history.linger.xy);
+        if all(q >= vec2<i32>(0)) && all(q < vec2<i32>(i32(n))) {
+            left_foam = textureLoad(foam_history_prev, q, 0).zw * foam_history.linger.zw;
+        }
+        // The water this texel holds now (moved by the drift from the grid's point).
+        let pw = p + foam_history.flags.zw;
+        left_foam = max(left_foam, vec2<f32>(
+            foam_history.counts.y * whitecap_cover_of(level),
+            foam_history.counts.z * lingering_sources(pw, t),
+        ));
+    }
+    textureStore(foam_history_out, vec2<i32>(id.xy), vec4<f32>(level, target_level, left_foam));
 }
 
 // The whitecaps' cover at reference point `p` (x) and their foam pattern there (y): `crest`
@@ -1856,7 +1951,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if wakes.params.x > 0.5 {
         // Large patches of thicker and thinner foam (tens of metres).
         wake_patches = foam_octave(mid, 6, in.ref_xz, footprint);
-        wake = sample_wakes(in.ref_xz, in.rel.xz, footprint_max, wake_pattern, wake_patches);
+        wake = sample_wakes(in.ref_xz, in.rel.xz, footprint_max, wake_pattern, wake_patches, false);
         // Fainter with the camera's distance, thin foam first (WAKE_FADE_RANGE).
         let fade = WAKE_FADE_DEPTH * smoothstep(WAKE_FADE_RANGE.x, WAKE_FADE_RANGE.y, length(in.rel));
         wake.foam = max(wake.foam - fade, 0.0);
@@ -1891,6 +1986,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         wake.slick = max(wake.slick, sea_patch.oil);
         wake.foam *= 1.0 - 0.8 * sea_patch.oil;
         wake.aerated *= 1.0 - sea_patch.oil;
+    }
+    // The lingering foam (documentation/rendering/ocean/lingering-foam.md): what crests,
+    // wakes, splashes and sinkings left on the water, drawn as the wakes' lace where it is
+    // more than the foam here now, fainter with the camera's distance as the wakes' foam.
+    if ocean.whitecap[2].z > 0.0 {
+        let left_foam = lingering_foam(in.ref_xz)
+            - WAKE_FADE_DEPTH * smoothstep(WAKE_FADE_RANGE.x, WAKE_FADE_RANGE.y, length(in.rel));
+        wake.foam = max(wake.foam, left_foam * (1.0 - 0.8 * sea_patch.oil));
     }
 
     // Calm water beside a moving hull and along its wake (`wake.slick`): the hull and its

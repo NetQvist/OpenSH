@@ -41,6 +41,7 @@ mod draw;
 mod foam;
 mod foam_history;
 mod foam_tex;
+pub(crate) mod linger;
 pub(crate) use foam_tex::*;
 mod pipelines;
 use pipelines::*;
@@ -156,8 +157,13 @@ pub(crate) struct OceanPass {
     motion: SeaMotion,
     /// The field's height scale by position (the weather's fronts; uniform by default).
     sea_scale: std::sync::Arc<opensh_core::sea_scale::SeaScale>,
-    /// The whitecaps' foam level round the camera, rising and fading at the data's rates.
+    /// The whitecaps' foam level round the camera, rising and fading at the data's rates,
+    /// and the lingering foam (`linger`).
     foam_history: foam_history::FoamHistory,
+    /// The lingering foam is kept and drawn (`GraphicsSettings::lingering_foam`).
+    lingering: bool,
+    /// The splashes feeding the lingering foam this frame (`linger::foam_sources`).
+    linger_sources: Vec<[f32; 4]>,
 }
 
 impl OceanPass {
@@ -203,22 +209,57 @@ impl OceanPass {
         self.hull_map_builder.record(encoder);
     }
 
-    /// Records the step of the whitecaps' foam history (`foam_history`) at effects time
-    /// `time` (s) into `encoder`: once a frame, after the main view's
-    /// [`Self::record_blend`] and before the forward pass. Nothing without the sea or
-    /// when the data's foam neither rises nor fades over time.
+    /// Records the step of the whitecaps' foam history and the lingering foam
+    /// (`foam_history`, `linger`) at the effects' time into `encoder`: once a frame, after
+    /// the main view's [`Self::record_blend`], [`Self::write_wakes`] and
+    /// [`Self::record_hull_map`] and before the forward pass; `camera` the main view's
+    /// position (render frame), `splashes` whether the effects' splashes feed the
+    /// lingering foam (the sea's effects on). Nothing without the sea, or when the data's
+    /// foam neither rises nor fades over time and no foam lingers.
     pub fn record_foam(
         &mut self,
         queue: &crate::frame_queue::FrameQueue,
         encoder: &mut wgpu::CommandEncoder,
-        time: f64,
+        effects: &crate::effects::EffectsState,
+        camera: glam::Vec3,
+        splashes: bool,
     ) {
         let w = self.whitecap;
-        if self.state.is_none() || !w.lingers() {
+        if self.state.is_none() || !(w.lingers() || self.lingering) {
             return;
         }
-        self.foam_history
-            .record(queue, encoder, time, (w.rise, w.fall));
+        let mut sources = std::mem::take(&mut self.linger_sources);
+        if splashes {
+            linger::foam_sources(&effects.points, &effects.data, camera, &mut sources);
+        } else {
+            sources.clear();
+        }
+        let input = self.lingering.then_some(foam_history::LingerInput {
+            wind: effects.wind,
+            sources: &sources,
+        });
+        let stepped =
+            self.foam_history
+                .record(queue, encoder, effects.time, (w.rise, w.fall), input);
+        self.linger_sources = sources;
+        if stepped && self.lingering {
+            // The drift this step moved the lingering channels by (the view's uniforms were
+            // written before it).
+            let [ox, oz] = self.foam_history.drift_offset();
+            queue.write_buffer(
+                &self.uniforms,
+                (std::mem::offset_of!(OceanUniforms, whitecap) + 3 * 16) as u64,
+                bytemuck::bytes_of(&[ox, oz, 0.0f32, 0.0]),
+            );
+        }
+    }
+
+    /// Keeps and draws the lingering foam or not (`linger`; on by default).
+    pub fn set_lingering(&mut self, on: bool) {
+        if on != self.lingering && !on {
+            self.foam_history.reset();
+        }
+        self.lingering = on;
     }
 
     pub fn look(&self) -> WaterLook {

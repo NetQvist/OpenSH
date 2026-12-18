@@ -38,6 +38,7 @@ fn graphics_options_round_trip_and_clamp() {
     g.ui_filter = opensh_ui::settings::UiFilter::Edges;
     g.crisp_text = false;
     g.surface_detail = true;
+    g.flood_water = false;
     g.reflections = opensh_ui::settings::Reflections::Low;
     g.clouds = opensh_ui::settings::CloudQuality::Flat;
     g.upscaling = opensh_ui::settings::Upscaling::Balanced;
@@ -60,6 +61,7 @@ fn graphics_options_round_trip_and_clamp() {
     assert_eq!(g.reflections, opensh_ui::settings::Reflections::Low);
     assert_eq!(g.clouds, opensh_ui::settings::CloudQuality::Off);
     assert!(g.crisp_text, "missing keys keep the defaults");
+    assert!(g.flood_water, "flood water on by default");
 }
 
 #[test]

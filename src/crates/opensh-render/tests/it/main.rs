@@ -16,6 +16,7 @@ mod gpu_ocean_blend;
 mod gpu_ocean_scale;
 mod gpu_reflection;
 mod gpu_render;
+mod gpu_room_water;
 mod gpu_screws;
 mod gpu_secondary;
 mod gpu_state_materials;

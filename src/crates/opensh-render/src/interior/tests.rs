@@ -233,6 +233,7 @@ fn run_room(
                 night: false,
                 time,
                 light_level: 1.0,
+                flood: RoomFlood::default(),
             };
             view.prepare(&input, &mut instances);
         }

@@ -183,8 +183,12 @@
 ; Options page rows past the graphics block (90460-90479): labels 90460-90469, notes 90470-90479
 90460=Wiederholungen aufzeichnen
 90461=Wolken
+90462=Bleibender Schaum
+90463=Wasser im Boot
 90470=Zeichnet jedes Spiel im Ordner der Wiederholungen auf (die neuesten 20 bleiben), ab dem nächsten Spiel
 90471=Die Wolken des Wetters. Flach: eine gemalte Schicht. Volumetrisch: Wolken mit Tiefe und Licht
+90472=Schaum bleibt nach Brechern, Kielwassern, Spritzern und Untergängen auf dem Wasser, vergeht und treibt (nicht im Original)
+90473=Wasser in den Räumen, wie die Schadensanzeige es meldet; Lampen flackern, wenn es sie erreicht (nicht im Original)
 ; Credits page (90480-90499)
 90480=OPENSH||Eine quelloffene Engine für die Daten des Originalspiels||Engine, Werkzeuge und Dokumentation|Die Mitwirkenden von OpenSH||Geschrieben in Rust|Gezeichnet mit wgpu, Fenster mit winit|und den im Quelltext genannten Crates||Das Originalspiel und seine Daten|gehören ihren Urhebern||Danke fürs Spielen
 ; Multiplayer pages (90500-90519)

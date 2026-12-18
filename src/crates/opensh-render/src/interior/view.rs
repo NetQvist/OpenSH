@@ -34,6 +34,11 @@ impl InteriorView {
         light_crew_like_room(&mut scene, first_crew_material, &interior_light);
         let halos = add_halos(&mut scene, &interior.lamps);
         let switched = switched_instances(&interior, &instances, &scene);
+        let flood = flood::FloodState {
+            shape: flood::RoomShape::of(&interior),
+            slosh: flood::Slosh::default(),
+            baked: opensh_core::color::luminance(interior_light),
+        };
         // The room's images went into `scene` (for the GPU); nothing reads the decoded
         // copies afterwards, so the room does not keep them (`documentation/game/memory.md`,
         // "Rules").
@@ -54,6 +59,7 @@ impl InteriorView {
                 crew_cues: CrewCues::default(),
                 halos,
                 switched,
+                flood,
             },
             scene,
         )
@@ -91,6 +97,7 @@ impl InteriorView {
     /// [`InteriorView::prepare`] brings the room up to the game's time when it is drawn.
     pub fn record(&mut self, time: f64, cues: &CrewCues, hull: HullAttitude) {
         self.pose.record_hull(time, hull);
+        self.flood.slosh.record(time, hull);
         if !self.crew.figures.is_empty() {
             let wanted = self.crew.manned(cues);
             self.timeline.record(time, cues, &wanted);

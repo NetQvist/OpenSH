@@ -160,6 +160,7 @@ fn gpu_state_bulb_colour_is_not_tinted() {
         fog: None,
         fill: 0.0,
         exposure: Some(1.0),
+        water: None,
     }));
     let tinted = centre(&mut r, &bulb(false));
     let own = centre(&mut r, &bulb(true));

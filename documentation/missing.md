@@ -42,7 +42,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
     by ship type (`rendering/sinking.md`); hulls in the water: a crest climbing the casing of a bow driven under
     at speed, the waves' own rise and the hull's own water in the cut, ships' decks from the
     profile; the simulation's flank surfacing levels the boat before the deck breaks, so no
-    bow-high break sheet (`rendering/hulls-in-water.md`, "Not yet"); foam lingering after crests (`rendering/effects/particles.md`);
+    bow-high break sheet (`rendering/hulls-in-water.md`, "Not yet");
     light tracks, other boats' crews (`rendering/animation.md`); the glass sheet's middle discs
     (`rendering/state-materials.md`); exposure fusion, a debug histogram view
     (`rendering/lighting.md`, "Not yet"); forests: a graphics-menu setting, a cross-fade or impostors

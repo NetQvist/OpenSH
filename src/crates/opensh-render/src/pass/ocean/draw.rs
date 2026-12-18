@@ -138,13 +138,23 @@ impl OceanPass {
             scale: sea_scale_params(&self.sea_scale, camera_world),
             scale_grid: sea_scale_grid(&self.sea_scale),
             levels: level_offsets(&state.patches[..state.count], camera_world, n),
-            whitecap: self.whitecap.uniform(),
+            whitecap: {
+                let [a, b] = self.whitecap.uniform();
+                [a, b, [0.0; 4], [0.0; 4]]
+            },
         };
         // The whitecaps' foam history round the camera ([1] yz its corner, w 1 / its side;
-        // 0: none).
-        if self.whitecap.lingers() {
+        // 0: none), with the lingering foam ([2] the same map, [3] its drift; `linger`).
+        if self.whitecap.lingers() || self.lingering {
             let [x, z, inv] = self.foam_history.place(camera_world);
-            u.whitecap[1][1..].copy_from_slice(&[x, z, inv]);
+            if self.whitecap.lingers() {
+                u.whitecap[1][1..].copy_from_slice(&[x, z, inv]);
+            }
+            if self.lingering {
+                let [ox, oz] = self.foam_history.drift_offset();
+                u.whitecap[2] = [x, z, inv, linger::WHITECAP_CAPTURE];
+                u.whitecap[3] = [ox, oz, 0.0, 0.0];
+            }
         } else {
             self.foam_history.reset();
         }

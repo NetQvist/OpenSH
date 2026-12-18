@@ -24,7 +24,7 @@ bloom, histogram auto-exposure (sky-weighted, flash-clipped, per scene kind), a 
 | `effects/` | Effects: input and determinism (`README.md`), `wakes.md`, `wake-foam-trail.md`, `wake-wash-and-cost.md` (wakes, Kelvin waves, foam, trails, the hull wash), `particles.md` (explosions, columns, smoke, fire, storm spray), `quality-cost.md` (quality, cost, game mapping). | changing wakes or explosions, smoke, water columns, fire. |
 | `hulls-in-water.md` | Hulls in the water: the sea deforms round the hulls; surfacing and diving looks from each station's motion. | changing how hulls meet the sea. |
 | `propeller-wash.md` | Propeller wash. | changing screw wash. |
-| `interiors.md` | Interiors: rooms, dials, interior camera and frame. | changing interior rendering. |
+| `interiors.md` | Interiors: rooms, dials, interior camera and frame; the flood water in the rooms (an enhancement beyond the original, `pass/room_water.rs`). | changing interior rendering. |
 | `animation.md` | Keyframe clips from controller tracks, poses, binding to model nodes, viewer playback, vertex morphs. | touching model animation. |
 | `animation-crew.md` | Crew figures: rosters, sockets, idle clips, reactions, faces, movement. | touching the crew in the 3D rooms. |
 | `state-materials.md` | State-driven materials: indicator bulbs (`SelfColor`), cracked gauge glass (`TextureChanger`), lit windows at night (`CityLights`); switched instances and the shader's window glow. | touching interior bulbs or glass, lit windows, or the material uniforms. |

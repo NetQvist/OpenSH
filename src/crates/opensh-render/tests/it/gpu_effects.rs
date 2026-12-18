@@ -627,6 +627,7 @@ fn gpu_effects_forty_lamps_all_light_a_room() {
             fog: None,
             fill: 0.0,
             exposure: Some(1.0),
+            water: None,
         }));
         r.render_image(&up.frame(camera), w, h).unwrap()
     };

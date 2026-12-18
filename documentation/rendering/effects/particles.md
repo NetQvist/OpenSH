@@ -124,8 +124,8 @@ view are left out before they are lit, see "Lighting"):
   original's storm at 15 m/s shows soft white over breaking crests, none is seen at
   10 m/s (`notes/observed/presentation/sea-state.md`, `storm.md`). Cost: within the
   frame-time noise (the storm mission from 40 m at 1920×1080, 3.4–3.5 ms with and
-  without). Not yet: foam lingering on the sea after a crest has passed (the sea's
-  whitecaps have no memory; ADR 0015 Deferred).
+  without). The foam a crest leaves on the sea after it has passed is the lingering foam
+  (`rendering/ocean/lingering-foam.md`).
 - Lighting: sprite alpha = coverage, sprite grey = density detail; a sphere normal across
   the billboard (wrapped Lambert) for volume; forward scattering (Henyey–Greenstein,
   g = 0.6) for thin spray and mist; per-group **self-shadow**: the coverage of up to 64

@@ -133,6 +133,10 @@ fn render_room(
         night: args.night,
         time: steps as f64 * dt,
         light_level: 1.0,
+        flood: opensh_render::RoomFlood {
+            share: args.flood,
+            leaking: args.leaking,
+        },
     };
     let t2 = Instant::now();
     let prepared = view.prepare(&input, &mut instances);

@@ -335,6 +335,16 @@ impl Renderer {
             None
         };
         let mut sea = self.prepare_sea_effects(&v, scratch, encoder);
+        if main && ocean {
+            // The foam history and the lingering foam (after the frame's wakes and hull map).
+            self.ocean.record_foam(
+                &self.ctx.queue,
+                encoder,
+                &self.effects,
+                camera.position,
+                fx.wakes,
+            );
+        }
         self.prepare_particles(&v, &mut sea, scratch);
         self.write_frame_uniforms(
             &v,
@@ -478,6 +488,7 @@ impl Renderer {
         // body's scale to the horizon.
         let glow = glam::Vec3::from_slice(&weather_uniforms.night_sky[..3])
             + glam::Vec3::from_slice(&weather_uniforms.moon_sky[..3]);
+        self.ocean.set_lingering(self.graphics.lingering_foam);
         let ocean = !indoor
             && self
                 .ocean
@@ -489,9 +500,6 @@ impl Renderer {
         if ocean {
             self.ocean
                 .record_blend(device, queue, encoder, motion, main);
-            if main {
-                self.ocean.record_foam(queue, encoder, self.effects.time);
-            }
         }
         let terrain = !indoor && self.terrain.prepare(device, queue, camera, aspect);
         (ocean, terrain)

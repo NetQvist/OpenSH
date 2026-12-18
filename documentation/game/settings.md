@@ -69,6 +69,8 @@ defaults; out-of-range ones are clamped.
 | `UiFilter` | `Smooth`, `Edges`, `Pixels` (`Edges`) | how the interface's images are magnified ("Interface scaling") |
 | `CrispText` | 0/1 (1) | the interface fonts magnified with sharp edges |
 | `SurfaceDetail` | 0/1 (0) | relief from the models' textures close up |
+| `LingeringFoam` | 0/1 (1) | foam left on the sea after crests, wakes, splashes and sinkings, fading and drifting (an enhancement beyond the original, `rendering/ocean/lingering-foam.md`) |
+| `FloodWater` | 0/1 (1) | water in the walk-around rooms as the damage screen reports their compartments' flooding, lamps flickering as it reaches them (an enhancement beyond the original, `rendering/interiors.md`, "Flood water"); off, the rooms stay dry and their lamps steady |
 
 There is no texture option (the assets always load at full quality).
 Headless runs and tests never read these: they keep the renderer's fixed defaults.

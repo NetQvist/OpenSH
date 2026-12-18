@@ -101,6 +101,8 @@ impl OceanPass {
             hull_map_uniforms,
             hull_map_written: false,
             foam_history,
+            lingering: true,
+            linger_sources: Vec::new(),
             motion: SeaMotion {
                 layouts: motion_layouts,
                 pipeline: None,

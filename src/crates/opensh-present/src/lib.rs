@@ -14,6 +14,7 @@
 //! | [`sinking`] | Damaged, burning and sinking ships for the renderer (broken hulls, debris, oil) |
 //! | [`hull_marks`] | Hull damage marks where shells and torpedoes struck |
 //! | [`keymap`] | The key table from the data's keyboard command file: what a pressed chord does |
+//! | [`room_flood`] | The flooding a walk-around room shows: its compartment's share and leak from the damage screen's rows |
 //! | [`combat`] | Guns and aircraft: the sim's gun and air tables per publish, flashes, tracers, bursts, stores, crashes |
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
@@ -24,6 +25,7 @@ pub mod hull_marks;
 pub mod hull_streams;
 pub mod keymap;
 pub mod launch;
+pub mod room_flood;
 pub mod shape;
 pub mod sinking;
 pub mod station_eye;

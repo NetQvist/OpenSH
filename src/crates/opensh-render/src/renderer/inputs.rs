@@ -181,6 +181,18 @@ impl Renderer {
         self.interior = frame.map(InteriorMode::from_frame);
     }
 
+    /// Turns the flood water in the rooms on or off (the graphics option, on by default;
+    /// `documentation/rendering/interiors.md`, "Flood water"): off, the interior frames'
+    /// [`InteriorFrame::water`] is not drawn and the pass costs nothing.
+    pub fn set_room_water(&mut self, on: bool) {
+        self.room_water.set_enabled(on);
+    }
+
+    /// Whether the flood water in the rooms is drawn ([`Self::set_room_water`]).
+    pub fn room_water(&self) -> bool {
+        self.room_water.enabled()
+    }
+
     /// Sets (or with `None` clears) the weather of every following frame
     /// (`documentation/rendering/weather.md`, "Weather and night"): fog and haze, the cloud deck and
     /// its shadows, rain or snow, wet surfaces. Call it each frame (it is a copy; the

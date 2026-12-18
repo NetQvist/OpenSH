@@ -138,11 +138,15 @@ pub enum Row {
     RecordReplays,
     /// The weather's clouds: off, flat or volumetric.
     Clouds,
+    /// Lingering foam on the sea (an enhancement beyond the original).
+    LingeringFoam,
+    /// Flood water in the rooms (an enhancement beyond the original).
+    FloodWater,
 }
 
 impl Row {
     /// The rows, top to bottom.
-    pub const ALL: [Row; 22] = [
+    pub const ALL: [Row; 24] = [
         Row::WindowMode,
         Row::Resolution,
         Row::VSync,
@@ -155,6 +159,8 @@ impl Row {
         Row::Shadows,
         Row::Reflections,
         Row::Clouds,
+        Row::LingeringFoam,
+        Row::FloodWater,
         Row::Bloom,
         Row::FieldOfView,
         Row::Sharpen,
@@ -197,7 +203,7 @@ impl Row {
             | Row::CrispText
             | Row::SurfaceDetail
             | Row::Reflections => own::GRAPHICS_NOTES + self as u32,
-            Row::RecordReplays | Row::Clouds => {
+            Row::RecordReplays | Row::Clouds | Row::LingeringFoam | Row::FloodWater => {
                 own::OPTION_NOTES + self as u32 - Self::GRAPHICS_BLOCK
             }
             _ => own::GRAPHICS_STEP,
@@ -323,6 +329,8 @@ fn value_text(
         }),
         Row::CrispText => on(g.crisp_text),
         Row::SurfaceDetail => on(g.surface_detail),
+        Row::LingeringFoam => on(g.lingering_foam),
+        Row::FloodWater => on(g.flood_water),
         Row::Upscaling => match g.upscaling {
             Upscaling::Off => line(own::OFF),
             u => format!(
@@ -462,6 +470,8 @@ pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> Vi
         }
         Row::CrispText => g.crisp_text = dir > 0,
         Row::SurfaceDetail => g.surface_detail = dir > 0,
+        Row::LingeringFoam => g.lingering_foam = dir > 0,
+        Row::FloodWater => g.flood_water = dir > 0,
         Row::Upscaling => {
             g.upscaling = step(&UPSCALING, g.upscaling, dir, |u| u as u8 as f64);
         }
@@ -668,6 +678,12 @@ mod tests {
         assert_eq!(next(&v, Row::UiFilter).graphics.ui_filter, UiFilter::Pixels);
         assert_eq!(prev(&v, Row::UiFilter).graphics.ui_filter, UiFilter::Smooth);
         assert!(next(&v, Row::SurfaceDetail).graphics.surface_detail);
+        // Lingering foam: on by default, Previous turns it off.
+        assert!(!prev(&v, Row::LingeringFoam).graphics.lingering_foam);
+        assert!(next(&v, Row::LingeringFoam).graphics.lingering_foam);
+        // Flood water: on by default, Previous turns it off.
+        assert!(!prev(&v, Row::FloodWater).graphics.flood_water);
+        assert!(next(&v, Row::FloodWater).graphics.flood_water);
         // Reflections: high by default, down to low and off, then stays.
         let low = prev(&v, Row::Reflections);
         assert_eq!(low.graphics.reflections, Reflections::Low);

@@ -130,8 +130,8 @@ pub use hullwater::{
     HullCutStations, HullProfile, HullStation, HullWater, HullWaterFrame, hull_water_height,
 };
 pub use interior::{
-    InteriorCamera, InteriorFog, InteriorFrame, InteriorInput, InteriorLamp, InteriorLook,
-    InteriorView, PreparedInterior,
+    Drip, InteriorCamera, InteriorFog, InteriorFrame, InteriorInput, InteriorLamp, InteriorLook,
+    InteriorView, MAX_DRIPS, PreparedInterior, RoomFlood, RoomWater,
 };
 pub use launch::{LaunchFrame, LaunchVisual};
 pub use ocean::{

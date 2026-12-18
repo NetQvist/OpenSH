@@ -389,6 +389,9 @@ pub struct GraphicsOptions {
     pub crisp_text: bool,
     /// Surface detail: relief from the models' textures close up.
     pub surface_detail: bool,
+    /// Flood water in the rooms: the compartment's water drawn, lamps flickering as it
+    /// reaches them (an enhancement beyond the original; `documentation/rendering/interiors.md`).
+    pub flood_water: bool,
     /// Reflections of hulls, buildings and the coast in the sea.
     pub reflections: Reflections,
     /// The weather's clouds.
@@ -397,6 +400,9 @@ pub struct GraphicsOptions {
     pub upscaling: Upscaling,
     /// Motion blur of the camera and moving objects (a taste option).
     pub motion_blur: bool,
+    /// Foam left on the sea after crests, wakes, splashes and sinkings (an enhancement
+    /// beyond the original; on by default).
+    pub lingering_foam: bool,
     /// HDR output where the display offers it.
     pub hdr: bool,
     /// HDR paper white in nits (the interface's and the standard range's white).
@@ -422,12 +428,14 @@ impl Default for GraphicsOptions {
             ui_filter: UiFilter::Edges,
             crisp_text: true,
             surface_detail: false,
+            flood_water: true,
             // Full size: the pass costs a few hundredths of a millisecond on a current GPU
             // (`documentation/rendering/reflections.md`, "Cost").
             reflections: Reflections::High,
             clouds: CloudQuality::default(),
             upscaling: Upscaling::Off,
             motion_blur: false,
+            lingering_foam: true,
             hdr: false,
             paper_white: PAPER_WHITE_DEFAULT,
         }

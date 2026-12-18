@@ -284,7 +284,7 @@ the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler).
    motion, the sea's waves, the moved or morphed instances, and the temporal mask.
 4. **Effects** (`shaders/effects.wgsl`): billboard particles over the resolved HDR image,
    soft against the forward pass's depth (kept only when particles, precipitation, the
-   sun halo or motion vectors are drawn); see "Effects". Under TAA they also write their coverage
+   sun halo, the sun shafts, a room's flood water or motion vectors are drawn); see "Effects". Under TAA they also write their coverage
    into the temporal mask (`temporal.md`). Skipped when there are no particles.
 4b. **Precipitation** (`shaders/precip.wgsl`, `pass/precip.rs`): rain streaks or snow flakes
    around the camera, generated on the GPU from the instance index; see "Weather and
@@ -293,6 +293,11 @@ the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler).
    the sun and hidden by the share of the sun's disc the scene depth covers; see `sky.md`,
    "Sky from the data". Skipped without the data's halo or with the sun 1° down. Timed
    with the precipitation (`gpu_timer`).
+4d. **Flood water** (`shaders/room_water.wgsl`, `pass/room_water.rs`): interior frames
+   only, a full-screen pass over the resolved HDR image after the sun shafts, before the
+   effects (the forward pass keeps its depth then): the room's flood water from the scene
+   depth; see `interiors.md`, "Flood water". Skipped without water or with the option off.
+   Timed with the effects (`gpu_timer`).
 5. **Exposure** (`shaders/exposure.wgsl`, compute): see "Exposure". Skipped in manual mode.
 6. **Bloom** (`shaders/bloom.wgsl`): see "Bloom".
 7. **2D interface** (`shaders/ui2d.wgsl`): redraws the interface layer when `set_ui` changed

@@ -219,7 +219,7 @@ fn graphics_text(g: &GraphicsOptions) -> String {
         "FullScreenMode={mode}\nAdaptiveVSync={}\nFrameCap={}\nRenderScale={}\nGamma={:.2}\n\
          AntiAliasing={}\nAnisotropy={}\nShadows={}\nBloom={}\nFieldOfView={}\nSharpen={}\n\
          UiFilter={}\nCrispText={}\nSurfaceDetail={}\nReflections={}\nClouds={}\nUpscaling={}\n\
-         MotionBlur={}\nHdrOutput={}\nPaperWhite={}\n",
+         MotionBlur={}\nLingeringFoam={}\nHdrOutput={}\nPaperWhite={}\nFloodWater={}\n",
         flag(g.adaptive_vsync),
         g.frame_cap,
         g.render_scale,
@@ -237,8 +237,10 @@ fn graphics_text(g: &GraphicsOptions) -> String {
         opensh_ui::settings::clouds_key(g.clouds),
         opensh_ui::settings::upscaling_key(g.upscaling),
         flag(g.motion_blur),
+        flag(g.lingering_foam),
         flag(g.hdr),
-        g.paper_white
+        g.paper_white,
+        flag(g.flood_water)
     )
 }
 
@@ -309,11 +311,17 @@ fn read_graphics(ini: &Ini, g: &mut GraphicsOptions) {
     if let Some(b) = v.get_bool("MotionBlur") {
         g.motion_blur = b;
     }
+    if let Some(b) = v.get_bool("LingeringFoam") {
+        g.lingering_foam = b;
+    }
     if let Some(b) = v.get_bool("HdrOutput") {
         g.hdr = b;
     }
     if let Some(n) = uint("PaperWhite") {
         g.paper_white = n;
+    }
+    if let Some(b) = v.get_bool("FloodWater") {
+        g.flood_water = b;
     }
     *g = g.clone().sanitized();
 }

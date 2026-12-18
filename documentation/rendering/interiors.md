@@ -169,3 +169,58 @@ Not yet: the glow's `LocalMovement` and `DepthTest false` (drawn depth-tested, s
 eye instead), the glow's exact size unit (the observed glow looks tighter than the 1.52 m
 outer sprite's tail) and flicker on damage (`Interior::flicker_level` gives the level; pass it as
 `light_level`). The rooms' camera sway and free cameras exist (`game/interiors.md`).
+
+## Flood water
+
+**An enhancement beyond the original** (ADR 0009): the original draws no water in its rooms.
+Do not remove it to match the original; it is switched by the graphics option `FloodWater`
+(on by default, saved with the other `[Video]` keys; `game/settings.md`). It changes nothing
+the player can know or do: it shows only the flooding the damage screen already reports.
+
+- **Source** (`opensh_present::room_flood`): the room's compartment row of the damage screen
+  (`opensh_sim::damage::CompartmentView`): the control room is `CommandRoom`, the radio room
+  `CommunicationsRoom`; the share of its floodable volume and its leak mark. The conning
+  tower is no compartment of the simulation and stays dry (a question to the analysis team).
+  Never more water than that share: the game passes it as `InteriorInput::flood`
+  (`RoomFlood`; the option off passes a dry room, `Interiors::set_flood_water`).
+- **Level** (`interior/flood.rs`, `RoomShape`): the compartment's section is a circle whose
+  top is the ceiling over the room's first eye and whose bottom lies a quarter of its
+  diameter under the floor there (`FLOOR_SHARE`, both from the room's triangles by a vertical
+  line through the eye). The share fills that circle from the bottom (a circular segment's
+  area inverted), so the first fifth of the water stays in the bilge under the floor plates
+  and the surface reaches the ceiling only when the compartment is full.
+- **Surface**: a plane through the level at the middle of the room's box, level in the world
+  while the room tilts with the hull. It sloshes after the hull's roll and pitch: a damped
+  oscillator per axis whose rest is the world's level (`Slosh`), at the first sloshing mode's
+  frequency of the room's length and width at the water's depth (`ω² = g k tanh(k h)`,
+  `k = π / L`), damping 0.06, 0.6 of the lag shown; stepped on a 1/60 s lattice of game time
+  over the hull's recorded attitude (recorded every frame by `InteriorView::record`, like the
+  hanging items), so it is the same at a game time whatever was shown before.
+- **Drops** while water comes in: six places on the ceiling along the room's middle
+  (hashed; their ceiling and floor found by vertical lines through the room's triangles),
+  each dripping every 0.8–2.2 s: a bead grows on the ceiling, falls under gravity to the
+  water (or the floor) and leaves a ring on the water for 1.6 s. A function of the game time.
+- **Lamps**: a lamp within 0.5 m over the water flickers (12 steps a second, hashed by lamp
+  and step, more often the nearer the water), a lamp under it is out; its point light and
+  its glow follow, and the room's light (the light maps carry the lamps' light) falls with
+  the lamps' mean to at least 0.35 of itself.
+- **Drawing** (`pass/room_water.rs`, `shaders/room_water.wgsl`; `frame.md`, pass 4d): a
+  full-screen pass over the resolved HDR image of an interior frame. Each pixel's scene point
+  comes back from the depth; the ray to it is cut by the plane. From above: the surface
+  (ripples running at the deep-water speed of their length, the drops' rings) reflects the
+  room's light (Fresnel of water) and the lamps (GGX, roughness 0.08), and the water's body
+  (extinction 1.1 / 1.0 / 1.4 per metre, in-scatter 0.30 / 0.34 / 0.24 of the room's light,
+  a tenth of the lamps' direct light) hides what lies under it by the way through it. The
+  room's light on the water is its ambient times the light maps' mean level times 2
+  (`WATER_LIGHT`, the lit middle of the room, as the crew). Surfaces up to 0.15 m above the
+  water show wet (darker by up to 0.45, a lamp sheen). With the eye under the water: the
+  view fogged to the surface or the scene point, the surface from below mirroring past the
+  critical angle. The falling drops are small stretched beads on the ray. Values: *our
+  choices*, `open-values/rendering-effects-crew.md`.
+- **Cost** (RTX 4090, 1920×1080, eight lamps, six drops): 0.076 ms of GPU time in the
+  effects slot (`gpu_timer`); none outside the rooms, with a dry room or with the option off
+  (the pass is not recorded); `prepare` 0.02 ms more on a flooded room. The room's shape is
+  found once when the room is built (a vertical line through its triangles per place).
+- Viewer: `--interior <type> --flood <share> [--leaking]` (the room's compartment flooded
+  to that share, drops falling). Test: `gpu_room_water` (the floor hidden, the lamp
+  mirrored, the walls above untouched, the option off draws nothing).

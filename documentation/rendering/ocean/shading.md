@@ -150,7 +150,8 @@ Part of `rendering/ocean/README.md`.
     (`ocean.wgsl` `foam_history_step`) moves each texel's level towards the folds' foam there
     (`whitecap_folds`, the fold with its halo, 0 … 1) by at most `rise·dt` up and
     `fall·dt` down; texels new to the map, a first step, a step of more than 2 s or a
-    backwards clock take the folds' level. The shader adds the difference (`foam_lag`):
+    backwards clock take the folds' level (the map's z and w channels hold the lingering
+    foam, `lingering-foam.md`). The shader adds the difference (`foam_lag`):
     where foam is still building the cover is lower, where a crest has passed it keeps at
     least the level held (stock: a full whitecap is gone about 2.5 s after its crest).
     The difference fades out over the map's outer tenth; beyond the map the foam is the
@@ -170,8 +171,10 @@ Part of `rendering/ocean/README.md`.
     (coverage × (1.2 + 2 × streaks): the halo and the streaks add to it). Lit as a diffuse
     surface (albedo 0.8), at most 65 % opaque (`WHITECAP_OPACITY`: the original's whitecaps
     are translucent grey-white, not solid). Cost: eight texture reads per sea fragment (two
-    textures of two cascades, here and blurred) and the streak noise above 10 m/s. No foam
-    memory over time (ADR 0015 Deferred); the spray off the crests in a storm is drawn
+    textures of two cascades, here and blurred) and the streak noise above 10 m/s. The
+    thin foam a crest leaves after its whitecap has faded is the lingering foam (ours,
+    beyond the original: `lingering-foam.md`, the history map's other two channels); the
+    spray off the crests in a storm is drawn
     as particles (`rendering/effects/particles.md`, "Storm spray"). The cover is one function,
     `whitecaps`, drawn from above here and from below by `underside` (`rendering/under-water.md`,
     "The surface from below");

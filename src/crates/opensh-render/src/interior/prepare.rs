@@ -9,9 +9,25 @@ impl InteriorView {
         instances: &mut [DrawInstance],
     ) -> PreparedInterior {
         self.pose.record_hull(input.time, input.hull);
+        self.flood.slosh.record(input.time, input.hull);
         self.pose.update(&self.interior, input.state, input.time);
         self.catch_up_crew(input.time);
         let world = Self::room_to_world(input.hull);
+        let light = &self.interior.light;
+        let ambient = if input.night { light.night } else { light.day }
+            * light.intensity
+            * self.look.ambient
+            * if input.light_level.is_finite() {
+                input.light_level.max(0.0)
+            } else {
+                1.0
+            };
+        let flood = self.flood.frame(
+            input.flood,
+            (input.time, world),
+            &self.interior.lamps,
+            ambient,
+        );
         let camera = self.camera(input.camera, input.hull);
         self.instances.world = world;
         self.instances
@@ -45,18 +61,20 @@ impl InteriorView {
                 }
             }
         }
-        self.place_halos(world, &camera, input, instances);
-        self.lighting(input, world, camera)
+        self.place_halos(world, &camera, (input, &flood.lamps), instances);
+        let mut prepared = self.lighting(input, (world, &flood), camera);
+        prepared.water = flood.water;
+        prepared
     }
 
     /// Turns each lamp's glow to the eye, a little in front of the lamp (so the cage and
     /// glass do not cut it), sized by [`InteriorLook::halo_size`]; hidden when the room's
-    /// light is out.
+    /// light or the lamp (`lamps`: each lamp's light under the flood) is out.
     fn place_halos(
         &self,
         world: Mat4,
         camera: &Camera,
-        input: &InteriorInput<'_>,
+        (input, lamps): (&InteriorInput<'_>, &[f32]),
         instances: &mut [DrawInstance],
     ) {
         let level = if input.light_level.is_finite() {
@@ -66,7 +84,8 @@ impl InteriorView {
         };
         for h in &self.halos {
             let width = h.width.unwrap_or(self.look.halo_size);
-            let size = width * level.sqrt();
+            let lamp = lamps.get(h.lamp).copied().unwrap_or(1.0);
+            let size = width * (level * lamp).sqrt();
             let (Some(d), Some(l)) = (
                 instances.get_mut(h.instance),
                 self.interior.lamps.get(h.lamp),
@@ -126,22 +145,28 @@ impl InteriorView {
         self.crew_instances.update(&self.crew, place, instances);
     }
 
-    fn lighting(&self, input: &InteriorInput<'_>, world: Mat4, camera: Camera) -> PreparedInterior {
+    fn lighting(
+        &self,
+        input: &InteriorInput<'_>,
+        (world, flood): (Mat4, &flood::FloodFrame),
+        camera: Camera,
+    ) -> PreparedInterior {
         let light = &self.interior.light;
         let level = if input.light_level.is_finite() {
             input.light_level.max(0.0)
         } else {
             1.0
-        };
+        } * flood.room;
         let colour = if input.night { light.night } else { light.day } * light.intensity * level;
         let ambient = colour * self.look.ambient;
         let lamps = self
             .interior
             .lamps
             .iter()
-            .map(|l| InteriorLamp {
+            .enumerate()
+            .map(|(i, l)| InteriorLamp {
                 position: world.transform_point3(l.position),
-                intensity: colour * self.look.lamp,
+                intensity: colour * self.look.lamp * flood.lamps.get(i).copied().unwrap_or(1.0),
             })
             .collect();
         let peak = colour.max_element();
@@ -174,6 +199,7 @@ impl InteriorView {
             fill: self.look.fill,
             exposure: self.look.exposure,
             exposure_compensation_ev: self.look.exposure_compensation_ev,
+            water: None,
         }
     }
 }

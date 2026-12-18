@@ -93,8 +93,9 @@ impl OceanPass {
             );
             self.foam_history.bind(
                 device,
-                &self.uniforms,
+                (&self.uniforms, &self.wake_buffer),
                 (&grids.displacement, &grids.derivatives),
+                (&self.hull_map_view, &self.hull_map_uniforms),
                 &self.sampler,
             );
             self.textures = Some(OceanTextures { grids, bind_group });

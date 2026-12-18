@@ -194,7 +194,13 @@ fn gpu_whitecap_foam_lingers_after_the_folds() {
     // The foam history (`documentation/rendering/ocean/shading.md`, "Foam rise and fade"): its step
     // runs between frames on the effects clock; the first frame starts from the folds, so
     // it shows what the folds alone show, and later steps keep a picture.
+    // The lingering foam (ours, on by default) adds its own residue; off here, it has its
+    // own test below.
     let Some(mut r) = renderer() else { return };
+    r.set_graphics(opensh_render::GraphicsSettings {
+        lingering_foam: false,
+        ..r.graphics()
+    });
     let sea = opensh_ocean::SeaState::wind(WIND, DVec2::new(0.8, -0.6));
     let field =
         opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1).expect("field");
@@ -253,4 +259,72 @@ fn gpu_whitecap_foam_lingers_after_the_folds() {
         bright(&later),
         bright(&folds_alone)
     );
+}
+
+#[test]
+fn gpu_lingering_foam_stays_after_a_splash() {
+    // The lingering foam (`documentation/rendering/ocean/lingering-foam.md`): a water
+    // column's white water stays on the sea after the effect is over, only with the
+    // setting on. A light wind (few whitecaps), looking down on the splash from 25 m.
+    let Some(mut r) = crate::common::renderer_manual_no_bloom() else {
+        return;
+    };
+    let sea = opensh_ocean::SeaState::wind(4.0, DVec2::new(0.8, -0.6));
+    let field =
+        opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1).expect("field");
+    let grids = field.evaluate(60.0, 4);
+    r.set_ocean(Some(&OceanFrame {
+        wind_speed: 4.0,
+        ..frame(&grids)
+    }))
+    .unwrap();
+    let scene = r
+        .upload_scene(&SceneDesc {
+            lighting: Lighting::daylight(sun_direction(160.0, 35.0), SkyDesc::default()),
+            ..Default::default()
+        })
+        .unwrap();
+    let cam = Camera::look_at(
+        Vec3::new(0.0, 25.0, 0.0),
+        Vec3::new(0.0, 0.0, -50.0),
+        DEFAULT_FOV_Y,
+        0.5,
+        100_000.0,
+    );
+    let wind = Vec3::new(4.0, 0.0, -3.0);
+    let shot = |r: &mut Renderer, time: f64, splash: bool| {
+        let points = [opensh_render::PointEffect {
+            kind: opensh_render::PointEffectKind::WaterColumn,
+            position: Vec3::new(0.0, 0.0, -50.0),
+            age: time as f32,
+            strength: 1.0,
+            seed: 7,
+        }];
+        r.set_effects(Some(&opensh_render::EffectsFrame {
+            time,
+            wind,
+            points: if splash { &points[..] } else { &[] },
+            ..Default::default()
+        }));
+        r.render_image(&scene.frame(cam), 160, 90).unwrap()
+    };
+    // Six seconds of the column, then its effect is gone: half a minute later its foam
+    // stays.
+    for k in 0..=12 {
+        shot(&mut r, f64::from(k) * 0.5, true);
+    }
+    for t in 7..=36 {
+        shot(&mut r, f64::from(t), false);
+    }
+    let lingering = shot(&mut r, 36.0, false);
+    r.set_graphics(opensh_render::GraphicsSettings {
+        lingering_foam: false,
+        ..r.graphics()
+    });
+    let without = shot(&mut r, 36.0, false);
+    // The patch round the splash (drifted a few metres with the wind): lighter.
+    let patch = |img: &RgbaImage| crate::common::mean_luminance(img, 60, 30, 120, 60);
+    let (a, b) = (patch(&lingering), patch(&without));
+    eprintln!("patch luminance: lingering {a:.2}, without {b:.2}");
+    assert!(a > b + 2.0, "{a} <= {b} + 2");
 }

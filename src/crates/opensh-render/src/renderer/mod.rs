@@ -320,6 +320,8 @@ pub struct Renderer {
     glare: crate::pass::glare::GlarePass,
     /// Sun shafts under water (`pass::sun_shafts`).
     sun_shafts: crate::pass::sun_shafts::SunShaftsPass,
+    /// Flood water in a room (`pass::room_water`).
+    room_water: crate::pass::room_water::RoomWaterPass,
     /// The main view's volumetric clouds (`documentation/rendering/clouds.md`).
     clouds: crate::pass::clouds::CloudsPass,
     /// The data's cloud banks on the sky (`pass::sky_banks`).
@@ -504,6 +506,11 @@ impl Renderer {
         let mark_textures = MarkTextures::new(&ctx, &[], &[]);
         let glare =
             crate::pass::glare::GlarePass::new(device, passes.forward.frame_layout(), samples);
+        let room_water = crate::pass::room_water::RoomWaterPass::new(
+            device,
+            passes.forward.frame_layout(),
+            samples,
+        );
         let sun_shafts = crate::pass::sun_shafts::SunShaftsPass::new(
             device,
             &ctx.queue,
@@ -568,6 +575,7 @@ impl Renderer {
             sky_textures,
             data_sky: crate::data_sky::DataSkyState::default(),
             glare,
+            room_water,
             sun_shafts,
             clouds,
             sky_banks,

@@ -537,8 +537,12 @@ pub(crate) struct OceanUniforms {
     pub levels: [[f32; 4]; crate::pass::ocean::LEVEL_VEC4S],
     /// The data's whitecap foam (`ocean::WhitecapFoam::uniform`): [0] slope gate on, angle
     /// min, angle max, 1 / texture tile (1/m); [1] x frame rate, yz the foam history's
-    /// corner relative to the camera (m), w 1 / its side (1/m; 0: no history).
-    pub whitecap: [[f32; 4]; 2],
+    /// corner relative to the camera (m), w 1 / its side (1/m; 0: no history, or the
+    /// data's foam does not linger); the lingering foam (`pass::ocean::linger`): [2] xy
+    /// the map's corner relative to the camera (m), z 1 / its side (1/m; 0: off), w the
+    /// share of a whitecap's level that lingers; [3] xy its drift with the water (m, added
+    /// to the corner).
+    pub whitecap: [[f32; 4]; 4],
 }
 
 /// `Effects` uniform in `effects.wgsl` (group 1 of the effects pass).
@@ -588,7 +592,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<MaterialUniforms>(), 128);
         assert_eq!(std::mem::size_of::<TonemapUniforms>(), 144);
         assert_eq!(std::mem::size_of::<ExposureUniforms>(), 96);
-        assert_eq!(std::mem::size_of::<OceanUniforms>(), 1888);
+        assert_eq!(std::mem::size_of::<OceanUniforms>(), 1920);
         assert_eq!(std::mem::size_of::<EffectsUniforms>(), 112);
         assert_eq!(
             std::mem::size_of::<crate::effects::particles::ParticleRaw>(),

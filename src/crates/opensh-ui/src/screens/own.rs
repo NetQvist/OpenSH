@@ -154,7 +154,7 @@ pub const IMPORT_FAILED: u32 = 90448;
 /// The import messages' button.
 pub const IMPORT_OK: u32 = 90449;
 /// The option rows past the graphics block, by [`super::graphics::Row`] (+0 … +9 after
-/// the 20 graphics rows).
+/// the 20 graphics rows: replays, clouds, lingering foam).
 pub const OPTION_ROWS: u32 = 90460;
 /// Their notes, same order (+0 … +9).
 pub const OPTION_NOTES: u32 = 90470;

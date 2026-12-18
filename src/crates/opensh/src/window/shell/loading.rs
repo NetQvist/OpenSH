@@ -286,6 +286,9 @@ impl Shell {
                 game.load_parts(&parts);
             }
             game.scene.event_cam_option = self.settings.video.event_camera;
+            game.scene
+                .interiors
+                .set_flood_water(self.settings.video.graphics.flood_water);
             game.map.attack_aids = self.settings.maps.attack_aids;
             game.view.outside_fov = crate::graphics::outside_fov(&self.settings.video.graphics);
             game.input.keymap = self.key_map();

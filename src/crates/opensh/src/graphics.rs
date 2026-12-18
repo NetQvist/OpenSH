@@ -28,6 +28,7 @@ pub fn renderer_graphics(g: &GraphicsOptions) -> GraphicsSettings {
         upscaling: g.upscaling,
         motion_blur: if g.motion_blur { 1.0 } else { 0.0 },
         paper_white: g.paper_white as f32,
+        lingering_foam: g.lingering_foam,
     }
     .sanitized()
 }

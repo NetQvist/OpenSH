@@ -37,6 +37,7 @@ pub(crate) mod glare;
 pub(crate) mod ocean;
 pub(crate) mod precip;
 pub(crate) mod reflection;
+pub(crate) mod room_water;
 pub(crate) mod shadow;
 pub(crate) mod sky_banks;
 pub(crate) mod sun_shafts;

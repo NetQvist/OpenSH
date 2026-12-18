@@ -94,6 +94,10 @@ pub struct GraphicsSettings {
     /// Paper white of an HDR window surface in nits ([`PAPER_WHITE_RANGE`]); ignored by
     /// standard-range outputs ([`crate::WindowSurface::set_hdr`]).
     pub paper_white: f32,
+    /// Lingering foam: foam left on the water after crests, wakes, splashes and sinkings,
+    /// fading and drifting with the water (an enhancement beyond the original;
+    /// `documentation/rendering/ocean/lingering-foam.md`).
+    pub lingering_foam: bool,
 }
 
 impl Default for GraphicsSettings {
@@ -111,6 +115,7 @@ impl Default for GraphicsSettings {
             upscaling: Upscaling::Off,
             motion_blur: 0.0,
             paper_white: DEFAULT_PAPER_WHITE,
+            lingering_foam: true,
         }
     }
 }

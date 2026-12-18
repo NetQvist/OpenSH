@@ -58,7 +58,9 @@ renderer.set_effects(Some(&EffectsFrame {
   without effects (`gpu_effects_off_leaves_frames_unchanged`); the ocean shots of
   `ocean_shot` were byte-identical before and after this feature.
 
-**Determinism**: nothing accumulates between frames. Every particle is a closed-form function
+**Determinism**: nothing accumulates between frames (the sea's lingering foam aside: it is
+kept in the ocean pass's foam history, `rendering/ocean/lingering-foam.md`, and fed from the
+wakes and splashes handed over here). Every particle is a closed-form function
 of its age and seeded random numbers (`rand3(seed, particle, attribute)`, integer hashes);
 continuous sources number their puffs by emission slot `⌊time / interval⌋ − i`, so a puff
 keeps its randomness for its life. Same input → same bytes, after any history and on a

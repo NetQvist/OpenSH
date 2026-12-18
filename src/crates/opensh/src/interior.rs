@@ -148,6 +148,9 @@ pub struct Interiors {
     /// Rooms built behind the loading screen, waiting for their upload (last first;
     /// [`Interiors::upload_step`]).
     pending: Vec<(Built, Option<SceneUpload>)>,
+    /// The graphics option "Flood water" is off: the rooms stay dry and their lamps steady
+    /// ([`Self::set_flood_water`]).
+    dry: bool,
 }
 
 /// The places of the stations, for [`Interiors::prepare`].
@@ -182,6 +185,12 @@ pub struct InteriorFrame {
 }
 
 impl Interiors {
+    /// The graphics option "Flood water" (on by default): the rooms show their
+    /// compartments' flooding (`opensh_present::room_flood`); off, they stay dry.
+    pub fn set_flood_water(&mut self, on: bool) {
+        self.dry = !on;
+    }
+
     /// The place shown, if any.
     pub fn place(&self) -> Option<Place> {
         self.place
@@ -600,8 +609,9 @@ impl Interiors {
     }
 
     /// Prepares the frame at game time `time`: gauges, hull attitude, night, the crew and
-    /// the hanging items brought up to the game's time; sets the renderer's interior mode
-    /// and writes the crew's bodies and faces. `None` when no interior is shown.
+    /// the hanging items brought up to the game's time, the flood water from the boat's
+    /// `compartments` (the damage screen's rows); sets the renderer's interior mode and
+    /// writes the crew's bodies and faces. `None` when no interior is shown.
     pub fn frame(
         &mut self,
         renderer: &mut Renderer,
@@ -609,9 +619,16 @@ impl Interiors {
         hull: HullAttitude,
         night: bool,
         time: f64,
+        compartments: &[opensh_sim::damage::CompartmentView],
     ) -> Option<(InteriorFrame, &[DrawInstance])> {
         self.hull = hull;
+        let dry = self.dry;
         let l = self.shown_mut()?;
+        let flood = if dry {
+            opensh_render::RoomFlood::default()
+        } else {
+            opensh_present::room_flood::room_flood(l.room, compartments)
+        };
         let p = l.view.prepare(
             &InteriorInput {
                 state,
@@ -620,6 +637,7 @@ impl Interiors {
                 night,
                 time,
                 light_level: 1.0,
+                flood,
             },
             &mut l.instances,
         );

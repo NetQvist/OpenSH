@@ -15,7 +15,10 @@ room while indoors, restored outside). Mouse drag looks round inside the eye's l
 the wheel zooms. Gauges (`interior::gauges`): keel depth, speed, rudder, course,
 telegraphs at the answering needle, shaft rpm from the speed share, battery, water under
 the keel, the local clock, tube switches lit for loaded tubes. The room sways with the
-hull's roll and pitch; the night colour (red in stock) when the sun is below −6°. Headless:
+hull's roll and pitch; the night colour (red in stock) when the sun is below −6°. The
+room's compartment's flooding, as the damage screen reports it, shows as water in the room
+with its lamps flickering as it reaches them (`opensh_present::room_flood`, the graphics
+option `FloodWater`; `rendering/interiors.md`, "Flood water"). Headless:
 `--station command-room|command-free|radio-room --screenshot` renders the room
 (`command-aft` is an old name of `command-free`).
 

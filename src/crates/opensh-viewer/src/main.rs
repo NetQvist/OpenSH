@@ -332,6 +332,13 @@ pub struct Args {
     /// Interior view: the gauge glass cracked (`TextureChanger`).
     #[arg(long)]
     cracked_glass: bool,
+    /// Interior view: the room's compartment flooded to this share of its volume, 0..1
+    /// (`documentation/rendering/interiors.md`, "Flood water").
+    #[arg(long, default_value_t = 0.0)]
+    flood: f32,
+    /// Interior view: water coming in (drops fall from the ceiling).
+    #[arg(long)]
+    leaking: bool,
     /// Crew figures at their stations (`documentation/rendering/animation-crew.md`, "Crew figures"): in a
     /// room (`--interior`) every station; on a boat (`--unit`) the bridge watch and the gun
     /// crews. The men come from the type's first roster.

@@ -80,10 +80,9 @@ pub(super) fn still_scene(
     scene.combat_view = std::sync::Arc::new(combat_view);
     scene.pennants_up = !pennants.is_empty();
     scene.pennants = pennants;
-    scene.event_cam_option =
-        crate::config::load(args.config.as_deref(), &crate::menu::realism_model(vfs))
-            .video
-            .event_camera;
+    let video = crate::config::load(args.config.as_deref(), &crate::menu::realism_model(vfs)).video;
+    scene.event_cam_option = video.event_camera;
+    scene.interiors.set_flood_water(video.graphics.flood_water);
     scene.propeller_time = Some(0.0);
     scene.lens.clock = snap.tick.seconds();
     scene.flash_age = args.flash_age;

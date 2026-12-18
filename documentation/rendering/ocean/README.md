@@ -38,6 +38,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
 | `grids.md` | The grids' preparation and upload, the blend of two sets, the polar grid geometry. | changing how the wave grids reach the GPU or the sea's mesh. |
 | `shading.md` | The sea's shading per pixel: normals, reflection, sun glitter, body colour, whitecaps and their foam rise and fade. | changing how the water looks lit. |
 | `water-look.md` | The data's water look (colours, haze) and the sea by position. | changing the sea's colours or a sea that differs by place. |
+| `lingering-foam.md` | The lingering foam (ours, beyond the original): foam left after crests, wakes, splashes and sinkings, fading and drifting; its setting, sources, values and cost. | changing foam that stays on the water, or the foam history's map. |
 
 ## Other parts
 
@@ -47,7 +48,8 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   removed (no hull masking yet).
 - **Underwater**: `rendering/under-water.md`.
 - **Quality** (`OceanSettings`): `segments` 256 (cheap) / 512 (default) / 1024; `foam` 0
-  turns foam off; `curvature`; no ocean at all = `set_ocean(None)`.
+  turns foam off; `curvature`; no ocean at all = `set_ocean(None)`; the lingering foam
+  (`GraphicsSettings::lingering_foam`, `lingering-foam.md`).
 - **Cost of the water look**: one more derivative sample (the turned copy), a
   pair of value noises and a few ALU per pixel, with 8 instead of 12 reflection steps;
   `body_scale` 4 CPU sky evaluations when the lighting changes. Measured on a GPU shared
@@ -76,7 +78,6 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   noon: 27,43,52 vs 32,51,58 near, 50,72,90 vs 46,66,76 at mid distance); our sky is a
   deeper blue and the weather haze whiter, so the far sea is brighter and bluer than the
   original's; at 7 m/s our whitecaps still show where the original has none.
-- **Not yet**: refraction, wake foam
-  persistence (wake foam is analytic, `rendering/effects/README.md`), GPU FFT, shallow water and
+- **Not yet**: refraction, GPU FFT, shallow water and
   shorelines, aerial perspective on other geometry, ocean on the `Background::Color` path
   reflects the flat `sky_color`.

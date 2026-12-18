@@ -19,10 +19,16 @@ impl Scene3d {
         // Indoors: the room's camera, light and instances instead of the world's.
         // The room's crew stands still with the outdoor figures (`CharacterAnim`).
         let crew_time = self.crews.posed_time(time);
+        let compartments = input
+            .snap
+            .player
+            .as_ref()
+            .map_or(&[][..], |p| &p.compartments[..]);
         let room = match indoor_state(input) {
-            Some((gauges, hull)) => self
-                .interiors
-                .frame(renderer, &gauges, hull, self.night, crew_time),
+            Some((gauges, hull)) => {
+                self.interiors
+                    .frame(renderer, &gauges, hull, self.night, crew_time, compartments)
+            }
             None => None,
         };
         // The event camera sees the world even when the main frame does not (a room, or

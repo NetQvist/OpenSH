@@ -30,6 +30,8 @@ use crate::renderer::DrawInstance;
 use crate::scene::{Background, Lighting, SceneDesc};
 use crate::sinking::MAX_SHIP_LIGHTS;
 
+mod flood;
+pub use flood::{Drip, MAX_DRIPS, RoomFlood, RoomWater};
 mod halos;
 pub use halos::*;
 mod prepare;
@@ -79,6 +81,8 @@ pub struct InteriorFrame<'a> {
     pub fill: f32,
     /// Fixed exposure while indoors (replaces the auto-exposure; `None` keeps it).
     pub exposure: Option<f32>,
+    /// Flood water in the room (`None`: dry; [`InteriorInput::flood`]).
+    pub water: Option<RoomWater>,
 }
 
 /// The renderer's copy of an [`InteriorFrame`].
@@ -89,6 +93,7 @@ pub(crate) struct InteriorMode {
     pub fog: Option<InteriorFog>,
     pub fill: f32,
     pub exposure: Option<f32>,
+    pub water: Option<RoomWater>,
 }
 
 impl InteriorMode {
@@ -99,6 +104,7 @@ impl InteriorMode {
             fog: f.fog,
             fill: f.fill,
             exposure: f.exposure,
+            water: f.water,
         }
     }
 
@@ -323,6 +329,10 @@ pub struct InteriorInput<'a> {
     /// Light level multiplier (1 = normal; see `Interior::flicker_level` for damage
     /// flicker).
     pub light_level: f32,
+    /// The flooding of the room's compartment (default: dry); its water is drawn and its
+    /// lamps flicker as the water reaches them (`documentation/rendering/interiors.md`,
+    /// "Flood water").
+    pub flood: RoomFlood,
 }
 
 /// What a frame of the interior needs besides its instances.
@@ -345,6 +355,8 @@ pub struct PreparedInterior {
     /// Suggested auto-exposure compensation (EV) while indoors
     /// ([`InteriorLook::exposure_compensation_ev`]).
     pub exposure_compensation_ev: f32,
+    /// Flood water (world space of the frame).
+    pub water: Option<RoomWater>,
 }
 
 impl PreparedInterior {
@@ -356,6 +368,7 @@ impl PreparedInterior {
             fog: self.fog,
             fill: self.fill,
             exposure: self.exposure,
+            water: self.water,
         }
     }
 }
@@ -382,6 +395,8 @@ pub struct InteriorView {
     /// The instances of the switched parts (`Interior::switches`: indicator bulbs, gauge
     /// glass).
     switched: Vec<SwitchedInstance>,
+    /// The room's flood water: its shape and slosh.
+    flood: flood::FloodState,
 }
 
 /// An instance of a part whose material follows a state of the boat.

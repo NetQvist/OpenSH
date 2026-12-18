@@ -189,6 +189,7 @@ impl Renderer {
                 .then_some((&self.ocean, (reflection, self.sky_banks.sea_group(main)))),
             self.effects_pass.count() > 0
                 || self.sun_shafts.active()
+                || self.room_water.active()
                 || self.precip.count() > 0
                 || self.glare.active()
                 || post.motion,
@@ -281,6 +282,8 @@ impl Renderer {
         // particles in front of it.
         if main {
             self.sun_shafts.record(device, encoder, &cx, stats);
+            // Flood water in a room (`pass::room_water`): the room's own surfaces under it.
+            self.room_water.record(device, encoder, &cx, stats);
         }
         self.effects_pass
             .record(device, encoder, &cx, particle_motion, stats);
