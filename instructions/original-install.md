@@ -9,9 +9,12 @@ OAE and a GWX install as needed (`setx OPENSH_GAME "<install>"`, then restart th
 session). The install is read-only (`assets.md`).
 
 ## Contents
-- Currently: the stock game, plus one third-party compatibility fix (a graphics-hook DLL with its own
-  config) that makes it run on Windows 11. Its name is banned like the game's
-  (`naming.md`); call it "the compatibility fix".
+- Currently: the stock game from the publisher's own store, a DRM-free copy whose `data/` is
+  the original data and can be read like `assets/stock`. It has no third-party additions.
+- An earlier install (the stock game from another store) carried a third-party compatibility
+  fix (a graphics-hook DLL with its own config) to run on Windows 11. Its name is banned like
+  the game's (`naming.md`); call it "the compatibility fix". If the current install does not
+  start without it, ask the user to add it; never copy it in yourself.
 
 ## Allowed
 - Launching the game, playing it, screenshots, video, timing measurements.
