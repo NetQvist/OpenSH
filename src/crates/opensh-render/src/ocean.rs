@@ -1,5 +1,5 @@
 //! Ocean surface input and its CPU preparation (ADR 0009 "Ocean", ADR 0015 wave model;
-//! `documentation/rendering/ocean.md`, "Ocean").
+//! `documentation/rendering/ocean/README.md`, "Ocean").
 //!
 //! The renderer knows nothing about the wave model: the caller hands it, per frame, the
 //! evaluated grids of each periodic cascade (texel layouts as in `documentation/ocean.md`)

@@ -651,6 +651,10 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
     if state.guns.library.is_none() {
         state.guns.ai = AiGunnery::load(vfs);
         state.guns.crew = CrewGunnery::load(vfs);
+        // The ships' lamps are read with the scenario, whether or not a ship has one yet:
+        // ships streamed in later read nothing on the simulation thread
+        // (`documentation/game/threads.md`).
+        crate::searchlight::read_lamps(vfs, state);
     }
     let lib = state
         .guns

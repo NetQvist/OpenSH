@@ -267,7 +267,9 @@ persist_struct!(Row {
     announced,
     run,
     attacks,
-} [skip: params, elevator]);
+    // Saves before the dive's elevator have none (0: neutral).
+    elevator [if_saved],
+} [skip: params]);
 
 persist_struct!(HomingRun {
     aircraft,
@@ -373,6 +375,7 @@ mod tests {
                 next: 0.6,
             };
             r.attacks = 2;
+            r.elevator = -0.123_456_789;
         }
         a.stores.push(FallingStore {
             aircraft: UnitId(1),
@@ -417,5 +420,7 @@ mod tests {
         assert_eq!(b.homing, a.homing);
         assert_eq!(b.bases, a.bases);
         assert_eq!(b.date, a.date);
+        // The dive's elevator comes back as it was (a save made in a dive resumes it).
+        assert_eq!(b.rows[1].elevator, a.rows[1].elevator);
     }
 }

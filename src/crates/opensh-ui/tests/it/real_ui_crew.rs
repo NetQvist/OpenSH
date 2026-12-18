@@ -443,7 +443,10 @@ fn real_ui_crew_title_double_click() {
                 [PageCommand::ManStation(names[k].clone())],
                 "[{label}] a double click mans the station"
             );
+            hud.update(&ui, m.clone());
             hud.draw(&mut ui, Viewport::new(W, H));
+            // The pressed room stays selected (its check box ticked), not lit.
+            assert_eq!(hud.crew_selected_title(&ui), Some(k), "[{label}]");
             shot(&mut hud, &mut ui, label, still);
         }
         // Two slow clicks are no double click.

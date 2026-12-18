@@ -115,8 +115,13 @@ pub(super) fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEven
         r.run.next -= DT;
         r.run.next <= 0.0
     } else {
-        if ahead < -window {
-            // Past the window: fly on and come round again.
+        let to = tp - body.position;
+        let target_ahead = to.x * fwd.x + to.z * fwd.z > 0.0;
+        if !target_ahead {
+            // Past the target: fly on, climb out and come round again
+            // (twoteam/behaviour_spec_two_team.md 11.5 (A)). Not when the drop point has
+            // passed the window: high in the run in, before the dive, the drop point from
+            // level flight lies beyond the target, and the dive brings it back.
             let r = &mut state.air.rows[i];
             if r.run.released > 0 {
                 r.attacks += 1;
@@ -124,14 +129,11 @@ pub(super) fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEven
             r.phase = AttackPhase::Breakaway;
             return;
         }
-        // Let go only inside the window, with the target ahead and more than 20 m below,
-        // and the path within the skill's cross-track limit (twoteam/behaviour_spec_two_team.md
-        // 11.5 (A)).
-        let to = tp - body.position;
-        let target_ahead = to.x * fwd.x + to.z * fwd.z > 0.0;
+        // Let go only inside the window (a hard limit both ways), with the target ahead and
+        // more than 20 m below, and the path within the skill's cross-track limit
+        // (twoteam/behaviour_spec_two_team.md 11.5 (A)).
         let skill = crate::asw::crew_skill(state, id);
-        if ahead > window
-            || !target_ahead
+        if ahead.abs() > window
             || body.position.y - tp.y < RELEASE_MIN_ABOVE_TARGET
             || across.abs() > cross_limit(skill, body.position.y)
         {

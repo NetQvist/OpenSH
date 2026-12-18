@@ -122,7 +122,7 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
   0.6, `DS_REFLECTION_TOP`, so the painted glitter is not lifted far above the sky), its
   alpha over the
   night sky's glow, with the haze band, the cloud deck and the fog as the sky pass draws
-  them; the water's own reflectance and the sun's glint stay (`ocean.md`). The picture is
+  them; the water's own reflectance and the sun's glint stay (`ocean/README.md`). The picture is
   dark looking straight up and carries painted sun glitter on its sun side, so the sea
   near the sun's bearing glitters and the far sea away from it is darker than the sky.
   Without it (the viewer without data, a picture of another size) the sea reflects the
@@ -135,7 +135,7 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
   "Clouds from the data"), seen through the fog along the view (the data's clouds fog ends
   lie inside the cloud dome), in front of the sun disc; with the volumetric clouds the
   deck fades into the fog towards the horizon by its cover. The sea reflects the layer by
-  `CloudsReflection` and its glint takes the tables' `SunReflectColor` (`ocean.md`). The
+  `CloudsReflection` and its glint takes the tables' `SunReflectColor` (`ocean/README.md`). The
   picture itself is not fogged (the data's sky fog ends
   lie beyond the far distance) but in rain or snow, veiled towards the band's colour by
   the precipitation's own mist along the view (a drizzle a little, a storm wholly: the

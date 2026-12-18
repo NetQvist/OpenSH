@@ -1,7 +1,7 @@
 use super::*;
 
 /// The sea's colours and reflectance ([`crate::Renderer::set_water_look`];
-/// `documentation/rendering/ocean.md`, "Ocean", "Water look"). The game fills it from the data's
+/// `documentation/rendering/ocean/water-look.md`, "Ocean", "Water look"). The game fills it from the data's
 /// environment tables by sun altitude and weather (`WaterLightColor`, `WaterDarkColor`,
 /// `FogColor`, and the reflection constants of `EnvData`/`EnvSim`); the default is the
 /// original's open sea at noon as observed.

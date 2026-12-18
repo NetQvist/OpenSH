@@ -9,7 +9,7 @@
 //!   bands and sea foam.
 //!
 //! Colours are the files' bytes as sRGB `0..1` (`Rgba::components`, red first). What each
-//! value controls in OpenSH is documented in `documentation/rendering/ocean.md`, "Ocean".
+//! value controls in OpenSH is documented in `documentation/rendering/ocean/README.md`, "Ocean".
 
 use glam::Vec3;
 use opensh_formats::controllers::{self, PropertyTree, Value};

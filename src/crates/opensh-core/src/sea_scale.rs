@@ -131,7 +131,7 @@ pub fn level_length(k: i32) -> f64 {
 }
 
 /// The sea of scale `scale` as the field drawn at two wave-length levels
-/// (`documentation/rendering/ocean.md`, "Sea by position"): a fully developed sea of
+/// (`documentation/rendering/ocean/water-look.md`, "Sea by position"): a fully developed sea of
 /// another wind is, to a good approximation, the field scaled uniformly in height and
 /// length (Pierson–Moskowitz: the significant height and the peak wave length both go
 /// with the wind speed squared), so where the scale is `s` the waves are about `s` times

@@ -1,4 +1,4 @@
-//! The sea by position (`documentation/rendering/ocean.md`, "Sea by position"): the drawn
+//! The sea by position (`documentation/rendering/ocean/water-look.md`, "Sea by position"): the drawn
 //! field scaled in height by the weather fronts' lattice. A uniform lattice draws the
 //! field as it is; a rougher lattice changes the picture; and the scale is anchored to the
 //! world: the same world point seen through two render origins renders the same.

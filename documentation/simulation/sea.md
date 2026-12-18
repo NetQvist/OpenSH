@@ -177,7 +177,7 @@ height by the ratio of the two winds' significant heights on the observed sea's 
 it too (a developed sea's height and length both go with the wind squared): the field is
 drawn and ridden at the wave-length levels 2^(k/4), ¼× to 4×, the two round the scale
 cross-faded with the r.m.s. height kept (`sea_scale::length_levels`, the contract in
-`rendering/ocean.md`, "Sea by position"); the direction is the field's (*our
+`rendering/ocean/water-look.md`, "Sea by position"); the direction is the field's (*our
 simplification*: no second field; the fronts move the wind by at most ±3 m/s). The ratio is exact at the corners of a world lattice of 5 km cells and blended
 bilinearly between them; each simulated second it is reviewed for every hull
 (`Row::sea_scale`, saved; aircraft too, for the sea under them), which then rides the field at
@@ -186,7 +186,7 @@ length; a hull in a cross-fade samples both levels, `waves::Stations::second`; t
 `waves::level_tests`), loses speed in waves of `H_s` × it, senses the water with it, and whose
 sensors read the sea state of `H_s` × it (`local_sea::unit_sea_state`; "Sensors" below). The snapshot carries the 12 × 12 corners
 round the player's boat (`Snapshot::sea_scale`, ±27 km), which the renderer draws with
-(`rendering/ocean.md`, "Sea by position"), so a ship rides the water drawn round it. One sea
+(`rendering/ocean/water-look.md`, "Sea by position"), so a ship rides the water drawn round it. One sea
 everywhere (scale 1): no dynamic weather, fixed or held weather, a calm field.
 `significant_height_at` gives the sea's height anywhere. Cost (release): 0.3 µs per hull per
 simulated second (4 lattice corners), 7 µs per snapshot (144 corners). The sensors read the hulls'

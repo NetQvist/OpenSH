@@ -380,7 +380,9 @@ impl Hud {
     }
 
     /// The crew page's compartment titles: (model compartment, screen rect, lit: under the
-    /// pointer, drawn in the check box's highlighted colour), after [`Hud::draw`].
+    /// pointer, drawn in the check box's highlighted colour), after [`Hud::draw`]. The room
+    /// picked with a press shows the check box's selected look instead
+    /// ([`Hud::crew_selected_title`]).
     pub fn crew_titles(&self, ui: &Ui) -> Vec<(usize, Rect, bool)> {
         let (Some(crew), Some(page)) = (self.model.crew.as_ref(), self.crew_page()) else {
             return Vec::new();
@@ -390,11 +392,21 @@ impl Hud {
             .filter_map(|p| {
                 let id = ui.tree.layout.items[p.node].id;
                 let k = page.title_at(crew, id)?;
-                let lit = self.state.interaction(id) == crate::state::Interaction::Highlighted
-                    || self.page_state.crew_selected == Some(k);
+                let lit = self.state.interaction(id) == crate::state::Interaction::Highlighted;
                 Some((k, p.rect, lit))
             })
             .collect()
+    }
+
+    /// The crew page's selected room (model compartment) whose title check box is drawn
+    /// ticked, after [`Hud::draw`].
+    pub fn crew_selected_title(&self, ui: &Ui) -> Option<usize> {
+        let (crew, page) = (self.model.crew.as_ref()?, self.crew_page()?);
+        self.placed.iter().find_map(|p| {
+            let id = ui.tree.layout.items[p.node].id;
+            let k = page.title_at(crew, id)?;
+            self.state.is_selected(id).then_some(k)
+        })
     }
 
     /// The crew page's six squares as drawn (after [`Hud::draw`]): tooltip string, screen

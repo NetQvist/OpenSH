@@ -191,3 +191,22 @@ fn without_a_list_the_names_pair_caps_with_shutters() {
     );
     assert_eq!(doors_from(&model, &names, &tracks).len(), 2);
 }
+
+#[test]
+fn doors_are_numbered_by_side_not_list_order() {
+    let (model, tracks) = boat();
+    // The stern door listed first: the bow tube is still tube 0.
+    let names = vec![
+        TubeDoorNames {
+            shutter: String::new(),
+            cap: "X_Door02_B_anim".into(),
+        },
+        TubeDoorNames {
+            shutter: "X_Door01_FRU_anim".into(),
+            cap: "X_Door02_FRU_anim".into(),
+        },
+    ];
+    let doors = doors_from(&model, &names, &tracks);
+    let sides: Vec<(usize, bool)> = doors.iter().map(|d| (d.tube, d.stern)).collect();
+    assert_eq!(sides, [(0, false), (1, true)]);
+}

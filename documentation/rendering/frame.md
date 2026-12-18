@@ -197,7 +197,7 @@ classes mostly paint equal fittings with their own textures, so draws fall a lit
 (`frame-survey.md`, "A (5)").
 
 The sea's grids of the frame's time are blended by a compute pass recorded before the
-shadow pass, in frames that draw the sea and only when the blend changed (`ocean.md`,
+shadow pass, in frames that draw the sea and only when the blend changed (`ocean/grids.md`,
 "Upload"). The hull map (`hulls-in-water.md`, "On the GPU") is built by a compute pass
 recorded in the sea effects step, before the passes, in frames with hulls in the water
 near the camera.

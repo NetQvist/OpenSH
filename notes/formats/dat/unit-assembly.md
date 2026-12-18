@@ -251,11 +251,21 @@ stem, "Frame and units" in [rendering.md](rendering.md)).
   OAE 11, GWX 11 (XXI 6 bow tubes; II A/B/D 3; VIIB, VIIC, VIIF 4 + 1; IXB, IXB/4, IXC,
   IXD2 4 + 2). The GWX VIIF's `.sim` names its doors with another type's prefix: its
   model's nodes match from the word `door` on.
+- **VIIF and XXI.** The OAE and GWX VIIF (a mod boat no `[SUBMARINE_AMMOn]` lists) name
+  five tubes in the `.sim`; the fifth door lies aft (z about +30), so the model carries four
+  bow tubes and one stern tube (both packs name the VIIA's doors, the same nodes in both).
+  The stock XXI's model is built off its centre line: the whole hull spans x −6.0 to +2.6
+  (−5.1 to +1.7 amidships), so its six bow doors at x −1.3 and −2.1 lie symmetric about
+  the hull's own middle (about x −1.7); the door reading is right. The OAE and GWX XXI's
+  model is centred (doors at ±0.47). (Leftovers round, from the model's vertices.)
 
 OpenSH (`opensh_assets::doors`): `tube_doors` pairs the `.sim`'s names with the model's
 nodes (exact, else from `door` on; with no `.sim` list each cap is paired with the nearest
 shutter within 6 m by name), the tube's mouth is the cap's geometry centre and stern
-tubes lie aft of the model's middle.
+tubes lie aft of the model's middle. The doors are numbered by side as the simulation's
+tubes are: the bow doors first, then the stern doors, each side in the `.sim` order; a fit
+with no `[SUBMARINE_AMMOn]` (every tube a bow tube) takes its stern tubes from the model
+(`SubmarineFit::split_by_model`).
 
 #### Funnels
 `obj_Funnel` controllers in the unit's `.sim` target the funnel node of the `.dat`; their

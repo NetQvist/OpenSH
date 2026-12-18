@@ -241,9 +241,12 @@ fn real_torpedoes_tube_mouths() {
             let ClassParams::Submarine(p) = &class.params else {
                 continue;
             };
-            let Ok(fit) = load_submarine_fit(&vfs, unit, 1941) else {
+            let Ok(mut fit) = load_submarine_fit(&vfs, unit, 1941) else {
                 continue;
             };
+            // As the mission does (`mission::add_class_with_fit`): a fit from the `.sim`
+            // alone (the packs' VIIF transport) takes its stern tubes from the model.
+            fit.split_by_model(&p.tube_mouths);
             let tubes = usize::from(fit.fore_tubes) + usize::from(fit.aft_tubes);
             if tubes == 0 {
                 continue;
@@ -257,10 +260,8 @@ fn real_torpedoes_tube_mouths() {
                 missing.push(unit.clone());
                 continue;
             }
-            // A boat without a torpedo load (the packs' VIIF transport) is not checked for
-            // the side: its fit counts 5 bow tubes where her model's fifth door is aft.
-            if fit.tubes.iter().all(Option::is_none) {
-                continue;
+            if unit.eq_ignore_ascii_case("NSS_Uboat7f") {
+                assert_eq!((fit.fore_tubes, fit.aft_tubes), (4, 1), "{label} {unit}");
             }
             for (k, m) in p.tube_mouths[..tubes].iter().enumerate() {
                 let z = m.unwrap()[2];

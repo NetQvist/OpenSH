@@ -264,7 +264,7 @@ during the mission) belong to the simulation; the renderer only draws the curren
   surface) the glow is raised up to 5 × (`twilight_sky_gain`, `TWILIGHT_SKY_GAIN`, full from
   6.5° to 7.7° below, none above 3° or below 10°; packed in `cloud_map2.w`): the original's
   21:00 (sun 6.9° down) has a bright blue-grey sky (86, 108, 120) over a dark near sea and
-  a far sea reflecting that sky more brightly still (the sea's share: `ocean.md`, reflected
+  a far sea reflecting that sky more brightly still (the sea's share: `ocean/README.md`, reflected
   sky).
 - **Lightning, rain splashes, lens droplets, cloud transition**: `storm.md` (from the
   data's `Flash` controller, droplet map and transition mask).

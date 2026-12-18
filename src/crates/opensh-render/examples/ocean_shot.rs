@@ -1,4 +1,4 @@
-//! Headless ocean screenshots (`documentation/rendering/ocean.md`, "Ocean"): the sea from the
+//! Headless ocean screenshots (`documentation/rendering/ocean/README.md`, "Ocean"): the sea from the
 //! wave model at 5, 10 and 15 m/s wind, noon and low sun, eye at 10 m and 50 m, with a
 //! boat-sized box in view. Writes PNGs (transient comparison images) to the given folder.
 //!

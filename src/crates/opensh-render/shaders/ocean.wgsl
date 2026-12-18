@@ -1,4 +1,4 @@
-// Ocean pass (documentation/rendering/ocean.md, "Ocean"): the sea surface from the wave grids of
+// Ocean pass (documentation/rendering/ocean/README.md, "Ocean"): the sea surface from the wave grids of
 // the caller's spectral wave model (documentation/ocean.md), drawn inside the forward pass
 // after opaque and masked geometry, before the sky.
 //
@@ -34,7 +34,7 @@ struct Ocean {
     // x: sub-grid slope variance, y: foam Jacobian threshold, z: whitecap coverage,
     // w: width of the foam ramp around the threshold (narrower on a calm sea).
     micro: vec4<f32>,
-    // The water look (ocean::WaterLook, documentation/rendering/ocean.md "Water look"):
+    // The water look (ocean::WaterLook, documentation/rendering/ocean/water-look.md "Water look"):
     // [0] lit body reflectance (linear, scaled to the frame's light), w = weight of the
     // smallest cascade's slopes in the shading normal; [1] dark body reflectance, w = crest
     // light strength; [2] reflectance straight down, at grazing angles, Fresnel exponent;
@@ -201,7 +201,7 @@ struct Wakes {
 // xy: corner of the map relative to the camera (x, z), z: texel size (m), w: 1 = in use.
 @group(1) @binding(7) var<uniform> hull_map: vec4<f32>;
 // The whitecaps' foam history round the camera (src/pass/ocean/foam_history.rs,
-// documentation/rendering/ocean.md "Foam rise and fade"): x the foam level kept, y the
+// documentation/rendering/ocean/shading.md "Foam rise and fade"): x the foam level kept, y the
 // folds' own level when it was stepped. Placed by ocean.whitecap[1].
 @group(1) @binding(8) var foam_history_tex: texture_2d<f32>;
 
@@ -294,7 +294,7 @@ const WATER_F0: f32 = 0.02;
 // Light through thin, sunlit wave crests (subsurface scattering, green-tinted).
 const CREST_COLOR: vec3<f32> = vec3<f32>(0.004, 0.030, 0.026);
 const FOAM_ALBEDO: f32 = 0.8;
-// Whitecaps (documentation/rendering/ocean.md "Whitecaps"): the fold is also read this
+// Whitecaps (documentation/rendering/ocean/shading.md "Whitecaps"): the fold is also read this
 // many mip levels coarser at the same point (a blurred fold), so a breaking crest's foam
 // lies in a soft halo round it; the halo counts this much. (Read 6 m either side along the
 // waves instead, a thin crest showed as two or three parallel dashes from above.)
@@ -634,7 +634,7 @@ const REFLECTION_MOSTLY_DEG: f32 = 10.0;
 // replaces up to 10 degrees. That ramp, 1 - smoothstep(0, 20 degrees, e), ended at 20
 // degrees: seen from above, a calm sea reflected nothing inside a cone of 70 degrees
 // round the point under the camera, a dark disc with a clear edge that followed the
-// camera (documentation/rendering/ocean.md, "Shading").
+// camera (documentation/rendering/ocean/shading.md, "Shading").
 const REFLECTION_TAIL: f32 = 2.5;
 
 // Mean reflectance of the sky in the water by the water look: the look's bias (the data's

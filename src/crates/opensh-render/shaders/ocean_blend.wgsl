@@ -1,4 +1,4 @@
-// Ocean grid blend (`documentation/rendering/ocean.md`, "Upload"): one mip level of the
+// Ocean grid blend (`documentation/rendering/ocean/grids.md`, "Upload"): one mip level of the
 // wave grids the ocean samples, blended from two grid sets in storage buffers:
 // `a + (b - a) * w` per texel, every cascade (array layer) at once. The sets' mip chains
 // were built on the CPU's sea worker; the box filter is linear, so blending each level

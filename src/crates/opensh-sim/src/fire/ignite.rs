@@ -253,7 +253,7 @@ impl IgnitionZone<'_> {
     }
 
     /// The zone's cargo explodes (twoteam/behaviour_spec_two_team.md 6.8 (A), corrected):
-    /// strength = half the box volume (m3) × a fixed factor ([`AMMO_FACTOR`] ammunition,
+    /// strength = half the volume (m3) of one data box ([`BurnZone::blast_volume`]) × a fixed factor ([`AMMO_FACTOR`] ammunition,
     /// [`FUEL_FACTOR`] fuel and custom) × a 60-140 % spread (seeded); reach =
     /// `CargoExplosionRange` × the factor × √(strength ÷ 100); the data's force multipliers are
     /// not used. The effect plays unscaled at the top centre of the box; a zone with no effect
@@ -275,8 +275,8 @@ impl IgnitionZone<'_> {
                     id,
                     Stream::CargoSpread.salt() + k as u64,
                 );
-        let volume = 8.0 * self.z.half.x * self.z.half.y * self.z.half.z;
-        let units = 0.5 * volume.max(0.0) * factor * spread;
+        // One box of the data, not the merged zone (`BurnZone::blast_volume`).
+        let units = 0.5 * self.z.blast_volume.max(0.0) * factor * spread;
         let strength = state.damage.scale.charge(units);
         let reach = table.cargo_explosion_range * factor * (units / 100.0).sqrt();
         events.push(SimEvent {
@@ -376,6 +376,7 @@ mod tests {
             compartment: None,
             effects,
             critical_chance,
+            blast_volume: 8.0,
         };
         state.fire.rows[id.index()] = Row::new(Arc::new(vec![zone]));
         (state, id)
@@ -484,7 +485,7 @@ mod tests {
         let (effect, size, reach) = blast.expect("the blast plays its effect");
         assert_eq!(effect, "#Splinter_explosion");
         // Reach = range x 2 x sqrt(strength / 100), strength = half the box volume x 2 x 0.6-1.4.
-        let volume = 8.0 * zone.half.x * zone.half.y * zone.half.z;
+        let volume = zone.blast_volume;
         let (lo, hi) = (0.6, 1.4);
         let at = |share: f64| 15.0 * 2.0 * (0.5 * volume * 2.0 * share / 100.0).sqrt();
         assert!(reach >= at(lo) - 1e-9 && reach <= at(hi) + 1e-9, "{reach}");

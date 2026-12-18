@@ -190,7 +190,7 @@ Third round (2026-12-14, same missions and measuring; `tools/local/sky2/`, local
 
 Changed: through twilight the sea's reflection sees the sky over the haze band and more of
 the glow, grey; the night water body in half the blue night ambient's hue; a sun below 20°
-in the data's sunlight hue, all of it from 4° (`documentation/rendering/ocean.md`,
+in the data's sunlight hue, all of it from 4° (`documentation/rendering/ocean/README.md`,
 `lighting.md`, `weather.md`). Unchanged (no box mean moved by 3 levels or more): the clear
 day 07–18 h, overcast, rain, storm, the fog levels at noon, wind 10, 03:00 and the dawn hull
 at 04:00, 19:00 overcast, the 22:00 storm, and the 13 under-water views (identical). Moved
@@ -288,7 +288,7 @@ hull, at 04:00 the orange dawn horizon). So the original shows glitter at 07:00 
 18 and 19 h: the "no glitter at 06–07 h" above was this, and no rule is needed. The 04:00
 south values in the second round were the north view.
 
-Changed (`documentation/rendering/ocean.md`, `weather.md`, `lighting.md`,
+Changed (`documentation/rendering/ocean/README.md`, `weather.md`, `lighting.md`,
 `documentation/rendering/effects/wakes.md`): the glint's soft cap falls towards steeper views; the clear day's haze
 has no sun forward-scattering (fog keeps it); the twilight glow's reflection is a warm grey;
 under a dry overcast deck with the sun high the sky pass draws the sky at 0.45 and the object

@@ -12,12 +12,14 @@ use opensh_sim::state::ClassParams;
 use opensh_sim::{Body, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitKind, step};
 use opensh_testkit::data_sets;
 
-/// Loss time (s after the first hit), mode, and when the mast went under.
-#[derive(Debug, Clone, Copy)]
+/// Loss time (s after the first hit), mode, when the mast went under, and the strengths of
+/// her own cargo or bunker blasts (`fire`, twoteam/behaviour_spec_two_team.md 6.8 (A)).
+#[derive(Debug, Clone, Default)]
 struct Outcome {
     lost: Option<f64>,
     mode: Option<LossMode>,
     under: Option<f64>,
+    blasts: Vec<f64>,
 }
 
 /// Torpedo hits (stock charge 2000, 4 m down, starboard side) at `hits` metres from
@@ -76,6 +78,15 @@ fn attack(class: UnitClass, hits: &[f64], seconds: f64) -> Outcome {
         }),
         mode: state.damage.loss_mode(ship),
         under,
+        blasts: events
+            .iter()
+            .filter_map(|e| match e.kind {
+                SimEventKind::CargoExploded { unit, strength, .. } if unit == ship => {
+                    Some(strength)
+                }
+                _ => None,
+            })
+            .collect(),
     }
 }
 
@@ -107,15 +118,16 @@ fn real_damage_stock_sinking_times() {
         // The slice merchant, two hits close together.
         ("KLS", &[10.0, 15.0], 900.0),
     ];
-    let mut results = Vec::new();
+    let mut results: Vec<Outcome> = Vec::new();
     for (name, hits, seconds) in cases {
         let o = attack(load(name), hits, seconds);
         println!(
-            "{name:14} {} hit(s): lost {:>9}, {:?}, under water {:>9}",
+            "{name:14} {} hit(s): lost {:>9}, {:?}, under water {:>9}, own blasts {:?}",
             hits.len(),
             minutes(o.lost),
             o.mode,
-            minutes(o.under)
+            minutes(o.under),
+            o.blasts.iter().map(|b| b.round()).collect::<Vec<_>>()
         );
         results.push(o);
     }
@@ -123,11 +135,22 @@ fn real_damage_stock_sinking_times() {
     // Dense cargo under within 3 min; general cargo survives at least 10 min; the tanker
     // floats for hours; the liner lasts hours on one hit and goes by the bow on two; small
     // escorts break and are gone within 5 min; the battleship capsizes in minutes.
+    // A hit that sets off her own bunker or tanks breaks a merchant: the blast (6.8 (A):
+    // half the volume of one data box, about one torpedo's effect for a merchant's bunker)
+    // falls whole on her hull, which one torpedo has already taken to two thirds. Then she
+    // is lost by the break within minutes (open: questions-for-analysis-team.md, B 6.8).
+    let afloat = |o: &Outcome, t: f64, what: &str| {
+        if o.blasts.is_empty() {
+            assert!(o.lost.is_none_or(|l| l > t), "{what}: {o:?}");
+        } else {
+            assert_eq!(o.mode, Some(LossMode::Break), "{what}: {o:?}");
+        }
+    };
     assert!(results[0].under.is_some_and(|t| t <= 180.0));
-    assert!(results[1].lost.is_none_or(|t| t > 600.0));
-    assert!(results[2].lost.is_none_or(|t| t > 600.0));
-    assert!(results[3].lost.is_none());
-    assert!(results[4].lost.is_none_or(|t| t > 3600.0));
+    afloat(&results[1], 600.0, "KLS");
+    afloat(&results[2], 600.0, "LL");
+    afloat(&results[3], f64::INFINITY, "T2");
+    afloat(&results[4], 3600.0, "liner");
     assert_eq!(results[5].mode, Some(LossMode::PlungeBow));
     for o in &results[6..8] {
         assert_eq!(o.mode, Some(LossMode::Break));

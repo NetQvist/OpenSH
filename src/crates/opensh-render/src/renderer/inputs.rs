@@ -6,7 +6,7 @@ use super::*;
 
 impl Renderer {
     /// Sets (or with `None` removes) the sea surface drawn in every following frame
-    /// (`documentation/rendering/ocean.md`, "Ocean"). Call it each frame with the wave grids for
+    /// (`documentation/rendering/ocean/README.md`, "Ocean"). Call it each frame with the wave grids for
     /// that frame's time; it prepares them (mips, variance tables) on this thread at once
     /// ([`Self::set_ocean_blend`] takes sets prepared elsewhere). `frame.origin` places
     /// the local frame in the world, so the waves stay fixed in the world wherever the
@@ -18,7 +18,7 @@ impl Renderer {
     }
 
     /// Sets (or with `None` removes) the sea surface as the blend of two grid sets prepared
-    /// off the render thread with [`Self::ocean_uploader`] (`documentation/rendering/ocean.md`,
+    /// off the render thread with [`Self::ocean_uploader`] (`documentation/rendering/ocean/grids.md`,
     /// "Upload"): cheap (the sets' texels are already on the GPU); the blend is made on the
     /// GPU only in frames that draw the sea. On an input error the previous surface is kept.
     pub fn set_ocean_blend(
@@ -29,7 +29,7 @@ impl Renderer {
     }
 
     /// Sets the sea's height scale by position (`opensh_core::sea_scale`; the weather's
-    /// fronts, `documentation/rendering/ocean.md`, "Sea by position"). Kept until set again.
+    /// fronts, `documentation/rendering/ocean/water-look.md`, "Sea by position"). Kept until set again.
     pub fn set_sea_scale(&mut self, scale: std::sync::Arc<opensh_core::sea_scale::SeaScale>) {
         self.ocean.set_sea_scale(scale);
     }

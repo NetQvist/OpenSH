@@ -1,5 +1,5 @@
 //! The sea: the scenario's weather as a wave field (`opensh-ocean`, ADR 0015), evaluated
-//! into grids for the renderer's ocean pass (`documentation/rendering/ocean.md`, "Ocean").
+//! into grids for the renderer's ocean pass (`documentation/rendering/ocean/README.md`, "Ocean").
 //!
 //! The grids, the [`SeaWorker`] thread (window) and synchronous [`evaluate`] (headless,
 //! deterministic) are shared with the viewer in `opensh_app::sea` and re-exported here;

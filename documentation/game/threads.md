@@ -104,6 +104,10 @@ the same unit whether its class was read ahead or (a miss, flagged) on the threa
 Held in that run: 31 classes, 0.7 MB of files plus every `.cfg` and the parsed unit files.
 The deck cargo table (`Sea/CargoDef.cfg`) is read with the patrol's catalogue at the start
 (`UnitCatalog::cargo_def`).
+A spawned unit reads nothing itself: a boat or ship's top for the aircraft (`asw::AswState::tops`)
+comes from its held light scene, and the searchlights' lamp records (`LampLibrary`, a scan of
+the library) are read once with the gun library, the first time a unit is fitted, and kept
+in the state (`SearchlightState::lamps`, not saved), not left to a cache that drops them.
 Coast defences are read ahead the same way: the worker builds its own `LandCatalog` and
 reads a land class's `data/Land` folder (`.eqp`, `.sim`, `.zon` and the model `.dat`, which a
 site's strength reads as bytes), and the damage zones table (`Zones.cfg`) at the start, so

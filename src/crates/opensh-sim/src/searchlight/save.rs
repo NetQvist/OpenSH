@@ -14,7 +14,7 @@ persist_struct!(Searchlight {
     cone_deg [if_saved],
     color [if_saved],
 } [skip: yaw, elev, trained, offset, dir, rate, level]);
-persist_struct!(SearchlightState { lights });
+persist_struct!(SearchlightState { lights } [skip: lamps]);
 
 #[cfg(test)]
 mod tests {
@@ -48,6 +48,7 @@ mod tests {
                     ..Searchlight::default()
                 },
             ],
+            lamps: None,
         };
         let mut back = SearchlightState::default();
         assert_eq!(crate::save::round_trip(&s, &mut back).unwrap(), None);

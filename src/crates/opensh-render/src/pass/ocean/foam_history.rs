@@ -1,4 +1,4 @@
-//! The whitecaps' foam history (`documentation/rendering/ocean.md`, "Foam rise and fade"):
+//! The whitecaps' foam history (`documentation/rendering/ocean/shading.md`, "Foam rise and fade"):
 //! a world-anchored map round the camera of the foam level the folds leave, so whitecap
 //! foam builds at the data's `SeaFoam.IncreaseSpeed` and fades at its `DecreaseSpeed` (a
 //! level a second; `ocean::WhitecapFoam::rise`, `fall`) instead of coming and going with

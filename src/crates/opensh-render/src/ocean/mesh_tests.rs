@@ -2,7 +2,7 @@
 //! polar grid, each vertex reading the cascades' mips at the level of its spacing, and the
 //! surface the rasteriser draws between the vertices. Checks that the sea drawn at a fixed
 //! world point does not depend on where the camera stands beyond the level of detail
-//! (`documentation/rendering/ocean.md`, "Geometry").
+//! (`documentation/rendering/ocean/grids.md`, "Geometry").
 
 use super::*;
 

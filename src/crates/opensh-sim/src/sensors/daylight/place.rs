@@ -33,7 +33,7 @@ pub const TWILIGHT_SPREAD_POWER: f64 = 2.0;
 /// sea beside it).
 pub const GLITTER_GAIN: f64 = 10.0;
 /// Mean square slope of the sea surface `a + b × wind (m/s)`: Cox & Munk (1954), the
-/// public figure the drawn sea's glitter also uses (`documentation/rendering/ocean.md`).
+/// public figure the drawn sea's glitter also uses (`documentation/rendering/ocean/README.md`).
 pub const SLOPE_VARIANCE: (f64, f64) = (0.003, 5.12e-3);
 
 /// The sky seen from one place at one instant.

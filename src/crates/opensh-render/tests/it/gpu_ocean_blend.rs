@@ -1,5 +1,5 @@
 //! The sea from grid sets prepared off the render thread and blended on the GPU
-//! (`documentation/rendering/ocean.md`, "Upload") looks like the sea from the same grids
+//! (`documentation/rendering/ocean/grids.md`, "Upload") looks like the sea from the same grids
 //! blended and prepared on the CPU (the path every frame took before).
 
 use crate::common::renderer;
@@ -191,7 +191,7 @@ fn gpu_hidden_world_draws_only_the_interface() {
 
 #[test]
 fn gpu_whitecap_foam_lingers_after_the_folds() {
-    // The foam history (`documentation/rendering/ocean.md`, "Foam rise and fade"): its step
+    // The foam history (`documentation/rendering/ocean/shading.md`, "Foam rise and fade"): its step
     // runs between frames on the effects clock; the first frame starts from the folds, so
     // it shows what the folds alone show, and later steps keep a picture.
     let Some(mut r) = renderer() else { return };

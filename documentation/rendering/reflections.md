@@ -2,7 +2,7 @@
 
 The sea mirrors hulls, buildings and the coast, not only the sky: a planar reflection pass
 draws the view mirrored at sea level into a picture the ocean shader reads, distorted by the
-waves, with the sky probe (`ocean.md`, "Shading": the atmosphere along the reflected ray)
+waves, with the sky probe (`ocean/shading.md`, "Shading": the atmosphere along the reflected ray)
 wherever the picture shows nothing. Code: `src/reflection.rs` (the mirrored view, CPU),
 `src/pass/reflection.rs` (the pass, the picture, the ocean's bind group 2),
 `shaders/forward.wgsl` and `shaders/terrain.wgsl` (`REFLECTION` override), `shaders/ocean.wgsl`

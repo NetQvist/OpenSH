@@ -524,18 +524,26 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
     }
 }
 
-/// The highest point of a model's parts above its origin (m); `None` when it has no part
-/// or the top is not above the waterline.
-fn model_top(m: &opensh_assets::Model) -> Option<f64> {
-    let top = m
-        .parts
+/// The highest point above its origin (m) of a unit's own model (the `.dat` file, the
+/// parsed scene the class's readers share, [`opensh_assets::shared::unit_scene`], which the
+/// patrol's read-ahead holds): every drawn node's mesh box placed through its node chain.
+/// Parts mounted from library files (guns, platforms) are not part of it
+/// (twoteam/behaviour_spec_two_team.md 11.5 (A): the box of the target's own main model;
+/// (A?) whether masts are in it: those the unit's file draws are). `None` without a model or
+/// when the top is not above the waterline.
+fn model_top(vfs: &Vfs, model: &str) -> Option<f64> {
+    let scene = opensh_assets::shared::unit_scene(vfs, model).ok()?;
+    let top = scene
+        .nodes
         .iter()
-        .map(|p| {
-            let opensh_core::bounds::Aabb { min: a, max: b } = p.mesh.bounds;
-            p.transform
-                .transform_point3(a)
-                .y
-                .max(p.transform.transform_point3(b).y)
+        .filter(|n| n.visible)
+        .filter_map(|n| {
+            let mesh = scene.mesh(n.mesh)?;
+            let place = crate::fire::data::node_transform(&scene, n.id)?;
+            mesh.positions
+                .iter()
+                .map(|&p| place.transform_point3(opensh_assets::frame::point(p)).y)
+                .reduce(f32::max)
         })
         .reduce(f32::max)?;
     (top > 0.0).then_some(f64::from(top))
@@ -551,7 +559,7 @@ fn load_floats(vfs: &Vfs, state: &mut SimState, id: UnitId) {
     }
     let model = state.class_of(id).model.clone();
     if !state.asw.tops.contains_key(&model)
-        && let Some(top) = crate::data::boat_model(vfs, &model).and_then(|m| model_top(&m))
+        && let Some(top) = model_top(vfs, &model)
     {
         state.asw.tops.insert(model.clone(), top);
     }

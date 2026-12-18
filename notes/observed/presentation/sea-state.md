@@ -47,7 +47,7 @@ slopes and fades over seconds. Neither unit nor meaning can be read from the dat
 ## OpenSH comparison
 
 The sea at these winds is fitted to the pictures (`documentation/ocean.md`, "Spectrum";
-`documentation/rendering/ocean.md`, "Whitecaps"):
+`documentation/rendering/ocean/shading.md`, "Whitecaps"):
 
 | Wind | Before: `H_s` / peak wavelength / whitecaps | Now |
 |---|---|---|

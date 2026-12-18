@@ -80,6 +80,29 @@ pub struct SubmarineFit {
     pub salvos: Vec<SalvoPreset>,
 }
 
+impl SubmarineFit {
+    /// Splits the tubes of a fit that came from the unit `.sim` alone (no
+    /// `[SUBMARINE_AMMOn]`: every tube a bow tube, no load) into bow and stern tubes by the
+    /// boat's model: `mouths` are the tube mouths numbered by side
+    /// ([`crate::physics::SubmarineParams::tube_mouths`]), a stern mouth lies aft of
+    /// midships (z > 0). The OAE and GWX VIIF list five tubes and the model's fifth door
+    /// opens aft, so it has four bow tubes and one stern tube. A fit from `Basic.cfg` is
+    /// kept as the data gives it.
+    pub fn split_by_model(&mut self, mouths: &[Option<[f64; 3]>]) {
+        let from_sim = self.aft_tubes == 0
+            && self.kinds.is_empty()
+            && self.tubes.iter().all(Option::is_none)
+            && self.slots == StoreSlots::default();
+        let stern = mouths.iter().flatten().filter(|m| m[2] > 0.0).count();
+        let tubes = usize::from(self.fore_tubes);
+        if !from_sim || stern == 0 || stern > tubes || mouths.len() != tubes {
+            return;
+        }
+        self.fore_tubes = (tubes - stern) as u8;
+        self.aft_tubes = stern as u8;
+    }
+}
+
 /// Places of a boat's torpedo stores: the `[SUBMARINE_AMMOn]` counts `ForeResIntern`,
 /// `ForeResExtra` (the bow room's extra reserves under the floor plates, part of the bow
 /// room's store), `AftResIntern`, `ForeResExtern`, `AftResExtern` *(data)*.

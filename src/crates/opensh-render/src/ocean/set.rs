@@ -1,5 +1,5 @@
 //! A set of wave grids prepared for the GPU off the render thread ([`OceanSet`]), and the
-//! blend of two sets a frame shows ([`OceanBlend`]; `documentation/rendering/ocean.md`,
+//! blend of two sets a frame shows ([`OceanBlend`]; `documentation/rendering/ocean/grids.md`,
 //! "Upload").
 //!
 //! The caller's sea worker builds an [`OceanSet`] once per evaluated grid set with an

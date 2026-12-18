@@ -135,6 +135,9 @@ impl Searchlight {
 pub struct SearchlightState {
     /// Lights, ships' and sites'.
     pub lights: Vec<Searchlight>,
+    /// The data set's lamps, held from the scenario's start so ships streamed in later
+    /// find them in memory ([`read_lamps`]; not saved, read again on a load).
+    pub lamps: Option<std::sync::Arc<LampLibrary>>,
 }
 
 /// A burning light, for the picture.
@@ -177,7 +180,7 @@ pub fn fit_unit(
         loadout: loadout.map(str::to_string),
         ..Default::default()
     };
-    let lamps = LampLibrary::shared(vfs);
+    let lamps = read_lamps(vfs, state);
     let nodes: Vec<(String, Option<Lamp>)> =
         opensh_assets::unit::select_equipment(&bytes, &options)
             .into_iter()
@@ -195,6 +198,17 @@ pub fn fit_unit(
             .with_lamp(lamp.as_ref()),
         );
     }
+}
+
+/// The data set's lamp library ([`LampLibrary::shared`]), read once and held in `state`: a
+/// scenario reads it with its guns (`guns::equip_units`), so the ships streamed in later
+/// read nothing on the simulation thread (`documentation/game/threads.md`).
+pub(crate) fn read_lamps(vfs: &Vfs, state: &mut SimState) -> std::sync::Arc<LampLibrary> {
+    state
+        .searchlights
+        .lamps
+        .get_or_insert_with(|| LampLibrary::shared(vfs))
+        .clone()
 }
 
 /// Registers the light of land site `site` (a searchlight site).

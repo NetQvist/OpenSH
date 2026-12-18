@@ -89,7 +89,7 @@
   origin) · Ry(−heading) · Rx(pitch) · Rz(−roll)` (bow = −Z, ADR 0011). The subtraction is
   done in `f64` against the camera's origin (orbit target or eye) before converting to
   `f32` (ADR 0013).
-- **Sea** (`sea.rs`): the renderer's ocean pass (`rendering/ocean.md`, "Ocean") fed with wave grids
+- **Sea** (`sea.rs`): the renderer's ocean pass (`rendering/ocean/README.md`, "Ocean") fed with wave grids
   from `opensh-ocean` (`ocean.md`, ADR 0015).
   - Sea state: a fully developed wind sea, `U₁₀` = the mission's `WindSpeed` (m/s),
     direction from `WindHeading`. Whether that heading is where the wind comes from or goes

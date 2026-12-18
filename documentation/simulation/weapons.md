@@ -28,7 +28,11 @@ the unit `.cfg` `[Salvo]` rows (`1=1,3,2,4`: 1-based tube numbers) in key order
 (`WeaponsState::salvos`; position n of the TDC's salvo knob). A salvo fires in tube order. Launch depth
 (`TorpLaunchMaxDepth`) and hull dimensions come from `physics` params. Stock VIIC 1940:
 4 bow + 1 stern tube loaded (G7a/G7e), reserve 6 + 1, external 1 + 1. Mod-only AI boats
-without `wpn_SubTorpedoSys` get no fit.
+without `wpn_SubTorpedoSys` get no fit. A boat no `[SUBMARINE_AMMOn]` lists (the OAE and GWX
+VIIF) has the `.sim`'s tubes and no load; when the class is added its stern tubes are those
+whose door lies aft of midships in the model (`SubmarineFit::split_by_model`: the VIIF 4 + 1,
+*data*, open question). The model's doors are numbered by side to match: the bow doors
+first, then the stern doors, each in the `.sim` order (`opensh_assets::tube_doors`).
 
 **Tubes.** A fit is registered per submarine class name (`WeaponsState::register_fit`)
 before spawning; `on_spawn` copies it. Tube indices: bow tubes first, then stern tubes.

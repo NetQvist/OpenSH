@@ -199,7 +199,7 @@ The id selects the environment colour and sky tables (`env.md`).
   `ReflBias`) and `EnvSim.Wind.WavesProperties` (four wind bands) from `data/scene.dat`;
   `wave_band(wind)` is the band in force.
 - The renderer's water look is made from both by `opensh_app::sea::WaterTables`
-  (`rendering/ocean.md`, "Water look").
+  (`rendering/ocean/water-look.md`, "Water look").
 
 ## Overview (`overview`)
 `ReliefOverview::open_map1` (12 samples per degree, 9.3 MB) and `open_map2` (60 per

@@ -33,7 +33,7 @@ Constants that observation could confirm, by priority: `open-values.md`.
     weather clutter are off by default, decoys last their `life_time`: twoteam/behaviour_spec_two_team.md
     2.13-2.15 (A).) M; `opensh-sim`, `opensh-ui`.
 20. **Rendering not yet drawn** (each file's "Not yet"): reflections of blended geometry,
-    particles and crests, refraction (`rendering/reflections.md`, `rendering/ocean.md`); under
+    particles and crests, refraction (`rendering/reflections.md`, `rendering/ocean/README.md`); under
     water the waterline meniscus and dark specks (`rendering/under-water.md`); volumetric clouds in the reflection and secondary view; with clouds Off the halo is still dimmed by the deck's mean sun transmittance; stock's volumetric clouds, all in the data's clouds fog, read as flat grey cut-outs (the flat layer shows soft wisps)
     (`rendering/clouds.md`), snow cover
     (`rendering/weather.md`);

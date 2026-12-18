@@ -1,5 +1,5 @@
 //! The sea for executables: a wave field (`opensh-ocean`, ADR 0015) evaluated into grids
-//! for the renderer's ocean pass (`documentation/rendering/ocean.md`, "Ocean").
+//! for the renderer's ocean pass (`documentation/rendering/ocean/README.md`, "Ocean").
 //!
 //! - **Window**: a [`SeaWorker`] thread runs the FFT (5–12 ms) off the render thread and
 //!   prepares each grid set for the GPU ([`OceanSet`]: mips, texels in the GPU's format,
@@ -13,7 +13,7 @@
 //! mapping; it can switch to this module (candidate, not done yet).
 //!
 //! [`WaterTables`] turns the data's environment tables into the renderer's
-//! [`WaterLook`] (`documentation/rendering/ocean.md`, "Ocean", "Water look").
+//! [`WaterLook`] (`documentation/rendering/ocean/water-look.md`, "Ocean", "Water look").
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

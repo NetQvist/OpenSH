@@ -150,7 +150,9 @@ impl Crew {
     }
 
     /// Shows the crew at sea; `highlight` is the man under the pointer or being dragged
-    /// ((compartment, man) as [`Crew::man_at`] gives).
+    /// ((compartment, man) as [`Crew::man_at`] gives); `selected` the room picked with a
+    /// press on its title, whose title check box is ticked (the selected look; the
+    /// highlighted look stays the pointer's).
     pub fn update(
         &self,
         ui: &Ui,
@@ -158,11 +160,16 @@ impl Crew {
         model: &HudModel,
         highlight: Option<(usize, usize)>,
         info: Option<usize>,
+        selected: Option<usize>,
     ) {
         let Some(crew) = model.crew.as_ref() else {
             return;
         };
         self.show(ui, state, crew, highlight, info, true);
+        for c in &self.compartments {
+            let on = selected.is_some() && Self::model_of(crew, c) == selected;
+            state.set_selected(c.title.0, on);
+        }
         let surfaced = !model
             .unavailable
             .contains(&crate::hud::model::Station::Bridge);

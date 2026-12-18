@@ -213,7 +213,7 @@ impl Renderer {
     }
 
     /// Sets how the sea's whitecaps build and look from the data's `EnvSim.SeaFoam`
-    /// (clamped; `documentation/rendering/ocean.md`, "Whitecaps"); kept until changed.
+    /// (clamped; `documentation/rendering/ocean/shading.md`, "Whitecaps"); kept until changed.
     pub fn set_whitecap_foam(&mut self, foam: crate::WhitecapFoam) {
         self.ocean.set_whitecap(foam);
     }
@@ -223,7 +223,7 @@ impl Renderer {
         self.ocean.look()
     }
 
-    /// Sets the sea's colours and reflectance (clamped; `documentation/rendering/ocean.md`,
+    /// Sets the sea's colours and reflectance (clamped; `documentation/rendering/ocean/water-look.md`,
     /// "Ocean", "Water look"); kept until changed. The game sets them from the data's
     /// environment tables as the sun moves.
     pub fn set_water_look(&mut self, look: WaterLook) {

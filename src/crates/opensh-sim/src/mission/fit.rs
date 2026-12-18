@@ -178,8 +178,11 @@ pub(crate) fn add_class_with_fit(
     load_fit: &mut impl FnMut(&str) -> Option<SubmarineFit>,
 ) -> ClassId {
     if matches!(class.params, ClassParams::Submarine(_))
-        && let Some(fit) = load_fit(&class.name)
+        && let Some(mut fit) = load_fit(&class.name)
     {
+        if let ClassParams::Submarine(sub) = &class.params {
+            fit.split_by_model(&sub.tube_mouths);
+        }
         state.weapons.register_fit(&class.name, fit);
     }
     state.add_class(class)

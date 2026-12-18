@@ -44,7 +44,7 @@ Four knowledge stores — do not mix them:
 - **Paths.** Inside `documentation/`, backticked paths are relative to `documentation/`
   (`simulation/core.md`); in `notes/`, relative to the note's folder or written from the
   repository root (`notes/formats/dat/README.md`). Markdown links are always relative to
-  the file. From code, cite repository-root paths (`documentation/rendering/ocean.md`) and
+  the file. From code, cite repository-root paths (`documentation/rendering/ocean/README.md`) and
   the section heading in quotes (`"Wakes"`).
 
 ### Adding a file

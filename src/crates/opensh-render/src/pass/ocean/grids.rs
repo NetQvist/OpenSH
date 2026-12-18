@@ -1,4 +1,4 @@
-//! The ocean's wave grids on the GPU (`documentation/rendering/ocean.md`, "Upload"): the
+//! The ocean's wave grids on the GPU (`documentation/rendering/ocean/grids.md`, "Upload"): the
 //! textures the ocean samples and the compute pass that blends two grid sets into them.
 //!
 //! Each [`OceanSet`] arrives with its texels in an upload buffer (written from the

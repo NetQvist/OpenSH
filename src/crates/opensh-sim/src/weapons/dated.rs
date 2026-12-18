@@ -33,11 +33,15 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
         let fit = fits
             .entry((class.to_ascii_lowercase(), year))
             .or_insert_with(|| {
-                load_submarine_fit(vfs, &class, year)
+                let mut fit = load_submarine_fit(vfs, &class, year)
                     .inspect_err(|e| {
                         tracing::warn!(%class, year, error = %e, "dated submarine fit not loaded");
                     })
-                    .ok()
+                    .ok()?;
+                if let ClassParams::Submarine(sub) = &state.class_of(id).params {
+                    fit.split_by_model(&sub.tube_mouths);
+                }
+                Some(fit)
             });
         if let Some(fit) = fit.as_ref() {
             state.weapons.refit(id, fit);

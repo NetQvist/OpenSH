@@ -41,7 +41,7 @@ Part of [the index](README.md); same conventions.
 - (2026-12-12)
 - observed by an agent playing the original stock game
 
-## `documentation/rendering/ocean.md`
+## `documentation/rendering/ocean/README.md`
 - (2026-12-11)
 - (2026-12-12)
 - (2026-12-12,

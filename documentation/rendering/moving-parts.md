@@ -200,7 +200,8 @@ Each tube's outer shutter and cap open and shut on the model with the simulation
 `wpn_SubTorpedoSys.Tubes[]` names, in the simulation's tube order: on the VIIC `…Door01_FRU`
 tube I starboard upper, `FLU` II port upper, `FRD` III starboard lower, `FLD` IV port lower,
 `B` V stern, `R` starboard and `L` port; a model without that list orders its door nodes bow
-first, upper before lower, starboard before port) and their keyframe tracks
+first, upper before lower, starboard before port; the doors are numbered by side as the
+simulation's tubes: the bow doors first, then the stern doors, each in the list's order) and their keyframe tracks
 (`anim::node_tracks_from_scene`), the tube's mouth (the cap's middle) and axis (−Z bow, +Z
 stern). `DoorRig::of` takes each door's node subtree with its scene instances.
 

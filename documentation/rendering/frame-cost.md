@@ -103,14 +103,14 @@ In the command room (the default start of a windowed mission), stock, by day: wo
 - **The sea's grid sets**: the sea worker makes a set every frame or two (about 45 a
   second), and each was a new 8.4 MB GPU buffer plus an 8.4 MB staging copy, freed again
   when the set went; the device's maintenance on the render thread paid for it. The set
-  buffers are now pooled (`ocean.md`, "Upload"): `encode` 0.1–0.3 ms lower in
+  buffers are now pooled (`ocean/grids.md`, "Upload"): `encode` 0.1–0.3 ms lower in
   alternating runs.
 - **The sea sets' bytes through the queue**: each set's 8.4 MB still went through
   `queue.write_buffer` (eight 1 MiB staging allocations a set, 45 sets a second, freed by
   the device's maintenance in the GPU timer's poll and in `queue.submit`). The worker now
   writes them into upload buffers kept mapped in a ring (`ocean::set::Staging`), the
   frame that first blends a set copies them on the GPU, and they are mapped again after
-  the submission (`ocean.md`, "Upload"). Without the remap (a new upload buffer a set)
+  the submission (`ocean/grids.md`, "Upload"). Without the remap (a new upload buffer a set)
   `encode` rose back by 1.4 ms; with the ring, `queue.submit` stays at 0.65–0.75 ms whether
   the worker writes the texels or not and whether the copies are recorded or not: what is
   left in it is not the sea.

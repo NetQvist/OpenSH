@@ -141,7 +141,8 @@ impl DoorLeaf {
 /// The door of one tube.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TubeDoor {
-    /// Tube index (the `.sim` order, as the simulation's tubes).
+    /// Tube index as the simulation's tubes: the bow doors first, then the stern doors, each
+    /// side in the `.sim` order.
     pub tube: usize,
     /// The tube points aft.
     pub stern: bool,
@@ -315,7 +316,8 @@ pub fn shade_shutters_as_hull(model: &mut Model, doors: &[TubeDoor]) -> usize {
 
 /// The tube doors of `model` (built from `dat_path`) with their tracks: from the `.sim`
 /// list `system`, else from the node names. A tube whose door nodes are missing or have no
-/// track is left out (logged).
+/// track is left out (logged). Numbered by side: the bow doors first, then the stern doors
+/// ([`TubeDoor::tube`]).
 pub fn tube_doors(
     vfs: &Vfs,
     cache: &mut AssetCache,
@@ -397,6 +399,15 @@ pub fn doors_from(model: &Model, tubes: &[TubeDoorNames], tracks: &[NodeTrack]) 
             mouth,
             axis: if stern { Vec3::Z } else { Vec3::NEG_Z },
         });
+    }
+    // Doors are matched to the simulation's tubes by side, not by list order: the bow
+    // tubes (`0..fore`) take the bow doors and the stern tubes the stern doors, each in the
+    // list's order. The listed boats of the three sets name their bow doors first, so this
+    // changes nothing there; a mod boat's list may not (OAE and GWX VIIF). A door left out
+    // above leaves no gap on its side.
+    out.sort_by_key(|d| (d.stern, d.tube));
+    for (i, d) in out.iter_mut().enumerate() {
+        d.tube = i;
     }
     out
 }

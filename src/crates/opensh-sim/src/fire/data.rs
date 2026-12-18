@@ -307,6 +307,12 @@ pub struct BurnZone {
     pub effects: Vec<ZoneEffect>,
     /// `Critical Chance` of a `Critical` zone ([`ZoneDef::critical_chance`]).
     pub critical_chance: f64,
+    /// Volume (m³) of the one box a cargo explosion of this zone sets off: the largest
+    /// `.zon` box merged into it (each box of the data is a zone of its own,
+    /// twoteam/answers_round3_detect.md AI 8.2 (A); the blast is sized by its own box,
+    /// behaviour_spec_two_team.md 6.8 (A)); a fallback zone's share of the hull
+    /// ([`fallback_zones`]).
+    pub blast_volume: f64,
 }
 
 impl BurnZone {
@@ -384,6 +390,7 @@ fn boxes_of(
                 .cloned()
                 .collect(),
             critical_chance: def.critical_chance,
+            blast_volume: box_volume(b.lo, b.hi),
         });
     }
     merge(raw)
@@ -445,7 +452,10 @@ pub fn placed_boxes(vfs: &Vfs, model: &str) -> Vec<PlacedBox> {
 }
 
 /// Engine-frame model transform of a node: its local transforms up the parent chain.
-fn node_transform(scene: &Scene, id: opensh_formats::container::ObjectId) -> Option<Mat4> {
+pub(crate) fn node_transform(
+    scene: &Scene,
+    id: opensh_formats::container::ObjectId,
+) -> Option<Mat4> {
     let mut node = scene.node(id)?;
     let mut m = opensh_assets::frame::local_transform(node.translation, node.rotation);
     for _ in 0..64 {
@@ -479,8 +489,14 @@ fn placed_box(m: Mat4, a: [f32; 3], b: [f32; 3]) -> (DVec3, DVec3) {
     (lo, hi)
 }
 
+/// Volume (m³) of the box between two corners.
+fn box_volume(lo: DVec3, hi: DVec3) -> f64 {
+    let s = (hi - lo).abs();
+    s.x * s.y * s.z
+}
+
 /// Merges boxes of one zone type that touch (within [`MERGE_GAP`]); order is kept by the
-/// first box of each group (deterministic).
+/// first box of each group (deterministic). A merged zone's blast keeps its largest box.
 fn merge(mut zones: Vec<BurnZone>) -> Vec<BurnZone> {
     let mut out: Vec<BurnZone> = Vec::new();
     for z in zones.drain(..) {
@@ -493,6 +509,7 @@ fn merge(mut zones: Vec<BurnZone>) -> Vec<BurnZone> {
                 let hi = (o.centre + o.half).max(z.centre + z.half);
                 o.centre = (lo + hi) / 2.0;
                 o.half = (hi - lo) / 2.0;
+                o.blast_volume = o.blast_volume.max(z.blast_volume);
             }
             None => out.push(z),
         }
@@ -528,10 +545,25 @@ pub fn boat_zones(class: &UnitClass, spans: &[Option<[f64; 2]>]) -> Vec<BurnZone
                 compartment: Some(i),
                 effects: Vec::new(),
                 critical_chance: 0.0,
+                blast_volume: 0.0,
             })
         })
         .collect()
 }
+
+/// The volume of one `.zon` box of a cargo kind as a share of length × beam × draught, for
+/// the fallback zones' blasts: (cargo, on a tanker, share). *Guesses* fitted to the stock
+/// ships' own boxes (per box, unmerged): fuel bunkers 0.008–0.03 of a merchant's (median
+/// about 0.02), warships' magazines mostly 0.005–0.05, a tanker's tanks 0.012–0.025 (T2) to
+/// 0.03–0.056 (the larger tanker), general cargo holds 0.06–0.14.
+pub const FALLBACK_BLAST_SHARE: [(ZoneCargo, bool, f64); 6] = [
+    (ZoneCargo::Fuel, false, 0.02),
+    (ZoneCargo::Fuel, true, 0.02),
+    (ZoneCargo::Ammo, false, 0.015),
+    (ZoneCargo::Ammo, true, 0.015),
+    (ZoneCargo::Custom, false, 0.09),
+    (ZoneCargo::Custom, true, 0.02),
+];
 
 /// Fallback zones for a class without burnable `.zon` boxes, from its hull and cargo kind
 /// (*guesses* in the data's values: holds and tanks are `Custom` cargo zones of 100 hit
@@ -539,7 +571,8 @@ pub fn boat_zones(class: &UnitClass, spans: &[Option<[f64; 2]>]) -> Vec<BurnZone
 /// points, small fire from 40 %), a fuel bunker of 100 hit points (multiplier 5) at the
 /// machinery space, warships ammunition bunkers of 50 hit points fore and aft).
 /// Submarines get their eight compartments (no fire, see `fire`); aircraft and torpedoes
-/// nothing.
+/// nothing. A cargo zone's blast is sized by one box of the data's size
+/// ([`BurnZone::blast_volume`], [`FALLBACK_BLAST_SHARE`]), not by the whole fallback space.
 pub fn fallback_zones(class: &UnitClass) -> Vec<BurnZone> {
     let (p, submarine) = match &class.params {
         ClassParams::Ship(p) => (p, false),
@@ -563,6 +596,12 @@ pub fn fallback_zones(class: &UnitClass) -> Vec<BurnZone> {
         compartment: None,
         effects: Vec::new(),
         critical_chance: 0.0,
+        blast_volume: (FALLBACK_BLAST_SHARE.iter())
+            .find(|(c, tanker, _)| {
+                *c == cargo && (*tanker == (CargoKind::of(p.unit_type, l) == CargoKind::Tanker))
+            })
+            .map_or(0.0, |(_, _, share)| share * l * b * t)
+            .min(len * 0.8 * b * 2.0 * h),
     };
     if submarine {
         let spans = crate::damage::equal_spans(l, &[true; 8]);
@@ -717,10 +756,13 @@ mod tests {
             compartment: None,
             effects: Vec::new(),
             critical_chance: 0.0,
+            blast_volume: 8.0,
         };
         let m = merge(vec![z(1, 0.0), z(1, 3.0), z(2, 3.0), z(1, 20.0)]);
         assert_eq!(m.len(), 3);
         assert_eq!(m[0].centre.x, 1.5);
         assert_eq!(m[0].half.x, 2.5);
+        // The merged zone's blast keeps one box, not the merged volume.
+        assert_eq!(m[0].blast_volume, 8.0);
     }
 }

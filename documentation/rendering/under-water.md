@@ -142,7 +142,7 @@ from the data ("From the data").
   sun's spot is widened (`UNDERSIDE_SUN_SPREAD` 0.01 slope variance) and bounded
   (`UNDERSIDE_SUN_MAX` 4, the hue kept). Wake foam overhead is a pale sheet in the data's
   `ShipWakeUnderWaterColor` (`effects/wake-foam-trail.md`, "Foam from below"); the
-  whitecaps are the same patches as seen from above (`whitecaps`, `ocean.md` "whitecaps",
+  whitecaps are the same patches as seen from above (`whitecaps`, `ocean/shading.md` "whitecaps",
   at their opacity there, `WHITECAP_OPACITY` 0.5) in the same colour and light, one foam
   layer with the wake's (the larger cover). Foam only lightens the water behind it, in that
   water's hue: its brightness against the water's at the surface (the mirror undimmed)
@@ -249,7 +249,7 @@ from the data ("From the data").
     surface. Now both fade alike ("The surface from below"); the price is a dimmer mirror
     under 10 m too (0.37 of its glow at 6 m, 0.22 at 9 m: the surface's streaks seen along
     the water are fainter), the wake's and the whitecaps' foam kept as bright as before.
-  - *From above*: the sea's reflection ended at 20° over the facet (`ocean.md` "Shading",
+  - *From above*: the sea's reflection ended at 20° over the facet (`ocean/shading.md` "Shading",
     the low angles' curve), so a calm sea showed a dark disc 2.75 camera heights in radius
     under the camera, the pale reflected sky beginning at its edge. The curve now has no
     end.

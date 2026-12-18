@@ -223,7 +223,14 @@ impl StationView {
             r.update(state, model, ps.radio_open);
         }
         if let Some(c) = &self.crew {
-            c.update(ui, state, model, ps.crew_highlight, ps.crew_info);
+            c.update(
+                ui,
+                state,
+                model,
+                ps.crew_highlight,
+                ps.crew_info,
+                ps.crew_selected,
+            );
         }
         // After the crew page, which hides the overlays' templates.
         if let Some(d) = &self.damage {

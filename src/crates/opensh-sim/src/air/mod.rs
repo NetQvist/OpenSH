@@ -257,7 +257,7 @@ struct Row {
     run: Run,
     attacks: u32,
     params: Option<Arc<AircraftParams>>,
-    /// The elevator's deflection in an attack dive (rad; `flight::fly_with`; not saved).
+    /// The elevator's deflection in an attack dive (rad; `flight::fly_with`).
     elevator: f64,
 }
 
