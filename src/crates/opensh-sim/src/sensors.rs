@@ -372,6 +372,14 @@ impl SensorState {
 }
 
 impl SensorState {
+    /// Puts the watches' and the acoustic sets' sweeping beams back at their start, as on a
+    /// boat set up from a save (answers_round5_detect AI 2.5 (A);
+    /// [`crate::SimState::apply_load_resets`]).
+    pub(crate) fn apply_load_resets(&mut self) {
+        self.watch_beams.fill(detect::Beam::default());
+        self.acoustic.reset_beams();
+    }
+
     /// Adds the row of a new unit.
     pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass) {
         self.tracks.push_row();

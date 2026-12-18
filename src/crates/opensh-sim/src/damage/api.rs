@@ -8,6 +8,14 @@ impl DamageState {
         self.rows.len()
     }
 
+    /// Forgets each boat's crush-depth spread, which a loaded game draws again at the save
+    /// time (twoteam/answers_round6_keeping.md DIV 8.5 (A?); [`crate::SimState::apply_load_resets`]).
+    pub(crate) fn apply_load_resets(&mut self) {
+        for row in &mut self.rows {
+            row.crush_spread = Drawn(None);
+        }
+    }
+
     /// The crew compartments of a unit that are destroyed or flooded to `share` of their
     /// capacity (`Row::ruined`).
     pub(crate) fn ruined_rooms(&self, id: UnitId, share: f64) -> Vec<crate::crew::Compartment> {

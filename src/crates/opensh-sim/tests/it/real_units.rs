@@ -112,7 +112,9 @@ fn real_units_type_viic() {
             assert_eq!(p.depths.crash, 70.0);
             assert_eq!(p.depths.periscope, 12.0);
             assert_eq!(p.ship.hull.length, 67.4);
-            assert_eq!(p.ship.mass, 761.0e3);
+            // The `.sim`'s 761 tonnes are long tons (twoteam/diving_spec_two_team.md 3.1,
+            // 9.5 (A), round 6).
+            assert_eq!(p.ship.mass, 761.0 * opensh_sim::physics::params::LONG_TON);
         }
     }
 }

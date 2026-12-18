@@ -404,6 +404,12 @@ impl AcousticState {
         }
     }
 
+    /// Puts every hydrophone and sonar beam back at its first sector, as on a boat set up
+    /// from a save (answers_round5_detect AI 2.5 (A); [`crate::SimState::apply_load_resets`]).
+    pub(crate) fn reset_beams(&mut self) {
+        self.beams.fill(Default::default());
+    }
+
     /// The player at the hydrophone orders its beam onto relative bearing `bearing`
     /// (radians clockwise from the bow; the sweep stops), or hands it back to the sound
     /// man's sweep (`None`): it turns there the shorter way by the true angle, through a

@@ -120,10 +120,11 @@ fn real_submarine_dive_angles() {
                  {back:.0} s, up {up:.1}°, highest keel {highest:.2} m",
                 p.depths.periscope
             );
-            // The ordered angle is the planes' aim, not a stop: the easing (pitch rate over
-            // the angle gap, twoteam/diving_spec_two_team.md 3.3 (A)) may run a fraction of
-            // a degree past it.
-            let cap = vertical::ORDERED_PITCH.to_degrees() + 1.0;
+            // The ordered angle is the planes' aim, not a stop: nothing holds a dive at 14°,
+            // and a steady bow-down moment settles beyond it, up to about 18° before the
+            // stern planes are at full (twoteam/answers_round7_dive.md r6dive DIV 3.3 / 9.5
+            // (A): a 16.1° peak is within diving_spec 3.3 / 5.1).
+            let cap = vertical::ORDERED_PITCH.to_degrees() + 4.0;
             assert!(down >= -cap, "{label} {name}: {down:.1}° bow down");
             assert!(up <= cap, "{label} {name}: {up:.1}° bow up");
             // Observed (2026-12-12): a stock VIIC from 10 kt about 20 s, a IXC from flank
@@ -305,11 +306,16 @@ fn real_periscope_head_at_periscope_depth() {
             );
             if label == "stock" && entry.class_name == "SSTypeVIIC" {
                 viic = true;
-                assert!((4.3..4.8).contains(&d.keel), "keel {:.2}", d.keel);
+                // The gauge's datum is the `.sim`'s surfaced draught, 4.8 m on the stock VIIC
+                // (twoteam/diving_spec_two_team.md 4.1 (A), round 6).
+                assert!((d.keel - 4.8).abs() < 0.01, "keel {:.2}", d.keel);
                 assert!((4.5..5.5).contains(&housed), "housed head {housed:.2}");
                 assert!((2.5..3.2).contains(&raised), "raised head {raised:.2}");
                 assert!((obs - raised).abs() < 0.5, "observation head {obs:.2}");
-                assert!((5.5..6.2).contains(&top), "tower top {top:.2}");
+                // The model's tower top over that datum: 5.45 m (the datum, not the model,
+                // moved down from the hull's 4.53 m keel; it still breaks the surface at
+                // about 10.2 m on the gauge, observed about 10.5 m).
+                assert!((5.3..6.2).contains(&top), "tower top {top:.2}");
                 assert!((p.tower_height() - top).abs() < 1e-12);
                 assert!(
                     (-2.0..-1.0).contains(&(top - scope)),

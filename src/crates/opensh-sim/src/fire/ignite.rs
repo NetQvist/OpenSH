@@ -240,11 +240,14 @@ impl IgnitionZone<'_> {
         events: &mut Vec<SimEvent>,
     ) -> Option<(FireKind, f64)> {
         // A box explodes once, when its own damage reaches whole, and only with cargo
-        // (twoteam/behaviour_spec_two_team.md 6.8 (A)).
-        if matches!(
-            self.what,
-            Holds::Ammo | Holds::Oil | Holds::Bunker | Holds::Cargo
-        ) && self.share >= 1.0
+        // (twoteam/behaviour_spec_two_team.md 6.8 (A)); only a box of the ship's own `.zon`:
+        // a stand-in hull's fallback zones have nothing to explode (6.8 (A), round 4).
+        if self.z.zone.is_some()
+            && matches!(
+                self.what,
+                Holds::Ammo | Holds::Oil | Holds::Bunker | Holds::Cargo
+            )
+            && self.share >= 1.0
             && !self.cooked
             && self.hit.is_some()
         {

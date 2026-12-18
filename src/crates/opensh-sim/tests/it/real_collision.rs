@@ -288,34 +288,46 @@ fn real_collision_bow_and_stern_rams_strike_different_zones() {
     }
 }
 
+/// A glancing blow does a fraction of a beam-on one's damage: the blow's damage is the
+/// energy both hulls lose in the bounce (twoteam/behaviour_spec_two_team.md 6.18 (A)), so
+/// it goes with the closing speed squared. Measured as the boat's integrity lost in the
+/// tick of the first contact: what she loses later is flooding through the struck
+/// compartments, which runs on with time at each set's own flooding rates (OAE's beam-on
+/// boat, with a hull of 2000 hit points, loses about half her structure in the blow and
+/// then floods; over a fixed window that hid the blows' ratio).
 #[test]
 #[ignore]
 fn real_collision_glancing_blow_against_beam_on() {
+    // Runs until the first contact; the integrity lost in that tick.
+    let blow = |mut w: World, seconds: f64| {
+        let mut t = 0.0;
+        while t < seconds && w.collisions().is_empty() {
+            w.run(0.05);
+            t += 0.05;
+        }
+        (w.collisions(), 1.0 - w.state.damage.integrity(w.boat))
+    };
     for (label, vfs) in data_sets() {
         // Beam-on: heading south onto the boat's side.
-        let mut beam = world(&vfs, ESCORT, 0.0, DVec3::new(0.0, 0.0, -120.0), PI, 12.0);
-        beam.run(40.0);
+        let beam = world(&vfs, ESCORT, 0.0, DVec3::new(0.0, 0.0, -120.0), PI, 12.0);
         // Glancing: 12° off the boat's course, closing on her side from astern.
         let a = 12.0f64.to_radians();
         let start = DVec3::new(-160.0, 0.0, -160.0 * a.tan() - 8.0);
-        let mut glance = world(&vfs, ESCORT, 0.0, start, FRAC_PI_2 + a, 12.0);
-        glance.run(60.0);
-        let lost = |w: &World| 1.0 - w.state.damage.integrity(w.boat);
+        let glance = world(&vfs, ESCORT, 0.0, start, FRAC_PI_2 + a, 12.0);
+        let ((cb, lb), (cg, lg)) = (blow(beam, 40.0), blow(glance, 60.0));
         println!(
-            "{label}: beam-on closing {:?} m/s, boat lost {:.3}; glancing closing {:?} m/s, \
-             lost {:.3}",
-            beam.collisions().first(),
-            lost(&beam),
-            glance.collisions().first(),
-            lost(&glance)
+            "{label}: beam-on closing {:?} m/s, the blow took {lb:.3}; glancing closing {:?} \
+             m/s, the blow took {lg:.3}",
+            cb.first(),
+            cg.first(),
         );
-        let (cb, cg) = (beam.collisions(), glance.collisions());
         assert!(!cb.is_empty() && !cg.is_empty());
         assert!(
             cg[0] < 0.5 * cb[0],
             "{label}: glancing closing {cg:?} vs {cb:?}"
         );
-        assert!(lost(&glance) < 0.5 * lost(&beam), "{label}");
+        assert!(lb > 0.0, "{label}: the beam-on blow did no damage");
+        assert!(lg < 0.5 * lb, "{label}: {lg:.3} vs {lb:.3}");
     }
 }
 
@@ -402,6 +414,8 @@ fn real_collision_save_round_trip_and_determinism() {
         };
         save::restore(&mut b.state, &SaveDoc::parse(&text).unwrap(), Some(&data))
             .unwrap_or_else(|e| panic!("{label}: {e}"));
+        // The run that goes on meets what a load re-makes on purpose (`documentation/saves.md`).
+        a.state.apply_load_resets();
         let diff = save::differences(&a.state, &b.state);
         assert!(diff.is_empty(), "{label}: {}", diff.join("\n"));
         a.run(20.0);

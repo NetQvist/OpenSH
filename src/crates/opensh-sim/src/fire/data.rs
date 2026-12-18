@@ -311,8 +311,8 @@ pub struct BurnZone {
     /// Volume (m³) of the box a cargo explosion of this zone sets off: its own `.zon` box
     /// (cargo boxes are never merged: each box of the data is a zone of its own,
     /// twoteam/answers_round3_detect.md AI 8.2 (A); the blast is sized by its own box,
-    /// behaviour_spec_two_team.md 6.8 (A)); a fallback zone's share of the hull
-    /// ([`fallback_zones`], *guess*: a stand-in hull has nothing to explode in the original).
+    /// behaviour_spec_two_team.md 6.8 (A)); 0 for a fallback zone, which never explodes
+    /// ([`fallback_zones`]).
     pub blast_volume: f64,
 }
 
@@ -558,28 +558,15 @@ pub fn boat_zones(class: &UnitClass, spans: &[Option<[f64; 2]>]) -> Vec<BurnZone
         .collect()
 }
 
-/// The volume of one `.zon` box of a cargo kind as a share of length × beam × draught, for
-/// the fallback zones' blasts: (cargo, on a tanker, share). *Guesses* fitted to the stock
-/// ships' own boxes (per box, unmerged): fuel bunkers 0.008–0.03 of a merchant's (median
-/// about 0.02), warships' magazines mostly 0.005–0.05, a tanker's tanks 0.012–0.025 (T2) to
-/// 0.03–0.056 (the larger tanker), general cargo holds 0.06–0.14.
-pub const FALLBACK_BLAST_SHARE: [(ZoneCargo, bool, f64); 6] = [
-    (ZoneCargo::Fuel, false, 0.02),
-    (ZoneCargo::Fuel, true, 0.02),
-    (ZoneCargo::Ammo, false, 0.015),
-    (ZoneCargo::Ammo, true, 0.015),
-    (ZoneCargo::Custom, false, 0.09),
-    (ZoneCargo::Custom, true, 0.02),
-];
-
 /// Fallback zones for a class without burnable `.zon` boxes, from its hull and cargo kind
 /// (*guesses* in the data's values: holds and tanks are `Custom` cargo zones of 100 hit
 /// points along the middle 70 % of the hull, deck cargo the stock `Load` zone (20 hit
 /// points, small fire from 40 %), a fuel bunker of 100 hit points (multiplier 5) at the
 /// machinery space, warships ammunition bunkers of 50 hit points fore and aft).
 /// Submarines get their eight compartments (no fire, see `fire`); aircraft and torpedoes
-/// nothing. A cargo zone's blast is sized by one box of the data's size
-/// ([`BurnZone::blast_volume`], [`FALLBACK_BLAST_SHARE`]), not by the whole fallback space.
+/// nothing. A fallback zone never explodes: a ship without boxes of her own (a stand-in
+/// hull) has nothing to explode (twoteam/behaviour_spec_two_team.md 6.8 (A), round 4); its
+/// cargo kind only says what burns and spills at a break (`ignite::break_fires`).
 pub fn fallback_zones(class: &UnitClass) -> Vec<BurnZone> {
     let (p, submarine) = match &class.params {
         ClassParams::Ship(p) => (p, false),
@@ -603,12 +590,7 @@ pub fn fallback_zones(class: &UnitClass) -> Vec<BurnZone> {
         compartment: None,
         effects: Vec::new(),
         critical_chance: 0.0,
-        blast_volume: (FALLBACK_BLAST_SHARE.iter())
-            .find(|(c, tanker, _)| {
-                *c == cargo && (*tanker == (CargoKind::of(p.unit_type, l) == CargoKind::Tanker))
-            })
-            .map_or(0.0, |(_, _, share)| share * l * b * t)
-            .min(len * 0.8 * b * 2.0 * h),
+        blast_volume: 0.0,
     };
     if submarine {
         let spans = crate::damage::equal_spans(l, &[true; 8]);

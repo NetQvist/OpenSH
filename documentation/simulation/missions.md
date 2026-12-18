@@ -116,7 +116,7 @@ year (`weapons::dated::equip_units`, after the class's fit of the scenario year;
 unit's model assembled for its fit date (`UnitView::fit_date`; `game/rendering.md`,
 "Models"), so the guns, radar and other `.eqp` gear shown are those the simulation fits.
 
-In the data most AI units carry an earlier date (`real_missions_fit_dates_and_air_groups`,
+In the data most AI units carry an earlier date (`real_missions_slow_fit_dates_and_air_groups`,
 every mission): stock 576 of 618 spawned AI units fitted for their `CfgDate` (576 earlier
 than the mission), OAE 163 of 179 (155), GWX 4988 of 5436 (4776).
 
@@ -176,7 +176,7 @@ multiplayer unit has one; multiplayer is out of scope), `NextWP` (always 0), ran
 (the campaign's spawner with its radius and formations; among the missions only GWX
 multiplayer files carry them), ordnance (read by `hazards`) and map notes (not shown yet). Anything else the parser does
 not take is logged once at load (`mission: keys not read`). Real data:
-`real_missions_keys_explained` (below).
+`real_missions_slow_keys_explained` (below).
 
 Real data (`tests/it/real_missions.rs`, release): every single mission loads. Stock 20 missions,
 328 units spawned (aircraft included), 24 held back (dormant groups and units), 6 skipped
@@ -249,7 +249,7 @@ academy and multiplayer mission of the three sets loads with its script; kinds l
 `real_missions_scripted_win_and_loss` (the stock battleship mission won by scripted torpedo
 hits on the objective's ship and lost by the boat being sunk; stock, OAE, GWX),
 `real_missions_spawn_event_enters_air_groups` (the stock air-cover mission's three air
-groups enter at 5 minutes), `real_missions_keys_explained` (every mission file of the three
+groups enter at 5 minutes), `real_missions_slow_keys_explained` (every mission file of the three
 sets but the campaign layers, stock 42 files, OAE 16, GWX 235: no key or section left
 unexplained; unknown kinds 0 / 0 / 0, unresolved names 0 / 0 / 20, triggers no event waits
 for 0 / 0 / 14, units placed by a radius 4 / 2 / 366),

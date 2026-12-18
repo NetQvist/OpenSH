@@ -1208,8 +1208,10 @@ mod tests {
             0.0,
             "all stop"
         );
-        // Spinning up with the engines, not at once.
-        let early = rpm_after(&mut st, id, EngineOrder::Slow, 0.5);
+        // Spinning up with the engines, not at once: a ship's screws follow the order
+        // within about a second (twoteam/behaviour_spec_two_team.md 1.13 (A); Slow's 0.4
+        // share in 0.4 s), so a fifth of a second in they are still on the way.
+        let early = rpm_after(&mut st, id, EngineOrder::Slow, 0.2);
         let slow = rpm_after(&mut st, id, EngineOrder::Slow, 60.0);
         assert!(early > 0.0 && early < slow, "spins up: {early} then {slow}");
         let full = rpm_after(&mut st, id, EngineOrder::Full, 60.0);

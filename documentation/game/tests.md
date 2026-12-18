@@ -139,7 +139,9 @@ radio reports the set offers; a boat stuck for 3 hours is towed on (counted). Af
 patrol: the history and office pages drawn and the next patrol loaded from the office.
 Checks: no panic, the clock advances, depth and course orders carried out, the patrol ends
 within `OPENSH_SOAK_MAX_DAYS`; save → load → continue at up to five points (left harbour,
-on station, attacking, dived, returning) compared table by table after 10 minutes of both;
+on station, attacking, dived, returning) compared table by table after 10 minutes of both
+(the patrol that goes on takes the load's resets too, `SimState::apply_load_resets`,
+`saves.md`, "Re-made at load");
 the heap per unit in play (first against last quarter); the wall time per simulated hour
 and, every 12 simulated hours, a tick's systems and the units at each detail level
 (`simulation/detail-levels.md`, "Detail levels"; `OPENSH_FULL_DETAIL=1` runs every unit at full

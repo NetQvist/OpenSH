@@ -367,10 +367,13 @@ fn gpu_wake_foam_from_below_fogs_with_distance() {
     };
     let bands: Vec<f32> = (0..8).map(|i| band(i * n / 16, (i + 1) * n / 16)).collect();
     eprintln!("wake from below, contrast by band (top = overhead): {bands:?}");
-    // (About 3.5 close overhead, 1.2 some 50 m off, 0.3 at the far end.)
+    // (About 11 overhead and over most of the trail, 8 near its end, 0.2 at the far end.)
+    // The view fades by the data's under-water fog distances
+    // (`documentation/rendering/under-water.md`), the foam gone where they end: the
+    // farthest band is fogged against the overhead one.
     assert!(bands[1] > 1.5, "the wake shows overhead: {bands:?}");
     assert!(
-        bands[6] < 0.5 * bands[1],
+        bands[7] < 0.5 * bands[1],
         "the far wake is fogged: {bands:?}"
     );
     assert!(bands[7] < bands[6], "the far wake is fogged: {bands:?}");

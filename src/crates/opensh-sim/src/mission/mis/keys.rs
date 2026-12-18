@@ -3,7 +3,7 @@
 /// Keys (`Kind.Key`, the kinds of `MisFile::unread_keys`) and section kinds (as in
 /// `MisFile::ignored`) that the mission loader knows and leaves to other readers or does
 /// not apply, with the reason. Survey and counts: `notes/formats/mis/sections.md`
-/// ("Mission script survey"); real-data test `real_missions_keys_explained`.
+/// ("Mission script survey"); real-data test `real_missions_slow_keys_explained`.
 pub const UNAPPLIED: &[(&str, &str)] = &[
     (
         "Mission.Briefing",

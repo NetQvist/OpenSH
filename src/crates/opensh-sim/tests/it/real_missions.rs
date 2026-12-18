@@ -874,7 +874,7 @@ fn every_mission(vfs: &Vfs) -> Vec<String> {
 /// their entry time (`notes/formats/mis/sections.md`, "Mission script survey").
 #[test]
 #[ignore]
-fn real_missions_keys_explained() {
+fn real_missions_slow_keys_explained() {
     for (label, vfs) in data_sets() {
         let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
         let paths = every_mission(&vfs);
@@ -932,7 +932,7 @@ fn real_missions_keys_explained() {
 /// (`documentation/simulation/missions.md`, "Fit date" and "Air groups").
 #[test]
 #[ignore]
-fn real_missions_fit_dates_and_air_groups() {
+fn real_missions_slow_fit_dates_and_air_groups() {
     for (label, vfs) in data_sets() {
         let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
         let (mut dated, mut earlier, mut ai, mut wingmen, mut flying) = (0, 0, 0, 0, 0);

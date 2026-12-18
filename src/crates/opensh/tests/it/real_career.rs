@@ -123,9 +123,21 @@ fn real_career_patrol_cycle() {
     }
     assert!(b.radio.iter().any(|(_, l)| l.contains("Return to")));
 
-    // Back to the base: the patrol ends, the career is saved with the next orders.
+    // Back to the base: the patrol ends when the captain opens the end page, which offers
+    // "Dock at" the base within 25 km (the request it sends, as the simulation thread hands
+    // it over after a tick; twoteam/behaviour_spec_two_team.md 4.4 (A): ending is always
+    // the player's choice, arriving alone ends nothing), and the career is saved with the
+    // next orders.
     teleport(&mut session, orders.departure_geo());
     session.run(&[], 5 * 20, |_| 0.0);
+    assert!(board(&shared).ended.is_none(), "ended without the end page");
+    if let Some(p) = session.patrol.as_mut() {
+        p.after_tick(
+            &mut session.state,
+            &[],
+            &[opensh_hud::game_hud::PatrolRequest::LeaveAtSea],
+        );
+    }
     let b = board(&shared);
     let end = b.ended.expect("the patrol ended in base");
     println!("{}", end.record.report());

@@ -20,7 +20,13 @@ data's keyboard file (keys 6–9) and the four red sectors of the telegraph dial
 astern has the largest astern fraction, so the most power, speed and battery drain. Ships
 use the stock table. The engine throttle follows the telegraph at the machinery's rate (below; a
 submarine's stop to flank in 0.5 s, *observed in the original stock game*, `notes/observed/handling/orders.md`). Until the
-first telegraph order a unit keeps its spawn speed (the helm shows the nearest step).
+first telegraph order a ship keeps its spawn speed (the helm shows the nearest step). A
+submarine starts with the data's way but her engines answer the step her telegraph shows,
+the nearest one (`step::step_submarine`, *our reading*: the start's engine order is a
+question for the analysis team): a boat spawned at 1 kt submerged shows Stop, her screws
+stand and she coasts against the resistance ahead alone (below; a stock-valued VIIC reads
+0 kn after about 60 s and is at rest after about 500 s, test `stop_at_spawn_coasts_to_rest`),
+and a stock VIIC spawned at 5 kt submerged shows Ahead One Third and settles at its 4.3 kn.
 `Command::Speed(m/s)` holds an exact speed instead: the throttle fraction is speed / the
 current plant's maximum (diesels surfaced, electric submerged, recomputed when the plant
 changes), clamped to the table's range (full astern … flank); `Helm::ordered_speed` keeps it
@@ -71,7 +77,10 @@ that holds the revolutions' steady speed `v_t = r·v_max` (the resistance there 
 over the speed through the water (at least 0.1 m/s), astern 0.9 of it (`SHIP_ASTERN`), held
 to the `.sim`'s `Propulsion.max_force` × the weight where that is not 0 (no stock, OAE or GWX
 ship holds one: all 0, so no cap). So a ship from rest gathers way quickly at first and then
-more slowly, and settles at the ordered speed. A computer-controlled ship's speed order asks
+more slowly, and settles at the ordered speed. A step never carries the speed across the
+revolutions' steady speed (*ours*): a stiff unit, much power on little mass (OAE's float
+planes on the water: 3.7 MW on 20 t for 2 kt), would otherwise overshoot it further each
+tick until the speed ran to infinity. A computer-controlled ship's speed order asks
 for the share its present speed needs plus one unit of throttle per m/s of error
 (`SHIP_SPEED_GAIN`), so a large change is taken at full revolutions until the speed comes
 near. A cargo ship (140 m, 14 225 t, 10 000 hp, with the hull's added mass) reaches 90 % of
@@ -104,8 +113,9 @@ fraction (`SUBMARINE_ASTERN_SPEED`, `SpeedDynamics::astern_speed`; *tuning* to t
 Back slow about 4 kn, Back standard 6, Back full 7, Back emergency 9 and the reversals from
 2 kn ahead; test `real_handling_response_stop_and_astern`).
 
-A unit spawned under way keeps its engines running even when an order arrives before its
-first update. Crash stop from flank to dead in the water (test `crash_stop_by_machinery`):
+A unit spawned under way keeps its way even when an order arrives before its first update
+(a ship its engines too). Run-down shafts stand still below 0.01 rpm (`step::REST_RPM`, *ours*),
+so a stopped boat shows no screw wash. Crash stop from flank to dead in the water (test `crash_stop_by_machinery`):
 106 m destroyer from 36 kt 60 s, 574 m (5.4 L); 140 m cargo ship from 16.5 kt 331 s,
 1441 m (10.3 L).
 

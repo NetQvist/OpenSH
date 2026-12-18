@@ -80,6 +80,8 @@ fn check(
     let parsed = t.elapsed();
     save::restore(&mut b, &doc, Some(data)).unwrap_or_else(|e| panic!("{label}: {e}"));
     let restored = t.elapsed();
+    // The run that goes on meets what a load re-makes on purpose (`documentation/saves.md`).
+    a.apply_load_resets();
     let diff = save::differences(a, &b);
     assert!(
         diff.is_empty(),

@@ -88,7 +88,15 @@ pub(super) fn ship_way(
     let next = v + (push - d.drag(v) - turn) * dt;
     // With the screws stopped the drag never carries her backwards.
     if r == 0.0 && (next * v < 0.0 || next.abs() < model::REST_SPEED) {
-        0.0
+        return 0.0;
+    }
+    // Never step across the revolutions' steady speed: a stiff unit (much power on little
+    // mass: OAE's float planes on the water, 3.7 MW on 20 t for 2 kt) would overshoot it
+    // further each tick until the speed ran to infinity (*ours*, as
+    // [`model::SpeedDynamics::step_turning`]; exact for small steps).
+    let target = r * d.max_speed;
+    if (v - target) * (next - target) < 0.0 {
+        target
     } else {
         next
     }
@@ -218,4 +226,31 @@ pub(super) fn step_battery(p: &SubmarineParams, row: &mut Row, b: &BatteryStep) 
         row.battery = (row.battery - rate * DT).max(0.0);
     }
     row.battery = row.battery.min(cap);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stiff unit (OAE's float plane on the water: 20.3 t, 3.7 MW for 2 kt) gathers way
+    /// to its top speed and holds it: the speed never runs away (the soak's NaN).
+    #[test]
+    fn stiff_ship_settles_at_its_top_speed() {
+        let plant = Propulsion {
+            max_speed: 1.028_888,
+            power: 3_728_500.0,
+            rpm: 85.0,
+        };
+        let d = SpeedDynamics::new(&plant, 20_321.0);
+        let mut body = Body::default();
+        for _ in 0..(60.0 / DT) as usize {
+            body.speed = ship_way(&d, 1.0, 0.0, &body, 13.1, DT);
+            assert!(body.speed.is_finite() && body.speed <= plant.max_speed + 1e-9);
+        }
+        assert!(
+            (body.speed - plant.max_speed).abs() < 1e-3,
+            "{}",
+            body.speed
+        );
+    }
 }

@@ -61,6 +61,8 @@ fn check(
     let mut loaded =
         saves::rebuild(vfs, &rules, None, &file).unwrap_or_else(|e| panic!("{label}: {e:#}"));
     let b = &mut loaded.scenario.state;
+    // The run that goes on meets what a load re-makes on purpose (`documentation/saves.md`).
+    state.apply_load_resets();
     let diff = opensh_sim::save::differences(state, b);
     assert!(
         diff.is_empty(),

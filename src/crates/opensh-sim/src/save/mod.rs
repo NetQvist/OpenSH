@@ -261,6 +261,8 @@ pub fn restore(
     load_subsystems(state, sim)?;
     check_row_counts(state, &rows)?;
     release_loaded(state);
+    // What a loaded game re-makes on purpose (`SimState::apply_load_resets`).
+    state.apply_load_resets();
     Ok(())
 }
 

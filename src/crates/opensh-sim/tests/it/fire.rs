@@ -139,8 +139,12 @@ fn a_boat_never_burns() {
     assert!(!state.fire.burning(boat));
 }
 
+/// A stand-in hull (no `.zon` boxes of her own: the fallback zones) has nothing to explode:
+/// her magazine zone taken to its whole hit points sets off no blast
+/// (twoteam/behaviour_spec_two_team.md 6.8 (A), round 4). The data's own boxes explode:
+/// `real_damage`, `real_breakup`.
 #[test]
-fn an_ammunition_bunker_explodes() {
+fn a_stand_in_hull_has_nothing_to_explode() {
     let (mut state, t) = scenario(7, ship_class("destroyer", 110.0, 11.0, 4.0, 2100.0, 4));
     let zone = state
         .fire
@@ -154,11 +158,8 @@ fn an_ammunition_bunker_explodes() {
     let ev = run(&mut state, 5.0, ev);
     assert_eq!(
         count(&ev, |k| matches!(k, SimEventKind::CargoExploded { .. })),
-        1
+        0
     );
-    // 50 hit points × 4 (stock `AmmoForceMultiplyer`) = 200 effect: a magazine blast that
-    // breaks a destroyer's back.
-    assert!(state.damage.posture(t).is_some_and(|p| p.broken));
 }
 
 #[test]

@@ -1267,6 +1267,9 @@ fn round_trip(
     let mut other = session_of(vfs, profile, land, loaded);
     // The restored game goes on from the save: the weather and the sea as saved.
     let mut copy = pilot.clone();
+    // The patrol that goes on meets what a load re-makes on purpose (the beams, the crush
+    // spread: `SimState::apply_load_resets`, `documentation/saves.md`).
+    session.state.apply_load_resets();
     // Caches the simulation fills again as it runs (the sea floor samples, the air bases
     // of the next streaming step) may differ right after loading; what counts is the state
     // after running on. The first differences are kept for the report.

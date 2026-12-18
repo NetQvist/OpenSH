@@ -136,8 +136,13 @@ fn real_merchants_acceleration_table() {
                 continue;
             };
             // Never instant: the constant-power law from rest (twoteam/
-            // behaviour_spec_two_team.md 1.13 (A); no data set holds a `max_force` cap).
-            assert!(full > 10.0, "{label} {name}: full after {full} s");
+            // behaviour_spec_two_team.md 1.13 (A); no data set holds a `max_force` cap), for
+            // ships of 1000 t or more (small craft such as GWX's junk are quick); 10 s at
+            // the boundary counts.
+            if p.mass < 1_000.0e3 {
+                continue;
+            }
+            assert!(full >= 10.0, "{label} {name}: full after {full} s");
             if p.unit_type != 101 && (3_000.0e3..=15_000.0e3).contains(&p.mass) {
                 medium.push((full, plus_one.unwrap_or(1200) as f64));
             }

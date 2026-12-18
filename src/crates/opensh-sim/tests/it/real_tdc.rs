@@ -425,20 +425,25 @@ fn failures(
     failed
 }
 
-/// The dated failure model (`weapons::reliability`, the observer's description, 2026-12-12):
-/// two periods split at 1943-07-01; the impact pistol fails 1/100 within 40° of square,
-/// 1/3 (early) or 1/20 (late) between 40° and 70°, always beyond (bounces); a circular run
-/// (1/200) misses as well. Cases: (date, degrees off square, `DudTorpedoes`, lowest and
-/// highest share failing over 200 shots, binomial spread included).
-const CASES: [(u32, f64, bool, f64, f64); 7] = [
-    (19410615, 0.0, true, 0.0, 0.06),
-    (19410615, 55.0, true, 0.22, 0.45),
-    (19410615, 80.0, true, 0.98, 1.0),
-    (19430915, 0.0, true, 0.0, 0.06),
-    (19430915, 55.0, true, 0.01, 0.12),
-    (19430915, 80.0, true, 0.98, 1.0),
+/// The dated failure model (`weapons::reliability`; twoteam/behaviour_spec_two_team.md 2.6,
+/// 2.7 (A)): the impact pistol fails 1/100 within 40° of square to the face it strikes,
+/// 1/3 (the early group: the T I family before 1 July 1943, the T II always) or 1/20 (the
+/// T I family from then on) between 40° and 69°, always beyond; the angle is taken to the
+/// face of the target's collision shape it strikes (2.20 (A); here the stand-in's hull box,
+/// its side). Cases: (date, degrees off square, `DudTorpedoes`, lowest and highest share
+/// failing over 200 shots for the G7a (T I) and for the G7e (T II), binomial spread
+/// included).
+#[allow(clippy::type_complexity)]
+const CASES: [(u32, f64, bool, [(f64, f64); 2]); 7] = [
+    (19410615, 0.0, true, [(0.0, 0.06); 2]),
+    (19410615, 55.0, true, [(0.22, 0.45); 2]),
+    (19410615, 80.0, true, [(0.98, 1.0); 2]),
+    (19430915, 0.0, true, [(0.0, 0.06); 2]),
+    // From July 1943 the T I family is in the middle group; the T II stays early.
+    (19430915, 55.0, true, [(0.01, 0.12), (0.22, 0.45)]),
+    (19430915, 80.0, true, [(0.98, 1.0); 2]),
     // The switch off: a quarter of the rates (1/12 early in the middle band).
-    (19410615, 55.0, false, 0.03, 0.16),
+    (19410615, 55.0, false, [(0.03, 0.16); 2]),
 ];
 
 #[test]
@@ -447,7 +452,7 @@ fn real_tdc_slow_dud_rates_by_period_and_angle() {
     for (label, vfs) in data_sets() {
         let t0 = Instant::now();
         let classes = load_torpedo_classes(&vfs).expect("torpedo classes");
-        for name in ["G7a_TI", "G7e_TII"] {
+        for (k, name) in ["G7a_TI", "G7e_TII"].into_iter().enumerate() {
             let class = classes
                 .iter()
                 .find(|c| c.name.eq_ignore_ascii_case(name))
@@ -455,7 +460,8 @@ fn real_tdc_slow_dud_rates_by_period_and_angle() {
                 .clone();
             let n = 200;
             let mut line = format!("{label} {name} impact @4 m:");
-            for (date, off, duds, lo, hi) in CASES {
+            for (date, off, duds, bounds) in CASES {
+                let (lo, hi) = bounds[k];
                 let (base, boat) = shooting_range(class.clone(), off.to_radians());
                 let failed = failures(&base, boat, date, (Pistol::Impact, 4.0), duds, n);
                 let rate = f64::from(failed) / n as f64;

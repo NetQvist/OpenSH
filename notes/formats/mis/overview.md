@@ -148,7 +148,7 @@ Held back (`DelayMin`) units and groups: 14 / 1 / 29. Nine GWX single missions h
 objective at all. No trigger, event or objective kind outside these occurs.
 
 Keys and names around the script (every `.mis` but the campaign layers, read from the
-bytes, 2026-12-15; scratch scripts, then `real_missions_keys_explained`):
+bytes, 2026-12-15; scratch scripts, then `real_missions_slow_keys_explained`):
 
 - No key outside the lists in [sections.md](sections.md) occurs. None of these exist in any
   set: a repeat count or interval on events, a zone shape other than the circle (with its
