@@ -238,6 +238,16 @@ Title label CREW/DAMAGE MANAGEMENT. Background: pale blue-grey blueprint-style d
   **New:** the exact box names, the date, CE/NO/WP tags, colour-coded crew figures, qualification badges.
 - HUD state: 4 Kts, 0 Port, 9 m, clock `13:48`.
 
+## Damage overlays on the mods' crew page (the observer, 2026-12-18)
+The observer's report on OpenSH with OAE, with a screenshot of the crew screen of a damaged
+boat: the damage overlays (an orange compartment shape with its countdowns, "01:00" and
+"04:34", and a small orange mark by the repair team's panel) were drawn near the page's top,
+over the plan's heading, and "should be over the submarine in the crew screen when
+damaged". Cause in OpenSH: the damage cfgs' y-up positions were read on the 768-high canvas
+while the mods' crew page is on the 1920 × 1080 one; now read on the page's canvas
+(`notes/content/rules/damage-page.md`). The monospace text block at the top left of the
+same screenshot was OpenSH's debug layout, open on purpose (not part of the screen).
+
 ## Mission orders (19:25:28)
 - Title label ORDERS. **No bottom HUD strip**; only the stations strip at the left edge is visible.
 - A desk scene: a cream document page (x 0.05–0.55, y 0.01–0.97) in blackletter-style letterhead

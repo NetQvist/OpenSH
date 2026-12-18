@@ -22,8 +22,11 @@ use crate::tree::{NodeIndex, Rect};
 
 /// Number of damage cfgs read (`damage_0` .. `damage_3`: Type II, VII, IX, XXI in stock).
 pub const BOAT_TYPES: usize = 4;
-/// The cfgs' canvas height (positions are y-up from its bottom edge).
-const CANVAS_HEIGHT: f32 = 768.0;
+/// The cfgs' canvas height (positions are y-up from its bottom edge). A mod's crew page
+/// on a taller canvas (OAE's and GWX's 1920 × 1080 pages) keeps them y-up, as
+/// [`crate::tree::UiTree::set_canvas`] moves its items: [`DamagePage`] shifts them down by
+/// the difference.
+const CANVAS_HEIGHT: f32 = crate::tree::Canvas::STOCK.height;
 /// Item id bases of the templates.
 const COMPARTMENT_BASE: u32 = 0x27A5_0000;
 const ICON_BASE: u32 = 0x27A6_0000;
@@ -272,6 +275,8 @@ pub(crate) struct DamagePage {
     silhouette: Option<ItemId>,
     team_target: Option<ItemId>,
     hammer: Option<ItemId>,
+    /// How far the page's canvas is taller than the cfgs' (0 on stock's 768-high page).
+    dy: f32,
 }
 
 impl DamagePage {
@@ -322,6 +327,7 @@ impl DamagePage {
                 d.systems.insert(slot, id);
             }
         }
+        d.dy = tree.canvas(page).height - CANVAS_HEIGHT;
         let pid = tree.layout.items[page].id.0 & 0xFF00_0000;
         d.silhouette = exists(pid | SILHOUETTE);
         d.team_target = exists(pid | TEAM_TARGET);
@@ -335,6 +341,12 @@ impl DamagePage {
             })
             .collect();
         d
+    }
+
+    /// A cfg rectangle on the page's canvas (the cfgs' positions are y-up from the bottom
+    /// edge of whichever canvas the page uses).
+    fn on_page(&self, r: Rect) -> Rect {
+        Rect::new(r.x, r.y + self.dy, r.w, r.h)
     }
 
     fn all_items(&self) -> impl Iterator<Item = ItemId> + '_ {
@@ -381,7 +393,7 @@ impl DamagePage {
             let p = pic.and_then(|i| s.pictures.get(i));
             state.set_visible(id, p.is_some());
             if let Some(p) = p {
-                state.set_canvas_rect(id, Some(s.rect));
+                state.set_canvas_rect(id, Some(self.on_page(s.rect)));
                 state.set_image(id, Some(p.path.clone()));
                 state.set_image_crop(id, Some(p.crop));
             }
@@ -454,7 +466,7 @@ impl DamagePage {
                 state.set_visible(id, false);
                 continue;
             };
-            let r = s.rect;
+            let r = self.on_page(s.rect);
             let rect = Rect::new(r.x, r.y + r.h * (1.0 - f), r.w, r.h * f);
             let c = p.crop;
             state.set_visible(id, true);
@@ -544,7 +556,7 @@ impl DamagePage {
             ] {
                 if let (Some(t), Some(r)) = (time, rects.get(&c.id)) {
                     out.push(DamageClock {
-                        rect: to_screen(r),
+                        rect: to_screen(&self.on_page(*r)),
                         text: if flooding {
                             clock_text(t)
                         } else {

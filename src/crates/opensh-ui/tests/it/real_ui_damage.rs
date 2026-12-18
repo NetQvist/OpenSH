@@ -245,3 +245,128 @@ fn real_ui_damage_silhouette_panel_opacity() {
         }
     });
 }
+
+/// Every boat type with every location damaged and taking water and every piece of
+/// equipment damaged.
+fn all_damaged(boat_type: usize) -> HudModel {
+    let mut m = model();
+    if let Some(c) = m.crew.as_mut() {
+        c.boat_type = boat_type;
+    }
+    m.damage = Some(DamageModel {
+        boat_type,
+        compartments: (0..=10u8)
+            .map(|id| DamageCompartmentModel {
+                id,
+                level: 1 + id % 3,
+                flooding: if (1..=8).contains(&id) { 0.6 } else { 0.0 },
+                repair_time: Some(754.0),
+                clock_time: Some(754.0),
+                flood_time: (1..=8).contains(&id).then_some(1300.0),
+                destroyed: false,
+                ..DamageCompartmentModel::default()
+            })
+            .collect(),
+        systems: (0..64u16)
+            .map(|slot| DamageSystemModel {
+                slot,
+                status: 1,
+                health: 0.5,
+                fitted: None,
+                ..DamageSystemModel::default()
+            })
+            .collect(),
+        team: Some(3),
+        team_order: None,
+        team_available: true,
+        team_power: 1.0,
+        estimate_hours: false,
+    });
+    m
+}
+
+/// The damage overlays sit on the cutaway on every set, boat type and screen shape: the
+/// compartment and flooding overlays and the countdowns inside the drawn cutaway, the
+/// equipment marks on it or at most a strip's height above (masts), the repair icons on the small silhouette.
+/// OAE's and GWX's crew pages are on the 1920 × 1080 canvas while the damage cfgs are
+/// y-up on the 768-high one (the observer, 2026-12-18: OAE's overlays drew at the page's
+/// top). Stills go to `tools/local/ui-hud/crewdamage/<set>-type<t>-<w>x<h>.png`.
+#[test]
+#[ignore]
+fn real_ui_damage_overlays_on_the_cutaway() {
+    use opensh_formats::menu::ItemId;
+    let dir = data::repo_root().join("tools/local/ui-hud/crewdamage");
+    std::fs::create_dir_all(&dir).expect("output folder");
+    data::par_data_sets(|label, vfs| {
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        for (w, h) in [(1920, 1080), (1440, 1080)] {
+            for t in 0..BOAT_TYPES {
+                let mut hud = Hud::new(&ui);
+                let m = all_damaged(t);
+                hud.update(&ui, m.clone());
+                let list = hud.draw(&mut ui, Viewport::new(w, h));
+                let img = raster::rasterize(&list, &ui.textures, w, h, [40, 60, 72, 255]);
+                crate::common::save_image(&dir.join(format!("{label}-type{t}-{w}x{h}.png")), &img)
+                    .expect("still");
+                let what = format!("[{label}] type {t} {w}x{h}");
+                let cut = hud
+                    .item_rect(&ui, ItemId(0x27A1_0001))
+                    .unwrap_or_else(|| panic!("{what}: cutaway drawn"));
+                // Equipment marks may stand above the strip (masts; the Type XXI's
+                // `[SUBS25]` lies wholly above it on every set): within a strip's height
+                // over it.
+                let inside = |r: &opensh_ui::tree::Rect, mast: bool| {
+                    let top = if mast { cut.y - cut.h } else { cut.y };
+                    r.x >= cut.x - 1.0
+                        && r.right() <= cut.right() + 1.0
+                        && r.y >= top - 1.0
+                        && r.bottom() <= cut.bottom() + 1.0
+                };
+                let mut seen = 0;
+                for (base, mast) in [
+                    (0x27A5_0000u32, false),
+                    (0x27A7_0000, false),
+                    (0x27A8_0000, true),
+                ] {
+                    for low in 1..=64u32 {
+                        if let Some(r) = hud
+                            .item_rect(&ui, ItemId(base | low))
+                            .filter(|r| r.w >= 1.0 && r.h >= 1.0)
+                        {
+                            seen += 1;
+                            assert!(
+                                inside(&r, mast),
+                                "{what}: {:#x} at {r:?}, cutaway {cut:?}",
+                                base | low
+                            );
+                        }
+                    }
+                }
+                assert!(seen >= 14, "{what}: {seen} overlays drawn");
+                let clocks = hud.damage_clocks(&ui, Viewport::new(w, h));
+                assert!(!clocks.is_empty(), "{what}: clocks");
+                for c in &clocks {
+                    assert!(
+                        inside(&c.rect, false),
+                        "{what}: clock {c:?}, cutaway {cut:?}"
+                    );
+                }
+                // The repair icons on the small silhouette.
+                let sil = hud
+                    .item_rect(&ui, ItemId(0x6700_0329))
+                    .unwrap_or_else(|| panic!("{what}: silhouette drawn"));
+                for low in 1..=11u32 {
+                    if let Some(r) = hud.item_rect(&ui, ItemId(0x27A6_0000 | low)) {
+                        assert!(
+                            r.x >= sil.x - 1.0
+                                && r.right() <= sil.right() + 1.0
+                                && r.y >= sil.y - 1.0
+                                && r.bottom() <= sil.bottom() + 1.0,
+                            "{what}: icon {low} at {r:?}, silhouette {sil:?}"
+                        );
+                    }
+                }
+            }
+        }
+    });
+}

@@ -18,6 +18,12 @@ Positions: `Pos=x,y,w,h` on a 1024 × 768 canvas, **y measured up from the botto
 sprite's top edge**: top-down y = 768 − y (Likely: with that reading the Type VII radio room
 `592,561,43,83` spans canvas rows 207–290, the bottom of the cutaway strip the layout places
 at rows 163–291, and every compartment and flooding sprite lands on the cutaway).
+OAE and GWX place the sprites as stock does (but GWX's snorkel) and put the crew page on
+the 1920 × 1080 canvas (wide items; the cutaway keeps `Pos=0,605`, rows 475–603 there): the
+positions stay y-up from the bottom edge, so on that page top-down y = 1080 − y, as for the
+page's own items (Likely: read so, every compartment and flooding sprite lands on the
+cutaway again, as the observer expects, `notes/observed/ui/stations.md`, "Damage overlays
+on the mods' crew page").
 
 | Section | Meaning | Contents |
 |---|---|---|

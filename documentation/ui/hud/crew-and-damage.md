@@ -106,7 +106,9 @@
   `HudModel.damage` (its locations the boat's own compartments: the Type II's and XXI's
   seven, no stern torpedo room, `simulation/damage.md` "Boat compartments") the crew page's overlay templates take the picture, crop and place of
   `data/Menu/cfg/game/damage_<boat_type>.cfg` (`UiState::set_image` with
-  `set_image_crop`): `[IDk]` compartment overlays in the damage colour (selected where the
+  `set_image_crop`; the cfg positions are y-up from the bottom edge of the page's canvas, so
+  on OAE's and GWX's 1920 × 1080 crew page they move down by 1080 − 768, as the page's items
+  and the tower pictures do: `DamagePage::on_page`): `[IDk]` compartment overlays in the damage colour (selected where the
   team works), `[ICONk]` the small repair silhouette's locations (hover and selected
   states; a click gives `DamageCommand::AssignTeam(Some(id))`, a click on the current
   order `AssignTeam(None)` = automatic), `[FLk]` flooding drawn from the bottom up to the
@@ -145,6 +147,12 @@
 Tests: `tests/it/real_ui_damage.rs` (ignored): the four damage cfgs parse on all sets and their
 pictures exist; a damaged Type VII draws its overlays, a click on the stern torpedo room
 of the silhouette sends the team, the clocks are placed.
+`real_ui_damage_overlays_on_the_cutaway`: on every set, boat type and at 1920 × 1080 and
+1440 × 1080, with every location damaged and flooding and all equipment damaged, the
+compartment and flooding overlays and the clocks lie inside the drawn cutaway, the
+equipment marks on it or at most a strip's height above it (masts; the Type XXI's
+`[SUBS25]` stands wholly above it in every set), the repair icons on the small silhouette;
+stills to `tools/local/ui-hud/crewdamage/`.
 `real_ui_damage_silhouette_panel_opacity`: the team's silhouette pictures load opaque in
 stock and OAE (`MatFlags=0x0`), keep their alpha in GWX (`0x21`).
 `tests/it/real_ui_crew_team.rs` (ignored, all three sets): the team title's badge left
