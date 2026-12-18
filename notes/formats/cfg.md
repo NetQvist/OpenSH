@@ -73,7 +73,7 @@ data (in `.log` Text values `;` is not used as comment, see `log.md`). Quoted st
 | `Terrain` | 3 / 3 / 3 | `Locations.cfg`, `TerMaps.cfg`, `Terrain.cfg` |
 | `Env`, `Sound`, `Museum` | 1 each | `Env/Env.cfg`, `Sound/Music/music.cfg`, `Museum/Media.cfg` |
 | `NavalAcademy`, `SingleMissions` | 10+20 / 5+7 / 15+37 | `Media.cfg` per lesson / mission language folder (loading screen map) |
-| `Media.cfg` `Path=` | | `x,y` points on the 1024x768 canvas; the file's own comment gives the default `59,690 250,690 550,690` (first point = the stock frame's top-left, last x about 12 % short of the frame's right edge: the same ratio in GWX's `211..749`). Stock/OAE lines are commented out (several other values with y 660/675/740 too); GWX's active museum line has y 1001, outside the canvas and not at its picture's frame (frame outline rows 964-997 of 1440), so its meaning is unclear |
+| `Media.cfg` `Path=` | | `x,y` points on the 1024x768 canvas; the file's own comment gives the default `59,690 250,690 550,690` (first point = the stock frame's top-left, last x about 12 % short of the frame's right edge: the same ratio in GWX's `211..749`). Stock/OAE lines are commented out (several other values with y 660/675/740 too); GWX's active museum line has y 1001, outside the canvas and not at its picture's frame (frame outline rows 964-997 of 1440), so its meaning is unclear; its x 211 is that frame's left edge on the 1024 canvas (`notes/observed/ui/loading-screens.md`, 2026-12-18) |
 
 ### Unit identity: how cfg ties to the other files
 A **unit** is a folder `data/<Type>/<Base>/` (Type in `Sea Air Land Submarine`; `Ordnance` units

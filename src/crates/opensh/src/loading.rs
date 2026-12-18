@@ -25,8 +25,11 @@
 //! B 10.5 (A; A? the observation's screen)). OpenSH scales the picture (ADR 0008), so it lays
 //! the route on the picture as the original does on the screen the data set's art is made
 //! for: `H` is the tallest page canvas of the data's layout (stock 768, the packs 1080;
-//! [`screen_lines`]). So stock's default line (690) lies on stock's frame, OAE's (690 at 1080
-//! lines) 378 down the picture inside OAE's frame, and GWX's (999) just under its frame. The
+//! [`screen_lines`]). So stock's default line (690) lies on stock's frame and OAE's (690 at 1080
+//! lines) 378 down the picture inside OAE's frame. The route's x counts on the picture's
+//! 1024-wide canvas, and the route is fitted to the frame found in the picture ([`lay_route`],
+//! [`frame_offset`]; ours, the observer's look): GWX's (999, its museum's 1001) would lie
+//! under and left of its frames, so its dots are centred in them. The
 //! dots keep their picture size (each dot's top-left corner on the curve, A); the end marker
 //! stands with its top-left corner `y` lines below the top of the picture, at its own 64 × 64
 //! size in the top-left corner of its 76 × 76 box, not stretched (A). Without a `Path` the
@@ -364,15 +367,86 @@ pub fn route_on_picture((x, y): (f32, f32), screen_h: f32, picture_h: f32) -> (f
     (x, y - (screen_h - picture_h))
 }
 
+/// How far (texels of the picture) a route may reach past its frame's sides before it is
+/// moved (ours: the curve's own rounding stays put).
+const FRAME_SLACK: f32 = 2.0;
+
+/// The route's dots on a loading picture `picture_w` pixels wide, for the data's screen
+/// `screen_h` lines high, each dot `dot` texels: the curve through `points` with x on the
+/// picture's 1024-wide canvas, scaled with the picture (so the data's first x, 59 or GWX's
+/// museum 211, is its frame's left edge in every set) and y by [`route_on_picture`]; then fitted
+/// to the picture's frame `frame` (its inside on the 1024 × 768 canvas, [`detect_frame`]) by
+/// [`frame_offset`]. One dot per picture pixel along the curve.
+pub fn lay_route(
+    points: &[(f32, f32)],
+    (picture_w, screen_h): (f32, f32),
+    dot: (f32, f32),
+    frame: Option<Bar>,
+) -> Vec<(f32, f32)> {
+    let k = picture_w.max(1.0) / CANVAS.0;
+    // The picture's screen part is its top 4:3.
+    let picture_h = picture_w * CANVAS.1 / CANVAS.0;
+    let on: Vec<(f32, f32)> = points
+        .iter()
+        .map(|&(x, y)| route_on_picture((x * k, y), screen_h, picture_h))
+        .collect();
+    let mut dots = curve_dots(&on);
+    if let Some((fx, fy, fw, fh)) = frame {
+        let (dx, dy) = frame_offset(&dots, dot, (fx * k, fy * k, fw * k, fh * k));
+        for d in &mut dots {
+            d.0 += dx;
+            d.1 += dy;
+        }
+    }
+    dots
+}
+
+/// The move (dx, dy, picture texels) that puts a route's dots (`dot` texels each, top-left
+/// corners at `dots`) into the picture's frame `frame` (its inside, x, y, w, h in texels):
+/// none where the dots' band has its middle inside the frame's rows and its ends within the
+/// frame's sides (stock's and OAE's routes); else the band's middle onto the frame's middle
+/// row, and the band moved sideways only as far as it takes to lie between the sides (its
+/// left end on the left side when it is wider). Presentation, the observer's choice
+/// (`notes/observed/ui/loading-screens.md`): by the rule alone GWX's routes lie under and
+/// left of its frames.
+pub fn frame_offset(dots: &[(f32, f32)], dot: (f32, f32), (fx, fy, fw, fh): Bar) -> (f32, f32) {
+    if dots.is_empty() {
+        return (0.0, 0.0);
+    }
+    let (mut x0, mut x1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+    for &(x, y) in dots {
+        x0 = x0.min(x);
+        x1 = x1.max(x + dot.0);
+        y0 = y0.min(y);
+        y1 = y1.max(y + dot.1);
+    }
+    let mid = (y0 + y1) * 0.5;
+    let dy = if (fy..=fy + fh).contains(&mid) {
+        0.0
+    } else {
+        fy + fh * 0.5 - mid
+    };
+    let dx = if x0 < fx - FRAME_SLACK {
+        fx - x0
+    } else if x1 > fx + fw + FRAME_SLACK {
+        (fx + fw - x1).max(fx - x0)
+    } else {
+        0.0
+    };
+    (dx, dy)
+}
+
 /// The route of a loading picture `picture_w` pixels wide on a screen `screen_h` lines high
-/// ([`screen_lines`]): the museum's `Media.cfg` `Path` when that file names `picture` and has
-/// an active one (GWX), else the built-in default `default` (white, no end marker), with its
-/// pictures loaded. `None` when the dot picture is missing.
+/// ([`screen_lines`]) with its frame `frame` ([`lay_route`]): the museum's `Media.cfg` `Path`
+/// when that file names `picture` and has an active one (GWX), else the built-in default
+/// `default` (white, no end marker), with its pictures loaded. `None` when the dot picture is
+/// missing.
 fn cfg_route(
     ui: &mut Ui,
     picture: &str,
     default: &str,
     (picture_w, screen_h): (f32, f32),
+    frame: Option<Bar>,
 ) -> Option<Route> {
     let from_cfg = ui.vfs.read(MUSEUM_CFG).ok().and_then(|bytes| {
         let named = Ini::parse(&bytes, Comments::Inline)
@@ -398,13 +472,8 @@ fn cfg_route(
             at: (x, y),
         })
     });
-    // The picture's screen part is its top 4:3.
-    let picture_h = picture_w * CANVAS.1 / CANVAS.0;
     Some(Route {
-        dots: curve_dots(&spec.points)
-            .into_iter()
-            .map(|d| route_on_picture(d, screen_h, picture_h))
-            .collect(),
+        dots: lay_route(&spec.points, (picture_w, screen_h), dot.1, frame),
         scale: CANVAS.0 / picture_w.max(1.0),
         color: spec.color,
         dot,
@@ -448,9 +517,10 @@ pub fn load_picture(ui: &mut Ui, path: &str, default_route: &str) -> Option<Pict
             for px in img.rgba.chunks_exact_mut(4) {
                 px[3] = 255;
             }
-            let frame = detect_frame(&img.rgba, img.width, img.height).unwrap_or(BAR);
+            let found = detect_frame(&img.rgba, img.width, img.height);
             let lines = screen_lines(ui);
-            let route = cfg_route(ui, path, default_route, (img.width as f32, lines));
+            let route = cfg_route(ui, path, default_route, (img.width as f32, lines), found);
+            let frame = found.unwrap_or(BAR);
             let texture = Texture::from_rgba(path, img.width, img.height, img.rgba);
             Some(Picture {
                 texture: ui.textures.insert(texture),
@@ -666,6 +736,80 @@ mod tests {
         // pixels, about 710 of the 1024 page, just under its frame (686-707).
         let (_, y) = route_on_picture((59.0, 999.0), 1080.0, 1080.0);
         assert!((y * 1024.0 / 1440.0 - 710.4).abs() < 0.1);
+    }
+
+    #[test]
+    fn the_dots_lie_centred_in_each_sets_frame() {
+        use opensh_app::profile::ProfileId;
+        // Each set's loading picture width, screen lines, dot size and the frame's inside
+        // measured in the pictures' texels (x, y, w, h; mission, career map and museum
+        // pictures share theirs except GWX's museum), with the route the set draws there.
+        let gwx_museum = "211,1001 500,1001 749,1001";
+        let cases = [
+            (
+                "stock",
+                1024.0,
+                768.0,
+                (16.0, 16.0),
+                (59.0, 690.0, 555.0, 14.0),
+                default_path(ProfileId::Stock),
+            ),
+            (
+                "oae",
+                1024.0,
+                1080.0,
+                (41.0, 36.0),
+                (59.0, 378.0, 532.0, 36.0),
+                default_path(ProfileId::Oae),
+            ),
+            (
+                "gwx",
+                1440.0,
+                1080.0,
+                (41.0, 18.0),
+                (80.0, 964.0, 753.0, 30.0),
+                default_path(ProfileId::Gwx),
+            ),
+            (
+                "gwx museum",
+                1440.0,
+                1080.0,
+                (41.0, 18.0),
+                (295.0, 966.0, 817.0, 30.0),
+                gwx_museum,
+            ),
+        ];
+        for (set, pw, lines, dot, (fx, fy, fw, fh), path) in cases {
+            let k = pw / CANVAS.0;
+            let frame = (fx / k, fy / k, fw / k, fh / k);
+            let dots = lay_route(&path_points(path).unwrap(), (pw, lines), dot, Some(frame));
+            let top = dots.iter().map(|d| d.1).fold(f32::MAX, f32::min);
+            let bottom = dots.iter().map(|d| d.1 + dot.1).fold(f32::MIN, f32::max);
+            let left = dots.iter().map(|d| d.0).fold(f32::MAX, f32::min);
+            let right = dots.iter().map(|d| d.0 + dot.0).fold(f32::MIN, f32::max);
+            let mid = (top + bottom) * 0.5;
+            assert!(
+                (mid - (fy + fh * 0.5)).abs() <= 1.5,
+                "{set}: dots' middle {mid}"
+            );
+            assert!(
+                left >= fx - 2.0 && right <= fx + fw + 2.0,
+                "{set}: {left}..{right}"
+            );
+        }
+        // Stock's and OAE's routes stay where the rule puts them.
+        let at = |lines, dot, frame| {
+            lay_route(
+                &path_points(default_path(ProfileId::Stock)).unwrap(),
+                (1024.0, lines),
+                dot,
+                Some(frame),
+            )[0]
+        };
+        let stock = at(768.0, (16.0, 16.0), (59.0, 690.0, 555.0, 14.0));
+        assert_eq!(stock, (59.0, 690.0));
+        let oae = at(1080.0, (41.0, 36.0), (59.0, 378.0, 532.0, 36.0));
+        assert_eq!(oae, (59.0, 378.0));
     }
 
     #[test]
