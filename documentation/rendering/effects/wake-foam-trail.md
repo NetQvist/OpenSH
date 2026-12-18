@@ -191,7 +191,16 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
   torpedo tracks). The game samples each unit's position every 5 s of simulation time and,
   while it turns, whenever its heading has changed by 6° (at most every 0.25 s;
   `opensh_present::effects`, `TRAIL_TURN_STEP`), so a hard-over boat gets a sample every 2 s and a
-  torpedo's gyro turn one every 6° of its arc; up to 128 samples a unit reach the renderer.
+  torpedo's gyro turn one every 6° of its arc; up to 128 samples a unit reach the renderer,
+  each with the heading the hull had there (`TrailPoint::heading`). The stern point of a
+  sample lies half a length astern of it along that heading, as the stern now lies along
+  the heading now (`stern_trail`): the rigid hull's own stern, so a laid point stays where it
+  was laid, whatever samples come after it, and a hull sliding sideways in a turn has its
+  stern where it was. (Taken along the chord to the next newer sample, the stern points moved
+  with each new sample and lay off the stern now by half a length times the drift angle:
+  the curve kinked behind the stern, its sweep jumped from frame to frame and the band
+  flashed out by up to 15 m in one frame, a round patch beside the stern;
+  `a_turning_trail_stays_where_it_was_laid_and_widens_smoothly`.)
   1. *Spline*: a cubic Hermite curve through the stern points `P_i` with Bessel tangents
      `m_i = normalize((d_i·c_(i−1) + d_(i−1)·c_i) / (d_(i−1) + d_i))` (`c` the unit chords,
      `d` their lengths: the slope of the parabola through three points parameterised by
@@ -203,8 +212,10 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
      the straight stays straight (a Catmull–Rom spline, even centripetal, bulged it by
      1.4 m at a torpedo's gyro turn) and a circle sampled every 35 m stays within 0.3 m of
      it (`a_circular_stern_path_gives_a_round_arc`, `a_torpedo_gyro_turn_keeps_its_short_arc`).
-  2. *Sweep*: with `κ₁`, `κ₂` the mean curvatures (turning over arc length) over half a hull
-     length before and after a point, `x = |κ₁ − κ₂|·L/2`, `sin β = x/√(1 + x²)`: where the
+  2. *Sweep*: with `κ₁`, `κ₂` the mean curvatures over half a hull length before and after a
+     point (the change of the hull's heading over that arc, the samples' headings
+     interpolated along the curve: fixed once laid, where the spline's own bend between
+     sparse samples changed as each new sample came in), `x = |κ₁ − κ₂|·L/2`, `sin β = x/√(1 + x²)`: where the
      turn changes the after body swings across its own path (the yaw rate the stern has to
      catch up, `Δω·(L/2)/U`); in a steady turn or straight it follows the path. The band
      there is wider by `w_sweep = 0.5·(0.5 L)·sin β` (the after body, half the length,
@@ -213,9 +224,11 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
      Within a quarter length of the curve's ends there is no path on one side to compare:
      no sweep there (the stern's own point in a steady turn laid a round patch wider than
      the band).
-  3. *Resampling*: by arc length, a point every `step` metres or every 6° of turning
-     (`MAX_STEP_TURN`), whichever comes first, `step = max(length/63, length/16)`, both
-     grown ×1.3 until the points fit the 64 of a wake: the same curve for fast and slow,
+  3. *Resampling*: by arc length, a point every `step` metres, every 6° of turning
+     (`MAX_STEP_TURN`) or every 0.04 of change in `sin β` (`MAX_STEP_SWEEP`: the widening is
+     drawn as the curve has it; points 30 m apart slid along the trail with the stern and
+     caught or missed its peak from frame to frame), whichever comes first, `step = max(length/63, length/16)`, both
+     grown ×1.3 (the sweep's step too) until the points fit the 64 of a wake: the same curve for fast and slow,
      long and short trails, an arc kept round, a straight trail in about 17 points. Age,
      speed and distance are carried along. For a surface hull, `turn_spread` uses
      signed curvature on this history to shift the strip outward and add the same

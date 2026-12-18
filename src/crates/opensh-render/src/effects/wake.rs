@@ -38,6 +38,8 @@ mod wash;
 pub(crate) use wash::*;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod turn_tests;
 
 /// Most wakes drawn at once (the nearest are kept).
 pub(crate) const MAX_WAKES: usize = 32;
@@ -56,6 +58,12 @@ pub(crate) const MAX_TRACK_POINTS: usize = 130;
 /// Largest change of direction between two packed trail points (rad, 6°): a turn keeps
 /// its arc, not a polygon of long chords.
 const MAX_STEP_TURN: f32 = 0.105;
+/// Largest change of the after body's sweep (`sin β`, [`curve_trail`]) between two packed
+/// trail points: the band's widening in a turn is drawn as the curve has it, not
+/// interpolated over a straight run's long step (30 m and more), whose points slide along
+/// the trail with the stern from frame to frame and so caught or missed the widening's
+/// peak (the band's edge jumped by metres from one frame to the next).
+const MAX_STEP_SWEEP: f32 = 0.04;
 /// Length of the after body that sheds foam, per hull length: swept sideways in a turn it
 /// widens the band it lays ([`curve_trail`]).
 const AFTER_BODY: f32 = 0.5;

@@ -638,12 +638,41 @@ fn pack_is_camera_relative_and_bounded() {
 }
 
 /// A stern track sampled every `dt` seconds for `n` samples, newest first: positions
-/// from `at(t)` with `t` the time before now.
-fn track(at: impl Fn(f32) -> Vec2, speed: f32, dt: f32, n: usize) -> Vec<(Vec2, f32, f32, f32)> {
-    (0..n)
-        .map(|i| {
+/// from `at(t)` with `t` the time before now, headings along the path (unwrapped).
+fn track(
+    at: impl Fn(f32) -> Vec2,
+    speed: f32,
+    dt: f32,
+    n: usize,
+) -> Vec<(Vec2, f32, f32, f32, f32)> {
+    let at = &at;
+    with_headings(
+        (0..n).map(|i| {
             let t = i as f32 * dt;
             (at(t), t, 0.0, speed)
+        }),
+        at,
+    )
+}
+
+/// The samples `(position, age, 0, speed)` of the path `at(age)` with the heading the
+/// hull had along it there, unwrapped from the newest on.
+fn with_headings(
+    samples: impl Iterator<Item = (Vec2, f32, f32, f32)>,
+    at: impl Fn(f32) -> Vec2,
+) -> Vec<(Vec2, f32, f32, f32, f32)> {
+    let mut last: Option<f32> = None;
+    samples
+        .map(|(p, t, d, speed)| {
+            // Forward in time is towards the younger end.
+            let f = (at(t - 0.01) - at(t + 0.01)).normalize();
+            let h = f.x.atan2(-f.y);
+            let h = last.map_or(h, |l| {
+                l + (h - l + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                    - std::f32::consts::PI
+            });
+            last = Some(h);
+            (p, t, d, speed, h)
         })
         .collect()
 }
@@ -801,11 +830,10 @@ fn a_torpedo_gyro_turn_keeps_its_short_arc() {
     let now = t_arc + run;
     let mut times: Vec<f32> = (0..=12).map(|k| t_arc * k as f32 / 12.0).collect();
     times.extend((1..=4).map(|k| t_arc + 5.0 * k as f32));
-    let tr: Vec<_> = times
-        .iter()
-        .rev()
-        .map(|&s| (path(s), now - s, 0.0, v))
-        .collect();
+    let tr = with_headings(
+        times.iter().rev().map(|&s| (path(s), now - s, 0.0, v)),
+        |age| path(now - age),
+    );
     let c = curve_trail(&tr, 7.0, MAX_POINTS_PER_WAKE);
     let on_arc = c.iter().filter(|p| now - p.age < t_arc - 0.1).count();
     assert!(on_arc >= 10, "{on_arc} points on the arc");
