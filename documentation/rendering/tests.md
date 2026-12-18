@@ -67,3 +67,10 @@
   greys the zenith and the storm draws its particles, a moonlit night is dark with a bright
   moon disc, stars are sparse points in clear weather; `tests/it/stress_weather.rs`
   (`stress_weather_cost`, see "Weather and night"); viewer: `--clock` parsing.
+- Volumetric clouds (`clouds.md`, "Tests"): unit tests in `pass/clouds/tests.rs` and
+  `pass/clouds/blue_noise.rs` (the scattering octaves' energy bound, the march rules, what
+  counts as a jump, the blue noise's spectrum); GPU tests `tests/it/gpu_clouds.rs`
+  (`gpu_clouds_*`): no holes in overcast and storm, the weather's change without a step,
+  the Beer shadow map against the view's march, no ghost after a cut and little while
+  turning, the clouds in the sea's reflection and the secondary view, the fogged volume as
+  opaque as the flat layer; `stress_weather_volumetric_clouds_cost` (`clouds.md`, "Cost").

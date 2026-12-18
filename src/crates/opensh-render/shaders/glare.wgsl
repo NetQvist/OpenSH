@@ -123,7 +123,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let el = degrees(asin(clamp(dir.y, -1.0, 1.0)));
     let behind = mix(pic.rgb * pic.a, band, ds_band(el));
     var seen = in.seen;
-    if wx_layer_on() && sun.y > 0.0 {
+    if wx_volume_sky_on() && sun.y > 0.0 {
+        // The volumetric clouds in front of the sun (their panorama's transmittance there).
+        seen *= wx_volume_transmittance(sun);
+    } else if wx_layer_on() && sun.y > 0.0 {
         // The data's cloud layer in front of the sun (its opacity there, blurred).
         seen *= 1.0 - clamp(wx_layer_level(wx_dome_uv(frame.camera_pos.xz, sun), 3.0).a, 0.0, 1.0);
     }

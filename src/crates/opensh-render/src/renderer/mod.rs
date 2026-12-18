@@ -61,6 +61,7 @@ use crate::weather::{
 };
 use resources::{MarkTextures, SkyTextures};
 
+mod clouds;
 mod create;
 mod frame;
 mod graphics;
@@ -80,6 +81,7 @@ use create::{CorePasses, FrameBinds, Standins, flat_texel};
 use frame::FrameOutput;
 use prepare::{FrameScratch, FrameView};
 
+pub use clouds::CloudMaps;
 pub use morph::{MorphDesc, MorphHandle, MorphKind, MorphPoseDesc, MorphTarget, MorphTargetKind};
 pub use secondary::{MAX_SECONDARY_SIZE, SecondaryView, SecondaryWorld};
 
@@ -533,7 +535,14 @@ impl Renderer {
             sky_luts,
             frame_bind_group,
             reflection_frame_bind_group,
-        } = FrameBinds::new(&ctx, &passes, &standins, &sky_textures, &mark_textures);
+        } = FrameBinds::new(
+            &ctx,
+            &passes,
+            &standins,
+            &sky_textures,
+            &mark_textures,
+            &clouds,
+        );
         let instance_buffer = Self::create_instance_buffer(device, 256);
         let sampler_repeat = create_sampler(device, wgpu::AddressMode::Repeat, graphics.anisotropy);
         let sampler_clamp =

@@ -222,13 +222,15 @@ ocean shaders also get `shaders/atmosphere.wgsl`, the GPU copy of the atmosphere
 every pass shader also gets `shaders/weather.wgsl`, see "Weather and night"; in front of all
 of them comes `shaders/common.wgsl`: `PI`, the sRGB conversions, `luminance` and the GGX
 terms, which stand-alone post-process shaders take through `with_common!`): the `Frame`
-uniform (`gpu::FrameUniforms`, 20 528 bytes, so it needs a uniform binding over 16 KB, as
+uniform (`gpu::FrameUniforms`, 20 560 bytes, so it needs a uniform binding over 16 KB, as
 every desktop adapter has: camera, sun, ambient, cascade matrices and splits, sky ray matrix,
 sky inputs, water, weather block of 17 vec4, the point lights (up to 64 with their two
 grids, `lighting.md`, "Point lights"), 8 wet hull boxes ("Sinking ships"), hull marks, fog
 patches), the shadow map
 (`texture_depth_2d_array` + comparison sampler), the two sky tables (+ linear sampler) and
-the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler).
+the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler); the volumetric clouds'
+Beer shadow map and panorama (bindings 16, 17, `clouds.md`; placed by the uniform's
+`cloud_volume` block, all zero with the flat clouds).
 
 1. **Batching** (`batch.rs`): instances are resolved to pipeline key (pass part, double-sided),
    material and mesh, and culled ("Culling"): only those in view are sorted into the view's

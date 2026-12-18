@@ -82,6 +82,7 @@ impl Renderer {
         }
         self.camera_under_water =
             frame_uniforms.water[1] > 0.5 && camera.position.y < frame_uniforms.water[0];
+        frame_uniforms.cloud_volume = self.prepare_clouds(v, &frame_uniforms);
         // What an eye under water sees is stored pre-exposed by the daylight's fade to its
         // depth (`UnderwaterLook::eye_gain`): the 16-bit float targets hold the glow of
         // any depth, and the meter sees it in its range.

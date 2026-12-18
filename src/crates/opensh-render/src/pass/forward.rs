@@ -140,6 +140,10 @@ impl ForwardPass {
                 texture_entry(14, true),
                 // The data's caustics picture (forward.wgsl, with the cloud sampler).
                 texture_entry(15, true),
+                // The volumetric clouds' Beer shadow map and panorama (weather.wgsl
+                // `wx_volume_*`; pass/clouds.rs).
+                texture_entry(16, true),
+                texture_entry(17, true),
             ],
         });
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

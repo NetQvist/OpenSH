@@ -134,8 +134,8 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
   (each weather type's texture mapped as the data's cloud dome maps it, `weather.md`
   "Clouds from the data"), seen through the fog along the view (the data's clouds fog ends
   lie inside the cloud dome), in front of the sun disc; with the volumetric clouds the
-  deck fades into the fog towards the horizon by its cover. The sea reflects the layer by
-  `CloudsReflection` and its glint takes the tables' `SunReflectColor` (`ocean/README.md`). The
+  deck fades into the fog towards the horizon by its cover. The sea reflects the layer (or
+  the volume's panorama, `clouds.md`) by `CloudsReflection` and its glint takes the tables' `SunReflectColor` (`ocean/README.md`). The
   picture itself is not fogged (the data's sky fog ends
   lie beyond the far distance) but in rain or snow, veiled towards the band's colour by
   the precipitation's own mist along the view (a drizzle a little, a storm wholly: the

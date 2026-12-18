@@ -1,42 +1,74 @@
-//! Volumetric clouds pass (`documentation/rendering/clouds.md`): the main view's cloud layer
-//! ray-marched at half resolution (`shaders/clouds.wgsl` `fs_march`), then blended with the
-//! reprojected previous result (`fs_resolve`) into one of two history pictures, which the sky
+//! Volumetric clouds pass (`documentation/rendering/clouds.md`): the cloud layer ray-marched
+//! for a view (`shaders/clouds_march.wgsl` `fs_march`) and built up over frames from the
+//! reprojected previous result (`fs_resolve`) into a half-resolution picture, which the sky
 //! pass composites over the sky (`sky.wgsl` `sky_clouded`). Recorded before the forward
-//! pass. The tiling noise volumes are made once on the GPU (`shaders/cloud_noise.wgsl`).
+//! pass. Three such views ([`view::CloudView`]): the main view, the secondary view, and a
+//! panorama round the main camera that the sea's reflection reads; and the Beer shadow map
+//! marched towards the light ([`shadow::ShadowMap`]) for the clouds' shadows and the fog's
+//! light shafts. The panorama and the shadow map are bound in the frame group
+//! (`weather.wgsl` `wx_volume_*`, [`CloudsPass::volume_views`]). The tiling noise volumes are
+//! made once on the GPU (`shaders/cloud_noise.wgsl`), the jitter's blue noise once on the
+//! CPU ([`blue_noise`]).
 //!
 //! A frame with the same inputs as the last (a still re-rendered: headless screenshots)
 //! keeps the last picture, so it is drawn alike; a frame without a usable history (the
-//! first, after a cut or a resize) marches with more steps and filters the result.
+//! first, after a cut, a resize or a jump of the weather) marches every pixel with more
+//! steps and filters the result.
 
-use glam::{DVec3, Mat4, Vec3};
+use glam::{DVec2, DVec3, Vec3};
 use wgpu::util::DeviceExt;
 
 use super::{sampler_entry, texture_entry, uniform_entry};
 use crate::camera::Camera;
 use crate::weather::{CloudVolume, WeatherUniforms};
 
+mod blue_noise;
+mod noise;
+mod pano;
+mod shadow;
+#[cfg(test)]
+mod tests;
+mod view;
+
+pub(crate) use shadow::EXTENT_M as SHADOW_EXTENT_M;
+use shadow::ShadowMap;
+use view::{CloudView, Projection, ViewPlan};
+
 /// The march's picture: rgb the clouds' light, a their transmittance.
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// r the share hidden weighted by the air in front, g the mean distance (km).
 const AUX_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
-/// Edge of the base noise volume and of the detail noise volume (texels).
-const BASE_NOISE_SIZE: u32 = 64;
-const DETAIL_NOISE_SIZE: u32 = 32;
-/// View march steps with a history to blend into, and without one. *Our fit* (cost and
-/// noise at 1920 × 1080).
+/// View march steps: every pixel with a history to blend into, every pixel without one, and
+/// one pixel of each 2 × 2 block. *Our fit* (cost and noise at 1920 × 1080).
 const STEPS: u32 = 40;
 const STEPS_FRESH: u32 = 96;
-/// Share of a new frame in the accumulated picture. *Our fit*.
+const STEPS_QUARTER: u32 = 48;
+/// Share of a new frame in the accumulated picture when every pixel is marched, and of a
+/// pixel's new value when one pixel of each block is. *Our fit*.
 const HISTORY_BLEND: f32 = 0.12;
+const QUARTER_BLEND: f32 = 0.4;
 /// One repeat of the base and of the detail noise (m), rounded to whole repeats per cloud
 /// map tile so the noise tiles with the map. *Our fit*.
 const BASE_NOISE_M: f32 = 3200.0;
-const DETAIL_NOISE_M: f32 = 800.0;
+const DETAIL_NOISE_M: f32 = 170.0;
 /// Thickness of the data's clear-weather layer as a sheet at the base (m). *Our fit*.
 const THIN_LAYER_M: f32 = 250.0;
 /// A camera turn or move beyond these between frames is a cut (no history).
 const CUT_COS: f32 = 0.85;
 const CUT_MOVE_M: f64 = 1000.0;
+/// A camera turn (1°) or move beyond these between frames marches every pixel of the
+/// picture again, as before the block march: its history then only smooths. *Our fit*
+/// (ghosting through sparse clouds in a fast turn; `gpu_clouds_fast_turn_marches_in_full`).
+const FAST_TURN_COS: f32 = 0.999_85;
+const FAST_MOVE_M: f64 = 30.0;
+/// The narrowest picture marched by blocks (pixels): a small secondary view marches every
+/// pixel (the blocks would show, and it costs little).
+const QUARTER_MIN_WIDTH: u32 = 400;
+/// The panorama's size (bearing × height, `weather.wgsl` `wx_pano_uv`) and its march steps
+/// by blocks and afresh. *Our fit*.
+const PANO_SIZE: (u32, u32) = (512, 128);
+const PANO_STEPS: u32 = 32;
+const PANO_STEPS_FRESH: u32 = 64;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -48,6 +80,38 @@ struct CloudsUniforms {
     light_dir: [f32; 4],
     light: [f32; 4],
     shape: [f32; 4],
+    jitter: [f32; 4],
+    storm: [f32; 4],
+}
+
+impl CloudsUniforms {
+    /// The layer, light and shape of `input`; the view's own fields zero.
+    fn of(input: &CloudsInput<'_>) -> Self {
+        let v = input.volume;
+        let tile = 1.0 / input.weather.cloud_map[2].max(1e-9);
+        let repeats = |m: f32| (tile / m).round().max(1.0);
+        Self {
+            prev_view_proj: glam::Mat4::IDENTITY.to_cols_array_2d(),
+            prev_cam: [0.0; 4],
+            size: [1.0, 1.0, 1.0, 0.0],
+            layer: [
+                input.weather.clouds[1],
+                v.thickness_m.max(1.0),
+                v.extinction,
+                0.0,
+            ],
+            light_dir: v.light_dir.extend(STEPS as f32).to_array(),
+            light: v.light.extend(HISTORY_BLEND).to_array(),
+            shape: [
+                repeats(BASE_NOISE_M),
+                repeats(DETAIL_NOISE_M),
+                THIN_LAYER_M,
+                input.weather.clouds[3],
+            ],
+            jitter: [0.0; 4],
+            storm: [v.storm, 0.0, 0.0, 0.0],
+        }
+    }
 }
 
 /// Group 1 uniform of the sky pass (`sky.wgsl` `SkyClouds`).
@@ -57,7 +121,7 @@ struct SkyCloudsUniforms {
     on: [f32; 4],
 }
 
-/// What the main view's clouds need of the frame being prepared.
+/// What a view's clouds need of the frame being prepared.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CloudsInput<'a> {
     pub camera: &'a Camera,
@@ -72,71 +136,155 @@ pub(crate) struct CloudsInput<'a> {
     /// the volume's coverage under the data's sky.
     pub layer: [f32; 4],
     /// The data's sky block of the frame (`data_sky::DataSkyUniforms`): the volume's fog
-    /// under the data's sky (the clouds fog, the tables' `FogColor`) and hue; only part of
-    /// the picture's key (the march reads the frame's own block).
+    /// under the data's sky (the clouds fog, the tables' `FogColor`) and colour; only part
+    /// of the picture's key (the march reads the frame's own block).
     pub data_sky: crate::data_sky::DataSkyUniforms,
+    /// The view's camera is under water: its own picture is not marched (the shadow map
+    /// and the panorama are).
+    pub under_water: bool,
 }
 
-/// What the pass does this frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Run {
-    /// Not drawn: the sky shows the flat deck.
-    Off,
-    /// The same inputs as the last frame: its picture is kept.
-    Keep,
-    /// March and resolve.
-    March,
+impl CloudsInput<'_> {
+    fn world_eye(&self) -> DVec3 {
+        self.origin + self.camera.position.as_dvec3()
+    }
 }
 
-/// The previous marched frame's view.
-#[derive(Debug, Clone, Copy)]
-struct PrevView {
-    rotation_view_proj: Mat4,
-    world_eye: DVec3,
-    forward: Vec3,
+/// The inputs that change slowly in play: a jump of one of them between frames (a new
+/// weather set, a clock stepped) is a cut for everything built up over frames.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Slow {
+    clouds: [f32; 4],
+    layer: [f32; 4],
+    light_dir: Vec3,
+    light: f32,
+    /// The cloud map's offset (tiles) and a tile's length (m).
+    offset: DVec2,
+    tile: f64,
+    thickness: f32,
+    storm: f32,
 }
 
+impl Slow {
+    fn of(input: &CloudsInput<'_>) -> Self {
+        let w = input.weather;
+        Self {
+            clouds: w.clouds,
+            layer: input.layer,
+            light_dir: input.volume.light_dir,
+            light: input.volume.light.max_element(),
+            offset: DVec2::new(f64::from(w.cloud_map[0]), f64::from(w.cloud_map[1])),
+            tile: 1.0 / f64::from(w.cloud_map[2].max(1e-9)),
+            thickness: input.volume.thickness_m,
+            storm: input.volume.storm,
+        }
+    }
+
+    /// Whether `now` is a jump from `self`: more cover, base, depth, light or drift between
+    /// two frames than play gives.
+    fn jumped(&self, now: &Self) -> bool {
+        let rel = |a: f32, b: f32, tol: f32| (a - b).abs() > tol * a.abs().max(b.abs()).max(1e-6);
+        let wrapped = |d: f64| {
+            let d = d.abs() % 1.0;
+            d.min(1.0 - d)
+        };
+        let drift = DVec2::new(
+            wrapped(self.offset.x - now.offset.x),
+            wrapped(self.offset.y - now.offset.y),
+        )
+        .length()
+            * self.tile;
+        (self.clouds[0] - now.clouds[0]).abs() > 0.02
+            || (self.clouds[1] - now.clouds[1]).abs() > 20.0
+            || rel(self.clouds[2], now.clouds[2], 0.05)
+            || (self.clouds[3] - now.clouds[3]).abs() > 0.02
+            || (self.layer[0] - now.layer[0]).abs() > 0.5
+            || (self.layer[1] - now.layer[1]).abs() > 0.02
+            || rel(self.layer[2], now.layer[2], 0.05)
+            || (self.layer[3] - now.layer[3]).abs() > 0.5
+            || self.light_dir.dot(now.light_dir) < 0.9998
+            || rel(self.light, now.light, 0.1)
+            || rel(self.tile as f32, now.tile as f32, 0.01)
+            || rel(self.thickness, now.thickness, 0.05)
+            || (self.storm - now.storm).abs() > 0.02
+            || drift > 500.0
+    }
+}
+
+/// What the views and the shadow map share: layouts, pipelines, the noise and samplers.
 #[derive(Debug)]
-struct Targets {
-    /// The 3D image's size (the pictures are half of it, rounded up).
-    size: (u32, u32),
-    raw: [wgpu::TextureView; 2],
-    /// Per history picture: what reads it as the history and writes the other.
-    resolve: [wgpu::BindGroup; 2],
-    /// Per history picture: the sky pass's group reading it.
-    sky: [wgpu::BindGroup; 2],
-    /// Per history picture: colour and aux views (the resolve's attachments).
-    history: [[wgpu::TextureView; 2]; 2],
+struct Shared {
+    march_layout: wgpu::BindGroupLayout,
+    resolve_layout: wgpu::BindGroupLayout,
+    march: wgpu::RenderPipeline,
+    resolve: wgpu::RenderPipeline,
+    base: wgpu::TextureView,
+    detail: wgpu::TextureView,
+    blue: wgpu::TextureView,
+    noise_sampler: wgpu::Sampler,
+    history_sampler: wgpu::Sampler,
+    sky_layout: wgpu::BindGroupLayout,
+}
+
+impl Shared {
+    /// A uniform buffer for a march and its group 1 (the noise volumes with it).
+    fn march_group(&self, device: &wgpu::Device, label: &str) -> (wgpu::Buffer, wgpu::BindGroup) {
+        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: std::mem::size_of::<CloudsUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        fn view(v: &wgpu::TextureView) -> wgpu::BindingResource<'_> {
+            wgpu::BindingResource::TextureView(v)
+        }
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout: &self.march_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: view(&self.base),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: view(&self.detail),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&self.noise_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: view(&self.blue),
+                },
+            ],
+        });
+        (uniforms, group)
+    }
 }
 
 #[derive(Debug)]
 pub(crate) struct CloudsPass {
     /// Compute shaders are available (else the sky keeps the flat deck).
     available: bool,
-    resolve_layout: wgpu::BindGroupLayout,
-    march: wgpu::RenderPipeline,
-    resolve: wgpu::RenderPipeline,
-    march_group: wgpu::BindGroup,
+    shared: Shared,
     /// The noise volumes' compute work until it has run.
-    noise_work: Option<(
-        wgpu::ComputePipeline,
-        wgpu::ComputePipeline,
-        wgpu::BindGroup,
-    )>,
-    uniforms: wgpu::Buffer,
-    history_sampler: wgpu::Sampler,
-    sky_layout: wgpu::BindGroupLayout,
+    noise_work: Option<noise::NoiseWork>,
+    /// The blue-noise volume until its values are written (before the first march).
+    blue_noise: Option<wgpu::Texture>,
+    main: CloudView,
+    secondary: CloudView,
+    /// The clouds round the main camera, for the sea's reflection.
+    pano: CloudView,
+    /// The panorama as the frame group binds it (the latest result, with mip levels).
+    pano_out: pano::PanoOut,
+    shadow: ShadowMap,
     sky_off: wgpu::BindGroup,
-    targets: Option<Targets>,
-    /// The history picture holding the latest result.
-    current: usize,
-    /// A result exists in `current`.
-    has_result: bool,
-    prev: Option<PrevView>,
-    /// The last marched frame's inputs.
-    key: Vec<u8>,
-    frame: u32,
-    run: Run,
 }
 
 impl CloudsPass {
@@ -148,15 +296,29 @@ impl CloudsPass {
         compute: bool,
     ) -> Self {
         let (march_layout, resolve_layout) = march_layouts(device);
-        let (march, resolve) =
-            march_pipelines(device, frame_layout, (&march_layout, &resolve_layout));
-        let (base, detail) = noise_volumes(device);
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("clouds uniforms"),
-            size: std::mem::size_of::<CloudsUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("clouds.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(
+                with_frame!("clouds.wgsl", "clouds_march.wgsl").into(),
+            ),
         });
+        let targets = [Some(COLOR_FORMAT.into()), Some(AUX_FORMAT.into())];
+        let march = pipeline(
+            device,
+            &module,
+            (frame_layout, &march_layout),
+            ("clouds march", "fs_march"),
+            &targets,
+        );
+        let resolve = pipeline(
+            device,
+            &module,
+            (frame_layout, &resolve_layout),
+            ("clouds resolve", "fs_resolve"),
+            &targets,
+        );
+        let (base, detail) = noise::noise_volumes(device);
+        let blue = blue_noise::texture(device);
         let noise_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("cloud noise"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -166,35 +328,25 @@ impl CloudsPass {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let march_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("clouds march"),
-            layout: &march_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniforms.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&base),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&detail),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(&noise_sampler),
-                },
-            ],
-        });
-        let noise_work = compute.then(|| noise_work(device, &base, &detail));
+        let noise_work = compute.then(|| noise::noise_work(device, &base, &detail));
         let history_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("clouds history"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let shared = Shared {
+            march_layout,
+            resolve_layout,
+            march,
+            resolve,
+            base,
+            detail,
+            blue: blue.create_view(&Default::default()),
+            noise_sampler,
+            history_sampler,
+            sky_layout: sky_layout.clone(),
+        };
         let blank = |label| {
             let t = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -218,277 +370,168 @@ impl CloudsPass {
             sky_layout,
             [0.0; 4],
             (&blank("clouds off"), &blank("clouds off aux")),
-            &history_sampler,
+            &shared.history_sampler,
         );
         Self {
             available: compute,
-            resolve_layout,
-            march,
-            resolve,
-            march_group,
+            main: CloudView::new(device, &shared, Projection::Camera),
+            secondary: CloudView::new(device, &shared, Projection::Camera),
+            pano: CloudView::new(device, &shared, Projection::Panorama),
+            pano_out: pano::PanoOut::new(device),
+            shadow: ShadowMap::new(device, &shared, &module, frame_layout),
+            shared,
             noise_work,
-            uniforms,
-            history_sampler,
-            sky_layout: sky_layout.clone(),
+            blue_noise: Some(blue),
             sky_off,
-            targets: None,
-            current: 0,
-            has_result: false,
-            prev: None,
-            key: Vec::new(),
-            frame: 0,
-            run: Run::Off,
         }
     }
 
-    /// Drops the picture and its history: the next frame marches afresh (the data's cloud
-    /// textures or the cloud dome changed; they are not in the frame's inputs).
-    pub fn invalidate(&mut self) {
-        self.has_result = false;
-        self.prev = None;
+    /// The frame group's views of the shared maps: the Beer shadow map (binding 16) and the
+    /// panorama (binding 17). Fixed for the pass's life.
+    pub fn volume_views(&self) -> (&wgpu::TextureView, &wgpu::TextureView) {
+        (self.shadow.view(), self.pano_out.view())
     }
 
-    /// Decides this frame's work and writes its uniforms; `None`: no volumetric clouds
-    /// (the history is dropped).
+    /// Drops the pictures and their histories: the next frame marches afresh (the data's
+    /// cloud textures or the cloud dome changed; they are not in the frame's inputs).
+    pub fn invalidate(&mut self) {
+        self.main.drop_history();
+        self.secondary.drop_history();
+        self.pano.drop_history();
+        self.shadow.off();
+    }
+
+    /// Decides this frame's work for the view (`main`: the main view, with the shadow map
+    /// and the panorama; else the secondary view, drawn before the main frame) and writes
+    /// its uniforms; `None`: no volumetric clouds in this view (its history is dropped).
+    /// Returns the frame's block of the shared maps (`gpu::FrameUniforms::cloud_volume`):
+    /// the main frame's as it will be drawn, the secondary view's as the last main frame
+    /// left them.
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &crate::frame_queue::FrameQueue,
+        main: bool,
         input: Option<CloudsInput<'_>>,
-    ) {
-        let Some(input) = input.filter(|i| self.available && i.weather.cloud_map[3] > 0.5) else {
-            self.run = Run::Off;
-            self.prev = None;
-            self.has_result = false;
-            return;
+    ) -> [[f32; 4]; 2] {
+        let input = input.filter(|i| self.available && i.weather.cloud_map[3] > 0.5);
+        let view = if main {
+            &mut self.main
+        } else {
+            &mut self.secondary
         };
+        let Some(input) = input else {
+            view.off();
+            if main {
+                self.pano.off();
+                self.shadow.off();
+            } else {
+                // No secondary view's clouds: its pictures are not kept.
+                view.release();
+            }
+            return [[0.0; 4]; 2];
+        };
+        if let Some(t) = self.blue_noise.take() {
+            blue_noise::fill(queue, &t);
+        }
         let half = (input.size.0.div_ceil(2), input.size.1.div_ceil(2));
-        if self.targets.as_ref().is_none_or(|t| t.size != input.size) {
-            self.targets = Some(self.make_targets(device, input.size));
-            self.has_result = false;
-            self.prev = None;
-        }
-        let camera = input.camera;
-        let world_eye = input.origin + camera.position.as_dvec3();
-        let rotation_view_proj =
-            camera.projection(input.aspect) * Mat4::from_quat(camera.rotation.inverse());
-        let key = frame_key(&input, world_eye);
-        if self.has_result && key == self.key {
-            self.run = Run::Keep;
-            return;
-        }
-        let forward = camera.forward();
-        let history = self.has_result
-            && self.prev.is_some_and(|p| {
-                p.forward.dot(forward) > CUT_COS && p.world_eye.distance(world_eye) < CUT_MOVE_M
-            });
-        let prev = self.prev.filter(|_| history);
-        let prev_cam = prev.map_or(Vec3::ZERO, |p| (p.world_eye - world_eye).as_vec3());
-        let v = input.volume;
-        let tile = 1.0 / input.weather.cloud_map[2].max(1e-9);
-        let repeats = |m: f32| (tile / m).round().max(1.0);
-        self.frame = self.frame.wrapping_add(1);
-        let u = CloudsUniforms {
-            prev_view_proj: prev
-                .map_or(Mat4::IDENTITY, |p| p.rotation_view_proj)
-                .to_cols_array_2d(),
-            prev_cam: prev_cam.extend(if history { 1.0 } else { 0.0 }).to_array(),
-            size: [
-                half.0 as f32,
-                half.1 as f32,
-                1.0 / half.0 as f32,
-                1.0 / half.1 as f32,
-            ],
-            layer: [
-                input.weather.clouds[1],
-                v.thickness_m.max(1.0),
-                v.extinction,
-                (self.frame % 1024) as f32,
-            ],
-            light_dir: v
-                .light_dir
-                .extend(if history { STEPS } else { STEPS_FRESH } as f32)
-                .to_array(),
-            light: v.light.extend(HISTORY_BLEND).to_array(),
-            shape: [
-                repeats(BASE_NOISE_M),
-                repeats(DETAIL_NOISE_M),
-                THIN_LAYER_M,
-                input.weather.clouds[3],
-            ],
-        };
-        queue.write_uniform(&self.uniforms, 0, bytemuck::bytes_of(&u));
-        self.prev = Some(PrevView {
-            rotation_view_proj,
-            world_eye,
-            forward,
-        });
-        self.key = key;
-        self.run = Run::March;
-    }
-
-    /// Records the noise (once), the march and the resolve when this frame needs them.
-    pub fn record(&mut self, encoder: &mut wgpu::CommandEncoder, frame_group: &wgpu::BindGroup) {
-        if self.run != Run::March {
-            return;
-        }
-        let Some(t) = &self.targets else { return };
-        if let Some((base, detail, group)) = self.noise_work.take() {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("cloud noise"),
-                timestamp_writes: None,
-            });
-            pass.set_bind_group(0, &group, &[]);
-            pass.set_pipeline(&base);
-            let n = BASE_NOISE_SIZE.div_ceil(4);
-            pass.dispatch_workgroups(n, n, n);
-            pass.set_pipeline(&detail);
-            let n = DETAIL_NOISE_SIZE.div_ceil(4);
-            pass.dispatch_workgroups(n, n, n);
-        }
-        fn attachments(
-            views: &[wgpu::TextureView; 2],
-        ) -> Vec<Option<wgpu::RenderPassColorAttachment<'_>>> {
-            views
-                .iter()
-                .map(|view| {
-                    Some(wgpu::RenderPassColorAttachment {
-                        view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })
-                })
-                .collect()
-        }
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("clouds march"),
-                color_attachments: &attachments(&t.raw),
-                ..Default::default()
-            });
-            pass.set_pipeline(&self.march);
-            pass.set_bind_group(0, frame_group, &[]);
-            pass.set_bind_group(1, &self.march_group, &[]);
-            pass.draw(0..3, 0..1);
-        }
-        let next = 1 - self.current;
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("clouds resolve"),
-                color_attachments: &attachments(&t.history[next]),
-                ..Default::default()
-            });
-            pass.set_pipeline(&self.resolve);
-            pass.set_bind_group(0, frame_group, &[]);
-            pass.set_bind_group(1, &t.resolve[self.current], &[]);
-            pass.draw(0..3, 0..1);
-        }
-        self.current = next;
-        self.has_result = true;
-    }
-
-    /// The sky pass's group 1: the latest clouds picture for the main view when drawn this
-    /// frame, else the flat deck's.
-    pub fn sky_group(&self, main: bool) -> &wgpu::BindGroup {
-        match (
-            &self.targets,
-            main && self.run != Run::Off && self.has_result,
-        ) {
-            (Some(t), true) => &t.sky[self.current],
-            _ => &self.sky_off,
-        }
-    }
-
-    fn make_targets(&self, device: &wgpu::Device, size: (u32, u32)) -> Targets {
-        let (w, h) = (size.0.div_ceil(2), size.1.div_ceil(2));
-        let picture = |label, format| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d {
-                        width: w,
-                        height: h,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                    texture_binding_view_dimension: None,
-                })
-                .create_view(&Default::default())
-        };
-        let raw = [
-            picture("clouds march", COLOR_FORMAT),
-            picture("clouds march aux", AUX_FORMAT),
-        ];
-        let history = [0, 1].map(|_| {
-            [
-                picture("clouds", COLOR_FORMAT),
-                picture("clouds aux", AUX_FORMAT),
-            ]
-        });
-        fn view(v: &wgpu::TextureView) -> wgpu::BindingResource<'_> {
-            wgpu::BindingResource::TextureView(v)
-        }
-        let resolve = [0, 1].map(|i| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("clouds resolve"),
-                layout: &self.resolve_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: self.uniforms.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: view(&raw[0]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: view(&raw[1]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 6,
-                        resource: view(&history[i][0]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 7,
-                        resource: view(&history[i][1]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 8,
-                        resource: wgpu::BindingResource::Sampler(&self.history_sampler),
-                    },
-                ],
-            })
-        });
-        // (Both pictures span the 3D image in texture coordinates.)
-        let on = [1.0, 1.0 / size.0 as f32, 1.0 / size.1 as f32, 0.0];
-        let sky = [0, 1].map(|i| {
-            sky_group(
+        if input.under_water {
+            view.off();
+        } else {
+            view.prepare(
+                &self.shared,
                 device,
-                &self.sky_layout,
-                on,
-                (&history[i][0], &history[i][1]),
-                &self.history_sampler,
-            )
-        });
-        Targets {
-            size,
-            raw,
-            resolve,
-            sky,
-            history,
+                queue,
+                &input,
+                ViewPlan {
+                    size: half,
+                    steps: (STEPS_FRESH, STEPS, STEPS_QUARTER),
+                    blocks: half.0 >= QUARTER_MIN_WIDTH,
+                },
+            );
+        }
+        if main {
+            self.pano.prepare(
+                &self.shared,
+                device,
+                queue,
+                &input,
+                ViewPlan {
+                    size: PANO_SIZE,
+                    steps: (PANO_STEPS_FRESH, PANO_STEPS_FRESH, PANO_STEPS),
+                    blocks: true,
+                },
+            );
+            self.shadow.plan(queue, &input);
+        }
+        let (shadow, light) = self.shadow.uniform(input.origin);
+        let pano = if main || self.pano.has_result() {
+            1.0
+        } else {
+            0.0
+        };
+        [shadow, light.extend(pano).to_array()]
+    }
+
+    /// Records the noise (once) and this frame's marches for the view: with the main view
+    /// the shadow map and the panorama too.
+    pub fn record(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame_group: &wgpu::BindGroup,
+        main: bool,
+    ) {
+        let work = if main {
+            self.main.marches() || self.pano.marches() || self.shadow.updates()
+        } else {
+            self.secondary.marches()
+        };
+        if !work {
+            return;
+        }
+        if let Some(work) = self.noise_work.take() {
+            noise::record(encoder, &work);
+        }
+        if !main {
+            self.secondary.record(&self.shared, encoder, frame_group);
+            return;
+        }
+        self.shadow.record(encoder, frame_group);
+        if self.pano.record(&self.shared, encoder, frame_group)
+            && let Some(latest) = self.pano.color_texture()
+        {
+            self.pano_out.update(encoder, latest);
+        }
+        self.main.record(&self.shared, encoder, frame_group);
+    }
+
+    /// The sky pass's group 1: the view's latest clouds picture when drawn this frame, else
+    /// the flat deck's.
+    pub fn sky_group(&self, main: bool) -> &wgpu::BindGroup {
+        let view = if main { &self.main } else { &self.secondary };
+        view.sky_group().unwrap_or(&self.sky_off)
+    }
+
+    /// The shared maps' textures for tests and tools: the Beer shadow map (`Rg16Float`,
+    /// [`shadow::SIZE`] square), the panorama and the main view's picture (`Rgba16Float`)
+    /// with their sizes.
+    pub fn debug_textures(&self) -> CloudTextures<'_> {
+        CloudTextures {
+            shadow: (self.shadow.texture(), (shadow::SIZE, shadow::SIZE)),
+            shadow_on: self.shadow.drawn(),
+            pano: (self.pano_out.texture(), PANO_SIZE),
+            picture: self.main.color_texture().zip(self.main.size()),
         }
     }
+}
+
+/// [`CloudsPass::debug_textures`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CloudTextures<'a> {
+    pub shadow: (&'a wgpu::Texture, (u32, u32)),
+    pub shadow_on: bool,
+    pub pano: (&'a wgpu::Texture, (u32, u32)),
+    pub picture: Option<(&'a wgpu::Texture, (u32, u32))>,
 }
 
 /// A sky pass group: its uniform and the picture it reads.
@@ -528,99 +571,6 @@ fn sky_group(
     })
 }
 
-/// The compute pipelines and group that fill the noise volumes.
-fn noise_work(
-    device: &wgpu::Device,
-    base: &wgpu::TextureView,
-    detail: &wgpu::TextureView,
-) -> (
-    wgpu::ComputePipeline,
-    wgpu::ComputePipeline,
-    wgpu::BindGroup,
-) {
-    let storage = |binding| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::StorageTexture {
-            access: wgpu::StorageTextureAccess::WriteOnly,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            view_dimension: wgpu::TextureViewDimension::D3,
-        },
-        count: None,
-    };
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("cloud noise"),
-        entries: &[storage(0), storage(1)],
-    });
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("cloud_noise.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/cloud_noise.wgsl").into()),
-    });
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("cloud noise"),
-        bind_group_layouts: &[Some(&layout)],
-        immediate_size: 0,
-    });
-    let make = |entry| {
-        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("cloud noise"),
-            layout: Some(&pipeline_layout),
-            module: &module,
-            entry_point: Some(entry),
-            compilation_options: Default::default(),
-            cache: None,
-        })
-    };
-    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("cloud noise"),
-        layout: &layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(base),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(detail),
-            },
-        ],
-    });
-    (make("cs_base"), make("cs_detail"), group)
-}
-
-/// The inputs that decide the clouds' picture, as bytes (equal bytes: the same picture).
-fn frame_key(input: &CloudsInput<'_>, world_eye: DVec3) -> Vec<u8> {
-    let c = input.camera;
-    let mut key = Vec::with_capacity(
-        256 + std::mem::size_of::<WeatherUniforms>()
-            + std::mem::size_of::<crate::data_sky::DataSkyUniforms>(),
-    );
-    key.extend_from_slice(bytemuck::bytes_of(&world_eye.to_array()));
-    key.extend_from_slice(bytemuck::bytes_of(&c.rotation.to_array()));
-    key.extend_from_slice(bytemuck::bytes_of(&[
-        c.fov_y,
-        input.aspect,
-        c.position.y,
-        input.size.0 as f32,
-        input.size.1 as f32,
-    ]));
-    key.extend_from_slice(bytemuck::bytes_of(input.weather));
-    let v = input.volume;
-    key.extend_from_slice(bytemuck::bytes_of(&[
-        v.light_dir.x,
-        v.light_dir.y,
-        v.light_dir.z,
-        v.light.x,
-        v.light.y,
-        v.light.z,
-        v.thickness_m,
-        v.extinction,
-    ]));
-    key.extend_from_slice(bytemuck::bytes_of(&input.layer));
-    key.extend_from_slice(bytemuck::bytes_of(&input.data_sky));
-    key
-}
-
 /// The march and resolve passes' bind group layouts.
 fn march_layouts(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGroupLayout) {
     let fragment = wgpu::ShaderStages::FRAGMENT;
@@ -641,6 +591,8 @@ fn march_layouts(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGro
             volume_entry(1),
             volume_entry(2),
             sampler_entry(3),
+            // The blue-noise volume (read texel by texel).
+            volume_entry(9),
         ],
     });
     let resolve_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -657,80 +609,38 @@ fn march_layouts(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGro
     (march_layout, resolve_layout)
 }
 
-/// The march and resolve pipelines.
-fn march_pipelines(
+/// A full-screen pipeline of the clouds module: `entry` over the frame group and `group`.
+fn pipeline(
     device: &wgpu::Device,
-    frame_layout: &wgpu::BindGroupLayout,
-    (march_layout, resolve_layout): (&wgpu::BindGroupLayout, &wgpu::BindGroupLayout),
-) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("clouds.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(with_frame!("clouds.wgsl").into()),
+    module: &wgpu::ShaderModule,
+    (frame_layout, group): (&wgpu::BindGroupLayout, &wgpu::BindGroupLayout),
+    (label, entry): (&str, &str),
+    targets: &[Option<wgpu::ColorTargetState>],
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &[Some(frame_layout), Some(group)],
+        immediate_size: 0,
     });
-    let pipeline = |label, layout: &wgpu::BindGroupLayout, entry| {
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some(label),
-            bind_group_layouts: &[Some(frame_layout), Some(layout)],
-            immediate_size: 0,
-        });
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(label),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                targets: &[Some(COLOR_FORMAT.into()), Some(AUX_FORMAT.into())],
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
-    };
-    let march = pipeline("clouds march", march_layout, "fs_march");
-    let resolve = pipeline("clouds resolve", resolve_layout, "fs_resolve");
-    (march, resolve)
-}
-
-/// The base and detail noise volumes' views (filled by the noise work).
-fn noise_volumes(device: &wgpu::Device) -> (wgpu::TextureView, wgpu::TextureView) {
-    let volume = |label, size| {
-        device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size: wgpu::Extent3d {
-                width: size,
-                height: size,
-                depth_or_array_layers: size,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D3,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        })
-    };
-    let base = volume("cloud noise base", BASE_NOISE_SIZE).create_view(&Default::default());
-    let detail = volume("cloud noise detail", DETAIL_NOISE_SIZE).create_view(&Default::default());
-    (base, detail)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn uniforms_are_whole_vec4s() {
-        assert_eq!(std::mem::size_of::<CloudsUniforms>() % 16, 0);
-        assert_eq!(std::mem::size_of::<CloudsUniforms>(), 4 * 16 + 6 * 16);
-    }
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some(entry),
+            compilation_options: Default::default(),
+            targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }

@@ -171,8 +171,8 @@ impl Renderer {
         let reflection = self
             .reflection
             .ocean_bind_group(slot, passes.reflection.is_some());
+        self.clouds.record(encoder, cx.frame_bind_group, main);
         if main {
-            self.clouds.record(encoder, cx.frame_bind_group);
             self.sky_banks.record(encoder);
         }
         self.forward.record(

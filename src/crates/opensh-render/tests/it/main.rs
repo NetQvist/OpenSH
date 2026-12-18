@@ -5,6 +5,7 @@
 #![allow(clippy::float_cmp, clippy::unwrap_used)]
 
 mod common;
+mod gpu_clouds;
 mod gpu_combat;
 mod gpu_cull;
 mod gpu_data_sky;

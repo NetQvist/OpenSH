@@ -181,6 +181,25 @@ lower: every pass, bloom and effects included, read 2–3 times its MSAA run's f
 the GPU ran at lower clocks under the lighter load. GPU times from runs with different
 loads compare only roughly.
 
+## Volumetric clouds
+
+`Clouds=Volumetric` (`clouds.md`) against the pass before its block march, shadow map and
+panorama, by `tools/frame_bench.py --ab` (`--video Clouds=Volumetric`, the convoy by day
+from the bridge under broken cloud, 1920×1080, runs alternated; the development GPU was
+shared with other work, so the runs spread by up to a millisecond):
+
+| Set | GPU before | GPU after | Runs' spread (before; after) |
+|---|---|---|---|
+| stock | 4.24 ms | 4.28 ms | 3.95–4.43; 4.06–4.46 |
+| GWX | 3.42 ms | 3.23 ms | 2.74–4.94; 2.84–3.94 |
+
+The same within the spread: marching one pixel of each 2 × 2 block (48 steps) pays for the
+panorama (a 256 × 64 block march a frame), the shadow map (512², every eighth frame) and
+the finer noise and eight scattering octaves. With 64 block steps and the shadow map every
+fourth frame GWX's lit volume cost 0.5 ms more than before (6.50 → 7.00 ms, spread 0.1).
+The flat clouds are unchanged (stock 2.33 → 2.21 ms, inside the spread). The render
+crate's own figures per sky, the eye still: `clouds.md`, "Cost".
+
 ## Where the time goes now (open)
 
 - **`encoder.finish`** (0.5–0.9 ms): what was read as a 0.55–0.85 ms `queue.submit` above

@@ -18,8 +18,10 @@ camera following a torpedo (`documentation/game/event-camera.md`, "Event camera"
   Some(SecondaryWorld { lighting, instances })`, an outdoor world given by the caller — for
   an interior main frame or a hidden own boat), with sky, sea and its wakes, terrain,
   weather, precipitation, ship effects, combat and particles, all derived for its own
-  camera (the nearest wakes and particles around it). Always outdoors (interior mode is
-  ignored). Cheaper than the main frame: no sun shadows (0 cascades), no bloom, no
+  camera (the nearest wakes and particles around it), the volumetric clouds with pictures
+  and a history of its own (its sea and its cloud shadows read the main camera's panorama
+  and shadow map as the last main frame left them, `clouds.md`). Always outdoors (interior
+  mode is ignored). Cheaper than the main frame: no sun shadows (0 cascades), no bloom, no
   exposure metering — it is tonemapped with the main view's auto-exposure state (manual
   exposure when the world is given, as the main view's is then the room's), lifted by
   `ocean::SECONDARY_UNDERWATER_EV` (4 EV) while its camera is under water (the main view

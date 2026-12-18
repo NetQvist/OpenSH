@@ -46,6 +46,8 @@ pub(super) struct FrameScratch {
 /// What the preparation steps of one frame share.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FrameView<'a> {
+    /// The main view (else the secondary view).
+    pub main: bool,
     pub camera: &'a Camera,
     pub width: u32,
     pub height: u32,

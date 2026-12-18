@@ -162,6 +162,7 @@ impl FrameBinds {
         standins: &Standins,
         sky_textures: &SkyTextures,
         mark_textures: &MarkTextures,
+        clouds: &crate::pass::clouds::CloudsPass,
     ) -> Self {
         let device = &ctx.device;
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -185,7 +186,7 @@ impl FrameBinds {
             &passes.shadow,
             &sky_luts,
             bound,
-            (sky_textures, mark_textures),
+            (sky_textures, mark_textures, clouds.volume_views()),
         );
         let reflection_frame_bind_group = Renderer::frame_bind_group(
             device,
@@ -194,7 +195,7 @@ impl FrameBinds {
             &passes.shadow,
             &sky_luts,
             bound,
-            (sky_textures, mark_textures),
+            (sky_textures, mark_textures, clouds.volume_views()),
         );
         Self {
             frame_buffer,

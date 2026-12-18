@@ -139,6 +139,7 @@ pub use ocean::{
     OceanUploader, UnderwaterLook, WaterLook, WhitecapFoam,
 };
 pub use pass::sun_shafts::SunShaftSettings;
+pub use renderer::CloudMaps;
 pub use renderer::{
     DrawInstance, FrameDesc, FrameStats, MAX_OUTPUT_SIZE, MaterialHandle, MaterialKind, MeshHandle,
     MeshKind, Renderer, RendererOptions, RgbaImage, TextureHandle, TextureKind, UploadedScene,

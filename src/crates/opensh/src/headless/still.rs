@@ -13,6 +13,15 @@ pub(super) fn still_renderer(args: &Args, vfs: &opensh_vfs::Vfs) -> Result<Rende
     opensh_app::sky_banks::apply(vfs, &mut renderer);
     opensh_fxdata::data_effects::DataEffectSet::load(vfs, &mut opensh_assets::AssetCache::new())
         .apply(&mut renderer);
+    // The clouds option of `--config` (the window applies every graphics option,
+    // `graphics::apply`; a still takes this one, so volumetric clouds show in stills).
+    if args.config.is_some() {
+        let video =
+            crate::config::load(args.config.as_deref(), &crate::menu::realism_model(vfs)).video;
+        let mut weather = renderer.weather_settings();
+        weather.clouds = video.graphics.clouds;
+        renderer.set_weather_settings(weather);
+    }
     Ok(renderer)
 }
 

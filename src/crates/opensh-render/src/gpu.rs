@@ -150,6 +150,11 @@ pub(crate) struct FrameUniforms {
     pub data_sky: crate::data_sky::DataSkyUniforms,
     /// Hull damage marks (`hull_marks`; all zero: none).
     pub marks: crate::hull_marks::HullMarkUniforms,
+    /// The volumetric clouds' shared maps (`frame.wgsl` `CloudVolume`,
+    /// `pass::clouds::CloudsPass::prepare`): the Beer shadow map's (centre x, z, 1 / extent,
+    /// 1 = drawn), and (the direction to its light, 1 = the panorama is drawn). All zero:
+    /// the flat clouds' shadows and reflection.
+    pub cloud_volume: [[f32; 4]; 2],
 }
 
 /// Period (m) of the rain rings on the sea (`weather.wgsl`, `wx_rain_ripples`): 1850 cells
@@ -237,6 +242,7 @@ impl FrameUniforms {
             anchor: [0.0; 4],
             data_sky: bytemuck::Zeroable::zeroed(),
             marks: bytemuck::Zeroable::zeroed(),
+            cloud_volume: [[0.0; 4]; 2],
         }
     }
 
@@ -586,7 +592,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
         assert_eq!(
             std::mem::size_of::<FrameUniforms>(),
-            2272 + std::mem::size_of::<LightUniforms>()
+            2304 + std::mem::size_of::<LightUniforms>()
                 + std::mem::size_of::<crate::hull_marks::HullMarkUniforms>()
         );
         assert_eq!(
@@ -594,7 +600,7 @@ mod tests {
             CASCADE_STRIDE
         );
         assert_eq!(std::mem::size_of::<MaterialUniforms>(), 128);
-        assert_eq!(std::mem::size_of::<TonemapUniforms>(), 144);
+        assert_eq!(std::mem::size_of::<TonemapUniforms>(), 160);
         assert_eq!(std::mem::size_of::<ExposureUniforms>(), 96);
         assert_eq!(std::mem::size_of::<OceanUniforms>(), 1920);
         assert_eq!(std::mem::size_of::<EffectsUniforms>(), 112);

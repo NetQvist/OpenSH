@@ -29,6 +29,11 @@ struct SkyClouds {
 @group(1) @binding(2) var sky_cloud_aux: texture_2d<f32>;
 @group(1) @binding(3) var sky_cloud_samp: sampler;
 
+// How much of the volumetric clouds' shading the rain's veil over them keeps, and the range
+// of that shading against the veil's own colour. *Our fit*.
+const SKY_VEIL_SHADE: f32 = 0.6;
+const SKY_VEIL_RANGE: vec2<f32> = vec2<f32>(0.55, 1.25);
+
 // True when the sky draws clouds: the volumetric picture or the flat deck in front.
 fn sky_has_clouds(deck: vec3<f32>) -> bool {
     return frame.weather.cloud_map.w > 0.5 && (sky_clouds.on.x > 0.5 || deck.z > 0.0);
@@ -257,7 +262,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         if wx_on() && w.precip.y > 0.0 {
             // The precipitation's own mist (as thick as it falls), not the fog's.
             let mist = wx_layer_depth(w.fog.z, w.fog.w, frame.camera_pos.y, ray.y, WX_FAR);
-            sky = mix(sky, frame.data_sky.band_color.rgb, 1.0 - exp(-mist));
+            var veil = frame.data_sky.band_color.rgb;
+            if sky_clouds.on.x > 0.5 {
+                // Under the volumetric clouds the rain is lit through them: its veil keeps
+                // a share of the shading of the clouds behind it (darker under the deck's
+                // heavier parts), so a storm's sky is not one flat colour.
+                let rel = luminance(sky) / max(luminance(veil), 1e-9);
+                veil *= mix(1.0, clamp(rel, SKY_VEIL_RANGE.x, SKY_VEIL_RANGE.y), SKY_VEIL_SHADE);
+            }
+            sky = mix(sky, veil, 1.0 - exp(-mist));
             sky *= wx_storm_light(ray, WX_FAR);
         }
         if !wx_layer_on() {

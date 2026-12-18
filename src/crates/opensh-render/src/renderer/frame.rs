@@ -228,13 +228,7 @@ impl Renderer {
             (lighting, &cascades, weather_uniforms),
             scratch,
         );
-        self.prepare_sky_layers(
-            &camera,
-            (width, height),
-            (main, indoor, ocean),
-            lighting,
-            &weather_uniforms,
-        );
+        self.prepare_sky_layers(&camera, (width, height), (main, indoor, ocean), lighting);
         // The sky just above the horizon (all azimuths) and how much the sun can glitter
         // (its height, the clouds' mean transmittance): the meter's ceiling. Unlike the halo
         // (`apply_data_sky`), the transmittance stays with the clouds off: the sea's sun light
@@ -316,6 +310,7 @@ impl Renderer {
             fx.wakes = false;
         }
         let v = FrameView {
+            main,
             camera,
             width,
             height,
@@ -400,37 +395,17 @@ impl Renderer {
         temporal_frame
     }
 
-    /// The main view's volumetric clouds (`documentation/rendering/clouds.md`) and the data's
-    /// cloud banks (`documentation/rendering/sky-banks.md`), prepared for this view.
+    /// The data's cloud banks (`documentation/rendering/sky-banks.md`), prepared for this
+    /// view (the volumetric clouds are prepared with the frame's uniforms:
+    /// `Self::prepare_clouds`).
     fn prepare_sky_layers(
         &mut self,
         camera: &Camera,
         (width, height): (u32, u32),
         (main, indoor, ocean): (bool, bool, bool),
         lighting: &Lighting,
-        weather_uniforms: &WeatherUniforms,
     ) {
         let aspect = width as f32 / height as f32;
-        let volumetric = main
-            && !indoor
-            && !self.camera_under_water
-            && matches!(lighting.background, Background::Sky(_))
-            && self.weather.settings.clouds == crate::weather::CloudQuality::Volumetric;
-        let volume = self.weather.volume;
-        self.clouds.prepare(
-            &self.ctx.device,
-            &self.ctx.queue,
-            volumetric.then_some(crate::pass::clouds::CloudsInput {
-                camera,
-                aspect,
-                origin: self.render_origin,
-                size: (width, height),
-                weather: weather_uniforms,
-                volume: &volume,
-                layer: self.cloud_layer_uniform(indoor),
-                data_sky: self.data_sky.uniforms(self.weather.sky_horizon, 1.0),
-            }),
-        );
         // The data's cloud banks (`documentation/rendering/sky-banks.md`): with any clouds.
         let banks = main
             && !indoor

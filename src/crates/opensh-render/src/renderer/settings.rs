@@ -31,7 +31,11 @@ impl Renderer {
                 &self.cloud_sampler,
                 &self.cloud_thin,
             ),
-            (&self.sky_textures, &self.mark_textures),
+            (
+                &self.sky_textures,
+                &self.mark_textures,
+                self.clouds.volume_views(),
+            ),
         );
         self.reflection_frame_bind_group = Self::frame_bind_group(
             &self.ctx.device,
@@ -46,7 +50,11 @@ impl Renderer {
                 &self.cloud_sampler,
                 &self.cloud_thin,
             ),
-            (&self.sky_textures, &self.mark_textures),
+            (
+                &self.sky_textures,
+                &self.mark_textures,
+                self.clouds.volume_views(),
+            ),
         );
     }
 
@@ -63,7 +71,11 @@ impl Renderer {
             &wgpu::Sampler,
             &wgpu::TextureView,
         ),
-        (data_sky, marks): (&SkyTextures, &MarkTextures),
+        (data_sky, marks, (cloud_shadow, cloud_pano)): (
+            &SkyTextures,
+            &MarkTextures,
+            (&wgpu::TextureView, &wgpu::TextureView),
+        ),
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("frame"),
@@ -132,6 +144,14 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 15,
                     resource: wgpu::BindingResource::TextureView(caustics),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 16,
+                    resource: wgpu::BindingResource::TextureView(cloud_shadow),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 17,
+                    resource: wgpu::BindingResource::TextureView(cloud_pano),
                 },
             ],
         })

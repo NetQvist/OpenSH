@@ -149,6 +149,8 @@ pub(crate) struct CloudVolume {
     pub thickness_m: f32,
     /// Extinction of the densest cloud (1/m; [`CLOUD_EXTINCTION_SCALE`]).
     pub extinction: f32,
+    /// The storm deck's share of the layer's shape (0 … 1; [`Weather::storm_blend`]).
+    pub storm: f32,
 }
 
 /// The layer's full-density extinction over its mean (optical depth / thickness): the

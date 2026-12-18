@@ -22,6 +22,15 @@
 // layer 0's alpha is the clear-weather layer over the deck (`wx_thin_*`). Repeat sampler
 // with mips.
 @group(0) @binding(9) var cloud_thin_tex: texture_2d_array<f32>;
+// The volumetric clouds' Beer shadow map (src/pass/clouds/shadow.rs): r the sun's share
+// reaching the surfaces under the layer along the light's ray through the texel, g that
+// light against its mean (the light shafts); `frame.cloud_volume.shadow` places it. Read
+// with the clamping sampler `lut_samp`.
+@group(0) @binding(16) var cloud_shadow_tex: texture_2d<f32>;
+// The volumetric clouds seen from the main camera in every upward direction
+// (src/pass/clouds.rs, `wx_pano_uv`): rgb their light (premultiplied), a their
+// transmittance. Read with the repeating sampler `cloud_samp`.
+@group(0) @binding(17) var cloud_pano_tex: texture_2d<f32>;
 
 const WX_PI: f32 = 3.14159265;
 const WX_EARTH_RADIUS: f32 = 6360000.0;
@@ -103,7 +112,11 @@ fn wx_storm_light(dir: vec3<f32>, dist: f32) -> f32 {
 
 fn wx_fog_light(dir: vec3<f32>, dist: f32) -> vec3<f32> {
     let w = frame.weather;
-    let sun = frame.sun_color.rgb * w.fog_light.w * wx_hg(0.6, dot(dir, frame.sun_dir.xyz));
+    var sun = frame.sun_color.rgb * w.fog_light.w * wx_hg(0.6, dot(dir, frame.sun_dir.xyz));
+    if w.fog_light.w > 0.0 {
+        // Light shafts: the lobe only where the volumetric clouds let the sun through.
+        sun *= wx_shaft_light(dir, dist);
+    }
     var light = wx_storm_light(dir, dist);
     if w.fog2.x > 0.0 && w.cloud_map.w > 0.5 {
         // Wind-driven mist over low water, limited to the spray layer.
@@ -251,6 +264,11 @@ fn wx_cloud_grad(xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
 // transmittance when the deck is not drawn or the light is too low.
 fn wx_cloud_shadow(p: vec3<f32>, l: vec3<f32>) -> f32 {
     let w = frame.weather;
+    if wx_volume_shadow_on(l) {
+        // The volumetric clouds' own shadow; the mean beyond the map.
+        let s = wx_volume_shadow_at(p);
+        return mix(w.cloud_map2.z, s.x, s.z);
+    }
     if wx_layer_on() {
         return wx_layer_shadow(p, l);
     }
@@ -366,6 +384,9 @@ fn wx_sky_with_clouds(behind: vec3<f32>, dir: vec3<f32>, cone: f32) -> vec3<f32>
     if w.cloud_map.w < 0.5 {
         return behind;
     }
+    if wx_volume_sky_on() {
+        return wx_volume_over(behind, dir, cone, 1.0).rgb;
+    }
     let deck = wx_deck_point(dir);
     if deck.z <= 0.0 {
         return behind;
@@ -375,6 +396,115 @@ fn wx_sky_with_clouds(behind: vec3<f32>, dir: vec3<f32>, cone: f32) -> vec3<f32>
     let lod = clamp(log2(footprint * w.cloud_map.z * 1024.0), 0.0, 12.0);
     let c = wx_cloud_shade(dir, wx_cloud_level_filtered(deck.xy, lod));
     return wx_over_sky(behind, c, deck.z);
+}
+
+// ---- The volumetric clouds' shared maps ---------------------------------------------------
+//
+// With the volumetric clouds (documentation/rendering/clouds.md) the shadows on the sea and
+// the scene, the fog's light shafts and the clouds the sea reflects come from the volume
+// itself: a Beer shadow map marched towards the light and a panorama marched round the main
+// camera (src/pass/clouds.rs), so they lie where the volume's clouds are drawn.
+
+// Whether light along unit `l` has the volume's shadow map (it was marched along `l`).
+fn wx_volume_shadow_on(l: vec3<f32>) -> bool {
+    let v = frame.cloud_volume;
+    return v.shadow.w > 0.5 && dot(l, v.light.xyz) > 0.9998;
+}
+
+// The shadow map at the light's ray through `p`: x the light reaching a surface, y the
+// light against its mean, z 1 inside the map falling to 0 at its edge.
+fn wx_volume_shadow_at(p: vec3<f32>) -> vec3<f32> {
+    let v = frame.cloud_volume;
+    let l = v.light.xyz;
+    // Where the ray meets the sea (local y 0): the map's key.
+    let q = p.xz - l.xz * (p.y / max(l.y, 0.02));
+    let uv = (q - v.shadow.xy) * v.shadow.z + vec2<f32>(0.5);
+    let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+    let s = textureSampleLevel(cloud_shadow_tex, lut_samp, uv, 0.0).rg;
+    return vec3<f32>(s, 1.0 - smoothstep(0.44, 0.5, edge));
+}
+
+// Samples of the shadow map along a view ray for the light shafts.
+const WX_SHAFT_STEPS: i32 = 8;
+
+// The sun's light in the fog along `dir` over `dist` metres against its mean (1 without the
+// volume's shadow map): the share of the fog's lit stretch the clouds leave in the sun,
+// sampled where the fog scatters towards the eye (equal shares of its in-scattering).
+// Light shafts under broken cloud; it scales only the fog's sun lobe (`wx_fog_light`).
+fn wx_shaft_light(dir: vec3<f32>, dist: f32) -> f32 {
+    let v = frame.cloud_volume;
+    if !wx_volume_shadow_on(frame.sun_dir.xyz) {
+        return 1.0;
+    }
+    let d = min(dist, 0.5 / v.shadow.z);
+    let tau = wx_fog_depth(dir, d);
+    if tau < 1e-3 || d < 1.0 {
+        return 1.0;
+    }
+    let sigma = tau / d;
+    let lit = 1.0 - exp(-tau);
+    var sum = 0.0;
+    for (var i = 0; i < WX_SHAFT_STEPS; i++) {
+        let xi = (f32(i) + 0.5) / f32(WX_SHAFT_STEPS);
+        let t = -log(1.0 - xi * lit) / sigma;
+        let s = wx_volume_shadow_at(frame.camera_pos.xyz + dir * t);
+        sum += mix(1.0, s.y, s.z);
+    }
+    return sum / f32(WX_SHAFT_STEPS);
+}
+
+// Whether the volume's panorama is drawn (the sea reflects the volumetric clouds).
+fn wx_volume_sky_on() -> bool {
+    return frame.cloud_volume.light.w > 0.5;
+}
+
+// The panorama's place for unit `dir`: u the bearing, v the height to the power 2/3 (more
+// rows near the horizon, where the sea's reflections look).
+fn wx_pano_uv(dir: vec3<f32>) -> vec2<f32> {
+    return vec2<f32>(atan2(dir.x, -dir.z) / (2.0 * WX_PI) + 0.5, pow(clamp(dir.y, 0.0, 1.0), 2.0 / 3.0));
+}
+
+// The direction of the panorama's place `uv`.
+fn wx_pano_dir(uv: vec2<f32>) -> vec3<f32> {
+    let az = (uv.x - 0.5) * 2.0 * WX_PI;
+    let y = uv.y * sqrt(uv.y);
+    let h = sqrt(max(1.0 - y * y, 0.0));
+    return vec3<f32>(h * sin(az), y, -h * cos(az));
+}
+
+// The volumetric clouds' transmittance along unit `dir` from the main camera (1 without the
+// panorama): what the sun's halo keeps behind them.
+fn wx_volume_transmittance(dir: vec3<f32>) -> f32 {
+    if !wx_volume_sky_on() {
+        return 1.0;
+    }
+    let size = vec2<f32>(textureDimensions(cloud_pano_tex));
+    var uv = wx_pano_uv(dir);
+    uv.y = clamp(uv.y, 0.5 / size.y, 1.0 - 0.5 / size.y);
+    return clamp(textureSampleLevel(cloud_pano_tex, cloud_samp, uv, 0.0).a, 0.0, 1.0);
+}
+
+// `behind` (rgb) with the volumetric clouds in front along upward `dir`, as the sky pass
+// composites their picture (sky.wgsl `sky_clouded`), from the panorama averaged over a cone
+// of `cone` radians (its mip levels: a rippled sea reflects blurred clouds); `k` the share
+// of the clouds shown (the data's `CloudsReflection`). a: the clouds' opacity there.
+fn wx_volume_over(behind: vec3<f32>, dir: vec3<f32>, cone: f32, k: f32) -> vec4<f32> {
+    let size = vec2<f32>(textureDimensions(cloud_pano_tex));
+    var uv = wx_pano_uv(dir);
+    let lod = clamp(log2(max(cone, 1e-4) * size.x / (2.0 * WX_PI)), 0.0, f32(textureNumLevels(cloud_pano_tex)) - 1.0);
+    let rows = size.y / exp2(ceil(lod));
+    uv.y = clamp(uv.y, 0.5 / rows, 1.0 - 0.5 / rows);
+    let c = textureSampleLevel(cloud_pano_tex, cloud_samp, uv, lod);
+    let t = mix(1.0, clamp(c.a, 0.0, 1.0), k);
+    // The air in front of the clouds (none under the data's clouds fog, as the march).
+    var air = 1.0;
+    if !wx_layer_data_fog() {
+        let d = wx_deck_distance(dir);
+        air = exp(-select(WX_DECK_FAR, min(d, WX_DECK_FAR), d > 0.0) / WX_AIR_SCALE);
+    }
+    let grey = vec3<f32>(luminance(behind));
+    let hazed = mix(behind, grey, 0.75) * frame.weather.cloud_map2.z;
+    return vec4<f32>(behind * t + c.rgb * k + hazed * (1.0 - t) * (1.0 - air), 1.0 - t);
 }
 
 // ---- The data's cloud layer ------------------------------------------------------------

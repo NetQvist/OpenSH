@@ -114,8 +114,9 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
   type); the sun's light and the cloud shadows take its opacity towards the sun at
   `p` (`wx_layer_shadow`), scaled so the mean is the deck's mean sun transmittance. The
   volumetric clouds take their coverage and hue from it (`clouds.md`, "The data's cloud
-  layer"): a ray meets the volume's clouds where the flat layer draws its clouds; the
-  secondary view, the reflection and the shadows read the flat layer under either setting.
+  layer"): a ray meets the volume's clouds where the flat layer draws its clouds; with them
+  the secondary view draws the volume too, the sea reflects it and the shadows come from
+  its own shadow map (`clouds.md`, "Reflection", "Shadows and light shafts").
   The model sky (no data) keeps the deck. With the clouds off (`CloudQuality::Off`) the
   layer is not drawn at all (`WeatherUniforms::layer` zero): no clouds in the sky, the
   reflection or the shadows.

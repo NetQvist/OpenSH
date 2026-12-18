@@ -174,6 +174,14 @@ impl Weather {
         a + (b - a) * self.cloud_mix.clamp(0.0, 1.0)
     }
 
+    /// The storm deck's share of the deck (0 broken or overcast, 1 storm), blended by
+    /// [`Weather::cloud_mix`]: the volumetric layer's towers.
+    pub fn storm_blend(&self) -> f32 {
+        let of = |k: CloudKind| if k == CloudKind::Storm { 1.0 } else { 0.0 };
+        let (a, b) = (of(self.cloud_kind), of(self.cloud_kind.heavier()));
+        a + (b - a) * self.cloud_mix.clamp(0.0, 1.0)
+    }
+
     /// The deck of a continuous `deck` value (0 broken, 1 overcast, 2 storm): the kind and
     /// the blend towards the next ([`Weather::cloud_mix`]).
     pub fn deck_of(deck: f32) -> (CloudKind, f32) {

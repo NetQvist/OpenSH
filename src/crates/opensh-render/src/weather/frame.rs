@@ -301,6 +301,7 @@ fn cloud_deck(
             light: cloud_color.map_or(direct, |c| cloud_hue(direct, c)),
             thickness_m,
             extinction: tau * CLOUD_EXTINCTION_SCALE / thickness_m,
+            storm: w.storm_blend(),
         };
     }
     Deck {

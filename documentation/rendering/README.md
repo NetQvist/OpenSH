@@ -40,7 +40,7 @@ bloom, histogram auto-exposure (sky-weighted, flash-clipped, per scene kind), a 
 | `temporal.md` | Motion vectors, temporal anti-aliasing, the temporal upscaler, motion blur; quality, cost, credits. | changing anything that uses the previous frame. |
 | `sky.md` | Sky: physically based clear-sky atmosphere; the data's sky picture, haze band, sun and occludable halo. | changing the sky. |
 | `weather.md` | Weather and night: API, mission keys, shading, values, cost, viewer. | changing rain, fog, clouds or night. |
-| `clouds.md` | Volumetric clouds: the clouds setting, density, lighting, the half-resolution march and temporal resolve pass, cost. | changing the cloud layer's look or cost. |
+| `clouds.md` | Volumetric clouds: the clouds setting, density, overcast and storm, the data's colour and fog, lighting, blue-noise jitter, the block march and temporal resolve, the panorama for the sea's reflection, the Beer shadow map and light shafts, cost, references. | changing the cloud layer's look or cost. |
 | `sky-banks.md` | The data's cloud banks (GWX's sky-scene emitters): reading, closed-form puffs, the quarter-resolution banks pass, the sky's compositing and the sea's mirrored banks. | changing the sky's data-driven cloud sprites. |
 | `storm.md` | Lightning (schedule, sprites, light, thunder), rain splashes, lens droplets, the cloud transition wipe. | changing lightning, splashes, lens drops or weather changes in the sky. |
 | `gpu.md` | Backends and adapters, GPU memory, GPU timing. | choosing backends or measuring GPU cost. |

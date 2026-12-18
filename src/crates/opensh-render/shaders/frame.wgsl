@@ -63,6 +63,19 @@ struct Frame {
     data_sky: DataSky,
     // Hull damage marks (src/hull_marks.rs `HullMarkUniforms`; forward.wgsl `hull_marks`).
     marks: HullMarks,
+    // The volumetric clouds' shared maps (src/pass/clouds.rs; weather.wgsl `wx_volume_*`).
+    cloud_volume: CloudVolume,
+};
+
+// The volumetric clouds' Beer shadow map and panorama (documentation/rendering/clouds.md,
+// "Shadows and light shafts", "Reflection"): marched round the main camera.
+struct CloudVolume {
+    // The shadow map: xy its centre (local x, z), z 1 / its extent (1/m), w 1 = drawn. A
+    // texel holds the light's ray that meets the sea there.
+    shadow: vec4<f32>,
+    // xyz: the unit direction towards the light the map was marched along (the sun, or the
+    // moon when it lights the clouds); w: 1 = the panorama is drawn.
+    light: vec4<f32>,
 };
 
 // The frame's point lights (src/sinking/light_grid.rs `LightUniforms`;
