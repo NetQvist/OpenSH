@@ -33,7 +33,9 @@ from the data ("From the data").
     GWX's table is 1,2,3 at a high sun and 0,0,0 at night (18,34,51 at 6°, about the
     floor's brightness at 45°), which left a water with no glow, a black frame from any
     depth and a lit hull hundreds of times brighter than the water round it. GWX's water
-    by day is so a dark grey-blue, as its table has it for most of the day;
+    by day is so a dark grey-blue, as its table has it for most of the day. The floor only
+    keeps the frame from going black: GWX's water stays as dark as its own data, and the
+    floor is not raised to make it bluer;
   - daylight falloff: with `h = ln(max/channel)` of the fog colour in linear light,
     `K_d = 0.1 + 0.02 · lum(h) + 0.04 · (h − lum(h))` (`UNDERWATER_KD_BASE`,
     `UNDERWATER_KD_LUMA`, `UNDERWATER_KD_HUE`; stock noon: 0.146, 0.105, 0.088 /m): its
