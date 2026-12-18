@@ -122,6 +122,11 @@ impl FoamHistory {
                 super::uniform_entry(4, compute),
                 wgpu::BindGroupLayoutEntry {
                     visibility: compute,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
                     ..super::super::texture_entry(6, true)
                 },
                 super::uniform_entry(7, compute),

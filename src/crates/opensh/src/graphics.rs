@@ -9,6 +9,13 @@ use std::time::Duration;
 use opensh_render::{BloomSettings, GraphicsSettings, PostAa, ShadowSettings, VSync};
 use opensh_ui::settings::{AntiAliasing, GraphicsOptions, ShadowQuality, VideoSettings};
 
+// The page's hull map choices are the renderer's.
+const _: () = assert!(
+    opensh_ui::settings::HULL_MAPS_MAX as usize == opensh_render::hullwater::MAX_MAPS
+        && opensh_ui::settings::HULL_MAPS_DEFAULT as usize
+            == opensh_render::hullwater::DEFAULT_MAPS
+);
+
 /// The renderer's display quality for the options.
 pub fn renderer_graphics(g: &GraphicsOptions) -> GraphicsSettings {
     GraphicsSettings {
@@ -29,6 +36,7 @@ pub fn renderer_graphics(g: &GraphicsOptions) -> GraphicsSettings {
         motion_blur: if g.motion_blur { 1.0 } else { 0.0 },
         paper_white: g.paper_white as f32,
         lingering_foam: g.lingering_foam,
+        hull_maps: g.hull_maps,
     }
     .sanitized()
 }

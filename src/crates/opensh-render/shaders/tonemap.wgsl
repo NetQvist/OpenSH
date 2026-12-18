@@ -37,6 +37,9 @@ struct Params {
     // colour (rgb) and opacity (a; 0 = none). Laid over the displayed picture
     // (documentation/rendering/under-water.md, "Tint").
     water_tint: array<vec4<f32>, 2>,
+    // The waterline across the picture (NDC, y up): the tint lies where
+    // x * water_cut.x + y * water_cut.y + water_cut.z > 0, the part under the water.
+    water_cut: vec4<f32>,
 };
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> params: Params;
@@ -268,11 +271,15 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     } else {
         c = aces_fitted(exposed);
     }
-    if params.water_tint[0].a > 0.0 || params.water_tint[1].a > 0.0 {
-        // The see-through tint over the under-water picture, shaded from the top edge's to
-        // the bottom edge's in display values (after the exposure, so the meter does not
-        // undo it).
-        let v = clamp(pos.y / f32(textureDimensions(hdr).y), 0.0, 1.0);
+    let size = vec2<f32>(textureDimensions(hdr));
+    let ndc = vec2<f32>(2.0 * pos.x / size.x - 1.0, 1.0 - 2.0 * pos.y / size.y);
+    let under = dot(vec3<f32>(ndc, 1.0), params.water_cut.xyz) > 0.0;
+    if under && (params.water_tint[0].a > 0.0 || params.water_tint[1].a > 0.0) {
+        // The see-through tint over the under-water part of the picture (with the camera
+        // crossing the surface, the part below the waterline only), shaded from the top
+        // edge's to the bottom edge's in display values (after the exposure, so the meter
+        // does not undo it).
+        let v = clamp(pos.y / size.y, 0.0, 1.0);
         let t = mix(params.water_tint[0], params.water_tint[1], v);
         c = srgb_to_linear(mix(linear_to_srgb(c), t.rgb, t.a));
     }

@@ -199,11 +199,20 @@ struct Wakes {
 // Foam pattern for wakes: the frames of the data's foam animation (or one procedural
 // frame), one per layer; tiles in the world.
 @group(1) @binding(5) var foam_tex: texture_2d_array<f32>;
-// Hulls in the water (src/hullwater.rs, documentation/rendering/hulls-in-water.md "Hulls in the water"):
-// height (m), foam, aerated water round the hulls near the camera.
-@group(1) @binding(6) var hull_map_tex: texture_2d<f32>;
-// xy: corner of the map relative to the camera (x, z), z: texel size (m), w: 1 = in use.
-@group(1) @binding(7) var<uniform> hull_map: vec4<f32>;
+// Hulls in the water (src/hullwater.rs, documentation/rendering/hulls-in-water.md "Hulls in the water",
+// "More than one map"): height (m), foam, aerated water, contact round the hulls near the
+// camera, one map a layer.
+@group(1) @binding(6) var hull_map_tex: texture_2d_array<f32>;
+// Most hull maps (hullwater::MAX_MAPS).
+const MAX_HULL_MAPS: u32 = 8u;
+// Where the hull maps lie (hullwater::HullMapPlacement): count.x the maps in use (0: none);
+// per map xy the corner of its texel (0, 0) relative to the camera (x, z), z its texel
+// size (m).
+struct HullMaps {
+    count: vec4<f32>,
+    layers: array<vec4<f32>, MAX_HULL_MAPS>,
+};
+@group(1) @binding(7) var<uniform> hull_maps: HullMaps;
 // The whitecaps' foam history round the camera (src/pass/ocean/foam_history.rs,
 // documentation/rendering/ocean/shading.md "Foam rise and fade"): x the foam level kept, y the
 // folds' own level when it was stepped. Placed by ocean.whitecap[1].
@@ -277,14 +286,50 @@ const HULL_MAP_SIZE: f32 = 256.0;
 // Mip levels of the hull map (hullwater::MAP_LEVELS).
 const HULL_MAP_LEVELS: f32 = 9.0;
 
-// The hull map at the camera-relative surface point `p` (x, z) and mip level `lod`; zero
-// outside.
-fn hull_map_at(p: vec2<f32>, lod: f32) -> vec4<f32> {
-    let uv = (p - hull_map.xy) / (hull_map.z * HULL_MAP_SIZE);
-    if hull_map.w < 0.5 || any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) {
+// The hull maps in use.
+fn hull_map_count() -> u32 {
+    return min(u32(hull_maps.count.x + 0.5), MAX_HULL_MAPS);
+}
+
+// Hull map `k` at the camera-relative surface point `p` (x, z) and mip level `lod`; zero
+// outside it.
+fn hull_layer_at(k: u32, p: vec2<f32>, lod: f32) -> vec4<f32> {
+    let m = hull_maps.layers[k];
+    let uv = (p - m.xy) / (m.z * HULL_MAP_SIZE);
+    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) {
         return vec4<f32>(0.0);
     }
-    return textureSampleLevel(hull_map_tex, ocean_samp, uv, lod);
+    return textureSampleLevel(hull_map_tex, ocean_samp, uv, k, lod);
+}
+
+// The hull maps at the camera-relative surface point `p` (x, z), each at the mip level of
+// a mesh of radial `spacing` (0: full detail): heights summed (each hull is in one map),
+// foam, aerated water and contact the most of any map (hullwater::HullField::sample).
+fn hull_map_at(p: vec2<f32>, spacing: f32) -> vec4<f32> {
+    var v = vec4<f32>(0.0);
+    let n = hull_map_count();
+    for (var k = 0u; k < n; k++) {
+        let s = hull_layer_at(k, p, hull_lod(spacing, hull_maps.layers[k].z));
+        v = vec4<f32>(v.x + s.x, max(v.yzw, s.yzw));
+    }
+    return v;
+}
+
+// The slope (d/dx, d/dz) of the hull maps' height at `p`: central differences over a
+// texel of the level each map draws at a mesh of radial `spacing`, so the shading follows
+// the drawn surface.
+fn hull_map_slope(p: vec2<f32>, spacing: f32) -> vec2<f32> {
+    var g = vec2<f32>(0.0);
+    let n = hull_map_count();
+    for (var k = 0u; k < n; k++) {
+        let texel = hull_maps.layers[k].z;
+        let lod = hull_lod(spacing, texel);
+        let e = texel * exp2(floor(lod));
+        let hx = hull_layer_at(k, p + vec2<f32>(e, 0.0), lod).x - hull_layer_at(k, p - vec2<f32>(e, 0.0), lod).x;
+        let hz = hull_layer_at(k, p + vec2<f32>(0.0, e), lod).x - hull_layer_at(k, p - vec2<f32>(0.0, e), lod).x;
+        g += vec2<f32>(hx, hz) / (2.0 * e);
+    }
+    return g;
 }
 
 // Radial spacing (m) of the camera-centred grid at reference point `grid` (3x the angular
@@ -297,11 +342,14 @@ fn grid_spacing(grid: vec2<f32>) -> f32 {
 // the grid's angular spacing is a third of the radial one).
 const HULL_MESH_LOD_BIAS: f32 = 1.0;
 
-// The hull map's mip level for a mesh of radial `spacing` (hullwater::mesh_lod): the map
-// low-passed to what the mesh can draw there, so its crests do not alias into spikes that
-// change with the camera distance.
-fn hull_lod(spacing: f32) -> f32 {
-    return clamp(log2(spacing / hull_map.z) - HULL_MESH_LOD_BIAS, 0.0, HULL_MAP_LEVELS - 1.0);
+// A hull map's mip level for a mesh of radial `spacing` (hullwater::mesh_lod; 0: level 0)
+// and the map's `texel` (m): the map low-passed to what the mesh can draw there, so its
+// crests do not alias into spikes that change with the camera distance.
+fn hull_lod(spacing: f32, texel: f32) -> f32 {
+    if spacing <= 0.0 {
+        return 0.0;
+    }
+    return clamp(log2(spacing / texel) - HULL_MESH_LOD_BIAS, 0.0, HULL_MAP_LEVELS - 1.0);
 }
 
 const TAU: f32 = 6.28318531;
@@ -513,7 +561,7 @@ fn vs_main(@location(0) grid: vec2<f32>) -> VsOut {
     }
     let horizontal = grid + d.xz;
     // The water raised and lowered round the hulls.
-    d.y += hull_map_at(horizontal, hull_lod(spacing)).x;
+    d.y += hull_map_at(horizontal, spacing).x;
     let drop = dot(horizontal, horizontal) * ocean.surface.x;
     let rel = vec3<f32>(horizontal.x, ocean.params.w + d.y - drop - frame.camera_pos.y, horizontal.y);
     var out: VsOut;
@@ -1578,7 +1626,7 @@ fn lingering_sources(p: vec2<f32>, footprint: f32) -> f32 {
     if wakes.params.x > 0.5 {
         f = sample_wakes(p, p, footprint, 0.5, 0.5, true).foam;
     }
-    if hull_map.w > 0.5 {
+    if hull_map_count() > 0u {
         f = max(f, WAKE_STRIP_ALONGSIDE * hull_map_at(p, 0.0).y);
     }
     if wakes.params.z > 0.5 {
@@ -1960,17 +2008,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     }
     // Hulls in the water: the slopes of their waves (central differences over a texel of
     // the level the mesh draws here, so the shading follows the drawn surface), their
-    // white and aerated water (full detail).
+    // white and aerated water (full detail), from every hull map.
     var contact = 0.0;
-    if hull_map.w > 0.5 {
+    if hull_map_count() > 0u {
         let hm = hull_map_at(in.rel.xz, 0.0);
         contact = hm.w;
-        let lod = hull_lod(grid_spacing(in.ref_xz));
-        let e = hull_map.z * exp2(floor(lod));
-        let hx = hull_map_at(in.rel.xz + vec2<f32>(e, 0.0), lod).x - hull_map_at(in.rel.xz - vec2<f32>(e, 0.0), lod).x;
-        let hz = hull_map_at(in.rel.xz + vec2<f32>(0.0, e), lod).x - hull_map_at(in.rel.xz - vec2<f32>(0.0, e), lod).x;
-        der.x += hx / (2.0 * e);
-        der.y += hz / (2.0 * e);
+        let slope = hull_map_slope(in.rel.xz, grid_spacing(in.ref_xz));
+        der.x += slope.x;
+        der.y += slope.y;
         // Drawn as the wakes' lace (below), as faint as the band alongside.
         wake.foam = max(wake.foam, WAKE_STRIP_ALONGSIDE * hm.y);
         wake.aerated = max(wake.aerated, hm.z);
@@ -2346,7 +2391,7 @@ fn vs_motion(@location(0) grid: vec2<f32>) -> MotionOut {
         before += previous_level_displacement(levels.second, grid, spacing);
     }
     // The hulls' raised water as now in both (it moves with the hulls, slowly).
-    let hull = hull_map_at(grid + d.xz, hull_lod(spacing)).x;
+    let hull = hull_map_at(grid + d.xz, spacing).x;
     let rel = sea_point(grid + d.xz, d.y + hull);
     let rel_before = sea_point(grid + before.xz, before.y + hull);
     let world = vec4<f32>(frame.camera_pos.xyz + rel, 1.0);

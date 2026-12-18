@@ -146,7 +146,8 @@ pub(crate) struct OceanPass {
     /// Water colours and reflectance.
     look: WaterLook,
     /// Hulls in the water (`crate::hullwater`): height, foam and aerated water round the
-    /// hulls, `MAP_SIZE²` texels built on the GPU, and where it lies.
+    /// hulls, `MAP_SIZE²` texels a map, up to `MAX_MAPS` maps built on the GPU, and where
+    /// they lie.
     hull_map_builder: HullMapBuilder,
     hull_map_view: wgpu::TextureView,
     hull_map_uniforms: wgpu::Buffer,
@@ -174,8 +175,8 @@ impl OceanPass {
         self.motion.samples = samples;
     }
 
-    /// Writes this frame's hull map relative to `camera` (`None`: no hulls; the shader then
-    /// skips the map; written once after hulls were shown).
+    /// Writes this frame's hull maps relative to `camera` (`None`: no hulls; the shader then
+    /// skips the maps; written once after hulls were shown).
     pub fn write_hull_map(
         &mut self,
         queue: &crate::frame_queue::FrameQueue,
@@ -184,7 +185,8 @@ impl OceanPass {
     ) {
         let Some(map) = map else {
             if self.hull_map_written {
-                queue.write_buffer(&self.hull_map_uniforms, 0, bytemuck::bytes_of(&[0.0f32; 4]));
+                let none = crate::hullwater::HullMapPlacement::default();
+                queue.write_buffer(&self.hull_map_uniforms, 0, bytemuck::bytes_of(&none));
                 self.hull_map_written = false;
             }
             return;
@@ -192,14 +194,9 @@ impl OceanPass {
         // Built on the GPU ([`Self::record_hull_map`]), every mip level (the ocean's
         // vertices read the level of their spacing).
         self.hull_map_builder.write(queue, &map.uniforms());
-        // The corner of texel (0, 0) relative to the camera, the texel size, on.
-        let corner =
-            map.origin - glam::Vec2::splat(0.5 * map.texel) - glam::Vec2::new(camera.x, camera.z);
-        queue.write_buffer(
-            &self.hull_map_uniforms,
-            0,
-            bytemuck::bytes_of(&[corner.x, corner.y, map.texel, 1.0]),
-        );
+        // Each map's corner of texel (0, 0) relative to the camera and its texel size.
+        let placement = crate::hullwater::HullMapPlacement::new(map, camera);
+        queue.write_buffer(&self.hull_map_uniforms, 0, bytemuck::bytes_of(&placement));
         self.hull_map_written = true;
     }
 

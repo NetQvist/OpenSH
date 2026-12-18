@@ -124,6 +124,11 @@ pub struct TrailPoint {
     pub position: Vec2,
     /// Seconds since the hull was there (> 0).
     pub age: f32,
+    /// The hull's compass heading there (rad): with the position it places the stern as
+    /// the rigid hull had it, so a laid trail point stays where it was laid whatever the
+    /// samples round it, and a hull drifting sideways in a turn has its stern where it
+    /// was, not on the line between two samples.
+    pub heading: f32,
 }
 
 /// Kind of wake.
@@ -730,7 +735,12 @@ impl EffectsState {
                     trail,
                     w.trail
                         .iter()
-                        .filter(|p| p.position.is_finite() && p.age.is_finite() && p.age > 0.0)
+                        .filter(|p| {
+                            p.position.is_finite()
+                                && p.age.is_finite()
+                                && p.age > 0.0
+                                && p.heading.is_finite()
+                        })
                         .take(MAX_TRAIL_POINTS)
                         .copied(),
                 ),
@@ -847,10 +857,12 @@ mod tests {
             TrailPoint {
                 position: Vec2::new(0.0, 10.0),
                 age: 2.0,
+                heading: 0.0,
             },
             TrailPoint {
                 position: Vec2::new(f32::NAN, 0.0),
                 age: 4.0,
+                heading: 0.0,
             },
         ];
         let wakes = [

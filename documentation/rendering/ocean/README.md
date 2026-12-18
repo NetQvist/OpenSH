@@ -49,7 +49,8 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
 - **Underwater**: `rendering/under-water.md`.
 - **Quality** (`OceanSettings`): `segments` 256 (cheap) / 512 (default) / 1024; `foam` 0
   turns foam off; `curvature`; no ocean at all = `set_ocean(None)`; the lingering foam
-  (`GraphicsSettings::lingering_foam`, `lingering-foam.md`).
+  (`GraphicsSettings::lingering_foam`, `lingering-foam.md`); the hull maps' count
+  (`GraphicsSettings::hull_maps`, `rendering/hulls-in-water.md`, "More than one map").
 - **Cost of the water look**: one more derivative sample (the turned copy), a
   pair of value noises and a few ALU per pixel, with 8 instead of 12 reflection steps;
   `body_scale` 4 CPU sky evaluations when the lighting changes. Measured on a GPU shared

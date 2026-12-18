@@ -3,7 +3,7 @@ use glam::Vec3;
 use super::*;
 use crate::hullwater::{
     HullCutStations, HullField, HullStation, HullWater, HullWaterFrame, HullWaterState, MAX_HULLS,
-    STATIONS, build_map,
+    STATIONS, build_maps,
 };
 
 fn f16_to_f32(h: u16) -> f32 {
@@ -17,8 +17,12 @@ fn f16_to_f32(h: u16) -> f32 {
     }
 }
 
-/// Every level of the texture, as f32 texels.
-fn read_levels(ctx: &crate::context::GpuContext, texture: &wgpu::Texture) -> Vec<Vec<[f32; 4]>> {
+/// Every level of map (layer) `layer` of the texture, as f32 texels.
+fn read_levels(
+    ctx: &crate::context::GpuContext,
+    texture: &wgpu::Texture,
+    layer: u32,
+) -> Vec<Vec<[f32; 4]>> {
     (0..MAP_LEVELS)
         .map(|level| {
             let n = (MAP_SIZE >> level) as u32;
@@ -34,7 +38,11 @@ fn read_levels(ctx: &crate::context::GpuContext, texture: &wgpu::Texture) -> Vec
                 wgpu::TexelCopyTextureInfo {
                     texture,
                     mip_level: level as u32,
-                    origin: wgpu::Origin3d::ZERO,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer,
+                    },
                     aspect: wgpu::TextureAspect::All,
                 },
                 wgpu::TexelCopyBufferInfo {
@@ -91,9 +99,10 @@ fn boat(x: f32, z: f32, heading: f32) -> HullWater {
     }
 }
 
-/// The GPU's map, every level, equals the CPU's reference within the half floats'
+/// The GPU's maps, every level of each, equal the CPU's reference within the half floats'
 /// rounding: under way among other hulls, just surfaced, diving, surfacing, a fast
-/// destroyer, waves washing along stopped and moving hulls.
+/// destroyer, waves washing along stopped and moving hulls; and a convoy spread over
+/// several maps (one of them stopped, drawn into the nearest map it reaches).
 #[test]
 fn gpu_hull_map_matches_the_cpu_reference() {
     let ctx = match crate::context::GpuContext::new(Default::default()) {
@@ -108,6 +117,23 @@ fn gpu_hull_map_matches_the_cpu_reference() {
     let b = boat(0.0, 0.0, 0.3);
     let scenes = [
         vec![b, boat(60.0, 80.0, 0.3), boat(-90.0, 40.0, 2.4)],
+        // A convoy: columns 400 m apart, an escort ahead, a straggler stopped.
+        vec![
+            b,
+            boat(400.0, 0.0, 0.3),
+            boat(0.0, -450.0, 0.3),
+            HullWater {
+                speed: 0.0,
+                ..boat(150.0, 120.0, 1.0)
+            },
+            HullWater {
+                speed: 14.0,
+                length: 100.0,
+                beam: 10.0,
+                ..boat(-500.0, -300.0, 0.0)
+            },
+            boat(800.0, 300.0, 2.0),
+        ],
         vec![HullWater {
             crossing_age: 1.0,
             speed: 1.0,
@@ -235,36 +261,44 @@ fn gpu_hull_map_matches_the_cpu_reference() {
     ]);
     let scenes: Vec<Vec<HullWater>> = scenes.collect();
     assert!(scenes.iter().all(|s| s.len() <= MAX_HULLS));
+    let mut layered = 0;
     for (n, hulls) in scenes.iter().enumerate() {
         let state = HullWaterState::from_frame(&HullWaterFrame { hulls });
         let camera = Vec3::new(10.0, 8.0, 3.0);
-        let reference = build_map(&state, camera).expect("a map");
+        let maps = MAX_MAPS;
+        let reference = build_maps(&state, camera, maps);
+        assert!(!reference.is_empty());
+        layered = layered.max(reference.len());
         let mut field = HullField::default();
-        assert!(field.update(&state, camera));
+        assert!(field.update(&state, camera, maps));
         builder.write(&ctx.queue, &field.layout.uniforms());
         let mut encoder = ctx.device.create_command_encoder(&Default::default());
         builder.record(&mut encoder);
         ctx.queue.submit([encoder.finish()]);
-        let levels = read_levels(&ctx, &texture);
-        for (level, gpu) in levels.iter().enumerate() {
-            let (cpu, _) = reference.level(level);
-            let mut worst = (0.0f32, 0);
-            for (k, (g, c)) in gpu.iter().zip(cpu).enumerate() {
-                for ch in 0..4 {
-                    // Half floats: 11 significant bits (and a mean of rounded texels).
-                    let err = (g[ch] - c[ch]).abs() - 2e-3 * c[ch].abs();
-                    if err > worst.0 {
-                        worst = (err, k);
+        for (layer, reference) in reference.iter().enumerate() {
+            let levels = read_levels(&ctx, &texture, layer as u32);
+            for (level, gpu) in levels.iter().enumerate() {
+                let (cpu, _) = reference.level(level);
+                let mut worst = (0.0f32, 0);
+                for (k, (g, c)) in gpu.iter().zip(cpu).enumerate() {
+                    for ch in 0..4 {
+                        // Half floats: 11 significant bits (and a mean of rounded texels).
+                        let err = (g[ch] - c[ch]).abs() - 2e-3 * c[ch].abs();
+                        if err > worst.0 {
+                            worst = (err, k);
+                        }
                     }
                 }
+                assert!(
+                    worst.0 < 2e-3,
+                    "scene {n} map {layer} level {level}: texel {} gpu {:?} cpu {:?}",
+                    worst.1,
+                    gpu[worst.1],
+                    cpu[worst.1]
+                );
             }
-            assert!(
-                worst.0 < 2e-3,
-                "scene {n} level {level}: texel {} gpu {:?} cpu {:?}",
-                worst.1,
-                gpu[worst.1],
-                cpu[worst.1]
-            );
         }
     }
+    // The convoy took more than one map.
+    assert!(layered >= 4, "{layered}");
 }

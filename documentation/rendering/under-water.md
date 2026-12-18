@@ -53,7 +53,8 @@ the view ("Tint"). No light falls off with depth: a hull is lit alike at 5 and a
     depth and a lit hull hundreds of times brighter than the water round it. GWX's water
     by day is so a dark grey-blue, as its table has it for most of the day. The floor only
     keeps the frame from going black: GWX's water stays as dark as its own data, and the
-    floor is not raised to make it bluer. It is ours (the original has none, 5.14 (A)) and
+    floor is not raised to make it bluer. It is ours (the original has no floor on the tint,
+    the fog colour or the background, 5.14 (A), r6water round 7) and
     lifts the fog colour only, not the tint;
   - daylight falloff `K_d` 0 (5.14 (A): hulls take the tables' sun and ambient light at any
     depth, the fade depends on distance alone): the falloff's terms below ("Light falloff",
@@ -66,11 +67,12 @@ the view ("Tint"). No light falls off with depth: a hull is lit alike at 5 and a
     (`notes/observed/presentation/underwater.md`: the deep water about the fog colour's own
     display values by day).
 - <a id="tint"></a>**Tint** (`tonemap.wgsl`, `Params::water_tint`;
-  `UnderwaterLook::tint_along`, `Renderer` `water_tint`): while the camera is under water a
-  see-through layer of the tables' `UnderwaterUpColor` / `UnderwaterDownColor` lies over the
-  whole picture (the 2D interface not included), with their factors as its opacity
-  (twoteam/behaviour_spec_two_team.md 5.14 (A; A? which edge takes which point, and the
-  factor as the opacity)). At the picture's top and bottom edges the mix follows the depth of
+  `UnderwaterLook::tint_along`, `Renderer` `water_tint`, `water_cut`): a see-through layer
+  of the tables' `UnderwaterUpColor` / `UnderwaterDownColor` lies over the under-water part
+  of the 3D picture (the 2D interface not included), with their factors as its opacity
+  (twoteam/behaviour_spec_two_team.md 5.14 (A); answers_round7_misc_water.md r6water (A):
+  display values, the 3D view only, the factor the layer's opacity; A? whether the layer adds
+  a fixed scaling of its own). At the picture's top and bottom edges the mix follows the depth of
   the point `UNDERWATER_TINT_REACH` 100 m out along that edge's line of sight (through the
   middle of the edge): at or above the surface the up colour, 100 m deep or more the down
   colour, a straight blend between; down the screen a straight blend from the top edge's to
@@ -79,8 +81,18 @@ the view ("Tint"). No light falls off with depth: a hull is lit alike at 5 and a
   steeply down the down colour (stock 2,15,30 at 0.7, 0.9 at night; GWX 1,3,5 at 0.6 by day
   and black at 1.0 from a sun 6° high down). It is laid in display values after the tone
   curve, so the meter, which keys the frame on the fog colour, does not undo it; the
-  depth's whole look is this layer. With the camera crossing the surface the whole picture
-  takes it (*ours*).
+  depth's whole look is this layer. With the camera crossing the surface only the part below
+  the waterline takes it, the part above shows the above-water picture untinted
+  (answers_round7_misc_water.md r6water (A; A? the cut's shape)): the tonemap gets the
+  waterline as a line in the picture (`prepare::uniforms::waterline_cut`, where the
+  near-plane point lies below the surface above the camera, the same test as
+  `eye_underwater`), so the tint also lies on the under-water strip of a camera just above
+  the water. Before, the whole picture took it while the camera was below the surface and
+  none of it while above (stills, game headless, the external camera at the surface: `tools/
+  local/game/look/r7misc/`, local). There is no lower limit on the tint (r6water (A)):
+  GWX's black down colour at 1.0 makes its picture black from dusk to dawn looking steeply
+  down or from about 100 m, as in the original; the floor below lifts the fog colour only
+  (a departure the answer calls acceptable).
 - **Exposure**: while the camera is under water (`Renderer::camera_under_water`, the camera
   below the wavy surface above it) the auto exposure meters the frame in full (adaptation
   strength 1 instead of 0.75) and shows its average at the far water's own display
@@ -273,6 +285,13 @@ the view ("Tint"). No light falls off with depth: a hull is lit alike at 5 and a
   full and the window's diffuse light at half (`CAUSTIC_AMBIENT`), times the cloud deck's
   sun transmittance and the sun's height (none at night or under overcast) and fading over
   14 m of depth (`CAUSTIC_FADE`, ours). Materials without the controller get none.
+  The original's patches (answers_round7_misc_water.md r6water (A; A? which models carry
+  them and whether model data changes the rate)): only while the camera is under water,
+  the picture read as 32 pictures of 64 × 64 at about 12 a second, projected onto the object
+  and slid with the unit's forward travel, not faded with depth or distance (only by the
+  distance fade and the tint), the sun's direct light on a dived hull at full strength at any
+  depth. OpenSH keeps its own reading above (graphics: our choice; the layout of the picture
+  as 32 tiles is to be checked from the bytes before any change).
   Before, OpenSH drew its own procedural network (two layers of drifting ridged noise,
   anchored to the world) on every surface under water. Comparison (game headless, the dived
   VIIC: side, astern and looking up at 08:00 and noon; local, not tracked):

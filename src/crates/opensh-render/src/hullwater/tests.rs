@@ -1019,3 +1019,73 @@ fn the_streams_pour_as_much_as_their_station_carried_out() {
     );
     assert_eq!(stream_strength(&boat(), 30.0), 1.0);
 }
+
+/// More than one map ("More than one map"): the nearest hull's map, then one round each of
+/// the next nearest hulls under way outside it, up to the count; a stopped hull and a hull
+/// within a map are drawn into a map already made; every hull into exactly one; the CPU's
+/// field sums the maps' heights.
+#[test]
+fn the_nearest_hulls_under_way_get_maps_of_their_own() {
+    let a = boat();
+    let at = |x: f32, z: f32| Vec3::new(x, 0.0, z);
+    let near = HullWater {
+        position: a.position + at(40.0, 30.0),
+        ..boat()
+    };
+    let far = HullWater {
+        position: a.position + at(400.0, 0.0),
+        ..boat()
+    };
+    let stopped = HullWater {
+        position: a.position + at(0.0, -450.0),
+        speed: 0.0,
+        ..boat()
+    };
+    let farther = HullWater {
+        position: a.position + at(-600.0, 300.0),
+        ..boat()
+    };
+    let hulls = [a, near, far, stopped, farther];
+    let state = HullWaterState::from_frame(&HullWaterFrame { hulls: &hulls });
+    let mut layout = MapLayout::default();
+    let layer_of = |l: &MapLayout, h: &HullWater| {
+        let mut found = l.hulls.iter().filter(|p| p.hull.position == h.position);
+        let p = found.next().map(|p| p.layer);
+        assert!(found.next().is_none(), "drawn twice");
+        p
+    };
+    // One map: every hull in range that reaches it, clipped (as before).
+    assert!(layout.plan(&state, a.position, 1));
+    assert_eq!(layout.layers.len(), 1);
+    assert_eq!(layer_of(&layout, &near), Some(0));
+    assert_eq!(layer_of(&layout, &far), None);
+    // Four: the far and the farther hull under way get their own; the stopped one none.
+    assert!(layout.plan(&state, a.position, 4));
+    assert_eq!(layout.layers.len(), 3);
+    assert_eq!(layer_of(&layout, &a), Some(0));
+    assert_eq!(layer_of(&layout, &near), Some(0));
+    assert_eq!(layer_of(&layout, &far), Some(1));
+    assert_eq!(layer_of(&layout, &farther), Some(2));
+    assert_eq!(layer_of(&layout, &stopped), None);
+    let m = layout.layers[1];
+    assert!(m.centre.distance(Vec2::new(far.position.x, far.position.z)) < 1e-3);
+    // Two: the far hull's map, the farther one not drawn.
+    assert!(layout.plan(&state, a.position, 2));
+    assert_eq!(layout.layers.len(), 2);
+    assert_eq!(layer_of(&layout, &farther), None);
+    // The CPU field: the far hull's bow crest from its own map, the same as its map alone.
+    let maps = build_maps(&state, a.position, 4);
+    assert_eq!(maps.len(), 3);
+    let alone = build_map(
+        &HullWaterState::from_frame(&HullWaterFrame { hulls: &[far] }),
+        far.position,
+    )
+    .unwrap();
+    assert_eq!(maps[1], alone);
+    let mut field = HullField::default();
+    assert!(field.update(&state, a.position, 4));
+    let stem = world(&far, 2.0, 3.0);
+    let h = field.height(stem.x, stem.y);
+    assert!(h > 0.05, "{h}");
+    assert!((h - alone.height(stem.x, stem.y)).abs() < 1e-4, "{h}");
+}

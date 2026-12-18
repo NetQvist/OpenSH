@@ -397,6 +397,9 @@ pub struct Renderer {
     /// edges (sRGB colour, opacity; all zero above the water;
     /// [`crate::UnderwaterLook::tint_along`]).
     water_tint: [[f32; 4]; 2],
+    /// The waterline across the picture: the tint lies where `a·x + b·y + c > 0` in NDC
+    /// (`prepare::uniforms::waterline_cut`; zero with no tint).
+    water_cut: [f32; 4],
     /// [`Self::water_eye_gain`] of the main view's frame the meter last adapted on: the
     /// auto-exposure state counts from that frame as stored.
     metered_eye_gain: f32,
@@ -552,6 +555,7 @@ impl Renderer {
             water_eye_gain: 1.0,
             water_store_gain: 1.0,
             water_tint: [[0.0; 4]; 2],
+            water_cut: [0.0; 4],
             metered_eye_gain: 1.0,
             metered_store_gain: 1.0,
             display_exposure: None,

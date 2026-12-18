@@ -27,17 +27,52 @@ pub(crate) struct HullUniforms {
 // `hull_map.wgsl`'s `Hull`: nine vec4s, the stations and their looks.
 const _: () = assert!(std::mem::size_of::<HullUniforms>() == 16 * (9 + 2 * STATIONS));
 
-/// The GPU build's uniform block (`hull_map.wgsl`, `Params`).
+/// The GPU build's uniform block (`hull_map.wgsl`, `Params`): the hull and map counts,
+/// each map's texel and half side (m), the hulls (each with its map in `extra.w`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct HullMapUniforms {
     pub map: [f32; 4],
+    pub layers: [[f32; 4]; MAX_MAPS],
     pub hulls: [HullUniforms; MAX_HULLS],
 }
 
-/// The CPU's view of a frame's hull map: its texels evaluated where asked (the particles'
-/// sea surface near the hulls), each hull's lattice point at most once per frame, so a
-/// query reads exactly what the GPU's map holds at level 0 without building all of it.
+/// Where the ocean shader finds the hull maps (`ocean.wgsl`, `HullMaps`): x the maps in
+/// use (0: none), then per map the corner of its texel (0, 0) relative to the camera (x,
+/// z) and its texel size (m).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct HullMapPlacement {
+    pub count: [f32; 4],
+    pub layers: [[f32; 4]; MAX_MAPS],
+}
+
+// `hull_map.wgsl`'s `Params` and `ocean.wgsl`'s `HullMaps`.
+const _: () = assert!(
+    std::mem::size_of::<HullMapUniforms>()
+        == 16 * (1 + MAX_MAPS) + MAX_HULLS * std::mem::size_of::<HullUniforms>()
+);
+const _: () = assert!(std::mem::size_of::<HullMapPlacement>() == 16 * (1 + MAX_MAPS));
+
+impl HullMapPlacement {
+    /// The maps of `layout` placed relative to `camera` (render frame).
+    pub fn new(layout: &MapLayout, camera: Vec3) -> Self {
+        let mut p = Self {
+            count: [layout.layers.len() as f32, 0.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        for (g, m) in p.layers.iter_mut().zip(&layout.layers) {
+            let corner = m.origin - Vec2::splat(0.5 * m.texel) - Vec2::new(camera.x, camera.z);
+            *g = [corner.x, corner.y, m.texel, 0.0];
+        }
+        p
+    }
+}
+
+/// The CPU's view of a frame's hull maps: their texels evaluated where asked (the
+/// particles' sea surface near the hulls), each hull's lattice point at most once per
+/// frame, so a query reads exactly what the GPU's maps hold at level 0 without building
+/// them.
 /// Kept between frames ([`Self::update`] reuses its lists).
 #[derive(Debug, Default)]
 pub(crate) struct HullField {
@@ -49,9 +84,10 @@ pub(crate) struct HullField {
 }
 
 impl HullField {
-    /// Lays out this frame's map (`false`: no hulls in range, nothing to draw or query).
-    pub fn update(&mut self, state: &HullWaterState, camera: Vec3) -> bool {
-        self.set = self.layout.plan(state, camera);
+    /// Lays out this frame's maps, at most `maps` (`false`: no hulls in range, nothing to
+    /// draw or query).
+    pub fn update(&mut self, state: &HullWaterState, camera: Vec3, maps: usize) -> bool {
+        self.set = self.layout.plan(state, camera, maps);
         self.starts.clear();
         let memo = self.memo.get_mut();
         memo.clear();
@@ -70,10 +106,10 @@ impl HullField {
         self.set = false;
     }
 
-    /// Texel `(i, j)` of level 0.
-    fn texel(&self, memo: &mut [[f32; 4]], i: usize, j: usize) -> [f32; 4] {
+    /// Texel `(i, j)` of map `layer`'s level 0.
+    fn texel(&self, memo: &mut [[f32; 4]], layer: usize, i: usize, j: usize) -> [f32; 4] {
         let layout = &self.layout;
-        layout.texel_with(i, j, |k, i, j| {
+        layout.texel_with(layer, i, j, |k, i, j| {
             let p = &layout.hulls[k];
             let ni = p.lattice_size().0;
             let slot = &mut memo[self.starts[k] + (j - p.j0) / STEP * ni + (i - p.i0) / STEP];
@@ -84,34 +120,39 @@ impl HullField {
         })
     }
 
-    /// Bilinear sample of level 0 at render-frame (x, z); zero outside the map or without
-    /// one.
+    /// Bilinear sample of the maps' level 0 at render-frame (x, z): heights summed over the
+    /// maps, foam and aerated water the most of any (as the ocean shader); zero outside the
+    /// maps or without any.
     pub fn sample(&self, x: f32, z: f32) -> [f32; 3] {
+        let mut out = [0.0f32; 3];
         if !self.set {
-            return [0.0; 3];
+            return out;
         }
-        let l = &self.layout;
-        let u = (x - l.origin.x) / l.texel;
-        let v = (z - l.origin.y) / l.texel;
-        let max = (MAP_SIZE - 1) as f32;
-        if !(0.0..=max).contains(&u) || !(0.0..=max).contains(&v) {
-            return [0.0; 3];
-        }
-        let (i, j) = (
-            (u.floor() as usize).min(MAP_SIZE - 2),
-            (v.floor() as usize).min(MAP_SIZE - 2),
-        );
-        let (fu, fv) = (u - i as f32, v - j as f32);
         let memo = &mut self.memo.borrow_mut();
-        let a = self.texel(memo, i, j);
-        let b = self.texel(memo, i + 1, j);
-        let c = self.texel(memo, i, j + 1);
-        let d = self.texel(memo, i + 1, j + 1);
-        std::array::from_fn(|k| {
-            let top = a[k] + (b[k] - a[k]) * fu;
-            let bottom = c[k] + (d[k] - c[k]) * fu;
-            top + (bottom - top) * fv
-        })
+        for (layer, l) in self.layout.layers.iter().enumerate() {
+            let u = (x - l.origin.x) / l.texel;
+            let v = (z - l.origin.y) / l.texel;
+            let max = (MAP_SIZE - 1) as f32;
+            if !(0.0..=max).contains(&u) || !(0.0..=max).contains(&v) {
+                continue;
+            }
+            let (i, j) = (
+                (u.floor() as usize).min(MAP_SIZE - 2),
+                (v.floor() as usize).min(MAP_SIZE - 2),
+            );
+            let (fu, fv) = (u - i as f32, v - j as f32);
+            let a = self.texel(memo, layer, i, j);
+            let b = self.texel(memo, layer, i + 1, j);
+            let c = self.texel(memo, layer, i, j + 1);
+            let d = self.texel(memo, layer, i + 1, j + 1);
+            let s: [f32; 3] = std::array::from_fn(|k| {
+                let top = a[k] + (b[k] - a[k]) * fu;
+                let bottom = c[k] + (d[k] - c[k]) * fu;
+                top + (bottom - top) * fv
+            });
+            out = [out[0] + s[0], out[1].max(s[1]), out[2].max(s[2])];
+        }
+        out
     }
 
     /// Height (m) at render-frame (x, z).
@@ -120,28 +161,41 @@ impl HullField {
     }
 }
 
-/// The whole map on the CPU, round the hull nearest the camera, or `None` without hulls in
-/// range: the reference of the GPU's build and of [`HullField`] (tests).
+/// The whole map on the CPU, round the hull nearest the camera with every hull in range
+/// drawn into it (one map), or `None` without hulls in range: the reference of the GPU's
+/// build and of [`HullField`] (tests).
 #[cfg(test)]
 pub(crate) fn build_map(state: &HullWaterState, camera: Vec3) -> Option<HullMap> {
+    build_maps(state, camera, 1).into_iter().next()
+}
+
+/// Every map of a frame on the CPU, at most `maps` ([`MapLayout::plan`]; empty without
+/// hulls in range).
+#[cfg(test)]
+pub(crate) fn build_maps(state: &HullWaterState, camera: Vec3, maps: usize) -> Vec<HullMap> {
     let mut field = HullField::default();
-    if !field.update(state, camera) {
-        return None;
+    if !field.update(state, camera, maps) {
+        return Vec::new();
     }
     let memo = &mut field.memo.borrow_mut().clone();
-    let mut data = vec![[0.0f32; 4]; MAP_SIZE * MAP_SIZE];
-    for j in 0..MAP_SIZE {
-        for i in 0..MAP_SIZE {
-            data[j * MAP_SIZE + i] = field.texel(memo, i, j);
-        }
-    }
-    let mips = mip_chain(&data);
-    Some(HullMap {
-        origin: field.layout.origin,
-        texel: field.layout.texel,
-        data,
-        mips,
-    })
+    (0..field.layout.layers.len())
+        .map(|layer| {
+            let mut data = vec![[0.0f32; 4]; MAP_SIZE * MAP_SIZE];
+            for j in 0..MAP_SIZE {
+                for i in 0..MAP_SIZE {
+                    data[j * MAP_SIZE + i] = field.texel(memo, layer, i, j);
+                }
+            }
+            let mips = mip_chain(&data);
+            let m = &field.layout.layers[layer];
+            HullMap {
+                origin: m.origin,
+                texel: m.texel,
+                data,
+                mips,
+            }
+        })
+        .collect()
 }
 
 /// Share of the hull's speed the water pouring off its deck keeps (*our choice*: dragged

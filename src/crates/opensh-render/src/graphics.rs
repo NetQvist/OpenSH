@@ -98,6 +98,12 @@ pub struct GraphicsSettings {
     /// fading and drifting with the water (an enhancement beyond the original;
     /// `documentation/rendering/ocean/lingering-foam.md`).
     pub lingering_foam: bool,
+    /// Hull maps: how many of the hulls nearest the camera (under way or just crossing the
+    /// sea level) deform the sea round them with their own bow crest, trough and stern
+    /// wave, 1 ..= [`crate::hullwater::MAX_MAPS`] (1: the nearest hull's surroundings
+    /// only, as the original; more is an enhancement beyond it,
+    /// `documentation/rendering/hulls-in-water.md`, "More than one map").
+    pub hull_maps: u32,
 }
 
 impl Default for GraphicsSettings {
@@ -116,6 +122,7 @@ impl Default for GraphicsSettings {
             motion_blur: 0.0,
             paper_white: DEFAULT_PAPER_WHITE,
             lingering_foam: true,
+            hull_maps: crate::hullwater::DEFAULT_MAPS as u32,
         }
     }
 }
@@ -124,7 +131,8 @@ impl GraphicsSettings {
     /// The settings in range: scale and gamma clamped (a non-finite value becomes 1),
     /// anisotropy rounded down to a power of two in 1..=16, sharpening and surface detail
     /// clamped to 0..=1 (a non-finite value becomes 0), as is motion blur; paper white
-    /// clamped to [`PAPER_WHITE_RANGE`].
+    /// clamped to [`PAPER_WHITE_RANGE`]; hull maps clamped to 1 ..=
+    /// [`crate::hullwater::MAX_MAPS`].
     pub fn sanitized(self) -> Self {
         let finite = |v: f32| if v.is_finite() { v } else { 1.0 };
         let unit = |v: f32| {
@@ -148,6 +156,7 @@ impl GraphicsSettings {
             } else {
                 DEFAULT_PAPER_WHITE
             },
+            hull_maps: self.hull_maps.clamp(1, crate::hullwater::MAX_MAPS as u32),
             ..self
         }
     }

@@ -219,7 +219,8 @@ fn graphics_text(g: &GraphicsOptions) -> String {
         "FullScreenMode={mode}\nAdaptiveVSync={}\nFrameCap={}\nRenderScale={}\nGamma={:.2}\n\
          AntiAliasing={}\nAnisotropy={}\nShadows={}\nBloom={}\nFieldOfView={}\nSharpen={}\n\
          UiFilter={}\nCrispText={}\nSurfaceDetail={}\nReflections={}\nClouds={}\nUpscaling={}\n\
-         MotionBlur={}\nLingeringFoam={}\nHdrOutput={}\nPaperWhite={}\nFloodWater={}\n",
+         MotionBlur={}\nLingeringFoam={}\nHdrOutput={}\nPaperWhite={}\nFloodWater={}\n\
+         HullMaps={}\n",
         flag(g.adaptive_vsync),
         g.frame_cap,
         g.render_scale,
@@ -240,7 +241,8 @@ fn graphics_text(g: &GraphicsOptions) -> String {
         flag(g.lingering_foam),
         flag(g.hdr),
         g.paper_white,
-        flag(g.flood_water)
+        flag(g.flood_water),
+        g.hull_maps
     )
 }
 
@@ -322,6 +324,9 @@ fn read_graphics(ini: &Ini, g: &mut GraphicsOptions) {
     }
     if let Some(b) = v.get_bool("FloodWater") {
         g.flood_water = b;
+    }
+    if let Some(n) = uint("HullMaps") {
+        g.hull_maps = n;
     }
     *g = g.clone().sanitized();
 }

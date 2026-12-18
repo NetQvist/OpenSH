@@ -24,7 +24,7 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   a seed and the waves' wash at the waterline (`wash`, below), the pose's pitch and roll,
   and, for a hull whose model gave a profile, its cut's stations (`HullWater::cut`, "The
   cut"). Stateless: the caller times the crossings, so a frame renders the same after
-  any history. Up to 16 hulls within 900 m, nearest first.
+  any history. Up to 16 hulls within 3000 m, nearest first.
 - **The cut.** Each class's hull profile is taken from its model once as it loads
   (`opensh_fxdata::hull::hull_profile`, kept in `HullShape::profile`; about 1 ms for
   stock's Type VIIC, 6.5 ms for GWX's): 125 slices across the hull from its stem to its
@@ -68,7 +68,8 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   waterline mask, fading over 45% of the beam (2–5 m) and with deck immersion.
   The displaced sea darkens by up to 22% before foam lighting, fading with
   unresolved waves. It ramps up from rest to 2 m/s with the wash.
-- **The map.** 256² texels of height, foam, aerated water and contact (`Rgba16Float`), centred on
+- **The map.** 256² texels of height, foam, aerated water and contact (`Rgba16Float`, one
+  layer of the hull map texture), centred on
   the hull nearest the camera, `clamp(3.2 L, 160, 420)` m across, its texels anchored to
   that hull (centred on it, not snapped to the render frame: a steady hull rasterises the
   same wherever the camera and the render origin are, `map_texels_follow_the_hull_not_the_camera_or_origin`),
@@ -76,6 +77,33 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   the hulls' bounding boxes are rasterised); no hulls, or no sea,
   or `EffectsSettings::wakes` off: the shader skips it (frames are byte-identical to frames
   without the call, `tests/it/gpu_hull_water.rs`).
+- **More than one map** (an enhancement beyond the original, which deforms the sea round
+  one hull only; do not reduce it back to one map to match it). Up to
+  `GraphicsSettings::hull_maps` maps (graphics option `HullMaps`, 1–8, 4 by default; 1 is
+  the nearest hull's map alone), each a layer of the texture (`hullwater::MAX_MAPS` = 8
+  layers, 5.5 MiB with their mips). The first is the map above, round the hull nearest
+  the camera. Going on by distance, a hull that lies whole within a map's unfaded inner
+  part (its centre within the inner three quarters less half its length) is drawn into
+  that map; else, while maps are left, a hull under way (over 0.5 m/s) or whose deck
+  crossed the sea level within the settling time gets a map of its own, laid out like the
+  first round it; else it is drawn into the first map its reach overlaps, clipped at its
+  edge (as all hulls were with one map), or not at all. Every hull is drawn into exactly
+  one map, so the maps' heights add and the foam, aerated water and contact take the most
+  of any map (`MapLayout::plan`, `HullField::sample`, `ocean.wgsl` `hull_map_at`), and a
+  convoy's ships and its escorts keep their bow crests, troughs and stern waves rather
+  than only the nearest hull's. Which hulls get maps depends on the camera like any level
+  of detail; what each map holds does not (anchored to its hull). The lingering foam is
+  fed from every map (`lingering-foam.md`). Unit test
+  `the_nearest_hulls_under_way_get_maps_of_their_own`;
+  `gpu_hull_map_matches_the_cpu_reference` checks every map of a convoy spread over five.
+  Cost: the GPU build runs once a map in use (the footprints are evaluated only in each
+  hull's box, so the build's cost follows the hulls, not the maps); the ocean shader reads
+  each map in use at every vertex and five times at every fragment, a bounds check and no
+  read where a point lies outside a map. Measured on the frame benchmark's convoy by day
+  (stock, 1920×1080, high settings; the boat's map and three ships under way 0.5–0.8 km
+  off, two alternating runs each): GPU 1.88–2.10 ms a frame with one map, 1.50–1.72 ms
+  with four; CPU work 11.4–12.5 against 9.4–11.1 ms: the four maps cost less than the
+  runs' spread.
 - **Under way** (damped as the deck goes under): a crest of height `A` heaped against the
   sides of the fore body, steep at the stem (rising over 0.07 L to its top at 0.1 L), then
   running aft over about 0.2 L (to about the tower) and falling off outboard over `0.35 beam
@@ -314,6 +342,5 @@ its cut's 32 stations with their looks, about 18.5 KiB of uniforms); a compute p
   closing over is drawn as white water, not as a wave running up the deck), the water on
   the deck flowing along it (each station drains on its own), the waves' own rise and the
   hull's own water in the cut, ships' decks from the profile
-  (a ship's superstructure counts as deck); more than one map (only the nearest hull's
-  surroundings), the sea level on the hull's own deck seen from the bridge, and wave
-  reflection off a stopped hull.
+  (a ship's superstructure counts as deck), the sea level on the hull's own deck seen
+  from the bridge, and wave reflection off a stopped hull.

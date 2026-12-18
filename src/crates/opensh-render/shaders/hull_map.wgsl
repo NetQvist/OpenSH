@@ -1,13 +1,17 @@
-// The hull map on the GPU (documentation/rendering/hulls-in-water.md, "On the GPU"): the
-// height, foam and aerated water round the hulls near the camera, written into the ocean's
-// `Rgba16Float` hull map, then its mip chain (2×2 means). The CPU lays the map out
-// (`hullwater::MapLayout`: the hulls, their frames relative to the map's centre and the
-// texels they reach) and keeps the same field for its own queries (`hullwater::HullField`).
+// The hull maps on the GPU (documentation/rendering/hulls-in-water.md, "On the GPU", "More
+// than one map"): the height, foam and aerated water round the hulls near the camera,
+// written into the layers of the ocean's `Rgba16Float` hull map (one map a layer, the
+// dispatch's z), then their mip chains (2×2 means). The CPU lays the maps out
+// (`hullwater::MapLayout`: the maps, the hulls with the map each is drawn into, their
+// frames relative to that map's centre and the texels they reach) and keeps the same
+// field for its own queries (`hullwater::HullField`).
 // CPU copy of the math: src/hullwater/sample.rs (`hull_sample_amp`) and
 // src/hullwater/layout.rs (`MapLayout::texel_with`): keep both in step.
 
 const MAP_SIZE: u32 = 256u;
 const MAX_HULLS: u32 = 16u;
+// `hullwater::MAX_MAPS`.
+const MAX_MAPS: u32 = 8u;
 // `hullwater::SETTLE_TIME`, `MIN_FEATURE`, `STATIONS`.
 const SETTLE_TIME: f32 = 40.0;
 const MIN_FEATURE: f32 = 4.0;
@@ -31,7 +35,7 @@ struct Hull {
     // rise rate, crossing age (seconds, large: long ago), tower, tower height
     motion: vec4<f32>,
     // x: bow wave height (m, `bow_wave_height`), y: waves washing at the waterline (0 … 1),
-    // z: 1 with a cut (the stations below), else 0
+    // z: 1 with a cut (the stations below), else 0, w: the map (layer) it is drawn into
     extra: vec4<f32>,
     // the cut: the wet part's front and back (hull-frame x), the youngest crossing (s), any
     // part rising (1) (`hullwater::transients`)
@@ -51,14 +55,21 @@ struct Hull {
 };
 
 struct Params {
-    // x: texel (m), y: half the map's side (m), z: hulls
+    // x: hulls, y: maps
     map: vec4<f32>,
+    // per map: x texel (m), y half the map's side (m)
+    layers: array<vec4<f32>, MAX_MAPS>,
     hulls: array<Hull, MAX_HULLS>,
 };
 
 @group(0) @binding(0) var<uniform> params: Params;
-@group(0) @binding(1) var dst: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(2) var src: texture_2d<f32>;
+@group(0) @binding(1) var dst: texture_storage_2d_array<rgba16float, write>;
+@group(0) @binding(2) var src: texture_2d_array<f32>;
+
+// The map (layer) hull `k` is drawn into.
+fn layer_of(k: u32) -> u32 {
+    return u32(params.hulls[k].extra.w + 0.5);
+}
 
 // As the CPU's (`effects::particles::smoothstep`), not WGSL's (undefined for e0 ≥ e1).
 fn step3(e0: f32, e1: f32, x: f32) -> f32 {
@@ -356,7 +367,8 @@ fn hull_sample(k: u32, x: f32, y: f32) -> vec4<f32> {
 
 // Hull `k`'s value at the even texel `(i, j)` of the coarse lattice.
 fn lattice(k: u32, i: u32, j: u32) -> vec4<f32> {
-    let p = vec2<f32>(f32(i), f32(j)) * params.map.x - vec2<f32>(params.map.y);
+    let m = params.layers[layer_of(k)];
+    let p = vec2<f32>(f32(i), f32(j)) * m.x - vec2<f32>(m.y);
     let frame = params.hulls[k].frame;
     let q = p - frame.xy;
     let fwd = frame.zw;
@@ -370,24 +382,26 @@ fn edge(i: u32) -> f32 {
     return step3(0.0, band, f32(min(i, MAP_SIZE - 1u - i)));
 }
 
-// Level 0: each hull's lattice interpolated to the texel (every second texel evaluated, as
-// the CPU), heights summed, foam and aerated water the most of any hull.
+// Level 0 of map `gid.z`: each of its hulls' lattice interpolated to the texel (every
+// second texel evaluated, as the CPU), heights summed, foam and aerated water the most of
+// any hull.
 @compute @workgroup_size(8, 8)
 fn build(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
     let j = gid.y;
+    let layer = gid.z;
     if i >= MAP_SIZE || j >= MAP_SIZE {
         return;
     }
     var cell = vec4<f32>(0.0);
-    let count = u32(params.map.z);
+    let count = u32(params.map.x);
     let ie = i & ~1u;
     let je = j & ~1u;
     let fi = f32(i & 1u) * 0.5;
     let fj = f32(j & 1u) * 0.5;
     for (var k = 0u; k < count; k++) {
         let b = params.hulls[k].texels;
-        if i < b.x || i > b.y || j < b.z || j > b.w {
+        if layer_of(k) != layer || i < b.x || i > b.y || j < b.z || j > b.w {
             continue;
         }
         let a00 = lattice(k, ie, je);
@@ -407,18 +421,19 @@ fn build(@builtin(global_invocation_id) gid: vec3<u32>) {
         cell = vec4<f32>(cell.x + v.x, max(cell.yzw, v.yzw));
     }
     cell *= edge(j) * edge(i);
-    textureStore(dst, vec2<i32>(vec2<u32>(i, j)), cell);
+    textureStore(dst, vec2<i32>(vec2<u32>(i, j)), layer, cell);
 }
 
-// A coarser level: the mean of four texels of the level below.
+// A coarser level of map `gid.z`: the mean of four texels of the level below.
 @compute @workgroup_size(8, 8)
 fn downsample(@builtin(global_invocation_id) gid: vec3<u32>) {
     let n = textureDimensions(dst);
     if gid.x >= n.x || gid.y >= n.y {
         return;
     }
+    let l = gid.z;
     let p = vec2<i32>(gid.xy) * 2;
-    let sum = textureLoad(src, p, 0) + textureLoad(src, p + vec2<i32>(1, 0), 0)
-        + textureLoad(src, p + vec2<i32>(0, 1), 0) + textureLoad(src, p + vec2<i32>(1, 1), 0);
-    textureStore(dst, vec2<i32>(gid.xy), 0.25 * sum);
+    let sum = textureLoad(src, p, l, 0) + textureLoad(src, p + vec2<i32>(1, 0), l, 0)
+        + textureLoad(src, p + vec2<i32>(0, 1), l, 0) + textureLoad(src, p + vec2<i32>(1, 1), l, 0);
+    textureStore(dst, vec2<i32>(gid.xy), l, 0.25 * sum);
 }

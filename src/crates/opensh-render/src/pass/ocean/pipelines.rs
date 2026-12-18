@@ -1,7 +1,7 @@
 use super::*;
 
-/// The hull map's texture (`Rgba16Float`, filterable everywhere, a full mip chain): height,
-/// foam, aerated.
+/// The hull maps' texture (`Rgba16Float`, filterable everywhere, a full mip chain, one
+/// layer per map, [`crate::hullwater::MAX_MAPS`]): height, foam, aerated, contact.
 pub(super) fn hull_map_texture(device: &wgpu::Device) -> (wgpu::Texture, wgpu::TextureView) {
     let n = crate::hullwater::MAP_SIZE as u32;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -9,7 +9,7 @@ pub(super) fn hull_map_texture(device: &wgpu::Device) -> (wgpu::Texture, wgpu::T
         size: wgpu::Extent3d {
             width: n,
             height: n,
-            depth_or_array_layers: 1,
+            depth_or_array_layers: crate::hullwater::MAX_MAPS as u32,
         },
         mip_level_count: crate::hullwater::MAP_LEVELS as u32,
         sample_count: 1,
@@ -21,7 +21,10 @@ pub(super) fn hull_map_texture(device: &wgpu::Device) -> (wgpu::Texture, wgpu::T
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
     (texture, view)
 }
 

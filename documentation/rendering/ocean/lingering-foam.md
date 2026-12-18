@@ -33,8 +33,9 @@ whitecaps' own foam history still runs where the data's rates ask for it).
   whitecaps' soft edge, `smoothstep(0.25, 0.95, level)`); w takes at least
   `EVENT_CAPTURE` (0.5) of the foam of the sea's own terms there, read at the texel's size
   with a neutral pattern: the surface hulls' wakes (`sample_wakes` with `hull_only`: the
-  band along the hull, its wash, the trail), the hull map's white water (the bow crest and
-  wash of the nearest hulls, `hulls-in-water.md`) and the sinking ships' patches
+  band along the hull, its wash, the trail), the hull maps' white water (the bow crest and
+  wash of the nearest hulls, every map in use, `hulls-in-water.md`, "More than one map")
+  and the sinking ships' patches
   (waterline foam, boils; oil adds none), and of the splashes.
 - **Splashes** (`linger::foam_sources`, at most 32 a frame, the strongest kept, each a
   ragged disc fixed to its splash): a water column spreads with its base surge to

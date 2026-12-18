@@ -238,10 +238,11 @@ impl Renderer {
         }
         self.ocean
             .write_wakes(queue, &wake_uniforms, wakes + patches);
-        // Hulls in the water: the height and foam map round the nearest hull.
+        // Hulls in the water: the height and foam maps round the nearest hulls.
         let field = &mut scratch.hull_field;
         let hull_map = if v.ocean && fx.wakes && !self.hull_water.is_empty() {
-            field.update(&self.hull_water, camera.position)
+            let maps = self.graphics.hull_maps as usize;
+            field.update(&self.hull_water, camera.position, maps)
         } else {
             field.clear();
             false

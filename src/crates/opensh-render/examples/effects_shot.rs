@@ -147,7 +147,11 @@ fn turning_trail(h: &Hull, rate: f32, points: usize) -> Vec<TrailPoint> {
                 p -= Vec2::new(heading.sin(), -heading.cos()) * h.speed;
                 heading -= rate;
             }
-            TrailPoint { position: p, age }
+            TrailPoint {
+                position: p,
+                age,
+                heading,
+            }
         })
         .collect()
 }
@@ -295,6 +299,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             -300.0 + 25.0 * 20.6 * 0.15f32.cos(),
         ),
         age: 25.0,
+        heading: g7a.heading,
     }];
     let e_trail = [TrailPoint {
         position: Vec2::new(
@@ -302,6 +307,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             -300.0 + 25.0 * 15.4 * 0.15f32.cos(),
         ),
         age: 25.0,
+        heading: g7e.heading,
     }];
     let tracks_short = [
         Wake {

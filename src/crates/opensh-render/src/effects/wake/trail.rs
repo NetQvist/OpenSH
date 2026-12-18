@@ -1,7 +1,8 @@
 use super::*;
 
 /// Trail of stern positions with their age, distance behind the stern and the speed the
-/// hull had there, newest first. The speed comes from the track itself (distance over
+/// hull had there, newest first: each sample's stern half a length astern along the
+/// heading it had there, as the stern now is along the heading now. The speed comes from the track itself (distance over
 /// time between points), so a speed change shows at the stern first and the older trail
 /// keeps the old speed's look.
 #[cfg(test)]
@@ -42,11 +43,12 @@ pub(super) fn stern_trail_into(w: &OwnedWake, out: &mut Vec<(Vec2, f32, f32, f32
         if out.len() == 1 && (p.position - centre).dot(forward) > -0.05 * half {
             continue;
         }
-        // The hull pointed from this point towards the newer one.
-        let dir = (prev_centre - p.position)
-            .try_normalize()
-            .unwrap_or(forward);
-        let s = p.position - dir * half;
+        // The stern where the rigid hull had it: half a length astern along its own
+        // heading there. (Taken along the chord to the newer sample it moved with every
+        // new sample and every frame, and lay off the stern now by half a length times
+        // the drift angle in a turn: the band's curvature, and so its sweep, jumped from
+        // frame to frame.)
+        let s = p.position - heading_forward(p.heading) * half;
         let d = prev.2 + s.distance(prev.0);
         let dt = (p.age - prev.1).max(1e-3);
         let speed = (prev_centre.distance(p.position) / dt).min(4.0 * w.speed.max(1.0));

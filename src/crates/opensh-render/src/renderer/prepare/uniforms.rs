@@ -96,8 +96,20 @@ impl Renderer {
         };
         frame_uniforms.set_water_optics(&underwater, self.water_eye_gain);
         // The tint over the under-water picture, by the depth of a point out along the
-        // lines of sight of its top and bottom edges (`UnderwaterLook::tint_along`).
-        self.water_tint = if self.camera_under_water {
+        // lines of sight of its top and bottom edges (`UnderwaterLook::tint_along`), laid only
+        // on the part of the picture whose near-plane point is below the surface above the
+        // camera (`waterline_cut`; twoteam/answers_round7_misc_water.md r6water (A)).
+        let cut = (frame_uniforms.water[1] > 0.5)
+            .then(|| {
+                waterline_cut(
+                    camera,
+                    v.width as f32 / v.height.max(1) as f32,
+                    frame_uniforms.water[0],
+                )
+            })
+            .flatten();
+        self.water_cut = cut.unwrap_or([0.0; 4]);
+        self.water_tint = if cut.is_some() {
             let depth = frame_uniforms.water[0] - camera.position.y;
             let (forward, up) = (camera.forward(), camera.rotation * glam::Vec3::Y);
             let half = 0.5 * camera.fov_y;
@@ -344,6 +356,7 @@ impl Renderer {
         };
         tonemap_uniforms.post[2] = flash;
         tonemap_uniforms.water_tint = self.water_tint;
+        tonemap_uniforms.water_cut = self.water_cut;
         // The local tone step: the main view outdoors (or under water), with the bloom
         // chain's blur as the neighbourhood (`exposure::LocalTone`).
         let t = self.local_tone;
@@ -402,5 +415,53 @@ impl Renderer {
                 .queue
                 .write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(raw));
         }
+    }
+}
+
+/// The waterline across the picture: `(a, b, c, 0)` with a pixel at NDC `(x, y)` (y up)
+/// under the water where `a·x + b·y + c > 0`, the depth of its point on the near plane below
+/// the surface `surface` (local y) above the camera, the same test as `frame.wgsl`
+/// `eye_underwater`; `None` when no part of the picture is under water. `aspect` is width
+/// over height.
+pub(crate) fn waterline_cut(camera: &Camera, aspect: f32, surface: f32) -> Option<[f32; 4]> {
+    let ty = (0.5 * camera.fov_y).tan();
+    let tx = ty * aspect;
+    let (forward, right, up) = (
+        camera.rotation * -glam::Vec3::Z,
+        camera.rotation * glam::Vec3::X,
+        camera.rotation * glam::Vec3::Y,
+    );
+    let n = camera.near;
+    let a = -n * tx * right.y;
+    let b = -n * ty * up.y;
+    let c = surface - camera.position.y - n * forward.y;
+    let below = |x: f32, y: f32| a * x + b * y + c > 0.0;
+    [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
+        .iter()
+        .any(|&(x, y)| below(x, y))
+        .then_some([a, b, c, 0.0])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_waterline_cuts_the_picture_where_the_near_plane_crosses_the_surface() {
+        let level = |y: f32| Camera {
+            position: glam::Vec3::new(0.0, y, 0.0),
+            rotation: glam::Quat::IDENTITY,
+            fov_y: 1.0,
+            near: 0.5,
+            far: 1000.0,
+        };
+        // Deep: the whole picture; high: none.
+        let deep = waterline_cut(&level(-10.0), 1.5, 0.0).unwrap();
+        assert!(deep[0] * 0.0 + deep[1] * 1.0 + deep[2] > 0.0);
+        assert!(waterline_cut(&level(10.0), 1.5, 0.0).is_none());
+        // Looking level with the eye on the surface: the lower half under water only.
+        let at = waterline_cut(&level(0.0), 1.5, 0.0).unwrap();
+        let under = |x: f32, y: f32| at[0] * x + at[1] * y + at[2] > 0.0;
+        assert!(under(0.0, -0.5) && under(0.9, -0.1) && !under(0.0, 0.5));
     }
 }

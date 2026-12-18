@@ -374,6 +374,9 @@ pub(crate) struct TonemapUniforms {
     /// The under-water tint at the picture's top and bottom edges (sRGB colour, opacity;
     /// opacity 0 = none; `documentation/rendering/under-water.md`, "Tint").
     pub water_tint: [[f32; 4]; 2],
+    /// The waterline across the picture (NDC, y up): the tint lies where
+    /// `x·[0] + y·[1] + [2] > 0`, the part under the water.
+    pub water_cut: [f32; 4],
 }
 
 impl TonemapUniforms {
@@ -405,6 +408,7 @@ impl TonemapUniforms {
             lens2: [0.0; 4],
             local: [0.0; 4],
             water_tint: [[0.0; 4]; 2],
+            water_cut: [0.0; 4],
         }
     }
 }

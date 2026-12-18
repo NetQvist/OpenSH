@@ -142,11 +142,14 @@ pub enum Row {
     LingeringFoam,
     /// Flood water in the rooms (an enhancement beyond the original).
     FloodWater,
+    /// How many of the nearest hulls raise their own bow and stern waves (more than one:
+    /// an enhancement beyond the original).
+    HullMaps,
 }
 
 impl Row {
     /// The rows, top to bottom.
-    pub const ALL: [Row; 24] = [
+    pub const ALL: [Row; 25] = [
         Row::WindowMode,
         Row::Resolution,
         Row::VSync,
@@ -160,6 +163,7 @@ impl Row {
         Row::Reflections,
         Row::Clouds,
         Row::LingeringFoam,
+        Row::HullMaps,
         Row::FloodWater,
         Row::Bloom,
         Row::FieldOfView,
@@ -203,9 +207,11 @@ impl Row {
             | Row::CrispText
             | Row::SurfaceDetail
             | Row::Reflections => own::GRAPHICS_NOTES + self as u32,
-            Row::RecordReplays | Row::Clouds | Row::LingeringFoam | Row::FloodWater => {
-                own::OPTION_NOTES + self as u32 - Self::GRAPHICS_BLOCK
-            }
+            Row::RecordReplays
+            | Row::Clouds
+            | Row::LingeringFoam
+            | Row::FloodWater
+            | Row::HullMaps => own::OPTION_NOTES + self as u32 - Self::GRAPHICS_BLOCK,
             _ => own::GRAPHICS_STEP,
         }
     }
@@ -331,6 +337,7 @@ fn value_text(
         Row::SurfaceDetail => on(g.surface_detail),
         Row::LingeringFoam => on(g.lingering_foam),
         Row::FloodWater => on(g.flood_water),
+        Row::HullMaps => g.hull_maps.to_string(),
         Row::Upscaling => match g.upscaling {
             Upscaling::Off => line(own::OFF),
             u => format!(
@@ -472,6 +479,10 @@ pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> Vi
         Row::SurfaceDetail => g.surface_detail = dir > 0,
         Row::LingeringFoam => g.lingering_foam = dir > 0,
         Row::FloodWater => g.flood_water = dir > 0,
+        Row::HullMaps => {
+            let list: Vec<u32> = (1..=crate::settings::HULL_MAPS_MAX).collect();
+            g.hull_maps = step(&list, g.hull_maps, dir, f64::from);
+        }
         Row::Upscaling => {
             g.upscaling = step(&UPSCALING, g.upscaling, dir, |u| u as u8 as f64);
         }
@@ -684,6 +695,12 @@ mod tests {
         // Flood water: on by default, Previous turns it off.
         assert!(!prev(&v, Row::FloodWater).graphics.flood_water);
         assert!(next(&v, Row::FloodWater).graphics.flood_water);
+        // Hull maps: 4 by default, one at a time, 1 to 8.
+        assert_eq!(prev(&v, Row::HullMaps).graphics.hull_maps, 3);
+        assert_eq!(next(&v, Row::HullMaps).graphics.hull_maps, 5);
+        let mut one = v.clone();
+        one.graphics.hull_maps = 1;
+        assert_eq!(prev(&one, Row::HullMaps).graphics.hull_maps, 1);
         // Reflections: high by default, down to low and off, then stays.
         let low = prev(&v, Row::Reflections);
         assert_eq!(low.graphics.reflections, Reflections::Low);

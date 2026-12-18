@@ -64,11 +64,15 @@ impl OceanPass {
         let hull_map_builder = HullMapBuilder::new(device, &hull_map);
         let hull_map_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("hull map"),
-            size: 16,
+            size: std::mem::size_of::<crate::hullwater::HullMapPlacement>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        queue.write_buffer(&hull_map_uniforms, 0, bytemuck::bytes_of(&[0.0f32; 4]));
+        queue.write_buffer(
+            &hull_map_uniforms,
+            0,
+            bytemuck::bytes_of(&crate::hullwater::HullMapPlacement::default()),
+        );
         Self {
             layout,
             pipeline_layout,
@@ -153,6 +157,11 @@ fn bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             array(5, wgpu::ShaderStages::FRAGMENT),
             wgpu::BindGroupLayoutEntry {
                 visibility: both,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
                 ..super::super::texture_entry(6, true)
             },
             uniform_entry(7, both),

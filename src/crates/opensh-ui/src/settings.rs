@@ -336,6 +336,10 @@ pub fn upscaling_from_key(word: &str) -> Option<Upscaling> {
 pub const PAPER_WHITE_DEFAULT: u32 = 200;
 /// Paper white limits (nits).
 pub const PAPER_WHITE_RANGE: (u32, u32) = (80, 500);
+/// Hull maps: the default and the most (the renderer's `hullwater::DEFAULT_MAPS` and
+/// `MAX_MAPS`); 1 is the nearest hull's alone, as the original.
+pub const HULL_MAPS_DEFAULT: u32 = 4;
+pub const HULL_MAPS_MAX: u32 = 8;
 
 /// The settings file's word for a reflection quality (`Off`, `Low`, `High`).
 pub fn reflections_key(r: Reflections) -> &'static str {
@@ -403,6 +407,9 @@ pub struct GraphicsOptions {
     /// Foam left on the sea after crests, wakes, splashes and sinkings (an enhancement
     /// beyond the original; on by default).
     pub lingering_foam: bool,
+    /// How many of the hulls nearest the camera raise their own bow and stern waves in the
+    /// sea, 1 ..= [`HULL_MAPS_MAX`] (more than 1: an enhancement beyond the original).
+    pub hull_maps: u32,
     /// HDR output where the display offers it.
     pub hdr: bool,
     /// HDR paper white in nits (the interface's and the standard range's white).
@@ -436,6 +443,7 @@ impl Default for GraphicsOptions {
             upscaling: Upscaling::Off,
             motion_blur: false,
             lingering_foam: true,
+            hull_maps: HULL_MAPS_DEFAULT,
             hdr: false,
             paper_white: PAPER_WHITE_DEFAULT,
         }
@@ -445,7 +453,7 @@ impl Default for GraphicsOptions {
 impl GraphicsOptions {
     /// The options in range: scale, gamma, field of view clamped, anisotropy a power of two
     /// in 1..=16, a frame cap of 0 or 10..=1000, sharpening at most [`SHARPEN_MAX`], paper
-    /// white within [`PAPER_WHITE_RANGE`].
+    /// white within [`PAPER_WHITE_RANGE`], hull maps within 1 ..= [`HULL_MAPS_MAX`].
     pub fn sanitized(mut self) -> Self {
         let (lo, hi) = RENDER_SCALE_RANGE;
         self.render_scale = self.render_scale.clamp(lo, hi);
@@ -464,6 +472,7 @@ impl GraphicsOptions {
         self.paper_white = self
             .paper_white
             .clamp(PAPER_WHITE_RANGE.0, PAPER_WHITE_RANGE.1);
+        self.hull_maps = self.hull_maps.clamp(1, HULL_MAPS_MAX);
         self
     }
 }

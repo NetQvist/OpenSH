@@ -1,7 +1,8 @@
 //! Hulls in the water (`documentation/rendering/hulls-in-water.md`, "Hulls in the water"): the sea
 //! deforms around each hull instead of being cut flat by it. Every frame the hulls near the
-//! camera are written into a small height and foam map (one texture, about 256² texels over
-//! a few hundred metres round the nearest hull) that the ocean shader adds to its waves:
+//! camera are written into small height and foam maps (256² texels over a few hundred
+//! metres round the nearest hull, and round each of the next nearest hulls under way up to
+//! the setting's count: "More than one map") that the ocean shader adds to its waves:
 //!
 //! - under way: the bow wave's crest at the stem, the trough along the sides, the stern
 //!   wave, the diverging crests of the Kelvin wake from bow and stern shoulders, all
@@ -57,10 +58,22 @@ mod tests;
 
 /// Texels along each side of the map.
 pub const MAP_SIZE: usize = 256;
-/// Most hulls written into the map (the nearest to the camera are kept).
+/// Most hulls written into the maps (the nearest to the camera are kept).
 pub const MAX_HULLS: usize = 16;
-/// Hulls farther than this from the camera are not drawn into the map (m).
-const RANGE: f32 = 900.0;
+/// Most hull maps (layers of the hull map texture; `GraphicsSettings::hull_maps` chooses
+/// how many are used).
+pub const MAX_MAPS: usize = 8;
+/// Hull maps by default: the nearest hull's and three more (*our choice*: a convoy's
+/// nearest ships and an escort or two keep their bow waves; enhancement beyond the
+/// original, which deforms the sea round one hull).
+pub const DEFAULT_MAPS: usize = 4;
+/// Hulls farther than this from the camera are not drawn into the maps (m; *our choice*:
+/// a convoy seen through the periscope at its usual ranges of one to three kilometres;
+/// far off the mesh draws the waves low-passed, the white water stays).
+const RANGE: f32 = 3000.0;
+/// Speed through the water (m/s, about 1 kn) above which a hull outside the maps before it
+/// gets a map of its own (*our choice*: a stopped hull raises no waves worth a map).
+const OWN_MAP_SPEED: f32 = 0.5;
 /// The footprint is evaluated on every `STEP`-th texel of the map and interpolated.
 const STEP: usize = 2;
 /// Standard gravity (m/s²).

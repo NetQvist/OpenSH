@@ -97,6 +97,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|a| TrailPoint {
                 position: Vec2::new(0.0, centre.z + SPEED * a),
                 age: a,
+                heading: 0.0,
             })
             .collect();
         let wakes = [Wake {

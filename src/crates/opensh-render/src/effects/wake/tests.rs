@@ -42,6 +42,7 @@ fn bow_sweep_tracks_the_turn_and_changes_sign_with_it() {
                     position: Vec2::new(w.position.x, w.position.z)
                         + Vec2::new(direction * (1.0 - angle.cos()), angle.sin()) / TURN,
                     age,
+                    heading: 0.0,
                 }
             })
             .collect();
@@ -270,6 +271,7 @@ fn bubble_trails_fade_from_their_old_end_and_end() {
         .map(|k| TrailPoint {
             position: Vec2::new(100.0, -50.0 + 100.0 * k as f32),
             age: 5.0 * k as f32,
+            heading: 0.0,
         })
         .collect();
     let old = OwnedWake { trail, ..t.clone() };
@@ -297,6 +299,7 @@ fn history_speed_lags_a_speed_change() {
         .map(|i| TrailPoint {
             position: Vec2::new(100.0, -50.0 + 15.0 * i as f32),
             age: 5.0 * i as f32,
+            heading: 0.0,
         })
         .collect();
     let t = stern_trail(&w);
@@ -360,10 +363,12 @@ fn trail_never_starts_ahead_of_the_stern() {
     w.trail = std::iter::once(TrailPoint {
         position: centre + Vec2::new(0.0, -3.0),
         age: 0.5,
+        heading: 0.0,
     })
     .chain((1..30).map(|i| TrailPoint {
         position: centre + Vec2::new(0.0, 30.0 * i as f32),
         age: 5.0 * i as f32,
+        heading: 0.0,
     }))
     .collect();
     let t = stern_trail(&w);
@@ -468,6 +473,7 @@ fn history_trail_is_cut_at_the_lifetime() {
         .map(|i| TrailPoint {
             position: Vec2::new(100.0 + i as f32, -50.0 + 50.0 * i as f32),
             age: 10.0 * i as f32,
+            heading: (-1.0f32).atan2(50.0),
         })
         .collect();
     let t = stern_trail(&w);
@@ -524,6 +530,7 @@ fn trail_chunks_bound_their_segments() {
                         7.0 * k as f32,
                     ),
                     age: k as f32,
+                    heading: (-15.0 * (k as f32 * 0.05).cos()).atan2(7.0),
                 })
                 .collect();
             w
@@ -546,6 +553,7 @@ fn trail_chunks_bound_their_segments() {
             .map(|k| TrailPoint {
                 position: Vec2::new(50.0, -300.0 + 20.0 * k as f32),
                 age: k as f32,
+                heading: 0.0,
             })
             .collect(),
         ..hull(20.0)
@@ -835,6 +843,7 @@ fn a_steam_torpedo_lays_a_thin_surface_strip() {
             .map(|k| TrailPoint {
                 position: Vec2::new(0.0, -800.0 + 20.0 * k as f32),
                 age: k as f32,
+                heading: 0.0,
             })
             .collect(),
     };
