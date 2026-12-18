@@ -64,9 +64,10 @@ const AI_TORPEDO_DEPTH: f64 = 3.0;
 /// A torpedo that ends this close to a ship struck it (m). *Guess*: half a long hull.
 const STRIKE_RADIUS_M: f64 = 120.0;
 
-/// Minutes until headquarters answers the player's contact report ("Contact report
-/// received. Good work!", 4196), least and most (rolled). *Ours*, from the observer's
-/// estimate (2026-12-14): "within a few minutes".
+/// Minutes until headquarters asks for a lost contact report again ("Error in
+/// transmission!", 4836; the packs' lost reports), least and most (rolled). *Ours*. The
+/// answer to a report that got through follows twoteam/behaviour_spec_two_team.md 4.15 (A)
+/// (`opensh_campaign::career::hq::contact_reply_delay`).
 pub const REPORT_REPLY_MIN: (f64, f64) = (1.0, 5.0);
 /// The boat must have been this far from where the patrol started before a home port
 /// offers to dock (map metres; *ours*: no dock prompt at the start in port).
@@ -214,11 +215,16 @@ pub struct WorldRun {
     detected: bool,
     /// When the player's last contact report went out.
     last_player_report: Option<CampaignTime>,
-    /// When headquarters answers the player's last contact report.
+    /// When headquarters answers the player's contact reports sent since its last answer
+    /// (counted from the latest; twoteam/behaviour_spec_two_team.md 4.15 (A)).
     report_reply: Option<CampaignTime>,
-    /// The line of that answer: the acknowledgement (4196) or, in the packs, "Error in
-    /// transmission!" for a lost report (4836).
+    /// The line of that answer when no pack line is held: the acknowledgement (4196).
     reply_id: u32,
+    /// The packs' line chosen when the latest report was sent (4.14 (A)), held until the
+    /// answer; `None`: the acknowledgement.
+    reply_text: Option<String>,
+    /// When headquarters asks for a lost report again ("Error in transmission!", 4836).
+    error_reply: Option<CampaignTime>,
     /// Where the patrol started, and whether the boat has left it ([`LEFT_START_M`]).
     start_at: Option<WorldPos>,
     left_start: bool,
@@ -306,6 +312,8 @@ impl WorldRun {
             last_player_report: None,
             report_reply: None,
             reply_id: world::text_ids::REPORT_ACKNOWLEDGED,
+            reply_text: None,
+            error_reply: None,
             start_at: None,
             left_start: false,
             reach: None,
@@ -505,7 +513,15 @@ impl WorldRun {
         self.detected = detected;
         if self.report_reply.is_some_and(|due| t >= due) {
             self.report_reply = None;
-            let line = self.texts.text(self.reply_id);
+            let line = match self.reply_text.take() {
+                Some(l) => l,
+                None => self.texts.text(self.reply_id),
+            };
+            self.say(t, super::career::hq_line(&self.texts, &line));
+        }
+        if self.error_reply.is_some_and(|due| t >= due) {
+            self.error_reply = None;
+            let line = self.texts.text(world::text_ids::TRANSMISSION_ERROR);
             self.say(t, super::career::hq_line(&self.texts, &line));
         }
         self.air(state, vfs, catalog, t, boat, radius_m);

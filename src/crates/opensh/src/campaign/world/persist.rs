@@ -12,6 +12,8 @@ pub struct SavedWorld {
     last_player_report: Option<CampaignTime>,
     report_reply: Option<CampaignTime>,
     reply_id: u32,
+    reply_text: Option<String>,
+    error_reply: Option<CampaignTime>,
     left_start: bool,
     aircraft: Vec<(UnitId, f64)>,
     reports: Value,
@@ -34,6 +36,8 @@ impl WorldRun {
             last_player_report: self.last_player_report,
             report_reply: self.report_reply,
             reply_id: self.reply_id,
+            reply_text: self.reply_text.clone(),
+            error_reply: self.error_reply,
             left_start: self.left_start,
             aircraft: self.aircraft.clone(),
             reports: to_value(&self.reports),
@@ -56,10 +60,14 @@ impl WorldRun {
         self.last_player_report = s.last_player_report;
         self.report_reply = s.report_reply;
         self.reply_id = s.reply_id;
+        self.reply_text = s.reply_text;
+        self.error_reply = s.error_reply;
         self.left_start = s.left_start;
         self.aircraft = s.aircraft;
         load_into(&mut self.reports, &s.reports).map_err(|e| at(e.at_key("reports")))?;
         load_into(&mut self.orders, &s.orders).map_err(|e| at(e.at_key("orders")))?;
+        // The reserve list is not saved: the rebuilt one, less the boats a pack took.
+        self.orders.drop_placed_from_reserve();
         load_into(&mut self.resupply, &s.resupply).map_err(|e| at(e.at_key("resupply")))?;
         load_into(&mut self.attacks, &s.attacks).map_err(|e| at(e.at_key("attacks")))?;
         self.port = s.port;

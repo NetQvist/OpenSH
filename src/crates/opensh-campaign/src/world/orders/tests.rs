@@ -47,10 +47,15 @@ fn report(at: CampaignTime, east_km: f64, kind: ContactKind) -> ContactReport {
 fn pack_lines(ev: &[OrderEvent]) -> Vec<String> {
     ev.iter()
         .filter_map(|e| match e {
-            OrderEvent::Pack(s) => Some(s.clone()),
+            OrderEvent::Pack(s) | OrderEvent::Reply(s) => Some(s.clone()),
             _ => None,
         })
         .collect()
+}
+
+/// Headquarters answers the report in the packs' words (a line held for its reply).
+fn answered(ev: &[OrderEvent]) -> bool {
+    ev.iter().any(|e| matches!(e, OrderEvent::Reply(_)))
 }
 
 /// A pack episode that opens (the gate's chance made certain by a seed search) and takes
@@ -157,13 +162,7 @@ fn a_pack_forms_whole_over_several_reports_and_takes_up_to_four_reserve_boats_la
     // A second report: "keep shadowing", the order's contact held by the player; no boats yet.
     let r2 = report(t0.plus_minutes(60.0), 12.0, ContactKind::Convoy);
     let ev = o.on_player_report(&r2, boat, &texts);
-    assert_eq!(
-        ev,
-        vec![
-            OrderEvent::Answered,
-            OrderEvent::Pack("Keep sending.".into())
-        ]
-    );
+    assert_eq!(ev, vec![OrderEvent::Reply("Keep sending.".into())]);
     assert!(o.orders[0].pack.boats.is_empty() && o.orders[0].player_holds);
     // The third reaches the number: every waiting boat is placed at once, with no loss.
     let mut o2 = o.clone();
@@ -264,65 +263,55 @@ fn the_never_rules_start_nothing_and_a_failed_opening_starts_the_wait() {
     fast.speed_kn = 14.0;
     let mut o = reliable();
     let ev = o.on_player_report(&fast, boat, &texts);
-    assert!(pack_lines(&ev).is_empty() && !ev.contains(&OrderEvent::Answered));
+    assert!(pack_lines(&ev).is_empty() && !answered(&ev));
     assert!(o.episode.is_none() && o.episode_end.is_none());
     // A storm at the boat: the same.
     let r = report(t0, 10.0, ContactKind::Convoy);
     let mut o = reliable();
     o.conditions.wind = 20.0;
     let ev = o.on_player_report(&r, boat, &texts);
-    assert!(!ev.contains(&OrderEvent::Answered) && o.episode_end.is_none());
+    assert!(!answered(&ev) && o.episode_end.is_none());
     // Before the window opens the roll cannot be won: the "attack alone" line, and the
     // three-day wait starts; a report inside it starts nothing.
     let early = CampaignTime::from_codes(19400101, 1200).unwrap();
     let r = report(early, 10.0, ContactKind::Convoy);
     let mut o = reliable();
     let ev = o.on_player_report(&r, boat, &texts);
-    assert!(ev.contains(&OrderEvent::Answered));
+    assert!(answered(&ev));
     assert_eq!(o.episode_end, Some(early));
     assert!(o.episode.is_none());
     let next = report(early.plus_minutes(60.0), 11.0, ContactKind::Convoy);
     let ev = o.on_player_report(&next, boat, &texts);
-    assert!(
-        !ev.contains(&OrderEvent::Answered),
-        "within the wait: {ev:?}"
-    );
+    assert!(!answered(&ev), "within the wait: {ev:?}");
 }
 
 #[test]
-fn headquarters_messages_come_late_or_not_at_all_and_deterministically() {
+fn the_packs_line_is_chosen_at_the_report_and_reports_are_lost_deterministically() {
     let t0 = CampaignTime::from_codes(19420301, 1200).unwrap();
     let boat = GeoPos::new(0.0, 50.0, 0.0);
     let texts = pack_texts();
     let r = report(t0, 10.0, ContactKind::Convoy);
     let mut o = reliable();
-    o.rules.late_max_min = 30.0;
     o.on_report(&r, boat, &texts);
     certain_episode(&mut o, t0, 5);
+    // The line comes back with the report, for the game to hold until headquarters replies
+    // (twoteam/behaviour_spec_two_team.md 4.14, 4.15 (A), round 7); nothing is queued.
     let r2 = report(t0.plus_minutes(60.0), 12.0, ContactKind::Convoy);
     let mut c = o.clone();
     c.seed = (0..64u64)
         .find(|&s| {
             let mut t = o.clone();
             t.seed = s;
-            !t.on_player_report(&r2, boat, &texts)
-                .iter()
-                .any(|e| matches!(e, OrderEvent::Pack(_)))
-                && t.episode.is_some()
+            t.on_player_report(&r2, boat, &texts);
+            t.episode.is_some()
         })
         .unwrap();
     let ev = c.on_player_report(&r2, boat, &texts);
-    assert_eq!(ev, vec![OrderEvent::Answered], "queued, not yet due");
-    let due = c.pending.first().map(|l| l.due).unwrap();
-    assert!(due > r2.at && due <= r2.at.plus_minutes(30.0));
-    assert_eq!(pack_lines(&c.due(due)), vec!["Keep sending.".to_string()]);
-    // All lost: no line at all.
+    assert_eq!(ev, vec![OrderEvent::Reply("Keep sending.".into())]);
+    assert!(c.pending.is_empty());
+    // The player's reports may be lost (the packs only), deterministically.
     let mut o = reliable();
     o.rules.lost_share = 1.0;
-    o.on_report(&r, boat, &texts);
-    certain_episode(&mut o, t0, 5);
-    let ev = o.on_player_report(&r2, boat, &texts);
-    assert!(pack_lines(&ev).is_empty() && o.pending.is_empty());
     assert!(o.report_lost(t0));
     o.packs = false;
     assert!(!o.report_lost(t0), "stock loses no reports");
@@ -336,6 +325,24 @@ fn headquarters_messages_come_late_or_not_at_all_and_deterministically() {
     assert_eq!(lost, again);
     let n = lost.iter().filter(|&&l| l).count();
     assert!((1..40).contains(&n), "{n} of 200 lost");
+}
+
+#[test]
+fn the_reserve_list_is_not_saved_and_a_load_leaves_out_the_boats_a_pack_took() {
+    let mut o = reliable();
+    o.orders.push(InterceptOrder::default());
+    o.orders[0].pack.boats.push(PackBoat {
+        name: "Wolf6".into(),
+        ..PackBoat::default()
+    });
+    let saved = opensh_save::to_value(&o);
+    // The rebuilt world lists its parked boats again; the load keeps that list.
+    let mut rebuilt = reliable();
+    opensh_save::load_into(&mut rebuilt, &saved).unwrap();
+    assert_eq!(rebuilt.reserve.len(), 6);
+    rebuilt.drop_placed_from_reserve();
+    assert_eq!(rebuilt.reserve.len(), 5);
+    assert!(rebuilt.reserve.iter().all(|r| r.name != "Wolf6"));
 }
 
 #[test]
@@ -360,7 +367,7 @@ fn packs_gather_only_in_the_open_sea() {
     o.sea = sea;
     let ev = o.on_player_report(&r, boat, &texts);
     assert!(o.episode.is_none() && o.orders[0].pack.boats.is_empty());
-    assert_eq!(pack_lines(&ev).len() + o.pending.len(), 1);
+    assert_eq!(pack_lines(&ev).len(), 1);
 }
 
 #[test]

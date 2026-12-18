@@ -61,11 +61,9 @@ pub struct PackRules {
     /// From this wind at the boat (m/s) it is a storm: no episode opens and a pack ready to
     /// be placed waits (twoteam/behaviour_spec_two_team.md 4.14 (A)). *Guess*: Beaufort 7.
     pub storm_wind: f64,
-    /// Headquarters' pack messages come up to this many minutes late (rolled). *Guess*;
-    /// documents: "messages may come late or be lost".
-    pub late_max_min: f64,
-    /// Share of headquarters' pack messages, and of the player's contact reports, that are
-    /// lost. *Guess*.
+    /// Share of the player's contact reports that are lost ("messages may come late or be
+    /// lost", the documents). *Guess*. Headquarters' pack lines come with its reply to the
+    /// report (twoteam/behaviour_spec_two_team.md 4.15 (A), round 7), not late of their own.
     pub lost_share: f64,
     /// Packs gather only on contacts with no land this close (map metres). *Guess*;
     /// documents: "only in the open Atlantic, not near land".
@@ -76,7 +74,6 @@ impl Default for PackRules {
     fn default() -> Self {
         PackRules {
             storm_wind: 13.9,
-            late_max_min: 30.0,
             lost_share: 0.05,
             open_sea_m: 150_000.0,
         }
@@ -84,10 +81,9 @@ impl Default for PackRules {
 }
 
 impl PackRules {
-    /// No late or lost messages (tests).
+    /// No lost reports (tests).
     pub fn reliable() -> Self {
         PackRules {
-            late_max_min: 0.0,
             lost_share: 0.0,
             ..PackRules::default()
         }
@@ -254,9 +250,11 @@ pub enum OrderEvent {
     Issued(String),
     /// Headquarters' line about the pack (joining, assembled, alone, given up).
     Pack(String),
-    /// Headquarters will answer the player's report in the packs' words (a pack line on
-    /// its way): no plain acknowledgement.
-    Answered,
+    /// Headquarters' answer to the player's report in the packs' words, chosen when the
+    /// report was sent: the game holds it until headquarters replies to the report (twoteam/
+    /// behaviour_spec_two_team.md 4.14, 4.15 (A), round 7), instead of the plain
+    /// acknowledgement.
+    Reply(String),
     /// The order was carried out (the objective line).
     Done(String),
     /// The order lapsed (the objective line).
@@ -282,7 +280,10 @@ pub struct WorldOrders {
     #[serde(skip)]
     pub packs: bool,
     /// The reserve boats still waiting at [`RESERVE_SPOT_M`], in the order listed; a pack
-    /// takes up to four from the end ([`WorldOrders::set_reserve`]).
+    /// takes up to four from the end ([`WorldOrders::set_reserve`]). Not saved: made afresh
+    /// when the patrol's world is built, at every start and every load (twoteam/
+    /// behaviour_spec_two_team.md 4.14 (A; the reading the item recommends), round 7).
+    #[serde(skip)]
     pub reserve: Vec<ReserveBoat>,
     /// Headquarters' pack messages on their way, oldest first.
     pub pending: Vec<RadioLine>,
@@ -363,23 +364,20 @@ impl WorldOrders {
             .collect();
     }
 
-    /// Queues a headquarters pack line: lost with [`PackRules::lost_share`], else heard up
-    /// to [`PackRules::late_max_min`] late (rolled from the seed and the message count).
-    pub(super) fn radio(&mut self, t: CampaignTime, text: String) {
-        if text.is_empty() {
-            return;
-        }
-        let roll = Roll::new(self.seed, Purpose::PackRadio, &[self.sent]);
-        self.sent += 1;
-        if roll.unit(0) < self.rules.lost_share {
-            tracing::debug!("headquarters message lost: {text}");
-            return;
-        }
-        let due = t.plus_minutes(roll.unit(1) * self.rules.late_max_min);
-        self.pending.push(RadioLine { due, text });
+    /// After a load: the boats a saved pack already took stand at their places, not on the
+    /// parking spot, so the rebuilt list leaves them out (A?: whether the original puts them
+    /// back on the spot at loading is open, twoteam/behaviour_spec_two_team.md 4.14).
+    pub fn drop_placed_from_reserve(&mut self) {
+        let placed: std::collections::HashSet<&str> = self
+            .orders
+            .iter()
+            .flat_map(|o| o.pack.boats.iter().map(|b| b.name.as_str()))
+            .collect();
+        self.reserve.retain(|r| !placed.contains(r.name.as_str()));
     }
 
-    /// The pack messages due by `t`, oldest first.
+    /// The pack messages due by `t`, oldest first (lines queued by a save of an earlier
+    /// version; the pack's lines now come with headquarters' reply to the report).
     pub fn due(&mut self, t: CampaignTime) -> Vec<OrderEvent> {
         let mut out = Vec::new();
         self.pending.retain(|l| {

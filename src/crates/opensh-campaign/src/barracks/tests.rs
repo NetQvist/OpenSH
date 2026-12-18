@@ -169,6 +169,11 @@ fn qualifications_follow_the_menu_rules() {
         c.qualify(1, Qualification::Helmsman),
         Err(CrewRefusal::MaxQualifications)
     );
+    // Holding three, he is refused for the limit before anything else is asked
+    // (twoteam/crew_spec_two_team.md 3.2 (A), round 7): one he holds, the radio.
+    for q in [Qualification::Repair, Qualification::Radio] {
+        assert_eq!(c.qualify(1, q), Err(CrewRefusal::MaxQualifications));
+    }
     let list = &c.barracks.man(1).unwrap().qualifications;
     assert_eq!(list.last(), Some(&(Qualification::Repair as u8)));
     c.barracks.men[2].patrols = 0;

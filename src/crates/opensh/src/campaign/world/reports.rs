@@ -30,9 +30,13 @@ impl WorldRun {
     /// only `surfaced` and, in a set with a least interval between contact reports (the
     /// profile's), not sooner after the last one. The message goes out in the data's words
     /// ("Contact Reported. ...", 4195, then "Report sent!", 4811); headquarters' order and
-    /// pack follow as for any report ([`WorldOrders::on_report`]), else headquarters
-    /// answers within a few minutes (its acknowledgement, 4196;
-    /// [`REPORT_REPLY_MIN`]). As a radio message it raises the enemy's air strike
+    /// pack follow as for any report ([`WorldOrders::on_report`]). Headquarters answers the
+    /// reports sent since its last answer once, counted from the latest
+    /// (`hq::contact_reply_delay`, twoteam/behaviour_spec_two_team.md 4.15 (A), round 7: from
+    /// 10 minutes on, by six hours): in the packs with the pack's line chosen when the latest
+    /// report was sent (4.14 (A)), else, and always at the six-hour limit, with its
+    /// acknowledgement (4196). A lost report (the packs) is asked for again within
+    /// [`REPORT_REPLY_MIN`] and starts nothing. As a radio message it raises the enemy's air strike
     /// probability, as a contact report the friendly side's, whose aircraft then search at
     /// the reported ships (*data*: `AirStrike.cfg`; the observer, 2026-12-14).
     pub fn player_report(
@@ -60,27 +64,32 @@ impl WorldRun {
         self.say(t, message);
         let sent = self.texts.text(world::text_ids::REPORT_SENT);
         self.say(t, sent);
-        let (lo, hi) = REPORT_REPLY_MIN;
-        let k = (t.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ self.seed;
-        let share = (k >> 11) as f64 / (1u64 << 53) as f64;
-        let reply_at = t.plus_minutes(lo + share * (hi - lo));
         // The packs: a report may be lost; headquarters asks for it again (4836), and it
         // does not count against the least interval.
         if self.orders.report_lost(t) {
-            self.reply_id = world::text_ids::TRANSMISSION_ERROR;
-            self.report_reply = Some(reply_at);
+            let (lo, hi) = REPORT_REPLY_MIN;
+            let k = (t.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ self.seed;
+            let share = (k >> 11) as f64 / (1u64 << 53) as f64;
+            self.error_reply = Some(t.plus_minutes(lo + share * (hi - lo)));
             return;
         }
         self.last_player_report = Some(t);
         self.patrols
             .contact_report_sent(&self.cover, PLAYER_SIDE, report.position, report.ships);
         let events = self.orders.on_player_report(report, centre, &self.texts);
-        if events.is_empty() {
-            self.reply_id = world::text_ids::REPORT_ACKNOWLEDGED;
-            self.report_reply = Some(reply_at);
-        }
+        // The decision is taken now; its line waits for headquarters' reply, which counts
+        // from this report and answers every report since the last reply.
+        let (delay, forced) = opensh_campaign::career::hq::contact_reply_delay(self.seed, t);
+        self.reply_id = world::text_ids::REPORT_ACKNOWLEDGED;
+        self.reply_text = None;
+        self.report_reply = Some(t.plus_minutes(delay));
         for e in events {
-            self.order_event(t, e);
+            match e {
+                world::OrderEvent::Reply(line) => {
+                    self.reply_text = (!forced).then_some(line);
+                }
+                e => self.order_event(t, e),
+            }
         }
     }
 

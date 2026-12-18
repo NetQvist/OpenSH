@@ -116,13 +116,18 @@ and no boat lost on the way.
   but the reserve units the data parks at one fixed spot off the map (`WorldOrders::reserve`,
   `RESERVE_SPOT_M`; the layers' `Wolf1`.. units, side of the player: GWX 12, OAE 36, stock none).
   Up to twelve sitting exactly there are listed when the patrol's world is built
-  (`WorldOrders::set_reserve`, saved with the orders); each pack moves up to four, last listed
-  first, so with twelve listed three packs form before none is left (that a loaded patrol's
-  list is made again is A?). Two reports are rare: the report count is drawn evenly from 2 to
+  (`WorldOrders::set_reserve`), at every start and every load; the list is not saved
+  (twoteam/behaviour_spec_two_team.md 4.14 (A), round 7: the reading the item recommends; the
+  original makes it once per run of the game), and a load leaves out the boats a saved pack
+  already took (`WorldOrders::drop_placed_from_reserve`; whether the original puts them back on
+  the spot is A?). Each pack moves up to four, last listed first, so with twelve listed three
+  packs form before none is left. Two reports are rare: the report count is drawn evenly from 2 to
   24 (1 in 23, about 1 in 25 before 1943 with the fail mark and the first call-off roll;
   the packs' fewer-reports option makes it 1 in 11), the usual wait about a dozen reports.
-  The few minutes the observed pack took between the second message and its assembly line
-  against the reply delay are not reconciled (A?).
+  The pack's line comes with headquarters' ordinary reply to the report (below, "The player's
+  contact report"), at least 10 game minutes later; the few minutes the observed pack took fit
+  only as real time at a raised time compression (A?, twoteam/behaviour_spec_two_team.md 4.14,
+  round 7).
 - *The episode*: a success draws the number of reports it takes (2 to 24, the first
   included; the packs' fewer-reports option, 2 to 12, not built, A?) and whether the pack will
   fail at the end (5 % before 15 January 1943, 40 % to 15 June 1943, 80 % after;
@@ -151,12 +156,14 @@ numbers are ours, `open-values.md`; deterministic from the seed, `Purpose::PackE
 `PackCallOff` / `PackRadio`, and saved with the orders):
 - *Open sea*: see above (`open_sea_m`, read from the set's `Map1` relief,
   `world::OpenSea`, loaded only where the profile switches packs on).
-- *Late and lost messages*: each headquarters pack line comes 0–30 min late
-  (`late_max_min`) and is lost with 5 % (`lost_share`); queued in `WorldOrders::pending`
-  (saved). A player's contact report is lost with the same share
-  (`WorldOrders::report_lost`): headquarters answers "Error in transmission! Repeat last
-  message!" (4836) after the usual reply delay, nothing follows, and it does not count
-  against the least interval between reports.
+- *Lost reports*: a player's contact report is lost with 5 % (`lost_share`,
+  `WorldOrders::report_lost`): headquarters answers "Error in transmission! Repeat last
+  message!" (4836) 1–5 minutes later (`REPORT_REPLY_MIN`, ours), nothing follows, and it
+  does not count against the least interval between reports. Headquarters' pack lines are
+  not late or lost of their own: the pack's decision is taken when the report is sent (the
+  boats placed at once) and its line (`OrderEvent::Reply`) is held for headquarters' reply
+  to the report (twoteam/behaviour_spec_two_team.md 4.14, 4.15 (A), round 7).
+  `WorldOrders::pending` only delivers lines a save of an earlier version queued.
 - Dropped by twoteam/answers_round4_misc.md (B 4.14): the per-boat loss roll
   (5 / 25 / 40 %), the pack losing the convoy after 3 h, the 48 h wait, the half-lost
   "strong enemy activity" and the "tomorrow" reinforcements triggers, the wait for the dark
@@ -170,9 +177,15 @@ contact report", 2906): the group in play nearest the boat within the long conta
 reported. The message goes out in the data's words, "Contact Reported. %s %s , %s , Course
 %s, Speed %d KTS!" (4195; *observed*: the player's message), then "Report sent!"
 (4811). In the packs the order and pack rules follow (with the contact holder's replies and
-lost reports above); otherwise (stock, or a single ship) headquarters answers 1–5 minutes later (`REPORT_REPLY_MIN`, ours from the *observed* "within a
-few minutes") with "Contact report received. Good work!" (4196; the packs' own wording of
-4196). It goes out only surfaced (kept until a recording shows otherwise: unconfirmed) and not sooner than the profile's `[REPORTS] ContactReportInterval`
+lost reports above); headquarters answers once for all reports sent since its last answer, counted from the latest
+(`hq::contact_reply_delay`; twoteam/behaviour_spec_two_team.md 4.15 (A), round 7): checked
+every 91 s of game time, from 10 minutes after the report on with 3 in 100 per check
+(median about 44 minutes after the report, mean about 60), forced at the first check after
+six hours. In the packs the answer is the pack line chosen at the latest report; otherwise
+(stock, a single ship, a report that starts nothing) and always when forced it is "Contact
+report received. Good work!" (4196; the packs' own wording of 4196). The observer's "within
+a few minutes" stays recorded (`notes/observed/career/campaign-world.md`); the specification
+is used. It goes out only surfaced (kept until a recording shows otherwise: unconfirmed) and not sooner than the profile's `[REPORTS] ContactReportInterval`
 after the last (stock 12 h, twoteam/crew_reports_spec_two_team.md 9.2 (A); documents: OAE 55 min, GWX about 25 min); else, or with nothing in reach,
 "Could not send report!" (4812). Run: OAE,
 56 N 29 W, 1942-09-15 12:00: after 1 h "Type VIIC/41#35: Radio Report Received! Convoy (29

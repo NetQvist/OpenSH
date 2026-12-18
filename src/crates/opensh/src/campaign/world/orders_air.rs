@@ -19,7 +19,8 @@ impl WorldRun {
     pub(super) fn order_event(&mut self, t: CampaignTime, e: world::OrderEvent) {
         use world::OrderEvent;
         let text = match e {
-            OrderEvent::Answered => return,
+            // Held for headquarters' reply (`player_report`).
+            OrderEvent::Reply(s) => crate::campaign::career::hq_line(&self.texts, &s),
             OrderEvent::Issued(s) => {
                 self.stats.orders += 1;
                 s

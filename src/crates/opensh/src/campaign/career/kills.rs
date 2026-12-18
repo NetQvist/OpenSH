@@ -73,7 +73,7 @@ impl CareerRun {
             if fig.tonnage <= 0.0
                 && let ClassParams::Ship(p) = &class.params
             {
-                fig.tonnage = p.mass / 1000.0;
+                fig.tonnage = p.mass / opensh_sim::physics::params::LONG_TON;
             }
             // The log books a warship at its displacement and a merchant with up to 5 % more,
             // fixed by its name.

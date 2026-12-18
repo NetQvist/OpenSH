@@ -138,6 +138,11 @@ layer's naval bases; one file each per set).
 ### Contact reports and radio
 - After the player's report headquarters answers "Contact report received. Good work!"
   (string 4196) within a few minutes (*estimate*); the player's own message is 4195.
+  *Specification used (2026-12-18):* twoteam/behaviour_spec_two_team.md 4.15 (A, round 7)
+  has the reply never sooner than 10 game minutes, median about 35 minutes past that mark,
+  forced at six hours; OpenSH follows it. The estimate stays recorded here; the disagreement
+  (whether the observed minutes were real time at raised time compression) is on the
+  analysis team's question list ("r7misc").
   **Verified**: stock 4195 "Contact Reported. %s %s , %s , Course %s, Speed %d KTS!",
   4196 as quoted; the packs reword 4196 ("Contact report logged and plotted. ... Attack if
   possible. Good hunting.").

@@ -18,16 +18,20 @@
 //! The progress is a route ([`route_spec`], [`curve_dots`]): a smooth curve through the
 //! points filled with one `point.tga` dot per screen unit, revealed from the first point with
 //! the progress, tinted by `Color`, with `endzone.tga` at `EndZone` (twoteam/
-//! behaviour_spec_two_team.md 10.5 (A)). x counts from the left and y downwards from the top
-//! of the screen; the points and dots are in the screen's own pixels, unscaled, each dot's
-//! top-left corner on the curve (twoteam/answers_round5_misc.md B 10.5 (A)); the picture and
-//! the end marker (a 76×76 box of the 1024×768 layout, top-left corner on its spot) follow
-//! that layout, so the two coincide only on a 1024×768 screen. Without a `Path` the original's built-in default
-//! route is used ([`default_path`]): stock and OAE `59,690 250,690 550,690`, which lies on
-//! the stock pictures' painted frame; GWX's default lies below the frame (y 999), so GWX
-//! shows no line on any loading screen, as its museum `Path` (y 1001) does not either. The
-//! route is not tied to the picture's own frame (OAE's lies elsewhere and gets the line at
-//! 690 all the same).
+//! behaviour_spec_two_team.md 10.5 (A)). In the original the picture is drawn at its own size
+//! with its bottom-left corner in the screen's, while the route counts in screen pixels from
+//! the screen's top: on a screen `H` lines high a route point at `y` lies `y − (H − h)` lines
+//! down the picture's screen part `h` lines high (twoteam/answers_round7_misc_water.md r5misc
+//! B 10.5 (A; A? the observation's screen)). OpenSH scales the picture (ADR 0008), so it lays
+//! the route on the picture as the original does on the screen the data set's art is made
+//! for: `H` is the tallest page canvas of the data's layout (stock 768, the packs 1080;
+//! [`screen_lines`]). So stock's default line (690) lies on stock's frame, OAE's (690 at 1080
+//! lines) 378 down the picture inside OAE's frame, and GWX's (999) just under its frame. The
+//! dots keep their picture size (each dot's top-left corner on the curve, A); the end marker
+//! stands with its top-left corner `y` lines below the top of the picture, at its own 64 × 64
+//! size in the top-left corner of its 76 × 76 box, not stretched (A). Without a `Path` the
+//! original's built-in default route is used ([`default_path`]): stock and OAE
+//! `59,690 250,690 550,690`, GWX `59,999 250,999 550,999`; GWX's museum `Path` is at 1001.
 
 use opensh_formats::ini::{Comments, Ini};
 use opensh_formats::tga;
@@ -46,9 +50,6 @@ pub const DEFAULT_PICTURE: &str = "SingleMissions.tga";
 
 /// The stock canvas the picture fills (4:3).
 const CANVAS: (f32, f32) = (1024.0, 768.0);
-/// The end marker's box on the 1024×768 layout (twoteam/answers_round5_misc.md B 10.5, A; whether
-/// the 64×64 picture is stretched into it is A?).
-const END_BOX: f32 = 76.0;
 /// The inside of the stock pictures' bar frame on the 1024×768 canvas (data; module docs),
 /// the fallback when a picture shows no frame.
 const BAR: Bar = (59.0, 690.0, 555.0, 14.0);
@@ -221,8 +222,9 @@ fn path_points(value: &str) -> Option<Vec<(f32, f32)>> {
 
 /// The route the original draws when a `Media.cfg` has no active `Path` (the built-in
 /// default; no data file carries it, twoteam/behaviour_spec_two_team.md 10.5 (A)): stock's
-/// and OAE's lies 690 down from the top on the stock pictures' painted frame; GWX changes
-/// it to y 999, below the frame (as read, so no line).
+/// and OAE's lies 690 down from the screen's top; GWX changes it to y 999 (as read), which
+/// only a screen over about 1000 lines shows (twoteam/answers_round7_misc_water.md r5misc
+/// B 10.5 (A)).
 pub fn default_path(profile: opensh_app::profile::ProfileId) -> &'static str {
     match profile {
         opensh_app::profile::ProfileId::Gwx => "59,999 250,999 550,999",
@@ -305,12 +307,16 @@ pub fn curve_dots(points: &[(f32, f32)]) -> Vec<(f32, f32)> {
     dots
 }
 
-/// A route ready to draw: its dots on the canvas and the pictures of the dot and the end
+/// A route ready to draw: its dots on the picture and the pictures of the dot and the end
 /// marker.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Route {
-    /// One position per screen unit of the curve (canvas, y from the top; [`curve_dots`]).
+    /// One position per screen unit of the curve ([`curve_dots`]), in the picture's own
+    /// pixels from its top-left corner ([`route_on_picture`]).
     pub dots: Vec<(f32, f32)>,
+    /// The canvas units (of the 1024-wide page) per picture pixel: 1 for the 1024-wide
+    /// pictures, 1024 / 1440 for GWX's.
+    pub scale: f32,
     /// The dots' tint.
     pub color: [u8; 4],
     /// The dot picture (`data/menu/loading/point.tga`) and its size in texels.
@@ -319,8 +325,8 @@ pub struct Route {
     pub end: Option<EndMarker>,
 }
 
-/// The end marker of a route: its picture, size and spot (canvas, y from the top; its
-/// top-left corner stands on the spot, like the dots).
+/// The end marker of a route: its picture, size and spot (picture pixels, y from the top of
+/// the picture; its top-left corner stands on the spot, like the dots).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EndMarker {
     /// The picture.
@@ -340,10 +346,34 @@ fn load_small(ui: &mut Ui, name: &str) -> Option<(TextureId, (f32, f32))> {
     Some((ui.textures.insert(t), size))
 }
 
-/// The route of a loading picture: the museum's `Media.cfg` `Path` when that file names
-/// `picture` and has an active one (GWX), else the built-in default `default` (white, no end
-/// marker), with its pictures loaded. `None` when the dot picture is missing.
-fn cfg_route(ui: &mut Ui, picture: &str, default: &str) -> Option<Route> {
+/// The data set's screen height in the original's pixels: the tallest page canvas of the
+/// data's layout (stock 768, the packs 1080; ADR 0008), the screen its loading art is made
+/// for (twoteam/answers_round7_misc_water.md r5misc B 10.5 (A)).
+pub fn screen_lines(ui: &Ui) -> f32 {
+    (0..ui.tree.nodes.len())
+        .map(|n| ui.tree.canvas(n).height)
+        .fold(CANVAS.1, f32::max)
+}
+
+/// A route point `(x, y)` (screen pixels from the screen's top-left corner) on the picture:
+/// the picture's screen part (`picture_h` lines) is drawn at its own size with its bottom-left
+/// corner in the bottom-left corner of a screen `screen_h` lines high, so the point lies
+/// `y − (screen_h − picture_h)` lines down the picture and `x` across it (twoteam/
+/// answers_round7_misc_water.md r5misc B 10.5 (A)).
+pub fn route_on_picture((x, y): (f32, f32), screen_h: f32, picture_h: f32) -> (f32, f32) {
+    (x, y - (screen_h - picture_h))
+}
+
+/// The route of a loading picture `picture_w` pixels wide on a screen `screen_h` lines high
+/// ([`screen_lines`]): the museum's `Media.cfg` `Path` when that file names `picture` and has
+/// an active one (GWX), else the built-in default `default` (white, no end marker), with its
+/// pictures loaded. `None` when the dot picture is missing.
+fn cfg_route(
+    ui: &mut Ui,
+    picture: &str,
+    default: &str,
+    (picture_w, screen_h): (f32, f32),
+) -> Option<Route> {
     let from_cfg = ui.vfs.read(MUSEUM_CFG).ok().and_then(|bytes| {
         let named = Ini::parse(&bytes, Comments::Inline)
             .get("Loading", "Map")
@@ -368,8 +398,14 @@ fn cfg_route(ui: &mut Ui, picture: &str, default: &str) -> Option<Route> {
             at: (x, y),
         })
     });
+    // The picture's screen part is its top 4:3.
+    let picture_h = picture_w * CANVAS.1 / CANVAS.0;
     Some(Route {
-        dots: curve_dots(&spec.points),
+        dots: curve_dots(&spec.points)
+            .into_iter()
+            .map(|d| route_on_picture(d, screen_h, picture_h))
+            .collect(),
+        scale: CANVAS.0 / picture_w.max(1.0),
         color: spec.color,
         dot,
         end,
@@ -413,7 +449,8 @@ pub fn load_picture(ui: &mut Ui, path: &str, default_route: &str) -> Option<Pict
                 px[3] = 255;
             }
             let frame = detect_frame(&img.rgba, img.width, img.height).unwrap_or(BAR);
-            let route = cfg_route(ui, path, default_route);
+            let lines = screen_lines(ui);
+            let route = cfg_route(ui, path, default_route, (img.width as f32, lines));
             let texture = Texture::from_rgba(path, img.width, img.height, img.rgba);
             Some(Picture {
                 texture: ui.textures.insert(texture),
@@ -484,13 +521,13 @@ pub fn draw(ui: &Ui, picture: Option<&Picture>, progress: f32, (w, h): (u32, u32
 }
 
 /// The route's dots revealed from the first point on with the progress, tinted, and the end
-/// marker (twoteam/answers_round5_misc.md B 10.5 (A)). The route's points and dots are in the
-/// screen's own pixels from its top-left corner, unscaled (a dot's top-left corner on its
-/// spot, its picture at its own size); the end marker follows the 1024×768 layout (its top-left
-/// corner on its spot, a 76×76 box of that layout, the picture stretched into it, A?). What
-/// falls outside the screen (`screen` is its width and height) is not drawn.
+/// marker (twoteam/answers_round7_misc_water.md r5misc B 10.5 (A)). Dots and marker are laid on
+/// the picture in its own pixels and scaled with it (ADR 0008): a dot's top-left corner on its
+/// spot at its picture's own size; the marker's top-left corner on its spot at its own size
+/// (not stretched into its 76 × 76 box). What falls outside the screen (`screen` is its width
+/// and height) is not drawn.
 fn draw_route(list: &mut DrawList, route: &Route, page: Rect, screen: (f32, f32), progress: f32) {
-    let s = page.w / CANVAS.0;
+    let s = page.w / CANVAS.0 * route.scale;
     let mut put = |texture: TextureId, src: (f32, f32), dst: Rect, tint: [u8; 4]| {
         if dst.x < screen.0 && dst.y < screen.1 && dst.x + dst.w > 0.0 && dst.y + dst.h > 0.0 {
             list.cmds.push(DrawCmd::Image {
@@ -508,7 +545,7 @@ fn draw_route(list: &mut DrawList, route: &Route, page: Rect, screen: (f32, f32)
         put(
             route.dot.0,
             route.dot.1,
-            Rect::new(d.0, d.1, w, h),
+            Rect::new(page.x + d.0 * s, page.y + d.1 * s, w * s, h * s),
             route.color,
         );
     }
@@ -517,7 +554,7 @@ fn draw_route(list: &mut DrawList, route: &Route, page: Rect, screen: (f32, f32)
         put(
             m.texture,
             m.size,
-            Rect::new(x, y, END_BOX * s, END_BOX * s),
+            Rect::new(x, y, m.size.0 * s, m.size.1 * s),
             [255; 4],
         );
     }
@@ -613,6 +650,22 @@ mod tests {
         assert_eq!(default_path(ProfileId::Oae), default_path(ProfileId::Stock));
         let gwx = path_points(default_path(ProfileId::Gwx)).unwrap();
         assert!(gwx.iter().all(|p| p.1 > CANVAS.1));
+    }
+
+    #[test]
+    fn the_route_lies_on_the_picture_by_the_screen_height() {
+        // Stock's 768-line screen: the default line on stock's frame (690).
+        assert_eq!(route_on_picture((59.0, 690.0), 768.0, 768.0), (59.0, 690.0));
+        // OAE's 1080-line screen, a 1024-wide picture: 378 down, inside OAE's frame
+        // (376-416; twoteam/answers_round7_misc_water.md r5misc B 10.5).
+        assert_eq!(
+            route_on_picture((59.0, 690.0), 1080.0, 768.0),
+            (59.0, 378.0)
+        );
+        // GWX's 1440-wide picture fills a 1080-line screen: its default (999) at 999 picture
+        // pixels, about 710 of the 1024 page, just under its frame (686-707).
+        let (_, y) = route_on_picture((59.0, 999.0), 1080.0, 1080.0);
+        assert!((y * 1024.0 / 1440.0 - 710.4).abs() < 0.1);
     }
 
     #[test]

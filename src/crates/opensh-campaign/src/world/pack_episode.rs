@@ -48,9 +48,11 @@ pub struct Episode {
 
 impl WorldOrders {
     /// The player's contact report `r` in the pack episode: opens one, or counts one more and
-    /// may call off or place the pack. Headquarters' answer is queued
-    /// ([`OrderEvent::Answered`]); empty when the report starts nothing (the game then
-    /// acknowledges it, 4196).
+    /// may call off or place the pack. The decision is taken now (the boats are placed at
+    /// once); headquarters' answer is handed back ([`OrderEvent::Reply`]) for the game to hold
+    /// until headquarters replies to the report (twoteam/behaviour_spec_two_team.md 4.14,
+    /// 4.15 (A), round 7); empty when the report starts nothing (the game then acknowledges
+    /// it, 4196).
     pub(super) fn pack_report(
         &mut self,
         r: &ContactReport,
@@ -66,13 +68,8 @@ impl WorldOrders {
             None => self.open_episode(r, texts),
         };
         match answer {
-            Some(text) => {
-                self.radio(t, text);
-                let mut out = vec![OrderEvent::Answered];
-                out.extend(self.due(t));
-                out
-            }
-            None => Vec::new(),
+            Some(text) if !text.is_empty() => vec![OrderEvent::Reply(text)],
+            _ => Vec::new(),
         }
     }
 

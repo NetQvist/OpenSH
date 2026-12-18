@@ -34,8 +34,6 @@ pub const SNORKEL_ECHO: f64 = 0.5;
 /// A surfaced boat's radar is swamped from this sea state (WMO; waves over the aerial).
 /// *Guess* (the packs' documents: the radar goes off in high waves).
 pub const SWAMP_SEA_STATE: f64 = 6.0;
-/// A beam resting on its bearing (the holding mode) looks again this often (s). *Guess.*
-pub const FOCUS_DWELL: f64 = 1.0;
 /// Sweep period used when a set gives none (s; the data's common value).
 pub const DEFAULT_SWEEP: f64 = 15.0;
 /// Equipment slot of the radar set (`Basic.cfg`; radio room).
@@ -236,6 +234,9 @@ struct Row {
     beam: f64,
     /// `beam` before the last tick's move.
     previous_beam: f64,
+    /// Where the beam stood before its last move (it keeps that while the beam rests): the
+    /// holding mode's arc starts there ([`held`]).
+    hold_from: f64,
     tracks: Vec<RadarTrack>,
 }
 
@@ -488,6 +489,18 @@ fn swept(a: f64, b: f64, rel: f64, width: f64) -> bool {
     (rel - from).rem_euclid(std::f64::consts::TAU) <= len + width
 }
 
+/// Whether relative bearing `rel` lies in the holding mode's arc: always clockwise from `from`,
+/// where the beam stood before its last move, to `width` (the set's `SweepArc`) beyond `now`
+/// (twoteam/answers_round7_misc_water.md r5misc B 8.6 (A)). After a clockwise move that is the
+/// move widened ahead; after a counter-clockwise step smaller than `width` the arc is `width`
+/// less the step, clockwise of the old place (the bearings just passed over are not covered);
+/// after a larger one it runs almost the whole way round, leaving a gap of the step less
+/// `width` just counter-clockwise of the old place. At rest the last move's arc stays.
+fn held(from: f64, now: f64, rel: f64, width: f64) -> bool {
+    use std::f64::consts::TAU;
+    (rel - from).rem_euclid(TAU) <= (now + width - from).rem_euclid(TAU)
+}
+
 /// Applies a radar order.
 pub fn apply(state: &mut SimState, unit: UnitId, command: RadarCommand) {
     let Some(row) = state.sensors.radar.rows.get_mut(unit.index()) else {
@@ -563,7 +576,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             continue;
         }
         let aerial = aerial.unwrap_or(AERIAL_HEIGHT);
-        let (previous, beam, dwell, focus, front) = move_beams(row, &set, tick, i);
+        let (previous, beam, focus, front) = move_beams(row, &set);
         let body = state.bodies[i];
         let look = Look {
             aerial,
@@ -571,9 +584,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             clutter,
             waves,
         };
-        let mut echoes = scan(state, id, &set, (previous, beam), dwell, focus, &look);
+        let mut echoes = scan(state, id, &set, (previous, beam), focus, &look);
         if let Some((f, before, now)) = front {
-            for e in scan(state, id, &f, (before, now), false, false, &look) {
+            for e in scan(state, id, &f, (before, now), false, &look) {
                 if !echoes.iter().any(|x| x.0 == e.0) {
                     echoes.push(e);
                 }
@@ -592,16 +605,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
 /// A fixed forward set and its beam before and now ([`move_beams`]).
 type FrontBeam = (Arc<ElectronicSet>, f64, f64);
 
-/// [`update`], a working radar: moves its beam (sweeping, or resting on its focus bearing
-/// with a look every [`FOCUS_DWELL`]) and a fixed forward set's beside it; the beam before
-/// and now, whether this is a focus look, whether it is in focus mode, and the forward set
-/// with its beam before and now.
-fn move_beams(
-    row: &mut Row,
-    set: &ElectronicSet,
-    tick: Tick,
-    i: usize,
-) -> (f64, f64, bool, bool, Option<FrontBeam>) {
+/// [`update`], a working radar: moves its beam (sweeping, or turning to and resting on its
+/// focus bearing, the holding mode, which looks every tick like the sweep: twoteam/
+/// answers_round7_misc_water.md r5misc B 8.6 (A)) and a fixed forward set's beside it; the
+/// arc's start (the step's start sweeping, where the beam stood before its last move holding)
+/// and the beam now, whether it is in the holding mode, and the forward set with its beam
+/// before and now.
+fn move_beams(row: &mut Row, set: &ElectronicSet) -> (f64, f64, bool, Option<FrontBeam>) {
     // Move the beam.
     let period = if set.sweep_period > 0.0 {
         set.sweep_period
@@ -610,21 +620,20 @@ fn move_beams(
     };
     let before = row.beam;
     let rate = turn_rate(set);
-    let (beam, resting) = match row.mode {
+    let beam = match row.mode {
         RadarMode::Sweep => {
             row.phase = (row.phase + DT / period).rem_euclid(1.0);
-            (beam_at(set, row.phase), false)
+            beam_at(set, row.phase)
         }
         RadarMode::Focus { bearing } => {
-            // Turns the shorter way to the bearing at the sweep rate and rests there.
+            // Turns the shorter way to the bearing at the sweep rate and rests there (the
+            // set's ability to turn to a bearing; at the player's station the direction
+            // handle moves it, A?).
             let left = angle_diff(bearing, before);
             if left.abs() <= rate * DT {
-                (bearing, true)
+                bearing
             } else {
-                (
-                    (before + left.signum() * rate * DT).rem_euclid(std::f64::consts::TAU),
-                    false,
-                )
+                (before + left.signum() * rate * DT).rem_euclid(std::f64::consts::TAU)
             }
         }
     };
@@ -633,10 +642,12 @@ fn move_beams(
         RadarMode::Focus { .. } => before,
     };
     row.previous_beam = previous;
-    let dwell =
-        resting && (tick.0 + i as u64).is_multiple_of((FOCUS_DWELL / DT).round().max(1.0) as u64);
+    if angle_diff(beam, before).abs() > 1e-12 {
+        row.hold_from = previous;
+    }
     row.beam = beam;
-    let focus = resting;
+    let focus = matches!(row.mode, RadarMode::Focus { .. });
+    let previous = if focus { row.hold_from } else { previous };
     // A fixed forward set beside it sweeps its own window at its own period.
     let front = row.front.clone().map(|f| {
         let period = if f.sweep_period > 0.0 {
@@ -650,7 +661,7 @@ fn move_beams(
         let from = step_start(before, row.front_beam, 1.5 * turn_rate(&f) * DT);
         (f, from, row.front_beam)
     });
-    (previous, beam, dwell, focus, front)
+    (previous, beam, focus, front)
 }
 
 /// [`update`], the echoes of a scan: each refreshes its track, or starts one with a
@@ -706,14 +717,13 @@ struct Look {
 }
 
 /// The echoes one set of `id` gets this tick: targets in its window, passed by the beam
-/// (`beams`: before and now; in focus mode only on a `dwell` tick, when it looks) and
-/// in reach, each seen with the set's chance (target, position, velocity).
+/// (`beams`: the arc's start and the beam now; in the holding mode `focus` the arc of
+/// [`held`]) and in reach, each seen with the set's chance (target, position, velocity).
 fn scan(
     state: &SimState,
     id: UnitId,
     set: &ElectronicSet,
     beams: (f64, f64),
-    dwell: bool,
     focus: bool,
     look: &Look,
 ) -> Vec<(UnitId, DVec3, DVec3)> {
@@ -741,10 +751,10 @@ fn scan(
         if !set.covers(rel) {
             continue;
         }
-        // A resting beam looks again every dwell, over the arc ahead of its bearing; a moving
-        // one over its step's arc.
+        // The holding mode looks every tick over its arc from where the beam stood before its
+        // last move; a sweeping beam over its step's arc.
         let in_beam = if focus {
-            dwell && swept(beam, beam, rel, width)
+            held(previous, beam, rel, width)
         } else {
             swept(previous, beam, rel, width)
         };
@@ -920,5 +930,23 @@ mod tests {
         assert!(swept(b, b, 7f64.to_radians(), w) && !swept(b, b, 3f64.to_radians(), w));
         // Turning counter-clockwise covers the same bearings widened ahead of the upper end.
         assert!(swept(b, a, 0.0, 0.0) && swept(b, a, 7f64.to_radians(), w));
+    }
+
+    #[test]
+    fn the_holding_arc_runs_clockwise_from_before_the_last_move() {
+        let d = |x: f64| x.to_radians();
+        let w = d(10.0);
+        // At rest (no move yet): the arc clockwise from the bearing.
+        assert!(held(d(30.0), d(30.0), d(35.0), w) && !held(d(30.0), d(30.0), d(25.0), w));
+        // A clockwise move of 5 degrees: from the old place to 10 beyond the new.
+        assert!(held(d(30.0), d(35.0), d(44.0), w) && !held(d(30.0), d(35.0), d(46.0), w));
+        // Counter-clockwise by 4 (smaller than the arc): 6 degrees clockwise of the old place;
+        // the bearings just passed over are not covered.
+        assert!(held(d(30.0), d(26.0), d(35.0), w) && !held(d(30.0), d(26.0), d(37.0), w));
+        assert!(!held(d(30.0), d(26.0), d(28.0), w));
+        // Counter-clockwise by 25 (larger): almost round, a 15-degree gap just
+        // counter-clockwise of the old place.
+        assert!(held(d(30.0), d(5.0), d(200.0), w) && held(d(30.0), d(5.0), d(14.0), w));
+        assert!(!held(d(30.0), d(5.0), d(20.0), w));
     }
 }

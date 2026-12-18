@@ -339,8 +339,9 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   one earned per man so wounded, *ours*). `Career::enlist`
   (price = the man's experience, *ours*), `dismiss`, `assign` (the compartment a man starts the next patrol in: the roster entry's
   compartment for the simulation's crew), `qualify` (once per patrol; seamen none, a petty
-  officer one only while his list is empty, an officer up to three in all, each added at the
-  end of the list, no repeats, never radioman: `Crewman::max_qualifications`, twoteam/
+  officer one only while his list is empty, an officer up to three in all whatever his rank
+  (an officer holding three is refused before anything else is asked, round 7), each added
+  at the end of the list, no repeats, never radioman: `Crewman::max_qualifications`, twoteam/
   crew_spec_two_team.md 3.2 (A); the recruits' own counts by rank, 2 and 3, observed, are
   `rank_qualifications`; refusals with the data's strings 1772..1776), `promote` (changes only
   the rank: the qualification list is kept as it was, never replaced or cut), `award` (the

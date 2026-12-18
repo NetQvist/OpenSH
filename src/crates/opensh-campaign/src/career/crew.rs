@@ -93,6 +93,11 @@ impl Career {
             .find(|m| m.id == id)
             .ok_or(CrewRefusal::NoMan)?;
         let q_id = q as u8;
+        // An officer who already holds three is refused before anything else is asked
+        // (twoteam/crew_spec_two_team.md 3.2 (A), round 7: three for every officer rank).
+        if m.group() == Group::Officer && m.qualifications.len() >= m.max_qualifications() {
+            return Err(CrewRefusal::MaxQualifications);
+        }
         if m.group() == Group::Sailor {
             return Err(CrewRefusal::QualificationRank);
         }
@@ -102,13 +107,8 @@ impl Career {
         if m.group() == Group::Petty && !m.qualifications.is_empty() {
             return Err(CrewRefusal::PettyOneQualification);
         }
-        if m.group() == Group::Officer {
-            if q == Qualification::Radio {
-                return Err(CrewRefusal::RadioOfficer);
-            }
-            if m.qualifications.len() >= m.max_qualifications() {
-                return Err(CrewRefusal::MaxQualifications);
-            }
+        if m.group() == Group::Officer && q == Qualification::Radio {
+            return Err(CrewRefusal::RadioOfficer);
         }
         if m.patrols == 0 {
             return Err(CrewRefusal::NeedPatrol);
