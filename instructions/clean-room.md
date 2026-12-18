@@ -50,7 +50,12 @@ Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended 
 - **Gameplay- and product-level facts** from official pages and encyclopedias (ADR 0007).
 - **Real-world history** from general history sources (ADR 0012), never to identify a field.
 - **Public specifications** of standard formats and libraries.
-- **Techniques from other games and engines**, reimplemented in our own code.
+- **Techniques from other games and engines**, reimplemented in our own code, and
+  **open-source code under a permissive licence** (MIT, BSD, Apache and the like) used or
+  ported directly where it gives the better result: keep its licence notice in the header of
+  each file holding it, add a section to `THIRD-PARTY-NOTICES.md`, cite it in
+  `documentation/`. Never take code or assets without a stated licence. (None of this applies
+  to the original, which stays walled.)
 - **The observer's own knowledge and observations** of play, black-box only.
 - **The mod packs' documentation, configuration and patch settings** for what the mods do
   (ADR 0020, 0024).
