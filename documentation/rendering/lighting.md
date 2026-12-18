@@ -129,7 +129,7 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   |---|---|---|---|
   | Outside | above water, sun above −6° | 5.8 … 19.8 | — |
   | Night | above water, sun below −6° (`NIGHT_SUN_SIN`) | 5.8 … 19.8 | brightens at half the speed (`NIGHT_BRIGHTEN_SHARE`, *our choice*: the eye adapts to the dark slower still); dimmed by the night exposure below |
-  | Under water | camera below the surface | 3.3 … 19.8 | as "Under water" below; no sky weighting, no anchor |
+  | Under water | camera below the surface | 3.3 … 19.8 at the surface, the lower end falling with the eye's depth | as "Under water" below; no sky weighting, no anchor |
   | Interior | a room without a fixed exposure | 5.8 … 19.8 | its compensation (`InteriorLook::exposure_compensation_ev`); no ceiling, no sky weighting, no anchor |
 
   Above water under the data's sky the display exposure replaces the scene's target
@@ -194,10 +194,15 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   and −11.9 at night, so dusk and night stay darker than day. With the strength at 0.75 a
   scene 4 EV darker gets 3 EV more exposure (the GPU tests check the formula, not the
   numbers).
-- **Under water** the main view's meter uses adaptation strength 1, compensation
-  `UNDERWATER_EXPOSURE_EV` (0) and the upper limit raised by `UNDERWATER_MAX_EV_RAISE` (2.5)
-  while the camera is below the surface, so the water shows its fog colour at every time of
-  day (`under-water.md`, "Exposure").
+- **Under water** the main view's meter uses adaptation strength 1, the far water's own
+  display brightness as its key (`UnderwaterLook::key_ev`) plus `UNDERWATER_EXPOSURE_EV`
+  (0.25) and the upper limit raised by `UNDERWATER_MAX_EV_RAISE` (2.5) while the camera is
+  below the surface, so the water shows its fog colour at every time of day
+  (`under-water.md`, "Exposure"). The frame is stored pre-exposed by the daylight's fade
+  to the eye's depth: the meter's state counts from the frame as stored (and is carried
+  over when a dim water's lift changes, `ExposureReading::rebased`), the limits count from the
+  eye's depth, and `read_exposure` reports the scene's own values (`under-water.md`,
+  "Pre-exposure").
 - **Not reported** in `FrameStats` (that would need a readback); `FrameStats::auto_exposure`
   only says the passes ran. `read_exposure()` reads the state (applied EV, metered log2
   luminance, target EV) for tests and tools.

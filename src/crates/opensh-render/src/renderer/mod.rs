@@ -384,6 +384,18 @@ pub struct Renderer {
     /// The camera of the last prepared frame is below the sea surface (its exposure takes
     /// [`crate::ocean::UNDERWATER_EXPOSURE_EV`]).
     camera_under_water: bool,
+    /// The pre-exposure of the last prepared frame ([`crate::UnderwaterLook::eye_gain`] at
+    /// its camera's depth; 1 above the water): an under-water frame is stored this many
+    /// times brighter than its scene (`documentation/rendering/under-water.md`, "Exposure").
+    water_eye_gain: f32,
+    /// The share of [`Self::water_eye_gain`] that lifts a dim water's glow
+    /// ([`crate::UnderwaterLook::store_gain`]; 1 above the water).
+    water_store_gain: f32,
+    /// [`Self::water_eye_gain`] of the main view's frame the meter last adapted on: the
+    /// auto-exposure state counts from that frame as stored.
+    metered_eye_gain: f32,
+    /// [`Self::water_store_gain`] of that frame: the state is carried over by its change.
+    metered_store_gain: f32,
     /// The exposure of the last prepared frame that shows the data sky's colours as stored
     /// (`DataSkyState::display_exposure`); `None` without the data sky or indoors.
     display_exposure: Option<f32>,
@@ -526,6 +538,10 @@ impl Renderer {
             bloom_pass: passes.bloom_pass,
             exposure_pass: passes.exposure_pass,
             camera_under_water: false,
+            water_eye_gain: 1.0,
+            water_store_gain: 1.0,
+            metered_eye_gain: 1.0,
+            metered_store_gain: 1.0,
             display_exposure: None,
             tonemap: passes.tonemap,
             compose,

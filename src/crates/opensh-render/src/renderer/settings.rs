@@ -206,12 +206,15 @@ impl Renderer {
     }
 
     /// The auto-exposure state after the last frame (blocking GPU readback: for tests and
-    /// tools, not per frame). `None` in manual mode or before the first auto frame.
+    /// tools, not per frame). `None` in manual mode or before the first auto frame. The
+    /// values are for the scene's own radiance: an under-water frame's pre-exposure
+    /// (`UnderwaterLook::eye_gain`), which the state on the GPU counts from, is taken out.
     pub fn read_exposure(&self) -> Result<Option<ExposureReading>, RenderError> {
         if !self.exposure.is_auto() {
             return Ok(None);
         }
-        self.exposure_pass.read(&self.ctx.device, &self.ctx.queue)
+        let state = self.exposure_pass.read(&self.ctx.device, &self.ctx.queue)?;
+        Ok(state.map(|s| s.rebased(-self.metered_eye_gain.log2())))
     }
 
     /// Ocean quality in use.

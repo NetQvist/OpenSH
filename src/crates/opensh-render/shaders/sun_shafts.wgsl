@@ -108,8 +108,13 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let up = s.xz / min(s.y, -0.05);
     // Concentrate the same samples at the brighter end of the ray. The
     // change of variables stays monotonic even for very turbid water.
-    let falloff = kd + 1.0 / SHAFT_BLUR_DEPTH;
-    let bias = clamp((falloff * dir.y - c) * dist / 6.0, -0.8, 0.8);
+    let blur = 1.0 / SHAFT_BLUR_DEPTH;
+    // Light scattered more than WATER_RISE_DEPTH above the eye arrives as the light of
+    // that height (frame.wgsl `water_inscatter`): the columns far overhead are sharper,
+    // not brighter without end.
+    let ceiling = max(level - cam.y, 0.0) - WATER_RISE_DEPTH;
+    let rise = select(kd + blur, blur, dir.y > 0.0 && ceiling > 0.0);
+    let bias = clamp((rise * dir.y - c) * dist / 6.0, -0.8, 0.8);
     var sum = 0.0;
     for (var i = 0.0; i < steps; i += 1.0) {
         let u = (i + jitter) / steps;
@@ -122,12 +127,13 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         }
         let q = p.xz + up * h;
         let fade = 1.0 - smoothstep(SHAFT_RANGE * 0.66, SHAFT_RANGE, along);
-        let weight = exp(-falloff * h - c * along) * fade * spacing;
+        let weight = exp(-kd * max(h, ceiling) - blur * h - c * along) * fade * spacing;
         sum += shaft_signal(q) * weight;
     }
     // Single scattering of the sun's share, as `water_inscatter` (its hue the albedo's).
     let source = water_scattering() / (4.0 * PI) * e_sun * phase;
     // (Never darker than the glow it moves light within: at most the sun's own share.)
     let shafts = source * SHAFT_CONTRAST * sum * ds;
-    return vec4<f32>(shafts, 0.0);
+    // (Pre-exposed like everything an eye under water sees, frame.wgsl `water_eye_gain`.)
+    return vec4<f32>(shafts * water_eye_gain(), 0.0);
 }

@@ -89,18 +89,41 @@ pub const UNDERWATER_KD_LUMA: f32 = 0.02;
 /// `notes/observed/presentation/underwater.md`). Before it was the luminance's 0.02 and
 /// the light stayed nearly white: the hull showed its textures' raw green and rust.
 pub const UNDERWATER_KD_HUE: f32 = 0.04;
+/// The darkest under-water fog colour [`UnderwaterLook::from_fog`] uses as it is (sRGB
+/// `0..1`; *our choice*: the stock tables' night water, 12,21,24). A darker one is mixed
+/// with it up to its luminance: a mod pack's table that is black at night or nearly black
+/// at high sun (1,2,3) left a water with no glow at all, the frame black from any depth
+/// and a lit hull hundreds of times brighter than the water round it.
+pub const UNDERWATER_FOG_FLOOR: glam::Vec3 =
+    glam::Vec3::new(12.0 / 255.0, 21.0 / 255.0, 24.0 / 255.0);
 /// Auto-exposure while the camera is under water: the frame is metered in full
 /// (adaptation strength 1, so the water shows its fog colour at every time of day and in
 /// every weather, as the original's does, instead of a fraction of the daylight's change)
-/// with this compensation (EV); night stays dark at the exposure's upper limit
-/// ([`UNDERWATER_MAX_EV_RAISE`]; fitted by
-/// rendering the views beside a surfaced boat against an agent's screenshots of the
-/// original stock game, `notes/observed/presentation/underwater.md`).
-pub const UNDERWATER_EXPOSURE_EV: f32 = 0.0;
+/// and its average shown at the fog colour's own display brightness
+/// ([`UnderwaterLook::key_ev`]) plus this compensation (EV; fitted by rendering the views
+/// beside a surfaced boat against an agent's screenshots of the original stock game,
+/// `notes/observed/presentation/underwater.md`: the stock day's water, 50,84,103 in the
+/// tables, shows at 58,91,107 against the original's 58,87,107).
+pub const UNDERWATER_EXPOSURE_EV: f32 = 0.25;
 /// Raise of the auto exposure's upper limit (EV) while the camera is under water: the
 /// water at sunrise and dusk is shown in full like the day's; only night stays darker
-/// (fitted like [`UNDERWATER_EXPOSURE_EV`]).
+/// (fitted like [`UNDERWATER_EXPOSURE_EV`]). The limit counts from the eye's depth: the
+/// frame is stored pre-exposed by [`UnderwaterLook::eye_gain`].
 pub const UNDERWATER_MAX_EV_RAISE: f32 = 2.5;
+/// Largest exponent of [`UnderwaterLook::eye_gain`] (`e^60`: far past any depth a boat
+/// reaches in the data's water, and finite in 32-bit floats).
+pub const UNDERWATER_EYE_GAIN_MAX_LN: f32 = 60.0;
+/// The level glow of the water (luminance, the renderer's units) below which an
+/// under-water frame is stored brighter ([`UnderwaterLook::store_gain`]): the stock day's
+/// water glows at about this, so its frames are stored as they are; a night's or a dark
+/// pack's water is lifted to it. Four stops under it (looking straight down, the red of a
+/// blue water) is still well inside a 16-bit float's normal range (from 2^-14).
+pub const UNDERWATER_STORE_LEVEL: f32 = 1.0 / 32.0;
+/// Largest [`UnderwaterLook::store_gain`] (2^20).
+pub const UNDERWATER_STORE_GAIN_MAX: f32 = 1_048_576.0;
+/// Least downwelling light the water's glow counts (`frame.wgsl` `WATER_NIGHT_LIGHT`;
+/// keep in step).
+pub const WATER_NIGHT_LIGHT: f32 = 0.009;
 /// Exposure lift (EV) of a secondary view (the event camera) whose camera is under water
 /// while it borrows the main view's above-water exposure (fitted by rendering the torpedo
 /// camera's inset at noon against an agent's screenshots of the original stock game,
@@ -143,7 +166,8 @@ impl UnderwaterLook {
     }
 
     /// Water whose far colour has the hue and brightness of `fog` (the data's under-water
-    /// fog colour, sRGB `0..1`); `extinction` (1/m) is the same in every channel, so objects
+    /// fog colour, sRGB `0..1`; one darker than [`UNDERWATER_FOG_FLOOR`] mixed with it up
+    /// to its luminance); `extinction` (1/m) is the same in every channel, so objects
     /// keep their own hue as they fade, like the original's distance fog. The albedo is the
     /// fog colour's luminance in linear light times [`UNDERWATER_FOG_GAIN`], in the hue of
     /// its display values raised to [`UNDERWATER_HUE_GAMMA`]. Daylight fades with depth
@@ -154,6 +178,13 @@ impl UnderwaterLook {
     /// (the light's colour on surfaces) from the third.
     pub fn from_fog(fog: glam::Vec3, extinction: f32) -> Self {
         let lin = srgb_to_linear_rgb;
+        // A colour darker than the floor: mixed with the floor colour up to its luminance
+        // (in linear light, so the hue goes over smoothly as the tables fade to black).
+        let fog = {
+            let (f, floor) = (lin(fog.max(glam::Vec3::ZERO)), lin(UNDERWATER_FOG_FLOOR));
+            let short = 1.0 - (luminance(f) / luminance(floor)).clamp(0.0, 1.0);
+            (f + floor * short).map(opensh_core::color::linear_to_srgb)
+        };
         // Brightness from the fog colour's luminance in linear light, hue from its display
         // values raised to UNDERWATER_HUE_GAMMA (the linear values' hue came out far too
         // saturated after tone mapping, the display values' too grey).
@@ -182,6 +213,59 @@ impl UnderwaterLook {
                 + UNDERWATER_KD_HUE * (hue - glam::Vec3::splat(hue_luma)),
         }
         .sanitized()
+    }
+
+    /// The display brightness of the far water (linear luminance, `0..1`): the fog colour's
+    /// that [`Self::from_fog`] made the albedo from (the albedo's luminance over
+    /// [`UNDERWATER_FOG_GAIN`]; the clear-ocean default: about mid-grey).
+    pub fn display_luminance(&self) -> f32 {
+        luminance(self.albedo) / UNDERWATER_FOG_GAIN
+    }
+
+    /// Exposure compensation (EV) that shows a frame metered to mid-grey at the far
+    /// water's display brightness instead ([`Self::display_luminance`] through the
+    /// tonemap's curve): the stock day's water about as metered (−0.2 EV), a night's or a
+    /// dark pack's water as dark as its tables say, with a lit hull no brighter against the
+    /// frame than by day. Mid-grey itself would show every water alike and a hull in dark
+    /// water white.
+    pub fn key_ev(&self) -> f32 {
+        let shown = crate::exposure::tone_curve_inverse(self.display_luminance());
+        (shown.max(1e-6) / crate::exposure::KEY).log2()
+    }
+
+    /// The depth share of the pre-exposure of what an eye `depth` metres under water sees
+    /// (`frame.wgsl`, `water_eye_gain`): `exp(K̄·depth)`, the inverse of the glow's fade
+    /// with depth (`K̄` the luminance of [`Self::light_falloff`]); 1 at and above the
+    /// surface.
+    pub fn eye_gain(&self, depth: f32) -> f32 {
+        let k = luminance(self.sanitized().light_falloff);
+        let x = k * depth.max(0.0);
+        if x.is_finite() {
+            x.min(UNDERWATER_EYE_GAIN_MAX_LN).exp()
+        } else {
+            1.0
+        }
+    }
+
+    /// The water's glow looking level just under the surface (luminance) under a
+    /// downwelling light of luminance `downwelling` (`frame.wgsl` `water_inscatter` to
+    /// infinity: `b / (4π c)` of the light).
+    pub fn level_glow(&self, downwelling: f32) -> f32 {
+        let l = self.sanitized();
+        luminance(l.extinction * l.albedo) / (4.0 * std::f32::consts::PI * luminance(l.extinction))
+            * downwelling.max(WATER_NIGHT_LIGHT)
+    }
+
+    /// The light share of the pre-exposure: what lifts a dim water's glow (a night's, a
+    /// dark pack's) to [`UNDERWATER_STORE_LEVEL`] in the stored frame; 1 for a water that
+    /// glows brighter.
+    pub fn store_gain(&self, downwelling: f32) -> f32 {
+        let glow = self.level_glow(downwelling);
+        if glow.is_finite() && glow > 0.0 {
+            (UNDERWATER_STORE_LEVEL / glow).clamp(1.0, UNDERWATER_STORE_GAIN_MAX)
+        } else {
+            1.0
+        }
     }
 
     /// Distance (metres) at which a dark object fades to 1 % of its contrast in the

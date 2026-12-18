@@ -136,7 +136,9 @@ pub(crate) struct FrameUniforms {
     /// (fog near, fog far, unshaped ambient share, 0).
     pub interior: [[f32; 4]; 3],
     /// The water volume's optics (`frame.wgsl`, "Water"; [`crate::UnderwaterLook`]):
-    /// extinction `c`, scattering `b`, daylight falloff `K_d`, per metre (rgb).
+    /// extinction `c`, scattering `b`, daylight falloff `K_d`, per metre (rgb); `[0].w`:
+    /// the pre-exposure of what an eye under water sees
+    /// ([`crate::ocean::UnderwaterLook::eye_gain`]; 1 above the water).
     pub water_optics: [[f32; 4]; 3],
     /// World anchoring of the procedural patterns on the sea (`frame.wgsl`, `anchor`):
     /// xy unused (0), the render origin's world `(x, z)` modulo [`RIPPLE_PERIOD_M`] (zw),
@@ -162,7 +164,7 @@ pub(crate) fn pattern_anchor(origin: glam::DVec2) -> [f32; 4] {
 fn water_optics(look: &crate::UnderwaterLook) -> [[f32; 4]; 3] {
     let l = look.sanitized();
     [
-        l.extinction.extend(0.0).to_array(),
+        l.extinction.extend(1.0).to_array(),
         (l.extinction * l.albedo).extend(0.0).to_array(),
         l.light_falloff.extend(0.0).to_array(),
     ]
@@ -237,9 +239,30 @@ impl FrameUniforms {
         }
     }
 
-    /// Writes the water volume's optics.
-    pub fn set_water_optics(&mut self, look: &crate::UnderwaterLook) {
+    /// Luminance of the daylight just under the sea surface as the water's glow counts it
+    /// looking level (`frame.wgsl` `water_inscatter`: the sun at its level phase and under
+    /// the cloud deck, the sky, the night's glow and the moon; no floor). For the
+    /// pre-exposure of an under-water frame ([`crate::UnderwaterLook::store_gain`]): an
+    /// estimate is enough, the same factor is taken out again.
+    pub fn water_downwelling(&self) -> f32 {
+        use opensh_core::color::luminance;
+        let rgb = |v: [f32; 4]| glam::Vec3::new(v[0], v[1], v[2]);
+        let w = &self.weather;
+        let sun = luminance(rgb(self.sun_color)) * self.sun_dir[1].max(0.0) * w.cloud_map2[2];
+        let sky = luminance(rgb(self.sky_color) + rgb(w.night_sky) + rgb(w.moon_sky));
+        let moon = if w.moon_dir[3] > 1e-6 {
+            luminance(rgb(w.moon_light)) * w.moon_dir[1].max(0.0)
+        } else {
+            0.0
+        };
+        0.6 * sun + std::f32::consts::PI * 0.93 * sky + moon
+    }
+
+    /// Writes the water volume's optics and the pre-exposure `eye_gain` of an eye under
+    /// water (1 above it).
+    pub fn set_water_optics(&mut self, look: &crate::UnderwaterLook, eye_gain: f32) {
         self.water_optics = water_optics(look);
+        self.water_optics[0][3] = eye_gain;
     }
 
     /// Switches the frame to an interior: glow tint, room fog and the unshaped ambient
@@ -398,7 +421,10 @@ pub(crate) struct ExposureUniforms {
     /// tan_x, tan_y, the flash clip (EV over mid-grey; < −100 = none), the adaptation held
     /// (0–1).
     pub view2: [f32; 4],
-    /// The anchor's log2 luminance and share (`exposure::anchored`; share 0 = none).
+    /// The anchor's log2 luminance and share (`exposure::anchored`; share 0 = none); z:
+    /// how many EV brighter this frame is stored than the last metered one for the same
+    /// scene (the change of an under-water frame's lift, `ExposureReading::rebased`; set
+    /// by the renderer).
     pub anchor: [f32; 4],
 }
 

@@ -1395,6 +1395,12 @@ const UNDERSIDE_WINDOW_COS: f32 = 0.6657;
 // variance added) and bounded (the renderer's units; the noon sun's irradiance is about 3).
 const UNDERSIDE_SUN_SPREAD: f32 = 0.01;
 const UNDERSIDE_SUN_MAX: f32 = 4.0;
+// How fast the surface's picture fades into the glow in front of it once it is more than
+// WATER_RISE_DEPTH (frame.wgsl) away over the window's slant: this share of the difference
+// between the daylight's falloff and the view extinction, per metre (fitted: the window
+// against the glow as before that glow's growth towards the surface was ended, soft some
+// 25 m down, gone by 50 m; in full it was already faint at 25 m).
+const UNDERSIDE_IMAGE_FADE: f32 = 0.6;
 
 // Brightness of the wake's foam seen from below against the diffuse light on the surface
 // (fitted: the original's wake overhead about 1.6 times as bright as the water beside it,
@@ -1476,6 +1482,11 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
         let gain = clamp(luminance(lit) / water_l, 1.0, UNDERSIDE_FOAM_OVER_WATER);
         color += behind * (gain - 1.0) * foam;
     }
+    // Far above the eye the surface's picture (window, sun, mirror, foam) is lost in the
+    // glow of the water in front of it, which grows no further (frame.wgsl
+    // WATER_RISE_DEPTH): it fades as that glow fell behind the growth it had.
+    let lost = UNDERSIDE_IMAGE_FADE * max(luminance(water_kd() - water_extinction()), 0.0);
+    color *= exp(-lost * max(reach - WATER_RISE_DEPTH, 0.0));
     return water_fog(color, ray, dist);
 }
 

@@ -111,3 +111,50 @@ fn gpu_under_water_sun_shafts_by_day_only() {
     };
     assert_eq!(off.pixels, on.pixels, "no shafts above the water");
 }
+
+#[test]
+fn gpu_under_water_exposure_follows_the_depth() {
+    // Looking straight down from 5 m and from 150 m by day: the metered water has the same
+    // brightness (150 m down the light is some e^-40 of the surface's: 0 in the 16-bit
+    // float targets without the frame's pre-exposure, a black picture).
+    let Some(mut r) = crate::common::renderer() else {
+        return;
+    };
+    let grids = ocean_grids(6.0);
+    r.set_ocean(Some(&ocean_frame(&grids, 6.0))).unwrap();
+    let scene = r
+        .upload_scene(&SceneDesc {
+            lighting: Lighting::daylight(sun_direction(180.0, 55.0), SkyDesc::default()),
+            ..Default::default()
+        })
+        .unwrap();
+    let down = |depth: f32| {
+        let eye = Vec3::new(0.0, -depth, 0.0);
+        let to = eye + Vec3::new(0.0, -50.0, -1.0);
+        Camera::look_at(eye, to, DEFAULT_FOV_Y, 0.5, 10_000.0)
+    };
+    let (w, h) = (160, 90);
+    let shallow = r.render_image(&scene.frame(down(5.0)), w, h).unwrap();
+    let at_5 = r.read_exposure().unwrap().unwrap();
+    // The next frame, a sixtieth of a second later, from 150 m: no time to adapt, yet the
+    // same picture (the meter's state is carried over to the frame's pre-exposure).
+    let frame = opensh_render::FrameDesc {
+        delta_time: Some(1.0 / 60.0),
+        ..scene.frame(down(150.0))
+    };
+    let deep = r.render_image(&frame, w, h).unwrap();
+    let at_150 = r.read_exposure().unwrap().unwrap();
+    let (a, b) = (
+        crate::common::mean_luma(&shallow),
+        crate::common::mean_luma(&deep),
+    );
+    eprintln!("5 m: {a:.1} {at_5:?}; 150 m: {b:.1} {at_150:?}");
+    assert!(a > 30.0, "the water 5 m down is dark: {a}");
+    assert!((b - a).abs() < 0.2 * a, "5 m {a}, 150 m {b}");
+    // The exposure itself rose by the daylight's fade over the 145 m.
+    let k = opensh_render::UnderwaterLook::default()
+        .eye_gain(1.0)
+        .log2();
+    let rise = at_150.exposure_ev - at_5.exposure_ev;
+    assert!((rise - 145.0 * k).abs() < 1.5, "{rise} for {}", 145.0 * k);
+}

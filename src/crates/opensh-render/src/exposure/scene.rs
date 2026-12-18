@@ -51,7 +51,7 @@ impl ExposureScene {
     /// |---|---|
     /// | Outside | none |
     /// | Night | brighten speed × [`NIGHT_BRIGHTEN_SHARE`] |
-    /// | Under water | adaptation strength 1, compensation `UNDERWATER_EXPOSURE_EV`, upper limit + `UNDERWATER_MAX_EV_RAISE`, no ceiling, no sky weighting, no anchor |
+    /// | Under water | adaptation strength 1, compensation `UNDERWATER_EXPOSURE_EV` (the renderer adds the water's own key, `UnderwaterLook::key_ev`, and moves the limits by the frame's pre-exposure), upper limit + `UNDERWATER_MAX_EV_RAISE`, no ceiling, no sky weighting, no anchor |
     /// | Interior | no ceiling, no sky weighting, no anchor |
     pub fn settings(self, base: &ExposureSettings) -> ExposureSettings {
         let mut s = *base;

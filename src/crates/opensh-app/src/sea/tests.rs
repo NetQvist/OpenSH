@@ -59,13 +59,17 @@ fn water_tables_give_the_look() {
     biased.sea.as_mut().unwrap().refl_bias = 0.5;
     let look = biased.look(2, 45.0, 10.0);
     assert!((look.reflect_min - 0.05).abs() < 1e-6);
-    // Under water: the fallback extinction in every channel, a black fog colour gives
-    // no in-scattering.
+    // Under water: the fallback extinction in every channel; a black fog colour is lifted
+    // to the floor colour's glow (the renderer's `UNDERWATER_FOG_FLOOR`), never none.
     assert_eq!(
         look.underwater.extinction,
         Vec3::splat(UNDERWATER_EXTINCTION)
     );
-    assert_eq!(look.underwater.albedo, Vec3::ZERO);
+    assert_eq!(
+        look.underwater.albedo,
+        UnderwaterLook::from_fog(Vec3::ZERO, UNDERWATER_EXTINCTION).albedo
+    );
+    assert!(look.underwater.albedo.min_element() > 0.0);
     // Without the sea constants: the renderer's default reflectance.
     let plain = WaterTables::new(colors, None).look(0, 90.0, 3.0);
     assert_eq!(plain.fresnel_power, WaterLook::default().fresnel_power);

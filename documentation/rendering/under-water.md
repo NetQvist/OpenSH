@@ -27,7 +27,13 @@ from the data ("From the data").
     hue of its display values raised to `UNDERWATER_HUE_GAMMA` 1.25; the in-scattered light
     counts the downwelling light by its luminance, so the far water shows the data's hue.
     With the exposure below the gain no longer sets the water's displayed brightness, only
-    how bright lit surfaces are against it (at 0.4 the sunlit hull shone white-gold at dusk);
+    how bright lit surfaces are against it (at 0.4 the sunlit hull shone white-gold at dusk).
+    A fog colour darker than `UNDERWATER_FOG_FLOOR` (12,21,24, the stock tables' night
+    water; *our choice*) is mixed with that colour up to its luminance, in linear light:
+    GWX's table is 1,2,3 at a high sun and 0,0,0 at night (18,34,51 at 6°, about the
+    floor's brightness at 45°), which left a water with no glow, a black frame from any
+    depth and a lit hull hundreds of times brighter than the water round it. GWX's water
+    by day is so a dark grey-blue, as its table has it for most of the day;
   - daylight falloff: with `h = ln(max/channel)` of the fog colour in linear light,
     `K_d = 0.1 + 0.02 · lum(h) + 0.04 · (h − lum(h))` (`UNDERWATER_KD_BASE`,
     `UNDERWATER_KD_LUMA`, `UNDERWATER_KD_HUE`; stock noon: 0.146, 0.105, 0.088 /m): its
@@ -45,11 +51,39 @@ from the data ("From the data").
     navigation start (`tools/local/game/seafloor/`).
 - **Exposure**: while the camera is under water (`Renderer::camera_under_water`, the camera
   below the wavy surface above it) the auto exposure meters the frame in full (adaptation
-  strength 1 instead of 0.75) with `UNDERWATER_EXPOSURE_EV` 0 and its upper limit raised by
-  `UNDERWATER_MAX_EV_RAISE` 2.5 EV: the water shows its fog colour at every time of day and
-  in every weather, as the original's does, and only night, at the limit, stays darker.
-  With the above-water metering the water was half as bright as the original's by day,
-  dark grey at dusk and black at night.
+  strength 1 instead of 0.75) and shows its average at the far water's own display
+  brightness instead of mid-grey (`UnderwaterLook::key_ev`: the fog colour's luminance
+  through the tonemap's curve, against the meter's key; −0.25 EV for the stock day's
+  50,84,103, −2.5 for a night's 12,21,24) plus `UNDERWATER_EXPOSURE_EV` 0.25, its upper
+  limit raised by `UNDERWATER_MAX_EV_RAISE` 2.5 EV: the water shows its fog colour at
+  every time of day, in every weather and at every depth, as the original's does, in the
+  brightness its table gives it. Shown at mid-grey, every water looked alike and a hull in
+  a dark water (a night's, GWX's) came out white. With the above-water metering the water
+  was half as bright as the original's by day, dark grey at dusk and black at night.
+- <a id="pre-exposure"></a>**Pre-exposure** (`frame.wgsl` `water_eye_gain`, `water_stored`;
+  `Renderer::water_eye_gain`): everything an eye under water sees is stored
+  `exp(K̄ · the eye's depth)` times brighter (`UnderwaterLook::eye_gain`: the inverse of the
+  glow's fade with depth), times what lifts a dim water's level glow to
+  `UNDERWATER_STORE_LEVEL` 1/32 (`store_gain`: 1 for the stock day's water, about 8 for
+  GWX's, some thousands at night; from the frame's sun, sky and moon,
+  `FrameUniforms::water_downwelling`), at most 30 000 a channel (`WATER_STORE_MAX`: a blast's
+  flash far down), a pixel that is not a number stored black. The factor is in the frame
+  block (`water_optics[0].w`; 1 above the water) and applied where the water's fog is
+  (`water_fog`, `water_veil`, the sky pass's water, the sun shafts). It comes out again:
+  the tonemap's exposure is divided by it for a manual exposure and for a secondary view
+  (which borrows the main view's metered exposure, times the main frame's factor); the
+  main view's meter adapts on the frame as stored. With the camera's depth the scene
+  darkens as the frame is stored brighter, so the state as it is keeps the picture: the
+  exposure follows the depth at once, without adapting. When the dim water's lift changes
+  (the camera passes the surface, the light fades) the state is carried over to the new
+  frame (`ExposureUniforms::anchor[2]`, `ExposureReading::rebased`), so the picture does
+  not jump. Its limits stay those of the
+  scene: the upper one counts from the eye's depth. `Renderer::read_exposure` reports the
+  scene's own values (+19 EV looking down from 86 m at noon). Why: the frame targets are
+  16-bit floats, normal from 2⁻¹⁴ and 0 below 2⁻²⁴, and the filtered passes do not keep the
+  subnormals between. The water's glow 45 m down is about 2⁻¹⁵: where a channel fell under
+  2⁻¹⁴ the picture changed hue, an oval round the view's centre looking down; from some
+  60 m down (and in GWX's water from a few metres) the frame was 0, black at any exposure.
 - **Reflected highlights** (`forward.wgsl`, `submerged_reflection`). Full metering
   can leave pale paint almost white at depth in dark water. For exterior models the
   renderer compares reflected light with the horizontal water glow across the sun,
@@ -71,8 +105,12 @@ from the data ("From the data").
   guess), beam attenuation `c = a + b`, diffuse attenuation of daylight `K_d` = (0.30,
   0.052, 0.026) /m (history: Jerlov oceanic types I–IA). A dark hull fades out at about
   4.8 / c ≈ 60 m (green).
-- **Light falloff** (Beer–Lambert): any lit point below the mean sea level is multiplied by
-  `exp(−K_d·depth)` (forward pass), so hulls darken and turn blue-green with depth.
+- **Light falloff** (Beer–Lambert; `frame.wgsl` `water_light`): any lit point below the
+  mean sea level is multiplied by `exp(−K_d·depth)` (forward pass), so hulls darken and
+  turn blue-green with depth: the brightness by the falloff's luminance `K̄` at every
+  depth, the hue by its spread between the channels over the first `WATER_HUE_DEPTH` 24 m
+  only (*fitted*: with no end the blue left of the light was tens of times the red by
+  60 m, and a dived hull a saturated blue against the water's grey-blue glow).
 - **Surfaces under water** (`forward.wgsl`, `underwater_weight`, `water_environment`,
   `water_hemisphere`): below the mean sea level (blended in over the first 0.6 m) a
   surface's surroundings are the water, not the above-water sky and sea. Ambient light by
@@ -114,10 +152,23 @@ from the data ("From the data").
   luminance, so the water's glow keeps the albedo's hue. The phase is boosted towards the refracted sun (water scatters
   strongly forwards), with a broad lobe (`3 cos⁴`) for the original's bright patch high up
   towards a low sun. Applied to forward geometry, the ocean seen from below, and the sky
-  pass. Rising rays stop accumulating scattered light at mean sea level.
-  Where `k` is negative the shader integrates from the brighter far endpoint,
-  retaining the growth of light towards the surface without overflow. Near
-  zero optical depth it uses the first-order limit of the exponential integral.
+  pass. Rising rays stop accumulating scattered light at mean sea level. Near zero
+  optical depth the mean `(1 − e^{−x}) / x` (`water_mean`, either sign of `x`) takes its
+  first-order limit.
+- <a id="light-from-above"></a>**Light from above** (`frame.wgsl` `WATER_RISE_DEPTH` 12 m,
+  *fitted*): the brighter water over the eye shows brighter only over the first 12 m of a
+  ray's rise; light from higher up has come down to there through the water like all
+  daylight and arrives as the light of that height. The in-scattered glow of a rising ray
+  grows over that stretch (`k` negative there) and runs on at its level
+  (`e^{K̄·12} · (e^{−c·s₁} − e^{−c·d}) / c`), a lit surface more than 12 m over the eye (a
+  hull at the surface seen from far below) is lit like one 12 m over it
+  (`water_from_above`, in `water_veil`), the sun shafts' columns likewise. The data's view
+  extinction is a ninth of the daylight's falloff, so with no such end every ray more
+  than 6° above level showed the surface's light undimmed, `e^{(K̄−c)·depth}` times the
+  level glow: from some 50 m down a white upper half over a black lower half, a
+  saturated blue boat between. Views from less than 12 m down are as before; from deeper
+  the water is the fog colour level with the eye, lighter above (towards the sun most),
+  darkening below.
 - **The surface from below** (`ocean.wgsl`, `underside`): the wave normal (from the same
   filtered grids, blended towards vertical by 18% at 3 m to 50% at 32 m to retain
   nearby wave detail) turned to the water side. Inside Snell's window (refraction from
@@ -135,7 +186,12 @@ from the data ("From the data").
   (its hue kept), `reach` the view ray's length but no more than the window's longest slant
   to the eye's depth (`depth / 0.666`, `UNDERSIDE_WINDOW_COS`: the ray's length grows
   without end towards the horizon, the eye's depth does not), so window and mirror keep
-  the ratio they have at the surface. The surface is blue-grey close under, a bright
+  the ratio they have at the surface. Further than `WATER_RISE_DEPTH` away over that slant
+  the surface's picture (window, sun, mirror, foam) fades into the glow in front of it,
+  by `UNDERSIDE_IMAGE_FADE` 0.6 of `K̄ − c` a metre (*fitted*: the window against that glow
+  as it was before the glow's growth got its end, "Light from above"; without it the
+  sun's bounded spot stood as a disc with a ragged rim overhead at any depth). The surface
+  is blue-grey close under, a bright
   window in a dim mirror at 10–15 m, a soft lighter window some 25 m down, and by 50 m
   only the water's own glow and the shafts, brighter towards the sun, with no rim
   ("Circles round the camera"); the
@@ -216,7 +272,8 @@ from the data ("From the data").
   end of the ray according to attenuation and viewing direction. Each sample is
   weighted by the local spacing to preserve the integral at the same sample count.
   Along the ray the light falls off with depth and
-  the extinction as the glow does, and the columns blur into the even glow with depth
+  the extinction as the glow does (no brighter than 12 m over the eye, "Light from
+  above"), and the columns blur into the even glow with depth
   (`SHAFT_BLUR_DEPTH` 18 m, e-folding). None at night (no sun above the horizon: no pass),
   little under a cloud deck (its mean sun transmittance), none above the water or for
   pixels above the waterline when the camera crosses it. The data's caustics picture is not
@@ -227,7 +284,9 @@ from the data ("From the data").
   `tools/local/underwater/sheet.jpg` (looking up towards the sun), `sheet_periscope.jpg`
   (about periscope depth, sun 25° up). Test: `gpu_under_water_sun_shafts_by_day_only`
   (lit columns and dim gaps by day, the mean kept within 10 %; byte for byte the same
-  frame at night and above the water).
+  frame at night and above the water); `gpu_under_water_exposure_follows_the_depth`
+  (looking down from 5 m and, a sixtieth of a second later, from 150 m: the same
+  brightness, the exposure up by the daylight's fade between).
 - **Foam from below, tests** (`gpu_wake_hull`): `gpu_whitecaps_show_pale_from_below` (a
   15 m/s sea 4 m down, looking at the surface 10 m off: 2881 of 24 576 pixels outside the
   window brighter with foam than without, none darker; a subtle mottle, at most 2 % brighter
@@ -257,6 +316,15 @@ from the data ("From the data").
     `tools/local/game/watercircle/pair_*.jpg` (looking up from 49 m, `up_*`, from 6, 13
     and 26 m, `sh*`, under the own wake, `wake*`, and at night; a calm sea from 40–70 m
     up, `above_c`, `camp`, `low19`).
+  - *Looking down from depth*: not a term of the view angle but the frame targets' range
+    ("Pre-exposure"): the glow is darkest straight down, so a channel fell out of the
+    16-bit floats' normal range inside an oval round the view's centre.
+- **At depth, checked** (game headless, campaign patrol at 23.4° N in June, the sun
+  overhead, clear; stock, OAE and GWX; pairs before | after, local,
+  `tools/local/game/look/pair_*.jpg`): straight down at the boat 45 m below from 44 and
+  86 m (stock before: an oval of another hue, then black; GWX: black), level with the
+  boat at 5, 52 and 130 m, straight up from 35 and 96 m, at dusk and at midnight. What to
+  check when a water term changes: the same views, in the three sets.
 - **Not yet**: the waterline meniscus, the original's band of dark specks along the
   waterline.
 - **The dived boat close up** (`tools/local/uwhull/`, game headless, the VIIC at periscope

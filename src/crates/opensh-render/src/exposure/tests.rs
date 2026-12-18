@@ -295,3 +295,24 @@ fn the_local_tone_step_spares_the_mid_tones() {
     assert_eq!(local_tone_ev(KEY * 1e6, KEY, &t), -t.max_ev);
     assert_eq!(local_tone_ev(KEY * 1e6, KEY, &LocalTone::OFF), 0.0);
 }
+
+#[test]
+fn a_rebased_reading_shows_the_same_picture() {
+    let r = ExposureReading {
+        exposure_ev: 12.0,
+        metered_log2: -14.0,
+        target_ev: 12.5,
+    };
+    // A frame stored 2^5 times brighter: metered 5 EV higher, exposed 5 EV less.
+    let s = r.rebased(5.0);
+    assert_eq!(
+        (s.exposure_ev, s.metered_log2, s.target_ev),
+        (7.0, -9.0, 7.5)
+    );
+    assert_eq!(
+        s.exposure_ev + s.metered_log2,
+        r.exposure_ev + r.metered_log2
+    );
+    assert_eq!(s.rebased(-5.0), r);
+    assert_eq!(r.rebased(0.0), r);
+}

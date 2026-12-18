@@ -53,7 +53,8 @@ struct Frame {
     // light maps.
     interior: array<vec4<f32>, 3>,
     // The water volume's optics (src/ocean.rs `UnderwaterLook`), per metre, rgb: [0]
-    // extinction c, [1] scattering b, [2] daylight falloff K_d.
+    // extinction c, [1] scattering b, [2] daylight falloff K_d; [0].w: the pre-exposure of
+    // what an eye under water sees (`water_eye_gain`; 1 above the water).
     water_optics: array<vec4<f32>, 3>,
     // World anchoring of procedural patterns (gpu.rs `pattern_anchor`): xy unused, the
     // render origin's world (x, z) modulo the rain rings' period (zw).
@@ -411,9 +412,53 @@ fn water_depth(y: f32) -> f32 {
     return max(frame.water.z - y, 0.0);
 }
 
-// Light left of the daylight at `depth` metres (per channel).
+// Depth (m) over which the daylight's hue goes on shifting towards the water's (its
+// falloff's spread between the channels): below it only the brightness falls. A fitted
+// choice: with no end, the blue left of the light was tens of times the red by 60 m and a
+// dived hull showed a saturated blue against the water's own grey-blue glow.
+const WATER_HUE_DEPTH: f32 = 24.0;
+
+// Light left of the daylight at `depth` metres (per channel): its brightness by the
+// falloff's luminance, its hue by the spread between the channels over at most
+// WATER_HUE_DEPTH.
 fn water_light(depth: f32) -> vec3<f32> {
-    return exp(-water_kd() * depth);
+    let kd = water_kd();
+    let mean = luminance(kd);
+    return exp(-mean * depth - (kd - vec3<f32>(mean)) * min(depth, WATER_HUE_DEPTH));
+}
+
+// How far above the eye (m) the brighter water still shows brighter: light from higher up
+// has come down to the eye's level through the water like all daylight and arrives as the
+// light of that height (the in-scattered glow of a rising ray, a hull overhead, the sun
+// shafts; the surface itself: ocean.wgsl `underside`). A fitted choice: the data's view
+// extinction is a ninth of the daylight's falloff, so with no such end every ray more than
+// 6° above level showed the surface's light undimmed, e^((K̄−c)·depth) times the level
+// glow: from some 50 m down a white upper half over a black lower half. Views from less
+// than this depth are as they were.
+const WATER_RISE_DEPTH: f32 = 12.0;
+
+// The pre-exposure of everything an eye under water sees (src/renderer/prepare/uniforms.rs,
+// `water_eye_gain`: exp(K̄ · the eye's depth), times what lifts a dim water's glow to a
+// fixed level; 1 above the water): the daylight left at the eye's depth is scaled back to
+// the surface's, so the stored radiance stays in the 16-bit float targets' normal range at
+// any depth. Without it the glow 45 m down, about 2^-15, lay in their subnormals, which
+// the filtered passes do not keep: where a channel fell under 2^-14 the picture changed
+// hue, an oval round the view's centre looking down; from some 60 m down the frame was 0.
+// The tonemap pass or the meter takes it out again
+// (documentation/rendering/under-water.md, "Pre-exposure").
+fn water_eye_gain() -> f32 {
+    return frame.water_optics[0].w;
+}
+
+// The most a pre-exposed pixel stores (a 16-bit float holds 65504): a blast's flash deep
+// down, pre-exposed like the dim water round it, would overflow to infinity.
+const WATER_STORE_MAX: f32 = 30000.0;
+
+// `color` as an eye under water has it stored. The lower bound first: it turns a pixel
+// that is not a number (a degenerate normal on a model) into black, as the tonemap pass
+// would; the upper bound alone made it the brightest pixel of the frame, a white glare.
+fn water_stored(color: vec3<f32>) -> vec3<f32> {
+    return min(max(color * water_eye_gain(), vec3<f32>(0.0)), vec3<f32>(WATER_STORE_MAX));
 }
 
 // Direction sunlight travels in the water (refracted at a flat surface).
@@ -464,25 +509,45 @@ fn water_inscatter(dir: vec3<f32>, dist: f32, depth: f32) -> vec3<f32> {
     // midnight; documentation/rendering/under-water.md, "Night").
     let e_lum = max(luminance(e), WATER_NIGHT_LIGHT);
     let source = water_scattering() / (4.0 * 3.14159265) * e_lum;
-    // Depth along the ray: depth − s·dir.y; integrand exp(−K_d·depth(s) − c·s). The
-    // water's own glow fades with depth by the falloff's luminance, so its hue stays the
+    // Depth along the ray: depth − s·dir.y; integrand exp(−K̄·depth(s) − c·s). The
+    // water's own glow fades with depth by the falloff's luminance K̄, so its hue stays the
     // albedo's (the data's fog colour); lit surfaces take the falloff's tint (water_light).
-    let kd = vec3<f32>(luminance(water_kd()));
-    // On ascending rays the source can brighten faster than extinction.
-    // Integrate from the brighter endpoint to keep both exponents negative.
-    let path = select(dist, min(dist, depth / max(dir.y, 1e-7)), dir.y > 0.0);
-    let k = c - kd * dir.y;
-    let optical = abs(k) * path;
-    let mean = select((vec3<f32>(1.0) - exp(-optical)) / max(optical, vec3<f32>(1e-6)),
-                      vec3<f32>(1.0) - 0.5 * optical, optical < vec3<f32>(0.001));
-    let endpoint = min(kd * depth, kd * max(depth - path * dir.y, 0.0) + c * path);
-    return source * exp(-endpoint) * path * mean;
+    let kd = luminance(water_kd());
+    // A rising ray ends at the mean surface, and the light along it grows only over the
+    // first WATER_RISE_DEPTH of its rise (`near`); from there on (`beyond`) it is the
+    // light of that height.
+    let rising = dir.y > 0.0;
+    let up = max(dir.y, 1e-7);
+    let path = select(dist, min(dist, depth / up), rising);
+    let near = select(path, min(path, WATER_RISE_DEPTH / up), rising);
+    let k = c - vec3<f32>(kd * dir.y);
+    let grown = near * water_mean(k * near);
+    let beyond = exp(kd * near * max(dir.y, 0.0)) * (exp(-c * near) - exp(-c * path)) / c;
+    return source * exp(-kd * depth) * (grown + beyond);
 }
 
-// `color` seen through `dist` metres of water along `dir` from the camera.
+// (1 − e^(−x)) / x per channel, for either sign of x (1 at 0): the mean of e^(−k·s) over a
+// stretch of optical length x; negative where the light grows along the ray faster than
+// the water takes it away.
+fn water_mean(x: vec3<f32>) -> vec3<f32> {
+    let small = abs(x) < vec3<f32>(0.001);
+    return select((vec3<f32>(1.0) - exp(-x)) / select(x, vec3<f32>(1.0), small),
+                  vec3<f32>(1.0) - 0.5 * x, small);
+}
+
+// Share of the light of a point `dist` metres along `dir` that reaches an eye `depth`
+// metres down, where the point lies more than WATER_RISE_DEPTH above it: a hull at the
+// surface seen from far below is lit like one WATER_RISE_DEPTH over the eye.
+fn water_from_above(dir: vec3<f32>, dist: f32, depth: f32) -> f32 {
+    let rise = min(dist * dir.y, depth);
+    return exp(-luminance(water_kd()) * max(rise - WATER_RISE_DEPTH, 0.0));
+}
+
+// `color` seen through `dist` metres of water along `dir` from the camera (an eye under
+// water: pre-exposed, `water_eye_gain`).
 fn water_fog(color: vec3<f32>, dir: vec3<f32>, dist: f32) -> vec3<f32> {
     let depth = max(frame.water.x - frame.camera_pos.y, 0.0);
-    return color * exp(-water_extinction() * dist) + water_inscatter(dir, dist, depth);
+    return water_stored(color * exp(-water_extinction() * dist) + water_inscatter(dir, dist, depth));
 }
 
 // The veil over a surface close to the eye under water: share of its light replaced by the
@@ -494,7 +559,8 @@ const WATER_NEAR_VEIL: f32 = 0.28;
 const WATER_NEAR_VEIL_RANGE: f32 = 12.0;
 
 // `color` of a surface seen through `dist` metres of water along `dir`: `water_fog` plus
-// the near veil, which fades the surface towards the water's colour along `dir`.
+// the near veil, which fades the surface towards the water's colour along `dir`
+// (pre-exposed like it).
 fn water_veil(color: vec3<f32>, dir: vec3<f32>, dist: f32) -> vec3<f32> {
     let depth = max(frame.water.x - frame.camera_pos.y, 0.0);
     let ext = exp(-water_extinction() * dist);
@@ -503,7 +569,8 @@ fn water_veil(color: vec3<f32>, dir: vec3<f32>, dist: f32) -> vec3<f32> {
     // cut off by the surface.)
     let far_dir = normalize(vec3<f32>(dir.x, min(dir.y, 0.0), dir.z) + water_side(dir) * 1e-3);
     let far = water_inscatter(far_dir, 1e4, depth);
-    return color * ext * keep + water_inscatter(dir, dist, depth) + far * ext * (1.0 - keep);
+    let lit = color * water_from_above(dir, dist, depth);
+    return water_stored(lit * ext * keep + water_inscatter(dir, dist, depth) + far * ext * (1.0 - keep));
 }
 
 // Share of the water's sideways glow mixed into the light from below and the total

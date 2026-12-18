@@ -69,12 +69,24 @@ impl Renderer {
             frame_uniforms.water[1] = 1.0;
             frame_uniforms.water[2] = level;
         }
-        frame_uniforms.set_water_optics(&self.ocean.look().underwater);
         if let Some(origin) = self.ocean.origin() {
             frame_uniforms.anchor = crate::gpu::pattern_anchor(origin);
         }
         self.camera_under_water =
             frame_uniforms.water[1] > 0.5 && camera.position.y < frame_uniforms.water[0];
+        // What an eye under water sees is stored pre-exposed by the daylight's fade to its
+        // depth (`UnderwaterLook::eye_gain`): the 16-bit float targets hold the glow of
+        // any depth, and the meter sees it in its range.
+        let underwater = self.ocean.look().underwater;
+        (self.water_eye_gain, self.water_store_gain) = if self.camera_under_water {
+            // (And a dim water's glow, a night's or a dark pack's, lifted to a fixed level.)
+            let store = underwater.store_gain(frame_uniforms.water_downwelling());
+            let depth = frame_uniforms.water[0] - camera.position.y;
+            (underwater.eye_gain(depth) * store, store)
+        } else {
+            (1.0, 1.0)
+        };
+        frame_uniforms.set_water_optics(&underwater, self.water_eye_gain);
         // Sun shafts while the camera is under water in daylight (`pass::sun_shafts`).
         let shafts = self.camera_under_water && v.lighting.direction_to_sun.y > 0.0;
         self.sun_shafts.prepare(
@@ -221,6 +233,26 @@ impl Renderer {
         };
         let auto_exposure =
             fixed.is_none() && self.exposure.is_auto() && view.is_none_or(|v| v.metered);
+        // An under-water frame is stored pre-exposed (`water_eye_gain`). The meter adapts
+        // on the main view's frame as stored, so its exposure counts from there; every
+        // other exposure (manual, a secondary view borrowing the main view's) is for the
+        // scene's own radiance and takes the pre-exposure out again.
+        let pre = self.water_eye_gain;
+        // How much brighter this frame is stored than the last metered one by the dim
+        // water's lift (EV): the meter's state is carried over, so the picture does not
+        // jump when the camera passes the surface or the light changes. Not by the depth's
+        // share: there the scene itself darkens as the frame is stored brighter, and the
+        // state as it is keeps the picture (the exposure follows the depth at once).
+        let mut rebase = 0.0;
+        if auto_exposure && main {
+            rebase = (self.water_store_gain / self.metered_store_gain).log2();
+            self.metered_eye_gain = pre;
+            self.metered_store_gain = self.water_store_gain;
+        } else if auto_exposure {
+            exposure *= self.metered_eye_gain / pre;
+        } else {
+            exposure /= pre;
+        }
         if auto_exposure && main {
             // The meter's settings for where the camera is (`exposure::ExposureScene`).
             let scene = crate::exposure::ExposureScene::of(
@@ -229,6 +261,15 @@ impl Renderer {
                 frame.lighting.direction_to_sun.normalize_or_zero().y,
             );
             let mut settings = scene.settings(&self.exposure);
+            if scene == crate::exposure::ExposureScene::UnderWater {
+                // The metered frame is shown at the far water's own display brightness
+                // (the data's fog colour), not at mid-grey.
+                settings.compensation_ev += self.ocean.look().underwater.key_ev();
+                // The limits are for the scene's own radiance: the lowest as it is, the
+                // highest counted from the eye's depth (not from the lifted glow).
+                settings.min_ev -= pre.log2();
+                settings.max_ev -= self.water_store_gain.log2();
+            }
             if let Some(display) = self.display_exposure.filter(|_| !self.camera_under_water) {
                 // Above water under the data's sky: the exposure that shows its colours as
                 // stored, whatever the view (documentation/rendering/lighting.md,
@@ -241,7 +282,8 @@ impl Renderer {
                 view: aspect.map(|a| crate::exposure::MeterView::new(&frame.camera, a)),
                 hold: (flash / particles::FLASH_EV).clamp(0.0, 1.0),
             };
-            let uniforms = ExposureUniforms::new(&settings, frame.delta_time, &meter);
+            let mut uniforms = ExposureUniforms::new(&settings, frame.delta_time, &meter);
+            uniforms.anchor[2] = rebase;
             self.exposure_pass.write_uniforms(queue, &uniforms);
         }
         // The compose pass, when it runs, lays the interface and overlay at full size.

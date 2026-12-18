@@ -326,3 +326,38 @@ fn whitecap_foam_uniform_is_clamped() {
     assert_eq!(u[1][0], 16.0);
     assert_eq!(WhitecapFoam::default().uniform(), [[0.0; 4]; 2]);
 }
+
+#[test]
+fn a_black_fog_colour_keeps_a_glow_and_the_eye_gain_undoes_the_depth() {
+    let c = |r: f32, g: f32, b: f32| glam::Vec3::new(r, g, b) / 255.0;
+    // The stock day's water is used as it is and keys about mid-grey.
+    let day = UnderwaterLook::from_fog(c(50.0, 84.0, 103.0), 0.0121);
+    let y = luminance(srgb_to_linear_rgb(c(50.0, 84.0, 103.0)));
+    assert!((day.display_luminance() - y).abs() < 1e-4, "{day:?}");
+    assert!((-0.5..0.0).contains(&day.key_ev()), "{}", day.key_ev());
+    // A pack's black or nearly black water takes the floor's brightness: the same glow
+    // as the floor colour's own, a few stops under the day's, keyed darker.
+    let floor = UnderwaterLook::from_fog(UNDERWATER_FOG_FLOOR, 0.0121);
+    for dark in [glam::Vec3::ZERO, c(1.0, 2.0, 3.0)] {
+        let look = UnderwaterLook::from_fog(dark, 0.0121);
+        let ratio = look.display_luminance() / floor.display_luminance();
+        assert!((ratio - 1.0).abs() < 0.02, "{dark}: {ratio}");
+        assert!(look.albedo.min_element() > 0.0, "{look:?}");
+        assert!(look.key_ev() < day.key_ev() - 2.0, "{}", look.key_ev());
+    }
+    // Just over the floor: as it is.
+    let over = UnderwaterLook::from_fog(c(21.0, 33.0, 43.0), 0.0121);
+    let y = luminance(srgb_to_linear_rgb(c(21.0, 33.0, 43.0)));
+    assert!((over.display_luminance() - y).abs() < 1e-4, "{over:?}");
+    // The eye's gain is the inverse of the glow's fade with depth, 1 at the surface,
+    // finite at any depth; the store gain lifts only a dim water.
+    let k = luminance(day.light_falloff);
+    assert_eq!(day.eye_gain(0.0), 1.0);
+    assert_eq!(day.eye_gain(-3.0), 1.0);
+    assert!((day.eye_gain(50.0) * (-k * 50.0).exp() - 1.0).abs() < 1e-4);
+    assert!(day.eye_gain(1e6).is_finite() && day.eye_gain(f32::NAN) == 1.0);
+    assert_eq!(day.store_gain(1e3), 1.0);
+    let night = floor.store_gain(0.0);
+    assert!((floor.level_glow(0.0) * night - UNDERWATER_STORE_LEVEL).abs() < 1e-5);
+    assert!(night > 100.0 && night <= UNDERWATER_STORE_GAIN_MAX);
+}

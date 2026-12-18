@@ -396,5 +396,18 @@ pub struct ExposureReading {
     pub target_ev: f32,
 }
 
+impl ExposureReading {
+    /// The same state for a frame stored `2^ev` times brighter (an under-water frame's
+    /// pre-exposure, `documentation/rendering/under-water.md`, "Exposure"): the metered
+    /// level rises by `ev`, the exposure and its target fall by it, the picture stays.
+    pub fn rebased(self, ev: f32) -> Self {
+        Self {
+            exposure_ev: self.exposure_ev - ev,
+            metered_log2: self.metered_log2 + ev,
+            target_ev: self.target_ev - ev,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

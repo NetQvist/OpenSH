@@ -30,7 +30,10 @@ struct Params {
     // x: tan_x, y: tan_y, z: the flash clip (EV over mid-grey at the exposure so far;
     // below −100: none), w: the adaptation held (0–1).
     view2: vec4<f32>,
-    // x: the anchor's log2 luminance, y: its share (0 = none).
+    // x: the anchor's log2 luminance, y: its share (0 = none); z: how many EV brighter
+    // this frame is stored than the last metered one for the same scene (the lift of a dim
+    // water's glow in an under-water frame, changing at the surface and with the light;
+    // src/exposure.rs `ExposureReading::rebased`): the state is carried over to it first.
     anchor: vec4<f32>,
 };
 
@@ -103,7 +106,7 @@ fn histogram_main(
         // (src/exposure.rs `clip_luminance`): a flash pulls no more than a white wall.
         let prev = state;
         if prev.w > 0.5 && params.view2.z > -100.0 {
-            l = min(l, exp2(params.meter.z - prev.x + params.view2.z));
+            l = min(l, exp2(params.meter.z - (prev.x - params.anchor.z) + params.view2.z));
         }
         let bin = histogram_bin(l);
         atomicAdd(&local_bins[bin], pixel_weight(gid.xy, size));
@@ -139,7 +142,8 @@ fn reduce_main(@builtin(local_invocation_index) li: u32) {
         sum += take * bin_log2(i);
         weight += take;
     }
-    let prev = state;
+    // The state carried over to this frame's pre-exposure.
+    let prev = vec4<f32>(state.x - params.anchor.z, state.y + params.anchor.z, state.z, state.w);
     var metered = prev.y;
     if weight > 0.0 {
         // The expected outdoor level mixed in (src/exposure.rs `anchored`), then the
