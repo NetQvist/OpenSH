@@ -260,8 +260,13 @@ side and the view scrolls at 500 px/s while the pointer rests in the 3 px edge o
 screen (both maps; twoteam/behaviour_spec_two_team.md 8.10, A; the step and speed are *ours*,
 `opensh-map/src/input.rs`); a click on a contact with no tool in hand (navigation map)
 picks it: a ring and a few lines beside it, what it is, its bearing and range from the boat
-and, while its fix is current, its speed and course (8.9, A; its sensor ranges as faint grey
-circles are not drawn: the snapshot carries no sensor ranges per unit); a click elsewhere
+and, while its fix is current, its speed and course (8.9, A), with her sensor ranges as
+faint grey circles round her symbol (`opensh-map/src/sensor_rings.rs`): the eye's solid, the
+hydrophone's, the active sonar's and the radar's dashed, one for each sensor she has, at the
+data's ranges (`UnitView::sensor_ranges`, `opensh_sim::sensors::sensor_ranges`: the eye's
+band end, the hydrophone's, sonar's and radar's `MaxRange`, the radar with its family's range
+factor). Only for a contact whose side the crew made out with a current fix, and none with
+"no map contact update"; the shade, the dashes and the width are *ours*; a click elsewhere
 puts the pick down; the wheel zooms at the cursor; Tab / Shift+Tab step through the zoom
 levels; right click cancels the drawing, then puts the tool down (with no tool it does
 nothing, as observed); Esc does the same and then closes the map; F5/F6 again closes it,

@@ -39,6 +39,55 @@ pub(crate) struct Reach {
     sets: f64,
 }
 
+/// The ranges of a unit's sensors from the data (m; 0 where it has none): for the
+/// navigation map's sensor circles (twoteam/behaviour_spec_two_team.md 8.9 (A)).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SensorRanges {
+    /// The end of the eye's band: an AI lookout's `AI_Visual` set, an aircraft's, the
+    /// watch's or the periscope's.
+    pub visual: f64,
+    /// The hydrophone's `MaxRange`.
+    pub hydrophone: f64,
+    /// The active sonar's `MaxRange`.
+    pub sonar: f64,
+    /// The longest radar's range (a boat's set with its family's range factor, an escort's
+    /// or an aircraft's set).
+    pub radar: f64,
+}
+
+/// Unit `id`'s sensor ranges now (all 0 for a unit that is not alive and for a torpedo).
+pub fn sensor_ranges(state: &SimState, id: UnitId) -> SensorRanges {
+    let info = &state.units[id.index()];
+    if !info.alive || info.removed || info.kind == UnitKind::Torpedo {
+        return SensorRanges::default();
+    }
+    let through_periscope =
+        info.kind == UnitKind::Submarine && state.bodies[id.index()].depth() > SURFACED_MAX_DEPTH;
+    let a = &state.sensors.acoustic;
+    let radar = state
+        .sensors
+        .radar
+        .radar(id)
+        .map_or(0.0, |s| {
+            s.max_range * state.sensors.radar.family.range_factor
+        })
+        .max(
+            state
+                .asw
+                .rows
+                .get(id.index())
+                .and_then(|r| r.radar.as_ref())
+                .map_or(0.0, |s| s.max_range),
+        )
+        .max(state.air.radar_range_of(id));
+    SensorRanges {
+        visual: unit_eye_cap(state, id, through_periscope),
+        hydrophone: a.hydrophone(id).map_or(0.0, |s| s.max_range),
+        sonar: a.sonar_set(id).map_or(0.0, |s| s.max_range),
+        radar,
+    }
+}
+
 impl Reach {
     /// Unit `id`'s sensors now (nothing for a unit that is not alive).
     pub(crate) fn of(state: &SimState, _look: &ReachLook, id: UnitId) -> Self {

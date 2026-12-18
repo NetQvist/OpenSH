@@ -35,12 +35,16 @@ fn out_dir() -> PathBuf {
 }
 
 fn setup() -> Option<(Vfs, Session, MapState)> {
+    setup_scenario("slice")
+}
+
+fn setup_scenario(name: &str) -> Option<(Vfs, Session, MapState)> {
     let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return None;
     };
     let vfs = open_vfs(&[root]).unwrap();
-    let mut session = Session::new(load_scenario(&vfs, None, "slice", 1).unwrap()).unwrap();
+    let mut session = Session::new(load_scenario(&vfs, None, name, 1).unwrap()).unwrap();
     hold_fire(&mut session);
     let messages = Messages::load(&vfs, "en");
     session.log = EventLog::new(messages.clone(), Default::default());
@@ -641,4 +645,48 @@ fn real_map_observed_bight() {
 
 fn size() -> DVec2 {
     DVec2::new(f64::from(SIZE.0), f64::from(SIZE.1))
+}
+
+/// A clicked escort on the navigation map shows circles of her sensors' data ranges
+/// (`tools/local/game/gaps/map_sensor_circles.jpg`).
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_map_sensor_circles_of_a_clicked_escort() {
+    let Some((_vfs, mut session, mut map)) = setup_scenario("escort") else {
+        return;
+    };
+    let mut escort = None;
+    for _ in 0..120 {
+        run(&mut session, &mut map, 1, vec![]);
+        let snap = Snapshot::capture(&session.state);
+        escort = snap.contacts.iter().find_map(|c| {
+            let u = snap.unit(c.target)?;
+            (u.category == opensh_sim::ShipCategory::Warship && u.alive).then_some(u.id)
+        });
+        if escort.is_some() {
+            break;
+        }
+    }
+    let id = escort.expect("the boat's crew holds the escort");
+    let snap = Snapshot::capture(&session.state);
+    let unit = snap.unit(id).unwrap();
+    let ranges = unit.sensor_ranges;
+    println!("escort {} ranges {ranges:?}", unit.name);
+    assert!(ranges.visual > 0.0, "the escort's eyes have a data range");
+    let _ = map.update(&snap);
+    map.open(MapScreen::Navigation);
+    map.set_nav_zoom(30.0 * map.settings().nav.resolution.0 / size().x);
+    let pos = map.contact_position(id).expect("a known contact");
+    map.nav.centre = pos;
+    let screen = map.nav.to_screen(pos, size());
+    map.mouse_down(winit::event::MouseButton::Left, screen);
+    map.mouse_up(winit::event::MouseButton::Left, screen);
+    let rings = map.selected_rings();
+    println!("rings {rings:?}");
+    assert!(!rings.is_empty());
+    assert!(
+        rings.iter().any(|r| (r.range - ranges.visual).abs() < 1e-9),
+        "the eye's circle has the data's range"
+    );
+    shoot(&session, &mut map, "gaps/map_sensor_circles.jpg");
 }

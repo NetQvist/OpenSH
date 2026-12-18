@@ -576,3 +576,38 @@ fn a_dragged_waypoint_is_selected_and_moves() {
     assert!(m.course.waypoints[1].x > 4000.0);
     assert_eq!(m.course.waypoints.len(), 3);
 }
+
+#[test]
+fn a_clicked_ship_shows_circles_of_the_data_sensor_ranges() {
+    use crate::sensor_rings::{SensorKind, SensorRing};
+    use opensh_sim::sensors::SensorRanges;
+    let ranges = SensorRanges {
+        visual: 8000.0,
+        hydrophone: 6000.0,
+        sonar: 0.0,
+        radar: 12000.0,
+    };
+    let mut snap = snapshot(0);
+    snap.units[1].sensor_ranges = ranges;
+    let mut m = MapState::new(&info(), None, Messages::showing_ids());
+    m.update(&snap);
+    m.open(MapScreen::Navigation);
+    m.size = DVec2::new(1024.0, 768.0);
+    m.nav.mpp = 10.0;
+    assert!(m.selected_rings().is_empty(), "nothing picked yet");
+    click_at(&mut m, DVec2::new(2000.0, 3000.0));
+    assert_eq!(m.selected, Some(UnitId(1)));
+    let ring = |kind, range| SensorRing { kind, range };
+    assert_eq!(
+        m.selected_rings(),
+        [
+            ring(SensorKind::Visual, 8000.0),
+            ring(SensorKind::Hydrophone, 6000.0),
+            ring(SensorKind::Radar, 12000.0),
+        ],
+        "one circle per sensor the ship has, at the data's range"
+    );
+    // A click elsewhere puts the pick, and with it the circles, down.
+    click_at(&mut m, DVec2::new(-4000.0, 0.0));
+    assert!(m.selected_rings().is_empty());
+}

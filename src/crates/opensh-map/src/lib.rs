@@ -46,6 +46,7 @@ mod palette;
 mod places;
 mod render;
 mod reports;
+mod sensor_rings;
 mod sites;
 mod state;
 pub mod style;
@@ -57,6 +58,7 @@ pub mod tools;
 pub mod view;
 
 pub use reports::{NavAsk, load_patterns};
+pub use sensor_rings::{SensorKind, SensorRing};
 
 use std::time::Instant;
 

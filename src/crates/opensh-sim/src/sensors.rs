@@ -50,6 +50,7 @@ use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 use crate::weather::local_sea;
 pub(crate) use reach::{Reach, ReachLook};
+pub use reach::{SensorRanges, sensor_ranges};
 use table::{TrackRow, TrackTable};
 
 /// Geometric horizon distance per square root of height (m per √m, standard refraction).

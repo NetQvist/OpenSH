@@ -101,6 +101,7 @@ impl MapState {
             self.draw_sound_bearings(&mut c, &p, snap);
             self.draw_radar(&mut c, &p, snap);
             self.draw_nav_contacts(&mut c, &p, snap);
+            self.draw_selected_rings(&mut c, &p);
             self.draw_selected_info(&mut c, &p);
         } else {
             self.draw_contacts(&mut c, &p, snap, screen);

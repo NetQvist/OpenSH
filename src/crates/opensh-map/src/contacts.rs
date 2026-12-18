@@ -28,6 +28,7 @@
 use std::collections::HashMap;
 
 use glam::DVec2;
+use opensh_sim::sensors::SensorRanges;
 use opensh_sim::{ShipCategory, Side, Snapshot, UnitId, UnitKind};
 
 use opensh_campaign::world::RadioContacts;
@@ -68,6 +69,9 @@ pub struct KnownContact {
     /// A current (exact) fix was made at some time: the precise decay time applies once
     /// the sensors drop it, else the imprecise one.
     pub precise: bool,
+    /// The ranges of its sensors from the data, as of the last current fix (the circles
+    /// round a clicked ship, spec 8.9).
+    pub ranges: SensorRanges,
 }
 
 impl KnownContact {
@@ -173,6 +177,7 @@ impl ContactBook {
                 held: true,
                 held_at: time,
                 precise: false,
+                ranges: SensorRanges::default(),
             });
             entry.held = true;
             entry.held_at = time;
@@ -185,6 +190,7 @@ impl ContactBook {
                 entry.heading = u.heading;
                 entry.speed = u.speed;
                 entry.size = DVec2::new(u.length, u.beam);
+                entry.ranges = u.sensor_ranges;
             }
         }
         let settings = self.settings;
@@ -428,6 +434,7 @@ mod tests {
             held: true,
             held_at: 0.0,
             precise: true,
+            ranges: SensorRanges::default(),
         };
         let list = [
             k(1, 0.0, SymbolKind::Merchant),

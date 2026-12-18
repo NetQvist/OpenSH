@@ -149,6 +149,9 @@ pub struct UnitView {
     /// (`UnitInfo::fit_date`, `documentation/simulation/missions.md` "Fit date"); `None`:
     /// the scenario date.
     pub fit_date: Option<u32>,
+    /// The ranges of the unit's sensors from the data (`sensors::sensor_ranges`): the
+    /// navigation map's circles round a clicked ship.
+    pub sensor_ranges: sensors::SensorRanges,
 }
 
 /// Rated shaft revolutions per minute per knot of the plant's flank speed when the data
@@ -256,6 +259,7 @@ impl Default for UnitView {
             radar_aerial: None,
             deck_cargo: None,
             fit_date: None,
+            sensor_ranges: sensors::SensorRanges::default(),
         }
     }
 }
@@ -864,6 +868,7 @@ fn unit_view(state: &SimState, cache: &mut SnapshotCache, id: UnitId) -> UnitVie
         radar_aerial: state.sensors.radar.aerial(id),
         deck_cargo: info.deck_cargo.clone(),
         fit_date: info.fit_date,
+        sensor_ranges: sensors::sensor_ranges(state, id),
     }
 }
 
