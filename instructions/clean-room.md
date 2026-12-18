@@ -51,8 +51,8 @@ Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended 
 - **Real-world history** from general history sources (ADR 0012), never to identify a field.
 - **Public specifications** of standard formats and libraries.
 - **Techniques from other games and engines**, reimplemented in our own code, and
-  **open-source code under a permissive licence** (MIT, BSD, Apache and the like) used or
-  ported directly where it gives the better result: keep its licence notice in the header of
+  **third-party code whose licence allows it** (MIT, BSD, Apache and the like), studied,
+  reimplemented, or used and ported directly, whichever gives the better result: keep its licence notice in the header of
   each file holding it, add a section to `THIRD-PARTY-NOTICES.md`, cite it in
   `documentation/`. Never take code or assets without a stated licence. (None of this applies
   to the original, which stays walled.)
