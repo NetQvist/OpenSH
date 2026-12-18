@@ -341,3 +341,157 @@ fn gpu_weather_thin_clouds_show_in_clear_weather() {
     r.set_cloud_layers(&[None, None, None]).unwrap();
     assert_eq!(render(&mut r, &s, 1.0), clear);
 }
+
+/// Altitude and azimuth (degrees, azimuth from north through east) of a J2000 star at
+/// `lat`/`lon` (east +) at a UT instant, by the textbook formulas (Julian Day, the mean
+/// sidereal time of the IAU 1982 expression, the hour angle), written apart from the
+/// engine's `opensh_core::astro` and its precession.
+fn textbook_alt_az(
+    ra: f64,
+    dec: f64,
+    lat: f64,
+    lon: f64,
+    ymd_hm: (i32, u32, u32, u32, u32),
+) -> (f64, f64) {
+    let (mut y, mut m, d, h, mi) = ymd_hm;
+    if m <= 2 {
+        y -= 1;
+        m += 12;
+    }
+    let a = y.div_euclid(100);
+    let b = 2 - a + a.div_euclid(4);
+    let jd = (365.25 * f64::from(y + 4716)).floor()
+        + (30.6001 * f64::from(m + 1)).floor()
+        + f64::from(d)
+        + f64::from(b)
+        - 1524.5
+        + (f64::from(h) + f64::from(mi) / 60.0) / 24.0;
+    let t = (jd - 2_451_545.0) / 36_525.0;
+    // Precession from J2000 to the date, the first-order annual rates (Meeus 21.1:
+    // m = 3.075 s, n = 1.336 s = 20.04").
+    let years = t * 100.0;
+    let (ra0, dec0) = (ra.to_radians(), dec.to_radians());
+    let ra = ra + years * (3.075 + 1.336 * ra0.sin() * dec0.tan()) * 15.0 / 3600.0;
+    let dec = dec + years * 20.04 * ra0.cos() / 3600.0;
+    let gmst = 280.460_618_37 + 360.985_647_366_29 * (jd - 2_451_545.0) + 0.000_387_933 * t * t;
+    let ha = (gmst + lon - ra).to_radians();
+    let (dec, phi) = (dec.to_radians(), lat.to_radians());
+    let alt = (phi.sin() * dec.sin() + phi.cos() * dec.cos() * ha.cos()).asin();
+    let az =
+        (-dec.cos() * ha.sin()).atan2(dec.sin() * phi.cos() - dec.cos() * ha.cos() * phi.sin());
+    (alt.to_degrees(), az.to_degrees().rem_euclid(360.0))
+}
+
+/// The sky pass draws each named bright star where the textbook puts it for the time and
+/// place (`documentation/rendering/sky.md`, "Stars"): the night sky is built as the game
+/// builds it (`opensh::sky`: the mean sidereal time + east longitude, the observer's
+/// latitude, the date's precession), a 4° camera is aimed at the star's textbook altitude
+/// and azimuth (engine frame: east +X, up +Y, north −Z), and a star must stand within 0.25° of
+/// the frame's centre. Ursa Major from 47.5 N in October, Orion in
+/// December, the Southern Cross from 30 S. Brighter stars carry more light on the screen.
+#[test]
+fn gpu_weather_named_stars_stand_where_the_textbook_puts_them() {
+    use opensh_core::astro::{UtcDateTime, greenwich_mean_sidereal_time_deg};
+    let Some(mut r) = renderer() else { return };
+    let mut s = scene(-40.0);
+    s.instances.clear();
+    r.set_weather(Some(&Weather::preset(WeatherPreset::Clear)));
+    let up = r.upload_scene(&s).unwrap();
+    // (name, RA J2000 deg, Dec deg) from the star atlases.
+    type Named = (&'static str, f64, f64);
+    // Latitude, east longitude, UT date and time, the stars.
+    type Case = (f64, f64, (i32, u32, u32, u32, u32), &'static [Named]);
+    let cases: [Case; 3] = [
+        (
+            47.5,
+            -5.0,
+            (1941, 10, 15, 21, 0),
+            &[
+                ("Dubhe", 165.932, 61.751),
+                ("Merak", 165.460, 56.382),
+                ("Phecda", 178.458, 53.695),
+                ("Alioth", 193.507, 55.960),
+                ("Alkaid", 206.885, 49.313),
+                ("Megrez", 183.857, 57.033),
+            ],
+        ),
+        (
+            47.5,
+            -5.0,
+            (1941, 12, 15, 0, 0),
+            &[
+                ("Betelgeuse", 88.793, 7.407),
+                ("Rigel", 78.634, -8.202),
+                ("Bellatrix", 81.283, 6.350),
+                ("Alnilam", 84.053, -1.202),
+            ],
+        ),
+        (
+            -30.0,
+            20.0,
+            (1941, 5, 1, 21, 0),
+            &[
+                ("Acrux", 186.650, -63.099),
+                ("Gacrux", 187.791, -57.113),
+                ("Becrux", 191.930, -59.689),
+            ],
+        ),
+    ];
+    let size = 160u32;
+    let fov = 4f32.to_radians();
+    let mut light: Vec<(&str, f32)> = Vec::new();
+    for (lat, lon, when, stars) in cases {
+        let (y, mo, d, h, mi) = when;
+        let t = UtcDateTime::new(y, mo as u8, d as u8, h as u8, mi as u8, 0.0)
+            .unwrap()
+            .julian_day();
+        let lst = greenwich_mean_sidereal_time_deg(t) + lon;
+        r.set_night_sky(Some(&NightSky::at_epoch(Vec3::NEG_Y, lat, lst, t)));
+        for &(name, ra, dec) in stars {
+            let (alt, az) = textbook_alt_az(ra, dec, lat, lon, when);
+            assert!(alt > 8.0, "{name} at {alt:.1}° is too low for the check");
+            let (a, z) = (alt.to_radians() as f32, az.to_radians() as f32);
+            let dir = Vec3::new(a.cos() * z.sin(), a.sin(), -a.cos() * z.cos());
+            let eye = Vec3::new(0.0, 5.0, 0.0);
+            let cam = Camera::look_at(eye, eye + dir * 1000.0, fov, 0.5, 10_000.0);
+            let mut frame: FrameDesc<'_> = up.frame(cam);
+            frame.lighting.exposure = 256.0;
+            let img = r.render_image(&frame, size, size).unwrap();
+            // The brightest point within 0.25° of the centre must be a star standing out
+            // of the dark sky (a 4° field may hold a brighter neighbour elsewhere).
+            let c = (size as f32 - 1.0) / 2.0;
+            let reach = 0.25 * size as f32 / 4.0;
+            let mut lum: Vec<f32> = Vec::new();
+            let mut centre = 0.0f32;
+            let mut near = Vec::new();
+            for py in 0..size {
+                for px in 0..size {
+                    let l = luma(img.pixel(px, py));
+                    lum.push(l);
+                    if (px as f32 - c).hypot(py as f32 - c) <= reach {
+                        centre = centre.max(l);
+                        near.push(l);
+                    }
+                }
+            }
+            lum.sort_by(f32::total_cmp);
+            let median = lum[lum.len() / 2];
+            light.push((
+                name,
+                near.iter().map(|l| (l - median).max(0.0)).sum::<f32>(),
+            ));
+            eprintln!("{name}: alt {alt:.2} az {az:.2}; centre {centre:.0}, sky {median:.0}");
+            assert!(
+                centre > median + 100.0,
+                "{name} ({y}-{mo:02}-{d:02} {h:02}:{mi:02} UT at {lat}, {lon}): no star within 0.25° of alt {alt:.2} az {az:.2} ({centre} over {median})"
+            );
+        }
+    }
+    r.release_scene(up);
+    // The magnitudes read: Dubhe (1.8) and Rigel (0.1) carry clearly more light on the
+    // screen than Megrez (3.3).
+    let of = |n: &str| light.iter().find(|l| l.0 == n).unwrap().1;
+    eprintln!("light: {light:?}");
+    assert!(of("Dubhe") > 2.0 * of("Megrez"), "{light:?}");
+    assert!(of("Rigel") > 1.5 * of("Dubhe"), "{light:?}");
+}

@@ -34,7 +34,7 @@ pub fn sky_at_clock(args: &Args) -> Result<Option<((f32, f32), NightSky)>> {
     let lst = greenwich_mean_sidereal_time_deg(t) + args.lon;
     let night = NightSky {
         moon_cycle: state.moon_phase.cycle as f32,
-        ..NightSky::new(state.moon.direction(), args.lat, lst)
+        ..NightSky::at_epoch(state.moon.direction(), args.lat, lst, t)
     };
     println!(
         "sky at {year}-{month:02}-{day:02} {hour:02}:{minute:02} UTC, {:.1} N {:.1} E: sun az {:.1} el {:.1}, moon az {:.1} el {:.1}, lit {:.2}, {:?}",

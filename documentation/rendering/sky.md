@@ -172,15 +172,31 @@ the eye sees it. Its pieces:
   each cell within 0.5° of it (2.5° for the stars with a glow), so a pixel tests only the
   stars of its own cell (about 1.5 on average, a few more in the Milky Way). A test,
   `star_grid_finds_every_star_near_it`, checks that a point within the reach finds its star.
-- **Each star** where `NightSky::celestial_to_world` (`celestial_rotation`: latitude and
-  local sidereal time from the date and time) puts it: a Gaussian 0.55 pixel wide carrying
-  its whole light (sub-pixel placement, anti-aliased), up to 1.3 × wider for the brightest.
-  Brightness: magnitude 1 at 10^(−0.4) × `STAR_RATIO`, the others by 0.75 of their real
-  magnitude difference (`SKY_STAR_GAMMA`: magnitude 6 at 1/32 of magnitude 1, not 1/100, so
-  the faint stars give the sky its grain); one star's peak radiance is capped softly at 2.2 ×
-  a magnitude-1 star's (`SKY_STAR_PEAK`): the bloom has no threshold, so a brighter point
-  would bloom into a disc (`mistakes.md`), and the brightest stars stay brighter by a wider
-  core and a faint glow (stars brighter than magnitude 1.5: 6 % of the light, 3 pixels wide).
+- **Each star** where `NightSky::celestial_to_world` puts it: `NightSky::at_epoch` carries
+  the J2000 places to the mean equator and equinox of the date
+  (`stars::precession_from_j2000`, the IAU 1976 angles, Meeus 21; about 0.8° along the
+  ecliptic between 1941 and 2000), then `celestial_rotation` turns them by the latitude and
+  the local sidereal time (the mean Greenwich sidereal time of the UTC clock + east
+  longitude, `opensh::sky::SunClock`, at the mission frame's origin). A GPU test,
+  `gpu_weather_named_stars_stand_where_the_textbook_puts_them`, aims a 4° camera at the
+  textbook altitude and azimuth of named bright stars (Ursa Major from 47.5° N in October,
+  Orion in December, the Southern Cross from 30° S) and finds each star within 0.25° of the
+  centre; in the game's own stills every star to magnitude 4.5 stands within 2 pixels of its
+  computed place (the bridge camera's field is the data's, about 60° high).
+- **Brightness by magnitude**: a Gaussian 0.55 pixel wide (sub-pixel placement,
+  anti-aliased) whose peak follows the physical 2.512 × per magnitude (`SKY_STAR_GAMMA` 1),
+  set in units of the night sky's glow (`luminance(SKY_AIRGLOW)` × the star brightness, so the
+  stars keep their place against the sky at the metered exposure): 6 × at magnitude 6
+  (`SKY_STAR_FAINT_PEAK`, just over the sky). The peak is capped softly at 90 × (a short
+  knee, `SKY_STAR_PEAK`, near display white at the moonless exposure, reached about
+  magnitude 3): a brighter star keeps its light by a wider core instead, its area growing with
+  the light over the cap, up to 4 × the width (`SKY_STAR_GROW_MAX`, Sirius). No point goes far
+  over display white, so the bloom (no threshold) never spreads a star into a disc
+  (`mistakes.md`). On a moonless bridge still the peaks read about 45 (magnitude 5-6), 105
+  (4-5), 180 (3-4) and 200+ (brighter) of 255 over a sky of 13, the brightest several pixels
+  wide; the stars to magnitude 2 carry 3-5 × the light of a magnitude-3 star on the screen
+  (the tone curve's shoulder takes the rest). The brightest (below magnitude 1.5) have a
+  faint glow, 6 % of the drawn core's light, 3 pixels wide.
   No crosses or spikes (the naked eye sees none). Colour from B-V (blue-white, white,
   yellowish, orange, red-orange), subtle and only on the bright stars (faint light is seen
   without colour; none from magnitude 4).

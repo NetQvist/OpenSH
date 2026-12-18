@@ -52,7 +52,9 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
   spectrum is rebuilt in the simulation's small wind steps (`simulation/sensors-light-weather.md` "Weather").
 - `NightSky::new(moon_direction, latitude_deg, local_sidereal_time_deg)`: moon direction
   (engine frame) and the star field's rotation (`weather::celestial_rotation`: celestial
-  north pole at the latitude's elevation over north, rotated by the LST). The moon's place
+  north pole at the latitude's elevation over north, rotated by the LST);
+  `NightSky::at_epoch(…, time)` also precesses the J2000 stars to the date (the game and the
+  viewer use it, `sky.md` "Stars"). The moon's place
   in its cycle is `NightSky::moon_cycle` (0.5 full by default; the game sets it from
   `astro::MoonPhase::cycle`): it picks the data's phase tile.
 - `WeatherSettings` (`set_weather_settings`): clouds, precipitation density 0..1, rain

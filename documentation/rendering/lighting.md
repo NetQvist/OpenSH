@@ -255,7 +255,7 @@ observed looks set each source's level on this scale:
 | Sky, sea, land by day | from the sky model | the model's own | physical |
 | Full moon on the scene | 4 × 10⁻⁴ (`MOON_LIGHT_RATIO`) | 51 lx (real 0.25 lx) | about 190× the real moon: *art direction* for the dark-adapted eye; its disc keeps the real ratio (`MOON_SUN_RATIO`) |
 | Moonless night sky | 1.4–2.0 × 10⁻⁵ radiance (`NIGHT_SKY_RATIO`) | 0.6–0.8 cd/m² (real about 2 × 10⁻⁴) | *art direction*, fitted to the original's night sky |
-| Stars | by catalogue magnitude, compressed (`sky_stars.wgsl` `SKY_STAR_GAMMA`) | — | *art direction* |
+| Stars | by catalogue magnitude, 2.512 × per magnitude to a soft cap, wider above it (`sky_stars.wgsl` `SKY_STAR_GAMMA`, `SKY_STAR_PEAK`) | — | *art direction* |
 | Fires | 5 × flame size² intensity (`FIRE_LIGHT`) | a 5 m fire 1.6 × 10⁷ cd | *our fit* to the observed glitter |
 | Star shell | 8000 intensity (`STAR_LIGHT`) | 1.0 × 10⁹ cd (real about 10⁶) | *our choice* |
 | A room's lamps | room colour × 0.35 (`InteriorLook::lamp`) | — | rooms are shown at their own fixed exposure (`interiors.md`) |

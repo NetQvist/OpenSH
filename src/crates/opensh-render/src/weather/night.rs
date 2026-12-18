@@ -38,6 +38,26 @@ impl NightSky {
             moon_cycle: 0.5,
         }
     }
+
+    /// [`NightSky::new`] at the instant `time` (UT): the stars' J2000 places carried to the
+    /// mean equator and equinox of the date (`opensh_core::stars::precession_from_j2000`)
+    /// before the sidereal turn, as the sky stood then.
+    pub fn at_epoch(
+        moon_direction: Vec3,
+        latitude_deg: f64,
+        lst_deg: f64,
+        time: opensh_core::astro::JulianDay,
+    ) -> Self {
+        let p = opensh_core::stars::precession_from_j2000(time.0);
+        let rows = p.map(|r| r.map(|v| v as f32));
+        // `from_cols_array_2d` takes columns; the rows given are its transpose.
+        let precession = Mat3::from_cols_array_2d(&rows).transpose();
+        let night = Self::new(moon_direction, latitude_deg, lst_deg);
+        Self {
+            celestial_to_world: night.celestial_to_world * precession,
+            ..night
+        }
+    }
 }
 
 /// Rotation from equatorial coordinates (x: RA 0 h, y: RA 6 h, z: north celestial pole)

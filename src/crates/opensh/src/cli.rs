@@ -161,6 +161,9 @@ pub struct Args {
     /// First-person view direction relative to the bow in degrees (positive = starboard).
     #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
     pub look: f64,
+    /// First-person view elevation in degrees (positive = up).
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    pub look_pitch: f64,
     /// Start with the high magnification (periscope 6x, bridge binoculars).
     #[arg(long)]
     pub zoom: bool,
@@ -418,6 +421,7 @@ pub fn start_view(
         pitch: args.pitch.to_radians(),
         distance: args.distance.max(1.0),
         look: args.look.to_radians().rem_euclid(std::f64::consts::TAU),
+        look_pitch: args.look_pitch.to_radians(),
         zoomed: args.zoom,
         focus: args.focus.map(opensh_sim::UnitId),
         optics: std::sync::Arc::clone(&rules.optics),

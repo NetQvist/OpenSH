@@ -19,15 +19,19 @@ struct SkyStar {
 
 // Cells along a cube face's edge (src/weather/stars.rs STAR_CELLS_PER_EDGE).
 const SKY_STAR_CELLS: u32 = 32u;
-// The magnitude drawn at STAR_RATIO's linear brightness; brighter and fainter stars differ
-// by SKY_STAR_GAMMA of their real magnitude difference (the eye's and a display's compressed
-// range: magnitude 6 at 1/32 of magnitude 1 instead of 1/100, so the faint stars still give
-// the sky its grain). *Our choice*, tuned on night stills.
-const SKY_STAR_REF_MAG: f32 = 1.0;
-const SKY_STAR_GAMMA: f32 = 0.75;
-// Peak radiance cap of one star, in multiples of a SKY_STAR_REF_MAG star's peak (a soft
-// cap; the bloom has no threshold, so a brighter point would bloom into a disc).
-const SKY_STAR_PEAK: f32 = 2.2;
+// A star's peak radiance, in units of the night sky's glow (luminance(SKY_AIRGLOW) x the
+// star brightness), at the faint limit SKY_STAR_LIMIT; brighter stars by SKY_STAR_GAMMA of
+// the physical 2.512 x per magnitude (1 = physical). *Our choice*, tuned on night stills: a
+// magnitude-6 star just over the sky, magnitude 2-3 near display white at the moonless
+// night's metered exposure.
+const SKY_STAR_FAINT_PEAK: f32 = 6.0;
+const SKY_STAR_GAMMA: f32 = 1.0;
+// Soft cap of a star's peak radiance in the same units (near display white at the moonless
+// exposure): a brighter star keeps its light by a wider core (its area grows with its
+// light over the cap, up to SKY_STAR_GROW_MAX x the width), not by a brighter point; the
+// bloom has no threshold, so a point far over white would bloom into a disc (mistakes.md).
+const SKY_STAR_PEAK: f32 = 90.0;
+const SKY_STAR_GROW_MAX: f32 = 4.0;
 // Stars brighter than this get a slightly wider core and a faint glow
 // (src/weather/stars.rs GLOW_MAG).
 const SKY_STAR_GLOW_MAG: f32 = 1.5;
@@ -85,19 +89,19 @@ fn sky_star_tint(bv: f32, mag: f32) -> vec3<f32> {
 }
 
 // Radiance of the stars along unit `c` (celestial frame) for a pixel of `pixel` radians:
-// the stars of `c`'s cell, each a Gaussian of a pixel's width carrying its light (a little
-// wider for the brightest, with a faint glow round them), its peak capped softly; stars
-// fainter than the sky's limiting magnitude (moonlight, twilight) fade out. Every frame
+// the stars of `c`'s cell, each a Gaussian about a pixel wide whose peak follows the
+// magnitude (SKY_STAR_GAMMA of 2.512 x per magnitude) up to a soft cap, the brighter ones
+// wider instead (with a faint glow round the brightest); stars fainter than the sky's limiting magnitude (moonlight, twilight) fade out. Every frame
 // each star has a one in five chance of being drawn smaller, at a random 60-100 % of its
 // size, so the sky shimmers at the frame rate (twoteam/behaviour_spec_two_team.md 5.4 (A));
 // the frame is the animation clock's bits.
 fn sky_star_field(c: vec3<f32>, pixel: f32) -> vec3<f32> {
     let w = frame.weather;
-    let scale = w.stars_x.w;
+    let unit = luminance(SKY_AIRGLOW) * w.stars_x.w;
     let limit = SKY_STAR_LIMIT + 1.25 * log(max(w.stars_z.w, 1e-6)) / log(10.0);
     let sigma0 = max(pixel * 0.55, 1e-6);
-    let ref_flux = pow(10.0, -0.4 * SKY_STAR_REF_MAG) * scale;
-    let cap = SKY_STAR_PEAK * ref_flux / (2.0 * WX_PI * sigma0 * sigma0);
+    let cap = SKY_STAR_PEAK * unit;
+    let glow_r = pixel * 3.0;
     let frame_bits = bitcast<u32>(w.precip.w);
     let cell = sky_star_cell(c);
     let first = sky_star_cells[cell];
@@ -106,7 +110,6 @@ fn sky_star_field(c: vec3<f32>, pixel: f32) -> vec3<f32> {
     for (var k = first; k < end; k++) {
         let s = sky_stars[k];
         let d2 = 2.0 * (1.0 - dot(c, s.dir));
-        let glow_r = pixel * 3.0;
         if d2 > 30.0 * glow_r * glow_r {
             continue;
         }
@@ -115,19 +118,27 @@ fn sky_star_field(c: vec3<f32>, pixel: f32) -> vec3<f32> {
         if seen <= 0.0 {
             continue;
         }
+        let r = wx_hash(vec3<u32>(s.packed & 0xffffu, frame_bits, 0x51a7u));
+        let size = select(1.0, 0.6 + 0.4 * r.y, r.x < 0.2);
+        // The peak the star's light would give in a core 0.55 pixel wide; over the cap the
+        // core widens so its area carries the light the cap holds back.
+        let peak0 = SKY_STAR_FAINT_PEAK * unit * pow(10.0, -0.4 * SKY_STAR_GAMMA * (mag - SKY_STAR_LIMIT)) * size * seen;
+        let grow = clamp(sqrt(peak0 / cap), 1.0, SKY_STAR_GROW_MAX);
+        let sigma = sigma0 * grow;
         let bright = clamp((SKY_STAR_GLOW_MAG - mag) / 3.0, 0.0, 1.0);
-        let sigma = sigma0 * (1.0 + 0.3 * bright);
         if d2 > 25.0 * sigma * sigma && bright <= 0.0 {
             continue;
         }
-        let r = wx_hash(vec3<u32>(s.packed & 0xffffu, frame_bits, 0x51a7u));
-        let size = select(1.0, 0.6 + 0.4 * r.y, r.x < 0.2);
-        let flux = ref_flux * pow(10.0, -0.4 * SKY_STAR_GAMMA * (mag - SKY_STAR_REF_MAG)) * size * seen;
-        let core = exp(-d2 / (2.0 * sigma * sigma)) / (2.0 * WX_PI * sigma * sigma);
-        let peak = cap * (1.0 - exp(-flux * core / cap));
-        let glow = 0.06 * bright * exp(-d2 / (2.0 * glow_r * glow_r)) / (2.0 * WX_PI * glow_r * glow_r);
+        let p = peak0 / (grow * grow);
+        let core = exp(-d2 / (2.0 * sigma * sigma));
+        // A soft cap with a short knee (84 % of the cap where the light reaches it).
+        let x = p * core / cap;
+        let peak = cap * x / sqrt(sqrt(1.0 + x * x * x * x));
+        // A faint glow round the brightest: 6 % of the drawn core's light, 3 pixels wide.
+        let drawn = min(p, cap) * sigma * sigma;
+        let glow = 0.06 * bright * drawn * exp(-d2 / (2.0 * glow_r * glow_r)) / (glow_r * glow_r);
         let bv = f32(s.packed >> 24u) / 100.0 - 0.5;
-        sum += sky_star_tint(bv, mag) * (peak + flux * glow);
+        sum += sky_star_tint(bv, mag) * (peak + glow);
     }
     return sum;
 }

@@ -56,6 +56,27 @@ pub const EQUATORIAL_TO_GALACTIC: [[f64; 3]; 3] = [
     [-0.867_666_149_0, -0.198_076_373_4, 0.455_983_776_2],
 ];
 
+/// Rotation of the general precession from the J2000 equator and equinox (the list's
+/// frame) to the mean equator and equinox of the date at Julian Day `jd` (TT; UT is close
+/// enough), rows: `v_date = P · v_J2000`. The IAU 1976 angles ζ, z, θ (Meeus,
+/// *Astronomical Algorithms*, 21.2-21.4); about 0.8° along the ecliptic between 1941 and
+/// 2000, which the night sky would otherwise show displaced.
+pub fn precession_from_j2000(jd: f64) -> [[f64; 3]; 3] {
+    let t = (jd - 2_451_545.0) / 36_525.0;
+    let arcsec = |a: f64| (a / 3600.0).to_radians();
+    let zeta = arcsec(2306.2181 * t + 0.30188 * t * t + 0.017998 * t * t * t);
+    let z = arcsec(2306.2181 * t + 1.09468 * t * t + 0.018203 * t * t * t);
+    let theta = arcsec(2004.3109 * t - 0.42665 * t * t - 0.041833 * t * t * t);
+    let (sx, cx) = zeta.sin_cos();
+    let (sz, cz) = z.sin_cos();
+    let (st, ct) = theta.sin_cos();
+    [
+        [cx * cz * ct - sx * sz, -sx * cz * ct - cx * sz, -cz * st],
+        [cx * sz * ct + sx * cz, -sx * sz * ct + cx * cz, -sz * st],
+        [cx * st, -sx * st, ct],
+    ]
+}
+
 /// The stars of the night sky, brightest first.
 pub fn night_sky_stars() -> &'static [Star] {
     &NIGHT_SKY_STARS
@@ -5147,5 +5168,22 @@ mod tests {
             .count();
         let share = near as f64 / faint.len() as f64;
         assert!(share > 0.3, "{share}");
+    }
+
+    /// Meeus, example 21.b: θ Persei from J2000 (proper motion applied) to 2028 Nov 13.19
+    /// TD, α 41.547214°, δ 49.348483°.
+    #[test]
+    fn precession_meets_the_worked_example() {
+        let (a0, d0) = (41.054_063_f64.to_radians(), 49.227_750_f64.to_radians());
+        let v = [d0.cos() * a0.cos(), d0.cos() * a0.sin(), d0.sin()];
+        let p = precession_from_j2000(2_462_088.69);
+        let w: Vec<f64> = p
+            .iter()
+            .map(|r| r[0] * v[0] + r[1] * v[1] + r[2] * v[2])
+            .collect();
+        let ra = w[1].atan2(w[0]).to_degrees();
+        let dec = w[2].asin().to_degrees();
+        assert!((ra - 41.547_214).abs() < 2e-5, "{ra}");
+        assert!((dec - 49.348_483).abs() < 2e-5, "{dec}");
     }
 }

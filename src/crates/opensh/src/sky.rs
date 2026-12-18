@@ -157,7 +157,7 @@ impl SunClock {
         let lst = greenwich_mean_sidereal_time_deg(t) + lon;
         self.night = NightSky {
             moon_cycle: sky.moon_phase.cycle as f32,
-            ..NightSky::new(sky.moon.direction(), lat, lst)
+            ..NightSky::at_epoch(sky.moon.direction(), lat, lst, t)
         };
     }
 
