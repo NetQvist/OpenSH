@@ -70,5 +70,6 @@ disk clean-up: `build-folders.md`.
 - Verify results (name check, spot checks against the source, overlap check for copied text)
   before reporting or committing; run the commit gate (`test-runs.md`) and commit each
   agent's verified work promptly in topic commits (`git.md`); push after a fully gated round.
-- Each round, delete finished agents' build folders (`build-folders.md`).
+- As each agent reports, delete its build folders and worktrees at once, and any old ones
+  left from earlier work (`build-folders.md`).
 - When out of work, measure and improve performance (`performance.md`).

@@ -63,8 +63,9 @@ below allows.
 ## When and how
 - **Agents:** last step of every task: delete your target folder, private copy and scratch
   output; say in the report what you kept and where.
-- **Coordinator:** after each commit (copy, entry lists); every round, the build folders of
-  agents that have finished; at a quiet point once a day, a size check:
+- **Coordinator:** after each commit (copy, entry lists); as soon as each agent reports, its
+  build folders, worktrees and any it left behind (the observer, 2026-12-18: never let old
+  folders pile up until the drive fills); at a quiet point once a day, a size check:
   `du -sh src/target/* tools/local/* "$OPENSH_BUILD"/*` and remove what the table allows.
 - Spell paths out literally in delete commands (no `$(...)` around them), delete only inside `src/target`, `tools/local` and `$OPENSH_BUILD`, and never
   with a pattern that could reach `assets/`.
