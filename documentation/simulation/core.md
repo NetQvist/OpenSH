@@ -63,3 +63,5 @@ Tests: `tests/it/multiplayer.rs`, `mission_script::seated_boats_share_zones_kill
 - `sensors`: contacts (visual first).
 - `ai`: orders for AI units (waypoints).
 - `attention`: when the game should slow time compression (reads events only).
+- `debug_view`: a read-only capture of every unit's state for the game's debug views
+  (`game/debug.md`); taken only when the game asks, never saved or read back.

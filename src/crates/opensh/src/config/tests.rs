@@ -134,8 +134,20 @@ fn round_trip_and_defaults() {
     assert!(!s.replays.record);
     assert!(!to_text(&s).contains("[Replays]"));
     s.replays.record = true;
+    // The debug views are written only when set.
+    assert!(!to_text(&s).contains("[Debug]"));
+    s.debug.enabled = true;
+    s.debug.labels = opensh_ui::settings::DebugLabels::Detailed;
+    s.debug.map_reveal = true;
+    s.debug.range_km = 35;
     let back = from_text(to_text(&s).as_bytes(), defaults(&model));
     assert_eq!(back, s);
+    let range = from_text(
+        b"[Debug]\nUnitRange=9000\nUnitLabels=bogus\n",
+        defaults(&model),
+    );
+    assert_eq!(range.debug.range_km, 500);
+    assert_eq!(range.debug.labels, opensh_ui::settings::DebugLabels::Off);
     // Missing and malformed values keep the defaults.
     let partial = from_text(
         b"[Sound]\nGeneral=x\nSpeech=2\n[Realism]\nLimitedBatteries=1\n",

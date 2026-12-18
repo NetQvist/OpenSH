@@ -390,6 +390,11 @@ impl Game {
         if self.debug_panel_key(code) {
             return GameSignal::None;
         }
+        // The units' debug views (`--debug` or `[Debug] Enabled`: Ctrl+F10, Ctrl+Shift+F10,
+        // Ctrl+Shift+F9).
+        if self.unit_debug_key(code) {
+            return GameSignal::None;
+        }
         // Screenshot (ours; the data has no command for it and binds Print Screen nowhere).
         // The help page's keys outside the key table: NumPad Del hides / shows the
         // interface, Ctrl+F11 takes a screenshot (Ctrl+F8, the frame rate, is the

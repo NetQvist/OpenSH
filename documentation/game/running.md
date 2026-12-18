@@ -27,7 +27,8 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--menu-script "<steps>"` | headless: drive the menus first (see "Front end"); a launched mission then runs for `--seconds`/`--ticks` (alone: 0 ticks) |
 | `--config <file>` | the user settings file (see "Settings file"); headless runs read one only when given |
 | `--campaign`, `--date <YYYY-MM-DD[THH:MM]>`, `--at <lat>N\|S,<lon>E\|W`, `--boat <class>`, `--radius-km <km>` | campaign patrol (see "Campaign patrol"): start time (default 1941-06-01T12:00), position (default 47.5N,5W), boat class (default `SSTypeVIIC`), traffic radius (default 200 km) |
-| `--debug` | window: allow the debug panel of weather and time (Ctrl+F9; `debug-panel.md`) |
+| `--debug` | window: allow the debug panel of weather and time (Ctrl+F9; `debug-panel.md`) and the units' debug views (Ctrl+F10 labels, Ctrl+Shift+F10 list, Ctrl+Shift+F9 map reveal; `debug.md`) |
+| `--unit-labels compact\|detailed`, `--unit-list`, `--map-reveal [unit id]`, `--unit-range-km <km>` | headless: draw the units' debug labels, the unit list, the map reveal (with an id: the mouse on that unit) in the screenshot; range default 20 km (`debug.md`) |
 | `--markers` | show the debug marker poles over torpedoes and dived boats (window: Shift+F12) |
 | `--perf-overlay` | show the performance overlay (window: Ctrl+Shift+F12 toggles it; headless: drawn over the `--screenshot` after 30 timed frames of it); see "Performance overlay" |
 | `--bench "<steps>"` | window: the load benchmark, steps separated by `\|` (`launch:<menu script>`, `play:<n>`, `idle:<n>`, `save:<name>`, `menu`, `load:<name>`, `mem`, `exit`); `bench-…` lines on stdout (`load-benchmark/README.md`) |

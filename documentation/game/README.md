@@ -31,6 +31,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `multiplayer.md` | Multiplayer: joining by address, the lobby, the battle's start, lockstep on orders, resync, chat, results, headless battles. | touching multiplayer, the sim thread's lockstep, or anything that may break determinism. |
 | `patrols.md` | Campaign patrol, career patrols, debriefing. | changing a patrol's start, end or debriefing. |
 | `debug-panel.md` | Debug panel of weather and time (`--debug`, Ctrl+F9). | testing the renderer, sensors or sound at a chosen weather or hour. |
+| `debug.md` | Debug views of the units: labels in the 3D views, the unit list, the map reveal (career included); the debug aids together. | watching what the AI units do, or touching `opensh_sim::debug_view`. |
 | `memory.md` | Memory: how it is measured (`opensh-memtrack`), what each subsystem holds, the caps and budgets. | adding a cache, a GPU resource or anything that holds memory. |
 | `mission-lifetime.md` | What lives for the whole window and what for one mission. | adding state that must (not) survive a mission. |
 | `display-time.md` | Display time: the shown clock against the simulation clock. | touching interpolation, pause or time compression on screen. |

@@ -5,7 +5,8 @@ weather and hour while playing. It exists only when the game runs with `--debug`
 players cannot open it by accident); Ctrl+F9 then opens and closes it (unbound in the
 keyboard command tables of all three data sets). The panel draws at the top left over the
 original HUD or the interim text HUD (`opensh::debug_weather`, wired in
-`window/debug_weather.rs`).
+`window/debug_weather.rs`). The units' debug views (labels, list, map reveal) and the other
+debug aids: `debug.md`.
 
 ## What it shows
 

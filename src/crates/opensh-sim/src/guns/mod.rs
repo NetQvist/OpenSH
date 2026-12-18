@@ -342,6 +342,15 @@ impl Mount {
     pub fn site(&self) -> Option<u32> {
         self.site
     }
+
+    /// Seconds until the next round can leave (0: ready; a clip or a round loading
+    /// otherwise). Read by the debug view (`crate::debug_view`).
+    pub fn cooldown_s(&self) -> f64 {
+        if self.in_clip == 0 {
+            return f64::INFINITY;
+        }
+        self.cooldown.max(0.0)
+    }
 }
 
 /// Where a round ends.

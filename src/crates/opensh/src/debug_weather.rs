@@ -272,8 +272,8 @@ impl DebugPanel {
         out
     }
 
-    /// Draws the panel at the top left of `c` (font scale `scale`).
-    pub fn draw(&self, c: &mut OverlayCanvas, ctx: &PanelContext, scale: u32) {
+    /// Draws the panel at the top left of `c` (font scale `scale`); returns the y below it.
+    pub fn draw(&self, c: &mut OverlayCanvas, ctx: &PanelContext, scale: u32) -> i32 {
         let lines = self.lines(ctx);
         let s = scale.max(1);
         let cell = (GLYPH * s) as i32;
@@ -292,6 +292,7 @@ impl DebugPanel {
             };
             c.text(x + pad, y + pad + i as i32 * line, text, color, s);
         }
+        y + h
     }
 }
 

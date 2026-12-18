@@ -33,6 +33,7 @@ fn numbered(from: u64, n: u64) -> Published {
         combat: Arc::default(),
         mission: None,
         player_detected: false,
+        debug: None,
         compression: 1,
         effective: 1.0,
         paused: false,

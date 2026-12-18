@@ -20,6 +20,7 @@
 //! | `scratch` | reusable per-tick buffers: no state between ticks, not saved | core |
 //! | [`detail`] | detail levels for the units nobody can perceive | core |
 //! | [`debug`] | debug commands of the game's debug panel, applied as orders | core |
+//! | [`debug_view`] | read-only debug view of every unit's state for the overlays; never saved or fed back | core |
 //! | [`data`] | unit classes from the original data (`.sim`, `.cfg`) | physics |
 //! | [`physics`] | ship and submarine motion, engines, rudder, diving | physics |
 //! | [`supplies`] | fuel, compressed air, the air the crew breathes | physics |
@@ -69,6 +70,7 @@ pub mod crew;
 pub mod damage;
 pub mod data;
 pub mod debug;
+pub mod debug_view;
 pub mod deck_cargo;
 pub mod detail;
 pub mod event;

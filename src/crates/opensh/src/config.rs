@@ -14,8 +14,8 @@ use opensh_formats::ini::{Comments, Ini};
 use opensh_sim::realism::KEYS;
 use opensh_ui::hud::{SpottedKind, SpottingChoice};
 use opensh_ui::settings::{
-    AntiAliasing, FullScreenMode, GraphicsOptions, ModSelection, RealismModel, Settings,
-    ShadowQuality,
+    AntiAliasing, DebugLabels, DebugOptions, FullScreenMode, GraphicsOptions, ModSelection,
+    RealismModel, Settings, ShadowQuality,
 };
 
 /// File name inside the configuration folder.
@@ -188,6 +188,8 @@ pub fn to_text(s: &Settings) -> String {
     if s.replays.record {
         out += "\n[Replays]\nRecord=1\n";
     }
+    // OpenSH's debug views, written only when set.
+    out += &debug_text(&s.debug);
     // The chosen optional mods: `Folder=`, `<data profile>=<name>|<name>`.
     let m = &s.mod_options;
     if m.folder.is_some() || !m.chosen.is_empty() {
@@ -331,6 +333,49 @@ fn read_graphics(ini: &Ini, g: &mut GraphicsOptions) {
     *g = g.clone().sanitized();
 }
 
+/// The `[Debug]` section of `d` (empty when every entry is at its default).
+fn debug_text(d: &DebugOptions) -> String {
+    if *d == DebugOptions::default() {
+        return String::new();
+    }
+    let labels = match d.labels {
+        DebugLabels::Off => "Off",
+        DebugLabels::Compact => "Compact",
+        DebugLabels::Detailed => "Detailed",
+    };
+    format!(
+        "\n[Debug]\nEnabled={}\nUnitLabels={labels}\nUnitList={}\nMapReveal={}\nUnitRange={}\n",
+        flag(d.enabled),
+        flag(d.list),
+        flag(d.map_reveal),
+        d.range_km
+    )
+}
+
+/// Reads `[Debug]` into `d` (what is missing or malformed keeps its value).
+fn read_debug(ini: &Ini, d: &mut DebugOptions) {
+    let Some(sec) = ini.section("Debug") else {
+        return;
+    };
+    let flag = |key: &str, into: &mut bool| {
+        if let Some(v) = sec.get_bool(key) {
+            *into = v;
+        }
+    };
+    flag("Enabled", &mut d.enabled);
+    flag("UnitList", &mut d.list);
+    flag("MapReveal", &mut d.map_reveal);
+    match sec.get("UnitLabels").map(|v| v.trim().to_ascii_lowercase()) {
+        Some(v) if v == "off" || v == "0" => d.labels = DebugLabels::Off,
+        Some(v) if v == "compact" || v == "1" => d.labels = DebugLabels::Compact,
+        Some(v) if v == "detailed" || v == "2" => d.labels = DebugLabels::Detailed,
+        _ => {}
+    }
+    if let Some(km) = sec.get_i64("UnitRange") {
+        d.range_km = km.clamp(1, 500) as u32;
+    }
+}
+
 /// A window size `1280x720` (also `1280 x 720`); `None` when malformed or zero.
 pub fn parse_resolution(text: &str) -> Option<(u32, u32)> {
     let (w, h) = text
@@ -401,6 +446,7 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
     read_graphics(&ini, &mut s.video.graphics);
     boolean("Maps", "AttackAids", &mut s.maps.attack_aids);
     boolean("Replays", "Record", &mut s.replays.record);
+    read_debug(&ini, &mut s.debug);
     boolean("Sound", "Music", &mut s.audio.music);
     volume("Sound", "General", &mut s.audio.general);
     volume("Sound", "MusicVolume", &mut s.audio.music_volume);

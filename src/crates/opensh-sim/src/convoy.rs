@@ -350,6 +350,17 @@ impl ConvoyState {
         self.convoys.iter().map(Convoy::view).collect()
     }
 
+    /// The waypoints a convoy still has ahead, in order (the debug view's planned course,
+    /// `crate::debug_view`; empty once its route has ended).
+    pub fn route_ahead(&self, id: ConvoyId) -> Vec<DVec3> {
+        self.convoys.get(id.0 as usize).map_or(Vec::new(), |c| {
+            if c.finished {
+                return Vec::new();
+            }
+            c.route.iter().skip(c.next).map(|w| w.position).collect()
+        })
+    }
+
     /// One convoy.
     pub fn view(&self, id: ConvoyId) -> Option<ConvoyView> {
         self.convoys.get(id.0 as usize).map(Convoy::view)

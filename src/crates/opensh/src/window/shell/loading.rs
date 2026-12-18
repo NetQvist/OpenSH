@@ -290,6 +290,7 @@ impl Shell {
                 .interiors
                 .set_flood_water(self.settings.video.graphics.flood_water);
             game.map.attack_aids = self.settings.maps.attack_aids;
+            game.apply_debug_options(&self.settings.debug);
             game.view.outside_fov = crate::graphics::outside_fov(&self.settings.video.graphics);
             game.input.keymap = self.key_map();
             self.game = Some(game);

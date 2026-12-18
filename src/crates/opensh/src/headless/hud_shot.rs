@@ -189,6 +189,24 @@ impl HudShot {
                     .and_then(|p| opensh_sim::tdc::plot::attack_plot(&session.state, p)),
             );
             let _ = map.update(snap);
+            // `--map-reveal [unit]`: the debug reveal, the mouse on that unit.
+            if let Some(hover) = args.map_reveal.as_deref() {
+                let mut view = opensh_sim::debug_view::DebugView::capture(&session.state);
+                if let Some(p) = &session.patrol {
+                    view.offstage = std::sync::Arc::new(
+                        p.offstage(&session.state, crate::sim_thread::OFFSTAGE_RANGE_M),
+                    );
+                }
+                map.set_reveal(Some(std::sync::Arc::new(view)));
+                if let Ok(id) = hover.trim().parse::<u32>()
+                    && let Some(u) = snap.unit(opensh_sim::UnitId(id))
+                {
+                    let _ = map.draw(snap, &session.info, w, h, None);
+                    if let Some(at) = map.screen_position(u.position) {
+                        map.mouse_move(at);
+                    }
+                }
+            }
             let img = map
                 .draw(snap, &session.info, w, h, None)
                 .map(|(img, _)| img);

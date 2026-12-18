@@ -76,6 +76,7 @@ pub(crate) mod scene;
 mod shell;
 mod sim_link;
 mod stations;
+mod unit_debug;
 
 use hud_layer::HudLayer;
 use input::Input;
@@ -185,6 +186,10 @@ struct Game {
     memory: crate::memory::Periodic,
     /// The debug panel of weather and time (`--debug`, Ctrl+F9; `crate::debug_weather`).
     debug: crate::debug_weather::DebugPanel,
+    /// The units' debug views: labels, list, map reveal (`crate::unit_debug`).
+    unit_debug: crate::unit_debug::UnitDebugState,
+    /// The labels placed for the last frame's camera (`window/unit_debug.rs`).
+    unit_labels: Option<unit_debug::LabelFrame>,
     /// The last gramophone order with its number, handed to the sound every frame
     /// (`opensh_gamesound::gramophone`).
     gramophone: (u32, Option<opensh_gamesound::gramophone::GramophoneOrder>),

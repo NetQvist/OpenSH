@@ -412,6 +412,7 @@ impl Game {
                 self.mission = p.mission.clone();
             }
             self.detected = p.player_detected;
+            self.take_debug_view(p.debug.clone());
             self.mission_radio(&p.events);
             if !p.events.is_empty() {
                 self.log.extend(&p.events, Some(&p.snapshot));

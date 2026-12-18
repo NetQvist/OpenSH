@@ -24,7 +24,7 @@
 //! `chart` (the navigation map's tinted paper and cached marks layer), `overlays` (contacts,
 //! tracks, course, TDC, own boat), `drawings` (the tools' drawings), `symbols`, `text`,
 //! `palette` (colours), `places` (ports), `sites` (land sites and their designation as the
-//! deck gun's target). The public submodules: [`course`] the navigator,
+//! deck gun's target), `reveal` (the debug map reveal of every unit, `documentation/game/debug.md`). The public submodules: [`course`] the navigator,
 //! [`tools`] the plotting tools, [`view`] map geometry, [`terrain`] the chart's land and
 //! relief, [`grid`] the naval grid, [`contacts`] the crew's contacts, [`style`] `Maps.cfg`
 //! and the map art, [`font`] the bitmap fonts, [`draw`] the 2D raster, [`text_ids`] the
@@ -46,6 +46,7 @@ mod palette;
 mod places;
 mod render;
 mod reports;
+mod reveal;
 mod sensor_rings;
 mod sites;
 mod state;
@@ -58,6 +59,7 @@ pub mod tools;
 pub mod view;
 
 pub use reports::{NavAsk, load_patterns};
+pub use reveal::BANNER as REVEAL_BANNER;
 pub use sensor_rings::{SensorKind, SensorRing};
 
 use std::time::Instant;
@@ -321,6 +323,9 @@ pub struct MapState {
     plot: Option<opensh_sim::tdc::plot::AttackPlot>,
     /// The last rendered map, its buffer reused by the next render ([`MapState::render`]).
     out: Option<Canvas>,
+    /// The map reveal's debug view (`reveal`; `None`: off): every unit in play, drawn
+    /// whatever the crew knows.
+    reveal: Option<std::sync::Arc<opensh_sim::debug_view::DebugView>>,
 }
 
 /// A mission-frame position as a plane point.

@@ -111,6 +111,7 @@ impl MapState {
             size: DVec2::new(1280.0, 720.0),
             plot: None,
             out: None,
+            reveal: None,
         }
     }
 

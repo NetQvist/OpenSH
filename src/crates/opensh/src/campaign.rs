@@ -186,6 +186,65 @@ impl PatrolStreamer {
             .map(|(n, ids)| (n.as_str(), ids.as_slice()))
     }
 
+    /// The campaign's traffic within `radius_m` of the player's boat that is not in play,
+    /// where the campaign's dead reckoning had it at the last streaming update (the debug
+    /// map reveal, `documentation/game/debug.md`). Read only: the placements are the
+    /// campaign's deterministic ones (the same for any area asked), and that time's are
+    /// held already, so it changes nothing the patrol does.
+    pub fn offstage(
+        &self,
+        state: &SimState,
+        radius_m: f64,
+    ) -> Vec<opensh_sim::debug_view::OffstageGroup> {
+        let Some(player) = state.player() else {
+            return Vec::new();
+        };
+        let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+        let centre = origin
+            .offset(state.bodies[player.index()].position)
+            .wrapped()
+            .to_geo();
+        let t = self.time_at((self.next_update - STREAM_INTERVAL).max(0.0));
+        let area = opensh_campaign::Area::around(centre, radius_m);
+        let at = |east: f64, north: f64, up: f64| {
+            origin.delta_to(WorldPos(glam::DVec3::new(east, up, -north)))
+        };
+        self.campaign
+            .spawns_in(t, &area, self.seed)
+            .into_iter()
+            .filter(|g| !self.groups.contains_key(&g.key))
+            .map(|g| opensh_sim::debug_view::OffstageGroup {
+                category: match g.category {
+                    opensh_campaign::GroupCategory::Sea => "sea",
+                    opensh_campaign::GroupCategory::Air => "air",
+                    opensh_campaign::GroupCategory::Land => "land",
+                    opensh_campaign::GroupCategory::Other(_) => "other",
+                },
+                position: origin.delta_to(g.position),
+                course_deg: g.course_deg,
+                speed_kn: g.speed_kn,
+                units: g
+                    .units
+                    .iter()
+                    .map(|u| (u.name.clone(), u.class.clone()))
+                    .collect(),
+                route: g.route.iter().map(|w| at(w.long, w.lat, 0.0)).collect(),
+                side: g.units.get(g.command).map(|u| match u.side {
+                    1 => opensh_sim::state::Side::Allies,
+                    2 => opensh_sim::state::Side::Axis,
+                    _ => opensh_sim::state::Side::Neutral,
+                }),
+                name: g.name,
+            })
+            .collect()
+    }
+
+    /// When the last streaming update ran (simulation seconds; the debug view's
+    /// [`Self::offstage`] is asked again only then).
+    pub fn last_update(&self) -> f64 {
+        self.next_update - STREAM_INTERVAL
+    }
+
     /// Call after every tick with the tick's `events` and the interface's `requests`
     /// given with the tick's orders (`crate::sim_thread::SimControl::Patrol`): follows the
     /// other boats' torpedoes, runs a streaming update when one is due, carries out the

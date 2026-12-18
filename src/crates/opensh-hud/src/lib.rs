@@ -21,6 +21,7 @@
 //! | [`guns_ui`] | The gun stations: orders, the gun page, gun messages |
 //! | [`crew_ui`] | Crew and damage screen (F7) |
 //! | [`radar_page`] | The radar station page: the plan position indicator |
+//! | [`unit_debug`] | The units' debug labels in the 3D views and the unit list (`documentation/game/debug.md`) |
 //! | [`officer_gate`] | Which officer orders are carried out now, refusals by post |
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
@@ -37,3 +38,4 @@ pub mod periscope;
 pub mod radar_page;
 pub mod recognition_ui;
 pub mod tdc_panel;
+pub mod unit_debug;

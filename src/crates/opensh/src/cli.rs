@@ -68,9 +68,24 @@ pub struct Args {
     #[arg(long)]
     pub markers: bool,
     /// Window: allow the debug panel of weather and time (Ctrl+F9 opens it;
-    /// `documentation/game/debug-panel.md`).
+    /// `documentation/game/debug-panel.md`) and the units' debug views (Ctrl+F10,
+    /// Ctrl+Shift+F10, Ctrl+Shift+F9; `documentation/game/debug.md`).
     #[arg(long)]
     pub debug: bool,
+    /// Headless: the units' debug labels over the `--screenshot` (`compact` or
+    /// `detailed`; `documentation/game/debug.md`).
+    #[arg(long)]
+    pub unit_labels: Option<String>,
+    /// Headless: the unit list over the `--screenshot`.
+    #[arg(long)]
+    pub unit_list: bool,
+    /// Headless: the map reveal on a map station's `--screenshot`; with a unit number
+    /// (`--map-reveal 3`) the mouse is on that unit (its state and sensor ranges show).
+    #[arg(long, num_args = 0..=1, default_missing_value = "")]
+    pub map_reveal: Option<String>,
+    /// Headless: the range of the units' debug labels and list (km).
+    #[arg(long, default_value_t = 20.0)]
+    pub unit_range_km: f64,
     /// Seed for all simulation randomness.
     #[arg(long, default_value_t = 1)]
     pub seed: u64,

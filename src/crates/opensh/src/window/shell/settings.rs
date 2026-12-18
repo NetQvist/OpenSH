@@ -23,6 +23,7 @@ impl Shell {
                 .interiors
                 .set_flood_water(s.video.graphics.flood_water);
             g.map.attack_aids = s.maps.attack_aids;
+            g.apply_debug_options(&s.debug);
             // "Reset default action" (options) reaches the running game.
             g.spotting.set_defaults(s.spotting);
         }

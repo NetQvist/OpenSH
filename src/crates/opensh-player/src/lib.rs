@@ -11,6 +11,7 @@
 //! | [`attack`] | The attack stations' actions (notepad, lock, TDC, recognition manual) |
 //! | [`guns`] | The gun orders before they are resolved; the gun crews' menu orders |
 //! | [`reports`] | What the captain asks his officers for (supply and status reports, the sound man's orders) |
+//! | [`unit_debug`] | The debug text of a unit for the labels, the unit list and the map reveal |
 //! | [`view`] | Which camera is active (`ViewMode`), where it listens from (`Vantage`), the free camera's movement, the rooms' fixed eye points |
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
@@ -20,4 +21,5 @@ pub mod guns;
 pub mod messages;
 pub mod reports;
 pub mod text_ids;
+pub mod unit_debug;
 pub mod view;

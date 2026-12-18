@@ -109,6 +109,7 @@ impl MapState {
                 self.draw_tdc(&mut c, &p, snap);
             }
         }
+        self.draw_reveal(&mut c, &p, snap);
         self.draw_own(&mut c, &p, screen);
         self.draw_drawings(&mut c, &p, info);
         self.draw_pending(&mut c, &p);

@@ -446,6 +446,11 @@ impl Game {
             gun_hand: crate::gun_hand::GunHand::default(),
             memory: crate::memory::Periodic::new(MEMORY_REPORT_INTERVAL),
             debug: crate::debug_weather::DebugPanel::new(args.debug, &info),
+            unit_debug: crate::unit_debug::UnitDebugState::new(
+                args.debug,
+                &opensh_ui::settings::DebugOptions::default(),
+            ),
+            unit_labels: None,
             gramophone: (0, None),
         }
     }

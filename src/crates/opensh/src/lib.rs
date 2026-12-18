@@ -25,6 +25,7 @@
 //! | [`interp`] | Pose interpolation between two snapshots |
 //! | [`remote_cam`] | The remote camera riding behind the player's weapons in flight |
 //! | [`spotting`] | When the contact dialog opens and what its answers do |
+//! | [`unit_debug`] | The units' debug views: labels, unit list, map reveal; their keys and settings |
 //! | [`text_ids`] | `opensh_player::text_ids` re-exported: ids of the lines the game and the maps show (the data's, else our own) |
 //! | [`interior`] | The boat's rooms: the station's room and eye point, mouse look, the gauges from the boat |
 //! | [`view`] | External, bridge, gun, periscope and UZO cameras (camera-relative `f64` origin) |
@@ -107,6 +108,7 @@ pub use opensh_present::sinking;
 pub mod sky;
 pub mod sonar_watch;
 pub mod spotting;
+pub mod unit_debug;
 pub use opensh_player::text_ids;
 pub use opensh_present::station_eye;
 pub mod view;

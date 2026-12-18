@@ -35,32 +35,34 @@ impl Game {
         }
     }
 
-    /// Draws the open debug panel over `c`.
+    /// Draws the open debug panel over `c`; returns the y below it (0 when closed).
     pub(super) fn draw_debug_panel(
         &self,
         c: &mut opensh_render::overlay::OverlayCanvas,
         snap: &Snapshot,
-    ) {
+    ) -> i32 {
         if !self.debug.open {
-            return;
+            return 0;
         }
         let label = self.info.clock_label();
         let ctx = PanelContext::of(snap, &self.info, &label);
         let scale = if c.height() >= 1000 { 2 } else { 1 };
-        self.debug.draw(c, &ctx, scale);
+        self.debug.draw(c, &ctx, scale)
     }
 
-    /// `image` (the text HUD's) with the open debug panel blended over it.
+    /// `image` (the text HUD's) with the open debug panel and the units' debug views
+    /// blended over it.
     pub(super) fn with_debug_panel(
         &self,
         mut image: opensh_render::RgbaImage,
         snap: &Snapshot,
     ) -> opensh_render::RgbaImage {
-        if !self.debug.open {
+        if !self.debug.open && !self.unit_debug_shown() {
             return image;
         }
         let mut c = opensh_render::overlay::OverlayCanvas::new(image.width, image.height);
-        self.draw_debug_panel(&mut c, snap);
+        let top = self.draw_debug_panel(&mut c, snap);
+        self.draw_unit_debug(&mut c, snap, top);
         for (d, s) in image
             .pixels
             .chunks_exact_mut(4)

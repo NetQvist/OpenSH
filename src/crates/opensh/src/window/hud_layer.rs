@@ -650,7 +650,7 @@ impl Game {
             // is not bound beyond its frame) and the F1 list.
             self.hud.buttons.clear();
             let own_book = self.attack.book.open && !self.book_page_bound();
-            if own_book || self.hud.help || self.debug.open {
+            if own_book || self.hud.help || self.debug.open || self.unit_debug_shown() {
                 let mut c = opensh_render::overlay::OverlayCanvas::new(w, h);
                 if own_book {
                     self.attack.book.prepare(vfs);
@@ -675,7 +675,9 @@ impl Game {
                 if self.hud.help {
                     hud::draw_help(&mut c, self.log.messages(), 2, (f64::from(h) * 0.83) as i32);
                 }
-                self.draw_debug_panel(&mut c, snap);
+                // The labels under the panels, the list below the weather panel.
+                let top = self.draw_debug_panel(&mut c, snap);
+                self.draw_unit_debug(&mut c, snap, top);
                 renderer.set_overlay(Some(c.image()));
             } else {
                 renderer.set_overlay(None);

@@ -341,6 +341,15 @@ impl Escort {
         }
     }
 
+    /// The debug view's reading of the attack run (`crate::debug_view`, read only): whether
+    /// the escort is running out past its lead point for the next run, and how many of its
+    /// launchers are still reloading at `tick`.
+    pub(crate) fn debug_run(&self, tick: Tick) -> (bool, usize) {
+        let opening = matches!(self.phase, Phase::Opening(..));
+        let reloading = self.reloads.iter().filter(|&&r| tick < r).count();
+        (opening, reloading)
+    }
+
     /// Sets the row hunting `target` at `datum` (unit tests of other modules).
     #[cfg(test)]
     pub(crate) fn force_hunt(&mut self, target: UnitId, datum: DVec3) {

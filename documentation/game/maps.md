@@ -27,6 +27,7 @@ shows); the 3D view keeps running underneath. Sources: `notes/manual/sensors-and
 | `opensh-map/src/grid.rs` | Naval grid (`opensh_campaign::grid`): lines in three strengths, labels by zoom; the fine net of the close zooms; prime meridian and equator |
 | `opensh-map/src/contacts.rs` | `ContactBook`: the crew's contacts with the time of their last fix; grouping |
 | `opensh-map/src/sites.rs` | The land sites' marks and their designation as the deck gun's target |
+| `opensh-map/src/reveal.rs` | The debug map reveal (Ctrl+Shift+F9 with `--debug`): every unit, the convoys and the career's traffic not in play, the hovered unit's sensors and state; not the crew's knowledge (`game/debug.md`) |
 | `opensh-map/src/draw.rs` | `Canvas`: anti-aliased lines, circles, discs, convex polygons, text over an RGBA image |
 
 **Geometry.** Map positions are mission-frame plane points (east, north) in metres; the

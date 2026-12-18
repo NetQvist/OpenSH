@@ -162,6 +162,8 @@ pub(super) fn screenshot(
         sun,
         shot.as_ref(),
     )?;
+    // `--unit-labels`, `--unit-list`: the units' debug views over it.
+    unit_debug_overlay(&mut image, args, (session, &snap), &frame, !world_hidden);
     // `--hull-cut`: the player's boat's cut against the sea over it.
     if args.hull_cut
         && let Some(cut) = player.and_then(|id| scene.effects.last_cut(id))

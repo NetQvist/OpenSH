@@ -535,6 +535,7 @@ impl MapState {
             || !self.tools.pending.is_empty()
             || self.tool_help
             || !self.original_tools
+            || self.reveal.is_some()
     }
 
     /// Mouse wheel: zoom around the cursor (`lines` > 0 = closer).

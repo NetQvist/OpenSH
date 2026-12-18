@@ -71,3 +71,81 @@ pub(super) fn flown_pennants(
     world.prepare_pennants(renderer, vfs, &names);
     Ok(names)
 }
+
+/// The units' debug labels (`--unit-labels`, where the 3D view `shown`) and list
+/// (`--unit-list`) blended over the still `image`, for the frame's camera
+/// (`documentation/game/debug.md`).
+pub(super) fn unit_debug_overlay(
+    image: &mut RgbaImage,
+    args: &Args,
+    (session, snap): (&Session, &Snapshot),
+    frame: &crate::view::ViewFrame,
+    shown: bool,
+) {
+    use opensh_hud::unit_debug as ud;
+    use opensh_player::unit_debug::Detail;
+    let detail = args
+        .unit_labels
+        .as_deref()
+        .and_then(Detail::parse)
+        .filter(|_| shown)
+        .unwrap_or(Detail::Off);
+    let banner = !shown && args.map_reveal.is_some();
+    if detail == Detail::Off && !args.unit_list && !banner {
+        return;
+    }
+    let view = opensh_sim::debug_view::DebugView::capture(&session.state);
+    let (w, h) = (image.width, image.height);
+    let scale = if h >= 1000 { 2 } else { 1 };
+    let mut c = opensh_render::overlay::OverlayCanvas::new(w, h);
+    let eye = frame.origin + frame.camera.position.as_dvec3();
+    let range = args.unit_range_km.max(0.1) * 1000.0;
+    if detail != Detail::Off {
+        let input = ud::UnitInput {
+            snap,
+            view: &view,
+            position_of: &|_| None,
+            from: eye,
+            range,
+        };
+        let units = ud::label_units(&input, detail);
+        let proj = ud::Projector::new(&frame.camera, frame.origin, (w, h));
+        let ls = ud::label_scale(h);
+        let placed = ud::layout(&units, &proj, ls);
+        ud::draw_labels(&mut c, &units, &placed, &proj, ls);
+    }
+    let s = scale as i32;
+    let mut top = 8 * s;
+    if banner {
+        top = ud::draw_banner(&mut c, (8 * s, top), scale) + 2 * s;
+    }
+    if args.unit_list {
+        let from = snap
+            .player
+            .as_ref()
+            .and_then(|p| snap.unit(p.id))
+            .map_or(eye, |u| u.position);
+        let input = ud::UnitInput {
+            snap,
+            view: &view,
+            position_of: &|_| None,
+            from,
+            range,
+        };
+        let rows = ud::list_rows(h, top, scale);
+        ud::draw_unit_list(&mut c, &ud::list_lines(&input, rows), (8 * s, top), scale);
+    }
+    for (d, s) in image
+        .pixels
+        .chunks_exact_mut(4)
+        .zip(c.image().pixels.chunks_exact(4))
+    {
+        let a = u32::from(s[3]);
+        if a == 0 {
+            continue;
+        }
+        for (dc, sc) in d.iter_mut().zip(s).take(3) {
+            *dc = ((u32::from(*sc) * a + u32::from(*dc) * (255 - a)) / 255) as u8;
+        }
+    }
+}

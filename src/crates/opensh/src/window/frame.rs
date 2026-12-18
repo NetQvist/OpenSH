@@ -96,6 +96,7 @@ impl Game {
             opensh_hud::game_hud::aim_camera(&mut frame.camera, a.rect, w, h);
         }
         self.update_hover(&poses, &frame);
+        self.place_unit_labels(&snap, &poses, &frame, (w, h));
         // The interface sounds asked for since the last frame (clicks, dial turns).
         let ui_sounds = self
             .hud

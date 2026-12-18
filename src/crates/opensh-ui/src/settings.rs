@@ -553,6 +553,8 @@ pub struct Settings {
     pub maps: MapOptions,
     /// OpenSH's replay options (`[Replays]`).
     pub replays: ReplayOptions,
+    /// OpenSH's debug views (`[Debug]`).
+    pub debug: DebugOptions,
     /// The chosen optional mods (`[ModOptions]`, the mod options page).
     pub mod_options: ModSelection,
 }
@@ -575,6 +577,48 @@ pub struct ReplayOptions {
     /// Record every game the window plays as a replay (`Record`, off by default;
     /// `documentation/game/replays.md`).
     pub record: bool,
+}
+
+/// How much the units' debug labels say (`[Debug] UnitLabels`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DebugLabels {
+    /// No labels.
+    #[default]
+    Off,
+    /// Who, and what it does.
+    Compact,
+    /// Every line.
+    Detailed,
+}
+
+/// OpenSH's own debug views (`[Debug]` of the settings file, no page edits them;
+/// `documentation/game/debug.md`): the units' labels in the 3D views, the unit list and the
+/// map reveal. All off by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DebugOptions {
+    /// The debug keys work without `--debug` (`Enabled`, off by default); the other
+    /// entries take effect only then.
+    pub enabled: bool,
+    /// The labels at the start of a game (`UnitLabels` = `Off`, `Compact`, `Detailed`).
+    pub labels: DebugLabels,
+    /// The unit list at the start of a game (`UnitList` 0/1).
+    pub list: bool,
+    /// The map reveal at the start of a game (`MapReveal` 0/1).
+    pub map_reveal: bool,
+    /// The labels' and the list's range in km (`UnitRange`, 1..=500; default 20).
+    pub range_km: u32,
+}
+
+impl Default for DebugOptions {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            labels: DebugLabels::Off,
+            list: false,
+            map_reveal: false,
+            range_km: 20,
+        }
+    }
 }
 
 /// OpenSH's own map options (`[Maps]` of the settings file; no page edits them yet).

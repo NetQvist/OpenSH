@@ -66,6 +66,9 @@ hand OpenSH's own Fire, above) and `Cam_wheel_zoom` (the wheel: OpenSH's zoom ha
 | Shift+F12 | debug marker poles on / off | new |
 | Scroll Lock | the console (above) | yes (the data's `Console`; the console's commands are ours) |
 | Ctrl+F9 | with `--debug`: the debug panel of weather and time on / off; its keys: `debug-panel.md` | new (F9 and Shift+F9 are bound or ours; Ctrl+F9 is unbound in the command tables of all three sets) |
+| Ctrl+F10 | with `--debug` or `[Debug] Enabled`: the units' debug labels off, compact, detailed (`debug.md`) | new (F10 is bound without modifiers only in the command tables of all three sets) |
+| Ctrl+Shift+F10 | with `--debug` or `[Debug] Enabled`: the unit list on / off (`debug.md`) | new (as Ctrl+F10) |
+| Ctrl+Shift+F9 | with `--debug` or `[Debug] Enabled`: the map reveal on / off (`debug.md`) | new (F9 is bound without modifiers only in the command tables of all three sets) |
 | Ctrl+Shift+F12 | performance overlay on / off (also in the menus) | new (F12, Ctrl+F12 and Shift+F12 are bound in the command tables of all three sets, Ctrl+Shift+F12 in none) |
 | Numpad `+`/`−` | time compression up / down (above ×32 only on the navigation map) | yes |
 | Shift+`N` | OAE and GWX: the time-compression minimum (×128) on / off: contacts and the contact dialog no longer drop compression below it on the navigation map (`simulation/attention.md`); not in the data's command file (fixed key) | the packs' patch key |

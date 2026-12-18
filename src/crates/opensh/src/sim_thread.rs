@@ -106,6 +106,10 @@ pub enum SimControl {
     },
     /// The multiplayer lockstep's messages (`crate::net_game::lockstep`).
     Net(crate::net_game::NetControl),
+    /// Publish the units' debug view ([`Published::debug`]) with every snapshot, or stop
+    /// (the debug overlays and the map reveal, `documentation/game/debug.md`). Read only:
+    /// no order, never recorded or saved.
+    DebugView(bool),
     /// Stop the thread.
     Quit,
 }
@@ -126,6 +130,9 @@ pub struct Published {
     /// An enemy has the player's boat detected (`opensh_sim::attention::player_detected`):
     /// leaving the mission now is a surrender.
     pub player_detected: bool,
+    /// Every unit's state at the same tick for the debug overlays, while the game asks for
+    /// it ([`SimControl::DebugView`]); `None` otherwise.
+    pub debug: Option<Arc<opensh_sim::debug_view::DebugView>>,
     /// Requested compression.
     pub compression: u32,
     /// Achieved simulated seconds per wall second (0 while paused).
@@ -156,6 +163,9 @@ impl Published {
         }
         if self.mission.is_none() {
             self.mission = older.mission;
+        }
+        if self.debug.is_none() {
+            self.debug = older.debug;
         }
     }
 }
@@ -405,7 +415,16 @@ struct Runner {
     playback: Option<Box<crate::replay::Playback>>,
     /// The multiplayer lockstep ([`ReplayMode::Net`]).
     net: Option<Box<crate::net_game::Lockstep>>,
+    /// Publish the units' debug view ([`SimControl::DebugView`]).
+    debug_view: bool,
+    /// The career's traffic beyond the streaming radius for the debug view, and the
+    /// streaming update it was read at ([`crate::campaign::PatrolStreamer::offstage`]).
+    offstage: (f64, Arc<Vec<opensh_sim::debug_view::OffstageGroup>>),
 }
+
+/// The debug map reveal shows the career's traffic out to this range of the boat (metres).
+/// *Ours:* the North Atlantic's width around the boat.
+pub(crate) const OFFSTAGE_RANGE_M: f64 = 3_000_000.0;
 
 impl Runner {
     fn new(
@@ -445,6 +464,8 @@ impl Runner {
             recorder: None,
             playback: None,
             net: None,
+            debug_view: false,
+            offstage: (f64::NAN, Arc::default()),
         }
     }
 
@@ -468,6 +489,10 @@ impl Runner {
             SimControl::Pause(_) if following => {}
             SimControl::Pause(p) => self.paused = p || over,
             SimControl::Net(n) => self.net_control(n),
+            SimControl::DebugView(on) => {
+                self.debug_view = on;
+                self.urgent = true;
+            }
             SimControl::Limits(l) => {
                 self.limits = l;
                 // The minimum key changes the contacts' ceiling at once.
@@ -552,6 +577,7 @@ impl Runner {
             combat: Arc::new(crate::combat::CombatView::capture(&self.state, &events)),
             mission,
             player_detected: opensh_sim::attention::player_detected(&self.state),
+            debug: self.debug_view.then(|| Arc::new(self.debug_capture())),
             events,
             compression,
             effective: if paused { 0.0 } else { self.effective },
@@ -561,6 +587,20 @@ impl Runner {
         self.urgent = false;
         self.unpublished = false;
         crate::perf::sim_snapshot(perf);
+    }
+
+    /// The debug view now, with the career's traffic beyond the streaming radius (read
+    /// again once per streaming update).
+    fn debug_capture(&mut self) -> opensh_sim::debug_view::DebugView {
+        let mut view = opensh_sim::debug_view::DebugView::capture(&self.state);
+        if let Some(p) = &self.patrol {
+            let at = p.last_update();
+            if self.offstage.0.to_bits() != at.to_bits() {
+                self.offstage = (at, Arc::new(p.offstage(&self.state, OFFSTAGE_RANGE_M)));
+            }
+            view.offstage = Arc::clone(&self.offstage.1);
+        }
+        view
     }
 
     /// Orders the fatigue hold the data set's rule asks for at this compression (GWX:

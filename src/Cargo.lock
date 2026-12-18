@@ -1881,6 +1881,7 @@ dependencies = [
 name = "opensh-player"
 version = "0.1.0"
 dependencies = [
+ "glam",
  "opensh-assets",
  "opensh-core",
  "opensh-formats",
