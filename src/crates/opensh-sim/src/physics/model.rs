@@ -21,16 +21,6 @@ pub const TANH_90: f64 = 1.472_219_489_583_220_2;
 pub const PROPULSIVE_EFFICIENCY: f64 = 0.6;
 /// Added mass in surge as a fraction of the displacement (typical 5–10 %). *Tuning.*
 pub const ADDED_MASS: f64 = 0.1;
-/// Mass a submerged boat moves, as a share of its submerged displacement: the water in the
-/// free-flooding casing and tanks moves with it. *Historical*: Type VIIC total about 1070 t
-/// against 865 t submerged (`documentation/simulation/physics-review-submarine.md` item 6).
-pub const FREE_FLOODING_MASS: f64 = 1.24;
-/// Submerged drag of a submarine as a multiple of the power-derived one (the steady speeds
-/// are unchanged: the electric thrust scales with it). Observed (2026-12-12): a Type VIIC
-/// crash-diving from 10 kt surfaced is down to 6-7 kt within about 10 s of going under
-/// (`notes/observed/handling/diving.md`); the power-derived drag alone took over a minute. *Tuning*
-/// of the factor to that drop.
-pub const SUBMERGED_DRAG: f64 = 6.0;
 /// Time to 90 % speed from rest for units without power data (s). *Tuning.*
 pub const DEFAULT_T90: f64 = 90.0;
 /// Low-speed drag term `κ·u_f·u` (u_f in m/s): proportional to the quadratic coefficient,
@@ -50,45 +40,6 @@ pub const THROTTLE_RATE: f64 = 2.0;
 /// fit a speed 0.74-1.3 % under the fraction × flank (ahead standard reads 13, not
 /// 0.80 × 17 = 13.6; the map's waypoint labels at standard fit 13.45-13.5 kn).
 pub const STEADY_SPEED_SHARE: f64 = 0.99;
-/// Constant-power thrust of a submarine's electric motors (submerged): the thrust is the
-/// motors' power over the speed, `P_t/max(|u|, u_b)`, no more than at this speed (m/s, the
-/// bollard pull); the steady speeds are unchanged (thrust = drag at the ordered speed).
-/// *Tuning* (the surfaced value of the first flank observation, kept for the motors: the
-/// submerged fits of `notes/observed/handling/diving.md` were made with it).
-pub const BOLLARD_SPEED: f64 = 1.7;
-/// Thrust of a submarine's diesels (surfaced) below the ordered speed:
-/// `T(u_t)·(u_t/max(|u|, u_b))^n` with this `u_b` (m/s) and
-/// [`SURFACED_THRUST_EXPONENT`] `n`. *Tuning*, refit (2026-12-12) with [`SURFACED_DRAG`]
-/// and [`SURFACED_LOW_SPEED_DRAG`] to the observer's runs on the stock game at 1×, default
-/// realism, Type VIIC, 2026-12-12 (`notes/observed/handling/handling-response.md`: ahead flank from a
-/// standstill 1 kn at 3 s, 7 at 6 s, 10 at 10 s, 13 at 13 s, 15 at 18 s, 16 at 31 s, then 17;
-/// all stop from flank 8 kn at 30 s, 4 at 60 s, 2 at 150 s) and the agent's earlier series
-/// (`notes/observed/handling/orders.md`). Was 3.3 m/s with `n` = 1.75 on the power-derived drag
-/// alone, which coasted far too long (10 kn at 30 s after all stop).
-pub const SURFACED_BOLLARD_SPEED: f64 = 2.3;
-/// Exponent `n` of the surfaced thrust law, see [`SURFACED_BOLLARD_SPEED`] (1 = constant
-/// power). *Tuning* (was 1.75).
-pub const SURFACED_THRUST_EXPONENT: f64 = 1.0;
-/// A surfaced submarine's hull drag as a multiple of the power-derived one
-/// ([`SpeedDynamics::new`]); the steady speeds are unchanged (the thrust scales with it).
-/// *Tuning* to the observer's all-stop coast from flank (the observer's runs on the stock game at
-/// 1×, default realism, Type VIIC, 2026-12-12: 8 kn at 30 s, 4 kn at 60 s, still 2 kn at
-/// 150 s). The data's power (3 200 hp) and mass (761 t) at [`PROPULSIVE_EFFICIENCY`] give
-/// only 0.20 m/s² of drag at flank, and 10 kn 30 s after all stop; the observed coast needs
-/// about 0.33 m/s², an efficiency near 1 (`notes/observed/handling/handling-response.md`).
-pub const SURFACED_DRAG: f64 = 1.4;
-/// The low-speed drag term `u_f` (m/s, see [`LOW_SPEED_DRAG`]) of a surfaced submarine.
-/// *Tuning* with [`SURFACED_DRAG`] to the same coast (the slow tail: 4 kn at 60 s, 2 kn at
-/// 150 s; the ships' 0.3 m/s left 7 kn at 60 s).
-pub const SURFACED_LOW_SPEED_DRAG: f64 = 2.0;
-/// Seconds a submarine's electric motors take from no power to full power when they speed
-/// up: their power (∝ throttle³) rises by at most 1 / this per second, less what they give
-/// at once at the boat's speed (`handling::power_at_once`, as the merchants' ramp).
-/// *Tuning* to the observer's runs on the stock game at 1×, default realism, Type VIIC,
-/// 2026-12-12: standard to flank at 24 m stays at 6 kn on the gauge for 7 s, then 7 (the
-/// motors alone at the telegraph's rate took 4 s); a step settles in 15-30 s. The diesels
-/// have no ramp: from a standstill the boat gains 2 kn/s at once.
-pub const MOTOR_POWER_RAMP: f64 = 15.0;
 /// Speeds below this (m/s) with the engines stopped snap to zero.
 pub const REST_SPEED: f64 = 0.005;
 
@@ -120,8 +71,8 @@ pub const TURN_FROUDE_SLOPE: f64 = 1.15;
 /// coefficient), so a steady turn at drift ratio `L/R` runs at `1/√(1 + c·(L/R)²)` of the
 /// straight speed. *Historical calibration*: the VIIC's 1 min 10 s from flank and 2 min 23 s
 /// from slow to the reciprocal heading, hard over (with [`NOMOTO_K`]; the source gives no
-/// speed in the turn, only that the rpm drops). Was 3.0, then 4.0 with the observed
-/// surfaced thrust law ([`SURFACED_THRUST_EXPONENT`], 2026-12-12). Now 8.0, *fit* to the
+/// speed in the turn, only that the rpm drops). Was 3.0, then 4.0 with an observed
+/// surfaced thrust law (2026-12-12). Now 8.0, *fit* to the
 /// observed hard turn (`OpenSHData` wake/turn_flank, an agent playing the original stock
 /// game, 2026-12-13: a VIIC at 17 kn, 40° hard over, 14 kn after 10 s, 12 kn from 20 s on;
 /// model 14.9 / 12.4 / 12.1 kn at 10 / 20 / 60 s, test `hard_turn_at_flank_loses_speed`).
@@ -230,14 +181,35 @@ pub fn battery_cap(health: f64) -> f64 {
     health.clamp(0.0, 1.0)
 }
 
-/// Recharge rate on the bulk charge (share per second): flat to half in 2 h. The observer,
-/// 2026-12-12 (from empty: half in about 2 h, 80 % in about 4 h, full in about 5½ h).
+/// Recharge rate (share per second) of a boat whose data gives no motors' power or
+/// submerged range, so the charge law has no energy to fill ([`battery_energy`]): half in 2
+/// h, the observer's start (2026-12-12). *Ours* (a fallback only).
 pub const CHARGE_RATE: f64 = 0.5 / (2.0 * 3600.0);
-/// Above this charge the rate falls with the charge still missing (the tapering finish).
-pub const CHARGE_TAPER: f64 = 0.5;
-/// The finishing rate never falls below this share of [`CHARGE_RATE`]: fitted so the
-/// battery is full 5½ h after empty (80 % after 3.8 h; the observer, 2026-12-12).
-pub const CHARGE_FLOOR: f64 = 0.47;
+
+/// The battery's energy (J): what the motors draw running the data's submerged range at
+/// its range speed (`Ranges.Submerged`), the motors' rated power `power` (W) times r³·(1 +
+/// r) for the revolutions r that hold that speed against the submerged hull's `k·u·(1 + u)`
+/// (`r³ = v²(1 + v) / (V²(1 + V))`, `V` the motors' top speed `top`, m/s), times the hours
+/// it takes (twoteam/behaviour_spec_two_team.md 1.2, 1.3 (A), round 6: a stock-valued VIIC
+/// about 1.08 × 10¹⁰ J); 0 without the data.
+pub fn battery_energy(e: &super::params::Endurance, power: f64, top: f64) -> f64 {
+    if e.range <= 0.0 || e.speed <= 0.0 || power <= 0.0 || top <= 0.0 {
+        return 0.0;
+    }
+    let v = e.speed;
+    let r3 = v * v * (1.0 + v) / (top * top * (1.0 + top));
+    let r = r3.cbrt();
+    power * r3 * (1.0 + r) * e.range / v
+}
+
+/// The charge's power (W): half the motors' rated power `power` (W) times r times (r less
+/// the square of the charge `c`, its share of the full nominal capacity), none below 0
+/// (twoteam/behaviour_spec_two_team.md 1.3 (A), round 6). r is the charging diesel's
+/// revolutions over the motors' rated ones: ∛(P_d/P_e) for a diesel at full revolutions.
+pub fn charge_power(power: f64, r: f64, c: f64) -> f64 {
+    let c = c.clamp(0.0, 1.0);
+    (0.5 * power * r * (r - c * c)).max(0.0)
+}
 
 /// Battery drain (share per second) with the motors driving at the speed equivalent `v`
 /// (m/s; the motor throttle × the electric flank speed): `(v / u_ref)^`
@@ -280,14 +252,6 @@ pub fn electric_floor_drain(
     let n = f64::from(screws.max(1));
     let each = motors / n;
     floor.max(each) + each * (n - 1.0)
-}
-
-/// Battery recharge rate (share per second) at charge `soc`: [`CHARGE_RATE`], tapering
-/// above [`CHARGE_TAPER`] in proportion to the charge still missing (floor
-/// [`CHARGE_FLOOR`]).
-pub fn battery_charge(soc: f64) -> f64 {
-    let taper = ((1.0 - soc) / (1.0 - CHARGE_TAPER)).clamp(CHARGE_FLOOR, 1.0);
-    CHARGE_RATE * taper
 }
 
 /// Involuntary speed loss in waves: share of the maximum speed lost per `H_s²/L` (m) in
@@ -335,13 +299,13 @@ pub struct SpeedDynamics {
     /// Turn drag coefficient c ([`TURN_SPEED_LOSS`] by default; per type).
     pub turn_drag: f64,
     /// Constant-power thrust below the ordered speed, capped at this speed (m/s; the
-    /// bollard pull, [`BOLLARD_SPEED`] for submarines); 0 = thrust ∝ rpm² (ships).
+    /// bollard pull); 0 = thrust ∝ rpm² (ships).
     pub bollard: f64,
     /// The bollard speed scales with the ordered speed (`bollard` is then the one at flank):
     /// every order pulls the same multiple of its steady thrust from rest.
     pub bollard_follows_order: bool,
     /// Exponent of the thrust law below the ordered speed (1 = constant power; see
-    /// [`thrust_at`](Self::thrust_at) and [`SURFACED_THRUST_EXPONENT`]).
+    /// [`thrust_at`](Self::thrust_at)).
     pub thrust_exponent: f64,
     /// Share of the thrust the screws give (0..1; 1 by default): a submarine's plant at part
     /// power in the changeover, or screws out of the water.

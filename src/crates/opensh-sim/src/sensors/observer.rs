@@ -83,6 +83,8 @@ struct Observer<'a> {
     cap: f64,
     min_range: f64,
     min_height: f64,
+    /// Its record's `MinSurface` (m²; 0 in every visual record, as read).
+    min_surface: f64,
     sensitivity: f64,
     /// The player's watch's set record (the bridge watch's or the periscope's).
     set: detect::CrewRecord,
@@ -141,9 +143,9 @@ impl<'a> Observer<'a> {
         };
         // The eye's band: its set's range (the data's long contact range without a set).
         let cap = unit_eye_cap(state, observer, through_periscope);
-        let (min_range, min_height, sensitivity) = match own_eye.flatten() {
-            Some(e) => (e.band.0, e.min_height, e.sensitivity),
-            None => (cfg.ai_min_range, cfg.ai_min_height, cfg.ai_sensitivity),
+        let (min_range, min_height, min_surface, sensitivity) = match own_eye.flatten() {
+            Some(e) => (e.band.0, e.min_height, e.min_surface, e.sensitivity),
+            None => (cfg.ai_min_range, cfg.ai_min_height, 0.0, cfg.ai_sensitivity),
         };
         let set = if through_periscope {
             cfg.periscope
@@ -172,6 +174,7 @@ impl<'a> Observer<'a> {
             cap,
             min_range,
             min_height,
+            min_surface,
             sensitivity,
             set,
             waves,
@@ -254,6 +257,12 @@ fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> O
             sea_state: ob.observer_sea,
         },
         area: s.shape.area(tb, ob.body.position, 1.0),
+        seen: if ob.ai_observer {
+            s.seen.area(tb, ob.body.position, ob.min_height)
+        } else {
+            0.0
+        },
+        min_surface: ob.min_surface,
         target_speed: tb.speed,
         own_speed: ob.body.speed,
         target_share: speed_share(look.state, UnitId(t as u32), tb.speed),
@@ -270,12 +279,18 @@ fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> O
         // (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A)); its sectors
         // are read as all round.
         let bearing = d.x.atan2(-d.z) - ob.body.heading;
-        let time = look.tick.0 as f64 * DT;
         let all_round = [(0.0, ob.set.sectors)];
+        let beam = look
+            .state
+            .sensors
+            .watch_beams
+            .get(ob.observer.index())
+            .copied()
+            .unwrap_or_default();
         let open = ob.unlimited
             || !ob.set.sweeping()
             || detect::in_sweep_window(
-                time,
+                &beam,
                 ob.set.sweep_period,
                 ob.set.sweep_arc,
                 &all_round,

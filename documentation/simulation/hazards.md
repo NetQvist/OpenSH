@@ -47,7 +47,12 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   comes within the mine's body radius (from `NavalMine.dat`, 1.91 m) of the hull's
   outline (length × beam) across: the swept width is the beam and the mine (OAE VIIC 5.3 +
   3.8 = 9.1 m), not a wider trigger radius, and a mine just below the keel stays (the
-  *observed* reading). **Everyone is hurt, only the field's dates matter** (twoteam/behaviour_spec_two_team.md 11.2 (A); a net still acts by side). The **depth band** is centred on
+  *observed* reading). The specification's touch is different (twoteam/behaviour_spec_two_team.md 11.2
+  (A), round 5): the boat's or ship's `.zon` collision spheres (stock VIIC: 19 along the
+  centre line, radii about 0.7–3.3 m, none for the tower) against the mine model's own
+  surface; it makes contacts rarer and does not explain the observed surfaced hits (A?).
+  Not built: the spheres are read (`opensh_assets::unit::gun_zones::collision_spheres`) but
+  not yet placed in model space for hulls. **Everyone is hurt, only the field's dates matter** (twoteam/behaviour_spec_two_team.md 11.2 (A); a net still acts by side). The **depth band** is centred on
   `HeightIntervalMin` and as thick as the Min-Max gap (a field set -15 to -4 m lies 9.5 to
   20.5 m down, so surfaced boats pass over; 11.2 (A)). **Blasts trigger mines too**
   (`blast_triggers`, after the escorts' tick): a depth charge within its `range`, a torpedo

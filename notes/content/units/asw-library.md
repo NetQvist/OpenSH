@@ -45,8 +45,9 @@ explosion range m, impulse; the torpedo's impulse is 2000).
 
 The charges' damage records (`AmmoDamageInfo` in the library's damage-zone files, under the
 charge's node id; read by OpenSH's `AswLibrary::load` and `AirLibrary::load`, 2026-12-12),
-with OpenSH's hull-damage edge `MinRadius + 0.183 × (MaxRadius − MinRadius)`
-(`documentation/simulation/damage.md` Damage, Shock):
+with OpenSH's hull-damage edge for ships `MinRadius + 0.183 × (MaxRadius − MinRadius)`
+(boats take the 1 / s² fall-off of twoteam/behaviour_spec_two_team.md 6.5 (A);
+`documentation/simulation/damage.md` Damage, Shock):
 
 | Set | Charge | Effect | `MinRadius` | `MaxRadius` | Edge | Range | Impulse |
 |-----|--------|--------|------------:|------------:|-----:|------:|--------:|
@@ -113,6 +114,7 @@ sonar factors: `../rules/sensors.md`.
 ## Open questions
 
 - What the named sets' `Sensitivity` and the boat's `RPMDetLevel` scale.
-- How the original shapes the fall between `MinRadius` and `MaxRadius` (OpenSH: linear to
-  0.183 of the way, fitted to the observer's stock figures).
+- ~~How the original shapes the fall between `MinRadius` and `MaxRadius`~~: answered,
+  twoteam/behaviour_spec_two_team.md 6.5 (A), round 5 (1 / s², s from 1 to 4 between the
+  radii). OpenSH's ships keep the linear fit to 0.183 of the way (an open question).
 - How the original uses the throw `ranges` (one per thrower position, or a choice).

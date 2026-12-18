@@ -248,6 +248,8 @@ pub(super) fn start_weather(
     origin: WorldPos,
 ) {
     state.sensors.sky = sky_clock(start_utc, origin, &weather);
+    // The light table the detection rules read (`sensors::daylight::envlight`).
+    state.sensors.sea_type = h.sea_type;
     state.sensors.environment.visibility = weather_visibility(&weather);
     // The weather changes from here by the header's rules (`weather`).
     state.weather = Some(

@@ -293,8 +293,9 @@ pub struct Flare {
 pub const FLARE_TIME: f64 = 32.0;
 /// Radius it lights (m). *Guess.*
 pub const FLARE_RADIUS: f64 = 1500.0;
-/// Share of the night's darkness it takes away at its centre (0..1; falls to 0 at the
-/// radius). *Guess.*
+/// The light it adds to a target within [`FLARE_RADIUS`] (luminance × intensity, undimmed
+/// inside the radius, none beyond: twoteam/ai_escorts_spec_two_team.md 2.4 "The light on
+/// the target" (A); the value a *guess*).
 pub const FLARE_LIGHT: f64 = 0.7;
 /// Contact bombs deeper than this are gone without effect (m). *Guess* (the data's
 /// 2500 m detonation depth reads as "never").
@@ -461,16 +462,15 @@ impl AswState {
         &self.flares
     }
 
-    /// Light from star shells at `position` (0..[`FLARE_LIGHT`]).
+    /// Light from star shells at `position`: [`FLARE_LIGHT`] from each burning shell within
+    /// [`FLARE_RADIUS`] (each adds its own; 2.4 (A)).
     pub fn illumination(&self, position: DVec3, tick: Tick) -> f64 {
         self.flares
             .iter()
             .filter(|f| f.until > tick)
-            .map(|f| {
-                let d = (f.position - position).x.hypot((f.position - position).z);
-                FLARE_LIGHT * (1.0 - d / FLARE_RADIUS).max(0.0)
-            })
-            .fold(0.0, f64::max)
+            .filter(|f| (f.position - position).x.hypot((f.position - position).z) <= FLARE_RADIUS)
+            .map(|_| FLARE_LIGHT)
+            .sum()
     }
 
     /// The doctrine in force (the same in every year).
@@ -543,10 +543,10 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
     state.asw.library = Some(lib.clone());
     state.sensors.acoustic.config = crate::sensors::acoustic::AcousticConfig::load(vfs);
     state.sensors.visual = crate::sensors::VisualConfig::load(vfs);
-    // The light table of the sea region at the mission's origin (needs the sky clock).
-    state.sensors.env_light = state.sensors.sky.and_then(|c| {
-        let geo = c.origin.to_geo();
-        crate::sensors::daylight::envlight::EnvLight::load(vfs, geo.lat, geo.lon)
+    // The light table of the mission's `SeaType`, for the whole mission (with the sky
+    // clock; answers_round5_detect AI 2.6 (D, A)).
+    state.sensors.env_light = state.sensors.sky.and_then(|_| {
+        crate::sensors::daylight::envlight::EnvLight::load(vfs, state.sensors.sea_type)
     });
     state.asw.config = AswConfig::load(vfs);
     state.asw.date = date;

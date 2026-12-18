@@ -9,8 +9,8 @@ use super::*;
 /// hull's angle, [`vertical::stern_plane_share`]) and the hull's heave and pitch under the
 /// planes' forces, her weight and buoyancy and her own resistance ([`motion`]).
 ///
-/// `thrust`: the screws' thrust (N, signed) for the stern planes' share of it
-/// (twoteam/diving_spec_two_team.md 3.1 (A), `prop_fact`).
+/// `thrust`: both screws' push of the step before (N, signed) for the stern planes' wash
+/// (twoteam/diving_spec_two_team.md 3.1 (A), round 6, `prop_fact`).
 pub(super) fn step_vertical(
     p: &SubmarineParams,
     row: &mut Row,
@@ -58,8 +58,8 @@ fn setup<'a>(p: &'a SubmarineParams, row: &mut Row, body: &Body, hurt: &Hurt) ->
     use vertical as v;
     let ship = &p.ship;
     let vert = v::Vertical::new(
-        ship.mass,
-        p.submerged_mass,
+        p.surfaced_displacement(),
+        p.submerged_displacement(),
         ship.hull.length,
         ship.hull.beam,
     );
@@ -267,8 +267,7 @@ fn ballast(s: &Phase, row: &mut Row, hurt: &Hurt) {
     // line, or on the snorkel), whether the diesels drive or not, a damaged one at its
     // health's share (twoteam/diving_spec_two_team.md 5.4 (A)).
     if keel <= p.engines_line() || row.snorkelling {
-        let reserve = p.submerged_mass - p.ship.mass;
-        row.air = (row.air + DT * v::air_recharge(reserve) * hurt.compressor).min(1.0);
+        row.air = (row.air + DT * v::air_recharge(p.reserve()) * hurt.compressor).min(1.0);
     }
 }
 
@@ -461,70 +460,71 @@ const UD_FALLBACK: [f64; 2] = [0.1, 0.15];
 /// (*ours*: without it the planes would give nothing).
 const PLANE_DRAG_FALLBACK: f64 = 0.025;
 
-/// The hull's heave and pitch under the planes' forces, her weight and buoyancy, her
-/// righting and her own up-and-down resistance section by section; the planes' drag on her
-/// way; then the position, and the end of a blow or a crash dive
-/// (twoteam/diving_spec_two_team.md 3.1, 3.3, 9.3, 9.4 (A), round 4). No cap on the path
-/// angle or the vertical speed: she settles where the resistance meets the forces.
+/// The hull's heave, pitch and the forces' share along her axis: her weight (the `.sim`'s
+/// mass and all the water carried, at the centre of gravity) against the six sections'
+/// buoyancy by the band; each section's up-and-down resistance across her axis and the
+/// moment of its resistance ahead at its buoyancy's height; the planes at their places; then
+/// the position, and the end of a blow or a crash dive (twoteam/diving_spec_two_team.md
+/// 3.1, 3.3, 4.1, 9.3, 9.4, 9.5 (A), rounds 4 and 6). No cap on the path angle, the vertical
+/// speed or the pitch: she settles where the forces meet.
 fn motion(s: &Phase, trim: f64, row: &mut Row, body: &mut Body, hurt: &Hurt, thrust: f64) {
     use vertical as v;
-    let Phase {
-        p,
-        vert,
-        depth,
-        surfacing,
-        ..
-    } = *s;
+    let Phase { p, vert, depth, .. } = *s;
     let length = vert.length;
-    // The resistance lines and the planes are scaled by the `.sim`'s mass (the surfaced
-    // displacement where it gives none; 9.4 (A)); she heaves and pitches with a share of
-    // her submerged mass ([`v::HEAVE_MASS_SHARE`], fitted).
-    let m_hydro = p.ship.mass.max(1.0);
-    let heave = v::HEAVE_MASS_SHARE * vert.mass.max(1.0);
-    let inertia = heave * length * length / 12.0;
+    // The lines and the planes are scaled by the `.sim`'s mass (the surfaced displacement
+    // where it gives none; 9.4 (A)); she moves with that and all the water she carries
+    // (9.5 (A), round 6).
+    let m_lines = p.ship.mass.max(1.0);
+    let mass = v::moving_mass(p, vert.reserve * row.flood + trim);
+    let inertia = v::pitch_inertia(mass, length, p.submerged_depth());
     let u = body.speed;
     let (theta, q) = (body.pitch, row.pitch_rate);
     let (sin, cos) = theta.sin_cos();
     let cos = cos.max(0.1);
     // Her speed across her own axis, from the vertical speed and the speed along it.
     let wn = (body.vertical_speed - u * sin) / cos;
-    let (surfaced_draught, submerged_draught) = (p.surfaced_draught(), p.submerged_depth());
     let ud = if p.ship.drag_submerged.ud > 0.0 {
         [p.ship.drag_surfaced.ud, p.ship.drag_submerged.ud]
     } else {
         UD_FALLBACK
     };
-    // The hull's up-and-down resistance and the reserve buoyancy's spread along her, each
-    // section by its own keel depth (4.1, 9.4).
-    let (mut force, mut moment) = (0.0, 0.0);
-    let mut mean_under = 0.0;
-    let section_mass = m_hydro / v::HULL_SECTIONS as f64;
-    let band = p.band_keel(body);
-    for i in 0..v::HULL_SECTIONS {
-        let x = v::section_place(i, length);
-        let (wet, under) = v::section_band(band - x * sin, surfaced_draught, submerged_draught);
-        mean_under += under / v::HULL_SECTIONS as f64;
-        let coeff = (ud[0] + (ud[1] - ud[0]) * under) * wet;
-        let f = v::section_resistance(wn + q * x, coeff, section_mass);
-        force += f;
-        moment += f * x;
-        // The reserve buoyancy over the same band (4.1 (A)): a section deeper than the
-        // others holds more of it. Its sum is the whole hull's (the weight below, the
-        // sections' mean share); along the length it rights her near the surface.
-        moment += model::G * vert.reserve / v::HULL_SECTIONS as f64 * under * x * cos;
+    let k = v::ahead_coefficients(p);
+    // Each section: its buoyancy straight up at the middle of its immersed part, its
+    // up-and-down resistance across the axis and its resistance ahead's moment there, each
+    // cut so a step at most stops its own motion (4.1, 9.4 (A), round 6).
+    let (mut normal, mut moment, mut buoyancy) = (0.0, 0.0, 0.0);
+    for sec in v::sections_at(p, depth, theta) {
+        let lift = sec.buoyancy * model::G;
+        buoyancy += lift;
+        moment += lift * (sec.place * cos - sec.height * sin);
+        let vn = wn + q * sec.place;
+        let coeff = (ud[0] + (ud[1] - ud[0]) * sec.under) * sec.wet;
+        let f = v::no_overshoot(
+            v::section_resistance(vn, coeff, m_lines * sec.share),
+            vn,
+            mass * sec.share,
+            DT,
+        );
+        normal += f;
+        moment += f * sec.place;
+        let ahead = v::no_overshoot(
+            v::section_ahead(&sec, k) * u * (1.0 + u.abs()),
+            u,
+            mass * sec.share,
+            DT,
+        );
+        moment += sec.height * ahead;
     }
     // The planes: each pair along its own normal, the cross-flow at its place; the stern
-    // planes add the screws' thrust × `prop_fact` × sin δ; × their health; a small share
-    // out of the water (3.1 (A)). The force's part along her axis is their drag (9.3).
-    let places = [v::BOW_PLANE_PLACE * length, -v::STERN_PLANE_PLACE * length];
-    // Their height above the reference point: the bow planes at the surfaced waterline,
-    // the stern planes by the screws (*ours*, A? as their places).
-    let heights = [0.0, p.screws.map_or(-0.5 * surfaced_draught, |s| s[1])];
-    let (mut planes_up, mut axial) = (0.0, 0.0);
+    // planes add both screws' push × `prop_fact` × sin δ; × their health; the lift a small
+    // share out of the water, the wash not (3.1 (A), round 6). They push at the centre of
+    // gravity's height (no moment of their height); the part along her axis is their drag
+    // (9.3).
+    let mut axial = 0.0;
     for k in 0..2 {
         // The planes' angles are + = rise; the stern planes rise by pushing the stern down
         // (bow up), so their force acts the other way.
-        let x = places[k];
+        let (x, height) = p.plane_places[k].map_or((0.0, 0.0), |[x, y]| (x, y));
         let delta = if k == 1 {
             -row.planes[1]
         } else {
@@ -533,79 +533,41 @@ fn motion(s: &Phase, trim: f64, row: &mut Row, body: &mut Body, hurt: &Hurt, thr
         let drag = Some(p.dive_plane_drag[k])
             .filter(|d| *d > 0.0)
             .unwrap_or(PLANE_DRAG_FALLBACK);
-        let mut f = v::plane_force(v::cross_flow(u, wn + q * x, delta), drag, m_hydro);
-        if k == 1 {
-            f += thrust * p.dive_plane_prop_fact[1] * delta.sin();
-        } else {
-            f *= dive::bow_force(row.bow_out);
+        let mut lift = v::plane_force(v::cross_flow(u, wn + q * x, delta), drag, m_lines);
+        if k == 0 {
+            lift *= dive::bow_force(row.bow_out);
         }
-        let plane_depth = depth - x * sin - heights[k] * cos;
-        let wet = if plane_depth > 0.0 {
-            1.0
+        let plane_depth = depth - x * sin - height * cos;
+        if plane_depth <= 0.0 {
+            lift *= v::OUT_OF_WATER_SHARE;
+        }
+        let wash = if k == 1 {
+            thrust * p.dive_plane_prop_fact[1] * delta.sin()
         } else {
-            v::OUT_OF_WATER_SHARE
+            0.0
         };
         // The planesmen's manning scales it too, as before (*ours*: the crew model).
-        f *= hurt.planes.clamp(0.0, 1.0) * hurt.diving.clamp(0.0, 1.0) * wet;
+        let f = (lift + wash) * hurt.planes.clamp(0.0, 1.0) * hurt.diving.clamp(0.0, 1.0);
         let up = f * delta.cos();
-        planes_up += up;
-        force += up;
+        normal += up;
         moment += up * x;
         axial -= f * delta.sin();
     }
-    // The hull's righting: buoyancy at half the submerged draught against the weight at
-    // the `.sim`'s centre of gravity (3.3 (A); stock boats hold half their surfaced
-    // draught, which stands in where the data gives none).
-    let gc = if p.ship.gc_height > 0.0 {
-        p.ship.gc_height
-    } else {
-        0.5 * surfaced_draught
-    };
-    moment += v::righting_moment(vert.mass, submerged_draught, gc, theta);
-    // The reserve buoyancy over the band (4.1 (A)): the sections' mean share, the same
-    // the righting above counts; above her surfaced trim the hull out of the water.
-    let weight = if depth > 0.0 {
-        vert.reserve * (mean_under - row.flood) - trim
-    } else {
-        vert.buoyancy(depth, row.flood, trim)
-    };
-    let w = if depth < v::AWASH_DEPTH {
-        // Floating (deck not yet under): she settles on her waterplane, the planes adding
-        // their force to the buoyancy.
-        let rate = vert.drift(weight + planes_up / model::G);
-        model::lag(body.vertical_speed, rate, model::VERTICAL_TAU, DT)
-    } else {
-        let wn = wn + ((force + weight * model::G * cos) / heave - q * u) * DT;
-        u * sin + wn * cos
-    };
-    let mut q = q + moment / inertia * DT;
-    let mut pitch = theta + q * DT;
-    // Near the surface she pitches about her stern: the bow goes down no further than
-    // keeps the screws under, in a seaway under the troughs (the observer, 2026-12-13: the
-    // stern never rears out while the bow is still up). Hanging at the awash depth on her
-    // last reserve the waterplane keeps the hull within the afloat angle ([`v::afloat`]).
-    let mut down = v::stern_pitch_cap(depth, p.screws, hurt.sea.0);
-    let mut up = std::f64::consts::FRAC_PI_2;
-    if v::afloat(depth, row.flood, surfacing) {
-        let afloat = v::afloat_pitch(row.flood);
-        down = down.min(afloat);
-        up = afloat;
-    }
-    if pitch < -down {
-        pitch = -down;
-        q = q.max(0.0);
-    } else if pitch > up {
-        pitch = up;
-        q = q.min(0.0);
-    }
-    body.pitch = pitch;
+    // The weight at the centre of gravity against the sections' buoyancy (N, + = up).
+    let net = buoyancy - mass * model::G;
+    let wn = wn + ((normal + net * cos) / mass - q * u) * DT;
+    let w = u * sin + wn * cos;
+    let q = q + moment / inertia * DT;
+    body.pitch = theta + q * DT;
     row.pitch_rate = q;
     body.vertical_speed = w;
-    // The planes' drag on her way (9.3): her speed's own mass, as the engines'.
-    let m_speed = p.submerged_mass.max(p.ship.mass).max(1.0)
-        * model::FREE_FLOODING_MASS
-        * (1.0 + model::ADDED_MASS);
-    body.speed += axial / m_speed * DT;
+    // Along her axis: the planes' drag and the net weight's share (her ahead resistance and
+    // the screws' push are the engines' step, `step::surge`).
+    body.speed += (axial + net * sin) / mass * DT;
+    // With the engines stopped a crawl snaps to rest, as in `step::surge`.
+    if row.throttle == 0.0 && row.screw_watts.abs() < 1.0 && body.speed.abs() < model::REST_SPEED {
+        body.speed = 0.0;
+    }
     advance(body, true);
     if body.position.y > v::AWASH_DEPTH {
         body.position.y = v::AWASH_DEPTH;

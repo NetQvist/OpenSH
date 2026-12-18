@@ -9,6 +9,9 @@ pub use opensh_core::units::{KNOT, NAUTICAL_MILE};
 /// One (metric/shaft) horsepower in watts, for `eng_power` (data values match historical
 /// horsepower figures, e.g. 3200 for the Type VIIC diesels; Likely).
 pub const HORSEPOWER: f64 = 745.7;
+/// One long ton in kg: the `.sim`'s tonnes (`mass`, `displacement`) are long tons
+/// (twoteam/diving_spec_two_team.md 3.1, 9.5 (A), round 6: "about 1 016 kg").
+pub const LONG_TON: f64 = 1016.05;
 
 /// Main hull dimensions for hit boxes, sensors and effects.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -93,14 +96,17 @@ pub struct Propulsion {
     pub rpm: f64,
 }
 
-/// Raw `obj_Hydro` drag factors (`drag.LR` along the hull, `drag.UD` vertical); meaning
-/// Unknown, kept for later models.
+/// Raw `obj_Hydro` drag lines: `drag.LR` sideways, `drag.UD` up and down, `drag.FR` ahead
+/// (twoteam/diving_spec_two_team.md 9.4 (A): each times the boat's mass; `FR` only where an
+/// engine's power or top speed is 0).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct HydroDrag {
     /// `drag.LR`.
     pub lr: f64,
     /// `drag.UD`.
     pub ud: f64,
+    /// `drag.FR`.
+    pub fr: f64,
 }
 
 /// Surface ship parameters (also the surfaced part of a submarine).
@@ -111,7 +117,8 @@ pub struct ShipParams {
     /// Mast height above the waterline in metres (cfg `Mast`; `None` where the cfg has
     /// none, e.g. stock submarines).
     pub mast: Option<f64>,
-    /// Mass in kg (surfaced displacement).
+    /// Mass in kg: the `.sim`'s `mass`, else its surfaced displacement (submarines: long
+    /// tons, [`LONG_TON`]; twoteam/diving_spec_two_team.md 9.5 (A)), else the cfg's.
     pub mass: f64,
     /// Main propulsion (diesels/turbines) with `max_speed` = surfaced flank speed.
     pub propulsion: Propulsion,
@@ -211,9 +218,11 @@ pub struct Depths {
     /// `SurfaceDepth` (stock VIIC 5.8): the shallowest ordered depth (an order at or above
     /// it surfaces the boat). Not the gauge's surfaced reading ([`Depths::keel`]).
     pub surface: f64,
-    /// The gauge's datum: the surfaced draught, keel below the reference point (m), from
-    /// the boat's model (its hull's lowest point), else the data's draught
-    /// (`data::load_unit_class`; stock VIIC 4.53 from the model, cfg `Draft` 4.8).
+    /// The gauge's datum: the surfaced draught, keel below the reference point (m): the
+    /// `.sim`'s surfaced draught ([`SubmarineParams::surfaced_draught`]; stock VIIC 4.8), so
+    /// the band of the hull's buoyancy starts at the gauge's surfaced reading and a boat whose
+    /// `.sim` mass is her surfaced displacement rests at the reference point's depth 0
+    /// (twoteam/diving_spec_two_team.md 4.1 (A), round 6).
     pub keel: f64,
     /// Periscope depth (`PeriscopeDepth`; stock VIIC 12).
     pub periscope: f64,
@@ -288,8 +297,35 @@ pub struct SubmarineParams {
     pub ship: ShipParams,
     /// Electric propulsion with `max_speed` = submerged flank speed.
     pub electric: Propulsion,
-    /// Submerged mass in kg (submerged displacement).
+    /// Submerged mass in kg (the `.sim`'s submerged displacement, long tons).
     pub submerged_mass: f64,
+    /// The `.sim`'s surfaced displacement in kg (long tons; 0: [`ShipParams::mass`] stands
+    /// in). The band's buoyancy runs from it to [`SubmarineParams::submerged_mass`]
+    /// (twoteam/diving_spec_two_team.md 4.1 (A), round 6). Use
+    /// [`SubmarineParams::surfaced_displacement`].
+    pub surfaced_mass: f64,
+    /// The `.sim`'s surfaced draught (`obj_Hydro.Surfaced.draught`, m; 0 when it gives
+    /// none). Use [`SubmarineParams::surfaced_draught`].
+    pub sim_surfaced_draught: f64,
+    /// The `.sim`'s `obj_Hydro.fr_ratio`: the forward three hull sections' share of the
+    /// buoyancy and resistance (0: a half; twoteam/diving_spec_two_team.md 4.1 (A), round 6).
+    pub fr_ratio: f64,
+    /// The `.sim`'s `Propulsion.max_force`: with it each screw's push is capped at it times
+    /// the boat's weight over the screws (0: no cap; diving_spec 3.1 (A), round 6).
+    pub max_force: f64,
+    /// Where each pair of planes sits: [m forward of the centre of gravity (+ forward), m
+    /// above the model's origin], the model place of the pair's first part named in the
+    /// `.sim` (`Front_diveplane` / `Rear_diveplane` `Objects`). The pair pushes there along
+    /// the hull at the centre of gravity's height (its height only tells whether it is out
+    /// of the water); `None`: at the centre of gravity, no moment
+    /// (twoteam/diving_spec_two_team.md 3.1 (A), round 6).
+    pub plane_places: [Option<[f64; 2]>; 2],
+    /// The lowest point of the boat's model hull below the model's origin (m; `None` without
+    /// a believable hull). The gauge's datum is the data's surfaced draught
+    /// ([`Depths::keel`]); a renderer lowers the model by the difference so its lowest point
+    /// lies at the gauge's zero (diving_spec 4.1 (A), round 6: a VIIC model 4.53 m deep is
+    /// drawn about a quarter metre deeper than its origin suggests).
+    pub model_keel: Option<f64>,
     /// Depths.
     pub depths: Depths,
     /// Surfaced endurance (fuel), e.g. VIIC 6500 nm at 12 kt.
@@ -406,20 +442,68 @@ impl SubmarineParams {
         self.submerged_depth() + ENGINES_LINE_MARGIN
     }
 
-    /// The boat's surfaced draught (m): the hull's (cfg `Draft`, else the `.sim`'s
-    /// `Surfaced.draught`; twoteam/diving_spec_two_team.md 1.5 (A)).
+    /// The boat's surfaced draught (m): the `.sim`'s `Surfaced.draught`, else the hull's
+    /// (cfg `Draft`); one at or deeper than the submerged draught is cut to half of that
+    /// (twoteam/diving_spec_two_team.md 1.5, 3.3 (A), round 6).
     pub fn surfaced_draught(&self) -> f64 {
-        self.ship.hull.draught
+        let surfaced = if self.sim_surfaced_draught > 0.0 {
+            self.sim_surfaced_draught
+        } else {
+            self.ship.hull.draught
+        };
+        let submerged = self.submerged_depth();
+        if surfaced >= submerged {
+            0.5 * submerged
+        } else {
+            surfaced
+        }
+    }
+
+    /// The surfaced displacement (kg): the `.sim`'s, else the boat's mass.
+    pub fn surfaced_displacement(&self) -> f64 {
+        if self.surfaced_mass > 0.0 {
+            self.surfaced_mass
+        } else {
+            self.ship.mass
+        }
+    }
+
+    /// The submerged displacement (kg): the `.sim`'s, else
+    /// [`super::vertical::RESERVE_SHARE`] over the surfaced one.
+    pub fn submerged_displacement(&self) -> f64 {
+        let surfaced = self.surfaced_displacement();
+        if self.submerged_mass > surfaced {
+            self.submerged_mass
+        } else {
+            surfaced * (1.0 + super::vertical::RESERVE_SHARE)
+        }
+    }
+
+    /// The reserve of buoyancy (kg): submerged less surfaced displacement, the main
+    /// ballast's water when full (twoteam/diving_spec_two_team.md 2.1 (A)).
+    pub fn reserve(&self) -> f64 {
+        self.submerged_displacement() - self.surfaced_displacement()
+    }
+
+    /// The forward sections' share ([`SubmarineParams::fr_ratio`], a half when the data gives
+    /// none or an odd value).
+    pub fn forward_share(&self) -> f64 {
+        if self.fr_ratio > 0.0 && self.fr_ratio < 1.0 {
+            self.fr_ratio
+        } else {
+            0.5
+        }
     }
 
     /// The share of full the main ballast is ordered to for an ordered keel depth `ordered`
-    /// (m): (ordered − surfaced draught) / (1.2 × (submerged − surfaced draught)), between
-    /// empty and full (twoteam/diving_spec_two_team.md 2.3 (A)): deep orders fill it, orders
-    /// not much deeper than the hull leave it part full, one shallower than the surfaced
-    /// draught empties it.
+    /// (m): (ordered − surfaced draught) / (1.2 × submerged draught − surfaced draught),
+    /// between empty and full (twoteam/diving_spec_two_team.md 2.3 (A); the reading of
+    /// twoteam/answers_round6_hull.md r4test2 (A): Class600's 12 m gives (12 − 5.4) /
+    /// (1.2 × 14 − 5.4), about 0.58): deep orders fill it, orders not much deeper than the
+    /// hull leave it part full, one shallower than the surfaced draught empties it.
     pub fn ballast_share(&self, ordered: f64) -> f64 {
         let (surfaced, submerged) = (self.surfaced_draught(), self.submerged_depth());
-        let span = BALLAST_SHARE_SPAN * (submerged - surfaced);
+        let span = BALLAST_SHARE_SPAN * submerged - surfaced;
         if span <= 0.0 {
             return if ordered > surfaced { 1.0 } else { 0.0 };
         }
@@ -439,7 +523,7 @@ impl SubmarineParams {
     }
 }
 
-/// The span of the main ballast's ordered share: 1.2 × the gap between the two draughts
+/// The main ballast's ordered share is full at this many times the submerged draught
 /// ([`SubmarineParams::ballast_share`]; twoteam/diving_spec_two_team.md 2.3 (A)).
 pub const BALLAST_SHARE_SPAN: f64 = 1.2;
 

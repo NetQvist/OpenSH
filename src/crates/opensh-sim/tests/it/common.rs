@@ -4,6 +4,7 @@
 
 use glam::DVec3;
 
+use opensh_sim::physics::params::LONG_TON;
 use opensh_sim::physics::{
     Depths, Endurance, HullDims, HydroDrag, KNOT, NAUTICAL_MILE, Propulsion, ShipParams,
     SubmarineParams,
@@ -16,8 +17,8 @@ pub const HP: f64 = 745.7;
 /// The Type VIIC's surfaced draught: the `surface` depth of its [`Depths`].
 pub const SURFACE: f64 = 5.8;
 
-/// A Type VIIC-like boat without depths and endurance: 67.4 x 5.3 x 4.8 m, 761 t surfaced,
-/// 865 t submerged, 17.0 kt on diesel and 7.6 kt on electric.
+/// A Type VIIC-like boat without depths and endurance: 67.4 x 5.3 x 4.8 m, 761 long tons
+/// surfaced (the `.sim`'s `mass` 0), 865 submerged, 17.0 kt on diesel and 7.6 kt on electric.
 pub fn viic_hull() -> SubmarineParams {
     SubmarineParams {
         ship: ShipParams {
@@ -26,15 +27,23 @@ pub fn viic_hull() -> SubmarineParams {
                 beam: 5.3,
                 draught: 4.8,
             },
-            mass: 761.0e3,
+            mass: 761.0 * LONG_TON,
             propulsion: Propulsion {
                 max_speed: 17.0 * KNOT,
                 power: 3200.0 * HP,
                 rpm: 480.0,
             },
             // The stock VIIC `.sim`'s resistance lines and centre of gravity.
-            drag_surfaced: HydroDrag { lr: 0.3, ud: 0.1 },
-            drag_submerged: HydroDrag { lr: 0.2, ud: 0.15 },
+            drag_surfaced: HydroDrag {
+                lr: 0.3,
+                ud: 0.1,
+                fr: 0.0,
+            },
+            drag_submerged: HydroDrag {
+                lr: 0.2,
+                ud: 0.15,
+                fr: 0.0,
+            },
             gc_height: 2.4,
             ..ShipParams::default()
         },
@@ -43,11 +52,16 @@ pub fn viic_hull() -> SubmarineParams {
             power: 750.0 * HP,
             rpm: 290.0,
         },
-        submerged_mass: 865.0e3,
-        // The stock VIIC `.sim`'s submerged draught (the engines' line at 7.9 m), planes and
-        // screws.
+        submerged_mass: 865.0 * LONG_TON,
+        surfaced_mass: 761.0 * LONG_TON,
+        // The stock VIIC `.sim`'s draughts (the engines' line at 7.9 m), forward share,
+        // planes and screws.
+        sim_surfaced_draught: 4.8,
         submerged_draught: 6.4,
+        fr_ratio: 0.5,
         dive_plane_drag: [0.025, 0.025],
+        // The stock VIIC model's plane nodes (m forward of the origin, m above it).
+        plane_places: [Some([24.5, -2.52]), Some([-28.9, -2.23])],
         dive_plane_prop_fact: [0.0, 0.05],
         screw_count: 2,
         ..SubmarineParams::default()
@@ -79,7 +93,8 @@ pub fn viic_at(surface: f64, keel: f64) -> SubmarineParams {
     }
 }
 
-/// A plain test boat class named `boat`: 67.1 x 6.2 x 4.8 m, 17.0 / 7.6 kt, default depths.
+/// A plain test boat class named `boat`: 67.1 x 6.2 x 4.8 m, 17.0 / 7.6 kt, default depths,
+/// the stock VIIC's plane places.
 pub fn boat_class() -> UnitClass {
     UnitClass {
         name: "boat".into(),
@@ -91,7 +106,7 @@ pub fn boat_class() -> UnitClass {
                     beam: 6.2,
                     draught: 4.8,
                 },
-                mass: 761.0e3,
+                mass: 761.0 * LONG_TON,
                 propulsion: Propulsion {
                     max_speed: 17.0 * KNOT,
                     ..Propulsion::default()
@@ -103,6 +118,9 @@ pub fn boat_class() -> UnitClass {
                 ..Propulsion::default()
             },
             submerged_mass: 865.0e3,
+            // The planes push at their model nodes' places (none: at the centre of gravity,
+            // no moment); the stock VIIC's.
+            plane_places: [Some([24.5, -2.52]), Some([-28.9, -2.23])],
             ..SubmarineParams::default()
         }),
     }

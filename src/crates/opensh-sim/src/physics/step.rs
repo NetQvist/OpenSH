@@ -72,11 +72,9 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
     } = drive;
     init_row(row, body, &ship.telegraph, max_speed, p.keel_depth(body));
 
-    // Engines: diesels on the surface, electric motors below (no thrust on a flat battery);
-    // on the snorkel the diesels drive (the submerged hull's drag, at most 6 kt).
+    // Engines: diesels on the surface, electric motors below (no push on a flat battery);
+    // on the snorkel the diesels drive (the submerged hull's resistance).
     let immersion = screw_immersion(p, row, body);
-    let dynamics = submarine_dynamics(p, row, &hurt, &drive, immersion);
-    let h = &p.handling;
     // Rigged for silent running Ahead Slow is the most (the stock manual, p. 29; a crash
     // dive excepted, *ours*): an order above it (a speed order) is answered at Ahead Slow or
     // Slow Astern (`orders::silent_orders` rings the telegraph down); the order itself
@@ -121,33 +119,26 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
     // A crash dive rings ahead flank at the order: on the diesels full power until they
     // fade, then the motors at flank (twoteam/diving_spec_two_team.md 1.2, 4.1, 4.4 (A),
     // round 4); an ordinary dive leaves the telegraph as it is.
-    step_engine(
+    follow_telegraph(
         &ship.telegraph,
-        &dynamics,
         Plant {
             machinery: Machinery::Submarine,
-            // The electric motors raise their power gradually; the diesels at once.
-            power_ramp: (!(diesel_drive || row.snorkelling)).then_some(model::MOTOR_POWER_RAMP),
+            power_ramp: None,
             step_share: model::STEADY_SPEED_SHARE,
         },
         max_speed,
-        ship.hull.length,
         row,
-        body,
     );
     if let Some(ordered) = capped {
         (row.helm.telegraph, row.helm.ordered_speed) = ordered;
     }
     row.diesels = diesel_drive || row.snorkelling;
+    let cap = revolutions_cap(p, row, &hurt, &drive);
     // The shafts follow the plant's power at the throttle a second behind: they wind down
     // as the diesels fade and stand still while nothing drives her (the observer,
     // 2026-12-14); flat battery: nothing.
     let rated = p.rated_rpm(row.diesels);
-    let shaft_power = if dynamics.max_speed > 0.0 {
-        drive.power
-    } else {
-        0.0
-    };
+    let shaft_power = if cap > 0.0 { drive.power } else { 0.0 };
     let target = row.throttle.clamp(-1.0, 1.0) * shaft_power * rated;
     row.shaft_rpm = model::lag(row.shaft_rpm, target, dive::SHAFT_TAU, DT);
     row.declutched = drive.charge_half;
@@ -158,13 +149,8 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
     // A charge runs on the diesels in recharge mode; a diesel at half damage or more never
     // charges (twoteam/behaviour_spec_two_team.md 1.3 (A)): with one damaged the other
     // charges and drives, its charge following its screw's revolutions
-    // ([`charge_by_revolutions`]).
+    // ([`charge_revolutions`]).
     let charging = row.diesels && !row.standard_propulsion && hurt.diesels_charge;
-    let charge_share = if drive.charge_half || !charging {
-        1.0
-    } else {
-        charge_by_revolutions(p, row)
-    };
     // The battery drains from the moment the motors are engaged.
     step_battery(
         p,
@@ -178,13 +164,16 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
             // (twoteam/behaviour_spec_two_team.md 1.2 (A)).
             capacity: hurt.boost.battery,
             cap: model::battery_cap(hurt.battery_health),
-            charge_share,
+            charge_revs: charge_revolutions(p, row, hurt.diesels_whole, cap),
         },
     );
+    // Both screws' push of the step before drives the stern planes' wash (3.1 (A), round 6).
+    let wash_push = row.push;
+    surge(p, row, body, &hurt, &drive, cap, immersion);
     // The screws' wash over the rudder (the observer, 2026-12-12):
     // none from screws without power or out of the water.
-    let wash = model::wash_speed(row.throttle * dynamics.thrust_share, dynamics.max_speed);
-    let handling = h.turning(ship.max_rudder, body.speed, wash);
+    let wash = model::wash_speed(row.throttle * drive.power * immersion, max_speed * cap);
+    let handling = p.handling.turning(ship.max_rudder, body.speed, wash);
     step_steering(
         &handling,
         ship.hull.length,
@@ -198,27 +187,134 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
         advance(body, false);
         return;
     }
-
-    // The screws' thrust for the stern planes' share of it (`prop_fact`): the drive's power
-    // at the throttle's cube over the speed (thrust ∝ revolutions²; *ours*).
-    let power = if row.diesels {
-        p.ship.propulsion.power
-            * if drive.charge_half {
-                CHARGING_POWER_SHARE
-            } else {
-                1.0
-            }
-    } else {
-        p.electric.power
-    };
-    let t = row.throttle.clamp(-1.0, 1.0);
-    let thrust = if dynamics.max_speed > 0.0 {
-        power * drive.power * immersion * t * t * t.abs() / body.speed.abs().max(1.0)
-    } else {
-        0.0
-    };
-    step_vertical(p, row, body, hurt, thrust);
+    step_vertical(p, row, body, hurt, wash_push);
     step_heel(body, !SubmarineParams::surfaced(body));
+}
+
+/// The screws' push is divided by the speed through the water, taken as no less than this
+/// (m/s; twoteam/diving_spec_two_team.md 3.1 (A), round 6).
+pub const MIN_PUSH_SPEED: f64 = 0.1;
+
+/// The share of the engaged plant's revolutions the screws can reach (0..): the crew and
+/// damage (`Hurt::plant`, `Hurt::speed_factor`), on the motors the battery's charge and
+/// health (twoteam/behaviour_spec_two_team.md 1.1 (A); nothing on a flat battery), on the
+/// diesels the fitted diesels' upgrade (`SpeedBoost`).
+fn revolutions_cap(p: &SubmarineParams, row: &Row, hurt: &Hurt, drive: &Drive) -> f64 {
+    let mut cap = hurt.speed_factor * hurt.plant;
+    if !row.diesels && p.electric.max_speed > 0.0 {
+        if row.battery <= 0.0 {
+            return 0.0;
+        }
+        // The charge as a share of what the damaged battery holds (only with limited
+        // batteries); battery damage always.
+        let held = model::battery_cap(hurt.battery_health);
+        let charge = if hurt.battery_drain && held > 0.0 {
+            (row.battery / held).min(1.0)
+        } else {
+            1.0
+        };
+        cap *= model::battery_speed_factor(charge, hurt.battery_health);
+    }
+    if drive.diesel_drive {
+        cap *= hurt.boost.diesel_speed;
+    }
+    cap.max(0.0)
+}
+
+/// The motion along the hull (twoteam/diving_spec_two_team.md 3.1, 4.1, 9.4, 9.5 (A), round
+/// 6): the screws' push against the six sections' resistance ahead `k·u·(1 + u)` with her
+/// moving mass, no fitted terms. The screws turn at the revolutions that hold the ordered
+/// speed (the throttle's share of the engaged plant's top speed, astern
+/// [`handling::SUBMARINE_ASTERN_SPEED`] of it) against that plant's own resistance law, so
+/// their power is the plant's power × r³ (r within `cap`), × the plant's share now (the
+/// diesels fading, nothing in the gap, half while one diesel charges); the power follows a
+/// second behind ([`dive::SHAFT_TAU`]), the push is it over the speed (at least
+/// [`MIN_PUSH_SPEED`]), capped by the `.sim`'s `max_force` when that is not 0, and a screw
+/// out of the water gives none (`immersion`). The rudder's share in a turn is *ours*
+/// ([`model::TURN_SPEED_LOSS`] on the resistance's coefficient).
+fn surge(
+    p: &SubmarineParams,
+    row: &mut Row,
+    body: &mut Body,
+    hurt: &Hurt,
+    drive: &Drive,
+    cap: f64,
+    immersion: f64,
+) {
+    let k = vertical::ahead_coefficients(p);
+    let (power, k_plant) = if row.diesels {
+        (p.ship.propulsion.power, k[0])
+    } else {
+        (p.electric.power, k[1])
+    };
+    let power = vertical::plant_power(power, drive.max_speed, k_plant);
+    let t = row.throttle.clamp(-1.0, 1.0);
+    let astern = if t < 0.0 {
+        handling::SUBMARINE_ASTERN_SPEED
+    } else {
+        1.0
+    };
+    let ordered = t.abs() * drive.max_speed * astern;
+    let r3 = if power > 0.0 && k_plant > 0.0 {
+        k_plant * ordered * ordered * (1.0 + ordered) / power
+    } else {
+        t.abs().powi(3)
+    };
+    let r = r3.cbrt().min(cap);
+    // The plant's share now: the diesels' fade or the gap (`Drive::power`), one diesel off
+    // the screws while a charge runs with both whole, or the charge's take with one damaged.
+    let share = drive.power
+        * if drive.charge_half {
+            CHARGING_POWER_SHARE
+        } else if on_diesels_charging(row, hurt) {
+            1.0 - charge_power_share(p, row, cap)
+        } else {
+            1.0
+        };
+    let target = t.signum() * share * power.max(0.0) * r * r * r;
+    if !row.screws_ready {
+        row.screws_ready = true;
+        row.screw_watts = target;
+    }
+    row.screw_watts = model::lag(row.screw_watts, target, dive::SHAFT_TAU, DT);
+    let u = body.speed;
+    let water = {
+        let reserve = p.reserve();
+        let tank = vertical::DIVE_TANK_SHARE * reserve;
+        reserve * (row.flood + hurt.heavy)
+            + row.pumped
+            + dive::dive_tank_weight(row.negative, 0.5 * tank)
+    };
+    let mass = vertical::moving_mass(p, water);
+    let mut push = row.screw_watts * immersion / u.abs().max(MIN_PUSH_SPEED);
+    if p.max_force > 0.0 {
+        let most = p.max_force * mass * model::G;
+        push = push.clamp(-most, most);
+    }
+    let (mut resist, mut coeff) = (0.0, 0.0);
+    for sec in vertical::sections_at(p, body.depth(), body.pitch) {
+        let c = vertical::section_ahead(&sec, k);
+        coeff += c;
+        resist += vertical::no_overshoot(c * u * (1.0 + u.abs()), u, mass * sec.share, DT);
+    }
+    let sweep = body.turn_rate * p.ship.hull.length;
+    let turn = if u == 0.0 {
+        0.0
+    } else {
+        vertical::no_overshoot(
+            coeff * model::TURN_SPEED_LOSS * sweep * sweep * u.signum(),
+            u,
+            mass,
+            DT,
+        )
+    };
+    let next = u + (push - resist - turn) / mass * DT;
+    body.speed = if t == 0.0 && row.screw_watts.abs() < 1.0 && next.abs() < model::REST_SPEED {
+        0.0
+    } else {
+        next
+    };
+    row.push = push;
 }
 
 /// The battery counts as full within this share of what it holds (the charge's taper never
@@ -227,17 +323,6 @@ const CHARGE_FULL_MARGIN: f64 = 1.0e-4;
 
 /// The diesels' share of the power while one charges ([`Drive::charge_half`]): half.
 pub const CHARGING_POWER_SHARE: f64 = 0.5;
-
-/// The hull's resistance ahead grows with the speed times one plus the speed (m/s), its
-/// coefficient the plant's power over `(V + 1)·V²` (twoteam/diving_spec_two_team.md 4.1, 9.4
-/// (A), round 4): the coefficient of a plant of `power` (W) to `top` (m/s); 0 without data.
-pub fn resistance_coefficient(power: f64, top: f64) -> f64 {
-    if power > 0.0 && top > 0.0 {
-        power / ((top + 1.0) * top * top)
-    } else {
-        0.0
-    }
-}
 
 /// The speed (m/s) at which `share` of the power that drives the hull at `v` (m/s) against
 /// the resistance `k·u·(1 + u)` drives a hull `rise` times as resistant: `rise·x²(1 + x) =
@@ -257,40 +342,19 @@ pub fn speed_at_power(v: f64, share: f64, rise: f64) -> f64 {
     x
 }
 
-/// How much the hull's resistance ahead rises from the surfaced to the submerged value:
-/// the motors' coefficient over the diesels' ([`resistance_coefficient`]; stock VIIC about
-/// 2⅓, twoteam/diving_spec_two_team.md 4.1, 6.2 (A), round 4); 1 without power data.
-pub fn resistance_rise(p: &SubmarineParams) -> f64 {
-    let surfaced = resistance_coefficient(p.ship.propulsion.power, p.ship.max_speed());
-    let submerged = resistance_coefficient(p.electric.power, p.electric.max_speed);
-    if surfaced > 0.0 && submerged > surfaced {
-        submerged / surfaced
-    } else {
-        1.0
-    }
-}
-
 /// What drives a submarine this tick ([`drive_mode`]).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Drive {
     /// The diesels are engaged (surfaced, or still in the first seconds below the engines' line):
-    /// their dynamics (the surfaced hull's drag), their fuel, their sound.
+    /// their power, their fuel, their sound.
     diesel_drive: bool,
-    /// The motors (or the coast during the wait) against the surfaced hull's drag: the hull
-    /// still afloat off the diesels ([`surfaced_motor_speed`]).
-    afloat_motors: bool,
-    /// Nothing engaged (the wait before the motors): the hull's share of the submerged
-    /// resistance (0..1), blending her drag from the surfaced to the submerged hull's.
-    coast: Option<f64>,
     /// Share of the engaged plant's power available (0..1): the diesels fading as she goes
     /// under ([`dive::diesel_power`]), 0 with nothing engaged, 1 otherwise.
     power: f64,
-    /// The plant's undamaged top speed (m/s).
+    /// The engaged plant's data top speed (m/s): the diesels' (surfaced, fading or on the
+    /// snorkel) or the motors'; the telegraph's steps and speed orders are shares of it. What
+    /// the boat makes follows from the hull's resistance as it lies (`surge`).
     max_speed: f64,
-    /// The hull's share of the submerged resistance (0..1): each section's keel from the
-    /// surfaced to the `.sim`'s submerged draught (`vertical::submerged_share`;
-    /// twoteam/diving_spec_two_team.md 4.1 (A), round 4).
-    under: f64,
     /// A charge is running with both diesels whole: one charges, only the other drives
     /// (twoteam/behaviour_spec_two_team.md 1.3, diving_spec 6.2 (A?)).
     charge_half: bool,
@@ -351,33 +415,18 @@ pub(super) fn drive_mode(
     };
     // A dive from the surface still on the diesels (a crash dive holds her way meanwhile).
     row.diesel_dive = diesel_drive && has_motors && going_down;
-    let afloat = body.depth() < vertical::AWASH_DEPTH;
-    let afloat_motors = row.motors && !row.snorkelling && afloat && has_motors;
-    // Nothing engaged (the wait): she coasts on the drag of the hull as far as it is under,
-    // the surfaced hull's with the deck out to the submerged hull's with the tower under.
-    let coast = !diesel_drive && !row.motors && !row.snorkelling && has_motors;
-    let under = vertical::submerged_share(
-        p.band_keel(body),
-        body.pitch,
-        ship.hull.length,
-        p.surfaced_draught(),
-        p.submerged_depth(),
-    );
-    // On the snorkel the hull meets the submerged resistance, wherever the engines' line
-    // lies (twoteam/diving_spec_two_team.md 6.2 (A)).
-    let max_speed = if row.snorkelling {
-        snorkel_top_speed(p)
-    } else if diesel_drive {
+    // The plant's own top speed; the hull's resistance where she lies sets what it makes
+    // (on the snorkel the submerged hull's, 6.2 (A); the motors on the surfaced hull,
+    // [`surfaced_motor_speed`]).
+    let max_speed = if row.snorkelling || diesel_drive {
         ship.max_speed()
-    } else if afloat_motors {
-        surfaced_motor_speed(p)
     } else {
         p.electric.max_speed
     };
     // One diesel charges and only the other drives while a charge runs (recharge mode,
     // the battery short of its full nominal capacity) with both whole; with one damaged the
     // charging one drives too, the charge taking its power first
-    // (twoteam/behaviour_spec_two_team.md 1.3 (A), round 4; [`charge_by_revolutions`]). The
+    // (twoteam/behaviour_spec_two_team.md 1.3 (A), round 4; [`charge_revolutions`]). The
     // charge itself is [`super::engine::step_battery`]'s.
     let on_diesels = diesel_drive || row.snorkelling;
     // The step back to both screws comes at the battery's full nominal capacity: a damaged
@@ -390,11 +439,8 @@ pub(super) fn drive_mode(
         && row.battery < 1.0 - CHARGE_FULL_MARGIN;
     Drive {
         diesel_drive,
-        afloat_motors,
-        coast: coast.then_some(under),
         power,
         max_speed,
-        under,
         charge_half,
     }
 }
@@ -423,131 +469,10 @@ pub(super) fn screw_immersion(p: &SubmarineParams, row: &Row, body: &Body) -> f6
     ((water - hub + reach) / (2.0 * reach)).clamp(0.0, 1.0)
 }
 
-/// The speed dynamics of the drive: the diesels (the surfaced hull's drag), the surfaced
-/// hull on the motors or the motors submerged; the thrust at the plant's power share and
-/// the screws' immersion; no thrust on a flat battery; damage, the diesel upgrade and the
-/// bollard pull.
-pub(super) fn submarine_dynamics(
-    p: &SubmarineParams,
-    row: &Row,
-    hurt: &Hurt,
-    drive: &Drive,
-    immersion: f64,
-) -> SpeedDynamics {
-    let ship = &p.ship;
-    let Drive {
-        diesel_drive,
-        afloat_motors,
-        coast,
-        power,
-        max_speed,
-        under,
-        charge_half,
-    } = *drive;
-    let h = &p.handling;
-    // The surfaced hull's drag (the diesels' dynamics).
-    let surfaced_hull = || {
-        let mut d = SpeedDynamics::new(&ship.propulsion, ship.mass);
-        d.kappa *= model::SURFACED_DRAG;
-        d.lambda = d.kappa * model::SURFACED_LOW_SPEED_DRAG;
-        d
-    };
-    let mut dynamics = if afloat_motors {
-        SpeedDynamics::new(
-            &Propulsion {
-                max_speed,
-                ..p.electric
-            },
-            ship.mass,
-        )
-    } else if diesel_drive {
-        // The surfaced hull drags more than the power implies (the observed coast). Going
-        // under, each section of the hull passes to the submerged resistance as its keel
-        // goes from the surfaced to the submerged draught while the diesels still push: the
-        // same power holds a lower speed, the resistance growing with `u·(1 + u)`: about
-        // 12½ kt at a VIIC's full diesel power once under, 7½ kt from a 10 kt push
-        // (twoteam/diving_spec_two_team.md 4.1 (A), round 4).
-        let mut d = surfaced_hull();
-        let rise = 1.0 + (resistance_rise(p) - 1.0) * under;
-        d.kappa *= rise;
-        d.lambda *= rise;
-        let t = row.throttle.abs();
-        d.max_speed = if t > 1e-6 {
-            speed_at_power(t * d.max_speed, 1.0, rise) / t
-        } else {
-            speed_at_power(d.max_speed, 1.0, rise)
-        };
-        d
-    } else {
-        let mut d = SpeedDynamics::new(
-            &p.electric,
-            p.submerged_mass.max(ship.mass) * model::FREE_FLOODING_MASS,
-        );
-        d.kappa *= h.submerged_drag;
-        d.lambda *= h.submerged_drag;
-        // The planes' drag is part of their force (`vertical_step`; 9.3 (A)): no rule here.
-        if let Some(k) = coast {
-            let s = surfaced_hull();
-            d.kappa = s.kappa + (d.kappa - s.kappa) * k;
-            d.lambda = s.lambda + (d.lambda - s.lambda) * k;
-        }
-        d
-    };
-    if row.snorkelling {
-        dynamics.max_speed = max_speed;
-    } else if !diesel_drive {
-        // The usable motor power falls with the charge (only with limited batteries) and
-        // with battery damage (always; twoteam/behaviour_spec_two_team.md 1.1 (A)); a flat
-        // battery gives none.
-        if row.battery <= 0.0 {
-            dynamics.max_speed = 0.0;
-        } else {
-            // The charge as a share of what the damaged battery holds.
-            let cap = model::battery_cap(hurt.battery_health);
-            let charge = if hurt.battery_drain && cap > 0.0 {
-                (row.battery / cap).min(1.0)
-            } else {
-                1.0
-            };
-            dynamics.max_speed *= model::battery_speed_factor(charge, hurt.battery_health);
-        }
-    }
-    dynamics.max_speed *= hurt.speed_factor * hurt.plant;
-    // Half the diesels' power while one charges: the same hull at the speed half the power
-    // holds against `u·(1 + u)` (stock VIIC about 13½ kt surfaced, 10 kt on the snorkel;
-    // twoteam/behaviour_spec_two_team.md 1.3 (A)); with one diesel damaged the charge takes
-    // its power first ([`charge_power_share`]).
-    let share = if charge_half {
-        CHARGING_POWER_SHARE
-    } else if on_diesels_charging(row, hurt) {
-        1.0 - charge_power_share(p, row)
-    } else {
-        1.0
-    };
-    if share < 1.0 && dynamics.max_speed > 0.0 {
-        let t = row.throttle.abs().max(1e-3);
-        let v = t * dynamics.max_speed;
-        dynamics.max_speed = speed_at_power(v, share, 1.0) / t;
-    }
-    // A diesel upgrade (`SpeedBoost`) raises the diesels' top speed, not the snorkel's.
-    if diesel_drive {
-        dynamics.max_speed *= hurt.boost.diesel_speed;
-    }
-    dynamics.astern_speed = handling::SUBMARINE_ASTERN_SPEED;
-    if diesel_drive {
-        dynamics.bollard = h.surfaced_bollard;
-        dynamics.bollard_follows_order = true;
-        dynamics.thrust_exponent = model::SURFACED_THRUST_EXPONENT;
-    } else {
-        dynamics.bollard = h.submerged_bollard;
-    }
-    dynamics.thrust_share = power * immersion;
-    dynamics
-}
-
-/// Steady speed of the motors driving the surfaced hull (m/s): the motors' power against
-/// the surfaced resistance `k·u·(1 + u)` the diesels' data implies ([`speed_at_power`];
-/// twoteam/diving_spec_two_team.md 9.4 (A)); the electric flank speed without power data.
+/// Steady speed of the motors at flank driving the surfaced hull (m/s): the motors' power
+/// against the surfaced resistance `k·u·(1 + u)` the diesels' data implies
+/// ([`speed_at_power`]; twoteam/diving_spec_two_team.md 4.1, 9.4 (A); `surge` gives it by
+/// itself); the electric flank speed without power data.
 /// Observed by an agent playing the original stock game (2026-12-12): after a crash-dive
 /// order from flank the speed falls at once while the boat is still on the surface, a Type
 /// IXC from 18 to 10-11 kt in 30 s, a Type IIA from 13 to 8 kt in 20 s, then lower as she
@@ -562,8 +487,9 @@ pub fn surfaced_motor_speed(p: &SubmarineParams) -> f64 {
 }
 
 /// The snorkel's top speed (m/s): the diesels' full power driving the submerged hull,
-/// whose resistance `k·u·(1 + u)` the motors' data implies ([`speed_at_power`]), at least
-/// the motors' flank speed; the motors' flank speed without power data. Stock limits
+/// whose resistance `k·u·(1 + u)` the motors' data implies ([`speed_at_power`]; `surge`
+/// gives it by itself), at least the motors' flank speed; the motors' flank speed without
+/// power data. Stock limits
 /// neither the speed nor the wind on the snorkel, the diesels giving their full power
 /// (twoteam/diving_spec_two_team.md 6.2, 9.4 (A): stock VIIC about 12½ kt, of which OAE's
 /// rule allows 0.45).
@@ -576,35 +502,40 @@ pub fn snorkel_top_speed(p: &SubmarineParams) -> f64 {
     }
 }
 
-/// With one diesel damaged the healthy one charges and drives its screw: the charge
-/// follows that screw's revolutions `r` over the motors' rated revolutions as `r·(r − c²)`
-/// against the both-whole charge at `r₀ = ∛(P_d / P_e)` (twoteam/behaviour_spec_two_team.md
-/// 1.3 (A), round 4): nothing at stop, more the faster the telegraph. The share of the
-/// both-whole charge rate.
-pub(super) fn charge_by_revolutions(p: &SubmarineParams, row: &Row) -> f64 {
+/// The charging diesel's revolutions over the motors' rated ones (r of the charge law,
+/// [`model::charge_power`]): the motors' rated revolutions are the diesels' × ∛(P_e/P_d), so
+/// a diesel at full revolutions gives r₀ = ∛(P_d/P_e) (both diesels whole: the declutched
+/// one, `whole`), and with one damaged the charging diesel's screw at a share x of its full
+/// revolutions (the shaft's, within the revolutions' cap `cap`) gives x·r₀
+/// (twoteam/behaviour_spec_two_team.md 1.3 (A), round 6). 1 without power data.
+pub(super) fn charge_revolutions(p: &SubmarineParams, row: &Row, whole: bool, cap: f64) -> f64 {
     let (d, e) = (&p.ship.propulsion, &p.electric);
-    let rated = p.rated_rpm(false);
-    if d.power <= 0.0 || e.power <= 0.0 || rated <= 0.0 {
+    if d.power <= 0.0 || e.power <= 0.0 {
         return 1.0;
     }
-    let c2 = row.battery.clamp(0.0, 1.0).powi(2);
     let r0 = (d.power / e.power).cbrt();
-    let r = row.shaft_rpm.abs() / rated;
-    ((r * (r - c2)).max(0.0) / (r0 * (r0 - c2)).max(1e-9)).clamp(0.0, 1.0)
+    if whole {
+        return r0;
+    }
+    let rated = p.rated_rpm(true);
+    let x = if rated > 0.0 {
+        (row.shaft_rpm.abs() / rated).min(cap.min(1.0))
+    } else {
+        0.0
+    };
+    x * r0
 }
 
 /// The charging diesel's power share the charge takes first with one diesel damaged: the
-/// charge's power (half the motors' rated power × `r·(r − c²)`) over that diesel's
-/// (half the diesels'; twoteam/behaviour_spec_two_team.md 1.3 (A), round 4).
-pub(super) fn charge_power_share(p: &SubmarineParams, row: &Row) -> f64 {
+/// charge's power ([`model::charge_power`]) over that diesel's (half the diesels'), at
+/// most 0.9 (twoteam/behaviour_spec_two_team.md 1.3 (A), round 4).
+pub(super) fn charge_power_share(p: &SubmarineParams, row: &Row, cap: f64) -> f64 {
     let (d, e) = (&p.ship.propulsion, &p.electric);
-    let rated = p.rated_rpm(false);
-    if d.power <= 0.0 || e.power <= 0.0 || rated <= 0.0 {
+    if d.power <= 0.0 || e.power <= 0.0 {
         return 0.0;
     }
-    let c2 = row.battery.clamp(0.0, 1.0).powi(2);
-    let r = row.shaft_rpm.abs() / rated;
-    let charge = 0.5 * e.power * (r * (r - c2)).max(0.0);
+    let r = charge_revolutions(p, row, false, cap);
+    let charge = model::charge_power(e.power, r, row.battery);
     (charge / (0.5 * d.power)).clamp(0.0, 0.9)
 }
 

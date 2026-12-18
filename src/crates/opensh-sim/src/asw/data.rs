@@ -48,8 +48,12 @@ pub struct AiEye {
     pub name: String,
     /// `MinRange` and `MaxRange` (m): the eye's band.
     pub band: (f64, f64),
-    /// `MinHeight` (m): the lowest target top it sees.
+    /// `MinHeight` (m): the lowest target top it sees, and the lower edge of the band
+    /// whose parts count (2.4 "The seen area" (A)).
     pub min_height: f64,
+    /// `MinSurface` (m²): only the seen area beyond it counts (0 in every visual record
+    /// of the three sets, as read; answers_round5_detect AI 2.14 (A)).
+    pub min_surface: f64,
     /// `Sensitivity` (0: `Sim.cfg`'s applies).
     pub sensitivity: f64,
     /// `MinBearing` and `MaxBearing` (radians off the bow, the same on both sides; the
@@ -66,6 +70,7 @@ impl AiEye {
             name: "default".into(),
             band: (0.0, DEFAULT_EYE_RANGE),
             min_height: 0.0,
+            min_surface: 0.0,
             sensitivity: 0.0,
             bearings: (0.0, std::f64::consts::PI),
         }
@@ -554,6 +559,7 @@ impl AswLibrary {
                     name: name.into(),
                     band: (t.number("MinRange").unwrap_or(0.0).max(0.0), max_range),
                     min_height: t.number("MinHeight").unwrap_or(0.0).max(0.0),
+                    min_surface: t.number("MinSurface").unwrap_or(0.0).max(0.0),
                     sensitivity: t.number("Sensitivity").unwrap_or(0.0).max(0.0),
                     bearings: (
                         t.number("MinBearing").unwrap_or(0.0).to_radians(),

@@ -261,11 +261,36 @@ fn real_academy_escorts_depth_charge_a_held_boat() {
     assert!(dived.is_some(), "sighted on the surface");
     let (t, escort, count) = charges.expect("depth charges");
     assert!(esc.contains(&escort));
-    // The pattern's size is what a run straight across puts in (`SimEventKind::DepthChargesInWater`):
-    // a rack's charges over its reach at the escort's speed (the DDHuntI's 39-charge rack at
-    // about 12 m/s: three, plus the first), fewer the faster she runs
-    // (the figure moves with the sighting time; print above).
-    assert!(count >= 3, "a pattern, not a single charge: {count}");
+    // The first pass: every charge this escort rolls until she has dropped none for 60 s.
+    let (mut dropped, mut last) = (0u32, t);
+    let first = events.len();
+    while state.tick.seconds() - last < 60.0 {
+        let from = events.len();
+        step(&mut state, &[], &mut events);
+        for ev in &events[from..] {
+            if matches!(ev.kind, SimEventKind::DepthChargeLaunched { escort: e, .. } if e == escort)
+            {
+                dropped += 1;
+                last = state.tick.seconds();
+            }
+        }
+    }
+    let launched_at_start = events[..first]
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::DepthChargeLaunched { escort: x, .. } if x == escort))
+        .count() as u32;
+    let pass = dropped + launched_at_start;
+    println!("announced {count}; the first pass dropped {pass}");
+    // The size of one pass is random (twoteam/ai_escorts_spec_two_team.md 4.5 (A), "The size
+    // of one pass"): a fixed 200 m stretch, each rack on its own random clock, the first
+    // charge included; about 4.5 a rack on average for a fresh contact at 12 m/s, 4 or fewer
+    // about half the time and 6 or more about three times in ten. So a spread, not a fixed
+    // count: at least one charge, and no more than the racks and throwers could put in.
+    assert!(count >= 1, "a pattern announced: {count}");
+    assert!(
+        (1..=16).contains(&pass),
+        "a pass of a spread of charges: {pass}"
+    );
     assert!(t - dived.unwrap() <= 900.0, "within 15 min of the dive");
 }
 

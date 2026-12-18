@@ -19,8 +19,9 @@
 //! ([`eye`]): in a seaway a wave over the head, or one coming within [`WASH_RUN_UP`] × `H_s`
 //! of it (run-up on the tube and spray), washes the optic, which then streams for
 //! [`WASH_CLEAR_TIME`] after the water falls away. The enemy
-//! sees only the raised masts above the water, by their model box's width ([`exposure`];
-//! twoteam/ai_escorts_spec_two_team.md 2.14 (A)); the visual sensor accumulates detection
+//! sees only the raised masts above the water, each its whole model box over the height its
+//! tip stands out ([`masts`]; twoteam/ai_escorts_spec_two_team.md 2.4, 2.14 (A)); the visual
+//! sensor accumulates detection
 //! over the exposure time (`sensors::update`). A boat that dives with a periscope raised lowers it once the head is
 //! [`AUTO_LOWER_SUBMERGENCE`] under and she is still going down ([`AUTO_LOWER_SINK_RATE`]);
 //! held at a depth, a periscope can be raised with its head under the water (it shows the
@@ -362,33 +363,63 @@ pub fn eye(state: &SimState, id: UnitId) -> Option<f64> {
         .reduce(f64::max)
 }
 
-/// What the enemy can see of a submerged boat's periscopes: the area (m²) of the raised
-/// masts above the local water seen side on and end on, and the highest head's height (m),
-/// or `None` with no head above the water. Only the masts above the surface count, each its
-/// height out of the water × its model box's length (side on) or breadth (end on), at least
-/// [`HEAD_WIDTH`] where the model gives none (twoteam/ai_escorts_spec_two_team.md 2.14 (A for
-/// the rule; A? for the figures)): no wake or spray round the head adds to it.
-pub fn exposure(state: &SimState, id: UnitId) -> Option<(f64, f64, f64)> {
+/// One raised mast whose tip stands above the water ([`masts`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RaisedMast {
+    /// Its model box's fore-and-aft length and breadth (m; [`HEAD_WIDTH`] each without a
+    /// model).
+    pub along: f64,
+    pub across: f64,
+    /// The height of its tip above the local water (m, > 0).
+    pub tip: f64,
+}
+
+/// A boat's raised masts whose tips stand above the local water, attack periscope first
+/// (`None` for a unit without periscopes). Each counts its whole model box (the tube node's
+/// subtree, no separate head) over the height its tip stands out (twoteam/
+/// ai_escorts_spec_two_team.md 2.4 "The seen area", 2.14 (A); answers_round5_detect AI
+/// 2.14 (A)); no wake or spray round it adds to it.
+pub fn masts(state: &SimState, id: UnitId) -> Option<[Option<RaisedMast>; 2]> {
     let p = &state.sensors.periscopes;
     let body = &state.bodies[id.index()];
     let wave = state.physics.waves(id);
-    let (mut side, mut end) = (0.0, 0.0);
-    let mut top: Option<f64> = None;
+    let mut out = [None; 2];
     for s in Scope::ALL {
         let m = p.mast(id, s)?;
         if m.extension <= 0.0 {
             continue;
         }
         let spec = p.spec(id, s);
-        let h = head_clearance(body, p.limit(id), &spec, m.extension, &wave);
-        if h > 0.0 {
+        let tip = head_clearance(body, p.limit(id), &spec, m.extension, &wave);
+        if tip > 0.0 {
             let (across, along) = spec.section.unwrap_or((HEAD_WIDTH, HEAD_WIDTH));
-            side += along.max(0.0) * h;
-            end += across.max(0.0) * h;
-            top = Some(top.map_or(h, |t: f64| t.max(h)));
+            out[s.index()] = Some(RaisedMast {
+                along: along.max(0.0),
+                across: across.max(0.0),
+                tip,
+            });
         }
     }
+    Some(out)
+}
+
+/// The raised masts `masts` as one silhouette for the crew's rule: their areas seen side on
+/// and end on (each its height out of the water × its box's length or breadth) and the
+/// highest tip (m), or `None` with no tip above the water.
+pub fn exposure_of(masts: &[Option<RaisedMast>; 2]) -> Option<(f64, f64, f64)> {
+    let (mut side, mut end) = (0.0, 0.0);
+    let mut top: Option<f64> = None;
+    for m in masts.iter().flatten() {
+        side += m.along * m.tip;
+        end += m.across * m.tip;
+        top = Some(top.map_or(m.tip, |t: f64| t.max(m.tip)));
+    }
     Some((side, end, top?))
+}
+
+/// [`exposure_of`] the masts of `id` ([`masts`]).
+pub fn exposure(state: &SimState, id: UnitId) -> Option<(f64, f64, f64)> {
+    masts(state, id).and_then(|m| exposure_of(&m))
 }
 
 /// Whether a submarine shows a periscope head above the water (radar echo).

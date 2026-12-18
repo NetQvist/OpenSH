@@ -135,14 +135,16 @@ to `SimState::classes` at the first shot) at the bow (stern) end of the hull, 3 
 boat's reference point *(guess)*, heading along the boat (stern tubes: reversed), and runs
 at the set speed. The gyro angle (course − launch heading; for a stern tube measured from
 the reversed heading, so a stern shot at a target ahead needs nearly 180° and ends on the
-reversed heading ± the limit) is clamped to ±`max_turn_angle` *(data)*;
+reversed heading ± the limit) is wrapped to ±180° and clamped to the dated limit (below;
+the data's `max_turn_angle` is read but replaced by it);
 the depth setting to 3..25 m (manual: 3 m minimum running depth, 0-25 m dial). Events:
 `TorpedoFired`.
 
-**Run.** Per tick in 4 fixed sub-steps: turn toward the gyro course at `speed / 35 m`
-*(observed turn radius: a 75° gyro angle turned within about 3 s at 30 kn on a small arc
-close to the boat, in the original stock game,
-`notes/observed/combat/torpedo-camera.md`; the data has no torpedo turn rate; was a 100 m guess)*,
+**Run.** Per tick in 4 fixed sub-steps: turn toward the gyro course at `speed / 95 m`
+*(twoteam/behaviour_spec_two_team.md 2.8 (A): a fixed turning circle of about 95 m radius
+for every type, no data key; the observed turn, a 75° gyro angle within about 3 s at 30 kn,
+at most about 35 m, `notes/observed/combat/torpedo-camera.md`, disagrees and is asked of
+the analysis team)*,
 change depth at most along `max_dive_angle`, move along the
 heading; the last step is shortened so the run ends exactly at the setting's range
 (`TorpedoRanOut`, `alive = false`; run time = range / speed, e.g. 12 500 m at 30 kn =
@@ -163,11 +165,11 @@ point.
 **Programmes** (`weapons::pattern`, chosen at launch by `weapons::program` from the class's
 guidance and the shooter's TDC pattern dials, `PatternSettings`; also for plain
 `Command::Fire` orders). After the gyro turn the torpedo steers by its programme; turns use
-the gyro circle (`TURN_RADIUS`, 35 m, observed) in the programmed direction.
+the gyro circle (`TURN_RADIUS`, 95 m, B 2.8 (A)) in the programmed direction.
 - *Straight* (`amun_Torpedo`): hold the gyro course.
 - *Ladder* (FaT, `amun_FaTorpedo`; manual p. 52): straight run, then a 180° turn to the
   chosen side, a leg, a 180° turn to the other side, and so on until the range is spent. The
-  rungs lie along the gyro course and the ladder advances one turn diameter (200 m) per turn
+  rungs lie along the gyro course and the ladder advances one turn diameter (190 m) per turn
   to the side of the first turn. Leg = the data's `Ladder[].leg_length` nearest the
   setting (stock/OAE 800 or 1600 m, GWX 870 or 1570 m; default the first). The data gives
   the FaT II the same ladder; the manual describes a circle for it *(data wins; to observe)*.
@@ -284,9 +286,10 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   the `T_I` family (types 0, 1, 7) 250 m before 1943-07-01 and 150 m from then; `T_II` 250 m;
   the `T_III` family, `T_XI` and `T_VII` (3, 4, 8, 9, 10) 150 m; `T_IV` 400 m; `T_V` 300 m;
   without a date the class's data. **Dated gyro limit** (`TorpedoParams::gyro_limit_on`,
-  `LoadedTube::max_gyro`; B 2.6 (A)): 95° before 1941-05-01, 135° from then, never past the
-  class's own `max_turn_angle` (GWX 90°: the smaller wins, *ours*, A?); the launch and the
-  TDC's plot clamp the gyro angle to it. With the switch **off** every chance
+  `LoadedTube::max_gyro`; B 2.8 (A), round 5): 95° before 1941-05-01, 135° from then (without
+  a date 135°, *ours*), for every type in every set; it replaces the class's own
+  `max_turn_angle` (GWX's 90° has no effect on the run; A? whether any dial reads the key);
+  the launch and the TDC's plot clamp the gyro angle to it. With the switch **off** every chance
   is a quarter (`OPTION_OFF_SCALE`, `Reliability::scaled`), except a graze past 90 degrees,
   which always fails; depth error and circular runs are unchanged. Rolled at launch from
   the seed, the tick and the torpedo (`launch_faults`, `Faults`;

@@ -62,12 +62,12 @@ original stock game).
 **Solution.** Target speed 0 (after a reset): fire along the bearing ("point and shoot",
 manual p. 40). Otherwise the torpedo leaves the tube mouth (half the hull length ahead,
 astern for a stern tube) on the launch heading, turns on the gyro circle (`TURN_RADIUS`,
-35 m, observed) onto its course and runs straight; the course meeting a target on constant course
+95 m, twoteam/behaviour_spec_two_team.md 2.8 (A)) onto its course and runs straight; the course meeting a target on constant course
 and speed is found by fixed-point iteration (straight-line intercept from the end of the
 turn, then the turn for the new course; converges in a few iterations). The solution has
 the gyro angle, run distance and time, the predicted hit point, and flags for the gyro
 limit (the loaded torpedo's dated limit, `LoadedTube::max_gyro`: 95° before 1941-05-01,
-135° from then, never past the class's `max_turn_angle`; `weapons.md`) and the speed setting's range. No solution if the torpedo cannot
+135° from then, replacing the class's `max_turn_angle`; `weapons.md`) and the speed setting's range. No solution if the torpedo cannot
 catch the target; firing then goes along the bearing.
 
 **Settings and fire.** Depth dial 0–25 m (starting at the `depth` of the torpedo class the boat carries most, set at

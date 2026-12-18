@@ -51,3 +51,13 @@ rides about 1 m low at 40 s (tanks 0.79 full) and is within 0.5 m of her waterli
 about 100 s; the gauge still reads 5-6 m from 20 s on. The disagreement is on the analysis
 team's question list (dive2). The emergency blow (5.2) gives about a tenth of the reserve at
 depth; the ordinary blow does nothing deeper than its line.
+
+## Specification used (2026-12-18, round 6: the band and the datum)
+
+With the round-6 hull (twoteam/answers_round6_hull.md: buoyancy by the band per section, the
+gauge's datum the data's surfaced draught, 4.8 m) a stock VIIC surfacing from periscope depth
+at standard has her deck out after about 27 s, reads 6 m (keel 6.0-6.1 m) from 30 to 50 s,
+5.9 at 60 s, and is within 0.5 m of her waterline (5.3 m) after about 120 s, the main tanks
+then a third full (the ordinary blow's rates, 5.1 (A)). The record above (back within 30-40 s)
+stays as observed; the gap is on the analysis team's question list (dive2, r6dive).
+

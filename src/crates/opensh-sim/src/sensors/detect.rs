@@ -114,6 +114,9 @@ pub struct AiLook {
     pub waves: f64,
     /// Area of the target seen (m²), where the kind has the area term.
     pub area: f64,
+    /// The sensor record's `MinSurface` (m²): only the area beyond it counts, and a target
+    /// not exceeding it gives no chance (2.4 (A), answers_round5_detect AI 2.14 (A)).
+    pub min_surface: f64,
     /// The target's speed (m/s).
     pub target_speed: f64,
     /// The observer's own speed (m/s).
@@ -152,8 +155,13 @@ pub fn ai_strength(k: &AiKeys, s: f64, look: &AiLook) -> f64 {
     if k.waves > 0.0 {
         x /= 1.0 + (look.waves.max(0.0) / k.waves).powi(2);
     }
+    if look.min_surface > 0.0 && (look.area.is_nan() || look.area <= look.min_surface) {
+        return 0.0;
+    }
     if k.surface > 0.0 {
-        x *= (look.area.max(0.0) / k.surface).sqrt().min(AREA_MAX);
+        x *= ((look.area - look.min_surface.max(0.0)).max(0.0) / k.surface)
+            .sqrt()
+            .min(AREA_MAX);
     }
     if k.enemy_speed > 0.0 {
         x *= 2.0 - 1.0 / (1.0 + (look.target_speed.abs() / k.enemy_speed).powi(2));
@@ -229,45 +237,141 @@ pub fn crew_base_rate(sweep_period: f64, sweep_arc: f64, prob_inside: f64, secto
     sectors.max(0.0) / sweep_arc * prob_inside.max(0.0) / sweep_period
 }
 
-/// Whether relative bearing `bearing` lies in the window a sweeping set covers at `time`
-/// (s): the beam runs once over its bearing sectors (`(start, width)`, clockwise from the
-/// bow, radians) per `period`, and the window reaches from where the beam was one frame
-/// ago to `arc` ahead of it (2.5, the player's crew (A)). A set without sectors covers
-/// nothing; one without an arc or period, everything in its sectors.
+/// A sweeping crew set's beam (2.5, the player's crew (A); answers_round5_detect AI 2.5
+/// (A)): its place along the set's bearing sectors laid end to end, from the first
+/// sector's lower limit (stock's hydrophones: the bow), how far it moved this tick and the
+/// bearing it is ordered onto. Not saved: a boat set up (the mission's start, a loaded
+/// save) has its beams at the start.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Beam {
+    along: f64,
+    moved: f64,
+    aim: Option<f64>,
+}
+
+impl Beam {
+    /// Orders the beam onto relative bearing `bearing` (radians clockwise from the bow;
+    /// following a contact), or back to searching (`None`).
+    pub fn aim(&mut self, bearing: Option<f64>) {
+        self.aim = bearing.filter(|b| b.is_finite());
+    }
+
+    /// Where the beam points now (radians clockwise from the bow) over `sectors`.
+    pub fn bearing(&self, sectors: &[(f64, f64)]) -> Option<f64> {
+        let mut left = self.along;
+        for (i, &(start, width)) in sectors.iter().enumerate() {
+            let w = width.max(0.0);
+            // A sector's end is the next one's start.
+            if left < w || (left <= w && i + 1 == sectors.len()) {
+                return Some((start + left).rem_euclid(std::f64::consts::TAU));
+            }
+            left -= w;
+        }
+        None
+    }
+
+    /// One tick of `dt` s over `sectors` (`(start, width)`, clockwise from the bow,
+    /// radians) at the total width ÷ `period` per second. Searching it turns clockwise only
+    /// and jumps a dead arc (one round of the sectors takes `period`); ordered onto a
+    /// bearing it turns there the shorter way along the sectors (*ours*: the dead arc
+    /// counted as no width, A? "the shorter way") and rests, a bearing in a dead arc taken
+    /// at the nearest sector edge. It stands still while not `turning` (the station
+    /// unmanned or its part damaged 60 % or more, A? for the crew).
+    pub fn turn(&mut self, period: f64, sectors: &[(f64, f64)], dt: f64, turning: bool) {
+        self.moved = 0.0;
+        let total: f64 = sectors.iter().map(|s| s.1.max(0.0)).sum();
+        if total <= 0.0 || period <= 0.0 || !turning {
+            return;
+        }
+        let step = total / period * dt;
+        let d = match self.aim {
+            Some(b) => {
+                let goal = nearest_along(sectors, b);
+                let ahead = (goal - self.along).rem_euclid(total);
+                if ahead <= total - ahead {
+                    ahead.min(step)
+                } else {
+                    -(total - ahead).min(step)
+                }
+            }
+            None => step,
+        };
+        self.along = (self.along + d).rem_euclid(total);
+        self.moved = d;
+    }
+
+    /// Whether place `u` along the sectors (total width `total`) lies in the window: from
+    /// where the beam was a tick ago, over the way it turned, to `arc` ahead of it.
+    fn covers(&self, u: f64, total: f64, arc: f64) -> bool {
+        if self.moved >= 0.0 {
+            (u - (self.along - self.moved)).rem_euclid(total) <= self.moved + arc
+        } else {
+            (u - self.along).rem_euclid(total) <= -self.moved + arc
+        }
+    }
+}
+
+/// The place of relative bearing `bearing` along `sectors` laid end to end, `None` in a
+/// dead arc.
+fn along_of(sectors: &[(f64, f64)], bearing: f64) -> Option<f64> {
+    use std::f64::consts::TAU;
+    let b = bearing.rem_euclid(TAU);
+    let mut before = 0.0;
+    for &(start, width) in sectors {
+        let d = (b - start).rem_euclid(TAU);
+        if d <= width + 1e-9 {
+            return Some(before + d.min(width));
+        }
+        before += width.max(0.0);
+    }
+    None
+}
+
+/// [`along_of`], a bearing in a dead arc taken at the nearest sector edge.
+fn nearest_along(sectors: &[(f64, f64)], bearing: f64) -> f64 {
+    use std::f64::consts::TAU;
+    if let Some(u) = along_of(sectors, bearing) {
+        return u;
+    }
+    let gap = |edge: f64| {
+        let d = (bearing - edge).rem_euclid(TAU);
+        d.min(TAU - d)
+    };
+    let mut best = (f64::INFINITY, 0.0);
+    let mut before = 0.0;
+    for &(start, width) in sectors {
+        let w = width.max(0.0);
+        for (edge, u) in [(start, before), (start + w, before + w)] {
+            let g = gap(edge);
+            if g < best.0 {
+                best = (g, u);
+            }
+        }
+        before += w;
+    }
+    best.1
+}
+
+/// Whether relative bearing `bearing` lies in the window of a sweeping set whose beam is
+/// `beam` ([`Beam`]): inside its bearing sectors (`(start, width)`, clockwise from the bow,
+/// radians) and within `arc` ahead of where the beam was a tick ago (2.5, the player's crew
+/// (A)). A set without sectors covers nothing; one without an arc or period, everything in
+/// its sectors.
 pub fn in_sweep_window(
-    time: f64,
+    beam: &Beam,
     period: f64,
     arc: f64,
     sectors: &[(f64, f64)],
     bearing: f64,
 ) -> bool {
-    use std::f64::consts::TAU;
     let total: f64 = sectors.iter().map(|s| s.1.max(0.0)).sum();
     if total <= 0.0 {
         return false;
     }
-    // The target's place along the sectors laid end to end.
-    let b = bearing.rem_euclid(TAU);
-    let mut along = None;
-    let mut before = 0.0;
-    for &(start, width) in sectors {
-        let d = (b - start).rem_euclid(TAU);
-        if d <= width + 1e-9 {
-            along = Some(before + d.min(width));
-            break;
-        }
-        before += width.max(0.0);
-    }
-    let Some(u) = along else {
+    let Some(u) = along_of(sectors, bearing) else {
         return false;
     };
-    if period <= 0.0 || arc <= 0.0 {
-        return true;
-    }
-    let beam = (time.max(0.0) / period).fract() * total;
-    let step = DT / period * total;
-    let ahead = (u - beam).rem_euclid(total);
-    ahead <= arc || total - ahead <= step
+    period <= 0.0 || arc <= 0.0 || beam.covers(u, total, arc)
 }
 
 /// The values of a crew set's own record the crew's rule reads (2.5, the player's crew
@@ -659,6 +763,7 @@ mod tests {
             light: 1.0,
             waves: 0.0,
             area: 0.0,
+            min_surface: 0.0,
             target_speed: 0.0,
             own_speed: 0.0,
             noise: 1.0,
@@ -726,14 +831,39 @@ mod tests {
         assert!((crew_base_rate(15.0, 0.0, 0.95, 360.0) - 1.0 / 15.0).abs() < 1e-12);
         assert!((crew_base_rate(15.0, 15.0, 10.0, 360.0) - 16.0).abs() < 1e-9);
         let all = [(0.0, deg(360.0))];
-        // At t = 0 the beam is at the bow: 3° ahead is in, 90° is not.
-        assert!(in_sweep_window(0.0, 15.0, deg(5.0), &all, deg(3.0)));
-        assert!(!in_sweep_window(0.0, 15.0, deg(5.0), &all, deg(90.0)));
-        // A quarter period later the beam is abeam.
-        assert!(in_sweep_window(3.75, 15.0, deg(5.0), &all, deg(92.0)));
-        // Outside the sectors never.
+        // Set up, the beam stands at the bow: 3° ahead is in, 90° is not.
+        let mut beam = Beam::default();
+        assert!(in_sweep_window(&beam, 15.0, deg(5.0), &all, deg(3.0)));
+        assert!(!in_sweep_window(&beam, 15.0, deg(5.0), &all, deg(90.0)));
+        // A quarter period later the beam is abeam, turned clockwise.
+        for _ in 0..(3.75 / DT).round() as usize {
+            beam.turn(15.0, &all, DT, true);
+        }
+        assert!(in_sweep_window(&beam, 15.0, deg(5.0), &all, deg(92.0)));
+        // Unmanned it stands where it is.
+        let held = beam;
+        beam.turn(15.0, &all, 1.0, false);
+        assert_eq!(beam.bearing(&all), held.bearing(&all));
+        // Stock's hydrophone (0–170°, 190–360°): from the bow, clockwise, the dead arc
+        // jumped: 170° of sector after half the period, then 190°; never inside it.
         let hydro = [(0.0, deg(170.0)), (deg(190.0), deg(170.0))];
-        assert!(!in_sweep_window(0.0, 30.0, deg(16.0), &hydro, deg(180.0)));
+        let mut h = Beam::default();
+        assert_eq!(h.bearing(&hydro), Some(0.0));
+        h.turn(30.0, &hydro, 15.0 + 1e-9, true);
+        assert!((h.bearing(&hydro).unwrap() - deg(190.0)).abs() < 1e-6);
+        assert!(!in_sweep_window(&h, 30.0, deg(16.0), &hydro, deg(180.0)));
+        // Ordered onto 100° from 190°: it turns back the shorter way and rests there; a
+        // bearing astern in the dead arc is taken at the nearest edge.
+        h.aim(Some(deg(100.0)));
+        for _ in 0..40 {
+            h.turn(30.0, &hydro, 1.0, true);
+        }
+        assert!((h.bearing(&hydro).unwrap() - deg(100.0)).abs() < 1e-6);
+        h.aim(Some(deg(185.0)));
+        for _ in 0..40 {
+            h.turn(30.0, &hydro, 1.0, true);
+        }
+        assert!((h.bearing(&hydro).unwrap() - deg(190.0)).abs() < 1e-6);
     }
 
     #[test]

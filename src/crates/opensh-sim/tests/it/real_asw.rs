@@ -165,15 +165,19 @@ fn real_asw_night_surfaced_boat() {
     };
     const DATE: u32 = 19410115;
     // The observed night: clear, no moon. The light on the boat from the stock light table
-    // (`sensors::daylight::envlight`; twoteam/ai_escorts_spec_two_team.md 2.6 (A)): the clear
-    // sky's lowest key, its ambient light alone (the sun's term looking towards the sun)
-    // and with the whole sun term (the sun behind the escort). The first runs print a scan
-    // over daylight.
-    let (ambient, sun) = opensh_sim::sensors::daylight::envlight::EnvLight::load(&vfs, 50.0, -20.0)
+    // (`sensors::daylight::envlight`; twoteam/ai_escorts_spec_two_team.md 2.4 (A)): the clear
+    // sky's lowest key of the Atlantic table (`SeaType` 0), the sun's term by its
+    // half-cosine weight looking towards the sun and with the sun behind the escort
+    // (`envlight::sun_weight`). The first runs print a scan over daylight.
+    use opensh_sim::sensors::daylight::envlight::{EnvLight, sun_weight};
+    let (ambient, sun) = EnvLight::load(&vfs, 0)
         .and_then(|t| t.sample(0, -30.0))
         .expect("stock light table");
-    println!("stock clear night: ambient {ambient:.3}, sun-light term up to {sun:.3}");
-    let nights = [ambient, ambient + sun];
+    println!("stock clear night: ambient {ambient:.3}, sun-light term {sun:.3}");
+    let nights = [
+        ambient + sun * sun_weight(0.0, 0.0, -30.0),
+        ambient + sun * sun_weight(180.0, 0.0, -30.0),
+    ];
     let catalog = UnitCatalog::build(&vfs);
     // The first destroyer class with a surface gun carrying star shells on the date.
     let mut chosen = None;

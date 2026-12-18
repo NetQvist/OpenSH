@@ -1,24 +1,25 @@
 //! The light on a target for the detection rules, from the environment's colour tables
 //! (`documentation/simulation/sensors-light-weather.md`, "Daylight", Light on a target;
-//! twoteam/ai_escorts_spec_two_team.md 2.6 (A for the rule, A? for the light's strength)).
+//! twoteam/ai_escorts_spec_two_team.md 2.4 "The light on the target" (A; A? the ambient
+//! light's own intensity, taken as 1), answers_round5_detect AI 2.6 (A)).
 //!
-//! The light is the scene's ambient light plus the sun's light on the target's face
-//! towards the observer, each the luminance `0.3 r + 0.59 g + 0.11 b` (0..1) of its
-//! `EnvColors` colour (`AmbientLightColor`, `SunLightColor`) at the sun's altitude, the
-//! table's lowest key holding below it (stock −15°). The sun's term is weighted 0..1 by
-//! the angle between its light and the line of sight: full with the sun behind the
-//! observer, none looking towards it (*our reading* of "weighted by the angle", A?). The
-//! moon is not a light source (A?). The table is the sea region's at the mission's origin
-//! (`data/Env/SeaInf.raw`, `data/Env/EnvColors_*.dat`), the weather type by the cloud
+//! The light is the scene's ambient light plus the sun's light, each the luminance
+//! `0.3 r + 0.59 g + 0.11 b` (0..1) of its `EnvColors` colour (`AmbientLightColor`,
+//! `SunLightColor` × `SunLightMultiplication`) at the sun's altitude, the table's lowest key
+//! holding below it (stock −15°). The sun's term is weighted by the smooth half-cosine
+//! `½ (1 − cos(altitude) · cos(sun's bearing − bearing to the target))`, the altitude taken
+//! no lower than [`SUN_FLOOR_DEG`] ([`sun_weight`]). The moon is not a light source (A?).
+//! One table per mission: the mission file's `SeaType` through `Env.cfg` `[EnvColors]`
+//! (campaign patrols 0, the Atlantic table), not by position; the weather type by the cloud
 //! cover ([`weather_type`], *ours*, as the drawn sea's).
 
 use std::sync::Arc;
 
 use opensh_vfs::Vfs;
-use opensh_world::{EnvColors, SeaRegions};
+use opensh_world::EnvColors;
 
-/// A region's light table: per weather type the (sun altitude °, ambient luminance,
-/// sun-light luminance) keys, highest altitude first.
+/// A mission's light table: per weather type the (sun altitude °, ambient luminance,
+/// sun-light luminance × `SunLightMultiplication`) keys, highest altitude first.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EnvLight {
     weathers: Vec<Vec<(f64, f64, f64)>>,
@@ -43,7 +44,7 @@ pub fn weather_type(cover: f64) -> usize {
 }
 
 impl EnvLight {
-    /// From a region's colour table.
+    /// From a colour table.
     pub fn from_colors(colors: &EnvColors) -> Self {
         Self {
             weathers: colors
@@ -55,7 +56,8 @@ impl EnvLight {
                             (
                                 f64::from(s.sun_altitude_deg),
                                 luminance(s.ambient_light),
-                                luminance(s.sun_light),
+                                luminance(s.sun_light)
+                                    * f64::from(s.sun_light_multiplication).max(0.0),
                             )
                         })
                         .collect()
@@ -64,46 +66,13 @@ impl EnvLight {
         }
     }
 
-    /// The table of the sea region at `lat`/`lon` (degrees) of a data set, `None` (logged)
-    /// without one; the region map and the tables are read once per data set.
-    pub fn load(vfs: &Vfs, lat: f64, lon: f64) -> Option<Arc<Self>> {
-        static REGIONS: opensh_assets::shared::Shared<Option<SeaRegions>> =
-            opensh_assets::shared::Shared::new();
-        static TABLES: opensh_assets::shared::Shared<Vec<Option<Arc<EnvLight>>>> =
-            opensh_assets::shared::Shared::new();
-        let regions = REGIONS.get_or_build(vfs, || {
-            SeaRegions::open(vfs)
-                .map_err(|e| tracing::warn!("sea regions: {e}; the Atlantic light table used"))
-                .ok()
-        });
-        let region = regions
-            .as_ref()
-            .as_ref()
-            .map_or(opensh_world::SeaRegion::from_id(0), |r| {
-                r.region_at(opensh_core::coords::GeoPos::new(lon, lat, 0.0))
-            });
-        let tables = TABLES.get_or_build(vfs, || {
-            use opensh_world::SeaRegion;
-            [
-                SeaRegion::Atlantic,
-                SeaRegion::Mediterranean,
-                SeaRegion::Arctic,
-            ]
-            .iter()
-            .map(|&r| {
-                EnvColors::load(vfs, r)
-                    .map_err(|e| tracing::warn!("light table: {e}; the sky's light used"))
-                    .ok()
-                    .map(|c| Arc::new(Self::from_colors(&c)))
-            })
-            .collect()
-        });
-        let k = match region {
-            opensh_world::SeaRegion::Mediterranean => 1,
-            opensh_world::SeaRegion::Arctic => 2,
-            _ => 0,
-        };
-        tables.get(k).cloned().flatten()
+    /// The table of the mission's sea type `sea_type` (`SeaType`: 0 Atlantic, 80
+    /// Mediterranean, 150 Arctic; `Env.cfg` `[EnvColors]`), `None` (logged) without one.
+    pub fn load(vfs: &Vfs, sea_type: i64) -> Option<Arc<Self>> {
+        EnvColors::load_sea_type(vfs, sea_type)
+            .map_err(|e| tracing::warn!("light table: {e}; the sky's light used"))
+            .ok()
+            .map(|c| Arc::new(Self::from_colors(&c)))
     }
 
     /// The ambient and sun-light luminances of weather type `weather` (clamped to the
@@ -131,14 +100,30 @@ impl EnvLight {
     }
 }
 
-/// The weight 0..1 of the sun's light on a target's face seen along compass bearing
-/// `bearing_deg` with the sun at azimuth `sun_azimuth_deg` and altitude `sun_altitude_deg`:
-/// the cosine between the sun's light and the line of sight, 0 when the observer looks
-/// towards the sun (A?).
+/// The lowest the sun is taken for the direction of its light (degrees): the environment's
+/// lowest sun elevation (twoteam/ai_escorts_spec_two_team.md 2.4 (A?: a scene setting, 15°
+/// below the horizon unless the scene sets another)).
+pub const SUN_FLOOR_DEG: f64 = -15.0;
+
+/// The weight 0..1 of the sun's light on a target seen along compass bearing `bearing_deg`
+/// with the sun at azimuth `sun_azimuth_deg` and altitude `sun_altitude_deg`:
+/// `½ (1 − cos(altitude) · cos(azimuth − bearing))`, the altitude no lower than
+/// [`SUN_FLOOR_DEG`] (answers_round5_detect AI 2.6 (A)). About 0.98 with the sun low behind
+/// the observer, ½ abeam or overhead, about 0.02 looking towards it.
 pub fn sun_weight(bearing_deg: f64, sun_azimuth_deg: f64, sun_altitude_deg: f64) -> f64 {
-    let c =
-        -sun_altitude_deg.to_radians().cos() * (bearing_deg - sun_azimuth_deg).to_radians().cos();
-    c.clamp(0.0, 1.0)
+    half_cosine(
+        bearing_deg,
+        sun_azimuth_deg,
+        sun_altitude_deg.max(SUN_FLOOR_DEG),
+    )
+}
+
+/// The half-cosine weight of a light standing at compass bearing `azimuth_deg` and
+/// elevation `elevation_deg` from the target, the target seen along `bearing_deg`
+/// (2.4 (A): the sun's and every other light's).
+pub fn half_cosine(bearing_deg: f64, azimuth_deg: f64, elevation_deg: f64) -> f64 {
+    let c = elevation_deg.to_radians().cos() * (azimuth_deg - bearing_deg).to_radians().cos();
+    (0.5 * (1.0 - c)).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -154,10 +139,13 @@ mod tests {
         assert_eq!(t.sample(0, -40.0), Some((0.08, 0.06)));
         let (a, s) = t.sample(5, 15.0).unwrap();
         assert!((a - 0.35).abs() < 1e-12 && (s - 0.6).abs() < 1e-12);
-        // Looking away from the sun (it stands behind the observer): full; towards it: none.
+        // The half-cosine: the sun behind the observer (looking away from it) about 0.98
+        // at night (the altitude held at −15°), abeam or overhead ½, towards it about 0.02.
         assert!((sun_weight(270.0, 90.0, 0.0) - 1.0).abs() < 1e-12);
-        assert_eq!(sun_weight(90.0, 90.0, 0.0), 0.0);
-        assert!((sun_weight(270.0, 90.0, -60.0) - 0.5).abs() < 1e-9);
+        assert!((sun_weight(270.0, 90.0, -40.0) - 0.983).abs() < 1e-3);
+        assert!((sun_weight(90.0, 90.0, -40.0) - 0.017).abs() < 1e-3);
+        assert!((sun_weight(0.0, 90.0, -40.0) - 0.5).abs() < 1e-12);
+        assert!((sun_weight(0.0, 90.0, 90.0) - 0.5).abs() < 1e-12);
         assert!((luminance(glam::Vec3::ONE) - 1.0).abs() < 1e-6);
         assert_eq!(weather_type(0.0), 0);
         assert_eq!(weather_type(0.5), 1);

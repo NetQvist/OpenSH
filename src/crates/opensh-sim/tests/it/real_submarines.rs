@@ -367,8 +367,17 @@ fn real_periscopes_rise_on_every_boat() {
             let mut s = SimState::new(7);
             let c = s.add_class(class);
             let d = &p.depths;
+            // A boat whose submerged draught lies deeper than her periscope depth (OAE's
+            // Class600: 14 m against the default 12) drops the order at once
+            // (twoteam/diving_spec_two_team.md 1.5 (A); twoteam/answers_round6_hull.md
+            // r4test2): from the surface she floods the main ballast to the order's share and
+            // rests shallower than the order, the scopes clear of the water. Spawned at the
+            // order her depth order would be "maintain" and keep the tanks full.
+            let dropped = p.submerged_depth() > d.periscope;
             let mut body = Body::default();
-            body.position.y = -d.reference_depth(d.periscope);
+            if !dropped {
+                body.position.y = -d.reference_depth(d.periscope);
+            }
             let id = s.spawn("u", UnitKind::Submarine, Side::Axis, c, true, body);
             let order = |command| Order { unit: id, command };
             let scopes = Scope::ALL;
@@ -427,6 +436,25 @@ fn real_periscopes_rise_on_every_boat() {
                 "{label} {name}: attack head {:.2}",
                 view[0].head_height
             );
+            if dropped {
+                // Two minutes to settle where the band carries the order's share.
+                for _ in 0..(120.0 / dt) as usize {
+                    step(&mut s, &[], &mut events);
+                }
+                let keel = p.keel_depth(&s.bodies[id.index()]);
+                println!(
+                    "{label} {name}: periscope order {:.1} m dropped (draughts {:.1} / {:.1} m), \
+                     rests at keel {keel:.1} m",
+                    d.periscope,
+                    p.surfaced_draught(),
+                    p.submerged_depth()
+                );
+                // (OAE's VIIF reads a surfaced draught of 12 m: she floats at her order.)
+                assert!(
+                    keel < d.periscope + 0.05,
+                    "{label} {name}: held at {keel:.1} m"
+                );
+            }
             checked += 1;
         }
     }

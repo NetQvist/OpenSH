@@ -50,6 +50,8 @@ proximity burst); `AP` = penetration (not used yet). Stock bodies by name:
 
 `ArmorLevel` (0..500), `Hit_Points` (1..10000), `CrashDepth` (0..410), `CrashSpeed` (0..100), `Rebound` (0..0.45). Names parallel `Zones.cfg` keys `HitPoints`, `Armor Level`, `Crash Depth`. `CrashDepth` is not the unit cfg `[Properties] CrashDepth` (24 of 24 comparable cases differ).
 
+Ships' hull `ArmorLevel` (the `ColisionableObject` read by OpenSH's `HullArmour::load`, every ship class of the unit catalogue, 2026-12-18): stock 3–96 (most merchants 10–20; escorts: Flower 15, the escort carriers and destroyer escorts 20, the Hunts, Clemson and V&W 25, the Fletcher, Tribal and C class 30; a few heavy hulls 60, 90 and 96), OAE 0–96 (most 8–15; escorts 15–50), GWX 0–500 (most 9–25; escorts 15–30; three classes 500, one without the object). Used as the bar a cargo blast meets (twoteam/behaviour_spec_two_team.md 6.8 (A); `documentation/simulation/fires.md`).
+
 On the root node of the ship and boat classes' `.zon` (read 2026-12-15, the classes of the unit
 catalogue, 184 hull objects over the three sets): `Rebound` is 0.45 on all but three
 (OAE 0 and 0.05, GWX 0.05); `CrashSpeed` is 0.5 or 1 on ships and 2 on stock boats, but

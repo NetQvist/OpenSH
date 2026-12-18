@@ -80,8 +80,20 @@ twoteam/behaviour_spec_two_team.md 1.3 and diving_spec_two_team.md 6.2 (A?) say 
 diesels healthy and a charge running only one diesel drives, so a VIIC makes about 14 kt
 instead of 17 surfaced and about 10 kt snorkelling, rising in a step once the battery is full.
 Our build follows the specification (half the diesels' power: about 13½ kt surfaced, 9.8 kt
-on the snorkel); this observation stays recorded and the disagreement is on the analysis
-team's question list (dive2).
+on the snorkel; round 6's screws 13.2 kt surfaced); this observation stays recorded and the
+disagreement is on the analysis team's question list (dive2).
+
+### Specification used (2026-12-18, round 6: the screws' push and the charge)
+The screws now push with the plant's power at the revolutions of its own law over the speed,
+against the hull's `k·u·(1 + u)` (twoteam/diving_spec_two_team.md 4.1, 9.4, 9.5 (A), round 6);
+the fitted surfaced drag, bollard and motor-ramp terms are gone. The stock VIIC surfaced,
+ahead flank from a standstill: 3.2 / 8.2 / 11.7 / 13.2 / 14.8 / 16.4 kn at 3 / 6 / 10 / 13 /
+18 / 31 s (recorded above 1 / 7 / 10 / 13 / 15 / 16): quicker in the first seconds (the push
+over a low speed); all stop from flank 7.8 / 4.7 / 1.8 kn at 30 / 60 / 150 s (recorded 8 / 4 /
+2), met without a fit. The charge follows the law ½·P_e·r(r − c²) into the battery's energy
+for the data's submerged range (behaviour_spec 1.3 (A), round 6): half after 2.16 h, 80 %
+after 3.84 h, full after 5.51 h (the observer: about 2, 4 and 5½ h; the fitted curve before
+gave 2.0 / 3.8 / 5.5 h), the same at any speed.
 
 ## Not yet observed
 - The speed in the depth runs; maintain depth from a dive at a known speed.
@@ -91,8 +103,8 @@ team's question list (dive2).
 ## OpenSH use
 `src/crates/opensh-sim/src/physics/orders.rs` (`ACK_HELM` 4 s, `ACK_ENGINES` 2.7 s,
 `ACK_DEPTH` 0 with `PLANES_DELAY` 7.2 s, `ACK_CRASH` 2.7 s; the acknowledgement event at
-once), `physics/model.rs` (`SURFACED_DRAG`, `SURFACED_LOW_SPEED_DRAG`,
-`SURFACED_BOLLARD_SPEED`, `SURFACED_THRUST_EXPONENT`, `MOTOR_POWER_RAMP`),
+once), `physics/step.rs` (`surge`: the screws' push and the hull's resistance ahead),
+`physics/model.rs` (`charge_power`, `battery_energy`),
 `physics/handling.rs` (`SUBMARINE_ASTERN_SPEED`), `physics/vertical.rs` (`FLOOD_TIME` 7.9 s,
 `crash_level`, `CRASH_BRAKE_SHARE`); test group `real_handling_response`
 (`src/crates/opensh-sim/tests/it/real_handling_response.rs`); `documentation/simulation/physics.md`,

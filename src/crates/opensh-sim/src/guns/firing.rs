@@ -501,7 +501,7 @@ fn air_round(state: &SimState, r: &Round) -> Option<(Fate, Flight)> {
     } else {
         DVec3::ZERO
     };
-    let flight = flak::launch(gun, r.origin, dir, carried, fuse, r.fuse_range);
+    let flight = flak::launch(gun, r.origin, dir, carried, rnd(0), (fuse, r.fuse_range));
     let (_, end, ticks) = flak::plan(r.origin, flight);
     Some(((ShellOutcome::Flak, end, ticks as f64 * DT), flight))
 }

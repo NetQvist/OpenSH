@@ -80,3 +80,20 @@ surface factor`), no feather (`tests/it/periscope.rs`, the synthetic boat's 0.3 
 at night (light 0.1) or in sea state 6 not even at 300 m (before: at night seen at 400 m);
 merchants see as escorts do (observed: much worse). The searchlight test sets the night's light by hand
 (0.14, no clock): stock still lit at 400 m after 34.5 s.
+
+Round 5 (twoteam/answers_round5_detect.md AI 2.6, 2.14 (A; A? for the reconciliations)): the
+specification is used, the observations above stay as they are. The sun's term is a smooth
+half-cosine (stock's clear night 0.073 towards the sun's bearing, 0.105 abeam, 0.136 behind
+the observer; before 0.072–0.137 with 0.072 abeam), the light table is the mission's
+`SeaType`'s (campaign patrols the Atlantic table), there is no light or area of the boat's
+own (wake, bow wave, minimum hull), and fires and star shells add their own light. The
+analysis team reconciles the observed minute with several escorts drawing at once (three that
+each need about 3 minutes sight her within a minute about one time in three), radar from
+mid-1941 or extra light on the boat; one escort's eyes alone do not fit it. Not re-measured in
+this change: `real_asw_night_surfaced_boat` (stock) is left to the test run. The periscope's
+seen area is now every raised mast's whole model box over the height its tip stands out (the
+analysis team's figures for stock daylight at 1200 m: 0.3 m² never seen, 1 m² about 90 s,
+2 m² about 40 s, 3 m² about 30 s, so the observed 20–90 s fits a fully raised periscope or two
+masts; a single periscope at night at 400 m does not fit, A?); the synthetic boat of
+`tests/it/periscope.rs` (no model: 0.3 m box, 1 m out, beam-on) keeps its 0.3 m², so its
+figures above do not change.

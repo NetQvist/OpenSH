@@ -5,8 +5,10 @@
 //! manual pings and what the player's hydrophone hears this tick (`heard`; a save without
 //! it loads as nothing heard).
 //!
-//! Left out: the constants (`config`: from the data) and the sets (`hydrophones`,
-//! `sonars`: made at spawn and fitted again by the scenario's equipping).
+//! Left out: the constants (`config`: from the data), the sets (`hydrophones`,
+//! `sonars`: made at spawn and fitted again by the scenario's equipping) and their sweeping
+//! beams (`beams`: a boat set up from a save starts them at the first sector,
+//! answers_round5_detect AI 2.5 (A)).
 
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]

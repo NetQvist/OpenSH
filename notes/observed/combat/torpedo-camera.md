@@ -90,7 +90,10 @@ then the attack map every second. Screenshots local only.
   torpedo.
 - (Our note.) At the 30-knot setting (about 15.4 m/s) a 75° turn (1.3 rad) in at most 3 s is
   a turn radius of at most about 35 m; OpenSH's gyro turn radius
-  (`opensh_sim::weapons::TURN_RADIUS`) is set to that.
+  (`opensh_sim::weapons::TURN_RADIUS`) was set to that. Since round 5 the specification is
+  used instead (twoteam/behaviour_spec_two_team.md 2.8 (A): a fixed 95 m for every type;
+  precedence in `instructions/sources.md`); this observation disagrees (a 95 m arc takes
+  about 8 s for 75° at 30 kn) and is asked of the analysis team (questions file, r5weap).
 
 ## The attack map, the lock and the gyro counter in the same run (2026-12-13)
 

@@ -148,6 +148,9 @@ fn boat_class() -> UnitClass {
     sub.electric.max_speed = 7.6 * KNOT;
     sub.depths.max = 220.0;
     sub.depths.crash = 70.0;
+    // The planes push at their model nodes' places (none: at the centre of gravity, no
+    // moment; twoteam/answers_round6_hull.md): the stock VIIC's.
+    sub.plane_places = [Some([24.5, -2.52]), Some([-28.9, -2.23])];
     // Historical Type VIIC: 80 nm at 4 kt submerged.
     sub.range_submerged.range = 80.0 * 1852.0;
     sub.range_submerged.speed = 4.0 * KNOT;

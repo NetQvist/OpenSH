@@ -55,7 +55,9 @@ pub struct SensorRanges {
     pub radar: f64,
     /// The bearing limits (radians off the bow, the same on both sides; `MinBearing`,
     /// `MaxBearing`) of the eyes, the hydrophone and the sonar; (0, π) all round. The radar
-    /// is drawn all round (its records' limits are not read).
+    /// is drawn all round (its records' limits are not read: every radar record of the three
+    /// sets' `AI_Sensors.dat` has 0–180°, and the packs' one arc, `FuMO71`, is linked by no
+    /// `.sns`; answers_round5_detect B 8.9 (A)).
     pub visual_arc: (f64, f64),
     pub hydrophone_arc: (f64, f64),
     pub sonar_arc: (f64, f64),
@@ -188,11 +190,12 @@ impl Reach {
         if !info.alive || info.removed {
             return 0.0;
         }
-        let scope = (info.kind == UnitKind::Submarine)
-            .then(|| periscope::exposure(state, t))
+        let masts = (info.kind == UnitKind::Submarine)
+            .then(|| periscope::masts(state, t))
             .flatten();
         let lit = Lit {
-            scope,
+            scope: masts.and_then(|m| periscope::exposure_of(&m)),
+            masts: masts.unwrap_or_default(),
             glow: state.fire.glow(t),
             flare: state
                 .asw

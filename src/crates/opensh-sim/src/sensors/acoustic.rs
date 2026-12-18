@@ -327,6 +327,11 @@ pub struct AcousticState {
     hydrophones: Vec<Option<AcousticSet>>,
     #[serde(skip)]
     sonars: Vec<Option<AcousticSet>>,
+    /// Per unit its hydrophone's and its sonar's sweeping beam (`detect::Beam`; not saved:
+    /// a boat set up from a save starts its beams at the first sector, answers_round5_detect
+    /// AI 2.5 (A)).
+    #[serde(skip)]
+    beams: Vec<[crate::sensors::detect::Beam; 2]>,
     sonar_active: Vec<bool>,
     silent: Vec<bool>,
     hydro: TrackTable,
@@ -354,6 +359,7 @@ impl AcousticState {
         let (h, s) = default_sets(class);
         self.hydrophones.push(h);
         self.sonars.push(s);
+        self.beams.push(Default::default());
         self.sonar_active.push(false);
         self.silent.push(false);
         self.hydro.push_row();
@@ -396,6 +402,48 @@ impl AcousticState {
             *h = hydrophone;
             self.sonars[id.index()] = sonar;
         }
+    }
+
+    /// Orders a unit's hydrophone beam onto relative bearing `bearing` (radians clockwise
+    /// from the bow; the sound man following a contact), or back to its sweep (`None`):
+    /// it turns there the shorter way and rests (answers_round5_detect AI 2.5 (A)).
+    pub fn aim_hydrophone(&mut self, id: UnitId, bearing: Option<f64>) {
+        if let Some(b) = self.beams.get_mut(id.index()) {
+            b[0].aim(bearing);
+        }
+    }
+
+    /// Where a unit's hydrophone beam points now (radians clockwise from the bow; `None`
+    /// for a set without a sweep).
+    pub fn hydrophone_beam(&self, id: UnitId) -> Option<f64> {
+        let set = self.hydrophone(id).filter(|s| s.beam > 0.0)?;
+        self.beams.get(id.index())?[0].bearing(&model::sweep_sectors(set))
+    }
+
+    /// Turns unit `o`'s beams one tick (`turning`: hydrophone, sonar) and returns them.
+    pub(super) fn turn_beams(
+        &mut self,
+        o: usize,
+        turning: [bool; 2],
+    ) -> [crate::sensors::detect::Beam; 2] {
+        let sets = [
+            self.hydrophones.get(o).cloned().flatten(),
+            self.sonars.get(o).cloned().flatten(),
+        ];
+        let Some(beams) = self.beams.get_mut(o) else {
+            return Default::default();
+        };
+        for (k, set) in sets.iter().enumerate() {
+            if let Some(set) = set.as_ref().filter(|s| s.beam > 0.0) {
+                beams[k].turn(
+                    set.sweep_period,
+                    &model::sweep_sectors(set),
+                    crate::time::DT,
+                    turning[k],
+                );
+            }
+        }
+        *beams
     }
 
     /// A unit's hydrophone set.

@@ -47,8 +47,8 @@ fn viic_values_derive_the_anchor() {
     let f = |x: f32| f64::from(x);
     let mut p = SubmarineParams::default();
     p.ship.hull.length = 67.4;
-    p.ship.mass = 761.0e3;
-    p.submerged_mass = 865.0e3;
+    p.ship.mass = 761.0 * crate::physics::params::LONG_TON;
+    p.submerged_mass = 865.0 * crate::physics::params::LONG_TON;
     p.ship.propulsion.max_speed = 17.0 * KNOT;
     p.electric.max_speed = f(7.6) * KNOT;
     p.ship.rudder_drag = f(0.05);
@@ -58,11 +58,21 @@ fn viic_values_derive_the_anchor() {
     p.dive_plane_drag = [f(0.025); 2];
     p.dive_plane_prop_fact = [0.0, f(0.05)];
     p.ballast_flood_speed = 10_000.0;
-    assert_eq!(SubmarineHandling::derive(&p), SubmarineHandling::VIIC);
+    // The long tons' difference rounds in the last place.
+    let anchored = |p: &SubmarineParams| {
+        let h = SubmarineHandling::derive(p);
+        assert!((h.flood_time - SubmarineHandling::VIIC.flood_time).abs() < 1e-9);
+        SubmarineHandling {
+            flood_time: SubmarineHandling::VIIC.flood_time,
+            ..h
+        }
+    };
+    assert_eq!(anchored(&p), SubmarineHandling::VIIC);
     // The museum's dive time is not used (the observer, 2026-12-13).
     p.museum_dive_time = Some(35.0);
-    assert_eq!(SubmarineHandling::derive(&p), SubmarineHandling::VIIC);
-    // A small boat with a weaker rudder: 49 t of ballast at 6 000 → 8.17 × the ratio.
+    assert_eq!(anchored(&p), SubmarineHandling::VIIC);
+    // A small boat with a weaker rudder: 49 t (metric here) of ballast at 6 000 → 8.17 × the
+    // ratio.
     p.ship.rudder_drag = f(0.04);
     p.ship.hull.length = 40.9;
     p.ship.mass = 254.0e3;

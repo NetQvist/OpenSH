@@ -131,6 +131,17 @@ impl World {
             },
         );
         state.crew.assign(boat, crew());
+        // The stock VIIC's hull record (*data*: armour 25, 250 hit points): the bar a blow
+        // must reach, for the hull and, the compartments' own `Armor Level` being -1, for
+        // them too (twoteam/behaviour_spec_two_team.md 6.5 (A), round 5).
+        state.damage.set_hull_armour(
+            boat,
+            opensh_sim::damage::equipment::HullArmour {
+                level: 25.0,
+                factor: 4.0,
+                hit_points: 250.0,
+            },
+        );
         let mut w = Self {
             state,
             boat,
@@ -337,12 +348,12 @@ fn charges_at(distance: f64, n: usize) -> (bool, f64, usize) {
 
 /// Depth charges against a boat (the observer, 2026-12-12): one within about 4–5 m takes
 /// about 170–230 of a hull's 250 points and two lose the boat; three at 8 m finish it;
-/// a dozen at 20 m leave it untouched. At 8 m a charge does about 0.44 of the hull
-/// (twoteam/diving_spec_two_team.md 8.2 (A), behaviour_spec_two_team.md 6.5 (A): the whole
-/// blow after the fall-off once it clears the stock hull's armour bar of 100), so two leave
-/// about a tenth: the charges alone do not break her, but the hull's crush depth falls to
-/// about 28 m and she is lost at the test's 30 m (the observer's boat survived two; kept in
-/// `notes/observed/combat/hazards.md`, a question for the analysis team).
+/// a dozen at 20 m leave it untouched. At 8 m a charge does 0.60 of its blow
+/// (twoteam/behaviour_spec_two_team.md 6.5 (A), round 5: 1 / s²), 101–137 of the 250 hit
+/// points, every one clearing the stock hull's armour bar of 100 (diving_spec 8.2 (A),
+/// round 5), so two break about a quarter of hulls outright and leave the rest at 0–0.19
+/// (the observer's boat survived two; kept in `notes/observed/combat/hazards.md`, a
+/// question for the analysis team).
 #[test]
 fn depth_charges_by_distance() {
     let (one_close_alive, one_close, _) = charges_at(4.5, 1);
@@ -353,10 +364,7 @@ fn depth_charges_by_distance() {
     let (two_close_alive, ..) = charges_at(4.5, 2);
     assert!(!two_close_alive, "two charges at 4.5 m lose the boat");
     let (_, two_at_8, _) = charges_at(8.0, 2);
-    assert!(
-        (0.0..0.3).contains(&two_at_8) && two_at_8 > 0.0,
-        "{two_at_8}"
-    );
+    assert!((0.0..0.2).contains(&two_at_8), "{two_at_8}");
     let (three_at_8_alive, ..) = charges_at(8.0, 3);
     assert!(!three_at_8_alive, "three charges at 8 m finish the boat");
     let (alive, far, leaks) = charges_at(20.0, 12);
@@ -799,8 +807,11 @@ fn repair_refusals_follow_the_data_lines() {
 
 /// One stock charge 4.5 m abeam the middle of the diesel room of a boat at 60 m, answered at
 /// once with a blow, flank speed and the planes up (the observer's middle case, 2026-12-13):
-/// the diesel room is badly holed and part-floods before the team stops it, one or two
-/// neighbours leak slowly, the far ends stay dry, and she rises steadily and surfaces heavy.
+/// the diesel room is badly holed and part-floods before the team stops it, the far ends stay
+/// dry, and she rises steadily and surfaces heavy. The neighbours (9.5 m from the charge)
+/// lie at the edge of the compartments' bar (twoteam/behaviour_spec_two_team.md 6.5 (A), round
+/// 5: the mean charge's blow there is 99 against the stock bar of 100), so they leak slowly
+/// or not at all (the observer saw one or two leak; kept in `notes/observed/combat/hazards.md`).
 #[test]
 fn one_close_charge_answered_at_once_surfaces_heavy() {
     const DIESELS: usize = 2;
@@ -863,9 +874,9 @@ fn one_close_charge_answered_at_once_surfaces_heavy() {
     // One compartment took water: the diesel room (a little: its men clear it at once).
     let main = peak_main;
     assert!((0.0005..0.9).contains(&main), "{main}");
-    // One or two slow leaks, in the neighbours; the rest dry.
+    // At most two slow leaks, in the neighbours; the rest dry.
     let others: Vec<usize> = leaks.iter().copied().filter(|&c| c != DIESELS).collect();
-    assert!((1..=2).contains(&others.len()), "{leaks:?}");
+    assert!(others.len() <= 2, "{leaks:?}");
     assert!(
         others.iter().all(|&c| c.abs_diff(DIESELS) == 1),
         "{leaks:?}"

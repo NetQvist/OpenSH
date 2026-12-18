@@ -165,8 +165,8 @@ fn real_handling_derived_terms() {
             println!(
                 "{label:5} {name:16} L {:5.1} m {:5.0}/{:5.0} t v {:4.1}/{:4.1} kt P {:5.0}/{:5.0} hp \
                  rudder {:.3} pf {:.2} planes {:.3}/{:.3} pf {:.2}/{:.2} flood {:5.0} museum {:?} | \
-                 gain {:.2} nowash {:.2} planes {:.2} stern {:.2}/{:.2} bollard {:.2}/{:.2} \
-                 drag {:.2} inertia {:.2} flood {:.1} s",
+                 gain {:.2} nowash {:.2} planes {:.2} stern {:.2}/{:.2} \
+                 inertia {:.2} flood {:.1} s",
                 s.hull.length,
                 s.mass / 1e3,
                 p.submerged_mass / 1e3,
@@ -187,13 +187,16 @@ fn real_handling_derived_terms() {
                 h.plane_gain,
                 h.stern_share,
                 h.stern_no_wash,
-                h.surfaced_bollard,
-                h.submerged_bollard,
-                h.submerged_drag,
                 h.yaw_inertia,
                 h.flood_time,
             );
             if label == "stock" && name == "SSTypeVIIC" {
+                // The long tons' difference rounds in the last place.
+                assert!((h.flood_time - SubmarineHandling::VIIC.flood_time).abs() < 1e-9);
+                let h = SubmarineHandling {
+                    flood_time: SubmarineHandling::VIIC.flood_time,
+                    ..h
+                };
                 assert_eq!(h, SubmarineHandling::VIIC, "the anchor");
             }
             assert!(h.flood_time.is_finite() && h.flood_time > 0.0);

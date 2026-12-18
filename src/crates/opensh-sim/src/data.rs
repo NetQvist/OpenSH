@@ -15,7 +15,9 @@ use opensh_vfs::Vfs;
 
 use crate::physics::{
     Depths, Endurance, HullDims, HydroDrag, KNOT, NAUTICAL_MILE, Propulsion, ShipParams,
-    SubmarineParams, Telegraph, handling::SubmarineHandling, params::HORSEPOWER,
+    SubmarineParams, Telegraph,
+    handling::SubmarineHandling,
+    params::{HORSEPOWER, LONG_TON},
 };
 use crate::state::{ClassParams, UnitClass, UnitKind};
 
@@ -304,9 +306,11 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
             let mut params = submarine_params(&ini, unit, tree.as_ref(), museum);
             if let Some(m) = boat_model(vfs, &model) {
                 params.masts = Box::new(crate::sensors::periscope::masts_of(&m));
-                if let Some(keel) = model_keel(&m, params.ship.hull.length) {
-                    params.depths.keel = keel;
-                }
+                // The gauge's datum stays the data's surfaced draught; the model's own
+                // lowest point is kept for drawing (twoteam/diving_spec_two_team.md 4.1 (A),
+                // round 6).
+                params.model_keel = model_keel(&m, params.ship.hull.length);
+                params.plane_places = plane_places(&m, tree.as_ref());
                 params.tower_top = model_tower_top(&m, params.ship.hull.length);
                 if let Some((hub, reach)) = model_screws(&m) {
                     params.screws = Some(hub);
@@ -561,6 +565,7 @@ fn ship_params(unit: &Section, sim: Option<UnitTree<'_>>) -> ShipParams {
     let drag = |state: &str| HydroDrag {
         lr: f(&format!("obj_Hydro.{state}.drag.LR")).unwrap_or(0.0),
         ud: f(&format!("obj_Hydro.{state}.drag.UD")).unwrap_or(0.0),
+        fr: f(&format!("obj_Hydro.{state}.drag.FR")).unwrap_or(0.0),
     };
     ShipParams {
         hull: HullDims {
@@ -664,8 +669,15 @@ fn submarine_params(
         range: sub(&format!("Ranges.{state}.miles")).unwrap_or(0.0) * NAUTICAL_MILE,
         speed: sub(&format!("Ranges.{state}.knots")).unwrap_or(0.0) * KNOT,
     };
-    let submerged_tonnes =
-        ship_f("obj_Hydro.Submerged.displacement").unwrap_or(ship.mass / 1000.0 * 1.14);
+    // The `.sim`'s tonnes are long tons (twoteam/diving_spec_two_team.md 3.1, 9.5 (A), round
+    // 6): its `mass`, else the surfaced displacement, is the boat's weight.
+    let surfaced_tonnes = ship_f("obj_Hydro.Surfaced.displacement");
+    if let Some(t) = ship_f("obj_Hydro.mass").or(surfaced_tonnes) {
+        ship.mass = t * LONG_TON;
+    }
+    let surfaced_mass = surfaced_tonnes.map_or(ship.mass, |t| t * LONG_TON);
+    let submerged_mass =
+        ship_f("obj_Hydro.Submerged.displacement").map_or(surfaced_mass * 1.14, |t| t * LONG_TON);
     // Speeds: the `.sim`'s, unless the cfg differs by more than
     // [`SPEED_MISMATCH`] in either: then the cfg's (both), keeping the `.sim`'s power and
     // drag. Only the stock IXD2 differs: its `.sim` holds the IXC's 18.3 / 7.3 kt, its cfg
@@ -697,7 +709,13 @@ fn submarine_params(
             power: sub("E_propulsion.eng_power").unwrap_or(0.0) * HORSEPOWER,
             rpm: sub("E_propulsion.eng_rpm").unwrap_or(0.0),
         },
-        submerged_mass: submerged_tonnes * 1000.0,
+        submerged_mass,
+        surfaced_mass,
+        sim_surfaced_draught: ship_f("obj_Hydro.Surfaced.draught").unwrap_or(0.0),
+        fr_ratio: ship_f("obj_Hydro.fr_ratio").unwrap_or(0.0),
+        max_force: ship_f("Propulsion.max_force").unwrap_or(0.0),
+        plane_places: [None; 2],
+        model_keel: None,
         depths: Depths {
             surface: depth("SurfaceDepth", defaults.surface),
             keel: ship.hull.draught,
@@ -738,8 +756,45 @@ fn submarine_params(
         fittings: Default::default(),
         tube_mouths: Box::default(),
     };
+    params.depths.keel = params.surfaced_draught();
     params.handling = Box::new(SubmarineHandling::derive(&params));
     params
+}
+
+/// Where each pair of a boat's planes sits ([m forward of the model's origin, the centre of
+/// gravity's place along the hull; m above it]): the origin of the pair's first node the `.sim` names in
+/// `Front_diveplane.Objects` / `Rear_diveplane.Objects` (the `<marker>` entry left out);
+/// `None` when the `.sim` names none the model has (twoteam/diving_spec_two_team.md 3.1 (A),
+/// round 6; the model's bow is −Z).
+fn plane_places(m: &opensh_assets::Model, tree: Option<&PropertyTree>) -> [Option<[f64; 2]>; 2] {
+    let norm = |s: &str| {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join("_")
+            .to_ascii_lowercase()
+    };
+    let place = |key: &str| -> Option<[f64; 2]> {
+        let names = tree?.get(key).and_then(controllers::Value::as_strings)?;
+        let first = names
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "<marker>")
+            .find_map(|name| {
+                let want = norm(name);
+                m.nodes.iter().position(|n| norm(&n.name) == want)
+            })?;
+        // The node's model-space origin: its chain of transforms from the root.
+        let mut at = Some(first);
+        let mut world = glam::Mat4::IDENTITY;
+        while let Some(i) = at {
+            world = m.nodes[i].local * world;
+            at = m.nodes[i].parent.filter(|&p| p < i);
+        }
+        Some([-f64::from(world.w_axis.z), f64::from(world.w_axis.y)])
+    };
+    [
+        place("Front_diveplane.Objects"),
+        place("Rear_diveplane.Objects"),
+    ]
 }
 
 /// File stem of a virtual path.

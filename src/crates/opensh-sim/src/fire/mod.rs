@@ -36,10 +36,10 @@ use opensh_vfs::Vfs;
 
 pub use data::{BurnZone, FireSize, ZoneCargo, ZoneTable};
 
-use crate::damage::{self, CargoKind};
+use crate::damage;
 use crate::event::{SimEvent, SimEventKind};
 use crate::rng::{Stream, unit_random};
-use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
+use crate::state::{Body, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, TICKS_PER_SECOND, Tick};
 
 /// Starting intensity (0..1) of a small, a big and an oil fire: the least a ship's zone
@@ -82,9 +82,10 @@ pub const OIL_FADE: f64 = 30.0;
 /// Seconds burning oil burns at full intensity before it dies down over [`OIL_FADE`]
 /// (with [`OIL_LIFE`]; each patch carries its own, [`BurningOil::burn`]).
 pub const OIL_BURN: f64 = OIL_LIFE - OIL_FADE;
-/// How much a burning ship lights itself at night: the visual range's darkness loss is
-/// cut by this × the fire's glow ([`FireState::glow`]), so a ship fully ablaze is seen
-/// almost as far as by day. *Guess* (burning ships were seen from many miles at night).
+/// How much a burning ship lights itself at night: this × the fire's glow
+/// ([`FireState::glow`]) is added to the light on her (luminance × intensity, weighted as a
+/// light on the target, `sensors::LAMP_WEIGHT`; twoteam/ai_escorts_spec_two_team.md 2.4
+/// (A) for the rule). *Guess* for the value (burning ships were seen from many miles at night).
 pub const FIRE_NIGHT_LIGHT: f64 = 0.9;
 /// Most burning-oil patches kept at once (oldest dropped first).
 pub const MAX_OIL: usize = 64;
@@ -540,20 +541,17 @@ pub fn model_position(body: &Body, world: DVec3) -> DVec3 {
 
 /// What a zone holds on this unit: `Custom` from the mission's `CargoInt` (1 ammunition, 2
 /// fuel, 3 custom cargo; twoteam/behaviour_spec_two_team.md 6.8 (A)); a unit with
-/// `CargoInt` 0, −1 or none carries no cargo: its `Custom` zones burn (oil on tankers,
-/// freight on other merchants: *ours*) but never explode.
+/// `CargoInt` 0, −1 or none carries no cargo: its `Custom` zones hold nothing, never
+/// explode and burn only by their own fire lines, which the data's `Custom` holds lack (6.8
+/// (A), round 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Holds {
     Nothing,
-    /// No mission cargo: burns as freight, never explodes.
-    Freight,
     Ammo,
     Oil,
     Bunker,
-    /// Mission cargo 3 (custom): explodes at the custom factor, burns as freight.
+    /// Mission cargo 3 (custom): explodes at the custom factor.
     Cargo,
-    /// A tanker's tank without mission cargo: burns as oil, never explodes.
-    Tank,
 }
 
 /// What one zone's ignition check works from: the zone, what it holds, how damaged it is,

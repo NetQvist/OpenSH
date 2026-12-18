@@ -183,12 +183,13 @@ impl VisualConfig {
     }
 }
 
-/// An enemy ship's or boat's eyes: band (m), lowest target top (m), own sensitivity (0:
+/// An enemy ship's or boat's eyes: band (m), lowest target top (m), `MinSurface` (m²), own sensitivity (0:
 /// `Sim.cfg`'s) and bearing limits (radians off the bow, both sides).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct AiEyeLimits {
     pub(super) band: (f64, f64),
     pub(super) min_height: f64,
+    pub(super) min_surface: f64,
     pub(super) sensitivity: f64,
     pub(super) bearings: (f64, f64),
 }
@@ -204,12 +205,14 @@ pub(super) fn ai_eye(state: &SimState, id: UnitId) -> Option<AiEyeLimits> {
         Some(EyeFit::Own(e)) => Some(AiEyeLimits {
             band: e.band,
             min_height: e.min_height,
+            min_surface: e.min_surface,
             sensitivity: e.sensitivity,
             bearings: e.bearings,
         }),
         _ => Some(AiEyeLimits {
             band: (cfg.ai_min_range, cfg.ai_range),
             min_height: cfg.ai_min_height,
+            min_surface: 0.0,
             sensitivity: cfg.ai_sensitivity,
             bearings: (0.0, std::f64::consts::PI),
         }),
@@ -380,6 +383,109 @@ impl Shape {
     }
 }
 
+/// What a target shows the enemy's eyes, part by part, before the eye's band cuts it
+/// (twoteam/ai_escorts_spec_two_team.md 2.4 "The seen area" (A); answers_round5_detect AI
+/// 2.14 (A)): the hull and the raised masts. Each part counts only the height it has inside
+/// the eye's band, which starts at its `MinHeight` above the sea ([`SeenParts::area`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(super) struct SeenParts {
+    /// The hull above the water: length, breadth and height (m). The superstructure and a
+    /// boat's tower are not told apart from it (*ours*: no reader of those parts' sizes),
+    /// so their height is the silhouette's ([`silhouette`]).
+    hull: Option<(f64, f64, f64)>,
+    /// The raised masts above the water (`periscope::masts`).
+    masts: [Option<super::periscope::RaisedMast>; 2],
+    /// The tower's top above the water (m; ≤ 0 under it): the masts count above it.
+    tower_top: f64,
+    /// An aircraft's presented area, the same from every side (m²).
+    fixed: f64,
+}
+
+impl SeenParts {
+    /// An aircraft's: its presented area from every side.
+    pub(super) fn fixed(area: f64) -> Self {
+        Self {
+            fixed: area.max(0.0),
+            ..Self::default()
+        }
+    }
+
+    /// A ship's or a boat's at `body` (calm-water pose; `wave` the waves at the hull): the
+    /// hull above the water by its silhouette's height ([`silhouette`]: ships 0.4 × the
+    /// mast, a surfaced boat 2.5 m, a submerged boat's tower as far as it breaks the
+    /// waves), and the raised masts `masts`.
+    pub(super) fn of(
+        kind: UnitKind,
+        body: &Body,
+        dims: &crate::damage::HullProfile,
+        wave: &WaveView,
+        masts: [Option<super::periscope::RaisedMast>; 2],
+    ) -> Self {
+        let hull_height = match kind {
+            UnitKind::Ship => SHIP_SILHOUETTE * dims.height,
+            UnitKind::Submarine if body.depth() <= SURFACED_MAX_DEPTH => SUBMARINE_SILHOUETTE,
+            UnitKind::Submarine if wave.active => {
+                tower_exposure(body, dims.height, wave).clamp(0.0, SUBMARINE_SILHOUETTE)
+            }
+            _ => 0.0,
+        };
+        let tower_top = match kind {
+            UnitKind::Submarine if wave.active => tower_exposure(body, dims.height, wave),
+            UnitKind::Submarine => dims.height + body.position.y,
+            _ => 0.0,
+        };
+        Self {
+            hull: (hull_height > 0.0).then_some((dims.length, dims.beam, hull_height)),
+            masts,
+            tower_top,
+            fixed: 0.0,
+        }
+    }
+
+    /// The area (m²) a target at `body` shows an eye at `from` whose band starts `band_low`
+    /// m above the sea. With θ the line of sight's angle off the target's bow, the side
+    /// weight `1 − |cos θ|` and the end weight `1 − |sin θ|`:
+    /// - the hull: its height in the band × (length × side weight + breadth × end weight),
+    ///   plus the deck, length × breadth × both weights; nothing without height in the band;
+    /// - each mast: (its box's length × side weight + breadth × end weight) × the height its
+    ///   tip stands above the higher of the band's lower edge and the tower's top.
+    pub(super) fn area(&self, body: &Body, from: DVec3, band_low: f64) -> f64 {
+        let los = body.position - from;
+        let off = los.x.atan2(-los.z) - body.heading;
+        let side = 1.0 - off.cos().abs();
+        let end = 1.0 - off.sin().abs();
+        let low = band_low.max(0.0);
+        let mut area = self.fixed;
+        if let Some((length, breadth, height)) = self.hull {
+            let h = height - low;
+            if h > 0.0 {
+                area += h * (length * side + breadth * end) + length * breadth * side * end;
+            }
+        }
+        let floor = low.max(self.tower_top);
+        for m in self.masts.iter().flatten() {
+            area += (m.along * side + m.across * end) * (m.tip - floor).max(0.0);
+        }
+        area
+    }
+}
+
+/// The area (m²) unit `id` shows a sensor at `from` whose band starts `band_low` m above the
+/// sea, by the eyes' rule ([`SeenParts::area`]): 0 for a unit without a hull profile.
+pub(crate) fn seen_area(state: &SimState, id: UnitId, from: DVec3, band_low: f64) -> f64 {
+    let info = &state.units[id.index()];
+    let Some(dims) = state.damage.hull(id) else {
+        return 0.0;
+    };
+    let body = &state.bodies[id.index()];
+    let masts = (info.kind == UnitKind::Submarine)
+        .then(|| super::periscope::masts(state, id))
+        .flatten()
+        .unwrap_or_default();
+    SeenParts::of(info.kind, body, &dims, &state.physics.waves(id), masts)
+        .area(body, from, band_low)
+}
+
 impl EyeTerms {
     pub(super) fn new(eye: f64) -> Self {
         Self {
@@ -407,8 +513,12 @@ pub(super) struct Sighting {
     /// thicker of the two places) and the observer's sea.
     pub(super) env: SensorEnvironment,
     /// Area of the target seen from the eye (m²): its width across the line of sight ×
-    /// its visible height.
+    /// its visible height (the crew's rule).
     pub(super) area: f64,
+    /// The area the enemy's eyes count ([`SeenParts::area`]) and their record's
+    /// `MinSurface` (m²).
+    pub(super) seen: f64,
+    pub(super) min_surface: f64,
     /// The target's and the observer's speeds (m/s).
     pub(super) target_speed: f64,
     pub(super) own_speed: f64,
@@ -499,7 +609,8 @@ impl VisualConfig {
             visibility: s.env.visibility,
             light: s.env.daylight,
             waves: s.waves,
-            area: s.area,
+            area: s.seen,
+            min_surface: s.min_surface,
             target_speed: s.target_speed,
             own_speed: s.own_speed,
             noise: 1.0,
@@ -541,5 +652,57 @@ impl VisualConfig {
             sensor_height: s.eye,
         };
         detect::crew_rate(&self.crew_keys(set), &look, realistic, held)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sensors::periscope::RaisedMast;
+
+    /// The seen area by parts (2.4 "The seen area" (A)): side and end weights by the angle
+    /// off the bow, the deck with both, a mast only above the band's edge and the tower.
+    #[test]
+    fn the_seen_area_counts_each_part_in_the_band() {
+        let at = |deg: f64| {
+            // The target at the origin heading north; the eye 1 km off at `deg` off her bow.
+            let b = Body::default();
+            let r = deg.to_radians();
+            (b, DVec3::new(1000.0 * r.sin(), 0.0, -1000.0 * r.cos()))
+        };
+        let mast = RaisedMast {
+            along: 1.0,
+            across: 0.3,
+            tip: 3.0,
+        };
+        let masts = SeenParts {
+            masts: [Some(mast), None],
+            tower_top: -2.0,
+            ..SeenParts::default()
+        };
+        let (b, beam) = at(90.0);
+        assert!((masts.area(&b, beam, 0.0) - 3.0).abs() < 1e-9);
+        let (b, bow) = at(0.0);
+        assert!((masts.area(&b, bow, 0.0) - 0.9).abs() < 1e-9);
+        // At 45° each weight is 1 − √½; the packs' band from 0.1 m.
+        let (b, oblique) = at(45.0);
+        let w = 1.0 - std::f64::consts::FRAC_1_SQRT_2;
+        assert!((masts.area(&b, oblique, 0.1) - 1.3 * w * 2.9).abs() < 1e-9);
+        // A tower 1 m out: the mast counts only above it.
+        let towered = SeenParts {
+            tower_top: 1.0,
+            ..masts
+        };
+        assert!((towered.area(&b, beam, 0.0) - 2.0).abs() < 1e-9);
+        // A surfaced hull 67 × 6.2 m, 2.5 m out: beam-on its side, at 45° side, end and deck.
+        let hull = SeenParts {
+            hull: Some((67.0, 6.2, 2.5)),
+            ..SeenParts::default()
+        };
+        assert!((hull.area(&b, beam, 0.0) - 167.5).abs() < 1e-6);
+        let expect = 2.5 * (67.0 + 6.2) * w + 67.0 * 6.2 * w * w;
+        assert!((hull.area(&b, oblique, 0.0) - expect).abs() < 1e-6);
+        // Nothing of the hull in a band starting above it.
+        assert_eq!(hull.area(&b, beam, 3.0), 0.0);
     }
 }

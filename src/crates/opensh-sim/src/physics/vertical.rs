@@ -2,19 +2,20 @@
 //! (`documentation/simulation/physics-review-submarine.md` items 1 and 2; `documentation/simulation/physics.md`,
 //! "Physics").
 //!
-//! Forces are written as masses (kg-equivalent weight, + = up). The boat floats on its
-//! reserve buoyancy `R = m_sub − m_surf`: flooding the main ballast tanks removes `R·flood`
-//! and the boat settles until the reserve still above water matches what is left. Once
-//! under, a trimmed boat with flooded tanks is neutral: the planes' forces
-//! ([`plane_force`]), out-of-trim weight (damage flooding, the dive tank) and the hull's
-//! own up-and-down resistance ([`section_resistance`]) move her, and the stern planes'
-//! moment meets the hull's righting ([`righting_moment`]); no limit on the path angle or
-//! the vertical speed (twoteam/diving_spec_two_team.md 3.1, 3.3, 9.4 (A), round 4).
+//! The hull is six sections ([`hull_sections`]); each carries its share of the buoyancy of
+//! the band between the two draughts by its own keel depth ([`band_buoyancy`]) and meets its
+//! share of the resistance ([`section_band`]), both at the middle of its immersed part
+//! ([`SectionAt`]). The weight (the `.sim`'s mass and all the water in the tanks) acts at the
+//! centre of gravity, so a section's buoyancy off it rights the hull. The planes' forces
+//! ([`plane_force`]), out-of-trim weight (damage flooding, the dive tank) and the hull's own
+//! resistance move her; no limit on the path angle or the vertical speed
+//! (twoteam/diving_spec_two_team.md 3.1, 3.3, 4.1, 9.4, 9.5 (A), rounds 4 and 6).
 
-use std::f64::consts::{FRAC_PI_2, PI};
+use std::f64::consts::PI;
 
 use super::KNOT;
-use super::model::G;
+use super::model;
+use super::params::SubmarineParams;
 
 const DEG: f64 = PI / 180.0;
 
@@ -74,41 +75,11 @@ pub fn stern_plane_share(wanted: f64, pitch: f64, rate: f64) -> f64 {
     (STERN_GAP_GAIN * (wanted - pitch).sin() - STERN_RATE_GAIN * rate).clamp(-1.0, 1.0)
 }
 
-/// While the boat still floats on its waterplane (deck not yet under) the angle grows from
-/// this (2°) ... *Historical*: "about 2° rising to 10° as the bridge screen dips" (same
-/// note).
-pub const AFLOAT_PITCH_MIN: f64 = 2.0 * DEG;
-/// ... to this (10°) as the main tanks fill.
-pub const AFLOAT_PITCH_MAX: f64 = 10.0 * DEG;
-/// With the main tanks not yet full a boat's hull this far (m) below [`AWASH_DEPTH`] still
-/// hangs on her waterplane ([`afloat`]). *Tuning.*
-pub const AFLOAT_MARGIN: f64 = 0.5;
-/// The planes' place along the hull as a share of the length from midships: the bow planes
-/// this far forward ... *Ours* (A?: the spec takes it from each boat's planes, a question for
-/// our own parser; twoteam/diving_spec_two_team.md 3.3). *Tuning* with [`HEAVE_MASS_SHARE`]
-/// to the observed VIIC dives (`notes/observed/handling/diving.md`, round 4): 0.2 rather
-/// than the bow's true place (about 0.42) keeps the rise from 62 m to periscope depth near
-/// the observed 12-13° bow up and the dive from periscope depth closest to the observed.
-pub const BOW_PLANE_PLACE: f64 = 0.2;
-/// ... the stern planes this far aft (by the screws).
-pub const STERN_PLANE_PLACE: f64 = 0.48;
 /// A plane or a hull section out of the water keeps this share of its force or resistance
 /// (twoteam/diving_spec_two_team.md 3.1, 9.4 (A): "a small share", about an eight-hundredth).
 pub const OUT_OF_WATER_SHARE: f64 = 1.0 / 800.0;
-/// The hull is taken as this many sections along its length for the up-and-down
-/// resistance and the resistance band (twoteam/diving_spec_two_team.md 4.1, 9.4 (A); the
-/// number is *ours*).
-pub const HULL_SECTIONS: usize = 8;
-/// The boat moves up and down and pitches (about a slender rod's inertia, length² / 12)
-/// with this share of her submerged mass. *Tuning* (the specification names no inertia):
-/// with the reserve buoyancy over the band this meets the recorded VIIC crash dives and
-/// maintain-depth catches (`notes/observed/handling/diving.md`, round 4 follow-up); her own
-/// mass and the water carried with her (about 2) would meet the observer's 40-60 s to
-/// periscope depth but take the catches at 23 and 42 m 5-9 m further; a question for the
-/// analysis team.
-pub const HEAVE_MASS_SHARE: f64 = 0.5;
-/// Cross-flow drag coefficient for the vertical drift of an out-of-trim boat. *Tuning.*
-pub const CROSS_FLOW_DRAG: f64 = 1.0;
+/// The hull is taken as six sections (twoteam/diving_spec_two_team.md 4.1 (A), round 6).
+pub const HULL_SECTIONS: usize = 6;
 /// The dive (negative) tank's volume as a share of the reserve buoyancy: one tenth, so
 /// half full (her trim) she is neutral and full or empty heavy or light by a twentieth of
 /// the reserve (stock VIIC about 5.2 t; twoteam/diving_spec_two_team.md 2.1 (A)).
@@ -122,10 +93,10 @@ pub const DIVE_VENT_RATE: f64 = 1000.0;
 /// dive tank in an ordinary order (twoteam/diving_spec_two_team.md 2.4, 2.6 (A)).
 pub const DIVE_PUMP_RATE: f64 = 25.0;
 /// Seconds to flood the main tanks at the full rate where the data gives no ballast
-/// rate: the stock VIIC's 104 t at 10 000 l/s (twoteam/diving_spec_two_team.md 2.2 (A); the
-/// boat's own `ManBT_flood_speed` otherwise,
+/// rate: the stock VIIC's 104 long tons at 10 000 l/s (twoteam/diving_spec_two_team.md 2.2
+/// (A); the boat's own `ManBT_flood_speed` otherwise,
 /// [`SubmarineHandling::flood_time`](super::handling::SubmarineHandling::flood_time)).
-pub const FLOOD_TIME: f64 = 10.4;
+pub const FLOOD_TIME: f64 = 104.0 * super::params::LONG_TON / 10_000.0;
 /// The compressed-air store's full pressure (atm; twoteam/diving_spec_two_team.md 5.3 (A)).
 pub const AIR_STORE_PRESSURE: f64 = 205.0;
 /// The ordinary blow's supply pressure (atm): the store's, but no more than this
@@ -203,8 +174,8 @@ pub fn air_cost(kg: f64, keel: f64, reserve: f64) -> f64 {
 /// reserve: about 8 h for a stock VIIC; a boat's time is in proportion to her reserve
 /// (twoteam/diving_spec_two_team.md 5.4 (A; A? for the 8 h, from the reserve as read)).
 pub const AIR_RECHARGE_TIME: f64 = 8.0 * 3600.0;
-/// The reserve (kg) [`AIR_RECHARGE_TIME`] is for: the stock VIIC's 865 − 761 t.
-pub const AIR_RECHARGE_RESERVE: f64 = 104.0e3;
+/// The reserve (kg) [`AIR_RECHARGE_TIME`] is for: the stock VIIC's 865 − 761 long tons.
+pub const AIR_RECHARGE_RESERVE: f64 = 104.0 * super::params::LONG_TON;
 
 /// HP-air recharge as a share of the store per second for a boat of reserve `reserve` (kg):
 /// the time grows with the reserve ([`AIR_RECHARGE_TIME`]).
@@ -335,20 +306,6 @@ impl Vertical {
         }
     }
 
-    /// Net upward force (kg-equivalent) at reference depth `depth` with the main tanks
-    /// `flood` full and `trim` kg out of trim (+ = heavy): `R·(under(d) − flood) − trim`
-    /// ([`reserve_under`]). Above the surfaced trim the hull out of the water pushes down.
-    pub fn buoyancy(&self, depth: f64, flood: f64, trim: f64) -> f64 {
-        self.reserve * (reserve_under(depth) - flood) - trim
-    }
-
-    /// Steady vertical drift (m/s, + = up) of a net force `force` (kg-equivalent) against
-    /// cross-flow drag: `±√(2·g·|F| / (ρ·C_D·L·B))`.
-    pub fn drift(&self, force: f64) -> f64 {
-        let area = self.length * self.beam;
-        force.signum() * (2.0 * G * force.abs() / (WATER_DENSITY * CROSS_FLOW_DRAG * area)).sqrt()
-    }
-
     /// The dive tank's volume (kg; [`DIVE_TANK_SHARE`] of the reserve).
     pub fn dive_tank_volume(&self) -> f64 {
         DIVE_TANK_SHARE * self.reserve
@@ -361,17 +318,12 @@ impl Vertical {
     }
 }
 
-/// Share of the reserve buoyancy under water at reference depth `depth` (m below the
-/// surfaced trim): `d / AWASH_DEPTH`, all of it once the deck is under; above the trim
-/// negative (the hull out of the water pushes down).
-pub fn reserve_under(depth: f64) -> f64 {
-    (depth / AWASH_DEPTH).min(1.0)
-}
-
-/// Where a boat with the main tanks `flood` full floats (m below her surfaced trim): the
-/// inverse of [`reserve_under`], 0 ..= [`AWASH_DEPTH`].
-pub fn float_depth(flood: f64) -> f64 {
-    flood.clamp(0.0, 1.0) * AWASH_DEPTH
+/// Where a level boat whose `.sim` mass is her surfaced displacement floats with the main
+/// tanks `flood` full (m below her surfaced trim, the gauge's datum the surfaced draught):
+/// the band's buoyancy carries the ballast's share, `flood · (T_sub − T_surf)`
+/// (twoteam/diving_spec_two_team.md 1.5, 4.1 (A), round 6).
+pub fn float_depth(flood: f64, surfaced: f64, submerged: f64) -> f64 {
+    flood.clamp(0.0, 1.0) * (submerged - surfaced).max(0.0)
 }
 
 /// The pumps' rate on the dive tank at keel depth `keel` (kg/s): [`DIVE_PUMP_RATE`]`·max(0,
@@ -386,47 +338,10 @@ pub fn pump_rate(depth: f64) -> f64 {
     PUMP_RATE * (1.0 - depth.max(0.0) / PUMP_DEPTH).max(0.0)
 }
 
-/// The angle limit while the boat still floats (reference depth above [`AWASH_DEPTH`]):
-/// [`AFLOAT_PITCH_MIN`] rising to [`AFLOAT_PITCH_MAX`] as the main tanks `flood`.
-pub fn afloat_pitch(flood: f64) -> f64 {
-    AFLOAT_PITCH_MIN + (AFLOAT_PITCH_MAX - AFLOAT_PITCH_MIN) * flood.clamp(0.0, 1.0)
-}
-
-/// Whether the hull of a boat at reference depth `depth` with the main tanks `flood` full
-/// still floats on her waterplane (the hull's afloat angle limit, [`afloat_pitch`]): the
-/// deck out, or in a dive just under while the tanks still hold reserve, so a boat hanging
-/// at the awash depth does not take the planes' full angle each time she dips under
-/// (`surfacing`: the deck out only). The path keeps its own limit (by the deck alone).
-pub fn afloat(depth: f64, flood: f64, surfacing: bool) -> bool {
-    depth < AWASH_DEPTH || (!surfacing && flood < 1.0 && depth < AWASH_DEPTH + AFLOAT_MARGIN)
-}
-
-/// Water kept over the screws' hub as she pitches about her stern near the surface (m):
-/// about a blade's reach (a VIIC's screws are about 1.6 m across), so the tips stay under
-/// in a calm sea too. *Guess.*
+/// A screw's blade reach (m) where the boat's model gives none
+/// (`SubmarineParams::screw_radius`): about a VIIC's (her screws are about 1.6 m across).
+/// *Guess.*
 pub const SCREW_COVER: f64 = 1.0;
-/// Share of the sea's significant height added to [`SCREW_COVER`]: the screws stay under
-/// the troughs (a trough is about half the significant height below the mean). *Guess.*
-pub const SCREW_SEA_COVER: f64 = 0.5;
-
-/// Steepest bow-down hull pitch (rad) at reference depth `depth` (m below the surfaced
-/// waterline) that keeps the screws' hub [`SCREW_COVER`] plus [`SCREW_SEA_COVER`] × the
-/// significant height `sea` (m) under: `asin((d − h − c)/a)` with `screws` =
-/// [aft of midships `a`, height `h` above the surfaced waterline]
-/// ([`SubmarineParams::screws`](super::SubmarineParams::screws)); no limit without them or
-/// once the hub is deep enough. Near the surface the boat pitches about her stern (the
-/// observer, 2026-12-13, `notes/observed/handling/dive-sequence.md`: the screws never clear the water
-/// for seconds, nor does the stern rear while the bow is still on the surface).
-pub fn stern_pitch_cap(depth: f64, screws: Option<[f64; 2]>, sea: f64) -> f64 {
-    let cover = SCREW_COVER + SCREW_SEA_COVER * sea.max(0.0);
-    match screws {
-        Some([aft, height]) if aft > 1.0 => ((depth.max(0.0) - height - cover) / aft)
-            .clamp(0.0, 1.0)
-            .asin(),
-        _ => FRAC_PI_2,
-    }
-}
-
 /// The force across one pair of planes (N, along the plane's normal, + = up on a level
 /// plane): the cross-flow `cross` (m/s) times one plus it, times the `.sim`'s plane `drag`
 /// times the boat's mass `mass` (kg; twoteam/diving_spec_two_team.md 3.1 (A), round 4).
@@ -447,16 +362,6 @@ pub fn cross_flow(u: f64, normal: f64, angle: f64) -> f64 {
 /// of `mass` (kg): `−c·m·v·(1 + |v|)` (N; twoteam/diving_spec_two_team.md 9.4 (A)).
 pub fn section_resistance(v: f64, coeff: f64, mass: f64) -> f64 {
     -coeff * mass * v * (1.0 + v.abs())
-}
-
-/// The hull's righting moment (N·m, + = bow up) at pitch `pitch` (rad): the submerged
-/// buoyancy at half the submerged draught `draught` above the keel against the weight at
-/// the centre of gravity `gc` (m above the keel; the `.sim`'s `gc_height`), `−W·(T/2 −
-/// gc)·sin θ` for a boat of submerged mass `mass` (kg); nothing when the centre of gravity
-/// is no lower than the buoyancy's (twoteam/diving_spec_two_team.md 3.3 (A), the figure per
-/// boat A?).
-pub fn righting_moment(mass: f64, draught: f64, gc: f64, pitch: f64) -> f64 {
-    -mass * G * (0.5 * draught - gc).max(0.0) * pitch.sin()
 }
 
 /// A hull section's share of its surfaced and submerged values at the section's own keel
@@ -483,51 +388,265 @@ pub fn section_band(d: f64, surfaced: f64, submerged: f64) -> (f64, f64) {
     (wet, under)
 }
 
-/// Where section `i` of [`HULL_SECTIONS`] lies along a hull of `length` (m from midships, +
-/// forward).
-pub fn section_place(i: usize, length: f64) -> f64 {
-    length * ((i as f64 + 0.5) / HULL_SECTIONS as f64 - 0.5)
+/// One of the hull's six sections: its place along the hull (m forward of the centre of
+/// gravity) and its share of the buoyancy and resistance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HullSection {
+    pub place: f64,
+    pub share: f64,
 }
 
-/// The hull's share of the submerged resistance ahead (0..1), the mean over its sections of
-/// [`section_band`]'s `under` with the keel at `keel` (m) amidships and the hull pitched
-/// `pitch` (rad, bow up shallower; twoteam/diving_spec_two_team.md 4.1 (A), round 4: full
-/// submerged resistance once every section's keel is at the submerged draught).
-pub fn submerged_share(keel: f64, pitch: f64, length: f64, surfaced: f64, submerged: f64) -> f64 {
-    let s = pitch.sin();
-    (0..HULL_SECTIONS)
-        .map(|i| section_band(keel - section_place(i, length) * s, surfaced, submerged).1)
-        .sum::<f64>()
-        / HULL_SECTIONS as f64
+/// The six sections of a hull of `length` (m) whose forward three carry `forward` of the
+/// buoyancy and resistance: at a half one at 3/8 of the length forward, two side by side at
+/// 1/8 forward, two at 1/8 aft and one at 3/8 aft, each forward one with a third of
+/// `forward`, each after one a third of the rest; for another share the forward places are
+/// scaled by twice the after share and the after ones by twice the forward share, so the
+/// shares balance about the centre of gravity (twoteam/diving_spec_two_team.md 4.1 (A),
+/// round 6; the scaling's form is *ours*, A?). The two side by side count alike here (the
+/// hull does not roll in this model).
+pub fn hull_sections(length: f64, forward: f64) -> [HullSection; HULL_SECTIONS] {
+    let f = forward.clamp(0.05, 0.95);
+    let a = 1.0 - f;
+    let (ahead, astern) = (2.0 * a * length, 2.0 * f * length);
+    let fore = |place: f64| HullSection {
+        place: place * ahead,
+        share: f / 3.0,
+    };
+    let aft = |place: f64| HullSection {
+        place: -place * astern,
+        share: a / 3.0,
+    };
+    [
+        fore(0.375),
+        fore(0.125),
+        fore(0.125),
+        aft(0.125),
+        aft(0.125),
+        aft(0.375),
+    ]
+}
+
+/// The whole hull's buoyancy (kg) at a keel depth `d` (m) by the band: from nothing out of
+/// the water in a straight line to the surfaced displacement `surfaced_disp` at the surfaced
+/// draught `surfaced`, then to the submerged displacement `submerged_disp` at the submerged
+/// draught `submerged`, and that deeper (twoteam/diving_spec_two_team.md 4.1 (A), round 6).
+/// A section carries its share of it at its own keel depth.
+pub fn band_buoyancy(
+    d: f64,
+    surfaced: f64,
+    submerged: f64,
+    surfaced_disp: f64,
+    submerged_disp: f64,
+) -> f64 {
+    if d <= 0.0 {
+        0.0
+    } else if d < surfaced {
+        surfaced_disp * d / surfaced.max(1e-6)
+    } else if d < submerged {
+        surfaced_disp + (submerged_disp - surfaced_disp) * (d - surfaced) / (submerged - surfaced)
+    } else {
+        submerged_disp
+    }
+}
+
+/// A section as the hull lies now ([`sections_at`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SectionAt {
+    pub place: f64,
+    pub share: f64,
+    /// Its keel depth below the calm sea (m, the gauge's datum).
+    pub keel: f64,
+    /// [`section_band`]'s `(wet, under)` there.
+    pub wet: f64,
+    pub under: f64,
+    /// Height above the centre of gravity (m, + = up) where its buoyancy and resistance act:
+    /// the middle of its immersed part, at most half the submerged draught above the keel
+    /// (twoteam/diving_spec_two_team.md 3.3, 4.1, 9.4 (A), round 6).
+    pub height: f64,
+    /// Its buoyancy (kg-equivalent, up).
+    pub buoyancy: f64,
+}
+
+/// The centre of gravity's height above the keel (m): the `.sim`'s `gc_height`, else half the
+/// surfaced draught.
+pub fn gc_height(p: &SubmarineParams) -> f64 {
+    if p.ship.gc_height > 0.0 {
+        p.ship.gc_height
+    } else {
+        0.5 * p.surfaced_draught()
+    }
+}
+
+/// The six sections of boat `p` with her reference point at depth `depth` (m) and pitched
+/// `pitch` (rad, + = bow up): each section's keel depth is the centre of gravity's depth
+/// (the gauge less `gc_height`) plus `gc_height`·cos θ less its place times sin θ
+/// (twoteam/diving_spec_two_team.md 4.1 (A), round 6: one datum for the gauge and the band,
+/// the surfaced draught, which the data sets as [`Depths::keel`](super::Depths::keel) too;
+/// the sea's own motion is not counted, A?).
+pub fn sections_at(p: &SubmarineParams, depth: f64, pitch: f64) -> [SectionAt; HULL_SECTIONS] {
+    let (surfaced, submerged) = (p.surfaced_draught(), p.submerged_depth());
+    let (sd, md) = (p.surfaced_displacement(), p.submerged_displacement());
+    let gc = gc_height(p);
+    let cg = depth + surfaced - gc;
+    let (sin, cos) = pitch.sin_cos();
+    hull_sections(p.ship.hull.length.max(1.0), p.forward_share()).map(|s| {
+        let keel = cg + gc * cos - s.place * sin;
+        let (wet, under) = section_band(keel, surfaced, submerged);
+        SectionAt {
+            place: s.place,
+            share: s.share,
+            keel,
+            wet,
+            under,
+            height: 0.5 * keel.clamp(0.0, submerged) - gc,
+            buoyancy: s.share * band_buoyancy(keel, surfaced, submerged, sd, md),
+        }
+    })
+}
+
+/// The hull's share of the submerged resistance ahead (0..1) with her reference point at
+/// `depth` (m) and pitched `pitch` (rad): the sections' `under` by their shares
+/// (twoteam/diving_spec_two_team.md 4.1 (A)).
+pub fn submerged_share(p: &SubmarineParams, depth: f64, pitch: f64) -> f64 {
+    sections_at(p, depth, pitch)
+        .iter()
+        .map(|s| s.share * s.under)
+        .sum()
+}
+
+/// The coefficients `k` of the resistance ahead `k·u·(1 + u)` (N per (m/s)²), surfaced and
+/// submerged: the plant's power over `(V + 1)·V²` (the diesels', the motors'), or where an
+/// engine's power or top speed is 0 the `.sim`'s `FR` line times the boat's mass
+/// (twoteam/diving_spec_two_team.md 4.1, 9.4 (A), round 6). With neither (hand-built test
+/// boats; no set's boat lacks both), the hull that reaches its top speed in about
+/// [`model::DEFAULT_T90`] as a ship without power data does (*ours*).
+pub fn ahead_coefficients(p: &SubmarineParams) -> [f64; 2] {
+    let law = |plant: &super::Propulsion, fr: f64| {
+        let (power, top) = (plant.power, plant.max_speed);
+        if power > 0.0 && top > 0.0 {
+            power / ((top + 1.0) * top * top)
+        } else if fr > 0.0 {
+            fr * p.ship.mass
+        } else {
+            model::SpeedDynamics::new(plant, p.ship.mass).kappa * p.ship.mass
+        }
+    };
+    let diesels = super::Propulsion {
+        max_speed: p.ship.max_speed(),
+        ..p.ship.propulsion
+    };
+    [
+        law(&diesels, p.ship.drag_surfaced.fr),
+        law(&p.electric, p.ship.drag_submerged.fr),
+    ]
+}
+
+/// The power (W) of the plant whose top speed is `top` (m/s) and whose coefficient is `k`
+/// ([`ahead_coefficients`]): the data's `power`, or where it is 0 the power that holds `top`
+/// against `k` (`k·(1 + top)·top²`; *ours*, for hand-built boats).
+pub fn plant_power(power: f64, top: f64, k: f64) -> f64 {
+    if power > 0.0 {
+        power
+    } else {
+        k * (1.0 + top) * top * top
+    }
+}
+
+/// A section's coefficient of the resistance ahead (N per (m/s)²): its share of the surfaced
+/// coefficient passing to the submerged one through the band ([`section_band`]).
+pub fn section_ahead(s: &SectionAt, k: [f64; 2]) -> f64 {
+    (k[0] + (k[1] - k[0]) * s.under) * s.wet * s.share
+}
+
+/// A section's resistance (N, against `v`) cut so that within one step `dt` it at most stops
+/// the section's own motion `v` (m/s) for its mass `mass` (kg): `min(|f|, m·|v|/dt)`
+/// (twoteam/diving_spec_two_team.md 9.4 (A), round 6: no step overshoots).
+pub fn no_overshoot(f: f64, v: f64, mass: f64, dt: f64) -> f64 {
+    let most = mass * v.abs() / dt;
+    f.clamp(-most, most)
+}
+
+/// The hull's moving mass (kg): the `.sim`'s mass and all the water in her tanks and flooded
+/// compartments, `water` (kg), no added mass of the sea (twoteam/diving_spec_two_team.md 9.5
+/// (A), round 6).
+pub fn moving_mass(p: &SubmarineParams, water: f64) -> f64 {
+    (p.ship.mass + water).max(1.0)
+}
+
+/// The pitch inertia (kg·m²) of a hull of `mass` (kg), `length` and submerged draught
+/// `draught` (m): `m·(L² + T²) / 12`, a solid block (twoteam/diving_spec_two_team.md 9.5
+/// (A), round 6).
+pub fn pitch_inertia(mass: f64, length: f64, draught: f64) -> f64 {
+    mass * (length * length + draught * draught) / 12.0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn viic() -> Vertical {
-        Vertical::new(769.0e3, 873.0e3, 67.1, 6.2)
+    /// A stock-valued VIIC's hull (`.sim` as read: 761 / 865 long tons, 4.8 / 6.4 m,
+    /// `gc_height` 2.4, `fr_ratio` 0.5, `mass` 0; cfg length 67.4).
+    fn viic_params() -> SubmarineParams {
+        let mut p = SubmarineParams::default();
+        p.ship.hull.length = 67.4;
+        p.ship.hull.draught = 4.8;
+        p.ship.gc_height = 2.4;
+        p.ship.mass = 761.0 * super::super::params::LONG_TON;
+        p.surfaced_mass = p.ship.mass;
+        p.submerged_mass = 865.0 * super::super::params::LONG_TON;
+        p.sim_surfaced_draught = 4.8;
+        p.submerged_draught = 6.4;
+        p.fr_ratio = 0.5;
+        p.depths.keel = 4.8;
+        p
     }
 
     #[test]
-    fn floats_at_the_surfaced_trim() {
-        let v = viic();
-        assert!(v.buoyancy(0.0, 0.0, 0.0).abs() < 1e-9);
-        // Partly flooded: floats where that share of the reserve is under.
-        for f in [0.1, 0.5, 0.9] {
-            assert!(v.buoyancy(float_depth(f), f, 0.0).abs() < 1e-6);
+    fn floats_on_the_band() {
+        let p = viic_params();
+        let sum =
+            |depth: f64| -> f64 { sections_at(&p, depth, 0.0).iter().map(|s| s.buoyancy).sum() };
+        // At rest she floats with the gauge at her surfaced draught, the reference point at 0.
+        assert!((sum(0.0) - p.ship.mass).abs() < 1.0);
+        // The main ballast's share is carried a share of the way down the band.
+        for f in [0.25, 0.5, 0.9] {
+            let d = float_depth(f, 4.8, 6.4);
+            assert!(
+                (sum(d) - (p.ship.mass + f * p.reserve())).abs() < 1.0,
+                "{f}"
+            );
         }
-        // Tanks full and under: neutral.
-        assert_eq!(v.buoyancy(10.0, 1.0, 0.0), 0.0);
-    }
-
-    #[test]
-    fn drift_of_an_out_of_trim_boat() {
-        let v = viic();
-        let one = -v.drift(-1000.0);
-        let five = -v.drift(-5000.0);
-        println!("drift stopped: 1 t {one:.2} m/s, 5 t {five:.2} m/s");
-        assert!((0.15..0.3).contains(&one) && (0.4..0.6).contains(&five));
+        assert!((sum(10.0) - p.submerged_displacement()).abs() < 1e-6);
+        // The sections balance about the centre of gravity, forward and aft alike.
+        for fr in [0.5, 0.45, 0.6] {
+            let h = hull_sections(67.4, fr);
+            let m: f64 = h.iter().map(|s| s.place * s.share).sum();
+            let total: f64 = h.iter().map(|s| s.share).sum();
+            assert!(m.abs() < 1e-9 && (total - 1.0).abs() < 1e-12, "{fr}");
+        }
+        assert_eq!(hull_sections(67.4, 0.5)[0].place, 0.375 * 67.4);
+        // A stern lifted near the surface loses its share: the moment rights her.
+        let lifted = sections_at(&p, 0.5, -5.0 * DEG);
+        let moment: f64 = lifted
+            .iter()
+            .map(|s| s.buoyancy * (s.place * (-5.0 * DEG).cos() - s.height * (-5.0 * DEG).sin()))
+            .sum();
+        assert!(moment > 0.0, "{moment}");
+        // Mass and inertia: 865 long tons, about 380 m² times it.
+        let m = moving_mass(&p, p.reserve());
+        assert!((m - 878.9e3).abs() < 1.0e3, "{m}");
+        assert!((pitch_inertia(m, 67.4, 6.4) / m - 382.0).abs() < 2.0);
+        // The resistance ahead: the diesels' power to 17 kt, the motors' to 7.6 kt.
+        let mut q = p.clone();
+        q.ship.propulsion.power = 3200.0 * super::super::params::HORSEPOWER;
+        q.ship.propulsion.max_speed = 17.0 * KNOT;
+        q.electric.power = 750.0 * super::super::params::HORSEPOWER;
+        q.electric.max_speed = 7.6 * KNOT;
+        let [ks, km] = ahead_coefficients(&q);
+        let v = 17.0 * KNOT;
+        assert!((ks * v * v * (1.0 + v) - q.ship.propulsion.power).abs() < 1.0);
+        assert!((km / ks - 2.33).abs() < 0.05, "{}", km / ks);
+        assert_eq!(no_overshoot(-500.0, 1.0, 10.0, 0.05), -200.0);
     }
 
     #[test]
@@ -548,8 +667,6 @@ mod tests {
         // Turning towards the angle at 1°/s takes off as much as 7½° of gap adds.
         let eased = stern_plane_share(-7.5 * DEG, 0.0, -DEG);
         assert!(eased.abs() < 0.01, "{eased}");
-        assert!((afloat_pitch(0.0) - 2.0 * DEG).abs() < 1e-12);
-        assert!((afloat_pitch(1.0) - 10.0 * DEG).abs() < 1e-12);
     }
 
     #[test]
@@ -564,17 +681,14 @@ mod tests {
         // The up-and-down resistance against the motion, `v·(1 + |v|)`.
         assert_eq!(section_resistance(1.0, 0.15, 1000.0), -300.0);
         assert_eq!(section_resistance(-1.0, 0.15, 1000.0), 300.0);
-        // Righting: buoyancy at half the submerged draught over the weight at `gc_height`;
-        // bow down, she is pushed bow up.
-        assert!(righting_moment(865.0e3, 6.4, 2.4, -0.2) > 0.0);
-        assert_eq!(righting_moment(865.0e3, 4.0, 2.4, -0.2), 0.0);
         // The band: out of the water a small share, the surfaced value at the surfaced
         // draught, the submerged one at the submerged draught.
         assert_eq!(section_band(-1.0, 4.8, 6.4), (OUT_OF_WATER_SHARE, 0.0));
         assert_eq!(section_band(4.8, 4.8, 6.4), (1.0, 0.0));
         assert!((section_band(5.6, 4.8, 6.4).1 - 0.5).abs() < 1e-12);
         assert_eq!(section_band(8.0, 4.8, 6.4), (1.0, 1.0));
-        assert!((submerged_share(5.6, 0.0, 67.0, 4.8, 6.4) - 0.5).abs() < 1e-12);
+        let p = viic_params();
+        assert!((submerged_share(&p, 0.8, 0.0) - 0.5).abs() < 1e-12);
     }
 
     #[test]
@@ -600,7 +714,7 @@ mod tests {
         assert_eq!(exhaust_rate(2.0, 10.3), 0.0);
         assert_eq!(exhaust_rate(0.0, 0.0), 0.0);
         // The dive tank: a tenth of the reserve, a twentieth either side of the trim.
-        let v = viic();
+        let v = Vertical::new(769.0e3, 873.0e3, 67.1, 6.2);
         assert!((v.negative_weight() - 0.05 * v.reserve).abs() < 1e-9);
     }
 

@@ -44,19 +44,20 @@ game does not use (the observer, 2026-12-13, `notes/observed/handling/dive-seque
 
 ## Derived terms (stock)
 
-| Type | Rudder gain | Plane gain | Submerged drag × VIIC | Inertia | Flood time s |
-|---|---:|---:|---:|---:|---:|
-| IIA | 1.00 | 1.00 | 2.5 | 0.55 | 3.4 |
-| IID | 0.80 | 1.00 | 2.5 | 0.64 | 2.2 |
-| VIIB | 1.00 | 0.92 | 1.0 | 1.00 | 4.8 |
-| VIIC | 1 | 1 | 1 | 1 | 4.3 |
-| IXB | 1.00 | 0.80 | 1.0 | 1.29 | 6.6 |
-| IXC | 1.00 | 0.80 | 1.0 | 1.29 | 6.6 |
-| IXD2 | 1.00 | 0.80 | 1.0 | 1.13 | 6.6 |
-| XXI | 0.40 | 0.40 | 0.31 | 1.87 | 4.1 |
+| Type | Rudder gain | Plane gain | Inertia | Flood time s |
+|---|---:|---:|---:|---:|
+| IIA | 1.00 | 1.00 | 0.55 | 3.4 |
+| IID | 0.80 | 1.00 | 0.64 | 2.2 |
+| VIIB | 1.00 | 0.92 | 1.00 | 4.8 |
+| VIIC | 1 | 1 | 1 | 4.3 |
+| IXB | 1.00 | 0.80 | 1.29 | 6.6 |
+| IXC | 1.00 | 0.80 | 1.29 | 6.6 |
+| IXD2 | 1.00 | 0.80 | 1.13 | 6.6 |
+| XXI | 0.40 | 0.40 | 1.87 | 4.1 |
 
-Every boat: rudder and stern planes 0.05 without wash, stern planes' share 0.5; bollard
-speeds scale with each boat's flank speeds. The flood time (at the full rate; near the
+Every boat: rudder and stern planes 0.05 without wash, stern planes' share 0.5 (the speed
+law has no bollard terms since round 6: the screws' push follows the plant's power,
+`documentation/simulation/depth.md`). The flood time (at the full rate; near the
 surface the tanks fill at a third of it, `physics::dive::flood_share`) is the main ballast
 (submerged less surfaced displacement) over `ManBT_flood_speed`, × 0.41 (the observer,
 2026-12-13: what sets the dive; one constant fit so that the VIIC's 104 t / 10 000 gives

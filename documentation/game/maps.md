@@ -275,7 +275,7 @@ default eyes' 10 km for a ship without linked eyes, the hydrophone's, sonar's an
 angles off the bow on both sides: 0–180° a full circle, a lower limit of 0 one arc over the
 bow (stock `AI_Hydrophone` ±135°, `AI_Sonar` ±90°), an upper limit of 180° one arc over the
 stern, otherwise two side arcs; they turn with her heading, drawn in 5° steps, thin grey 0.2
-lines at about 30 % opacity (the radar's limits are not read: a full circle). Only the eyes'
+lines at about 30 % opacity (the radar's limits are not read: a full circle, as every radar record of the three sets' `AI_Sensors.dat` has 0–180°; the packs' only radar arc, `FuMO71` in `AI_Sensors_SB.dat`, is linked by no `.sns`, as read, so map arcs come only from hydrophones and sonars; answers_round5_detect B 8.9 (A)). Only the eyes'
 shape unless the map's identification of her is her true class (8.9 (A?): the attack
 notepad's identified class of the TDC's locked target, `MapState::set_identification`, set by
 the game each frame). Only for a contact drawn as a ship symbol whose side the crew made out

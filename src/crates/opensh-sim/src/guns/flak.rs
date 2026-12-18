@@ -185,20 +185,23 @@ pub(super) fn fly(state: &mut SimState) {
     }
 }
 
-/// A round's launch velocity at an aircraft: along `dir` (unit) at the gun's muzzle speed,
-/// plus the shooter's own velocity, and the round's flight from `origin`; with a time fuse
-/// (`fuse` s, else [`NO_FUSE`]) and the shell's range (`reach` m).
+/// A round's launch velocity at an aircraft: along `dir` (unit) at the gun's muzzle speed
+/// plus an even draw of up to [`MUZZLE_SPEED_SPREAD`] either way (`speed_draw` in 0..1;
+/// twoteam/behaviour_spec_two_team.md 6.10 (A), round 5), plus the shooter's own velocity,
+/// and the round's flight from `origin`; with a time fuse (`fuse` s, else [`NO_FUSE`]) and
+/// the shell's range (`reach` m).
 pub(super) fn launch(
     gun: &GunParams,
     origin: DVec3,
     dir: DVec3,
     carried: DVec3,
-    fuse: f64,
-    reach: f64,
+    speed_draw: f64,
+    (fuse, reach): (f64, f64),
 ) -> Flight {
+    let speed = gun.table.muzzle_speed + MUZZLE_SPEED_SPREAD * (2.0 * speed_draw - 1.0);
     Flight {
         at: origin,
-        velocity: dir * gun.table.muzzle_speed + carried,
+        velocity: dir * speed + carried,
         drag: gun.table.drag,
         fuse,
         reach: reach.max(1.0),
@@ -259,7 +262,7 @@ mod tests {
         let origin = DVec3::new(0.0, 3.0, 0.0);
         let dir = DVec3::new(0.0, 1.0, -1.0).normalize();
         // A 4 s fuse: the planned burst is in the air after 80 ticks.
-        let f = launch(&g, origin, dir, DVec3::ZERO, 4.0, 50_000.0);
+        let f = launch(&g, origin, dir, DVec3::ZERO, 0.5, (4.0, 50_000.0));
         let (outcome, end, ticks) = plan(origin, f);
         assert_eq!(outcome, ShellOutcome::Air);
         assert_eq!(ticks, 80);
@@ -285,7 +288,14 @@ mod tests {
         assert_eq!(id, UnitId(7));
         assert!(n < 80 && (p - mark.position).length() <= 5.0, "{n} {p}");
         // Without a fuse a level round falls into the sea.
-        let level = launch(&g, origin, DVec3::NEG_Z, DVec3::ZERO, NO_FUSE, 50_000.0);
+        let level = launch(
+            &g,
+            origin,
+            DVec3::NEG_Z,
+            DVec3::ZERO,
+            0.5,
+            (NO_FUSE, 50_000.0),
+        );
         assert_eq!(plan(origin, level).0, ShellOutcome::Water);
     }
 }

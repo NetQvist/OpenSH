@@ -151,6 +151,11 @@ pub fn aim_height(aim: AimPoint, hull_height: f64) -> f64 {
     }
 }
 
+/// A round's muzzle speed varies by an even draw of up to this either way along the barrel
+/// (m/s; twoteam/behaviour_spec_two_team.md 6.10 (A), round 5). Applied to the rounds flown
+/// as real shells (at aircraft, [`super::flak::launch`]); a round at a surface target keeps
+/// the range table's dispersion.
+pub const MUZZLE_SPEED_SPREAD: f64 = 20.0;
 /// Muzzle height of a boat's or ship's gun above the sea (m). *Guess.*
 pub const MUZZLE_HEIGHT: f64 = 3.0;
 /// Hole diameter as a share of the round's `MinRadius` ×2 (the full-effect radius; reading

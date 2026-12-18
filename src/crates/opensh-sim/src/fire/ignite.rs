@@ -24,24 +24,24 @@ pub(crate) fn break_fires(state: &mut SimState, id: UnitId, at: DVec3) {
     let Some(body) = state.bodies.get(i).copied() else {
         return;
     };
-    let kind = match &state.class_of(id).params {
-        ClassParams::Ship(p) => Some(CargoKind::of(p.unit_type, p.hull.length)),
-        _ => None,
-    };
     let cargo = state.units[i].cargo;
+    // A zone burns at the break only by its own fire lines or by what it holds: a `Custom`
+    // hold without mission cargo has neither (6.8 (A), round 5).
     let zones: Vec<(usize, Holds, bool)> = state
         .fire
         .zones(id)
         .iter()
         .enumerate()
         .map(|(k, z)| {
-            let near = z.burns() && z.distance(at) <= damage::keel::BREAK_FIRE_REACH;
-            (k, holds(z, cargo, kind), near)
+            let what = holds(z, cargo);
+            let burns = z.fire.is_some() || what != Holds::Nothing;
+            let near = burns && z.distance(at) <= damage::keel::BREAK_FIRE_REACH;
+            (k, what, near)
         })
         .collect();
     let mut fuel = false;
     for (k, what, near) in zones {
-        let oil = matches!(what, Holds::Oil | Holds::Bunker | Holds::Tank);
+        let oil = matches!(what, Holds::Oil | Holds::Bunker);
         fuel |= oil;
         if near {
             let fire = if oil { FireKind::Oil } else { FireKind::Big };
@@ -100,20 +100,20 @@ pub(crate) fn hit(state: &mut SimState, unit: UnitId, position: DVec3, charge: f
     }
 }
 
-pub(super) fn holds(z: &BurnZone, cargo: Option<i64>, kind: Option<CargoKind>) -> Holds {
+pub(super) fn holds(z: &BurnZone, cargo: Option<i64>) -> Holds {
     match z.cargo {
         ZoneCargo::None => Holds::Nothing,
         ZoneCargo::Ammo => Holds::Ammo,
         ZoneCargo::Fuel => Holds::Bunker,
         // The unit's mission cargo (twoteam/behaviour_spec_two_team.md 6.8 (A)): 1
-        // ammunition, 2 fuel, 3 custom; 0, -1 or none: no cargo, no blast.
+        // ammunition, 2 fuel, 3 custom; 0, -1 or none: no cargo, so no blast and nothing
+        // to burn (6.8 (A), round 5: a tanker's `Custom` tanks without mission cargo
+        // neither explode nor burn; fire comes only from a zone's own effect lines).
         ZoneCargo::Custom => match cargo {
             Some(1) => Holds::Ammo,
             Some(2) => Holds::Oil,
             Some(3) => Holds::Cargo,
-            _ if kind == Some(CargoKind::Tanker) => Holds::Tank,
-            _ if kind == Some(CargoKind::Warship) => Holds::Nothing,
-            _ => Holds::Freight,
+            _ => Holds::Nothing,
         },
     }
 }
@@ -150,11 +150,7 @@ pub(super) fn check(
     let z = r.zones[k].clone();
     let dmg = r.damage[k];
     let cooked = r.cooked[k];
-    let kind = match &state.class_of(id).params {
-        ClassParams::Ship(p) => Some(CargoKind::of(p.unit_type, p.hull.length)),
-        _ => None,
-    };
-    let what = holds(&z, state.units[i].cargo, kind);
+    let what = holds(&z, state.units[i].cargo);
     let share = dmg / z.hit_points.max(1e-9);
     let body = state.bodies[i];
     let at = world_position(&body, z.centre);
@@ -344,7 +340,7 @@ pub(super) fn spill(state: &mut SimState, id: UnitId, at: DVec3) {
 mod tests {
     use super::*;
     use crate::physics::{HullDims, ShipParams};
-    use crate::state::{Body, Side};
+    use crate::state::{Body, ClassParams, Side};
 
     /// A ship with one zone box of `effects` and `critical_chance` at the origin.
     fn ship_with_zone(effects: Vec<data::ZoneEffect>, critical_chance: f64) -> (SimState, UnitId) {

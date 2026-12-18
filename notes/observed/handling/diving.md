@@ -95,11 +95,11 @@ dive (from 10 kn, 6, 7, 8, 13, 18 m every 5 s) came 65 s after surfacing with th
 (our note). The run's shot times (`times.txt`) put the crash dive key 66.1 s after the
 surface order from 12 m. Our own surfacing has the tanks dry by 60 s, so the tests built
 on this run (`crash_dive`, `crash_dive_and_periscope_return_angles`,
-`observed_crash_dive_and_periscope_depth`) set the start state instead: the main tanks
-75 % full, the least water at which our VIIC floats reading 6 m (keel 5.5 m, 0.97 m below
-her trim keel of 4.53 m; all of them flooded would put her awash at 5.83 m). The crash dive
-is very sensitive to it: from 75 % the model follows the recorded dive within 2.2 m, from
-87 % within 3.8 m, from full within 6.2 m (our note). In OpenSH these are tests `real_handling_response_crash_dive` (VIIC) and
+`observed_crash_dive_and_periscope_depth`) set the start state instead: the least water at
+which our VIIC floats reading 6 m (keel 5.5 m; since round 6 the gauge's datum is the
+data's surfaced draught, 4.8 m, and the main tanks' share is 0.7 m of the 1.6 m band, about
+44 %; before, 75 % against a model keel of 4.53 m). The crash dive is very sensitive to it
+(round 4: from 75 % within 2.2 m, from 87 % within 3.8 m, from full within 6.2 m; our note). In OpenSH these are tests `real_handling_response_crash_dive` (VIIC) and
 `real_handling_observed_classes` (IXC, IIA).
 
 ## Not yet observed
@@ -113,10 +113,10 @@ is very sensitive to it: from 75 % the model follows the recorded dive within 2.
 
 ## OpenSH use
 `src/crates/opensh-sim/src/physics/vertical.rs` (`ORDERED_PITCH` 14°, the stern planes'
-easing, the planes' force and places, the hull's sections and `HEAVE_MASS_SHARE`),
-`vertical_step.rs` (`motion`), `dive.rs` (the dive tank's depth keeping), the blows in
-`surfacing.md`, `physics/orders.rs` (`ACK_DEPTH`, `PLANES_DELAY` 6.5 s, `ACK_CRASH`),
-`physics/model.rs` (`SUBMERGED_DRAG`); regression tests `observed_*` in
+easing, the planes' force, the hull's six sections, its mass and pitch inertia),
+`vertical_step.rs` (`motion`), `step.rs` (`surge`: the screws' push and the resistance
+ahead), `dive.rs` (the dive tank's depth keeping), the blows in `surfacing.md`,
+`physics/orders.rs` (`ACK_DEPTH`, `PLANES_DELAY` 6.5 s, `ACK_CRASH`); regression tests `observed_*` in
 `src/crates/opensh-sim/tests/it/physics.rs`; the periscope-depth run from 58 m as the
 reference for `real_handling_response_crash_then_periscope` (P ordered during a crash dive;
 `tests/it/real_handling_response.rs`); `documentation/simulation/depth.md`, "Planes and
@@ -225,3 +225,36 @@ packs' fix (OAE, GWX) level at periscope depth 30-55 s after the order, 85-90 s 
 45 m. A stopped boat ends within the dead band of her order, in every set 0.5-0.65 m off it (a
 signal under 0.05 of 12 m sets the dive tank to half, 2.4 (A); round 4 had stock 12.46 m
 for 12 and OAE 12.46 m for 13).
+
+## Specification used (2026-12-18, round 6: the hull, its mass and the screws)
+
+The analysis team's round-6 answers (twoteam/answers_round6_hull.md, answers_round6_keeping.md,
+folded into twoteam/diving_spec_two_team.md 1.5, 2.3, 3.1, 3.3, 4.1, 9.4, 9.5 (A)) replace the
+round-4 fit: six hull sections by `fr_ratio`, buoyancy by the band at each section's immersed
+middle against the weight at the centre of gravity, the whole mass (the `.sim`'s in long tons
+plus all the water) and pitch inertia m(L² + T²)/12 (nothing halved), the planes at their model
+nodes (VIIC bow 24.5 m forward, stern 28.9 m aft; were 0.2 / 0.48 of the length), the
+resistance ahead per section at its buoyancy point, the screws' push the plant's power at its
+own revolutions' law over the speed, the gauge's datum the data's surfaced draught (4.8 m, was
+the model keel 4.53). The records above stay as observed; where they now disagree the
+specification decides and the gap is on the analysis team's question list
+(`tools/local/twoteam/questions-for-analysis-team.md`, r6dive).
+
+Stock VIIC, round 6 against the records (round 4 follow-up in brackets): the crash dive from
+flank 13.5 / 27.5 / 41.4 m at 31 / 41 / 51 s (14.1 / 25.3 / 37.9; recorded 14 / 25 / 36), its
+way 9.0 / 6.6 / 7.0 kn (8.5 / 6.8 / 7.3; recorded 6 each), 12.6 kn at 20 s (recorded 11); the
+steepest 16.1° bow down, settling at 14.2° (13.3°; observed about 14°), the screws' hub at
+least 1.45 m under; from standard 6.2 / 12.1 / 25.5 / 39.5 / 52.7 m at 20 / 30 / 40 / 50 / 60 s
+(recorded 6 / 14 / 25 / 37 / 49); the crash dive from 10 kt to periscope depth after 30.2 s
+(29.5; recorded 27-28). The ordinary dive to periscope depth at standard (within 0.5 m)
+63.0 s (68.2; the observer's 40-60 s), IID / IIA / VIIC / IXC 79.7 / 151.1 / 63.0 / 80.4 s
+(66.3 / 83.0 / 68.2 / 81.7): the IIA's way falls to about 4 kn while the diesels hand over and
+she then stops about 0.5 m short of 10.5 m in the dead band, closing it only slowly. The
+recorded runs as tests (`tests/it/physics.rs`, a VIIC-like test boat): the crash dive from
+10 kt within 2.8 m; D from 13 m starts down about 5 s later than recorded and then sinks at
+the recorded 1.2 m/s, about 8 m behind from 60 s on (within 8.2 m); S from 145 m turns about
+10 s later and 9 m deeper and climbs at the recorded 1.2 m/s, about 20 m behind (within
+20.7 m); P from 58 m in a crash dive turns at about 67 m and is up to 9.6 m behind at
+30-45 s; "surface and ahead full" from 12 m within 1.5 m. The test boat's crash dive pitches
+to about 19.5° and is caught at 60 m 6.8 m past; bow up about 14.4° in a rise (observed 11-13°).
+

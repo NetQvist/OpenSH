@@ -269,6 +269,19 @@ impl DamageState {
         }
     }
 
+    /// Sets a ship's hull armour level from her data (`ArmorLevel` of her `.zon`'s hull
+    /// record) with the set's armour rule: the bar a cargo blast meets
+    /// (twoteam/behaviour_spec_two_team.md 6.8 (A), round 5; [`explode`]). Her hit
+    /// points stay OpenSH's. Boats keep [`Self::set_hull_armour`].
+    pub fn set_ship_armour(&mut self, id: UnitId, level: f64, rule: equipment::Penetration) {
+        if let Some(row) = self.rows.get_mut(id.index())
+            && row.hull.as_ref().is_some_and(|h| !h.submarine)
+        {
+            row.armour = (level * rule.factor).max(0.0);
+            row.penetration = rule;
+        }
+    }
+
     /// A unit's hull hit points (0 without a hull).
     pub fn hull_hit_points(&self, id: UnitId) -> f64 {
         self.rows

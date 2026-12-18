@@ -67,13 +67,12 @@ pub const MAX_RUNNING_DEPTH: f64 = 25.0;
 /// impeller issued to U-boats (`notes/history/torpedoes.md`; the data and the manual give
 /// no figure). To be measured in the original.
 pub const ARMING_DISTANCE: f64 = 150.0;
-/// OBSERVED: radius of the gyro turn in metres (not in the data, which has no torpedo turn
-/// rate). Observed by an agent playing the original stock game (2026-12-13,
-/// `notes/observed/combat/torpedo-camera.md`): a 74–75° gyro angle turned within about 3 s of the
-/// shot on a small arc close to the boat, then a straight run; at the 30-knot setting
-/// (15.4 m/s) that is a radius of at most 15.4 m/s · 3 s / 1.3 rad ≈ 35 m (was a 100 m
-/// guess: 8.5 s for the same turn).
-pub const TURN_RADIUS: f64 = 35.0;
+/// Radius of the gyro turn in metres, the same for every torpedo type, with no data key
+/// (twoteam/behaviour_spec_two_team.md 2.8 (A), round 5: about 95 m). The observed turn
+/// (`notes/observed/combat/torpedo-camera.md`: a 74–75° gyro angle within about 3 s at
+/// 30 kn, a radius of at most about 35 m) disagrees; it stays recorded there and is asked of
+/// the analysis team.
+pub const TURN_RADIUS: f64 = 95.0;
 /// GUESS: depth of the tubes below the boat's reference point in metres (no historical
 /// figure found).
 pub const TUBE_DEPTH: f64 = 3.0;
@@ -172,11 +171,12 @@ pub struct TorpedoParams {
     pub default_depth: f64,
     /// `max_dive_angle` in radians: steepest pitch while changing depth (Likely).
     pub max_dive_angle: f64,
-    /// `max_turn_angle` in radians: largest gyro angle (manual: ±90° early, ±135° later).
+    /// `max_turn_angle` in radians (*data*; GWX 90°). Read but not used for the run: the dated
+    /// limit replaces it ([`Self::gyro_limit_on`]).
     pub max_gyro_angle: f64,
     /// `Detonating.impulse`: warhead strength in data units (passed on in `Explosion`).
     pub impulse: f64,
-    /// Turn radius in metres ([`TURN_RADIUS`], observed).
+    /// Turn radius in metres ([`TURN_RADIUS`], B 2.8 (A)).
     pub turn_radius: f64,
     /// Arming distance in metres ([`ARMING_DISTANCE`], historical).
     pub arming_distance: f64,
@@ -259,20 +259,17 @@ impl TorpedoParams {
 
     /// The largest gyro angle (rad) of this torpedo loaded on `date` (`YYYYMMDD`, 0 = no
     /// date): the limit of the date, [`GYRO_LIMIT_EARLY`] before [`GYRO_LIMIT_FROM`] and
-    /// [`GYRO_LIMIT_LATE`] from then for every type (twoteam/behaviour_spec_two_team.md 2.6,
-    /// 2.8 (A)), never past the torpedo's own `max_turn_angle` (*data*; GWX 90°). (A?) Taking
-    /// the smaller of the two is our reading: the specification names no data key, and the
-    /// data's 90° and 135° are kept where they are tighter.
+    /// [`GYRO_LIMIT_LATE`] from then, for every type in every set. It replaces the
+    /// torpedo's own `max_turn_angle` (twoteam/behaviour_spec_two_team.md 2.8 (A), round 5:
+    /// GWX's 90° has no effect on the run; A? whether any dial reads the key). Without a
+    /// date the later limit (*ours*: no date to go by).
     pub fn gyro_limit_on(&self, date: u32) -> f64 {
-        if date == 0 {
-            return self.max_gyro_angle;
-        }
-        let dated = if date < GYRO_LIMIT_FROM {
+        let dated = if date != 0 && date < GYRO_LIMIT_FROM {
             GYRO_LIMIT_EARLY
         } else {
             GYRO_LIMIT_LATE
         };
-        self.max_gyro_angle.min(dated.to_radians())
+        dated.to_radians()
     }
 }
 

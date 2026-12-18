@@ -268,10 +268,14 @@ pub struct SensorState {
     pub(crate) places: daylight::place::PlaceLights,
     /// Visual constants (stock defaults; `VisualConfig::load` for a data set).
     pub visual: VisualConfig,
-    /// The light table of the sea region at the mission's origin (`daylight::envlight`;
-    /// `asw::equip`, not saved): with the sky clock it lights the targets for the
-    /// detection rules; `None` keeps the sky's illuminance (`daylight`).
+    /// The light table of the mission's `SeaType` (`daylight::envlight`; `asw::equip`, not
+    /// saved): with the sky clock it lights the targets for the detection rules; `None`
+    /// keeps the sky's illuminance (`daylight`).
     pub env_light: Option<std::sync::Arc<daylight::envlight::EnvLight>>,
+    /// The mission file's `SeaType` (0 Atlantic, 80 Mediterranean, 150 Arctic; campaign
+    /// patrols and built-in scenarios 0): which light table [`Self::env_light`] is
+    /// (answers_round5_detect AI 2.6 (D, A)). Set by the mission loader, not saved.
+    pub sea_type: i64,
     tracks: TrackTable,
     positions: Vec<DVec3>,
     /// Hydrophone and active sonar.
@@ -294,6 +298,9 @@ pub struct SensorState {
     /// The enemy's detection rounds (`detect::Rounds`; twoteam/ai_escorts_spec_two_team.md
     /// 2.1 (A)).
     pub rounds: detect::Rounds,
+    /// Per unit its watch's sweeping beam (`detect::Beam`, the player's boats; not saved: a
+    /// boat set up from a save starts it at the bow, answers_round5_detect AI 2.5 (A)).
+    watch_beams: Vec<detect::Beam>,
 }
 
 impl SensorState {
@@ -301,6 +308,7 @@ impl SensorState {
     pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass) {
         self.tracks.push_row();
         self.positions.push(DVec3::ZERO);
+        self.watch_beams.push(detect::Beam::default());
         self.rounds.widen(self.positions.len());
         // Deepest reference-point depth with a raised periscope above water (submarines).
         let limit = match &class.params {
@@ -432,7 +440,7 @@ pub(crate) struct VisualScratch {
     glow: Vec<f64>,
     local_visibility: Vec<f64>,
     scope_eyes: Vec<Option<f64>>,
-    scopes: Vec<Option<(f64, f64, f64)>>,
+    scopes: Vec<Option<[Option<periscope::RaisedMast>; 2]>>,
     flare: Vec<f64>,
     shown: Vec<Option<Shown>>,
     velocities: Vec<DVec3>,
@@ -456,25 +464,34 @@ struct Shown {
     env: SensorEnvironment,
     /// The light on the target, by the direction it is seen from.
     light: TargetLight,
+    /// Its parts as the enemy's eyes count them (`sight::SeenParts`).
+    seen: sight::SeenParts,
 }
 
 /// The light on a target for the detection rules (`daylight::envlight`): the ambient
 /// light plus the sun's light weighted by the line of sight, then the data set's moonlight
-/// factor and the light of a fire or star shell on it.
+/// factor, plus the light of a fire or star shell on it (twoteam/ai_escorts_spec_two_team.md
+/// 2.4 "The light on the target" (A): each other light adds its own luminance × intensity).
 #[derive(Debug, Clone, Copy)]
 struct TargetLight {
     /// Ambient luminance (or the sky's daylight without a light table).
     ambient: f64,
-    /// Sun-light luminance (0 without a light table).
+    /// Sun-light luminance × `SunLightMultiplication` (0 without a light table).
     sun: f64,
     /// The sun's azimuth and altitude (degrees).
     sun_azimuth: f64,
     sun_altitude: f64,
     /// The data set's moonlight factor (`pass::as_seen`).
     moonlit: Option<(factors::Moonlight, f64)>,
-    /// A fire's or star shell's share of the darkness taken away (0..1).
+    /// The fires' and star shells' light on the target (luminance × intensity, before
+    /// [`LAMP_WEIGHT`]).
     lamp: f64,
 }
+
+/// The half-cosine weight of a light on the target itself or above it (a fire aboard, a
+/// star shell overhead): its elevation near 90° gives ½ from any bearing
+/// (`envlight::half_cosine`; *ours*: the lights' positions are not followed).
+const LAMP_WEIGHT: f64 = 0.5;
 
 impl TargetLight {
     /// The light on the target seen along compass bearing `bearing_deg`.
@@ -484,12 +501,7 @@ impl TargetLight {
         } else {
             0.0
         };
-        let raw = pass::as_seen(self.ambient + self.sun * w, self.moonlit);
-        if self.lamp > 0.0 {
-            raw + (1.0 - raw.clamp(0.0, 1.0)) * self.lamp
-        } else {
-            raw
-        }
+        pass::as_seen(self.ambient + self.sun * w, self.moonlit) + self.lamp * LAMP_WEIGHT
     }
 }
 
@@ -517,6 +529,8 @@ pub fn apply_electronics_order(
 #[derive(Debug, Clone, Copy)]
 struct Lit {
     scope: Option<(f64, f64, f64)>,
+    /// Its raised masts above the water (`periscope::masts`).
+    masts: [Option<periscope::RaisedMast>; 2],
     glow: f64,
     flare: f64,
     visibility: Option<f64>,
@@ -591,6 +605,8 @@ mod tests {
                 sea_state: 2.0,
             },
             area: 626.0,
+            seen: 626.0,
+            min_surface: 0.0,
             target_speed: 0.0,
             own_speed: 0.0,
             target_share: 0.0,

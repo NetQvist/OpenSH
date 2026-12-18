@@ -14,10 +14,11 @@ const HULL_BAR_SALT: u64 = 0x4855_4C4C;
 /// whole strength less the fall-off by the distance from the blast to the nearest part of
 /// its hull box (inside it: none), with the critical roll (magazine) but no new hole (the
 /// blast vents through the decks, and the hit that set it off has already holed the hull),
-/// stopped only by the hull's armour bar (6.5 (A): a blast pierces nothing, so the bar is
-/// the hull's armour × `Armor Level Factor`; ships carry none in OpenSH,
-/// [`DamageState::hull_armour`]). Its own burn zones take the blast by their distance from
-/// it, so a box it brings to whole explodes in turn (`fire::hit`).
+/// stopped only by the hull's armour bar ([`cargo_blast_lands`]: a cargo blast pierces
+/// [`CARGO_BLAST_PIERCING`], so only a hull of armour 80 or more can stop it; the same for
+/// every other hull it reaches). Her own burn zones take the blast by their distance from
+/// it, so a box it brings to whole explodes in turn (`fire::hit`); they meet no bar (6.8
+/// (A), round 5: the piercing reaches their armour).
 pub(crate) fn explode(
     state: &mut SimState,
     source: UnitId,
@@ -36,11 +37,10 @@ pub(crate) fn explode(
             Some(r) => depth_charge_effect(strength, d, r),
             None => explosion_effect(strength, d),
         };
-        let armour = state.damage.hull_armour(source);
-        let charge = if armour > 0.0 && state.damage.scale.effect(charge) < armour {
-            0.0
-        } else {
+        let charge = if cargo_blast_lands(state, source, charge, salt) {
             charge
+        } else {
+            0.0
         };
         crate::fire::hit(state, source, position, strength);
         let roll = unit_random(
@@ -91,7 +91,7 @@ pub(crate) fn explode(
                 Some(r) => depth_charge_effect(strength, d, r),
                 None => explosion_effect(strength, d),
             };
-            (charge > 0.0).then_some(Hit {
+            (charge > 0.0 && cargo_blast_lands(state, id, charge, salt)).then_some(Hit {
                 unit: id,
                 position,
                 charge,
@@ -116,6 +116,29 @@ pub(crate) fn explode(
             },
         });
     }
+}
+
+/// Whether a cargo blast of `charge` (damage-model units, after its fall-off) at the hull
+/// of `id` clears the hull's armour bar (twoteam/behaviour_spec_two_team.md 6.8 (A), round
+/// 5): (her `ArmorLevel` − [`CARGO_BLAST_PIERCING`] × a factor drawn within ±
+/// `Penetration Threshold`) × `Armor Level Factor` ([`hull_bar`]), the blow on the data's
+/// scale ([`EffectScale::effect`]). Nothing for any hull below armour 80; a hull without
+/// armour data takes every blast.
+pub(super) fn cargo_blast_lands(state: &SimState, id: UnitId, charge: f64, salt: u64) -> bool {
+    let Some(row) = state.damage.rows.get(id.index()) else {
+        return true;
+    };
+    if row.armour <= 0.0 {
+        return true;
+    }
+    let u = unit_random(
+        state.seed,
+        state.tick,
+        id,
+        Stream::ExplosionHits.salt() + HULL_BAR_SALT + salt,
+    );
+    let level = row.armour / row.penetration.factor.max(1e-9);
+    state.damage.scale.effect(charge) >= hull_bar(level, CARGO_BLAST_PIERCING, &row.penetration, u)
 }
 
 pub(super) fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
@@ -261,21 +284,27 @@ pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimE
     // below (armour level - the charge's `AP` x 0.8-1.2) x 4 takes nothing from the hull;
     // the rooms are judged on their own below.
     let blow = hit.charge / HULL_POINT_HIT_POINTS;
-    let cleared = match record {
+    let level = row.armour / row.penetration.factor.max(1e-9);
+    let bar = match record {
         Some((_, damage, _)) if row.armour > 0.0 => {
-            let level = row.armour / row.penetration.factor.max(1e-9);
-            blow >= hull_bar(level, damage.penetration, &row.penetration, bar_draw)
+            hull_bar(level, damage.penetration, &row.penetration, bar_draw)
         }
-        _ => true,
+        _ => 0.0,
     };
+    let cleared = blow >= bar;
     if cleared {
         row.damage += charge;
     }
     // Every compartment takes the record's effect at the distance to the middle of its
     // length (the observer, 2026-12-13: the compartment abeam a close charge badly holed, the
-    // neighbours 8–15 m away a smaller share, the far ends lightly), against its own
-    // `HitPoints`: share effect × fall / `HitPoints` × [`SHOCK_ZONE_SHARE`] of its strength. Without a record (none known) the
-    // nearest takes the hull's share.
+    // neighbours 8–15 m away a smaller share, the far ends lightly), with the blast fall-off
+    // of every record ([`hull_blast_fall`], twoteam/behaviour_spec_two_team.md 6.5 (A), round
+    // 5), against its own `HitPoints`: share effect × fall / `HitPoints` ×
+    // [`SHOCK_ZONE_SHARE`] of its strength. A zone meets a bar too (6.5 (A), round 5, "The
+    // bar for zones"): its armour less the drawn piercing, × the factor, none once the
+    // piercing reaches the armour; the compartments' `Armor Level` is -1 in all three sets, so
+    // the hull's level decides (A?: which armour decides for a blast is open), the same bar as
+    // the hull's above. Without a record (none known) the nearest takes the hull's share.
     let distances = compartment_distances(&body, &hull.dims, &row.spans, hit.position);
     let nearest = (0..distances.len())
         .min_by(|&a, &b| distances[a].total_cmp(&distances[b]))
@@ -291,11 +320,11 @@ pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimE
         }
         let z = match record {
             Some((effect, damage, _)) => {
-                effect.max(0.0)
-                    * depth_charge_fall(&damage, distance)
-                    * ZONE_HP_SCALE
-                    * SHOCK_ZONE_SHARE
-                    * severity
+                let blow = effect.max(0.0) * hull_blast_fall(&damage, distance);
+                if blow < bar {
+                    continue;
+                }
+                blow * ZONE_HP_SCALE * SHOCK_ZONE_SHARE * severity
             }
             None if c == nearest => share_of_hull * row.zone(c).hit_points * ZONE_HP_SCALE,
             None => 0.0,

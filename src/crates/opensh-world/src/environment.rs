@@ -19,6 +19,9 @@ use opensh_vfs::Vfs;
 use crate::WorldError;
 use crate::regions::SeaRegion;
 
+/// The environment's settings file (`[EnvColors]`: the colour table of each sea type).
+pub const ENV_CFG_PATH: &str = "data/Env/Env.cfg";
+
 /// Virtual path of the sky scene that holds `EnvData` and `EnvSim`.
 pub const SKY_SCENE_PATH: &str = "data/scene.dat";
 
@@ -111,7 +114,26 @@ pub struct EnvColors {
 impl EnvColors {
     /// Loads a region's table.
     pub fn load(vfs: &Vfs, region: SeaRegion) -> Result<Self, WorldError> {
-        let path = env_colors_path(region);
+        Self::load_path(vfs, env_colors_path(region))
+    }
+
+    /// Loads the table a mission's `SeaType` names through `Env.cfg` `[EnvColors]`
+    /// `SeaTypeNN` (two digits at least: `SeaType00`, `SeaType80`, `SeaType150`); the
+    /// region's default file ([`env_colors_path`]) where the file or the key is missing.
+    pub fn load_sea_type(vfs: &Vfs, sea_type: i64) -> Result<Self, WorldError> {
+        let named = vfs.read(ENV_CFG_PATH).ok().and_then(|bytes| {
+            let ini =
+                opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::Inline);
+            ini.get("EnvColors", &format!("SeaType{sea_type:02}"))
+                .map(|f| format!("data/Env/{}", f.trim()))
+        });
+        match named {
+            Some(path) => Self::load_path(vfs, &path),
+            None => Self::load(vfs, SeaRegion::from_id(u8::try_from(sea_type).unwrap_or(0))),
+        }
+    }
+
+    fn load_path(vfs: &Vfs, path: &str) -> Result<Self, WorldError> {
         let tree = find_tree(vfs, path, "EnvColors")?;
         Self::from_tree(&tree).ok_or_else(|| {
             WorldError::Inconsistent(format!("{path}: `EnvColors` without colour sets"))

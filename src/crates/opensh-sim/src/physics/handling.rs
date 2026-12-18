@@ -9,7 +9,7 @@
 use std::f64::consts::PI;
 
 use super::model;
-use super::params::{KNOT, ShipParams, SubmarineParams};
+use super::params::{ShipParams, SubmarineParams};
 
 /// The kind of main machinery (not in the data; from the class's type).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -48,8 +48,8 @@ impl Machinery {
     /// `notes/observed/combat/sinking.md`) of an alerted stock C2 that made 7 kn 60 s after
     /// starting from a stop (2.0 gives 6.9 kn; the rpm² law alone 3.5 kn); turbines and
     /// turbo-electric drives keep the same (*guess*: both give high torque at low rpm).
-    /// Diesels 1 (*guess*: torque-limited, no gain at low speed). Submarines have their
-    /// own observed law (`model::SURFACED_BOLLARD_SPEED`).
+    /// Diesels 1 (*guess*: torque-limited, no gain at low speed). Submarines push by the
+    /// screws' power over the speed (`step::surge`).
     pub fn static_thrust_ratio(self) -> f64 {
         match self {
             Machinery::TripleExpansion | Machinery::Turbine | Machinery::TurboElectric => 2.0,
@@ -126,7 +126,7 @@ pub const SUBMARINE_ASTERN_SPEED: f64 = 0.82;
 /// derived term equals the constant it replaces, so the VIIC keeps its observed and
 /// historical fits (`documentation/simulation/physics.md`, "Per-boat handling").
 pub mod anchor {
-    use super::KNOT;
+    use crate::physics::params::LONG_TON;
 
     // The `.sim` holds f32 values; the anchors are those values exactly.
 
@@ -134,19 +134,13 @@ pub mod anchor {
     pub const RUDDER_DRAG: f64 = 0.05_f32 as f64;
     /// `Front_diveplane.drag` + `Rear_diveplane.drag` (0.025 each).
     pub const PLANE_DRAG: f64 = 2.0 * (0.025_f32 as f64);
-    /// `Submerged.drag.LR` / `Surfaced.drag.LR` (0.2 / 0.3).
-    pub const DRAG_RATIO: f64 = (0.2_f32 as f64) / (0.3_f32 as f64);
-    /// Surfaced flank speed (m/s; cfg and `.sim` 17.0 kt).
-    pub const SURFACED_SPEED: f64 = 17.0 * KNOT;
-    /// Surfaced mass (kg; `Surfaced.displacement` 761 t).
-    pub const MASS: f64 = 761.0e3;
+    /// Surfaced mass (kg; `Surfaced.displacement` 761 long tons).
+    pub const MASS: f64 = 761.0 * LONG_TON;
     /// Length (m; cfg 67.4).
     pub const LENGTH: f64 = 67.4;
-    /// Submerged flank speed (m/s; `E_propulsion.max_speed` 7.6 kt).
-    pub const SUBMERGED_SPEED: f64 = (7.6_f32 as f64) * KNOT;
     /// Seconds to flood the main tanks per second of `reserve / ManBT_flood_speed`: 1, the
     /// `.sim`'s rate read as litres a second (twoteam/diving_spec_two_team.md 2.2 (A): a
-    /// VIIC's 104 t at 10 000 l/s, about 10.4 s at the full rate). The museum's "Dive time"
+    /// VIIC's 104 long tons at 10 000 l/s, about 10.6 s at the full rate). The museum's "Dive time"
     /// is description text the game does not use.
     pub const FLOOD_RATIO: f64 = 1.0;
 }
@@ -160,8 +154,6 @@ pub const NO_WASH_AUTHORITY: f64 = 0.05_f32 as f64;
 /// Shortest and longest main-tank flood time from the data (s). *Guess* (keeps odd data
 /// within reason).
 const FLOOD_TIME_RANGE: (f64, f64) = (2.0, 60.0);
-/// Range of the submerged drag factor relative to the VIIC's. *Guess* (the same purpose).
-const SUBMERGED_DRAG_RANGE: (f64, f64) = (0.25, 4.0);
 /// Rudder flow (m/s) a kick of the screws gives a boat at rest or nearly so: the turn rate
 /// then is that of the boat under way at this speed (about 3 kt). *Guess* of the size; the
 /// effect is the observer's (2026-12-12).
@@ -195,16 +187,6 @@ pub struct SubmarineHandling {
     /// [`rudder_no_wash`](Self::rudder_no_wash)); the bow planes have no wash term
     /// (`Front_diveplane.prop_fact` is 0 in every file).
     pub stern_no_wash: f64,
-    /// Surfaced bollard speed of the thrust law (m/s): [`model::SURFACED_BOLLARD_SPEED`] ×
-    /// surfaced flank / 17 kt (*guess*: the same thrust curve over the speed range).
-    pub surfaced_bollard: f64,
-    /// Submerged bollard speed (m/s): [`model::BOLLARD_SPEED`] × submerged flank / 7.6 kt
-    /// (*guess*, as above).
-    pub submerged_bollard: f64,
-    /// Submerged drag factor on the power-derived drag: [`model::SUBMERGED_DRAG`] ×
-    /// (`Submerged.drag.LR / Surfaced.drag.LR`) / (0.2 / 0.3), within 0.25-4 × the VIIC's
-    /// (*guess*: how much more the hull drags under water than on the surface).
-    pub submerged_drag: f64,
     /// Yaw and pitch inertia against the VIIC's: (mass / 761 t) × (67.4 m / length), within
     /// 0.25-4 (*guess*: inertia ∝ m·L², the rudder's and planes' moments ∝ L, the length's
     /// own share already in `T = T′·L/u`). Multiplies the Nomoto time constant T′ and
@@ -212,7 +194,7 @@ pub struct SubmarineHandling {
     /// swing (the observer, 2026-12-12).
     pub yaw_inertia: f64,
     /// Main-tank flood time (s): (submerged − surfaced displacement) / `ManBT_flood_speed`
-    /// × [`anchor::FLOOD_RATIO`] (the VIIC's 104 000 kg / 10 000 = 10.4 s;
+    /// × [`anchor::FLOOD_RATIO`] (the VIIC's 105 670 kg / 10 000 = 10.6 s;
     /// twoteam/diving_spec_two_team.md 2.2 (A)), within 2-60 s.
     pub flood_time: f64,
 }
@@ -231,9 +213,6 @@ impl SubmarineHandling {
         plane_gain: 1.0,
         stern_share: 0.5,
         stern_no_wash: NO_WASH_AUTHORITY,
-        surfaced_bollard: model::SURFACED_BOLLARD_SPEED,
-        submerged_bollard: model::BOLLARD_SPEED,
-        submerged_drag: model::SUBMERGED_DRAG,
         yaw_inertia: 1.0,
         flood_time: super::vertical::FLOOD_TIME,
     };
@@ -254,9 +233,7 @@ impl SubmarineHandling {
         };
         let [front, rear] = p.dive_plane_drag;
         let planes = front.max(0.0) + rear.max(0.0);
-        let drag_ratio = (ship.drag_surfaced.lr > 0.0 && ship.drag_submerged.lr > 0.0)
-            .then(|| ship.drag_submerged.lr / ship.drag_surfaced.lr / anchor::DRAG_RATIO);
-        let reserve = p.submerged_mass - ship.mass;
+        let reserve = p.reserve();
         // The main ballast (submerged less surfaced displacement) over its flood rate.
         let flood = (reserve > 0.0 && p.ballast_flood_speed > 0.0)
             .then(|| reserve / p.ballast_flood_speed * anchor::FLOOD_RATIO)
@@ -281,13 +258,6 @@ impl SubmarineHandling {
             } else {
                 a.stern_no_wash
             },
-            surfaced_bollard: ratio(ship.max_speed(), anchor::SURFACED_SPEED)
-                .map_or(a.surfaced_bollard, |r| a.surfaced_bollard * r),
-            submerged_bollard: ratio(p.electric.max_speed, anchor::SUBMERGED_SPEED)
-                .map_or(a.submerged_bollard, |r| a.submerged_bollard * r),
-            submerged_drag: drag_ratio.map_or(a.submerged_drag, |r| {
-                a.submerged_drag * r.clamp(SUBMERGED_DRAG_RANGE.0, SUBMERGED_DRAG_RANGE.1)
-            }),
             yaw_inertia: if ship.mass > 0.0 && ship.hull.length > 0.0 {
                 (ship.mass / anchor::MASS * anchor::LENGTH / ship.hull.length)
                     .clamp(INERTIA_RANGE.0, INERTIA_RANGE.1)

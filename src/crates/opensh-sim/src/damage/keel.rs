@@ -56,13 +56,18 @@ pub struct KeelTable {
     pub zones: HashMap<u32, KeelZone>,
     /// The set's effect scale (the torpedo's record; [`Self::load`] reads it).
     pub scale: super::EffectScale,
+    /// The armour rule of `[Global Params]` (the ships' hull armour bar, [`equip_units`]).
+    pub penetration: super::equipment::Penetration,
 }
 
 impl KeelTable {
     /// Parses a `Zones.cfg` (never fails; no keel zones on bad input).
     pub fn parse(bytes: &[u8]) -> Self {
         let ini = Ini::parse(bytes, Comments::Inline);
-        let mut table = Self::default();
+        let mut table = Self {
+            penetration: super::equipment::Penetration::from_ini(&ini),
+            ..Self::default()
+        };
         let Some(list) = ini.section("Zones List") else {
             return table;
         };
@@ -179,6 +184,9 @@ pub struct KeelData {
     pub break_z: Option<f64>,
     /// The set's effect scale: charges to the zones' effect units.
     pub scale: super::EffectScale,
+    /// The hull's `ArmorLevel` (the `.zon`'s hull `ColisionableObject`, *data*: stock
+    /// `NKC3` 15, a battleship 90; [`super::equipment::HullArmour::load`]), `None` without.
+    pub armour: Option<f64>,
 }
 
 impl KeelData {
@@ -375,10 +383,19 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, ids: &[UnitId]) {
         let data = keel
             .classes
             .entry(model.clone())
-            .or_insert_with(|| Arc::new(keel_of(vfs, &table, &model)))
+            .or_insert_with(|| {
+                let mut data = keel_of(vfs, &table, &model);
+                data.armour = super::equipment::HullArmour::load(vfs, &model).map(|a| a.level);
+                Arc::new(data)
+            })
             .clone();
         if let Some(slot) = keel.units.get_mut(id.index()) {
-            *slot = data.has_keel().then_some(data);
+            *slot = data.has_keel().then(|| data.clone());
+        }
+        // Ships have a hull armour level as boats do (twoteam/behaviour_spec_two_team.md 6.8
+        // (A), round 5): the cargo blasts' bar ([`super::explode`]).
+        if let Some(level) = data.armour {
+            state.damage.set_ship_armour(id, level, table.penetration);
         }
     }
 }
@@ -592,6 +609,7 @@ mod tests {
             sections: Vec::new(),
             break_z: Some(0.0),
             scale: Default::default(),
+            armour: None,
         };
         // A torpedo 4 m down at the side over the box: 150 × 5 / 120 ≫ 1.
         assert!(data.breaks(DVec3::new(9.0, -4.0, -10.0), 2000.0));
@@ -617,6 +635,7 @@ mod tests {
             sections: Vec::new(),
             break_z: None,
             scale: Default::default(),
+            armour: None,
         };
         let mut k = KeelState::default();
         k.on_spawn();

@@ -120,7 +120,23 @@ fn visual_terms(
             crate::crew::efficiency(state, id, crate::crew::System::Lookouts)
         }
     });
-    // A burning unit lights itself: less of the darkness loss (`fire::FIRE_NIGHT_LIGHT`).
+    // The player's watches turn their sweeping beams while manned (answers_round5_detect
+    // AI 2.5 (A; A? the crew)): all round, clockwise from the bow, once per `SweepPeriod`.
+    let watch = state.sensors.visual.watch;
+    if watch.sweeping() {
+        let all_round = [(0.0, watch.sectors)];
+        for &id in &play {
+            let o = id.index();
+            if !state.units[o].player {
+                continue;
+            }
+            let manned = lookouts.get(o).is_some_and(|&l| l > 0.0);
+            if let Some(b) = state.sensors.watch_beams.get_mut(o) {
+                b.turn(watch.sweep_period, &all_round, DT, manned);
+            }
+        }
+    }
+    // A burning unit lights itself (`fire::FIRE_NIGHT_LIGHT`).
     fill_live(glow, n, 0.0, play.iter().copied(), |id| {
         if gone(state, id) {
             0.0
@@ -144,12 +160,12 @@ fn visual_terms(
     fill_live(scope_eyes, n, None, play.iter().copied(), |id| {
         scoped(id).then(|| periscope::eye(state, id)).flatten()
     });
-    // A periscope's feather by the sea where the boat is.
+    // The raised masts above the water where the boat is.
     fill_live(scopes, n, None, play.iter().copied(), |id| {
         if !scoped(id) {
             return None;
         }
-        periscope::exposure(state, id)
+        periscope::masts(state, id)
     });
     // Star shells light the targets under them (`asw::AswState::illumination`).
     fill_live(flare, n, 0.0, play.iter().copied(), |id| {
@@ -174,7 +190,8 @@ fn visual_terms(
             env,
             t,
             Lit {
-                scope: scopes[t],
+                scope: scopes[t].and_then(|m| periscope::exposure_of(&m)),
+                masts: scopes[t].unwrap_or_default(),
                 glow: glow.get(t).copied().unwrap_or(0.0),
                 flare: flare.get(t).copied().unwrap_or(0.0),
                 visibility: local_visibility.get(t).copied(),
@@ -388,6 +405,8 @@ pub(super) fn shown_target(
         return None;
     }
     let tb = &state.bodies[t];
+    // What the enemy's eyes count of it (an aircraft: its presented area, `SeenParts::fixed`).
+    let seen;
     let (shape, top) = if info.kind == UnitKind::Aircraft {
         // An aircraft: its presented area at its height.
         let ClassParams::Aircraft(p) = &state.classes[info.class.0 as usize].params else {
@@ -396,6 +415,7 @@ pub(super) fn shown_target(
         if !info.alive {
             return None;
         }
+        seen = SeenParts::fixed(p.presented_area());
         (Shape::Fixed(p.presented_area()), tb.position.y.max(1.0))
     } else {
         // Props without a recognition page (buoys, icebergs, wrecks) are no contacts.
@@ -406,6 +426,7 @@ pub(super) fn shown_target(
         let dims = state.damage.hull(target)?;
         let wave = state.physics.waves(target);
         let (shape, top, _) = silhouette(info.kind, tb, &dims, &wave, lit.scope)?;
+        seen = SeenParts::of(info.kind, tb, &dims, &wave, lit.masts);
         (shape, top)
     };
     let (lit_by, flared) = (lit.glow, lit.flare);
@@ -413,16 +434,13 @@ pub(super) fn shown_target(
     if let Some(v) = lit.visibility {
         env.visibility = v;
     }
-    // The light where the target is: with the mission clock and the region's light table
+    // The light where the target is: with the mission clock and the mission's light table
     // the table's ambient and sun light at the sun's altitude there (`daylight::envlight`;
     // twoteam/ai_escorts_spec_two_team.md 2.6 (A)), with the clock alone the sky's light
     // (`daylight::place`), otherwise the environment's.
     let place = daylight::place::sky_at(state, tb.position);
-    let lamp = if lit_by > 0.0 || flared > 0.0 {
-        (crate::fire::FIRE_NIGHT_LIGHT * lit_by).max(flared)
-    } else {
-        0.0
-    };
+    // Each fire or star shell adds its own light (2.4 (A)).
+    let lamp = crate::fire::FIRE_NIGHT_LIGHT * lit_by.max(0.0) + flared.max(0.0);
     let mut light = TargetLight {
         ambient: env.daylight,
         sun: 0.0,
@@ -455,5 +473,6 @@ pub(super) fn shown_target(
         top_root: top.max(0.0).sqrt(),
         env,
         light,
+        seen,
     })
 }

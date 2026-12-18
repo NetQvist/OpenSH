@@ -79,14 +79,14 @@ power `P_e` (the `.sim`'s `E_propulsion` `eng_power`) at the electric flank spee
 battery at its flank rate, which the capacity above sets. At a creep the packs' battery runs
 down at about 22 kW; once the screws draw more themselves the floor no longer matters, and a
 slow range is shorter than the stated one. VIIC
-simulated per telegraph step (`tests/it/battery.rs`): Slow 46.8 h / 142 nm, One-third
+simulated per telegraph step (`tests/it/battery.rs`): Slow 48.3 h / 145 nm, One-third
 15.6 h / 68 nm (observed about 16 h / 68 nm), Standard 5.5 h / 33 nm (about 5½ h), Full 3.3 h /
 24 nm, Flank 2.7 h / 21 nm (about 2¾ h / 20 nm), 4 kt 20.0 h / 80 nm (the data). Charge
 while the diesels run (surfaced on diesels, or on the snorkel; `PhysicsState::diesels_running`):
 with both diesels whole one screw is declutched and its diesel charges at full revolutions
 while the other drives, so the charge does not depend on the speed and the drive has half
 their power: the speed half the power holds against the resistance `k·u·(1 + u)`
-(`step::speed_at_power`), a stock VIIC about 13½ kt surfaced instead of 17 and 9.9 kt on
+(`step::speed_at_power`), a stock VIIC about 13¼ kt surfaced instead of 17 and 9.9 kt on
 the snorkel instead of 12.7 (`physics::step` `Drive::charge_half`, `CHARGING_POWER_SHARE`;
 twoteam/behaviour_spec_two_team.md 1.3, diving_spec 6.2 (A), round 4). The step back to full
 power comes at the battery's full nominal capacity (`CHARGE_FULL_MARGIN`), not at a
@@ -96,14 +96,21 @@ the boat fits an unlimited or a full battery, A?, kept in `notes/observed/handli
 With one diesel at half damage or more (`Hurt::diesels_charge`: the two diesels' health
 above a quarter) the other charges and drives: the charge takes its power first, half
 the motors' rated power × `r·(r − c²)` (`r` the screw's revolutions over the motors'
-rated, `c` the charge), and its rate follows that screw's revolutions against the
-both-whole rate at `r₀ = ∛(P_d/P_e)` (`step::charge_by_revolutions`,
-`charge_power_share`; nothing at stop, more the faster the telegraph). Charging starts by
+rated, `c` the charge), its `r` that screw's revolutions' share × `r₀`
+(`step::charge_revolutions`, `charge_power_share`; nothing at stop, more the faster the
+telegraph). Two diesel zones with their own damage, and the choice of the charging one by
+its side, are not built: the damage model has one health for both diesels
+(twoteam/answers_round6_keeping.md B 1.3 (A) describes them). Charging starts by
 itself on changing to the diesels with the battery short of full; the crew's charge order
-is taken below 99 % (`orders::CHARGE_ORDER_BELOW`). The charge: 25 %/h to half, then the rate falls with
-the charge still missing (floor 0.47 of it): half after 2.0 h, 80 % after 3.8 h, full after
-5.5 h (observed: about 2, 4 and 5½ h; the healthy rate's law in the specification,
-`0.5·P_e·r(r − c²)`, is not built: the observed curve stays). On the snorkel exactly as surfaced. **Propulsion
+is taken below 99 % (`orders::CHARGE_ORDER_BELOW`). The charge follows one law
+(twoteam/behaviour_spec_two_team.md 1.3 (A), round 6; `model::charge_power`,
+`battery_energy`): the power `½·P_e·r(r − c²)` (`P_e` the motors' power, `c` the charge,
+`r = r₀ = ∛(P_d/P_e)` with both diesels whole: the charging diesel at full revolutions)
+into a battery that holds the energy for the `.sim`'s submerged range at its range speed
+(`P_e·r³(1 + r)·range/v_r`, `r³ = v_r²(1 + v_r)/(V²(1 + V))`, `V` the motors' top speed:
+a stock VIIC about 1.08·10¹⁰ J). The stock VIIC: about 24½ %/h from empty, half after
+2.2 h, 80 % after 3.8 h, full after 5.5 h (observed: about 2, 4 and 5½ h). Without power
+data the charge runs at `model::CHARGE_RATE` (*ours*). On the snorkel exactly as surfaced. **Propulsion
 mode** (`Command::Propulsion`, the chief's "Recharge" / "Standard" menu entries, the data's
 `Propulsion_recharge` / `Propulsion_standard`, OAE Shift+E / Ctrl+E): the charge runs only
 in recharge mode; on standard propulsion the diesels run but none charges, and no fuel goes

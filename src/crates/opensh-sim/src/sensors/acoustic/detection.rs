@@ -308,6 +308,8 @@ pub(super) struct Listener {
     speed: f64,
     /// Its speed as the crew's own-speed term counts it (`sight::speed_share`).
     own_share: f64,
+    /// Its hydrophone's and sonar's beams after this tick's turn (`detect::Beam`).
+    beams: [crate::sensors::detect::Beam; 2],
 }
 
 impl Listener {
@@ -318,6 +320,10 @@ impl Listener {
         detect::wave_figure(detect::significant_height_of(self.env.sea_state), amplitude)
     }
 }
+
+/// A sweeping set's beam turns only while its part's health is above this (damaged less
+/// than 60 %: twoteam/ai_escorts_spec_two_team.md 2.5 (A)).
+const BEAM_HEALTH_MIN: f64 = 0.4;
 
 /// Runs hydrophone and sonar detection and the pinging reports (after visual detection).
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
@@ -410,6 +416,15 @@ fn listen(
             ob.speed,
         )
     };
+    // The beams turn while the station is manned and its part damaged less than 60 %
+    // (answers_round5_detect AI 2.5 (A; A? the crew)).
+    let turning = |system| {
+        h.operators[o] > 0.0 && state.damage.system_health(observer, system) > BEAM_HEALTH_MIN
+    };
+    let beams = acoustic.turn_beams(
+        o,
+        [turning(BoatSystem::Hydrophone), turning(BoatSystem::Sonar)],
+    );
     let l = Listener {
         o,
         observer,
@@ -420,6 +435,7 @@ fn listen(
         env,
         speed,
         own_share: if unlimited { 0.0 } else { own_share },
+        beams,
     };
     let hhealth = state.damage.system_health(observer, BoatSystem::Hydrophone) * h.operators[o];
     let ears = Ears {
@@ -592,8 +608,7 @@ pub(super) fn hydrophone_pass(
             }
             // A sweeping crew set hears only inside its sweep's window (the signal above
             // is what the set picks up, whatever the window).
-            let time = tick.0 as f64 * DT;
-            let open = in_sweep_window(set, rule, time, g.bearing - ob.heading);
+            let open = in_sweep_window(set, rule, &l.beams[0], g.bearing - ob.heading);
             let rate = if open { rate } else { 0.0 };
             let real = Some((rate, tb.position, h.velocities[t]));
             if !any_decoys {
@@ -752,8 +767,7 @@ pub(super) fn sonar_pass(
             let area = echo_area(&td, tb.heading, g.bearing, band_part(set, tk, top));
             let rate = acoustic_rate(&cfg.sonar, set, rule, &heard(g.range, area));
             // A sweeping crew set finds only inside its sweep's window.
-            let time = tick.0 as f64 * DT;
-            let rate = if in_sweep_window(set, rule, time, g.bearing - ob.heading) {
+            let rate = if in_sweep_window(set, rule, &l.beams[1], g.bearing - ob.heading) {
                 rate
             } else {
                 0.0

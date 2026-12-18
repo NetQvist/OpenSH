@@ -253,7 +253,7 @@ fn fire(
                 NO_FUSE
             };
             let reach = shell.map_or(NO_FUSE, |s| s.fuse_range);
-            let f = flak::launch(&gun, origin, dir, DVec3::ZERO, fuse, reach);
+            let f = flak::launch(&gun, origin, dir, DVec3::ZERO, draws[0], (fuse, reach));
             let (_, end, ticks) = flak::plan(origin, f);
             flight = Some(f);
             (Some(s.target), ShellOutcome::Flak, end, ticks as f64 * DT)

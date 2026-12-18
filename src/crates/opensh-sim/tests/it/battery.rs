@@ -195,8 +195,10 @@ fn stress_battery_recharge_curve_on_the_surface_at_any_speed() {
         run(&mut s, &[], 1.6 * 3600.0, &mut events);
         let full = s.physics.battery(id);
         println!("{telegraph:?} ({speed:.1} kt): 2 h {half:.3}, 4 h {four:.3}, 5.6 h {full:.3}");
-        // The observer: half in about 2 h, 80 % in about 4 h, full in about 5½ h.
-        assert!((half - 0.5).abs() < 0.01, "{half}");
+        // The observer: half in about 2 h, 80 % in about 4 h, full in about 5½ h; the charge
+        // law (twoteam/answers_round6_keeping.md B 1.3 (A)): half after 2.2 h, 80 % after
+        // 3.8 h, full after 5.5 h.
+        assert!((0.45..0.5).contains(&half), "{half}");
         assert!((0.79..0.86).contains(&four), "{four}");
         assert_eq!(full, 1.0);
         // While the charge runs one diesel charges and only the other drives: flank falls
@@ -264,7 +266,7 @@ fn snorkel_rule_and_wind_limits_from_the_data() {
         slow: 10.0,
         max: 13.0,
     };
-    let top = opensh_sim::physics::snorkel_top_speed(&crate::common::viic_at(5.8, 4.53)) / KNOT;
+    let top = opensh_sim::physics::snorkel_top_speed(&crate::common::viic_at(5.8, 4.8)) / KNOT;
     let flank_on_snorkel = |tuned: bool, wind: f64| {
         let (mut s, id, mut events) = snorkel_boat(Some(wind));
         if tuned {

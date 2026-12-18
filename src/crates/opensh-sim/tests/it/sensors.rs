@@ -374,6 +374,7 @@ fn any_fog_factor_switches_the_fog_term_on() {
             light: 1.0,
             waves: 0.0,
             area: 1000.0,
+            min_surface: 0.0,
             target_speed: 0.0,
             own_speed: 0.0,
             noise: 1.0,

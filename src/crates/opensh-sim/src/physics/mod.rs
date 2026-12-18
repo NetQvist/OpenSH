@@ -101,6 +101,15 @@ struct Row {
     rudder_order: f64,
     /// Engine output as a signed fraction of flank (follows the telegraph).
     throttle: f64,
+    /// The power the screws turn at (W, signed; submarines): a second behind the wanted
+    /// revolutions' (`step::surge`; twoteam/diving_spec_two_team.md 4.1 (A), round 6).
+    screw_watts: f64,
+    /// [`Row::screw_watts`] is set (a boat spawned or loaded under way starts at her wanted
+    /// power).
+    screws_ready: bool,
+    /// Both screws' push this step (N, signed; submarines): the stern planes' wash uses the
+    /// step before's (diving_spec 3.1 (A), round 6).
+    push: f64,
     /// A crash dive is in progress.
     crash: bool,
     /// The vents a crash dive opened (kept in saves; one flood rate for every dive and the
@@ -230,6 +239,9 @@ impl Default for Row {
             helm: Helm::default(),
             rudder_order: 0.0,
             throttle: 0.0,
+            screw_watts: 0.0,
+            screws_ready: false,
+            push: 0.0,
             crash: false,
             crash_vents: false,
             battery: 1.0,
@@ -307,16 +319,6 @@ impl SubmarineParams {
     /// `body` ([`Depths::keel_depth`]).
     pub fn keel_depth(&self, body: &Body) -> f64 {
         self.depths.keel_depth(body.depth())
-    }
-
-    /// The keel depth (m) a hull section's resistance band and buoyancy count from
-    /// (twoteam/diving_spec_two_team.md 4.1 (A)): the gauge's keel depth moved by the gap
-    /// between the keel datum and the hull's surfaced draught, so the band starts at her
-    /// surfaced trim whatever her data's datum (*ours*): at the trim she meets only the
-    /// surfaced resistance and buoyancy, and any depth below it takes some of the reserve
-    /// under (a datum shallower than the draught left a dead span without buoyancy).
-    pub fn band_keel(&self, body: &Body) -> f64 {
-        body.depth() + self.surfaced_draught()
     }
 
     /// Rated shaft revolutions per minute of the diesels (`diesels`) or the motors: the

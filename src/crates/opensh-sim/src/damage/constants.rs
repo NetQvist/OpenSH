@@ -195,23 +195,19 @@ pub fn boat_depth_charge_damage(
     effect.max(0.0) * HULL_POINT_HIT_POINTS * hull_blast_fall(damage, distance)
 }
 
-/// Where the blast fall-off of [`hull_blast_fall`] bends, as a share of the way from the
-/// inner to the outer radius in the logarithm of the distance, and the share of the damage
-/// left there: the stock charge's 11 m (`MinRadius` 4.5, `MaxRadius` 40), where it does
-/// about two fifths (twoteam/behaviour_spec_two_team.md 6.5 (A)).
-pub const BLAST_FALL_KNEE: (f64, f64) = (0.409_2, 0.4);
-/// The share of the damage left at the outer radius (6.5 (A): about a sixteenth).
-pub const BLAST_FALL_EDGE: f64 = 1.0 / 16.0;
+/// The stretched distance of the blast fall-off at the outer radius: s runs in a straight
+/// line from 1 at `MinRadius` to this at `MaxRadius`, so the share there is 1 / 4² = a
+/// sixteenth (twoteam/behaviour_spec_two_team.md 6.5 (A), round 5).
+pub const BLAST_FALL_STRETCH: f64 = 4.0;
 
-/// Share of a blast's damage at `distance` m from a hull by the record `damage`
-/// (twoteam/behaviour_spec_two_team.md 6.5 (A)): whole within `MinRadius`, falling quickly to
-/// about a sixteenth at `MaxRadius` and nothing past it. The curve between is *ours* (A?:
-/// the item gives two points): straight lines in the logarithm of the share against the
-/// logarithm of the distance through the two points the item gives for the stock charge
-/// (about two fifths at 11 m, [`BLAST_FALL_KNEE`]; [`BLAST_FALL_EDGE`] at 40 m), scaled to
-/// each record's radii; nearly the inner radius over the distance out to the knee.
+/// Share of a blast's damage at `distance` m from a hull or zone by the record `damage`
+/// (twoteam/behaviour_spec_two_team.md 6.5 (A), round 5, "The fall-off curve"): whole within
+/// `MinRadius`; between the radii 1 / s², s = 1 + ([`BLAST_FALL_STRETCH`] − 1) × (distance −
+/// `MinRadius`) / (`MaxRadius` − `MinRadius`); nothing past `MaxRadius`. The same shape for
+/// every record, scaled only by its two radii (stock charge 4.5 / 40 m: 0.92 at 5 m, 0.60 at
+/// 8 m, 0.42 at 11 m, 0.19 at 20 m, a sixteenth at 40 m).
 pub fn hull_blast_fall(damage: &crate::guns::data::AmmoDamage, distance: f64) -> f64 {
-    let r0 = damage.min_radius.max(0.1);
+    let r0 = damage.min_radius.max(0.0);
     let r1 = damage.max_radius;
     if distance <= r0 {
         return 1.0;
@@ -219,15 +215,15 @@ pub fn hull_blast_fall(damage: &crate::guns::data::AmmoDamage, distance: f64) ->
     if r1 <= r0 || distance > r1 {
         return 0.0;
     }
-    let s = (distance / r0).ln() / (r1 / r0).ln();
-    let (knee, at_knee) = BLAST_FALL_KNEE;
-    let ln = if s <= knee {
-        at_knee.ln() * s / knee
-    } else {
-        at_knee.ln() + (BLAST_FALL_EDGE.ln() - at_knee.ln()) * (s - knee) / (1.0 - knee)
-    };
-    ln.exp()
+    let s = 1.0 + (BLAST_FALL_STRETCH - 1.0) * (distance - r0) / (r1 - r0);
+    1.0 / (s * s)
 }
+
+/// The armour piercing value of a cargo blast (`AP`; twoteam/behaviour_spec_two_team.md 6.8
+/// (A), round 5: fixed, not from any data file, drawn within the `Penetration Threshold` as
+/// any weapon's: 80–120): against a hull of armour below 80 the bar ([`hull_bar`]) is
+/// nothing.
+pub const CARGO_BLAST_PIERCING: f64 = 100.0;
 
 /// The hull's armour bar (on the data's damage scale) against a blow of armour piercing
 /// `piercing` (the weapon's `AP`), with `u` a uniform draw in 0..1: (the hull's armour level

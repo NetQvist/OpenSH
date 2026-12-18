@@ -10,12 +10,14 @@ conversion; physics, the gauge (`PlayerView::keel_depth`), orders, the periscope
 seabed, collisions, damage and the radio rule use it). **The gauge reads the keel** (option B of three: A `SurfaceDepth` below the waterline, B the surfaced
 draught, C a fitted offset). The reference point is the model origin, the waterline of the
 surfaced boat (`notes/formats/dat/README.md`: y = 0); the gauge's zero lies `Depths::keel` below
-it: the lowest point of the model's hull (its longest part), else the data's draught (cfg
-`Draft`, `.sim` `Surfaced.draught`) when the model is missing or implausible (keel outside
-2-15 % of the length; `data::model_keel`). Stock: VIIC 4.53 m (cfg 4.8), VIIB 4.53, IIA
-3.81, IID 3.78, IX 4.95, IXD2 5.27, XXI 5.67; the packs' VIIC 4.58; their IXB/IXC models
-carry an emblem 18 m down, the hull still gives 4.96. `SurfaceDepth` stays the shallowest
-order (an order at or above it surfaces the boat).
+it: the `.sim`'s surfaced draught (the cfg's `Draft` where the `.sim` gives none), the same
+datum the hull's buoyancy band starts from (twoteam/diving_spec_two_team.md 4.1 (A), one
+datum: a boat at rest surfaced reads her surfaced draught). Stock: VIIC 4.8 m, IIA 3.8,
+IID 3.9, IXC 4.7, XXI 6.3. The lowest point of the model's hull (its longest part;
+`data::model_keel`: VIIC 4.53, IIA 3.81, IID 3.78, IXC 4.95, XXI 5.67) is kept as
+`SubmarineParams::model_keel`, unused: the model is drawn with its own waterline (y = 0) at
+the sea, so its keel lies up to 0.3 m above the data's (stock VIIC 0.27 m). `SurfaceDepth` stays the
+shallowest order (an order at or above it surfaces the boat).
 Why B: observed figures (stock Type VIIC,
 `notes/observed/handling/periscope-exposure.md`): surfaced she draws about 4½ m; at 12 m on the gauge
 the surfaced waterline mark is about 7½ m under; the tower top, about 6 m above the
@@ -42,20 +44,28 @@ their boats. *Open:* "a third raised leaves about 1 m out" does not follow from
 the drawn head and the data's linear 5 m travel (stock VIIC −0.5 m at a third, 1 m out at
 64 %); a swell of 1-2 m dipping the 2.8 m head "often" needs the boat's heave and pitch as
 well as the crest.
-- *Buoyancy*: reserve `R = m_sub − m_surf` *(data; VIIC 104 t)*, else 13.5 % of the surfaced
-  mass *(historical)*. Net force `R·(1 − flood) − R·above(d) − trim` with `above(d) =
-  (1.3 m − d)/1.3 m`, ≥ 0 (1.3 m to the deck, *historical*; above the trim the hull out of
-  the water pushes down). Flooding the main tanks lets the boat settle; once under, a
-  trimmed boat with flooded tanks is neutral. Along her length the reserve is spread over
-  the same band as the resistance (each eighth of the hull holds its share as its keel
-  goes from the surfaced to the submerged draught, 4.1 (A)): the sum stays the whole
-  hull's, but near the surface a stern lifted shallower than the bow loses its share and
-  rights her (`vertical_step::motion`; without it a crash dive from flank pitched past
-  30°).
+- *Buoyancy* (twoteam/diving_spec_two_team.md 4.1, 9.5 (A), round 6; `vertical::{hull_sections,
+  sections_at, band_buoyancy}`): the hull is **six sections**, at 3/8 of the length forward,
+  two at 1/8 forward, two at 1/8 aft and 3/8 aft; the forward three share the `.sim`'s
+  `fr_ratio` (stock 0.5) a third each, the aft three the rest (for another `fr_ratio` the
+  forward places are scaled by 2(1 − fr) and the aft ones by 2·fr, so the hull still floats
+  level: *ours*, A?). Each section's keel depth is the centre of gravity's depth (the gauge
+  less `gc_height`) plus `gc_height`·cos θ less its place × sin θ; its buoyancy (in mass)
+  is its share of the **band**: from nothing at no draught to the surfaced displacement at
+  the surfaced draught, then on to the submerged displacement at the submerged draught
+  (`.sim` `Surfaced`/`Submerged.displacement`, long tons; 1.14 × the surfaced where the data
+  gives none), acting straight up at the middle of its immersed part (half its keel depth,
+  at most half the submerged draught, above the keel). The **weight** acts at the centre of
+  gravity: the `.sim`'s `mass` (long tons; 0 means the surfaced displacement) plus the water
+  in the main ballast, the dive tank, the trim and any flooded compartment
+  (`vertical::moving_mass`). So she floats level at her surfaced draught, settles through
+  the band as the main tanks flood and is neutral with them full once the whole keel is past
+  the submerged draught (a VIIC's 1.6 m band; `vertical::float_depth`); a stern lifted
+  shallower than the bow loses its share and rights her near the surface.
 - *Planes and the hull's motion* (`vertical::{bow_plane_share, stern_plane_share,
-  ordered_pitch, plane_force, cross_flow, section_resistance, righting_moment}`,
-  `vertical_step::{planes, motion}`; twoteam/diving_spec_two_team.md 3.1-3.4, 9.3, 9.4
-  (A), round 4): the **bow planes steer the depth**: full dive or rise at 4 m of depth
+  ordered_pitch, plane_force, cross_flow, section_resistance, pitch_inertia}`,
+  `vertical_step::{planes, motion}`; twoteam/diving_spec_two_team.md 3.1-3.4, 9.3-9.5
+  (A), rounds 4 and 6): the **bow planes steer the depth**: full dive or rise at 4 m of depth
   error with no vertical speed, level when she sinks or rises at a sixteenth of the
   remaining error a second (`BOW_FULL_ERROR`, `BOW_LEVEL_TIME`), so she slows smoothly
   towards the depth with no fixed end distance. The **stern planes steer the hull's
@@ -68,38 +78,35 @@ well as the crest.
   its place, `c = u·sin δ − v_n·cos δ` (`v_n` the hull's normal speed there, heave and
   pitching together), a force `c·(1 + |c|)·drag·m` (`drag` the `.sim`'s plane drag, stock
   0.025, `m` the `.sim`'s mass; 0.025 where the data gives none), the stern planes adding
-  the screws' thrust × `prop_fact` × sin δ (stock VIIC 0.05), × the planes' health × the
-  diving crew (≤ 1, *ours*: the crew model), an eight-hundredth out of the water
-  (`OUT_OF_WATER_SHARE`). Their places along the hull are *ours* (A?): the bow planes
-  0.2 of the length forward, the stern planes 0.48 aft (`BOW_PLANE_PLACE`,
-  `STERN_PLANE_PLACE`, *tuning* to the observed rises at 12-13°). Their part along her
-  axis is their drag (9.3 (A)): it takes way off, `−f·sin δ` over her speed's mass.
-  **The hull** heaves and pitches as a body: its normal speed and pitch rate change by the
-  planes' forces, the weight and the reserve buoyancy, the righting
-  `−W·(T_sub/2 − gc)·sin θ` (`T_sub` the `.sim`'s submerged draught, `gc` its `gc_height`;
-  stock VIIC 0.8 m × 865 t, 3.3 (A)) and the up-and-down resistance of eight sections
-  (`HULL_SECTIONS`), each `−c·m/8·v(1 + |v|)` at its own normal speed, `c` the `.sim`'s
-  `UD` line blended from surfaced (0.1) to submerged (0.15) by the section's keel depth
-  between the two draughts (4.1, 9.4 (A); 0.1 / 0.15 where the data gives none). The
-  **reserve buoyancy** follows the same band (4.1 (A)): each section holds its share of
-  the reserve as its keel goes from the surfaced to the submerged draught, the sections'
-  mean share is the reserve under water (the main ballast's share against it gives the
-  weight; she is neutral full and level once the whole keel is past the submerged
-  draught, a VIIC's 1.6 m band), and the sections' spread along the length rights her
-  near the surface. The band counts from her surfaced trim
-  (`SubmarineParams::band_keel`: the reference depth plus the surfaced draught, whatever
-  the data's keel datum; *ours*). Above her surfaced trim the hull out of the water pushes
-  her down (`Vertical::buoyancy`). Her heave
-  and pitch inertia is half her submerged mass (`HEAVE_MASS_SHARE`, pitch `m·L²/12`,
-  *tuning* to the recorded maintain-depth catches and crash dives, the specification naming
-  none; her mass with the water she carries, about 2, takes the ordinary dive to periscope
-  depth to the observed 40-60 s but the catches 5-9 m past the recorded ones). **No cap on the path
-  angle or the vertical speed**: a VIIC settles at about 1.2-1.3 m/s at 13° in a deep dive
-  at flank on the motors. While the deck is not yet under the waterplane holds her nearly
-  level: 2° rising to 10° as the tanks flood *(historical)*, kept down to 0.5 m below the
-  awash depth while the main tanks are not yet full (`vertical::afloat`,
-  `AFLOAT_MARGIN`, *tuning*); there she drifts on her buoyancy with the planes' force added
-  (`Vertical::drift`, lagged 4 s). After a depth order given submerged the planes stay
+  both screws' push (the step before's, newtons) × `prop_fact` × sin δ (stock VIIC 0.05;
+  not cut out of the water), × the planes' health × the diving crew (≤ 1, *ours*: the crew
+  model); the lift an eight-hundredth out of the water (`OUT_OF_WATER_SHARE`). **Each pair
+  pushes at its place along the hull**: that of the first model node the `.sim` names in
+  `Front_diveplane`/`Rear_diveplane` `Objects`, measured from the model's origin (taken as
+  the centre of gravity along the length, *ours*), at the centre of gravity's height, so the planes' height makes no moment (round 6 (A);
+  `SubmarineParams::plane_places`, `data::plane_places`: stock VIIC 24.5 m forward and
+  28.9 m aft; with no node found the pair pushes at the centre of gravity, no moment: OAE's
+  Class600 and XXIII). Their part along her axis is their drag (9.3 (A)): it takes way off,
+  `−f·sin δ` over her mass.
+  **The hull** heaves and pitches as a body (9.5 (A), round 6): its mass is the weight
+  above (the `.sim`'s mass and all the water; no added mass; a full VIIC about 879 000 kg),
+  its pitch inertia that mass × (length² + submerged draught²)/12 (nothing halved). Its
+  normal speed and pitch rate change by the planes' forces, the sections' buoyancy at their
+  places and heights against the weight at the centre of gravity, and each section's
+  resistance along each axis from the flow along that axis alone (9.4 (A), round 6): the
+  up-and-down resistance `−c·m·share·v(1 + |v|)` at the section's own normal speed (`c` the
+  `.sim`'s `UD` line blended from surfaced (0.1) to submerged (0.15) by the section's keel
+  depth between the two draughts; 0.1 / 0.15 where the data gives none), and the
+  resistance ahead (`step::surge`, "Diesels and motors") acting at the section's buoyancy
+  point, so under water it pitches her bow up, the more the faster she goes (stock VIIC
+  0.8 m above the centre of gravity: at 12½ kt about 2½° of the hull's righting, at 7 kt
+  ¾°). No section's resistance more than stops its own motion within a step
+  (`vertical::no_overshoot`). Submerged the buoyancy at half the submerged draught over the
+  weight at `gc_height` rights her (stock VIIC 0.8 m). **No cap on the path angle, the
+  pitch or the vertical speed**: 14° is the angle ordered, and the bow planes' moment at
+  their place carries a crash dive past it (stock VIIC from flank 16.1° at its steepest,
+  settling at 14.2°; rises up to about 14½°); the screws' hub stays at least 1.45 m under
+  the calm surface in a crash dive from flank. After a depth order given submerged the planes stay
   where they are for 7.2 s (`orders::PLANES_DELAY`, "Order execution"; 5 s for an order
   to surface, `SURFACE_PLANES_DELAY`, whose blow waits 7.2 s, `BLOW_DELAY`; a newer depth
   order meanwhile keeps them at least 4 s more, `PLANES_REORDER_DELAY`); under water the
@@ -156,13 +163,14 @@ well as the crest.
     after an order up to 20 s into the dive, 85-90 s from some 45 m). At the surface and at the end of an emergency blow it is ordered to half (the
     emergency only lowers it).
   - *Main ballast*: ordered to a share of full for a depth order: (ordered − surfaced
-    draught) / (1.2 × (submerged − surfaced draught)), between empty and full
-    (`SubmarineParams::ballast_share`; twoteam/diving_spec_two_team.md 2.3 (A)): deep orders
+    draught) / (1.2 × submerged draught − surfaced draught), between empty and full
+    (`SubmarineParams::ballast_share`; twoteam/diving_spec_two_team.md 2.3 (A), as the
+    round-6 answer reckons it: Class600's 12 m order gives about 0.58): deep orders
     fill it, an order not much deeper than the hull leaves it part full and she rides low
     (1.5 (A?)), one shallower than the surfaced draught empties it. "Maintain" keeps it as it
     is shallower than the submerged draught and fills it below. The vents let water in at
     the `.sim`'s `ManBT_flood_speed` read as litres a second (the full rate: a VIIC's
-    104 t in 10.4 s, `SubmarineHandling::flood_time`) times the sea pressure's share at the
+    104 long tons in 10.6 s, `SubmarineHandling::flood_time`) times the sea pressure's share at the
     keel, `flood_share(k) = k / (k + 10.3 m)` (`dive::flood_share`: about 1/3 at 5 m, 1/2 at
     12 m, 3/4 at 30 m, 0.9 at 100 m), a crash dive and an ordinary dive at the same rate
     (2.2 (A)).
@@ -171,7 +179,12 @@ well as the crest.
     the length × sin of the pitch, `HULL_HIGH_POINT`) is shallower than the submerged
     draught (`SubmarineParams::at_hull_order`): the depth order no longer steers, the
     planes go to level and the dive tank back to half; the main ballast keeps the order's
-    share. A boat spawned surfaced is on the surface order.
+    share. A boat spawned surfaced is on the surface order. A boat whose submerged draught
+    lies deeper than an order cannot hold it (round 6 (A)): OAE's and GWX's Class600, S,
+    T, Gato and XXIII (submerged draughts 14-25 m) ordered to the default 12 m from the
+    surface rest at a keel of 9.3-10.6 m (Class600 10.3 m), the scopes clear; OAE's and
+    GWX's VIIF reads a surfaced draught of 12 m (submerged 13 m) and floats at her 12 m
+    order.
   - *Ordinary surfacing* (`Depth(0)`, any order shallower than the surfaced draught; 5.1
     (A)): after `BLOW_DELAY` the main ballast is blown by the diesels' exhaust with the
     screws on the diesels (fully surfaced) and the keel above 10.3 m (`EXHAUST_DEPTH`):
@@ -217,22 +230,21 @@ well as the crest.
     periscope depth: the spec's reading is what the pack does). The minimum is OAE's global tuning
     file's `Minimum depth under keel crash dive` (*data*: 4 m) while its switch `Switch
     crash depth correction on or off` is on.
-  - *Stern pitch cap*: near the surface the bow goes down no further than keeps the screws'
-    hub 1 m under (about a blade's reach: the tips stay under too) plus half the sea's
-    significant height (under the troughs) (`vertical::stern_pitch_cap`, `SCREW_COVER`,
-    `SCREW_SEA_COVER` *guesses*; the screws'
-    position from the model, `SubmarineParams::screws`, `data::model_screws`: the mean of
-    the nodes named for the propellers). Observed: a crash dive reaches at
-    most about 14° bow-down while she sinks bodily; the screws never clear the water for
-    seconds; the stern never rears while the bow is still on the surface. Test
-    `real_handling_response_dive_attitude` (all sets; VIIC, IIA, IXC, XXI; crash dive and
-    P; from flank and slow): steepest 12°, the screws' hub never above the water.
+  - *No stern pitch cap* (round 6: the planes' places, the whole mass and the pitch
+    inertia replace it): the screws' position from the model (`SubmarineParams::screws`,
+    `data::model_screws`: the mean of the nodes named for the propellers) only sets their
+    immersion. Observed: a crash dive reaches at most about 14° bow-down while she sinks
+    bodily; the screws never clear the water for seconds; the stern never rears while the
+    bow is still on the surface. Stock VIIC from flank: steepest 16.1°, the hub at least
+    1.45 m under. Test `real_handling_response_dive_attitude` (all sets; VIIC, IIA, IXC,
+    XXI; crash dive and P; from flank and slow).
   - *Periscope depth during a crash dive*: test `real_handling_response_crash_then_periscope`
     (stock VIIC, flank and slow, P 5/10/20/40 s after the crash order, deep water and a
-    floor at 25 m): with the round-4 force model, deep at flank, steepest 3.6-5.2° (P at
-    5-20 s), the screws' hub at most 1.0 m under the calm surface, level at periscope depth
-    38-45 s after P at 5-10 s but 117 s at 20 s, past the test's 80 s (*our limit*; the
-    recorded P from 58 m was at 13-14 m about 70 s later): open, the test fails.
+    floor at 25 m): with the round-6 hull, deep at flank, steepest 3.3° (P at 5-10 s), 10.7°
+    (20 s) and 16.1° (40 s), the screws' hub at least 1.45 m under the calm surface, level at
+    periscope depth 35-44 s after P at 5-10 s but 123 s at 20 s (the stock fault, 4.4 (A);
+    the packs 41-49 s) and 142 s at 40 s (the recorded P from 58 m was at 13-14 m about
+    70 s later; the steepest asserted at 17° at most).
   - *Diesels and motors* (`dive::step_changeover`; twoteam/diving_spec_two_team.md 4.1 (A),
     whose times agree with `notes/observed/handling/dive-sequence.md`): a clock runs while
     the keel is below the engines' line and back while she is above it, 0 (fully surfaced)
@@ -247,30 +259,33 @@ well as the crest.
     order (full diesel power until the diesels fade, then the motors at flank; nothing when
     the keel is already at the crash depth); an ordinary dive leaves the telegraph alone
     (1.2, 4.1, 4.4 (A), round 4). **The hull's resistance rises as she goes under** while
-    the diesels still push (4.1 (A), round 4): each eighth of the hull passes from the
-    surfaced to the submerged value as its own keel depth goes from the surfaced to the
-    submerged draught (`vertical::submerged_share`); the resistance ahead grows with
-    `k·u·(1 + u)`, `k = P/((V + 1)·V²)` from the engines' power and top speed, diesels
-    surfaced and motors submerged (`step::resistance_coefficient`, `resistance_rise`: stock
-    VIIC about 2⅓), so the same power holds the speed that solves `rise·x²(1 + x) =
-    share·v²(1 + v)` (`step::speed_at_power`): about 12.7 kt at full diesel power once
-    under, 7.4 kt from a 10 kt push. Back
+    the diesels still push (4.1, 9.4 (A), round 6; `step::surge`): each of the six sections
+    meets `k·u·(1 + u)` × its share, `k` passing from the surfaced to the submerged value
+    as its own keel depth goes from the surfaced to the submerged draught (× the share of
+    it in the water); `k = P/((V + 1)·V²)` from the engines' power and top speed, diesels
+    surfaced and motors submerged (`vertical::ahead_coefficients`: stock VIIC about 2⅓
+    times as much submerged; the `.sim`'s `FR` line × the mass where a plant gives no
+    power; with neither, a hull reaching her top speed in about 90 s, *ours*, for
+    hand-built boats). **The screws** turn for the plant's own law: the wanted revolutions
+    `r` solve `r³ = k·v_o²(1 + v_o)/P` at the ordered speed `v_o` (the throttle × the
+    plant's top speed, × the astern share astern), within the damage, battery and boost
+    caps; their power `share·P·r³` follows it about a second behind (`SHAFT_TAU`), and the
+    push is that power × the screws' immersion over the speed through the water (at least
+    0.1 m/s), capped at the `.sim`'s `max_force` × the weight where it is not 0 (stock 0:
+    no cap). So with the telegraph held the push is the ordered speed's resistance × the
+    ordered over the actual speed: about 12½ kt at full diesel power once under, about
+    7½ kt from 10 kt, 10-11 kt on the motors with the deck out. Back
     above the line during the first 8 s the clock runs back and the diesels push again
     once it is under 4 s; back above during the wait, the wait starts over and the motors
     are not engaged. Surfacing has no wait: the motors drive at normal power until the
-    clock is back at 0, then the diesels at full power at once. The thrust is the plant's
-    power share × the screws' immersion; the shafts follow the throttle × power × the
+    clock is back at 0, then the diesels at full power at once. The shafts follow the throttle × power × the
     plant's `eng_rpm` (VIIC 480 / 290) about a second behind (`SHAFT_TAU`: almost still by
     7-8 s, at the motors' revolutions about 3 s after they engage); the battery drains only
     with the motors engaged, the diesels burn by the power they give. In the wait she
-    coasts on a drag blended from the surfaced hull's (deck out) to the submerged hull's
-    (tower under), the same band. Off the diesels with
-    the deck still out the motors drive against the surfaced hull's drag
-    (`physics::surfaced_motor_speed`), under water at the submerged speed. Tests
+    coasts on the same blended resistance. Tests
     `changeover_diving_fades_waits_and_engages_the_motors`, `changeover_surfacing_has_no_pause`
     (`tests/it/physics.rs`), the odd cases in `dive.rs`; the recorded crash dive from 10 kn
-    keeps within 2 kn of its 6, 6 kn at 31-36 s, the planes' drag taking about 2 kn more way
-    off (`observed_crash_dive_and_periscope_depth`).
+    keeps within 2 kn of its 6 (5.7-6.3 kn at 31-36 s; `observed_crash_dive_and_periscope_depth`).
   - *Screws out of the water* give no push: the thrust (and the screws' wash over the
     rudder and stern planes) is scaled by the share of the blade disc under the water at
     the stern (the model's hub and blade reach, the wave surface and its slope;

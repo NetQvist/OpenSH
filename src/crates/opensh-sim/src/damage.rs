@@ -411,10 +411,10 @@ struct Sinking {
     rest_y: f64,
 }
 
-/// A value drawn once when the boat is set up and kept with the save ([`Row::crush_spread`]):
-/// a loaded game keeps the draw (a draw again at the load's clock minute would move the crush
-/// depth of a saved boat, 8.5 (A?)).
-#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+/// A value drawn once when the boat is set up ([`Row::crush_spread`]). It is not saved: a
+/// loaded game draws again from its saved mission's start, taken as the save time
+/// (twoteam/answers_round6_keeping.md DIV 8.5 (A?)).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Drawn(Option<f64>);
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -464,8 +464,9 @@ struct Row {
     hull_crush: Option<crate::physics::HullCrush>,
     /// Signed share added to the hull's own crush depth: the mission's random spread of the
     /// player boat's (`Tuning::crush_depth_spread`, [`crush_spread`]); 0 otherwise. Drawn
-    /// once when the boat is set up and saved with her (twoteam/diving_spec_two_team.md 8.5
-    /// (A?)); `None` until drawn (a save without it draws at the load).
+    /// once when the boat is set up, fixed for the mission; a loaded game draws again at the
+    /// save time (twoteam/diving_spec_two_team.md 8.5 (A; the load A?)); `None` until drawn.
+    #[serde(skip)]
     crush_spread: Drawn,
     /// Last crush-depth warning.
     crush_warned: Option<Tick>,
@@ -545,8 +546,9 @@ pub struct DamageState {
 /// The mission's spread of `id`'s hull crush depth, a signed share: on the player's boat in a
 /// data set with `Tuning::crush_depth_spread` (OAE 0.05) a uniform draw within plus or minus
 /// that share, else 0 (twoteam/diving_spec_two_team.md 8.5 (A), round 4). The draw depends
-/// only on the game clock's hour and minute when it is made ([`clock_minute`]): two starts
-/// at the same clock time give the same crush depth.
+/// only on the hour and minute of the mission's start, which the sky takes as UT
+/// ([`clock_minute`], drawn at the boat's setup; a loaded game's at the save time, A?): two
+/// starts at the same clock time give the same crush depth (round 6).
 pub fn crush_spread(state: &SimState, id: UnitId) -> f64 {
     let Some(share) = state.tuning.crush_depth_spread else {
         return 0.0;
@@ -563,9 +565,9 @@ pub fn crush_spread(state: &SimState, id: UnitId) -> f64 {
     share * (2.0 * u - 1.0)
 }
 
-/// The game clock's hour and minute now as minutes of the day: the mission's sky clock
-/// (UT; the mission clock differs by whole hours, so its hour may differ, A?), else the
-/// mission's elapsed time from midnight.
+/// The game clock's hour and minute now as minutes of the day: the mission's sky clock (UT,
+/// which is the mission's start time as the sky takes it; twoteam/answers_round6_keeping.md
+/// DIV 8.5 (A)), else the mission's elapsed time from midnight.
 fn clock_minute(state: &SimState) -> u64 {
     let seconds = state.tick.seconds().max(0.0) as u64;
     match state.sensors.sky {
@@ -644,6 +646,25 @@ mod tests {
         assert_eq!(explosion_effect(2000.0, 5.0), 2000.0);
         assert!((explosion_effect(2000.0, 10.0) - 500.0).abs() < 1e-9);
         assert_eq!(explosion_effect(100.0, 100.0), 0.0);
+    }
+
+    #[test]
+    fn blast_fall_is_an_inverse_square_of_the_stretched_distance() {
+        // The stock charge (4.5 / 40 m; twoteam/behaviour_spec_two_team.md 6.5 (A), round 5).
+        let record = crate::guns::data::AmmoDamage {
+            min_effect: 170.0,
+            max_effect: 230.0,
+            penetration: 0.0,
+            min_radius: 4.5,
+            max_radius: 40.0,
+        };
+        let at = |d: f64| hull_blast_fall(&record, d);
+        assert_eq!(at(4.0), 1.0);
+        for (d, want) in [(5.0, 0.92), (8.0, 0.60), (11.0, 0.42), (20.0, 0.19)] {
+            assert!((at(d) - want).abs() < 0.006, "{d} m: {}", at(d));
+        }
+        assert!((at(40.0) - 1.0 / 16.0).abs() < 1e-12);
+        assert_eq!(at(40.1), 0.0);
     }
 
     #[test]

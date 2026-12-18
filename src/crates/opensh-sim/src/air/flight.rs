@@ -42,9 +42,12 @@ pub const ELEVATOR_GAIN: f64 = 20.0;
 /// at about 3.8°/s).
 pub const ELEVATOR_DAMPING: f64 = 15.0;
 /// The command added per unit of the size of the rudder command, a pull in turns (11.5
-/// (A): 6). Our aircraft have no rudder: the bank command's share of the full bank stands in
-/// (*ours*).
+/// (A): 6). Our aircraft have no rudder: a turn share stands in, 0 on course and 1 from
+/// [`TURN_PULL_FULL`] off it ([`turn_pull`]; 11.5 (A; A? for the stand-in), round 5).
 pub const ELEVATOR_TURN_PULL: f64 = 6.0;
+/// Heading error (rad) from which the turn share of [`ELEVATOR_TURN_PULL`] is full: the
+/// original's rudder command is full beyond about 12° off the nose (11.5 (A), round 5).
+pub const TURN_PULL_FULL: f64 = 12.0 * PI / 180.0;
 /// The dive looks at the aim point at most this far ahead (m; 11.5 (A?): 3 km).
 pub const DIVE_LOOK_MAX: f64 = 3000.0;
 /// Time constant of the height keeping (s). *Guess.*
@@ -113,6 +116,13 @@ pub fn pitch_rate(elevator: f64, speed: f64, max_speed: f64) -> f64 {
     PITCH_RATE_FULL * (elevator / ELEVATOR_LIMIT) * v * v
 }
 
+/// The stand-in for the size of the rudder command (0..1) at a heading error `error` (rad):
+/// 0 on course, growing in a straight line to 1 at [`TURN_PULL_FULL`] and full beyond
+/// (twoteam/behaviour_spec_two_team.md 11.5 (A; A? for the stand-in), round 5).
+pub fn turn_pull(error: f64) -> f64 {
+    (error.abs() / TURN_PULL_FULL).min(1.0)
+}
+
 /// [`fly`] with the speed range `(min, max)` (m/s) and the largest climb and sink rates
 /// `(climb, sink)` (m/s) given: a pull-out climbs at an angle, not at the patrol rate, and an
 /// attack dive sinks faster than [`DESCENT_RATE`]. With `dive` = `Some((look, elevator))` the
@@ -152,7 +162,8 @@ pub fn fly_with(
     if let Some((look, elevator)) = dive {
         let wanted = (goal.height - body.position.y).atan2(look.clamp(1.0, DIVE_LOOK_MAX));
         let rate = pitch_rate(*elevator, body.speed, max_speed);
-        let command = elevator_command(wanted - body.pitch, rate, turn) * ELEVATOR_LIMIT;
+        let command =
+            elevator_command(wanted - body.pitch, rate, turn_pull(error)) * ELEVATOR_LIMIT;
         *elevator += (command - *elevator).clamp(-ELEVATOR_RATE * dt, ELEVATOR_RATE * dt);
         let path = body.pitch + pitch_rate(*elevator, body.speed, max_speed) * dt;
         body.vertical_speed = (body.speed * path.tan()).clamp(-sink, climb);
@@ -236,6 +247,10 @@ mod tests {
         assert!(elevator_command(0.0, 3.8f64.to_radians(), 0.0) < -0.99);
         assert!((elevator_command(0.0, 0.0, 0.1) - 0.6).abs() < 1e-12);
         assert_eq!(elevator_command(0.0, 0.0, -1.0), 1.0);
+        // The turn share: nothing on course, full from 12 degrees off (round 5).
+        assert_eq!(turn_pull(0.0), 0.0);
+        assert!((turn_pull(-6f64.to_radians()) - 0.5).abs() < 1e-12);
+        assert_eq!(turn_pull(40f64.to_radians()), 1.0);
         // Full deflection at top speed: 10 deg/s of path; at half speed a quarter.
         let full = pitch_rate(ELEVATOR_LIMIT, 100.0, 100.0);
         assert!((full - PITCH_RATE_FULL).abs() < 1e-12);

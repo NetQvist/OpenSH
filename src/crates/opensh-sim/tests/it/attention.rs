@@ -67,6 +67,9 @@ fn world() -> World {
     // reserve's band reaches the tower top, so a surfacing boat rides low far longer
     // (twoteam/diving_spec_two_team.md 1.5, 4.1 (A)).
     sub.submerged_draught = 6.4;
+    // The planes push at their model nodes' places (none: at the centre of gravity, no
+    // moment; twoteam/answers_round6_hull.md): the stock VIIC's.
+    sub.plane_places = [Some([24.5, -2.52]), Some([-28.9, -2.23])];
     sub.range_submerged = Endurance {
         range: 80.0 * NAUTICAL_MILE,
         speed: 4.0 * KNOT,

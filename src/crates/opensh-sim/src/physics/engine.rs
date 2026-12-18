@@ -25,23 +25,8 @@ pub(super) fn step_engine(
     row: &mut Row,
     body: &mut Body,
 ) {
-    // Until the first telegraph order the engines keep the spawn speed.
-    let wanted = match row.helm.ordered_speed {
-        Some(v) if row.telegraph_ordered => {
-            let fraction = speed_fraction(telegraph, v, plant_max);
-            row.helm.telegraph = nearest_step(telegraph, fraction);
-            fraction
-        }
-        _ if row.telegraph_ordered => telegraph.fraction(row.helm.telegraph) * plant.step_share,
-        _ => row.throttle,
-    };
-    let previous = row.throttle;
-    let Plant {
-        machinery,
-        power_ramp,
-        ..
-    } = plant;
-    row.throttle = engine_step(row, wanted, machinery);
+    let previous = follow_telegraph(telegraph, plant, plant_max, row);
+    let power_ramp = plant.power_ramp;
     // A plant with a power ramp raises its power (∝ rpm³) ahead at most 1/ramp per second
     // (`handling::MERCHANT_POWER_RAMP`).
     if let Some(ramp) = power_ramp.filter(|r| *r > 0.0)
@@ -54,6 +39,29 @@ pub(super) fn step_engine(
         row.throttle = row.throttle.min(cap);
     }
     body.speed = dynamics.step_turning(body.speed, row.throttle, body.turn_rate, length, DT);
+}
+
+/// The throttle follows the telegraph (or the ordered speed as a fraction of `plant_max`) at
+/// the machinery's rate; until the first telegraph order the engines keep the spawn speed.
+/// Returns the throttle before the tick.
+pub(super) fn follow_telegraph(
+    telegraph: &Telegraph,
+    plant: Plant,
+    plant_max: f64,
+    row: &mut Row,
+) -> f64 {
+    let wanted = match row.helm.ordered_speed {
+        Some(v) if row.telegraph_ordered => {
+            let fraction = speed_fraction(telegraph, v, plant_max);
+            row.helm.telegraph = nearest_step(telegraph, fraction);
+            fraction
+        }
+        _ if row.telegraph_ordered => telegraph.fraction(row.helm.telegraph) * plant.step_share,
+        _ => row.throttle,
+    };
+    let previous = row.throttle;
+    row.throttle = engine_step(row, wanted, plant.machinery);
+    previous
 }
 
 /// The throttle after one tick towards `wanted` at the machinery's rate; reversing passes
@@ -112,16 +120,18 @@ pub(super) fn nearest_step(telegraph: &Telegraph, fraction: f64) -> EngineOrder 
 /// (`Ranges.Submerged`) reproduced exactly; with a data set's electric floor (`floor_watts`,
 /// the packs) the first screw draws at least that while the screws turn
 /// ([`model::electric_floor_drain`]); charges while the diesels run (surfaced or on the
-/// snorkel) with a tapering finish. With both diesels whole one charges while the other
-/// drives, so the charge does not depend on the speed and the drive has half their power
-/// meanwhile (`step::Drive::charge_half`); with one damaged the healthy one charges at a
-/// rate that follows its screw's revolutions (`charge_share`, `step::charge_by_revolutions`;
-/// twoteam/behaviour_spec_two_team.md 1.3 (A), round 4; the observer's 2026-12-12 report
-/// that charging does not slow the boat is kept in `notes/observed/handling/`, A? there:
-/// an unlimited or full battery; [`model::battery_drain`], [`model::battery_charge`]). Only in recharge
-/// mode (`charging`; standard propulsion: the diesels run but none charges). A larger
-/// battery (`capacity`, the fitted batteries' `Energy`) drains that much slower; its charge
-/// rate is the same fraction per second (*ours*: the data gives no charge rule for it).
+/// snorkel) by the charge law [`model::charge_power`]: half the motors' rated power × r × (r
+/// − c²) over the battery's energy ([`model::battery_energy`]), r the charging diesel's
+/// revolutions over the motors' rated ones (`charge_revs`). With both diesels whole one
+/// charges at full revolutions (r = ∛(P_d/P_e)) while the other drives, so the charge does
+/// not depend on the speed and the drive has half their power meanwhile
+/// (`step::Drive::charge_half`); with one damaged the healthy one charges and drives, r
+/// following its screw's revolutions (`step::charge_revolutions`;
+/// twoteam/behaviour_spec_two_team.md 1.3 (A), rounds 4 and 6; the observer's 2026-12-12
+/// report that charging does not slow the boat is kept in `notes/observed/handling/`, A?
+/// there: an unlimited or full battery; [`model::battery_drain`]). Only in recharge mode
+/// (`charging`; standard propulsion: the diesels run but none charges). A larger battery
+/// (`capacity`, the fitted batteries' `Energy`) drains and charges that much slower.
 /// Battery damage lowers what it holds: the charge never exceeds `cap` (share of the
 /// undamaged capacity, [`model::battery_cap`]; charge above it is lost).
 pub(super) struct BatteryStep {
@@ -131,9 +141,8 @@ pub(super) struct BatteryStep {
     pub(super) floor_watts: f64,
     pub(super) capacity: f64,
     pub(super) cap: f64,
-    /// Share of the charge rate (1 with both diesels whole; by the revolutions with one
-    /// damaged).
-    pub(super) charge_share: f64,
+    /// The charging diesel's revolutions over the motors' rated ones (r of the charge law).
+    pub(super) charge_revs: f64,
 }
 
 /// One tick of the battery ([`BatteryStep`]).
@@ -141,9 +150,17 @@ pub(super) fn step_battery(p: &SubmarineParams, row: &mut Row, b: &BatteryStep) 
     let cap = b.cap.clamp(0.0, 1.0);
     if b.diesels {
         if b.charging && cap > 0.0 {
-            // The taper follows the charge in what the damaged battery holds.
-            let relative = (row.battery / cap).min(1.0);
-            row.battery += DT * model::battery_charge(relative) * cap * b.charge_share;
+            // The charge's share `c` is of the full nominal capacity, so a damaged battery
+            // never reaches the step (1.3 (A), round 4).
+            let energy =
+                model::battery_energy(&p.range_submerged, p.electric.power, p.electric.max_speed)
+                    * b.capacity.max(1e-3);
+            let rate = if energy > 0.0 {
+                model::charge_power(p.electric.power, b.charge_revs, row.battery) / energy
+            } else {
+                model::CHARGE_RATE * b.capacity.max(1e-3).recip()
+            };
+            row.battery += DT * rate;
         }
     } else if b.drain {
         let v = row.throttle.abs() * p.electric.max_speed;

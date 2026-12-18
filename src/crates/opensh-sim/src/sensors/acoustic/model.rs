@@ -160,6 +160,9 @@ pub fn acoustic_rate(f: &AcousticFamily, set: &AcousticSet, rule: Rule, h: &Hear
                 light: 1.0,
                 waves: h.waves,
                 area: h.area,
+                // The acoustic sets' `MinSurface` is not read (none of their records was
+                // checked for one).
+                min_surface: 0.0,
                 target_speed: 0.0,
                 own_speed: h.own_speed,
                 noise: h.noise,
@@ -190,21 +193,38 @@ pub fn acoustic_rate(f: &AcousticFamily, set: &AcousticSet, rule: Rule, h: &Hear
 }
 
 /// Whether `set` may detect a target at relative bearing `rel` (radians clockwise from the
-/// bow) at `time` (s) under `rule`: a sweeping crew set (a `SweepArc`) with "realistic
-/// sensors" on looks only inside the window its sweep covers then, the hydrophone and the
-/// sonar as the watch (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A);
-/// answers_round4_detect.md AI 2.5 (A)); the beam runs over the starboard sector, then the
-/// port one, once per `SweepPeriod`. Every other set and rule: always.
-pub fn in_sweep_window(set: &AcousticSet, rule: Rule, time: f64, rel: f64) -> bool {
+/// bow) with its beam `beam` under `rule`: a sweeping crew set (a `SweepArc`) with
+/// "realistic sensors" on looks only inside the window its sweep covers then, the
+/// hydrophone and the sonar as the watch (twoteam/ai_escorts_spec_two_team.md 2.5, the
+/// player's crew (A); answers_round5_detect AI 2.5 (A)); the beam runs over its sectors
+/// ([`sweep_sectors`]) clockwise from the bow. Every other set and rule: always.
+pub fn in_sweep_window(
+    set: &AcousticSet,
+    rule: Rule,
+    beam: &crate::sensors::detect::Beam,
+    rel: f64,
+) -> bool {
     if rule != (Rule::Crew { realistic: true }) || set.beam <= 0.0 {
         return true;
     }
+    crate::sensors::detect::in_sweep_window(
+        beam,
+        set.sweep_period,
+        set.beam,
+        &sweep_sectors(set),
+        rel,
+    )
+}
+
+/// A set's bearing sectors in the order its beam sweeps them (`(start, width)`, radians
+/// clockwise from the bow): the starboard one from its lower limit (the bow for stock's
+/// hydrophones, 0–170°), then the port one (190–360°).
+pub fn sweep_sectors(set: &AcousticSet) -> [(f64, f64); 2] {
     let width = (set.bearings.1 - set.bearings.0).max(0.0);
-    let sectors = [
+    [
         (set.bearings.0, width),
         (std::f64::consts::TAU - set.bearings.1, width),
-    ];
-    crate::sensors::detect::in_sweep_window(time, set.sweep_period, set.beam, &sectors, rel)
+    ]
 }
 
 /// Hull area a target presents to a sonar on bearing `los_bearing` (m²): its width across

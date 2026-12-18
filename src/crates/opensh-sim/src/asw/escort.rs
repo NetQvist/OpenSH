@@ -68,7 +68,10 @@ pub const OVER_BOX: f64 = 200.0;
 /// the escort keeps steering through the lead point at full speed (no ramming run, 7.5
 /// (A)).
 pub const NO_CHARGE_DEPTH: f64 = 7.0;
-/// Racks roll while the lead point is within this of the stern (m; 4.5 (A)) ...
+/// Racks roll while the lead point lies within this ahead or behind her stern, measured
+/// along her length, and within [`OVER_BOX`] to the side: a fixed 200 m stretch of the run
+/// centred where her stern passes the point, not a span of time (m; 4.5 (A), "The size of
+/// one pass") ...
 pub const RACK_REACH: f64 = 100.0;
 /// ... the escort makes more than this (m/s; 4.5 (A): "more than 6 kt") ...
 pub const RACK_MIN_SPEED: f64 = 6.0 * KNOT;
@@ -897,10 +900,12 @@ fn spread(state: &SimState, first: UnitId) -> Vec<(Tick, UnitId)> {
 
 /// Rolls the depth charges and fires the K-guns of the runs over the boat
 /// (twoteam/ai_escorts_spec_two_team.md 4.5 (A)), and the hedgehog salvos decided this
-/// tick. Racks: while the lead point is within [`RACK_REACH`] of the stern and the escort
-/// makes more than [`RACK_MIN_SPEED`], every rack with charges rolls one on its own random
-/// clock (a chance per tick of the tick over the [`rack_interval`]; *ours*: a Poisson
-/// clock). K-guns: while the point is within [`KGUN_ALONG`] ahead or behind and
+/// tick. Racks: while the lead point is within [`RACK_REACH`] ahead or behind the stern
+/// along her length and [`OVER_BOX`] to the side, and the escort makes more than
+/// [`RACK_MIN_SPEED`], every rack with charges rolls one on its own random clock (a chance
+/// per tick of the tick over the [`rack_interval`]: the same small chance every moment, the
+/// first charge included; nothing drops at the window's start, 4.5 (A), "The size of one
+/// pass"). K-guns: while the point is within [`KGUN_ALONG`] ahead or behind and
 /// [`KGUN_SIDE`] to the side, every loaded thrower fires on its own random clock at
 /// [`KGUN_RATE`] per m/s (at most [`KGUN_MAX_RATE`] a second), thrown to the point's side
 /// distance, then reloads (its data `reload_time`). None in water shallower than
@@ -957,7 +962,10 @@ pub(crate) fn run_patterns(
             row.reloads.resize(nl, Tick(0));
         }
         let rack = |l: &Launcher| l.kind == LauncherKind::Rack && l.ammo > 0;
-        if horizontal_hypot(run.aim - stern) <= RACK_REACH && speed > RACK_MIN_SPEED {
+        let from_stern = flat(run.aim) - stern;
+        let in_window =
+            from_stern.dot(fwd).abs() <= RACK_REACH && from_stern.dot(right).abs() <= OVER_BOX;
+        if in_window && speed > RACK_MIN_SPEED {
             let chance = DT / rack_interval(speed, fresh);
             for (k, r) in rolls.iter().enumerate() {
                 if rack(&row.launchers[k]) && *r < chance {
@@ -984,7 +992,8 @@ pub(crate) fn run_patterns(
             }
         }
         // The run's first charges: `DepthChargesInWater` with the charges a run straight
-        // across would put in (each rack over the reach at this speed, plus the K-guns).
+        // across puts in on average (each rack's mean over the window at this speed,
+        // [`rack_pass_mean`], plus the K-guns), at least those already dropped.
         if run.dropped > 0 && run.dropped as usize == launches.len() {
             let racks: Vec<u32> = row
                 .launchers
@@ -997,14 +1006,13 @@ pub(crate) fn run_patterns(
                 .iter()
                 .filter(|l| l.kind == LauncherKind::Thrower && l.ammo > 0)
                 .count() as u32;
-            let across =
-                (2.0 * RACK_REACH / (speed.max(0.1) * rack_interval(speed, fresh))).ceil() as u32;
-            let from_racks: u32 = racks.iter().map(|&n| across.min(n)).sum();
+            let across = rack_pass_mean(speed, fresh);
+            let from_racks: f64 = racks.iter().map(|&n| across.min(f64::from(n))).sum();
             events.push(SimEvent {
                 tick,
                 kind: SimEventKind::DepthChargesInWater {
                     escort: id,
-                    count: run.dropped + from_racks + throwers,
+                    count: (from_racks.round() as u32 + throwers).max(run.dropped),
                 },
             });
         }
@@ -1033,6 +1041,15 @@ pub fn depth_setting(depth: f64, r: f64) -> f64 {
 pub fn rack_interval(speed: f64, fresh: bool) -> f64 {
     let n = if fresh { RACK_N_FRESH } else { RACK_N_OLD };
     (RACK_SPAN / (n * speed.max(0.1)) - RACK_LESS).max(RACK_MIN_INTERVAL)
+}
+
+/// The mean number of charges one rack rolls over a pass straight across at `speed` (m/s):
+/// the window's 2 × [`RACK_REACH`] over the mean gap in metres, `speed` × [`rack_interval`]
+/// (twoteam/ai_escorts_spec_two_team.md 4.5 (A), "The size of one pass": about 4.5 for a
+/// fresh contact and 2.1 for an older one at 12 m/s). The count of one pass is random about
+/// it (a Poisson clock).
+pub fn rack_pass_mean(speed: f64, fresh: bool) -> f64 {
+    2.0 * RACK_REACH / (speed.max(0.1) * rack_interval(speed, fresh))
 }
 
 /// The escort commander's rough fix after `torpedo` struck `victim`

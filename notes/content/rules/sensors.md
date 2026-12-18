@@ -125,6 +125,12 @@ calibrated by the observer's rule of thumb (2026-12-12, from play; not data); th
 team's rule (twoteam/answers_round4_detect.md, AI 2.14: only the masts above the water, by
 their box's width, no feather) replaced that calibration on 2026-12-18 (the precedence rule,
 `instructions/sources.md`); the rule of thumb stays in `../observed/combat/night-escorts.md`.
+Round 5 (twoteam/answers_round5_detect.md AI 2.14 (A)) widened it: every raised mast's whole
+model box over the height its tip stands above the higher of the eye's band and the tower's
+top, the record's `MinSurface` subtracted (0 for the eyes, 0.03–1.5 m² for stock's escort
+radars, as read by the analysis team). The light table is chosen once per mission by its
+`SeaType` through `Env.cfg` `[EnvColors]` (`SeaType00`/`80`/`150` → `EnvColors_Atl`/`_Med`/
+`_Arct.dat` in all three sets, read by us), not by position (AI 2.6 (D, A)).
 
 ## Open questions
 - Exact formula combining `Sim.cfg` base times/sensitivity with these multipliers.

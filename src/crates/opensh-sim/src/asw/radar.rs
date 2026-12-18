@@ -7,7 +7,7 @@
 
 use glam::DVec3;
 
-use crate::air::{PERISCOPE_ECHO, RadarSet, radar_range};
+use crate::air::{RadarSet, radar_range};
 use crate::sensors::acoustic::{Fix, hostile};
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
@@ -33,8 +33,12 @@ pub(crate) struct RadarTrack {
     pub(crate) velocity: DVec3,
 }
 
-/// Echo area (m²) and height (m) of a boat above the water, if any.
-fn echo(state: &SimState, t: UnitId) -> Option<(f64, f64)> {
+/// Echo area (m²) and height (m) of a boat above the water seen from `from`, if any: a
+/// surfaced boat her length × [`BOAT_HEIGHT`]; a dived one her raised masts (and a tower
+/// breaking the waves) by the seen area of the eyes' rule (`sensors::seen_area`;
+/// twoteam/ai_escorts_spec_two_team.md 2.4 "The seen area", 2.14 (A): the radar's band
+/// starts at the surface).
+fn echo(state: &SimState, t: UnitId, from: DVec3) -> Option<(f64, f64)> {
     let ClassParams::Submarine(p) = &state.class_of(t).params else {
         return None;
     };
@@ -42,9 +46,10 @@ fn echo(state: &SimState, t: UnitId) -> Option<(f64, f64)> {
     if crate::physics::SubmarineParams::surfaced(body) {
         Some((p.ship.hull.length * BOAT_HEIGHT, BOAT_HEIGHT))
     } else if p.keel_depth(body) <= p.depths.periscope
-        && crate::sensors::periscope::head_exposed(state, t)
+        && let Some((_, _, top)) = crate::sensors::periscope::exposure(state, t)
     {
-        Some((PERISCOPE_ECHO, 1.0))
+        let area = crate::sensors::seen_area(state, t, from, 0.0);
+        (area > 0.0).then_some((area, top))
     } else {
         None
     }
@@ -103,16 +108,17 @@ pub(crate) fn sweep(state: &mut SimState) {
             if !ti.alive || ti.kind != UnitKind::Submarine || !hostile(info.side, ti.side) {
                 continue;
             }
-            let Some((area, height)) = echo(state, t) else {
+            let Some((area, height)) = echo(state, t, from) else {
                 continue;
             };
             let b = &state.bodies[t.index()];
             let d = b.position - from;
             let range = d.x.hypot(d.z);
             let area = clutter.through(band, area, range, aerial);
-            // The limits (2.2 (A)): the set's range, its smallest echo, the horizon.
+            // The limits (2.2 (A)): the set's range, the horizon; only the area beyond its
+            // smallest echo counts, and one not exceeding it gives no chance (2.4 (A)).
             let horizon = RADAR_HORIZON * (aerial.max(0.0).sqrt() + height.max(0.0).sqrt());
-            if range > set.max_range.min(horizon) || area < set.min_surface {
+            if range > set.max_range.min(horizon) || area <= set.min_surface {
                 continue;
             }
             let look = crate::sensors::detect::AiLook {
@@ -122,6 +128,7 @@ pub(crate) fn sweep(state: &mut SimState) {
                 light: 1.0,
                 waves,
                 area,
+                min_surface: set.min_surface,
                 target_speed: 0.0,
                 own_speed: 0.0,
                 noise: 1.0,
@@ -207,6 +214,9 @@ mod tests {
         let low = ship_radar_range(&set, 1.0, 167.0, 0.0);
         assert!((low - 4120.0).abs() < 1.0, "{low}");
         // A periscope head is below this set's smallest echo.
-        assert_eq!(ship_radar_range(&set, 16.0, PERISCOPE_ECHO, 1.0), 0.0);
+        assert_eq!(
+            ship_radar_range(&set, 16.0, crate::air::PERISCOPE_ECHO, 1.0),
+            0.0
+        );
     }
 }

@@ -36,30 +36,20 @@ a = 0.1 added mass, both *(guess)*); without power data κ gives 90 s to 90 % sp
 *(guess)*. The low-speed term `u_f = 0.3 m/s` *(guess, `simulation/physics-review-ships.md`)* is
 proportional to κ, so it never outweighs the power drag at service speed but ends a coast in
 finite time (it replaced a fixed `λ = 1/150 s`, which stopped a heavy ship far too soon).
-Submarines' engines give more thrust below the ordered speed:
-`T(throttle)·(|v_t|/max(|v|, u_b))^n`, the full `T` at and above it, so the steady speeds are
-unchanged. A submarine's steady speed is 0.99 of the fraction × the data's flank
-(`model::STEADY_SPEED_SHARE`, *tuning*: the readout rounds, and all ten recorded steady
-readings fit 0.74-1.3 % under it; ahead standard reads 13 kn, not 13.6). Surfaced (diesels) the hull drags 1.4 × the power-derived drag with
-`u_f` = 2.0 m/s (`model::SURFACED_DRAG`, `SURFACED_LOW_SPEED_DRAG`) and the thrust law has
-`u_b` = 2.3 m/s at flank, scaled with the ordered speed (`SpeedDynamics::bollard_follows_order`:
-every step pulls the same multiple of its steady thrust from rest; *tuning* to ahead slow
-from rest 0, 4, 6, 6, 6, 7, 7 kn every 15 s and the astern series below), `n` = 1
-(`SURFACED_BOLLARD_SPEED`, `SURFACED_THRUST_EXPONENT`), all four
-*tuning* to observed runs on the stock game at 1×, default realism, Type VIIC
-(`notes/observed/handling/handling-response.md`: ahead flank from a standstill 1 kn at 3 s, 7 at 6 s,
-10 at 10 s, 13 at 13 s, 15 at 18 s, 16 at 31 s, then 17; all stop from flank 8 kn at 30 s,
-4 kn at 60 s, still 2 kn at 150 s; a step settles in 15-30 s) and the observed earlier flank
-curve (`notes/observed/handling/orders.md`). The data's power (3 200 hp) and mass (761 t) at η = 0.6
-give only 0.20 m/s² of drag at flank and 10 kn 30 s after all stop; the observed coast needs
-about 0.33 m/s², an efficiency near 1, so the factor is ours, not the data's (was
-`u_b` = 3.3 m/s, `n` = 1.75 on the power drag alone). The electric motors raise their power
-(∝ throttle³) by at most 1/15 per second, less what the speed gives at once
-(`model::MOTOR_POWER_RAMP`, the merchants' law, *tuning*: standard to flank at 24 m shows 6 kn
-for 7 s, then 7); the diesels have none (from rest 2 kn/s at once). Submerged (motors, and the diesels on the snorkel) constant power, `n` = 1,
-`u_b` = 1.7 m/s (`model::BOLLARD_SPEED`, *tuning*, kept for the submerged fits). Submerged their drag
-(and so the electric thrust) is × 6 (`model::SUBMERGED_DRAG`, *tuning* to the loss
-of way from 10 to 6-7 kt within 10 s of going under in a crash dive, observed in the original stock game, `notes/observed/handling/diving.md`).
+Submarines do not use this law: their screws push with the plant's power over the speed
+through the water against the six hull sections' resistance `k·u·(1 + u)`, `k` from the
+plant's power and top speed (twoteam/diving_spec_two_team.md 4.1, 9.4, 9.5 (A), round 6;
+`step::surge`, `simulation/depth.md` "Diesels and motors"). Their mass is the `.sim`'s in
+long tons plus the water carried, no added mass. A submarine's steady speed is 0.99 of the
+fraction × the data's flank (`model::STEADY_SPEED_SHARE`, *tuning*: the readout rounds, and
+all ten recorded steady readings fit 0.74-1.3 % under it; ahead standard reads 13 kn, not
+13.6). The stock VIIC surfaced (`notes/observed/handling/handling-response.md`, observed by
+an agent playing the original stock game, kept): ahead flank from a standstill 3.2 / 8.2 /
+11.7 / 13.2 / 14.8 / 16.4 kn at 3 / 6 / 10 / 13 / 18 / 31 s (recorded 1, 7, 10, 13, 15,
+16), all stop from flank 7.8 / 4.7 / 1.8 kn at 30 / 60 / 150 s (recorded 8, 4, 2): the
+law meets the coast without a fit; the start is quicker in the first seconds (the push
+over a low speed). The turn's speed loss `TURN_SPEED_LOSS` × the resistance coefficient ×
+(turn rate × length)² is *ours*.
 Surface ships use the constant-power law (`n` = 1) with `u_b = v_max / r`, `r` the
 machinery's static thrust ratio (thrust at rest over thrust at the ordered speed,
 `Machinery::static_thrust_ratio`): 2.0 for steam plants and turbo-electric drives, 1 (no
@@ -85,9 +75,9 @@ unchanged)*. Warships are not limited. Table `real_merchants_acceleration_table`
 OAE 265 s and GWX 302 s. A few pack entries reach full only after 20 min or more (their data
 power is low for their top speed and mass: OAE `HSL`, `KLCSC2SB1`, `KMCSAkita`, `PTL`, GWX
 `LTMS`, `OTMS`).
-Submarines use diesels/surfaced mass on the surface (reference point less than 0.5 m down)
-and the electric plant/submerged mass × 1.24 below (the free-flooding water moves with the
-boat, *historical*: VIIC about 1070 t against 865 t); a flat battery gives no thrust.
+Submarines use the diesels on the surface and the motors below; their mass is the `.sim`'s
+plus the water they carry (no free-flooding or added mass, twoteam/diving_spec_two_team.md
+9.5 (A), round 6); a flat battery gives no push.
 Flooding units get `v_max × damage.speed_factor`. Turning adds a drag `κ·c·(r·L)²` (r turn
 rate, L length; c = 8.0 for submarines *(fit, below; 4.0 historical calibration, 3.0 before
 the observed surfaced thrust law, which holds more speed in a turn)*, 5 for ships
@@ -139,8 +129,6 @@ steady rate `r_s = min(K′·u/L·δ, r_cap·δ/δ_max)`.
   | Rudder gain (× K′, surfaced and submerged) | `Rudders.drag / 0.05` | *guess* |
   | Rudder and stern planes without wash | `prop_fact` (0.05 on every boat with data; 0 = no wash term) | data, Likely; observed: without wash about 20 × weaker |
   | Plane gain, stern planes' share (printed only; the depth model uses each pair's `drag` in its force, `depth.md` "Planes and the hull's motion") | `(Front + Rear diveplane drag) / 0.05`, `Rear / (Front + Rear)` | *guess* |
-  | Bollard speeds of the thrust law | × flank / VIIC flank, surfaced and submerged | *guess* |
-  | Submerged drag factor (6 on the VIIC) | × (`Submerged.drag.LR / Surfaced.drag.LR`) / (0.2/0.3), within 0.25-4 × | *guess* |
   | Yaw and pitch inertia (× T′, ÷ the planes' pitch rate, never quicker than the VIIC) | (mass / 761 t) × (67.4 m / L), within 0.25-4 | *guess* |
   | Main-tank flood time (full rate) | `0.41 s × (submerged − surfaced displacement) / ManBT_flood_speed` (t per 1 000 kg/s), within 2-60 s; without a flood speed the VIIC's 4.29 s | observed (the ballast and its flood rate set the dive, the museum's "Dive time" is unused text); 0.41 *fit* (the VIIC's 104 t / 10 000 to its 4.29 s; was 0.55 and 5.72 s before the near-surface refit, `depth.md` "Ballast"); stock IID 2.2, IIA 3.4, VIIC 4.3, VIIB 4.8, IX 6.6, XXI 4.1 s; the tanks fill at `dive::flood_share` of it (a third surfaced). Was 1.25 and 13 s before the filling curve. Was `13 s + 2.3 × (museum − 27 s)` fit to the IXC and IIA crash dives from flank, which now come out far too fast (open) |
 
@@ -165,8 +153,8 @@ steady rate `r_s = min(K′·u/L·δ, r_cap·δ/δ_max)`.
 - *Going down from the surface* (all boats): the diesels fade out as the keel passes the
   boat's `SurfaceDepth`, nothing drives her for a few seconds, then the motors take over
   (`simulation/depth.md`, "Diesels and motors"); off the diesels with the deck still out the
-  motors drive the surfaced hull at `v_diesel × ∛(P_electric / P_diesel)` (VIIC 10.5 kt,
-  IXC 11.2 kt, IIA 10.4 kt: the surfaced hull's drag the diesels' power and speed imply).
+  motors drive the surfaced hull at the speed their power holds against its resistance
+  (`k·u(1 + u)` with the diesels' `k`; VIIC about 10.5 kt, IXC 11.2 kt, IIA 10.4 kt).
   Observed in the original stock game: crash-diving from flank, a IXC slows from 18 to
   10 kt and a IIA from 13 to 8 kt before the deck goes under.
 - *Ships*: per type `K′₀ = 2/((D_min/L)·δ_max)`, β = 0, δ_max 35°:

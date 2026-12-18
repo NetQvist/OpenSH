@@ -119,6 +119,15 @@ data's 9.1 m swath).
   observed. The bar keeps the observer's outcomes for stock: nothing past about 8–10 m, a
   dozen at 20 m untouched, three at 8 m fatal; two at 8 m now leave 9 % of the hull, where
   the observer's boat survived (open question in the questions file, r4weap).
+  *Since round 5 (r5weap)*: the curve between the radii is the analysis team's 1 / s², s
+  from 1 at `MinRadius` to 4 at `MaxRadius` (twoteam/behaviour_spec_two_team.md 6.5 (A)),
+  0.60 at 8 m for the stock charge, and the compartments take the same curve and the same
+  bar (6.5 (A), "The bar for zones"); the earlier linear fit for the compartments is
+  replaced. Two stock charges at 8 m then break about a quarter of hulls outright and leave
+  the rest at 0–0.19 of the hull (twoteam/diving_spec_two_team.md 8.2 (A), round 5): the
+  observer's survival of two at 8 m still disagrees for stock (it fits OAE's VIIC and
+  charges); the analysis team asks which set it was and how the 8 m was judged (to the
+  hull's surface or her centre line). Still open (questions file, r5weap).
 - **Flooding does not get faster with depth**: the inflow depends only on the hole's size
   and the compartment's `FloodingTime`.
 - **What does get worse with depth**: below the crush depth the hull takes damage itself,
