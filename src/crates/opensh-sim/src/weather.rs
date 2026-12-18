@@ -82,20 +82,23 @@ pub const STORM_FOLDS: u32 = 2;
 /// ... otherwise the wind falls to this (m/s), and a storm turns to the lightest
 /// bad-weather level (5.1 (A)).
 pub const STORM_CALM_WIND: f64 = 3.0;
-/// OAE: the change at the rain level that ends a storm (counting such changes from 1) ...
-/// (5.1 (A; A? that the walk is then drawn from the calm start)).
+/// OAE: from this many changes at the rain level on (counting such changes from 1) a
+/// change starts from a low wind and weather level (5.1 (A), round 9) ...
 pub const STORM_END_CHANGE: u32 = 2;
-/// ... the count starting again after this many (5.1 (A)) ...
+/// ... the count starting again at 0 when it reaches this (so the 2nd to 5th counted rain
+/// changes end the storm, the 6th not, the 7th again; 5.1 (A), round 9) ...
 pub const STORM_COUNT_CYCLE: u32 = 5;
-/// ... and the calm start's wind is drawn from 0 to this (m/s; 5.1 (A)).
+/// ... and the low start's wind is a whole number from 0 to this (m/s; 5.1 (A)).
 pub const STORM_END_WIND: f64 = 3.0;
 
-/// How fast the wind follows its target (m/s per second): the default of the environment
-/// data's `WindSpeedChangeSpeed` (twoteam/behaviour_spec_two_team.md 5.1 (A); a question for
-/// our own parser whether a set changes it).
+/// How fast the wind follows its target (m/s per second of game time) when the data has no
+/// `EnvSim` `Wind.WindSpeedChangeSpeed`: the built-in value (twoteam/behaviour_spec_two_team.md
+/// 5.1 (A), round 9). Every set's `data/scene.dat` carries 0.01 (D), read into
+/// `WeatherRule::wind_rates`: 0 to 15 m/s in about 25 game minutes.
 pub const WIND_RATE: f64 = 1.0;
-/// How fast the wind veers or backs (degrees per second): the default of
-/// `WindHeadingChangeSpeed` (5.1 (A), as [`WIND_RATE`]).
+/// How fast the wind veers or backs (degrees per second of game time) without the data's
+/// `Wind.WindHeadingChangeSpeed` (5.1 (A), as [`WIND_RATE`]; the sets' 0.01 turns 180° in
+/// about 5 game hours).
 pub const HEADING_RATE: f64 = 1.0;
 /// How fast fog forms or lifts: ln of the visibility per second (a factor of 40 in 30
 /// minutes; the levels' whole range, 20 km to 2.1 km, in about 18). *Guess.*
@@ -281,8 +284,20 @@ impl Conditions {
         }
     }
 
-    /// One step of `dt` seconds towards `target` at the bounded rates.
+    /// One step of `dt` seconds towards `target` at the bounded rates, the wind at the
+    /// built-in [`WIND_RATE`] and [`HEADING_RATE`].
     pub fn advance(&mut self, target: &Conditions, dt: f64) {
+        self.advance_at(target, dt, (WIND_RATE, HEADING_RATE));
+    }
+
+    /// [`Self::advance`] with the wind's rates `(m/s, degrees)` per second of game time (the
+    /// data's `WindSpeedChangeSpeed` and `WindHeadingChangeSpeed`, `WeatherRule::wind_rates`).
+    pub fn advance_at(
+        &mut self,
+        target: &Conditions,
+        dt: f64,
+        (wind_rate, heading_rate): (f64, f64),
+    ) {
         if dt.is_nan() || dt <= 0.0 {
             return;
         }
@@ -299,11 +314,11 @@ impl Conditions {
             target.precip_intensity,
             PRECIP_RATE * dt,
         );
-        self.wind_speed = approach(self.wind_speed, target.wind_speed, WIND_RATE * dt);
+        self.wind_speed = approach(self.wind_speed, target.wind_speed, wind_rate.max(0.0) * dt);
         self.wind_heading_deg = approach_angle(
             self.wind_heading_deg,
             target.wind_heading_deg,
-            HEADING_RATE * dt,
+            heading_rate.max(0.0) * dt,
         );
         let k = 1.0 - (-dt / SEA_FOLLOW_S).exp();
         self.sea_wind_speed += (self.wind_speed - self.sea_wind_speed) * k;
@@ -429,10 +444,14 @@ pub struct Walk {
     pub rises: u32,
     /// OAE: changes at the rain level counted ([`STORM_END_CHANGE`], [`STORM_COUNT_CYCLE`]).
     pub rain_changes: u32,
-    /// GWX: when the present storm started (the change that brought rain).
+    /// GWX: when the present storm's start was stamped (one change after the change that
+    /// brought rain); `None`: the window is closed.
     pub storm_start: Option<Tick>,
     /// GWX: walks past the most folded in this storm ([`STORM_FOLDS`]).
     pub folds: u32,
+    /// GWX: the levels held before the last change were at the rain level (the stamp's
+    /// test, 5.1 (A), round 9).
+    pub rain_before: bool,
 }
 
 impl Default for DynamicWeather {

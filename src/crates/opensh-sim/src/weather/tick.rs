@@ -89,7 +89,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         Some(h) => w.now = h.conditions(),
         None => {
             let target = w.target_conditions();
-            w.now.advance(&target, dt);
+            w.now.advance_at(
+                &target,
+                dt,
+                rule.wind_rates.unwrap_or((WIND_RATE, HEADING_RATE)),
+            );
         }
     }
     let here = w.here();
@@ -125,10 +129,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
 }
 
 /// The day of the year (as [`season_share`] counts it) and the latitude (degrees, + north)
-/// the weather's interval is read at: the mission's sky clock now, at the mean position of
-/// the computer-controlled ships and boats when there are any, else the player's boat
-/// (twoteam/behaviour_spec_two_team.md 5.1 (A; A? for the place)). Without a sky clock: the
-/// middle of the region's `month` (unknown: April), no latitude.
+/// the weather's interval is read at: the mission's sky clock now, at the player's boat,
+/// re-read at every update (twoteam/behaviour_spec_two_team.md 5.1 (A), round 9: in a career
+/// and in single missions; computer-controlled units are never used). Without a player's
+/// boat, no latitude. Without a sky clock: the middle of the region's `month` (unknown:
+/// April), no latitude.
 pub fn season_place(state: &SimState, month: Option<u32>) -> (f64, Option<f64>) {
     let Some(clock) = state.sensors.sky else {
         return (season_day(month.unwrap_or(4), 15, 0.0), None);
@@ -137,22 +142,7 @@ pub fn season_place(state: &SimState, month: Option<u32>) -> (f64, Option<f64>) 
     let u = clock.time_at(seconds).to_utc();
     let hours = f64::from(u.hour) + f64::from(u.minute) / 60.0;
     let day = season_day(u32::from(u.month), u32::from(u.day), hours);
-    let (mut sum, mut n) = (glam::DVec3::ZERO, 0.0);
-    for (i, unit) in state.units.iter().enumerate() {
-        let moving = matches!(
-            unit.kind,
-            crate::state::UnitKind::Ship | crate::state::UnitKind::Submarine
-        );
-        if unit.alive && !unit.player && moving {
-            sum += state.bodies[i].position;
-            n += 1.0;
-        }
-    }
-    let at = if n > 0.0 {
-        Some(sum / n)
-    } else {
-        state.player().map(|p| state.bodies[p.index()].position)
-    };
+    let at = state.player().map(|p| state.bodies[p.index()].position);
     // Map metres north of the equator (the world position's z points south).
     let lat = at.map(|p| -clock.origin.offset(p).0.z / opensh_core::coords::METRES_PER_DEGREE);
     (day, lat)

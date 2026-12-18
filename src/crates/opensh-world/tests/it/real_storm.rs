@@ -28,6 +28,15 @@ fn save(img: &RgbaImage, path: &Path) {
 #[ignore]
 fn real_storm_data() {
     for (label, vfs) in data_sets() {
+        // The wind's follow rates of the sky scene's `EnvSim` (twoteam/
+        // behaviour_spec_two_team.md 5.1 (A), round 9: 0.01 in every set).
+        let (speed, heading) =
+            opensh_world::environment::wind_change_speeds(&vfs).expect("wind rates");
+        println!("[{label}] wind change speeds {speed} m/s, {heading} deg per second");
+        assert!(
+            (speed - 0.01).abs() < 1e-6 && (heading - 0.01).abs() < 1e-6,
+            "[{label}] {speed} {heading}"
+        );
         let rain = RainData::load(&vfs).expect("rain");
         assert_eq!(rain.drops, 2000, "[{label}] {rain:?}");
         assert!(

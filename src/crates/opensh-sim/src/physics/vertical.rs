@@ -223,13 +223,11 @@ pub fn snorkel_cap(limit: crate::tuning::SnorkelLimit) -> Option<f64> {
     }
 }
 
-/// Height of the snorkel head above the calm sea when the keel is at the class's snorkel
-/// depth (m), for a boat whose model carries no snorkel. *Tuning* (review item 4).
-pub const SNORKEL_HEAD: f64 = 1.5;
-/// Deepest keel depth for the snorkel of a boat whose model carries none: the class's
-/// `SnorkelDepth` plus this (m) ([`SNORKEL_HEAD`]; twoteam/diving_spec_two_team.md 6.1 (A?):
-/// the original takes the head from the model; `SubmarineParams::snorkel_line`).
-pub const SNORKEL_DEPTH_MARGIN: f64 = SNORKEL_HEAD;
+/// A margin below the class's periscope or snorkel depth (m) within which the radio still
+/// works (`Depths::radio_depth`), and the snorkel works on a boat whose snorkel head we do
+/// not find (`SubmarineParams::snorkel_line`). *Ours* (review item 4; not the rule,
+/// twoteam/answers_round9_boat.md confB DIV 6.1 (A)).
+pub const SNORKEL_DEPTH_MARGIN: f64 = 1.5;
 
 /// Whether a crash dive may be ordered at keel depth `keel`: not from the data's
 /// `CrashDepth`, the crash dive's target, or deeper (the observer, 2026-12-13: "the game

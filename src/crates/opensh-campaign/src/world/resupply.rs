@@ -113,6 +113,49 @@ pub struct SupplyPoint {
     pub position: WorldPos,
     /// Country.
     pub origin: String,
+    /// Of the player's side by its layer's `Side` (a supply ship of side 0 is not).
+    pub own_side: bool,
+    /// Its place in the world's list ([`WorldOrder`]).
+    pub order: WorldOrder,
+}
+
+/// A unit's place in the world's list, the order the end page searches for the base it
+/// names (twoteam/behaviour_spec_two_team.md 4.4 "Which base" (A)): the stand-alone units
+/// (`[Unit n]`) of every layer before the units inside groups; then the layer, random,
+/// scripted, land; then the record order within the layer's file; then the unit's place in
+/// its group (and a random group's instance). The patrol's own file, last in the
+/// original's list, holds no naval base in any set and is not searched.
+pub type WorldOrder = (bool, u8, u32, u32, usize);
+
+/// The [`WorldOrder`] of unit `unit` of group `g`.
+pub fn world_order(g: &SpawnGroup, unit: usize) -> WorldOrder {
+    let layer = match g.key.layer {
+        Layer::Random => 0,
+        Layer::Scripted => 1,
+        Layer::Land => 2,
+    };
+    (!g.standalone, layer, g.key.index, g.key.instance, unit)
+}
+
+/// The base the end page offers "Dock at" (string 151) among `points` for a boat at
+/// `boat`: the first in the world's list ([`WorldOrder`]), not the nearest, of the naval
+/// bases of the player's side within `reach` metres: the land layer's bases (the player's
+/// country's and the foreign supply ports) and the scripted layer's `NavalBase` units (the
+/// packs' U-tankers and supply ships, named before any land base in reach). twoteam/
+/// behaviour_spec_two_team.md 4.4 "Which base" (A); `points` come from units alive on the
+/// date ([`crate::Campaign::spawns_in`]).
+pub fn end_page_base(points: &[SupplyPoint], boat: WorldPos, reach: f64) -> Option<&SupplyPoint> {
+    points
+        .iter()
+        .filter(|p| {
+            p.own_side
+                && matches!(
+                    p.kind,
+                    DockKind::Base | DockKind::ForeignPort | DockKind::SupplyShip
+                )
+        })
+        .filter(|p| p.position.horizontal_distance(boat) <= reach)
+        .min_by_key(|p| p.order)
 }
 
 /// The supply points among placed groups, for a player of `player_side` and country
@@ -124,7 +167,7 @@ pub fn supply_points(
 ) -> Vec<SupplyPoint> {
     let mut out = Vec::new();
     for g in groups {
-        for u in &g.units {
+        for (i, u) in g.units.iter().enumerate() {
             let kind = match g.key.layer {
                 Layer::Land if u.type_code == NAVAL_BASE_TYPE && u.file_side == player_side => {
                     if u.origin.eq_ignore_ascii_case(player_origin) {
@@ -158,6 +201,8 @@ pub fn supply_points(
                 kind,
                 position: u.position,
                 origin: u.origin.clone(),
+                own_side: u.file_side == player_side,
+                order: world_order(g, i),
             });
         }
     }

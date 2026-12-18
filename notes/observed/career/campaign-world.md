@@ -142,7 +142,12 @@ layer's naval bases; one file each per set).
   has the reply never sooner than 10 game minutes, median about 35 minutes past that mark,
   forced at six hours; OpenSH follows it. The estimate stays recorded here; the disagreement
   (whether the observed minutes were real time at raised time compression) is on the
-  analysis team's question list ("r7misc").
+  analysis team's question list ("r7misc"). Answered (twoteam/answers_round9_misc.md r7misc
+  B 4.15 (A), round 9): the checks count game time at every compression (sooner in real
+  time only), the first possible at 11 whole minutes; nothing else answers a report sooner,
+  so a reply 4 game minutes after a report cannot come from this rule. OpenSH's first
+  possible reply moves from 637 s to 728 s of game time; the observer's estimate stays
+  recorded (likely real time at raised compression).
   **Verified**: stock 4195 "Contact Reported. %s %s , %s , Course %s, Speed %d KTS!",
   4196 as quoted; the packs reword 4196 ("Contact report logged and plotted. ... Attack if
   possible. Good hunting.").

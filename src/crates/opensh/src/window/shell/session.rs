@@ -22,8 +22,11 @@ impl Shell {
                 .game
                 .as_ref()
                 .is_some_and(|g| g.link.sim.keeps_replay());
+            // A career patrol's end page has its own headline and question form.
+            let career = self.game.as_ref().is_some_and(|g| g.board.is_some());
             let front = self.front()?;
             front.stack.data.replay_recorded = recorded;
+            front.stack.data.career_patrol = career;
             front.pause_menu(summary, detected);
         } else {
             self.front()?.main_menu(running, summary);

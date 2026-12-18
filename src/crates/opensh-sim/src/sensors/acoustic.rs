@@ -391,6 +391,9 @@ pub struct AcousticState {
     /// the player hears none of its pings): the next comes [`ping_interval`] later
     /// ([`ping_sounds`]).
     last_ping: Vec<Option<Tick>>,
+    /// Per unit: when its pinging stopped for want of any contact of the boat, its
+    /// countdown held where it stood (`last_ping` kept; [`ping_sounds`], 2.2 (A?)).
+    ping_paused: Vec<Option<Tick>>,
     /// Each enemy sonar's look at the player boats in its last detection round
     /// ([`SonarLook`]; not saved: the next round fills it).
     #[serde(skip)]
@@ -419,6 +422,7 @@ impl AcousticState {
         self.sonar.push_row();
         self.last_pinged.push(None);
         self.last_ping.push(None);
+        self.ping_paused.push(None);
     }
 
     /// A unit taken out of the scenario: its tracks and the reports and pings that name it
@@ -570,6 +574,35 @@ impl AcousticState {
             .filter(|(b, _)| *b == boat)
             .map(|(_, s)| *s)
             .collect()
+    }
+
+    /// The targets `observer`'s hydrophone or sonar holds, each with its last catch (for
+    /// the 3 s grace, `sensors::grace`).
+    pub(crate) fn held_catches(&self, observer: UnitId) -> Vec<(UnitId, Tick)> {
+        let o = observer.index();
+        [&self.hydro, &self.sonar]
+            .into_iter()
+            .filter_map(|t| t.row(o))
+            .flat_map(|row| row.iter())
+            .filter(|(_, k)| k.held)
+            .map(|(j, k)| (UnitId(j as u32), k.last_seen))
+            .collect()
+    }
+
+    /// Drops `observer`'s hydrophone and sonar contact on `target` when its last catch came
+    /// before `tick` (another sensor had the boat in this round; `sensors::grace`).
+    pub(crate) fn drop_older(&mut self, observer: UnitId, target: UnitId, tick: Tick) {
+        let (o, t) = (observer.index(), target.index());
+        for table in [&mut self.hydro, &mut self.sonar] {
+            if table
+                .get(o, t)
+                .is_some_and(|k| k.held && k.last_seen < tick)
+            {
+                let k = table.track_mut(o, t);
+                k.held = false;
+                k.lost_at = Some(tick);
+            }
+        }
     }
 
     /// True if `observer` hears `target` on its hydrophone (contact held).

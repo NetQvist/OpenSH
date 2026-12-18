@@ -81,6 +81,16 @@ at night (light 0.1) or in sea state 6 not even at 300 m (before: at night seen 
 merchants see as escorts do (observed: much worse). The searchlight test sets the night's light by hand
 (0.14, no clock): stock still lit at 400 m after 34.5 s.
 
+Round 9 (twoteam/answers_round9_sensors.md gfxflood r7 AI 2.4 (A)): a fire lights its
+surroundings only where its effect carries a light in the data; as read by the analysis team
+stock's and GWX's fire effects carry none, so a burning ship in stock no longer lights
+herself or her neighbours for the enemy's eyes (before: our fire light 40 m from her centre
+in every set). Synthetic test with an OAE-like big fire light (2.7 m up, 300 m range): a
+tanker at night is gained from 20 km burning against none within 20 km dark in 3 min (the
+test's cap; before, without the data's light, any set). Star shells now burn 250–350 m above
+their point (before 300 m). Whether burning ships are seen farther at night in stock is not
+observed; it goes to the observation list.
+
 Round 5 (twoteam/answers_round5_detect.md AI 2.6, 2.14 (A; A? for the reconciliations)): the
 specification is used, the observations above stay as they are. The sun's term is a smooth
 half-cosine (stock's clear night 0.073 towards the sun's bearing, 0.105 abeam, 0.136 behind

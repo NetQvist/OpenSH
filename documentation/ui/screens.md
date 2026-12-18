@@ -28,14 +28,18 @@ A small retained state machine. A `Screen` names its pages (back to front), fill
 state on `enter`, reacts to `UiEvent`s and returns a `Nav` (`Stay`, `Push`, `Pop`,
 `Replace`, `Ask(Dialog)`); actions for the game go out through `ScreenCtx::emit`.
 `ScreenStack` keeps the screens and one message box (`Page message`, Escape = last answer;
-placed before it is drawn by `place_dialog`, *ours*: its frame `0x10000002` centred on
-its canvas, so on the screen, every part keeping its place in the box as the set's layout
-gives it, uncut by the page's edge (GWX places the box at the canvas origin, half off the
-canvas); where the layout places fewer than four buttons (the packs place two at the box's
-left) the shown answers centred under the frame as stock's middle two are; the title
-shrinks to fit its one-line box, `UiState::set_text_fit`, `draw::fit_share`, at least
-`TEXT_FIT_MIN` of its font: the warnings are longer than the title font's line in every
-set), routes `Input` (`PointerMoved/Down/Up`, `Wheel`, `Text`,
+placed before it is drawn by `place_dialog` by the original's fixed rule,
+twoteam/behaviour_spec_two_team.md 4.4 "The question box" (A): its group at (320, 300) of
+the 1024 × 768 layout counted from the bottom (`DIALOG_POINT`; on a larger canvas the
+1024 × 768 area at its middle, *ours*), whatever the layout's `Pos` (GWX's is the canvas
+origin), every part keeping its layout offset from it (stock's paper x 300-596, lines
+326-468 from the top); the shown answers placed afresh by their number, 64 × 32, their top
+33 above the group's point (`DIALOG_BUTTON_TOP`), x from it 96 / 63, 129 / 31, 96, 161 /
+−1, 64, 128, 193 (`DIALOG_BUTTON_X`), on the first buttons the layout places (the packs
+place two); the title and the text never shrink: `UiState::set_text_boxed` wraps also after
+a comma, draws only whole lines above the box's bottom, starts an overfull text at the top
+(a two-line title shows its first line) and drops a letter ending past the box's right
+edge), routes `Input` (`PointerMoved/Down/Up`, `Wheel`, `Text`,
 `Key`, `Tick`), handles back buttons (`BackB`) and Escape, and draws. A screen that drags
 things gets each pointer event first (`Screen::pointer` with a `PointerEvent`: phase, the
 point and every item drawn under it with its scale; `Some(nav)` takes it from the items):
@@ -265,15 +269,20 @@ text) and carries out BUY, the barracks orders and TRANSFER, writing the save. S
 "Debriefing"): filled from a `DebriefModel` (title, accomplished, ended, the shown
 objectives with primary flag and state, the six summary numbers, crew at start and end; the
 game builds it from `opensh_sim::mission::debrief::Debriefing`, this crate does not depend on
-the simulation): the line under the title (item 0x20000008) carries the page's headline,
-else the mission title: for a lost boat the loss (`DebriefModel::lost`, `LostCause`:
-"U-Boat destroyed." 560 or "... by collision." 561), for a mission left at sea its way out
-(`DebriefModel::left`, `Leaving`: 546 or 568; `Debrief::left`, labels and values blank
-without a mission summary; `game/patrols.md`, "Leaving a mission"), for an accomplished one
-"Mission completed" (33); the summary labels (string 582, item 0x20000001), the six numbers
+the simulation): the headline (item 0x20000005, `Pos=50,673`, "MISSION RESULTS" 544 until
+set) tells how the patrol ended (twoteam/behaviour_spec_two_team.md 4.4 "The end page's
+layout" (A)): for a lost boat the loss (`DebriefModel::lost`, `LostCause`: "U-Boat
+destroyed." 560 or "... by collision." 561; 562, 563 and 414 are not built, the simulation
+names no such cause), for a mission left at sea (`DebriefModel::left`, `Leaving`;
+`Debrief::left`, labels and values blank without a mission summary; `game/patrols.md`,
+"Leaving a mission") "U-Boat lost." (569) outside a career and in a career 546 or 568
+(`FrontEndData::career_patrol`; which career mark picks which A?), for the career's dock
+prompt "U-Boat returning to base." (547); an accomplished mission sets none ("Mission
+completed", 33, labels a campaign page's button). The line under it (item 0x20000008)
+carries the mission title (*ours*); the summary labels (string 582, item 0x20000001), the six numbers
 (string 583, item 0x20000002, from the row of "Allied tonnage sunk"), the two crew lines
-(item 0x20000020: right-aligned, two lines high, its right edge the value column's and its
-top the row of "Starting crew" in the layout of every set, so the crew box; *ours*), the
+(item 0x20000020: string 513, "%2d healthy, %2d wounded, %2d dead" for the starting and the
+ending crew beside the labels "Starting crew:" and "Ending crew:"; 4.4 (A)), the
 primary and secondary objectives as `name - state` lines (strings 577..581, scroll texts
 0x27D50001/2, the lines `OBJECTIVE_INSET` inside their frames, `UiState::set_text_inset`,
 *ours*); Continue mission (575; hidden once the mission
@@ -284,8 +293,11 @@ mission with a script (`FrontEndData::mission_summary`, the game's current
 `DebriefModel`) opens the page from EXIT GAME instead of the quit question (*ours*: the
 page observed on leaving a mission); without a summary EXIT GAME asks to quit as before.
 `Debrief::dock_prompt(model, line)` is the same page as a career patrol's dock prompt: the
-title line "Dock at: <port>" (string 151), Continue shown, the 576 button keeps its label
-"Return to base" and emits `Action::EndPatrolAtPort` and `Pop`.
+second button (the layout's `Name=Dock at`) reads "Dock at: <port>" (string 151) and emits
+`Action::EndPatrolAtPort` and `Pop`, Continue shown. A career's page (the dock prompt, or
+`Debrief::left` with `career`) is the question form: the objective headings and lists
+hidden, the crew lines and "Mission Summary" (0x20000010) 200 units higher
+(`debrief::CAREER_FORM_LIFT`; 4.4 (A)).
 
 `Action`s: `StartMission(MissionLaunch{mission, boat: Option<BoatChoice>, realism})`,
 `StartCareer(CareerLaunch)`, `ResumeGame`, `SettingsChanged(Settings)`, `Quit`,

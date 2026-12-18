@@ -88,6 +88,19 @@ impl Run {
                 ..Body::default()
             },
         );
+        // A boat started under way coasts at Stop until her first order
+        // (twoteam/answers_round9_boat.md stopcreep DIV 4.1): the steady run is ordered.
+        if kt != 0.0 {
+            s.physics.set_crew_orders(false);
+            step(
+                &mut s,
+                &[Order {
+                    unit: id,
+                    command: Command::Speed(kt * KNOT),
+                }],
+                &mut Vec::new(),
+            );
+        }
         s.physics.set_crew_orders(true);
         Self {
             s,

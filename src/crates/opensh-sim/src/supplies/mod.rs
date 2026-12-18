@@ -17,8 +17,8 @@
 //! - **Breathing air** ([`atmosphere`]): the data set's model (`Tuning::air`: stock's fixed
 //!   hours per boat type, the packs' renewable air and bottles), used in 10-minute steps
 //!   while submerged, reset surfaced or on the snorkel; when it is spent every man aboard
-//!   is lost at once (`SimEventKind::AirSpent`). Realism `LimitedO2` off: every step is a
-//!   reset.
+//!   is lost at once (`SimEventKind::AirSpent`, again every 10 minutes while submerged).
+//!   Realism `LimitedO2` off: every step is a reset.
 //!
 //! Everything starts full ([`replenish`] fills it again, as a base or a supply ship does).
 
@@ -466,7 +466,9 @@ fn use_air(state: &mut SimState, id: UnitId, events: &[SimEvent]) {
 }
 
 /// The air: used one step every 10 minutes submerged with `LimitedO2` on, else reset
-/// (twoteam/crew_spec_two_team.md 7.7 (A)). Returns true when it was spent this tick.
+/// (twoteam/crew_spec_two_team.md 7.7 (A)). Returns true when a step this tick ended with
+/// the air at its end (the step that spends it, and each one after it while submerged:
+/// 7.8 (A), round 9).
 fn breathe(state: &mut SimState, id: UnitId) -> bool {
     let model = state.tuning.air;
     let body = &state.bodies[id.index()];

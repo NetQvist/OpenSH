@@ -413,7 +413,14 @@ fn follow(
     }
     let unseen = (tick.0.saturating_sub(track.last_seen.0)) as f64 * DT;
     let gone = eye.is_none() && !state.units[o].alive;
-    if track.held && (unseen >= cfg.contact_decay || gone) {
+    // The enemy's eyes keep a contact only the 3 s grace of 2.8 (A) after their last
+    // sighting (`grace`); the player's watch keeps the data's decay time.
+    let decay = if ob.ai_observer {
+        detect::CONTACT_GRACE
+    } else {
+        cfg.contact_decay
+    };
+    if track.held && (unseen >= decay || gone) {
         track.held = false;
         track.lost_at = Some(tick);
         events.push(SimEvent {

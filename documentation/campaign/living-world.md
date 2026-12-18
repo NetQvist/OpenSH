@@ -178,10 +178,11 @@ reported. The message goes out in the data's words, "Contact Reported. %s %s , %
 %s, Speed %d KTS!" (4195; *observed*: the player's message), then "Report sent!"
 (4811). In the packs the order and pack rules follow (with the contact holder's replies and
 lost reports above); headquarters answers once for all reports sent since its last answer, counted from the latest
-(`hq::contact_reply_delay`; twoteam/behaviour_spec_two_team.md 4.15 (A), round 7): checked
-every 91 s of game time, from 10 minutes after the report on with 3 in 100 per check
-(median about 44 minutes after the report, mean about 60), forced at the first check after
-six hours. In the packs the answer is the pack line chosen at the latest report; otherwise
+(`hq::contact_reply_delay`; twoteam/behaviour_spec_two_team.md 4.15 (A), rounds 7 and 9):
+checked every 91 s of game time at every time compression, the first possible answer at 11
+whole minutes after the report (the eighth check, 728 s), with 3 in 100 per check (median
+about 45 minutes after the report, mean about 61), forced at the first check after six
+hours. In the packs the answer is the pack line chosen at the latest report; otherwise
 (stock, a single ship, a report that starts nothing) and always when forced it is "Contact
 report received. Good work!" (4196; the packs' own wording of 4196). The observer's "within
 a few minutes" stays recorded (`notes/observed/career/campaign-world.md`); the specification
@@ -219,8 +220,9 @@ within 300 m of a U-tanker or supply ship, inside the harbour for a port (well w
 ours 1.5 km about the base point), for a minute (`DOCK_MINUTES`); a home port offers
 nothing before the boat has been 5 km from where the patrol started. Near a supply point at
 sea (2 km, ours) but not alongside, the crew says "We should move beside to supply boat!"
-(4607). The prompt "Dock at: <name>" (string 151) offers Continue mission / Return to base
-(575 / 576); then "We're docking, sir!" (4615) and "Transferring supplies!" (4608), and the
+(4607). The prompt "Dock at: <name>" (string 151; at a port where the patrol may end the
+end page in its career form, headline "U-Boat returning to base." 547) offers Continue mission (575) and "Dock at: <name>" (string 151, on the
+layout's "Dock at" button); then "We're docking, sir!" (4615) and "Transferring supplies!" (4608), and the
 supply takes 30 minutes (`SUPPLY_MINUTES`, ours). Moving off, diving or the enemy detecting
 the boat breaks it off: "Re-supply operation interrupted!" (4610), nothing handed over, a new
 prompt once she lies beside again; else "Re-supply operation completed!" (4611) and the
@@ -231,9 +233,14 @@ notes: "Re-supply operation on going!" (4609) would repeat a state the crew alre
 (the radio man's "Request" button, 2901, is hidden by the data in every set) and the manual
 offers only near a German base.
 **The patrol's end** (twoteam/behaviour_spec_two_team.md 4.4 (A); `WorldRun::offer_end`): the
-surfaced boat within `END_REACH_M` = 25 km of any friendly naval base (a home base or a foreign
-port, `DockKind::ends_patrol`, the home base included, at once) is offered "Dock at" whatever its
-speed: no approach, no speed limit, no wait. The end page opens only from the pause page's Exit
+surfaced boat within `END_REACH_M` = 25 km of a naval base of the player's side (a land base,
+home or foreign port, the home base included, at once; in the packs also a scripted U-tanker or
+supply ship of class `NavalBase`) is offered "Dock at" whatever its speed: no approach, no
+speed limit, no wait. With several in reach it names the first of the world's list, not the
+nearest (`world::end_page_base`): stand-alone units of every layer before the units in
+groups, then the layers random, scripted, land, then record order (the patrol's own file,
+last in the original's list, holds no base); so a pack's U-tanker in reach comes before any
+land base. The end page opens only from the pause page's Exit
 Patrol (`WorldRun::reach` is the base it names, `CareerRun::reach`; `PatrolRequest::LeaveAtSea`
 ends the patrol there, completed). Docked at a port for supplies (the observed dock prompt,
 `WorldRun::port`), `PatrolRequest::EndAtPort` ends it there too (the record names the port;

@@ -290,6 +290,22 @@ impl DamageState {
         }
     }
 
+    /// The set's `Armor Level Factor` for `id` (4 without armour data).
+    pub(crate) fn armour_factor(&self, id: UnitId) -> f64 {
+        self.rows
+            .get(id.index())
+            .map_or(4.0, |r| r.penetration.factor)
+    }
+
+    /// Mass of the water in `id`'s hull (kg: its flooded volume × the sea's density), added
+    /// to the hull's mass in a collision (twoteam/behaviour_spec_two_team.md 6.18 (A), round 9,
+    /// "The figure's unit").
+    pub fn flood_mass(&self, id: UnitId) -> f64 {
+        self.rows.get(id.index()).map_or(0.0, |r| {
+            r.flooded_total().max(0.0) * crate::physics::vertical::WATER_DENSITY
+        })
+    }
+
     /// A unit's hull hit points (0 without a hull).
     pub fn hull_hit_points(&self, id: UnitId) -> f64 {
         self.rows
@@ -582,11 +598,31 @@ impl DamageState {
         self.rows[id.index()].sinking.is_some()
     }
 
-    /// Share of the engines' speed a flooding unit can still make, 0..1 (for physics).
+    /// Share of the engines' speed a flooding unit can still make, 0..1 (for physics): a
+    /// ship's throttle × (1 − 2 × her flooded share of the reserve), nothing from a half on
+    /// (twoteam/behaviour_spec_two_team.md 1.13 (A), round 9: one less twice the sum of
+    /// her compartments' level × `Flotability` in hundredths; the flooded share of the
+    /// reserve stands for that sum, *our reading*); a boat's 1 − 0.7 × it (*guess*).
     pub fn speed_factor(&self, id: UnitId) -> f64 {
-        1.0 - 0.7 * self.flooding(id)
+        let f = self.flooding(id);
+        let boat = self
+            .rows
+            .get(id.index())
+            .and_then(|r| r.hull)
+            .is_some_and(|h| h.submarine);
+        if boat {
+            1.0 - BOAT_FLOOD_SPEED_LOSS * f
+        } else {
+            (1.0 - SHIP_FLOOD_THROTTLE_LOSS * f).max(0.0)
+        }
     }
 }
+
+/// A ship's throttle loss per share of her reserve flooded (twoteam/behaviour_spec_two_team.md
+/// 1.13 (A), round 9).
+pub const SHIP_FLOOD_THROTTLE_LOSS: f64 = 2.0;
+/// A boat's speed loss per share of her reserve flooded (*guess*).
+pub const BOAT_FLOOD_SPEED_LOSS: f64 = 0.7;
 
 /// The factor on the damage a hit does to `unit`: [`REALISTIC_VULNERABILITY`] on the
 /// player's submarine with the realism switch `RealisticVulnerability` on, else 1. Hits of

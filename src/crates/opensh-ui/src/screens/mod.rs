@@ -178,6 +178,9 @@ pub struct FrontEndData {
     /// pause menu's Exit Patrol then surrenders the boat instead of abandoning the mission
     /// ([`debrief::Leaving`]).
     pub detected: bool,
+    /// The running game is a career patrol (set by the game when its in-game menu opens):
+    /// the end page's headline and question form ([`debrief::Debrief::left`]).
+    pub career_patrol: bool,
     /// The key bindings the controls page edits ([`controls::KeyRow`]).
     pub keys: Vec<controls::KeyRow>,
     /// The keys (their names in the key overrides file, as [`Input::Chord`] carries them)
@@ -433,8 +436,6 @@ pub(crate) mod message {
     pub const GROUP: u32 = 0x1000_0000;
     /// Title line.
     pub const TITLE: u32 = 0x1000_0001;
-    /// The box's frame (stock's nine-sliced paper, GWX's red-edged panel).
-    pub const FRAME: u32 = 0x1000_0002;
     /// Message text.
     pub const TEXT: u32 = 0x64;
     /// The four buttons, left to right.
@@ -518,13 +519,19 @@ mod tests {
         assert!(!s.state().unwrap().is_visible(ItemId(0x6300_0001)));
         assert!(click_text(&mut s, &mut ui, strings::EXIT).is_empty());
         assert!(s.dialog().is_some());
-        // Two answers on the middle buttons; Escape answers No.
-        assert_eq!(s.dialog_button(&ui, 0), Some(ItemId(0x8)));
+        // Two answers on the first two buttons; Escape answers No.
+        assert_eq!(s.dialog_button(&ui, 0), Some(ItemId(0x7)));
         assert!(s.handle(&mut ui, Input::Key(Key::Escape)).is_empty());
         assert!(s.dialog().is_none());
         click_text(&mut s, &mut ui, strings::EXIT);
         s.draw(&mut ui, Viewport::new(1024, 768));
         let yes = s.dialog_button(&ui, 0).unwrap();
+        // The box's fixed place (320, 300 from the bottom) and two buttons at x 63 and 129
+        // from it, their tops 33 above it (twoteam/behaviour_spec_two_team.md 4.4 (A)).
+        let r = s.item_rect(yes, &ui).expect("Yes drawn");
+        assert_eq!((r.x, r.y, r.w, r.h), (383.0, 435.0, 64.0, 32.0));
+        let no = s.dialog_button(&ui, 1).unwrap();
+        assert_eq!(s.item_rect(no, &ui).map(|r| r.x), Some(449.0));
         assert_eq!(s.click_item(&mut ui, yes), Some(vec![Action::Quit]));
     }
 

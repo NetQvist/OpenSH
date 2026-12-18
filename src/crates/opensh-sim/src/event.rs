@@ -149,11 +149,12 @@ pub enum SimEventKind {
     },
     /// The breathing air is spent and every man aboard is lost at once ("Can't breathe!",
     /// `Menu/en_menu.txt` 1950, into the message log; `supplies`, twoteam/crew_spec_two_team.md
-    /// 7.8 (A)).
+    /// 7.8 (A)). It comes again every 10 minutes while the boat stays submerged (the men
+    /// already lost: `men` 0); nothing ends the patrol for it (7.8 (A), round 9).
     AirSpent {
         /// The boat.
         unit: UnitId,
-        /// The men lost.
+        /// The men lost (0 when the air was already spent).
         men: u32,
     },
     /// An order the crew cannot carry out was dropped (an officer off his post, a gun not

@@ -310,7 +310,9 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
                 // lowest point is kept for drawing (twoteam/diving_spec_two_team.md 4.1 (A),
                 // round 6).
                 params.model_keel = model_keel(&m, params.ship.hull.length);
-                params.plane_places = plane_places(&m, tree.as_ref(), params.forward_share());
+                let [bow, stern, rudder] = plane_places(&m, tree.as_ref(), params.forward_share());
+                params.plane_places = [bow, stern];
+                params.rudder_place = rudder;
                 params.hull_length =
                     hull_box(&m)
                         .map(|b| f64::from(b.max.z - b.min.z))
@@ -319,7 +321,14 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
                                 && *l <= 2.0 * params.ship.hull.length
                         });
                 params.tower_top = model_tower_top(&m, params.ship.hull.length);
-                params.snorkel_head = model_snorkel_head(&m, params.ship.hull.length);
+                // The snorkel's mast entry: in the boat's own model, else on the equipment
+                // her `.eqp` mounts on the `SNK` point (twoteam/answers_round9_boat.md confB
+                // DIV 6.1 (A)).
+                params.snorkel_head =
+                    model_snorkel_head(&m, params.ship.hull.length).or_else(|| {
+                        boat_model_with(vfs, &model, true)
+                            .and_then(|e| equipment_snorkel_head(&e, params.ship.hull.length))
+                    });
                 if let Some((hub, reach)) = model_screws(&m) {
                     params.screws = Some(hub);
                     params.screw_radius = Some(reach);
@@ -440,9 +449,17 @@ fn fitting_rules(vfs: &Vfs, m: &opensh_assets::Model) -> crate::fittings::Fittin
 /// The geometry of a boat's assembled model (`None`: no model; the periscope fallbacks and
 /// the data's draught apply).
 pub(crate) fn boat_model(vfs: &Vfs, model: &str) -> Option<opensh_assets::Model> {
+    boat_model_with(vfs, model, false)
+}
+
+/// [`boat_model`], with `snk` also the equipment of the `.eqp`'s `SNK` mount point (the
+/// stock VII and IX hang their snorkel there, the last dated entry winning; the assembly
+/// skips the point by default as a damage mask).
+fn boat_model_with(vfs: &Vfs, model: &str, snk: bool) -> Option<opensh_assets::Model> {
     let mut cache = opensh_assets::AssetCache::new();
     let options = opensh_assets::UnitOptions {
         geometry_only: true,
+        damage_masks: snk,
         ..opensh_assets::UnitOptions::default()
     };
     opensh_assets::load_unit(vfs, &mut cache, model, &options)
@@ -570,6 +587,29 @@ fn model_snorkel_head(m: &opensh_assets::Model, length: f64) -> Option<f64> {
     (head > 0.0 && head <= MODEL_TOWER_SHARE.1 * length).then_some(head)
 }
 
+/// The surfaced displacement (long tons) of a `.sim` that carries none, which a `.sim`
+/// `mass` of 0 then means too (twoteam/answers_round9_boat.md r7dive DIV 9.5 (A)).
+pub const DEFAULT_DISPLACEMENT: f64 = 1000.0;
+
+/// Height of the raised snorkel's head above the surfaced waterline (m) where the snorkel is
+/// mounted equipment (the stock VII and IX, on their `SNK` point): the mounting place's
+/// height plus the top of the equipment's own box in its own upright frame, plus its travel
+/// (a folding mast, stowed along the deck by its mount, counts fully raised at its raised
+/// height; twoteam/answers_round9_boat.md confB DIV 6.1 (A; A? for each boat's figure)).
+/// Stock VIIC 7.79 m, IXC 9.87 m before the model's shift. `None` as
+/// [`model_snorkel_head`].
+fn equipment_snorkel_head(m: &opensh_assets::Model, length: f64) -> Option<f64> {
+    let e = m.extensibles.iter().find(|e| e.snorkel || e.kind == 5)?;
+    let head = m
+        .parts
+        .iter()
+        .filter(|p| p.node == e.node)
+        .map(|p| p.transform.w_axis.y + p.mesh.bounds.max.y)
+        .reduce(f32::max)?;
+    let head = f64::from(head) + f64::from(e.max_height.max(0.0));
+    (head > 0.0 && head <= MODEL_TOWER_SHARE.1 * length).then_some(head)
+}
+
 /// A positive cfg float; tolerates a decimal comma (one mod cfg) and inline comments.
 fn cfg_f(section: &Section, key: &str) -> Option<f64> {
     let x = opensh_formats::ini::parse_f64_comma(section.get(key)?)?;
@@ -587,13 +627,16 @@ fn ship_params(unit: &Section, sim: Option<UnitTree<'_>>) -> ShipParams {
         .unwrap_or(length * 0.06);
     // Mass (kg): the `.sim`'s `obj_Hydro.mass`, else (also where it is 0) its surfaced
     // `displacement`, both long tons for every floating unit, ship or submarine
-    // (twoteam/answers_round7_dive.md r6dive DIV 9.5 the ships' masses (A)); else the cfg
-    // `Displacement` (metric tonnes), else a block coefficient estimate.
+    // (twoteam/answers_round7_dive.md r6dive DIV 9.5 the ships' masses (A)); a `.sim` without
+    // a surfaced displacement takes the default [`DEFAULT_DISPLACEMENT`]. The cfg's
+    // `Displacement` is never the mass (it counts tonnage only;
+    // twoteam/answers_round9_boat.md r7dive DIV 9.5 (A)). A record with both 0 leaves the
+    // original's hull without mass (a broken unit); *ours*: the default too, as for a unit
+    // without a `.sim`.
     let mass = f("obj_Hydro.mass")
         .or_else(|| f("obj_Hydro.Surfaced.displacement"))
-        .map(|t| t * LONG_TON)
-        .or_else(|| cfg_f(unit, "Displacement").map(|t| t * 1000.0))
-        .unwrap_or(0.55 * 1025.0 * length * beam * draught);
+        .unwrap_or(DEFAULT_DISPLACEMENT)
+        * LONG_TON;
     let max_speed = f("Propulsion.max_speed")
         .or_else(|| cfg_f(unit, "MaxSpeed"))
         .unwrap_or(0.0);
@@ -751,6 +794,7 @@ fn submarine_params(
         fr_ratio: ship_f("obj_Hydro.fr_ratio").unwrap_or(0.0),
         max_force: ship_f("Propulsion.max_force").unwrap_or(0.0),
         plane_places: [None; 2],
+        rudder_place: None,
         hull_length: None,
         model_shift: [0.0; 2],
         model_keel: None,
@@ -837,7 +881,12 @@ fn shift_model_points(params: &mut SubmarineParams, m: &opensh_assets::Model) {
         mouth[1] += up;
         mouth[2] += along;
     }
-    for place in params.plane_places.iter_mut().flatten() {
+    for place in params
+        .plane_places
+        .iter_mut()
+        .chain(std::iter::once(&mut params.rudder_place))
+        .flatten()
+    {
         place[1] += up;
     }
 }
@@ -869,12 +918,14 @@ fn hull_box(m: &opensh_assets::Model) -> Option<opensh_core::bounds::Aabb> {
 /// (twoteam/diving_spec_two_team.md 3.1 (A), rounds 6 and 7; twoteam/answers_round7_dive.md
 /// r6dive DIV 3.1 the planes' place along the hull (A); a node nested under another than the
 /// hull counts its offset there only, A?); the height is the node's model-space height.
-/// `None` when the `.sim` names none the model has (the model's bow is −Z).
+/// `None` when the `.sim` names none the model has (the model's bow is −Z). The third is the
+/// rudder's, from `Rudders.Objects` (a submarine's under `unit_Ship`) the same way
+/// (twoteam/answers_round9_boat.md r7dive DIV 9.4 (A)).
 fn plane_places(
     m: &opensh_assets::Model,
     tree: Option<&PropertyTree>,
     forward: f64,
-) -> [Option<[f64; 2]>; 2] {
+) -> [Option<[f64; 2]>; 3] {
     let norm = |s: &str| {
         s.split_whitespace()
             .collect::<Vec<_>>()
@@ -908,6 +959,8 @@ fn plane_places(
     [
         place("Front_diveplane.Objects"),
         place("Rear_diveplane.Objects"),
+        // A submarine's `.sim` holds the rudder under its ship part.
+        place("unit_Ship.Rudders.Objects").or_else(|| place("Rudders.Objects")),
     ]
 }
 

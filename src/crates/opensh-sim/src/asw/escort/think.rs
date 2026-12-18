@@ -27,6 +27,9 @@ pub(super) struct Pending {
     released: Vec<UnitId>,
     /// Star shells to fire: by whom, where.
     flares: Vec<(UnitId, DVec3)>,
+    /// Escorts whose plan ended while they still remember the boat: their group plans
+    /// afresh (3.8 (A), [`replan`]).
+    replans: Vec<UnitId>,
 }
 
 /// One escort's view of the hunt this tick, gathered before its row is changed.
@@ -54,7 +57,9 @@ pub(super) struct Situation {
     stars: u32,
     /// Its own eyes or sonar hold the target now: the contact is firm (2.8 (A)).
     firm: bool,
-    /// A hedgehog salvo of its own is still out (4.5 (A)).
+    /// A sweeping escort's group centre (the sweep's illumination point, 3.6 (A)).
+    centre: Option<DVec3>,
+    /// Its hedgehog salvo is still leaving the launcher ([`hedgehog_release`], 4.5 (A)).
     pub(super) salvo_out: bool,
 }
 
@@ -107,6 +112,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
         plans,
         released,
         flares,
+        replans,
     } = pending;
     for p in released {
         for r in state.asw.rows.iter_mut() {
@@ -119,6 +125,9 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
         call_help(state, caller, events);
     }
     plan_attacks(state, &plans, events);
+    for id in replans {
+        replan(state, id);
+    }
     for (escort, position) in flares {
         crate::asw::fire_star_shell(state, escort, position, events);
     }
@@ -341,14 +350,25 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
     let firm = target
         .or(best.map(|b| b.0))
         .is_some_and(|t| super::firm(state, id, t));
-    let salvo_out = state.asw.rows[i].pending_salvo.is_some()
-        || state
-            .asw
-            .charges
+    let salvo_out = {
+        let row = &state.asw.rows[i];
+        let release = row
+            .launchers
             .iter()
-            .any(|c| c.contact && c.escort == id);
+            .find(|l| l.kind == LauncherKind::Hedgehog)
+            .map_or(0.0, |h| {
+                hedgehog_release(h.ranges.last().copied().unwrap_or(0.0), h.spread)
+            });
+        row.salvo_at
+            .is_some_and(|at| age(ctx.tick, at) <= release.max(DT))
+    };
+    let centre = (state.asw.rows[i].mode == EscortMode::Sweep)
+        .then(|| state.convoy.convoy_of(id))
+        .flatten()
+        .and_then(|c| group_centre(state, c));
     Situation {
         id,
+        centre,
         body,
         max_speed,
         full_speed,
@@ -469,9 +489,11 @@ pub(super) fn change_mode(
             } else if let Some(p) = &mut row.sweep {
                 if !p.turned && horizontal_hypot(p.run - s.body.position) <= SWEEP_REACHED {
                     p.turned = true;
-                    // The illumination round about 1 km out (3.6 (A)).
+                    // The illumination round 1 km out from the group's centre through the
+                    // escort (3.6 (A), round 9).
                     if s.stars > 0 {
-                        let at = p.flare;
+                        let at = sweep_flare(s.body.position, s.centre, s.body.forward());
+                        p.flare = at;
                         row.stars_fired += 1;
                         pending.flares.push((id, at));
                     }
@@ -503,6 +525,14 @@ pub(super) fn change_mode(
         give_up = true;
     }
     if give_up {
+        // A plan that ends while the boat is still remembered is followed by a new one
+        // (3.8 (A), round 9); a forgotten or sunk boat ends the hunt.
+        let sunk = row
+            .target
+            .is_some_and(|t| !units.get(t.index()).is_some_and(|u| u.alive));
+        if !forgotten && !sunk {
+            pending.replans.push(id);
+        }
         row.set_mode(EscortMode::Patrol, tick);
         row.partner = None;
         pending.released.push(id);

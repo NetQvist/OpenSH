@@ -93,6 +93,20 @@ trim), periscope depth, 50 m; periscope depth in gauge terms under the keel datu
 OAE and GWX give the same circles; their dive times differ by the periscope depths and OAE's
 lower submerged drag on its IX and XXI.
 
+Round 9 (2026-12-19; the turn by the rudder's force at its own place, twoteam/
+answers_round9_boat.md r7dive DIV 9.4 (A)), stock, the same test (the dive columns as the
+current dive law gives them):
+
+| Type | Circle surfaced / at 30 m | 90 % flank | Deck under / periscope depth / 50 m |
+|---|---:|---:|---:|
+| IIA | 190 / 214 m (4.6 / 5.2 L) | 19.5 s | 22.5 / 36.1 / 78.3 s |
+| IID | 208 / 240 m (4.7 / 5.5 L) | 22.5 s | 17.2 / 27.1 / 62.9 s |
+| VIIB | 281 / 252 m (4.2 / 3.8 L) | 24.1 s | 20.3 / 32.4 / 61.3 s |
+| VIIC | 281 / 250 m (4.2 / 3.7 L) | 21.3 s | 19.6 / 29.8 / 57.7 s |
+| IXB, IXC | 328 / 287 m (4.3 / 3.7 L) | 25.5 s | 21.3 / 38.5 / 75.3 s |
+| IXD2 | 359 / 314 m (4.1 / 3.6 L) | 27.9 s | 20.9 / 39.8 / 78.0 s |
+| XXI | 763 / 427 m (9.9 / 5.6 L) | 26.7 s | 20.1 / 33.4 / 54.6 s |
+
 Against observations (by an agent playing the original stock game, 2026-12-12; test
 `real_handling_observed_classes`):
 - Flank from a standstill: IXC within 0.8 kt, IIA within 1.3 kt (after the 2026-12-12
@@ -139,5 +153,5 @@ slower Standard and 96 t / 8 000) comes after the IXC (55.4 s), open; the test s
 there, before GWX.
 
 Open:
-- The XXI's circle (10 L surfaced, 15 L at 30 m) follows its `Rudders.drag` 0.02 through a
-  linear law and is likely too wide.
+- The XXI's circle (10 L surfaced, 5.6 L at 30 m under the rudder's force) follows its
+  `Rudders.drag` 0.02 and is likely too wide surfaced.

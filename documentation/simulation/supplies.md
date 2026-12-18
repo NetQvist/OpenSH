@@ -68,8 +68,11 @@ twoteam/crew_spec_two_team.md 7.7, 7.8 (A)). The air is used in steps of 10 minu
 time while the boat does not count as surfaced (on the snorkel she counts as surfaced) and
 the realism option is on; surfaced, on the snorkel or with the option off each step is a
 reset instead, so the air comes back at the next 10-minute step, not gradually.
-- **Stock**: one fixed time per boat type, by the crew layout's type: Type II 30 h, VII 36 h,
-  IX 40 h, XXI 46 h (A; A? for the rows; other boats the VII's). The men aboard, the hull's
+- **Stock**: one fixed time per boat type, by the boat's family (the crew layout's
+  `Basic.cfg` `[SUBMARINE0..3]`, the same in all three sets: II = IIA, IID; VII = VIIB, VIIC,
+  VIIC/41, VIIC/42; IX = IXB, IXC, IXC/40, IXD2; XXI): Type II 30 h, VII 36 h, IX 40 h, XXI
+  46 h (A; a boat in no family, the packs' XXIII, takes the VII's: ours, A? for a single
+  mission's boat). The men aboard, the hull's
   size, silent running, reloading and repairs change nothing. A reset clears it. The
   type-39 dial (`Dials.cfg` "CO2 level", 0..1) shows the share used.
 - **OAE and GWX (oxygen)**: a step uses the type's rate times the men aboard over the
@@ -85,8 +88,11 @@ reset instead, so the air comes back at the next 10-minute step, not gradually.
 - **The end**: when the air is spent (stock: the type's hours; the packs: the bottles
   empty) every man aboard is lost at once (`SimEventKind::AirSpent`; the log line is the
   data's string 1950, stock and GWX "No more oxygen!", OAE "Can't breathe!"). Nothing harms
-  the men before that moment (7.8 (A)); what follows the loss of the whole crew (the boat
-  lost, the career's end) is the crew's and the career's (A?).
+  the men before that moment (7.8 (A)). The air rule ends nothing else: the air stays at its
+  end, the line comes again at every 10-minute step while the boat stays submerged, and the
+  boat stays with every station empty (no drive, crew_spec 7.2); no rule sinks her or ends
+  the patrol or career for this (7.8 (A)). The separate patrol end "Not enough crew." (414)
+  is not built (A?: whether the men lost to the air count for it).
 
 Views: `PlayerView::supplies` (`SuppliesView`: fuel, HP air share, the air model and the
 air (the share used, oxygen percent, bottles left), the type-39 dial value, the range left

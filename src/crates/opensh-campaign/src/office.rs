@@ -22,7 +22,11 @@ pub enum TransferRefusal {
     /// The war's end is within [`TRANSFER_WAR_END_LEAD_DAYS`] days (`The war ended!`, 1949).
     WarOver,
     /// No such flotilla or the same one, or one not active four weeks ahead (not founded yet
-    /// or disbanded by then; not on the list, `Transfer not possible!`, 721).
+    /// or disbanded by then). Such a flotilla has no row on the transfer page, so the page
+    /// never asks for it; a request for one anyway is answered `Request denied` (92, *ours*):
+    /// the original uses `Transfer not possible!` (721) nowhere (twoteam/answers_round9_misc.md
+    /// confC C 4.11 (A)). A flotilla without the captain's boat type is on the list and is
+    /// refused only by the waiting rules.
     NotPossible,
     /// No patrol finished yet (`You must complete a patrol`, 1776).
     NoPatrol,
@@ -40,10 +44,11 @@ impl TransferRefusal {
     /// The data's menu string.
     pub fn string(&self) -> u32 {
         match self {
-            TransferRefusal::NoCareer | TransferRefusal::TooSoon { .. } => 92,
+            TransferRefusal::NoCareer
+            | TransferRefusal::TooSoon { .. }
+            | TransferRefusal::NotPossible => 92,
             TransferRefusal::WarOver => 1949,
             TransferRefusal::NoPatrol => 1776,
-            TransferRefusal::NotPossible => 721,
         }
     }
 }
@@ -483,7 +488,7 @@ mod tests {
         let types = d.flotilla_types(&c);
         assert!(types.contains(&c.boat.0));
         assert!(d.flotilla_check(&c, Item::Boat((7, 0))).is_err());
-        assert_eq!(TransferRefusal::NotPossible.string(), 721);
+        assert_eq!(TransferRefusal::NotPossible.string(), 92);
         assert_eq!(TransferRefusal::NoCareer.string(), 92);
         let soon = TransferRefusal::TooSoon {
             patrols: 3,

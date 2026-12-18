@@ -68,6 +68,10 @@ const PLAN_CELL_M: f64 = 800.0;
 /// Least water (m) the pilot steers over at sea, and in the harbour near the base.
 const SEA_DEPTH_M: f64 = 15.0;
 const HARBOUR_DEPTH_M: f64 = 7.0;
+/// A line is searched for quay walls in pieces this long (m), and walls count that reach
+/// this far under the waterline (m).
+const WALL_PROBE_M: f64 = 1000.0;
+const WALL_DRAUGHT_M: f64 = 2.0;
 /// How far ahead the pilot sounds (m) at sea, and near the base.
 const LOOKAHEAD_M: f64 = 6000.0;
 const HARBOUR_LOOKAHEAD_M: f64 = 1200.0;
@@ -99,6 +103,21 @@ const FLAT_BATTERY: f64 = 0.03;
 const SUBMERGE_M: f64 = 5000.0;
 /// A U-tanker within this range is visited once (m).
 const TANKER_M: f64 = 40_000.0;
+/// The working rooms whose tired watch the pilot relieves (script names), ...
+const WATCH_ROOMS: [(&str, opensh_sim::crew::Compartment); 5] = [
+    ("diesel", opensh_sim::crew::Compartment::DieselEngines),
+    ("electric", opensh_sim::crew::Compartment::ElectricEngines),
+    ("command", opensh_sim::crew::Compartment::CommandRoom),
+    ("bridge", opensh_sim::crew::Compartment::Bridge),
+    ("bow-torpedo", opensh_sim::crew::Compartment::BowTorpedo),
+];
+/// ... at this mean fatigue (share of the men's maximum), at most once in this long (s).
+const RELIEVE_FATIGUE: f64 = 0.6;
+/// A blow that has not brought her up in this long (s) is given up for the transit's orders,
+/// and not tried again for this long (s).
+const BLOW_GIVE_UP_S: f64 = 3600.0;
+const BLOW_AGAIN_S: f64 = 6.0 * 3600.0;
+const RELIEVE_EVERY_S: f64 = 3600.0;
 /// Progress window for the stuck check (s), and the least distance made good in it (m).
 const STUCK_WINDOW_S: f64 = 3.0 * 3600.0;
 const STUCK_MIN_M: f64 = 1500.0;
@@ -351,7 +370,8 @@ fn angle_diff(a: f64, b: f64) -> f64 {
     (a - b + 540.0).rem_euclid(360.0) - 180.0
 }
 
-/// The water along a course is at least `least` deep for `range` metres.
+/// The water along a course is at least `least` deep for `range` metres, and no quay or
+/// pier wall stands across it.
 fn clear(state: &SimState, from: (f64, f64), course: f64, range: f64, least: f64) -> bool {
     let step = (range / 12.0).max(100.0);
     let mut d = step;
@@ -362,7 +382,33 @@ fn clear(state: &SimState, from: (f64, f64), course: f64, range: f64, least: f64
         }
         d += step;
     }
-    true
+    !walled(state, from, step_along(from, course, range))
+}
+
+/// A quay or pier wall reaching under the waterline stands across the line `a`-`b`
+/// (the seabed shows water under the harbours' platforms; only the walls know them).
+fn walled(state: &SimState, a: (f64, f64), b: (f64, f64)) -> bool {
+    let Some(src) = state.collisions.statics.as_ref() else {
+        return false;
+    };
+    let len = dist(a, b);
+    let pieces = (len / WALL_PROBE_M).ceil().max(1.0);
+    let mut walls = Vec::new();
+    for k in 0..pieces as usize {
+        let t = (k as f64 + 0.5) / pieces;
+        let c = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        src.walls_near(c.0, c.1, len / pieces / 2.0 + 1.0, &mut walls);
+    }
+    let cross = |p: (f64, f64), q: (f64, f64), r: (f64, f64)| {
+        (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0)
+    };
+    walls.iter().any(|w| {
+        let (c, d) = ((w.a.x, w.a.y), (w.b.x, w.b.y));
+        w.top > 0.0
+            && w.bottom < -WALL_DRAUGHT_M
+            && (cross(a, b, c) > 0.0) != (cross(a, b, d) > 0.0)
+            && (cross(c, d, a) > 0.0) != (cross(c, d, b) > 0.0)
+    })
 }
 
 // ---------------------------------------------------------------------------------------
@@ -402,6 +448,7 @@ struct Counts {
     tows: usize,
     groundings: usize,
     blows: usize,
+    reliefs: usize,
     reports_sent: usize,
     orders_late: Vec<String>,
 }
@@ -420,6 +467,10 @@ struct Pilot {
     telegraph: String,
     depth_order: Option<(f64, f64)>,
     next_report: f64,
+    /// When each working room's watch was last relieved (s; [`WATCH_ROOMS`]).
+    relieved: [f64; WATCH_ROOMS.len()],
+    /// No new blow before this (s): the last one did not bring her up.
+    blow_again: f64,
     loiter: usize,
     /// Out of the harbour (past the base's departure point).
     left: bool,
@@ -444,6 +495,8 @@ impl Pilot {
             telegraph: String::new(),
             depth_order: None,
             next_report: 6.0 * 3600.0,
+            relieved: [-1e9; WATCH_ROOMS.len()],
+            blow_again: 0.0,
             loiter: 0,
             left: false,
             route: Vec::new(),
@@ -530,10 +583,17 @@ impl Pilot {
             }
         }
 
+        // The watches: a working room whose men tire to a low level is relieved by rested
+        // men from the quarters, whatever she is doing (an engine room at None stops its
+        // drive, twoteam/crew_spec_two_team.md 7.2 (A); OAE's diesel watch gets there in
+        // about a day on the surface).
+        self.relieve(&mut orders, &snap, now);
+
         // Crippled under water (heavy with damage water, or the battery flat): blow the
         // tanks and come up, whatever is near; no other depth order until she is up.
         if !up
             && !matches!(self.mode, Mode::Blowing { .. })
+            && now >= self.blow_again
             && (flooding > CRIPPLED_FLOODING || battery < FLAT_BATTERY)
         {
             orders.push("blow".into());
@@ -541,8 +601,13 @@ impl Pilot {
             self.mode = Mode::Blowing { since: now };
             self.counts.blows += 1;
         }
-        if let Mode::Blowing { .. } = self.mode {
-            if up {
+        if let Mode::Blowing { since } = self.mode {
+            // Up, or not up in an hour (on the floor, too heavy to rise): back to the
+            // transit, whose surface orders and stuck check go on.
+            if up || now - since > BLOW_GIVE_UP_S {
+                if !up {
+                    self.blow_again = now + BLOW_AGAIN_S;
+                }
                 self.mode = Mode::Transit;
             } else {
                 self.set_telegraph(&mut orders, "slow");
@@ -871,8 +936,11 @@ impl Pilot {
         .find(|c| clear(state, here, *c, ahead.min(dist(here, target)), least))
         .unwrap_or(towards);
         // A hull close ahead (harbour traffic, a convoy): stop in the harbour, else turn
-        // away from it.
+        // away from it. In the harbour "ahead" is on the course she is to steer, not her
+        // heading: stopped beside the U-tanker with her bow on it, a hull ahead of her
+        // heading would hold her there for good (she never gets way on to turn).
         let reach = if near_home { 900.0 } else { 500.0 };
+        let along = if near_home { course } else { heading };
         let ahead_hull = state
             .units
             .iter()
@@ -888,7 +956,7 @@ impl Pilot {
                 let p = (b.position.x, b.position.z);
                 (dist(here, p), course_to(here, p))
             })
-            .filter(|(d, c)| *d < reach && angle_diff(*c, heading).abs() < 60.0)
+            .filter(|(d, c)| *d < reach && angle_diff(*c, along).abs() < 60.0)
             .min_by(|a, b| a.0.total_cmp(&b.0));
         let course = match ahead_hull {
             Some((_, c)) if !near_home => {
@@ -980,6 +1048,32 @@ impl Pilot {
             }
         }
         best
+    }
+
+    /// Relieves a tired watch: the room's men to the quarters, rested men in their place
+    /// (`crew rest <room>; crew man <room>`; an empty room is manned), at most once an
+    /// hour per room.
+    fn relieve(&mut self, orders: &mut Vec<String>, snap: &Snapshot, now: f64) {
+        let Some(crew) = snap.player.as_ref().and_then(|p| p.crew.as_ref()) else {
+            return;
+        };
+        for (k, (name, room)) in WATCH_ROOMS.iter().enumerate() {
+            let Some(c) = crew.compartments.iter().find(|c| c.compartment == *room) else {
+                continue;
+            };
+            let tired =
+                c.fatigue >= RELIEVE_FATIGUE || c.level == opensh_sim::crew::EfficiencyLevel::None;
+            if !tired || now - self.relieved[k] < RELIEVE_EVERY_S {
+                continue;
+            }
+            // An empty room (its men lost or moved) is only manned.
+            if !c.crew.is_empty() {
+                orders.push(format!("crew rest {name}"));
+            }
+            orders.push(format!("crew man {name}"));
+            self.relieved[k] = now;
+            self.counts.reliefs += 1;
+        }
     }
 
     fn steer(&mut self, orders: &mut Vec<String>, now: f64, course: f64) {
@@ -1745,6 +1839,9 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
     // The boat's last damage that came with enemy action: (time s, the enemy events of its tick).
     let mut last_combat: Option<(f64, String)> = None;
     let mut tick_events: (u64, Vec<String>) = (u64::MAX, Vec::new());
+    // Other hulls' contacts with a quay or pier wall: (contacts, with damage), the hulls.
+    let mut ai_walls = (0usize, 0usize);
+    let mut ai_wall_hulls: BTreeMap<String, usize> = BTreeMap::new();
     loop {
         let sim_before = session.state.tick.seconds();
         step(&mut session, &mut pilot, home, start_at);
@@ -1854,6 +1951,16 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
                 }
             } else if !tick_events.1.contains(&name) {
                 tick_events.1.push(name);
+            }
+            if let K::SeabedContact { unit, damaged, .. } = e.kind
+                && session.state.player() != Some(unit)
+                && session.state.collisions.walls.touching(unit)
+            {
+                ai_walls.0 += 1;
+                ai_walls.1 += usize::from(damaged);
+                *ai_wall_hulls
+                    .entry(session.state.units[unit.index()].name.clone())
+                    .or_default() += 1;
             }
             if let K::Sunk { unit } = e.kind {
                 let u = &session.state.units[unit.index()];
@@ -2091,11 +2198,19 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
         "km from the berth every {step} h: {}",
         track.join(" ")
     ));
+    sum.lines.push(format!(
+        "other hulls at quay walls: {} contacts, {} with damage, by {} hulls {:?}",
+        ai_walls.0,
+        ai_walls.1,
+        ai_wall_hulls.len(),
+        ai_wall_hulls.iter().take(8).collect::<Vec<_>>()
+    ));
+    sum.key.insert("ai_wall_hits", ai_walls.0.to_string());
     let c = &pilot.counts;
     let world = session.patrol.as_ref().map(|p| p.world().stats);
     let stream = session.patrol.as_ref().map(|p| p.stats());
     sum.lines.push(format!(
-        "pilot: {} attacks, {} torpedoes, {} dives from aircraft, {} from escorts, {} tanker visits, {} groundings, {} blows when crippled, {} tows, {} reports asked; worst hull loss {:.0} %",
+        "pilot: {} attacks, {} torpedoes, {} dives from aircraft, {} from escorts, {} tanker visits, {} groundings, {} blows when crippled, {} tows, {} watches relieved, {} reports asked; worst hull loss {:.0} %",
         c.attacks,
         c.torpedoes,
         c.dives,
@@ -2104,6 +2219,7 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
         c.groundings,
         c.blows,
         c.tows,
+        c.reliefs,
         c.reports_sent,
         max_integrity_loss * 100.0
     ));
@@ -2112,6 +2228,7 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
     sum.key.insert("dives", c.dives.to_string());
     sum.key.insert("evasions", c.evasions.to_string());
     sum.key.insert("tows", c.tows.to_string());
+    sum.key.insert("reliefs", c.reliefs.to_string());
     sum.key.insert("groundings", c.groundings.to_string());
     sum.key.insert("blows", c.blows.to_string());
     if let Some(w) = world {

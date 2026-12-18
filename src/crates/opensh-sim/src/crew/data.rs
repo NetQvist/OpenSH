@@ -732,6 +732,15 @@ mod tests {
         assert!(!l.has(Compartment::SternTorpedo));
         let l = BoatLayout::for_class(&basic, "Strange");
         assert_eq!(l.type_index, 1);
+        // The family rows (twoteam/crew_spec_two_team.md 7.7 (A), round 9): the VIIC/41
+        // takes the VII's, the IXD2 the IX's; the XXIII, in no family, the VII's.
+        let basic = ini("[SUBMARINE1]\nName0=VIIB\nName1=VIIC\nName2=VIIC/41\n\
+             [SUBMARINE2]\nName0=IXB\nName1=IXC\nName2=IXC/40\nName3=IXD2\n\
+             [SUBMARINE3]\nName0=XXI\n");
+        assert_eq!(BoatLayout::for_class(&basic, "SSTypeVIIC41").type_index, 1);
+        assert_eq!(BoatLayout::for_class(&basic, "SSTypeIXD2").type_index, 2);
+        assert_eq!(BoatLayout::for_class(&basic, "SSTypeXXI").type_index, 3);
+        assert_eq!(BoatLayout::for_class(&basic, "SSTypeXXIII").type_index, 1);
     }
 
     #[test]

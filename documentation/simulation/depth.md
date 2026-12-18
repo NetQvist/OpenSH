@@ -23,8 +23,10 @@ her model's lowest point is 4.8 m down and its own waterline (y = 0) 0.27 m unde
 (IXC 0.25 m above, XXI 0.63 m under; the II boats' models also 1.5 m aft, their hull boxes
 lying forward of the origin). The snapshot draws the model there (`UnitView::position`, the
 model's origin), and the masts, tower top, snorkel head, screws, tube mouths and planes'
-heights the simulation reads from the model are moved alike. The model turns about its own
-origin, not the centre of gravity (*ours*). `SurfaceDepth` stays the
+heights the simulation reads from the model are moved alike. The drawn model pitches and
+rolls about the centre of gravity, which lies on the reference point's line below it by the
+surfaced draught less `gc_height` (`snapshot::model_offset`; twoteam/answers_round9_boat.md
+r7dive DIV 4.1 (A)). `SurfaceDepth` stays the
 shallowest order (an order at or above it surfaces the boat).
 Why B: observed figures (stock Type VIIC,
 `notes/observed/handling/periscope-exposure.md`): surfaced she draws about 4½ m; at 12 m on the gauge
@@ -389,12 +391,16 @@ well as the crest.
 - *Snorkel* (`Command::Snorkel(bool)`, review item 4): with the snorkel ordered up, the
   boat submerged and the snorkel head still above the calm sea (twoteam/diving_spec_two_team.md
   6.1 (A)): the keel no deeper than the head's line (`SubmarineParams::snorkel_line`), the
-  gauge's datum plus the head's height above the surfaced waterline from the boat's model
-  (the snorkel's extensible part, its top plus its travel; `SubmarineParams::snorkel_head`;
-  stock XXI 10.97 m, so a line at 17.3 m against the former `SnorkelDepth` + 1.5 m = 15.5 m;
-  OAE XXI 10.52 m, GWX XXI 10.35 m). Boats whose own model carries no snorkel (the Type VII
-  and IX fit theirs as equipment) keep `SnorkelDepth` + 1.5 m (A?: the spec takes the head
-  from the model and mast; the equipment's model is not read for it). The chief's refusal
+  deeper of the normal engines' line and the gauge's datum plus the head's height above the
+  surfaced waterline (twoteam/answers_round9_boat.md confB DIV 6.1 (A; A? for each boat's
+  figure)). The head comes from the model that carries the snorkel's extensible entry: the
+  boat's own (its top plus its travel), or the equipment the `.eqp` mounts on the `SNK`
+  point (the stock and OAE VII and IX): the mounting place's height plus the top of the
+  equipment's own upright box plus its travel (a folding mast counts raised;
+  `SubmarineParams::snorkel_head`). Lines (keel): stock VIIC and VIIB 12.3 m, IXB and IXC
+  14.8 m, IXD2 15.3 m, XXI 16.6 m (head 10.3 m); OAE VIIC 14.6 m, IXC 14.5 m, XXI 16.7 m.
+  Boats whose snorkel head we do not find (GWX's VII and IX: their snorkel's entry is not
+  among the extensible parts we assemble) keep `SnorkelDepth` + 1.5 m (*ours*, A?). The chief's refusal
   ("Snorkel not available!") uses the same line,
   the diesels drive submerged at any speed: stock has no snorkel speed limit and the
   diesels give their full power (twoteam/diving_spec_two_team.md 6.2 (A)), so flank on the

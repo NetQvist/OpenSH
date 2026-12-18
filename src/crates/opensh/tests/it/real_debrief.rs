@@ -165,7 +165,11 @@ fn real_debrief_battleship_win() {
         st.text(ItemId(ids::PRIMARY)),
         Some(format!("{objective} - Complete").as_str())
     );
-    assert_eq!(st.text(ItemId(ids::TITLE)), Some("Mission completed"));
+    // No headline of its own for an accomplished mission ("Mission completed" labels a
+    // campaign page's button; twoteam/behaviour_spec_two_team.md 4.4 (A), round 9); the
+    // mission's title under the layout's "MISSION RESULTS".
+    assert_eq!(st.text(ItemId(ids::HEADLINE)), None);
+    assert_eq!(st.text(ItemId(ids::TITLE)), Some(m.title.as_str()));
     let values = st.text(ItemId(ids::VALUES)).unwrap_or_default();
     assert!(
         values.starts_with(&format!("{}|0|0|", m.numbers[0])),

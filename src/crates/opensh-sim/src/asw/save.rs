@@ -10,7 +10,7 @@
 use glam::DVec3;
 
 use super::data::DepthChargeParams;
-use super::{DepthCharge, Detonation, Flare, Kick};
+use super::{DepthCharge, Detonation, FLARE_HEIGHT, Flare, Kick};
 use crate::guns::data::AmmoDamage;
 use crate::state::UnitId;
 use crate::time::Tick;
@@ -33,6 +33,7 @@ impl Default for Flare {
             escort: UnitId(0),
             position: DVec3::ZERO,
             until: Tick(0),
+            height: 0.5 * (FLARE_HEIGHT.0 + FLARE_HEIGHT.1),
         }
     }
 }

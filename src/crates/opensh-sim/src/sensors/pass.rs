@@ -18,6 +18,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     radar::update(state, events);
     warning::update(state, events);
     intercept::update(state, events);
+    // The enemy contact's 3 s grace: a round's catch drops the other sensors' older ones
+    // (2.8 (A)).
+    grace::update(state, events);
     // The pings the player hears follow every sensor's look this tick (whether another
     // sensor has her decides how long a lost sonar contact still pings).
     acoustic::ping_sounds(state, events);
@@ -141,12 +144,14 @@ fn visual_terms(
     }
     // This tick's gun flashes (2.4 "The gun flash" (A)).
     super::SensorState::note_flashes(state, events, tick);
-    // A burning unit's fire lights (`fire::FIRE_NIGHT_LIGHT`).
+    // The fire lights on each unit (`firelight`: only fires whose effect carries a light in
+    // the data, where they burn, each within its range).
+    let lights = super::firelight::points(state);
     fill_live(glow, n, 0.0, play.iter().copied(), |id| {
         if gone(state, id) {
             0.0
         } else {
-            state.fire.glow(id)
+            super::firelight::lamp(&lights, id, state.bodies[id.index()].position)
         }
     });
     // The periscopes move first; then what each boat sees through them and shows of them.
@@ -452,12 +457,9 @@ pub(super) fn shown_target(
     // twoteam/ai_escorts_spec_two_team.md 2.6 (A)), with the clock alone the sky's light
     // (`daylight::place`), otherwise the environment's.
     let place = daylight::place::sky_at(state, tb.position);
-    // Each fire or star shell adds its own light by its distance (2.4 (A); the fire's
-    // lights taken `FIRE_LIGHT_OFFSET` from her centre, A?).
-    let lamp = crate::fire::FIRE_NIGHT_LIGHT
-        * lit_by.max(0.0)
-        * super::light_by_distance(super::FIRE_LIGHT_OFFSET)
-        + flared.max(0.0);
+    // Each fire light or star shell adds its own light by its distance (2.4 (A); the fires'
+    // already weighted, `firelight::lamp`).
+    let lamp = lit_by.max(0.0) + flared.max(0.0);
     let mut light = TargetLight {
         ambient: env.daylight,
         sun: 0.0,

@@ -230,8 +230,9 @@ fn real_quays_stop_a_boat_at_the_face() {
         for kt in [-2.0, -4.0, 2.0, 4.0] {
             let (first, n, deepest, _gap, lost, damaged, compartments) =
                 drive(&vfs, &catalog, &quays, &face, kt);
-            // The land rule (6.18): ½·v²·(1 − e²) × 10 per kg, e her `Rebound` (0.45).
-            let figure = 0.5 * first * first * (1.0 - 0.45f64.powi(2)) * 10.0;
+            // The harbour works' rule (6.18 (A), round 9): ½·v²·(1 − e²) × 10 per kg, e the
+            // fixed 0.4 (not her `Rebound`).
+            let figure = 0.5 * first * first * (1.0 - 0.4f64.powi(2)) * 10.0;
             println!(
                 "  {kt:+} kt: {n} contacts, first at {first:.2} m/s (figure {figure:.1}), \
                  deepest {deepest:.2} m behind the face, integrity lost {lost:.3}, \
@@ -243,11 +244,15 @@ fn real_quays_stop_a_boat_at_the_face() {
             );
             assert!(deepest < 0.15, "{label} {kt}: {deepest} m behind the face");
             assert!(lost > 0.0 && figure > 0.1, "{label} {kt}: {lost}");
-            // The struck end: stern first the after compartments, bow first the forward.
+            // The struck end: stern first only after compartments, bow first only forward
+            // ones. The blow reaches a room only within 5 m of the contact (whole within 1 m,
+            // a sixteenth at 5 m, 6.18 (A), round 9), so a room whose box ends further from
+            // the tip than that takes nothing (the boat's after room, 5.8–6.6 m from her
+            // stern tip in the three sets) and the hull alone takes the blow.
             let after = damaged.iter().all(|&c| c < compartments / 2);
             let fore = damaged.iter().all(|&c| c >= compartments / 2);
             assert!(
-                !damaged.is_empty() && if kt < 0.0 { after } else { fore },
+                if kt < 0.0 { after } else { fore },
                 "{label} {kt}: {damaged:?}"
             );
             losses.push(lost);

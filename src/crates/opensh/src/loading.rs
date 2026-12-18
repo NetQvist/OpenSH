@@ -25,11 +25,16 @@
 //! B 10.5 (A; A? the observation's screen)). OpenSH scales the picture (ADR 0008), so it lays
 //! the route on the picture as the original does on the screen the data set's art is made
 //! for: `H` is the tallest page canvas of the data's layout (stock 768, the packs 1080;
-//! [`screen_lines`]). So stock's default line (690) lies on stock's frame and OAE's (690 at 1080
-//! lines) 378 down the picture inside OAE's frame. The route's x counts on the picture's
-//! 1024-wide canvas, and the route is fitted to the frame found in the picture ([`lay_route`],
-//! [`frame_offset`]; ours, the observer's look): GWX's (999, its museum's 1001) would lie
-//! under and left of its frames, so its dots are centred in them. The
+//! [`screen_lines`]; twoteam/answers_round9_misc.md r7misc B 10.5 (A): stock 768, the packs as
+//! installed 1080). A picture wider than 1024 is reduced to 1024 when loaded (a power of two),
+//! so its screen part is 768 lines of the reduced picture and the route lies on that
+//! 1024 × 768 canvas, scaled with the picture (twoteam/answers_round9_misc.md loadbar B 10.5
+//! (A?)): so stock's default line (690) lies on stock's frame, OAE's (690 at 1080 lines) 378
+//! down the picture inside OAE's frame, and GWX's (999, its museum's 1001) at about 966 and
+//! 969 of its 1440-line pictures, inside their frames (964-993, 966-995), x 59 and 211 at 83
+//! and 297 against the frames' 80 and 295. A route still outside the frame found in the
+//! picture would be fitted to it ([`lay_route`], [`frame_offset`]; ours, the observer's look),
+//! which no set's route needs. The
 //! dots keep their picture size (each dot's top-left corner on the curve, A); the end marker
 //! stands with its top-left corner `y` lines below the top of the picture, at its own 64 × 64
 //! size in the top-left corner of its 76 × 76 box, not stretched (A). Without a `Path` the
@@ -225,9 +230,10 @@ fn path_points(value: &str) -> Option<Vec<(f32, f32)>> {
 
 /// The route the original draws when a `Media.cfg` has no active `Path` (the built-in
 /// default; no data file carries it, twoteam/behaviour_spec_two_team.md 10.5 (A)): stock's
-/// and OAE's lies 690 down from the screen's top; GWX changes it to y 999 (as read), which
-/// only a screen over about 1000 lines shows (twoteam/answers_round7_misc_water.md r5misc
-/// B 10.5 (A)).
+/// and OAE's lies 690 down from the screen's top; GWX changes it to y 999 (as read; the
+/// pack's own change of stock's 690, its museum `Media.cfg` comment naming 690 repeats stock's
+/// wording: twoteam/answers_round9_misc.md loadbar B 10.5 (D as read)), which only a screen
+/// over about 1000 lines shows, there inside GWX's frame (A?).
 pub fn default_path(profile: opensh_app::profile::ProfileId) -> &'static str {
     match profile {
         opensh_app::profile::ProfileId::Gwx => "59,999 250,999 550,999",
@@ -372,11 +378,13 @@ pub fn route_on_picture((x, y): (f32, f32), screen_h: f32, picture_h: f32) -> (f
 const FRAME_SLACK: f32 = 2.0;
 
 /// The route's dots on a loading picture `picture_w` pixels wide, for the data's screen
-/// `screen_h` lines high, each dot `dot` texels: the curve through `points` with x on the
-/// picture's 1024-wide canvas, scaled with the picture (so the data's first x, 59 or GWX's
-/// museum 211, is its frame's left edge in every set) and y by [`route_on_picture`]; then fitted
-/// to the picture's frame `frame` (its inside on the 1024 × 768 canvas, [`detect_frame`]) by
-/// [`frame_offset`]. One dot per picture pixel along the curve.
+/// `screen_h` lines high, each dot `dot` texels: the curve through `points` laid by
+/// [`route_on_picture`] on the picture reduced to the 1024 × 768 canvas (a 1440 picture is
+/// reduced to 1024 when loaded, twoteam/answers_round9_misc.md loadbar B 10.5 (A?)), scaled
+/// with the picture (so the data's first x, 59 or GWX's museum 211, is its frame's left edge
+/// in every set); then fitted to the picture's frame `frame` (its inside on the 1024 × 768
+/// canvas, [`detect_frame`]) by [`frame_offset`], a move no set's route needs. One dot per
+/// picture pixel along the curve.
 pub fn lay_route(
     points: &[(f32, f32)],
     (picture_w, screen_h): (f32, f32),
@@ -384,11 +392,13 @@ pub fn lay_route(
     frame: Option<Bar>,
 ) -> Vec<(f32, f32)> {
     let k = picture_w.max(1.0) / CANVAS.0;
-    // The picture's screen part is its top 4:3.
-    let picture_h = picture_w * CANVAS.1 / CANVAS.0;
+    // The reduced picture's screen part is its top 1024 × 768.
     let on: Vec<(f32, f32)> = points
         .iter()
-        .map(|&(x, y)| route_on_picture((x * k, y), screen_h, picture_h))
+        .map(|&p| {
+            let (x, y) = route_on_picture(p, screen_h, CANVAS.1);
+            (x * k, y * k)
+        })
         .collect();
     let mut dots = curve_dots(&on);
     if let Some((fx, fy, fw, fh)) = frame {
@@ -732,10 +742,11 @@ mod tests {
             route_on_picture((59.0, 690.0), 1080.0, 768.0),
             (59.0, 378.0)
         );
-        // GWX's 1440-wide picture fills a 1080-line screen: its default (999) at 999 picture
-        // pixels, about 710 of the 1024 page, just under its frame (686-707).
-        let (_, y) = route_on_picture((59.0, 999.0), 1080.0, 1080.0);
-        assert!((y * 1024.0 / 1440.0 - 710.4).abs() < 0.1);
+        // GWX's 1440-wide picture reduced to 1024 on a 1080-line screen: its default (999)
+        // 687 down the reduced picture, about 966 of the 1440 one, inside its frame (964-993;
+        // twoteam/answers_round9_misc.md loadbar B 10.5 (A?)).
+        let (_, y) = route_on_picture((59.0, 999.0), 1080.0, 768.0);
+        assert!((y * 1440.0 / 1024.0 - 966.1).abs() < 0.1);
     }
 
     #[test]
@@ -787,10 +798,15 @@ mod tests {
             let bottom = dots.iter().map(|d| d.1 + dot.1).fold(f32::MIN, f32::max);
             let left = dots.iter().map(|d| d.0).fold(f32::MAX, f32::min);
             let right = dots.iter().map(|d| d.0 + dot.0).fold(f32::MIN, f32::max);
-            let mid = (top + bottom) * 0.5;
             assert!(
-                (mid - (fy + fh * 0.5)).abs() <= 1.5,
-                "{set}: dots' middle {mid}"
+                top >= fy - 2.0 && bottom <= fy + fh + 2.0,
+                "{set}: dots' rows {top}..{bottom}"
+            );
+            // The rule puts every set's route in its frame: the fit moves nothing.
+            assert_eq!(
+                dots,
+                lay_route(&path_points(path).unwrap(), (pw, lines), dot, None),
+                "{set}"
             );
             assert!(
                 left >= fx - 2.0 && right <= fx + fw + 2.0,
@@ -810,6 +826,17 @@ mod tests {
         assert_eq!(stock, (59.0, 690.0));
         let oae = at(1080.0, (41.0, 36.0), (59.0, 378.0, 532.0, 36.0));
         assert_eq!(oae, (59.0, 378.0));
+        // GWX's first dot where the reduced picture puts it.
+        let gwx = lay_route(
+            &path_points(default_path(ProfileId::Gwx)).unwrap(),
+            (1440.0, 1080.0),
+            (41.0, 18.0),
+            None,
+        )[0];
+        assert!(
+            (gwx.0 - 83.0).abs() < 0.1 && (gwx.1 - 966.1).abs() < 0.1,
+            "{gwx:?}"
+        );
     }
 
     #[test]

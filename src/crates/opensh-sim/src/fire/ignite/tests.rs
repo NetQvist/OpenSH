@@ -191,13 +191,13 @@ fn the_critical_chance_is_the_struck_zones_or_the_fallback_without_data() {
 }
 
 /// A collision lands like a small blast at the contact point (twoteam/behaviour_spec_two_team.md
-/// 6.18 (A)): whole within 1 m of a zone's box, a sixteenth at 5 m, nothing past it; a blow
-/// below the zone's bar (its own `Armor Level` × the factor, else the hull's) does nothing,
-/// and land's blow pierces every bar.
+/// 6.18 (A), round 9): whole within 1 m of a zone's box, a sixteenth at 5 m, nothing past it;
+/// a blow below the zone's own bar (its `Armor Level` less the blow's piercing, × the factor;
+/// none for an armour of -1) does nothing.
 #[test]
 fn a_collision_lands_as_a_small_blast_against_the_zones_bars() {
     // The zone's box spans 1–3 m up; points straight above it.
-    let blow_at = |height: f64, effect: f64, bar: Option<(f64, f64)>, armour: Option<f64>| {
+    let blow_at = |height: f64, effect: f64, piercing: f64, armour: Option<f64>| {
         let (mut state, id) = ship_with_zone(Vec::new(), 0.0);
         let mut table = ZoneTable::default();
         table.zones.insert(
@@ -216,18 +216,26 @@ fn a_collision_lands_as_a_small_blast_against_the_zones_bars() {
             },
         );
         state.fire.table = Some(Arc::new(table));
-        collision_hit(&mut state, id, DVec3::new(0.0, height, 0.0), effect, bar);
+        collision_hit(
+            &mut state,
+            id,
+            DVec3::new(0.0, height, 0.0),
+            effect,
+            piercing,
+        );
         state.fire.zone_damage(id)[0]
     };
     // 0.5 m from the box: whole; 3 m: s = 2.5, 0.16; 5 m: a sixteenth; 6 m: nothing.
-    assert!((blow_at(3.5, 30.0, None, None) - 30.0).abs() < 1e-9);
-    assert!((blow_at(6.0, 30.0, None, None) - 30.0 * 0.16).abs() < 1e-9);
-    assert!((blow_at(8.0, 32.0, None, None) - 2.0).abs() < 1e-9);
-    assert_eq!(blow_at(9.0, 30.0, None, None), 0.0);
-    // The hull's bar of 60 (armour 15 × 4) stops 30 and lets 80 through whole.
-    assert_eq!(blow_at(3.5, 30.0, Some((60.0, 4.0)), None), 0.0);
-    assert!((blow_at(3.5, 80.0, Some((60.0, 4.0)), None) - 80.0).abs() < 1e-9);
-    // The zone's own armour 25 (bar 100) decides before the hull's.
-    assert_eq!(blow_at(3.5, 80.0, Some((60.0, 4.0)), Some(25.0)), 0.0);
-    assert_eq!(zone_bar(None, Some(1), (60.0, 4.0)), 60.0);
+    assert!((blow_at(3.5, 30.0, 0.0, None) - 30.0).abs() < 1e-9);
+    assert!((blow_at(6.0, 30.0, 0.0, None) - 30.0 * 0.16).abs() < 1e-9);
+    assert!((blow_at(8.0, 32.0, 0.0, None) - 2.0).abs() < 1e-9);
+    assert_eq!(blow_at(9.0, 30.0, 0.0, None), 0.0);
+    // The zone's own armour 15 (bar 60) stops 30 and lets 80 through whole.
+    assert_eq!(blow_at(3.5, 30.0, 0.0, Some(15.0)), 0.0);
+    assert!((blow_at(3.5, 80.0, 0.0, Some(15.0)) - 80.0).abs() < 1e-9);
+    // Armour 25 (bar 100) stops 80; a piercing of 26 (land's on a hull of 25) clears it.
+    assert_eq!(blow_at(3.5, 80.0, 0.0, Some(25.0)), 0.0);
+    assert!((blow_at(3.5, 80.0, 26.0, Some(25.0)) - 80.0).abs() < 1e-9);
+    // No armour (-1): no bar, and no fall-back to the hull's.
+    assert_eq!(zone_bar(None, Some(1), 4.0, 0.0), 0.0);
 }

@@ -80,26 +80,60 @@ pub fn wrap_paragraphs(
     width: f32,
     wrap: bool,
 ) -> Vec<(usize, Vec<u8>)> {
+    wrap_paragraphs_at(font, text, width, wrap, false)
+}
+
+/// [`wrap_paragraphs`], breaking also after a comma with `comma` (the question box's wrap:
+/// after a space, a newline or a comma; twoteam/behaviour_spec_two_team.md 4.4 "The question
+/// box" (A)).
+pub fn wrap_paragraphs_at(
+    font: &BitmapFont,
+    text: &str,
+    width: f32,
+    wrap: bool,
+    comma: bool,
+) -> Vec<(usize, Vec<u8>)> {
     let mut out = Vec::new();
     for (p, para) in text_lines(text).into_iter().enumerate() {
         if !wrap || font.line_width(&para) <= width {
             out.push((p, para));
             continue;
         }
+        // Words with whether a space parts each from the one before.
+        let mut words: Vec<(bool, Vec<u8>)> = Vec::new();
+        let mut word: Vec<u8> = Vec::new();
+        let mut spaced = false;
+        for &c in &para {
+            if c == b' ' {
+                words.push((spaced, std::mem::take(&mut word)));
+                spaced = true;
+            } else {
+                word.push(c);
+                if comma && c == b',' {
+                    words.push((spaced, std::mem::take(&mut word)));
+                    spaced = false;
+                }
+            }
+        }
+        words.push((spaced, word));
         let mut line: Vec<u8> = Vec::new();
-        for word in para.split(|&c| c == b' ') {
-            if line.is_empty() {
-                line.extend_from_slice(word);
+        let mut first = true;
+        for (spaced, word) in words {
+            if first {
+                line.extend_from_slice(&word);
+                first = false;
                 continue;
             }
             let mut candidate = line.clone();
-            candidate.push(b' ');
-            candidate.extend_from_slice(word);
+            if spaced {
+                candidate.push(b' ');
+            }
+            candidate.extend_from_slice(&word);
             if font.line_width(&candidate) <= width {
                 line = candidate;
             } else {
                 out.push((p, std::mem::take(&mut line)));
-                line.extend_from_slice(word);
+                line.extend_from_slice(&word);
             }
         }
         out.push((p, line));
@@ -131,6 +165,10 @@ pub struct TextStyle {
     /// A second column for the line's second run of TABs (the damage page's time column);
     /// `None`: every run goes to `tab`.
     pub tab_second: Option<f32>,
+    /// The question box's text rules ([`crate::state::UiState::set_text_boxed`]): the wrap
+    /// also breaks after a comma, a line is drawn only while it fits whole above the box's
+    /// bottom edge, and a letter that would end past the box's right edge is not drawn.
+    pub boxed: bool,
 }
 
 impl TextStyle {
@@ -146,31 +184,9 @@ impl TextStyle {
             highlight: None,
             tab: None,
             tab_second: None,
+            boxed: false,
         }
     }
-}
-
-/// The smallest share of its font's size a fitted text is drawn at ([`fit_share`]; ours:
-/// below it a bitmap font is no longer legible).
-pub const TEXT_FIT_MIN: f32 = 0.35;
-
-/// The share (at most 1, at least [`TEXT_FIT_MIN`]) of its font's size at which `text`
-/// fits a box `w` × `h` font pixels: wrapped (with `wrap`) at the box's width in the
-/// smaller size, every line within the width and all lines within the height. The
-/// message box's title is one line of the title font in every set; a warning longer
-/// than that line shrinks instead of running past the box (ours).
-pub fn fit_share(font: &BitmapFont, text: &str, w: f32, h: f32, wrap: bool) -> f32 {
-    const STEP: f32 = 0.025;
-    let fits = |f: f32| {
-        let lines = wrap_lines(font, text, w / f, wrap);
-        lines.len() as f32 * font.line_height * f <= h + 0.5
-            && lines.iter().all(|l| font.line_width(l) * f <= w + 0.5)
-    };
-    let mut f = 1.0;
-    while f > TEXT_FIT_MIN && !fits(f) {
-        f -= STEP;
-    }
-    f.max(TEXT_FIT_MIN)
 }
 
 /// The front end's pointer tooltip ([`Ui::cursor_tooltip`]), measured on the observed
@@ -198,12 +214,13 @@ pub fn layout_text(
 ) -> usize {
     let scale = style.scale;
     let wrap = style.flags & TEXT_WRAP != 0;
-    let lines = wrap_paragraphs(font, text, rect.w / scale.max(1e-3), wrap);
+    let lines = wrap_paragraphs_at(font, text, rect.w / scale.max(1e-3), wrap, style.boxed);
     let lh = font.line_height * scale;
     let (ha, va) = text_align(style.flags);
     let shown = &lines[style.first_line.min(lines.len())..];
     let total_h = lh * shown.len() as f32;
-    let mut y = if wrap && total_h > rect.h {
+    // An overfull text starts at the top (the question box's too, wrapped or not).
+    let mut y = if (wrap || style.boxed) && total_h > rect.h {
         rect.y
     } else {
         rect.y + (rect.h - total_h) * va
@@ -218,10 +235,17 @@ pub fn layout_text(
         {
             break;
         }
+        // The question box: only whole lines above its bottom edge.
+        if style.boxed && y + lh > rect.bottom() + 0.5 {
+            break;
+        }
         let (glyphs, width) = place_line(font, codes, style.tab, style.tab_second);
         let x0 = rect.x + (rect.w - width * scale) * ha + style.shift_x;
         for (at, c, colour) in glyphs {
             if let Some(g) = font.glyph(c) {
+                if style.boxed && x0 + (at + g.w) * scale > rect.right() + 0.5 {
+                    continue;
+                }
                 out.push(DrawCmd::Image {
                     texture: font.texture,
                     src: Rect::new(g.x, g.y, g.w, g.h),

@@ -707,6 +707,23 @@ fn place(body: &mut crate::state::Body, at: DVec3, course: f64, speed: f64) {
 mod tests {
     use super::*;
 
+    /// The station-keeping throttle (twoteam/behaviour_spec_two_team.md 1.13 (A), round 9):
+    /// the speed difference plus 0.01 per metre behind her station, held within 0..1.
+    #[test]
+    fn station_throttle_follows_the_speed_and_place_errors() {
+        let v = DVec3::new(0.0, 0.0, -4.0);
+        // On station at the group's speed: no throttle of her own speed.
+        assert_eq!(station_throttle(v, DVec3::ZERO, 4.0), 0.0);
+        // 30 m behind, 0.5 m/s slow: 0.5 + 0.3.
+        let t = station_throttle(v, DVec3::new(0.0, 0.0, -30.0), 3.5);
+        assert!((t - 0.8).abs() < 1e-12, "{t}");
+        // Ahead of her station or too fast: none; far behind: full.
+        assert_eq!(station_throttle(v, DVec3::new(0.0, 0.0, 50.0), 4.0), 0.0);
+        assert_eq!(station_throttle(v, DVec3::new(0.0, 0.0, -300.0), 0.0), 1.0);
+        // A side offset is not along the path.
+        assert_eq!(station_throttle(v, DVec3::new(80.0, 0.0, 0.0), 4.0), 0.0);
+    }
+
     #[test]
     fn zigzag_clock_starts_at_the_age() {
         // A convoy that formed at tick 0 after 5 days and 7 minutes under way is 7 minutes

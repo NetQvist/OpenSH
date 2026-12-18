@@ -14,8 +14,10 @@ pub(super) struct Plant {
 /// A surface ship's engines (twoteam/behaviour_spec_two_team.md 1.13 (A)): the screws'
 /// revolution share (`Row::throttle`) follows the order within about a second
 /// ([`handling::SHIP_SCREW_RATE`]), with no ramp and no wait when reversing; a speed order
-/// asks for the share the present speed needs plus [`handling::SHIP_SPEED_GAIN`] per m/s
-/// of error ([`ship_wanted`]). The push is constant power: the power that holds the
+/// asks for a share by the tick's law ([`SpeedLaw`], [`ship_wanted`]): carrying out an
+/// order the share the present speed needs plus [`handling::SHIP_SPEED_GAIN`] per m/s of
+/// error, on her waypoints the fixed share of her mission speed, keeping station the
+/// group's throttle (1.13, round 9). The push is constant power: the power that holds the
 /// revolutions' steady speed `v_t = r·max` (the dynamics' resistance there times `v_t`)
 /// over the speed through the water (at least [`super::step::MIN_PUSH_SPEED`]), astern
 /// [`handling::SHIP_ASTERN`] of it, held to the `.sim`'s `max_force` × the weight where that
@@ -40,19 +42,35 @@ pub(super) fn step_ship_engine(
 }
 
 /// The revolution share a ship's engines are asked for: the telegraph's step, or for a speed
-/// order the share of the present speed `v` plus [`handling::SHIP_SPEED_GAIN`] × the error
-/// (m/s), within the telegraph's range; until the first order the spawn's throttle.
+/// order by the tick's law (`Row::law`, used up here; twoteam/behaviour_spec_two_team.md
+/// 1.13 (A), round 9): carrying out an order the share of the present speed `v` plus
+/// [`handling::SHIP_SPEED_GAIN`] × the error (m/s), on her waypoints the fixed share the
+/// ordered speed needs (no error term), keeping station the group's throttle, within the
+/// telegraph's range; until the first order the spawn's throttle (her AI's first: the
+/// fixed share of her start speed, round 9 stopcreep).
 pub(super) fn ship_wanted(telegraph: &Telegraph, plant_max: f64, row: &mut Row, v: f64) -> f64 {
+    let law = std::mem::take(&mut row.law);
+    let lowest = telegraph.fractions.iter().copied().fold(0.0, f64::min);
+    let highest = telegraph.fractions.iter().copied().fold(0.0, f64::max);
+    if let SpeedLaw::Station(throttle) = law {
+        row.telegraph_ordered = true;
+        let r = throttle.clamp(0.0, 1.0).min(highest);
+        row.helm.telegraph = nearest_step(telegraph, r);
+        return r;
+    }
     match row.helm.ordered_speed {
         Some(order) if row.telegraph_ordered => {
-            let lowest = telegraph.fractions.iter().copied().fold(0.0, f64::min);
-            let highest = telegraph.fractions.iter().copied().fold(0.0, f64::max);
-            row.helm.telegraph =
-                nearest_step(telegraph, speed_fraction(telegraph, order, plant_max));
+            let fixed = speed_fraction(telegraph, order, plant_max);
+            row.helm.telegraph = nearest_step(telegraph, fixed);
             if plant_max <= 0.0 {
                 return 0.0;
             }
-            (v / plant_max + handling::SHIP_SPEED_GAIN * (order - v)).clamp(lowest, highest)
+            match law {
+                SpeedLaw::Fixed => fixed,
+                _ => {
+                    (v / plant_max + handling::SHIP_SPEED_GAIN * (order - v)).clamp(lowest, highest)
+                }
+            }
         }
         _ if row.telegraph_ordered => telegraph.fraction(row.helm.telegraph),
         _ => row.throttle,
@@ -76,7 +94,7 @@ pub(super) fn ship_way(
         push *= handling::SHIP_ASTERN;
     }
     if max_force > 0.0 {
-        let most = max_force * model::G / (1.0 + model::ADDED_MASS);
+        let most = max_force * model::G;
         push = push.clamp(-most, most);
     }
     let sweep = body.turn_rate * length;

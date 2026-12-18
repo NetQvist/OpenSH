@@ -63,14 +63,21 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
     } = drive;
     let fresh = !row.ready;
     init_row(row, body, &ship.telegraph, max_speed, p.keel_depth(body));
-    // A boat spawned under way keeps the data's way, but her engines answer the telegraph
-    // step it shows (the nearest one), not a hidden exact speed: at Stop her screws stand
-    // and she coasts against the resistance ahead (twoteam/diving_spec_two_team.md 4.1,
-    // 9.4 (A); the start's engine order is open, our reading; the observer, 2026-12-18:
-    // the telegraph at Stop and 1 kt held with the screws turning).
-    if fresh && max_speed > 0.0 {
-        row.telegraph_ordered = true;
-        row.throttle = ship.telegraph.fraction(row.helm.telegraph) * model::STEADY_SPEED_SHARE;
+    // A boat spawned under way keeps the start's way as momentum along her heading with her
+    // screws stopped; nothing sets an engine order from the start speed
+    // (twoteam/answers_round9_boat.md stopcreep DIV 4.1 / B 1.13 the start's engine order
+    // (A for the hull and the AI; A? for the player's telegraph)). The player's telegraph
+    // shows Stop and she coasts until her first order (an order given before the first
+    // tick winds the screws up from rest). A computer-controlled boat's first throttle is
+    // her AI's: an exact throttle holding her mission speed, which is the start speed until
+    // her AI orders another (`init_row`'s exact hold).
+    if fresh && hurt.player {
+        row.throttle = 0.0;
+        if !row.telegraph_ordered {
+            row.telegraph_ordered = true;
+            row.helm.telegraph = EngineOrder::Stop;
+            row.helm.ordered_speed = None;
+        }
     }
 
     // Engines: diesels on the surface, electric motors below (no push on a flat battery);
@@ -180,12 +187,12 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
     );
     // Both screws' push of the step before drives the stern planes' wash (3.1 (A), round 6).
     let wash_push = row.push;
-    surge(p, row, body, &hurt, &drive, cap, immersion);
-    // The screws' wash over the rudder (the observer, 2026-12-12):
-    // none from screws without power or out of the water.
+    // The helmsman and the rudder's own rate; the screws' wash over the rudder (the
+    // observer, 2026-12-12) only sets the helmsman's expectation of the turn: none from
+    // screws without power or out of the water.
     let wash = model::wash_speed(row.throttle * drive.power * immersion, max_speed * cap);
     let handling = p.handling.turning(ship.max_rudder, body.speed, wash);
-    step_steering(
+    step_rudder(
         &handling,
         ship.hull.length,
         !surfaced,
@@ -193,6 +200,8 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
         body,
         hurt.steering,
     );
+    // The way, the drift and the turn from the hull's forces (no turn-rate law of its own).
+    surge(p, row, body, &hurt, &drive, cap, immersion);
     if hurt.sinking {
         // Damage drives a sinking boat's depth and attitude.
         advance(body, false);
@@ -246,7 +255,7 @@ fn revolutions_cap(p: &SubmarineParams, row: &Row, hurt: &Hurt, drive: &Drive) -
 /// second behind ([`dive::SHAFT_TAU`]), the push is it over the speed (at least
 /// [`MIN_PUSH_SPEED`]), capped by the `.sim`'s `max_force` when that is not 0, and a screw
 /// out of the water gives none (`immersion`). In a turn the rudder's drag, the sideways
-/// flow and the side-by-side sections take way off ([`rudder_force`], [`turn_sway`]); no
+/// flow and the side-by-side sections take way off ([`rudder_force`], [`turn_motion`]); no
 /// turning term.
 fn surge(
     p: &SubmarineParams,
@@ -310,21 +319,19 @@ fn surge(
     // The turn takes way off three ways (twoteam/answers_round7_dive.md r6dive DIV 9.4 the
     // turn's speed loss (A; A? the sizes); no turning term): the hull's momentum does not
     // turn with her, so speed comes to lie across her axis and the sideways resistance takes
-    // it ([`turn_sway`]); the rudder's force along its normal works against the way by the
+    // it ([`turn_motion`]); the rudder's force along its normal works against the way by the
     // sine of its angle ([`rudder_force`]); and the side-by-side sections' forward flows
     // differ by the turn rate times a quarter of the beam.
     let r = body.turn_rate;
     let side = r * 0.25 * p.ship.hull.beam;
     let mut resist = 0.0;
-    for (i, sec) in vertical::sections_at(p, body.depth(), body.pitch)
-        .iter()
-        .enumerate()
-    {
+    let sections = sections_in_waves(p, row, body);
+    for (i, sec) in sections.iter().enumerate() {
         let c = vertical::section_ahead(sec, k);
         let flow = u + SIDE_BY_SIDE[i] * side;
         resist += vertical::no_overshoot(c * flow * (1.0 + flow.abs()), u, mass * sec.share, DT);
     }
-    let rudder = rudder_force(p, row, body, hurt.steering);
+    let rudder = rudder_force(p, row, body, &sections, hurt.steering);
     let along = if u > 0.0 {
         vertical::no_overshoot(rudder * row.helm.rudder.sin(), u, mass, DT)
     } else {
@@ -332,7 +339,17 @@ fn surge(
     };
     let sway = row.sway;
     let next = u + (push - resist - along) / mass * DT + sway * r * DT;
-    row.sway = turn_sway(p, body, sway, rudder * row.helm.rudder.cos(), mass);
+    let (drift, turn) = turn_motion(
+        p,
+        body,
+        &sections,
+        sway,
+        rudder * row.helm.rudder.cos(),
+        rudder_place(p),
+        mass,
+    );
+    row.sway = drift;
+    body.turn_rate = turn;
     body.position += starboard(body.heading) * row.sway * DT;
     body.speed = if t == 0.0 && row.screw_watts.abs() < 1.0 && next.abs() < model::REST_SPEED {
         0.0
@@ -356,52 +373,142 @@ fn starboard(heading: f64) -> glam::DVec3 {
     glam::DVec3::new(heading.cos(), 0.0, heading.sin())
 }
 
-/// The rudder's force along its normal (N, + turning her to starboard with the rudder to
-/// starboard): the cross-flow at its place, `u·sin δ + v_r·cos δ` (`v_r` the stern's sideways
-/// speed there, + starboard), by the planes' law with the `.sim`'s `Rudders.drag` × the mass,
-/// plus both screws' push of the step before × `Rudders.prop_fact` × sin δ, × the steering's
-/// health (twoteam/answers_round7_dive.md r6dive DIV 9.4 (A; A? the sizes); the planes' law,
-/// twoteam/diving_spec_two_team.md 3.1 (A), applied to the rudder: *ours*). Its place is the
-/// stern planes' (else [`RUDDER_PLACE_SHARE`] of the length aft; *ours*). Ahead only.
-fn rudder_force(p: &SubmarineParams, row: &Row, body: &Body, health: f64) -> f64 {
-    let (u, delta) = (body.speed, row.helm.rudder);
-    if u <= 0.0 || delta == 0.0 || p.ship.rudder_drag <= 0.0 {
-        return 0.0;
+/// The hull's six sections for her resistance, each by its own keel depth below the wave
+/// surface at its place (twoteam/behaviour_spec_two_team.md 1.12 (A; A? for the size),
+/// round 9: a section buried in a crest meets up to the submerged resistance, one lifted in a
+/// trough less): the calm keel ([`vertical::sections_at`]) plus the local surface (the
+/// midship surface and its slope, `waves::WaveView`) less the hull's own wave motion there
+/// (its heave and pitch on the calm pose). As [`vertical::sections_at`] in a calm sea or
+/// with no sea sampled. The wave's vertical speed in the flow is not counted (our wave view
+/// carries none; the answer's smaller term).
+fn sections_in_waves(
+    p: &SubmarineParams,
+    row: &Row,
+    body: &Body,
+) -> [vertical::SectionAt; vertical::HULL_SECTIONS] {
+    let mut sections = vertical::sections_at(p, body.depth(), body.pitch);
+    let view = row.waves.view();
+    if !view.active {
+        return sections;
     }
-    let place = p.plane_places[1]
+    let (surfaced, submerged) = (p.surfaced_draught(), p.submerged_depth());
+    let (tan, sin) = (view.slope.tan(), view.pose.pitch.sin());
+    for sec in &mut sections {
+        let water = view.surface + sec.place * tan;
+        let hull = view.pose.heave + sec.place * sin;
+        sec.keel += water - hull;
+        (sec.wet, sec.under) = vertical::section_band(sec.keel, surfaced, submerged);
+    }
+    sections
+}
+
+/// The `.sim`'s `Rudders.drag` where a boat's data gives none: the stock VIIC's 0.05 (*ours*,
+/// for hand-built boats: without it the rudder would not turn her; every set's boat has one).
+const RUDDER_DRAG_FALLBACK: f64 = 0.05;
+
+/// The `.sim`'s `LR` lines (surfaced, submerged) where a boat's data gives none: the stock
+/// VIIC's 0.3 and 0.2 (*ours*, for hand-built boats: without them nothing would resist her
+/// drift or her turn).
+const LR_FALLBACK: [f64; 2] = [0.3, 0.2];
+
+/// The rudder's place along the hull (m forward of the centre of gravity, − aft): its first
+/// named part's in the model (`SubmarineParams::rudder_place`; twoteam/answers_round9_boat.md
+/// r7dive DIV 9.4 (A)), else the stern planes' (*ours*: they hang beside each other in every
+/// stock boat), else [`RUDDER_PLACE_SHARE`] of the length aft (*ours*).
+fn rudder_place(p: &SubmarineParams) -> f64 {
+    p.rudder_place
+        .or(p.plane_places[1])
         .map(|[x, _]| x)
         .filter(|x| *x < 0.0)
-        .unwrap_or(-RUDDER_PLACE_SHARE * p.ship.hull.length);
+        .unwrap_or(-RUDDER_PLACE_SHARE * p.ship.hull.length)
+}
+
+/// The rudder's force along its normal (N, + turning her to starboard with the rudder to
+/// starboard): the cross-flow at its place, `u·sin δ + v_r·cos δ` (`v_r` the sideways speed
+/// there, + starboard: the hull's drift and her turning at the rudder's place), by the planes'
+/// law `c(1 + |c|)` with the `.sim`'s `Rudders.drag` × the mass (out of the water the air's
+/// share, the aftmost section's [`vertical::section_band`]), plus both screws' push of the
+/// step before × `Rudders.prop_fact` × sin δ, × the steering's health
+/// (twoteam/answers_round9_boat.md r7dive DIV 9.4 (A; A? for the figures)). Astern the
+/// same law with the speed ahead negative, so running astern she turns the other way; the
+/// screws' push counts only ahead, when their race passes the rudder (A?: astern they
+/// throw it forward, away from the rudder; a question for the analysis team).
+fn rudder_force(
+    p: &SubmarineParams,
+    row: &Row,
+    body: &Body,
+    sections: &[vertical::SectionAt; vertical::HULL_SECTIONS],
+    health: f64,
+) -> f64 {
+    let (u, delta) = (body.speed, row.helm.rudder);
+    if delta == 0.0 {
+        return 0.0;
+    }
+    let drag = if p.ship.rudder_drag > 0.0 {
+        p.ship.rudder_drag
+    } else {
+        RUDDER_DRAG_FALLBACK
+    };
+    let place = rudder_place(p);
     let stern = row.sway + body.turn_rate * place;
     let cross = u * delta.sin() + stern * delta.cos();
-    let lift = vertical::plane_force(cross, p.ship.rudder_drag, p.ship.mass.max(1.0));
-    let wash = row.push * p.ship.rudder_prop_fact * delta.sin();
+    let wet = sections[vertical::HULL_SECTIONS - 1].wet;
+    let lift = vertical::plane_force(cross, drag, p.ship.mass.max(1.0)) * wet;
+    let wash = row.push.max(0.0) * p.ship.rudder_prop_fact * delta.sin();
     (lift + wash) * health.clamp(0.0, 1.0)
 }
 
-/// The hull's sideways speed (m/s, + starboard) a step on: her momentum does not turn with
-/// her (`−u·r`), the rudder's sideways part `side` (N, + to port) pushes her stern out, and
-/// each section's sideways resistance `c·m·share·w(1 + |w|)` at its own sideways speed `w`
-/// (with the turn's share, `r × place`) takes it, `c` the `.sim`'s `LR` line passing from
-/// surfaced to submerged through the band as the resistance ahead's does
-/// (twoteam/answers_round7_dive.md r6dive DIV 9.4 (A; A? the sizes); twoteam/
-/// diving_spec_two_team.md 9.4 (A)).
-fn turn_sway(p: &SubmarineParams, body: &Body, sway: f64, side: f64, mass: f64) -> f64 {
-    let (lr_up, lr_down) = (p.ship.drag_surfaced.lr, p.ship.drag_submerged.lr);
+/// The hull's sideways speed (m/s, + starboard) and turn rate (rad/s, + to starboard) a step
+/// on. Her momentum does not turn with her (`−u·r`); the rudder's sideways part `side` (N, +
+/// to port) acts as a whole at the rudder's place `place` (m, − aft): it pushes the hull
+/// bodily outwards and gives the moment that turns her; each section's sideways resistance
+/// `c·m·share·w(1 + |w|)` at its own sideways speed `w` (the drift plus the turn rate × its
+/// place) takes the drift and, by its place, resists the turn; `c` the `.sim`'s `LR` line
+/// passing from surfaced to submerged through the band as the resistance ahead's does. The
+/// yaw inertia is `m·(L² + B²)/12` ([`yaw_inertia`]). There is no turn-rate law: the turn
+/// comes from these forces alone (twoteam/answers_round9_boat.md r7dive DIV 9.4 (A; A? for
+/// the figures); twoteam/diving_spec_two_team.md 9.4, 9.5 (A)).
+fn turn_motion(
+    p: &SubmarineParams,
+    body: &Body,
+    sections: &[vertical::SectionAt; vertical::HULL_SECTIONS],
+    sway: f64,
+    side: f64,
+    place: f64,
+    mass: f64,
+) -> (f64, f64) {
+    let line = |v: f64, fallback: f64| if v > 0.0 { v } else { fallback };
+    let (lr_up, lr_down) = (
+        line(p.ship.drag_surfaced.lr, LR_FALLBACK[0]),
+        line(p.ship.drag_submerged.lr, LR_FALLBACK[1]),
+    );
     let m_lines = p.ship.mass.max(1.0);
     let r = body.turn_rate;
     let mut force = -side;
-    for sec in vertical::sections_at(p, body.depth(), body.pitch) {
+    let mut moment = -side * place;
+    for sec in sections {
         let c = (lr_up + (lr_down - lr_up) * sec.under) * sec.wet;
         let w = sway + r * sec.place;
-        force -= vertical::no_overshoot(
+        let f = -vertical::no_overshoot(
             c * m_lines * sec.share * w * (1.0 + w.abs()),
             w,
             mass * sec.share,
             DT,
         );
+        force += f;
+        moment += f * sec.place;
     }
-    sway + (force / mass - body.speed * r) * DT
+    let inertia = yaw_inertia(mass, p.section_length(), p.ship.hull.beam);
+    (
+        sway + (force / mass - body.speed * r) * DT,
+        r + moment / inertia * DT,
+    )
+}
+
+/// The yaw inertia (kg·m²) of a hull of `mass` (kg), `length` and `beam` (m): `m·(L² + B²)/12`,
+/// a solid block (twoteam/diving_spec_two_team.md 9.5 (A), round 6).
+pub fn yaw_inertia(mass: f64, length: f64, beam: f64) -> f64 {
+    (mass * (length * length + beam * beam) / 12.0).max(1.0)
 }
 
 /// The battery counts as full within this share of what it holds (the charge's taper never
@@ -684,13 +791,34 @@ pub(super) fn step_snorkel(
 }
 
 /// Rudder (helmsman or held angle, rate-limited at `rate_factor` × the handling's rate:
-/// steering crew × rudder health) and turn rate (submerged: the submerged gain law).
+/// steering crew × rudder health) and a surface ship's turn rate (her turning law).
 pub(super) fn step_steering(
     h: &Handling,
     length: f64,
     submerged: bool,
     row: &mut Row,
     body: &mut Body,
+    rate_factor: f64,
+) {
+    step_rudder(h, length, submerged, row, body, rate_factor);
+    body.turn_rate = h.yaw_step(
+        body.turn_rate,
+        row.helm.rudder,
+        body.speed,
+        length,
+        submerged,
+        DT,
+    );
+}
+
+/// The rudder: the course helmsman's order or the held angle, moved at `rate_factor` × the
+/// handling's rate (the steering crew × the rudder's health).
+pub(super) fn step_rudder(
+    h: &Handling,
+    length: f64,
+    submerged: bool,
+    row: &mut Row,
+    body: &Body,
     rate_factor: f64,
 ) {
     if let Some(course) = row.helm.ordered_course {
@@ -702,14 +830,6 @@ pub(super) fn step_steering(
         row.helm.rudder,
         order,
         h.rudder_rate * rate_factor.max(0.0) * DT,
-    );
-    body.turn_rate = h.yaw_step(
-        body.turn_rate,
-        row.helm.rudder,
-        body.speed,
-        length,
-        submerged,
-        DT,
     );
 }
 

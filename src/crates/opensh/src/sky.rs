@@ -294,13 +294,6 @@ pub fn parse_weather_changes(
     heading: f64,
 ) -> anyhow::Result<Vec<(opensh_sim::Tick, opensh_sim::mission::Weather)>> {
     use anyhow::{Context, anyhow, bail};
-    let level = |fog, clouds, precip, wind_speed| opensh_sim::mission::Weather {
-        fog,
-        clouds,
-        precip,
-        wind_heading_deg: heading,
-        wind_speed,
-    };
     let mut out = Vec::new();
     for entry in text
         .split([';', '\n'])
@@ -318,35 +311,48 @@ pub fn parse_weather_changes(
         if !seconds.is_finite() || seconds < 0.0 {
             bail!("weather change `{entry}`: time must be a non-negative number");
         }
-        let w = w.trim();
-        let levels = match w.to_ascii_lowercase().as_str() {
-            "calm" => level(0, 0, 0, 1.0),
-            "clear" => level(0, 0, 0, 5.0),
-            "partly" => level(0, 1, 0, 6.0),
-            "overcast" => level(0, 2, 0, 8.0),
-            "fog" => level(3, 1, 0, 2.0),
-            "rain" => level(1, 2, 1, 10.0),
-            "storm" => level(1, 2, 2, 15.0),
-            _ => {
-                let v: Vec<f64> = w
-                    .split(',')
-                    .map(|x| x.trim().parse::<f64>())
-                    .collect::<Result<_, _>>()
-                    .with_context(|| {
-                        format!("weather `{w}`: a preset or fog,clouds,precip,wind")
-                    })?;
-                if !(4..=5).contains(&v.len()) {
-                    bail!("weather `{w}`: fog,clouds,precip,wind[,heading]");
-                }
-                opensh_sim::mission::Weather {
-                    wind_heading_deg: v.get(4).copied().unwrap_or(heading),
-                    ..level(v[0] as i64, v[1] as i64, v[2] as i64, v[3])
-                }
-            }
-        };
-        out.push((opensh_sim::Tick::from_seconds(seconds), levels));
+        out.push((
+            opensh_sim::Tick::from_seconds(seconds),
+            weather_levels(w, heading)?,
+        ));
     }
     Ok(out)
+}
+
+/// One weather preset or set of levels for a still's start or a timed change.
+pub fn weather_levels(w: &str, heading: f64) -> anyhow::Result<opensh_sim::mission::Weather> {
+    use anyhow::{Context, bail};
+    let level = |fog, clouds, precip, wind_speed| opensh_sim::mission::Weather {
+        fog,
+        clouds,
+        precip,
+        wind_heading_deg: heading,
+        wind_speed,
+    };
+    let w = w.trim();
+    Ok(match w.to_ascii_lowercase().as_str() {
+        "calm" => level(0, 0, 0, 1.0),
+        "clear" => level(0, 0, 0, 5.0),
+        "partly" => level(0, 1, 0, 6.0),
+        "overcast" => level(0, 2, 0, 8.0),
+        "fog" => level(3, 1, 0, 2.0),
+        "rain" => level(1, 2, 1, 10.0),
+        "storm" => level(1, 2, 2, 15.0),
+        _ => {
+            let v: Vec<f64> = w
+                .split(',')
+                .map(|x| x.trim().parse::<f64>())
+                .collect::<Result<_, _>>()
+                .with_context(|| format!("weather `{w}`: a preset or fog,clouds,precip,wind"))?;
+            if !(4..=5).contains(&v.len()) {
+                bail!("weather `{w}`: fog,clouds,precip,wind[,heading]");
+            }
+            opensh_sim::mission::Weather {
+                wind_heading_deg: v.get(4).copied().unwrap_or(heading),
+                ..level(v[0] as i64, v[1] as i64, v[2] as i64, v[3])
+            }
+        }
+    })
 }
 
 /// Forces the `--weather-at` changes on the scenario's weather (after [`start_weather`]).

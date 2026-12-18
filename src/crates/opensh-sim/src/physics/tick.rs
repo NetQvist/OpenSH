@@ -182,7 +182,8 @@ pub(super) fn depth_reached(p: &SubmarineParams, row: &Row, body: &Body) -> bool
 }
 
 /// Initialises the helm from the spawn body: engines at the spawn speed (the telegraph
-/// shows the nearest step unless ordered), ordered depth = spawn depth.
+/// shows the nearest step unless ordered; the player's boat is then set to Stop with her
+/// screws stopped, `step::step_submarine`), ordered depth = spawn depth.
 pub(super) fn init_row(
     row: &mut Row,
     body: &Body,
@@ -281,6 +282,7 @@ impl Hurt {
             },
             diesels_whole: health(BoatSystem::Diesels) >= DIESELS_WHOLE,
             diesels_charge: health(BoatSystem::Diesels) > DIESELS_CHARGE,
+            player: state.units[id.index()].player,
             boost: if state.units[id.index()].player {
                 state.boost
             } else {

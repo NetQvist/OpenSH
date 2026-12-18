@@ -88,6 +88,12 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
         }
     }
     load_random_options(&mut t, settings);
+    // How fast the actual wind follows a weather change: the environment data's rates
+    // (twoteam/behaviour_spec_two_team.md 5.1 (A), round 9; every set 0.01, D).
+    t.weather.wind_rates = opensh_world::environment::wind_change_speeds(vfs);
+    if t.weather.wind_rates.is_none() {
+        tracing::info!("no wind change rates in the environment data: the built-in rates");
+    }
     t.air = air_model(settings);
     load_combat_rules(&mut t, global.as_ref(), settings);
     tracing::info!("simulation tuning: {t:?}");

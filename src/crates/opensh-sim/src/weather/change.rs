@@ -41,44 +41,39 @@ pub(super) fn approach_angle(from: f64, to: f64, step: f64) -> f64 {
     }
 }
 
-/// A random whole step of the cloud or weather level from `u` in `[0, 1)`: none
-/// [`NO_STEP_SHARE`] of the time, else −[`LEVEL_STEP`]..+[`LEVEL_STEP`] without 0, alike
-/// (twoteam/behaviour_spec_two_team.md 5.1 (A); the even spread is *our reading*).
+/// A random whole step of the cloud, rain or weather level from `u` in `[0, 1)`: a uniform
+/// draw from −4 to +4 cut towards zero, so none [`NO_STEP_SHARE`] of the time and each of
+/// ±1..±[`LEVEL_STEP`] an eighth (twoteam/behaviour_spec_two_team.md 5.1 (A), round 9).
 pub(super) fn level_step(u: f64) -> i64 {
-    if u < NO_STEP_SHARE {
-        return 0;
-    }
-    let n = 2 * LEVEL_STEP;
-    let k = (((u - NO_STEP_SHARE) / (1.0 - NO_STEP_SHARE) * n as f64) as i64).min(n - 1);
-    if k < LEVEL_STEP {
-        k - LEVEL_STEP
-    } else {
-        k - LEVEL_STEP + 1
-    }
+    let span = (LEVEL_STEP + 1) as f64;
+    let x = (2.0 * u.clamp(0.0, 1.0) - 1.0) * span;
+    (x.trunc() as i64).clamp(-LEVEL_STEP, LEVEL_STEP)
 }
 
-/// A weather change (twoteam/behaviour_spec_two_team.md 5.1, 5.2 (A)): a walk from `from`,
-/// the levels aimed at before, under `rule` at `now`; `floor` is the place's least wind
-/// ([`wind_floor`]), `r(salt)` the change's draws. Returns the new levels and the walk's
-/// memory.
-/// - OAE's storm end: a change at the rain level is counted (1..[`STORM_COUNT_CYCLE`]); the
-///   [`STORM_END_CHANGE`]-th starts from a wind of 0..[`STORM_END_WIND`], a clear sky and
-///   no rain, and walks from there (A? for the walk after it).
-/// - The wind aimed at moves by up to [`WIND_WALK`] either way; after [`RISES_IN_A_ROW`]
-///   rises the next rise is turned into a fall. Past [`MAX_WIND`]: stock holds it there,
-///   OAE draws a fresh whole value 0..15, GWX folds it in a storm's window (below).
-/// - The heading moves by up to [`HEADING_WALK`] either way.
-/// - The cloud level and the weather level (`fog`, 0..2 here) each step by [`level_step`],
-///   clamped to 0..2; the weather level then within the sky's range (5.2: clear or partly
-///   cloudy 0..1, overcast 1..2).
-/// - Rain only under overcast: twice the rain before plus a step, clamped to none, light,
-///   heavy; with any rain the weather level is the rain level, 3. A change that ends
-///   overcast adds [`OVERCAST_WIND`] to the wind, up to [`MAX_WIND`].
-/// - GWX: a storm starts with the change that brings rain; a walk past [`MAX_WIND`] within
-///   [`STORM_WINDOW_H`] of its start keeps the excess the first [`STORM_FOLDS`] times,
-///   otherwise the wind goes to [`STORM_CALM_WIND`] and a storm turns to the lightest
-///   bad-weather level (light fog, no rain; *our reading*: no overcast wind is added then).
-/// - Last the wind is held to the floor.
+/// A weather change (twoteam/behaviour_spec_two_team.md 5.1, 5.2 (A), corrected in round 9):
+/// a walk from `from`, the levels aimed at before, under `rule` at `now`; `floor` is the
+/// place's least wind ([`wind_floor`]), `r(salt)` the change's draws (one each, in the
+/// order wind, heading, cloud, rain, level). Returns the new levels and the walk's memory.
+/// - OAE's storm end: a change made while the levels are at the rain level is counted; from
+///   the [`STORM_END_CHANGE`]-th on the wind aimed at starts from a whole 0..[`STORM_END_WIND`]
+///   m/s and the weather level from 0 (clouds and rain as they stand); at
+///   [`STORM_COUNT_CYCLE`] the count starts again at 0. The change then walks on as usual.
+/// - GWX's storm start is stamped at a change when the levels held since the last change
+///   are rain and the ones before were not (one change after the change that brought it).
+/// - The wind aimed at moves by a uniform −[`WIND_WALK`]..+[`WIND_WALK`]; after
+///   [`RISES_IN_A_ROW`] rises the next rise is turned into a fall. A walk below the floor is
+///   held at the floor first; then past [`MAX_WIND`] stock holds it there, OAE draws a fresh
+///   whole value 0..15, GWX folds it within a stamped storm's [`STORM_WINDOW_H`] the first
+///   [`STORM_FOLDS`] times (the excess kept), else resets: the fold count to 0, the wind to
+///   [`STORM_CALM_WIND`] and, at the rain level, the weather level to 1 and the window
+///   closed (the rain falling is not cleared).
+/// - The heading moves by a uniform −[`HEADING_WALK`]..+[`HEADING_WALK`].
+/// - The cloud level steps by [`level_step`], clamped to 0..2. Rain only under overcast:
+///   the rain before plus its own step, clamped to none, half, full; and every change that
+///   ends overcast adds [`OVERCAST_WIND`] to the floored wind, up to [`MAX_WIND`], whatever
+///   the reset. Not overcast means no rain.
+/// - The weather level (`fog`, 0..2 here) steps by its own draw, clamped to 0..2, then
+///   within the sky's range (5.2); with any rain it is the rain level, 3.
 pub(super) fn walk_step(
     from: &Levels,
     mut walk: Walk,
@@ -87,43 +82,34 @@ pub(super) fn walk_step(
     now: Tick,
     r: &impl Fn(u64) -> f64,
 ) -> (Levels, Walk) {
-    let mut from = *from;
-    if rule.storm_end && is_storm(&from) {
-        walk.rain_changes = walk.rain_changes % STORM_COUNT_CYCLE + 1;
-        if walk.rain_changes == STORM_END_CHANGE {
-            from = Levels {
-                fog: 0,
-                clouds: 0,
-                precip: 0,
-                wind_speed: r(20) * STORM_END_WIND,
-                wind_heading_deg: from.wind_heading_deg,
-            };
+    let raining = is_storm(from);
+    let mut wind_from = from.wind_speed;
+    let mut level_from = from.fog.min(2);
+    if rule.storm_end && raining {
+        walk.rain_changes += 1;
+        if walk.rain_changes >= STORM_END_CHANGE {
+            wind_from = (r(20) * (STORM_END_WIND + 1.0)).floor().min(STORM_END_WIND);
+            level_from = 0;
+        }
+        if walk.rain_changes >= STORM_COUNT_CYCLE {
+            walk.rain_changes = 0;
         }
     }
+    // GWX: the storm's start, one change after the change that brought the rain.
+    if rule.past_max == WindPastMax::Fold && raining && !walk.rain_before {
+        walk.storm_start = Some(now);
+        walk.folds = 0;
+    }
+    walk.rain_before = raining;
     // The wind and its heading.
     let mut by = (2.0 * r(7) - 1.0) * WIND_WALK;
     if by > 0.0 && walk.rises >= RISES_IN_A_ROW {
         by = -by;
     }
     walk.rises = if by > 0.0 { walk.rises + 1 } else { 0 };
-    let mut wind = from.wind_speed + by;
+    let floor = floor.clamp(0.0, MAX_WIND);
+    let mut wind = (wind_from + by).max(floor);
     let heading = from.wind_heading_deg + (2.0 * r(8) - 1.0) * HEADING_WALK;
-    // The cloud and weather levels, then rain.
-    let clouds = (from.clouds + level_step(r(3))).clamp(0, 2);
-    let level = (from.fog.min(2) + level_step(r(1))).clamp(0, 2);
-    let precip = if clouds >= 2 {
-        (2 * from.precip + level_step(r(5))).clamp(0, 2)
-    } else {
-        0
-    };
-    let mut fog = weather_level_for_sky(clouds, precip, level);
-    let mut precip = precip;
-    // GWX's storm starts with the change that brings rain.
-    if rule.past_max == WindPastMax::Fold && precip > 0 && from.precip == 0 {
-        walk.storm_start = Some(now);
-        walk.folds = 0;
-    }
-    let mut calmed = false;
     if wind > MAX_WIND {
         match rule.past_max {
             WindPastMax::Clamp => wind = MAX_WIND,
@@ -137,26 +123,31 @@ pub(super) fn walk_step(
                     walk.folds += 1;
                     wind -= MAX_WIND;
                 } else {
+                    walk.folds = 0;
                     wind = STORM_CALM_WIND;
-                    calmed = true;
-                    if precip > 0 {
-                        precip = 0;
-                        fog = 1;
+                    if raining {
+                        level_from = 1;
                         walk.storm_start = None;
                     }
                 }
             }
         }
     }
-    if clouds >= 2 && !calmed {
+    // The cloud, then rain under overcast with the overcast wind, then the weather level.
+    let clouds = (from.clouds + level_step(r(3))).clamp(0, 2);
+    let precip = if clouds >= 2 {
         wind = (wind + OVERCAST_WIND).min(MAX_WIND);
-    }
-    wind = wind.clamp(floor.clamp(0.0, MAX_WIND), MAX_WIND);
+        (from.precip + level_step(r(5))).clamp(0, 2)
+    } else {
+        0
+    };
+    let level = (level_from + level_step(r(1))).clamp(0, 2);
+    let fog = weather_level_for_sky(clouds, precip, level);
     let next = Levels {
         fog,
         clouds,
         precip,
-        wind_speed: wind,
+        wind_speed: wind.clamp(0.0, MAX_WIND),
         wind_heading_deg: heading.rem_euclid(360.0),
     };
     (next, walk)

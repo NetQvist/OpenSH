@@ -21,3 +21,10 @@ specification's rule for land (twoteam/behaviour_spec_two_team.md 6.18 (A));
 `documentation/simulation/collisions.md`, "Quays and piers". Headless stills of the same
 situation before and after (the VIIC backed at half astern into a Kiel quay, stock and
 GWX): `tools/local/game/look/piercollide/` (local only).
+
+Round 9 (2026-12-19, twoteam/answers_round9_weapons.md piercollide (A; A? on shape and
+placements)): the harbour works are solid as land; the hull bounces off them with a fixed
+restitution of 0.4 (not her `Rebound`), each closing tick is a blow against her armour with a
+piercing of her `ArmorLevel` + 1 drawn, reported as a ground contact; a ship moored overlapping
+a quay is set back out at once with no blow (the exemption is gone); a ship grinding over 30 s
+is held fast. OpenSH follows these.

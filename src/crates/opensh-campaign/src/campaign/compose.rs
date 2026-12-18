@@ -56,6 +56,7 @@ impl Campaign {
         Some(SpawnGroup {
             key,
             name: g.name.clone(),
+            standalone: false,
             category: g.category,
             started: placed.started,
             position: WorldPos::from_mission(m.east, m.north, g.height),
@@ -279,6 +280,7 @@ impl Campaign {
         Some(SpawnGroup {
             key: placed.key,
             name: g.name.clone(),
+            standalone: g.standalone,
             category: g.category,
             started: placed.started,
             position: WorldPos::from_mission(m.east, m.north, leader.unit.height),

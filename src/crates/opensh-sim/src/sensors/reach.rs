@@ -200,7 +200,7 @@ impl Reach {
         let lit = Lit {
             scope: masts.and_then(|m| periscope::exposure_of(&m)),
             masts: masts.unwrap_or_default(),
-            glow: state.fire.glow(t),
+            glow: super::firelight::lamp_on(state, t),
             flare: state
                 .asw
                 .illumination(state.bodies[ti].position, state.tick),

@@ -40,6 +40,44 @@ const FRESH: f64 = 5.0;
 const HYDRO_RANGE_SPREAD: (f64, f64) = (0.6, 0.8);
 /// Hydrophone range estimates are redrawn this often (ticks).
 const HYDRO_ESTIMATE_TICKS: u64 = 600;
+/// The telegraph setting (−1 full astern .. 1 full ahead) for an `asked` speed at `present`
+/// speed of a ship whose top speed is `top` (m/s; twoteam/ai_escorts_spec_two_team.md 4.5
+/// (A), "The sign": present ÷ top + (asked − present) ÷ [`HUNT_SPEED_STEP`], held between
+/// full astern and full ahead).
+pub fn hunt_setting(asked: f64, present: f64, top: f64) -> f64 {
+    if top <= 0.0 {
+        return 0.0;
+    }
+    (present / top + (asked - present) / HUNT_SPEED_STEP).clamp(-1.0, 1.0)
+}
+
+/// The telegraph setting of a hedgehog escort's brake at `present` speed (`top` its top
+/// speed): asked [`HEDGEHOG_BRAKE`] − present (4.5 (A)): full astern from any fair speed,
+/// easing below about 0.8 m/s.
+pub fn hedgehog_brake(present: f64, top: f64) -> f64 {
+    hunt_setting(HEDGEHOG_BRAKE - present, present, top)
+}
+
+/// How long a hedgehog salvo takes to leave the launcher (s; 4.5 (A), "How long"): its
+/// [`HEDGEHOG_PAIRS`] pairs spread evenly over the difference in flight time between a round
+/// thrown to `max_range` and one thrown to `max_range` less `diameter` (the weapon's data).
+/// The flight: a round in vacuum at the one launch speed that reaches `max_range` at 45°, the
+/// shorter throw on the flatter path (*ours*, A?: no flight law is given; about 2.3 s for a
+/// 250 m throw and a 40 m pattern, the item's "about 2 s").
+pub fn hedgehog_release(max_range: f64, diameter: f64) -> f64 {
+    const G: f64 = 9.81;
+    if max_range <= 0.0 {
+        return 0.0;
+    }
+    let v = (G * max_range).sqrt();
+    let flight = |range: f64| {
+        let r = range.clamp(0.0, max_range);
+        let angle = 0.5 * (r / max_range).asin();
+        2.0 * v * angle.sin() / G
+    };
+    flight(max_range) - flight(max_range - diameter.max(0.0))
+}
+
 /// A remembered contact's speed bleeds off this fast (m/s per s): the enemy's dead
 /// reckoning brings the lost boat to a stop close to where it was lost
 /// (twoteam/ai_escorts_spec_two_team.md 2.9 (A): "about 0.3 kt every second").
@@ -112,11 +150,16 @@ pub const KGUN_MAX_RATE: f64 = 2.0;
 /// The hedgehog fires with the lead point within this to the side, and its distance ahead
 /// within this of the weapon's throw distance (m; 4.5 (A)).
 pub const HEDGEHOG_WINDOW: f64 = 30.0;
-/// While its hedgehog salvo is out an escort holds its course and asks for this less than
-/// its present speed as a speed astern, braking as hard as its engines allow (m/s;
-/// twoteam/ai_escorts_spec_two_team.md 4.5 (A): "0.5 m/s less its present speed, that is
-/// astern from any fair speed"; the order `0.5 − speed` is *our reading*, A?).
+/// While its hedgehog salvo leaves the launcher an escort holds its course and asks for this
+/// minus its present speed, astern from any fair speed (m/s; twoteam/ai_escorts_spec_two_team.md
+/// 4.5 (A), "The sign"; answers_round9_tactics confA1 AI 4.5 (A)), turned into a telegraph
+/// setting by [`hunt_setting`] ([`hedgehog_brake`]).
 pub const HEDGEHOG_BRAKE: f64 = 0.5;
+/// The speed step of an escort's hunting telegraph: setting = present ÷ top + (asked −
+/// present) ÷ this (m/s; 4.5 (A): "about 1.03 m/s (2 kt)").
+pub const HUNT_SPEED_STEP: f64 = 1.03;
+/// The pairs a hedgehog salvo leaves the launcher in (4.5 (A): twelve pairs).
+pub const HEDGEHOG_PAIRS: u32 = 12;
 /// Each charge is set to the contact's depth plus or minus up to this (m;
 /// twoteam/ai_escorts_spec_two_team.md 4.6 (A)), kept within [`DEPTH_SETTING`]; its own
 /// `depth_precision` comes on top ([`super::launch`]).
@@ -133,10 +176,14 @@ pub const DEEP_SETTING: f64 = 500.0;
 /// The year from which a ship set up in play takes [`DEEP_SETTING`] (4.6 (A)).
 pub const DEEP_SETTING_FROM_YEAR: u32 = 1942;
 /// An attack lasts at most this long (s; twoteam/ai_escorts_spec_two_team.md 3.8 (A):
-/// one hour); then the escort goes back to its station.
+/// one hour, one plan's cap, not the hunt's: a new plan follows while the boat is still
+/// remembered, `replan`); the hunt ends the data's `Lost contact time` after the last
+/// detection.
 pub const ATTACK_LIMIT: f64 = 3600.0;
-/// A search lasts this long (s; 3.5, 3.8 (A): 20 minutes), counted from the plan (the run to
-/// the datum included: *our reading*, A?); then the escort goes back to its station.
+/// A search lasts this long (s; 3.5, 3.8 (A): 20 minutes), counted from the plan, the run to
+/// the datum included (answers_round9_tactics confA1 AI 3.5 (A)); the spiral alone would last
+/// 40 minutes, so this always ends it. A new plan follows while the boat is remembered
+/// (3.8 (A), `replan`).
 pub const SEARCH_LIMIT: f64 = 20.0 * 60.0;
 /// The search: the escort runs to the datum at this speed (m/s; 3.5 (A): 15 kt) and
 /// spirals at it ...
@@ -150,8 +197,9 @@ pub const SPIRAL_EASE: f64 = 40.0 * 60.0;
 pub const FIX_DISTANCE: (f64, f64) = (1500.0, 2500.0);
 /// Another group hears of a contact through its leader within this (m; 2.11 (A): 20 km).
 pub const SHARE_RANGE: f64 = 20_000.0;
-/// Bombs in a hedgehog salvo. *Historical*: 24 (\[HH\], `notes/history/asw.md`).
-pub const HEDGEHOG_BOMBS: u32 = 24;
+/// Bombs in a hedgehog salvo: [`HEDGEHOG_PAIRS`] pairs (4.5 (A); *historical* 24 as well,
+/// \[HH\], `notes/history/asw.md`).
+pub const HEDGEHOG_BOMBS: u32 = 2 * HEDGEHOG_PAIRS;
 /// An approach that has not come over the boat after this long runs out and tries again
 /// (s). *Guess* (no escort circles a datum it cannot reach).
 const APPROACH_LIMIT: f64 = 600.0;
@@ -278,6 +326,9 @@ pub(crate) struct Escort {
     damaged: bool,
     /// When the hunt's plan began (the search's 20 minutes run from it, 3.5 (A)).
     plan_since: Tick,
+    /// When its last hedgehog salvo started to leave the launcher (the brake lasts the
+    /// salvo's release, [`hedgehog_release`]).
+    salvo_at: Option<Tick>,
     /// The night sweep's points (3.6 (A)).
     sweep: Option<SweepPlan>,
     /// The hostile boat the unit's own sensors held at the last tick (a new one is offered
@@ -320,6 +371,7 @@ impl Escort {
             reloads: Vec::new(),
             damaged: false,
             plan_since: Tick(0),
+            salvo_at: None,
             sweep: None,
             holding: None,
         }
@@ -899,6 +951,19 @@ mod tests {
         assert!((rack_interval(v, true) - 6.0).abs() < 0.1);
         assert!((rack_interval(v, false) - 12.5).abs() < 0.5);
         assert_eq!(rack_interval(40.0 * KNOT, true), RACK_MIN_INTERVAL);
+    }
+
+    #[test]
+    fn the_hedgehog_brakes_full_astern_for_the_salvo_release_only() {
+        // 4.5 (A): asked 0.5 − v, full astern from any fair speed, easing below ~0.8 m/s.
+        let top = 18.0;
+        assert_eq!(hedgehog_brake(8.0, top), -1.0);
+        assert_eq!(hedgehog_brake(1.0, top), -1.0);
+        assert!(hedgehog_brake(0.5, top) > -1.0 && hedgehog_brake(0.5, top) < 0.0);
+        // About 2 s for a 250 m throw and a 40 m pattern.
+        let t = hedgehog_release(250.0, 40.0);
+        assert!((1.5..3.0).contains(&t), "{t}");
+        assert_eq!(hedgehog_release(0.0, 40.0), 0.0);
     }
 
     #[test]

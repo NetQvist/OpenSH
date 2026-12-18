@@ -196,7 +196,17 @@ pub(super) fn jolt_boats(
         };
         let roll = JOLT_ROLL * s * sign(away.dot(right));
         let pitch = -JOLT_PITCH * s * sign(away.dot(b.forward()));
-        let heave = JOLT_HEAVE * s * sign(away.y);
+        // The push changes her speed by the impulse over her mass in long tons, away from
+        // the charge (2.17 (A), round 9); only its vertical part is kept (no sway or surge
+        // state for a jolt).
+        let mass = match &state.class_of(unit).params {
+            ClassParams::Submarine(p) if !crate::physics::SubmarineParams::surfaced(&b) => {
+                p.submerged_mass.max(p.ship.mass)
+            }
+            ClassParams::Submarine(p) => p.ship.mass,
+            _ => 0.0,
+        } + state.damage.flood_mass(unit);
+        let heave = jolt_speed(impulse, distance, range, mass) * away.normalize_or_zero().y;
         // A data set may have the blast push her off her depth (GWX).
         let push = if crate::physics::SubmarineParams::surfaced(&b) {
             0.0
@@ -317,10 +327,17 @@ pub fn fire_star_shell(
 ) {
     let tick = state.tick;
     let position = DVec3::new(position.x, 0.0, position.z);
+    let r = roll(
+        state,
+        tick,
+        escort,
+        0x5B_0000 + state.asw.flares.len() as u64,
+    );
     state.asw.flares.push(Flare {
         escort,
         position,
         until: Tick(tick.0 + (FLARE_TIME / DT) as u64),
+        height: FLARE_HEIGHT.0 + (FLARE_HEIGHT.1 - FLARE_HEIGHT.0) * r,
     });
     events.push(SimEvent {
         tick,

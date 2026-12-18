@@ -16,16 +16,13 @@ pub const G: f64 = 9.81;
 /// `TANH_90 / (κ·v)` (atanh 0.9).
 pub const TANH_90: f64 = 1.472_219_489_583_220_2;
 
-/// Fraction of the engine power that becomes thrust power (propulsive efficiency; public
-/// naval-architecture figure, typical 0.5–0.7). *Tuning.*
-pub const PROPULSIVE_EFFICIENCY: f64 = 0.6;
-/// Added mass in surge as a fraction of the displacement (typical 5–10 %). *Tuning.*
-pub const ADDED_MASS: f64 = 0.1;
 /// Time to 90 % speed from rest for units without power data (s). *Tuning.*
 pub const DEFAULT_T90: f64 = 90.0;
-/// Low-speed drag term `κ·u_f·u` (u_f in m/s): proportional to the quadratic coefficient,
-/// so it never outweighs the power-derived drag at service speed (5 % on a Liberty ship)
-/// but still ends a coast in finite time. *Guess* (`documentation/simulation/physics-review-ships.md`, "Surge").
+/// Low-speed drag term `κ·u_f·u` (u_f in m/s) of a unit without power data: proportional to
+/// the quadratic coefficient, so it never outweighs the drag at service speed but still ends
+/// a coast in finite time. *Guess* (`documentation/simulation/physics-review-ships.md`,
+/// "Surge"). With power data the hull's own law `k·u·(1 + u)` holds instead
+/// ([`SpeedDynamics::new`]).
 pub const LOW_SPEED_DRAG: f64 = 0.3;
 /// Rate at which a submarine's engines follow a telegraph change (fraction of flank per
 /// second): stop to flank in 0.5 s. Observed (2026-12-12): after the crew's answer the
@@ -264,7 +261,8 @@ pub fn battery_drain(
 pub struct SpeedDynamics {
     /// Quadratic coefficient κ (1/m).
     pub kappa: f64,
-    /// Linear coefficient λ (1/s): `κ·`[`LOW_SPEED_DRAG`].
+    /// Linear coefficient λ (1/s): `κ` × 1 m/s (the law `u·(1 + u)`), or `κ·`[`LOW_SPEED_DRAG`]
+    /// without power data.
     pub lambda: f64,
     /// Maximum speed (m/s).
     pub max_speed: f64,
@@ -291,20 +289,25 @@ pub struct SpeedDynamics {
 }
 
 impl SpeedDynamics {
-    /// From the plant and the mass (kg). With power data, `κ = η·P / (m·(1+a)·v³)`: the
-    /// power at flank speed balances the quadratic drag. Without, κ gives
-    /// [`DEFAULT_T90`].
+    /// From the plant and the mass (kg). With power data the hull's resistance
+    /// `k·u·(1 + u)` with `k = P / ((V + 1)·V²)`, per unit of the hull's own mass (no added
+    /// mass, no efficiency): the engines' power at flank speed balances it
+    /// (twoteam/diving_spec_two_team.md 4.1, 9.4, 9.5 (A), for every floating unit;
+    /// twoteam/behaviour_spec_two_team.md 1.13 (A), round 9: no added mass). Without, κ
+    /// gives [`DEFAULT_T90`] with the low-speed term [`LOW_SPEED_DRAG`].
     pub fn new(plant: &Propulsion, mass: f64) -> Self {
         let v = plant.max_speed.max(0.0);
-        let m = mass * (1.0 + ADDED_MASS);
-        let kappa = if plant.power > 0.0 && m > 0.0 && v > 0.1 {
-            PROPULSIVE_EFFICIENCY * plant.power / (m * v * v * v)
+        let (kappa, linear) = if plant.power > 0.0 && mass > 0.0 && v > 0.1 {
+            (plant.power / (mass * (v + 1.0) * v * v), 1.0)
         } else {
-            TANH_90 / (DEFAULT_T90 * v.max(MIN_STEER_SPEED))
+            (
+                TANH_90 / (DEFAULT_T90 * v.max(MIN_STEER_SPEED)),
+                LOW_SPEED_DRAG,
+            )
         };
         Self {
             kappa,
-            lambda: kappa * LOW_SPEED_DRAG,
+            lambda: kappa * linear,
             max_speed: v,
             astern: 1.0,
             astern_speed: 0.0,

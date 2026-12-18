@@ -37,10 +37,22 @@ from 17 kt surfaced, periscope depth after 22 s (window 16-24 s from the observe
 planes' delay), then 60 m to periscope depth in 64 s at 12.5° up, the angle eased to under
 4° 2 m from the depth, 0.4 m above at most, no broach; the hull never changes faster than
 2°/s. Real data (`real_submarine_dive_angles`, stock/OAE/GWX IIA, VIIC, IXC, XXI, from flank):
-periscope depth after (stock) VIIC 23 s, IIA 21 s, IXC 28 s, XXI 23 s (the per-boat
-flood times), 12° down and 12.5° up at most, caught at 60 m within 0.1 m (XXI 16 m deep,
-out: fast down and the planes' delay, open), back to periscope depth in 62–72 s,
-never more than 0.4 m (XXI 0.5 m) above it. Crew and damage (tests `tests/it/wiring.rs`): from
+periscope depth after (stock) VIIC 30 s, IIA 36 s, IXC 38 s, XXI 33 s, 12-16.3° down and
+12-17.3° up at most, caught at 60 m 63-76 m deep (the order given at 40 m reaches the planes
+7.2 s later, then they swing from full dive at 3°/s), back to periscope depth in 85-102 s and
+never more than 0.9 m above it, rising at 0.9-1.2 m/s at most. The XXI at 17 kt rises at
+2.4-2.8 m/s and runs past the order: stock 5.6 m, GWX 4.8 m, OAE 7.3 m (to keel 6.2 m, her
+surfaced draught). That is the specification's rule, not a fault of the model: the bow planes
+stand at full rise until she rises at a sixteenth of the error a second
+(twoteam/diving_spec_two_team.md 3.2 (A)) and then take 20 s to swing to full dive at the one
+fixed rate of 3°/s (3.1 (A)), the stern planes' ordered angle eases only within 20 m of the
+order (3.3 (A)), and nothing caps the path or the vertical speed (3.1, 9.4 (A)); with the
+planes moving ten times faster the same boat stops 0.3 m past it. Rising from a settled 60 m
+to periscope depth (every playable class, flank and standard): every boat but the XXI 0.1-0.9 m
+past the order; the XXI at flank (17 kt) stock 7.5 m, OAE 6.4 m, GWX 7.4 m; at standard
+(stock and GWX 13.6 kt, OAE 10 kt) 1.7, 0.2 and 0.8 m. Open: asked of the analysis team
+whether the original's XXI rises that far; the test prints the fast rises and fails the others
+beyond a metre. Crew and damage (tests `tests/it/wiring.rs`): from
 10 m at rest, standard, 60 s: 47.7 m (constant-power motors and the steep path); control
 room empty or planes wrecked: 15.6 m (no planes; the dive tank the pumps fill for the
 ordered depth takes her down slowly, twoteam/diving_spec_two_team.md 3.5). 10 % of the

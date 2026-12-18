@@ -366,6 +366,7 @@ fn real_collision_dived_boat_struck_by_a_keel() {
             w
         };
         let scope = run(p.depths.periscope);
+        let start = DVec3::new(0.0, -(p.depths.periscope - p.depths.surface), 0.0);
         let deep = run(30.0);
         println!(
             "{label}: merchant over the boat: keel at periscope depth ({:.1} m) {} contacts, \
@@ -387,11 +388,15 @@ fn real_collision_dived_boat_struck_by_a_keel() {
         );
         assert!(scope.state.damage.integrity(scope.boat) < 1.0);
         assert!(!scope.damaged().is_empty() || scope.items_damaged() > 0);
-        // The merchant drove her down.
+        // The merchant moved her: down when her keel came over the boat, aside when her
+        // side met the boat's (the push along the contact's normal, its sideways part kept,
+        // twoteam/behaviour_spec_two_team.md 6.18 (A)).
+        let at = scope.state.bodies[scope.boat.index()].position;
         let depth = scope.state.bodies[scope.boat.index()].depth();
+        let aside = DVec3::new(at.x - start.x, 0.0, at.z - start.z).length();
         assert!(
-            depth > p.depths.periscope - p.depths.surface,
-            "{label}: depth {depth}"
+            depth > p.depths.periscope - p.depths.surface || aside > 5.0,
+            "{label}: depth {depth}, moved aside {aside:.1} m"
         );
         let _ = scope.other;
     }
@@ -579,6 +584,17 @@ fn ram_xxi(vfs: &Vfs, ship: &str, keel: Option<f64>, kt: f64, angle: f64) -> Ram
     }
 }
 
+/// A ship class's hull armour bar against a collision's blow (`ArmorLevel` × 4, no
+/// piercing; 0 without armour data).
+fn w_bar(vfs: &Vfs, ship: &str) -> f64 {
+    let catalog = UnitCatalog::build(vfs);
+    catalog
+        .load(vfs, ship)
+        .ok()
+        .and_then(|c| opensh_sim::damage::equipment::HullArmour::load(vfs, &c.model))
+        .map_or(0.0, |h| (h.level * 4.0).max(0.0))
+}
+
 /// The boat of the observer's report (2026-12-18): a Type XXI.
 const XXI: &str = "SSTypeXXI";
 /// Destroyers of 1,600–2,000 t in every set.
@@ -644,12 +660,26 @@ fn real_collision_destroyer_rams_a_type_xxi() {
                                 .collect::<Vec<_>>(),
                         );
                         let case = format!("{label} {ship} {at} {how} {kt} kt");
-                        if kt <= 25.0 && r.closing.is_some() && r.blasts + r.fires > 0 {
-                            bad.push(format!("{case}: fire or blast on the rammer"));
+                        // The rammer's zones take each blow at its own contact point, against
+                        // their own bars: a cargo zone brought to whole explodes, any zone's
+                        // damage may start its fire (6.18 (A), round 9, "The rammer's
+                        // magazines"; 6.6, 6.8). So a blast needs a cargo zone gone whole.
+                        let whole_cargo = r
+                            .zones
+                            .iter()
+                            .any(|(_, share, cargo)| *share >= 1.0 && cargo != "None");
+                        if r.blasts > 0 && !whole_cargo {
+                            bad.push(format!("{case}: a blast with no cargo zone gone whole"));
                         }
                         // Both hulls share one energy: each figure is it × 10 ÷ the hull's own
-                        // mass, the lighter taking the larger (6.18 (A)).
-                        if r.closing.is_some() && r.first.0 > 0.0 && r.first.1 > 0.0 {
+                        // mass, the lighter taking the larger (6.18 (A)). Only where neither
+                        // hull was used up: a hull brought to nothing shows only a floor.
+                        if r.closing.is_some()
+                            && r.first.0 > 0.0
+                            && r.first.0 < 1.0
+                            && r.first.1 > 0.0
+                            && r.first.1 < 1.0
+                        {
                             let ratio = r.figures.1 / r.figures.0;
                             let want = r.masses.0 / r.masses.1;
                             if (ratio / want - 1.0).abs() > 0.02 {
@@ -660,17 +690,23 @@ fn real_collision_destroyer_rams_a_type_xxi() {
                             }
                         }
                         // A beam-on ram at 15 kt: the figure of the bounce's energy with the
-                        // hulls' `Rebound` 0.45; it costs both hulls, neither breaks.
+                        // hulls' `Rebound` 0.45 (6.18 (A), round 9: stock `DDJClass` 97, the
+                        // XXI 140); it costs the boat; the destroyer's hull takes it only at
+                        // or above her bar (`ArmorLevel` × 4: stock 120, so none), neither
+                        // breaks.
                         if angle == 0.0 && kt == 15.0 {
                             let v = r.closing.unwrap_or(0.0);
                             let (mb, ms) = r.masses;
                             let mu = mb * ms / (mb + ms);
                             let energy = 0.5 * mu * v * v * (1.0 - 0.45 * 0.45);
                             let want = energy * 10.0 / ms;
-                            if !(0.9 * want..=1.1 * want).contains(&r.figures.1)
-                                || r.first.0 >= 1.0
-                                || r.first.1 <= 0.0
-                            {
+                            let bar = w_bar(&vfs, ship);
+                            let ship_ok = if want < bar {
+                                r.first.1 >= 1.0
+                            } else {
+                                (0.9 * want..=1.1 * want).contains(&r.figures.1)
+                            };
+                            if !ship_ok || r.first.0 >= 1.0 || r.first.1 <= 0.0 {
                                 bad.push(format!(
                                     "{case}: ship figure {:.0} of {want:.0}",
                                     r.figures.1

@@ -8,6 +8,24 @@ impl PhysicsState {
         self.rows.len()
     }
 
+    /// A submarine's sideways speed through the water (m/s, + starboard; 0 for other units).
+    pub fn sway(&self, id: UnitId) -> f64 {
+        self.rows.get(id.index()).map_or(0.0, |r| r.sway)
+    }
+
+    /// Adds `dv` (m/s, + starboard) to a submarine's sideways speed through the water: a
+    /// collision's push across her heading (twoteam/behaviour_spec_two_team.md 6.18 (A): the
+    /// sideways part is kept). Only submarines keep a sway; false for any other unit.
+    pub(crate) fn add_sway(&mut self, id: UnitId, dv: f64, submarine: bool) -> bool {
+        match self.rows.get_mut(id.index()) {
+            Some(r) if submarine && dv.is_finite() => {
+                r.sway += dv;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Adds the row of a new unit.
     pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass) {
         let mut row = Row::default();
@@ -109,6 +127,14 @@ impl PhysicsState {
     /// Battery charge 0..1 (1 for units without a battery).
     pub fn battery(&self, id: UnitId) -> f64 {
         self.rows[id.index()].battery
+    }
+
+    /// Sets ship `id`'s throttle law for this tick ([`SpeedLaw`]; the AI sets it every tick
+    /// it applies, the step uses it up). Ignored for units without a row.
+    pub fn set_speed_law(&mut self, id: UnitId, law: SpeedLaw) {
+        if let Some(row) = self.rows.get_mut(id.index()) {
+            row.law = law;
+        }
     }
 
     /// Sets the battery charge 0..1 (scenario scripts and tests).

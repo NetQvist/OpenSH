@@ -128,6 +128,9 @@ pub struct Args {
     /// rates (`documentation/game/README.md`, a testing aid).
     #[arg(long)]
     pub weather_at: Option<String>,
+    /// Headless: start with a settled weather preset or levels as in --weather-at.
+    #[arg(long, conflicts_with = "wind")]
+    pub start_weather: Option<String>,
     /// Headless screenshot: show the next lightning flash of the schedule in front of the
     /// camera this many seconds into it (a storm only; `documentation/rendering/storm.md`,
     /// "Lightning"; a testing aid).

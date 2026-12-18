@@ -303,6 +303,24 @@ pub struct UnderwaterConstants {
     pub down_light: (Vec3, f32),
 }
 
+/// How fast the actual wind follows the wind aimed at, from the sky scene's `EnvSim`:
+/// `Wind.WindSpeedChangeSpeed` (m/s) and `Wind.WindHeadingChangeSpeed` (degrees), per second
+/// of game time (twoteam/behaviour_spec_two_team.md 5.1 (A), round 9; 0.01 and 0.01 in every
+/// set). `None` when the scene or either value is missing (the built-in rate holds then).
+pub fn wind_change_speeds(vfs: &Vfs) -> Option<(f64, f64)> {
+    let sim = find_tree(vfs, SKY_SCENE_PATH, "EnvSim").ok()?;
+    wind_change_speeds_of(&sim)
+}
+
+/// [`wind_change_speeds`] from a decoded `EnvSim` tree.
+pub fn wind_change_speeds_of(sim: &PropertyTree) -> Option<(f64, f64)> {
+    let f = |p: &str| sim.get(p).and_then(Value::as_f32).map(f64::from);
+    Some((
+        f("Wind.WindSpeedChangeSpeed")?,
+        f("Wind.WindHeadingChangeSpeed")?,
+    ))
+}
+
 impl SeaConstants {
     /// Loads `EnvData` and `EnvSim` from the sky scene.
     pub fn load(vfs: &Vfs) -> Result<Self, WorldError> {

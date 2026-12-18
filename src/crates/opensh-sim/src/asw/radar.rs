@@ -32,7 +32,7 @@ pub(crate) struct RadarTrack {
 /// Echo area (m²) of a boat above the water seen from `from` by a set whose band starts
 /// `low` m above the sea, if any: surfaced or dived, the seen area of the eyes' rule
 /// (`sensors::seen_area`: hull side, end and deck by the angle off her bow, the tower
-/// stacked from her draught line, the raised masts, each inside the band;
+/// stacked on her main box's top, the raised masts, each inside the band;
 /// twoteam/ai_escorts_spec_two_team.md 2.4 "The seen area", 2.14 (A);
 /// answers_round7_weapons_detect r5detect AI 2.14 (A): bow-on she shows her breadth only).
 fn echo(state: &SimState, t: UnitId, from: DVec3, low: f64) -> Option<f64> {
@@ -189,9 +189,13 @@ pub(crate) fn sweep(state: &mut SimState) {
                 }),
             }
         }
-        // A contact the set no longer renews is kept the precise-contact decay time.
-        row.radar_tracks
-            .retain(|k| tick.0.saturating_sub(k.last_seen.0) as f64 * DT <= family.contact_decay);
+        // A contact the set no longer renews is kept only the 3 s grace of 2.8 (A;
+        // answers_round9_sensors confA1 AI 2.8 / 2.9 (A): `Contacts.cfg`'s decay times are
+        // the player's map contacts'; `sensors::grace` drops it sooner once another sensor
+        // has the boat in a later round).
+        row.radar_tracks.retain(|k| {
+            tick.0.saturating_sub(k.last_seen.0) as f64 * DT < crate::sensors::detect::CONTACT_GRACE
+        });
         state.scratch.asw.seen = seen;
     }
 }

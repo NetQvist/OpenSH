@@ -1,5 +1,5 @@
-//! Hulls block the enemy's eyes (twoteam/ai_escorts_spec_two_team.md 2.7 (A; A? where
-//! marked)): another hull standing between an enemy eye and the boat blanks that eye's look
+//! Hulls block the enemy's eyes (twoteam/ai_escorts_spec_two_team.md 2.7 (A; its A? settled
+//! by answers_round9_sensors confA1 AI 2.7 (A))): another hull standing between an enemy eye and the boat blanks that eye's look
 //! for the round when it screens the whole sight corridor across the line of sight and its
 //! top stands above the line from just over the observer's top to the boat's top. Radar,
 //! hydrophone and sonar are not blocked. Part of [`super`]; model in
@@ -30,9 +30,11 @@ pub struct BlockHull {
 
 impl BlockHull {
     /// The hull's length seen across a line of sight on compass bearing `los`: length ×
-    /// |sine of the angle between its heading and the line|, at least its breadth (2.7 (A?)).
-    pub fn seen_length(&self, los: f64) -> f64 {
-        (self.length * (self.heading - los).sin().abs()).max(self.beam)
+    /// |sine of the angle between its heading and the line|, at least its breadth, plus
+    /// `extra` before the breadth floor (2.7 (A), settled: the observer's end adds
+    /// [`CORRIDOR_MARGIN`] there).
+    pub fn seen_length(&self, los: f64, extra: f64) -> f64 {
+        (self.length * (self.heading - los).sin().abs() + extra).max(self.beam)
     }
 }
 
@@ -40,9 +42,10 @@ impl BlockHull {
 /// the line more than [`BLOCK_NEAR`] out from the observer and short of the target; across
 /// the line it covers the whole sight corridor where it stands, the corridor running from
 /// the observer's seen length plus [`CORRIDOR_MARGIN`] at its end evenly to the target's
-/// seen length at the target's end, the blocker's own seen length about its offset from the
-/// line (*our reading*, A?: its half-width less its offset at least the corridor's
-/// half-width); and its top stands above the straight line from [`SIGHT_ABOVE_TOP`] over
+/// seen length at the target's end, and the blocker's whole seen width covers it: half its
+/// seen length less its centre's offset from the line at least the corridor's half-width
+/// (2.7 (A), settled; an overlap of the line is not enough), distances from the hulls'
+/// centres; and its top stands above the straight line from [`SIGHT_ABOVE_TOP`] over
 /// the observer's top to the target's top at its distance.
 pub fn blocks(observer: &BlockHull, target: &BlockHull, blocker: &BlockHull) -> bool {
     let (dx, dz) = (target.x - observer.x, target.z - observer.z);
@@ -59,9 +62,9 @@ pub fn blocks(observer: &BlockHull, target: &BlockHull, blocker: &BlockHull) -> 
     let offset = (bx * uz - bz * ux).abs();
     let los = dx.atan2(-dz);
     let k = along / distance;
-    let near = observer.seen_length(los) + CORRIDOR_MARGIN;
-    let corridor = near + (target.seen_length(los) - near) * k;
-    if 0.5 * blocker.seen_length(los) - offset < 0.5 * corridor {
+    let near = observer.seen_length(los, CORRIDOR_MARGIN);
+    let corridor = near + (target.seen_length(los, 0.0) - near) * k;
+    if 0.5 * blocker.seen_length(los, 0.0) - offset < 0.5 * corridor {
         return false;
     }
     let from = observer.top + SIGHT_ABOVE_TOP;
@@ -140,7 +143,8 @@ mod tests {
         let boat = hull(0.0, -2000.0, 0.0, 67.0, 6.0, 5.0);
         let merchant = hull(0.0, -1900.0, 90.0, 140.0, 18.0, 20.0);
         assert!(blocks(&observer, &boat, &merchant));
-        // Near the escort the corridor is her seen length plus 50 m wide (60 m here): beam-on
+        // Near the escort the corridor is her seen length plus 50 m wide (50 m here, end-on
+        // to the line; her breadth floors only the sum): beam-on
         // the merchant still covers it, end-on (18 m) it does not.
         let near_beam = hull(0.0, -200.0, 90.0, 140.0, 18.0, 20.0);
         assert!(blocks(&observer, &boat, &near_beam));

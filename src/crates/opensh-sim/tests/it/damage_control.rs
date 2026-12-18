@@ -239,11 +239,13 @@ fn seal_after_near_miss(team: bool) -> (Option<f64>, World) {
             None
         );
     }
-    // Abreast the control room, about 9 m from the hull: close enough to hole the
+    // Abreast the control room, about 8 m from the hull: close enough to hole the
     // compartments nearest it (a hole floods once it passes the zone's Critic Flotation, the
-    // observer, 2026-12-13), short of serious damage. Off the stern quarters, which this crew
-    // leaves empty, so the local crews have men where the holes are.
-    w.near_miss_at(DVec3::new(9.0, 0.0, -8.0));
+    // observer, 2026-12-13), short of serious damage (each room takes its whole share of the
+    // blow, twoteam/behaviour_spec_two_team.md 6.5 (A), round 9, so 6 m holes three rooms
+    // past what this boat at 60 m can carry). Off the stern quarters, which this crew leaves
+    // empty, so the local crews have men where the holes are.
+    w.near_miss_at(DVec3::new(11.0, 0.0, -8.0));
     let start = w.state.tick.seconds();
     // The charge sinks and explodes.
     let mut hit = false;
@@ -814,13 +816,16 @@ fn repair_refusals_follow_the_data_lines() {
     );
 }
 
-/// One stock charge 4.5 m abeam the middle of the diesel room of a boat at 60 m, answered at
-/// once with a blow, flank speed and the planes up (the observer's middle case, 2026-12-13):
+/// One stock charge 5.5 m abeam the middle of the diesel room of a boat at 30 m (the mean
+/// charge, 200: 0.85 of the room there; at 4.5 m it would make the room whole, as about half
+/// the stock charges at 4–5 m do, twoteam/behaviour_spec_two_team.md 6.5 (A), round 9),
+/// answered at once with a blow, flank speed and the planes up (the observer's middle case,
+/// 2026-12-13, which saw one room badly holed at 4–5 m):
 /// the diesel room is badly holed and part-floods before the team stops it, the far ends stay
-/// dry, and she rises steadily and surfaces heavy. The neighbours (9.5 m from the charge)
-/// lie at the edge of the compartments' bar (twoteam/behaviour_spec_two_team.md 6.5 (A), round
-/// 5: the mean charge's blow there is 99 against the stock bar of 100), so they leak slowly
-/// or not at all (the observer saw one or two leak; kept in `notes/observed/combat/hazards.md`).
+/// dry, and she rises steadily and surfaces heavy (about 7 minutes). The neighbours, whose
+/// boxes' nearest points lie about 7 m from the charge, take about 0.7 of its blow, over the
+/// bar, and leak too (6.5 (A), round 9: three rooms leak; the observer saw the neighbours leak
+/// slowly, kept in `notes/observed/combat/hazards.md`).
 #[test]
 fn one_close_charge_answered_at_once_surfaces_heavy() {
     const DIESELS: usize = 2;
@@ -829,8 +834,8 @@ fn one_close_charge_answered_at_once_surfaces_heavy() {
     w.run(5.0);
     let seg = 67.1 / 8.0;
     let along = -67.1 / 2.0 + (DIESELS as f64 + 0.5) * seg;
-    // The boat heads north (forward is −z); the charge 4.5 m off her side (beam 6.2 m).
-    w.near_miss_at(DVec3::new(4.5 + 3.1, 0.0, -along));
+    // The boat heads north (forward is −z); the charge 5.5 m off her side (beam 6.2 m).
+    w.near_miss_at(DVec3::new(5.5 + 3.1, 0.0, -along));
     let leaked = |w: &World| w.count(|k| matches!(k, SimEventKind::Leak { .. })) > 0;
     for _ in 0..30 * 20 {
         if leaked(&w) {
@@ -848,7 +853,7 @@ fn one_close_charge_answered_at_once_surfaces_heavy() {
     // The water's peaks: the room's men clear it while the hole still leaks, so it never
     // stands high (twoteam/damage_control_spec_two_team.md 5.5).
     let (mut peak_main, mut peak_heavy) = (0.0f64, 0.0f64);
-    for s in 1..=300 {
+    for s in 1..=900 {
         w.run(1.0);
         let depth = w.state.bodies[boat.index()].depth();
         deepest = deepest.max(depth);

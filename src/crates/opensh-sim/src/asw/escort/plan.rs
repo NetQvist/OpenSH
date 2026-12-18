@@ -2,10 +2,12 @@
 //! (A); part of [`super`]): each plan that applies draws its weight × an even random number
 //! and the highest wins. An attack (weight 1) for a firm or heard contact, the nearest free
 //! escorts by [`attackers_for`]; a search (weight 1) for a remembered one, the nearest free
-//! escort alone; and at night, for a contact that is not firm, within [`SWEEP_LEADER_RANGE`]
-//! of the leader and more than [`SWEEP_AHEAD`] ahead of the group's centre, the night sweep
-//! (weight [`SWEEP_WEIGHT`]) by every free escort on its station in the front part of the
-//! formation.
+//! escort alone; and at night, for a contact that is not firm, within [`SWEEP_RANGE`] of
+//! the ship whose contact it is and more than [`SWEEP_AHEAD`] ahead of the group's centre,
+//! the night sweep (weight [`SWEEP_WEIGHT`]) by every free escort within
+//! [`SWEEP_ON_STATION`] of its station whose station is not astern of the convoy's rearmost
+//! ship (twoteam/ai_escorts_spec_two_team.md 3.4, 3.6 (A); answers_round9_tactics confA1 AI
+//! 3.6 (A)).
 
 use super::*;
 
@@ -14,36 +16,76 @@ pub const PLAN_WEIGHT: f64 = 1.0;
 /// The night sweep's weight (3.4 (A)): against an attack or a search alone it wins two
 /// times in three.
 pub const SWEEP_WEIGHT: f64 = 1.5;
-/// The sweep applies to a contact within this of the group's leader (m; 3.4 (A)) ...
-pub const SWEEP_LEADER_RANGE: f64 = 5000.0;
+/// The sweep applies to a contact within this of the ship whose contact it is (m; 3.4 (A),
+/// corrected in round 9: the reporting member, the passing ship of a shared contact, not
+/// the leader) ...
+pub const SWEEP_RANGE: f64 = 5000.0;
 /// ... and more than this ahead of the group's centre (m; 3.4 (A)).
 pub const SWEEP_AHEAD: f64 = 2000.0;
-/// An escort counts as on its station within this of it (m; 7.3 (A): "within 50 m").
-pub const ON_STATION: f64 = 50.0;
+/// A free escort sweeps when within this of its station (m; 3.4 (A), round 9), measured while
+/// it keeps station with no orders.
+pub const SWEEP_ON_STATION: f64 = 500.0;
 /// A sweeping escort runs ahead at up to this (m/s; 3.6 (A): 30 kt, or its top speed if
 /// lower) ...
 pub const SWEEP_SPEED: f64 = 30.0 * KNOT;
-/// ... to a point abreast of the contact less this (m; 3.6 (A): 1 km) ...
-pub const SWEEP_SHORT: f64 = 1000.0;
-/// ... fires an illumination round this far out (m; 3.6 (A): "about 1 km out from the
-/// convoy"; *our reading*, A?: 1 km further out to its own station's side from that point)
+/// ... straight ahead along the leader's course from its own place to this short of abreast
+/// of the contact (its own place when the contact is less than this ahead of it; m; 3.6 (A))
 /// ...
+pub const SWEEP_SHORT: f64 = 1000.0;
+/// ... fires an illumination round there this far from itself, outwards on the line from the
+/// group's centre through it (a lone escort dead ahead; m; 3.6 (A), round 9) ...
 pub const SWEEP_FLARE_OUT: f64 = 1000.0;
-/// ... then steers this much further out to its own station's side (m; 3.6 (A)) ...
+/// ... then makes for a point this far square to the leader's course from the run point, on
+/// its station's side (m; 3.6 (A)) ...
 pub const SWEEP_OUT: f64 = 500.0;
 /// ... at this speed (m/s; 3.6 (A): 9 kt), and rejoins.
 pub const SWEEP_OUT_SPEED: f64 = 9.0 * KNOT;
-/// A sweep point counts as reached within this (m). *Ours.*
-pub const SWEEP_REACHED: f64 = 150.0;
+/// A sweep point counts as reached within this (m; 3.6 (A), round 9).
+pub const SWEEP_REACHED: f64 = 300.0;
 
-/// One escort's night sweep (3.6 (A)): the point it runs to, the shell's point, the point
-/// out to its side, and whether it has turned out.
+/// One escort's night sweep (3.6 (A)): the point it runs to, the point out to its side, and
+/// whether it has turned out. (`flare` is kept for old saves; the round's point is taken when
+/// the run is done, [`sweep_flare`].)
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SweepPlan {
     pub(crate) run: DVec3,
     pub(crate) flare: DVec3,
     pub(crate) out: DVec3,
     pub(crate) turned: bool,
+}
+
+/// Where a sweeping escort at `at` aims its illumination round when its run is done
+/// (3.6 (A), round 9): [`SWEEP_FLARE_OUT`] from itself, outwards on the line from its
+/// group's `centre` through it; a lone escort (no centre, or on it) dead ahead (`forward`).
+pub(crate) fn sweep_flare(at: DVec3, centre: Option<DVec3>, forward: DVec3) -> DVec3 {
+    let out = centre
+        .map(|c| flat(at - c))
+        .filter(|d| d.length() > 1.0)
+        .map_or(flat(forward), |d| d.normalize());
+    flat(at) + out.normalize_or_zero() * SWEEP_FLARE_OUT
+}
+
+/// The centre of `convoy`'s group (the mean position of its members).
+pub(crate) fn group_centre(state: &SimState, convoy: crate::convoy::ConvoyId) -> Option<DVec3> {
+    let members = state.convoy.members(convoy);
+    (!members.is_empty()).then(|| {
+        members
+            .iter()
+            .map(|u| flat(state.bodies[u.index()].position))
+            .sum::<DVec3>()
+            / members.len() as f64
+    })
+}
+
+/// The leader's course of `convoy` (its heading; the formation's base course without a
+/// leader).
+fn leader_course(state: &SimState, convoy: crate::convoy::ConvoyId) -> Option<f64> {
+    state
+        .convoy
+        .leader(convoy)
+        .and_then(|l| state.bodies.get(l.index()))
+        .map(|b| b.heading)
+        .or_else(|| state.convoy.view(convoy).map(|v| v.course))
 }
 
 /// What a group's leader sends at a contact.
@@ -65,44 +107,54 @@ pub(crate) fn firm(state: &SimState, id: UnitId, t: UnitId) -> bool {
         .any(|f| age(state.tick, f.at) <= FRESH)
 }
 
-/// The escorts of `convoy` that would sweep for a contact at `contact` that is not firm
-/// (3.4, 3.6 (A)): none by day or unless the contact lies within [`SWEEP_LEADER_RANGE`] of
-/// the leader and more than [`SWEEP_AHEAD`] ahead of the group's centre; else every free
-/// escort within [`ON_STATION`] of its station whose station lies ahead of the centre (the
-/// front part of the formation, *our reading*, A?).
+/// The escorts of `convoy` that would sweep for a contact at `contact` that is not firm,
+/// held by a ship at `holder` (3.4, 3.6 (A), round 9): none by day or unless the contact
+/// lies within [`SWEEP_RANGE`] of `holder` and more than [`SWEEP_AHEAD`] ahead of the
+/// group's centre along the leader's course; else every free escort within
+/// [`SWEEP_ON_STATION`] of its station whose station is not astern of the rearmost
+/// non-escort ship's station (or the leader's when none is astern): only stern escorts are
+/// left out.
 pub(crate) fn sweepers(
     state: &SimState,
     convoy: crate::convoy::ConvoyId,
     contact: DVec3,
+    holder: DVec3,
 ) -> Vec<UnitId> {
     if state.sensors.environment.daylight >= NIGHT {
         return Vec::new();
     }
-    let (Some(view), Some(leader)) = (state.convoy.view(convoy), state.convoy.leader(convoy))
-    else {
+    let (Some(centre), Some(leader), Some(course)) = (
+        group_centre(state, convoy),
+        state.convoy.leader(convoy),
+        leader_course(state, convoy),
+    ) else {
         return Vec::new();
     };
-    let members = state.convoy.members(convoy);
-    if members.is_empty() {
+    let fwd = heading_vector(course);
+    let near = horizontal_hypot(contact - holder) <= SWEEP_RANGE;
+    if !near || flat(contact - centre).dot(fwd) <= SWEEP_AHEAD {
         return Vec::new();
     }
-    let centre = members
-        .iter()
-        .map(|u| flat(state.bodies[u.index()].position))
-        .sum::<DVec3>()
-        / members.len() as f64;
-    let fwd = heading_vector(view.course);
-    let near_leader =
-        horizontal_hypot(contact - state.bodies[leader.index()].position) <= SWEEP_LEADER_RANGE;
-    if !near_leader || flat(contact - centre).dot(fwd) <= SWEEP_AHEAD {
-        return Vec::new();
-    }
+    let along = |p: DVec3| flat(p - centre).dot(fwd);
+    // The rearmost non-escort ship's station, or the leader's when none lies astern of it.
+    let leader_at = state
+        .convoy
+        .station_position(leader)
+        .unwrap_or(state.bodies[leader.index()].position);
+    let rear = state
+        .convoy
+        .members(convoy)
+        .into_iter()
+        .filter(|&u| u != leader && !is_escort(state, u.index()))
+        .filter_map(|u| state.convoy.station_position(u))
+        .map(along)
+        .fold(along(leader_at), f64::min);
     free_escorts(state, convoy, None)
         .into_iter()
         .filter(|&u| {
             state.convoy.station_position(u).is_some_and(|st| {
-                horizontal_hypot(st - state.bodies[u.index()].position) <= ON_STATION
-                    && flat(st - centre).dot(fwd) > 0.0
+                horizontal_hypot(st - state.bodies[u.index()].position) <= SWEEP_ON_STATION
+                    && along(st) >= rear - 1e-6
             })
         })
         .collect()
@@ -117,31 +169,38 @@ pub(crate) fn sweep_wins(state: &SimState, unit: UnitId, salt: u64) -> bool {
 }
 
 /// Starts the night sweep of `escorts` of `convoy` on a contact at `contact` (boat `target`
-/// if known; 3.6 (A)): each runs to the point abreast of the contact less [`SWEEP_SHORT`]
-/// on its own line, then out to its own station's side.
+/// if known; 3.6 (A), round 9): each runs from its own place straight ahead along the
+/// leader's course to [`SWEEP_SHORT`] short of abreast of the contact (its own place when the
+/// contact is less than that ahead of it), then to a point [`SWEEP_OUT`] square to the course
+/// from there on its station's side. Both points are fixed now.
 pub(crate) fn start_sweep(
     state: &mut SimState,
     convoy: crate::convoy::ConvoyId,
     escorts: &[UnitId],
     contact: DVec3,
     target: Option<UnitId>,
+    fix_at: Tick,
 ) {
     let tick = state.tick;
-    let Some(view) = state.convoy.view(convoy) else {
+    let (Some(course), Some(centre)) = (leader_course(state, convoy), group_centre(state, convoy))
+    else {
         return;
     };
-    let fwd = heading_vector(view.course);
-    let right = DVec3::new(view.course.cos(), 0.0, view.course.sin());
-    let guide = flat(view.position);
-    let along = flat(contact - guide).dot(fwd) - SWEEP_SHORT;
+    let fwd = heading_vector(course);
+    let right = DVec3::new(course.cos(), 0.0, course.sin());
     for &e in escorts {
         let at = flat(state.bodies[e.index()].position);
-        let lateral = (at - guide).dot(right);
-        let side = if lateral >= 0.0 { 1.0 } else { -1.0 };
-        let run = guide + fwd * along + right * lateral;
+        let ahead = (flat(contact - at).dot(fwd) - SWEEP_SHORT).max(0.0);
+        let run = at + fwd * ahead;
+        let station = state.convoy.station_position(e).map_or(at, flat);
+        let side = if (station - centre).dot(right) >= 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
         let plan = SweepPlan {
             run,
-            flare: run + right * side * SWEEP_FLARE_OUT,
+            flare: run,
             out: run + right * side * SWEEP_OUT,
             turned: false,
         };
@@ -156,7 +215,7 @@ pub(crate) fn start_sweep(
         }
         r.datum = flat(contact);
         r.velocity = DVec3::ZERO;
-        r.fix_at = Some(tick);
+        r.fix_at = Some(fix_at);
     }
 }
 
@@ -185,9 +244,10 @@ pub(crate) fn plan_attacks(state: &mut SimState, finders: &[UnitId], events: &mu
                 continue;
             }
             if !is_firm {
-                let sweep = sweepers(state, c, contact);
+                // The 5 km from the ship whose contact it is: the finder.
+                let sweep = sweepers(state, c, contact, state.bodies[id.index()].position);
                 if !sweep.is_empty() && sweep_wins(state, id, u64::from(t.0)) {
-                    start_sweep(state, c, &sweep, contact, Some(t));
+                    start_sweep(state, c, &sweep, contact, Some(t), tick);
                     continue;
                 }
             }
@@ -199,19 +259,19 @@ pub(crate) fn plan_attacks(state: &mut SimState, finders: &[UnitId], events: &mu
     }
 }
 
-/// The plan of group `g`'s leader for a remembered contact at `fix` (3.4, 3.5, 3.6 (A)):
-/// the search by the group's nearest free escort to `at`, or at night, when it applies
-/// and wins the draw, the sweep; `None` when no escort is free.
+/// The plan of group `g`'s leader for a remembered contact at `fix` held by a ship at
+/// `holder` (3.4, 3.5, 3.6 (A)): the search by the group's nearest free escort to `at`, or
+/// at night, when it applies and wins the draw, the sweep; `None` when no escort is free.
 pub(crate) fn remembered_plan(
     state: &SimState,
     g: Group,
     free: Vec<UnitId>,
     at: DVec3,
-    fix: DVec3,
+    (fix, holder): (DVec3, DVec3),
     salt: u64,
 ) -> Option<GroupPlan> {
     if let Group::Convoy(c) = g {
-        let sweep = sweepers(state, c, fix);
+        let sweep = sweepers(state, c, fix, holder);
         if let Some(&first) = sweep.first()
             && sweep_wins(state, state.convoy.leader(c).unwrap_or(first), salt)
         {
@@ -222,4 +282,55 @@ pub(crate) fn remembered_plan(
         .map(|u| (horizontal_hypot(state.bodies[u.index()].position - at), u))
         .min_by(|x, y| x.0.total_cmp(&y.0).then(x.1.0.cmp(&y.1.0)))
         .map(|(_, u)| GroupPlan::Search(u))
+}
+
+/// A new plan after one ended while escort `id` still remembers its boat
+/// (twoteam/ai_escorts_spec_two_team.md 3.8, "A new plan follows at once" (A);
+/// answers_round9_tactics confA1 AI 3.8 (A)): the hour and the 20 minutes cap one plan, not
+/// the hunt. A boat one of its sensors still holds (firm or heard) gets an attack from its
+/// patrol's own detection (`think`); a remembered one gets the group leader's remembered
+/// plan ([`remembered_plan`]): a search by the nearest free escort, or at night possibly the
+/// sweep. The contact keeps its clock (passing it on restarts nothing), so the hunt ends
+/// `Lost contact time` after its last detection. Planned at once (*ours*: the leader's next
+/// round is about a second later).
+pub(crate) fn replan(state: &mut SimState, id: UnitId) {
+    let tick = state.tick;
+    let row = &state.asw.rows[id.index()];
+    let (Some(fix_at), Some(t)) = (row.fix_at, row.target) else {
+        return;
+    };
+    if row.mode != EscortMode::Patrol
+        || age(tick, fix_at) > state.asw.config.lost_contact_time
+        || !state.units.get(t.index()).is_some_and(|u| u.alive)
+        || holds_any(state, id, t)
+    {
+        return;
+    }
+    let (fix, _) = row.reckoned(tick);
+    let (velocity, depth) = (row.velocity, row.depth);
+    let datum = row.datum;
+    let g = group_of(state, id);
+    let free = free_of(state, g);
+    let holder = state.bodies[id.index()].position;
+    let salt = 0x3_8000 + u64::from(id.0) * 64 + u64::from(t.0 % 64);
+    match (
+        remembered_plan(state, g, free, holder, (fix, holder), salt),
+        g,
+    ) {
+        (Some(GroupPlan::Search(u)), _) => {
+            let r = &mut state.asw.rows[u.index()];
+            r.target = Some(t);
+            r.datum = datum;
+            r.velocity = velocity;
+            r.depth = depth;
+            r.fix_at = Some(fix_at);
+            r.alarm = None;
+            r.set_mode(EscortMode::Investigate, tick);
+            r.plan_since = tick;
+        }
+        (Some(GroupPlan::Sweep(escorts)), Group::Convoy(c)) => {
+            start_sweep(state, c, &escorts, fix, Some(t), fix_at);
+        }
+        _ => {}
+    }
 }

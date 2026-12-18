@@ -170,3 +170,63 @@ fn real_merchants_acceleration_table() {
         }
     }
 }
+
+/// A stock C2 (`KLS`) from a stop told 7 kn, by each throttle law of
+/// twoteam/behaviour_spec_two_team.md 1.13 (A; A? for the fit), round 9: carrying out an
+/// order (the error law), sailing her waypoints (the fixed share of her mission speed) and
+/// keeping station 300 m behind a group at 7 kn (the group's law). Printed: the speed after
+/// 60 s and the run in 85 s (observed in the original stock game: 7 kn after 60 s and about
+/// 200 m in 85 s, `notes/observed/combat/sinking.md`). Checked: the fixed throttle gathers
+/// way more slowly than the order.
+#[test]
+#[ignore]
+fn real_merchants_c2_from_a_stop_by_law() {
+    use opensh_sim::physics::SpeedLaw;
+    let Some(root) = opensh_testkit::data_root("OPENSH_DATA") else {
+        eprintln!("skipped: set OPENSH_DATA");
+        return;
+    };
+    let vfs = Vfs::new([root]).expect("data root");
+    let Some((_, class, _)) = merchants(&vfs).into_iter().find(|m| m.0 == "KLS") else {
+        eprintln!("skipped: no KLS");
+        return;
+    };
+    let run = |law: &dyn Fn(f64) -> SpeedLaw| {
+        let mut s = SimState::new(5);
+        let c = s.add_class(class.clone());
+        let id = s.spawn("m", UnitKind::Ship, Side::Allies, c, false, Body::default());
+        let mut events = Vec::new();
+        let order = Order {
+            unit: id,
+            command: Command::Speed(7.0 * opensh_sim::physics::KNOT),
+        };
+        let mut orders = vec![order];
+        let (mut at60, mut run85) = (0.0, 0.0);
+        for k in 0..(85 * TICKS_PER_SECOND as usize) {
+            let b = s.bodies[id.index()];
+            s.physics.set_speed_law(id, law(b.speed));
+            step(&mut s, &orders, &mut events);
+            orders.clear();
+            if k + 1 == 60 * TICKS_PER_SECOND as usize {
+                at60 = s.bodies[id.index()].speed / KNOT;
+            }
+            run85 += s.bodies[id.index()].speed * DT;
+        }
+        (at60, run85)
+    };
+    let error = run(&|_| SpeedLaw::Order);
+    let fixed = run(&|_| SpeedLaw::Fixed);
+    let station = run(&|v| {
+        SpeedLaw::Station(opensh_sim::convoy::station_throttle(
+            glam::DVec3::new(0.0, 0.0, -7.0 * KNOT),
+            glam::DVec3::new(0.0, 0.0, -300.0),
+            v,
+        ))
+    });
+    for (name, (at60, run85)) in [("order", error), ("waypoints", fixed), ("station", station)] {
+        println!(
+            "stock C2 from a stop at 7 kn, {name}: {at60:.1} kn after 60 s, {run85:.0} m in 85 s"
+        );
+    }
+    assert!(fixed.0 < error.0, "{fixed:?} {error:?}");
+}

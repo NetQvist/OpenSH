@@ -367,17 +367,7 @@ impl Ui {
         style.highlight = state.text_highlight(id);
         style.tab = state.text_tab(id);
         style.tab_second = state.text_tab_second(id);
-        if state.text_fit(id) {
-            let wrap = style.flags & TEXT_WRAP != 0;
-            let s = scale.max(1e-3);
-            let share = self
-                .fonts
-                .load(&self.vfs, &self.tree.layout, &mut self.textures, f)
-                .map_or(1.0, |font| {
-                    fit_share(font, &text, rect.w / s, rect.h / s, wrap)
-                });
-            style.scale *= share;
-        }
+        style.boxed = state.text_boxed(id);
         self.draw_text(f, &text, rect, &style, out);
     }
 

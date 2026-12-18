@@ -100,38 +100,46 @@ pub(crate) fn hit(state: &mut SimState, unit: UnitId, position: DVec3, charge: f
     }
 }
 
-/// A zone's armour bar against a blow without armour piercing (twoteam/behaviour_spec_two_team.md
-/// 6.5 (A), round 5, "The bar for zones"): its zone type's `Armor Level` × the `Armor Level
-/// Factor` where the type has one, else the hull's. `hull` is the hull's bar (its
-/// `ArmorLevel` × the factor, 0 without armour data) and the factor. (The `.zon` boxes' own
-/// armour, which the item puts first, is not read.)
-pub(crate) fn zone_bar(table: Option<&ZoneTable>, zone: Option<u32>, hull: (f64, f64)) -> f64 {
-    let (hull_bar, factor) = hull;
-    zone.and_then(|id| table?.zones.get(&id)?.armour)
-        .map_or(hull_bar, |level| level * factor)
-        .max(0.0)
+/// A zone's armour bar against a blow of armour piercing `piercing` (twoteam/
+/// behaviour_spec_two_team.md 6.18 (A), round 9, "The armour against a collision's blow"; 6.5
+/// (A), "The bar for zones"): its zone type's `Armor Level` less the piercing, × the `Armor
+/// Level Factor` `factor`; none for an armour of 0 or less (rooms and magazines carry -1) or
+/// once the piercing reaches it. (The `.zon` boxes' own armour, which 6.5 puts first, is not
+/// read.)
+pub(crate) fn zone_bar(
+    table: Option<&ZoneTable>,
+    zone: Option<u32>,
+    factor: f64,
+    piercing: f64,
+) -> f64 {
+    let level = zone.and_then(|id| table?.zones.get(&id)?.armour);
+    damage::armour_bar(level, piercing, factor)
 }
 
 /// A collision's blow on `unit`'s burn zones (twoteam/behaviour_spec_two_team.md 6.18 (A)):
 /// like a small blast at `position` (mission frame): `effect` (the hull's figure, effect
-/// units) × the fall-off ([`damage::blast_fall`], radii [`damage::COLLISION_BLAST_INNER`] and
-/// [`damage::COLLISION_BLAST_OUTER`], A?) by the distance to each zone's box, × the zone's
-/// multiplier; nothing where the blow is below the zone's bar ([`zone_bar`], `bar`: the hull's
-/// bar and the factor; `None` for land, whose blow pierces). The ignition checks are queued
-/// as for any hit: a zone's effects and fire follow its damage (6.6 (A)) and a cargo box
-/// brought to whole explodes (6.8 (A)).
+/// units) × the fall-off ([`damage::blast_fall`], radii [`damage::COLLISION_BLAST_INNER`] 1 m
+/// and [`damage::COLLISION_BLAST_OUTER`] 5 m, 6.18 (A), round 9) by the distance to each
+/// zone's box, as a part of the zone's `HitPoints` (no `Multiplier`); nothing where the blow is
+/// below the zone's own bar
+/// ([`zone_bar`], against the blow's armour `piercing`: 0 between hulls). The ignition checks
+/// are queued as for any hit: a zone's effects and fire follow its damage (6.6 (A)) and a
+/// cargo box brought to whole explodes (6.8 (A); a stock `[AmmoBunker]`, 50 hit points and
+/// no armour, goes whole from a figure of 97 within about 1.5 m of the contact, 6.18 (A),
+/// round 9, "The rammer's magazines").
 pub(crate) fn collision_hit(
     state: &mut SimState,
     unit: UnitId,
     position: DVec3,
     effect: f64,
-    bar: Option<(f64, f64)>,
+    piercing: f64,
 ) {
     let i = unit.index();
     let Some(body) = state.bodies.get(i).copied() else {
         return;
     };
     let table = state.fire.table.clone();
+    let factor = state.damage.armour_factor(unit);
     let Some(r) = state.fire.rows.get_mut(i) else {
         return;
     };
@@ -147,18 +155,16 @@ pub(crate) fn collision_hit(
             z.distance(local),
         );
         let blow = effect * fall;
-        if blow <= 0.0 {
+        if blow <= 0.0 || blow < zone_bar(table.as_deref(), z.zone, factor, piercing) {
             continue;
         }
-        if let Some(hull) = bar
-            && blow < zone_bar(table.as_deref(), z.zone, hull)
-        {
-            continue;
-        }
-        r.damage[k] += blow * z.multiplier;
+        // A part of the zone's `HitPoints` as it stands: no `Multiplier` (6.18 (A), round 9:
+        // the stock `[AmmoBunker]`, `Multiplier` 5, goes whole from 97 only within about
+        // 1.5 m, so the blow is not multiplied).
+        r.damage[k] += blow;
         r.pending.push(Pending {
             zone: k,
-            effect: blow * z.multiplier,
+            effect: blow,
             breach,
         });
     }

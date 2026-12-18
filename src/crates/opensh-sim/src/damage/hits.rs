@@ -428,19 +428,22 @@ fn report_systems(
 #[derive(Debug, Clone, Copy)]
 enum Structure {
     /// A pressure-hull compartment (stern first).
-    Compartment(usize),
+    Compartment,
     /// A zone outside it ([`OUTER_ZONES`] order: tower, casing, flak).
     Outer(usize),
 }
 
 /// A zone of a hull that a collision struck (`collision`): its `Zones.cfg` id (`None`: a
-/// box of no zone) and the centre of its box (mission frame).
+/// box of no zone), the centre of its box (mission frame) and the distance from the contact
+/// point to the box's nearest point (m; the small blast's fall-off).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StruckZone {
     /// Zone id (`[Zones List]`).
     pub zone: Option<u32>,
     /// Box centre (mission frame).
     pub centre: DVec3,
+    /// Distance from the contact point to the box (m; 0 inside it).
+    pub distance: f64,
 }
 
 /// [`hull_collision_hit`] on a boat, one struck zone `z`: the structure it loads (a
@@ -467,63 +470,94 @@ fn struck_target(
         let loc = row.equipment.iter().find(|e| e.zone == Some(id))?.location;
         match equipment::outer_index(loc).filter(|&o| row.outer[o].is_some()) {
             Some(o) => Some(Structure::Outer(o)),
-            None => equipment::host_index(loc).map(Structure::Compartment),
+            None => equipment::host_index(loc).map(|_| Structure::Compartment),
         }
     });
     match (by_id, outer, item) {
-        (Some(c), ..) => (Some(Structure::Compartment(c)), None),
+        (Some(_), ..) => (Some(Structure::Compartment), None),
         (None, Some(o), _) => (Some(Structure::Outer(o)), None),
         (None, None, Some(id)) => (host, Some(id)),
         (None, None, None) => (
-            boat_compartment(state, unit, z.centre).map(Structure::Compartment),
+            boat_compartment(state, unit, z.centre).map(|_| Structure::Compartment),
             None,
         ),
     }
 }
 
-/// The blow a collision lands on a hull's zones (`collision`, twoteam/behaviour_spec_two_team.md
-/// 6.18 (A)): like a small blast at the contact point.
+/// The blow a collision lands on a hull (`collision`, twoteam/behaviour_spec_two_team.md 6.18
+/// (A)): the hull's figure, taken off its hit points against its armour bar, and the same
+/// figure as a small blast at the contact point on its zones.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CollisionBlow {
-    /// The hull's figure: its damage on the data's scale (effect units, as a zone's
-    /// `HitPoints`), whole within [`COLLISION_BLAST_INNER`] of the contact point.
+    /// The hull's figure: energy lost × `Collision Factor` ÷ its own mass (J/kg × 10), its
+    /// damage on the data's scale (a hull's `Hit_Points`, a zone's `HitPoints`), whole
+    /// within [`COLLISION_BLAST_INNER`] of the contact point (6.18 (A), round 9: "the figure's
+    /// unit").
     pub effect: f64,
-    /// True for land and the sea bed: no armour bar stops it. Between hulls the blow has no
-    /// armour piercing, so a zone whose bar is above the blow takes nothing.
+    /// The scale on top of the figure (the packs' scale of the player's boat's collision
+    /// damage, `Tuning::boat_collision_factor`; 1 otherwise).
+    pub scale: f64,
+    /// True for land, the sea bed and harbour works: the blow's armour piercing is the hull's
+    /// own `ArmorLevel` + 1, drawn as any weapon's (6.18 (A), round 9). Between hulls the blow
+    /// has no armour piercing.
     pub pierces: bool,
 }
 
-/// Damage from a collision (`collision`) of `charge` (damage-model units) at `position`: the
-/// hull's hit points and a hole there ([`apply_hit`], no critical roll).
-/// - A ship's zones take `blow` as a small blast at the contact point
-///   (twoteam/behaviour_spec_two_team.md 6.18 (A)): its effect × the blast fall-off
-///   ([`blast_fall`], radii [`COLLISION_BLAST_INNER`] and [`COLLISION_BLAST_OUTER`], A?) by
-///   the distance to the nearest point of each zone's box, against the zone's armour bar
-///   (6.5 (A), "The bar for zones": its own `Armor Level` × the factor, else the hull's; none
-///   when the blow pierces). The burn zones it reaches start their effects and fires by
-///   their damage, and a cargo box it brings to whole explodes (`fire::collision_hit`; 6.6,
-///   6.8 (A)); the keel boxes it reaches load the keel ([`keel_collision`]).
-/// - A boat's `struck` zones (the data's boxes that touched the other hull) share `charge`,
-///   one equal share each (zones of one id count once; *ours*): the compartment zones
-///   (`Zones.cfg` id of a compartment) and the zones outside the pressure hull (tower,
-///   casing, flak) take their shares on their structure, the equipment zones (an item's
-///   zone id: periscopes, planes, screws, tubes...) on the items and on the zone hosting
-///   them (the tower's gear on the tower), any other box on the compartment under it.
+/// The armour piercing a collision's blow on `row`'s hull carries (twoteam/
+/// behaviour_spec_two_team.md 6.18 (A), round 9): none between hulls; land's is the hull's
+/// `ArmorLevel` + 1 × a factor drawn within ± the `Penetration Threshold` (`u`: 0..1).
+pub(super) fn collision_piercing(row: &Row, pierces: bool, u: f64) -> f64 {
+    if !pierces {
+        return 0.0;
+    }
+    let level = (row.armour / row.penetration.factor.max(1e-9)).max(0.0);
+    (level + 1.0) * (1.0 + row.penetration.threshold * (2.0 * u.clamp(0.0, 1.0) - 1.0))
+}
+
+/// The bar (data's scale) a blow of armour piercing `piercing` meets at an armour level
+/// `level` with the armour factor `factor`: (level − piercing) × factor, none for an armour of
+/// 0 or less or once the piercing reaches it (twoteam/behaviour_spec_two_team.md 6.5 (A),
+/// "The bar for zones"; 6.18 (A), round 9).
+pub(crate) fn armour_bar(level: Option<f64>, piercing: f64, factor: f64) -> f64 {
+    match level {
+        Some(l) if l > 0.0 => ((l - piercing.max(0.0)) * factor).max(0.0),
+        _ => 0.0,
+    }
+}
+
+/// Damage from a collision (`collision`, twoteam/behaviour_spec_two_team.md 6.18 (A), round 9)
+/// at `position` (the contact point on this hull):
+/// - The hull: the figure meets the hull's own armour bar ([`collision_piercing`],
+///   [`armour_bar`]: between hulls `ArmorLevel` × 4 in full); a figure below it leaves the
+///   hit points untouched, one at or above it is taken whole, × [`HULL_POINT_HIT_POINTS`]
+///   (the hull's hit points being its `.zon` `Hit_Points` × that) × the blow's scale, with a
+///   hole there when the point lies within 1 m of the sea ([`apply_hit`], no critical roll).
+/// - A ship's zones take the figure as a small blast at the contact point: × the blast
+///   fall-off ([`blast_fall`], [`COLLISION_BLAST_INNER`] 1 m, [`COLLISION_BLAST_OUTER`] 5 m)
+///   by the distance to the nearest point of each zone's box, against each zone's own bar
+///   (`fire::zone_bar`); the burn zones start their effects and fires by their damage and a
+///   cargo box brought to whole explodes (`fire::collision_hit`; 6.6, 6.8 (A)); the keel
+///   boxes it reaches load the keel ([`keel_collision`]).
+/// - A boat's rooms take it the same way: each compartment by the distance to the nearest
+///   point of its own box ([`compartment_distances`]), against its whole `HitPoints` (rooms
+///   have `Armor Level` -1, no bar; 6.5 (A), round 9), holed as much when the contact lies
+///   below the sea ([`BREACH_MAX_HEIGHT`]); the rooms' equipment with them. The zones outside
+///   the pressure hull (tower, casing, flak) and the gear on them take it by the distance to
+///   their own struck box (`struck`), against their own bars.
 ///
-/// A boat without struck zones (a hull without boxes) and a hull already lost take
-/// [`collision_hit`].
+/// A hull already lost, and a boat without compartment spans, take [`collision_hit`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn hull_collision_hit(
     state: &mut SimState,
     unit: UnitId,
     position: DVec3,
-    charge: f64,
     blow: CollisionBlow,
     struck: &[StruckZone],
     salt: u64,
     events: &mut Vec<SimEvent>,
 ) {
     let i = unit.index();
+    let charge = blow.effect.max(0.0) * HULL_POINT_HIT_POINTS * blow.scale.max(0.0);
     let Some(hull) = state.damage.rows[i].hull.filter(|_| charge > 0.0) else {
         return;
     };
@@ -531,75 +565,132 @@ pub(crate) fn hull_collision_hit(
         collision_hit(state, unit, position, charge, salt, events);
         return;
     }
+    let u = unit_random(
+        state.seed,
+        state.tick,
+        unit,
+        Stream::CollisionHit.salt() + HULL_BAR_SALT + salt,
+    );
+    let row = &state.damage.rows[i];
+    let piercing = collision_piercing(row, blow.pierces, u);
+    let factor = row.penetration.factor;
+    let level = (row.armour > 0.0).then(|| row.armour / factor.max(1e-9));
+    let hull_takes = blow.effect >= armour_bar(level, piercing, factor);
+    let hit = Hit {
+        unit,
+        position,
+        charge,
+        contact: false,
+        shock: false,
+        keel: 0.0,
+    };
     if !hull.submarine {
-        let hit = Hit {
-            unit,
-            position,
-            charge,
-            contact: false,
-            shock: false,
-            keel: 0.0,
-        };
-        apply_hit(state, &hit, Stream::CollisionHit.salt() + salt);
-        let row = &state.damage.rows[i];
-        let bar = (!blow.pierces).then_some((row.armour, row.penetration.factor));
-        crate::fire::collision_hit(state, unit, position, blow.effect, bar);
-        keel_collision(state, unit, position, blow.effect, bar);
-    } else if struck.is_empty() {
-        collision_hit(state, unit, position, charge, salt, events);
-        return;
+        if hull_takes {
+            apply_hit(state, &hit, Stream::CollisionHit.salt() + salt);
+        }
+        let effect = blow.effect * blow.scale.max(0.0);
+        crate::fire::collision_hit(state, unit, position, effect, piercing);
+        keel_collision(state, unit, position, effect, piercing);
     } else {
-        // One entry per zone id (boxes of no zone each count).
-        let mut zones: Vec<StruckZone> = Vec::with_capacity(struck.len());
-        for z in struck {
-            if z.zone.is_none() || !zones.iter().any(|o| o.zone == z.zone) {
-                zones.push(*z);
+        let body = state.bodies[i];
+        let distances = {
+            let row = &state.damage.rows[i];
+            compartment_distances(&body, &hull.dims, &row.spans, position)
+        };
+        if !distances.iter().any(|d| d.is_finite()) {
+            if hull_takes {
+                collision_hit(state, unit, position, charge, salt, events);
+            }
+            return;
+        }
+        let severity = vulnerability(state, unit);
+        let effect = blow.effect * blow.scale.max(0.0);
+        let fall = |d: f64| effect * blast_fall(COLLISION_BLAST_INNER, COLLISION_BLAST_OUTER, d);
+        // The zones outside the pressure hull and the gear on them, by their struck boxes.
+        let targets: Vec<(Option<Structure>, Option<u32>, f64)> = struck
+            .iter()
+            .map(|z| {
+                let (s, item) = struck_target(state, unit, z);
+                (s, item, z.distance)
+            })
+            .collect();
+        let tick = state.tick;
+        let holes = position.y <= BREACH_MAX_HEIGHT;
+        let row = &mut state.damage.rows[i];
+        if hull_takes {
+            row.damage += charge * severity;
+        }
+        for (c, &d) in distances.iter().enumerate() {
+            let z = fall(d) * ZONE_HP_SCALE * severity;
+            if !d.is_finite() || z <= 0.0 || c >= row.zone_damage.len() {
+                continue;
+            }
+            let flooding = row.hole_inflow(c) > 0.0;
+            compartment_hit(row, unit, c, z, 0.0, tick, events);
+            if holes {
+                row.open_to_sea(c, z);
+            }
+            if !flooding && !row.destroyed[c] && row.hole_inflow(c) > 0.0 {
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::Leak {
+                        unit,
+                        compartment: c as u8,
+                    },
+                });
             }
         }
-        let share = charge / zones.len() as f64;
-        let hit = Hit {
-            unit,
-            position,
-            charge,
-            contact: false,
-            shock: false,
-            keel: 0.0,
-        };
-        apply_hit(state, &hit, Stream::CollisionHit.salt() + salt);
-        let tick = state.tick;
-        // The player's boat with "Realistic vulnerability" takes more ([`vulnerability`]).
-        let share = share * vulnerability(state, unit);
-        // The structure each struck zone loads (a compartment, or a zone outside the
-        // pressure hull: tower, casing, flak) and the item zone struck.
-        let targets: Vec<(Option<Structure>, Option<u32>)> = zones
-            .iter()
-            .map(|z| struck_target(state, unit, z))
-            .collect();
-        let row = &mut state.damage.rows[i];
+        let mut done: Vec<u32> = Vec::new();
         let mut systems: Vec<BoatSystem> = Vec::new();
-        for (c, item) in targets {
-            match c {
-                Some(Structure::Compartment(c)) if c < row.zone_damage.len() => {
-                    damage_compartment(row, unit, c, share, tick, events);
-                }
-                Some(Structure::Outer(o)) => row.damage_outer(unit, o, share, tick, events),
-                _ => {}
+        for (s, item, d) in targets {
+            let b = fall(d);
+            // The bar of the zone outside the pressure hull it lies on (none for a room).
+            let bar = match s {
+                Some(Structure::Outer(o)) => row
+                    .outer
+                    .get(o)
+                    .copied()
+                    .flatten()
+                    .map_or(0.0, |z| armour_bar(z.armour, piercing, factor)),
+                _ => 0.0,
+            };
+            if b <= 0.0 || b < bar {
+                continue;
             }
-            if let Some(id) = item {
-                for k in 0..row.equipment.len() {
-                    if row.equipment[k].zone != Some(id) {
+            let amount = b * ZONE_HP_SCALE * severity;
+            match (s, item) {
+                // The gear outside the pressure hull (the rooms' own gear went with them):
+                // one hit per item zone.
+                (_, Some(id)) => {
+                    if done.contains(&id) {
                         continue;
                     }
-                    if damage_item(row, unit, k, share, tick, events)
-                        && let Some(s) = row.equipment[k].system
-                        && !systems.contains(&s)
-                    {
-                        systems.push(s);
+                    done.push(id);
+                    for k in 0..row.equipment.len() {
+                        if row.equipment[k].zone == Some(id)
+                            && equipment::hull_index(row.equipment[k].location).is_none()
+                            && damage_item(row, unit, k, amount, tick, events)
+                            && let Some(s) = row.equipment[k].system
+                            && !systems.contains(&s)
+                        {
+                            systems.push(s);
+                        }
                     }
                 }
+                (Some(Structure::Outer(o)), None) => {
+                    row.damage_outer(unit, o, amount, tick, events)
+                }
+                _ => {}
             }
         }
         report_systems(row, unit, &systems, tick, events);
+        if row.damage >= hull.hit_points && !row.broken {
+            row.broken = true;
+            row.damage = row.damage.max(hull.hit_points);
+            for c in 0..hull.compartments {
+                row.inflow[c] += row.capacity[c] / BROKEN_FILL_TIME;
+            }
+        }
     }
     events.push(SimEvent {
         tick: state.tick,

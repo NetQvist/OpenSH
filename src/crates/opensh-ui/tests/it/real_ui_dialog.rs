@@ -1,7 +1,9 @@
 //! The leave-mission question and the results page after it on real data, every set, at
-//! 16:9 and 4:3: the message box's parts lie inside its frame, uncut, with the box centred
-//! on the screen (GWX places its box at the canvas origin), and no two text lines of the
-//! results page share a place (the crew lines and the headline once did).
+//! 16:9 and 4:3: the message box's parts lie inside its frame, uncut, the box at its fixed
+//! place (its group at 320, 300 of the 1024 × 768 layout counted from the bottom, whatever
+//! the layout's `Pos`: GWX's is the canvas origin; twoteam/behaviour_spec_two_team.md 4.4
+//! "The question box" (A)), and no two text lines of the results page share a place (the
+//! crew lines and the headline once did).
 
 use std::collections::HashSet;
 
@@ -72,11 +74,23 @@ fn real_ui_dialog_leave_question_lies_inside_its_frame() {
                     .map(|p| p.rect)
                     .unwrap_or_else(|| panic!("[{label}] the frame is drawn"));
                 let what = format!("[{label}] {w}x{h} detected {detected}");
-                // Centred on the screen.
-                let (cx, cy) = (frame.x + frame.w * 0.5, frame.y + frame.h * 0.5);
+                // At its fixed place: the frame from x 300 of the 1024 × 768 canvas (scaled
+                // and centred on the screen), its bottom at most 10 lines under the group's
+                // point (stock and OAE 468, GWX 478).
+                let scale = (w as f32 / 1024.0).min(h as f32 / 768.0);
+                let (ox, oy) = (
+                    (w as f32 - 1024.0 * scale) * 0.5,
+                    (h as f32 - 768.0 * scale) * 0.5,
+                );
+                let cx = frame.x + frame.w * 0.5;
                 assert!(
-                    (cx - w as f32 * 0.5).abs() <= 1.5 && (cy - h as f32 * 0.5).abs() <= 1.5,
-                    "{what}: frame {frame:?} off centre"
+                    (frame.x - (ox + 300.0 * scale)).abs() <= 1.5,
+                    "{what}: frame {frame:?} not at x 300"
+                );
+                let bottom = (frame.bottom() - oy) / scale;
+                assert!(
+                    (467.0..=479.0).contains(&bottom),
+                    "{what}: frame {frame:?} bottom at {bottom}"
                 );
                 let mut n = 0;
                 for cmd in &list.cmds {
@@ -95,7 +109,8 @@ fn real_ui_dialog_leave_question_lies_inside_its_frame() {
                     );
                 }
                 assert!(n > 4, "{what}: the box draws ({n} images)");
-                // The answers are centred under the box.
+                // The two answers at x 63 and 129 from the group's point: centred under the
+                // box.
                 let answers: Vec<Rect> = [0, 1]
                     .iter()
                     .filter_map(|&i| s.dialog_button(&ui, i))
@@ -192,9 +207,11 @@ fn real_ui_dialog_results_lines_do_not_overlap() {
         let mut data = data::front_end_data(&vfs, "en");
         data.game_running = true;
         let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
-        for (w, h) in SIZES {
+        // A single mission's page and a career's question form (the crew lines and "Mission
+        // Summary" 200 units higher, no objectives).
+        for ((w, h), career) in SIZES.into_iter().flat_map(|s| [(s, false), (s, true)]) {
             let vp = Viewport::new(w, h);
-            let page = Debrief::left(Some(summary()), Leaving::Abandon);
+            let page = Debrief::left(Some(summary()), Leaving::Abandon, career);
             let pages = page.pages();
             let s = ScreenStack::new(&mut ui, data.clone(), Box::new(page));
             let st = s.state().expect("the page").clone();
@@ -244,7 +261,7 @@ fn real_ui_dialog_results_lines_do_not_overlap() {
                     let overlap = ra.intersect(rb).is_some_and(|o| o.w > 1.0 && o.h > 1.0);
                     assert!(
                         !overlap,
-                        "[{label}] {w}x{h}: {a} {ra:?} and {b} {rb:?} share a place"
+                        "[{label}] {w}x{h} career {career}: {a} {ra:?} and {b} {rb:?} share a place"
                     );
                 }
             }

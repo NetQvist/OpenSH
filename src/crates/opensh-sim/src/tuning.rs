@@ -301,6 +301,12 @@ pub struct WeatherRule {
     /// The least wind everywhere, the far north and south included (m/s; GWX 3); `None`:
     /// the latitude's floor.
     pub least_wind: Option<f64>,
+    /// How fast the actual wind follows the wind aimed at: m/s and degrees per second of
+    /// game time, the environment data's `EnvSim` `Wind.WindSpeedChangeSpeed` and
+    /// `Wind.WindHeadingChangeSpeed` (0.01 and 0.01 in every set, D); `None`: the built-in
+    /// `weather::WIND_RATE` / `HEADING_RATE` (twoteam/behaviour_spec_two_team.md 5.1 (A),
+    /// round 9).
+    pub wind_rates: Option<(f64, f64)>,
 }
 
 /// A range rounded to steps that grow with the distance (the packs' officers; stock: none).

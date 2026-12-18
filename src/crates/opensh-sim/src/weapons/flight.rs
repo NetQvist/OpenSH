@@ -419,22 +419,12 @@ fn fill_targets(state: &SimState, torpedo: UnitId, out: &mut Vec<run::Target>) {
 /// length from her centre (m; *ours*: a torpedo runs well under this in a tick).
 pub const PART_REACH: f64 = 100.0;
 
-/// How hard a unit's screws drive her (0..1), what an acoustic seeker hears: her speed over
-/// her top speed on her present plant (diesels surfaced, electric submerged)
-/// (twoteam/behaviour_spec_two_team.md 2.19 (A?): the item leaves the exact measure open).
+/// How loud a unit is to an acoustic seeker (`pattern::loudness`, twoteam/
+/// behaviour_spec_two_team.md 2.19 (A), round 9): ships and boats by their speed.
 fn loudness(state: &SimState, unit: UnitId, body: &crate::state::Body) -> f64 {
-    let top = match &state.class_of(unit).params {
-        ClassParams::Ship(p) => p.max_speed(),
-        ClassParams::Submarine(p) if crate::physics::SubmarineParams::surfaced(body) => {
-            p.ship.max_speed()
-        }
-        ClassParams::Submarine(p) => p.electric.max_speed,
+    match &state.class_of(unit).params {
+        ClassParams::Ship(_) | ClassParams::Submarine(_) => super::pattern::loudness(body.speed),
         ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => 0.0,
-    };
-    if top > 0.0 {
-        (body.speed.abs() / top).min(1.0)
-    } else {
-        0.0
     }
 }
 

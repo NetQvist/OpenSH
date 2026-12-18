@@ -22,6 +22,8 @@ pub mod daylight;
 pub mod decoy;
 pub mod detect;
 pub mod factors;
+pub mod firelight;
+mod grace;
 pub mod intercept;
 pub mod library;
 mod observer;
@@ -305,11 +307,13 @@ pub struct SensorState {
     /// The ships and boats whose gun last fired a round with a firing effect, and when (the
     /// gun flash, [`GUN_FLASH_FADE`]; not saved: gone within 10 s).
     flashes: Vec<(UnitId, Tick)>,
+    /// The data set's fire lights (`firelight`; read with the equipping, not saved).
+    pub fire_lights: firelight::FireLights,
 }
 
 /// A gun flash's light on its own ship or boat: 1 as the round leaves, falling by this
 /// much a second, added whole (no weight by direction or distance;
-/// twoteam/ai_escorts_spec_two_team.md 2.4 "The gun flash" (A; A? which guns);
+/// twoteam/ai_escorts_spec_two_team.md 2.4 "The gun flash", "Which guns" (A);
 /// answers_round7_weapons_detect r5detect AI 2.4 (A)).
 pub const GUN_FLASH_FADE: f64 = 0.1;
 
@@ -317,11 +321,6 @@ pub const GUN_FLASH_FADE: f64 = 0.1;
 /// the light, nothing from its range on (2.4 "The light on the target", Distance (A);
 /// r5detect AI 2.4 (A)).
 pub const LIGHT_NEAR: f64 = 20.0;
-
-/// Where a burning ship's fire lights stand from her centre (m): the fire effects' light
-/// objects are not read (*ours*, A?: the answer's "30–50 m from her centre"), so a fire
-/// aboard adds its light × 40 ÷ 60.
-pub const FIRE_LIGHT_OFFSET: f64 = 40.0;
 
 /// The distance term of a light `d` m from the target ([`LIGHT_NEAR`]).
 pub fn light_by_distance(d: f64) -> f64 {
@@ -331,22 +330,45 @@ pub fn light_by_distance(d: f64) -> f64 {
 
 impl SensorState {
     /// Records this tick's gun flashes from `events` (the last ones, at `tick`): a ship's or
-    /// boat's gun firing a round whose gun links a muzzle effect (`GunParams::muzzle_effect`).
+    /// boat's gun firing a round whose gun links a firing effect (`GunParams::muzzle_effect`),
+    /// of any kind (deck guns, flak and machine guns alike), any round; an escort's star
+    /// shell flashes her too when one of her guns that carries star shells links one
+    /// (answers_round9_sensors gfxflood r7 AI 2.4 (A): star shells included). Depth-charge
+    /// throwers and other launchers are no guns and give none; shore batteries (`land`) never
+    /// flash.
     pub(crate) fn note_flashes(state: &mut SimState, events: &[SimEvent], tick: Tick) {
         let mut fired = Vec::new();
+        let ship_or_boat = |unit: UnitId| {
+            matches!(
+                state.units.get(unit.index()).map(|u| u.kind),
+                Some(UnitKind::Ship | UnitKind::Submarine)
+            )
+        };
         for e in events.iter().rev().take_while(|e| e.tick == tick) {
-            if let crate::event::SimEventKind::GunFired { unit, mount, .. } = e.kind
-                && matches!(
-                    state.units.get(unit.index()).map(|u| u.kind),
-                    Some(UnitKind::Ship | UnitKind::Submarine)
-                )
-                && state
-                    .guns
-                    .mounts(unit)
-                    .get(usize::from(mount))
-                    .is_some_and(|m| m.gun.muzzle_effect.is_some())
-            {
-                fired.push(unit);
+            match e.kind {
+                crate::event::SimEventKind::GunFired { unit, mount, .. }
+                    if ship_or_boat(unit)
+                        && state
+                            .guns
+                            .mounts(unit)
+                            .get(usize::from(mount))
+                            .is_some_and(|m| m.gun.muzzle_effect.is_some()) =>
+                {
+                    fired.push(unit);
+                }
+                crate::event::SimEventKind::StarShell { escort, .. }
+                    if ship_or_boat(escort)
+                        && state.guns.mounts(escort).iter().any(|m| {
+                            m.gun.muzzle_effect.is_some()
+                                && m.gun
+                                    .ammo
+                                    .iter()
+                                    .any(|a| a.kind == crate::guns::data::AmmoKind::Star)
+                        }) =>
+                {
+                    fired.push(escort);
+                }
+                _ => {}
             }
         }
         let flashes = &mut state.sensors.flashes;

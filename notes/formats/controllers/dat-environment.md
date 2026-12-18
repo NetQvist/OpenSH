@@ -112,6 +112,8 @@ Sea/render constants (`Scale`, `BumpScale`, `EarthRadius`, `LightColor`, `DarkCo
 
 Environment simulation: `Horizon`, `SkyObjRadius`, `Wind` (+`WavesProperties[4]` per wind band), `Fog`, `FogDistances[4]`, `SeaFoam`, `Sky[13]` (sun altitude to sun size and sky texture index). 3 bodies, one per set.
 
+`Wind.WindSpeedChangeSpeed` and `Wind.WindHeadingChangeSpeed` read 0.01 from each set's scene (`real_storm`; the 0 in the table's value list is not the scene's value): the rates at which the actual wind follows the wind aimed at, m/s and degrees per game second (twoteam/answers_round9_misc.md confB B 5.1 (D as read; A)); read by `opensh_world::environment::wind_change_speeds`.
+
 3 bodies.
 
 | Property | Type | Values |

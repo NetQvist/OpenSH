@@ -399,7 +399,9 @@ pub(super) struct SeenParts {
     /// A ship's superstructure or a boat's tower, seen as a block twice as long as broad:
     /// breadth, bottom and top above the sea (m). A ship's is her main box again from the
     /// draught line (box bottom + the `.sim` `draught`) to its top, none with `draught`
-    /// unset; a boat's the tower's own box stacked from her draught line.
+    /// unset; a boat's the tower's own box stacked on her main box's top (a boat takes no
+    /// `draught`; none for a boat without a tower term, answers_round9_sensors gfxflood r7
+    /// AI 2.4 (A)).
     block: Option<(f64, f64, f64)>,
     /// The raised masts above the water (`periscope::masts`).
     masts: [Option<super::periscope::RaisedMast>; 2],

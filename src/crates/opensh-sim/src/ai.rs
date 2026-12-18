@@ -427,8 +427,10 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         evasions,
         runners,
         dropped,
+        fixed,
         ..
     } = &mut scratch;
+    fixed.clear();
     // Ships out of the fight (twoteam/ai_escorts_spec_two_team.md 8.2 (A)) stop and steer
     // no more.
     refill(
@@ -542,6 +544,17 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         });
         let alarm = Alarm { evade, flank, run };
         steer(h, id, *tick, *seed, body, alarm, orders);
+        // Sailing her waypoints at the route's speed she holds a fixed throttle for it; a
+        // dodge, a flight or an alerted merchant's flank speed are orders she carries out
+        // (twoteam/behaviour_spec_two_team.md 1.13 (A), round 9).
+        if evade.is_none() && flank.is_none() && run.is_none() {
+            fixed.push(id);
+        }
+    }
+    for id in fixed.drain(..) {
+        state
+            .physics
+            .set_speed_law(id, crate::physics::SpeedLaw::Fixed);
     }
     state.scratch.ai = scratch;
 }
@@ -682,6 +695,9 @@ pub(crate) struct AiScratch {
     runners: Vec<bool>,
     /// Which units are out of the fight ([`update`], `asw::dropped_out`).
     dropped: Vec<bool>,
+    /// The helmsmen's ships sailing their waypoints this tick ([`update`]: the fixed
+    /// throttle law).
+    fixed: Vec<UnitId>,
     /// The ships the alarm may alert, in id order, and the same as a mask ([`alarm`]).
     ships: Vec<UnitId>,
     is_ship: Vec<bool>,

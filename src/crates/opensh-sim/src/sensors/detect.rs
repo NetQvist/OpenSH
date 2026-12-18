@@ -632,8 +632,11 @@ pub const RADAR: u64 = 4;
 pub const SLIP: u64 = 5;
 
 /// An enemy contact whose sensors all drop keeps its grade this long (s;
-/// twoteam/ai_escorts_spec_two_team.md 2.8 (A)): the enemy sonar keeps a contact this long
-/// after its last echo (its `Lose time` is the slip's, 2.6 (A)).
+/// twoteam/ai_escorts_spec_two_team.md 2.8, "The 3 s grace" (A); answers_round9_sensors
+/// confA1 AI 2.8 / 2.9 (A)): every enemy sensor that had the boat in the last round any did
+/// still counts as having her this long after that detection, in a round in which none has
+/// her (`sensors::grace`). No enemy sensor holds longer: `Contacts.cfg`'s decay times are the
+/// player's map contacts', and the sonar's `Lose time` is its slip's (2.6 (A)).
 pub const CONTACT_GRACE: f64 = 3.0;
 
 /// The even draw (0..1) of `observer`'s sensor `kind` on `target` at `tick`: one per

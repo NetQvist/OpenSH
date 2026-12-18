@@ -14,8 +14,8 @@ impl WorldRun {
         centre: GeoPos,
     ) {
         self.dock_supply(state, campaign, vfs, t, centre);
-        // The end page's "Dock at": any friendly naval base within 25 km, the home base
-        // too, whatever the speed (twoteam/behaviour_spec_two_team.md 4.4 (A)).
+        // The end page's "Dock at": the first naval base of the world's list within 25 km,
+        // the home base too, whatever the speed (twoteam/behaviour_spec_two_team.md 4.4 (A)).
         let Some(player) = state.player() else {
             return;
         };
@@ -96,18 +96,16 @@ impl WorldRun {
         }
     }
 
-    /// The friendly naval base the end page offers "Dock at" (twoteam/
-    /// behaviour_spec_two_team.md 4.4 (A)): the nearest within [`END_REACH_M`] of the surfaced
-    /// boat, the home base included, at any speed. Kept for the career's `LeaveAtSea`; no
-    /// prompt of its own (the end page opens only from the pause page's Exit Patrol).
+    /// The naval base the end page offers "Dock at" (twoteam/behaviour_spec_two_team.md 4.4
+    /// "Which base" (A), round 9): the first of the world's list within [`END_REACH_M`] of
+    /// the surfaced boat, not the nearest (`world::end_page_base`): a land base of the
+    /// player's side, the home base included, or in the packs a scripted U-tanker or supply
+    /// ship of class `NavalBase`, at any speed. Kept for the career's `LeaveAtSea`; no prompt
+    /// of its own (the end page opens only from the pause page's Exit Patrol).
     fn offer_end(&mut self, points: &[SupplyPoint], boat: WorldPos, surfaced: bool) {
-        self.reach = points
-            .iter()
-            .filter(|p| surfaced && p.kind.ends_patrol())
-            .map(|p| (p, p.position.horizontal_distance(boat)))
-            .filter(|(_, d)| *d <= END_REACH_M)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(p, _)| (p.name.clone(), p.kind == DockKind::ForeignPort));
+        self.reach = world::end_page_base(points, boat, END_REACH_M)
+            .filter(|_| surfaced)
+            .map(|p| (p.name.clone(), p.kind == DockKind::ForeignPort));
     }
 
     /// The supply points the boat may dock at (none while she is not `surfaced`): the
@@ -151,6 +149,9 @@ impl WorldRun {
                     kind: DockKind::Tanker,
                     position: origin.offset(state.bodies[i].position),
                     origin: PLAYER_ORIGIN.into(),
+                    own_side: true,
+                    // Units of the simulation come after every layer's units.
+                    order: (true, u8::MAX, u32::MAX, u32::MAX, i),
                 });
             }
         }

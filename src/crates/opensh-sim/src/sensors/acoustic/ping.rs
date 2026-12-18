@@ -18,19 +18,28 @@ struct Candidate {
 }
 
 /// The pings the player boats hear this tick, after every sensor has looked
-/// (twoteam/ai_escorts_spec_two_team.md 2.2, "The ping the player hears" (A)):
-/// - a ship's ping is heard only while its chosen target is the boat (a ship hunting no
-///   boat counts as choosing her, *our reading*), she lies within its sonar's maximum range,
-///   and its sonar either has her or gave her a strength above S in its last round;
+/// (twoteam/ai_escorts_spec_two_team.md 2.2, "The ping the player hears" (A); "The chosen
+/// target", "A surfaced boat" and "When the pinging starts" (A), answers_round9_sensors
+/// sonarsurface AI 2.2 (A)):
+/// - a ship's ping is heard only while its chosen target is the boat, she lies within its
+///   sonar's maximum range, and its sonar either has her or gave her a strength above S in
+///   its last round. The chosen target is always one of the ship's contacts (3.2): a ship
+///   with no contact of the boat ([`crate::asw::escort::has_contact`]: none of its sensors
+///   holds her, it neither remembers her nor took her from another unit) never pings her,
+///   however strong its sonar's reading; a ship hunting another boat does not ping this one;
 /// - the sonar has her while its contact is held: in its last round, or in the 3 s grace
-///   after it (2.8) while no other sensor of the ship (eyes, radar, hydrophone, the boat's
-///   radar heard) has her; so a boat that rises out of the set's height band stops the
-///   pinging at once when the ship sees her, else after the grace at most, and it stays
-///   stopped while the ship keeps her by eye or radar;
+///   after it (2.8) while none of the ship's other sensors (eyes, radar, hydrophone) has her;
+///   so a boat that rises out of the set's height band stops the pinging at once when the
+///   ship sees her, else after the grace at most, and it stays stopped while the ship keeps
+///   her by eye or radar;
 /// - at most [`PINGING_SHIPS`] ships ping a boat: those whose sonar has her first, then
-///   the higher strength, then the nearer;
-/// - a ship starting to ping is heard one [`ping_interval`] later, then every interval;
-///   each ping heard is a `PingHeard` with its loudness ([`ping_loudness`]), and "Enemy is
+///   the higher strength, then the nearer (a ship that stopped keeps no standing: the A? of
+///   2.2 on a stopped ship's place is not built);
+/// - a ship starting to ping, the first time or after any stop, is heard one
+///   [`ping_interval`] later (at that moment's range and catch), then every interval; a ship
+///   that stopped for want of any contact of the boat holds her countdown where it stood
+///   and goes on from there once she has one again (A?);
+/// - each ping heard is a `PingHeard` with its loudness ([`ping_loudness`]), and "Enemy is
 ///   pinging us" (`Pinged`) comes with a heard ping at most every [`PING_REPORT_INTERVAL`]
 ///   (when the report is given is not settled by the specification; ours).
 pub fn ping_sounds(state: &mut SimState, events: &mut Vec<SimEvent>) {
@@ -59,14 +68,40 @@ pub fn ping_sounds(state: &mut SimState, events: &mut Vec<SimEvent>) {
             heard.push(c);
         }
     }
+    // Ships that stop for want of any contact of a player boat hold their countdown.
+    let lost: Vec<bool> = (0..state.sensors.acoustic.last_ping.len())
+        .map(|o| {
+            state.sensors.acoustic.last_ping[o].is_some()
+                && !heard.iter().any(|c| c.ship.index() == o)
+                && !players
+                    .iter()
+                    .any(|&b| crate::asw::escort::has_contact(state, UnitId(o as u32), b))
+        })
+        .collect();
     let acoustic = &mut state.sensors.acoustic;
-    for (o, last) in acoustic.last_ping.iter_mut().enumerate() {
-        if last.is_some() && !heard.iter().any(|c| c.ship.index() == o) {
-            *last = None;
+    let n = acoustic.last_ping.len();
+    acoustic.ping_paused.resize(n, None);
+    for (o, &lost) in lost.iter().enumerate().take(n) {
+        if acoustic.last_ping[o].is_none() || heard.iter().any(|c| c.ship.index() == o) {
+            continue;
+        }
+        if lost {
+            if acoustic.ping_paused[o].is_none() {
+                acoustic.ping_paused[o] = Some(tick);
+            }
+        } else {
+            // Any other stop: the interval starts afresh.
+            acoustic.last_ping[o] = None;
+            acoustic.ping_paused[o] = None;
         }
     }
     for c in heard {
         let o = c.ship.index();
+        // A held countdown goes on from where it stood.
+        if let (Some(last), Some(paused)) = (acoustic.last_ping[o], acoustic.ping_paused[o]) {
+            acoustic.last_ping[o] = Some(Tick(last.0 + tick.0.saturating_sub(paused.0)));
+        }
+        acoustic.ping_paused[o] = None;
         let Some(last) = acoustic.last_ping[o] else {
             // The first ping comes one interval after the pinging starts.
             acoustic.last_ping[o] = Some(tick);
@@ -122,11 +157,16 @@ fn candidate(state: &SimState, look: &SonarLook) -> Option<Candidate> {
     let body = state.bodies[o];
     let keel = keel_depth(&body, state.damage.hull(ship).as_ref());
     let set = detection::active_sonar(a, o, keel)?;
-    // The ship's chosen target: the boat it hunts (none: no other boat chosen).
+    // The ship's chosen target: one of its contacts, the hunt's own first (2.2, "The chosen
+    // target" (A)). A ship hunting another boat does not ping this one; a ship with no
+    // contact of her never pings her.
     if let Some(v) = state.asw.escort(ship)
         && v.mode != crate::asw::EscortMode::Patrol
         && v.target.is_some_and(|t| t != boat)
     {
+        return None;
+    }
+    if !crate::asw::escort::has_contact(state, ship, boat) {
         return None;
     }
     let range = horizontal_hypot(state.bodies[p].position - body.position);
@@ -135,10 +175,11 @@ fn candidate(state: &SimState, look: &SonarLook) -> Option<Candidate> {
     }
     let above = look.strength > look.s;
     let held = a.sonar.get(o, p).is_some_and(|t| t.held);
+    // "Any other sensor": eyes, radar or hydrophone (2.2 (A), round 9: the enemy has no
+    // sensor that hears the boat's radar).
     let others = state.sensors.holds(ship, boat)
         || crate::asw::radar::fix(state, ship, boat).is_some()
-        || a.hydrophone_fix(ship, boat).is_some()
-        || state.sensors.intercept.fix(ship, boat).is_some();
+        || a.hydrophone_fix(ship, boat).is_some();
     let caught = held && (above || !others);
     (caught || above).then_some(Candidate {
         ship,

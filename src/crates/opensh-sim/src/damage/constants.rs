@@ -135,13 +135,6 @@ pub const ZONE_HP_SCALE: f64 = 2.5;
 /// the Normal preset (the shelling runs at 29 %, `notes/observed/crew/repair.md`). *Guess*:
 /// the data gives no amount (`open-values.md`).
 pub const REALISTIC_VULNERABILITY: f64 = 1.5;
-/// Share of a shock's effect (the record's `MinEF`..`MaxEF` × falloff) a compartment takes
-/// against its `Zones.cfg` `HitPoints`. *Fitted* to the observer, 2026-12-13
-/// (`notes/observed/combat/hazards.md`: the compartment nearest a stock charge at 4–5 m is
-/// badly holed, about 170–230 of its 200 points, and floods at nearly the full rate): the
-/// stock charge's 170–230 hole it 0.72–0.98, short of destruction, so the team can still
-/// stop it; a second close charge wrecks it. No data key relates the two scales.
-pub const SHOCK_ZONE_SHARE: f64 = 0.85;
 /// Time constant in which the crew stops a leak (s), at Normal damage-control efficiency
 /// (divided by the repair rate: the team's `crew::efficiency(.., Repair)`, at least
 /// [`LOCAL_REPAIR`]; 0 while rigged for silent running): the repair pace, "leaks shrink at

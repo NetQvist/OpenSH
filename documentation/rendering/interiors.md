@@ -180,7 +180,8 @@ the player can know or do: it shows only the flooding the damage screen already 
 - **Source** (`opensh_present::room_flood`): the room's compartment row of the damage screen
   (`opensh_sim::damage::CompartmentView`): the control room is `CommandRoom`, the radio room
   `CommunicationsRoom`; the share of its floodable volume and its leak mark. The conning
-  tower is no compartment of the simulation and stays dry (a question to the analysis team).
+  tower is no compartment of the simulation and never floods (twoteam/answers_round9_weapons.md
+  gfxflood (A): `Flotability` 0).
   Never more water than that share: the game passes it as `InteriorInput::flood`
   (`RoomFlood`; the option off passes a dry room, `Interiors::set_flood_water`).
 - **Level** (`interior/flood.rs`, `RoomShape`): the compartment's section is a circle whose

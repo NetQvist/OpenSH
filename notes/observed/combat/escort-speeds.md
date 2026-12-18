@@ -52,6 +52,20 @@ lost-contact time: 15.1 min in stock for every date and crew, 30.1 min with the 
 15 s, our guess) is now the order 0.5 m/s less the present speed, astern, while the salvo is
 out (4.5 (A)).
 
+Round 9 (twoteam/answers_round9_tactics.md confA1 AI 3.5, 3.8, 4.5 (A)): the hour and the
+20 minutes cap one plan, not the hunt; a plan that ends while the boat is remembered is
+followed by a new one, and the hunt ends only once the contact goes the lost-contact time
+undetected (stock 15 min, the packs 30 min). The analysis team's reading of the observer's
+"elite crews for hours" is repeated regains, each restarting the clock; no crew term is
+built, so the observation stays a question for the analysis team. The hedgehog brake now
+lasts only while the salvo leaves the launcher (our flight law: about 3 s for the stock
+launcher's figures), full astern, so the escort loses a few knots instead of nearly stopping
+(before: braking for as long as a bomb of the salvo was in the water). Not re-measured here:
+the escort runs of `real_asw` (left to the test run). The enemy's sensors also keep a catch
+only 3 s now (answers_round9_sensors.md confA1 AI 2.8 / 2.9 (A); before eyes and radar 60 s,
+the hydrophone 150 s), the hunt remembering the boat after that; how long an escort keeps
+turning on a boat that dived out of sight is not observed.
+
 ## Still to observe
 
 - Speeds of a hunting escort in the original by phase (the speed class in the sonar

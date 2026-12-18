@@ -87,6 +87,15 @@ and about 200 m with a static-thrust fit and a merchants' power ramp tuned to th
 observation and to the observer's rule of thumb, both removed). The observation above stays
 recorded; the spec suggests a cap explains it, but no data set holds one: a question for the
 analysis team.
+
+Specification used (round 9, 2026-12-19; twoteam/answers_round9_boat.md confB B 1.13 (A)):
+no added mass, the resistance from the power, and three throttle laws (an order's, the
+waypoints' fixed share, the group's station law). The alerted stock C2 flees on an order:
+13.2 kn 60 s after the alarm and about 466 m in 85 s (`real_shelling_merchant_gets_under_way`).
+A stock C2 from a stop told 7 kn (`real_merchants_c2_from_a_stop_by_law`): by an order 7.0 kn
+after 60 s and 285 m in 85 s, sailing her waypoints 4.2 kn and 148 m, keeping station 300 m
+behind a 7 kn group 11.5 kn and 425 m. The observation above (7 kn, about 200 m) stays
+recorded.
 - Hit rate and damage per hit of the merchant's gun; the dialog's effect on compression.
 
 # Torpedo hits, break-up and sinking (2026-12-12)

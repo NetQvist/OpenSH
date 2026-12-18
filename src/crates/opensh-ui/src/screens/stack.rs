@@ -582,27 +582,17 @@ impl ScreenStack {
     }
 }
 
-/// The message-box button slots used for `n` answers: two answers take the middle
-/// buttons, otherwise from the left (ours).
+/// The buttons the message box's `n` answers take, in order: the first `n` of its four that
+/// the layout places (the packs place two); [`place_dialog`] places them by their count.
 pub(crate) fn dialog_slots(ui: &Ui, n: usize) -> Vec<usize> {
-    // Buttons the layout places (the mods position only the first two).
-    let usable: Vec<usize> = (0..message::BUTTONS.len())
+    (0..message::BUTTONS.len())
         .filter(|&i| {
             ui.tree
                 .node(ItemId(message::BUTTONS[i]))
                 .is_some_and(|node| ui.tree.nodes[node].rect.is_some())
         })
-        .collect();
-    if usable.len() < message::BUTTONS.len() {
-        return usable.into_iter().take(n).collect();
-    }
-    // All four placed (stock): fewer answers use the middle ones (ours).
-    match n {
-        1 => vec![1],
-        2 => vec![1, 2],
-        3 => vec![0, 1, 2],
-        _ => vec![0, 1, 2, 3],
-    }
+        .take(n)
+        .collect()
 }
 
 /// The back button of a page: an item named `BackB` (every stock sub-page has one, a
@@ -613,62 +603,71 @@ pub(super) fn is_back_button(ui: &Ui, id: ItemId) -> bool {
         .is_some_and(|n| find::is_named(&ui.tree, n, "backb"))
 }
 
-/// Places the message box on its page's canvas in `state` before it is drawn (ours): the
-/// box (its frame, `0x10000002`; without one, the union of its parts) centred on the
-/// canvas, so it sits in the middle of the screen; and, where the layout places fewer
-/// than four buttons (the packs place two at the box's left), the shown answers centred
-/// under the box as stock's middle buttons are. The layout puts stock's box near the
-/// centre of the 1024x768 canvas, but GWX's at the canvas origin, half off the canvas:
-/// moved after drawing, it kept the page's cut (the frame's left and bottom edges lost).
-/// Every part keeps its place in the box as the set's layout gives it.
+/// Where the message box's group stands: (320, 300) of the 1024 × 768 layout counted from
+/// the bottom, whatever the layout's `Pos` (twoteam/behaviour_spec_two_team.md 4.4 "The
+/// question box" (A)). On a larger canvas the 1024 × 768 area is its middle (*ours*; the
+/// original runs its interface at 1024 × 768).
+pub const DIALOG_POINT: (f32, f32) = (320.0, 300.0);
+/// The buttons' top above the group's point (4.4 (A); each 64 × 32, as every set's layout
+/// has them).
+pub const DIALOG_BUTTON_TOP: f32 = 33.0;
+/// The buttons' x from the group's point by their number, one to four (4.4 (A)).
+pub const DIALOG_BUTTON_X: [&[f32]; 4] = [
+    &[96.0],
+    &[63.0, 129.0],
+    &[31.0, 96.0, 161.0],
+    &[-1.0, 64.0, 128.0, 193.0],
+];
+
+/// Places the message box on its page's canvas in `state` before it is drawn, by the
+/// original's fixed rule (twoteam/behaviour_spec_two_team.md 4.4 "The question box" (A)):
+/// the group at [`DIALOG_POINT`], every part keeping its layout offset from it (stock's box
+/// x 300-596, lines 326-468 from the top; GWX's layout puts the group at the canvas origin
+/// and is moved there too); the shown answers placed afresh by their number
+/// ([`DIALOG_BUTTON_X`], top [`DIALOG_BUTTON_TOP`] above the point);
+/// the title and the text never shrunk (`UiState::set_text_boxed`).
 pub(crate) fn place_dialog(ui: &Ui, state: &mut UiState) {
     let tree = &ui.tree;
     let Some(group) = tree.node(ItemId(message::GROUP)) else {
         return;
     };
-    // Canvas rectangles before any shift.
-    let rect_of = |id: u32| tree.node(ItemId(id)).and_then(|n| tree.nodes[n].rect);
-    let parts = || {
-        tree.subtree(group)
-            .into_iter()
-            .filter(|&n| n != group)
-            .filter_map(|n| {
-                let r = tree.nodes[n].rect?;
-                (r.w > 0.0 && r.h > 0.0 && state.is_visible(tree.layout.items[n].id)).then_some(r)
-            })
-    };
-    let Some(frame) = rect_of(message::FRAME).or_else(|| {
-        parts().reduce(|a, b| {
-            let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
-            let (x1, y1) = (a.right().max(b.right()), a.bottom().max(b.bottom()));
-            crate::tree::Rect::new(x0, y0, x1 - x0, y1 - y0)
-        })
-    }) else {
+    let Some(at) = tree.nodes[group].rect else {
         return;
     };
     let canvas = tree.canvas(group);
-    let dx = canvas.width * 0.5 - (frame.x + frame.w * 0.5);
-    let dy = canvas.height * 0.5 - (frame.y + frame.h * 0.5);
+    // The 1024 × 768 area's corner on the canvas, y down.
+    let (ax, ay) = (
+        ((canvas.width - 1024.0) * 0.5).max(0.0),
+        ((canvas.height - 768.0) * 0.5).max(0.0),
+    );
+    let (px, py) = (ax + DIALOG_POINT.0, ay + 768.0 - DIALOG_POINT.1);
+    let (dx, dy) = (px - at.x, py - at.y);
     state.set_offset(ItemId(message::GROUP), Some((dx, dy)));
-    // The answers' row: centred under the box when the layout leaves the other buttons
-    // unplaced (stock's four placed buttons are already centred: the middle two).
-    let shown: Vec<(u32, crate::tree::Rect)> = message::BUTTONS
+    // The answers by their number, relative to the group's layout point (the group's shift
+    // moves them with it).
+    let shown: Vec<u32> = message::BUTTONS
         .iter()
-        .filter_map(|&b| Some((b, rect_of(b)?)))
+        .copied()
+        .filter(|&b| state.is_visible(ItemId(b)))
+        .filter(|&b| {
+            tree.node(ItemId(b))
+                .is_some_and(|n| tree.nodes[n].rect.is_some())
+        })
         .collect();
-    let answers: Vec<&(u32, crate::tree::Rect)> = shown
-        .iter()
-        .filter(|(b, _)| state.is_visible(ItemId(*b)))
-        .collect();
-    let row_dx = match (answers.first(), answers.last()) {
-        (Some(a), Some(b)) if shown.len() < message::BUTTONS.len() => {
-            frame.x + frame.w * 0.5 - (a.1.x + b.1.right()) * 0.5
-        }
-        _ => 0.0,
-    };
-    for &b in &message::BUTTONS {
-        state.set_offset(ItemId(b), Some((row_dx, 0.0)));
+    let xs = shown
+        .len()
+        .checked_sub(1)
+        .and_then(|k| DIALOG_BUTTON_X.get(k))
+        .copied()
+        .unwrap_or(&[]);
+    for (&b, &x) in shown.iter().zip(xs) {
+        let Some(r) = tree.node(ItemId(b)).and_then(|n| tree.nodes[n].rect) else {
+            continue;
+        };
+        let want = (at.x + x, at.y - DIALOG_BUTTON_TOP);
+        state.set_offset(ItemId(b), Some((want.0 - r.x, want.1 - r.y)));
     }
-    // The title is one line in stock's box; a longer warning shrinks to fit it.
-    state.set_text_fit(ItemId(message::TITLE), true);
+    for id in [message::TITLE, message::TEXT] {
+        state.set_text_boxed(ItemId(id), true);
+    }
 }

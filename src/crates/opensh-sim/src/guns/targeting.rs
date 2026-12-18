@@ -104,9 +104,13 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
     if row.mode[s] != FireMode::FireAtWill {
         return None;
     }
-    // A merchant holds fire until it is attacked (`ai::alarm`).
+    // A merchant holds fire until it is attacked (`ai::alarm`); a neutral one fires at once
+    // on an offender it holds (twoteam/ai_escorts_spec_two_team.md 1.3 (A);
+    // answers_round9_tactics confA1 AI 1.3 (A): while the offender's clock runs every neutral
+    // treats it as an enemy in every respect, whether or not it was attacked itself).
     if !player_side
         && kind == UnitKind::Ship
+        && state.units[id.index()].side != crate::state::Side::Neutral
         && matches!(&state.class_of(id).params, ClassParams::Ship(p) if p.is_merchant())
         && !state.ai.alerted(id)
     {

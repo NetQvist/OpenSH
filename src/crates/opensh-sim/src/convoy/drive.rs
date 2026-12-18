@@ -303,8 +303,41 @@ pub(super) fn steer_members(
             m.sonar_on = ping;
             state.sensors.acoustic.set_sonar_active(unit, ping);
         }
+        // A merchant near her station keeps it by the group's throttle law; an escort
+        // weaving and a ship far off running for her station carry out an order
+        // (twoteam/behaviour_spec_two_team.md 1.13 (A), round 9).
+        if !escort && err.length() <= cfg.rejoin_distance {
+            let law = station_throttle(f.velocity, err, body.speed);
+            state
+                .physics
+                .set_speed_law(unit, crate::physics::SpeedLaw::Station(law));
+        }
     }
     straggle
+}
+
+/// Throttle (0..1) per m/s of speed below the group's (twoteam/behaviour_spec_two_team.md
+/// 1.13 (A), round 9).
+pub const STATION_SPEED_GAIN: f64 = 1.0;
+/// Throttle per metre her station lies ahead of her (1.13 (A), round 9).
+pub const STATION_PLACE_GAIN: f64 = 0.01;
+
+/// A group member's throttle keeping station (twoteam/behaviour_spec_two_team.md 1.13 (A),
+/// round 9): [`STATION_SPEED_GAIN`] per m/s of her speed `speed` below the group's
+/// (`velocity`, the formation's: our groups have no leading ship), plus
+/// [`STATION_PLACE_GAIN`] per metre her station lies ahead of her along the group's path
+/// (`err`, from her to her station), held between 0 and full, with no share for her own
+/// speed. (A?: the spec's station is looked ahead along the leader's path by 200 s of his
+/// speed, at most 300 m; *our reading* takes that look-ahead as her steering's, the place
+/// error as her station's own.)
+pub fn station_throttle(velocity: DVec3, err: DVec3, speed: f64) -> f64 {
+    let lead = velocity.length();
+    let ahead = if lead > 1e-6 {
+        err.dot(velocity / lead)
+    } else {
+        0.0
+    };
+    (STATION_SPEED_GAIN * (lead - speed) + STATION_PLACE_GAIN * ahead).clamp(0.0, 1.0)
 }
 
 /// Whether convoy `ci` is alerted: one of its escorts hunts (the escort AI has it), or a

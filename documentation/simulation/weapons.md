@@ -205,15 +205,19 @@ the straight run is half the set leg, the later ones whole (2.20 (A)).
   starts after the larger of the class's `straight_run` (data: 300 m in every set) and 400 m
   (`pattern::HOMING_START`); before that it runs straight. Every 2 s (`LISTEN_INTERVAL`) it
   picks the loudest ship (`pattern::listen`): no cone and no fixed range; each ship and boat
-  afloat scores her loudness (her speed over her top speed on her present plant, a stopped
-  ship silent: A? for the measure) ÷ (1 + (distance ÷ 233 m)²), the distance taken to a point
+  afloat scores her loudness (`pattern::loudness`, 2.19 (A), round 9: her screws' push
+  against her main engine's rating ÷ about 67, taken at its steady value v²(1 + v) ÷ 67,
+  v in m/s, A? for that steady figure: 0.1 at 3 kt, 1 a little over 7 kt, 7.7 at 15 kt;
+  below 0.1 silent, so a stopped or creeping ship is not heard; no noise key; a boat the
+  same, dived or surfaced; a ship gathering way is not louder than one holding her speed,
+  as the item has it: not built, the screws' present push is not kept) ÷ (1 + (distance ÷ 233 m)²), the distance taken to a point
   a fifth of her length aft of her centre (A?), × a weight from 1 with the torpedo right
   astern of her to 0.2 right ahead of her, × a weight from 1 for a ship dead ahead of the
   torpedo to 0.1 right astern of it (smooth half-cosines); the best above 0.1 is chosen. It
   does not steer at her: until the next listen it turns at its full rate (the 95 m circle)
   towards the side she lies on; dead ahead (within 0.1°, *ours*) or none chosen leaves its
   heading. So it weaves onto the loudest ship's stern quarter. The firing boat counts once the
-  torpedo is armed (2.19: nothing excludes her). No decoys yet. The acoustic classes are 1943+ in `Basic.cfg`
+  torpedo is armed (2.19 (A), round 9: she is heard as soon as it homes). No decoys yet. The acoustic classes are 1943+ in `Basic.cfg`
   (`notes/content/rules/boats.md`), outside the 1940 slice; implemented behind the class
   type.
 - Straight run (FaT, LuT): the TDC dial; automatic (dial unset) = the TDC solution's run

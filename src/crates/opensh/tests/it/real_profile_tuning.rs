@@ -78,6 +78,13 @@ fn real_profile_tuning_oae() {
         assert_eq!(w.past_max, opensh_sim::tuning::WindPastMax::Redraw);
         assert_eq!(w.least_wind, None);
         assert!(!t.wind_cuts_orders);
+        // The environment data's wind rates, 0.01 m/s and 0.01° per game second (5.1 (A),
+        // round 9).
+        let (a, b) = w.wind_rates.expect("wind rates");
+        assert!(
+            (a - 0.01).abs() < 1e-6 && (b - 0.01).abs() < 1e-6,
+            "{a} {b}"
+        );
         // Main.cfg's caps.
         assert_eq!(t.attention.enemy_detected, 8);
         assert_eq!(t.attention.order_completed, 8);
@@ -137,6 +144,13 @@ fn real_profile_tuning_gwx() {
         assert_eq!(w.past_max, opensh_sim::tuning::WindPastMax::Fold);
         assert_eq!(w.least_wind, Some(3.0));
         assert!(t.wind_cuts_orders);
+        // The environment data's wind rates, 0.01 m/s and 0.01° per game second (5.1 (A),
+        // round 9).
+        let (a, b) = w.wind_rates.expect("wind rates");
+        assert!(
+            (a - 0.01).abs() < 1e-6 && (b - 0.01).abs() < 1e-6,
+            "{a} {b}"
+        );
         // No global tuning file: no moon multiplier, no night fog distances.
         assert!(t.sensor_factors.is_empty());
     }

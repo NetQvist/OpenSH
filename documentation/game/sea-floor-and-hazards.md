@@ -62,10 +62,14 @@ the walls of the harbours' placed library pieces, exactly as they are drawn
   |y| ≤ 0.9, `FLAT`) gives a segment at each level it spans, facing the way the mesh's own
   normals say. A face whose front (0.25 m out, `FRONT`) lies inside another mesh at the same
   level faces no water and is dropped (two quay blocks side by side, a pier joining a
-  quay). One face's pieces at a level are joined, and its segments at consecutive levels
+  quay; the ray test of "inside" looks only at the other mesh's segments in its 2 m band,
+  `BAND`). One face's pieces at a level are joined end to end (ends within 1 cm,
+  `JOIN_TOL`, found through a grid of such cells), and its segments at consecutive levels
   with the same ends make one wall from half a step under the lowest to half a step over
   the highest, within the mesh's height. Kiel: stock 3778 walls (0.25 s to build), GWX
-  10249 (1.1–1.7 s); a quay block stands from −30.5 m to 6.4 m.
+  10249 (1.1–1.7 s); Lorient: stock 4908 (0.12 s), OAE 186408 from 4 million segments
+  (3.3 s); Brest: stock 3714 (0.2 s), OAE 368724 from 9 million segments (about 50 s, nearly
+  all of it the "inside" test); a quay block stands from −30.5 m to 6.4 m.
 - *When*: a harbour is asked of the `quays` builder thread once a hull comes within 20 km
   of its anchor (`PREPARE`) and kept; a hull within 10 km (`REACH`, *ours*: the largest
   placement file reaches about 7 km) waits for it, so the walls never depend on how fast

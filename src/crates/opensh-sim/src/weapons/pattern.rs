@@ -253,6 +253,24 @@ pub fn steer(
     wrap_pi(*course - body.heading).clamp(-limit, limit)
 }
 
+/// The loudness scale: a ship's steady loudness is v²(1 + v) ÷ this (v in m/s;
+/// twoteam/behaviour_spec_two_team.md 2.19 (A), round 9: about 67).
+pub const LOUDNESS_SCALE: f64 = 67.0;
+/// A ship or boat below this loudness is not heard at all (2.19 (A), round 9).
+pub const LOUDNESS_FLOOR: f64 = 0.1;
+
+/// The loudness of a ship or boat at `speed` m/s through the water
+/// (twoteam/behaviour_spec_two_team.md 2.19 (A), round 9): her screws' present push against
+/// her main engine's rating ÷ about 67, which at a steady speed is v²(1 + v) ÷ 67 (A? for
+/// that steady figure; OpenSH takes it at every speed, so a ship gathering way is no louder
+/// than one holding it): 0.1 at 3 kt, 1 a little over 7 kt, 7.7 at 15 kt; below
+/// [`LOUDNESS_FLOOR`] silent. A boat counts the same, dived or surfaced. No noise key.
+pub fn loudness(speed: f64) -> f64 {
+    let v = speed.abs();
+    let l = v * v * (1.0 + v) / LOUDNESS_SCALE;
+    if l < LOUDNESS_FLOOR { 0.0 } else { l }
+}
+
 /// The point a seeker takes a ship's distance to: [`SCREW_AFT`] of her length aft of her
 /// centre.
 fn screw_point(body: &Body, hull: &super::run::Hull) -> DVec3 {
@@ -370,6 +388,22 @@ mod tests {
         );
         // The shooter only once armed.
         assert_eq!(listen(&torpedo, UnitId(1), false, &[away]), None);
+    }
+
+    #[test]
+    fn loudness_follows_the_steady_push() {
+        let kt = 1852.0 / 3600.0;
+        assert_eq!(loudness(2.5 * kt), 0.0);
+        assert!(
+            (loudness(15.0 * kt) - 7.7).abs() < 0.1,
+            "{}",
+            loudness(15.0 * kt)
+        );
+        assert!(
+            (loudness(7.2 * kt) - 1.0).abs() < 0.1,
+            "{}",
+            loudness(7.2 * kt)
+        );
     }
 
     #[test]

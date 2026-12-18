@@ -213,13 +213,24 @@ fn burning_oil_lasts_the_handed_over_life() {
 }
 
 #[test]
-fn a_burning_ship_is_seen_farther_at_night() {
-    // Farthest range (km) at which the surfaced boat gains the ship in 3 min at night.
-    let seen_from = |lit: bool| {
+fn a_burning_ship_is_seen_farther_at_night_where_her_fire_carries_a_light() {
+    // Farthest range (km) at which the surfaced boat gains the ship in 3 min at night. A fire
+    // lights only where its effect carries a light in the data (answers_round9_sensors
+    // gfxflood r7 AI 2.4 (A): OAE's big fire, 2.7 m above the effect; stock's and GWX's
+    // fires none).
+    let oae = opensh_sim::sensors::firelight::FireLights {
+        big: Some(opensh_sim::sensors::firelight::FireLight {
+            height: 2.7,
+            range: Some(300.0),
+        }),
+        ..Default::default()
+    };
+    let seen_with = |lights: opensh_sim::sensors::firelight::FireLights, lit: bool| {
         (1..=20)
             .rev()
             .find(|km| {
                 let (mut state, target) = scenario(4, tanker());
+                state.sensors.fire_lights = lights;
                 state.sensors.environment.daylight = 0.0;
                 let boat = state.player().unwrap();
                 state.bodies[boat.index()].position = DVec3::new(0.0, 0.0, f64::from(*km) * 1000.0);
@@ -233,9 +244,12 @@ fn a_burning_ship_is_seen_farther_at_night() {
             })
             .unwrap_or(0)
     };
-    let (dark, lit) = (seen_from(false), seen_from(true));
+    let (dark, lit) = (seen_with(oae, false), seen_with(oae, true));
     println!("night: tanker seen from {dark} km dark, {lit} km burning");
     assert!(lit > dark, "{lit} vs {dark}");
+    // No light in the data: the fire lights nothing.
+    let none = opensh_sim::sensors::firelight::FireLights::default();
+    assert_eq!(seen_with(none, true), seen_with(none, false));
 }
 
 #[test]

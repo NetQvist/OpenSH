@@ -433,22 +433,23 @@ fn cut(p: &[Vec3; 3], y: f64) -> Option<(DVec2, DVec2)> {
 }
 
 /// Drops the cuts whose front lies inside another mesh at the same level (parity of the
-/// crossings of a ray along +x with that mesh's cuts).
+/// crossings of a ray along +x with that mesh's cuts). Each mesh's cuts at a level are
+/// sorted into bands [`BAND`] deep across the ray, so a ray tests only the cuts of its band.
 fn drop_hidden(cuts: Vec<Cut>, spans: &[(f64, f64, DVec2, DVec2)]) -> Vec<Cut> {
-    // The cuts by level and mesh.
-    let mut by_level: HashMap<i32, HashMap<usize, Vec<usize>>> = HashMap::new();
+    // The cuts by level and mesh, in bands of z (the ray runs along x).
+    let mut by_level: HashMap<i32, HashMap<usize, Bands>> = HashMap::new();
     for (k, c) in cuts.iter().enumerate() {
         by_level
             .entry(c.level)
             .or_default()
             .entry(c.part)
-            .or_default()
-            .push(k);
+            .or_insert_with(|| Bands::new(spans[c.part].2.y))
+            .add(k, c);
     }
-    let inside = |q: DVec2, list: &[usize]| {
+    let inside = |q: DVec2, bands: &Bands| {
         let mut odd = false;
-        for &k in list {
-            let (a, b) = (cuts[k].a, cuts[k].b);
+        for &k in bands.at(q.y) {
+            let (a, b) = (cuts[k as usize].a, cuts[k as usize].b);
             if (a.y > q.y) != (b.y > q.y) {
                 let x = a.x + (q.y - a.y) / (b.y - a.y) * (b.x - a.x);
                 if x > q.x {
@@ -465,12 +466,12 @@ fn drop_hidden(cuts: Vec<Cut>, spans: &[(f64, f64, DVec2, DVec2)]) -> Vec<Cut> {
             let Some(level) = by_level.get(&c.level) else {
                 return true;
             };
-            !level.iter().any(|(&part, list)| {
+            !level.iter().any(|(&part, bands)| {
                 let (_, _, lo, hi) = spans[part];
                 part != c.part
                     && front.cmpge(lo).all()
                     && front.cmple(hi).all()
-                    && inside(front, list)
+                    && inside(front, bands)
             })
         })
         .collect();
@@ -480,8 +481,49 @@ fn drop_hidden(cuts: Vec<Cut>, spans: &[(f64, f64, DVec2, DVec2)]) -> Vec<Cut> {
         .collect()
 }
 
+/// The depth of [`Bands`] (m).
+const BAND: f64 = 2.0;
+
+/// One mesh's cuts at one level, by bands of z from the mesh's least z: each cut is in
+/// every band its z range touches.
+#[derive(Default)]
+struct Bands {
+    z0: f64,
+    bands: Vec<Vec<u32>>,
+}
+
+impl Bands {
+    fn new(z0: f64) -> Self {
+        Self {
+            z0,
+            bands: Vec::new(),
+        }
+    }
+
+    fn band(&self, z: f64) -> usize {
+        ((z - self.z0) / BAND).floor().max(0.0) as usize
+    }
+
+    fn add(&mut self, k: usize, c: &Cut) {
+        let (lo, hi) = (self.band(c.a.y.min(c.b.y)), self.band(c.a.y.max(c.b.y)));
+        if self.bands.len() <= hi {
+            self.bands.resize_with(hi + 1, Vec::new);
+        }
+        for band in &mut self.bands[lo..=hi] {
+            band.push(k as u32);
+        }
+    }
+
+    /// The cuts that may cross the line z = `z`.
+    fn at(&self, z: f64) -> &[u32] {
+        self.bands.get(self.band(z)).map_or(&[], Vec::as_slice)
+    }
+}
+
 /// Joins the cuts of one face at one level (same mesh and level, the same normal, end to
-/// end along one line) into one.
+/// end along one line) into one. Each cut grows at both ends by the cuts whose end lies
+/// within [`JOIN_TOL`] of its own (found through a grid of such cells, so a harbour of
+/// millions of cuts joins in linear time; a pairwise search took minutes for Lorient).
 fn join_along(mut cuts: Vec<Cut>) -> Vec<Cut> {
     cuts.sort_by_key(|c| (c.part, c.level));
     let mut out: Vec<Cut> = Vec::with_capacity(cuts.len());
@@ -492,30 +534,79 @@ fn join_along(mut cuts: Vec<Cut>) -> Vec<Cut> {
         while end < cuts.len() && (cuts[end].part, cuts[end].level) == key {
             end += 1;
         }
-        let mut group: Vec<Cut> = cuts[start..end].to_vec();
-        let mut joined = true;
-        while joined {
-            joined = false;
-            'outer: for i in 0..group.len() {
-                for j in (i + 1)..group.len() {
-                    if let Some(c) = join(&group[i], &group[j]) {
-                        group[i] = c;
-                        group.swap_remove(j);
-                        joined = true;
-                        break 'outer;
-                    }
-                }
-            }
-        }
-        out.extend(group);
+        join_group(&cuts[start..end], &mut out);
         start = end;
     }
     out
 }
 
+/// Two cut ends this close (m) meet.
+const JOIN_TOL: f64 = 0.01;
+
+/// The grid cell of a cut end for [`join_group`].
+fn end_cell(p: DVec2) -> (i64, i64) {
+    (
+        (p.x / JOIN_TOL).floor() as i64,
+        (p.y / JOIN_TOL).floor() as i64,
+    )
+}
+
+/// [`join_along`] for one mesh at one level: every cut not yet taken grows by the free
+/// cuts meeting its ends ([`join`]) until none does.
+fn join_group(group: &[Cut], out: &mut Vec<Cut>) {
+    let mut ends: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
+    for (k, c) in group.iter().enumerate() {
+        for p in [c.a, c.b] {
+            ends.entry(end_cell(p)).or_default().push(k as u32);
+        }
+    }
+    let mut taken = vec![false; group.len()];
+    // The free cuts with an end near `p` (its cell and the eight round it).
+    let near = |p: DVec2, taken: &[bool], found: &mut Vec<u32>| {
+        found.clear();
+        let (x, y) = end_cell(p);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                if let Some(list) = ends.get(&(x + dx, y + dy)) {
+                    found.extend(list.iter().copied().filter(|&k| !taken[k as usize]));
+                }
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
+    };
+    let mut found = Vec::new();
+    for k in 0..group.len() {
+        if taken[k] {
+            continue;
+        }
+        taken[k] = true;
+        let mut cut = group[k];
+        loop {
+            let mut grown = false;
+            for p in [cut.b, cut.a] {
+                near(p, &taken, &mut found);
+                if let Some((j, c)) = found
+                    .iter()
+                    .find_map(|&j| join(&cut, &group[j as usize]).map(|c| (j, c)))
+                {
+                    taken[j as usize] = true;
+                    cut = c;
+                    grown = true;
+                    break;
+                }
+            }
+            if !grown {
+                break;
+            }
+        }
+        out.push(cut);
+    }
+}
+
 /// Two cuts of one face that meet end to end on one line, as one.
 fn join(x: &Cut, y: &Cut) -> Option<Cut> {
-    const TOL: f64 = 0.01;
+    const TOL: f64 = JOIN_TOL;
     if x.normal.dot(y.normal) < 0.9999 {
         return None;
     }
@@ -602,4 +693,85 @@ pub fn install(state: &mut SimState, data: &Arc<LandData>) {
         quays.prepare(DVec2::new(b.x, b.z));
     }
     opensh_sim::collision::statics::set_source(state, Some(Arc::new(quays)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pairwise join the grid replaced: the first pair that joins, again until none.
+    fn join_pairwise(mut group: Vec<Cut>) -> Vec<Cut> {
+        let mut joined = true;
+        while joined {
+            joined = false;
+            'outer: for i in 0..group.len() {
+                for j in (i + 1)..group.len() {
+                    if let Some(c) = join(&group[i], &group[j]) {
+                        group[i] = c;
+                        group.swap_remove(j);
+                        joined = true;
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        group
+    }
+
+    fn sorted(mut v: Vec<Cut>) -> Vec<(i64, i64, i64, i64)> {
+        let r = |x: f64| (x * 1000.0).round() as i64;
+        let mut out: Vec<_> = v
+            .drain(..)
+            .map(|c| {
+                let (a, b) = if (r(c.a.x), r(c.a.y)) <= (r(c.b.x), r(c.b.y)) {
+                    (c.a, c.b)
+                } else {
+                    (c.b, c.a)
+                };
+                (r(a.x), r(a.y), r(b.x), r(b.y))
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// The grid joins the same faces as the pairwise search: a face cut into pieces in a
+    /// shuffled order (some reversed), a second face on the same line facing the other way,
+    /// a corner, and a gap.
+    #[test]
+    fn grid_join_matches_the_pairwise_join() {
+        let cut = |ax: f64, ay: f64, bx: f64, by: f64, n: DVec2| Cut {
+            a: DVec2::new(ax, ay),
+            b: DVec2::new(bx, by),
+            normal: n,
+            level: 0,
+            part: 0,
+        };
+        let north = DVec2::new(0.0, -1.0);
+        let south = DVec2::new(0.0, 1.0);
+        let east = DVec2::new(1.0, 0.0);
+        let mut cuts = Vec::new();
+        // A 10-piece face along x, pieces in a scrambled order, every third reversed.
+        for k in [3, 7, 0, 9, 5, 1, 8, 2, 6, 4] {
+            let (x0, x1) = (f64::from(k), f64::from(k + 1));
+            cuts.push(if k % 3 == 0 {
+                cut(x1, 0.0, x0, 0.0, north)
+            } else {
+                cut(x0, 0.0, x1, 0.0, north)
+            });
+        }
+        // The other side of the same line, in two pieces with a gap between.
+        cuts.push(cut(0.0, 0.0, 2.0, 0.0, south));
+        cuts.push(cut(2.5, 0.0, 4.0, 0.0, south));
+        // A corner: a face going up from the line's end, facing east.
+        cuts.push(cut(10.0, 0.0, 10.0, 3.0, east));
+        cuts.push(cut(10.0, 3.0, 10.0, 5.0, east));
+        // Ends a hair apart (within the tolerance) still meet.
+        cuts.push(cut(20.0, 0.0, 21.0, 0.0, north));
+        cuts.push(cut(21.004, 0.0, 22.0, 0.0, north));
+        let reference = sorted(join_pairwise(cuts.clone()));
+        let grid = sorted(join_along(cuts));
+        assert_eq!(grid, reference);
+        assert_eq!(grid.len(), 5, "{grid:?}");
+    }
 }

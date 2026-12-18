@@ -267,7 +267,10 @@ fn start_session(
         crate::session::start_at_hour(&mut scenario, h);
     }
     // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
-    let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
+    let mut weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
+    if let Some(start) = &args.start_weather {
+        weather = sky::weather_levels(start, weather.wind_heading_deg)?;
+    }
     // The weather (and the sea of its wind) starts here and changes by the scenario's
     // rules; the sensors see as far as the picture shows (the window does the same).
     let visibility = {

@@ -56,3 +56,27 @@ The chain before the fix:
 - Asked of the analysis team (`tools/local/twoteam/questions-for-analysis-team.md`,
   "ramfire"): whether a ship's hull armour stops a collision's blow on her hull, the unit of
   the figure, and whether a ram's blow ever reaches a rammer's magazine in the original.
+- Answered (twoteam/answers_round9_weapons.md ramfire, all four items (A)): the hull's own bar
+  (`ArmorLevel` × 4) does stop a collision's blow on the hull's hit points; the figure is
+  J/kg × 10 taken off `Hit_Points` as it stands (stock `DDJClass` into a stopped XXI at 15 kt:
+  97 and 140, the destroyer's under her bar of 120, so her hull is untouched, the boat losing
+  140 of 450); a ram can set off a rammer's magazine whose box lies within about 1.5 m of the
+  contact (a stock `[AmmoBunker]`, 50 hit points, armour -1); every tick the pair closes is a
+  new blow. OpenSH follows these since round 9 (2026-12-19). The zones now meet only their own
+  bars (none for armour -1, no fall-back to the hull's), so zones near the stem can take
+  damage they did not before.
+- Measured on OpenSH after the round-9 rules (2026-12-19, `real_collision_destroyer_rams_a_
+  type_xxi`, all three sets): the first blow matches the worked example (stock `DDJClass`
+  beam-on 15 kt: the boat 140 of 450, the destroyer under her bar). No rammer's magazine
+  went up in any set or case. A fire on the rammer remained in a few cases (stock
+  `DDJClass` beam-on 25 kt, GWX `DDJClass` 25 kt and `DDTribal` 20 kt): not from the ram's
+  first blow but from later touches while she lay against the boat, small blows (figures
+  0.1–0.6) on her side about 35 m from midships, where a `FireMedium` spot (20 hit points,
+  armour -1) lay at the contact and lit by 6.6. A first build of the per-tick blow made
+  dozens of large repeat blows (the closing speed was taken at the centres, without the
+  boat's sideways motion or the turn, and the energy as if each hull moved freely along the
+  normal); fixed by taking both at the contact point with each hull's own ways of answering.
+  The destroyer, still driving at her ordered speed, shoves the boat ahead and touches her
+  again each time the boat's sideways resistance slows her: up to 20–50 touches in 60 s,
+  each a figure or less, under the boat's hull bar in stock. Asked whether that is so in the
+  original (`questions-for-analysis-team.md`, "r9weap").

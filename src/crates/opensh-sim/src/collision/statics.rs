@@ -12,28 +12,34 @@
 //! hull's boxes (`hull`; the cfg box without them) against the walls near it. A box that a
 //! wall crosses, within both vertical spans, lies behind that wall's face by the depth of
 //! its deepest corner; the box's contact is its shallowest such wall (the face it least
-//! needs to leave), the hull's the deepest box's. The hull is pushed out along the wall's
-//! normal and takes the rule of a hull striking land (twoteam/behaviour_spec_two_team.md
-//! 6.18 (A), the sea bed and land): the bounce with its own `Rebound` (the structure does
-//! not move and has no `.zon` of its own), the friction along the face, both at the contact
-//! point (so a glancing blow turns her), and once per contact the energy of motion she
-//! loses × the set's `Collision Factor` ÷ her own mass as her figure, damaging above
-//! `DAMAGE_FLOOR` with the sea bed's charge per figure (`seabed::SEABED_CHARGE_PER_FIGURE`)
-//! on the zones whose boxes touch (`damage::hull_collision_hit`). The contact is reported
-//! as a `SeabedContact` (land) and ends [`seabed::CLEAR_MARGIN`] clear of every wall.
+//! needs to leave), the hull's the deepest box's. The hull is set back out along the wall's
+//! normal by that depth and takes the rule of a hull striking land, harbour works included
+//! (twoteam/behaviour_spec_two_team.md 6.18 (A), round 9, "The sea bed, land and harbour
+//! works"): the bounce with a fixed restitution of 0.4 ([`WALL_RESTITUTION`], not her
+//! `Rebound`), the friction along the face, both at the contact point (so a glancing blow
+//! turns her), and at every tick she closes on it the energy of motion she loses × the set's
+//! `Collision Factor` ÷ her own mass as her figure, damaging above `DAMAGE_FLOOR`
+//! (`damage::hull_collision_hit`: off her hit points against her armour bar, which land's
+//! blow mostly pierces, and on her zones as a small blast at the contact point). The contact
+//! is reported as a `SeabedContact` (a ground contact) and ends [`seabed::CLEAR_MARGIN`]
+//! clear of every wall.
 //!
-//! A unit already touching a wall when it is first tested (a ship moored alongside, a boat
-//! that starts in her pen, one that comes into play there) is exempt until it has once
-//! been clear.
+//! No unit is exempt: one overlapping a wall when first tested (a ship moored alongside) is
+//! set back out of it at once, with no blow unless she is moving into it. A ship (never a
+//! boat) that keeps taking blows, with no pause longer than [`GRIND_PAUSE`] ticks, for more
+//! than [`GRIND_HOLD`] s is held fast for good.
 
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3};
 
-use super::{FRICTION_SHARE, FRICTION_STOP, Prism, RESTITUTION, Shape, shape};
+use super::{
+    FRICTION_SHARE, FRICTION_STOP, Prism, Shape, apply_impulse, kinetic, point_velocity, response,
+    shape,
+};
 use crate::damage::{self, StruckZone};
 use crate::event::{SimEvent, SimEventKind};
-use crate::seabed::{CLEAR_MARGIN, SEABED_CHARGE_PER_FIGURE};
+use crate::seabed::CLEAR_MARGIN;
 use crate::state::{SimState, UnitId};
 
 /// Where the fixed structures are. Implementations must be deterministic (the same walls
@@ -87,6 +93,15 @@ impl StaticSource for WallList {
     }
 }
 
+/// Restitution of a hull against land and harbour works: fixed, not either `Rebound`
+/// (twoteam/behaviour_spec_two_team.md 6.18 (A), round 9).
+pub const WALL_RESTITUTION: f64 = 0.4;
+/// A ship grinding against a structure is held fast after taking blows for longer than this
+/// (s; 6.18 (A), round 9, "Held fast")...
+pub const GRIND_HOLD: f64 = 30.0;
+/// ... with no pause between blows longer than this many ticks ("about three updates").
+pub const GRIND_PAUSE: u64 = 3;
+
 /// The walls' contacts (saved with `collisions`).
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -94,11 +109,11 @@ pub struct WallContacts {
     /// Units touching a wall, or within [`CLEAR_MARGIN`] of one since their contact (id
     /// order).
     touching: Vec<UnitId>,
-    /// Units that touched a wall when first tested, until clear (id order).
-    exempt: Vec<UnitId>,
-    /// Units tested last tick (id order): a unit not among them is tested for the first
-    /// time.
-    tested: Vec<UnitId>,
+    /// Ships taking blows from a wall: (unit, tick of the first blow of the run, tick of the
+    /// last) (id order).
+    grinding: Vec<(UnitId, u64, u64)>,
+    /// Ships held fast for good (id order).
+    held: Vec<UnitId>,
 }
 
 impl WallContacts {
@@ -107,9 +122,9 @@ impl WallContacts {
         self.touching.binary_search(&id).is_ok()
     }
 
-    /// True while `id` is exempt (it touched a wall when first tested).
-    pub fn exempt(&self, id: UnitId) -> bool {
-        self.exempt.binary_search(&id).is_ok()
+    /// True once ship `id` is held fast against a structure for good.
+    pub fn held(&self, id: UnitId) -> bool {
+        self.held.binary_search(&id).is_ok()
     }
 }
 
@@ -261,7 +276,7 @@ pub(super) fn update(state: &mut SimState, walls: &mut Vec<Wall>, events: &mut V
         .filter(|&id| state.detail.full(id))
         .collect();
     let mut touching = Vec::new();
-    let mut exempt = Vec::new();
+    let tick = state.tick.0;
     for &id in &ids {
         let Some(s) = shape(state, &hulls, id) else {
             continue;
@@ -272,101 +287,123 @@ pub(super) fn update(state: &mut SimState, walls: &mut Vec<Wall>, events: &mut V
         if walls.is_empty() {
             continue;
         }
-        let first = log.tested.binary_search(&id).is_err();
-        let was_exempt = log.exempt.binary_search(&id).is_ok();
         let was_touching = log.touching.binary_search(&id).is_ok();
         match hit(&s, walls) {
             Some(h) => {
-                if first || was_exempt {
-                    exempt.push(id);
-                    continue;
-                }
                 touching.push(id);
-                resolve(state, &s, &h, !was_touching, events);
+                if resolve(state, &s, &h, !was_touching, events) && !s.submarine {
+                    grind(&mut log, id, tick);
+                }
             }
             None => {
-                if (was_exempt || was_touching) && near(&s, walls, CLEAR_MARGIN) {
-                    if was_exempt {
-                        exempt.push(id);
-                    } else {
-                        touching.push(id);
-                    }
+                if was_touching && near(&s, walls, CLEAR_MARGIN) {
+                    touching.push(id);
                 }
             }
         }
     }
+    // A run of blows ends after a pause; a ship past GRIND_HOLD in one run is held for good.
+    let hold = (GRIND_HOLD / crate::time::DT).round() as u64;
+    log.grinding
+        .retain(|&(_, _, last)| tick.saturating_sub(last) <= GRIND_PAUSE);
+    for &(id, first, _) in &log.grinding {
+        if tick.saturating_sub(first) > hold && log.held.binary_search(&id).is_err() {
+            let at = log.held.partition_point(|&h| h < id);
+            log.held.insert(at, id);
+        }
+    }
+    // Held ships stay where they are (A?: what follows for a ship stopped above water was
+    // not traced; whether one wholly under water is counted destroyed is left to her
+    // flooding: not built).
+    for &id in &log.held {
+        if let Some(b) = state.bodies.get_mut(id.index())
+            && state.units[id.index()].alive
+        {
+            b.speed = 0.0;
+            b.turn_rate = 0.0;
+        }
+    }
     log.touching = touching;
-    log.exempt = exempt;
-    log.tested = ids;
     state.collisions.walls = log;
     state.collisions.hulls = hulls;
 }
 
+/// Counts a blow on ship `id` at `tick` into its run of blows.
+fn grind(log: &mut WallContacts, id: UnitId, tick: u64) {
+    match log.grinding.binary_search_by_key(&id, |g| g.0) {
+        Ok(k) => log.grinding[k].2 = tick,
+        Err(k) => log.grinding.insert(k, (id, tick, tick)),
+    }
+}
+
 /// The hull leaves the wall and takes the rule of a hull striking land
-/// (twoteam/behaviour_spec_two_team.md 6.18 (A)).
-fn resolve(state: &mut SimState, s: &Shape, h: &WallHit, new: bool, events: &mut Vec<SimEvent>) {
+/// (twoteam/behaviour_spec_two_team.md 6.18 (A), round 9). True when she took a blow.
+fn resolve(
+    state: &mut SimState,
+    s: &Shape,
+    h: &WallHit,
+    new: bool,
+    events: &mut Vec<SimEvent>,
+) -> bool {
     let n = DVec3::new(h.normal.x, 0.0, h.normal.y);
-    // Out of the structure: the structure does not move.
+    // Set back out of the structure by the deepest overlap: the structure does not move.
     state.bodies[s.id.index()].position += n * h.depth;
-    let b = &state.bodies[s.id.index()];
-    let v = b.forward() * b.speed + DVec3::Y * b.vertical_speed;
+    // Her velocity at the contact point; she answers by the ways she can move (a ship along
+    // her heading and by turning, a submarine also sideways and up).
+    let v = point_velocity(state, s, h.point);
     let closing = v.dot(n);
     if closing >= 0.0 {
-        return;
+        return false;
     }
-    let m = s.mass;
-    // Her own `Rebound` (the structure has no collision data of its own).
-    let e = s.rebound.unwrap_or(RESTITUTION);
-    let j = (1.0 + e) * m * -closing;
+    let kn = response(state, s, h.point, n);
+    if kn.is_nan() || kn <= 1e-15 {
+        return false;
+    }
+    let e = WALL_RESTITUTION;
+    let j = (1.0 + e) * -closing / kn;
     let slide = v - n * closing;
     let slide_speed = slide.length();
-    let jt = (FRICTION_SHARE * j).min(FRICTION_STOP * m * slide_speed);
     let t = if slide_speed > 1e-9 {
         slide / slide_speed
     } else {
         DVec3::ZERO
     };
-    let impulse = n * j - t * jt;
-    let body = &mut state.bodies[s.id.index()];
-    // No sway state: the part along the heading changes the speed, the rest is lost.
-    body.speed += (impulse / m).dot(body.forward());
-    let lever = h.point - body.position;
-    let inertia = m * ((2.0 * s.half_length).powi(2) + (2.0 * s.bound.half.y).powi(2)) / 12.0;
-    if inertia > 0.0 {
-        body.turn_rate -= lever.cross(impulse).y / inertia;
-    }
-    if !new {
-        return;
-    }
-    // The energy of motion she loses (per kg: the structure's mass is unbounded).
-    let after_n = -e * closing;
-    let after_t = slide_speed - jt / m;
-    let lost = 0.5 * (closing * closing + slide_speed * slide_speed)
-        - 0.5 * (after_n * after_n + after_t * after_t);
-    // Her figure: the energy lost × the set's factor ÷ her own mass.
+    let kt = response(state, s, h.point, t);
+    let jt = if kt > 1e-15 {
+        (FRICTION_SHARE * j).min(FRICTION_STOP * slide_speed / kt)
+    } else {
+        0.0
+    };
+    let before = kinetic(state, s);
+    apply_impulse(state, s, h.point, n * j - t * jt);
+    // The energy of motion she loses, per kg (the structure's mass is unbounded).
+    let lost = (before - kinetic(state, s)) / s.mass;
+    // Her figure: the energy lost × the set's factor ÷ her own mass; every tick she closes
+    // is a new blow (6.18 (A), round 9), the ground contact reported once per contact.
     let figure = lost.max(0.0) * state.collisions.factor;
     let damaged = figure > super::DAMAGE_FLOOR;
-    events.push(SimEvent {
-        tick: state.tick,
-        kind: SimEventKind::SeabedContact {
-            unit: s.id,
-            speed: -closing,
-            damaged,
-        },
-    });
-    if !damaged {
-        return;
+    if new {
+        events.push(SimEvent {
+            tick: state.tick,
+            kind: SimEventKind::SeabedContact {
+                unit: s.id,
+                speed: -closing,
+                damaged,
+            },
+        });
     }
-    let zones: Vec<StruckZone> = super::struck_zones(s, &h.struck);
-    let charge = SEABED_CHARGE_PER_FIGURE * figure;
-    // Land pierces: no armour bar stops its blow on her zones (6.18 (A)).
+    if !damaged {
+        return false;
+    }
+    let zones: Vec<StruckZone> = super::struck_zones(s, &h.struck, h.point);
+    // Land's blow pierces the hull's armour + 1, drawn (6.18 (A), round 9).
     let blow = damage::CollisionBlow {
         effect: figure,
+        scale: 1.0,
         pierces: true,
     };
-    damage::hull_collision_hit(
-        state, s.id, h.point, charge, blow, &zones, WALL_SALT, events,
-    );
+    damage::hull_collision_hit(state, s.id, h.point, blow, &zones, WALL_SALT, events);
+    true
 }
 
 /// The damage roll's salt for a wall contact (`damage::hull_collision_hit`).

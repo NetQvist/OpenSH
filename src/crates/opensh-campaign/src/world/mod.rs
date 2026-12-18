@@ -44,7 +44,7 @@ pub use reports::{
 };
 pub use resupply::{
     DockKind, DockRefusal, OperationStep, ResupplyRules, ResupplyState, SupplyPoint, TankerSupply,
-    is_tanker, supply_points,
+    WorldOrder, end_page_base, is_tanker, supply_points, world_order,
 };
 
 /// The living world's per-set switches the data cannot express (the profile's

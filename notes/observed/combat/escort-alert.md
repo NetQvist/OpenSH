@@ -23,6 +23,10 @@
   torpedo hit within the data's lost-contact time); the alerting events and the alert's
   length are our choice (`documentation/simulation/escorts.md`, "Screen alert";
   `documentation/open-values.md`).
+- Round 9 (twoteam/answers_round9_sensors.md sonarsurface AI 2.2 (A)): a ship pings only a
+  boat she has a contact of (one of her sensors holds the boat, or she remembers her or took
+  her from another unit), so a screen escort whose sonar alone would give the boat a reading
+  does not ping until something has detected her. This agrees with the observation above.
 
 ## Still to observe
 

@@ -229,6 +229,7 @@ fn the_packs_change_on_their_own_rules() {
         past_max: WindPastMax::Redraw,
         storm_end: true,
         least_wind: None,
+        wind_rates: None,
     };
     let w = DynamicWeather::new(levels(0, 1, 0, 8.0), WeatherRules::patrol())
         .with_region(Some(0), Some(1));
@@ -245,7 +246,8 @@ fn the_packs_change_on_their_own_rules() {
     for d in changes.windows(2) {
         assert!((d[1] - d[0] - 19.0).abs() < 0.2, "{changes:?}");
     }
-    // GWX: no wind under 3 m/s, whatever the walk.
+    // GWX: no wind under 3 m/s but what a fold leaves (the floor comes first, 5.1 (A),
+    // round 9).
     let gwx = WeatherRule {
         random_first: true,
         past_max: WindPastMax::Fold,
@@ -262,8 +264,13 @@ fn the_packs_change_on_their_own_rules() {
         let r = |salt: u64| roll(8, n, salt);
         let now = Tick(n * 3600 * u64::from(TICKS_PER_SECOND));
         let (l, w) = change::walk_step(&from, walk, &gwx, 3.0, now, &r);
-        assert!(l.wind_speed >= 3.0 && l.wind_speed <= MAX_WIND, "{l:?}");
-        folded += u32::from(w.folds > walk.folds);
+        // A fold (a new storm's stamp restarts the count first).
+        let fold = w.folds > walk.folds || (w.folds == 1 && w.storm_start != walk.storm_start);
+        assert!(
+            (fold || l.wind_speed >= 3.0) && l.wind_speed <= MAX_WIND,
+            "{l:?}"
+        );
+        folded += u32::from(fold);
         assert!(w.folds <= STORM_FOLDS);
         (from, walk) = (l, w);
     }
@@ -277,9 +284,102 @@ fn the_packs_change_on_their_own_rules() {
     walk = w;
     let (l, w) = change::walk_step(&storm, walk, &oae, WIND_FLOOR, Tick(0), &r);
     assert_eq!(w.rain_changes, 2);
-    // From a clear sky the clouds step at most three levels, so rain may not come back
-    // until overcast again; the walk starts from 0..3 m/s.
+    // The walk starts from a whole 0..3 m/s (plus the overcast wind), the clouds walk from
+    // where they stand.
     assert!(l.wind_speed <= STORM_END_WIND + WIND_WALK + OVERCAST_WIND + 1e-9);
+}
+
+#[test]
+fn round_9_storms_and_the_floor() {
+    // twoteam/behaviour_spec_two_team.md 5.1 (A), round 9.
+    let oae = WeatherRule {
+        storm_end: true,
+        past_max: WindPastMax::Redraw,
+        ..WeatherRule::default()
+    };
+    let storm = levels(3, 2, 2, 15.0);
+    // OAE: the 2nd to 5th counted rain changes end the storm, the 6th not, the 7th again;
+    // a change without rain leaves the count.
+    let mut walk = Walk::default();
+    let mut ends = Vec::new();
+    for n in 1..=7u64 {
+        let r = |salt: u64| roll(5, n, salt);
+        let (_, w) = change::walk_step(&storm, walk, &oae, WIND_FLOOR, Tick(n), &r);
+        ends.push(w.rain_changes);
+        walk = w;
+    }
+    assert_eq!(ends, vec![1, 2, 3, 4, 0, 1, 2]);
+    let dry = levels(0, 0, 0, 5.0);
+    let r = |salt: u64| roll(5, 9, salt);
+    assert_eq!(
+        change::walk_step(&dry, walk, &oae, WIND_FLOOR, Tick(9), &r)
+            .1
+            .rain_changes,
+        2
+    );
+    // The low start keeps the cloud: under a storm's overcast the cloud walks from 2.
+    let low_start_clouds: Vec<i64> = (1..400u64)
+        .map(|n| {
+            let r = |salt: u64| roll(6, n, salt);
+            let w = Walk {
+                rain_changes: 1,
+                ..Walk::default()
+            };
+            change::walk_step(&storm, w, &oae, WIND_FLOOR, Tick(n), &r)
+                .0
+                .clouds
+        })
+        .collect();
+    assert!(low_start_clouds.iter().filter(|&&c| c == 2).count() > 100);
+    // GWX: the stamp comes one change after the rain came; before it every walk past 15
+    // goes to 3 m/s.
+    let gwx = WeatherRule {
+        past_max: WindPastMax::Fold,
+        least_wind: Some(3.0),
+        ..WeatherRule::default()
+    };
+    let r = |salt: u64| roll(7, 1, salt);
+    let (_, w) = change::walk_step(&dry, Walk::default(), &gwx, 3.0, Tick(1), &r);
+    assert_eq!(w.storm_start, None);
+    let (_, w) = change::walk_step(&storm, w, &gwx, 3.0, Tick(2), &r);
+    assert_eq!(w.storm_start, Some(Tick(2)));
+    let (_, w) = change::walk_step(&storm, w, &gwx, 3.0, Tick(3), &r);
+    assert_eq!(w.storm_start, Some(Tick(2)), "stamped once");
+    // The floor first, then the overcast wind: a fall far below zero under overcast ends at
+    // the floor plus 7.5 (stock).
+    let stock = WeatherRule::default();
+    for n in 1..2000u64 {
+        let r = |salt: u64| roll(8, n, salt);
+        let from = levels(1, 2, 0, 0.5);
+        let (l, _) = change::walk_step(&from, Walk::default(), &stock, WIND_FLOOR, Tick(n), &r);
+        if l.clouds == 2 {
+            assert!(l.wind_speed >= WIND_FLOOR + OVERCAST_WIND - 1e-9, "{l:?}");
+        }
+    }
+    // The level step: −4..+4 cut towards zero.
+    assert_eq!(change::level_step(0.0), -3);
+    assert_eq!(change::level_step(0.13), -2);
+    assert_eq!(change::level_step(0.5), 0);
+    assert_eq!(change::level_step(0.99), 3);
+}
+
+#[test]
+fn the_data_rates_slow_the_wind() {
+    // 0.01 m/s and 0.01 degrees per game second (every set's data, 5.1 (A), round 9): 0 to
+    // 15 m/s in 1500 s.
+    let calm = Conditions::settled(&levels(0, 0, 0, 0.0));
+    let storm = Conditions::settled(&levels(0, 0, 0, 15.0));
+    let mut c = calm;
+    for _ in 0..1499 {
+        c.advance_at(&storm, 1.0, (0.01, 0.01));
+    }
+    assert!(
+        c.wind_speed < 15.0 && c.wind_speed > 14.9,
+        "{}",
+        c.wind_speed
+    );
+    c.advance_at(&storm, 1.0, (0.01, 0.01));
+    assert!((c.wind_speed - 15.0).abs() < 1e-9);
 }
 
 #[test]

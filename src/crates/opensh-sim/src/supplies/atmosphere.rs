@@ -15,7 +15,10 @@
 //!   the bottles used stay used.
 //!
 //! When the air reaches its end (stock: the type's hours; the packs: the bottles' end) every
-//! man aboard is lost at once (7.8 (A)); nothing harms the men before that moment.
+//! man aboard is lost at once (7.8 (A)); nothing harms the men before that moment. The air
+//! rule ends nothing else: the value is held at its end, "Can't breathe!" comes again at
+//! every step while submerged, and the boat stays with every station empty (7.8 (A), round
+//! 9).
 
 /// Normal oxygen content of the air (percent).
 pub const O2_NORMAL: f64 = 21.0;
@@ -28,13 +31,14 @@ pub const O2_BOTTLED: f64 = 17.0;
 pub const AIR_STEP: f64 = 600.0;
 
 /// Stock: hours of air from the last surfacing, by boat type (II, VII, IX, XXI; the crew
-/// layout's type). twoteam/crew_spec_two_team.md 7.7 (A; A? which row is which type, read as
-/// the career's order II, VII, IX, XXI).
+/// layout's type). twoteam/crew_spec_two_team.md 7.7 (A). The row is the boat's family,
+/// `Basic.cfg` `[SUBMARINE0..3]` (`crew::data::BoatLayout::for_class`): II = IIA, IID; VII =
+/// VIIB, VIIC, VIIC/41, VIIC/42; IX = IXB, IXC, IXC/40, IXD2; XXI (7.7 (A), round 9).
 pub const STOCK_AIR_HOURS: [f64; 4] = [30.0, 36.0, 40.0, 46.0];
 /// The packs: hours of renewable air at the reference crew and a factor of 1, by boat type
 /// (II, VII, IX, XXI); the set's `RenewableFactor` stretches them (OAE 3.5: about 19 / 22 /
 /// 24½ / 27 h; GWX 2: about 11 / 12½ / 14 / 15½ h). twoteam/crew_spec_two_team.md 7.7 (A;
-/// values fixed in the packs' patch, no data key; A? for the type rows).
+/// values fixed in the packs' patch, no data key; the rows by family as [`STOCK_AIR_HOURS`]).
 pub const PACK_RENEWABLE_HOURS: [f64; 4] = [5.5, 6.25, 7.0, 7.75];
 /// The packs: hours of bottles at the reference crew and a factor of 1, by boat type; the
 /// set's `BottledFactor` stretches them (OAE 1: about 35 / 44 / 49 / 98 h; GWX 2.5: about
@@ -100,7 +104,9 @@ impl AirModel {
     }
 }
 
-/// The table row of boat type `t` (0..3), the VII for any other.
+/// The table row of boat type `t` (0..3), the VII for any other: a boat in no family (the
+/// packs' XXIII, a career boat in no set) takes the VII's row (*ours*; 7.7 A? for a single
+/// mission's boat outside the families).
 fn type_row(t: usize) -> usize {
     if t < 4 { t } else { 1 }
 }
@@ -145,17 +151,18 @@ impl Default for Atmosphere {
 
 impl Atmosphere {
     /// Runs the step clock for `dt` seconds; at each full [`AIR_STEP`] the air is used one
-    /// step (`using`: submerged with `LimitedO2` on) or reset. Returns true when the air
-    /// reached its end in this call.
+    /// step (`using`: submerged with `LimitedO2` on) or reset. Returns true when a step in
+    /// this call ended with the air at its end: the step that spends it and every step
+    /// after it while submerged ("Can't breathe!" every 10 minutes; twoteam/
+    /// crew_spec_two_team.md 7.8 (A), round 9).
     pub fn tick(&mut self, model: AirModel, b: &Breathing, using: bool, dt: f64) -> bool {
         self.clock += dt.max(0.0);
         let mut spent = false;
         while self.clock >= AIR_STEP {
             self.clock -= AIR_STEP;
             if using {
-                let before = self.spent(model);
                 self.use_step(model, b);
-                spent |= !before && self.spent(model);
+                spent |= self.spent(model);
             } else {
                 self.reset();
             }
@@ -320,6 +327,21 @@ mod tests {
         assert_eq!(a.used, 0.9);
         a.tick(m, &vii(None, 1.0), false, 1.0);
         assert_eq!(a.used, 0.0);
+    }
+
+    #[test]
+    fn spent_air_is_called_again_every_step_while_submerged() {
+        // "Can't breathe!" every 10 minutes submerged once the air is spent, never on the
+        // surface (twoteam/crew_spec_two_team.md 7.8 (A), round 9).
+        let m = AirModel::Stock;
+        let mut a = Atmosphere {
+            used: 1.0,
+            ..Atmosphere::default()
+        };
+        assert!(a.tick(m, &vii(None, 1.0), true, AIR_STEP));
+        assert!(!a.tick(m, &vii(None, 1.0), true, AIR_STEP - 1.0));
+        assert!(a.tick(m, &vii(None, 1.0), true, 1.0));
+        assert!(!a.tick(m, &vii(None, 1.0), false, AIR_STEP));
     }
 
     #[test]

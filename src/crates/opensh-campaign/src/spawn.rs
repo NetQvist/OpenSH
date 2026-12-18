@@ -80,6 +80,8 @@ pub struct SpawnGroup {
     pub key: GroupKey,
     /// Template name (`GroupName`, or the unit name of a stand-alone unit).
     pub name: String,
+    /// A stand-alone `[Unit n]` of its layer (a group of one), not a `[Group n]`.
+    pub standalone: bool,
     /// Category.
     pub category: GroupCategory,
     /// When this instance started (spawn time of a random instance, entry time of a

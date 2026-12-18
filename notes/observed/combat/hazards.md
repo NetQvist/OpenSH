@@ -222,6 +222,18 @@ account above (one close charge does not sink her, the neighbours take a smaller
 account stays as recorded and the disagreement is on the analysis team's question list
 (confA2).
 
+Specification used (2026-12-19, round 9): twoteam/answers_round9_weapons.md confB B 6.5 (A;
+A? reconciliation) settles that each room takes its share against its whole `HitPoints`, holed
+as much, the boxes not shortened: a stock charge 4.5 m abeam a room does 170–230 to it (0.85
+to whole) and 134–182 to each neighbour, three rooms leaking. OpenSH drops the fitted 0.85 share
+(`SHOCK_ZONE_SHARE`) for the whole share: the mean charge at 4.5 m now makes the room whole, and
+the test `one_close_charge_answered_at_once_surfaces_heavy` moves the charge to 5.5 m (0.85 of
+the room), where the boat at 30 m surfaces after about 7 minutes with three rooms leaking. The
+item also reads the rooms' `Armor Level` -1 as no bar; OpenSH keeps the hull's bar for the
+rooms under a charge (6.5's round-5 rule), because without it a dozen charges at 20 m (each
+about 0.19 of a room) wreck every room, against the account above that they leave the boat
+untouched. Both disagreements are on the analysis team's question list (r9weap).
+
 ### A close charge's jolt (the observer, 2026-12-12)
 
 - When a charge goes off close to the dived boat she **lurches**, then gets **a couple of
@@ -233,6 +245,12 @@ nearest point, then a push 1.5 times as large the other way 0.3–0.5 s later an
 times back 0.6–0.8 s after the blast. OpenSH now follows the item (`asw::jolt_boats`,
 `JOLT_AFTER`); the observed "smaller" later kicks disagree with its larger ones and are on the
 analysis team's question list (confA2).
+
+Specification used (2026-12-19, round 9): twoteam/answers_round9_weapons.md confA2 B 2.17 (A)
+makes the 1.5 the size of the push itself and the first push's speed change the impulse ÷ the
+hull's mass in long tons; OpenSH now takes the heave from that (stock 1000 at a dived VIIC's
+hull: about 1.15 m/s, against the earlier guessed 0.6 m/s). The item leaves the observed
+"smaller" kicks unreconciled (A?); the observation stays as recorded.
 
 ## Harbour nets
 

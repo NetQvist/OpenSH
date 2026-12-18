@@ -72,6 +72,21 @@ fn run_surfaced(state: &mut SimState, boat: UnitId, seconds: f64) -> Vec<SimEven
     run(state, seconds)
 }
 
+/// Runs until `ship`'s sonar holds `boat` (at most 180 s), then `then` seconds more: a ship
+/// pings only a boat she has a contact of (2.2, "The chosen target" (A)).
+fn run_until_caught(state: &mut SimState, ship: UnitId, boat: UnitId, then: f64) -> Vec<SimEvent> {
+    let mut events = Vec::new();
+    for _ in 0..180 {
+        if state.sensors.acoustic.sonar_fix(ship, boat).is_some() {
+            break;
+        }
+        events.extend(run(state, 1.0));
+    }
+    assert!(state.sensors.acoustic.sonar_fix(ship, boat).is_some());
+    events.extend(run(state, then));
+    events
+}
+
 /// Seconds of the events matching `f`.
 fn times(events: &[SimEvent], f: impl Fn(&SimEventKind) -> bool) -> Vec<f64> {
     events
@@ -131,18 +146,19 @@ fn a_boat_out_of_the_sonars_band_is_not_pinged() {
         "a surfaced boat"
     );
     assert!(state.sensors.acoustic.sonar_fix(ship, boat).is_none());
-    // Dived, she is pinged; back at the surface the pinging stops within the 3 s grace
-    // (and the round before it).
+    // Dived, she is pinged once the sonar has her; back at the surface the pinging stops
+    // within the 3 s grace (and the round before it).
     let (mut state, boat, ship) = world(Side::Allies, true);
-    let events = run(&mut state, 20.0);
+    let events = run_until_caught(&mut state, ship, boat, 10.0);
     assert!(
         events
             .iter()
             .any(|e| matches!(e.kind, SimEventKind::PingHeard { .. }))
     );
+    let surfaced_at = state.tick.seconds();
     let events = run_surfaced(&mut state, boat, 5.0);
     let after = times(&events, |k| matches!(k, SimEventKind::PingHeard { .. }));
-    assert!(after.iter().all(|&t| t <= 20.0 + 4.5), "{after:?}");
+    assert!(after.iter().all(|&t| t <= surfaced_at + 4.5), "{after:?}");
     let events = run_surfaced(&mut state, boat, 20.0);
     assert!(
         !events
@@ -169,12 +185,14 @@ fn no_pings_from_a_silent_sonar_or_a_friend() {
 }
 
 #[test]
-fn a_sonar_switched_on_again_pings_one_interval_later() {
-    let (mut state, _, ship) = world(Side::Allies, true);
-    run(&mut state, 15.0);
-    state.sensors.acoustic.set_sonar_active(ship, false);
-    run(&mut state, 1.0);
-    state.sensors.acoustic.set_sonar_active(ship, true);
+fn pinging_started_again_waits_one_interval() {
+    // 2.2, "A surfaced boat", "When the pinging starts" (A): a boat back in the band is
+    // pinged again one interval after the pinging starts, not at once (the hunting ship
+    // keeps her sonar on, so the stop here is the boat's surfacing).
+    let (mut state, boat, ship) = world(Side::Allies, true);
+    run_until_caught(&mut state, ship, boat, 5.0);
+    run_surfaced(&mut state, boat, 6.0);
+    state.bodies[boat.index()].position.y = -20.0;
     let events = run(&mut state, 1.0);
     assert!(
         times(&events, |k| matches!(k, SimEventKind::PingHeard { .. })).is_empty(),
@@ -182,4 +200,29 @@ fn a_sonar_switched_on_again_pings_one_interval_later() {
     );
     let events = run(&mut state, 8.0);
     assert!(!times(&events, |k| matches!(k, SimEventKind::PingHeard { .. })).is_empty());
+}
+
+#[test]
+fn a_ship_with_no_contact_of_the_boat_never_pings() {
+    // 2.2, "The chosen target" (A), answers_round9_sensors sonarsurface AI 2.2: the chosen
+    // target is one of the ship's contacts; a ship whose sonar gives the boat a strength
+    // above S before any of her sensors has caught her does not ping. Every ping heard
+    // comes after the sonar first holds the boat.
+    let (mut state, boat, ship) = world(Side::Allies, true);
+    let mut first_fix = None;
+    let mut pings = Vec::new();
+    for _ in 0..90 {
+        let events = run(&mut state, 1.0);
+        if first_fix.is_none() && state.sensors.acoustic.sonar_fix(ship, boat).is_some() {
+            first_fix = Some(state.tick.seconds());
+        }
+        pings.extend(times(&events, |k| {
+            matches!(k, SimEventKind::PingHeard { .. })
+        }));
+    }
+    let first_fix = first_fix.expect("the sonar catches her");
+    assert!(
+        pings.iter().all(|&t| t >= first_fix - 1.0),
+        "{pings:?} {first_fix}"
+    );
 }

@@ -79,10 +79,13 @@
   or base, the orders' grid and whether it was reached feed renown and promotions): ending is
   the player's choice (twoteam/behaviour_spec_two_team.md 4.4 (A)): the end page opens only
   from the pause page's Exit Patrol, and only while the boat is surfaced. It offers "Dock at"
-  a friendly naval base within 25 km (`world::END_REACH_M`; the home base too, at once, with no
-  approach and no speed limit; the nearest one here, the original takes the first of its
-  list), else Return to base, or at 100 % realism Abandon Career ("Requests and outcomes at
-  sea" below; `living-world.md`, "Resupply").
+  a naval base of the player's side within 25 km (`world::END_REACH_M`; the home base too, at
+  once, with no approach and no speed limit): the first of the world's list, not the nearest
+  (`world::end_page_base`, `world::WorldOrder`: stand-alone units of every layer before the
+  units in groups; then random, scripted, land layer; then record order), so in the packs a
+  scripted U-tanker or supply ship of class `NavalBase` in reach is named before a land base;
+  else Return to base, or at 100 % realism Abandon Career ("Requests and outcomes at sea"
+  below; `living-world.md`, "Resupply").
   `PatrolTracker::arrival_ends` (off in the game) keeps the older rule: the tracker ends
   the patrol itself at the orders' base, surfaced within `BASE_RADIUS_M` of the departure
   point after being twice that far away (*observed*, kept recorded in `notes/observed/`);
@@ -377,7 +380,8 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   `transfer_targets` lists the other flotillas active four weeks ahead
   (`TRANSFER_LIST_AHEAD_DAYS`). `check_transfer` refuses, in this order: the war's end
   (the date 21 days ahead after 9 May 1945, so from 19 April 1945 on: "The war ended!"
-  1949); a flotilla not on the list ("Transfer not possible!" 721); then a captain with
+  1949); a flotilla not on the list (it has no row on the page, so the page never asks; a
+  request for one is answered "Request denied" 92, ours); then a captain with
   `TOP_RANK` or the Knight's Cross with Oak Leaves and Swords (`MedalScore` decoration 4 to 6,
   `awards::SWORDS`; the badge, clasp and cross are no Swords) is allowed whatever his waiting period (`Career::may_always_transfer`); else
   no finished patrol anywhere in the career ("You must complete a patrol" 1776; the career's
@@ -386,7 +390,8 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   patrols there or `NbMonthsInFlotilla` months of `DAYS_PER_SERVICE_MONTH` = 31 days from
   the day the first of them set out, whichever comes first; stock 3 and 6, the packs 1 and 0,
   so even the packs need one patrol in the new flotilla after a transfer). 48 and 721 are
-  not transfer answers (48 is the dockyard's). The desk answers "Request approved" (93).
+  not transfer answers (48 is the dockyard's; 721 is used nowhere). A flotilla without the
+  captain's boat type is on the list and is refused only by the waiting rules. The desk answers "Request approved" (93).
   `service` counts the patrols started since `Career::flotilla_since` (saved as
   `FlotillaSince`) and the days since then, so both restart whenever the captain joins a
   flotilla. `request_transfer` moves the calendar (the next departure with it) on by

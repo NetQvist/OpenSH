@@ -214,6 +214,17 @@ Two screenshots of OpenSH (not the original) on GWX, after the academy's "Torped
   column's right edge and its top on the "Starting crew" row in all three sets. GWX's grey
   bar is the left edge of the page's own full-screen frame (`scrollt_b`, x 20 on the
   1920-wide canvas), drawn as the data has it.
+- (our note) The analysis team's answers (twoteam/answers_round9_misc.md exitdialog (A),
+  round 9) replace OpenSH's own placement: the box's group stands at (320, 300) of the
+  1024 x 768 layout counted from the bottom whatever its layout `Pos`, the answers are placed
+  by their number, the title and text never shrink (a two-line title shows its first line);
+  the end page's headline is item 0x20000005 ("U-Boat lost." 569 for a mission left at sea
+  outside a career), and 0x20000020 holds the crew lines of string 513. OpenSH now follows
+  them. Against the earlier centred box, stock's and OAE's box moves left and down on a
+  1024 x 768 canvas (frame x 300 from 364, top 326), GWX's comes onto the canvas at the same
+  place. String 513 writes the counts with `%2d`, so a one-digit count is padded ("23
+  healthy,  0 wounded,  0 dead"); the Mission Summary notes above write single spaces (the
+  transcript's spacing, not checked against the picture).
 
 ## Naval Academy, `19-26-15`
 - Different scene: a sepia photomontage of a crew on a boat deck with an officer portrait at the

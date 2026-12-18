@@ -17,21 +17,27 @@
 //!
 //! Continue (hidden once the mission has ended: the boat lost) resumes the game; Exit
 //! ends the mission ([`Action::EndMission`]) and returns to the main menu with no mission
-//! running. The line under the title names the mission, or the page's headline: the game
-//! opens the page when the boat is lost, the line then naming the loss ([`LostCause`]: "U-Boat destroyed." or "U-Boat destroyed by collision.",
-//! strings 560 / 561, as observed), and the main menu's EXIT GAME
-//! opens it over a running mission (`FrontEndData::mission_summary`). Leaving at sea through
-//! the pause menu's Exit Patrol ends on it too ([`Debrief::left`]), under the headline of
-//! the way out ([`Leaving`]: the abandoning headline 546, or the surrender headline 568
-//! while the enemy has the boat detected), and an accomplished mission's line reads
-//! "Mission completed" (33).
+//! running. The page's headline (the top line, item `0x20000005`, "MISSION RESULTS" 544
+//! until set) is chosen by how the patrol ended (twoteam/behaviour_spec_two_team.md 4.4 "The
+//! end page's layout" (A), round 9): the game opens the page when the boat is lost, the
+//! headline naming the loss ([`LostCause`]: "U-Boat destroyed." or "U-Boat destroyed by
+//! collision.", strings 560 / 561, as observed); leaving at sea through the pause menu's Exit
+//! Patrol ends on it too ([`Debrief::left`]), under "U-Boat lost." (569) outside a career and
+//! in a career the abandoning (546) or, while the enemy has the boat detected, the surrender
+//! headline (568; which career mark picks which is A?); the career's normal end (the dock
+//! prompt below) reads "U-Boat returning to base." (547). The main menu's EXIT GAME opens it
+//! over a running mission (`FrontEndData::mission_summary`) with no headline set. "Mission
+//! completed" (33) is not on this page (it labels a button of the campaign page). The line
+//! under the headline (`0x20000008`, `Text=0`) carries the mission's title (*ours*).
 //!
-//! The same page is the dock prompt of a career patrol ([`Debrief::dock_prompt`]): docked
-//! at a port where the patrol may end, the title line reads "Dock at: `<port>`" (string 151),
-//! "Continue mission" resumes and "Return to base" keeps its own label and ends the patrol
-//! there ([`Action::EndPatrolAtPort`]).
+//! The same page is the career's end-of-patrol question ([`Debrief::dock_prompt`]): docked
+//! at a port where the patrol may end, its second button (the layout's "Dock at") reads
+//! "Dock at: `<port>`" (string 151) and ends the patrol there ([`Action::EndPatrolAtPort`]),
+//! "Continue mission" resumes. In the career's question form the objective lists and their
+//! headings are hidden, and the crew lines and "Mission Summary" stand 200 units higher
+//! ([`CAREER_FORM_LIFT`]; 4.4 (A), round 9).
 
-use opensh_formats::menu::ItemKind;
+use opensh_formats::menu::{ItemId, ItemKind};
 
 use super::frontend::{MainMenu, text_of};
 use super::{Action, Nav, Screen, ScreenCtx};
@@ -46,10 +52,13 @@ pub const PAGE: &str = "Page final";
 /// first line touched the frame's top-left corner; the frames are 1 to 4 texels wide).
 pub const OBJECTIVE_INSET: (f32, f32) = (6.0, 4.0);
 
+/// How far the crew lines and "Mission Summary" stand higher in the career's question form
+/// (canvas units; twoteam/behaviour_spec_two_team.md 4.4 "The end page's layout" (A): the
+/// crew lines to `275,435`, the heading to `50,570`).
+pub const CAREER_FORM_LIFT: f32 = 200.0;
+
 /// Menu strings of the page.
 pub mod strings {
-    /// " Mission completed".
-    pub const COMPLETED: u32 = 33;
     /// "Exit To Menu".
     pub const EXIT_TO_MENU: u32 = 175;
     /// "Continue mission".
@@ -77,6 +86,12 @@ pub mod strings {
     pub const SURRENDER_WARNING: u32 = 566;
     /// The surrender headline (the debriefing's then; all sets).
     pub const SURRENDERS: u32 = 568;
+    /// "U-Boat returning to base.": the headline of a patrol's normal end (the dock prompt).
+    pub const RETURNING: u32 = 547;
+    /// "U-Boat lost.": the headline of a boat left at sea outside a career.
+    pub const LOST: u32 = 569;
+    /// The crew lines' template ("%2d healthy, %2d wounded, %2d dead", twice).
+    pub const CREW: u32 = 513;
     /// "U-Boat destroyed." (the boat lost; then 561 "U-Boat destroyed by collision.").
     pub const DESTROYED: u32 = 560;
 }
@@ -130,9 +145,11 @@ impl Leaving {
         }
     }
 
-    /// The debriefing's headline (546 or 568).
-    pub fn headline(self) -> u32 {
+    /// The debriefing's headline: in a `career` 546 or 568, outside one "U-Boat lost."
+    /// (569) whatever the way out (twoteam/behaviour_spec_two_team.md 4.4 (A), round 9).
+    pub fn headline(self, career: bool) -> u32 {
         match self {
+            _ if !career => strings::LOST,
             Leaving::Abandon => strings::ABANDONING,
             Leaving::Surrender => strings::SURRENDERS,
         }
@@ -141,8 +158,18 @@ impl Leaving {
 
 /// Stock item ids of the page (the texts the engine fills have no `Text=`).
 pub mod ids {
-    /// The line under the title (`Text=0`): the mission's title (*ours*).
+    /// The headline (`Pos=50,673,800,38`, "MISSION RESULTS" until set).
+    pub const HEADLINE: u32 = 0x2000_0005;
+    /// The line under the headline (`Text=0`): the mission's title (*ours*).
     pub const TITLE: u32 = 0x2000_0008;
+    /// "Primary Objectives" (577).
+    pub const PRIMARY_HEADING: u32 = 0x2000_0006;
+    /// "Secondary Objectives" (578).
+    pub const SECONDARY_HEADING: u32 = 0x2000_0007;
+    /// "Mission Summary" (584).
+    pub const SUMMARY_HEADING: u32 = 0x2000_0010;
+    /// The second button (`Name=Dock at`, "Return to base" 576 in the layout).
+    pub const DOCK_AT: u32 = 0x2000_0004;
     /// The summary labels.
     pub const SUMMARY: u32 = 0x2000_0001;
     /// The summary values (right-aligned column): the six numbers, from the row of
@@ -152,9 +179,8 @@ pub mod ids {
     pub const PRIMARY: u32 = 0x27D5_0001;
     /// The secondary objectives (scroll text).
     pub const SECONDARY: u32 = 0x27D5_0002;
-    /// The crew at the start and the end: a right-aligned box two lines high whose right
-    /// edge is the value column's and whose top is the row of "Starting crew" (the layout's
-    /// geometry; filled with the crew lines, *ours*).
+    /// The crew at the start and the end: the two crew lines of string 513 (twoteam/
+    /// behaviour_spec_two_team.md 4.4 "The end page's layout" (A), round 9).
     pub const CREW: u32 = 0x2000_0020;
 }
 
@@ -226,11 +252,20 @@ impl DebriefModel {
         }
     }
 
-    /// The crew box's two lines as the observed page writes them ("23 healthy, 0 wounded,
-    /// 0 dead"), start and end ([`ids::CREW`]).
-    pub fn crew_lines(&self) -> String {
-        let crew = |(h, w, d): (u32, u32, u32)| format!("{h} healthy, {w} wounded, {d} dead");
-        format!("{}|{}", crew(self.crew[0]), crew(self.crew[1]))
+    /// The crew box's two lines, start and end ([`ids::CREW`]), through the data's string
+    /// 513 (`template`, "%2d healthy, %2d wounded, %2d dead" twice); without it as the
+    /// observed page writes them ("23 healthy, 0 wounded, 0 dead").
+    pub fn crew_lines(&self, template: &str) -> String {
+        let [(h0, w0, d0), (h1, w1, d1)] = self.crew;
+        if template.trim().is_empty() {
+            let crew = |(h, w, d): (u32, u32, u32)| format!("{h} healthy, {w} wounded, {d} dead");
+            return format!("{}|{}", crew(self.crew[0]), crew(self.crew[1]));
+        }
+        let args: Vec<Arg<'_>> = [h0, w0, d0, h1, w1, d1]
+            .iter()
+            .map(|&n| Arg::from(i64::from(n)))
+            .collect();
+        format(template, &args)
     }
 }
 
@@ -243,6 +278,8 @@ pub struct Debrief {
     /// The model carries the mission's figures (a game without a mission script, such as
     /// a career patrol, has none: the value column stays empty).
     figures: bool,
+    /// A career patrol's page (the headline of a boat left at sea, the question form).
+    career: bool,
 }
 
 impl Debrief {
@@ -252,12 +289,14 @@ impl Debrief {
             model,
             dock: None,
             figures: true,
+            career: false,
         }
     }
 
     /// The page after leaving the mission at sea (`leaving`): the mission's `summary` as it
-    /// stands (none without a mission script), ended, under the headline.
-    pub fn left(summary: Option<DebriefModel>, leaving: Leaving) -> Self {
+    /// stands (none without a mission script), ended, under the headline; `career`: a
+    /// career patrol is left (its question form and headline).
+    pub fn left(summary: Option<DebriefModel>, leaving: Leaving, career: bool) -> Self {
         let figures = summary.is_some();
         let model = DebriefModel {
             ended: true,
@@ -269,6 +308,7 @@ impl Debrief {
             model,
             dock: None,
             figures,
+            career,
         }
     }
 
@@ -282,6 +322,7 @@ impl Debrief {
             model,
             dock: Some(line),
             figures: true,
+            career: true,
         }
     }
 }
@@ -299,24 +340,24 @@ impl Screen for Debrief {
         if again {
             return;
         }
-        // The line under "MISSION RESULTS": the dock prompt, else the headline (the loss,
-        // the way out, the mission completed), else the mission's title.
-        let title = cx.item(ids::TITLE);
-        let headline = if let Some(dock) = &self.dock {
-            Some(dock.clone())
-        } else if let Some(cause) = self.model.lost {
+        // The headline by how the patrol ended (the loss, the way out); none set, the
+        // layout's "MISSION RESULTS".
+        let headline = if let Some(cause) = self.model.lost {
             Some(cx.string(cause.string()))
-        } else if let Some(leaving) = self.model.left {
-            Some(cx.string(leaving.headline()))
-        } else if self.model.accomplished {
-            Some(cx.string(strings::COMPLETED))
+        } else if self.dock.is_some() {
+            // The normal end: "U-Boat returning to base." (547).
+            Some(cx.string(strings::RETURNING))
         } else {
-            None
+            self.model
+                .left
+                .map(|leaving| cx.string(leaving.headline(self.career)))
         };
-        let line = headline
-            .map(|h| h.trim().to_string())
-            .unwrap_or_else(|| self.model.title.clone());
-        cx.set_text(title, line);
+        if let Some(h) = headline {
+            let item = cx.item(ids::HEADLINE);
+            cx.set_text(item, h.trim().to_string());
+        }
+        let title = cx.item(ids::TITLE);
+        cx.set_text(title, self.model.title.clone());
         let summary = cx.item(ids::SUMMARY);
         let labels = if self.figures {
             cx.string(strings::SUMMARY)
@@ -326,8 +367,12 @@ impl Screen for Debrief {
         cx.set_text(summary, labels);
         let values = cx.item(ids::VALUES);
         let template = cx.string(strings::VALUES);
+        let crew_template = cx.string(strings::CREW);
         let (column, crew) = if self.figures {
-            (self.model.value_lines(&template), self.model.crew_lines())
+            (
+                self.model.value_lines(&template),
+                self.model.crew_lines(&crew_template),
+            )
         } else {
             (String::new(), String::new())
         };
@@ -350,11 +395,30 @@ impl Screen for Debrief {
         for id in [p, s].into_iter().flatten() {
             cx.state.set_text_inset(id, Some(OBJECTIVE_INSET));
         }
-        if self.dock.is_none() {
-            let exit = cx.item_by_text(strings::RETURN_TO_BASE, Some(ItemKind::Button));
-            let label = cx.string(strings::EXIT_TO_MENU).trim().to_string();
-            cx.set_text(exit, label);
+        // The career's question form: no objectives, the crew lines and "Mission Summary"
+        // higher.
+        if self.career {
+            for id in [
+                ids::PRIMARY_HEADING,
+                ids::PRIMARY,
+                ids::SECONDARY_HEADING,
+                ids::SECONDARY,
+            ] {
+                let item = cx.item(id);
+                cx.show(item, false);
+            }
+            for id in [ids::CREW, ids::SUMMARY_HEADING] {
+                cx.state
+                    .set_offset(ItemId(id), Some((0.0, -CAREER_FORM_LIFT)));
+            }
         }
+        let exit = cx.item_by_text(strings::RETURN_TO_BASE, Some(ItemKind::Button));
+        let label = match &self.dock {
+            // The dock line on the layout's "Dock at" button.
+            Some(dock) => dock.clone(),
+            None => cx.string(strings::EXIT_TO_MENU).trim().to_string(),
+        };
+        cx.set_text(exit, label);
         let resume = cx.item_by_text(strings::CONTINUE, Some(ItemKind::Button));
         cx.show(resume, !self.model.ended);
     }
@@ -418,13 +482,18 @@ mod tests {
         [G20 I7]\r\nType=1040\r\nItemID=0x27D50001\r\nParentID=0x20000000\r\nPos=50,580,520,85\r\n\
         [G20 I8]\r\nType=1040\r\nItemID=0x27D50002\r\nParentID=0x20000000\r\nPos=50,465,520,85\r\n\
         [G20 I9]\r\nType=1029\r\nItemID=0x20000020\r\nParentID=0x20000000\r\nPos=275,235,295,32\r\n\
+        [G20 I10]\r\nType=1029\r\nItemID=0x20000005\r\nParentID=0x20000000\r\nPos=50,673,800,38\r\nText=544\r\n\
+        [G20 I11]\r\nType=1029\r\nItemID=0x20000006\r\nParentID=0x20000000\r\nPos=50,603,520,24\r\nText=577\r\n\
+        [G20 I12]\r\nType=1029\r\nItemID=0x20000010\r\nParentID=0x20000000\r\nPos=50,370,520,24\r\nText=584\r\n\
         [G63 I1]\r\nType=1027\r\nItemID=0x63000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
         [G63 I2]\r\nType=1032\r\nItemID=0x63000009\r\nParentID=0x63000000\r\nPos=0,500,200,40\r\nText=71\r\n";
 
     const S: &[u8] =
         b"33= Mission completed\r\n71=EXIT GAME\r\n175=Exit To Menu \r\n575=Continue mission\r\n\
         576=Return to base\r\n560=U-Boat destroyed.\r\n561=U-Boat destroyed by collision.\r\n579=Incomplete\r\n580=Complete\r\n581=Failed\r\n\
-        582=Mission ended|Allied tonnage sunk: |Axis tonnage sunk: \r\n583=%d|%d|%d|%d|%d|%d\r\n";
+        582=Mission ended|Allied tonnage sunk: |Axis tonnage sunk: \r\n583=%d|%d|%d|%d|%d|%d\r\n\
+        513=%2d healthy, %2d wounded, %2d dead|%2d healthy, %2d wounded, %2d dead\r\n\
+        544=MISSION RESULTS\r\n547=U-Boat returning to base.\r\n569=U-Boat lost.\r\n";
 
     fn ui() -> Ui {
         Ui {
@@ -464,13 +533,18 @@ mod tests {
         let mut s = ScreenStack::new(&mut ui, data, Box::new(Debrief::new(model(false))));
         assert_eq!(s.current(), "debriefing");
         let st = s.state().unwrap();
-        // Accomplished: the headline under the title.
-        assert_eq!(st.text(ItemId(ids::TITLE)), Some("Mission completed"));
+        // Accomplished: no headline of its own ("Mission completed" is not on this page),
+        // the mission's title under it.
+        assert_eq!(st.text(ItemId(ids::HEADLINE)), None);
+        assert_eq!(st.text(ItemId(ids::TITLE)), Some("Test"));
         assert_eq!(st.text(ItemId(ids::VALUES)), Some("5000|0|0|1|0|0"));
+        // The crew lines through string 513.
         assert_eq!(
             st.text(ItemId(ids::CREW)),
-            Some("23 healthy, 0 wounded, 0 dead|22 healthy, 1 wounded, 0 dead")
+            Some("23 healthy,  0 wounded,  0 dead|22 healthy,  1 wounded,  0 dead")
         );
+        assert!(st.is_visible(ItemId(ids::PRIMARY_HEADING)));
+        assert_eq!(st.offset(ItemId(ids::CREW)), None);
         assert_eq!(st.text(ItemId(ids::PRIMARY)), Some("Sink it - Complete"));
         assert_eq!(
             st.text(ItemId(ids::SECONDARY)),
@@ -520,8 +594,38 @@ mod tests {
                 ..model(true)
             };
             let s = ScreenStack::new(&mut ui, FrontEndData::default(), Box::new(Debrief::new(m)));
-            assert_eq!(s.state().unwrap().text(ItemId(ids::TITLE)), Some(line));
+            assert_eq!(s.state().unwrap().text(ItemId(ids::HEADLINE)), Some(line));
         }
+        // The career's question form (the dock prompt): the dock line on the second button,
+        // no objectives, the crew lines and "Mission Summary" 200 units higher.
+        let s = ScreenStack::new(
+            &mut ui,
+            FrontEndData::default(),
+            Box::new(Debrief::dock_prompt(model(false), "Dock at: Kiel".into())),
+        );
+        let st = s.state().unwrap();
+        assert_eq!(st.text(ItemId(ids::DOCK_AT)), Some("Dock at: Kiel"));
+        assert_eq!(
+            st.text(ItemId(ids::HEADLINE)),
+            Some("U-Boat returning to base.")
+        );
+        assert!(!st.is_visible(ItemId(ids::PRIMARY_HEADING)));
+        assert!(!st.is_visible(ItemId(ids::PRIMARY)));
+        assert_eq!(st.offset(ItemId(ids::CREW)), Some((0.0, -CAREER_FORM_LIFT)));
+        assert_eq!(
+            st.offset(ItemId(ids::SUMMARY_HEADING)),
+            Some((0.0, -CAREER_FORM_LIFT))
+        );
+        // A mission left at sea outside a career: "U-Boat lost." whatever the way out.
+        let s = ScreenStack::new(
+            &mut ui,
+            FrontEndData::default(),
+            Box::new(Debrief::left(Some(model(false)), Leaving::Surrender, false)),
+        );
+        assert_eq!(
+            s.state().unwrap().text(ItemId(ids::HEADLINE)),
+            Some("U-Boat lost.")
+        );
         let mut s = ScreenStack::new(
             &mut ui,
             FrontEndData::default(),

@@ -119,8 +119,9 @@ pub struct ShipParams {
     pub mast: Option<f64>,
     /// Mass in kg: the `.sim`'s `mass`, else (also where it is 0) its surfaced displacement,
     /// long tons ([`LONG_TON`]) for ships and submarines alike (twoteam/diving_spec_two_team.md
-    /// 9.5 (A); twoteam/answers_round7_dive.md r6dive DIV 9.5 the ships' masses (A)), else the
-    /// cfg's `Displacement` (tonnes).
+    /// 9.5 (A); twoteam/answers_round7_dive.md r6dive DIV 9.5 the ships' masses (A)), else
+    /// 1 000 long tons (`data::DEFAULT_DISPLACEMENT`); never the cfg's `Displacement`
+    /// (twoteam/answers_round9_boat.md r7dive DIV 9.5 (A)).
     pub mass: f64,
     /// Main propulsion (diesels/turbines) with `max_speed` = surfaced flank speed.
     pub propulsion: Propulsion,
@@ -327,6 +328,10 @@ pub struct SubmarineParams {
     /// height only tells whether it is out of the water); `None`: at the centre of gravity,
     /// no moment (twoteam/diving_spec_two_team.md 3.1 (A), rounds 6 and 7).
     pub plane_places: [Option<[f64; 2]>; 2],
+    /// Where the rudder sits, as [`plane_places`](Self::plane_places) from the `.sim`'s
+    /// `Rudders.Objects` (twoteam/answers_round9_boat.md r7dive DIV 9.4 (A), DIV 3.1 (A));
+    /// `None`: near the stern ([`step`](super::step)).
+    pub rudder_place: Option<[f64; 2]>,
     /// The length of the hull part's own bounding box in the model (m; `None` without a
     /// believable model): the six sections lie at a quarter and three quarters of the way
     /// from the centre of gravity to each end of it (twoteam/diving_spec_two_team.md 4.1 (A),
@@ -393,10 +398,12 @@ pub struct SubmarineParams {
     /// model (`data::load_unit_class`; stock VIIC 5.72); `None`: [`TOWER_HEIGHT`]. Use
     /// [`SubmarineParams::tower_height`].
     pub tower_top: Option<f64>,
-    /// Height of the raised snorkel's head above the surfaced waterline (m), from the boat's
-    /// model (`data::load_unit_class`: the snorkel's extensible part, its top plus its
-    /// travel); `None` where the boat's own model carries no snorkel (the stock Type VII and
-    /// IX fit theirs as equipment). Use [`SubmarineParams::snorkel_line`].
+    /// Height of the raised snorkel's head above the surfaced waterline (m), from the model
+    /// that carries the snorkel's mast entry (`data::load_unit_class`: the snorkel's
+    /// extensible part, its top plus its travel): the boat's own (the XXI), else the
+    /// equipment mounted on her `SNK` mount point (the stock Type VII and IX: its mounting
+    /// place plus its own box top; twoteam/answers_round9_boat.md confB DIV 6.1 (A)); `None`
+    /// without one. Use [`SubmarineParams::snorkel_line`].
     pub snorkel_head: Option<f64>,
     /// The screws' hub from the boat's model (`data::load_unit_class`): metres aft of the
     /// model's origin (midships at the surfaced waterline) and height above the surfaced
@@ -443,16 +450,20 @@ pub const ENGINES_LINE_MARGIN: f64 = 1.5;
 
 impl SubmarineParams {
     /// The deepest keel depth (the gauge) at which the snorkel works: its head still above
-    /// the calm sea. With the model's head ([`SubmarineParams::snorkel_head`]) the gauge's
-    /// datum plus the head's height, never shallower than the normal line (the surfaced
-    /// datum); without, the cfg's `SnorkelDepth` plus
-    /// [`super::vertical::SNORKEL_DEPTH_MARGIN`] (twoteam/diving_spec_two_team.md 6.1 (A;
-    /// A? for the fallback: the spec takes the head from the model and mast, the cfg's
-    /// `SnorkelDepth` does not set the line)).
+    /// the calm sea. The higher (deeper) of the normal line ([`Self::engines_line`]) and the
+    /// gauge's datum plus the head's height ([`SubmarineParams::snorkel_head`]: from the
+    /// model that carries the snorkel's mast entry, the boat's own or the mounted
+    /// equipment's; twoteam/diving_spec_two_team.md 6.1 (A); twoteam/answers_round9_boat.md
+    /// confB DIV 6.1 (A; A? for each boat's figure)). Without a head we found, the cfg's
+    /// `SnorkelDepth` + [`super::vertical::SNORKEL_DEPTH_MARGIN`] (*ours*, A?: not the rule,
+    /// which gives the normal line to a boat with no snorkel entry, but GWX's VII and IX
+    /// mount a snorkel whose mast entry our assembly does not find, and a boat without a
+    /// snorkel cannot raise one, `crew::posts`).
     pub fn snorkel_line(&self) -> f64 {
+        let normal = self.engines_line();
         match self.snorkel_head {
-            Some(head) => self.depths.datum() + head.max(0.0),
-            None => self.depths.snorkel + super::vertical::SNORKEL_DEPTH_MARGIN,
+            Some(head) => normal.max(self.depths.datum() + head.max(0.0)),
+            None => normal.max(self.depths.snorkel + super::vertical::SNORKEL_DEPTH_MARGIN),
         }
     }
 

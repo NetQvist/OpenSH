@@ -161,9 +161,16 @@ she rides the crests and now and then shows her keel. Synthetic classes in a ful
 sea (`motion_grows_with_wind_and_long_ships_pitch_less`) show the same trends.
 
 **No speed loss in waves**: no rule slows a ship or a boat in waves (twoteam/
-behaviour_spec_two_team.md 1.12 (A)); only the hull's own motion and a screw out of the water
-cost way. A stock C2 at flank in 15 m/s makes her full flank at any heading to the sea
-(test `no_rule_slows_a_ship_in_waves`).
+behaviour_spec_two_team.md 1.12 (A)); only the hull's own forces and a screw out of the water
+cost way. A submarine's six sections each meet the resistance ahead by their own keel depth
+under the local wave surface (the drawn sea at the section's place along the hull, against
+the hull's heave and pitch there; twoteam/answers_round9_boat.md confB B 1.12 (A; A? for the
+size), `step::sections_in_waves`), so a section buried in a crest meets up to the submerged
+value and a pitching hull meets more on average. Not built (*ours*, open): the wave's vertical
+speed in the flow, and `Waves amplitude` (the height stays the drawn sea's). A VIIC at flank
+in the 11.2 m/s head sea holds 14.9-16.1 kn (16.8 kn before; observed 14-16, mean 15.1;
+test `observed_flank_acceleration_surfaced`). A stock C2 at flank in 15 m/s makes her full
+flank at any heading to the sea (test `no_rule_slows_a_ship_in_waves`).
 
 **Sea by position** (`weather::local_sea`, `opensh_core::sea_scale`): the weather has no
 fronts (`simulation/sensors-light-weather.md`, "Weather", Position), so the scene's one wave

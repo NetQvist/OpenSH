@@ -18,4 +18,48 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
-_None._
+### 2026-12-19 — repeating relief near the cloud horizon
+- What happened: the first turbulence pass drew spokes in stock overcast near the horizon.
+- Cause: a flat slice through the noise repeated the same lit pockets every base tile.
+- Fix: take an oblique slice varying over the macro tile and fade the relief in distant fog.
+- Prevention / migrated to: include the horizon when inspecting low cloud in the bridge view.
+
+### 2026-12-19 — water on a surfacing deck
+- A matched storm still also showed a peak beside the casing. A trough pulled the
+  sea down while the water map still joined it to the deck. Limit the extra lift
+  to one film depth (`a_draining_sheet_detaches_over_a_deep_trough`).
+- What happened: a slow rise left the sheet below the deck, and a passing wave put foam
+  on the dry centre of the casing.
+- Cause: the sheet's height faded with its whiteness, and the overflow ramp began 0.5 m
+  below the lip.
+- Fix: fade the height only in the last 3–6 cm of draining water and begin the foam
+  within 0.1 m of overtopping.
+- Prevention / migrated to: the slow-rise test and the new dry, awash and submerged
+  crest checks in `hullwater/tests.rs`.
+
+### 2026-12-19 — quay walls landed without a soak, and a slow builder froze the game
+- What happened: the quay and pier walls (`quays.rs`) went in with unit and real-data tests
+  only. The stock 1942 soak's boat then ran into a harbour platform at Brest at 13 kn and was
+  lost after 4 minutes (the soak pilot plans over the sea floor, which shows water under the
+  platforms), and OAE's big harbours took 10–19 minutes to build while the simulation waited
+  (Brest 1139 s, Lorient 563 s: a pairwise join of millions of segments).
+- Cause: no soak and no timing of the largest harbour of every set before the commit.
+- Fix: the pilot's clear-course test sees the walls; the join uses a grid of segment ends and
+  the inside test bands of z (Brest 17 s, Lorient 3–5 s).
+- Prevention / migrated to: before committing anything the soak's boat meets (world
+  geometry, collisions), run the stock and OAE soak from Brest and time the largest set's
+  harbour.
+
+### 2026-12-19 — a blow per closing tick turned one ram into dozens of large blows
+- What happened: with every closing tick a new collision blow (6.18 round 9), one ram gave
+  20 large blows, a glancing blow did more than a beam-on one, a hand-built boat was lost to
+  35-45 repeat blows, and the real-data tests failed in the gate.
+- Cause: the closing speed was taken at the hulls' centres without the boat's sway or the
+  turn, and the bounce and its energy treated each hull as free along the normal, while a
+  ship can move only along her heading; so the pair seemed to close again every tick and
+  each "bounce" counted energy the push never took. Only the synthetic tests were run before
+  handing over.
+- Fix: the closing speed, the push and the energy are taken at the contact point with each
+  hull's own ways of answering (way and turn; a boat's sway and heave too).
+- Prevention / migrated to: when a rule makes something repeat per tick, run the real-data
+  tests of that area on all three sets before handing over, and count the repeats per event.

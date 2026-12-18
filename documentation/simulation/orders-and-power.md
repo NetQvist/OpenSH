@@ -79,8 +79,8 @@ drive (surfaced, or on the snorkel), so a surfaced boat with her diesels stopped
 nothing, in every set. At a creep the packs' battery runs down at about 22 kW; once the
 screws draw more themselves the floor no longer matters. A stock-valued VIIC (750 hp, 7.6 kt,
 80 nm at 4 kt) lasts about 2.7 h at flank, 20 h at 4 kt and about 310 h at 1½ kt in stock,
-about 112 h there with the packs' 22 kW (the spec's own figures, about 480 h and 100 h, take
-the revolutions in proportion to the speed; A?, a question). VIIC simulated per telegraph
+about 112 h there with the packs' 22 kW (the spec's figures, twoteam/answers_round9_boat.md
+confB B 1.2 (A; A? for the figures)). VIIC simulated per telegraph
 step (`tests/it/battery.rs`): Slow 46.0 h / 139 nm, One-third 16.2 h / 70 nm (observed about
 16 h / 68 nm), Standard 5.7 h / 34 nm (about 5½ h), Full 3.4 h / 24 nm, Flank 2.8 h / 21 nm
 (about 2¾ h / 20 nm), 4 kt 20.0 h / 80 nm (the data). Charge

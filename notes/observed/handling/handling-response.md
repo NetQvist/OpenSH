@@ -130,15 +130,47 @@ side-by-side sections. Re-measured on the stock data (`real_handling_response`, 
 - The hard turn at flank: 12.8 / 12.1 / 12.1 kn at 10 / 20 / 60 s (observed 14 / 12 / 12,
   `notes/observed/presentation/wake.md`).
 
+### Specification used (2026-12-19, round 9: the turn by forces, the start under way)
+Round 9 (twoteam/answers_round9_boat.md) turns a submarine by the rudder's force alone (the
+planes' law at the rudder's own place, against the sections' sideways resistance and the yaw
+inertia; no turn-rate law), starts the player's boat at Stop with her screws stopped, takes
+the snorkel head from the mounted equipment, the sections' resistance by the local wave
+surface, and pitches the drawn model about the centre of gravity. Re-measured on the stock
+data (`real_handling_response`, `real_handling_table`, the `observed_*` tests), new against
+observed, the observations kept above:
+- Crash dive from flank (VIIC): unchanged, keel 13.4 / 27.3 / 41.2 m at 31 / 41 / 51 s
+  (recorded 14 / 25 / 36), 9.0 / 6.6 / 7.0 kn (recorded 6 / 6 / 6), fully under after
+  27.7 s, the crash depth 69.8 m (70); to periscope depth from 10 kt 30.3 s (observed
+  27-28 s).
+- Periscope depth during a crash dive: unchanged, 122.6 s at P 20 s, 141.5 s at 40 s; P from
+  58 m at 13-14 m after 80.4 s (observed about 70 s), sinking 8.7 m further (observed 7).
+- The ordinary dive to periscope depth at Standard (VIIC): 63.0 s (observed 40-60 s); P at
+  slow under after 25.0 s (observed 32.5), keel 11.8 m at 120 s (observed 12).
+- Surfacing from 43 m: the deck out after 70.0 s (observed about 65 s).
+- Rudder: first movement 4.0 s (observed 4.5), hard over 8.0 s (observed 8).
+- The hard turn at flank: 13.0 / 12.1 / 12.0 kn at 10 / 20 / 60 s (observed 14 / 12 / 12);
+  the circle with the stock rudder 285 m and the reciprocal in 73 s from flank, 276 m and
+  184 s from slow (the trials 270 m / 70 s, 230 m / 143 s); the stock VIIC from the data
+  281 m surfaced, 250 m at 30 m.
+- The helm at low speed: hard over for 10 s, kicked from rest 12.6° surfaced and 5.3° at
+  30 m, drifting at 1 kt on stopped screws about 1° (the observer: kicked swings at once,
+  drifting barely answers; under the rudder's law the drifting turn is a fifth to a twelfth
+  of the kicked one, not a twentieth); astern at 4.2 kt she turns the other way at 0.97°/s.
+- Flank in a head sea (11.2 m/s): 14.9-16.1 kn from 31 s on (observed 14-16, mean 15.1;
+  before 16.8 kn).
+- Crush at 300 m keel (VIIC, held there whole): lost after 58.9 s, at 350 m after 39.4 s
+  (the damage rule unchanged; twoteam/answers_round9_boat.md confB DIV 8.3 (A): no factor).
+
 ## A mission started under way, in OpenSH (the observer, 2026-12-18)
 - Observed in OpenSH, not the original: the GWX naval academy's torpedo course (the
   player's VIIB `Speed=1`, `Height=-12` in the mission file) started dived with the engine
   telegraph at Stop, the readout at 1 kt and a cloud of bubbles at the screws. (our note)
   OpenSH then held her spawn speed as a hidden engine order while the telegraph showed the
-  nearest step; now the engines answer the step shown, so at Stop the screws stand and she
-  coasts to rest on the resistance ahead (`documentation/simulation/physics.md`,
-  "Telegraph"). The specification does not say what a mission's start speed orders the engines;
-  a question for the analysis team.
+  nearest step. Answered (twoteam/answers_round9_boat.md stopcreep DIV 4.1 / B 1.13 (A; A?
+  for the player's telegraph)): the start's way is momentum only and nothing sets an engine
+  order from it; the player's boat shows Stop with her screws stopped and coasts to rest on
+  the resistance ahead, an AI unit's first throttle holds its mission speed
+  (`documentation/simulation/physics.md`, "Telegraph").
 
 ## Not yet observed
 - The speed in the depth runs; maintain depth from a dive at a known speed.

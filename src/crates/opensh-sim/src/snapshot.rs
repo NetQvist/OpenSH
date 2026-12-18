@@ -831,15 +831,23 @@ fn unit_view(state: &SimState, cache: &mut SnapshotCache, id: UnitId) -> UnitVie
     let (length, beam) = class.length_beam();
     let meta = cache.meta(id.index(), &info.name, &class.name, &class.model);
     // A boat's model is drawn off her reference point by its own offset
-    // (`SubmarineParams::model_shift`; twoteam/diving_spec_two_team.md 4.1 (A), round 7).
+    // (`SubmarineParams::model_shift`; twoteam/diving_spec_two_team.md 4.1 (A), round 7) and
+    // turned about her centre of gravity, which lies on the reference point's line below it
+    // by the surfaced draught less `gc_height` (twoteam/answers_round9_boat.md r7dive DIV
+    // 4.1 (A): a VIIC's model about ½ m further along at 14° than turned about its origin).
     let model_offset = match &class.params {
-        ClassParams::Submarine(p) if p.model_shift.iter().any(|x| x.abs() > 0.0) => {
+        ClassParams::Submarine(p) => {
             let turn = crate::pose::pose_rotation(
                 body.heading,
                 body.pitch + wave.pitch,
                 body.roll + wave.roll,
             );
-            (turn * p.model_offset().as_vec3()).as_dvec3()
+            let pivot = glam::DVec3::new(
+                0.0,
+                -(p.surfaced_draught() - crate::physics::vertical::gc_height(p)),
+                0.0,
+            );
+            pivot + (turn * (p.model_offset() - pivot).as_vec3()).as_dvec3()
         }
         _ => DVec3::ZERO,
     };

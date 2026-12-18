@@ -107,10 +107,13 @@ pub const STATUS_INTERVAL_MIN: i64 = 120;
 pub const STATUS_DELAY_MIN: (f64, f64) = (10.0, 60.0);
 
 /// Headquarters' reply to the player's contact report is checked this often (seconds of game
-/// time; twoteam/behaviour_spec_two_team.md 4.15 (A), round 7).
+/// time at every time compression: a raised compression brings the reply sooner in real
+/// time only; twoteam/behaviour_spec_two_team.md 4.15 (A), rounds 7 and 9).
 pub const CONTACT_REPLY_CHECK_S: f64 = 91.0;
-/// No reply comes sooner than this after the latest contact report (minutes; 4.15 (A)).
-pub const CONTACT_REPLY_FIRST_MIN: f64 = 10.0;
+/// The first check that can answer is the first at 11 whole minutes or more after the
+/// latest contact report; nothing else lets a reply through sooner (minutes; 4.15 (A),
+/// round 9).
+pub const CONTACT_REPLY_FIRST_MIN: f64 = 11.0;
 /// Each check from then on answers with this chance (4.15 (A): 3 in 100).
 pub const CONTACT_REPLY_CHANCE: f64 = 0.03;
 /// From this long after the report the next check always answers, with the plain
@@ -122,7 +125,8 @@ pub const CONTACT_REPLY_FORCED_MIN: f64 = 360.0;
 /// always the plain acknowledgement (twoteam/behaviour_spec_two_team.md 4.15 (A), round 7).
 /// The checks fall every [`CONTACT_REPLY_CHECK_S`] after the report (the check's phase against
 /// the report is ours); from [`CONTACT_REPLY_FIRST_MIN`] on each answers with
-/// [`CONTACT_REPLY_CHANCE`]; median about 35 minutes past the 10-minute mark, mean about 50.
+/// [`CONTACT_REPLY_CHANCE`]; the first such check at about 12 minutes, the median about 46
+/// minutes, the mean about 52.
 pub fn contact_reply_delay(seed: u64, t: CampaignTime) -> (f64, bool) {
     let step = CONTACT_REPLY_CHECK_S / 60.0;
     let first = (CONTACT_REPLY_FIRST_MIN / step).ceil();
@@ -240,13 +244,13 @@ mod tests {
     }
 
     #[test]
-    fn contact_replies_come_from_ten_minutes_and_by_six_hours() {
+    fn contact_replies_come_from_eleven_minutes_and_by_six_hours() {
         let t0 = CampaignTime(10_000);
         let d: Vec<(f64, bool)> = (0..4000u64).map(|s| contact_reply_delay(s, t0)).collect();
-        assert!(d.iter().all(|&(m, _)| (10.0..=361.0).contains(&m)));
+        assert!(d.iter().all(|&(m, _)| (11.0..=361.0).contains(&m)));
         let mut m: Vec<f64> = d.iter().map(|x| x.0).collect();
         m.sort_by(f64::total_cmp);
-        // Half within about 35 minutes past the 10-minute mark; the mean about 50.
+        // Half within about 35 minutes past the first check; the mean about 52.
         let median = m[m.len() / 2];
         let mean = m.iter().sum::<f64>() / m.len() as f64;
         assert!((40.0..52.0).contains(&median), "{median}");

@@ -408,8 +408,15 @@ fn listen(
     let alive = state.units[o].alive
         && !matches!(state.units[o].kind, UnitKind::Torpedo | UnitKind::Aircraft);
     let Some((ob, _, okeel, _)) = h.targets[o].filter(|_| state.detail.observes(observer)) else {
-        drop_all(&mut acoustic.hydro, o, tick, alive, cfg.hydrophone_decay);
-        drop_all(&mut acoustic.sonar, o, tick, alive, cfg.sonar_decay);
+        // The enemy's sets keep a contact the 3 s grace of 2.8 (A); the crew's the data's.
+        let (hd, sd) = if h.ai[o] {
+            let g = crate::sensors::detect::CONTACT_GRACE;
+            (g, g)
+        } else {
+            (cfg.hydrophone_decay, cfg.sonar_decay)
+        };
+        drop_all(&mut acoustic.hydro, o, tick, alive, hd);
+        drop_all(&mut acoustic.sonar, o, tick, alive, sd);
         acoustic.sonar_looks.retain(|k| k.listener != o as u32);
         return;
     };
@@ -600,7 +607,13 @@ pub(super) fn hydrophone_pass(
             kind: crate::sensors::detect::HYDROPHONE,
             round: h.rounds[o],
             crew: &crew,
-            decay: cfg.hydrophone_decay,
+            // The enemy's hydrophone keeps a contact only the 3 s grace of 2.8 (A) after
+            // its last catch (`sensors::grace`); the crew's set keeps the data's decay.
+            decay: if h.ai[o] {
+                crate::sensors::detect::CONTACT_GRACE
+            } else {
+                cfg.hydrophone_decay
+            },
             regain: regain(h, o, t),
             slip: None,
         };

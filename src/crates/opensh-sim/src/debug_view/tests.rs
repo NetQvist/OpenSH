@@ -133,6 +133,11 @@ fn the_view_reads_the_states_the_simulation_holds() {
     let mut hunted = false;
     for k in 0..(1200 * 20) {
         step(&mut st, &[], &mut events);
+        // The escort may sink her within the 20 minutes (it does at about 746 s); a lost
+        // boat's row is no longer the player's.
+        if !st.units[boat.index()].alive {
+            break;
+        }
         if k % 200 == 0 {
             let view = DebugView::capture(&st);
             assert_eq!(view.tick, st.tick);

@@ -116,17 +116,18 @@ pub(crate) fn alarms(
         let own = group_of(state, a.victim);
         let mut plans: Vec<(Tick, Group, GroupPlan)> = Vec::new();
         if !(a.found && is_escort(state, a.victim.index()))
-            && let Some(p) = group_plan(state, own, a, k as u64)
+            && let Some(p) = group_plan(state, own, a, a.victim, k as u64)
         {
             plans.push((tick, own, p));
         }
-        // The spread: other groups' leaders that take the contact plan a hunt.
-        for (due, leader) in spread(state, a.victim) {
+        // The spread: other groups' leaders that take the contact plan a hunt, at once,
+        // the sweep's 5 km measured from the ship that passed it (3.6 (A), round 9).
+        for (due, leader, from) in spread(state, a.victim) {
             let group = group_of(state, leader);
             if group == own {
                 continue;
             }
-            if let Some(p) = group_plan(state, group, a, k as u64) {
+            if let Some(p) = group_plan(state, group, a, from, k as u64) {
                 plans.push((due, group, p));
             }
         }
@@ -140,7 +141,7 @@ pub(crate) fn alarms(
                 }
                 // The sweep starts at once (*ours*: not held to the leader's round).
                 (GroupPlan::Sweep(escorts), Group::Convoy(c)) => {
-                    start_sweep(state, c, &escorts, a.fix, a.shooter);
+                    start_sweep(state, c, &escorts, a.fix, a.shooter, tick);
                 }
                 (GroupPlan::Sweep(_), Group::Alone(_)) => {}
             }
@@ -176,7 +177,7 @@ pub(crate) enum Group {
     Alone(UnitId),
 }
 
-fn group_of(state: &SimState, id: UnitId) -> Group {
+pub(super) fn group_of(state: &SimState, id: UnitId) -> Group {
     state
         .convoy
         .convoy_of(id)
@@ -194,8 +195,15 @@ fn leader_of(state: &SimState, g: Group) -> Option<UnitId> {
 /// What a group's leader sends at contact `a`'s fix, a remembered contact for it (3.4, 3.5,
 /// 3.6 (A); [`remembered_plan`]): the group's nearest free escort to the victim to search
 /// it, or at night the sweep; none when one of the group already hunts the attacker (that
-/// hunt is only refreshed, 3.2 (A)). `salt` keys the plan's draw.
-fn group_plan(state: &SimState, g: Group, a: &Attacked, salt: u64) -> Option<GroupPlan> {
+/// hunt is only refreshed, 3.2 (A)). `holder` is the ship whose contact it is for the group
+/// (the sweep's 5 km); `salt` keys the plan's draw.
+fn group_plan(
+    state: &SimState,
+    g: Group,
+    a: &Attacked,
+    holder: UnitId,
+    salt: u64,
+) -> Option<GroupPlan> {
     let at = state.bodies[a.victim.index()].position;
     let members = match g {
         Group::Convoy(c) => state.convoy.members(c),
@@ -208,7 +216,15 @@ fn group_plan(state: &SimState, g: Group, a: &Attacked, salt: u64) -> Option<Gro
     if hunted {
         return None;
     }
-    let free: Vec<UnitId> = match g {
+    let free = free_of(state, g);
+    let salt = salt * 64 + u64::from(a.victim.0 % 64);
+    let from = state.bodies[holder.index()].position;
+    remembered_plan(state, g, free, at, (a.fix, from), salt)
+}
+
+/// The free escorts of group `g` (an escort alone: itself, if free).
+pub(super) fn free_of(state: &SimState, g: Group) -> Vec<UnitId> {
+    match g {
         Group::Convoy(c) => free_escorts(state, c, None),
         Group::Alone(u) => {
             let r = &state.asw.rows[u.index()];
@@ -219,9 +235,7 @@ fn group_plan(state: &SimState, g: Group, a: &Attacked, salt: u64) -> Option<Gro
             .into_iter()
             .collect()
         }
-    };
-    let salt = salt * 64 + u64::from(a.victim.0 % 64);
-    remembered_plan(state, g, free, at, a.fix, salt)
+    }
 }
 
 /// The side's ordinary detections (2.11, 3.2 (A)): a live AI unit whose own sensors now
@@ -286,9 +300,9 @@ fn detections(state: &mut SimState, out: &mut Vec<Attacked>) {
 /// nearest), of any kind: a unit of the holder's own group at any distance; for a unit of
 /// another group (or one alone), that group's leader instead, if it lies within
 /// [`SHARE_RANGE`] of the holder, is no merchant and holds no contacts. Returns the tick
-/// each unit took it at, in the order they took it; the positions are those of the moment
-/// of the attack.
-fn spread(state: &SimState, first: UnitId) -> Vec<(Tick, UnitId)> {
+/// each unit took it at and the unit that passed it, in the order they took it; the
+/// positions are those of the moment of the attack.
+fn spread(state: &SimState, first: UnitId) -> Vec<(Tick, UnitId, UnitId)> {
     let side = state.units[first.index()].side;
     let units: Vec<UnitId> = state
         .live_ids()
@@ -353,7 +367,7 @@ fn spread(state: &SimState, first: UnitId) -> Vec<(Tick, UnitId)> {
             // A holder that finds no one never will (the holders only grow): it stops.
             if let Some(to) = pick {
                 held[to.index()] = true;
-                out.push((when, to));
+                out.push((when, to, h));
                 due.push(std::cmp::Reverse((pass_after(to, when), to.0)));
                 due.push(std::cmp::Reverse((pass_after(h, when), h.0)));
             }

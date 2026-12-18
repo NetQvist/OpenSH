@@ -98,17 +98,16 @@ game, all on one renderer and one sound output.
   1080; `loading::route_on_picture`); dots and marker scale with the picture. The route is
   the museum `Media.cfg`'s active `Path` (GWX's, y 1001) or, with none, the original's
   built-in default (`loading::default_path`): stock and OAE `59,690 250,690 550,690`, GWX
-  `59,999 250,999 550,999`. The route's x counts on the picture's 1024-wide canvas, scaled
-  with the picture (*ours*: the data's first x is the frame's left edge in every set, 59, and
-  211 for GWX's museum frame; for the 1024-wide pictures the same as screen pixels), and the
-  route is then fitted to the frame found in the picture (`loading::lay_route`,
-  `frame_offset`; *ours*, the observer's look): where the dots' band has its middle outside
-  the frame's rows, it is moved so its middle is the frame's middle row, and where it reaches
-  past the frame's sides it is moved sideways into it. So stock's line lies on stock's
-  painted frame (690, unmoved), OAE's 378 down its pictures inside OAE's frame (376-416, as
-  the observer saw it, unmoved), and GWX's 18-line dots (999 and the museum's 1001 by the
-  rule, under the 30-line frames at 964-993 and 966-995 of the 1440 pictures) are centred in
-  the frames (970 and 972), running 83-814 and 297-1094 across frames at 80-832 and 295-1111.
+  `59,999 250,999 550,999` (999 as read in the pack, its change of stock's 690). The route
+  is laid on the picture reduced to the 1024-wide canvas, as the original reduces every
+  picture to a power of two when it loads it (a 1440 picture to 1024, its top 1080 lines on
+  the 768 shown), and is scaled with the picture (twoteam/answers_round9_misc.md loadbar
+  (A?): `loading::lay_route`). So stock's line lies on stock's painted frame (690), OAE's 378
+  down its pictures inside OAE's frame (376-416, as the observer saw it), and GWX's 18-line
+  dots (999 and the museum's 1001 at 1080 lines) at about line 966 and 969 of the 1440
+  pictures, inside the 30-line frames at 964-993 and 966-995, the first dot's x 59 at about
+  83 against the frame's 80. The fit to the frame found in the picture (`frame_offset`;
+  *ours*) stays as a guard and moves none of the three sets' routes.
   The loading pictures are 4:3 in every set (the top 1024 × 768 or 1440 × 1080 of the
   square texture, black below; OAE's round seal stays round only at 4:3), so they are drawn
   at 4:3 also where the packs' menu pages are 16:9. The pictures' one-bit alpha is clear everywhere,

@@ -208,7 +208,7 @@ pub struct UiState {
     tints: HashMap<ItemId, [u8; 4]>,
     tabs: HashMap<ItemId, f32>,
     tabs_second: HashMap<ItemId, f32>,
-    fits: HashSet<ItemId>,
+    boxed: HashSet<ItemId>,
     insets: HashMap<ItemId, (f32, f32)>,
     ticker: f32,
     dragging: Option<ItemId>,
@@ -577,13 +577,15 @@ impl UiState {
         self.tabs_second.get(&id).copied()
     }
 
-    /// Makes a text item shrink its text to fit its box (`on`), or draw it at its font's
-    /// size (`off`, the default; [`crate::draw::fit_share`]).
-    pub fn set_text_fit(&mut self, id: ItemId, on: bool) {
+    /// Gives a text item the question box's text rules (`on`; [`crate::draw::TextStyle::boxed`]):
+    /// never shrunk, the wrap also after a comma, only whole lines above the box's bottom
+    /// edge (an overfull text starting at the top), no letter past its right edge
+    /// (twoteam/behaviour_spec_two_team.md 4.4 "The question box" (A)).
+    pub fn set_text_boxed(&mut self, id: ItemId, on: bool) {
         if on {
-            self.fits.insert(id);
+            self.boxed.insert(id);
         } else {
-            self.fits.remove(&id);
+            self.boxed.remove(&id);
         }
     }
 
@@ -601,9 +603,9 @@ impl UiState {
         self.insets.get(&id).copied()
     }
 
-    /// Whether a text item shrinks its text to fit its box.
-    pub fn text_fit(&self, id: ItemId) -> bool {
-        self.fits.contains(&id)
+    /// Whether a text item follows the question box's text rules.
+    pub fn text_boxed(&self, id: ItemId) -> bool {
+        self.boxed.contains(&id)
     }
 
     /// The tab stops of a text item, if set.

@@ -323,9 +323,11 @@ impl KeelState {
 
     /// Loads a unit's keel with a blow whose effect at each box (effect units, the data's
     /// scale) `effect(zone id, distance from model-space point to the box)` gives: every box
-    /// adds effect × multiplier / hit points to what it has taken, as [`Self::load`]. Used
-    /// by a collision's small blast (`damage::keel_collision`). Returns the most loaded box's
-    /// total, `None` without keel data.
+    /// adds effect / hit points to what it has taken, with no `Multiplier` (a collision's
+    /// figure is taken off the zone's `HitPoints` as it stands,
+    /// twoteam/behaviour_spec_two_team.md 6.18 (A), round 9). Used by a collision's small
+    /// blast (`damage::keel_collision`). Returns the most loaded box's total, `None` without
+    /// keel data.
     pub fn load_with(
         &mut self,
         id: UnitId,
@@ -341,7 +343,7 @@ impl KeelState {
                 continue;
             };
             let e = effect(b.zone, b.distance(point)).max(0.0);
-            *t += e * z.multiplier / z.hit_points;
+            *t += e / z.hit_points;
             most = most.max(*t);
         }
         Some(most)

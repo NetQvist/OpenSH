@@ -92,11 +92,30 @@ impl Default for Helm {
     }
 }
 
+/// How a computer-controlled ship's throttle answers her speed this tick
+/// (twoteam/behaviour_spec_two_team.md 1.13 (A), round 9; set each tick by her AI,
+/// [`PhysicsState::set_speed_law`], and used up by that tick's step).
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub enum SpeedLaw {
+    /// Carrying out an order: the share the present speed needs plus a unit of throttle per
+    /// m/s of error ([`handling::SHIP_SPEED_GAIN`]).
+    #[default]
+    Order,
+    /// Sailing her waypoints alone or as a group's leader: the fixed share of her top speed
+    /// that the ordered (mission) speed needs, no error term.
+    Fixed,
+    /// Keeping station in a group: this throttle (0..1), the group's own law.
+    Station(f64),
+}
+
 /// Per-unit physics state.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Row {
     helm: Helm,
+    /// This tick's throttle law of a ship ([`SpeedLaw`]; back to [`SpeedLaw::Order`] after
+    /// each step).
+    law: SpeedLaw,
     /// Rudder angle ordered (held, or set by the course helmsman).
     rudder_order: f64,
     /// Engine output as a signed fraction of flank (follows the telegraph).
@@ -241,6 +260,7 @@ impl Default for Row {
     fn default() -> Self {
         Self {
             helm: Helm::default(),
+            law: SpeedLaw::Order,
             rudder_order: 0.0,
             throttle: 0.0,
             screw_watts: 0.0,
@@ -457,4 +477,6 @@ struct Hurt {
     /// A diesel is still fit to charge the battery (one at half damage or more never
     /// charges; twoteam/behaviour_spec_two_team.md 1.3 (A)).
     diesels_charge: bool,
+    /// The player's own boat (her start: the telegraph at Stop, [`step::step_submarine`]).
+    player: bool,
 }

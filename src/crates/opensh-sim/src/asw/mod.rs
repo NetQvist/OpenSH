@@ -282,6 +282,8 @@ pub struct Flare {
     pub position: DVec3,
     /// When it burns out.
     pub until: Tick,
+    /// How high it burns above `position` (m; [`FLARE_HEIGHT`]).
+    pub height: f64,
 }
 
 /// How long a star shell lights the sea (s). *Observed*: "about half a minute" in the
@@ -290,9 +292,13 @@ pub struct Flare {
 pub const FLARE_TIME: f64 = 32.0;
 /// Radius it lights (m), from where it burns. *Guess.*
 pub const FLARE_RADIUS: f64 = 1500.0;
-/// The height a star shell burns at above its sea-level point (m), for the light's distance
-/// to a target ([`FLARE_LIGHT`]). *Guess*: neither the data nor an allowed source gives it.
-pub const FLARE_HEIGHT: f64 = 300.0;
+/// The height a star shell is aimed at above the firing gun over its point (m, drawn evenly
+/// per round), for the light's distance to a target ([`FLARE_LIGHT`]): no data value; the
+/// round is aimed 250–350 m above the gun (twoteam/ai_escorts_spec_two_team.md 5.3 (A);
+/// answers_round9_sensors gfxflood r7 AI 2.4 (A)). It bursts there: the fuse's "a little
+/// short of and below" along the curved path and the gun's own height above the sea are not
+/// modelled (*ours*), and whether the flare sinks is open (A?).
+pub const FLARE_HEIGHT: (f64, f64) = (250.0, 350.0);
 /// The light it adds to a target within [`FLARE_RADIUS`] (luminance × intensity × d ÷
 /// (d + 20 m), d from where it burns ([`FLARE_HEIGHT`]) to the target's centre, none from
 /// the radius on:
@@ -386,8 +392,17 @@ struct Kick {
 pub const JOLT_ROLL: f64 = 0.07;
 /// Pitch of the lurch at full jolt (rad; about 2°). *Guess.*
 pub const JOLT_PITCH: f64 = 0.035;
-/// Vertical speed of the lurch at full jolt (m/s). *Guess.*
-pub const JOLT_HEAVE: f64 = 0.6;
+/// The speed change (m/s) a charge's first push gives a hull of `mass` kg (twoteam/
+/// behaviour_spec_two_team.md 2.17 (A), round 9: `explosion_impulse` × (1 − distance ÷
+/// `explosion_range`) ÷ her mass in long tons; the data value counts per long ton): stock
+/// 1000 at the hull of a dived VIIC (about 870 t) about 1.15 m/s.
+pub fn jolt_speed(impulse: f64, distance: f64, range: f64, mass: f64) -> f64 {
+    let tons = mass / crate::physics::params::LONG_TON;
+    if tons <= 0.0 {
+        return 0.0;
+    }
+    jolt_strength(impulse, distance, range) * 1000.0 / tons
+}
 /// The pushes after the first: the span of the delay after the blast (s) and the size as a
 /// share of the first push (negative: the other way). twoteam/behaviour_spec_two_team.md
 /// 2.17 (A): a second push 1.5 times as large the other way 0.3–0.5 s after the blast, a
@@ -484,7 +499,7 @@ impl AswState {
         self.flares
             .iter()
             .filter(|f| f.until > tick)
-            .map(|f| (f.position + DVec3::Y * FLARE_HEIGHT - position).length())
+            .map(|f| (f.position + DVec3::Y * f.height - position).length())
             .filter(|&d| d < FLARE_RADIUS)
             .map(|d| FLARE_LIGHT * crate::sensors::light_by_distance(d))
             .sum()
@@ -567,6 +582,8 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
     state.asw.library = Some(lib.clone());
     state.sensors.acoustic.config = crate::sensors::acoustic::AcousticConfig::load(vfs);
     state.sensors.visual = crate::sensors::VisualConfig::load(vfs);
+    // Which fire effects carry a light (answers_round9_sensors gfxflood r7 AI 2.4 (A)).
+    state.sensors.fire_lights = crate::sensors::firelight::FireLights::load(vfs);
     // The light table of the mission's `SeaType`, for the whole mission (with the sky
     // clock; answers_round5_detect AI 2.6 (D, A)).
     state.sensors.env_light = state.sensors.sky.and_then(|_| {
@@ -628,8 +645,10 @@ fn main_box(vfs: &Vfs, model: &str) -> Option<opensh_core::bounds::Aabb> {
 /// What the enemy's eyes and radar count of a ship's or boat's model
 /// (twoteam/ai_escorts_spec_two_team.md 2.4 "The seen area", "Which model parts" (A; A? what
 /// each model's box holds); answers_round7_weapons_detect r5detect AI 2.4 (A)): the main
-/// model object's box (m, the origin the waterline), the `.sim` surfaced `draught` (0 when
-/// unset) and, for a boat, the conning tower's own box (height, breadth).
+/// model object's box (m, the origin the waterline), a ship's `.sim` surfaced `draught` (0 when
+/// unset) and, for a boat, the conning tower's own box (height, breadth). A boat takes no
+/// `draught`: her box's full height counts as hull and the tower stacks on its top
+/// (answers_round9_sensors gfxflood r7 AI 2.4 (A): "No draught").
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ModelBox {
     /// Fore-and-aft length and breadth of the main box.
@@ -656,17 +675,22 @@ impl ModelBox {
     }
 }
 
-/// The conning tower's own box (height, breadth; m) of a boat's assembled model: the parts
-/// under the node that carries the periscopes, the masts left out (as `data`'s tower top).
+/// The conning tower's own box (height, breadth; m) of a boat's assembled model
+/// (twoteam/ai_escorts_spec_two_team.md 2.4, "A boat's tower" (A); answers_round9_sensors
+/// gfxflood r7 AI 2.4 (A)): the single model object of the tower, its own box only, not a
+/// joint box of the parts under it (periscopes, masts and guns are separate). Which object
+/// that is the original reads from the tower's own `.sim`; we take the node the periscopes
+/// hang on, its own meshes (*our reading*, A?: which object in each tower model). A boat whose
+/// periscopes hang on a root of her model (the tower part of her own hull model, as the XXI's)
+/// has no tower term.
 fn tower_box(vfs: &Vfs, model: &str) -> Option<(f64, f64)> {
     let m = crate::data::boat_model(vfs, model)?;
     let masts = opensh_assets::masts::periscope_masts(&m);
     let tower = m.nodes.get(masts.first()?.node)?.parent?;
+    m.nodes.get(tower)?.parent?;
     let mut lo = glam::Vec3::splat(f32::INFINITY);
     let mut hi = glam::Vec3::splat(f32::NEG_INFINITY);
-    for p in m.parts.iter().filter(|p| {
-        m.is_descendant(p.node, tower) && !masts.iter().any(|g| g.nodes.contains(&p.node))
-    }) {
+    for p in m.parts.iter().filter(|p| p.node == tower) {
         let opensh_core::bounds::Aabb { min: a, max: b } = p.mesh.bounds;
         for q in [
             p.transform.transform_point3(a),
@@ -685,7 +709,7 @@ fn model_box(vfs: &Vfs, state: &SimState, id: UnitId, model: &str) -> Option<Mod
     let b = main_box(vfs, model)?;
     let size = b.max - b.min;
     let (draught, tower) = match &state.class_of(id).params {
-        ClassParams::Submarine(p) => (p.sim_surfaced_draught, tower_box(vfs, model)),
+        ClassParams::Submarine(_) => (0.0, tower_box(vfs, model)),
         _ => (
             crate::data::read_unit_tree(vfs, &opensh_vfs::sibling(model, "sim"))
                 .and_then(|t| t.number("obj_Hydro.Surfaced.draught"))
