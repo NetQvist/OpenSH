@@ -46,6 +46,41 @@ keel (minimum stock 7 m, OAE 85 m, GWX −2 m). The academy navigation course (s
 over 20 m of water, 14.2 m under the keel (`real_seabed_academy_navigation_start`; the
 original shows 10–20 m, `world.md` Heights).
 
+## Quays and piers
+
+`quays` (`src/crates/opensh/src/quays.rs`): `Quays` answers the simulation's
+`collision::statics::StaticSource` (`simulation/collisions.md`, "Quays and piers") with
+the walls of the harbours' placed library pieces, exactly as they are drawn
+(`opensh_app::harbour::HarbourKit`, built geometry only, `HarbourKit::geometry_only`):
+- *Which pieces*: the harbours (`Locations.cfg` entries with `OnLand=false` and a placement
+  file); of their pieces only the meshes reaching below the sea (their lowest point under
+  sea level): quays, piers, moles, pens, piles. Houses and cranes on the land or on a quay
+  cannot meet a hull; the settlement blocks (`OnLand=true`) stand on the terrain at or
+  above `MinBuildingTerrainHeight` and are left out.
+- *Walls*: each such mesh is cut by horizontal planes every 1 m (`LEVEL_STEP`) from −30 m
+  (`LOWEST`) to +20 m (`HIGHEST`) *(ours)*; every triangle that does not lie flat (normal
+  |y| ≤ 0.9, `FLAT`) gives a segment at each level it spans, facing the way the mesh's own
+  normals say. A face whose front (0.25 m out, `FRONT`) lies inside another mesh at the same
+  level faces no water and is dropped (two quay blocks side by side, a pier joining a
+  quay). One face's pieces at a level are joined, and its segments at consecutive levels
+  with the same ends make one wall from half a step under the lowest to half a step over
+  the highest, within the mesh's height. Kiel: stock 3778 walls (0.25 s to build), GWX
+  10249 (1.1–1.7 s); a quay block stands from −30.5 m to 6.4 m.
+- *When*: a harbour is asked of the `quays` builder thread once a hull comes within 20 km
+  of its anchor (`PREPARE`) and kept; a hull within 10 km (`REACH`, *ours*: the largest
+  placement file reaches about 7 km) waits for it, so the walls never depend on how fast
+  they were built (deterministic). `install` builds those near the player's boat at once.
+  Walls are sorted into 50 m cells for the queries. `seabed::install` installs it with the
+  sea floor (nothing without land data or with `--no-land`).
+
+Headless stills (`tools/local/game/look/piercollide/`, local only): the VIIC backed at half
+astern from 45 m into a Kiel quay face (`--campaign --at` the spot `real_quays` prints,
+`--script "t=0:telegraph half-astern" --seconds 24`), stock and GWX: before, her stern 15 m
+inside the quay at 4 kn with no damage; now stopped at the face, "Stern Torpedo damaged",
+"Rudder damaged", "Hull damaged" (integrity 0.93 stock, 0.97 GWX).
+
+Real data: `tests/it/real_quays.rs` (`simulation/collisions.md`, "Quays and piers").
+
 ## Hazards
 
 `hazards` (`src/crates/opensh/src/hazards.rs`; the rules in `simulation/hazards.md`, "Hazards and

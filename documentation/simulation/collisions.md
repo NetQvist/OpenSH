@@ -76,7 +76,7 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
   also exceeds 0.1 (A?, which hull is first not settled).
 - *Event*: `SimEventKind::Collision { a, b, speed }` (closing speed, m/s) once per contact;
   `Damaged` for each unit damaged; attention `Collision { other }` for the player.
-- *Sea floor*: see "Sea floor" (`seabed`).
+- *Sea floor*: see "Sea floor" (`seabed`); quays and piers: "Quays and piers" below.
 
 Real-data tests (`tests/it/real_collision.rs`, ignored; all three sets):
 - `real_collision_hull_boxes`: hulls from the boxes for stock 53 of the 56 ship and boat
@@ -103,9 +103,67 @@ only for pairs whose bounds touch); the whole tick and the contacts gained and l
 unchanged.
 
 No collision or ram between hulls has been observed in the original (`OpenSHData` has
-only the boat running aground, "Sea floor").
+only the boat running aground, "Sea floor"). The observer saw OpenSH's surfaced VIIC pass
+stern first through a quay wall with no stop and no damage before the harbours' quays
+had any collision (`notes/observed/handling/quays.md`); "Quays and piers" below.
 
 Tests (`tests/it/collision.rs`, hulls without boxes): head-on 8 + 8 kt (two 14 000 t cargo ships, 8.2 m/s
 closing): both stop and back off slightly, integrity 0.32 each, both afloat; glancing
 (parallel, 0.13 m/s closing): integrity 0.998; a cargo ship crossing over a boat at 30 m
 keel: no contact; at periscope depth (keel 12 m): hit and broken.
+
+## Quays and piers
+
+Module `collision::statics` (`src/crates/opensh-sim/src/collision/statics.rs`), run at the
+end of the collision step: the hulls against the harbours' fixed structures (quays,
+piers, moles, breakwaters, pens, piles).
+- *Source*: `collision::statics::set_source(state, Some(Arc<dyn StaticSource>))`;
+  `StaticSource::walls_near(x, z, radius, out)` gives the walls near a mission-frame point:
+  upright faces, each a horizontal segment, the side it looks to (its normal: the water's
+  side) and a vertical span from sea level. No source (the default) = no walls. Tests use
+  `WallList`; the game fills it from the harbours' placed pieces as they are drawn
+  (`game/sea-floor-and-hazards.md`, "Quays and piers"). A source must be deterministic.
+- *Detection*: every live ship and submarine in play (`detail`) tests its hull's boxes
+  ("Collisions", *Hulls*; the cfg box without them) against the walls within its bound's
+  reach. A wall crosses a box when its segment passes through the box's rectangle and the
+  vertical spans overlap; the box then lies behind the face by its deepest corner. A box's
+  contact is the shallowest face it lies behind (the least move out, as the separating
+  axes give it), the hull's the deepest box's; the contact point is the middle of that
+  box's corners behind the face, brought onto it, at the middle of the spans' overlap (two
+  corners equally deep, a square blow, turn nothing). The struck zones are the boxes
+  behind any face.
+- *Response* (twoteam/behaviour_spec_two_team.md 6.18 (A), the sea bed and land): the hull
+  is pushed out along the face's normal (the structure does not move), and her velocity
+  along the normal is turned back with restitution `e` = her own `Rebound` *(data, 0.45;
+  `RESTITUTION` 0.1 without one)*: harbour pieces have no `.zon` and no `Rebound`
+  (`Harbor_kit.dat` has no `.zon` in any set). Friction along the face as between hulls
+  (`FRICTION_SHARE` 0.4 of the bounce, `FRICTION_STOP` a tenth of what stops the slide).
+  Both at the contact point: her turn rate changes by the push's moment over her inertia,
+  so a blow at an angle turns her (backing into a quay at a few degrees off square, the
+  engines held astern swing her along it). No sway state: the sideways part is lost.
+- *Damage*, once per contact (a contact ends `seabed::CLEAR_MARGIN`, 0.5 m, clear of every
+  wall; `WallContacts`, saved with `collisions`): her figure is the energy of motion she
+  loses per kg × the set's `Collision Factor` (10): `½·(v_n² + v_t²) − ½·(e²·v_n² + v_t'²)`,
+  so a square blow at `v` is `5·v²·(1 − e²)` (VIIC: 3.7 at 2 kt, 15.7 at 4 kt). Above
+  `DAMAGE_FLOOR` (0.1) she takes `SEABED_CHARGE_PER_FIGURE` (5, the sea bed's calibration:
+  6.18 gives land and the sea bed one rule) × the figure through
+  `damage::hull_collision_hit`, shared by the struck zones: a stern-first blow lands on the
+  stern torpedo room and the rudder and screws there, a bow-first one on the bow room.
+  `SeabedContact { unit, speed, damaged }` (the closing speed) reports it (land: the crew's
+  lines and the hull's creak as for the sea floor), `Damaged` follows.
+- *Exempt*: a unit touching a wall when first tested (a ship moored alongside, a boat
+  starting in her pen, one coming into play there: tested last tick is saved) is exempt
+  until it has once been clear by `CLEAR_MARGIN`.
+- Two hulls out of play never meet a wall (as they never meet each other).
+
+Tests: `tests/it/collision.rs` `a_boat_driven_into_a_quay_stops_at_its_face` (the boat
+without `.zon` data against a straight quay, stern first and bow first at 2 and 4 kt, the
+engines held on it for 90 s): first contact at the speed driven (1.00 / 2.00 / 1.03 /
+2.04 m/s), never more than 0.1 m behind the face, resting against it at the end;
+integrity lost 0.024 / 0.098 / 0.026 / 0.102. Unit test `a_box_behind_a_face_has_its_depth`.
+Real data (`opensh` `tests/it/real_quays.rs`, ignored): Kiel, the data's VIIC stern and bow
+first into a 600 m quay face at 2 and 4 kt: stock 3778 walls within 8 km (built in
+0.25 s), first contacts 0.96 / 1.98 / 1.01 / 2.28 m/s, no box of her hull behind the face
+(0.00 m), integrity lost 0.021 / 0.095 / 0.024 / 0.126, the stern torpedo room (0 of 8)
+struck stern first, the bow room (7) bow first; GWX 10249 walls (1.1–1.7 s), the same
+contacts, integrity lost 0.011 / 0.046 / 0.012 / 0.063 (the boat's larger hit points).

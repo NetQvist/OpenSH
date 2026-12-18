@@ -38,6 +38,7 @@ mod real_officer_reports;
 mod real_officers;
 mod real_profile_tuning;
 mod real_propellers;
+mod real_quays;
 mod real_recognition;
 mod real_refit;
 mod real_remote_cam;

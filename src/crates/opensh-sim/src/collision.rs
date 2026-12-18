@@ -16,9 +16,12 @@
 //! Factor` ÷ each hull's own mass is its damage figure, taken at the contact point through
 //! the damage model and on the zones whose boxes touch the other hull
 //! (`damage::hull_collision_hit`).
+//!
+//! Then the hulls in play against the harbours' quays and piers (`statics`).
 
 pub mod hull;
 mod save;
+pub mod statics;
 
 use std::sync::Arc;
 
@@ -74,6 +77,12 @@ pub struct Contacts {
     /// [`COLLISION_FACTOR`]; read with the hulls, not saved).
     #[serde(skip, default = "default_factor")]
     pub factor: f64,
+    /// The fixed structures: quays, piers, moles, breakwaters (`statics`; set by the
+    /// game, not saved).
+    #[serde(skip)]
+    pub statics: Option<Arc<dyn statics::StaticSource>>,
+    /// The hulls' contacts with the structures.
+    pub walls: statics::WallContacts,
 }
 
 fn default_factor() -> f64 {
@@ -86,6 +95,8 @@ impl Default for Contacts {
             pairs: Vec::new(),
             hulls: Hulls::default(),
             factor: COLLISION_FACTOR,
+            statics: None,
+            walls: statics::WallContacts::default(),
         }
     }
 }
@@ -465,6 +476,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         index,
         near,
         boxes,
+        walls,
     } = &mut scratch;
     let hulls = std::mem::take(&mut state.collisions.hulls);
     gather_shapes(state, &hulls, shapes);
@@ -551,6 +563,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         state.collisions.pairs.push((a.id, b.id));
         resolve(state, a, b, &c, new, events);
     }
+    // Then the hulls in play against the quays and piers.
+    statics::update(state, walls, events);
     state.scratch.collision = scratch;
 }
 
@@ -567,6 +581,8 @@ pub(crate) struct CollisionScratch {
     near: Vec<(u32, u32)>,
     /// The boxes of a close pair that reach the other hull.
     boxes: (Vec<Candidate>, Vec<Candidate>),
+    /// The walls near a hull (`statics`).
+    walls: Vec<statics::Wall>,
 }
 
 fn velocity(state: &SimState, id: UnitId) -> DVec3 {

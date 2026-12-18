@@ -55,11 +55,13 @@ impl SeabedSource for WorldSeabed {
     }
 }
 
-/// Gives the simulation the world's sea floor (nothing without land data: deep ocean).
+/// Gives the simulation the world's sea floor and the harbours' quays and piers
+/// (`crate::quays`; nothing without land data: deep ocean).
 pub fn install(state: &mut SimState, land: Option<&Arc<LandData>>) {
     let Some(data) = land else {
         return;
     };
     let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
     state.set_seabed(Some(Arc::new(WorldSeabed::new(data.db.clone(), origin))));
+    crate::quays::install(state, data);
 }

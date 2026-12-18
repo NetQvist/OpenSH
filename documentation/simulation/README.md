@@ -53,6 +53,6 @@ that names a data key are data.
 | `escorts.md` | Escorts and depth charges. | changing escort hunts or depth-charge attacks. |
 | `convoys.md` | Convoys. | changing convoy formation or behaviour. |
 | `sea-floor.md` | Sea floor: the seabed source, depth under the boat, contact with the bottom. | touching the seabed in the sim. |
-| `collisions.md` | Collisions between units. | changing collision handling. |
+| `collisions.md` | Collisions between units, and of hulls with quays and piers. | changing collision handling. |
 | `hazards.md` | Hazards and aftermath: minefields and nets (boats and ships, dated fields), survivors. | touching hazards or what follows a sinking. |
 | `crew.md` | Crew: where efficiency applies, crew state per tick. | changing crew simulation. |

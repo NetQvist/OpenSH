@@ -93,6 +93,7 @@ pub mod net_game;
 pub mod perf;
 pub mod preload;
 pub mod profile;
+pub mod quays;
 pub mod remote_cam;
 pub mod replay;
 pub mod room_pick;

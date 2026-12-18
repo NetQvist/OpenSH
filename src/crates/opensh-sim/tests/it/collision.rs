@@ -288,3 +288,88 @@ fn the_collision_factor_scales_the_boats_damage_only() {
     assert!(stock > 0.0 && packs > 4.0 * stock, "{stock} {packs}");
     assert!((ws.integrity(ship_s) - wp.integrity(ship_p)).abs() < 1e-9);
 }
+
+/// A quay: a block 20 m deep along x whose face is the line z = 0, looking south (+z),
+/// standing from 8 m under the sea to 2.5 m over it.
+fn quay() -> std::sync::Arc<opensh_sim::collision::statics::WallList> {
+    use glam::DVec2;
+    use opensh_sim::collision::statics::{Wall, WallList};
+    let wall = |a: (f64, f64), b: (f64, f64), n: (f64, f64)| Wall {
+        a: DVec2::new(a.0, a.1),
+        b: DVec2::new(b.0, b.1),
+        normal: DVec2::new(n.0, n.1),
+        bottom: -8.0,
+        top: 2.5,
+    };
+    std::sync::Arc::new(WallList(vec![
+        wall((-150.0, 0.0), (150.0, 0.0), (0.0, 1.0)),
+        wall((-150.0, -20.0), (-150.0, 0.0), (-1.0, 0.0)),
+        wall((150.0, -20.0), (150.0, 0.0), (1.0, 0.0)),
+        wall((-150.0, -20.0), (150.0, -20.0), (0.0, -1.0)),
+    ]))
+}
+
+/// The boat driven into the quay's face at `kt` (negative: astern, stern first) from 10 m
+/// off, the engines held on it for 90 s: the contacts' impact speeds, the deepest any part
+/// of her bound reached behind the face (m), her end's gap at the end and the integrity lost.
+fn into_quay(kt: f64) -> (Vec<f64>, f64, f64, f64) {
+    let mut w = World::new();
+    opensh_sim::collision::statics::set_source(&mut w.state, Some(quay()));
+    // Astern: bow south (heading π), the stern to the quay; ahead: bow north.
+    let heading = if kt < 0.0 { PI } else { 0.0 };
+    let half = 67.4 / 2.0;
+    let sub = w.add(
+        ClassParams::Submarine(boat()),
+        UnitKind::Submarine,
+        body(0.0, half + 10.0, heading, kt * KNOT, 0.0),
+    );
+    let before = w.integrity(sub);
+    let mut deepest = f64::NEG_INFINITY;
+    for _ in 0..90 * 20 {
+        step(&mut w.state, &[], &mut w.events);
+        // The hull's corner nearest the quay (north, −z).
+        let b = w.state.bodies[sub.index()];
+        let (f, r) = (b.forward(), DVec3::new(-b.forward().z, 0.0, b.forward().x));
+        for (u, v) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            deepest = deepest.max(-(b.position + f * (u * half) + r * (v * 3.1)).z);
+        }
+    }
+    let speeds = w
+        .events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::SeabedContact { unit, speed, .. } if unit == sub => Some(speed),
+            _ => None,
+        })
+        .collect();
+    let b = w.state.bodies[sub.index()];
+    let gap = b.position.z - half * b.forward().z.abs() - 3.1 * b.forward().x.abs();
+    (speeds, deepest, gap, before - w.integrity(sub))
+}
+
+/// A boat driven stern first and bow first into a quay at 2 and 4 kt stops at its face
+/// (never more than a tick's travel behind it), held there by her engines, and the first
+/// blow does the land rule's damage: ½·v²·(1 − e²) × 10 per kg (the boat without `.zon`
+/// data: e = 0.1), damaging, more at 4 kt than at 2.
+#[test]
+fn a_boat_driven_into_a_quay_stops_at_its_face() {
+    let mut lost = Vec::new();
+    for kt in [-2.0, -4.0, 2.0, 4.0] {
+        let (speeds, deepest, gap, loss) = into_quay(kt);
+        println!(
+            "{kt:+} kt into the quay: {} contacts, first at {:.2} m/s, deepest {deepest:.2} m \
+             behind the face, gap at the end {gap:.2} m, integrity lost {loss:.3}",
+            speeds.len(),
+            speeds.first().copied().unwrap_or(f64::NAN)
+        );
+        let first = speeds.first().copied().expect("a contact");
+        assert!((first - kt.abs() * KNOT).abs() < 0.25, "{first}");
+        // Within a tick's travel of the face, and resting against it at the end.
+        assert!(deepest < 0.1, "{deepest}");
+        assert!(gap > -0.1 && gap < 3.0, "{gap}");
+        let figure = 0.5 * first * first * (1.0 - 0.1 * 0.1) * 10.0;
+        assert!(figure > 0.1 && loss > 0.0, "{figure} {loss}");
+        lost.push(loss);
+    }
+    assert!(lost[1] > lost[0] && lost[3] > lost[2], "{lost:?}");
+}

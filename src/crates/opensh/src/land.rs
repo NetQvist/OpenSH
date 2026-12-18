@@ -141,6 +141,11 @@ impl LandData {
         }))
     }
 
+    /// The data roots the world data was opened from.
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+
     /// Locations (indices) of an area.
     pub fn area_locations(&self, key: AreaKey) -> &[usize] {
         self.areas.get(&key).map_or(&[], Vec::as_slice)

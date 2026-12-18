@@ -144,8 +144,14 @@ fn placement_node(scene: &Scene, id: ObjectId) -> Mat4 {
 }
 
 impl KitFile {
-    fn build(vfs: &Vfs, cache: &mut AssetCache, path: &str) -> Result<KitFile> {
+    fn build(
+        vfs: &Vfs,
+        cache: &mut AssetCache,
+        path: &str,
+        geometry_only: bool,
+    ) -> Result<KitFile> {
         let mut b = ModelBuilder::new(vfs, cache);
+        b.set_geometry_only(geometry_only);
         b.add_file(path, Mat4::IDENTITY)?;
         let scene = b.scene(path)?;
         let ids: Vec<(ObjectId, Option<usize>)> = scene
@@ -229,9 +235,20 @@ pub struct HarbourKit {
     index: Option<std::sync::Arc<opensh_assets::unit::LibraryIndex>>,
     /// Built library files (`None`: failed to build).
     kits: HashMap<String, Option<KitFile>>,
+    /// Build the pieces' geometry only, no textures ([`HarbourKit::geometry_only`]).
+    geometry_only: bool,
 }
 
 impl HarbourKit {
+    /// A kit that builds the pieces' geometry only, without textures: for the quays the
+    /// simulation's hulls meet (`opensh::quays`), not for drawing.
+    pub fn geometry_only() -> Self {
+        Self {
+            geometry_only: true,
+            ..Self::default()
+        }
+    }
+
     /// Library files built so far.
     pub fn library_files(&self) -> usize {
         self.kits.len()
@@ -264,6 +281,7 @@ impl HarbourKit {
             .get_or_insert_with(|| opensh_assets::unit::library_index(vfs, cache))
             .clone();
         let kits = &mut self.kits;
+        let geometry_only = self.geometry_only;
         // Placed parts per library file.
         let mut placed: HashMap<String, Vec<Part>> = HashMap::new();
         for &loc in near {
@@ -292,7 +310,7 @@ impl HarbourKit {
                     continue;
                 };
                 let kit = kits.entry(file.to_string()).or_insert_with(|| {
-                    KitFile::build(vfs, cache, file)
+                    KitFile::build(vfs, cache, file, geometry_only)
                         .inspect_err(|e| tracing::warn!("{file}: {e}"))
                         .ok()
                 });

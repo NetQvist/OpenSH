@@ -16,7 +16,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `loading.md` | Start-up and mission loading: what runs on which thread, load times. | changing what loads before a mission starts or how. |
 | `rendering.md` | How the game feeds the renderer: models, sea, sky, weather, land, cameras. | connecting a sim value to something drawn. |
 | `rendering-effects.md` | How the game feeds the renderer's effects: wakes, tracks, explosions, smoke, sinking ships, gunfire and air combat. | connecting a sim value to an effect. |
-| `sea-floor-and-hazards.md` | Depths, sea floor from the world relief, hazards. | touching depth readings, the seabed source or hazards in the game. |
+| `sea-floor-and-hazards.md` | Depths, sea floor from the world relief, the harbours' quays and piers for the simulation, hazards. | touching depth readings, the seabed or quay source or hazards in the game. |
 | `controls.md` | Controls: keys and mouse. | adding or changing a key binding. |
 | `controls-stations.md` | Controls: the console, the gun stations and the deck stations. | touching the console, the guns' controls or the deck stations. |
 | `script.md` | Scripted orders (`--script`). | writing headless scripts. |
